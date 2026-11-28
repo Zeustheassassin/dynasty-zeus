@@ -24,7 +24,9 @@ export type SimRunWait =
   | "matchups"        // this league's weekly matchups (real schedule + played-week scores), with
                       //   this week's live scores fetched since the run started
   | "scoreboard"      // this week's NFL scoreboard (which games have kicked off)
-  | "weeklyProjections"; // Sleeper's remaining-week projections (byes, injury return dates)
+  | "weeklyProjections" // Sleeper's remaining-week projections (byes, injury return dates)
+  | "rookieBoard";     // offseason, rookie draft still ahead: the user's board in this league's order
+                      //   (their team picks down it in the mock rookie draft, simRookies.ts)
 
 /** Short progress-line text for each wait. */
 export const SIM_RUN_WAIT_LABELS: Record<SimRunWait, string> = {
@@ -36,6 +38,7 @@ export const SIM_RUN_WAIT_LABELS: Record<SimRunWait, string> = {
   matchups: "loading schedule and this week's scores",
   scoreboard: "loading this week's NFL games",
   weeklyProjections: "loading byes and injury return dates",
+  rookieBoard: "loading your rookie board",
 };
 
 export interface SimRunReadinessInput {
@@ -63,6 +66,9 @@ export interface SimRunReadinessInput {
   simRunStartedAt: number | null;
   /** Week the loaded NFL scoreboard belongs to (useNflSchedule; 0 until one settles). */
   scheduleWeek: number;
+  /** The user's board and this league's order of it have settled, or the mock rookie draft doesn't
+   *  run for this league (in season, or its rookie draft is done). Omitted = ready. */
+  rookieBoardReady?: boolean;
 }
 
 export function getSimRunWait(input: SimRunReadinessInput): SimRunWait | null {
@@ -103,5 +109,6 @@ export function getSimRunWait(input: SimRunReadinessInput): SimRunWait | null {
   }
 
   if (!input.weeklyProjectionsSettled) return "weeklyProjections";
+  if (input.rookieBoardReady === false) return "rookieBoard";
   return null;
 }

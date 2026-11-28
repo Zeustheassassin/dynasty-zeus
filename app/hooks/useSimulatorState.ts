@@ -59,6 +59,8 @@ export interface SimulatorCtx {
   scheduleWeek: number;
   /** When each league's current-week matchups (live scores) were last fetched. */
   liveWeekMatchupsFetchedAt: Record<string, number>;
+  /** The user's board for the offseason mock rookie draft has settled for the selected league (or isn't needed). */
+  rookieBoardReady: boolean;
   supabaseUser: User | null;
   leagues: SleeperLeague[];
   loadRoster: (league: SleeperLeague) => Promise<void>;
@@ -103,7 +105,7 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
     leagueWeeklyMatchups, standings, users,
     leagueAdjustedFcValues, leagueAdjustedRedraftValues,
     projectedRookiesByRoster, weeklyProjections, weeklyProjectionsSettled,
-    currentWeekGames, scheduleWeek, liveWeekMatchupsFetchedAt,
+    currentWeekGames, scheduleWeek, liveWeekMatchupsFetchedAt, rookieBoardReady,
     supabaseUser, leagues, loadRoster,
   } = ctx;
 
@@ -434,11 +436,12 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
       liveWeekMatchupsFetchedAt: liveWeekMatchupsFetchedAt[simQueue[0]] ?? null,
       simRunStartedAt,
       scheduleWeek,
+      rookieBoardReady,
     });
   }, [
     simQueue, selectedLeague, readyLeagueId, playersLoaded, nflState, projectionWeek,
     loadingProjections, projectionLoadedFor, loadingRedraft, redraftSettledNumQbs, leagueWeeklyMatchups,
-    weeklyProjectionsSettled, liveWeekMatchupsFetchedAt, simRunStartedAt, scheduleWeek,
+    weeklyProjectionsSettled, liveWeekMatchupsFetchedAt, simRunStartedAt, scheduleWeek, rookieBoardReady,
   ]);
   // Read by the skip timer's log line without restarting the timer on every change.
   const simRunWaitRef = useRef<SimRunWait | null>(null);

@@ -10,10 +10,13 @@
 //
 // Each slot takes the best available from the market pool (`rookies`, by
 // rookieMarketValue), except a team with its own pick list (`ownPickLists`:
-// the cron gives a registered user's team their board in that league's
-// order, positional value stage 8, 2026-11-28), which takes the first one
-// still there down its list. A rookie's strength is his FC value ÷ 425 either
-// way (the user's later rookie stat projections idea would replace it).
+// the cron and the Simulator give a registered user's team their board in
+// that league's order, positional value stage 8, 2026-11-28), which takes the
+// first one still there down its list. A rookie's strength is his FC value ÷
+// 425 either way; until FantasyCalc values him, `unvaluedRookieValue` (his
+// consensus place's pick value, simRookies.ts consensusPlaceholder) stands in,
+// for his place in the market's order too. (The user's later rookie stat
+// projections idea would replace both.)
 // ============================================================
 import type { PoolPlayer } from "./simulation";
 import type {
@@ -32,6 +35,8 @@ export interface ProjectRookiesArgs {
   leagueAdjustedFcValues: Record<string, number>;
   /** Teams that pick down their own list instead of the market's best available, by roster id. */
   ownPickLists?: ReadonlyMap<number, readonly RookieBoardPlayer[]>;
+  /** A rookie's value while FantasyCalc has none for him (0 = none either). */
+  unvaluedRookieValue?: (r: RookieBoardPlayer) => number;
 }
 
 /**
@@ -53,6 +58,7 @@ export function projectRookiesByRoster({
   allPicks,
   leagueAdjustedFcValues,
   ownPickLists,
+  unvaluedRookieValue,
 }: ProjectRookiesArgs): Map<number, PoolPlayer[]> {
   const empty = new Map<number, PoolPlayer[]>();
   if (!selectedLeague || !rosters.length || !rookies.length) return empty;
@@ -86,8 +92,10 @@ export function projectRookiesByRoster({
       .replace(/\s+jr\.?$|\s+sr\.?$|\s+ii$|\s+iii$|\s+iv$/i, "")
       .replace(/[^a-z]/g, "");
 
-  // The league's FC value by Sleeper id, else the rookie's own (never a same-named veteran's).
-  const getRookieValue = (r: RookieBoardPlayer): number => rookieMarketValue(r, leagueAdjustedFcValues);
+  // The league's FC value by Sleeper id, else the rookie's own (never a same-named veteran's), else
+  // the stand-in until FantasyCalc values him.
+  const getRookieValue = (r: RookieBoardPlayer): number =>
+    rookieMarketValue(r, leagueAdjustedFcValues) || Math.max(0, unvaluedRookieValue?.(r) ?? 0);
 
   const pool = [...rookies]
     .map((r: RookieBoardPlayer, idx: number) => {

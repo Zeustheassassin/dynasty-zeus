@@ -12,20 +12,28 @@ const log = logger("hooks/useDraftBoardProspects");
 
 const NO_ROWS: DraftBoardProspect[] = [];
 
+export interface DraftBoardProspectsState {
+  rows: DraftBoardProspect[];
+  /** The board for this class has loaded or failed (or there's no user): Run All Sims can save. */
+  settled: boolean;
+}
+
 /**
  * The user's draft board for the live draft (draft board sync Stage 4): the
  * class's Scouting prospects in board order, the same rows the Draft Hub's
  * Rookie Big Board lists. Loads once the class settles and again each time
- * `active` turns on (the Draft Hub opening), so OVR moves made in Scouting
+ * `active` turns on (the Draft Hub opening, or the offseason mock rookie
+ * draft needing it: positional value stage 8), so OVR moves made in Scouting
  * show up. A failed load keeps the last rows.
  */
 export function useDraftBoardProspects(
   userId: string | null,
   nflState: SleeperNFLState | null,
   active: boolean,
-): DraftBoardProspect[] {
+): DraftBoardProspectsState {
   const { classYear, ready } = useDraftBoardClass(nflState);
   const [loaded, setLoaded] = useState<{ key: string; rows: DraftBoardProspect[] } | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
   const key = userId && ready ? `${userId}|${classYear}` : null;
 
   useEffect(() => {
@@ -39,11 +47,15 @@ export function useDraftBoardProspects(
       .in("position", [...DRAFT_BOARD_POSITIONS])
       .then(({ data, error }) => {
         if (cancelled) return;
-        if (error) { log.warn("draft board load failed", { err: error.message }); return; }
+        if (error) { log.warn("draft board load failed", { err: error.message }); setFailedKey(key); return; }
         setLoaded({ key, rows: sortDraftBoard((data ?? []) as DraftBoardProspect[]) });
-      }, (e: unknown) => log.warn("draft board load failed", { err: String(e) }));
+      }, (e: unknown) => {
+        log.warn("draft board load failed", { err: String(e) });
+        if (!cancelled) setFailedKey(key);
+      });
     return () => { cancelled = true; };
   }, [key, userId, classYear, active]);
 
-  return loaded && loaded.key === key ? loaded.rows : NO_ROWS;
+  const rows = loaded && loaded.key === key ? loaded.rows : NO_ROWS;
+  return { rows, settled: !userId || (key != null && (loaded?.key === key || failedKey === key)) };
 }

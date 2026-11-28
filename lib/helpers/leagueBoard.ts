@@ -66,6 +66,23 @@ export function pickValueCurve(pickValues: Record<string, number>, year: number,
   return values.length ? { year, slots, values } : null;
 }
 
+/**
+ * The pick value at overall place `place` (1 = 1.01, 44 = 4.08 at 12 a
+ * round). Past the priced picks it keeps falling at the last round's pace
+ * per pick (×0.970 on the user's 2027 curve; the rule stage 2's curve used
+ * past 4.12, confirmed 2026-11-27). 0 for a place below 1 or an empty curve.
+ */
+export function curveValueAt(curve: PickCurve, place: number): number {
+  const v = curve.values;
+  const n = v.length;
+  if (!(place >= 1) || n === 0) return 0;
+  const k = Math.floor(place);
+  if (k <= n) return v[k - 1];
+  const back = Math.min(curve.slots, n - 1);
+  const pace = back > 0 && v[n - 1 - back] > 0 ? Math.min(1, (v[n - 1] / v[n - 1 - back]) ** (1 / back)) : 1;
+  return v[n - 1] * pace ** (k - n);
+}
+
 const finite = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
 
 /**

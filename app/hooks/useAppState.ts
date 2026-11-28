@@ -41,7 +41,8 @@ import {
   lineupWeekKey,
   type LineupAvailability,
 } from "../../lib/helpers";
-import { projectRookiesByRoster } from "../../lib/helpers/rookieProjection";
+import { projectRookiesByRoster, rookieDraftDone } from "../../lib/helpers/rookieProjection";
+import { consensusPlaceholder } from "../../lib/helpers/simRookies";
 import { rookieMarketValue } from "../../lib/helpers/rookiePool";
 import { buildStandingRows } from "../../lib/helpers/standings";
 import { useLatestRequest } from "../../hooks/useLatestRequest";
@@ -202,6 +203,10 @@ export function useAppState() {
 const [draftPicks, setDraftPicks] = useState<SleeperDraftPick[]>([]);
 const [draftOrder, setDraftOrder] = useState<Record<string, number>>({});
 const [draftSettings, setDraftSettings] = useState<SleeperDraft | null>(null);
+// The selected league's draft for this season, set by loadRoster with its rosters (draftSettings above
+// loads only with the Live Draft Board, so on other tabs it can be empty or another league's). The
+// Simulator's offseason mock rookie draft reads it: rounds, snake or linear, the order, done or not.
+const [selectedLeagueRookieDraft, setSelectedLeagueRookieDraft] = useState<SleeperDraft | null>(null);
 const {
   draftScoutUserId,
   draftScoutData,
@@ -1326,6 +1331,7 @@ const loadRoster = useCallback(async (league: SleeperLeague) => {
   ]);
   if (isStale()) return;
   setRosters(allRosters);
+  setSelectedLeagueRookieDraft(draftsData.find((d) => d.season === CURRENT_YEAR) ?? null);
 
   // ── Owner names + standings (from the league-users call in step 1) ───────
   // Set before the no-roster early return below: the Season Simulator and Run All Sims read
@@ -1620,36 +1626,95 @@ const saveSnapshotNow = async () => {
     return applyScoringMultipliers(redraftValues, computeScoringMultipliers(scoring), players);
   }, [selectedLeague?.scoring_settings, redraftValues, players]);
 
+  // ── The offseason mock rookie draft reads the user's board (positional value stage 8) ──
+  // Outside the regular season, while the selected league's rookie draft is still ahead, the
+  // Simulator (and Run All Sims, which saves it to the same history rows the weekly cron writes)
+  // gives the user's team their board in this league's order, as the cron does (the user's call,
+  // 2026-11-28), so the board and the NFL seasons its order reads load then on any tab.
+  const simMockDraftRuns = nflState != null && currentNflWeek === 0 && selectedLeague != null
+    && !rookieDraftDone(selectedLeagueRookieDraft);
+
+  // ── The user's draft board in the live draft (draft board sync Stage 4) ──
+  // The Scouting prospects in the Draft Hub board's order, given the market
+  // pool's ADP / FC by their linked Sleeper id (by name until linked). It drives the user's own predicted
+  // slots, Top Available and the position counts; the pool (`rookies`) drives
+  // everyone else's predictions and REACH/VALUE.
+  const { rows: draftBoardProspects, settled: draftBoardSettled } =
+    useDraftBoardProspects(supabaseUser?.id ?? null, nflState, mainTab === "DRAFT" || simMockDraftRuns);
+  // In the drafting league's order (positional value stage 3): OVR place × the
+  // league's multiplier on the user's Pick Values, as the Rookie Big Board's
+  // "Order for" shows it; OVR until the NFL seasons load (on the Live Draft Board, and on any tab
+  // while the offseason mock rookie draft runs).
+  const liveDraftOrder = useLiveDraftLeagueOrder(
+    draftBoardProspects, leagues, selectedLeague?.league_id ?? null, pickFcValues,
+    (mainTab === "DRAFT" && draftHubSection === "BOARD" && draftBoardLoads) || simMockDraftRuns,
+  );
+  const liveDraftOrderView = liveDraftOrder.view;
+  // A linked prospect (the Sleeper link, migration 110) is his Sleeper id; his FC value comes from
+  // the player map by that id when Sleeper's ADP list (the pool) doesn't carry him.
+  const boardRookies = useMemo(
+    () => draftBoardRookies(liveDraftOrder.rows, rookies, (id) => players[id]?.value),
+    [liveDraftOrder.rows, rookies, players],
+  );
+  // The user's slots go down the board, then past it into the pool.
+  const myPickList = useMemo(() => unionRookies(boardRookies, rookies), [boardRookies, rookies]);
+  // Everyone else picks from the pool plus any board prospect Sleeper doesn't list yet.
+  const marketPool = useMemo(() => unionRookies(rookies, boardRookies), [rookies, boardRookies]);
+
   // ── Projected rookies per roster for the season simulator ────────────────
-  // Runs a simplified BPA draft sim to project which rookie lands on each
-  // team. Only active in offseason mode — in-season, rookies are already on
-  // Sleeper rosters. Every team is covered, not just the user's, so the
-  // simulator reflects the full offseason landscape for all owners.
-  //
-  // Uses the same pool-ordering logic as predictedDraftPicks (dynasty FC value
-  // primary, ADP secondary) but without user overrides or tendency multipliers
-  // so the projection is neutral across all teams. (The weekly simulation-history
-  // cron gives a registered user's own team their board instead; see
-  // lib/helpers/simRookies.ts.)
+  // Runs a simplified draft sim to project which rookie lands on each team. Only active in
+  // offseason mode — in-season, rookies are already on Sleeper rosters. Every team is covered,
+  // not just the user's, so the simulator reflects the full offseason landscape for all owners.
+  // As the weekly simulation-history cron does it (lib/helpers/simRookies.ts): the user's team
+  // picks down their board in this league's order, then past it into the market (myPickList);
+  // everyone else takes the market's best available (marketPool, by FC value); a rookie
+  // FantasyCalc hasn't valued yet is worth his consensus place's pick value on the user's Pick
+  // Values (consensusPlaceholder) until it does.
+  const myRookieRosterId = useMemo(() => {
+    const me = user?.user_id;
+    if (!me) return null;
+    const r = rosters.find((x) => x.owner_id === me || (x.co_owners ?? []).includes(me));
+    return r ? Number(r.roster_id) : null;
+  }, [rosters, user?.user_id]);
+  const unvaluedRookieValue = useMemo(
+    () => consensusPlaceholder(draftBoardProspects, liveDraftOrderView.curve),
+    [draftBoardProspects, liveDraftOrderView.curve],
+  );
   const projectedRookiesByRoster = useMemo(
     () => projectRookiesByRoster({
       selectedLeague,
       nflState,
-      draftSettings,
+      draftSettings: selectedLeagueRookieDraft,
       rosters,
-      rookies,
+      rookies: marketPool,
       allPicks,
       leagueAdjustedFcValues,
+      ownPickLists: myRookieRosterId != null && boardRookies.length
+        ? new Map([[myRookieRosterId, myPickList]])
+        : undefined,
+      unvaluedRookieValue,
     }),
     [
       selectedLeague,
       nflState,
-      draftSettings,
+      selectedLeagueRookieDraft,
       rosters,
-      rookies,
+      marketPool,
       allPicks,
       leagueAdjustedFcValues,
+      myRookieRosterId,
+      boardRookies.length,
+      myPickList,
+      unvaluedRookieValue,
     ]
+  );
+  // Run All Sims saves a league only once the board and this league's order of it have settled
+  // (loaded or failed), whenever the mock rookie draft runs for it.
+  const rookieBoardReady = !simMockDraftRuns || (
+    draftBoardSettled && (
+      liveDraftOrderView.format == null || liveDraftOrderView.curve == null
+      || liveDraftOrderView.value != null || liveDraftOrderView.error != null
+    )
   );
 
   // Sleeper's projections for every regular-season week still to play, through the latest week any
@@ -1726,6 +1791,7 @@ const saveSnapshotNow = async () => {
     currentWeekGames,
     scheduleWeek,
     liveWeekMatchupsFetchedAt,
+    rookieBoardReady,
     supabaseUser,
     leagues,
     loadRoster,
@@ -2555,31 +2621,6 @@ const saveSnapshotNow = async () => {
     }
     return set;
   }, [draftPicks, players]);
-
-  // ── The user's draft board in the live draft (draft board sync Stage 4) ──
-  // The Scouting prospects in the Draft Hub board's order, given the market
-  // pool's ADP / FC by their linked Sleeper id (by name until linked). It drives the user's own predicted
-  // slots, Top Available and the position counts; the pool (`rookies`) drives
-  // everyone else's predictions and REACH/VALUE.
-  const draftBoardProspects = useDraftBoardProspects(supabaseUser?.id ?? null, nflState, mainTab === "DRAFT");
-  // In the drafting league's order (positional value stage 3): OVR place × the
-  // league's multiplier on the user's Pick Values, as the Rookie Big Board's
-  // "Order for" shows it; OVR until the NFL seasons load (only on the Live Draft Board).
-  const liveDraftOrder = useLiveDraftLeagueOrder(
-    draftBoardProspects, leagues, selectedLeague?.league_id ?? null, pickFcValues,
-    mainTab === "DRAFT" && draftHubSection === "BOARD" && draftBoardLoads,
-  );
-  const liveDraftOrderView = liveDraftOrder.view;
-  // A linked prospect (the Sleeper link, migration 110) is his Sleeper id; his FC value comes from
-  // the player map by that id when Sleeper's ADP list (the pool) doesn't carry him.
-  const boardRookies = useMemo(
-    () => draftBoardRookies(liveDraftOrder.rows, rookies, (id) => players[id]?.value),
-    [liveDraftOrder.rows, rookies, players],
-  );
-  // The user's slots go down the board, then past it into the pool.
-  const myPickList = useMemo(() => unionRookies(boardRookies, rookies), [boardRookies, rookies]);
-  // Everyone else picks from the pool plus any board prospect Sleeper doesn't list yet.
-  const marketPool = useMemo(() => unionRookies(rookies, boardRookies), [rookies, boardRookies]);
 
   // ── Draft board predictions (draft sync stage 6 / positional value stage 6) ──
   // The model and the 2026 backtest behind it are in lib/helpers/draftPrediction.ts. Everyone

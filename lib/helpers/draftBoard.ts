@@ -20,12 +20,12 @@ import type { BoardScores, Prospect, RookieBoardPlayer } from "../types";
 
 export const DRAFT_BOARD_POSITIONS = ["QB", "RB", "WR", "TE"] as const;
 
-/** The prospect columns the board reads. */
+/** The prospect columns the board reads (the consensus rank prices a rookie FantasyCalc hasn't valued in the mock rookie draft: simRookies.ts). */
 export const DRAFT_BOARD_COLUMNS =
-  "id,name,position,school,draft_class_year,overall_rank,draft_round,draft_pick,draft_team,board_scores,sleeper_id";
+  "id,name,position,school,draft_class_year,overall_rank,draft_round,draft_pick,draft_team,board_scores,sleeper_id,consensus_rank,consensus_class";
 
 export type DraftBoardProspect =
-  Pick<Prospect, "id" | "name" | "position" | "school" | "draft_class_year" | "overall_rank" | "draft_round" | "draft_pick" | "draft_team">
+  Pick<Prospect, "id" | "name" | "position" | "school" | "draft_class_year" | "overall_rank" | "draft_round" | "draft_pick" | "draft_team" | "consensus_rank" | "consensus_class">
   & {
     board_scores?: BoardScores | null;
     /** His Sleeper player (the Sleeper link, migration 110); null until linked. */

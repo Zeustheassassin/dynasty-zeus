@@ -56,6 +56,7 @@ function baseCtx(overrides: Partial<SimulatorCtx> = {}): SimulatorCtx {
     scheduleWeek: 6,
     // Fetched "after" any run start, so only the tests about live-week scores wait on them.
     liveWeekMatchupsFetchedAt: { L1: Number.MAX_SAFE_INTEGER, L2: Number.MAX_SAFE_INTEGER },
+    rookieBoardReady: true,
     supabaseUser: null,
     leagues: [L1, L2],
     loadRoster: vi.fn(async () => {}),

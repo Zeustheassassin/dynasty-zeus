@@ -716,9 +716,10 @@ describe("GET offseason mock rookie draft (positional value stage 8)", () => {
   };
   const fcRookie = (name: string, position: string, value: number) =>
     ({ value, player: { name, position, maybeYoe: 0, maybeTeam: null, maybeDraftInfo: null } });
-  const prospect = (id: string, name: string, position: string, rank: number, classYear: number) => ({
+  const prospect = (id: string, name: string, position: string, rank: number, classYear: number, consensus: number | null = null) => ({
     id, name, position, school: "State", draft_class_year: classYear, overall_rank: rank,
     draft_round: null, draft_pick: null, draft_team: null, board_scores: null, sleeper_id: null,
+    consensus_rank: consensus, consensus_class: consensus == null ? null : classYear,
   });
 
   async function setup({ draftStatus = "pre_draft" }: { draftStatus?: string } = {}) {
@@ -783,6 +784,22 @@ describe("GET offseason mock rookie draft (positional value stage 8)", () => {
     expect((await res.json()).ownBoardTeams).toBe(0);
     expect(projected()).toEqual([["rookie_marketstar"], ["rookie_boardguy"]]);
     expect(h.getSeasonLines).not.toHaveBeenCalled();
+  });
+
+  it("prices a rookie FantasyCalc hasn't valued at his consensus place's pick on the owner's Pick Values", async () => {
+    const { BASE_YEAR } = await setup();
+    // FantasyCalc lists none of the class yet; the consensus board has Market Star 1st, Board Guy 2nd.
+    h.getFcValues.mockResolvedValue({ ...fcOk, data: [] });
+    fake.prospects = {
+      rows: [prospect("p1", "Board Guy", "RB", 1, BASE_YEAR, 30), prospect("p2", "Market Star", "WR", 2, BASE_YEAR, 5)],
+      error: null,
+    };
+    fake.overrides = { overrides: { [`${BASE_YEAR}-1.01`]: 8500, [`${BASE_YEAR}-1.02`]: 6800 } };
+    await run();
+    const m = h.simulateLeague.mock.calls[0][0].projectedRookiesByRoster as Map<number, { id: string; score: number }[]>;
+    // Their team still takes their board's first; the other team the market's best, now by consensus.
+    expect(m.get(1)).toEqual([expect.objectContaining({ id: "rookie_boardguy", score: 6800 / 425 })]);
+    expect(m.get(2)).toEqual([expect.objectContaining({ id: "rookie_marketstar", score: 8500 / 425 })]);
   });
 
   it("reads no board and no NFL season for a league whose rookie draft is done", async () => {

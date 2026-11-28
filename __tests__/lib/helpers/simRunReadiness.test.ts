@@ -123,4 +123,13 @@ describe("getSimRunWait", () => {
     // Checked after the league's own inputs, so the progress line names those first.
     expect(getSimRunWait(readyInput({ weeklyProjectionsSettled: false, leagueWeeklyMatchups: {} }))).toBe("matchups");
   });
+
+  it("offseason with the rookie draft ahead, waits for the user's board in this league's order (positional value stage 8)", () => {
+    expect(getSimRunWait(readyInput({ rookieBoardReady: false }))).toBe("rookieBoard");
+    // Checked last, after everything the league loads itself.
+    expect(getSimRunWait(readyInput({ rookieBoardReady: false, weeklyProjectionsSettled: false }))).toBe("weeklyProjections");
+    expect(getSimRunWait(readyInput({ rookieBoardReady: true }))).toBeNull();
+    // Omitted = ready (no mock rookie draft to wait for).
+    expect(getSimRunWait(readyInput())).toBeNull();
+  });
 });

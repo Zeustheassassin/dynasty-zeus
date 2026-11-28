@@ -27,7 +27,8 @@
 //     yet (lib/helpers/rookiePool.ts, which the browser's pool is built with
 //     too). See lib/helpers/simRookies.ts. Until then every team took the best
 //     available off a Google Sheet's names (a 2026-only list, now gone).
-//     The in-app Simulator still gives every team the market's best available.
+//     The in-app Simulator splits the same way. A rookie FantasyCalc hasn't
+//     valued yet is worth his consensus place's pick value until it does.
 //
 // Auth + idempotency mirror app/api/cron/league-transactions:
 //   - Authorization: Bearer ${CRON_SECRET}
@@ -76,8 +77,9 @@ import {
 import { projectRookiesByRoster, rookieDraftDone } from "../../../../lib/helpers/rookieProjection";
 import { rookieMarketPool, ROOKIE_ADP_QUERY } from "../../../../lib/helpers/rookiePool";
 import {
-  leagueRookieLists, ownerBoardRows, rosterOwnerUserId, type OwnerBoard,
+  consensusPlaceholder, leagueRookieLists, ownerBoardRows, rosterOwnerUserId, type OwnerBoard,
 } from "../../../../lib/helpers/simRookies";
+import { pickValueCurve } from "../../../../lib/helpers/leagueBoard";
 import {
   DRAFT_BOARD_COLUMNS, DRAFT_BOARD_POSITIONS, sortDraftBoard, type DraftBoardProspect,
 } from "../../../../lib/helpers/draftBoard";
@@ -717,6 +719,9 @@ export async function GET(req: NextRequest): Promise<Response> {
         // the market's best available (lib/helpers/simRookies.ts). Once the league has drafted
         // there's nothing to project, so no board or NFL season is read for it.
         const owners: { rosterId: number; rows: readonly DraftBoardProspect[] }[] = [];
+        // A rookie FantasyCalc hasn't valued yet: his consensus place's pick value, off the first
+        // owner's board and Pick Values in the league (the user's call, 2026-11-28).
+        let unvaluedRookieValue: ((r: RookieBoardPlayer) => number) | undefined;
         for (const roster of core.rosters) {
           const userId = rosterOwnerUserId(roster, userIdBySleeperId);
           if (!userId) continue;
@@ -724,6 +729,7 @@ export async function GET(req: NextRequest): Promise<Response> {
           if (!board?.prospects.length) continue;
           const lines = await seasonLinesOnce();
           owners.push({ rosterId: Number(roster.roster_id), rows: ownerBoardRows(board, league, lines, rookieClass, now) });
+          unvaluedRookieValue ??= consensusPlaceholder(board.prospects, pickValueCurve(board.pickValues, rookieClass));
         }
         // FC by Sleeper id for a linked prospect the market doesn't list: superflex, as the browser's player map.
         const lists = leagueRookieLists(rookies, owners, (id) => fc2qb?.bySleeperId[id]);
@@ -736,6 +742,7 @@ export async function GET(req: NextRequest): Promise<Response> {
           allPicks: core.allPicks,
           leagueAdjustedFcValues,
           ownPickLists: lists.ownPickLists,
+          unvaluedRookieValue,
         });
         if (projectedRookiesByRoster.size > 0) ownBoardTeams += lists.ownPickLists.size;
       }

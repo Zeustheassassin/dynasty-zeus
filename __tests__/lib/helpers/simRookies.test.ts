@@ -1,9 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { leagueRookieLists, ownerBoardRows, rosterOwnerUserId, type OwnerBoard } from "@/lib/helpers/simRookies";
+import {
+  consensusPlaceholder, consensusPlaces, leagueRookieLists, ownerBoardRows, rosterOwnerUserId, type OwnerBoard,
+} from "@/lib/helpers/simRookies";
 import { projectRookiesByRoster, rookieDraftDone } from "@/lib/helpers/rookieProjection";
 import { leagueFormat } from "@/lib/helpers/leagueFormat";
 import { homeFormat, leagueValues, usualFormatLeagues } from "@/lib/helpers/positionalValue";
-import { leagueBoardRows, pickValueCurve } from "@/lib/helpers/leagueBoard";
+import { curveValueAt, leagueBoardRows, pickValueCurve } from "@/lib/helpers/leagueBoard";
 import type { DraftBoardProspect } from "@/lib/helpers/draftBoard";
 import type { LinePos, SeasonLine } from "@/lib/helpers/nflSeasonLines";
 import type { AugmentedPick, RookieBoardPlayer, SleeperDraft, SleeperLeague, SleeperNFLState, SleeperRoster } from "@/lib/types";
@@ -174,5 +176,75 @@ describe("projectRookiesByRoster with own pick lists", () => {
       selectedLeague: LEAGUES[0], nflState: offseason, draftSettings: done, rosters,
       rookies: pool, allPicks: slots, leagueAdjustedFcValues: {},
     }).size).toBe(0);
+  });
+});
+
+// The user's call (2026-11-28): until FantasyCalc values a rookie, his place among the class's QB /
+// RB / WR / TE on the consensus board prices him at that pick (44th = 4.08); FantasyCalc's value
+// replaces it once he has one.
+describe("pricing a rookie FantasyCalc hasn't valued yet", () => {
+  // The user's 2027 curve shape: 48 slots priced, never rising.
+  const FOUR_ROUNDS = Object.fromEntries(Array.from({ length: 48 }, (_, i) => [
+    `2027-${Math.floor(i / 12) + 1}.${String((i % 12) + 1).padStart(2, "0")}`, Math.round(7900 * 0.95 ** i),
+  ]));
+  const curve = pickValueCurve(FOUR_ROUNDS, 2027)!;
+  const ranked = (id: string, rank: number | null, extra: Partial<DraftBoardProspect> = {}): DraftBoardProspect => ({
+    ...prospect(id, "WR", null, 1, 1), consensus_rank: rank, consensus_class: 2027, ...extra,
+  });
+
+  it("reads each pick's value by overall place: 1 = 1.01, 44 = 4.08, past the last priced pick at the last round's pace", () => {
+    expect(curveValueAt(curve, 1)).toBe(FOUR_ROUNDS["2027-1.01"]);
+    expect(curveValueAt(curve, 44)).toBe(FOUR_ROUNDS["2027-4.08"]);
+    expect(curveValueAt(curve, 48)).toBe(FOUR_ROUNDS["2027-4.12"]);
+    const pace = (FOUR_ROUNDS["2027-4.12"] / FOUR_ROUNDS["2027-3.12"]) ** (1 / 12);
+    expect(curveValueAt(curve, 50)).toBeCloseTo(FOUR_ROUNDS["2027-4.12"] * pace ** 2, 6);
+    expect(curveValueAt(curve, 50)).toBeLessThan(curveValueAt(curve, 49));
+    expect(curveValueAt(curve, 0)).toBe(0);
+  });
+
+  it("places a prospect among the class's skill players by consensus rank; NC, never checked or another class's upload has no place", () => {
+    const rows = [
+      ranked("C", 120), ranked("A", 3), ranked("NC", null), ranked("B", 57),
+      ranked("Old", 10, { consensus_class: 2026 }),
+    ];
+    expect([...consensusPlaces(rows)]).toEqual([["A", 1], ["B", 2], ["C", 3]]);
+  });
+
+  it("prices him at his place's pick by Sleeper id once linked, else by name; 0 off the board", () => {
+    // 43 skill players ranked ahead of "Forty Four" on the consensus board.
+    const rows = [
+      ...Array.from({ length: 43 }, (_, i) => ranked(`Ahead ${i + 1}`, i + 1)),
+      ranked("Forty Four", 44, { sleeper_id: "9044" }),
+      ranked("No Rank", null),
+    ];
+    const value = consensusPlaceholder(rows, curve);
+    expect(value({ player_id: "9044", name: "Sleeper Spelling" })).toBe(FOUR_ROUNDS["2027-4.08"]);
+    expect(value({ player_id: null, name: "Forty Four" })).toBe(FOUR_ROUNDS["2027-4.08"]);
+    expect(value({ player_id: null, name: "Ahead 1" })).toBe(FOUR_ROUNDS["2027-1.01"]);
+    expect(value({ player_id: null, name: "No Rank" })).toBe(0);
+    expect(value({ player_id: null, name: "Not On Board" })).toBe(0);
+    expect(consensusPlaceholder(rows, null)({ player_id: null, name: "Ahead 1" })).toBe(0);
+  });
+
+  it("in the mock draft the stand-in sets both his strength and the market's order, until FantasyCalc values him", () => {
+    const offseason = { season_type: "off", week: 0, season: "2027" } as unknown as SleeperNFLState;
+    const rosters = [1, 2].map((id) => ({ roster_id: id, owner_id: `s${id}`, players: [] }) as unknown as SleeperRoster);
+    const draft = { status: "pre_draft", settings: { rounds: 1 }, type: "snake" } as unknown as SleeperDraft;
+    const slots = [["1.01", 1], ["1.02", 2]].map(([slot, owner]) =>
+      ({ season: "2027", round: 1, roster_id: owner, owner_id: owner, previous_owner_id: owner, slot }) as unknown as AugmentedPick);
+    const board = [ranked("Top Guy", 1), ranked("Second Guy", 2)];
+    // Neither has a FantasyCalc value yet: the consensus order and the 1.01 / 1.02 values.
+    const pool = [rookie("Second Guy", 0), rookie("Top Guy", 0)];
+    const run = (p: RookieBoardPlayer[]) => projectRookiesByRoster({
+      selectedLeague: LEAGUES[0], nflState: offseason, draftSettings: draft, rosters,
+      rookies: p, allPicks: slots, leagueAdjustedFcValues: {}, unvaluedRookieValue: consensusPlaceholder(board, curve),
+    });
+    const m = run(pool);
+    expect(m.get(1)).toEqual([expect.objectContaining({ id: "rookie_topguy", score: FOUR_ROUNDS["2027-1.01"] / 425 })]);
+    expect(m.get(2)).toEqual([expect.objectContaining({ id: "rookie_secondguy", score: FOUR_ROUNDS["2027-1.02"] / 425 })]);
+    // Once FantasyCalc values Second Guy, his value replaces the stand-in.
+    const valued = run([rookie("Second Guy", 9000), rookie("Top Guy", 0)]);
+    expect(valued.get(1)).toEqual([expect.objectContaining({ id: "rookie_secondguy", score: 9000 / 425 })]);
+    expect(valued.get(2)).toEqual([expect.objectContaining({ id: "rookie_topguy", score: FOUR_ROUNDS["2027-1.01"] / 425 })]);
   });
 });
