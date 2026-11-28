@@ -119,11 +119,11 @@ describe("useLiveDraftLeagueOrder", () => {
     expect(h.enabled).toContain(true);
   });
 
-  it("reads Dynasty until the NFL draft is over, then Dynasty+ (from the Sunday the rookie drafts start)", () => {
+  it("reads Dynasty until the NFL draft is over, then Dynasty+ (draft Saturday, 6:00 pm Central)", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2027, 3, 24, 22, 0));
+    vi.setSystemTime(new Date(Date.UTC(2027, 3, 24, 22, 59)));
     expect(run("3", true).view.scoreName).toBe("Dynasty");
-    vi.setSystemTime(new Date(2027, 3, 25, 0, 1));
+    vi.setSystemTime(new Date(Date.UTC(2027, 3, 24, 23, 0)));
     const after = run("3", true);
     expect(after.view.scoreName).toBe("Dynasty+");
     expect(after.rows.map((p) => p.id)).toEqual(expectedGamma(plusOf).rows.map((p) => p.id));

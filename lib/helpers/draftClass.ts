@@ -91,11 +91,20 @@ export function nflDraftDay(year: number): Date {
 }
 
 /**
- * The class's NFL draft is over: from the Sunday after its first night (local
- * midnight), the day the rookie drafts start. The user realigns OVR by
- * Dynasty+ on the Saturday before.
+ * When the NFL draft's last round usually ends: the Saturday after its first
+ * night, 6:00 pm Central (the user, 2026-11-27). Central is on daylight time
+ * (UTC−5) every late April, so 23:00 UTC.
+ */
+export function nflDraftEnd(year: number): Date {
+  return new Date(Date.UTC(year, 3, nflDraftDay(year).getDate() + 2, 23, 0));
+}
+
+/**
+ * The class's NFL draft is over (nflDraftEnd), so the Draft Hub board's tiers
+ * and a league's order read Dynasty+ instead of Dynasty. The user loads and
+ * applies the last rounds that evening, before the rookie drafts start Sunday
+ * (until then a prospect not yet applied reads his projected Dynasty+).
  */
 export function nflDraftOver(year: number, now: Date): boolean {
-  const d = nflDraftDay(year);
-  return now.getTime() >= new Date(year, d.getMonth(), d.getDate() + 3).getTime();
+  return now.getTime() >= nflDraftEnd(year).getTime();
 }

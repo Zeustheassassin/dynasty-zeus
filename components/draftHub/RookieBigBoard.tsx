@@ -8,7 +8,6 @@ import { useValues } from "../../lib/ValuesContext";
 import { getFcValuesRaw } from "../../lib/fcValuesStore";
 import { useDraftBoardClass } from "../../hooks/useDraftBoardClass";
 import { SAMPLE_TIERS } from "../../lib/scouting/sampleTiers";
-import { classDraftedBy } from "../../lib/scouting/scoreLock";
 import { nflDraftOver } from "../../lib/helpers/draftClass";
 import {
   DRAFT_BOARD_COLUMNS, DRAFT_BOARD_POSITIONS, sortDraftBoard, nflDraftLabel, latestScoresSavedAt,
@@ -360,14 +359,15 @@ export default function RookieBigBoard({
   const viewValue = viewFormat ? pv.values?.byLeague.get(viewFormat.leagueId) ?? null : null;
   const boardClass = board?.year;
   const curve = useMemo(() => (boardClass != null ? pickValueCurve(pickFcValues, boardClass) : null), [pickFcValues, boardClass]);
-  // The score OVR follows: Dynasty until the class's NFL draft is over, Dynasty+ from the Sunday the rookie drafts start.
-  const orderPlus = useMemo(() => boardClass != null && nflDraftOver(boardClass, new Date()), [boardClass]);
-  const orderScoreName = orderPlus ? "Dynasty+" : "Dynasty";
+  // The score the tiers and a league's order read: Dynasty until the class's NFL draft is over
+  // (draft Saturday, 6:00 pm Central), Dynasty+ from then (nflDraftOver).
+  const plus = useMemo(() => boardClass != null && nflDraftOver(boardClass, new Date()), [boardClass]);
+  const scoreName = plus ? "Dynasty+" : "Dynasty";
   const leagueView = useMemo(
     () => (rows && viewValue && curve
-      ? leagueBoardRows(rows, (p) => tierScore(p, orderPlus), viewValue.mult, curve)
+      ? leagueBoardRows(rows, (p) => tierScore(p, plus), viewValue.mult, curve)
       : null),
-    [rows, viewValue, curve, orderPlus],
+    [rows, viewValue, curve, plus],
   );
   const ordered = leagueView?.rows ?? rows;
 
@@ -383,11 +383,8 @@ export default function RookieBigBoard({
   const savedAt = useMemo(() => latestScoresSavedAt(rows ?? []), [rows]);
   const unscored = useMemo(() => (rows ?? []).filter((p) => !p.board_scores).length, [rows]);
 
-  // Tiers off Dynasty until the class is drafted, Dynasty+ after (draftBoardTiers).
-  const boardYear = board?.year;
-  const drafted = useMemo(() => boardYear != null && classDraftedBy(boardYear, new Date()), [boardYear]);
-  const tiers = useMemo(() => draftBoardTiers(rows ?? [], drafted), [rows, drafted]);
-  const tierScoreName = drafted ? "Dynasty+" : "Dynasty";
+  // Tiers off the same score (draftBoardTiers).
+  const tiers = useMemo(() => draftBoardTiers(rows ?? [], plus), [rows, plus]);
 
   if (!supabaseUser) {
     return (
@@ -541,7 +538,7 @@ export default function RookieBigBoard({
           <h2 className="text-white font-semibold text-sm">{board.year} Rookie Class</h2>
           <p className="text-[11px] text-slate-500">
             {ranked} ranked · {board.rows.length - ranked} unranked · {leagueView && viewFormat
-              ? `${viewFormat.name}'s order: ${orderScoreName} + positional value`
+              ? `${viewFormat.name}'s order: ${scoreName} + positional value`
               : "order from Scouting → Big Board (OVR)"}
           </p>
         </div>
@@ -574,7 +571,7 @@ export default function RookieBigBoard({
           value={viewValue}
           curve={curve}
           rate={leagueView?.rate ?? null}
-          scoreName={orderScoreName}
+          scoreName={scoreName}
           seasons={pv.seasons}
           error={pv.error}
           onRetry={pv.retry}
@@ -640,7 +637,7 @@ export default function RookieBigBoard({
           ? `Scores from your last Big Board visit, ${new Date(savedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.`
           : "No saved scores yet."}
         {unscored > 0 && ` ${unscored} without scores: open Scouting → Big Board to save them.`}
-        {` Tiers step down ${TIER_STEP.toFixed(2)} of ${tierScoreName} from the top score; an empty step skips its tier.`}
+        {` Tiers step down ${TIER_STEP.toFixed(2)} of ${scoreName} from the top score; an empty step skips its tier.`}
       </p>
 
       {saveFailed && (
@@ -664,7 +661,7 @@ export default function RookieBigBoard({
         <span className="text-right" title={DYN_TOOLTIP}>Dyn</span>
         <span className="text-right" title={PLUS_TOOLTIP}>Dyn+</span>
         <span className="text-right" title={FC_TOOLTIP}>FC</span>
-        <span className="text-center" title={`Tier: ${TIER_STEP.toFixed(2)} brackets of ${tierScoreName}, T1 holding the class's top score. Filled automatically.`}>Tier</span>
+        <span className="text-center" title={`Tier: ${TIER_STEP.toFixed(2)} brackets of ${scoreName}, T1 holding the class's top score. Filled automatically.`}>Tier</span>
         <span aria-hidden="true" />
       </div>
 
@@ -718,7 +715,7 @@ export default function RookieBigBoard({
 
             <div className={`${grid} bg-slate-800/70 px-2 sm:px-3 py-1.5 mb-0.5 rounded-lg text-sm${taken ? " opacity-40" : ""}`}>
               {leagueView && viewFormat ? (
-                <LeaguePlaceCells lp={lp} title={lp ? leaguePlaceTitle(lp, p.position, orderScoreName, viewFormat.name) : undefined} />
+                <LeaguePlaceCells lp={lp} title={lp ? leaguePlaceTitle(lp, p.position, scoreName, viewFormat.name) : undefined} />
               ) : (
                 <span className="text-center text-xs font-mono text-slate-400">{p.overall_rank ?? "—"}</span>
               )}
@@ -747,8 +744,8 @@ export default function RookieBigBoard({
               </span>
               <span
                 title={myTier
-                  ? `Tier ${myTier.tier}: ${tierScoreName} ${tierRangeLabel(myTier)}`
-                  : drafted ? "No tier: Dynasty+ shows once his NFL draft round is set on the Scouting Big Board"
+                  ? `Tier ${myTier.tier}: ${scoreName} ${tierRangeLabel(myTier)}`
+                  : plus ? "No tier: Dynasty+ shows once his NFL draft round is set on the Scouting Big Board"
                   : "No tier: no Dynasty Score yet"}
                 className={`w-full text-center text-[10px] font-bold rounded px-0.5 py-0.5 border ${
                   myTier

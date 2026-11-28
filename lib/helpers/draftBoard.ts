@@ -147,9 +147,10 @@ export function fcValueFor(name: string, position: string, fc: ReadonlyMap<strin
 // even when nobody is in it, so an empty bracket skips its number. A bracket
 // holds its lower edge (+2.00 is in +2.00 to +2.25), and a score is read at
 // the board's two decimals, so the tier always matches the number on the row.
-// The score is Dynasty until the class is drafted (scoreLock.ts
-// classDraftedBy, May 1 of the draft year) and Dynasty+ after; a prospect
-// without that score has no tier.
+// The score is Dynasty until the class's NFL draft is over (draftClass.ts
+// nflDraftOver: draft Saturday, 6:00 pm Central, the user's call 2026-11-27;
+// it was May 1 before) and Dynasty+ from then, the same switch as a league's
+// order; a prospect without that score has no tier.
 
 export const TIER_STEP = 0.25;
 
@@ -160,7 +161,7 @@ export interface DraftBoardTier {
   high: number;
 }
 
-/** The saved score the tiers read: Dynasty+ once the class is drafted, else Dynasty. */
+/** The saved score the tiers (and a league's order) read: Dynasty+ once the class's NFL draft is over (`drafted`), else Dynasty. */
 export function tierScore(p: Pick<DraftBoardProspect, "board_scores">, drafted: boolean): number | null {
   const v = drafted ? p.board_scores?.plus : p.board_scores?.dynasty;
   return v != null && Number.isFinite(v) ? v : null;

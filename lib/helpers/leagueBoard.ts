@@ -12,8 +12,9 @@
 //   - The order rests on the score's gaps, not the slots: OVR 8 and 9 can be
 //     0.01 apart or 0.5 apart, and a multiplier should cross a small gap but
 //     not a tier break.
-//   - The score is Dynasty until the class's NFL draft is over, then Dynasty+
-//     (the score OVR follows then; the user realigns by it on draft Saturday).
+//   - The score is Dynasty until the class's NFL draft is over (draft
+//     Saturday, 6:00 pm Central: draftClass.ts nflDraftOver), then Dynasty+
+//     (the score OVR follows then; the user realigns by it that night).
 //   - The exchange rate comes from their own Pick Values for the class: ln of
 //     the pick value at OVR place k against the score at place k, over the
 //     priced places (2027: +1.00 Dynasty ≈ ×2.65, R² 0.97). A multiplier m is

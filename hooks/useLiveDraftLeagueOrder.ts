@@ -73,7 +73,7 @@ export function useLiveDraftLeagueOrder(
   // Every row is the board's class (useDraftBoardProspects loads one class).
   const classYear = prospects.length ? prospects[0].draft_class_year : null;
   const curve = useMemo(() => (classYear != null ? pickValueCurve(pickValues, classYear) : null), [pickValues, classYear]);
-  // Dynasty until the class's NFL draft is over, Dynasty+ from the Sunday the rookie drafts start.
+  // Dynasty until the class's NFL draft is over (draft Saturday, 6:00 pm Central), Dynasty+ from then.
   const plus = useMemo(() => classYear != null && nflDraftOver(classYear, new Date()), [classYear]);
 
   const ordered = useMemo(() => {

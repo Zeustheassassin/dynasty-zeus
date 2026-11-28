@@ -234,7 +234,7 @@ function datedSpecs(year: number): DatedSpec[] {
       // last round and the first rookie drafts.
       key: "draft_realign", cycle: `${year}`,
       title: "Draft Saturday: realign by Dynasty+",
-      detail: `Once the last round's picks are applied (Post-Draft tab → Load ${year} draft results → Apply all): Big Board → All tab → Realign ranks → By Dynasty+ for the ${year} class, then move anyone by hand. Rookie drafts start Sunday, and the Draft Hub board follows OVR.`,
+      detail: `Once the last round's picks are applied (Post-Draft tab → Load ${year} draft results → Apply all): Big Board → All tab → Realign ranks → By Dynasty+ for the ${year} class, then move anyone by hand. From 6:00 pm Central the Draft Hub board's tiers and league orders read Dynasty+. Rookie drafts start Sunday, and the Draft Hub board follows OVR.`,
       start: new Date(draft.getTime() + 2 * DAY),
     },
     {
