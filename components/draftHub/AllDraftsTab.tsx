@@ -1,0 +1,332 @@
+"use client";
+// Draft Hub → All My Drafts (stage 5 of the 2026-11-27 positional value plan).
+// The user (H-2, 11/27): about 36 rookie drafts, all slow, many at once; one
+// list for draft week. Each of the user's rookie drafts in the leagues the app
+// lists: where it stands, who's on the clock and for how long, the user's own
+// picks left, and the first three on their board in that league's order (the
+// Rookie Big Board's "Order for" order) not drafted there yet.
+//
+// Sleeper: hooks/useMyDrafts.ts, 1 call every 2 minutes for every draft's status plus
+// each draft with a new pick (lib/helpers/myDrafts.ts does the pick order).
+// Team names and rosters come from the League Overview the app already loads.
+// Off in Weeks 1–17 like the Live Draft Board: no Sleeper calls then.
+
+import { useMemo } from "react";
+import { usePlayers } from "../../lib/PlayersContext";
+import { useValues } from "../../lib/ValuesContext";
+import { CURRENT_YEAR, FANTASY_CHAMPIONSHIP_WEEK, isDraftBoardDormant } from "../../lib/helpers/season";
+import type { LeagueOverviewEntry, SleeperLeague, SleeperNFLState, SleeperUser } from "../../lib/types";
+import {
+  bestAvailable, clockText, myDraftRow, sleeperDraftUrl, sortMyDrafts, type MyDraftGroup, type MyDraftRow,
+} from "../../lib/helpers/myDrafts";
+import { tierScore, type DraftBoardProspect } from "../../lib/helpers/draftBoard";
+import { nflDraftOver } from "../../lib/helpers/draftClass";
+import { leagueBoardRows, pickValueCurve } from "../../lib/helpers/leagueBoard";
+import { useLeaguePositionalValues } from "../../hooks/useLeaguePositionalValues";
+import { MY_DRAFTS_POLL_MS, useMyDrafts } from "../../hooks/useMyDrafts";
+import { posColor } from "./shared";
+
+interface Props {
+  user: SleeperUser | null;
+  leagues: readonly SleeperLeague[];
+  /** The League Overview's per-league data: rosters and team names. */
+  leagueOverviewData: Readonly<Record<string, LeagueOverviewEntry>>;
+  /** The user's draft board (Scouting prospects in OVR order), as the Live Draft Board gets it. */
+  prospects: readonly DraftBoardProspect[];
+  nflState: SleeperNFLState | null;
+  /** Opens that league's draft on the Live Draft Board. */
+  onOpenLiveDraft: (leagueId: string) => void;
+}
+
+const BEST_COUNT = 3;
+
+const GROUPS: { key: MyDraftGroup; title: string }[] = [
+  { key: "clock", title: "You're on the clock" },
+  { key: "drafting", title: "Drafting" },
+  { key: "pre", title: "Not started" },
+  { key: "done", title: "Done" },
+];
+
+const ordinalRound = (r: number) => `R${r}`;
+
+/** "30 seconds", "minute", "2 minutes". */
+const pollText = (ms: number) =>
+  ms < 60_000 ? `${Math.round(ms / 1000)} seconds` : ms === 60_000 ? "minute" : `${Math.round(ms / 60_000)} minutes`;
+
+/** "R1 ×2 · R3" from per-round counts; "No picks" when there are none. */
+function roundCountsText(counts: readonly number[]): string {
+  const parts = counts.flatMap((n, i) => (n > 0 ? [`${ordinalRound(i + 1)}${n > 1 ? ` ×${n}` : ""}`] : []));
+  return parts.length ? parts.join(" · ") : "No picks";
+}
+
+const timeFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const clockFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+
+/** Where the draft stands, one line. */
+function standing(r: MyDraftRow, now: number): string {
+  if (r.group === "done") return `Done · ${r.made} picks`;
+  if (r.status === "pre_draft") {
+    if (!r.startTime) return "No start time set";
+    return r.startTime > now ? `Starts ${timeFmt.format(r.startTime)}` : `Was set to start ${timeFmt.format(r.startTime)}`;
+  }
+  const at = r.current ? `pick ${r.current.slot}` : "the next pick";
+  return `${r.status === "paused" ? "Paused at" : "On"} ${at} · ${r.made} of ${r.total} made`;
+}
+
+/** Who's on the clock and for how long; who's up when paused or before the draft. */
+function clockLine(r: MyDraftRow, now: number): { text: string; tone: string } {
+  if (r.group === "done") return { text: "—", tone: "text-slate-600" };
+  if (r.auction) return { text: "Auction: no pick order", tone: "text-slate-500" };
+  if (!r.current || !r.currentTeam) {
+    return { text: r.status === "pre_draft" ? "Order not set yet" : "Order unknown", tone: "text-slate-500" };
+  }
+  const you = r.currentTeam === "You";
+  if (r.status === "pre_draft") return { text: `${r.currentTeam} pick${you ? "" : "s"} first`, tone: you ? "text-emerald-300" : "text-slate-300" };
+  if (r.status === "paused") return { text: `Paused · ${you ? "you're" : `${r.currentTeam} is`} up`, tone: "text-amber-300" };
+  const clock = r.pickTimerS ? ` (${clockText(r.pickTimerS * 1000)} clock)` : "";
+  const since = r.onClockSince ? ` · ${clockText(now - r.onClockSince)}${clock}` : "";
+  return { text: `${you ? "You" : r.currentTeam}${since}`, tone: you ? "text-emerald-300 font-semibold" : "text-slate-300" };
+}
+
+/** The user's own picks: the next one and how far off, then the rest; per round before the order is set. */
+function myPicksLine(r: MyDraftRow): { main: string; rest: string | null } {
+  if (r.group === "done") return { main: "—", rest: null };
+  if (r.mine.length) {
+    const [next, ...rest] = r.mine;
+    const when = r.myNextIn === 0 ? "now" : `in ${r.myNextIn} pick${r.myNextIn === 1 ? "" : "s"}`;
+    const lead = r.status === "pre_draft" ? `First: ${next.slot}` : `Next: ${next.slot} · ${when}`;
+    return { main: lead, rest: rest.length ? `then ${rest.map((p) => p.slot).join(", ")}` : null };
+  }
+  if (r.status === "pre_draft" && !r.orderKnown && r.myRoundCounts.length) {
+    return { main: roundCountsText(r.myRoundCounts), rest: "slots once the order is set" };
+  }
+  return { main: r.myRoundCounts.length || r.orderKnown ? "No picks left" : "—", rest: null };
+}
+
+function DraftRow({
+  row, now, best, bestInLeague, onOpen,
+}: {
+  row: MyDraftRow;
+  now: number;
+  best: DraftBoardProspect[];
+  bestInLeague: boolean;
+  onOpen: () => void;
+}) {
+  const clock = clockLine(row, now);
+  const mine = myPicksLine(row);
+  // Shown in every unfinished draft, a pick of the user's or not: with none left it says whether a
+  // pick is worth trading for (the user, 2026-11-28).
+  const showBest = row.group !== "done";
+  const border = row.group === "clock" ? "border-emerald-600/70 bg-emerald-950/20" : "border-slate-800 bg-slate-900";
+  return (
+    <li className={`rounded-xl border px-4 py-3 ${border} ${row.group === "done" ? "opacity-70" : ""}`}>
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(11rem,1.3fr)_minmax(9rem,1fr)_minmax(9rem,1fr)_minmax(12rem,1.4fr)] md:gap-4">
+        <div className="min-w-0">
+          <button
+            onClick={onOpen}
+            className="block max-w-full truncate text-left text-sm font-semibold text-blue-300 hover:text-blue-200"
+            title={`Open ${row.leagueName}'s draft on the Live Draft Board`}
+          >
+            {row.leagueName}
+          </button>
+          <div className="text-xs text-slate-400">{standing(row, now)}</div>
+          <a
+            href={sleeperDraftUrl(row.draftId)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[11px] text-slate-500 hover:text-slate-300"
+          >
+            Open in Sleeper ↗
+          </a>
+        </div>
+        <div className="min-w-0">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 md:hidden">On the clock</div>
+          <div className={`text-sm ${clock.tone}`}>{clock.text}</div>
+        </div>
+        <div className="min-w-0">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 md:hidden">Your picks</div>
+          <div className={`text-sm ${row.myNextIn === 0 && row.status === "drafting" ? "text-emerald-300 font-semibold" : "text-slate-200"}`}>{mine.main}</div>
+          {mine.rest && <div className="text-xs text-slate-500">{mine.rest}</div>}
+        </div>
+        <div className="min-w-0">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 md:hidden">
+            Best on your board here{bestInLeague ? "" : " (OVR)"}
+          </div>
+          {!showBest ? (
+            <div className="text-sm text-slate-600">—</div>
+          ) : best.length === 0 ? (
+            <div className="text-sm text-slate-500">Everyone on your board is gone</div>
+          ) : (
+            <ol className="space-y-0.5">
+              {best.map((p, i) => (
+                <li key={p.id} className="flex items-baseline gap-1.5 text-sm">
+                  <span className="w-3 shrink-0 text-right text-[10px] tabular-nums text-slate-500">{i + 1}</span>
+                  <span className="truncate text-white">{p.name}</span>
+                  <span className={`shrink-0 text-[10px] ${posColor[p.position] || "text-slate-400"}`}>{p.position}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospects, nflState, onOpenLiveDraft }: Props) {
+  const players = usePlayers();
+  const { pickFcValues } = useValues();
+  const dormant = isDraftBoardDormant(nflState);
+  const enabled = nflState != null && !dormant && !!user;
+  // The leagues the app lists are one season's; their drafts are that season's.
+  const season = leagues.find((l) => l.season)?.season ?? CURRENT_YEAR;
+  const { check, error, refreshing, refresh } = useMyDrafts(user?.user_id ?? null, season, leagues, enabled);
+  const drafts = check?.drafts;
+  const pv = useLeaguePositionalValues(leagues, enabled && !!drafts?.length);
+
+  const rows = useMemo(() => {
+    if (!check || !user) return [];
+    const index = new Map(leagues.map((l, i) => [l.league_id, i]));
+    const built = check.drafts.map((d) => {
+      const ov = leagueOverviewData[d.league_id];
+      const entry = check.entries.get(d.draft_id);
+      return myDraftRow({
+        draft: d,
+        leagueName: leagues.find((l) => l.league_id === d.league_id)?.name ?? ov?.league.name ?? "League",
+        userId: user.user_id,
+        rosters: ov?.rosters ?? [],
+        userMap: ov?.userMap ?? {},
+        tradedPicks: entry?.tradedPicks ?? ov?.tradedPicks ?? [],
+        picks: entry?.picks ?? [],
+        fullNameOf: (id) => players[id]?.full_name,
+      });
+    });
+    return sortMyDrafts(built, (id) => index.get(id) ?? Number.MAX_SAFE_INTEGER);
+  }, [check, user, leagues, leagueOverviewData, players]);
+
+  // Each league's order of the board, as Rookie Big Board → Order for shows it; OVR until it can be read.
+  const classYear = prospects.length ? prospects[0].draft_class_year : null;
+  const curve = useMemo(() => (classYear != null ? pickValueCurve(pickFcValues, classYear) : null), [pickFcValues, classYear]);
+  const plus = useMemo(() => classYear != null && nflDraftOver(classYear, new Date()), [classYear]);
+  const boards = useMemo(() => {
+    const out = new Map<string, { rows: readonly DraftBoardProspect[]; inLeague: boolean }>();
+    for (const id of new Set(rows.map((r) => r.leagueId))) {
+      const value = pv.values?.byLeague.get(id);
+      const lb = value && curve ? leagueBoardRows(prospects, (p) => tierScore(p, plus), value.mult, curve) : null;
+      out.set(id, lb ? { rows: lb.rows, inLeague: true } : { rows: prospects, inLeague: false });
+    }
+    return out;
+  }, [rows, pv.values, curve, prospects, plus]);
+
+  if (dormant) {
+    return (
+      <div role="status" className="max-w-xl mx-auto mt-8 rounded-xl border border-slate-700 bg-slate-800/50 p-6 text-center">
+        <div className="text-sm font-semibold text-slate-200">Rookie drafts are done for the season</div>
+        <p className="mt-2 text-xs text-slate-400">
+          All My Drafts is off through Week {FANTASY_CHAMPIONSHIP_WEEK}, like the Live Draft Board, and comes back after it
+          for next year&apos;s drafts. Past drafts are under Draft History.
+        </p>
+      </div>
+    );
+  }
+  if (!user) return <div className="text-sm text-slate-400">Connect your Sleeper account to see your drafts.</div>;
+
+  const now = check?.checkedAt ?? 0;
+  const counts = Object.fromEntries(GROUPS.map((g) => [g.key, rows.filter((r) => r.group === g.key).length])) as Record<MyDraftGroup, number>;
+  const anyOvr = rows.some((r) => r.group !== "done" && !boards.get(r.leagueId)?.inLeague);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold">All My Drafts</h2>
+          <p className="text-sm text-slate-400">
+            Your {season} rookie drafts on Sleeper.{" "}
+            {check && rows.length > 0 && (
+              <span className="text-slate-300">
+                {GROUPS.filter((g) => counts[g.key]).map((g) => `${g.key === "clock" ? "On the clock" : g.title} ${counts[g.key]}`).join(" · ")}.
+              </span>
+            )}
+          </p>
+          <p className="text-xs text-slate-500">
+            {check ? `Checked ${clockFmt.format(check.checkedAt)}. ` : ""}
+            Checks again every {pollText(MY_DRAFTS_POLL_MS)} while this tab is open: one Sleeper call for every draft,
+            plus each draft with a new pick. Best on your board = the first {BEST_COUNT} not drafted there yet, in that
+            league&apos;s order (Rookie Big Board → Order for){anyOvr ? "; OVR where that can't be read yet" : ""}.
+          </p>
+        </div>
+        <button
+          onClick={refresh}
+          disabled={refreshing || !check}
+          className="shrink-0 rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50"
+          title="Read every unfinished draft again, straight from Sleeper (picks traded since the last pick show up then)"
+        >
+          {refreshing ? "Refreshing…" : "↻ Refresh"}
+        </button>
+      </div>
+
+      {error && (
+        <div role="alert" className="rounded-lg border border-rose-800/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-200">
+          {error} {check ? "Showing the last check; " : ""}trying again in {pollText(MY_DRAFTS_POLL_MS)}.
+        </div>
+      )}
+      {check && check.failed.length > 0 && (
+        <div className="rounded-lg border border-amber-800/60 bg-amber-950/20 px-3 py-2 text-xs text-amber-200">
+          {check.failed.length} draft{check.failed.length === 1 ? "" : "s"} couldn&apos;t be read this time; trying again next check.
+        </div>
+      )}
+
+      {!check && !error && <div className="text-sm text-slate-400">Checking your drafts…</div>}
+      {check && rows.length === 0 && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 text-sm text-slate-400">
+          No rookie drafts in your {season} leagues yet. A league&apos;s rookie draft shows up here once the league has
+          renewed for {season} and its commissioner has set the draft up on Sleeper.
+        </div>
+      )}
+
+      {GROUPS.map(({ key, title }) => {
+        const group = rows.filter((r) => r.group === key);
+        if (!group.length) return null;
+        const list = (
+          <ul className="space-y-2">
+            {group.map((r) => {
+              const board = boards.get(r.leagueId);
+              return (
+                <DraftRow
+                  key={r.draftId}
+                  row={r}
+                  now={now}
+                  best={board ? bestAvailable(board.rows, r.drafted, BEST_COUNT) : []}
+                  bestInLeague={!!board?.inLeague}
+                  onOpen={() => onOpenLiveDraft(r.leagueId)}
+                />
+              );
+            })}
+          </ul>
+        );
+        return (
+          <section key={key} aria-label={title}>
+            {key === "done" ? (
+              <details>
+                <summary className="cursor-pointer text-xs font-bold uppercase tracking-wider text-slate-500">
+                  {title} ({group.length})
+                </summary>
+                <div className="mt-2">{list}</div>
+              </details>
+            ) : (
+              <>
+                <h3 className={`mb-2 text-xs font-bold uppercase tracking-wider ${key === "clock" ? "text-emerald-300" : "text-slate-500"}`}>
+                  {title} ({group.length})
+                </h3>
+                <div className="mb-1 hidden grid-cols-[minmax(11rem,1.3fr)_minmax(9rem,1fr)_minmax(9rem,1fr)_minmax(12rem,1.4fr)] gap-4 px-4 text-[10px] font-bold uppercase tracking-wider text-slate-600 md:grid">
+                  <span>League</span><span>On the clock</span><span>Your picks</span><span>Best on your board here</span>
+                </div>
+                {list}
+              </>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}

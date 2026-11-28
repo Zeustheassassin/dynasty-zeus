@@ -262,7 +262,7 @@ async function getLeagueDrafts(leagueId: string, bypass?: boolean): Promise<Slee
 /**
  * Fetch all picks made in a draft.
  * Pass `bypassCache: true` for an in-progress draft so picks always
- * come from the network (server cache is still 60s, which is acceptable).
+ * come from Sleeper (the server's 60s copy is skipped too since 2026-11-28).
  */
 async function getDraftPicks(
   draftId: string,
@@ -277,6 +277,32 @@ async function getDraftPicks(
   } catch {
     return [];
   }
+}
+
+/**
+ * Every draft a user is in for one season (All My Drafts), straight from Sleeper (`?bypass=1`):
+ * status, last pick time, order and settings for each. Not kept in the browser: the tab asks every
+ * 2 minutes and wants Sleeper's answer each time. Throws on failure, so a failed check can't read as
+ * "no drafts".
+ */
+async function getUserDrafts(userId: string, season: string): Promise<SleeperDraft[]> {
+  return fetchJson<SleeperDraft[]>(
+    appendBypassParam(`${PROXY_BASE}/user-drafts/${encodeURIComponent(userId)}/${encodeURIComponent(season)}`),
+    { queue: sleeperRequestQueue },
+  );
+}
+
+/**
+ * A draft's picks straight from Sleeper (`?bypass=1`), not kept in the browser: All My Drafts holds
+ * them itself against the draft's last pick time and asks again only when that moves (36 drafts'
+ * picks in localStorage would be ~700 KB of copies nobody reads). Throws on failure, unlike
+ * getDraftPicks, so a failed fetch is retried instead of held as "no picks".
+ */
+async function getDraftPicksFresh(draftId: string): Promise<SleeperDraftPick[]> {
+  return fetchJson<SleeperDraftPick[]>(
+    appendBypassParam(`${PROXY_BASE}/draft/${encodeURIComponent(draftId)}/picks`),
+    { queue: sleeperRequestQueue },
+  );
 }
 
 // ===========================================================================
@@ -330,5 +356,7 @@ export const sleeperApi = {
   getLeagueTradedPicks,
   getLeagueDrafts,
   getDraftPicks,
+  getUserDrafts,
+  getDraftPicksFresh,
   getRookieBoardADP,
 } as const;

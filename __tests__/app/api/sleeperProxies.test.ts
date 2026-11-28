@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 import * as C from "@/lib/constants";
 
-// Characterization of the 10 /api/sleeper/* proxy routes, written BEFORE they are collapsed
+// Characterization of the /api/sleeper/* proxy routes (10, then user-drafts 2026-11-28), written BEFORE they are collapsed
 // into a shared helper (audit Batch 6). Pins per-route: param validation, upstream URL,
 // revalidate window, ?bypass behavior, and 502 shape. The rate limit is one shared Sleeper
 // bucket for every route since 10/10 (Sleeper call-budget Stage 3), and Sleeper's own 429
@@ -47,7 +47,8 @@ const specs: Spec[] = [
   {
     name: "draft picks", params: { draftId: "999" },
     load: () => import("@/app/api/sleeper/draft/[draftId]/picks/route"),
-    upstream: `${B}/draft/999/picks`, revalidate: C.SLEEPER_DRAFT_PICKS_REVALIDATE_S, bypass: false, errorBody: FAIL,
+    // ?bypass=1 since 2026-11-28: All My Drafts fetches a draft whose last pick moved straight from Sleeper.
+    upstream: `${B}/draft/999/picks`, revalidate: C.SLEEPER_DRAFT_PICKS_REVALIDATE_S, bypass: true, errorBody: FAIL,
     badParams: BAD_ID.map((draftId) => ({ draftId })),
   },
   {
@@ -106,6 +107,16 @@ const specs: Spec[] = [
     badParams: [
       ...BAD_ID.map((userId) => ({ userId, year: "2026" })),
       ...["26", "20260", "abcd", ""].map((year) => ({ userId: "456", year })),
+    ],
+  },
+  {
+    // All My Drafts (2026-11-28): every draft the user is in for a season, in one call.
+    name: "user drafts", params: { userId: "456", season: "2027" },
+    load: () => import("@/app/api/sleeper/user-drafts/[userId]/[season]/route"),
+    upstream: `${B}/user/456/drafts/nfl/2027`, revalidate: C.SLEEPER_USER_DRAFTS_REVALIDATE_S, bypass: true, errorBody: FAIL,
+    badParams: [
+      ...BAD_ID.map((userId) => ({ userId, season: "2027" })),
+      ...["27", "20270", "abcd", ""].map((season) => ({ userId: "456", season })),
     ],
   },
   {

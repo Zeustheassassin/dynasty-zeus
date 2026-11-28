@@ -12,7 +12,9 @@ export async function GET(
     req,
     logNamespace: 'api/sleeper/draft/picks',
     revalidate: SLEEPER_DRAFT_PICKS_REVALIDATE_S,
-    supportsBypass: false,
+    // ?bypass=1 since 2026-11-28 (All My Drafts): a draft whose last pick time moved is fetched
+    // once, straight from Sleeper, so a 60s-old cached copy can't stand in for it.
+    supportsBypass: true,
     resolve: async () => {
       const { draftId } = await ctx.params;
       if (!SLEEPER_ID_RE.test(draftId)) {

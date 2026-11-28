@@ -132,8 +132,10 @@ export const ALERTS_HUB_MOVE_LIMIT = 200;
 export const SLEEPER_LEAGUE_TRADED_PICKS_REVALIDATE_S = 1800;
 /** drafts associated with a league */
 export const SLEEPER_LEAGUE_DRAFTS_REVALIDATE_S = 3600;
-/** picks made in a draft — live drafts bypass cache client-side */
+/** picks made in a draft — live drafts bypass both caches (?bypass=1) */
 export const SLEEPER_DRAFT_PICKS_REVALIDATE_S = 60;
+/** every draft a user is in for a season (All My Drafts) — its 2-minute check bypasses this */
+export const SLEEPER_USER_DRAFTS_REVALIDATE_S = 60;
 /** league users (display names) — rarely change */
 export const SLEEPER_LEAGUE_USERS_REVALIDATE_S = 1800;
 /** single-league info (settings, previous_league_id) — only changes at season rollover */

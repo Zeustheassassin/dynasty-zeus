@@ -3508,6 +3508,15 @@ const onNavigateToLeague = useCallback((leagueId: string) => {
   }
 }, [loadRoster, setLeagueHubTab, setMainTab]);
 
+// All My Drafts (Draft Hub): a draft's league becomes the selected league and its draft opens on
+// the Live Draft Board, which follows the selected league's draft.
+const onOpenLiveDraft = useCallback((leagueId: string) => {
+  const league = leaguesRef2.current.find((l) => l.league_id === leagueId);
+  if (!league) return;
+  loadRoster(league);
+  setDraftHubSection("BOARD");
+}, [loadRoster, setDraftHubSection]);
+
 // Dashboard stat-tile navigation — each jumps into an existing hub/tab
 // rather than introducing a new nav destination.
 const onOpenRosterOverview = useCallback(() => {
@@ -3828,6 +3837,8 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     boardRookies,
     myPickList,
     liveDraftOrderView,
+    draftBoardProspects,
+    onOpenLiveDraft,
     tradeHubSection,
     calcOpponentRosterId,
     selectedLeagueDraftHasOccurred,

@@ -6,7 +6,7 @@ import { isDraftBoardDormant } from "../lib/helpers";
 import PickValuesTab from "./draft/PickValuesTab";
 import type {
   SleeperLeague, SleeperUser, SleeperDraft, SleeperDraftPick, SleeperNFLState,
-  AugmentedPick, RookieBoardPlayer, PredictedPick, DraftPoolRanks,
+  AugmentedPick, RookieBoardPlayer, PredictedPick, DraftPoolRanks, LeagueOverviewEntry,
 } from "../lib/types";
 import DraftHistory from "./draftHub/DraftHistory";
 import LiveDraftBoard from "./draftHub/LiveDraftBoard";
@@ -14,7 +14,9 @@ import RookieBigBoard from "./draftHub/RookieBigBoard";
 import HistoricalBigBoards from "./draftHub/HistoricalBigBoards";
 import HistoricalLeagueDrafts from "./draftHub/HistoricalLeagueDrafts";
 import LeagueFormatsTab from "./draftHub/LeagueFormatsTab";
+import AllDraftsTab from "./draftHub/AllDraftsTab";
 import type { LiveDraftOrderView } from "../hooks/useLiveDraftLeagueOrder";
+import type { DraftBoardProspect } from "../lib/helpers/draftBoard";
 
 type HistoricalView = "BIG_BOARDS" | "LEAGUE_DRAFTS";
 
@@ -45,7 +47,7 @@ function HistoricalSection() {
 // HISTORICAL_BOARDS + HISTORICAL_LEAGUE_DRAFTS were merged into one "HISTORICAL"
 // section with an in-page type toggle (Phase B4/R4) — HISTORY (this league's own
 // past drafts, DraftHistory.tsx) is a separate, unrelated tab and is untouched.
-type DraftSection = "BOARD" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS";
+type DraftSection = "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS";
 
 interface DraftHubProps {
   draftHubSection: DraftSection;
@@ -86,6 +88,12 @@ interface DraftHubProps {
   nflState: SleeperNFLState | null;
   /** Opens Scouting, where the Rookie Big Board's prospects and order come from. */
   onOpenScouting: () => void;
+  /** All My Drafts: every league's rosters and team names (the League Overview). */
+  leagueOverviewData: Record<string, LeagueOverviewEntry>;
+  /** All My Drafts: the user's draft board (Scouting prospects in OVR order). */
+  draftBoardProspects: DraftBoardProspect[];
+  /** All My Drafts: open one league's draft on the Live Draft Board. */
+  onOpenLiveDraft: (leagueId: string) => void;
 }
 
 // ── Component ──────────────────────────────────────────────────────────────
@@ -102,6 +110,7 @@ function DraftHub({
   loadingDraftRefresh,
   leagues,
   nflState, onOpenScouting,
+  leagueOverviewData, draftBoardProspects, onOpenLiveDraft,
 }: DraftHubProps) {
   const { rosters } = useLeague();
   const { pickFcValues, marketPickFcValues, pickValueOverrides, savePickValueOverrides } = useValues();
@@ -113,6 +122,7 @@ function DraftHub({
 
   const TABS: { key: DraftSection; label: string }[] = [
     { key: "BOARD",       label: "Live Draft Board" },
+    { key: "ALL_DRAFTS",  label: "All My Drafts" },
     { key: "BIG_BOARD",   label: "Rookie Big Board" },
     { key: "PICK_VALUES", label: "Pick Values" },
     { key: "HISTORY",     label: "Draft History" },
@@ -168,6 +178,20 @@ function DraftHub({
           loadDraftScout={loadDraftScout}
           loadingDraftRefresh={loadingDraftRefresh}
           dormant={isDraftBoardDormant(nflState)}
+        />
+      )}
+
+      {/* ══════════════════════════════════════════════════════
+          ALL MY DRAFTS (stage 5 of the 2026-11-27 positional value plan)
+         ══════════════════════════════════════════════════════ */}
+      {draftHubSection === "ALL_DRAFTS" && (
+        <AllDraftsTab
+          user={user}
+          leagues={leagues}
+          leagueOverviewData={leagueOverviewData}
+          prospects={draftBoardProspects}
+          nflState={nflState}
+          onOpenLiveDraft={onOpenLiveDraft}
         />
       )}
 

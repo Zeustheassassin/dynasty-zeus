@@ -40,6 +40,7 @@ import type { ExposureData } from "../../hooks/useUserExposure";
 import type { DraftScoutLeague } from "../../hooks/useDraftScout";
 import type { LoadLeagueOverviewOpts } from "../../hooks/useLeagueOverview";
 import type { LiveDraftOrderView } from "../../hooks/useLiveDraftLeagueOrder";
+import type { DraftBoardProspect } from "../../lib/helpers/draftBoard";
 import type { MgmtHubTab } from "../../hooks/useManagementState";
 import type { StandingRow, AnnotatedTransaction } from "../../components/LeagueHub/leagueHubTypes";
 import type { ShareEntry } from "../../components/DataHub/dataHubTypes";
@@ -244,8 +245,8 @@ interface HubRouterProps {
   saveSnapshotNow: () => Promise<void>;
 
   // Draft Hub
-  draftHubSection: "BOARD" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS";
-  setDraftHubSection: (s: "BOARD" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS") => void;
+  draftHubSection: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS";
+  setDraftHubSection: (s: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS") => void;
   myDraftSlotPicks: Record<string, string>;
   setMyDraftSlotPicks: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   draftSlotEditing: string | null;
@@ -260,6 +261,10 @@ interface HubRouterProps {
   topAvailableRookies: RookieBoardPlayer[];
   boardRookies: RookieBoardPlayer[];
   myPickList: RookieBoardPlayer[];
+  /** The user's draft board (Scouting prospects in OVR order): All My Drafts orders it per league. */
+  draftBoardProspects: DraftBoardProspect[];
+  /** All My Drafts: open one league's draft on the Live Draft Board. */
+  onOpenLiveDraft: (leagueId: string) => void;
   /** The order the live draft's board is in: the drafting league's view, or OVR until it loads. */
   liveDraftOrderView: LiveDraftOrderView;
 
@@ -381,7 +386,7 @@ export function HubRouter({
   draftHubSection, setDraftHubSection, myDraftSlotPicks, setMyDraftSlotPicks,
   draftSlotEditing, setDraftSlotEditing, draftSlotSearchQuery, setDraftSlotSearchQuery,
   draftSettings, draftPicks, draftOrder, predictedDraftPicks, draftPoolRanks,
-  topAvailableRookies, boardRookies, myPickList, liveDraftOrderView,
+  topAvailableRookies, boardRookies, myPickList, liveDraftOrderView, draftBoardProspects, onOpenLiveDraft,
   tradeHubSection, calcOpponentRosterId,
   selectedLeagueDraftHasOccurred,
   leaguePlayerTags, handleSetAssetDisposition,
@@ -701,6 +706,9 @@ export function HubRouter({
     leagues={leagues}
     nflState={nflState}
     onOpenScouting={openScoutingHub}
+    leagueOverviewData={leagueOverviewData}
+    draftBoardProspects={draftBoardProspects}
+    onOpenLiveDraft={onOpenLiveDraft}
   />
   </ErrorBoundary>
 )}

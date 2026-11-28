@@ -1,0 +1,224 @@
+// @vitest-environment jsdom
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import type { LeagueOverviewEntry, SleeperDraftPick, SleeperLeague, SleeperNFLState, SleeperRoster, SleeperUser } from "@/lib/types";
+import type { NflSeasonLinesState } from "@/hooks/useNflSeasonLines";
+import type { LinePos, SeasonLine } from "@/lib/helpers/nflSeasonLines";
+import type { DraftBoardProspect } from "@/lib/helpers/draftBoard";
+import type { ListedDraft } from "@/lib/helpers/myDrafts";
+
+// Draft Hub → All My Drafts (stage 5 of the 2026-11-27 positional value plan):
+// every rookie draft at once, who's on the clock, the user's picks, and the
+// first three on their board in each league's order.
+
+const h = vi.hoisted(() => ({ state: null as unknown as NflSeasonLinesState }));
+const api = vi.hoisted(() => ({
+  getUserDrafts: vi.fn(),
+  getDraftPicksFresh: vi.fn(),
+  getLeagueTradedPicks: vi.fn(),
+}));
+vi.mock("@/lib/sleeperApi", () => ({ sleeperApi: api }));
+vi.mock("@/hooks/useNflSeasonLines", () => ({
+  useNflSeasonLines: (enabled = true) => (enabled ? h.state : { ...h.state, lines: null }),
+}));
+vi.mock("@/lib/PlayersContext", () => ({ usePlayers: () => ({}) }));
+
+const PRICES = [7900, 6400, 5300, 5000, 4600, 4300, 3800, 3300, 3000, 2800, 2600, 2400];
+const PICK_VALUES = Object.fromEntries(PRICES.map((v, i) => [`2027-1.${String(i + 1).padStart(2, "0")}`, v]));
+vi.mock("@/lib/ValuesContext", () => ({ useValues: () => ({ pickFcValues: PICK_VALUES }) }));
+
+import AllDraftsTab from "@/components/draftHub/AllDraftsTab";
+import { resetMyDraftsCache } from "@/hooks/useMyDrafts";
+import { leagueFormat } from "@/lib/helpers/leagueFormat";
+import { homeFormat, leagueValues } from "@/lib/helpers/positionalValue";
+import { leagueBoardRows, pickValueCurve } from "@/lib/helpers/leagueBoard";
+
+afterEach(cleanup);
+
+const SF = ["QB", "RB", "RB", "WR", "WR", "WR", "TE", "FLEX", "FLEX", "SUPER_FLEX", "BN"];
+const league = (id: string, name: string, scoring: Record<string, number>): SleeperLeague =>
+  ({
+    league_id: id, name, season: "2027", season_type: "regular", status: "pre_draft", sport: "nfl", total_rosters: 4,
+    roster_positions: SF, scoring_settings: scoring, avatar: null, draft_id: null, previous_league_id: null,
+    settings: { playoff_week_start: 15, playoff_teams: 6, num_teams: 4, type: 2, draft_rounds: 3 },
+  }) as SleeperLeague;
+const YARDS = { pass_yd: 0.04, rush_yd: 0.1, rec_yd: 0.1, rec_td: 6 };
+const LEAGUES = [
+  league("1", "Alpha Dynasty", { ...YARDS, rec: 1, bonus_rec_te: 0.5, pass_td: 4 }),
+  league("2", "Beta Dynasty", { ...YARDS, rec: 1, bonus_rec_te: 0.5, pass_td: 4 }),
+  league("3", "Gamma TEP", { ...YARDS, rec: 1, bonus_rec_te: 1.5, pass_td: 4 }),
+];
+
+const line = (season: number, pos: LinePos, stats: Record<string, number>): SeasonLine => ({ season, pos, games: 16, stats });
+const LINES: SeasonLine[] = [2024, 2025].flatMap((season) => [
+  ...Array.from({ length: 30 }, (_, i) => line(season, "QB", { pass_td: 40 - i, pass_yd: 4500 - 60 * i })),
+  ...Array.from({ length: 50 }, (_, i) => line(season, "RB", { rush_yd: 1600 - 25 * i, rec: 60 - i, rec_yd: 450 - 5 * i })),
+  ...Array.from({ length: 70 }, (_, i) => line(season, "WR", { rec: 115 - i, rec_yd: 1500 - 17 * i, rec_td: 10 - i / 10 })),
+  ...Array.from({ length: 35 }, (_, i) => line(season, "TE", { rec: 95 - 2 * i, rec_yd: 1100 - 25 * i, rec_td: 8 - i / 5 })),
+]);
+
+const prospect = (name: string, position: string, rank: number, dynasty: number): DraftBoardProspect => ({
+  id: name, name, position, school: "State", draft_class_year: 2027, overall_rank: rank,
+  draft_round: null, draft_pick: null, draft_team: null,
+  board_scores: {
+    // Dynasty+ = Dynasty here, so the order reads the same on either side of the NFL draft.
+    dynasty, plus: dynasty, plus_projected: true, sample: { n: 300, share: 1, tier: "full" },
+    weights: { age: 1, size: 1, draft: 2 }, saved_at: "2026-11-27T12:00:00Z",
+  },
+});
+const PROSPECTS = [
+  prospect("Wr One", "WR", 1, 2.6), prospect("Rb One", "RB", 2, 2.3), prospect("Wr Two", "WR", 3, 2.1),
+  prospect("Qb One", "QB", 4, 1.9), prospect("Wr Three", "WR", 5, 1.6), prospect("Te One", "TE", 6, 1.55),
+  prospect("Te Two", "TE", 7, 1.5), prospect("Rb Two", "RB", 8, 1.0), prospect("Wr Four", "WR", 9, 0.9),
+  prospect("Qb Two", "QB", 10, 0.7), prospect("Rb Three", "RB", 11, 0.5), prospect("Wr Five", "WR", 12, 0.3),
+];
+
+const roster = (roster_id: number, owner_id: string) => ({ roster_id, owner_id, co_owners: null }) as SleeperRoster;
+const overviewFor = (l: SleeperLeague): LeagueOverviewEntry => ({
+  league: l, picks: [],
+  rosters: [roster(1, "me"), roster(2, "bob"), roster(3, "amy"), roster(4, "cal")],
+  userMap: { me: "Me", bob: "Bob", amy: "Amy", cal: "Cal" },
+  tradedPicks: [],
+});
+const OVERVIEW = Object.fromEntries(LEAGUES.map((l) => [l.league_id, overviewFor(l)]));
+
+const NOW = Date.UTC(2027, 4, 2, 15, 0);
+const draft = (id: string, leagueId: string, over: Partial<ListedDraft> = {}): ListedDraft =>
+  ({
+    draft_id: id, league_id: leagueId, season: "2027", status: "drafting", type: "linear",
+    start_time: NOW - 10 * 3600_000, last_picked: NOW - (3 * 60 + 10) * 60_000,
+    draft_order: { amy: 1, me: 2, cal: 3, bob: 4 }, settings: { teams: 4, rounds: 3, pick_timer: 8 * 3600 }, metadata: {},
+    ...over,
+  }) as ListedDraft;
+const pick = (pick_no: number, roster_id: number, first: string, last: string): SleeperDraftPick =>
+  ({ pick_no, roster_id, player_id: `p${pick_no}`, round: 1, metadata: { first_name: first, last_name: last } }) as SleeperDraftPick;
+
+const OFFSEASON = { season: "2027", season_type: "off", week: 0 } as SleeperNFLState;
+const USER = { user_id: "me" } as SleeperUser;
+
+const renderTab = (props: Partial<Parameters<typeof AllDraftsTab>[0]> = {}) => {
+  const onOpenLiveDraft = vi.fn();
+  render(
+    <AllDraftsTab
+      user={USER} leagues={LEAGUES} leagueOverviewData={OVERVIEW} prospects={PROSPECTS}
+      nflState={OFFSEASON} onOpenLiveDraft={onOpenLiveDraft} {...props}
+    />,
+  );
+  return { onOpenLiveDraft };
+};
+
+beforeEach(() => {
+  resetMyDraftsCache();
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
+  h.state = { lines: LINES, seasons: [2024, 2025], error: null, retry: vi.fn() };
+  api.getUserDrafts.mockReset().mockResolvedValue([
+    // Alpha: Amy took Wr One at 1.01; I'm on the clock at 1.02, 3h 10m in.
+    draft("dA", "1"),
+    // Gamma: not started, order set, I pick second.
+    draft("dG", "3", { status: "pre_draft", last_picked: 0, start_time: NOW + 26 * 3600_000 }),
+    // Beta: done.
+    draft("dB", "2", { status: "complete" }),
+    // A league the app doesn't list, and a startup-sized draft: left out.
+    draft("dX", "99"), draft("dS", "1", { settings: { teams: 4, rounds: 25 } }),
+  ]);
+  api.getDraftPicksFresh.mockReset().mockImplementation(async (id: string) =>
+    id === "dA" ? [pick(1, 3, "Wr", "One")] : id === "dB" ? Array.from({ length: 12 }, (_, i) => pick(i + 1, 1, "P", `${i}`)) : []);
+  api.getLeagueTradedPicks.mockReset().mockResolvedValue([]);
+});
+afterEach(() => vi.useRealTimers());
+
+const rowOf = (leagueName: string) => screen.getByRole("button", { name: leagueName }).closest("li") as HTMLElement;
+const bestNames = (li: HTMLElement) => within(li).queryAllByRole("listitem").map((x) => x.textContent?.replace(/^\d+/, "").replace(/(QB|RB|WR|TE)$/, ""));
+
+describe("All My Drafts", () => {
+  it("groups the drafts: on the clock, not started, done; leaves out other leagues and startups", async () => {
+    renderTab();
+    await screen.findByText("You're on the clock (1)");
+    expect(screen.getByText("Not started (1)")).toBeTruthy();
+    expect(screen.getByText("Done (1)")).toBeTruthy();
+    expect(screen.queryByText(/Drafting \(/)).toBeNull();
+    expect(screen.getByText(/On the clock 1 · Not started 1 · Done 1\./)).toBeTruthy();
+    expect(screen.getByText(/Checks again every 2 minutes while this tab is open/)).toBeTruthy();
+    // 1 list call; picks for the started ones only.
+    expect(api.getUserDrafts).toHaveBeenCalledTimes(1);
+    expect(api.getUserDrafts).toHaveBeenCalledWith("me", "2027");
+    expect(api.getDraftPicksFresh.mock.calls.map((c) => c[0]).sort()).toEqual(["dA", "dB"]);
+  });
+
+  it("the on-the-clock row: where it stands, my clock, my picks, Sleeper's link", async () => {
+    renderTab();
+    await screen.findByText("You're on the clock (1)");
+    const li = rowOf("Alpha Dynasty");
+    expect(within(li).getByText("On pick 1.02 · 1 of 12 made")).toBeTruthy();
+    expect(within(li).getByText("You · 3h 10m (8h clock)")).toBeTruthy();
+    expect(within(li).getByText("Next: 1.02 · now")).toBeTruthy();
+    expect(within(li).getByText("then 2.02, 3.02")).toBeTruthy();
+    expect(within(li).getByRole("link", { name: /Open in Sleeper/ }).getAttribute("href")).toBe("https://sleeper.com/draft/nfl/dA");
+  });
+
+  it("best on my board in each league's order, the drafted left out", async () => {
+    renderTab();
+    await screen.findByText("You're on the clock (1)");
+    const values = leagueValues(LINES, LEAGUES.map(leagueFormat), homeFormat(LEAGUES.map(leagueFormat))!);
+    const curve = pickValueCurve(PICK_VALUES, 2027)!;
+    const inLeague = (id: string) =>
+      leagueBoardRows(PROSPECTS, (p) => p.board_scores?.dynasty, values.byLeague.get(id)!.mult, curve)!.rows.map((p) => p.name);
+
+    const alpha = inLeague("1").filter((n) => n !== "Wr One").slice(0, 3);
+    await waitFor(() => expect(bestNames(rowOf("Alpha Dynasty"))).toEqual(alpha));
+    const gamma = inLeague("3").slice(0, 3);
+    expect(bestNames(rowOf("Gamma TEP"))).toEqual(gamma);
+    // The TE premium league lifts a TE into its top three; the usual format doesn't.
+    expect(gamma.some((n) => n.startsWith("Te"))).toBe(true);
+    expect(PROSPECTS.slice(0, 3).some((p) => p.position === "TE")).toBe(false);
+  });
+
+  it("best available stays up where I have no pick left (is a pick worth trading for?)", async () => {
+    // Every Alpha pick of mine (roster 1) traded to Bob (roster 2).
+    api.getLeagueTradedPicks.mockImplementation(async (leagueId: string) =>
+      leagueId === "1" ? [1, 2, 3].map((round) => ({ season: "2027", round, roster_id: 1, owner_id: 2, previous_owner_id: 1 })) : []);
+    renderTab();
+    await screen.findByText("Drafting (1)");
+    const li = rowOf("Alpha Dynasty");
+    expect(within(li).getByText("No picks left")).toBeTruthy();
+    expect(within(li).getByText(/^Bob · 3h 10m/)).toBeTruthy();
+    expect(bestNames(li)).toHaveLength(3);
+    expect(bestNames(li)).not.toContain("Wr One");
+  });
+
+  it("before the draft: who picks first, my first pick, the start time", async () => {
+    renderTab();
+    await screen.findByText("Not started (1)");
+    const li = rowOf("Gamma TEP");
+    expect(within(li).getByText(/^Starts /)).toBeTruthy();
+    expect(within(li).getByText("Amy picks first")).toBeTruthy();
+    expect(within(li).getByText("First: 1.02")).toBeTruthy();
+  });
+
+  it("the league name opens that league's draft on the Live Draft Board", async () => {
+    const { onOpenLiveDraft } = renderTab();
+    fireEvent.click(await screen.findByRole("button", { name: "Alpha Dynasty" }));
+    expect(onOpenLiveDraft).toHaveBeenCalledWith("1");
+  });
+
+  it("until the seasons load, the board is in OVR order and the note says so", async () => {
+    h.state = { lines: null, seasons: [2024, 2025], error: null, retry: vi.fn() };
+    renderTab();
+    await screen.findByText("You're on the clock (1)");
+    expect(screen.getByText(/OVR where that can't be read yet/)).toBeTruthy();
+    expect(bestNames(rowOf("Alpha Dynasty"))).toEqual(["Rb One", "Wr Two", "Qb One"]);
+  });
+
+  it("Weeks 1–17: the off-season note and no Sleeper calls", async () => {
+    renderTab({ nflState: { season: "2026", season_type: "regular", week: 12 } as SleeperNFLState });
+    expect(screen.getByText("Rookie drafts are done for the season")).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(api.getUserDrafts).not.toHaveBeenCalled();
+  });
+
+  it("no rookie drafts yet: says why", async () => {
+    api.getUserDrafts.mockResolvedValue([]);
+    renderTab();
+    expect(await screen.findByText(/No rookie drafts in your 2027 leagues yet/)).toBeTruthy();
+  });
+});

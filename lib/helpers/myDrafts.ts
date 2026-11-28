@@ -1,0 +1,327 @@
+// ============================================================
+// All my drafts (stage 5 of the 2026-11-27 positional value plan).
+// ============================================================
+// The user (H-2, 11/27): about 36 rookie drafts, all slow, many running at
+// once, and they want one list for draft week. This file is the pure part:
+// which picks the draft has, who holds each one after trades, who is on the
+// clock, the user's own picks left, and the order the list shows the drafts
+// in. hooks/useMyDrafts.ts fetches the drafts and their picks; the Draft Hub's
+// All My Drafts tab (components/draftHub/AllDraftsTab.tsx) shows them.
+//
+// Who holds a pick: the draft slot (board column) of the pick, then the
+// roster in that slot (slot_to_roster_id when the draft carries it, else
+// draft_order's user in that slot and that user's roster), then the league's
+// traded picks for the draft's season and round. Picks already made carry the
+// roster that made them.
+// ============================================================
+
+import type { SleeperDraft, SleeperDraftPick, SleeperRoster, SleeperTradedPick } from "../types";
+import { isSnakeDraft, ownedPicksByRound } from "./picks";
+import { ROOKIE_DRAFT_MAX_ROUNDS } from "./season";
+import { normalizeRookieName } from "./formatting";
+
+/** A draft as the list endpoints return it: the order maps can be missing or null there. */
+export type ListedDraft = Omit<SleeperDraft, "slot_to_roster_id" | "draft_order" | "settings"> & {
+  slot_to_roster_id?: Record<string, number> | null;
+  draft_order?: Record<string, number> | null;
+  settings?: Partial<SleeperDraft["settings"]> & { reversal_round?: number } | null;
+};
+
+/** Sleeper's statuses grouped the way the list reads them. */
+export type DraftStage = "pre" | "live" | "done";
+
+export function draftStage(status: string | null | undefined): DraftStage {
+  if (status === "complete") return "done";
+  if (status === "drafting" || status === "paused") return "live";
+  return "pre";
+}
+
+export const draftRounds = (d: Pick<ListedDraft, "settings" | "rounds">): number | null => {
+  const n = Number(d.settings?.rounds ?? d.rounds);
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
+
+/** A rookie draft in one of the leagues the app lists: a startup or redraft draft has more rounds. */
+export function isListedRookieDraft(d: ListedDraft, leagueIds: ReadonlySet<string>): boolean {
+  if (!d?.draft_id || !d.league_id || !leagueIds.has(String(d.league_id))) return false;
+  const rounds = draftRounds(d);
+  return rounds != null && rounds <= ROOKIE_DRAFT_MAX_ROUNDS;
+}
+
+/** The draft slot (board column) that makes the `inRound`-th pick of `round`. Linear: always the
+ *  same order. Snake: every other round reversed. Snake with a third-round reversal
+ *  (settings.reversal_round = R): from round R on the direction flips once more, so round 3
+ *  runs like round 2. */
+export function draftSlotFor(
+  round: number,
+  inRound: number,
+  teams: number,
+  draft: Partial<Pick<ListedDraft, "type" | "settings" | "metadata">>,
+): number {
+  if (!isSnakeDraft(draft as Parameters<typeof isSnakeDraft>[0])) return inRound;
+  const reversal = Number(draft.settings?.reversal_round) || 0;
+  const forward = reversal > 1 && round >= reversal ? round % 2 === 0 : round % 2 === 1;
+  return forward ? inRound : teams - inRound + 1;
+}
+
+const ownsRoster = (r: Pick<SleeperRoster, "owner_id" | "co_owners">, userId: string): boolean =>
+  String(r.owner_id) === userId || (r.co_owners ?? []).some((id) => String(id) === userId);
+
+/**
+ * Draft slot → the roster that slot belongs to. slot_to_roster_id when the draft carries it; else
+ * draft_order (user → slot) through each user's roster. A team with no owner has no user in
+ * draft_order, so when exactly one slot and one roster are left over they go together.
+ */
+export function slotRosters(
+  draft: Pick<ListedDraft, "slot_to_roster_id" | "draft_order">,
+  rosters: readonly Pick<SleeperRoster, "roster_id" | "owner_id" | "co_owners">[],
+  teams: number,
+): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const [slot, rid] of Object.entries(draft.slot_to_roster_id ?? {})) {
+    const s = Number(slot);
+    if (Number.isInteger(s) && s >= 1 && rid != null) out.set(s, Number(rid));
+  }
+  if (out.size) return out;
+  for (const [userId, slot] of Object.entries(draft.draft_order ?? {})) {
+    const roster = rosters.find((r) => ownsRoster(r, userId));
+    const s = Number(slot);
+    if (roster && Number.isInteger(s) && s >= 1) out.set(s, roster.roster_id);
+  }
+  if (!out.size) return out;
+  const usedRosters = new Set(out.values());
+  const freeSlots = Array.from({ length: teams }, (_, i) => i + 1).filter((s) => !out.has(s));
+  const freeRosters = rosters.filter((r) => !usedRosters.has(r.roster_id));
+  if (freeSlots.length === 1 && freeRosters.length === 1) out.set(freeSlots[0], freeRosters[0].roster_id);
+  return out;
+}
+
+export interface DraftSlotPick {
+  pickNo: number;
+  round: number;
+  /** "2.05": round and place in the round, as the Live Draft Board labels it. */
+  slot: string;
+  /** The board column making the pick. */
+  draftSlot: number;
+  /** The roster the pick belonged to before any trade; null when the order doesn't say. */
+  originalRosterId: number | null;
+  /** The roster holding it now (after the league's traded picks); null when unknown. */
+  ownerRosterId: number | null;
+}
+
+export const slotLabel = (round: number, inRound: number): string => `${round}.${String(inRound).padStart(2, "0")}`;
+
+/** Every pick of the draft in pick order, with who holds it. */
+export function draftPickOrder(
+  draft: ListedDraft,
+  rosters: readonly Pick<SleeperRoster, "roster_id" | "owner_id" | "co_owners">[],
+  tradedPicks: readonly Pick<SleeperTradedPick, "season" | "round" | "roster_id" | "owner_id">[],
+): DraftSlotPick[] {
+  const teams = Number(draft.settings?.teams) || rosters.length;
+  const rounds = draftRounds(draft);
+  if (!teams || !rounds) return [];
+  const bySlot = slotRosters(draft, rosters, teams);
+  const season = String(draft.season);
+  const owner = new Map<string, number>();
+  for (const tp of tradedPicks) {
+    if (String(tp.season) === season) owner.set(`${Number(tp.round)}|${Number(tp.roster_id)}`, Number(tp.owner_id));
+  }
+  const out: DraftSlotPick[] = [];
+  for (let round = 1; round <= rounds; round++) {
+    for (let inRound = 1; inRound <= teams; inRound++) {
+      const draftSlot = draftSlotFor(round, inRound, teams, draft);
+      const originalRosterId = bySlot.get(draftSlot) ?? null;
+      const ownerRosterId = originalRosterId == null ? null : owner.get(`${round}|${originalRosterId}`) ?? originalRosterId;
+      out.push({ pickNo: (round - 1) * teams + inRound, round, slot: slotLabel(round, inRound), draftSlot, originalRosterId, ownerRosterId });
+    }
+  }
+  return out;
+}
+
+/** Drafted players keyed like the live board's: Sleeper id, and `name:` + the normalized name
+ *  (from the pick, and from the player map when it has him). */
+export function draftedKeys(
+  picks: readonly Pick<SleeperDraftPick, "player_id" | "metadata">[],
+  fullNameOf: (playerId: string) => string | undefined = () => undefined,
+): Set<string> {
+  const out = new Set<string>();
+  for (const p of picks) {
+    if (!p.player_id) continue;
+    out.add(String(p.player_id));
+    const own = [p.metadata?.first_name, p.metadata?.last_name].filter(Boolean).join(" ");
+    for (const name of [own, fullNameOf(String(p.player_id))]) {
+      const key = name ? normalizeRookieName(name) : "";
+      if (key) out.add(`name:${key}`);
+    }
+  }
+  return out;
+}
+
+export type MyDraftGroup = "clock" | "drafting" | "pre" | "done";
+
+export interface MyDraftRow {
+  draftId: string;
+  leagueId: string;
+  leagueName: string;
+  /** Sleeper's status: pre_draft, drafting, paused, complete. */
+  status: string;
+  group: MyDraftGroup;
+  auction: boolean;
+  teams: number;
+  rounds: number;
+  /** Picks made so far. */
+  made: number;
+  total: number;
+  /** The pick on the clock (drafting), or up next (paused, or before the draft once the order is set). */
+  current: DraftSlotPick | null;
+  /** Who holds `current`: "You", a team name, or null when the order doesn't say. */
+  currentTeam: string | null;
+  /** When the pick on the clock started (the last pick, or the draft's start); null when not drafting. */
+  onClockSince: number | null;
+  /** The draft's pick clock, in seconds (Sleeper's settings.pick_timer). */
+  pickTimerS: number | null;
+  /** The draft order is known (every pick can be given a team). */
+  orderKnown: boolean;
+  /** The user's picks still to make, in order. */
+  mine: DraftSlotPick[];
+  /** Picks until the user's next one (0 = on the clock); null without one. */
+  myNextIn: number | null;
+  /** How many picks the user holds in each round (index 0 = round 1), from the league's traded
+   *  picks: known before the draft order is. Empty without the user's roster. */
+  myRoundCounts: number[];
+  startTime: number | null;
+  /** Drafted players (draftedKeys). */
+  drafted: Set<string>;
+}
+
+export interface MyDraftRowInput {
+  draft: ListedDraft;
+  leagueName: string;
+  userId: string;
+  rosters: readonly Pick<SleeperRoster, "roster_id" | "owner_id" | "co_owners">[];
+  /** Owner user_id → team name (the League Overview's userMap). */
+  userMap: Readonly<Record<string, string>>;
+  tradedPicks: readonly SleeperTradedPick[];
+  picks: readonly SleeperDraftPick[];
+  fullNameOf?: (playerId: string) => string | undefined;
+}
+
+/** One draft's row on the list. */
+export function myDraftRow(input: MyDraftRowInput): MyDraftRow {
+  const { draft, leagueName, userId, rosters, userMap, tradedPicks, picks } = input;
+  const stage = draftStage(draft.status);
+  const auction = String(draft.type ?? "").toLowerCase() === "auction";
+  const order = auction ? [] : draftPickOrder(draft, rosters, tradedPicks);
+  const teams = Number(draft.settings?.teams) || rosters.length;
+  const rounds = draftRounds(draft) ?? 0;
+  const made = picks.filter((p) => p.player_id).length;
+  const madeNos = new Set(picks.filter((p) => p.player_id).map((p) => Number(p.pick_no)));
+  const ahead = stage === "done" ? [] : order.filter((p) => !madeNos.has(p.pickNo));
+  const current = ahead[0] ?? null;
+
+  const myRosterIds = new Set(rosters.filter((r) => ownsRoster(r, userId)).map((r) => r.roster_id));
+  // Without the rosters, draft_order still names the user's own slot.
+  if (!myRosterIds.size) {
+    const slot = Number(draft.draft_order?.[userId]);
+    const rid = Number(draft.slot_to_roster_id?.[String(slot)]);
+    if (slot && rid) myRosterIds.add(rid);
+  }
+  const isMine = (p: DraftSlotPick) => p.ownerRosterId != null && myRosterIds.has(p.ownerRosterId);
+  const mine = ahead.filter(isMine);
+  const myNextIn = mine.length && current ? mine[0].pickNo - current.pickNo : null;
+
+  const teamName = (rid: number | null): string | null => {
+    if (rid == null) return null;
+    if (myRosterIds.has(rid)) return "You";
+    const owner = rosters.find((r) => r.roster_id === rid)?.owner_id;
+    return (owner && userMap[owner]) || `Team ${rid}`;
+  };
+
+  const orderKnown = order.length > 0 && order.every((p) => p.ownerRosterId != null);
+  // Before the draft the first pick only means something once the order is set.
+  const shown = stage === "done" || (stage === "pre" && !orderKnown) ? null : current;
+  const group: MyDraftGroup =
+    stage === "done" ? "done"
+      : stage === "pre" ? "pre"
+        : draft.status === "drafting" && shown && isMine(shown) ? "clock"
+          : "drafting";
+  const lastPicked = Number(draft.last_picked) || null;
+  const startTime = Number(draft.start_time) || null;
+  const myRosterId = [...myRosterIds][0];
+  return {
+    draftId: String(draft.draft_id),
+    leagueId: String(draft.league_id),
+    leagueName,
+    status: String(draft.status ?? ""),
+    group,
+    auction,
+    teams,
+    rounds,
+    made,
+    total: teams * rounds,
+    current: shown,
+    currentTeam: shown ? teamName(shown.ownerRosterId) : null,
+    onClockSince: draft.status === "drafting" && shown ? (made > 0 ? lastPicked : startTime) ?? null : null,
+    pickTimerS: Number(draft.settings?.pick_timer) || null,
+    orderKnown,
+    mine: orderKnown || stage === "live" ? mine : [],
+    myNextIn: orderKnown || stage === "live" ? myNextIn : null,
+    myRoundCounts: myRosterId != null && rosters.length && rounds
+      ? ownedPicksByRound([...rosters], [...tradedPicks], String(draft.season), rounds, myRosterId)
+      : [],
+    startTime,
+    drafted: draftedKeys(picks, input.fullNameOf),
+  };
+}
+
+const GROUP_RANK: Record<MyDraftGroup, number> = { clock: 0, drafting: 1, pre: 2, done: 3 };
+
+/** The list's order: on the clock (longest wait first), then drafting by how soon the user picks
+ *  (none last; paused after drafting at the same distance), then not started by start time, then
+ *  done. Ties keep the app's league order (`leagueIndex`). */
+export function sortMyDrafts(rows: readonly MyDraftRow[], leagueIndex: (leagueId: string) => number): MyDraftRow[] {
+  const big = Number.MAX_SAFE_INTEGER;
+  const key = (r: MyDraftRow): number[] => {
+    if (r.group === "clock") return [r.onClockSince ?? big];
+    if (r.group === "drafting") return [r.myNextIn ?? big, r.status === "paused" ? 1 : 0];
+    if (r.group === "pre") return [r.startTime ?? big];
+    return [];
+  };
+  return [...rows].sort((a, b) => {
+    const g = GROUP_RANK[a.group] - GROUP_RANK[b.group];
+    if (g) return g;
+    const ka = key(a), kb = key(b);
+    for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
+    return leagueIndex(a.leagueId) - leagueIndex(b.leagueId) || a.draftId.localeCompare(b.draftId);
+  });
+}
+
+/** The draft's room on Sleeper's site. */
+export const sleeperDraftUrl = (draftId: string): string => `https://sleeper.com/draft/nfl/${encodeURIComponent(draftId)}`;
+
+/** "45m", "3h 10m", "2d 4h"; under a minute is "<1m". */
+export function clockText(ms: number): string {
+  const m = Math.floor(Math.max(0, ms) / 60_000);
+  if (m < 1) return "<1m";
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
+  const d = Math.floor(h / 24);
+  return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
+}
+
+/** The first `n` of the board not drafted in this draft (by Sleeper id when the row has one, else name). */
+export function bestAvailable<T extends { name: string; player_id?: string | null }>(
+  board: readonly T[],
+  drafted: ReadonlySet<string>,
+  n: number,
+): T[] {
+  const out: T[] = [];
+  for (const r of board) {
+    if (out.length >= n) break;
+    if (r.player_id && drafted.has(String(r.player_id))) continue;
+    if (r.name && drafted.has(`name:${normalizeRookieName(r.name)}`)) continue;
+    out.push(r);
+  }
+  return out;
+}
