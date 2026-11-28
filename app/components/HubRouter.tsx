@@ -40,6 +40,7 @@ import type { ExposureData } from "../../hooks/useUserExposure";
 import type { DraftScoutLeague } from "../../hooks/useDraftScout";
 import type { LoadLeagueOverviewOpts } from "../../hooks/useLeagueOverview";
 import type { LiveDraftOrderView } from "../../hooks/useLiveDraftLeagueOrder";
+import type { DraftPredictionView } from "../../lib/helpers/draftPrediction";
 import type { DraftBoardProspect } from "../../lib/helpers/draftBoard";
 import type { MgmtHubTab } from "../../hooks/useManagementState";
 import type { StandingRow, AnnotatedTransaction } from "../../components/LeagueHub/leagueHubTypes";
@@ -267,6 +268,7 @@ interface HubRouterProps {
   onOpenLiveDraft: (leagueId: string) => void;
   /** The order the live draft's board is in: the drafting league's view, or OVR until it loads. */
   liveDraftOrderView: LiveDraftOrderView;
+  draftPredictionView: DraftPredictionView;
 
   // Trade Hub
   tradeHubSection: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS";
@@ -386,7 +388,7 @@ export function HubRouter({
   draftHubSection, setDraftHubSection, myDraftSlotPicks, setMyDraftSlotPicks,
   draftSlotEditing, setDraftSlotEditing, draftSlotSearchQuery, setDraftSlotSearchQuery,
   draftSettings, draftPicks, draftOrder, predictedDraftPicks, draftPoolRanks,
-  topAvailableRookies, boardRookies, myPickList, liveDraftOrderView, draftBoardProspects, onOpenLiveDraft,
+  topAvailableRookies, boardRookies, myPickList, liveDraftOrderView, draftPredictionView, draftBoardProspects, onOpenLiveDraft,
   tradeHubSection, calcOpponentRosterId,
   selectedLeagueDraftHasOccurred,
   leaguePlayerTags, handleSetAssetDisposition,
@@ -700,6 +702,7 @@ export function HubRouter({
     draftPoolRanks={draftPoolRanks}
     topAvailableRookies={topAvailableRookies}
     liveDraftOrderView={liveDraftOrderView}
+    draftPredictionView={draftPredictionView}
     refreshDraftBoard={refreshDraftBoard}
     loadDraftScout={loadDraftScout}
     loadingDraftRefresh={loadingDraftRefresh}

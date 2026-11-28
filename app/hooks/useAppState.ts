@@ -53,6 +53,8 @@ import { useManagementState } from "../../hooks/useManagementState";
 import { useRookieBoardState, ROOKIE_BOARD_VERSION, ROOKIE_BOARD_RESET_KEY } from "../../hooks/useRookieBoardState";
 import { useDraftBoardProspects } from "../../hooks/useDraftBoardProspects";
 import { useLiveDraftLeagueOrder } from "../../hooks/useLiveDraftLeagueOrder";
+import { useOwnerRookiePicks } from "../../hooks/useOwnerRookiePicks";
+import { marketOrder, marketPlaces, ownerPickSignal, pickNameIds, predictDraftPicks, type DraftPredictionView, type OwnerPickSignal } from "../../lib/helpers/draftPrediction";
 import { draftBoardRookies, unionRookies, sameRookie, isDraftedRookie } from "../../lib/helpers/draftBoard";
 import { useAlerts } from "../../hooks/useAlerts";
 import { useUserExposure } from "../../hooks/useUserExposure";
@@ -97,7 +99,7 @@ import type {
   SleeperMatchup, AnnotatedTransaction,
   AugmentedPick,
   HistoricalSnapshot, LeagueMateView, SimulationTeamRow,
-  RosterDirectionProfile, DynamicPickValue, RookieBoardPlayer, FcTrendEntry,
+  RosterDirectionProfile, DynamicPickValue, FcTrendEntry,
   StandingRow,
   AssetDisposition, LeagueAssetDispositions, LeagueExpiringBlocks,
   LeagueLineupStatus, LineupAvailabilityOverride, LineupAvailabilityOverrides,
@@ -350,7 +352,6 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
     loadingActivity,
     leagueWeeklyMatchups, setLeagueWeeklyMatchups,
     loadingLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups,
-    ownerDraftTendencies,
     loadActivity,
   } = useActivityState();
 
@@ -2574,54 +2575,34 @@ const saveSnapshotNow = async () => {
   // Everyone else picks from the pool plus any board prospect Sleeper doesn't list yet.
   const marketPool = useMemo(() => unionRookies(rookies, boardRookies), [rookies, boardRookies]);
 
-  // ── Draft board prediction engine ─────────────────────────────────────────
-  // Key design decisions:
-  // - Actual picks detected by pick_no (overall pick number), not by roster matching
-  // - Non-user slots: ranked by Sleeper ADP position (relative rookie rank, not absolute value)
-  // - User's slots: ranked by their draft board (Scouting OVR), then the pool past it
-  // - Need multiplier capped at 1.20 — tiebreaker only, never overrides ADP tier
-  // - allPicks.owner_id = current owner after trades (used for slot ownership)
-  const draftPredictionEngine = useMemo<{
-    predictions: Record<string, { name: string; position: string; team: string; adp: number; player_id: string | null; boardRank: number; poolRank: number }>;
-    poolRankByPlayerId: Record<string, number>;
-    poolRankByName: Record<string, number>;
-  }>(() => {
-    if (!draftSettings || !rosters.length || !marketPool.length || !selectedLeague) {
-      return { predictions: {}, poolRankByPlayerId: {}, poolRankByName: {} };
+  // ── Draft board predictions (draft sync stage 6 / positional value stage 6) ──
+  // The model and the 2026 backtest behind it are in lib/helpers/draftPrediction.ts. Everyone
+  // else's slots: the market's order (marketOrder, unchanged) plus each manager's picks in his
+  // other rookie drafts this class (useOwnerRookiePicks, read only while the Live Draft Board is
+  // open on a draft that isn't finished). The user's own slots go down their board (myPickList).
+  // Slots are allPicks' "round.pick-in-round" labels, which the grid reads.
+  const myDraftRosterId = rosters.find((r) => r.owner_id === user?.user_id)?.roster_id ?? null;
+  const draftRosterOwners = useMemo(() => {
+    const m = new Map<number, string[]>();
+    for (const r of rosters) {
+      if (myDraftRosterId != null && Number(r.roster_id) === Number(myDraftRosterId)) continue;
+      const ids = [r.owner_id, ...(r.co_owners ?? [])].filter((x): x is string => !!x).map(String);
+      if (ids.length) m.set(Number(r.roster_id), ids);
     }
+    return m;
+  }, [rosters, myDraftRosterId]);
+  const draftOwnerIds = useMemo(() => [...new Set([...draftRosterOwners.values()].flat())], [draftRosterOwners]);
+  const ownerRookiePicks = useOwnerRookiePicks(
+    draftOwnerIds,
+    draftSettings?.season ? String(draftSettings.season) : null,
+    draftSettings?.draft_id ?? null,
+    mainTab === "DRAFT" && draftHubSection === "BOARD" && draftBoardLoads && !!draftSettings && draftSettings.status !== "complete",
+  );
 
-    const numTeams = rosters.length;
-    const numRounds: number = draftSettings?.settings?.rounds ?? draftSettings?.rounds ?? 4;
-    const isSnake = ((draftSettings?.settings?.type ?? draftSettings?.type) || "snake") !== "linear";
-    const myRosterId = rosters.find((r) => r.owner_id === user?.user_id)?.roster_id;
-
-    // Name matching uses the shared normalizeRookieName helper (imported above) so
-    // Sleeper ("Omar Cooper") and FantasyCalc ("Omar Cooper Jr.") still match, and
-    // there is a single normalisation implementation across board/predictor/compiler.
-
-    // rosterId → userId map — needed to look up owner tendencies
-    const rosterToUserId: Record<number, string> = {};
-    rosters.forEach((r) => { rosterToUserId[Number(r.roster_id)] = r.owner_id; });
-
-    // Average positional distribution across all dynasty rookie drafts (baseline)
-    const leagueAvgRate: Record<string, number> = { QB: 0.12, RB: 0.28, WR: 0.48, TE: 0.12 };
-
-    // Per-owner tendency multiplier: how much more/less likely vs. league average
-    // Capped at 0.75× – 1.30× so it influences without overriding dynasty value
-    const tendencyMult = (rosterId: number | null, pos: string): number => {
-      if (!rosterId) return 1;
-      const userId = rosterToUserId[rosterId];
-      if (!userId) return 1;
-      const rates = ownerDraftTendencies[userId];
-      if (!rates) return 1;
-      const ownerRate = rates[pos] ?? (leagueAvgRate[pos] ?? 0.25);
-      const avgRate = leagueAvgRate[pos] ?? 0.25;
-      const ratio = ownerRate / avgRate;
-      return Math.max(0.75, Math.min(1.30, ratio));
-    };
-
-    // Build name→dynasty value map from Sleeper players dict + FC values
-    // Needed because rookies use FC player_ids which may differ from Sleeper player_ids
+  // Everyone else's pool in the market's order: the network consensus once the user's compile for
+  // this year has CONSENSUS_MIN_DRAFTS drafts (its average pick, FantasyCalc / ADP for the tail),
+  // else FantasyCalc value, then ADP, then the pool's order.
+  const draftMarket = useMemo(() => {
     const valueByNormName: Record<string, number> = {};
     Object.entries(players).forEach(([id, p]: [string, SleeperPlayer]) => {
       const val = leagueAdjustedFcValues[id] ?? p.value ?? 0;
@@ -2630,251 +2611,66 @@ const saveSnapshotNow = async () => {
         if (!valueByNormName[key] || val > valueByNormName[key]) valueByNormName[key] = val;
       }
     });
-    const getRookieValue = (r: RookieBoardPlayer): number =>
-      (r.player_id ? (leagueAdjustedFcValues[r.player_id] ?? 0) : 0) || valueByNormName[normalizeRookieName(r.name)] || 0;
-
-    // Network consensus override: once the user's compiled rookie-draft sample is
-    // large enough (CONSENSUS_MIN_DRAFTS), use it as the primary ordering signal
-    // instead of FC values. FC keeps driving the tail past consensus coverage.
     const CONSENSUS_MIN_DRAFTS = 500;
+    const consensusActive = !!consensusCurrentYear && consensusCurrentYear.draftCount >= CONSENSUS_MIN_DRAFTS;
     const consensusByNormName: Record<string, number> = {};
-    const consensusActive =
-      !!consensusCurrentYear && consensusCurrentYear.draftCount >= CONSENSUS_MIN_DRAFTS;
     if (consensusActive) {
       consensusCurrentYear!.rows.forEach((row) => {
-        if (row.player_name && row.avg_pick_no > 0) {
-          consensusByNormName[normalizeRookieName(row.player_name)] = row.avg_pick_no;
-        }
+        if (row.player_name && row.avg_pick_no > 0) consensusByNormName[normalizeRookieName(row.player_name)] = row.avg_pick_no;
       });
     }
-    const getConsensusPick = (r: RookieBoardPlayer): number | undefined =>
-      consensusActive ? consensusByNormName[normalizeRookieName(r.name)] : undefined;
-
-    // Unified player pool for non-user picks.
-    // When consensus is active: rank consensus-listed players by avg_pick_no first,
-    // then fall back to FC value / ADP / board rank for the tail (rookies past the
-    // ~50-pick consensus coverage). When consensus is inactive: pure FC ordering as
-    // before (FC value primary, ADP fine-grained tiebreaker, board rank tail).
-    const fullPool = [...marketPool]
-      .map((r: RookieBoardPlayer, boardIdx: number) => {
-        const consensusPick = getConsensusPick(r);
-        const dynVal = getRookieValue(r);
-        const hasAdp = typeof r.adp === "number" && r.adp < 9999;
-        let sortKey: number;
-        if (consensusActive && consensusPick !== undefined) {
-          // Bucket A: consensus-ranked. avg_pick_no is overall pick number (~1–60).
-          sortKey = consensusPick;
-        } else if (consensusActive) {
-          // Bucket B: tail fallback when consensus is active. Offset 1000 keeps all
-          // tail entries strictly after the consensus bucket.
-          if (dynVal > 0) {
-            // Higher dynVal → lower sortKey within tail (cap inversion at +999).
-            sortKey = 1000 + (10000 - Math.min(dynVal, 9999));
-          } else if (hasAdp) {
-            sortKey = 20000 + r.adp;
-          } else {
-            sortKey = 30000 + boardIdx;
-          }
-        } else if (dynVal > 0) {
-          // FC-primary mode (consensus inactive). Higher value = lower sort key.
-          const adpAdj = hasAdp ? r.adp * 0.01 : 0;
-          sortKey = -dynVal + adpAdj;
-        } else if (hasAdp) {
-          sortKey = 50000 + r.adp;
-        } else {
-          sortKey = 200000 + boardIdx;
-        }
-        return { ...r, _sortKey: sortKey };
-      })
-      .sort((a, b) => a._sortKey - b._sortKey);
-
-    // The user's own slots: their draft board, then the pool past it
-    const boardSorted = myPickList;
-    const boardRankOf = (r: RookieBoardPlayer): number => boardRookies.findIndex((b) => sameRookie(b, r)) + 1;
-    // A slot the user set holds a Sleeper id or a name, from the board or the pool
-    const findPicked = (oid: string): RookieBoardPlayer | undefined =>
-      myPickList.find((r) => r.player_id === oid || r.name === oid);
-
-    // slot → current owner_id (after trades), from allPicks
-    const slotOwnerMap = new Map<string, number>();
-    allPicks.forEach((p) => {
-      if (p.slot && p.owner_id) slotOwnerMap.set(String(p.slot), Number(p.owner_id));
+    return marketOrder(marketPool, {
+      valueOf: (r) => (r.player_id ? (leagueAdjustedFcValues[r.player_id] ?? 0) : 0) || valueByNormName[normalizeRookieName(r.name)] || 0,
+      consensusPickOf: (r) => consensusByNormName[normalizeRookieName(r.name)],
+      consensusActive,
     });
+  }, [marketPool, players, leagueAdjustedFcValues, consensusCurrentYear]);
 
-    // Detect actual picks by pick_no — reliable regardless of slot/roster resolution
-    const filledPickNos = new Set<number>(
-      draftPicks.map((dp) => Number(dp.pick_no)).filter(Boolean)
-    );
-    const pickByNo = new Map<number, SleeperDraftPick>();
-    draftPicks.forEach((dp) => { if (dp.pick_no) pickByNo.set(Number(dp.pick_no), dp); });
-
-    // My slots across all rounds
-    const mySlots = new Set<string>(
-      allPicks
-        .filter((p: AugmentedPick) => String(p.owner_id) === String(myRosterId) && p.slot)
-        .map((p: AugmentedPick) => String(p.slot))
-    );
-
-    // League starter targets for positional need calculation
-    const rp: string[] = selectedLeague.roster_positions || [];
-    const starterSlots: Record<string, number> = {};
-    rp.forEach((p: string) => { if (!["BN","IR","TAXI"].includes(p)) starterSlots[p] = (starterSlots[p] || 0) + 1; });
-    const flex = starterSlots["FLEX"] || 0;
-    const sflex = starterSlots["SUPER_FLEX"] || 0;
-    const posTarget: Record<string, number> = {
-      QB: (starterSlots["QB"] || 0) + sflex * 0.5,
-      RB: (starterSlots["RB"] || 0) + flex * 0.40,
-      WR: (starterSlots["WR"] || 0) + flex * 0.35,
-      TE: (starterSlots["TE"] || 0),
-    };
-
-    // Position need multiplier — round-aware so early picks stay true to value tiers
-    // while later rounds allow realistic need-based swings:
-    //   Round 1: cap 1.08  → barely 1-2 spot drift  (Love stays 1.01)
-    //   Round 2: cap 1.20  → moderate 2-3 spot swings
-    //   Round 3: cap 1.38  → 3-5 spot swings reasonable
-    //   Round 4: cap 1.55  → large swings fine (deep picks, less certain)
-    // Surplus penalty also scales — aggressive in round 4 to stop double-stacking one pos.
-    const needMult = (rosterId: number | null, pos: string, simCounts: Record<number, Record<string, number>>, round: number): number => {
-      if (!rosterId) return 1;
-      const needCap     = round === 1 ? 1.08 : round === 2 ? 1.22 : round === 3 ? 1.38 : 1.55;
-      const surplusMult = round === 1 ? 0.95 : round === 2 ? 0.88 : round === 3 ? 0.82 : 0.75;
-      const roster = rosters.find((r) => Number(r.roster_id) === rosterId);
-      const existing = ((roster?.players || []) as string[])
-        .map((id: string) => players[id]).filter(Boolean)
-        .filter((p: SleeperPlayer) => p.position === pos).length;
-      const target = posTarget[pos] ?? 1;
-      const simmed = (simCounts[rosterId] || {})[pos] || 0;
-      const deficit = target - existing - simmed;
-      if (deficit <= -2) return surplusMult; // surplus: discourage stacking same position
-      if (deficit <= 0) return 1.00;
-      return Math.min(needCap, 1 + deficit * 0.14);
-    };
-
-    // Used tracking: by player_id AND normalized name (covers ID-less rookies)
-    const usedIds = new Set<string>([
-      ...Array.from(draftedPlayerIds),
-      ...Object.values(myDraftSlotPicks),
-    ]);
-    const usedNames = new Set<string>();
-    draftPicks.forEach((dp) => {
-      const p = players[dp.player_id];
-      if (p?.full_name) usedNames.add(normalizeRookieName(p.full_name));
-    });
-    Object.values(myDraftSlotPicks).forEach((pid) => {
-      const r = findPicked(pid);
-      if (r?.name) usedNames.add(normalizeRookieName(r.name));
-    });
-
-    const isUsed = (r: RookieBoardPlayer) => {
-      if (r.player_id && usedIds.has(String(r.player_id))) return true;
-      if (r.name && usedNames.has(normalizeRookieName(r.name))) return true;
-      return false;
-    };
-    const markUsed = (r: RookieBoardPlayer) => {
-      if (r.player_id) usedIds.add(String(r.player_id));
-      if (r.name) usedNames.add(normalizeRookieName(r.name));
-    };
-
-    const simCounts: Record<number, Record<string, number>> = {};
-    rosters.forEach((r) => { simCounts[Number(r.roster_id)] = {}; });
-
-    const predictions: Record<string, { name: string; position: string; team: string; adp: number; player_id: string | null; boardRank: number; poolRank: number }> = {};
-
-    for (let round = 1; round <= numRounds; round++) {
-      // Iterate in pick ORDER (snake reverses even rounds)
-      const slotOrder = isSnake && round % 2 === 0
-        ? Array.from({ length: numTeams }, (_, i) => numTeams - i)
-        : Array.from({ length: numTeams }, (_, i) => i + 1);
-
-      for (let pickIdx = 0; pickIdx < numTeams; pickIdx++) {
-        const slotNum = slotOrder[pickIdx];
-        const slotStr = `${round}.${String(slotNum).padStart(2, "0")}`;
-        const overallPick = (round - 1) * numTeams + pickIdx + 1;
-        const rosterId = slotOwnerMap.get(slotStr) ?? null;
-
-        // Actual pick detected by pick_no — doesn't require rosterId resolution
-        if (filledPickNos.has(overallPick)) {
-          const dp = pickByNo.get(overallPick);
-          if (dp?.player_id) {
-            usedIds.add(String(dp.player_id));
-            const ap = players[dp.player_id];
-            if (ap?.full_name) usedNames.add(normalizeRookieName(ap.full_name));
-            if (ap?.position && rosterId) {
-              simCounts[rosterId] = simCounts[rosterId] || {};
-              simCounts[rosterId][ap.position] = (simCounts[rosterId][ap.position] || 0) + 1;
-            }
-          }
-          continue;
-        }
-
-        // User override for their own picks
-        if (myDraftSlotPicks[slotStr]) {
-          const oid = myDraftSlotPicks[slotStr];
-          const ov = findPicked(oid);
-          if (ov) {
-            predictions[slotStr] = { name: ov.name, position: ov.position, team: ov.team || "", adp: ov.adp ?? 999, player_id: ov.player_id, boardRank: boardRankOf(ov), poolRank: 0 };
-            if (rosterId) { simCounts[rosterId] = simCounts[rosterId] || {}; simCounts[rosterId][ov.position] = (simCounts[rosterId][ov.position] || 0) + 1; }
-          }
-          continue;
-        }
-
-        const isMySlot = mySlots.has(slotStr);
-        // User's own unfilled slots: scored by their personal board order
-        // Other teams: scored by dynasty-ADP rank + positional need + dynasty value tier
-        const rankSource = isMySlot ? boardSorted : fullPool;
-
-        const best = rankSource
-          .filter((r: RookieBoardPlayer) => !isUsed(r))
-          .map((r: RookieBoardPlayer, rankIdx: number) => {
-            const baseScore = 1000 / (rankIdx + 1);
-            const nm = needMult(rosterId, r.position, simCounts, round);
-            // Dynasty value bonus: FC value differences within same ADP tier.
-            // Skip when consensus is the primary signal for this player — the
-            // consensus rank already encodes their expected ordering.
-            const dynVal = getRookieValue(r);
-            const consensusDriven = consensusActive && getConsensusPick(r) !== undefined;
-            const valBonus = consensusDriven ? 0 : (dynVal > 0 ? Math.min(0.20, dynVal / 50000) : 0);
-            // Owner tendency: how much this owner historically drafts this position
-            // Only applied to non-user slots; user's own slots use personal board order
-            const tm = isMySlot ? 1 : tendencyMult(rosterId, r.position);
-            return { ...r, score: baseScore * nm * tm * (1 + valBonus) };
-          })
-          .sort((a, b) => b.score - a.score)[0];
-
-        if (best) {
-          const boardRank = boardRankOf(best);
-          // poolRank = player's position in consensus dynasty-value pool (1 = most valuable).
-          // Used to flag REACH/VALUE on user's predicted slots:
-          //   overallPick << poolRank → reaching ahead of consensus
-          //   overallPick >> poolRank → getting value relative to consensus
-          const poolRank = fullPool.findIndex((r: RookieBoardPlayer) => (r.player_id && r.player_id === best.player_id) || normalizeRookieName(r.name) === normalizeRookieName(best.name)) + 1 || 999;
-          predictions[slotStr] = { name: best.name, position: best.position, team: best.team || "", adp: best.adp ?? 999, player_id: best.player_id, boardRank, poolRank };
-          markUsed(best);
-          if (rosterId) { simCounts[rosterId] = simCounts[rosterId] || {}; simCounts[rosterId][best.position] = (simCounts[rosterId][best.position] || 0) + 1; }
-        }
-      }
+  const draftOwnerSignals = useMemo(() => {
+    const drafts = ownerRookiePicks.check?.drafts ?? [];
+    const signals = new Map<number, OwnerPickSignal>();
+    for (const [rid, ids] of draftRosterOwners) {
+      const s = ownerPickSignal(ids, drafts, draftSettings?.draft_id ?? null);
+      if (s) signals.set(rid, s);
     }
+    return { signals, nameIds: pickNameIds(drafts), draftsRead: drafts.length };
+  }, [ownerRookiePicks.check, draftRosterOwners, draftSettings?.draft_id]);
 
-    // Pool rank lookups for any rookie in the pool (covers both predicted slots
-    // and already-completed picks). REACH/VALUE flagging on actual picks reads
-    // poolRankByPlayerId first, falling back to normalized name.
-    const poolRankByPlayerId: Record<string, number> = {};
-    const poolRankByName: Record<string, number> = {};
-    fullPool.forEach((r: RookieBoardPlayer, idx: number) => {
-      const rank = idx + 1;
-      if (r.player_id) poolRankByPlayerId[String(r.player_id)] = rank;
-      if (r.name) poolRankByName[normalizeRookieName(r.name)] = rank;
+  const predictedDraftPicks = useMemo(() => {
+    if (!draftSettings || !rosters.length || !draftMarket.length || !selectedLeague) return {};
+    const slotOwner = new Map<string, number>();
+    allPicks.forEach((p) => { if (p.slot && p.owner_id) slotOwner.set(String(p.slot), Number(p.owner_id)); });
+    const mySlots = new Set<string>(
+      allPicks.filter((p: AugmentedPick) => myDraftRosterId != null && String(p.owner_id) === String(myDraftRosterId) && p.slot).map((p: AugmentedPick) => String(p.slot))
+    );
+    const madeByPickNo = new Map<number, SleeperDraftPick>();
+    draftPicks.forEach((dp) => { if (dp.pick_no) madeByPickNo.set(Number(dp.pick_no), dp); });
+    return predictDraftPicks({
+      numTeams: rosters.length,
+      numRounds: Number(draftSettings?.settings?.rounds ?? draftSettings?.rounds ?? 4),
+      slotOwner,
+      mySlots,
+      madeByPickNo,
+      nameOfPlayer: (id) => players[id]?.full_name,
+      market: draftMarket,
+      myList: myPickList,
+      boardRankOf: (r) => boardRookies.findIndex((b) => sameRookie(b, r)) + 1,
+      setPicks: myDraftSlotPicks,
+      drafted: draftedPlayerIds,
+      signals: draftOwnerSignals.signals,
+      nameIds: draftOwnerSignals.nameIds,
     });
-
-    return { predictions, poolRankByPlayerId, poolRankByName };
-  }, [draftSettings, rosters, marketPool, boardRookies, myPickList, draftPicks, draftedPlayerIds, myDraftSlotPicks, allPicks, selectedLeague, players, leagueAdjustedFcValues, ownerDraftTendencies, user?.user_id, consensusCurrentYear]);
-
-  const predictedDraftPicks = draftPredictionEngine.predictions;
-  const draftPoolRanks = useMemo(
-    () => ({ byPlayerId: draftPredictionEngine.poolRankByPlayerId, byName: draftPredictionEngine.poolRankByName }),
-    [draftPredictionEngine]
-  );
+  }, [draftSettings, rosters.length, draftMarket, selectedLeague, allPicks, myDraftRosterId, draftPicks, players, myPickList, boardRookies, myDraftSlotPicks, draftedPlayerIds, draftOwnerSignals]);
+  const draftPoolRanks = useMemo(() => marketPlaces(draftMarket), [draftMarket]);
+  // What the Live Draft Board says about the predictions: how many managers' other drafts are in.
+  const draftPredictionView = useMemo<DraftPredictionView>(() => ({
+    managers: draftRosterOwners.size,
+    managersWithDrafts: draftOwnerSignals.signals.size,
+    draftsRead: draftOwnerSignals.draftsRead,
+    loading: ownerRookiePicks.loading,
+    error: ownerRookiePicks.error,
+    retry: ownerRookiePicks.retry,
+  }), [draftRosterOwners.size, draftOwnerSignals, ownerRookiePicks.loading, ownerRookiePicks.error, ownerRookiePicks.retry]);
 
   // The top of the user's draft board still on the board (boardRank = place on it).
   const topAvailableRookies = useMemo(
@@ -3837,6 +3633,7 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     boardRookies,
     myPickList,
     liveDraftOrderView,
+    draftPredictionView,
     draftBoardProspects,
     onOpenLiveDraft,
     tradeHubSection,

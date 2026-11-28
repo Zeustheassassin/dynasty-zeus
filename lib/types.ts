@@ -932,7 +932,14 @@ export interface PredictedPick {
   adp: number;
   player_id: string | null | undefined;
   boardRank: number;
+  /** Place in the market's order (999 off it); 0 for a pick the user set. */
   poolRank: number;
+  /** Why this player (lib/helpers/draftPrediction.ts): the user's board, the market's best
+   *  available, or the manager's picks in his other drafts this year over the best available. */
+  basis?: "board" | "market" | "manager";
+  /** The manager's other rookie drafts this year: took him in `took` of the `of` that settled him,
+   *  out of `drafts` read. Null when none were read. */
+  ownerTook?: { took: number; of: number; drafts: number } | null;
 }
 
 // Pool-rank lookups used to flag REACH/VALUE on already-completed picks

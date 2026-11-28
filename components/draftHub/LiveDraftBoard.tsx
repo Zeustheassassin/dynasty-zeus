@@ -17,6 +17,7 @@ import { isDraftedRookie } from "../../lib/helpers/draftBoard";
 import { leaguePlaceTitle, rateText, shiftsText, type LeaguePlace } from "../../lib/helpers/leagueBoard";
 import { LINE_POSITIONS, uncountedScoringKeys } from "../../lib/helpers/nflSeasonLines";
 import type { LiveDraftOrderView } from "../../hooks/useLiveDraftLeagueOrder";
+import { predictionWhy, type DraftPredictionView } from "../../lib/helpers/draftPrediction";
 import type { GridPick } from "./shared";
 
 // Rookie-draft class year tracks the CALENDAR (upcoming class), not the NFL season.
@@ -49,11 +50,37 @@ interface LiveDraftBoardProps {
   topAvailableRookies: RookieBoardPlayer[];
   /** The order the board is in: the drafting league's view (positional value stage 3), or OVR until it loads. */
   orderView: LiveDraftOrderView;
+  /** Where the predictions stand: how many of the other managers’ drafts this year are read. */
+  predictionView?: DraftPredictionView;
   refreshDraftBoard: () => void;
   loadDraftScout: (userId: string) => void;
   loadingDraftRefresh: boolean;
   /** Weeks 1–17 (isDraftBoardDormant): the board is blank and nothing on it calls Sleeper. */
   dormant: boolean;
+}
+
+/** Under the legend: what the predictions read, or why they’re the market’s order alone. */
+function PredictionNote({ view }: { view: DraftPredictionView }) {
+  if (view.loading) {
+    return <div className="mb-3 text-[11px] text-slate-500">Reading the other managers’ rookie drafts this year… (predictions follow the market until they’re in)</div>;
+  }
+  if (view.error) {
+    return (
+      <div className="mb-3 text-[11px] text-amber-300">
+        {view.error} Predictions follow the market’s order alone.{" "}
+        <button type="button" onClick={view.retry} className="underline hover:text-amber-200">Retry</button>
+      </div>
+    );
+  }
+  if (!view.managers) return null;
+  if (!view.managersWithDrafts) {
+    return <div className="mb-3 text-[11px] text-slate-500">None of the other managers has picked in another rookie draft this year yet, so predictions follow the market’s order.</div>;
+  }
+  return (
+    <div className="mb-3 text-[11px] text-slate-500">
+      Predictions: the market’s order, then each manager’s picks in his other rookie drafts this year ({view.managersWithDrafts} of {view.managers} managers, {view.draftsRead} draft{view.draftsRead === 1 ? "" : "s"} read). A manager who took a player elsewhere is likelier to take him again (less so in round 1). Roster need isn’t used: it didn’t predict the 2026 drafts.
+    </div>
+  );
 }
 
 const multText = (pos: string, m: number | null) => `${pos} ×${m == null ? "1.00" : m.toFixed(2)}`;
@@ -128,6 +155,7 @@ export default function LiveDraftBoard({
   draftSettings, draftPicks, draftOrder, allPicks,
   boardRookies, myPickList, draftedPlayerIds, predictedDraftPicks, draftPoolRanks, topAvailableRookies,
   orderView,
+  predictionView,
   refreshDraftBoard, loadDraftScout, loadingDraftRefresh,
   dormant,
 }: LiveDraftBoardProps) {
@@ -376,13 +404,16 @@ export default function LiveDraftBoard({
               <span className="inline-block w-2 h-2 rounded-sm bg-blue-900 border border-blue-600" />
               My Slots (click to set)
             </span>
-            <span className="flex items-center gap-1 italic text-slate-600">Italic gray = AI prediction</span>
+            <span className="flex items-center gap-1 italic text-slate-600">Italic gray = predicted pick (hover for why)</span>
+            <span className="flex items-center gap-1"><span className="text-amber-400 font-bold">3/4</span>took him in 3 of 4 other drafts</span>
             {inLeagueOrder(orderView) && orderView.format && (
               <span className="text-slate-400">Your slots: your board in {orderView.format.name}&apos;s order (Top Available below says how)</span>
             )}
             <span className="text-orange-400 font-bold">REACH</span><span>&gt;7 ahead of ADP</span>
             <span className="text-emerald-400 font-bold">VALUE</span><span>&gt;4 after ADP</span>
           </div>
+
+          {predictionView && <PredictionNote view={predictionView} />}
 
           {/* ── Positional Scarcity Tracker ── */}
           {draftPicks.length > 0 && (
@@ -528,7 +559,10 @@ export default function LiveDraftBoard({
                       <>
                         {predReach && <span className="absolute top-0.5 left-1 text-[8px] font-bold text-orange-400">REACH</span>}
                         {predValue && <span className="absolute top-0.5 left-1 text-[8px] font-bold text-emerald-400">VALUE</span>}
-                        <div className="text-center w-full text-slate-400 italic whitespace-normal break-words leading-tight text-[10px]">{prediction.name}</div>
+                        {prediction.basis === "manager" && prediction.ownerTook && (
+                          <span className="absolute top-0.5 right-1 text-[8px] font-bold text-amber-400" aria-hidden="true">{prediction.ownerTook.took}/{prediction.ownerTook.of}</span>
+                        )}
+                        <div className="text-center w-full text-slate-400 italic whitespace-normal break-words leading-tight text-[10px]" title={predictionWhy(prediction)}>{prediction.name}</div>
                         <div className={`text-[9px] ${posColor[prediction.position] || "text-slate-500"} opacity-70`}>{prediction.position}</div>
                         <div className="text-[9px] text-slate-500 italic truncate w-full text-center">{rosterToName[Number(pick.owner_id)] || slotStr}</div>
                         {isMySlot && <div className="text-[8px] text-blue-500">click to set</div>}

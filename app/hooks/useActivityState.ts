@@ -14,10 +14,6 @@ export function useActivityState() {
   const [loadingActivity, setLoadingActivity] = useState(false);
   const [leagueWeeklyMatchups, setLeagueWeeklyMatchups] = useState<Record<string, { week: number; matchups: SleeperMatchup[] }[]>>({});
   const [loadingLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups] = useState(false);
-  // Owner draft tendencies are no longer compiled client-side (the loader was
-  // dead code, removed in audit batch B10); kept as a stable empty map for any
-  // consumer that still reads it.
-  const [ownerDraftTendencies] = useState<Record<string, Record<string, number>>>({});
 
   const loadActivity = useCallback(async (leagueId: string) => {
     if (!leagueId) return;
@@ -41,7 +37,6 @@ export function useActivityState() {
     setLeagueWeeklyMatchups,
     loadingLeagueWeeklyMatchups,
     setLoadingLeagueWeeklyMatchups,
-    ownerDraftTendencies,
     loadActivity,
   };
 }

@@ -16,6 +16,7 @@ import HistoricalLeagueDrafts from "./draftHub/HistoricalLeagueDrafts";
 import LeagueFormatsTab from "./draftHub/LeagueFormatsTab";
 import AllDraftsTab from "./draftHub/AllDraftsTab";
 import type { LiveDraftOrderView } from "../hooks/useLiveDraftLeagueOrder";
+import type { DraftPredictionView } from "../lib/helpers/draftPrediction";
 import type { DraftBoardProspect } from "../lib/helpers/draftBoard";
 
 type HistoricalView = "BIG_BOARDS" | "LEAGUE_DRAFTS";
@@ -78,6 +79,7 @@ interface DraftHubProps {
   topAvailableRookies: RookieBoardPlayer[];
   /** The order the live draft's board is in: the drafting league's view, or OVR until it loads. */
   liveDraftOrderView: LiveDraftOrderView;
+  draftPredictionView: DraftPredictionView;
 
   refreshDraftBoard: () => void;
   loadDraftScout: (userId: string) => void;
@@ -105,7 +107,7 @@ function DraftHub({
   user,
   draftSettings, draftPicks, draftOrder, allPicks,
   boardRookies, myPickList,
-  draftedPlayerIds, predictedDraftPicks, draftPoolRanks, topAvailableRookies, liveDraftOrderView,
+  draftedPlayerIds, predictedDraftPicks, draftPoolRanks, topAvailableRookies, liveDraftOrderView, draftPredictionView,
   refreshDraftBoard, loadDraftScout,
   loadingDraftRefresh,
   leagues,
@@ -174,6 +176,7 @@ function DraftHub({
           draftPoolRanks={draftPoolRanks}
           topAvailableRookies={topAvailableRookies}
           orderView={liveDraftOrderView}
+          predictionView={draftPredictionView}
           refreshDraftBoard={refreshDraftBoard}
           loadDraftScout={loadDraftScout}
           loadingDraftRefresh={loadingDraftRefresh}
