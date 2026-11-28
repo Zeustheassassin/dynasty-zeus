@@ -39,6 +39,7 @@ import {
   SLEEPER_LEAGUE_ROSTERS_CLIENT_TTL_MS,
 } from "./constants";
 import { logger } from "./logger";
+import { ROOKIE_ADP_QUERY } from "./helpers/rookiePool";
 
 const log = logger("lib/sleeperApi");
 
@@ -327,13 +328,12 @@ async function getOrNull<T>(url: string): Promise<T | null> {
 }
 
 /**
- * Fetch dynasty ADP projections for a given season year.
- * Used to populate the rookie big board with ADP data.
+ * Fetch Sleeper's dynasty ADP list for a given season year: every player it
+ * has a dynasty ADP for, veterans too. The rookie market pool keeps only the
+ * class's rookies (lib/helpers/rookiePool.ts).
  */
 async function getRookieBoardADP(year: string): Promise<Record<string, unknown>[]> {
-  const url =
-    `${SLEEPER_PROJECTIONS_BASE}/${encodeURIComponent(year)}` +
-    `?season_type=regular&position=QB&position=RB&position=WR&position=TE&order_by=adp_dynasty_2qb`;
+  const url = `${SLEEPER_PROJECTIONS_BASE}/${encodeURIComponent(year)}${ROOKIE_ADP_QUERY}`;
   const result = await getOrNull<Record<string, unknown>[]>(url);
   return result ?? [];
 }

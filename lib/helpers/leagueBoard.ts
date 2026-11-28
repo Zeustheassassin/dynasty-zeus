@@ -29,6 +29,7 @@
 // ============================================================
 
 import { PICK_VALUE_SLOTS, slotValueFrom } from "./picks";
+import { tierScore, type DraftBoardProspect } from "./draftBoard";
 
 /** The most rounds read off the pick value map for one class (rookie drafts here run 4–5). */
 const MAX_ROUNDS = 10;
@@ -196,6 +197,22 @@ export function leagueBoardRows<T extends { overall_rank: number | null; positio
   const lo = leagueOrder(rows.filter((p) => p.overall_rank != null), (p) => p.position, scoreOf, mult, curve);
   if (!lo) return null;
   return { rows: [...lo.order, ...rows.filter((p) => p.overall_rank == null)], places: lo.places, rate: lo.rate };
+}
+
+/**
+ * The user's draft board in one league's order, the one way the live draft
+ * (useLiveDraftLeagueOrder) and the simulation-history cron's mock rookie
+ * draft (simRookies.ts) read it: leagueBoardRows by the score the tiers
+ * follow, Dynasty until the class's NFL draft is over (`plus` false) and
+ * Dynasty+ after. Null as leagueBoardRows.
+ */
+export function draftBoardLeagueRows<T extends DraftBoardProspect>(
+  prospects: readonly T[],
+  mult: Readonly<Partial<Record<string, number | null>>>,
+  curve: PickCurve,
+  plus: boolean,
+): { rows: T[]; places: Map<T, LeaguePlace>; rate: ScoreRate } | null {
+  return leagueBoardRows(prospects, (p) => tierScore(p, plus), mult, curve);
 }
 
 /** "+1.34" / "−0.31". */

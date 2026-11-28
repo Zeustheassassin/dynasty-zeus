@@ -159,6 +159,12 @@ function mode<T>(values: readonly T[], key: (v: T) => string = String): T | unde
 const slotsKey = (slots: Record<string, number>) =>
   Object.keys(slots).sort().map((k) => `${k}:${slots[k]}`).join(",");
 
+/** The leagues the usual format is read from: the dynasty ones, or every league when there are none. */
+export function usualFormatLeagues<T extends Pick<LeagueFormat, "kind">>(formats: readonly T[]): readonly T[] {
+  const d = formats.filter((f) => f.kind === "Dynasty");
+  return d.length ? d : formats;
+}
+
 /**
  * The user's usual format: the scoring they named (HOME_SCORING_PINNED) and,
  * for everything they didn't (the lineup, the team count, every other

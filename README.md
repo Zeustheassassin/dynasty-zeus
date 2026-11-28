@@ -34,7 +34,7 @@ Supabase (Postgres + Auth + RLS) · Upstash Redis (rate limiting) · Vercel
 Copy `.env.example` → `.env.local` and fill it in. Only the Supabase
 credentials are required for core functionality; Upstash and `CRON_SECRET` are
 for production rate-limiting and scheduled jobs. All external data sources
-(Sleeper, FantasyCalc, FantasyPros, ESPN, Google Sheets) are public APIs that
+(Sleeper, FantasyCalc, FantasyPros, ESPN, nflverse) are public APIs that
 need no keys.
 
 ## Database

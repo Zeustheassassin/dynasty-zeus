@@ -277,9 +277,21 @@ export const withFcValues = <P extends { value?: number }>(
 export const fetchFantasyCalcValues = async (
   numQbs = 1,
   opts?: { force?: boolean }
-): Promise<{ playerValues: Record<string, number>; pickValues: Record<string, number>; trendData: import("../types").FcTrendEntry[] }> => {
+): Promise<FantasyCalcValues> => {
   const data = await getFcValuesRaw((numQbs === 2 ? 2 : 1), true, opts);
+  return parseFantasyCalcValues(data);
+};
 
+export interface FantasyCalcValues {
+  playerValues: Record<string, number>;
+  pickValues: Record<string, number>;
+  trendData: import("../types").FcTrendEntry[];
+}
+
+/** FantasyCalc's raw dynasty response as player and pick value maps keyed by Sleeper id / pick key,
+ *  plus the trend rows. Pure: the browser (fetchFantasyCalcValues) and the simulation-history cron
+ *  (the user's Pick Values curve, which lays their own values over these) read FantasyCalc alike. */
+export function parseFantasyCalcValues(data: readonly unknown[]): FantasyCalcValues {
   const playerValues: Record<string, number> = {};
   const slotPickValues: Record<string, number[]> = {};
   const pickBuckets: Record<string, number[]>     = {};
@@ -398,7 +410,7 @@ export const fetchFantasyCalcValues = async (
   });
 
   return { playerValues, pickValues, trendData };
-};
+}
 
 // ── User pick-value overrides ────────────────────────────────────────────────
 // The user can replace FantasyCalc's pick values with their own (Draft Hub → Pick Values),

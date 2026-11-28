@@ -80,22 +80,30 @@ interface FcRawEntry {
     firstName?: string;
     lastName?: string;
     position?: string;
+    sleeperId?: unknown;
     maybeYoe?: number | null;
     maybeTeam?: string | null;
     maybeDraftInfo?: { year?: number | null } | null;
   };
 }
 
+/** One of FantasyCalc's players who can be in class `classYear` (fcClassValues). */
+export interface FcClassRookie extends FcClassEntry {
+  name: string;
+  /** His Sleeper id when FantasyCalc has one. */
+  sleeperId: string | null;
+}
+
 /**
- * FantasyCalc's players who can be in class `classYear`, by normalized name:
- * drafted that year, or not drafted yet (no draft info, no NFL experience and
- * no team). That leaves out veterans, whose names prospects share (T.J. Moore
- * would otherwise take DJ Moore's value), and last class's undrafted rookies
- * once they've signed. The cost: this class's undrafted rookies drop out once
- * they sign, until the Sleeper link.
+ * FantasyCalc's players who can be in class `classYear`, in FantasyCalc's
+ * order (by value): drafted that year, or not drafted yet (no draft info, no
+ * NFL experience and no team). That leaves out veterans, whose names
+ * prospects share (T.J. Moore would otherwise take DJ Moore's value), and last
+ * class's undrafted rookies once they've signed. The cost: this class's
+ * undrafted rookies drop out once they sign, until the Sleeper link.
  */
-export function fcClassValues(fcRaw: readonly unknown[], classYear: number): Map<string, FcClassEntry> {
-  const out = new Map<string, FcClassEntry>();
+export function fcClassRookies(fcRaw: readonly unknown[], classYear: number): FcClassRookie[] {
+  const out: FcClassRookie[] = [];
   for (const raw of fcRaw) {
     const { value, player } = (raw ?? {}) as FcRawEntry;
     if (!player || player.position === "PICK" || typeof value !== "number" || value <= 0) continue;
@@ -106,9 +114,21 @@ export function fcClassValues(fcRaw: readonly unknown[], classYear: number): Map
       : !player.maybeYoe && (team === "" || team === "FA");
     if (!eligible) continue;
     const name = player.name || `${player.firstName ?? ""} ${player.lastName ?? ""}`.trim();
-    const key = normalizeRookieName(name);
-    // FantasyCalc lists by value, so a repeated name keeps the higher one.
-    if (key && !out.has(key)) out.set(key, { value, position: player.position ?? "" });
+    const id = player.sleeperId;
+    out.push({
+      name, value, position: player.position ?? "",
+      sleeperId: typeof id === "string" || typeof id === "number" ? String(id) : null,
+    });
+  }
+  return out;
+}
+
+/** fcClassRookies by normalized name. FantasyCalc lists by value, so a repeated name keeps the higher one. */
+export function fcClassValues(fcRaw: readonly unknown[], classYear: number): Map<string, FcClassEntry> {
+  const out = new Map<string, FcClassEntry>();
+  for (const r of fcClassRookies(fcRaw, classYear)) {
+    const key = normalizeRookieName(r.name);
+    if (key && !out.has(key)) out.set(key, { value: r.value, position: r.position });
   }
   return out;
 }

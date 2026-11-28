@@ -42,6 +42,7 @@ import {
   type LineupAvailability,
 } from "../../lib/helpers";
 import { projectRookiesByRoster } from "../../lib/helpers/rookieProjection";
+import { rookieMarketValue } from "../../lib/helpers/rookiePool";
 import { buildStandingRows } from "../../lib/helpers/standings";
 import { useLatestRequest } from "../../hooks/useLatestRequest";
 import { useProjections } from "../../hooks/useProjections";
@@ -1627,7 +1628,9 @@ const saveSnapshotNow = async () => {
   //
   // Uses the same pool-ordering logic as predictedDraftPicks (dynasty FC value
   // primary, ADP secondary) but without user overrides or tendency multipliers
-  // so the projection is neutral across all teams.
+  // so the projection is neutral across all teams. (The weekly simulation-history
+  // cron gives a registered user's own team their board instead; see
+  // lib/helpers/simRookies.ts.)
   const projectedRookiesByRoster = useMemo(
     () => projectRookiesByRoster({
       selectedLeague,
@@ -1636,7 +1639,6 @@ const saveSnapshotNow = async () => {
       rosters,
       rookies,
       allPicks,
-      players,
       leagueAdjustedFcValues,
     }),
     [
@@ -1646,7 +1648,6 @@ const saveSnapshotNow = async () => {
       rosters,
       rookies,
       allPicks,
-      players,
       leagueAdjustedFcValues,
     ]
   );
@@ -2607,15 +2608,9 @@ const saveSnapshotNow = async () => {
   // Everyone else's pool in the market's order: the network consensus once the user's compile for
   // this year has CONSENSUS_MIN_DRAFTS drafts (its average pick, FantasyCalc / ADP for the tail),
   // else FantasyCalc value, then ADP, then the pool's order.
+  // A rookie's value: the league's FC value by his Sleeper id, else his own (rookieMarketValue —
+  // until 2026-11-28 any player of the same name in the player map, a veteran included).
   const draftMarket = useMemo(() => {
-    const valueByNormName: Record<string, number> = {};
-    Object.entries(players).forEach(([id, p]: [string, SleeperPlayer]) => {
-      const val = leagueAdjustedFcValues[id] ?? p.value ?? 0;
-      if (val > 0 && p.full_name) {
-        const key = normalizeRookieName(p.full_name);
-        if (!valueByNormName[key] || val > valueByNormName[key]) valueByNormName[key] = val;
-      }
-    });
     const CONSENSUS_MIN_DRAFTS = 500;
     const consensusActive = !!consensusCurrentYear && consensusCurrentYear.draftCount >= CONSENSUS_MIN_DRAFTS;
     const consensusByNormName: Record<string, number> = {};
@@ -2625,11 +2620,11 @@ const saveSnapshotNow = async () => {
       });
     }
     return marketOrder(marketPool, {
-      valueOf: (r) => (r.player_id ? (leagueAdjustedFcValues[r.player_id] ?? 0) : 0) || valueByNormName[normalizeRookieName(r.name)] || 0,
+      valueOf: (r) => rookieMarketValue(r, leagueAdjustedFcValues),
       consensusPickOf: (r) => consensusByNormName[normalizeRookieName(r.name)],
       consensusActive,
     });
-  }, [marketPool, players, leagueAdjustedFcValues, consensusCurrentYear]);
+  }, [marketPool, leagueAdjustedFcValues, consensusCurrentYear]);
 
   const draftOwnerSignals = useMemo(() => {
     const drafts = ownerRookiePicks.check?.drafts ?? [];

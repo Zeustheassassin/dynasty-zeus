@@ -23,9 +23,27 @@ interface FakeState {
   createClientCalls: number;
   historyUpserts: number;
   historyUpsertBatchSizes: number[];
+  /** Registered users' boards (prospects) and pick values (pick_value_overrides), offseason only. */
+  prospects: { rows: unknown[]; error: { message: string } | null };
+  overrides: unknown;
+  /** Each filtered read: table plus its .eq / .in filters. */
+  reads: { table: string; filters: unknown[][] }[];
 }
 
 let fake: FakeState;
+
+/** A filtered read (.eq / .in, then awaited or .maybeSingle()), recorded in fake.reads. */
+function filteredRead(table: string, result: () => { data: unknown; error: unknown }) {
+  const read = { table, filters: [] as unknown[][] };
+  fake.reads.push(read);
+  const q = {
+    eq: (...args: unknown[]) => { read.filters.push(["eq", ...args]); return q; },
+    in: (...args: unknown[]) => { read.filters.push(["in", ...args]); return q; },
+    maybeSingle: () => Promise.resolve(result()),
+    then: (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) => Promise.resolve(result()).then(ok, bad),
+  };
+  return q;
+}
 
 function makeQueryBuilder(table: string) {
   return {
@@ -33,6 +51,8 @@ function makeQueryBuilder(table: string) {
       if (table === "user_sleeper_links") {
         return Promise.resolve({ data: fake.links.rows, error: fake.links.error });
       }
+      if (table === "prospects") return filteredRead(table, () => ({ data: fake.prospects.rows, error: fake.prospects.error }));
+      if (table === "pick_value_overrides") return filteredRead(table, () => ({ data: fake.overrides, error: null }));
       // Only user_sleeper_links is read with this client — FantasyCalc values come from the mocked loader.
       return Promise.resolve({ data: [], error: null });
     },
@@ -44,8 +64,9 @@ function makeQueryBuilder(table: string) {
   };
 }
 
-const h = vi.hoisted(() => ({ getFcValues: vi.fn(), simulateLeague: vi.fn() }));
+const h = vi.hoisted(() => ({ getFcValues: vi.fn(), simulateLeague: vi.fn(), getSeasonLines: vi.fn() }));
 vi.mock("@/lib/server/fcValues", () => ({ getFcValues: h.getFcValues }));
+vi.mock("@/lib/server/nflSeasonLines", () => ({ getSeasonLines: h.getSeasonLines }));
 vi.mock("@/lib/helpers/simulation", () => ({ simulateLeague: h.simulateLeague }));
 const fcOk = { data: [], source: "cache", fetchedAt: "2026-09-21T09:00:00.000Z" };
 
@@ -131,10 +152,15 @@ const ORIG_ENV = {
 };
 
 beforeEach(() => {
-  fake = { links: { rows: [], error: null }, createClientCalls: 0, historyUpserts: 0, historyUpsertBatchSizes: [] };
+  fake = {
+    links: { rows: [], error: null }, createClientCalls: 0, historyUpserts: 0, historyUpsertBatchSizes: [],
+    prospects: { rows: [], error: null }, overrides: null, reads: [],
+  };
   h.getFcValues.mockReset();
   h.getFcValues.mockResolvedValue(fcOk);
   h.simulateLeague.mockReset();
+  h.getSeasonLines.mockReset();
+  h.getSeasonLines.mockRejectedValue(new Error("nflverse not mocked"));
   fetchRoutes = [];
   installFetch();
   pacer.rpm = [];
@@ -676,5 +702,94 @@ describe("GET time budget", () => {
     const res = await run();
     const body = await res.json();
     expect(body.leaguesSkippedTimeBudget).toBe(0);
+  });
+});
+
+describe("GET offseason mock rookie draft (positional value stage 8)", () => {
+  // Read at test time like the route's own (both from the clock).
+  const yearsP = import("@/lib/helpers/season");
+  const offLeague = {
+    league_id: "L-off", name: "Offseason SF", total_rosters: 2,
+    settings: { taxi_slots: 2, best_ball: 0, type: 2 },
+    roster_positions: ["QB", "RB", "WR", "TE", "FLEX", "SUPER_FLEX", "BN"],
+    scoring_settings: { rec: 1, pass_td: 4 },
+  };
+  const fcRookie = (name: string, position: string, value: number) =>
+    ({ value, player: { name, position, maybeYoe: 0, maybeTeam: null, maybeDraftInfo: null } });
+  const prospect = (id: string, name: string, position: string, rank: number, classYear: number) => ({
+    id, name, position, school: "State", draft_class_year: classYear, overall_rank: rank,
+    draft_round: null, draft_pick: null, draft_team: null, board_scores: null, sleeper_id: null,
+  });
+
+  async function setup({ draftStatus = "pre_draft" }: { draftStatus?: string } = {}) {
+    const { BASE_YEAR, CURRENT_YEAR } = await yearsP;
+    // s1 is a registered user (user-1); s2 isn't.
+    fake.links = { rows: [{ user_id: "user-1", sleeper_user_id: "s1" }], error: null };
+    // Their board: a back they like more than the market does, then the market's top rookie.
+    fake.prospects = {
+      rows: [prospect("p1", "Board Guy", "RB", 1, BASE_YEAR), prospect("p2", "Market Star", "WR", 2, BASE_YEAR)],
+      error: null,
+    };
+    // FantasyCalc lists the class before Sleeper does; Sleeper's ADP list (unrouted, so []) has none of it yet.
+    h.getFcValues.mockResolvedValue({ ...fcOk, data: [fcRookie("Market Star", "WR", 6000), fcRookie("Board Guy", "RB", 3000)] });
+    route((u) => u.includes("/user/s1/leagues/"), [offLeague]);
+    route((u) => u.includes("/state/nfl"), { season_type: "off", week: 0, season: "2026" });
+    route((u) => u.includes("/league/L-off/rosters"), [
+      { roster_id: 1, owner_id: "s1", co_owners: null, players: [], settings: {} },
+      { roster_id: 2, owner_id: "s2", co_owners: null, players: [], settings: {} },
+    ]);
+    route((u) => u.includes("/league/L-off/drafts"), [{
+      draft_id: "d1", season: CURRENT_YEAR, status: draftStatus, type: "snake",
+      draft_order: { s1: 1, s2: 2 }, settings: { rounds: 1, teams: 2 },
+    }]);
+    return { BASE_YEAR };
+  }
+  const run = async () => (await loadGET())(makeReq(`Bearer ${SECRET}`));
+  const projected = () => {
+    const m = h.simulateLeague.mock.calls[0][0].projectedRookiesByRoster as Map<number, { id: string }[]>;
+    return [1, 2].map((rid) => (m.get(rid) ?? []).map((p) => p.id));
+  };
+  const fetched = () => (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
+
+  it("gives a registered user's team their board's next player and every other team the market's best available", async () => {
+    const { BASE_YEAR } = await setup();
+    const res = await run();
+    expect(res.status).toBe(200);
+    expect((await res.json()).ownBoardTeams).toBe(1);
+    // 1.01 is theirs: Board Guy off their board; 1.02 takes the market's best, Market Star.
+    expect(projected()).toEqual([["rookie_boardguy"], ["rookie_marketstar"]]);
+    const board = fake.reads.filter((r) => r.table === "prospects");
+    expect(board).toHaveLength(1);
+    expect(board[0].filters).toEqual(expect.arrayContaining([
+      ["eq", "user_id", "user-1"], ["eq", "draft_class_year", BASE_YEAR], ["in", "position", ["QB", "RB", "WR", "TE"]],
+    ]));
+    expect(fake.reads.filter((r) => r.table === "pick_value_overrides")).toHaveLength(1);
+    // The league's order reads the NFL seasons, once per run (failing here, so OVR order).
+    expect(h.getSeasonLines).toHaveBeenCalledTimes(1);
+  });
+
+  it("never reads a Google Sheet: the market is Sleeper's ADP list for the class plus FantasyCalc's class", async () => {
+    const { BASE_YEAR } = await setup();
+    await run();
+    const urls = fetched();
+    expect(urls.some((u) => u.includes("docs.google.com"))).toBe(false);
+    expect(urls.filter((u) => u.includes("order_by=adp_dynasty_2qb"))).toEqual([expect.stringContaining(`/${BASE_YEAR}?`)]);
+  });
+
+  it("when the board can't be read their team takes the market's best available too", async () => {
+    await setup();
+    fake.prospects = { rows: [], error: { message: "boom" } };
+    const res = await run();
+    expect((await res.json()).ownBoardTeams).toBe(0);
+    expect(projected()).toEqual([["rookie_marketstar"], ["rookie_boardguy"]]);
+    expect(h.getSeasonLines).not.toHaveBeenCalled();
+  });
+
+  it("reads no board and no NFL season for a league whose rookie draft is done", async () => {
+    await setup({ draftStatus: "complete" });
+    await run();
+    expect(fake.reads).toEqual([]);
+    expect(h.getSeasonLines).not.toHaveBeenCalled();
+    expect(projected()).toEqual([[], []]);
   });
 });

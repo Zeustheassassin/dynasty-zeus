@@ -19,9 +19,15 @@
 // [[project_platform_upgrade_plan_july15]] Phase F / stage F1):
 //   - Projections use the Sleeper source only (FantasyPros/numberFire
 //     are per-user opt-in toggles with no server equivalent).
-//   - The offseason rookie pool uses the CANONICAL crowdsourced board
-//     (sheet + Sleeper ADP + FC Superflex dynasty values), not any
-//     individual user's personally-reordered board.
+//   - The offseason mock rookie draft (positional value stage 8,
+//     2026-11-28; the user's H-5 call, "the same split as the live draft"):
+//     a team a registered user owns picks down that user's board in the
+//     league's order, everyone else takes the market's best available — the
+//     class's rookies off Sleeper's ADP list and FantasyCalc's it doesn't list
+//     yet (lib/helpers/rookiePool.ts, which the browser's pool is built with
+//     too). See lib/helpers/simRookies.ts. Until then every team took the best
+//     available off a Google Sheet's names (a 2026-only list, now gone).
+//     The in-app Simulator still gives every team the market's best available.
 //
 // Auth + idempotency mirror app/api/cron/league-transactions:
 //   - Authorization: Bearer ${CRON_SECRET}
@@ -50,11 +56,12 @@ import { getFcValues, type FcRawEntry } from "../../../../lib/server/fcValues";
 import {
   CURRENT_YEAR, BASE_YEAR,
   computeScoringMultipliers, applyScoringMultipliers, computeLeagueFpts,
-  getLeagueNumQbs, normalizeRookieName, DEFAULT_SCORING, isDynastyLeague,
+  getLeagueNumQbs, DEFAULT_SCORING, isDynastyLeague,
   buildLeaguePickPool, isValidNflState,
+  applyPickValueOverrides, cleanPickValueOverrides, parseFantasyCalcValues,
 } from "../../../../lib/helpers";
 import {
-  SLEEPER_BASE_URL, SLEEPER_PROJECTIONS_BASE, ROOKIE_BOARD_SHEET_URL,
+  SLEEPER_BASE_URL, SLEEPER_PROJECTIONS_BASE,
   SLEEPER_PLAYERS_TIMEOUT_MS, SLEEPER_REQUEST_TIMEOUT_MS, SIM_HISTORY_CRON_RPM, SLEEPER_BUDGET_JOB_GRACE_MS,
   SIM_HISTORY_CRON_TIME_BUDGET_MS, ESPN_SCOREBOARD_BASE_URL,
 } from "../../../../lib/constants";
@@ -66,7 +73,16 @@ import {
   getRegularSeasonWeeks, remainingRegularSeasonWeeks, scoreWeeklyProjections, trimSleeperProjectionWeek,
   type WeeklyProjectionWeek,
 } from "../../../../lib/helpers/weeklyProjections";
-import { projectRookiesByRoster } from "../../../../lib/helpers/rookieProjection";
+import { projectRookiesByRoster, rookieDraftDone } from "../../../../lib/helpers/rookieProjection";
+import { rookieMarketPool, ROOKIE_ADP_QUERY } from "../../../../lib/helpers/rookiePool";
+import {
+  leagueRookieLists, ownerBoardRows, rosterOwnerUserId, type OwnerBoard,
+} from "../../../../lib/helpers/simRookies";
+import {
+  DRAFT_BOARD_COLUMNS, DRAFT_BOARD_POSITIONS, sortDraftBoard, type DraftBoardProspect,
+} from "../../../../lib/helpers/draftBoard";
+import { finishedSeasons, type SeasonLine } from "../../../../lib/helpers/nflSeasonLines";
+import { getSeasonLines } from "../../../../lib/server/nflSeasonLines";
 import { logger } from "../../../../lib/logger";
 import { verifyCron } from "../../../../lib/server/verifyCron";
 import type {
@@ -112,16 +128,6 @@ const TIME_BUDGET_MS = SIM_HISTORY_CRON_TIME_BUDGET_MS;
  *  one. Null when Sleeper fails; throws SleeperBudgetTimeoutError when no budget slot came in time. */
 type PacedFetch = <T>(url: string, timeoutMs?: number) => Promise<T | null>;
 
-async function fetchText(url: string, timeoutMs = SLEEPER_REQUEST_TIMEOUT_MS): Promise<string> {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-    if (!res.ok) return "";
-    return await res.text();
-  } catch {
-    return "";
-  }
-}
-
 // ── Slim player shape — mirrors app/api/players/route.ts's SlimPlayer.
 // Only the fields simulateLeague/projectRookiesByRoster actually read.
 // Cast to Record<string, SleeperPlayer> at the simulateLeague boundary,
@@ -162,25 +168,19 @@ async function fetchSlimPlayers(paced: PacedFetch): Promise<Record<string, SimPl
 // API response — the same array fc_values_cache / fc_redraft_values_cache store).
 interface FcValueMap {
   bySleeperId: Record<string, number>;
-  byName: Map<string, number>;
+  /** The response itself: the rookie market pool and the pick values read it too. */
+  raw: readonly FcRawEntry[];
 }
 
 function parseFcRawEntries(raw: FcRawEntry[]): FcValueMap {
   const bySleeperId: Record<string, number> = {};
-  const byName = new Map<string, number>();
   raw.forEach((entry) => {
     if (entry.player?.position === "PICK") return;
     if (typeof entry.value !== "number" || entry.value <= 0) return;
     const sid = entry.player?.sleeperId;
     if (sid) bySleeperId[String(sid)] = entry.value;
-    const fullName =
-      entry.player?.name || `${entry.player?.firstName || ""} ${entry.player?.lastName || ""}`.trim();
-    if (fullName) {
-      const norm = normalizeRookieName(fullName);
-      if (norm) byName.set(norm, entry.value);
-    }
   });
-  return { bySleeperId, byName };
+  return { bySleeperId, raw };
 }
 
 /** One format's FantasyCalc values, or null when there is nothing usable. getFcValues refreshes the
@@ -373,87 +373,52 @@ async function fetchPlayerStats(
   return result;
 }
 
-// ── Canonical rookie board — ports the non-personalized portion of
-// hooks/useRookieBoardState.ts's loadRookieBoard (sheet + Sleeper ADP +
-// FC Superflex dynasty values). Deliberately skips per-user overrides,
-// additions, name edits, and saved ordering — see module header.
-interface SleeperAdpEntry {
-  player_id?: string | number;
-  player?: { first_name?: string; last_name?: string; position?: string; team?: string };
-  stats?: { adp_dynasty_2qb?: number };
-}
-
-async function fetchCanonicalRookieBoard(
-  rookieYear: string,
+// ── The offseason mock rookie draft's lists (positional value stage 8) ──
+// The market: the class's rookies off Sleeper's ADP list (one paced call, ~2.9 MB; the list holds
+// every player with a dynasty ADP, veterans too, so rookiePool keeps the class's only) and
+// FantasyCalc's rookies of the class Sleeper doesn't list yet, by FC superflex dynasty value.
+async function fetchRookieMarket(
+  classYear: number,
   fc2qb: FcValueMap,
   paced: PacedFetch
 ): Promise<RookieBoardPlayer[]> {
-  const [sheetText, adpRaw] = await Promise.all([
-    fetchText(ROOKIE_BOARD_SHEET_URL),
-    paced<SleeperAdpEntry[]>(
-      `${SLEEPER_PROJECTIONS_BASE}/${encodeURIComponent(rookieYear)}` +
-        `?season_type=regular&position=QB&position=RB&position=WR&position=TE&order_by=adp_dynasty_2qb`
-    ),
+  const adpRaw = await paced<unknown[]>(
+    `${SLEEPER_PROJECTIONS_BASE}/${encodeURIComponent(String(classYear))}${ROOKIE_ADP_QUERY}`,
+    SLEEPER_PLAYERS_TIMEOUT_MS
+  );
+  return rookieMarketPool(Array.isArray(adpRaw) ? adpRaw : [], fc2qb.raw, classYear);
+}
+
+/** One registered user's board for the class, their pick values and leagues; null when the board
+ *  can't be read (their team then takes the market's best available, like everyone else's). */
+async function loadOwnerBoard(
+  supabase: SupabaseClient,
+  userId: string,
+  classYear: number,
+  marketPickValues: Record<string, number>,
+  leagues: readonly SleeperLeague[],
+): Promise<OwnerBoard | null> {
+  const [prospects, overrides] = await Promise.all([
+    supabase
+      .from("prospects")
+      .select(DRAFT_BOARD_COLUMNS)
+      .eq("user_id", userId)
+      .eq("draft_class_year", classYear)
+      .in("position", [...DRAFT_BOARD_POSITIONS]),
+    supabase.from("pick_value_overrides").select("overrides").eq("user_id", userId).maybeSingle(),
   ]);
-
-  const sheetPlayers = sheetText
-    .split("\n")
-    .slice(1)
-    .map((row) => {
-      const cols = row.split(",");
-      return {
-        name: cols[0]?.replace(/"/g, "").trim() ?? "",
-        position: cols[1]?.replace(/"/g, "").trim() ?? "",
-      };
-    })
-    .filter((p) => p.name && p.name !== "Player Invalid");
-
-  const adpByName = new Map<string, { player_id: string; name: string; position: string; team: string; adp: number }>();
-  (adpRaw ?? [])
-    .filter(
-      (entry) =>
-        entry?.player &&
-        entry?.stats &&
-        entry.player.first_name !== "Player" &&
-        ["QB", "RB", "WR", "TE"].includes(entry.player.position ?? "") &&
-        typeof entry.stats.adp_dynasty_2qb === "number"
-    )
-    .forEach((entry) => {
-      if (!entry.player || !entry.stats) return;
-      const playerName = `${entry.player.first_name ?? ""} ${entry.player.last_name ?? ""}`.trim();
-      const norm = normalizeRookieName(playerName);
-      if (!norm || adpByName.has(norm)) return;
-      adpByName.set(norm, {
-        player_id: String(entry.player_id),
-        name: playerName,
-        position: entry.player.position ?? "",
-        team: entry.player.team ?? "",
-        adp: entry.stats.adp_dynasty_2qb ?? 0,
-      });
-    });
-
-  return sheetPlayers
-    .map((player) => {
-      const norm = normalizeRookieName(player.name);
-      const adpPlayer = adpByName.get(norm);
-      const fcValue =
-        fc2qb.byName.get(norm) ??
-        fc2qb.byName.get(normalizeRookieName(adpPlayer?.name || "")) ??
-        (adpPlayer?.player_id ? (fc2qb.bySleeperId[adpPlayer.player_id] ?? 0) : 0);
-      return {
-        player_id: adpPlayer?.player_id || null,
-        name: adpPlayer?.name || player.name,
-        position: adpPlayer?.position || player.position,
-        team: adpPlayer?.team || "",
-        adp: typeof adpPlayer?.adp === "number" ? adpPlayer.adp : Number.MAX_SAFE_INTEGER,
-        fcValue,
-      } satisfies RookieBoardPlayer;
-    })
-    .sort((a, b) => {
-      if (b.fcValue !== a.fcValue) return b.fcValue - a.fcValue;
-      if (a.adp !== b.adp) return a.adp - b.adp;
-      return a.name.localeCompare(b.name);
-    });
+  if (prospects.error) {
+    log.warn("owner board read failed — that team takes the market's best available", { err: prospects.error.message });
+    return null;
+  }
+  // No pick values of their own (or a failed read): FantasyCalc's, as the app falls back.
+  if (overrides.error) log.warn("pick_value_overrides read failed — FantasyCalc's pick values", { err: overrides.error.message });
+  const own = overrides.error ? {} : cleanPickValueOverrides((overrides.data as { overrides?: unknown } | null)?.overrides ?? {});
+  return {
+    prospects: sortDraftBoard((prospects.data ?? []) as unknown as DraftBoardProspect[]),
+    pickValues: applyPickValueOverrides(marketPickValues, own),
+    leagues,
+  };
 }
 
 // ── Per-league core data — the fetch itself ports hooks/useLeagueOverview.ts's shape using
@@ -486,15 +451,14 @@ async function fetchLeagueCore(league: SleeperLeague, paced: PacedFetch): Promis
     userNames[u.user_id] = u.display_name || u.username || "Team";
   });
 
-  // Shared with useAppState.loadRoster/useSpyState/useLeagueOverview — this cron intentionally
-  // ports useLeagueOverview's "overview" mode (full pool, bare-round slot fallback), matching
-  // how it renders every discovered league at once rather than one user's own league view.
-  // Previously hand-duplicated here byte-for-byte (code-review catch: the comment above this
-  // function claimed useLeagueOverview couldn't be imported because it's "use client", but the
-  // actual duplicated logic lives in lib/helpers/picks.ts, which has no such restriction and was
-  // already imported into this file for getDraftRoundSlot) — see
-  // __tests__/hooks/pickWindowCopies.test.ts for the pinned per-mode behavior.
-  const allPicks: AugmentedPick[] = buildLeaguePickPool(rosterList, tradedPicksList, draftList, "overview");
+  // Shared with useAppState.loadRoster/useSpyState/useLeagueOverview (lib/helpers/picks.ts; see
+  // __tests__/hooks/pickWindowCopies.test.ts for the pinned per-mode behavior). The picks feed only
+  // the offseason mock rookie draft, so this reads the "perLeague" mode the in-app Simulator's
+  // picks come from (useAppState.loadRoster): every round the league drafts, and a pick labelled
+  // by its roster when the draft order isn't set. Until 2026-11-28 it read "overview" (4 rounds,
+  // a bare-round label without the order), which left a league with no draft order set with no
+  // projected rookies at all.
+  const allPicks: AugmentedPick[] = buildLeaguePickPool(rosterList, tradedPicksList, draftList, "perLeague");
   const currentDraft = draftList.find((d) => d.season === CURRENT_YEAR) ?? null;
 
   const standings: StandingRow[] = buildStandingRows(rosterList);
@@ -563,21 +527,33 @@ export async function GET(req: NextRequest): Promise<Response> {
   // ── 1. Discover unique dynasty leagues across every registered user ──
   const { data: links, error: linksErr } = await supabase
     .from("user_sleeper_links")
-    .select("sleeper_user_id");
+    .select("user_id,sleeper_user_id");
   if (linksErr) {
     log.error("user_sleeper_links read failed", { err: linksErr.message });
     return NextResponse.json({ error: "DB read failed" }, { status: 500 });
   }
 
+  // Each linked Sleeper account's registered user: their team in a league picks down their board
+  // in the offseason mock rookie draft.
+  const userIdBySleeperId = new Map<string, string>();
+  for (const l of (links ?? []) as { user_id?: string | null; sleeper_user_id?: string | null }[]) {
+    if (l.sleeper_user_id && l.user_id && !userIdBySleeperId.has(String(l.sleeper_user_id))) {
+      userIdBySleeperId.set(String(l.sleeper_user_id), String(l.user_id));
+    }
+  }
   const uniqueSleeperIds = [...new Set((links ?? []).map((l) => l.sleeper_user_id as string))];
   const leagueMap = new Map<string, SleeperLeague>();
+  // Every league of each account's (not only the dynasty ones): a user's usual format reads them all.
+  const leaguesBySleeperId = new Map<string, SleeperLeague[]>();
   await withConcurrency(
     uniqueSleeperIds,
     async (sleeperUserId) => {
       const userLeagues = await paced<SleeperLeague[]>(
         `${SLEEPER_BASE_URL}/user/${sleeperUserId}/leagues/nfl/${CURRENT_YEAR}`
       );
-      (userLeagues ?? []).filter(isDynastyLeague).forEach((l) => leagueMap.set(l.league_id, l));
+      const list = Array.isArray(userLeagues) ? userLeagues : [];
+      leaguesBySleeperId.set(String(sleeperUserId), list);
+      list.filter(isDynastyLeague).forEach((l) => leagueMap.set(l.league_id, l));
     },
     CONCURRENCY
   );
@@ -632,7 +608,9 @@ export async function GET(req: NextRequest): Promise<Response> {
   // Independent, non-data-dependent fetches — run concurrently instead of adding their
   // latencies sequentially (code-review catch: this once-per-run setup phase eats into the
   // same TIME_BUDGET_MS that gates how many leagues get simulated before the cron stops early).
-  const rookieYear = String(BASE_YEAR);
+  // The rookie class tracks the calendar (it rolls Jan 1), as the browser's pool does; outside the
+  // regular season that is also the Draft Hub board's class.
+  const rookieClass = BASE_YEAR;
   const [
     { items: rawProjItems, isSeasonMode: projIsSeasonMode },
     playerStats,
@@ -640,8 +618,36 @@ export async function GET(req: NextRequest): Promise<Response> {
   ] = await Promise.all([
     fetchRawProjections(season, currentWeek, paced),
     fetchPlayerStats(season, currentWeek, paced),
-    isOffseason && fc2qb ? fetchCanonicalRookieBoard(rookieYear, fc2qb, paced) : Promise.resolve([]),
+    isOffseason && fc2qb ? fetchRookieMarket(rookieClass, fc2qb, paced) : Promise.resolve([]),
   ]);
+
+  // Registered users' boards and the NFL seasons a league's order reads, loaded the first time a
+  // league needs them (offseason only, and only for a team a registered user owns), once per run.
+  // The seasons failing leaves every board in OVR order, as the live draft falls back.
+  const now = new Date();
+  const marketPickValues = isOffseason && fc2qb ? parseFantasyCalcValues(fc2qb.raw).pickValues : {};
+  const ownerBoards = new Map<string, Promise<OwnerBoard | null>>();
+  const ownerBoardFor = (userId: string): Promise<OwnerBoard | null> => {
+    let p = ownerBoards.get(userId);
+    if (!p) {
+      const leagues = [...userIdBySleeperId].filter(([, uid]) => uid === userId)
+        .flatMap(([sid]) => leaguesBySleeperId.get(sid) ?? []);
+      p = loadOwnerBoard(supabase, userId, rookieClass, marketPickValues, leagues).catch((err: unknown) => {
+        log.warn("owner board read failed — that team takes the market's best available", { err: String(err) });
+        return null;
+      });
+      ownerBoards.set(userId, p);
+    }
+    return p;
+  };
+  let seasonLines: Promise<SeasonLine[] | null> | null = null;
+  const seasonLinesOnce = (): Promise<SeasonLine[] | null> => {
+    seasonLines ??= getSeasonLines(finishedSeasons(now)).catch((err: unknown) => {
+      log.warn("NFL season lines unavailable — boards stay in OVR order", { err: String(err) });
+      return null;
+    });
+    return seasonLines;
+  };
 
   // Sleeper's projections for every regular-season week still to play (byes, injury return dates —
   // see lib/helpers/weeklyProjections.ts), through the latest one any league plays before its
@@ -659,6 +665,8 @@ export async function GET(req: NextRequest): Promise<Response> {
   let leaguesSimulated = 0;
   let leaguesSkipped = 0;
   let rowsWritten = 0;
+  // Teams that picked down a registered user's board in the mock rookie draft.
+  let ownBoardTeams = 0;
   const nowIso = new Date().toISOString();
 
   const simulateOneLeague = async (league: SleeperLeague): Promise<HistoryRow[]> => {
@@ -703,18 +711,34 @@ export async function GET(req: NextRequest): Promise<Response> {
         leagueWeeklyMatchups = { [league.league_id]: results };
       }
 
-      const projectedRookiesByRoster = isOffseason
-        ? projectRookiesByRoster({
-            selectedLeague: league,
-            nflState,
-            draftSettings: core.draftSettings,
-            rosters: core.rosters,
-            rookies,
-            allPicks: core.allPicks,
-            players: players as unknown as Record<string, SleeperPlayer>,
-            leagueAdjustedFcValues,
-          })
-        : new Map();
+      let projectedRookiesByRoster: ReturnType<typeof projectRookiesByRoster> = new Map();
+      if (isOffseason && !rookieDraftDone(core.draftSettings)) {
+        // A registered user's team picks down their board in this league's order; the rest take
+        // the market's best available (lib/helpers/simRookies.ts). Once the league has drafted
+        // there's nothing to project, so no board or NFL season is read for it.
+        const owners: { rosterId: number; rows: readonly DraftBoardProspect[] }[] = [];
+        for (const roster of core.rosters) {
+          const userId = rosterOwnerUserId(roster, userIdBySleeperId);
+          if (!userId) continue;
+          const board = await ownerBoardFor(userId);
+          if (!board?.prospects.length) continue;
+          const lines = await seasonLinesOnce();
+          owners.push({ rosterId: Number(roster.roster_id), rows: ownerBoardRows(board, league, lines, rookieClass, now) });
+        }
+        // FC by Sleeper id for a linked prospect the market doesn't list: superflex, as the browser's player map.
+        const lists = leagueRookieLists(rookies, owners, (id) => fc2qb?.bySleeperId[id]);
+        projectedRookiesByRoster = projectRookiesByRoster({
+          selectedLeague: league,
+          nflState,
+          draftSettings: core.draftSettings,
+          rosters: core.rosters,
+          rookies: lists.pool,
+          allPicks: core.allPicks,
+          leagueAdjustedFcValues,
+          ownPickLists: lists.ownPickLists,
+        });
+        if (projectedRookiesByRoster.size > 0) ownBoardTeams += lists.ownPickLists.size;
+      }
 
       const simulation = simulateLeague({
         selectedLeague: league,
@@ -814,6 +838,7 @@ export async function GET(req: NextRequest): Promise<Response> {
       season,
       currentWeek,
       sleeperCalls,
+      ownBoardTeams,
     },
     { status: allSkipped ? 502 : 200 }
   );

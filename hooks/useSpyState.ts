@@ -310,7 +310,6 @@ export function useSpyState({
       rosters: core.rosters,
       rookies,
       allPicks: core.allPicks,
-      players,
       leagueAdjustedFcValues,
     });
 

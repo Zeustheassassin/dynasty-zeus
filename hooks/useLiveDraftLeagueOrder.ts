@@ -3,10 +3,10 @@ import { useMemo } from "react";
 import type { SleeperLeague } from "../lib/types";
 import type { LeagueFormat } from "../lib/helpers/leagueFormat";
 import type { LeagueValue } from "../lib/helpers/positionalValue";
-import { tierScore, type DraftBoardProspect } from "../lib/helpers/draftBoard";
+import type { DraftBoardProspect } from "../lib/helpers/draftBoard";
 import { nflDraftOver } from "../lib/helpers/draftClass";
 import {
-  leagueBoardRows, pickValueCurve, type LeaguePlace, type PickCurve, type ScoreRate,
+  draftBoardLeagueRows, pickValueCurve, type LeaguePlace, type PickCurve, type ScoreRate,
 } from "../lib/helpers/leagueBoard";
 import { useLeaguePositionalValues } from "./useLeaguePositionalValues";
 
@@ -78,7 +78,7 @@ export function useLiveDraftLeagueOrder(
 
   const ordered = useMemo(() => {
     if (!value || !curve) return null;
-    const lb = leagueBoardRows(prospects, (p) => tierScore(p, plus), value.mult, curve);
+    const lb = draftBoardLeagueRows(prospects, value.mult, curve, plus);
     if (!lb) return null;
     return { rows: lb.rows, rate: lb.rate, places: new Map([...lb.places.values()].map((lp) => [lp.place, lp])) };
   }, [prospects, value, curve, plus]);

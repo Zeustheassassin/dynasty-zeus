@@ -33,12 +33,6 @@ export const ESPN_INJURIES_URL = "https://site.api.espn.com/apis/site/v2/sports/
 /** ESPN public core API for the NFL — per-athlete injury records (type, side, return date, news). */
 export const ESPN_CORE_NFL_URL = "https://sports.core.api.espn.com/v2/sports/football/leagues/nfl";
 
-// ── Google Sheets (crowdsourced rookie board) ─────────────────
-// This URL is a published CSV export — safe to store in code (not a secret).
-// If the sheet is re-published or moved, update here only.
-export const ROOKIE_BOARD_SHEET_URL =
-  "https://docs.google.com/spreadsheets/d/e/2PACX-1vROmAn0k3A92okpYE7UeelIy0vYUMY0NFAGHrI52V68Zm8ff9aruDXB1E6u0hRNr2EHgr54_D7gMBti/pub?output=csv";
-
 // ── Cache TTLs (milliseconds) ─────────────────────────────────
 /** FantasyCalc dynasty values — updated at most once per day */
 export const FC_VALUES_TTL_MS = 24 * 60 * 60 * 1000;
@@ -154,9 +148,6 @@ export const NFL_SCOREBOARD_REVALIDATE_S = 30;
 
 /** Live per-player stat lines for the Gameday per-stat pace model */
 export const NFL_LIVE_STATS_REVALIDATE_S = 30;
-
-/** Crowdsourced rookie board sheet — refreshed every 6 hours */
-export const ROOKIE_BOARD_REVALIDATE_S = 21600;
 
 // ── Year / season config ──────────────────────────────────────
 /** How many past years of payment tracking to include (0 = current year only, auto-advances each Jan 1) */

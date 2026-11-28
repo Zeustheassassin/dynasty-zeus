@@ -1,19 +1,26 @@
 // ============================================================
 // projectRookiesByRoster — offseason rookie draft projection
 // ============================================================
-// Extracted verbatim from the useAppState memo so it can be called
-// both by the connected-user simulator and by the read-only User
-// Scout view. Runs a simplified BPA draft sim to project which
+// Extracted from the useAppState memo so it can be called by the
+// connected-user simulator, the read-only User Scout view and the weekly
+// simulation-history cron. Runs a simplified draft sim to project which
 // rookie lands on each team. Only active in offseason mode — in
 // season, rookies are already on Sleeper rosters. Every team is
-// covered, not just the user's. Behavior is identical to the
-// original memo; every closure input is now an explicit argument.
+// covered, not just the user's.
+//
+// Each slot takes the best available from the market pool (`rookies`, by
+// rookieMarketValue), except a team with its own pick list (`ownPickLists`:
+// the cron gives a registered user's team their board in that league's
+// order, positional value stage 8, 2026-11-28), which takes the first one
+// still there down its list. A rookie's strength is his FC value ÷ 425 either
+// way (the user's later rookie stat projections idea would replace it).
 // ============================================================
 import type { PoolPlayer } from "./simulation";
 import type {
-  SleeperLeague, SleeperRoster, SleeperPlayer, SleeperNFLState,
+  SleeperLeague, SleeperRoster, SleeperNFLState,
   SleeperDraft, RookieBoardPlayer, AugmentedPick,
 } from "../types";
+import { rookieMarketValue } from "./rookiePool";
 
 export interface ProjectRookiesArgs {
   selectedLeague: SleeperLeague | null;
@@ -22,8 +29,19 @@ export interface ProjectRookiesArgs {
   rosters: SleeperRoster[];
   rookies: RookieBoardPlayer[];
   allPicks: AugmentedPick[];
-  players: Record<string, SleeperPlayer>;
   leagueAdjustedFcValues: Record<string, number>;
+  /** Teams that pick down their own list instead of the market's best available, by roster id. */
+  ownPickLists?: ReadonlyMap<number, readonly RookieBoardPlayer[]>;
+}
+
+/**
+ * The league's rookie draft for the season is over, so its rookies are on
+ * Sleeper rosters and there's nothing to project (a draft of 7+ rounds is
+ * taken for a startup, not a rookie draft).
+ */
+export function rookieDraftDone(draftSettings: SleeperDraft | null): boolean {
+  const rounds = Number(draftSettings?.settings?.rounds ?? draftSettings?.rounds ?? 99);
+  return draftSettings?.status === "complete" && rounds <= 6;
 }
 
 export function projectRookiesByRoster({
@@ -33,8 +51,8 @@ export function projectRookiesByRoster({
   rosters,
   rookies,
   allPicks,
-  players,
   leagueAdjustedFcValues,
+  ownPickLists,
 }: ProjectRookiesArgs): Map<number, PoolPlayer[]> {
   const empty = new Map<number, PoolPlayer[]>();
   if (!selectedLeague || !rosters.length || !rookies.length) return empty;
@@ -45,8 +63,7 @@ export function projectRookiesByRoster({
   // projecting again would double-count. The pickYearWindow logic also
   // prevents this implicitly (current-year slots vanish from allPicks), but
   // guard explicitly so the intent survives any future refactor of that chain.
-  const currentDraftRounds = Number(draftSettings?.settings?.rounds ?? draftSettings?.rounds ?? 99);
-  if (draftSettings?.status === "complete" && currentDraftRounds <= 6) return empty;
+  if (rookieDraftDone(draftSettings)) return empty;
 
   // Guard: allPicks updates after rosters on league switch. If picks exist but
   // none belong to the current league's rosters, data is mid-update — bail and
@@ -57,23 +74,20 @@ export function projectRookiesByRoster({
   const numTeams = rosters.length;
   const numRounds = Number(draftSettings?.settings?.rounds ?? draftSettings?.rounds ?? 4);
   const isSnake = ((draftSettings?.settings?.type ?? draftSettings?.type) || "snake") !== "linear";
+  // With the draft order set, a slot's label is its place in the round, already snaked by the pick
+  // pool (getDraftRoundSlot: in a 12-team snake the 1.01 team holds 2.12), so every round runs
+  // 1..N. Without it the pool labels by roster id, and a snake runs the even rounds back from that.
+  // (Until 2026-11-28 the even rounds were reversed either way, so with the order set the 1.01
+  // team also picked first in round 2.)
+  const orderSet = Object.values(draftSettings?.draft_order ?? {}).some((v) => Number(v) > 0);
 
   const normName = (s: string) =>
     s.toLowerCase()
       .replace(/\s+jr\.?$|\s+sr\.?$|\s+ii$|\s+iii$|\s+iv$/i, "")
       .replace(/[^a-z]/g, "");
 
-  const valueByNormName: Record<string, number> = {};
-  (Object.entries(players) as [string, SleeperPlayer][]).forEach(([id, p]) => {
-    const val = leagueAdjustedFcValues[id] ?? p.value ?? 0;
-    if (val > 0 && p.full_name) {
-      const key = normName(p.full_name);
-      if (!valueByNormName[key] || val > valueByNormName[key]) valueByNormName[key] = val;
-    }
-  });
-
-  const getRookieValue = (r: RookieBoardPlayer): number =>
-    (r.player_id ? (leagueAdjustedFcValues[r.player_id] ?? 0) : 0) || valueByNormName[normName(r.name)] || 0;
+  // The league's FC value by Sleeper id, else the rookie's own (never a same-named veteran's).
+  const getRookieValue = (r: RookieBoardPlayer): number => rookieMarketValue(r, leagueAdjustedFcValues);
 
   const pool = [...rookies]
     .map((r: RookieBoardPlayer, idx: number) => {
@@ -93,11 +107,17 @@ export function projectRookiesByRoster({
 
   const usedIds = new Set<string>();
   const usedNames = new Set<string>();
+  const available = (r: RookieBoardPlayer): boolean => {
+    if (!["QB", "RB", "WR", "TE"].includes(r.position)) return false;
+    if (r.player_id && usedIds.has(r.player_id)) return false;
+    if (r.name && usedNames.has(normName(r.name))) return false;
+    return true;
+  };
   const result = new Map<number, PoolPlayer[]>();
   rosters.forEach((r) => result.set(Number(r.roster_id), []));
 
   for (let round = 1; round <= numRounds; round++) {
-    const slotOrder = isSnake && round % 2 === 0
+    const slotOrder = isSnake && !orderSet && round % 2 === 0
       ? Array.from({ length: numTeams }, (_, i) => numTeams - i)
       : Array.from({ length: numTeams }, (_, i) => i + 1);
 
@@ -107,12 +127,8 @@ export function projectRookiesByRoster({
       const rosterId = slotOwnerMap.get(slotStr);
       if (!rosterId) continue;
 
-      const best = pool.find((r) => {
-        if (!["QB", "RB", "WR", "TE"].includes(r.position)) return false;
-        if (r.player_id && usedIds.has(r.player_id)) return false;
-        if (r.name && usedNames.has(normName(r.name))) return false;
-        return true;
-      });
+      // A team with its own list takes the first one still there; past its end, the market's best.
+      const best = ownPickLists?.get(rosterId)?.find(available) ?? pool.find(available);
       if (!best) continue;
 
       if (best.player_id) usedIds.add(best.player_id);

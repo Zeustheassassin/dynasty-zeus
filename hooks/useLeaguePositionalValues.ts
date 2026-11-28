@@ -2,7 +2,7 @@
 import { useMemo } from "react";
 import type { SleeperLeague } from "../lib/types";
 import { leagueFormat, type LeagueFormat } from "../lib/helpers/leagueFormat";
-import { homeFormat, leagueValues, type FormatValue, type LeagueValue, type ValueFormat } from "../lib/helpers/positionalValue";
+import { homeFormat, leagueValues, usualFormatLeagues, type FormatValue, type LeagueValue, type ValueFormat } from "../lib/helpers/positionalValue";
 import { useNflSeasonLines } from "./useNflSeasonLines";
 
 export interface UseLeaguePositionalValuesReturn {
@@ -26,10 +26,7 @@ export interface UseLeaguePositionalValuesReturn {
  */
 export function useLeaguePositionalValues(leagues: readonly SleeperLeague[], enabled = true): UseLeaguePositionalValuesReturn {
   const formats = useMemo(() => leagues.map(leagueFormat), [leagues]);
-  const dynasty = useMemo(() => {
-    const d = formats.filter((f) => f.kind === "Dynasty");
-    return d.length ? d : formats;
-  }, [formats]);
+  const dynasty = useMemo(() => [...usualFormatLeagues(formats)], [formats]);
   const home = useMemo(() => homeFormat(dynasty), [dynasty]);
   const { lines, seasons, error, retry } = useNflSeasonLines(enabled);
   const values = useMemo(() => (lines && home ? leagueValues(lines, formats, home) : null), [lines, home, formats]);
