@@ -143,6 +143,12 @@ describe("draftBoardSnapshotRows", () => {
     expect(draftBoardSnapshotRows(board, new Map(), () => 0)[0]).toMatchObject({ plus: 2.5, plus_projected: true });
     const plain = draftBoardSnapshotRows([prospect("p2", "Al", 2, scores(1.2, undefined, 2.5))], new Map(), () => 0)[0];
     expect(plain).not.toHaveProperty("plus_projected");
+    expect(draftBoardSnapshotRows(board, new Map(), () => 0)[0]).not.toHaveProperty("plus_nc");
+  });
+
+  it("carries the NC mark (projected undrafted, off the consensus board) too", () => {
+    const board = [prospect("p1", "Cy First", 1, { ...scores(1.2, undefined, -0.8), plus_projected: true, plus_nc: true })];
+    expect(draftBoardSnapshotRows(board, new Map(), () => 0)[0]).toMatchObject({ plus: -0.8, plus_projected: true, plus_nc: true });
   });
 
   it("saves each row's place, OVR, tier, FC, Dynasty, Dynasty+ and prospect id", () => {

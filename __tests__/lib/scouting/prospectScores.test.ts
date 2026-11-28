@@ -78,6 +78,27 @@ describe("computeAEScores", () => {
 const BEFORE_2027_DRAFT = new Date(Date.UTC(2026, 10, 15, 12));
 
 describe("dynastyScores", () => {
+  // Stage 4 of the 2026-11-27 positional value plan (the user's H-1 call).
+  it("reads a prospect his class's last consensus upload left off as undrafted (NC), not one who joined since", () => {
+    const at = "2026-11-27T20:22:00Z";
+    const ps = [
+      prospect("on", "WR", { consensus_rank: 40, consensus_class: 2027, consensus_at: at }),
+      prospect("off", "WR", { consensus_rank: null, consensus_class: 2027, consensus_at: at }),
+      prospect("old", "WR", { consensus_rank: null, consensus_class: 2027, consensus_at: "2026-11-05T00:00:00Z" }),
+      prospect("new", "WR"),
+      prospect("x28", "WR", { draft_class_year: 2028 }), // his class has no upload
+    ];
+    const views = new Map(ps.map((p) => [p.id, live(1)]));
+    const m = dynastyScores(ps, views, new Map(), DEFAULT_DYNASTY_WEIGHTS);
+    expect(m.get("on")!.projected).toEqual({ rank: 40, from: 30, to: 50 });
+    expect(m.get("off")!.projectedUndrafted).toBe(true);
+    expect(m.get("off")!.plus).toBeCloseTo(1 - 2, 12);
+    for (const id of ["old", "new", "x28"]) expect([id, m.get(id)!.plus]).toEqual([id, null]);
+    // Scored alone, he needs the board's uploads passed in to tell "left off" from "checked by an older upload".
+    const alone = dynastyScores([ps[2]], views, new Map(), DEFAULT_DYNASTY_WEIGHTS, { consensusAt: new Map([[2027, at]]) });
+    expect(alone.get("old")!.plus).toBeNull();
+  });
+
   it("scores only prospects with an AE Score at a scored position", () => {
     const ps = [prospect("a", "WR", { draft_round: 1 }), prospect("b", "RB"), prospect("k", "K")];
     const views = new Map([["a", live(1)], ["k", live(2)]]);

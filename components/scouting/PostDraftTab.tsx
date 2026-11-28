@@ -17,9 +17,10 @@ import { useMemo, useState } from "react";
 import { UNDRAFTED_ROUND, draftRoundLabel, nflDraftSlotLabel } from "../../lib/draftRound";
 import { logger } from "../../lib/logger";
 import {
-  draftChanges, draftSkillPosition, isCompleteDraft, matchDraftPicks,
+  draftChanges, draftSkillPosition, isCompleteDraft,
   type DraftPickRow, type DraftResultUpdate, type NflDraftResponse,
 } from "../../lib/nflDraft";
+import { draftNameCheck, pairedWithPick, pairWhyText, restUndrafted, type BoardLeftover, type LikelyPair } from "../../lib/scouting/draftNameCheck";
 import { LANDING_FIRST_CLASS, type DynastyBreakdown, type DynastyWeights } from "../../lib/scouting/dynastyScore";
 import { nflTeamId } from "../../lib/nflDraft";
 import type { NflRoomsResponse, RoomPos } from "../../lib/nflRooms";
@@ -33,7 +34,7 @@ import {
 } from "../../lib/scouting/teamLanding";
 import type { Prospect } from "../../lib/types";
 import { WillPlayPostSelect } from "./shared/RoleFields";
-import { surprisePicks, surpriseWhyText, UDFA_COLUMNS, type UdfaRow } from "../../lib/scouting/surprisePicks";
+import { surprisePicks, surpriseWhyText, UDFA_COLUMNS, type SurpriseRow, type UdfaRow } from "../../lib/scouting/surprisePicks";
 import { sampleText, type SampleSize } from "../../lib/scouting/sampleSize";
 import { ContractOutlookSection } from "./ContractOutlookSection";
 
@@ -62,6 +63,26 @@ interface Props {
 
 const slot = (round: number | null, pick: number | null, team: string | null) =>
   nflDraftSlotLabel({ team, round, pick }) ?? "—";
+
+/** A surprise row's slot: the pick, or "Eagles · UDFA (released)". */
+const slotText = (r: SurpriseRow) =>
+  r.pick ? slot(r.pick.round, r.pick.overall, r.team) : `${r.team ? `${r.team} · ` : ""}UDFA${r.released ? " (released)" : ""}`;
+
+/** What the board side says about a prospect no pick went to. */
+function boardNote(b: BoardLeftover, paired: boolean): { text: string; tone: string } | null {
+  const marked = b.draft_round === UNDRAFTED_ROUND;
+  if (b.signed) {
+    const s = b.signed;
+    return {
+      text: `signed: ${s.team ?? "team unknown"} (UDFA${s.released ? ", released" : ""}${s.byHand ? ", paired by hand" : ""})${marked ? " · marked undrafted" : ""}`,
+      tone: "text-teal-300",
+    };
+  }
+  if (paired) return { text: "in a likely pair above", tone: "text-amber-300" };
+  if (marked) return { text: "marked undrafted", tone: "text-slate-500" };
+  if (b.draft_round != null) return { text: `${draftRoundLabel(b.draft_round)} round set, but no pick in the draft is his`, tone: "text-amber-300" };
+  return null;
+}
 
 const sgn2 = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`;
 const isRoomPos = (pos: string): pos is RoomPos => pos === "QB" || pos === "RB" || pos === "WR" || pos === "TE";
@@ -133,18 +154,9 @@ export default function PostDraftTab({
 
   const yearPicks = useMemo(() => draftPicks.filter((pk) => pk.year === shown), [draftPicks, shown]);
   const complete = isCompleteDraft(yearPicks);
-  const changes = useMemo(() => (shown == null ? [] : draftChanges(prospects, draftPicks, shown)), [prospects, draftPicks, shown]);
+  const changes =useMemo(() => (shown == null ? [] : draftChanges(prospects, draftPicks, shown)), [prospects, draftPicks, shown]);
 
   const classSkill = useMemo(() => prospects.filter((p) => p.draft_class_year === shown && SKILL.has(p.position)), [prospects, shown]);
-  const matchedIds = useMemo(
-    () => new Set(shown == null ? [] : matchDraftPicks(classSkill, yearPicks).keys()),
-    [classSkill, yearPicks, shown],
-  );
-  // On the board, not in a finished draft, and not already marked undrafted.
-  const notDrafted = useMemo(
-    () => (complete ? classSkill.filter((p) => !matchedIds.has(p.id) && p.draft_round !== UNDRAFTED_ROUND) : []),
-    [complete, classSkill, matchedIds],
-  );
   const drafted = useMemo(
     () => classSkill.filter((p) => p.draft_round != null).sort((a, b) => (a.draft_pick ?? 999) - (b.draft_pick ?? 999) || (a.draft_round! - b.draft_round!)),
     [classSkill],
@@ -155,6 +167,16 @@ export default function PostDraftTab({
     () => (shown == null ? null : surprisePicks(shown, yearPicks, udfaRows ?? [], prospects, samples ?? new Map(), samplesReady)),
     [shown, yearPicks, udfaRows, prospects, samples, samplesReady],
   );
+  // Both sides of what didn't match, and the likely pairs (draftNameCheck.ts). "Not him" sets a pair aside for this visit.
+  const check = useMemo(
+    () => (shown == null || !surprises ? null : draftNameCheck(shown, yearPicks, udfaRows ?? [], prospects, surprises.rows)),
+    [shown, yearPicks, udfaRows, prospects, surprises],
+  );
+  const [notHim, setNotHim] = useState<ReadonlySet<string>>(() => new Set());
+  const pairs = useMemo(() => (check ? check.pairs.filter((p) => !notHim.has(p.key)) : []), [check, notHim]);
+  const paired = useMemo(() => (check ? pairedWithPick(check, notHim) : new Set<string>()), [check, notHim]);
+  const rest = useMemo(() => (check ? restUndrafted(check, notHim) : []), [check, notHim]);
+  const thin = surprises ? surprises.rows.filter((r) => r.why === "thin") : [];
 
   // His role halves the QB and offense values for a Blocking TE, as in Dynasty+ (landingInputsFrom).
   const team = useMemo(
@@ -293,6 +315,15 @@ export default function PostDraftTab({
     else setStatus(`${what}: ${updates.length} saved.`);
   }
 
+  // A likely pair is one player: the drafted pick (round, pick, team) or the signing (undrafted, its team) goes on the board prospect.
+  function samePlayer(pr: LikelyPair) {
+    const r = pr.draft;
+    return apply([r.pick
+      ? { id: pr.board.id, draft_round: r.pick.round, draft_pick: r.pick.overall, draft_team: r.team }
+      : { id: pr.board.id, draft_round: UNDRAFTED_ROUND, draft_pick: null, draft_team: r.team }],
+    `${pr.board.name} as ${r.name}`);
+  }
+
   if (shown == null) {
     return <p className="text-sm text-slate-500 text-center py-12">No {LANDING_FIRST_CLASS}+ class on the board yet.</p>;
   }
@@ -356,67 +387,150 @@ export default function PostDraftTab({
         </section>
       )}
 
-      {notDrafted.length > 0 && (
-        <section aria-labelledby="pd-undrafted" className="border border-slate-800 rounded p-3">
-          <div className="flex items-center justify-between mb-2">
-            <h3 id="pd-undrafted" className="font-semibold text-slate-200">On your board, not found in the draft ({notDrafted.length})</h3>
-            <button
-              onClick={() => { void apply(notDrafted.map((p) => ({ id: p.id, draft_round: UNDRAFTED_ROUND, draft_pick: null, draft_team: p.draft_team })), "Undrafted"); }}
-              disabled={busy || !onApplyDraftResults}
-              className="px-3 py-1 rounded text-xs font-medium bg-slate-700 text-white hover:bg-slate-600 disabled:opacity-40">Mark all undrafted</button>
-          </div>
-          <p className="text-xs text-slate-500 mb-1">{"A name that's spelled differently in the draft shows here too: set his round in the board's Round column instead."}</p>
-          <p className="text-xs text-slate-300">{notDrafted.map((p) => `${p.name} (${p.position})`).join(", ")}</p>
-        </section>
-      )}
-
-      {shown <= thisYear && surprises && (
-        <section aria-labelledby="pd-surprises" className="border border-slate-800 rounded p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-            <h3 id="pd-surprises" className="font-semibold text-slate-200">Surprise picks ({surprises.rows.length})</h3>
-            <button onClick={() => { void loadUdfas(); }} disabled={busy}
-              title="Undrafted free agents of this draft year at QB / RB / WR / TE from the NFL contracts data (OverTheCap, refreshed daily March–May)"
-              className="px-3 py-1 rounded text-xs font-medium bg-slate-700 text-white hover:bg-slate-600 disabled:opacity-40">
-              {udfaRows ? "Reload UDFA signings" : "Load UDFA signings"}
-            </button>
-          </div>
-          <p className="text-xs text-slate-500 mb-2">
-            Drafted{udfaRows ? " and undrafted" : ""} QB / RB / WR / TE your board can&apos;t speak for yet: not on it for {shown}, or under a quarter sample.
-            {" "}{surprises.drafted} drafted{udfaRows ? `, ${surprises.udfa} undrafted signings` : " (load the UDFA signings once they're announced)"}.
-            {!surprises.samplesChecked && " Thin samples show once every play has loaded."}
-          </p>
-          {surprises.rows.length === 0 ? (
-            <p className="text-xs text-slate-400">{surprises.drafted + surprises.udfa === 0 ? `Load the ${shown} draft results first.` : "None: every one is on your board with at least a quarter sample."}</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="text-slate-500 text-left">
-                    <th className="px-2 py-1 font-medium">Slot</th>
-                    <th className="px-2 py-1 font-medium">Name</th>
-                    <th className="px-2 py-1 font-medium">Pos</th>
-                    <th className="px-2 py-1 font-medium">College</th>
-                    <th className="px-2 py-1 font-medium">Why</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {surprises.rows.map((r) => (
-                    <tr key={r.key} className="border-t border-slate-800">
-                      <td className="px-2 py-1 text-slate-400 whitespace-nowrap">
-                        {r.pick ? slot(r.pick.round, r.pick.overall, r.team) : `${r.team ? `${r.team} · ` : ""}UDFA`}
-                        {r.released && <span className="ml-1 text-slate-500">(released)</span>}
-                      </td>
-                      <td className="px-2 py-1 text-slate-200">{r.name}</td>
-                      <td className="px-2 py-1 text-slate-400">{r.position}</td>
-                      <td className="px-2 py-1 text-slate-400">{r.college ?? "—"}</td>
-                      <td className={`px-2 py-1 ${r.why === "thin" ? "text-amber-300" : r.why === "off_board" ? "text-red-300" : "text-slate-300"}`}>
-                        {surpriseWhyText(r, sampleText)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      {shown <= thisYear && surprises && check && (
+        <section aria-labelledby="pd-surprises" className="border border-slate-800 rounded p-3 space-y-3">
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <h3 id="pd-surprises" className="font-semibold text-slate-200">Surprise picks ({check.unmatched.length + thin.length})</h3>
+              <button onClick={() => { void loadUdfas(); }} disabled={busy}
+                title="Undrafted free agents of this draft year at QB / RB / WR / TE from the NFL contracts data (OverTheCap, refreshed daily March–May)"
+                className="px-3 py-1 rounded text-xs font-medium bg-slate-700 text-white hover:bg-slate-600 disabled:opacity-40">
+                {udfaRows ? "Reload UDFA signings" : "Load UDFA signings"}
+              </button>
             </div>
+            <p className="text-xs text-slate-500">
+              Drafted{udfaRows ? " and undrafted" : ""} QB / RB / WR / TE your board can&apos;t speak for yet (not on it for {shown}, or under a
+              quarter sample), beside your {shown} players no pick went to, so a name that just didn&apos;t match shows up.
+              {" "}{surprises.drafted} drafted{udfaRows ? `, ${surprises.udfa} undrafted signings` : " (load the UDFA signings once they're announced)"}.
+              {!surprises.samplesChecked && " Thin samples show once every play has loaded."}
+            </p>
+          </div>
+          {surprises.drafted + surprises.udfa === 0 ? (
+            <p className="text-xs text-slate-400">Load the {shown} draft results first.</p>
+          ) : (
+            <>
+              {pairs.length > 0 && (
+                <div>
+                  <h4 className="text-xs font-semibold text-amber-300">Likely the same player ({pairs.length})</h4>
+                  <p className="text-[11px] text-slate-500 mb-1">
+                    A drafted or signed name beside an unmatched one on your board. Same player saves the pick on him (round, pick, team;
+                    for a signing, undrafted at that team), and he holds it from then on. Not him sets the pair aside until you leave the tab.
+                  </p>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-slate-500 text-left">
+                          <th scope="col" className="px-2 py-1 font-medium">Draft</th>
+                          <th scope="col" className="px-2 py-1 font-medium">Your board</th>
+                          <th scope="col" className="px-2 py-1 font-medium">Why</th>
+                          <th scope="col" className="px-2 py-1"><span className="sr-only">Actions</span></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pairs.map((pr) => (
+                          <tr key={pr.key} className="border-t border-slate-800">
+                            <td className="px-2 py-1">
+                              <span className="text-slate-400 whitespace-nowrap">{slotText(pr.draft)}</span>{" "}
+                              <span className="text-slate-200">{pr.draft.name}</span>{" "}
+                              <span className="text-slate-500">{pr.draft.position}{pr.draft.college ? ` · ${pr.draft.college}` : ""}</span>
+                            </td>
+                            <td className="px-2 py-1">
+                              <span className="text-slate-200">{pr.board.name}</span>{" "}
+                              <span className="text-slate-500">
+                                {pr.board.position}{pr.board.school ? ` · ${pr.board.school}` : ""}{pr.board.overall_rank != null ? ` · OVR ${pr.board.overall_rank}` : ""}
+                                {pr.board.draft_round === UNDRAFTED_ROUND ? " · marked undrafted" : ""}
+                              </span>
+                            </td>
+                            <td className="px-2 py-1 text-slate-300">{pairWhyText(pr.why)}</td>
+                            <td className="px-2 py-1 whitespace-nowrap text-right space-x-1">
+                              <button onClick={() => { void samePlayer(pr); }} disabled={busy || !onApplyDraftResults}
+                                aria-label={`${pr.board.name} is ${pr.draft.name}: save ${slotText(pr.draft)}`}
+                                className="px-2 py-0.5 rounded text-xs font-medium bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40">Same player</button>
+                              <button onClick={() => setNotHim((prev) => new Set(prev).add(pr.key))}
+                                aria-label={`${pr.board.name} isn't ${pr.draft.name}`}
+                                className="px-2 py-0.5 rounded text-xs font-medium bg-slate-700 text-slate-200 hover:bg-slate-600">Not him</button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid gap-3 md:grid-cols-2">
+                <div>
+                  <h4 className="text-xs font-semibold text-slate-300 mb-1">
+                    Drafted{udfaRows ? " or signed" : ""}, not on your {shown} board ({check.unmatched.length})
+                  </h4>
+                  {check.unmatched.length === 0 ? (
+                    <p className="text-xs text-slate-500">None: every one matched a prospect.</p>
+                  ) : (
+                    <ul className="max-h-96 overflow-y-auto space-y-0.5 text-xs pr-1" aria-label={`Drafted, not on your ${shown} board`}>
+                      {check.unmatched.map((r) => (
+                        <li key={r.key} className="flex flex-wrap gap-x-2">
+                          <span className="text-slate-400 whitespace-nowrap">{slotText(r)}</span>
+                          <span className="text-slate-200">{r.name}</span>
+                          <span className="text-slate-500">{r.position}{r.college ? ` · ${r.college}` : ""}</span>
+                          <span className={r.why === "off_board" ? "text-red-300" : "text-slate-300"}>{surpriseWhyText(r, sampleText)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                    <h4 className="text-xs font-semibold text-slate-300">
+                      On your {shown} board, {check.complete ? "not drafted" : "no pick yet"} ({check.board.length})
+                    </h4>
+                    {check.complete && (
+                      <button
+                        onClick={() => { void apply(rest.map((r) => ({ id: r.id, draft_round: UNDRAFTED_ROUND, draft_pick: null, draft_team: r.draft_team })), "Undrafted"); }}
+                        disabled={busy || !onApplyDraftResults || rest.length === 0}
+                        title="Every one here with no round set, as undrafted, at the team of the signing his name matches. Those in a likely pair with a drafted pick are left for you."
+                        className="px-2 py-0.5 rounded text-xs font-medium bg-slate-700 text-white hover:bg-slate-600 disabled:opacity-40">
+                        Mark the rest undrafted ({rest.length})
+                      </button>
+                    )}
+                  </div>
+                  {!check.complete ? (
+                    <p className="text-xs text-slate-500">They show here once the draft is finished (round 7 loaded).</p>
+                  ) : check.board.length === 0 ? (
+                    <p className="text-xs text-slate-500">None: every one holds a pick.</p>
+                  ) : (
+                    <ul className="max-h-96 overflow-y-auto space-y-0.5 text-xs pr-1" aria-label={`On your ${shown} board, not drafted`}>
+                      {check.board.map((b) => {
+                        const note = boardNote(b, paired.has(b.id));
+                        return (
+                          <li key={b.id} className="flex flex-wrap gap-x-2">
+                            <span className="text-slate-500 tabular-nums w-7 text-right" title="OVR rank">{b.overall_rank ?? "—"}</span>
+                            <span className="text-slate-200">{b.name}</span>
+                            <span className="text-slate-500">{b.position}{b.school ? ` · ${b.school}` : ""}</span>
+                            {note && <span className={note.tone}>{note.text}</span>}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              </div>
+
+              {thin.length > 0 && (
+                <div>
+                  <h4 className="text-xs font-semibold text-slate-300 mb-1">On your board, under a quarter sample ({thin.length})</h4>
+                  <ul className="space-y-0.5 text-xs" aria-label={`On your ${shown} board, under a quarter sample`}>
+                    {thin.map((r) => (
+                      <li key={r.key} className="flex flex-wrap gap-x-2">
+                        <span className="text-slate-400 whitespace-nowrap">{slotText(r)}</span>
+                        <span className="text-slate-200">{r.name}</span>
+                        <span className="text-slate-500">{r.position}{r.college ? ` · ${r.college}` : ""}</span>
+                        <span className="text-amber-300">{surpriseWhyText(r, sampleText)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
           )}
         </section>
       )}

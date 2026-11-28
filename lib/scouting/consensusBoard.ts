@@ -8,7 +8,9 @@
 // / TE keeps his rank; until his real pick is applied, Dynasty+ reads it as
 // a projected pick (dynastyScore.ts projectedCapital: capital only, averaged
 // over the picks within 25% of the rank, undrafted past pick 257). Those it
-// doesn't name show "not on consensus" and no Dynasty+.
+// doesn't name read as going undrafted, marked NC (NOT_ON_CONSENSUS_CAPITAL,
+// the user's 2026-11-27 call); one who joined the class after the upload
+// wasn't checked and has no Dynasty+ until the next one.
 //
 // A save replaces the class's consensus: every skill prospect in it gets his
 // rank or null, and the class and time of the upload (save_prospect_consensus).
@@ -335,10 +337,16 @@ export function projectedCapitalLabel(rank: number, pos: string | null | undefin
 /** Projected capital for a consensus rank (re-exported for the review panel). */
 export { projectedCapital };
 
-/** The Dynasty+ cell's tooltip when there's no projection: why not. */
+/** "not on the consensus big board of Nov 27, 2026: projected undrafted" (NC, dynastyScore.ts NOT_ON_CONSENSUS_CAPITAL). */
+export function projectedUndraftedLabel(at: string | null | undefined): string {
+  const day = consensusDayText(at);
+  return `not on the consensus big board${day ? ` of ${day}` : ""}: projected undrafted`;
+}
+
+/** Why he isn't on his class's consensus board: left off it (projected undrafted, NC), or not checked (blank). */
 export function notOnConsensusTitle(s: Exclude<ConsensusStatus, { kind: "ranked" }>, classYear: number | null): string {
   const day = consensusDayText(s.at);
   return s.kind === "off"
-    ? `Not on the consensus big board of ${day}, so there's no projected pick: Dynasty+ shows once his real round is set.`
+    ? `Not on the consensus big board of ${day}: Dynasty+ reads him as going undrafted (NC) until his real round is set.`
     : `Not checked against the consensus board: he joined the ${classYear ?? ""} class after the upload of ${day}. Re-upload it (Big Board → Consensus board) to place him.`;
 }

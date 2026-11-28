@@ -211,6 +211,8 @@ export interface DraftBoardSnapshotRow {
   plus: number | null;
   /** Dynasty+ was projected from his consensus big board rank (no round set yet); absent on older snapshots. */
   plus_projected?: boolean;
+  /** With plus_projected: projected undrafted, off the consensus board (NC); absent on older snapshots. */
+  plus_nc?: boolean;
   nfl_draft: { team: string; round: number | null; pick: number | null } | null;
 }
 
@@ -234,6 +236,7 @@ export function draftBoardSnapshotRows(
     dynasty: p.board_scores?.dynasty ?? null,
     plus: p.board_scores?.plus ?? null,
     ...(p.board_scores?.plus != null && p.board_scores.plus_projected ? { plus_projected: true } : {}),
+    ...(p.board_scores?.plus != null && p.board_scores.plus_projected && p.board_scores.plus_nc ? { plus_nc: true } : {}),
     nfl_draft: p.draft_team || p.draft_round != null || p.draft_pick != null
       ? { team: p.draft_team ?? "", round: p.draft_round, pick: p.draft_pick }
       : null,

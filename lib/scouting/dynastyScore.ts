@@ -283,8 +283,15 @@ export function draftCapitalAt(round: number | null, pick: number | null, pos?: 
 // rank of 220 (165–275) averages in 18 undrafted slots, and from about 343
 // on (257 / 0.75) every slot is. Capital only: no team, role, depth or
 // offense (the landing pieces wait for the real pick). A QB's pre-draft
-// discount comes off as it does for a real pick. Players not on the list get
-// no Dynasty+ (shown as "not on consensus").
+// discount comes off as it does for a real pick.
+//
+// Not on the list (stage 4 of the 2026-11-27 positional value plan; the
+// user's H-1 call): a prospect his class's last upload checked and didn't name
+// reads as going undrafted (NOT_ON_CONSENSUS_CAPITAL, −1 at every position),
+// marked NC. That's where the curve already ends: from rank ~343 every slot
+// in the window is undrafted, and a list that stops sooner than that still
+// says he's past its end. One who joined the class after the upload wasn't
+// checked, so he stays blank until the next upload.
 /** ±25% of the consensus rank. */
 export const CONSENSUS_WINDOW = 0.25;
 /** A draft's last pick (2025's 257); a projected slot past it is undrafted. */
@@ -305,6 +312,9 @@ export function projectedCapital(rank: number, pos?: string | null): number {
   for (let p = from; p <= to; p++) s += p > LAST_PICK ? DRAFT_CAPITAL[UNDRAFTED_ROUND] : draftCapitalForPick(p, pos);
   return s / (to - from + 1);
 }
+
+/** Capital for a prospect his class's consensus upload checked and didn't name: going undrafted (the user, 2026-11-27). */
+export const NOT_ON_CONSENSUS_CAPITAL = DRAFT_CAPITAL[UNDRAFTED_ROUND];
 
 // ── Landing spot (Dynasty Score Plus) ──────────────────────────────────────
 // What his NFL team's room does to his early opportunity, on top of draft
@@ -453,6 +463,8 @@ export interface DynastyInputs {
   draftPick: number | null;
   /** His consensus big board rank for his class (consensusBoard.ts consensusRankOf): the projected pick Dynasty+ reads while no round is set. */
   consensusRank?: number | null;
+  /** His class's last consensus upload checked him and didn't name him (consensusBoard.ts consensusStatus "off"): projected undrafted while no round is set. */
+  notOnConsensus?: boolean;
   /** Landing-spot inputs; absent for classes before LANDING_FIRST_CLASS and before the draft. */
   landing?: LandingInputs | null;
   /** A QB's rushing bonus before the Rushing slider (qbRushing.ts); absent off QB or under the median. */
@@ -474,11 +486,13 @@ export interface DynastyBreakdown {
   /** A QB's pre-draft discount, already in `dynasty` and backed out of `plus` (no slider); null when it doesn't apply. */
   qbDiscount: { value: number; label: string } | null;
   dynasty: number;
-  /** Before the draft weight; from his pick or round, else projected from his consensus rank; null with neither. */
+  /** Before the draft weight; from his pick or round, else projected from his consensus rank (or undrafted, not on it); null with none. */
   draftCapital: number | null;
   /** Set when draftCapital is projected from his consensus rank (no round set yet): the rank and the picks averaged. */
   projected: { rank: number; from: number; to: number } | null;
-  /** Null until a round is set or a consensus rank projects one. */
+  /** draftCapital is NOT_ON_CONSENSUS_CAPITAL: no round set, and his class's consensus upload didn't name him (NC). */
+  projectedUndrafted: boolean;
+  /** Null until a round is set, a consensus rank projects one, or the consensus upload left him off. */
   plus: number | null;
   /** The landing-spot piece of Plus, before its weight; absent when it doesn't apply. */
   landing?: LandingBreakdown | null;
@@ -499,11 +513,14 @@ export function scoreDynasty(inp: DynastyInputs, w: DynastyWeights): DynastyBrea
     + (w.lightInside ?? 0) * (lightInside?.value ?? 0)
     + (w.rushing ?? 0) * (rushing?.value ?? 0) + (qbDiscount?.value ?? 0);
   const real = draftCapitalAt(inp.draftRound, inp.draftPick, inp.pos);
-  // A real round wins; else his consensus rank projects the pick (capital only).
+  // A real round wins; else his consensus rank projects the pick (capital only);
+  // else, checked and not on the list, he projects as undrafted (NC).
   const rank = inp.consensusRank;
   const projected = real == null && rank != null && Number.isInteger(rank) && rank >= 1
     ? { rank, ...projectedPickWindow(rank) } : null;
-  const draftCapital = real ?? (projected ? projectedCapital(projected.rank, inp.pos) : null);
+  const projectedUndrafted = real == null && projected == null && inp.notOnConsensus === true;
+  const draftCapital = real ?? (projected ? projectedCapital(projected.rank, inp.pos)
+    : projectedUndrafted ? NOT_ON_CONSENSUS_CAPITAL : null);
   let landing: LandingBreakdown | null = null;
   if (inp.landing && real != null) {
     const competition = inp.landing.competitors ? rookieCompetition(real, inp.landing.competitors) : null;
@@ -524,6 +541,7 @@ export function scoreDynasty(inp: DynastyInputs, w: DynastyWeights): DynastyBrea
     dynasty,
     draftCapital,
     projected,
+    projectedUndrafted,
     // The QB discount stands in for an unknown pick, so Dynasty+ (which has the pick, real or projected) backs it out.
     plus: draftCapital != null ? dynasty - (qbDiscount?.value ?? 0) + w.draft * draftCapital + landingTotal(landing, w) : null,
     landing,

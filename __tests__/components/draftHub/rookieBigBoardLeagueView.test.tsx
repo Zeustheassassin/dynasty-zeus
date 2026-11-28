@@ -193,3 +193,20 @@ describe("RookieBigBoard league picker", () => {
     expect(shownNames(last.container)).toEqual(PROSPECTS.map((p) => p.id));
   });
 });
+
+// Stage 4 of the 2026-11-27 positional value plan: off the consensus board reads as undrafted, marked NC.
+describe("RookieBigBoard Dynasty+ marks", () => {
+  it("marks a Dynasty+ projected from a consensus rank P, and one projected undrafted NC", async () => {
+    h.prospects = [
+      { ...prospect("Proj One", "WR", 1, 1.0), board_scores: { ...scores(1.0), plus: 2.2, plus_projected: true } },
+      { ...prospect("Nc One", "RB", 2, 0.8), board_scores: { ...scores(0.8), plus: -1.2, plus_projected: true, plus_nc: true } },
+    ];
+    render(<Harness />);
+    await screen.findByText("Proj One");
+    expect(screen.getAllByLabelText("projected")).toHaveLength(1);
+    const nc = screen.getByLabelText("projected undrafted, not on the consensus board");
+    expect(nc.textContent).toBe("NC");
+    expect(nc.parentElement!.textContent).toBe("-1.20NC");
+    expect(nc.parentElement!.getAttribute("title")).toMatch(/not on the consensus big board, so read as going undrafted \(draft capital −1 ×1\)/);
+  });
+});

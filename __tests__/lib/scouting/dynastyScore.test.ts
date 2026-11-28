@@ -22,6 +22,7 @@ import {
   ROUND_PICKS,
   CONSENSUS_WINDOW,
   LAST_PICK,
+  NOT_ON_CONSENSUS_CAPITAL,
   projectedCapital,
   projectedPickWindow,
   type DynastyInputs,
@@ -488,7 +489,31 @@ describe("projected pick from the consensus board", () => {
     expect(real.projected).toBeNull();
     expect(real.draftCapital).toBeCloseTo(draftCapitalForPick(3, "WR"), 12);
     const none = scoreDynasty({ ...qb, consensusRank: null }, DEFAULT_DYNASTY_WEIGHTS);
-    expect([none.projected, none.draftCapital, none.plus]).toEqual([null, null, null]);
+    expect([none.projected, none.draftCapital, none.plus, none.projectedUndrafted]).toEqual([null, null, null, false]);
     expect(scoreDynasty({ ...qb, consensusRank: 0 }, DEFAULT_DYNASTY_WEIGHTS).plus).toBeNull();
+  });
+
+  // Stage 4 of the 2026-11-27 positional value plan (the user's H-1 call).
+  it("not on the consensus board: projected undrafted, the QB discount backed out", () => {
+    expect(NOT_ON_CONSENSUS_CAPITAL).toBe(DRAFT_CAPITAL[UNDRAFTED_ROUND]);
+    // Where the curve already ends: every slot in a deep rank's window is undrafted.
+    expect(projectedCapital(400, "WR")).toBe(NOT_ON_CONSENSUS_CAPITAL);
+    const d = scoreDynasty({ ...qb, notOnConsensus: true }, DEFAULT_DYNASTY_WEIGHTS);
+    expect(d.projectedUndrafted).toBe(true);
+    expect(d.projected).toBeNull();
+    expect(d.draftCapital).toBe(-1);
+    expect(d.plus).toBeCloseTo(1.5 - 2, 12);
+    for (const pos of ["RB", "WR", "TE"] as const) {
+      expect(scoreDynasty({ ...qb, pos, notOnConsensus: true }, DEFAULT_DYNASTY_WEIGHTS).plus).toBeCloseTo(1.5 - 2, 12);
+    }
+  });
+
+  it("a real round or a consensus rank wins over not on the list", () => {
+    const real = scoreDynasty({ ...qb, pos: "WR", notOnConsensus: true, draftRound: 2, draftPick: 40 }, DEFAULT_DYNASTY_WEIGHTS);
+    expect(real.projectedUndrafted).toBe(false);
+    expect(real.draftCapital).toBeCloseTo(draftCapitalForPick(40, "WR"), 12);
+    const ranked = scoreDynasty({ ...qb, pos: "WR", notOnConsensus: true, consensusRank: 40 }, DEFAULT_DYNASTY_WEIGHTS);
+    expect(ranked.projectedUndrafted).toBe(false);
+    expect(ranked.projected).toEqual({ rank: 40, from: 30, to: 50 });
   });
 });

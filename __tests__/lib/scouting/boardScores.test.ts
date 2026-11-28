@@ -7,8 +7,8 @@ import { SAMPLE_FULL, type SampleSize } from "../../../lib/scouting/sampleSize";
 const prospect = (id: string, position: string, board_scores: BoardScores | null = null) =>
   ({ id, name: id, position, board_scores }) as ProspectWithStats;
 
-const dyn = (dynasty: number, plus: number | null, projected: DynastyBreakdown["projected"] = null): DynastyBreakdown =>
-  ({ aeScore: dynasty, rookieAge: null, window: null, flags: [], speed: null, lightInside: null, rushing: null, qbDiscount: null, dynasty, draftCapital: null, projected, plus });
+const dyn = (dynasty: number, plus: number | null, projected: DynastyBreakdown["projected"] = null, projectedUndrafted = false): DynastyBreakdown =>
+  ({ aeScore: dynasty, rookieAge: null, window: null, flags: [], speed: null, lightInside: null, rushing: null, qbDiscount: null, dynasty, draftCapital: null, projected, projectedUndrafted, plus });
 
 const sample = (pos: "QB" | "WR", n: number | null, share: number, tier: SampleSize["tier"]): SampleSize =>
   ({ ...SAMPLE_FULL[pos], n, share, tier });
@@ -45,6 +45,14 @@ describe("buildBoardScores", () => {
     const real = buildBoardScores(prospects, new Map([["q", dyn(0.5, 1.7)]]), samples, DEFAULT_DYNASTY_WEIGHTS);
     expect(real.get("q")).not.toHaveProperty("plus_projected");
     expect(boardScoresKey(m.get("q"))).not.toBe(boardScoresKey(real.get("q")));
+    expect(m.get("q")).not.toHaveProperty("plus_nc");
+  });
+
+  it("marks a Dynasty+ projected undrafted (off the consensus board) as projected and NC, and the key tells it apart", () => {
+    const nc = buildBoardScores(prospects, new Map([["q", dyn(0.5, -1.5, null, true)]]), samples, DEFAULT_DYNASTY_WEIGHTS);
+    expect(nc.get("q")).toMatchObject({ plus: -1.5, plus_projected: true, plus_nc: true });
+    const ranked = buildBoardScores(prospects, new Map([["q", dyn(0.5, -1.5, { rank: 300, from: 225, to: 375 })]]), samples, DEFAULT_DYNASTY_WEIGHTS);
+    expect(boardScoresKey(nc.get("q"))).not.toBe(boardScoresKey(ranked.get("q")));
   });
 });
 

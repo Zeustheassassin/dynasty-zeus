@@ -192,13 +192,14 @@ function sampleDot(pos: string, s: BoardScores["sample"] | undefined) {
   );
 }
 
-function scoreCell(v: number | null | undefined, title: string, projected = false) {
+function scoreCell(v: number | null | undefined, title: string, projected: "P" | "NC" | null = null) {
   if (v == null) return <span className="text-right text-xs text-slate-600" title={title}>—</span>;
   return (
     <span className={`text-right text-xs font-semibold tabular-nums ${v >= 0 ? "text-emerald-400" : "text-red-400"}`} title={title}>
       {signed(v)}
-      {/* Projected from his consensus big board rank (Scouting Big Board → Consensus board). */}
-      {projected && <sup className="ml-0.5 text-[8px] text-sky-400" aria-label="projected">P</sup>}
+      {/* Projected from the consensus big board (Scouting Big Board → Consensus board): his rank (P), or undrafted, left off it (NC). */}
+      {projected === "P" && <sup className="ml-0.5 text-[8px] text-sky-400" aria-label="projected">P</sup>}
+      {projected === "NC" && <sup className="ml-0.5 text-[8px] text-slate-400" aria-label="projected undrafted, not on the consensus board">NC</sup>}
     </span>
   );
 }
@@ -687,7 +688,9 @@ export default function RookieBigBoard({
           : s.dynasty == null ? "Needs an AE Score first (chart more of him in Scouting)"
           : `${DYN_TOOLTIP} Age ×${s.weights.age}, size ×${s.weights.size}.`;
         const plusTitle = !s ? NO_SCORES
-          : s.plus == null ? (s.dynasty == null ? "Needs an AE Score first" : "Shows once the NFL draft round is set, or once he's on the consensus big board uploaded on the Scouting Big Board")
+          : s.plus == null ? (s.dynasty == null ? "Needs an AE Score first" : "Shows once the NFL draft round is set, or once his class's consensus big board is uploaded on the Scouting Big Board")
+          : s.plus_projected && s.plus_nc
+            ? `Projected Dynasty Score Plus as of your last Big Board visit: not on the consensus big board, so read as going undrafted (draft capital −1 ×${s.weights.draft}). His real pick replaces it.`
           : s.plus_projected
             ? `Projected Dynasty Score Plus as of your last Big Board visit: draft capital ×${s.weights.draft} read from his consensus big board rank (the picks within 25% of it averaged), capital only. His real pick replaces it.`
             : `Dynasty Score Plus as of your last Big Board visit. Draft capital ×${s.weights.draft}.`;
@@ -738,7 +741,7 @@ export default function RookieBigBoard({
                 </div>
               </div>
               {scoreCell(s?.dynasty, dynTitle)}
-              {scoreCell(s?.plus, plusTitle, !!s?.plus_projected)}
+              {scoreCell(s?.plus, plusTitle, s?.plus_projected ? (s.plus_nc ? "NC" : "P") : null)}
               <span className="text-right text-[10px] font-mono text-slate-400 tabular-nums" title={FC_TOOLTIP}>
                 {fc > 0 ? fc.toLocaleString() : "—"}
               </span>

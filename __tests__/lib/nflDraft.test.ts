@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  draftChanges, draftSkillPosition, isCompleteDraft, matchDraftPicks, nflTeamId, toDraftPickRow,
+  claimDraftPicks, draftChanges, draftSkillPosition, isCompleteDraft, matchDraftPicks, nflTeamId, toDraftPickRow,
   type DraftPickRow, type DraftedProspect,
 } from "@/lib/nflDraft";
 
@@ -76,6 +76,33 @@ describe("matchDraftPicks", () => {
   it("gives a pick claimed by two prospects to neither", () => {
     const m = matchDraftPicks([prospect("a", "Sam Hand", "WR"), prospect("b", "Sam Hand", "WR")], [pick(10, "Sam Hand", "Wide Receiver", "Colts")]);
     expect(m.size).toBe(0);
+  });
+});
+
+// Stage 4 of the 2026-11-27 positional value plan: a pick saved by hand holds it.
+describe("claimDraftPicks", () => {
+  const picks = [pick(20, "Makai Lemon", "Wide Receiver", "Eagles"), pick(165, "Nick Singleton", "Running Back", "Titans")];
+
+  it("adds a prospect whose saved round and pick are a stored pick nobody matched by name", () => {
+    const { claims, byHand } = claimDraftPicks([
+      prospect("ml", "Makai Lemon", "WR"),
+      prospect("ns", "Nicholas Singleton", "RB", { draft_round: 6, draft_pick: 165, draft_team: "Titans" }),
+    ], picks);
+    expect(claims.get("ml")?.overall).toBe(20);
+    expect(claims.get("ns")?.overall).toBe(165);
+    expect([...byHand]).toEqual(["ns"]);
+  });
+
+  it("a name match wins; a round that doesn't fit the pick, another class, or two at one pick hold nothing", () => {
+    const one = claimDraftPicks([prospect("ml", "Makai Lemon", "WR"), prospect("x", "Someone Else", "WR", { draft_round: 1, draft_pick: 20 })], picks);
+    expect(one.claims.has("x")).toBe(false);
+    expect(claimDraftPicks([prospect("a", "Nicholas Singleton", "RB", { draft_round: 5, draft_pick: 165 })], picks).claims.size).toBe(0);
+    expect(claimDraftPicks([prospect("a", "Nicholas Singleton", "RB", { draft_round: 6, draft_pick: 165, draft_class_year: 2028 })], picks).claims.size).toBe(0);
+    const two = claimDraftPicks([
+      prospect("a", "Nicholas Singleton", "RB", { draft_round: 6, draft_pick: 165 }),
+      prospect("b", "N. Singleton", "RB", { draft_round: 6, draft_pick: 165 }),
+    ], picks);
+    expect(two.claims.size).toBe(0);
   });
 });
 

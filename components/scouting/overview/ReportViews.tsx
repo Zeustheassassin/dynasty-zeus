@@ -11,11 +11,9 @@ import { roleFitTooltip, roleInfo, roleLabel } from "../../../lib/scouting/roleF
 import { poolRankText } from "../../../lib/scouting/roleStanding";
 import { PFF_GRADE } from "../../../lib/scouting/readyToChart";
 import { measuredFact } from "../../../lib/scouting/measuredSize";
-import { consensusRankOf, projectedCapitalLabel } from "../../../lib/scouting/consensusBoard";
-
-/** His class's consensus upload checked him and he isn't on it (migration 109). */
-const offConsensus = (p: ProspectWithStats) =>
-  p.consensus_class != null && p.consensus_class === p.draft_class_year && consensusRankOf(p) == null;
+import {
+  classConsensusAt, consensusStatus, notOnConsensusTitle, projectedCapitalLabel, projectedUndraftedLabel,
+} from "../../../lib/scouting/consensusBoard";
 import { aeScoreMissingReason, dynastyScores, scorePieces, type AEKey } from "../../../lib/scouting/prospectScores";
 import type { OverviewPage } from "../../../lib/scouting/overviewStats";
 import { COLLEGE_ZONE_ACCURACY, COLLEGE_ZONE_SHARE, type QBFullSeasons } from "../../../lib/scouting/qbStyle";
@@ -134,7 +132,10 @@ function ScoreStrip({ p, pos, report }: { p: ProspectWithStats; pos: CompositePo
     tiles.push(<ScoreTile key="ae" primary label="AE SCORE" value="—" tone="dim" lines={["Not scored yet", aeScoreMissingReason(scores.composite, pos)]} />);
   }
 
-  const d = sc ? dynastyScores([p], new Map([[p.id, sc]]), scores.hsClass, weights, { landing: scores.landing, rushing: scores.rushing, roleFits: scores.roleFits }).get(p.id) : undefined;
+  // Each class's last consensus upload, read off the whole board: scoring him alone can't tell "left off it" from "joined since".
+  const consensusAt = classConsensusAt(prospects);
+  const d = sc ? dynastyScores([p], new Map([[p.id, sc]]), scores.hsClass, weights, { landing: scores.landing, rushing: scores.rushing, roleFits: scores.roleFits, consensusAt }).get(p.id) : undefined;
+  const cs = consensusStatus(p, consensusAt);
   if (d) {
     const size = d.flags.reduce((s, f) => s + f.value, 0);
     const parts = [
@@ -158,9 +159,14 @@ function ScoreStrip({ p, pos, report }: { p: ProspectWithStats; pos: CompositePo
       ? <ScoreTile key="plus" label="DYNASTY+ (PROJ)" value={signed(d.plus, 2)} tone={toneOf(d.plus)}
           lines={[`consensus #${d.projected.rank} · capital ${signed(weights.draft * d.draftCapital, 2)}`]}
           title={[`Projected: draft capital from his ${projectedCapitalLabel(d.projected.rank, p.position, p.consensus_at)}, × the Big Board's Draft slider (${weights.draft}).`, "Capital only: the landing spot waits for his real pick, which replaces this."].join("\n")} />
-      : offConsensus(p)
-      ? <ScoreTile key="plus" label="DYNASTY+" value="—" tone="dim" lines={["not on consensus"]}
-          title="Not on the consensus big board uploaded for his class, so there's no projected pick: Dynasty+ shows once his real round is set." />
+      : d.plus != null && d.draftCapital != null && d.projectedUndrafted
+      // Left off his class's consensus upload: projected undrafted (NC), the user's 2026-11-27 call.
+      ? <ScoreTile key="plus" label="DYNASTY+ (NC)" value={signed(d.plus, 2)} tone={toneOf(d.plus)}
+          lines={[`not on consensus · undrafted capital ${signed(weights.draft * d.draftCapital, 2)}`]}
+          title={[`Projected: ${projectedUndraftedLabel(p.consensus_at)}, so the undrafted capital (${signed(d.draftCapital, 2)}) × the Big Board's Draft slider (${weights.draft}).`, "His real round replaces this."].join("\n")} />
+      : cs && cs.kind !== "ranked"
+      ? <ScoreTile key="plus" label="DYNASTY+" value="—" tone="dim" lines={["not checked against consensus"]}
+          title={notOnConsensusTitle(cs, p.draft_class_year)} />
       : <ScoreTile key="plus" label="DYNASTY+" value="—" tone="dim" lines={["shows once a round is set"]} />);
   } else {
     tiles.push(<ScoreTile key="dyn" label="DYNASTY" value="—" tone="dim" lines={["needs an AE Score"]} />);

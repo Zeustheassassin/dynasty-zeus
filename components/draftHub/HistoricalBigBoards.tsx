@@ -25,6 +25,8 @@ type SnapshotPlayer = {
   plus?: number | null;
   /** Dynasty+ projected from the consensus board (no round set yet when saved). */
   plus_projected?: boolean;
+  /** With plus_projected: projected undrafted, off the consensus board (NC). */
+  plus_nc?: boolean;
   nfl_draft: NflDraft;
 };
 
@@ -189,9 +191,11 @@ export default function HistoricalBigBoards() {
                   )}
                   {p.plus != null && (
                     <span className="text-[10px] shrink-0 text-slate-500"
-                      title={p.plus_projected ? "Dynasty Score Plus when saved, projected from his consensus big board rank (no round set yet)" : "Dynasty Score Plus when saved"}>
+                      title={p.plus_projected && p.plus_nc ? "Dynasty Score Plus when saved, projected undrafted: not on the consensus big board (no round set yet)"
+                        : p.plus_projected ? "Dynasty Score Plus when saved, projected from his consensus big board rank (no round set yet)" : "Dynasty Score Plus when saved"}>
                       Dyn+ <span className={`font-semibold ${p.plus >= 0 ? "text-emerald-400" : "text-red-400"}`}>{signed(p.plus)}</span>
-                      {p.plus_projected && <sup className="ml-0.5 text-[8px] font-semibold text-sky-400" aria-label="projected">P</sup>}
+                      {p.plus_projected && !p.plus_nc && <sup className="ml-0.5 text-[8px] font-semibold text-sky-400" aria-label="projected">P</sup>}
+                      {p.plus_projected && p.plus_nc && <sup className="ml-0.5 text-[8px] font-semibold text-slate-400" aria-label="projected undrafted, not on the consensus board">NC</sup>}
                     </span>
                   )}
                   {p.fc_value > 0 && (

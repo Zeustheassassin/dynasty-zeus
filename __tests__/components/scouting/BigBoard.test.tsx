@@ -13,7 +13,7 @@ import type { RoleFit } from "@/lib/scouting/roleFit";
 import type { BoardShare, SharedBoardRow } from "@/lib/scouting/sharedBoard";
 import { totalsFor } from "@/lib/pff/totals";
 import { gradeFromDynasty } from "@/lib/scouting/prospectGrade";
-import { QB_PREDRAFT_SCALE, projectedCapital } from "@/lib/scouting/dynastyScore";
+import { NOT_ON_CONSENSUS_CAPITAL, QB_PREDRAFT_SCALE, projectedCapital } from "@/lib/scouting/dynastyScore";
 import { GAME_STAT_KEYS, SEASON_STAT_KEYS, type PffGameRow, type PffSeasonRow } from "@/lib/pff/stats";
 
 // The Big Board's Above Exp group: one column per metric (AAE, SRAE, SAE, cSAE,
@@ -602,12 +602,21 @@ describe("BigBoard Dynasty Score", () => {
     expect(scoreCellOf("Quarter One", "Dynasty+").getAttribute("title")).toContain("Drafted: 1st round, pick 3");
   });
 
-  it("shows NC for a player his class's consensus upload doesn't name", () => {
+  // Stage 4 of the 2026-11-27 positional value plan (the user's H-1 call).
+  it("reads a player his class's consensus upload doesn't name as undrafted, marked NC", () => {
     renderBoard([...PROSPECTS.map(onConsensus("qb1", null)).map(onConsensus("wr1", 5)), ...POOL]);
-    expect(cell("Quarter One", "Dynasty+")).toBe("NC not on the consensus board");
-    expect(scoreCellOf("Quarter One", "Dynasty+").getAttribute("title")).toMatch(/^Not on the consensus big board of Nov 2\d, 2026, so there's no projected pick/);
-    // A 2027 pool QB the upload never saw (added since): not checked.
+    const { full } = qbDynasty();
+    const text = cell("Quarter One", "Dynasty+")!;
+    expect(text).toMatch(/^[+-]\d\.\d\dNC$/);
+    near(Number(text.slice(0, -2)), full + 2 * NOT_ON_CONSENSUS_CAPITAL);
+    const title = scoreCellOf("Quarter One", "Dynasty+").getAttribute("title")!;
+    expect(title).toContain("QB pre-draft discount comes off (the projected pick prices it in)");
+    expect(title).toMatch(/NC: not on the consensus big board of Nov 2\d, 2026: projected undrafted → -2\.00/);
+    expect(title).toMatch(/= Dynasty\+ [+-]\d\.\d\d \(projected undrafted\)$/);
+    // A 2027 pool QB the upload never saw (added since): not checked, so no Dynasty+.
+    expect(cell("Pool QB 0", "Dynasty+")).toBe("NC? not checked against the consensus board");
     expect(scoreCellOf("Pool QB 0", "Dynasty+").getAttribute("title")).toMatch(/^Not checked against the consensus board: he joined the 2027 class after the upload/);
+    expect(screen.getByText(/NC = not on it, projected undrafted/)).toBeTruthy();
   });
 
   it("adds age and draft capital, and explains each piece", () => {

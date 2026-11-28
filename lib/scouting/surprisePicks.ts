@@ -6,7 +6,8 @@
 // chart on draft weekend (the user, 11/26: "a few post-draft looks at
 // surprise picks"; the board is done a few days after the UDFA signings).
 //   - Drafted: every skill pick in the class's draft (cfd_draft_picks,
-//     matched as the Post-Draft tab matches them, nflDraft.ts matchDraftPicks).
+//     matched as the Post-Draft tab matches them: by name, or a pick set by
+//     hand, nflDraft.ts claimDraftPicks).
 //   - UDFA: every skill player of that draft year with no draft round in the
 //     contracts table (nfl_contracts, OverTheCap via nflverse, refreshed daily
 //     March–May), whatever deal he's on now; released ones say so. No college
@@ -20,7 +21,7 @@
 // ============================================================
 
 import { normalizeRookieName } from "../helpers/formatting";
-import { draftSkillPosition, matchDraftPicks, type DraftPickRow } from "../nflDraft";
+import { claimDraftPicks, draftSkillPosition, type DraftPickRow } from "../nflDraft";
 import type { SampleSize } from "./sampleSize";
 
 type SkillPos = "QB" | "RB" | "WR" | "TE";
@@ -48,6 +49,9 @@ export interface SurpriseProspect {
   position: string;
   school: string | null;
   draft_class_year: number | null;
+  /** His saved round and pick: a pick set by hand holds it (nflDraft.ts claimDraftPicks). */
+  draft_round?: number | null;
+  draft_pick?: number | null;
 }
 
 export type SurpriseWhy =
@@ -155,7 +159,7 @@ export function surprisePicks(
   const yearPicks = picks.filter((pk) => pk.year === year && pickSkill(pk.position) != null)
     .sort((a, b) => a.overall - b.overall);
   const prospectOfPick = new Map<string, SurpriseProspect>();
-  for (const [id, pk] of matchDraftPicks(pool, yearPicks)) {
+  for (const [id, pk] of claimDraftPicks(pool, yearPicks).claims) {
     const p = pool.find((x) => x.id === id);
     if (p) prospectOfPick.set(`${pk.year}|${pk.overall}`, p);
   }

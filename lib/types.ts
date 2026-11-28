@@ -1570,10 +1570,12 @@ export interface AEScoreLock {
 export interface BoardScores {
   /** Dynasty Score; null without an AE Score. */
   dynasty: number | null;
-  /** Dynasty Score Plus; null until a round is set or a consensus rank projects one (or without an AE Score). */
+  /** Dynasty Score Plus; null until a round is set or the consensus board projects one (or without an AE Score). */
   plus: number | null;
-  /** Dynasty+ is projected from his consensus rank (no round set yet). Absent on rows saved before stage 6 = not projected. */
+  /** Dynasty+ is projected from the consensus board (no round set yet). Absent on rows saved before stage 6 = not projected. */
   plus_projected?: boolean;
+  /** With plus_projected: projected undrafted, since his class's consensus upload left him off (NC; 2026-11-28). Absent = not. */
+  plus_nc?: boolean;
   /** The sample dot (lib/scouting/sampleSize.ts): plays charted (null under the
    *  floor), share of a full sample (0–1) and its tier. */
   sample: { n: number | null; share: number; tier: "full" | "half" | "quarter" | "low" };

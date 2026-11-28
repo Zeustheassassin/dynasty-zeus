@@ -43,7 +43,7 @@ import { PRESS_REDEFINED_AT } from "./coverageEra";
 import { SAMPLE_FULL_PLAYS } from "./sampleTiers";
 import {
   COMPETITION_CAP, COMPETITION_FULL_GAP, COMPETITION_PER_PLAYER, CONSENSUS_WINDOW, DRAFT_CAPITAL, FRAME_NORMS, LANDING_FIRST_CLASS,
-  LAST_PICK, PRIME_END_AGE, QB_DRAFT_CAPITAL, QB_FULL_CAPITAL_LAST, QB_PREDRAFT_SCALE, QB_SLOT_RATES, RB_DRAFT_CAPITAL,
+  LAST_PICK, NOT_ON_CONSENSUS_CAPITAL, PRIME_END_AGE, QB_DRAFT_CAPITAL, QB_FULL_CAPITAL_LAST, QB_PREDRAFT_SCALE, QB_SLOT_RATES, RB_DRAFT_CAPITAL,
   REFERENCE_ROOKIE_AGE, SIZE_CAP, SIZE_PER_SD, WR_LIGHT_PENALTY, WR_LIGHT_WEIGHT, careerWindowAdjustment, draftCapitalForPick,
   qbSlotValue, type DynastyWeights,
 } from "./dynastyScore";
@@ -478,7 +478,7 @@ function plusSection(pos: CompositePos, w: DynastyWeights): RuleSection {
     {
       key: "projected", label: "Projected pick (consensus board)", ...slider(w, "draft", "until his real round is set"),
       size: `capital averaged over ±${pct(CONSENSUS_WINDOW)} of his rank`,
-      detail: `His rank on his class's consensus big board stands in for the pick (#40 → picks 30–50); slots past pick ${LAST_PICK} count as undrafted. Capital only: none of the landing pieces below. Not on the list: no Dynasty+ (NC).`,
+      detail: `His rank on his class's consensus big board stands in for the pick (#40 → picks 30–50); slots past pick ${LAST_PICK} count as undrafted. Capital only: none of the landing pieces below. Not on the list: projected undrafted, ${signedText(NOT_ON_CONSENSUS_CAPITAL)} (NC); added to his class since the upload: no Dynasty+ until the next one.`,
     },
     {
       key: "competition", label: "Rookie competition", ...slider(w, "landing", landing),

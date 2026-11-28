@@ -5,7 +5,7 @@
 // LANDING_FIRST_CLASS only.
 
 import { UNDRAFTED_ROUND } from "../draftRound";
-import { draftSkillPosition, matchDraftPicks, nflTeamId, type DraftPickRow } from "../nflDraft";
+import { claimDraftPicks, draftSkillPosition, nflTeamId, type DraftPickRow } from "../nflDraft";
 import type { Prospect } from "../types";
 import { COMPETITION_CAP, LANDING_FIRST_CLASS, type Competitor, type LandingBreakdown, type LandingInputs } from "./dynastyScore";
 import { isCompositePos } from "./prospectScores";
@@ -64,7 +64,7 @@ export function landingInputsFrom(
   const prospectById = new Map(prospects.map((p) => [p.id, p]));
   for (const [year, list] of byYear) {
     const tes = prospects.filter((p) => p.position === "TE" && p.draft_class_year === year);
-    for (const [id, pk] of matchDraftPicks(tes, list)) boardTeByPick.set(`${pk.year}|${pk.overall}`, prospectById.get(id)!);
+    for (const [id, pk] of claimDraftPicks(tes, list).claims) boardTeByPick.set(`${pk.year}|${pk.overall}`, prospectById.get(id)!);
   }
 
   for (const p of prospects) {

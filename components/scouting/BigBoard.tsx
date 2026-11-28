@@ -54,7 +54,7 @@ import BoardShareControl from "./BoardShareControl";
 import ConsensusPanel from "./consensus/ConsensusPanel";
 import ScoreRulesDialog from "./ScoreRulesDialog";
 import type { CompositePos } from "../../lib/scouting/aeComposite";
-import { classConsensusAt, consensusStatus, notOnConsensusTitle, projectedCapitalLabel } from "../../lib/scouting/consensusBoard";
+import { classConsensusAt, consensusStatus, notOnConsensusTitle, projectedCapitalLabel, projectedUndraftedLabel } from "../../lib/scouting/consensusBoard";
 
 type LoadPositionPlaysFn = (pos: "RB" | "QB" | "TE") => void;
 
@@ -917,9 +917,11 @@ export default function BigBoard({
 
   // ── Dynasty / Dynasty Plus cells ──────────────────────────────
   // "—" without an AE Score (the skill base), or for Plus before a round is
-  // set and with no consensus rank to project one (NC when his class's
-  // consensus upload doesn't name him). A projected Plus carries a P. The
-  // tooltip walks through each piece at the current slider weights.
+  // set and with no consensus rank to project one. A Plus projected from his
+  // consensus rank carries a P; one his class's upload left off reads as
+  // undrafted and carries NC; one who joined the class since the upload shows
+  // an NC? chip (not checked). The tooltip walks through each piece at the
+  // current slider weights.
   function dynastyCell(p: ProspectWithStats, plus: boolean) {
     const cls = `${tdBase} ${plus ? "border-r border-slate-800" : ""}`;
     if (!isCompositePos(p.position)) return <td className={cls} />;
@@ -930,8 +932,8 @@ export default function BigBoard({
       if (cs && cs.kind !== "ranked") {
         return (
           <td className={`${cls} text-slate-600`} title={notOnConsensusTitle(cs, p.draft_class_year)}>
-            <span className="rounded border border-slate-700 px-1 text-[9px] font-semibold text-slate-500">NC</span>
-            <span className="sr-only"> not on the consensus board</span>
+            <span className="rounded border border-slate-700 px-1 text-[9px] font-semibold text-slate-500">{cs.kind === "off" ? "NC" : "NC?"}</span>
+            <span className="sr-only">{cs.kind === "off" ? " not on the consensus board" : " not checked against the consensus board"}</span>
           </td>
         );
       }
@@ -965,6 +967,11 @@ export default function BigBoard({
       lines.push(`Projected: ${projectedCapitalLabel(d.projected.rank, p.position, p.consensus_at)} → ${signed(weights.draft * d.draftCapital, 2)}`);
       lines.push("Capital only: the landing spot waits for his real pick, which replaces this");
       lines.push(`= Dynasty+ ${signed(d.plus!, 2)} (projected)`);
+    } else if (plus && d.draftCapital != null && d.projectedUndrafted) {
+      if (d.qbDiscount) lines.push(`QB pre-draft discount comes off (the projected pick prices it in) → ${signed(-d.qbDiscount.value, 2)}`);
+      lines.push(`NC: ${projectedUndraftedLabel(p.consensus_at)} → ${signed(weights.draft * d.draftCapital, 2)}`);
+      lines.push("His real round replaces this");
+      lines.push(`= Dynasty+ ${signed(d.plus!, 2)} (projected undrafted)`);
     } else if (plus && d.draftCapital != null) {
       if (d.qbDiscount) lines.push(`QB pre-draft discount comes off (the pick prices it in) → ${signed(-d.qbDiscount.value, 2)}`);
       lines.push(`Drafted: ${draftCapitalLabel(p.draft_round!, p.draft_pick, p.position)} → ${signed(weights.draft * d.draftCapital, 2)}`);
@@ -981,6 +988,7 @@ export default function BigBoard({
         {flagged && <span className="sr-only">Red flag: light inside runner. </span>}
         {signed(v, 2)}
         {plus && d.projected && <sup className="ml-0.5 text-[9px] font-semibold text-sky-400" aria-label="projected">P</sup>}
+        {plus && d.projectedUndrafted && <sup className="ml-0.5 text-[9px] font-semibold text-slate-400" aria-label="projected undrafted, not on the consensus board">NC</sup>}
       </td>
     );
   }
@@ -1711,7 +1719,7 @@ export default function BigBoard({
           </li>
         ))}
       </ul>
-      <p className="text-xs text-slate-600 mb-2 text-center">Drag rows to reorder · Click rank or a grade to edit (1.0–100.0; Pre mirrors Dynasty) · Click any column header to sort{onSetShareRedacted ? " · The eye beside a name redacts him on shared links" : ""}{consensusAt.size > 0 ? " · Dynasty+ P = projected from the consensus board · NC = not on it" : ""}</p>
+      <p className="text-xs text-slate-600 mb-2 text-center">Drag rows to reorder · Click rank or a grade to edit (1.0–100.0; Pre mirrors Dynasty) · Click any column header to sort{onSetShareRedacted ? " · The eye beside a name redacts him on shared links" : ""}{consensusAt.size > 0 ? " · Dynasty+ P = projected from the consensus board · NC = not on it, projected undrafted" : ""}</p>
       <p className="text-xs text-slate-600 mb-2 text-center">AE Score true spread: {compositeStatus}</p>
       <p className="text-xs text-slate-600 mb-2 text-center">
         Opponent strength (scores only): {opponentStatus}

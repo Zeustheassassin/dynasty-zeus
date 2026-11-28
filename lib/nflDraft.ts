@@ -182,6 +182,43 @@ export function matchDraftPicks(
   return found;
 }
 
+/** A prospect whose saved round and pick can hold a pick by hand (claimDraftPicks). */
+export interface ClaimingProspect extends MatchableProspect {
+  draft_round?: number | null;
+  draft_pick?: number | null;
+}
+
+/**
+ * Who holds each pick: matchDraftPicks by name, plus picks set by hand. A
+ * prospect whose saved round and overall pick are one of his class's stored
+ * picks holds it when nobody matched it by name (a name the draft spells
+ * another way, applied from the Post-Draft tab's likely pairs or the Rookie
+ * Draft Hub). Two prospects saved at one pick: neither. `byHand` lists the
+ * hand-held ones.
+ */
+export function claimDraftPicks(
+  prospects: readonly ClaimingProspect[], picks: readonly DraftPickRow[],
+): { claims: Map<string, DraftPickRow>; byHand: Set<string> } {
+  const claims = matchDraftPicks(prospects, picks);
+  const taken = new Set([...claims.values()].map((pk) => `${pk.year}|${pk.overall}`));
+  const byPick = new Map(picks.map((pk) => [`${pk.year}|${pk.overall}`, pk]));
+  const hand = new Map<string, string[]>(); // "year|overall" → prospect ids
+  for (const p of prospects) {
+    if (claims.has(p.id) || p.draft_class_year == null || p.draft_pick == null || p.draft_round == null) continue;
+    const key = `${p.draft_class_year}|${p.draft_pick}`;
+    const pk = byPick.get(key);
+    if (!pk || pk.round !== p.draft_round || taken.has(key)) continue;
+    hand.set(key, [...(hand.get(key) ?? []), p.id]);
+  }
+  const byHand = new Set<string>();
+  for (const [key, ids] of hand) {
+    if (ids.length !== 1) continue;
+    claims.set(ids[0], byPick.get(key)!);
+    byHand.add(ids[0]);
+  }
+  return { claims, byHand };
+}
+
 const SKILL_POS = new Set(["QB", "RB", "WR", "TE"]);
 
 export interface DraftedProspect extends MatchableProspect {

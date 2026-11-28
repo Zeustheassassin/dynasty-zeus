@@ -23,7 +23,7 @@ import {
 } from "./aboveExpected";
 import { buildAEComposite, MIN_POOL, type AEComposite, type CompositePos, type PositionComposite } from "./aeComposite";
 import { scoreDynasty, type DynastyBreakdown, type DynastyWeights, type LandingInputs } from "./dynastyScore";
-import { consensusRankOf } from "./consensusBoard";
+import { classConsensusAt, consensusRankOf, consensusStatus } from "./consensusBoard";
 import { rookieSeasonAge, parseHeightInches } from "./prospectAge";
 import type { OpponentTier } from "./opponentTier";
 import { applyOpponentStrength, type OpponentAdjusted } from "./opponentAdjust";
@@ -330,6 +330,13 @@ export interface DynastyExtras {
   roleFits?: ReadonlyMap<string, RoleFit | null>;
   /** Decides which classes are drafted: the RB speed floor is off from then, the light-inside flag halved. Default now. */
   now?: Date;
+  /**
+   * Each class's last consensus upload (consensusBoard.ts classConsensusAt over
+   * every prospect), to tell "checked, not on it" (projected undrafted, NC) from
+   * "joined the class since" (blank). Default: read off `prospects`, so pass it
+   * when scoring a subset.
+   */
+  consensusAt?: ReadonlyMap<number, string>;
 }
 
 /** Dynasty Score (+ Plus) for every prospect with an AE Score (dynastyScore.ts). */
@@ -338,9 +345,10 @@ export function dynastyScores(
   scoreViews: ReadonlyMap<string, ScoreView>,
   hsClass: ReadonlyMap<string, number | null>,
   weights: DynastyWeights,
-  { landing, rushing, roleFits, now = new Date() }: DynastyExtras = {},
+  { landing, rushing, roleFits, now = new Date(), consensusAt }: DynastyExtras = {},
 ): Map<string, DynastyBreakdown> {
   const m = new Map<string, DynastyBreakdown>();
+  const classAt = consensusAt ?? classConsensusAt(prospects);
   for (const p of prospects) {
     const sc = scoreViews.get(p.id);
     if (!sc || !isCompositePos(p.position)) continue;
@@ -361,6 +369,8 @@ export function dynastyScores(
       draftPick: p.draft_pick,
       // His consensus big board rank (migration 109): a projected pick until his round is set.
       consensusRank: consensusRankOf(p),
+      // Checked by his class's last upload and not on it: projected undrafted (NC; the user, 2026-11-27).
+      notOnConsensus: consensusStatus(p, classAt)?.kind === "off",
       landing: landing?.get(p.id) ?? null,
       rushing: rushing?.get(p.id) ?? null,
     }, weights));

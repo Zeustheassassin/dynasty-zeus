@@ -223,7 +223,7 @@ export default function ConsensusPanel({ prospects, years, defaultYear, dynasty,
           </details>
           {review.missing.length > 0 && (
             <details>
-              <summary className="cursor-pointer text-slate-300">On your {review.year} board, not on the list ({review.missing.length}): NC, no Dynasty+</summary>
+              <summary className="cursor-pointer text-slate-300">On your {review.year} board, not on the list ({review.missing.length}): NC, Dynasty+ reads them as going undrafted</summary>
               <p className="mt-1 pl-3 text-slate-400">
                 {review.missing.map((m) => `${m.name} (${m.position}${m.was != null ? `, was #${m.was}` : ""})`).join(", ")}
               </p>
