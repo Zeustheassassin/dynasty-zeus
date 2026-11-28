@@ -310,8 +310,11 @@ export function clockText(ms: number): string {
   return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
 }
 
-/** The first `n` of the board not drafted in this draft (by Sleeper id when the row has one, else name). */
-export function bestAvailable<T extends { name: string; player_id?: string | null }>(
+/**
+ * The first `n` of the board not drafted in this draft: by Sleeper id when the row has one (a
+ * pool row's player_id, a board prospect's linked sleeper_id, migration 110), and by name.
+ */
+export function bestAvailable<T extends { name: string; player_id?: string | null; sleeper_id?: string | null }>(
   board: readonly T[],
   drafted: ReadonlySet<string>,
   n: number,
@@ -319,7 +322,8 @@ export function bestAvailable<T extends { name: string; player_id?: string | nul
   const out: T[] = [];
   for (const r of board) {
     if (out.length >= n) break;
-    if (r.player_id && drafted.has(String(r.player_id))) continue;
+    const id = r.player_id ?? r.sleeper_id;
+    if (id && drafted.has(String(id))) continue;
     if (r.name && drafted.has(`name:${normalizeRookieName(r.name)}`)) continue;
     out.push(r);
   }

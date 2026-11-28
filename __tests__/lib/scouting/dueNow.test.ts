@@ -6,6 +6,7 @@ import {
   generationalByClass,
   markKey,
   nflDraftDay,
+  sleeperLinkItems,
   slowTapeOpen,
   sortDue,
   type DueDataInputs,
@@ -221,5 +222,40 @@ describe("sortDue and slowTapeOpen", () => {
   it("Chart Next shows slow tape once that class's Catapult call is marked", () => {
     const m = marks([["catapult", "2027", { doneAt: "2027-01-03T12:00:00Z", value: "access" }]]);
     expect([slowTapeOpen(m, 2027), slowTapeOpen(m, 2028), slowTapeOpen(null, 2027)]).toEqual([true, false, false]);
+  });
+});
+
+describe("sleeperLinkItems (the Sleeper link, migration 110)", () => {
+  const sum = (classYear: number, over: Partial<{ total: number; linked: number; toPick: number; broken: number; listed: number }> = {}) =>
+    ({ classYear, total: 430, linked: 0, toPick: 0, broken: 0, listed: 0, ...over });
+  const READ = "2027-04-26T15:00:00Z";
+
+  it("nothing before the plan has read Sleeper", () => {
+    expect(sleeperLinkItems(day(2027, 4, 26), null)).toEqual([]);
+  });
+
+  it("comes due per class with something to pick or a moved link, and clears itself", () => {
+    const items = sleeperLinkItems(day(2027, 4, 26), { summaries: [sum(2026, { total: 62, linked: 59 }), sum(2027, { linked: 180, toPick: 3, broken: 1, listed: 240 })], readAt: READ, missing: false });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      key: "sleeper_link", cycle: "2027", state: "due", mark: null,
+      title: "Sleeper link: 3 to pick, 1 whose link moved (2027)",
+      progress: { have: 180, need: 430, unit: "linked" },
+    });
+    expect(items[0].detail).toContain("Scouting → Sleeper Links");
+    expect(items[0].note).toContain("Sleeper lists 240 of the 2027 class.");
+  });
+
+  it("the class being scouted shows how far its link has got while nothing is to pick", () => {
+    const items = sleeperLinkItems(day(2026, 11, 28), { summaries: [sum(2026, { total: 62, linked: 59, listed: 233 }), sum(2027)], readAt: READ, missing: false });
+    expect(items).toEqual([expect.objectContaining({ cycle: "2027", state: "waiting", title: "Sleeper link (2027)", progress: { have: 0, need: 430, unit: "linked" } })]);
+    expect(items[0].note).toContain("Sleeper lists none of the 2027 class yet.");
+    // From May the class being scouted is the next one; a settled class shows nothing.
+    expect(sleeperLinkItems(day(2027, 5, 10), { summaries: [sum(2027, { listed: 240, linked: 200 })], readAt: READ, missing: false })).toEqual([]);
+  });
+
+  it("asks for migration 110 when the save can't find it", () => {
+    const items = sleeperLinkItems(day(2026, 11, 28), { summaries: [], readAt: null, missing: true });
+    expect(items).toEqual([expect.objectContaining({ title: "Sleeper link: apply migration 110", state: "due" })]);
   });
 });

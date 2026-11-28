@@ -115,9 +115,9 @@ function firstNamesRelated(a: string, b: string): boolean {
 }
 
 /** A name read once for pairing: the whole name squashed, first and last words, position, school key. */
-interface NameKey { norm: string; first: string | null; last: string | null; position: string; school: string | null }
+export interface NameKey { norm: string; first: string | null; last: string | null; position: string; school: string | null }
 
-function nameKey(name: string, position: string, school: string | null): NameKey {
+export function nameKey(name: string, position: string, school: string | null): NameKey {
   const w = nameWords(name);
   return {
     norm: normalizeRookieName(name),
@@ -128,7 +128,8 @@ function nameKey(name: string, position: string, school: string | null): NameKey
   };
 }
 
-function pairWhyKeys(d: NameKey, b: NameKey): PairWhy | null {
+/** pairWhy on names already read (nameKey): for matching one list against another many times over. */
+export function pairWhyKeys(d: NameKey, b: NameKey): PairWhy | null {
   if (!d.norm || !b.norm) return null;
   if (d.norm === b.norm) return "same_name";
   const samePos = d.position === b.position;

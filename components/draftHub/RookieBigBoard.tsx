@@ -11,7 +11,7 @@ import { SAMPLE_TIERS } from "../../lib/scouting/sampleTiers";
 import { nflDraftOver } from "../../lib/helpers/draftClass";
 import {
   DRAFT_BOARD_COLUMNS, DRAFT_BOARD_POSITIONS, sortDraftBoard, nflDraftLabel, latestScoresSavedAt,
-  fcClassValues, fcValueFor, draftBoardSnapshotRows, readNotes, draftBoardTiers, tierRangeLabel, tierScore, TIER_STEP,
+  fcClassValues, fcSleeperValues, boardFcValue, boardProspectTaken, draftBoardSnapshotRows, readNotes, draftBoardTiers, tierRangeLabel, tierScore, TIER_STEP,
   type DraftBoardProspect,
 } from "../../lib/helpers/draftBoard";
 import {
@@ -23,7 +23,7 @@ import type { LeagueFormat } from "../../lib/helpers/leagueFormat";
 import type { LeagueValue } from "../../lib/helpers/positionalValue";
 import { useLeaguePositionalValues } from "../../hooks/useLeaguePositionalValues";
 import type { BoardScores, SleeperLeague, SleeperNFLState } from "../../lib/types";
-import { posBadge, normalizeRookieName } from "./shared";
+import { posBadge } from "./shared";
 
 const log = logger("components/draftHub/RookieBigBoard");
 
@@ -281,11 +281,13 @@ export default function RookieBigBoard({
     return () => { cancelled = true; };
   }, []);
   const fcMap = useMemo(() => fcClassValues(fcRaw, classYear), [fcRaw, classYear]);
+  const fcBySleeper = useMemo(() => fcSleeperValues(fcRaw), [fcRaw]);
+  // By his Sleeper id once linked (migration 110), else by name in the class.
   const fcById = useMemo(() => {
     const out = new Map<string, number>();
-    for (const p of rows ?? []) out.set(p.id, fcValueFor(p.name, p.position, fcMap));
+    for (const p of rows ?? []) out.set(p.id, boardFcValue(p, fcMap, fcBySleeper));
     return out;
-  }, [rows, fcMap]);
+  }, [rows, fcMap, fcBySleeper]);
 
   // ── Saves ───────────────────────────────────────────────────
   // Notes ride the user's rookie_board_tiers row for the year; the upsert
@@ -681,7 +683,7 @@ export default function RookieBigBoard({
         const hasNote = !!(board.notes[p.id] || "").trim();
         const fc = fcById.get(p.id) ?? 0;
         const nfl = nflDraftLabel(p);
-        const taken = draftedPlayerIds.has(`name:${normalizeRookieName(p.name)}`);
+        const taken = boardProspectTaken(p, draftedPlayerIds);
         const s = p.board_scores;
         const badge = posBadge[p.position] || "bg-slate-700 text-slate-400";
         const dynTitle = !s ? NO_SCORES

@@ -8,9 +8,10 @@
 //   - Dynasty, Dynasty+ and the sample dot are the scores saved on the last Big
 //     Board visit (prospects.board_scores, lib/scouting/boardScores.ts). The
 //     board never computes them.
-//   - FC value is FantasyCalc's, matched by name until the Sleeper link
-//     (Stage 5), and only against FantasyCalc's rookies of the board's class
-//     (fcClassValues), so a prospect never takes a same-named veteran's value.
+//   - FC value is FantasyCalc's: by his Sleeper id once he's linked (the
+//     Sleeper link, migration 110), else by name, and then only against
+//     FantasyCalc's rookies of the board's class (fcClassValues), so a
+//     prospect never takes a same-named veteran's value.
 // ============================================================
 
 import { normalizeRookieName } from "./formatting";
@@ -21,11 +22,15 @@ export const DRAFT_BOARD_POSITIONS = ["QB", "RB", "WR", "TE"] as const;
 
 /** The prospect columns the board reads. */
 export const DRAFT_BOARD_COLUMNS =
-  "id,name,position,school,draft_class_year,overall_rank,draft_round,draft_pick,draft_team,board_scores";
+  "id,name,position,school,draft_class_year,overall_rank,draft_round,draft_pick,draft_team,board_scores,sleeper_id";
 
 export type DraftBoardProspect =
   Pick<Prospect, "id" | "name" | "position" | "school" | "draft_class_year" | "overall_rank" | "draft_round" | "draft_pick" | "draft_team">
-  & { board_scores?: BoardScores | null };
+  & {
+    board_scores?: BoardScores | null;
+    /** His Sleeper player (the Sleeper link, migration 110); null until linked. */
+    sleeper_id?: string | null;
+  };
 
 const byName = (a: DraftBoardProspect, b: DraftBoardProspect) =>
   a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
@@ -121,6 +126,31 @@ function levenshtein(a: string, b: string): number {
   return dp[m][n];
 }
 
+/** FantasyCalc's value by Sleeper id, for every player it lists (a linked prospect is certain, so no class filter). */
+export function fcSleeperValues(fcRaw: readonly unknown[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const raw of fcRaw) {
+    const { value, player } = (raw ?? {}) as FcRawEntry & { player?: { sleeperId?: unknown } };
+    const id = player?.sleeperId;
+    if (!player || player.position === "PICK" || typeof value !== "number" || value <= 0 || (typeof id !== "string" && typeof id !== "number")) continue;
+    if (!out.has(String(id))) out.set(String(id), value);
+  }
+  return out;
+}
+
+/**
+ * A board prospect's FC value: by his Sleeper id once he's linked (that also
+ * covers the class's undrafted rookies after they sign, whom fcClassValues
+ * drops), else by name (fcValueFor).
+ */
+export function boardFcValue(
+  p: Pick<DraftBoardProspect, "name" | "position" | "sleeper_id">,
+  fc: ReadonlyMap<string, FcClassEntry>,
+  fcById: ReadonlyMap<string, number>,
+): number {
+  return (p.sleeper_id ? fcById.get(p.sleeper_id) : undefined) ?? fcValueFor(p.name, p.position, fc);
+}
+
 /**
  * A prospect's FC value from fcClassValues, or 0. An exact name counts at any
  * position; a near miss (1 letter off, 2 for long names) only at his own.
@@ -195,8 +225,8 @@ export function tierRangeLabel(t: Pick<DraftBoardTier, "low" | "high">): string 
 /** One row of a saved board (big_board_snapshots.snapshot_data). */
 export interface DraftBoardSnapshotRow {
   prospect_id: string;
-  /** Sleeper id: none until the Sleeper link (Stage 5). */
-  player_id: null;
+  /** His Sleeper id once linked (migration 110); null before (and on older snapshots). */
+  player_id: string | null;
   name: string;
   position: string;
   school: string | null;
@@ -224,7 +254,7 @@ export function draftBoardSnapshotRows(
 ): DraftBoardSnapshotRow[] {
   return board.map((p, i) => ({
     prospect_id: p.id,
-    player_id: null,
+    player_id: p.sleeper_id ?? null,
     name: p.name,
     position: p.position,
     school: p.school || null,
@@ -246,29 +276,35 @@ export function draftBoardSnapshotRows(
 // ── The live draft (Stage 4) ────────────────────────────────
 
 /**
- * The board as the live draft's rookie list, in board order. Each prospect
- * takes the market pool's Sleeper id, NFL team, ADP and FC value by
- * normalized name (Stage 5 replaces this with the Sleeper link); without a
- * match he keeps no id, his drafted NFL team and no ADP.
+ * The board as the live draft's rookie list, in board order. A linked
+ * prospect (the Sleeper link, migration 110) is his Sleeper id, and takes the
+ * market pool's NFL team, ADP and FC value by that id (FC by id from
+ * `fcById` when the pool doesn't list him). One not linked takes the pool's
+ * by normalized name, as before the link; without a match he keeps no id,
+ * his drafted NFL team and no ADP.
  */
 export function draftBoardRookies(
   board: readonly DraftBoardProspect[],
   pool: readonly RookieBoardPlayer[],
+  fcById?: (sleeperId: string) => number | undefined,
 ): RookieBoardPlayer[] {
   const poolByName = new Map<string, RookieBoardPlayer>();
+  const poolById = new Map<string, RookieBoardPlayer>();
   for (const r of pool) {
     const key = normalizeRookieName(r.name);
     if (key && !poolByName.has(key)) poolByName.set(key, r);
+    if (r.player_id && !poolById.has(String(r.player_id))) poolById.set(String(r.player_id), r);
   }
   return board.map((p, i) => {
-    const m = poolByName.get(normalizeRookieName(p.name));
+    const id = p.sleeper_id ?? null;
+    const m = id ? poolById.get(id) : poolByName.get(normalizeRookieName(p.name));
     return {
-      player_id: m?.player_id ?? null,
+      player_id: id ?? m?.player_id ?? null,
       name: p.name,
       position: p.position,
       team: m?.team || p.draft_team || "",
       adp: m?.adp ?? Number.MAX_SAFE_INTEGER,
-      fcValue: m?.fcValue ?? 0,
+      fcValue: m?.fcValue || (id ? fcById?.(id) ?? 0 : 0),
       boardRank: i + 1,
     };
   });
@@ -295,6 +331,11 @@ export function unionRookies(
     ...first,
     ...rest.filter((r) => !(r.player_id && ids.has(r.player_id)) && !names.has(normalizeRookieName(r.name))),
   ];
+}
+
+/** A board prospect taken in this draft: by his linked Sleeper id, or by `name:` (draftedPlayerIds carries both). */
+export function boardProspectTaken(p: Pick<DraftBoardProspect, "name" | "sleeper_id">, drafted: ReadonlySet<string>): boolean {
+  return isDraftedRookie({ player_id: p.sleeper_id ?? null, name: p.name }, drafted);
 }
 
 /** Taken in this draft: by Sleeper id, or by `name:` (draftedPlayerIds carries both). */

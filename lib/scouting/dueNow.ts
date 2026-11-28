@@ -546,6 +546,82 @@ export function dataItems(inp: DueDataInputs, marks: DueMarks): DueItem[] {
   return out;
 }
 
+// ── The Sleeper link (migration 110) ────────────────────────
+// A data check (H-4 of the 2026-11-27 plan: Sleeper keeps adding a class for
+// months before the draft and days to weeks after it). Sure matches link
+// themselves each time Scouting opens (lib/scouting/sleeperLink.ts); this
+// comes due when Sleeper lists someone who looks like a prospect but isn't
+// sure, or a link the user picked moved, and clears itself once they're
+// settled. The class being scouted always shows how far its link has got.
+
+/** One class's link, as the hub's Sleeper plan reads it. */
+export interface SleeperLinkSummary {
+  classYear: number;
+  /** Prospects in the class (QB / RB / WR / TE). */
+  total: number;
+  linked: number;
+  toPick: number;
+  broken: number;
+  /** Sleeper's rookies of the class. */
+  listed: number;
+}
+
+export interface SleeperDueInputs {
+  summaries: readonly SleeperLinkSummary[];
+  /** When the server read Sleeper (ISO), or null before the list loads. */
+  readAt: string | null;
+  /** The save failed for want of migration 110. */
+  missing: boolean;
+}
+
+function readText(at: string | null): string | null {
+  const d = at ? new Date(at) : null;
+  return d && !Number.isNaN(d.getTime()) ? `Sleeper read ${dayText(d)}, ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}` : null;
+}
+
+export function sleeperLinkItems(now: Date, inp: SleeperDueInputs | null): DueItem[] {
+  if (!inp) return [];
+  const where = "Scouting → Sleeper Links";
+  if (inp.missing) {
+    return [{
+      key: "sleeper_link", cycle: "migration",
+      title: "Sleeper link: apply migration 110",
+      detail: "Run supabase/migrations/110_prospect_sleeper_link.sql in the Supabase SQL editor. Until then the sure matches can't be saved, and the Draft Hub board can't load its prospects.",
+      when: "now", state: "due", at: null, mark: null,
+    }];
+  }
+  const out: DueItem[] = [];
+  const read = readText(inp.readAt);
+  for (const s of inp.summaries) {
+    const n = s.toPick + s.broken;
+    if (!n) continue;
+    const parts = [s.toPick ? `${s.toPick} to pick` : null, s.broken ? `${s.broken} whose link moved` : null].filter(Boolean).join(", ");
+    out.push({
+      key: "sleeper_link", cycle: `${s.classYear}`,
+      title: `Sleeper link: ${parts} (${s.classYear})`,
+      detail: `${where}: Sleeper lists someone who looks like him but isn't sure (or the player you picked moved). Pick the right one, or Not him. Sure matches link themselves each time Scouting opens; this clears itself once these are settled.`,
+      when: "as Sleeper lists them", state: "due", at: null,
+      progress: { have: s.linked, need: s.total, unit: "linked" },
+      note: [`Sleeper lists ${s.listed} of the ${s.classYear} class.`, read].filter(Boolean).join(" "),
+      mark: null,
+    });
+  }
+  const year = scoutingClassYear(now);
+  const cur = inp.summaries.find((s) => s.classYear === year);
+  if (cur && !out.some((i) => i.cycle === `${year}`)) {
+    out.push({
+      key: "sleeper_link", cycle: `${year}`,
+      title: `Sleeper link (${year})`,
+      detail: `Each prospect's Sleeper player, for the Draft Hub's drafts, FantasyCalc and ADP. Sleeper adds a class from about March, most of it on draft weekend and more for weeks after; sure matches link themselves each time Scouting opens, and anything to pick shows up here (${where}).`,
+      when: "as Sleeper lists them", state: "waiting", at: null,
+      progress: { have: cur.linked, need: cur.total, unit: "linked" },
+      note: [cur.listed ? `Sleeper lists ${cur.listed} of the ${year} class.` : `Sleeper lists none of the ${year} class yet.`, read].filter(Boolean).join(" "),
+      mark: null,
+    });
+  }
+  return out;
+}
+
 // ── The list ────────────────────────────────────────────────
 
 const STATE_ORDER: Record<DueState, number> = { due: 0, soon: 1, waiting: 2, later: 3, watch: 4, done: 5 };

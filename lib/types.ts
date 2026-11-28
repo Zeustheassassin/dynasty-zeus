@@ -1242,8 +1242,25 @@ export interface Prospect {
   pff_player_id?: number | null;
   pff_match_status?: PffPlayerMatchStatus | null;
   pff_match_note?: string | null;
+  /** Sleeper link (migration 110; lib/scouting/sleeperLink.ts): the Sleeper
+   *  player he is, and how it was linked / who the user ruled out. Optional:
+   *  absent before the migration, and never sent on insert. */
+  sleeper_id?: string | null;
+  sleeper_link?: SleeperLinkMeta | null;
   created_at: string;
   updated_at: string;
+}
+
+/** How a prospect's Sleeper link was set (prospects.sleeper_link, migration 110). */
+export interface SleeperLinkMeta {
+  /** auto = the matcher was sure; user = picked on Scouting → Sleeper Links. */
+  by?: "auto" | "user";
+  /** When it was linked (ISO). */
+  at?: string;
+  /** Sleeper's name for him when it was linked: a later rename shows the id moved. */
+  name?: string;
+  /** Sleeper ids the user said aren't him. */
+  not?: string[];
 }
 
 export interface ScoutingGame {

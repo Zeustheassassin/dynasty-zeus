@@ -2557,7 +2557,7 @@ const saveSnapshotNow = async () => {
 
   // ── The user's draft board in the live draft (draft board sync Stage 4) ──
   // The Scouting prospects in the Draft Hub board's order, given the market
-  // pool's Sleeper id / ADP / FC by name. It drives the user's own predicted
+  // pool's ADP / FC by their linked Sleeper id (by name until linked). It drives the user's own predicted
   // slots, Top Available and the position counts; the pool (`rookies`) drives
   // everyone else's predictions and REACH/VALUE.
   const draftBoardProspects = useDraftBoardProspects(supabaseUser?.id ?? null, nflState, mainTab === "DRAFT");
@@ -2569,7 +2569,12 @@ const saveSnapshotNow = async () => {
     mainTab === "DRAFT" && draftHubSection === "BOARD" && draftBoardLoads,
   );
   const liveDraftOrderView = liveDraftOrder.view;
-  const boardRookies = useMemo(() => draftBoardRookies(liveDraftOrder.rows, rookies), [liveDraftOrder.rows, rookies]);
+  // A linked prospect (the Sleeper link, migration 110) is his Sleeper id; his FC value comes from
+  // the player map by that id when Sleeper's ADP list (the pool) doesn't carry him.
+  const boardRookies = useMemo(
+    () => draftBoardRookies(liveDraftOrder.rows, rookies, (id) => players[id]?.value),
+    [liveDraftOrder.rows, rookies, players],
+  );
   // The user's slots go down the board, then past it into the pool.
   const myPickList = useMemo(() => unionRookies(boardRookies, rookies), [boardRookies, rookies]);
   // Everyone else picks from the pool plus any board prospect Sleeper doesn't list yet.

@@ -199,6 +199,10 @@ describe("small pieces", () => {
     const drafted = new Set(["name:jeremiahsmith", "9"]);
     expect(bestAvailable(board, drafted, 3).map((p) => p.name)).toEqual(["Arch Manning", "Ryan Wingo"]);
   });
+  it("bestAvailable reads a board prospect's linked Sleeper id (migration 110)", () => {
+    const board = [{ name: "Trebor Pena", sleeper_id: "13356" }, { name: "Arch Manning", sleeper_id: null }];
+    expect(bestAvailable(board, new Set(["13356"]), 3).map((p) => p.name)).toEqual(["Arch Manning"]);
+  });
   it("sleeperDraftUrl", () => {
     expect(sleeperDraftUrl("123")).toBe("https://sleeper.com/draft/nfl/123");
   });

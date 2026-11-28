@@ -98,6 +98,11 @@ export const PLAYERS_REVALIDATE_S = 86400;
 export const PLAYERS_CDN_MAX_AGE_S = 300;
 export const PLAYERS_CDN_STALE_S = 60;
 
+/** /api/players/rookies CDN window (the Sleeper link, migration 110): Sleeper adds a class's rookies
+ *  over weeks, so an hour-old list is fine; Scouting → Sleeper Links → Re-check reads it fresh. */
+export const ROOKIES_CDN_MAX_AGE_S = 3600;
+export const ROOKIES_CDN_STALE_S = 600;
+
 // ── Sleeper proxy revalidate windows (seconds) ────────────────
 // Server-side Next.js Data Cache TTLs for `/api/sleeper/*` routes.
 // Client-side TTLs (used with cachedFetch) live in lib/sleeperApi.ts

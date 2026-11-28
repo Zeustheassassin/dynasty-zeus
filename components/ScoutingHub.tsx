@@ -43,10 +43,11 @@ import { chartedGamesByProspect, countUnwatched, tapeSourceSuggestions, unwatche
 import { readyToChart } from "../lib/scouting/readyToChart";
 import { hubHeaderBreakdown, type HubHeaderCounts } from "../lib/scouting/hubHeaderCounts";
 import { parseSharedBoardRows, type BoardShare, type SharedBoardRow } from "../lib/scouting/sharedBoard";
-import { calendarItems, markKey, slowTapeOpen, type DueMark } from "../lib/scouting/dueNow";
+import { calendarItems, markKey, sleeperLinkItems, slowTapeOpen, type DueMark } from "../lib/scouting/dueNow";
 import { applyConsensusSave } from "../lib/scouting/consensusBoard";
 import { buildChartNext, scoutingClassYear } from "../lib/scouting/chartNext";
 import type { DueMarksState } from "./scouting/stats/DueNowList";
+import { useSleeperLinks } from "./scouting/sleeper/useSleeperLinks";
 
 const log = logger("ScoutingHub");
 
@@ -263,9 +264,10 @@ const RecruitsTab = dynamic(() => import("./scouting/RecruitsTab"), { ssr: false
 const RecruitStatsTab = dynamic(() => import("./scouting/RecruitStatsTab"), { ssr: false });
 const PffLinksTab = dynamic(() => import("./scouting/pff/PffLinksTab"), { ssr: false });
 const UnwatchedTab = dynamic(() => import("./scouting/UnwatchedTab"), { ssr: false });
+const SleeperLinksTab = dynamic(() => import("./scouting/sleeper/SleeperLinksTab"), { ssr: false });
 const ChartNextTab = dynamic(() => import("./scouting/ChartNextTab"), { ssr: false });
 
-type HubTab = "prospects" | "big_board" | "chart_next" | "games_log" | "analysis" | "compare" | "recruits" | "recruit_stats" | "pff_links" | "unwatched";
+type HubTab = "prospects" | "big_board" | "chart_next" | "games_log" | "analysis" | "compare" | "recruits" | "recruit_stats" | "pff_links" | "sleeper_links" | "unwatched";
 type PositionTab = "WR" | "RB" | "QB" | "TE";
 
 const POSITIONS: PositionTab[] = ["QB", "RB", "WR", "TE"];
@@ -959,6 +961,7 @@ export default function ScoutingHub() {
     { key: "recruits",  label: "Recruits" },
     { key: "recruit_stats", label: "Recruit Statistics" },
     { key: "pff_links", label: "PFF Links" },
+    { key: "sleeper_links", label: "Sleeper Links" },
     { key: "unwatched", label: "Unwatched" },
   ];
 
@@ -996,7 +999,19 @@ export default function ScoutingHub() {
     }).goals.full;
     return calendarItems(dueNow, dueMarks ?? new Map(), goal, prospects);
   }, [loading, dueNow, prospectsWithStats, games, unwatchedLoadFailed, gameSnapStatsRows, samplePlaysByProspect, pffTotals, routeCounts, dueMarks, prospects]);
-  const dueCount = dueCalendar.filter((i) => i.state === "due").length;
+  // The Sleeper link (migration 110): re-checked each time the hub loads; sure matches save
+  // themselves, and Due now lists what is left to pick (a data check that clears itself).
+  const sleeperLinks = useSleeperLinks(prospects, !loading);
+  const sleeperDue = useMemo(() => sleeperLinkItems(dueNow, sleeperLinks.list || sleeperLinks.saveState === "missing" ? {
+    summaries: [...sleeperLinks.plans.values()].map((p) => ({
+      classYear: p.classYear, total: p.rows.length, linked: p.counts.linked, toPick: p.counts.pick, broken: p.counts.broken, listed: p.listed,
+    })),
+    readAt: sleeperLinks.list?.fetchedAt ?? null,
+    missing: sleeperLinks.saveState === "missing",
+  } : null), [dueNow, sleeperLinks.list, sleeperLinks.plans, sleeperLinks.saveState]);
+  const sleeperToPick = [...sleeperLinks.plans.values()].reduce((n, p) => n + p.counts.pick + p.counts.broken, 0);
+  const dueList = useMemo(() => [...dueCalendar, ...sleeperDue], [dueCalendar, sleeperDue]);
+  const dueCount = dueList.filter((i) => i.state === "due").length;
   // The Catapult call made for a class: Chart Next shows its slow-tape conferences.
   const slowTapeShown = useCallback((year: number) => slowTapeOpen(dueMarks, year), [dueMarks]);
 
@@ -1183,9 +1198,17 @@ export default function ScoutingHub() {
                   {t.key === "analysis" && dueCount > 0 && (
                     <span
                       className="ml-1.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300"
-                      title={`${dueCount} dated ${dueCount === 1 ? "check is" : "checks are"} due (Analysis → Grading checks → Due now)`}
+                      title={`${dueCount} ${dueCount === 1 ? "check is" : "checks are"} due (Analysis → Grading checks → Due now)`}
                     >
                       {dueCount}
+                    </span>
+                  )}
+                  {t.key === "sleeper_links" && sleeperToPick > 0 && (
+                    <span
+                      className="ml-1.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300"
+                      title={`${sleeperToPick} ${sleeperToPick === 1 ? "prospect" : "prospects"} to link by hand (Sleeper lists someone like him, not for sure)`}
+                    >
+                      {sleeperToPick}
                     </span>
                   )}
                   {t.key === "unwatched" && unwatchedCount > 0 && (
@@ -1318,7 +1341,7 @@ export default function ScoutingHub() {
             pffTotals={pffTotals}
             gradingData={gradingData}
             gameRouteCells={gameRouteCells}
-            dueCalendar={dueCalendar}
+            dueCalendar={dueList}
             dueMarks={dueMarks}
             dueMarksState={dueMarksState}
             dueCount={dueCount}
@@ -1358,6 +1381,10 @@ export default function ScoutingHub() {
 
         {tab === "pff_links" && (
           <PffLinksTab onStatsChanged={reloadHub} />
+        )}
+
+        {tab === "sleeper_links" && (
+          <SleeperLinksTab s={sleeperLinks} defaultYear={scoutingClassYear(dueNow)} />
         )}
 
         {tab === "unwatched" && (

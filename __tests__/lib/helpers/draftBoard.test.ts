@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   sortDraftBoard, nflDraftLabel, latestScoresSavedAt, fcClassValues, fcValueFor,
   draftBoardSnapshotRows, readNotes, draftBoardRookies, unionRookies, sameRookie, isDraftedRookie,
+  fcSleeperValues, boardFcValue, boardProspectTaken, DRAFT_BOARD_COLUMNS,
   draftBoardTiers, tierRangeLabel, tierScore,
   type DraftBoardProspect,
 } from "../../../lib/helpers/draftBoard";
@@ -262,6 +263,58 @@ describe("live draft (Stage 4)", () => {
       ["9001", "Ryan Williams Jr.", "NYJ", 3.5, 6000, 2],
       [null, "Nobody Listed", "", Number.MAX_SAFE_INTEGER, 0, 3],
     ]);
+  });
+
+  it("a linked prospect is his Sleeper id: the pool's row by that id, FC by id when the pool lacks him", () => {
+    const board = [
+      // Linked to the pool's 9000, though the pool spells him another way.
+      prospect("a", "Trebor Pena", 1, null, { sleeper_id: "9000" }),
+      // Linked, not in the pool (no ADP yet): FC by id, his drafted team.
+      prospect("b", "Undrafted Signee", 2, null, { sleeper_id: "9100", draft_team: "" }),
+      // Linked to an id the pool doesn't have, while a same-named pool row is someone else: the link wins.
+      prospect("c", "Ryan Williams", 3, null, { sleeper_id: "9200" }),
+      prospect("d", "Not Linked", 4),
+    ];
+    const fcById = (id: string) => ({ "9100": 1200, "9200": 300 } as Record<string, number>)[id];
+    const out = draftBoardRookies(board, [
+      pool("9000", "Trebor Peña", { team: "JAX", adp: 20, fcValue: 2500 }),
+      pool("9001", "Ryan Williams", { adp: 3.5, fcValue: 6000 }),
+      pool("9002", "Not Linked", { adp: 9, fcValue: 900 }),
+    ], fcById);
+    expect(out.map((r) => [r.player_id, r.team, r.adp, r.fcValue])).toEqual([
+      ["9000", "JAX", 20, 2500],
+      ["9100", "", Number.MAX_SAFE_INTEGER, 1200],
+      ["9200", "", Number.MAX_SAFE_INTEGER, 300],
+      ["9002", "", 9, 900],
+    ]);
+  });
+
+  it("boardFcValue / fcSleeperValues read FantasyCalc by the linked id, any class (a signed UDFA too)", () => {
+    const fcRaw = [
+      { value: 900, player: { name: "Signed Rookie", position: "WR", sleeperId: "9100", maybeDraftInfo: null, maybeYoe: 0, maybeTeam: "KC" } },
+      { value: 4000, player: { name: "Jeremiah Smith", position: "WR", sleeperId: 9000, maybeDraftInfo: { year: 2027 } } },
+      { value: 50, player: { name: "2027 Round 1", position: "PICK", sleeperId: "1" } },
+    ];
+    const byId = fcSleeperValues(fcRaw);
+    expect([...byId]).toEqual([["9100", 900], ["9000", 4000]]);
+    const fc = fcClassValues(fcRaw, 2027);
+    // fcClassValues drops the signed rookie (a team, no draft info); the link finds him.
+    expect(fcValueFor("Signed Rookie", "WR", fc)).toBe(0);
+    expect(boardFcValue({ name: "Signed Rookie", position: "WR", sleeper_id: "9100" }, fc, byId)).toBe(900);
+    expect(boardFcValue({ name: "Jeremiah Smith", position: "WR", sleeper_id: null }, fc, byId)).toBe(4000);
+  });
+
+  it("boardProspectTaken: by his linked id, else by name", () => {
+    const drafted = new Set(["9000", `name:${normalizeRookieName("Omar Cooper")}`]);
+    expect(boardProspectTaken({ name: "Trebor Pena", sleeper_id: "9000" }, drafted)).toBe(true);
+    expect(boardProspectTaken({ name: "Omar Cooper Jr.", sleeper_id: null }, drafted)).toBe(true);
+    expect(boardProspectTaken({ name: "Someone", sleeper_id: "9001" }, drafted)).toBe(false);
+  });
+
+  it("the board's columns include the link, and a snapshot saves it as player_id", () => {
+    expect(DRAFT_BOARD_COLUMNS.split(",")).toContain("sleeper_id");
+    const rows = draftBoardSnapshotRows([prospect("a", "Cy First", 1, null, { sleeper_id: "9000" }), prospect("b", "Al", 2)], new Map(), () => 0);
+    expect(rows.map((r) => r.player_id)).toEqual(["9000", null]);
   });
 
   it("unionRookies appends only rookies not already listed, by id or name", () => {
