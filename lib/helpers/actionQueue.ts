@@ -12,7 +12,7 @@
 // move left (app/hooks/useLeagueStepper.ts) in the hub's own By league order.
 // ============================================================
 import { getRosterSlotSummary } from "./rosterSlots";
-import { LINEUP_DELTA_FLOOR } from "./lineup";
+import { LINEUP_DELTA_FLOOR, lineupSlotLabel as slotLabel } from "./lineup";
 import { getEarlyLockDay, isBeforeSundaySlate } from "./gameday";
 import { getSleeperLeagueOrder } from "./leagueOrder";
 import type {
@@ -88,7 +88,6 @@ const KIND_ORDER: Record<ActionKind, number> = {
  *  Sleeper's public API is read-only, so every To-Do move ends here. */
 export const sleeperLeagueUrl = (leagueId: string) => `https://sleeper.com/leagues/${encodeURIComponent(leagueId)}`;
 
-const slotLabel = (slot: string) => (slot === "SUPER_FLEX" ? "SFLEX" : slot);
 const DAY_NAME: Record<EarlyLockDay, string> = { Wed: "Wednesday", Thu: "Thursday", Fri: "Friday", Sat: "Saturday" };
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 

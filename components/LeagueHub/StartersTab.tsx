@@ -13,6 +13,8 @@ import {
   getLatePivotRisks,
   getLineupSlotEligiblePositions,
   getFlexSlotMoves,
+  isFlexSlot,
+  lineupSlotLabel,
   getEarlyLockDay,
   formatDayTime,
   type LineupAvailability,
@@ -252,9 +254,9 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
       volatility?.level === "volatile"
         ? `wide range across sources (${volatility.floor.toFixed(1)}–${volatility.ceiling.toFixed(1)})`
         : null,
-      slot === "FLEX" || slot === "SUPER_FLEX"
+      isFlexSlot(slot)
         ? `${suggested.full_name} is the strongest remaining ${slot === "SUPER_FLEX" ? "flex-eligible" : "flex"} fit`
-        : `${suggested.full_name} grades best at ${slot.replace("_", " ")}`,
+        : `${suggested.full_name} grades best at ${lineupSlotLabel(slot)}`,
     ].filter(Boolean);
     return { slot, suggested, current, delta, reason: reasonParts.join(" • ") };
   });
@@ -447,7 +449,7 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
                     <span className="text-slate-200 font-medium">{risk.player.full_name}</span>
                     {renderStatusBadge(risk.player.injury_status || risk.player.status)}
                     <span className="text-[10px] text-slate-500">
-                      {risk.slot.replace("_", " ")} · kicks off {formatDayTime(risk.kickoffAt)}
+                      {lineupSlotLabel(risk.slot)} · kicks off {formatDayTime(risk.kickoffAt)}
                     </span>
                     {noPivot && <span className="ml-auto">{renderOutToggle(risk.player)}</span>}
                   </div>
@@ -562,14 +564,14 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
           <div className="space-y-2">
             {flexMoves.map((move) => {
               const day = earlyLockDayOf(move.player.player_id);
-              const from = move.fromSlot.replace("_", " ");
+              const from = lineupSlotLabel(move.fromSlot);
               return (
                 <div key={`flex-${move.player.player_id}`} className="text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[10px] uppercase tracking-wide text-slate-500 w-16 shrink-0">{from}</span>
                     <span className="text-slate-200 font-medium">{move.player.full_name}</span>
                     <span className="text-slate-600">→</span>
-                    <span className="text-slate-200 font-medium">{move.toSlot.replace("_", " ")}</span>
+                    <span className="text-slate-200 font-medium">{lineupSlotLabel(move.toSlot)}</span>
                     {day && <span className="text-[10px] font-bold text-sky-400">{DAY_LETTER[day]}</span>}
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-500 pl-[4.5rem]">
@@ -584,7 +586,7 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
             {lineupCoachNotes.map((note) => (
               <div key={`${note.slot}-${note.suggested.player_id}-${note.current?.player_id || "empty"}`} className="text-xs">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[10px] uppercase tracking-wide text-slate-500 w-16 shrink-0">{note.slot.replace("_", " ")}</span>
+                  <span className="text-[10px] uppercase tracking-wide text-slate-500 w-16 shrink-0">{lineupSlotLabel(note.slot)}</span>
                   <span className="text-slate-200">{note.current?.full_name || "Empty slot"}</span>
                   <span className="text-slate-600">→</span>
                   <span className="text-slate-200 font-medium">{note.suggested.full_name}</span>
@@ -605,7 +607,7 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
         <div className="space-y-0.5">
           {lineup.map(({ slot, player, score }, index) => (
             <div key={`${slot}-${index}`} className="flex items-center gap-2 text-xs py-0.5">
-              <span className="text-[10px] uppercase tracking-wide text-slate-500 w-16 shrink-0">{slot.replace("_", " ")}</span>
+              <span className="text-[10px] uppercase tracking-wide text-slate-500 w-16 shrink-0">{lineupSlotLabel(slot)}</span>
               {player ? (
                 <>
                   <span className="text-slate-200 flex-1 truncate">{player.full_name}</span>

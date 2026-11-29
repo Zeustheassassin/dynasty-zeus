@@ -606,7 +606,7 @@ export interface LineupStatusEmptySlot {
 
 export interface LineupStatusFlexMove {
   playerId: string;
-  /** FLEX or SUPER_FLEX. */
+  /** The flex slot he's in: FLEX, W/T (REC_FLEX), W/R (WRRB_FLEX) or SUPER_FLEX. */
   fromSlot: string;
   toSlot: string;
   /** The starter to trade places with (he takes the flex); null when it isn't one swap. */

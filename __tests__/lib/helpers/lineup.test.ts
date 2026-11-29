@@ -1,8 +1,11 @@
 import { describe, it, expect } from "vitest";
 import type { LineupCoachRow, SleeperPlayer } from "@/lib/types";
 import {
-  FLEX_ELIGIBLE_POSITIONS,
-  SUPER_FLEX_ELIGIBLE_POSITIONS,
+  FLEX_SLOT_POSITIONS,
+  isFlexSlot,
+  lineupSlotLabel,
+  pickLineupSlots,
+  seatLineup,
   getLineupSettings,
   getLineupSlotEligiblePositions,
   rebalanceLineupForKickoffWindows,
@@ -13,15 +16,28 @@ import {
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-describe("FLEX_ELIGIBLE_POSITIONS", () => {
-  it("contains RB, WR, and TE", () => {
-    expect(FLEX_ELIGIBLE_POSITIONS).toEqual(["RB", "WR", "TE"]);
+describe("FLEX_SLOT_POSITIONS", () => {
+  it("lists every flex type, narrowest first", () => {
+    expect(FLEX_SLOT_POSITIONS).toEqual({
+      REC_FLEX: ["WR", "TE"],
+      WRRB_FLEX: ["RB", "WR"],
+      FLEX: ["RB", "WR", "TE"],
+      SUPER_FLEX: ["QB", "RB", "WR", "TE"],
+    });
+    expect(Object.keys(FLEX_SLOT_POSITIONS)).toEqual(["REC_FLEX", "WRRB_FLEX", "FLEX", "SUPER_FLEX"]);
   });
-});
 
-describe("SUPER_FLEX_ELIGIBLE_POSITIONS", () => {
-  it("contains QB, RB, WR, and TE", () => {
-    expect(SUPER_FLEX_ELIGIBLE_POSITIONS).toEqual(["QB", "RB", "WR", "TE"]);
+  it("isFlexSlot is true only for the four flex types", () => {
+    ["FLEX", "REC_FLEX", "WRRB_FLEX", "SUPER_FLEX"].forEach((slot) => expect(isFlexSlot(slot)).toBe(true));
+    ["QB", "RB", "WR", "TE", "K", "DEF", "BN", "IDP_FLEX", "constructor"].forEach((slot) => expect(isFlexSlot(slot)).toBe(false));
+  });
+
+  it("labels W/T, W/R and SFLEX; other slots as named", () => {
+    expect(lineupSlotLabel("REC_FLEX")).toBe("W/T");
+    expect(lineupSlotLabel("WRRB_FLEX")).toBe("W/R");
+    expect(lineupSlotLabel("SUPER_FLEX")).toBe("SFLEX");
+    expect(lineupSlotLabel("FLEX")).toBe("FLEX");
+    expect(lineupSlotLabel("TE")).toBe("TE");
   });
 });
 
@@ -61,17 +77,24 @@ describe("getLineupSettings", () => {
     const league = { roster_positions: ["RB", "RB", "RB"] };
     expect(getLineupSettings(league)).toBe("RB 3");
   });
+
+  it("includes W/R and W/T slots", () => {
+    const league = { roster_positions: ["QB", "RB", "WR", "TE", "FLEX", "REC_FLEX", "WRRB_FLEX", "SUPER_FLEX"] };
+    expect(getLineupSettings(league)).toBe("QB 1 • RB 1 • WR 1 • TE 1 • FLEX 1 • W/R 1 • W/T 1 • SFLEX 1");
+  });
 });
 
 // ── getLineupSlotEligiblePositions ───────────────────────────────────────────
 
 describe("getLineupSlotEligiblePositions", () => {
-  it("returns FLEX_ELIGIBLE_POSITIONS for FLEX slot", () => {
-    expect(getLineupSlotEligiblePositions("FLEX")).toBe(FLEX_ELIGIBLE_POSITIONS);
+  it("returns RB/WR/TE for FLEX and all four for SUPER_FLEX", () => {
+    expect(getLineupSlotEligiblePositions("FLEX")).toEqual(["RB", "WR", "TE"]);
+    expect(getLineupSlotEligiblePositions("SUPER_FLEX")).toEqual(["QB", "RB", "WR", "TE"]);
   });
 
-  it("returns SUPER_FLEX_ELIGIBLE_POSITIONS for SUPER_FLEX slot", () => {
-    expect(getLineupSlotEligiblePositions("SUPER_FLEX")).toBe(SUPER_FLEX_ELIGIBLE_POSITIONS);
+  it("returns WR/TE for W/T (REC_FLEX) and RB/WR for W/R (WRRB_FLEX)", () => {
+    expect(getLineupSlotEligiblePositions("REC_FLEX")).toEqual(["WR", "TE"]);
+    expect(getLineupSlotEligiblePositions("WRRB_FLEX")).toEqual(["RB", "WR"]);
   });
 
   it("returns a single-element array for a positional slot", () => {
@@ -79,6 +102,65 @@ describe("getLineupSlotEligiblePositions", () => {
     expect(getLineupSlotEligiblePositions("RB")).toEqual(["RB"]);
     expect(getLineupSlotEligiblePositions("WR")).toEqual(["WR"]);
     expect(getLineupSlotEligiblePositions("TE")).toEqual(["TE"]);
+  });
+});
+
+// ── pickLineupSlots / seatLineup ─────────────────────────────────────────────
+
+describe("pickLineupSlots", () => {
+  type C = { id: string; pos: string };
+  const pos = (c: C) => c.pos;
+  const ids = (slots: string[], cands: C[]) =>
+    pickLineupSlots(slots, cands, pos).map((i) => (i >= 0 ? cands[i].id : null));
+  const chosenIds = (slots: string[], cands: C[]) =>
+    new Set(pickLineupSlots(slots, cands, pos).filter((i) => i >= 0).map((i) => cands[i].id));
+
+  it("fills W/T and W/R together where narrowest-first can't (one WR, one RB, no TE)", () => {
+    // Narrowest-first by roster order would put the WR in W/R and leave W/T empty.
+    const cands = [{ id: "wr", pos: "WR" }, { id: "rb", pos: "RB" }];
+    expect(ids(["WRRB_FLEX", "REC_FLEX"], cands)).toEqual(["rb", "wr"]);
+  });
+
+  it("fills W/R and W/T the other way round too (one WR, one TE, no RB)", () => {
+    const cands = [{ id: "wr", pos: "WR" }, { id: "te", pos: "TE" }];
+    expect(chosenIds(["REC_FLEX", "WRRB_FLEX"], cands)).toEqual(new Set(["wr", "te"]));
+  });
+
+  it("keeps the best players: a worse player never takes a better one's place", () => {
+    const cands = [
+      { id: "wr1", pos: "WR" }, { id: "te1", pos: "TE" }, { id: "rb1", pos: "RB" },
+      { id: "wr2", pos: "WR" }, { id: "rb2", pos: "RB" },
+    ];
+    // Slots: WR, TE, W/T, W/R. Best four that fit: wr1 (WR), te1 (TE), wr2 (W/T), rb1 (W/R).
+    expect(chosenIds(["WR", "TE", "REC_FLEX", "WRRB_FLEX"], cands)).toEqual(new Set(["wr1", "te1", "rb1", "wr2"]));
+  });
+
+  it("leaves slots no one fits empty and skips players who fit nowhere", () => {
+    const cands = [{ id: "k", pos: "K" }, { id: "qb", pos: "QB" }];
+    expect(ids(["QB", "TE"], cands)).toEqual(["qb", null]);
+  });
+
+  it("puts a QB in SUPER_FLEX only after the RB/WR/TE flex needs are met", () => {
+    const cands = [
+      { id: "qb1", pos: "QB" }, { id: "rb1", pos: "RB" }, { id: "qb2", pos: "QB" }, { id: "rb2", pos: "RB" },
+    ];
+    // SUPER_FLEX listed before FLEX: the old roster-order fill put rb2 in SF and left FLEX empty-handed.
+    expect(chosenIds(["QB", "RB", "SUPER_FLEX", "FLEX"], cands)).toEqual(new Set(["qb1", "rb1", "qb2", "rb2"]));
+  });
+});
+
+describe("seatLineup", () => {
+  type C = { id: string; pos: string };
+  const pos = (c: C) => c.pos;
+  it("puts each position's best in its own slot and the rest in the flexes", () => {
+    const chosen = [{ id: "rb1", pos: "RB" }, { id: "wr1", pos: "WR" }, { id: "rb2", pos: "RB" }, { id: "te1", pos: "TE" }];
+    const seated = seatLineup(["FLEX", "RB", "WR", "TE"], chosen, pos).map((c) => c?.id ?? null);
+    expect(seated).toEqual(["rb2", "rb1", "wr1", "te1"]);
+  });
+
+  it("seats W/T and W/R so everyone fits", () => {
+    const chosen = [{ id: "wr", pos: "WR" }, { id: "rb", pos: "RB" }];
+    expect(seatLineup(["WRRB_FLEX", "REC_FLEX"], chosen, pos).map((c) => c?.id ?? null)).toEqual(["rb", "wr"]);
   });
 });
 
@@ -115,6 +197,23 @@ describe("rebalanceLineupForKickoffWindows", () => {
     expect(result[0].player?.player_id).toBe("early");
     expect(result[1].slot).toBe("FLEX");
     expect(result[1].player?.player_id).toBe("late");
+  });
+
+  it("swaps a WR into the WR slot from W/T when the W/T WR plays earlier", () => {
+    const locked = makeRow("WR", "WR", 1400, "late");
+    const flex   = makeRow("REC_FLEX", "WR", 1300, "early");
+    const result = rebalanceLineupForKickoffWindows([locked, flex], true);
+    expect(result[0].player?.player_id).toBe("early");
+    expect(result[1].slot).toBe("REC_FLEX");
+    expect(result[1].player?.player_id).toBe("late");
+  });
+
+  it("never moves an RB into W/T (WR/TE only)", () => {
+    const locked = makeRow("RB", "RB", 1400, "late");
+    const flex   = makeRow("REC_FLEX", "RB", 1300, "early");
+    const result = rebalanceLineupForKickoffWindows([locked, flex], true);
+    expect(result[0].player?.player_id).toBe("late");
+    expect(result[1].player?.player_id).toBe("early");
   });
 
   it("does not swap when locked slot has an earlier kickoff", () => {
@@ -232,6 +331,24 @@ describe("computeSuggestedLineup", () => {
     // eligible leftover (rb1, 10 > wr1, 8).
     expect(result.lineup.find((r) => r.slot === "RB")?.player?.player_id).toBe("rb2");
     expect(result.lineup.find((r) => r.slot === "FLEX")?.player?.player_id).toBe("rb1");
+  });
+
+  it("fills W/T and W/R slots (they were left empty before 11/29)", () => {
+    const wtPlayers: Record<string, SleeperPlayer> = {
+      wr1: mkPlayer("wr1", "WR"), wr2: mkPlayer("wr2", "WR"), te1: mkPlayer("te1", "TE"), rb1: mkPlayer("rb1", "RB"),
+    };
+    const wtScores: Record<string, number> = { wr1: 18, wr2: 12, te1: 9, rb1: 7 };
+    const result = computeSuggestedLineup({
+      rosterPositions: ["WR", "REC_FLEX", "WRRB_FLEX", "TE"],
+      starters: ["wr1", "te1", "rb1", ""],
+      playerIds: ["wr1", "wr2", "te1", "rb1"],
+      players: wtPlayers,
+      scoreFn: (id) => wtScores[id] ?? 0,
+      hasKickoffData: false,
+    });
+    // WR wr1; TE te1 (its own slot); W/T and W/R share wr2 and rb1: wr2 in W/T, rb1 in W/R.
+    expect(result.lineup.map((r) => r.player?.player_id ?? null)).toEqual(["wr1", "wr2", "rb1", "te1"]);
+    expect(result.suggestedLineupScore).toBe(46);
   });
 
   it("reports zero swaps when current starters already match the suggestion", () => {

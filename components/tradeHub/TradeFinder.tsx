@@ -525,7 +525,7 @@ function TradeFinder({
         return acc;
       }, {});
       const hasSuperFlex = (starterCounts.SUPER_FLEX || 0) > 0;
-      const hasFlex = (starterCounts.FLEX || 0) > 0;
+      const hasFlex = (starterCounts.FLEX || 0) + (starterCounts.REC_FLEX || 0) + (starterCounts.WRRB_FLEX || 0) > 0;
       const rosterById = new Map(rosters.map((r) => [Number(r.roster_id), r]));
       const weakPositions = new Set(
         (finderDirectionProfile?.positionRanks || [])

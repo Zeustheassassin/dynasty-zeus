@@ -2,6 +2,7 @@
 import React from "react";
 import type { SleeperLeague, GamedayMatchup, GamedayTeamView, GamedayLineupRow, GamedayReserveRow } from "../../lib/types";
 import { getKickoffStateClasses, getMatchupWinProbability } from "../../lib/helpers/gameday";
+import { lineupSlotLabel } from "../../lib/helpers/lineup";
 import { useLeague } from "../../lib/LeagueContext";
 // injuryBadge shared with the rest of Data Hub (not a local copy) so a
 // player's status badge can't disagree between panels — this file used to
@@ -331,7 +332,7 @@ function LeagueMatchupsTab({
                         >
                           {renderPlayerCell(leftRow, "left")}
                           <div className="text-center">
-                            <div className="text-[11px] font-semibold text-gray-300">{slot.replace("_", " ")}</div>
+                            <div className="text-[11px] font-semibold text-gray-300">{lineupSlotLabel(slot)}</div>
                             <div className="mt-1 text-[10px] text-gray-600">
                               {(leftRow?.actualPoints || 0).toFixed(1)} - {(rightRow?.actualPoints || 0).toFixed(1)}
                             </div>

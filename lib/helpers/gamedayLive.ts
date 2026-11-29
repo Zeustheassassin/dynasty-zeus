@@ -6,7 +6,7 @@
 // ============================================================
 import { clamp } from "./math";
 import { computeLeagueFpts } from "./scoring";
-import { getLineupSlotEligiblePositions } from "./lineup";
+import { pickLineupSlots } from "./lineup";
 import { getProjectionVolatility } from "./projectionVolatility";
 import type {
   ProjectionRow, SleeperPlayer, TeamGameState, BenchRegret, BenchRegretSwap,
@@ -235,39 +235,25 @@ interface RegretPlayer {
   isStarter: boolean;
 }
 
-const slotRestrictiveness = (slot: string): number => getLineupSlotEligiblePositions(slot).length;
-
 /**
  * "Hindsight" lineup check on actual points so far: builds the best lineup the
  * roster could have started and reports the gap to what was actually started,
  * plus the bench-for-starter swaps that make it up.
  *
- * Fills the most restrictive slots first (QB before FLEX before SUPER_FLEX).
- * Position eligibility is nested (position ⊂ FLEX ⊂ SUPER_FLEX), so this greedy
- * order is optimal. Bench = healthy-or-not non-IR, non-taxi players; the caller
- * decides who's in the pool.
+ * The best lineup comes from pickLineupSlots, which stays exact when W/T and W/R
+ * overlap (filling the narrowest slot first doesn't). Bench = healthy-or-not
+ * non-IR, non-taxi players; the caller decides who's in the pool.
  */
 export const computeBenchRegret = (
   starterSlots: string[],
   starters: RegretPlayer[],
   bench: RegretPlayer[]
 ): BenchRegret => {
-  const pool = [...starters, ...bench];
-  const used = new Set<string>();
-  const slotOrder = starterSlots
-    .map((slot, index) => ({ slot, index }))
-    .sort((a, b) => slotRestrictiveness(a.slot) - slotRestrictiveness(b.slot) || a.index - b.index);
-
-  const chosen: RegretPlayer[] = [];
-  for (const { slot } of slotOrder) {
-    const eligible = getLineupSlotEligiblePositions(slot);
-    let best: RegretPlayer | null = null;
-    for (const p of pool) {
-      if (used.has(p.playerId) || !eligible.includes(p.position)) continue;
-      if (!best || p.points > best.points) best = p;
-    }
-    if (best) { used.add(best.playerId); chosen.push(best); }
-  }
+  // Most points first; the sort is stable, so on a tie the player who actually started wins.
+  const pool = [...starters, ...bench].sort((a, b) => b.points - a.points);
+  const chosen = pickLineupSlots(starterSlots, pool, (p) => p.position)
+    .filter((index) => index >= 0)
+    .map((index) => pool[index]);
 
   const optimalPoints = chosen.reduce((total, p) => total + p.points, 0);
   const actualPoints = starters.reduce((total, p) => total + p.points, 0);

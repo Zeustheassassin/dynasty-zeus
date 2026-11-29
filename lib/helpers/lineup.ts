@@ -10,14 +10,32 @@ import type { LineupCoachRow, SleeperPlayer } from "../types";
  *  the T/F/S flags need a stake this big, and the To-Do hub hides smaller lineup changes. */
 export const LINEUP_DELTA_FLOOR = 0.5;
 
-/** Positions that can fill a FLEX slot. */
-export const FLEX_ELIGIBLE_POSITIONS = ["RB", "WR", "TE"];
+const hasOwn = (record: object, key: string) => Object.prototype.hasOwnProperty.call(record, key);
 
-/** Positions that can fill a SUPER_FLEX slot. */
-export const SUPER_FLEX_ELIGIBLE_POSITIONS = ["QB", "RB", "WR", "TE"];
+/** Who can fill each flex slot, by Sleeper's slot name, narrowest first. Every other slot takes
+ *  only its own position. The one list every lineup builder reads (Lineup Coach, Simulator,
+ *  Gameday bench regret, Power Rankings, Trade Finder, League Formats). */
+export const FLEX_SLOT_POSITIONS: Readonly<Record<string, readonly ("QB" | "RB" | "WR" | "TE")[]>> = {
+  REC_FLEX: ["WR", "TE"],  // W/T
+  WRRB_FLEX: ["RB", "WR"], // W/R
+  FLEX: ["RB", "WR", "TE"],
+  SUPER_FLEX: ["QB", "RB", "WR", "TE"],
+};
+
+/** True for FLEX, W/T, W/R and SUPER_FLEX. */
+export const isFlexSlot = (slot: string): boolean => hasOwn(FLEX_SLOT_POSITIONS, slot);
+
+/** Returns the eligible positions for a given roster slot name. */
+export const getLineupSlotEligiblePositions = (slot: string): readonly string[] =>
+  isFlexSlot(slot) ? FLEX_SLOT_POSITIONS[slot] : [slot];
+
+const SLOT_LABELS: Readonly<Record<string, string>> = { SUPER_FLEX: "SFLEX", REC_FLEX: "W/T", WRRB_FLEX: "W/R" };
+
+/** A slot's short display name: SFLEX, W/T, W/R; anything else as Sleeper names it. */
+export const lineupSlotLabel = (slot: string): string => (hasOwn(SLOT_LABELS, slot) ? SLOT_LABELS[slot] : slot);
 
 /** Returns the human-readable lineup format string for a Sleeper league
- *  (e.g. "QB 1 • RB 2 • WR 3 • SFLEX 1"). */
+ *  (e.g. "QB 1 • RB 2 • WR 3 • W/T 1 • SFLEX 1"). */
 export const getLineupSettings = (
   league: { roster_positions?: string[] } | null | undefined
 ) => {
@@ -27,19 +45,108 @@ export const getLineupSettings = (
     if (pos === "BN" || pos === "IR" || pos === "TAXI") return;
     counts[pos] = (counts[pos] || 0) + 1;
   });
-  const order = ["QB", "RB", "WR", "TE", "FLEX", "SUPER_FLEX"];
+  const order = ["QB", "RB", "WR", "TE", "FLEX", "WRRB_FLEX", "REC_FLEX", "SUPER_FLEX"];
   return order
     .filter((pos) => counts[pos])
-    .map((pos) => `${pos === "SUPER_FLEX" ? "SFLEX" : pos} ${counts[pos]}`)
+    .map((pos) => `${lineupSlotLabel(pos)} ${counts[pos]}`)
     .join(" • ");
 };
 
-/** Returns the eligible positions for a given roster slot name. */
-export const getLineupSlotEligiblePositions = (slot: string) => {
-  if (slot === "FLEX")       return FLEX_ELIGIBLE_POSITIONS;
-  if (slot === "SUPER_FLEX") return SUPER_FLEX_ELIGIBLE_POSITIONS;
-  return [slot];
+// Each slot list's "position -> slots it may fill" table. The Simulator reuses the same slot
+// arrays thousands of times a run, so it's built once per array.
+const slotIndexCache = new WeakMap<readonly string[], Map<string, number[]>>();
+const slotIndexesByPosition = (slots: readonly string[]): Map<string, number[]> => {
+  let byPosition = slotIndexCache.get(slots);
+  if (!byPosition) {
+    byPosition = new Map();
+    slots.forEach((slot, index) => {
+      for (const position of getLineupSlotEligiblePositions(slot)) {
+        const list = byPosition!.get(position);
+        if (list) list.push(index);
+        else byPosition!.set(position, [index]);
+      }
+    });
+    slotIndexCache.set(slots, byPosition);
+  }
+  return byPosition;
 };
+
+/**
+ * The best starters for these slots, from candidates listed best first. Returns, for each slot,
+ * the index into `candidates` of the player in it, or -1 when no one fits.
+ *
+ * Exact for any mix of slots. Filling the narrowest slot first only works while every flex holds
+ * the next one (TE ⊂ FLEX ⊂ SUPER_FLEX). W/T and W/R overlap without nesting, so it can strand a
+ * player: with one WR and one RB left, a WR put in W/R leaves W/T empty. Instead each candidate,
+ * best first, is kept whenever everyone kept so far can still be seated, sliding earlier picks
+ * between slots to make room. That gives the best lineup for any score that keeps this order.
+ * Which slot each player lands in is arbitrary; seatLineup gives a readable layout.
+ */
+export function pickLineupSlots<T>(
+  slots: readonly string[],
+  candidates: readonly T[],
+  positionOf: (candidate: T) => string
+): number[] {
+  const byPosition = slotIndexesByPosition(slots);
+  const owner: number[] = new Array(slots.length).fill(-1);
+  const seenInRound: number[] = new Array(slots.length).fill(-1);
+  let round = 0;
+  let filled = 0;
+  // Seat candidate c, moving others along a chain of slots if needed. Nothing changes on failure.
+  const seat = (c: number): boolean => {
+    const options = byPosition.get(positionOf(candidates[c])) ?? [];
+    for (const s of options) {
+      if (owner[s] === -1) { owner[s] = c; return true; }
+    }
+    for (const s of options) {
+      if (seenInRound[s] === round) continue;
+      seenInRound[s] = round;
+      if (seat(owner[s])) { owner[s] = c; return true; }
+    }
+    return false;
+  };
+  for (let c = 0; c < candidates.length && filled < slots.length; c++) {
+    if (!byPosition.has(positionOf(candidates[c]))) continue;
+    round++;
+    if (seat(c)) filled++;
+  }
+  return owner;
+}
+
+/**
+ * Seats a chosen set of starters (best first, all of whom fit together) in a fixed, readable way:
+ * narrowest slot first, each taking the best remaining starter it can hold while the rest can
+ * still be seated. A position's best players sit in its own slots and the flexes get the rest.
+ * Returns the starter in each slot, or null.
+ */
+export function seatLineup<T>(
+  slots: readonly string[],
+  chosen: readonly T[],
+  positionOf: (candidate: T) => string
+): (T | null)[] {
+  const seated: (T | null)[] = new Array(slots.length).fill(null);
+  const order = slots
+    .map((slot, index) => ({ index, width: getLineupSlotEligiblePositions(slot).length }))
+    .sort((a, b) => a.width - b.width || a.index - b.index)
+    .map((entry) => entry.index);
+  const openSlots = new Set(order);
+  let waiting = [...chosen];
+  for (const s of order) {
+    openSlots.delete(s);
+    const rest = slots.filter((_, index) => openSlots.has(index));
+    const eligible = getLineupSlotEligiblePositions(slots[s]);
+    const pick = waiting.findIndex((candidate, i) => {
+      if (!eligible.includes(positionOf(candidate))) return false;
+      const others = waiting.filter((_, j) => j !== i);
+      return pickLineupSlots(rest, others, positionOf).filter((owner) => owner >= 0).length === others.length;
+    });
+    if (pick >= 0) {
+      seated[s] = waiting[pick];
+      waiting = waiting.filter((_, j) => j !== pick);
+    }
+  }
+  return seated;
+}
 
 /** True when a player is tagged Out, IR, or Doubtful — the coach should not
  *  recommend starting them even if a stale projection still ranks them
@@ -52,8 +159,8 @@ export const isInjuryExcludedFromLineup = (player: SleeperPlayer | null | undefi
 };
 
 /** Reorders a lineup so that players with earlier kickoffs move into
- *  locked positional slots from FLEX / SUPER_FLEX where eligible.
- *  No-ops when kickoff data is unavailable. */
+ *  locked positional slots from a flex slot (W/T, W/R, FLEX, SUPER_FLEX)
+ *  where eligible. No-ops when kickoff data is unavailable. */
 export const rebalanceLineupForKickoffWindows = (
   lineup: LineupCoachRow[],
   hasKickoffData: boolean,
@@ -70,7 +177,7 @@ export const rebalanceLineupForKickoffWindows = (
 
   const tryMoveEarlierPlayerIntoLockedSlot = (
     lockedSlot: string,
-    flexSlot: "FLEX" | "SUPER_FLEX"
+    flexSlot: string
   ) => {
     const lockedIndexes = nextLineup
       .map((row, index) => ({ row, index }))
@@ -110,11 +217,10 @@ export const rebalanceLineupForKickoffWindows = (
     });
   };
 
-  ["RB", "WR", "TE"].forEach((slot) =>
-    tryMoveEarlierPlayerIntoLockedSlot(slot, "FLEX")
-  );
-  ["QB", "RB", "WR", "TE"].forEach((slot) =>
-    tryMoveEarlierPlayerIntoLockedSlot(slot, "SUPER_FLEX")
+  // Narrowest flex first (W/T, W/R, FLEX, SUPER_FLEX). A positional slot only ever holds its own
+  // position, so whoever it gives up can always take the flex.
+  Object.entries(FLEX_SLOT_POSITIONS).forEach(([flexSlot, positions]) =>
+    positions.forEach((slot) => tryMoveEarlierPlayerIntoLockedSlot(slot, flexSlot))
   );
 
   return nextLineup;
@@ -173,9 +279,10 @@ export interface SuggestedLineupResult {
   suggestedLineupScore: number;
 }
 
-/** Greedy per-slot fill: for each roster slot, picks the best-ranked
- *  still-available eligible player, then diffs the result against the
- *  current starters to report what would change. Pure function — reused by
+/** Fills every open roster slot with the best still-available eligible
+ *  players (pickLineupSlots: exact even with W/T and W/R together), seats
+ *  them readably (seatLineup), then diffs the result against the current
+ *  starters to report what would change. Pure function — reused by
  *  the Starters tab (StartersTab.tsx) for the currently selected league and
  *  by the League Overview status dot (useAppState.ts) across every league,
  *  so both can never disagree about whether a lineup is already optimal.
@@ -274,6 +381,25 @@ export function computeSuggestedLineup(
   // starter either way, so the diff against currentStarterIds stays quiet).
   gameStartedStarterIds.forEach((id) => used.add(id));
 
+  // Fill every slot that isn't pinned at once (pickLineupSlots), best first. Don't recommend an
+  // Out/IR/Doubtful (or marked-out) player over a healthy one even if a stale projection still
+  // ranks him higher, but rather than leave a slot empty, fall back to him when no healthy
+  // eligible player exists. A player on bye comes last of all: an injured player might still play.
+  const openIndexes = rosterPositions.map((_, index) => index).filter((index) => !lockedSlotIndexes.has(index));
+  const openSlots = openIndexes.map((index) => rosterPositions[index]);
+  const tier = (id: string, p: SleeperPlayer) => (isBye(id) ? 0 : isExcluded(id, p) ? 1 : 2);
+  const candidates = myPlayerIds
+    .filter((id) => !used.has(id) && !isLockedOut(id) && !!players[id])
+    .map((id) => ({ id, p: players[id], tier: tier(id, players[id]), rank: rankScoreFn(id) }))
+    .sort((a, b) => b.tier - a.tier || b.rank - a.rank);
+  const positionOf = (c: { p: SleeperPlayer }) => c.p.position;
+  const chosen = pickLineupSlots(openSlots, candidates, positionOf)
+    .filter((index) => index >= 0)
+    .sort((a, b) => a - b)
+    .map((index) => candidates[index]);
+  const seated = seatLineup(openSlots, chosen, positionOf);
+  const seatedAt = new Map(openIndexes.map((rosterIndex, k) => [rosterIndex, seated[k]]));
+
   rosterPositions.forEach((slot, index) => {
     const lockedPlayer = lockedSlotIndexes.get(index);
     if (lockedPlayer) {
@@ -286,21 +412,7 @@ export function computeSuggestedLineup(
       });
       return;
     }
-
-    const eligible = getLineupSlotEligiblePositions(slot);
-    const candidates = myPlayerIds
-      .filter((id) => !used.has(id) && !isLockedOut(id))
-      .map((id) => ({ id, p: players[id] }))
-      .filter(({ p }) => p && eligible.includes(p.position))
-      .sort((a, b) => rankScoreFn(b.id) - rankScoreFn(a.id));
-    // Don't recommend an Out/IR/Doubtful (or marked-out) player over a healthy
-    // one even if a stale projection still ranks them higher — but rather than
-    // leave a slot empty, fall back to them when no healthy eligible player exists.
-    // A player on bye comes last of all: an injured player might still play.
-    const best =
-      candidates.find(({ id, p }) => !isBye(id) && !isExcluded(id, p)) ??
-      candidates.find(({ id }) => !isBye(id)) ??
-      candidates[0];
+    const best = seatedAt.get(index);
     if (best) {
       used.add(best.id);
       initialLineup.push({ slot, player: best.p, score: expectedScore(best.id), kickoffAt: kickoffFn(best.id) });
@@ -344,12 +456,10 @@ export function computeSuggestedLineup(
   return { currentStarterRows, lineup, swaps, currentLineupScore, suggestedLineupScore };
 }
 
-const isFlexSlot = (slot: string) => slot === "FLEX" || slot === "SUPER_FLEX";
-
-/** An early-game starter sitting in FLEX / SUPER_FLEX who belongs in a positional slot. */
+/** An early-game starter sitting in a flex slot who belongs in a positional slot. */
 export interface FlexSlotMove {
   player: SleeperPlayer;
-  /** FLEX or SUPER_FLEX: where he starts now. */
+  /** The flex slot (FLEX, W/T, W/R or SUPER_FLEX) he starts in now. */
   fromSlot: string;
   /** The positional slot to put him in. */
   toSlot: string;
@@ -360,7 +470,7 @@ export interface FlexSlotMove {
 }
 
 /** Starters in an early game (`isEarlyFn`, e.g. Thursday night, not yet kicked off) who sit in
- *  FLEX / SUPER_FLEX while the suggested lineup has them in a positional slot and a later-game
+ *  a flex slot while the suggested lineup has them in a positional slot and a later-game
  *  starter in that flex. Sleeper locks the flex at his kickoff, so leaving him there throws away
  *  the late swap the flex is for. Reads one coach run as is (rebalanceLineupForKickoffWindows does
  *  the moving; it needs real kickoffs on the rows) — no points change, so no swap or delta. */

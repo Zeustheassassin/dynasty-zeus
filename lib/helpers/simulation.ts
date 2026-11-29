@@ -14,6 +14,7 @@ import {
 } from "./math";
 import { getRegularSeasonWeeks, remainingRegularSeasonWeeks, type ScoredWeeklyProjections } from "./weeklyProjections";
 import { gameFractionRemaining, normalCdf } from "./gamedayLive";
+import { pickLineupSlots } from "./lineup";
 import type { PlayerUsage } from "../../hooks/usePlayerStats";
 import type {
   SleeperLeague, SleeperRoster, SleeperPlayer, SleeperMatchup, SleeperNFLState,
@@ -245,11 +246,11 @@ export function simulateLeague({
     const avail = bestFirst(pool).filter((p) => !unavailableIds.has(p.id));
     const used = new Set<string>();
     let score = 0;
-    slots.forEach((slot: string) => {
-      const next = avail.find((p) => !used.has(p.id) && (
-        slot === "FLEX" ? p.position !== "QB" : slot === "SUPER_FLEX" || p.position === slot
-      ));
-      if (next) { used.add(next.id); score += next.score; }
+    // Every slot type, W/T and W/R included (they were never filled before 11/29).
+    pickLineupSlots(slots, avail, (p) => p.position).forEach((index) => {
+      if (index < 0) return;
+      used.add(avail[index].id);
+      score += avail[index].score;
     });
     return { score, used };
   };

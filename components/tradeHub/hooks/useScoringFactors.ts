@@ -1,4 +1,4 @@
-import { CURRENT_YEAR, CONTENDER_BUCKETS, SELLER_BUCKETS } from "../../../lib/helpers";
+import { CURRENT_YEAR, CONTENDER_BUCKETS, SELLER_BUCKETS, pickLineupSlots } from "../../../lib/helpers";
 import type { AugmentedPick, SleeperPlayer, SleeperRoster } from "../../../lib/types";
 import {
   isAgingAsset, isOldProducerBuy, isYoungBuildingBlock,
@@ -68,29 +68,13 @@ export function createScoringFactors({
     const available = [...rosterPlayersList].sort(
       (a, b) => playerTradeScore(b) - playerTradeScore(a)
     );
-    const usedIds = new Set<string>();
-    const lineup: Array<{ slot: string; player: PlayerWithValue | null; score: number }> = [];
-
-    const claimBest = (eligiblePositions: string[], slot: string) => {
-      const idx = available.findIndex(
-        (player) =>
-          !usedIds.has(player.player_id) &&
-          eligiblePositions.includes(player.position)
-      );
-      if (idx === -1) {
-        lineup.push({ slot, player: null, score: 0 });
-        return;
-      }
-      const player = available[idx];
-      usedIds.add(player.player_id);
-      lineup.push({ slot, player, score: playerTradeScore(player) });
-    };
-
-    starterSlots.forEach((slot: string) => {
-      if (slot === "FLEX") return claimBest(["RB", "WR", "TE"], slot);
-      if (slot === "SUPER_FLEX") return claimBest(["QB", "RB", "WR", "TE"], slot);
-      return claimBest([slot], slot);
+    // Every slot type, W/T and W/R included: before 11/29 those two always read as empty, so
+    // every lineup in a W/T or W/R league looked invalid here.
+    const lineup = pickLineupSlots(starterSlots, available, (player) => player.position).map((idx) => {
+      const player = idx >= 0 ? available[idx] : null;
+      return { player, score: player ? playerTradeScore(player) : 0 };
     });
+    const usedIds = new Set(lineup.flatMap((row) => (row.player ? [row.player.player_id] : [])));
 
     const bench = available.filter((player) => !usedIds.has(player.player_id));
     const benchCounts = bench.reduce((acc: Record<string, number>, player) => {

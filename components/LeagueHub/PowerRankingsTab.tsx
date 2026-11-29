@@ -1,7 +1,7 @@
 "use client";
 import React, { useMemo } from "react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip } from "recharts";
-import { getStoredPickValue, ordinal, valueAtLeastDaysAgo, leagueAdjustRatio, MIN_TREND_AGE_DAYS } from "../../lib/helpers";
+import { getStoredPickValue, ordinal, valueAtLeastDaysAgo, leagueAdjustRatio, MIN_TREND_AGE_DAYS, isFlexSlot, pickLineupSlots } from "../../lib/helpers";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { useValues } from "../../lib/ValuesContext";
@@ -267,18 +267,14 @@ function PowerRankingsTab({
 
   type PRPlayer = SleeperPlayer & { dynVal: number; redVal: number };
   const projectStarterIds = (playerList: PRPlayer[]): Set<string> => {
-    const starterSlots = rosterPositions.filter((s) => s !== "BN" && s !== "TAXI");
+    // Offense, K and DEF slots plus every flex type (W/T included); IDP slots stay out as before.
+    const starterSlots = rosterPositions.filter((s) => ["QB","RB","WR","TE","K","DEF"].includes(s) || isFlexSlot(s));
     const available = [...playerList].sort((a, b) => b.dynVal - a.dynVal);
-    const starterIds = new Set<string>();
-    const pickBest = (eligible: string[]) => {
-      const idx = available.findIndex((p) => eligible.includes(p.position));
-      if (idx !== -1) { starterIds.add(available[idx].player_id); available.splice(idx, 1); }
-    };
-    starterSlots.filter((s) => ["QB","RB","WR","TE","K","DEF"].includes(s)).forEach((s) => pickBest([s]));
-    starterSlots.filter((s) => s === "WRRB_FLEX").forEach(() => pickBest(["WR","RB"]));
-    starterSlots.filter((s) => s === "FLEX").forEach(() => pickBest(["RB","WR","TE"]));
-    starterSlots.filter((s) => s === "SUPER_FLEX").forEach(() => pickBest(["QB","RB","WR","TE"]));
-    return starterIds;
+    return new Set(
+      pickLineupSlots(starterSlots, available, (p) => p.position)
+        .filter((idx) => idx >= 0)
+        .map((idx) => available[idx].player_id)
+    );
   };
 
   const prRows = rosters.map((r) => {

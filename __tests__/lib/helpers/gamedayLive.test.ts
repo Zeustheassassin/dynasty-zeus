@@ -291,6 +291,18 @@ describe("computeBenchRegret", () => {
     expect(regret.optimalPoints).toBe(38);
     expect(regret.points).toBe(3);
   });
+
+  it("counts W/T and W/R slots, seating a WR so neither is left empty", () => {
+    // W/R + W/T with a 20-pt WR, a 6-pt RB and no TE. Narrowest-first could seat the WR in W/R
+    // and leave W/T empty (20); the best lineup is WR in W/T, RB in W/R (26).
+    const regret = computeBenchRegret(
+      ["WRRB_FLEX", "REC_FLEX"],
+      [pl("wr", "WR", 20, true)],
+      [pl("rb", "RB", 6, false)]
+    );
+    expect(regret.optimalPoints).toBe(26);
+    expect(regret.points).toBe(6);
+  });
 });
 
 describe("getGamedayPollPlan", () => {

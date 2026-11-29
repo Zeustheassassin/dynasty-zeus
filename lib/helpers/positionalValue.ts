@@ -34,6 +34,7 @@
 
 import { computeLeagueFpts } from "./scoring";
 import type { LeagueFormat } from "./leagueFormat";
+import { FLEX_SLOT_POSITIONS } from "./lineup";
 import { LINE_POSITIONS, type LinePos, type SeasonLine } from "./nflSeasonLines";
 
 /** A season line counts from this many games (half a season), so a 3-game hot start doesn't set the top of a curve. */
@@ -45,13 +46,9 @@ export const VALUE_DEPTH = 24;
 /** The user's statement of the format their OVR is built for (2026-11-27): Superflex, PPR, half-point TE premium, 4-point passing TDs. */
 export const HOME_SCORING_PINNED: Readonly<Record<string, number>> = { rec: 1, bonus_rec_te: 0.5, pass_td: 4 };
 
-/** Who can fill each flex slot, and the order they're filled in (narrowest first). */
-export const FLEX_ELIGIBLE: Readonly<Record<string, readonly LinePos[]>> = {
-  REC_FLEX: ["WR", "TE"],
-  WRRB_FLEX: ["RB", "WR"],
-  FLEX: ["RB", "WR", "TE"],
-  SUPER_FLEX: ["QB", "RB", "WR", "TE"],
-};
+/** Who can fill each flex slot (the app's one slot list, lib/helpers/lineup.ts), and the order
+ *  they're filled in (narrowest first). */
+export const FLEX_ELIGIBLE: Readonly<Record<string, readonly LinePos[]>> = FLEX_SLOT_POSITIONS;
 const FLEX_ORDER = ["REC_FLEX", "WRRB_FLEX", "FLEX", "SUPER_FLEX"] as const;
 
 /** What the math reads off a league. */
