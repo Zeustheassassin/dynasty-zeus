@@ -16,6 +16,7 @@
 import { normalizeProjName } from "../helpers/scoring";
 import { fantasySkillPosition } from "../helpers/playerPosition";
 import type { TeamGameState } from "../types";
+import { normalizeTeam } from "../helpers/teamCode";
 
 export const PROJECTION_SOURCES = ["sleeper", "fantasypros", "numberfire", "espn"] as const;
 export type ProjectionSource = (typeof PROJECTION_SOURCES)[number];
@@ -60,14 +61,8 @@ export function hasProjectedVolume(stats: Record<string, number>): boolean {
   return ["pass_att", "rush_att", "rec_tgt", "rec", "pass_yd", "rush_yd", "rec_yd"].some((k) => (stats[k] ?? 0) > 0);
 }
 
-const TEAM_ALIASES: Record<string, string> = { JAC: "JAX", WSH: "WAS", LA: "LAR", OAK: "LV", SD: "LAC", STL: "LAR" };
-/** A team code in Sleeper's spelling. */
-export const normalizeTeam = (team: string | null | undefined): string | null => {
-  if (!team) return null;
-  const upper = team.trim().toUpperCase();
-  if (!upper || upper === "FA") return null;
-  return TEAM_ALIASES[upper] ?? upper;
-};
+/** A team code in Sleeper's spelling (lib/helpers/teamCode.ts). */
+export { normalizeTeam };
 
 // ── Sleeper ──────────────────────────────────────────────────
 

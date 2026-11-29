@@ -28,6 +28,10 @@
     {
       "path": "/api/cron/projection-snapshots",
       "schedule": "40 * * 9-12,1 *"
+    },
+    {
+      "path": "/api/cron/nfl-data",
+      "schedule": "20 * * 9-12,1-2 *"
     }
   ]
 }

@@ -50,3 +50,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# prediction model: offline training data (nflverse + PFF history, scripts/model)
+/.model-data/
