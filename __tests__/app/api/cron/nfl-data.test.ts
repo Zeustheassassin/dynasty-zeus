@@ -3,7 +3,19 @@
 // in-memory fake that applies upserts, so a run is checked end to end.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { objectTable, type NflverseTable } from "@/lib/nflverse/table";
+
+// Each table's columns, read from migration 112: the fake refuses a row with any other column, as
+// PostgREST does ("Could not find the 'updated_at' column"). It missed exactly that on 2026-11-29:
+// every PFF save stamped updated_at on nfl_pff_player_games, which has none, so nothing was kept.
+const MIGRATION = fs.readFileSync(path.resolve(__dirname, "../../../../supabase/migrations/112_nfl_model_data.sql"), "utf8");
+const COLUMNS: Record<string, Set<string>> = {};
+for (const m of MIGRATION.matchAll(/CREATE TABLE IF NOT EXISTS public\.(\w+) \(([\s\S]*?)\r?\n\);/g)) {
+  COLUMNS[m[1]] = new Set(m[2].split(/\r?\n/).map((l) => l.trim().split(/\s+/)[0]).filter((c) => c && /^[a-z_]+$/.test(c)));
+}
+const unknownColumn = (table: string, row: Record<string, unknown>) => Object.keys(row).find((k) => COLUMNS[table] && !COLUMNS[table].has(k));
 
 const SECRET = "cron-secret";
 const SUN_0620_ET = Date.parse("2026-11-29T11:20:00Z");
@@ -45,6 +57,8 @@ function builder(table: string) {
     range: () => b,
     then: (resolve: (v: unknown) => unknown) => Promise.resolve(run()).then(resolve),
     upsert: (rows: Row[], opts: { onConflict: string; ignoreDuplicates?: boolean }) => {
+      const bad = rows.map((r) => unknownColumn(table, r)).find(Boolean);
+      if (bad) return Promise.resolve({ error: { message: `Could not find the '${bad}' column of '${table}' in the schema cache` } });
       const list = (db[table] ??= []);
       const keys = opts.onConflict.split(",");
       for (const r of rows) {
@@ -56,6 +70,8 @@ function builder(table: string) {
     },
     update: (patch: Row) => ({
       eq: (c: string, v: unknown) => {
+        const bad = unknownColumn(table, patch);
+        if (bad) return Promise.resolve({ error: { message: `Could not find the '${bad}' column of '${table}' in the schema cache` } });
         for (const r of db[table] ?? []) if (r[c] === v) Object.assign(r, patch);
         return Promise.resolve({ error: null });
       },
@@ -126,6 +142,15 @@ afterEach(() => {
 });
 
 describe("GET /api/cron/nfl-data", () => {
+  it("reads every table's columns from migration 112", () => {
+    expect(Object.keys(COLUMNS).sort()).toEqual([
+      "nfl_depth_charts", "nfl_game_lines", "nfl_games", "nfl_injury_reports", "nfl_pff_games", "nfl_pff_player_games",
+      "nfl_player_games", "nfl_player_ids", "nfl_team_games",
+    ]);
+    expect([...COLUMNS.nfl_pff_player_games]).toEqual(["pff_game_id", "report", "pff_player_id", "season", "week", "team", "gsis_id", "name", "position", "stats"]);
+    expect(COLUMNS.nfl_games.has("updated_at")).toBe(true);
+  });
+
   it("rejects a request without the cron secret", async () => {
     const GET = await loadGET();
     expect((await GET(makeReq())).status).toBe(401);

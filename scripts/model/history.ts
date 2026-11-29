@@ -6,7 +6,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { PlayerGameRow, PlayerIdRow, GameRow } from "../../lib/nflverse/ingest";
+import { spawnSync } from "node:child_process";
+import type { PlayerGameRow, PlayerIdRow, GameRow, TeamGameRow } from "../../lib/nflverse/ingest";
 import { isReportPosition, type PoolDepth, type ReportPosition } from "../../lib/projections/reportCard";
 
 export const MODEL_DATA = path.resolve(__dirname, "../../.model-data");
@@ -28,6 +29,7 @@ function nflverseFile<T>(season: number, name: string): T[] {
 export const loadPlayerGames = (season: number) => nflverseFile<PlayerGameRow>(season, "player_games");
 export const loadPlayerIds = (season: number) => nflverseFile<PlayerIdRow>(season, "ids");
 export const loadGames = (season: number) => nflverseFile<GameRow>(season, "games");
+export const loadTeamGames = (season: number) => nflverseFile<TeamGameRow>(season, "team_games");
 
 /** A player-game counts as played with offensive snaps or any stat. */
 export const playedGame = (g: Pick<PlayerGameRow, "offense_snaps" | "stats">) =>
@@ -94,6 +96,25 @@ export function depthArg(args: readonly string[]): PoolDepth | null {
     depth[p] = Math.floor(Number(n));
   }
   return depth;
+}
+
+// ── Supabase, read-only (psql) ───────────────────────────────
+
+/** SUPABASE_DB_URL from .env.local (never printed). */
+export function dbUrl(): string {
+  const env = fs.readFileSync(path.resolve(__dirname, "../../.env.local"), "utf8");
+  const m = /^SUPABASE_DB_URL=(.*)$/m.exec(env);
+  if (!m) throw new Error("SUPABASE_DB_URL not in .env.local");
+  return m[1].trim().replace(/^["']|["']$/g, "");
+}
+
+/** One query whose single column is json_agg(...), inside BEGIN TRANSACTION READ ONLY … ROLLBACK → the array. */
+export function queryJson<T>(url: string, sql: string): T[] {
+  const res = spawnSync("psql", [url, "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1",
+    "-c", "begin transaction read only", "-c", sql, "-c", "rollback"], { encoding: "utf8", maxBuffer: 1024 * 1024 * 1024 });
+  if (res.status !== 0) throw new Error(`psql failed: ${(res.stderr || "").replace(url, "<db>").slice(0, 500)}`);
+  const line = res.stdout.trim();
+  return line ? (JSON.parse(line) as T[]) : [];
 }
 
 export function writeJson(file: string, data: unknown) {

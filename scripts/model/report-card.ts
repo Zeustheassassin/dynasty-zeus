@@ -23,7 +23,6 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { computeLeagueFpts, DEFAULT_SCORING } from "../../lib/helpers/scoring";
 import { hasProjectedVolume } from "../../lib/projections/sourceRows";
 import { blendSourceProjections, type ProjSourceId } from "../../lib/projections/blend";
@@ -32,28 +31,11 @@ import { finalProjections, type SnapshotMeta, type SnapshotRow } from "../../lib
 import {
   buildReportCard, formatReportCard, type GradedSource, type GradeRow, type ProjectionPoint, type ReportCard, type ReportPosition,
 } from "../../lib/projections/reportCard";
-import { BACKTEST_DIR, depthArg, reportPosition, writeJson } from "./history";
+import { BACKTEST_DIR, dbUrl, depthArg, queryJson, reportPosition, writeJson } from "./history";
 
-const ROOT = path.resolve(__dirname, "../..");
 const [season = 2026] = process.argv.slice(2).filter((a) => /^\d{4}$/.test(a)).map(Number);
 const SCORING = DEFAULT_SCORING;
 const DEPTH = depthArg(process.argv.slice(2));
-
-function dbUrl(): string {
-  const env = fs.readFileSync(path.join(ROOT, ".env.local"), "utf8");
-  const m = /^SUPABASE_DB_URL=(.*)$/m.exec(env);
-  if (!m) throw new Error("SUPABASE_DB_URL not in .env.local");
-  return m[1].trim().replace(/^["']|["']$/g, "");
-}
-
-/** One read-only query whose single column is json_agg(...) → the parsed array. */
-function queryJson<T>(url: string, sql: string): T[] {
-  const res = spawnSync("psql", [url, "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1",
-    "-c", "begin transaction read only", "-c", sql, "-c", "rollback"], { encoding: "utf8", maxBuffer: 1024 * 1024 * 1024 });
-  if (res.status !== 0) throw new Error(`psql failed: ${(res.stderr || "").replace(url, "<db>").slice(0, 500)}`);
-  const line = res.stdout.trim();
-  return line ? (JSON.parse(line) as T[]) : [];
-}
 
 interface ActualRow { week: number; sleeper_id: string; position: string; stats: Record<string, number> }
 interface GameRow { week: number; away_team: string; home_team: string; kickoff_at: string | null }

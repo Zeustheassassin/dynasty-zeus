@@ -225,7 +225,8 @@ async function runPff(supabase: Admin, started: number, seasons: number[]): Prom
     try {
       const reports = await fetchPffGameReports(client, g.pffGameId);
       const rows = Object.entries(reports).flatMap(([report, list]) => toPffRows(g, report, list, byPff));
-      await upsertAll(supabase, "nfl_pff_player_games", rows, "pff_game_id,report,pff_player_id");
+      // No updated_at on this table (migration 112): the stamp would fail every save.
+      await upsertAll(supabase, "nfl_pff_player_games", rows, "pff_game_id,report,pff_player_id", null);
       const readAt = Date.now();
       const { error } = await supabase.from("nfl_pff_games").update({
         fetched_at: new Date(readAt).toISOString(), final: isFinalPffRead(g.kickoffAt, readAt),
