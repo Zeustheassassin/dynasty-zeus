@@ -1,45 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { FANTASYPROS_BASE_URL, FANTASYPROS_REVALIDATE_S } from '../../../../lib/constants';
 import { checkRateLimit } from '../../../../lib/rateLimit';
+import { parseFantasyProsPage } from '../../../../lib/projections/sourceRows';
 
 const POSITIONS = ['qb', 'rb', 'wr', 'te'] as const;
 
-function parseFPProjections(
-  html: string,
-  position: string
-): Array<{ name: string; position: string; fpts: number }> {
-  const results: Array<{ name: string; position: string; fpts: number }> = [];
-
-  // Match player rows by mpb-player-XXXX class (confirmed structure from FantasyPros)
-  const rowPattern = /<tr[^>]*class="[^"]*mpb-player-\d+[^"]*"[^>]*>([\s\S]*?)<\/tr>/gi;
-  let rowMatch: RegExpExecArray | null;
-
-  while ((rowMatch = rowPattern.exec(html)) !== null) {
-    const rowHtml = rowMatch[1];
-
-    // Player name lives in the fp-player-name attribute on the <a> tag
-    const nameMatch = rowHtml.match(/fp-player-name="([^"]+)"/i);
-    if (!nameMatch) continue;
-    const name = nameMatch[1].trim();
-    if (!name) continue;
-
-    // FPTS lives in data-sort-value on the last <td> that has it
-    const sortValues = [...rowHtml.matchAll(/data-sort-value="([^"]+)"/gi)];
-    if (sortValues.length > 0) {
-      const fpts = parseFloat(sortValues[sortValues.length - 1][1]);
-      if (fpts > 0) results.push({ name, position: position.toUpperCase(), fpts });
-      continue;
-    }
-
-    // Fallback: last <td class="center"> text content (strip commas for e.g. "1,683.6")
-    const centerTds = [...rowHtml.matchAll(/<td[^>]*class="center"[^>]*>([^<]*)<\/td>/gi)];
-    if (centerTds.length > 0) {
-      const fpts = parseFloat(centerTds[centerTds.length - 1][1].replace(/,/g, ''));
-      if (fpts > 0) results.push({ name, position: position.toUpperCase(), fpts });
-    }
-  }
-
-  return results;
+/** FantasyPros' week (or season) projections for one position page, as {name, position, fpts}.
+ *  Since FantasyPros' redesign (noticed 2026-11-29) the page carries its table as JSON and shows
+ *  anonymous visitors only the top 10 per position; the old <tr class="mpb-player-…"> rows are
+ *  gone, so the previous parser found nothing. parseFantasyProsPage reads the JSON. */
+function parseFPProjections(html: string, position: string): Array<{ name: string; position: string; fpts: number }> {
+  return parseFantasyProsPage(html, position).flatMap((row) =>
+    row.fpts != null && row.fpts > 0 ? [{ name: row.name, position: row.position, fpts: row.fpts }] : []
+  );
 }
 
 export async function GET(req: NextRequest): Promise<NextResponse> {

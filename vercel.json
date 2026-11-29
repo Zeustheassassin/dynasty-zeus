@@ -24,6 +24,10 @@
     {
       "path": "/api/cron/nfl-contracts",
       "schedule": "0 12 * 1-2,6-12 5"
+    },
+    {
+      "path": "/api/cron/projection-snapshots",
+      "schedule": "40 * * 9-12,1 *"
     }
   ]
 }
