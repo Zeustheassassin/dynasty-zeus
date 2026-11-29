@@ -6,6 +6,7 @@ import { computeLeagueFpts, DEFAULT_SCORING, projectionScoringKey } from "../lib
 import { useLocalStorage } from "../lib/hooks/useLocalStorage";
 import type { SleeperPlayer, ProjectionRow } from "../lib/types";
 import { fantasySkillPosition } from "../lib/helpers/playerPosition";
+import { PROJ_SOURCES, pickStatCategories } from "../lib/projections/blend";
 
 const ENABLED_EXTRA_SOURCES_KEY = "dz.projections.enabledExtraSources";
 
@@ -20,33 +21,11 @@ interface SleeperRawProjectionItem {
 }
 
 // ── Projection sources (weights sum to 1.0) ────────────────────────────────
-export const PROJ_SOURCES = [
-  { id: "fantasypros" as const, label: "FantasyPros",     tier: 1, weight: 0.35 },
-  { id: "numberfire"  as const, label: "numberFire",      tier: 1, weight: 0.25 },
-  { id: "espn"        as const, label: "ESPN",            tier: 1, weight: 0.25 },
-  { id: "sleeper"     as const, label: "RotoWire/Sleeper", tier: 2, weight: 0.15 },
-];
-export type ProjSourceId = typeof PROJ_SOURCES[number]["id"];
-
-// Raw stat categories tracked for the per-player consensus stat line (feeds
-// the Stat Detail tab + CSV export). Only sources with real stat breakdowns
-// (Sleeper, ESPN) contribute here — FantasyPros/numberFire report a single
-// blended fpts number with no category breakdown.
-const STAT_CATEGORIES = [
-  "pass_yd", "pass_td", "pass_int",
-  "rush_yd", "rush_td",
-  "rec", "rec_yd", "rec_td",
-] as const;
-
-function pickStatCategories(stats: Record<string, number> | undefined): Record<string, number> {
-  const out: Record<string, number> = {};
-  if (!stats) return out;
-  for (const key of STAT_CATEGORIES) {
-    const v = stats[key];
-    if (typeof v === "number" && v !== 0) out[key] = v;
-  }
-  return out;
-}
+// The weights and the per-player blend rules live in lib/projections/blend.ts,
+// where blendSourceProjections rebuilds this hook's consensus from saved source
+// rows (the report card grades it). A change to the math here goes there too.
+export { PROJ_SOURCES };
+export type { ProjSourceId } from "../lib/projections/blend";
 
 // ── Hook ────────────────────────────────────────────────────────────────────
 

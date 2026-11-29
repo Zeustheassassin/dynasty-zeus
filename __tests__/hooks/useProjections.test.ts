@@ -360,3 +360,56 @@ describe("useProjections — two-way players", () => {
     expect(result.current.projectionData[0].fpts).toBeGreaterThan(0);
   });
 });
+
+// Stage 3 (11/29): the report card grades "the app's blend" rebuilt from saved source rows by
+// lib/projections/blend.ts. It has to be this hook's number, or the benchmark grades something
+// the app never showed.
+describe("useProjections — the blend rebuild matches", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("gives the same consensus as blendSourceProjections for all four sources under a league's scoring", async () => {
+    const { blendSourceProjections } = await import("@/lib/projections/blend");
+    const players = {
+      "1": { player_id: "1", full_name: "Test End", position: "TE", team: "KC" },
+    } as unknown as Record<string, import("@/lib/types").SleeperPlayer>;
+    const sleeper = { rec: 5.2, rec_yd: 61.4, rec_td: 0.41, rec_tgt: 7.1 };
+    const espn = { rec: 4.6, rec_yd: 55, rec_td: 0.5, rush_2pt: 0.02 };
+    const league = { ...DEFAULT_SCORING, bonus_rec_te: 1, pass_td: 6 };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.includes("/projections/nfl/") && /\/\d+\?season_type=regular&position\[\]/.test(url)) {
+          return Promise.resolve({ json: () => Promise.resolve([{ player_id: "1", player: { position: "TE" }, stats: sleeper }]) });
+        }
+        if (url.includes("/api/projections/espn")) {
+          return Promise.resolve({ json: () => Promise.resolve([{ name: "Test End", position: "TE", fpts: 0, stats: espn }]) });
+        }
+        if (url.includes("/api/projections/fantasypros")) {
+          return Promise.resolve({ json: () => Promise.resolve([{ name: "Test End", position: "TE", fpts: 13.4 }]) });
+        }
+        if (url.includes("/api/projections/numberfire")) {
+          return Promise.resolve({ json: () => Promise.resolve([{ name: "Test End", position: "TE", fpts: 9.8 }]) });
+        }
+        return Promise.resolve({ json: () => Promise.resolve([]) });
+      })
+    );
+
+    const { result } = renderHook(() => useProjections(players, league));
+    await act(async () => {
+      await result.current.loadProjections(7, ["espn", "fantasypros", "numberfire"]);
+    });
+
+    const rebuilt = blendSourceProjections({
+      sleeper: { stats: sleeper, fpts: null },
+      espn: { stats: espn, fpts: null },
+      fantasypros: { stats: {}, fpts: 13.4 },
+      numberfire: { stats: {}, fpts: 9.8 },
+    }, "TE", league)!;
+    const row = result.current.projectionData[0];
+    expect(row.sources.sort()).toEqual(["espn", "fantasypros", "numberfire", "sleeper"]);
+    expect(rebuilt.fpts).toBe(row.fpts);
+    expect(rebuilt.stats).toEqual(row.stats);
+  });
+});
