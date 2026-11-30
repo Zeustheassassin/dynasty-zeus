@@ -74,6 +74,7 @@ import { useGamedayDashboard } from "./useGamedayDashboard";
 import { useVisibilityPolling } from "./useVisibilityPolling";
 import { useGamedayLiveData } from "./useGamedayLiveData";
 import { useLineupProjections } from "./useLineupProjections";
+import { useSimModel } from "./useSimModel";
 import { hubSeason } from "../../hooks/useProjectionsHub";
 import { expectedProjectionFpts } from "../../lib/projections/lineupChance";
 import type { GamedayModelInputs } from "../../lib/helpers/gameday";
@@ -301,6 +302,8 @@ const lineupModelActive = lineupProjections.active === "model";
 const lineupProjectionData = lineupModelActive ? lineupProjections.rows : projectionData;
 const lineupProjectionReady = lineupModelActive || projectionLoaded;
 const lineupChanceAt = lineupProjections.chanceAt;
+// Stage 13: the Simulator (Run All Sims, trade previews, User Scout) follows the same choice.
+const { model: simModel, status: simModelStatus } = useSimModel(lineupProjections);
 const gamedayModel = useMemo((): GamedayModelInputs | null => (
   lineupModelActive ? { draws: lineupProjections.draws, chanceAt: lineupChanceAt } : null
 ), [lineupModelActive, lineupProjections.draws, lineupChanceAt]);
@@ -1814,6 +1817,8 @@ const saveSnapshotNow = async () => {
     scheduleWeek,
     liveWeekMatchupsFetchedAt,
     rookieBoardReady,
+    simModel,
+    simModelLoading: simModelStatus === "loading",
     supabaseUser,
     leagues,
     loadRoster,
@@ -3626,6 +3631,7 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     lineupAvailability,
     lineupProjections,
     lineupProjectionData,
+    simModel,
     selectedLeagueMateProfilesView,
     ignoredOwnerIds,
     toggleIgnoredOwner,

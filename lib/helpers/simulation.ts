@@ -17,6 +17,9 @@ import { gameFractionRemaining, normalCdf } from "./gamedayLive";
 import { pickLineupSlots } from "./lineup";
 import { designationPlay, injuryGroup, reportCode, returnChance, weeklyMissRate } from "../projections/availability";
 import { AVAILABILITY_MODEL } from "../projections/availabilityModel";
+import { playerDurabilityTag } from "../projections/durability";
+import { remainingDraws } from "../projections/lineupSim";
+import type { SimLeagueModel } from "../projections/simModel";
 import type { ModelPosition } from "../projections/playerLayer";
 import type { PlayerUsage } from "../../hooks/usePlayerStats";
 import type {
@@ -101,7 +104,31 @@ export interface SimulateLeagueArgs {
   simSalt: number;
   /** Set only to measure a trade; see TradeImpactMeasure. Normal runs leave this out. */
   impact?: TradeImpactMeasure;
+  /** The projection model for this league's scoring (stage 13, lib/projections/simModel.ts), in season only. Each
+   *  player's strength is his model line, and a team's week is the sum of its starters' points in one simulated NFL
+   *  week (this week's games with chance to play; later weeks each offense given he plays), so teammates and
+   *  players in one game move together. Null / omitted: the consensus, as before. */
+  model?: SimLeagueModel | null;
 }
+
+/**
+ * Model mode: the weight on a team's weighted past mean (the last 4 weeks count twice), by weeks played. From the
+ * 2026 team-week backtest (scripts/model/sim-team-backtest.ts: 9,625 team-weeks in 90 dynasty leagues, weeks 3–11,
+ * the model's retro lines on players who suited up): MAE 24.04 with no blend, 23.55 at 0.3 from 2 weeks played,
+ * 23.94 under the consensus's rule (none before 4 weeks, then 0.40 → 0.65); by weeks played the best weight ran
+ * 0.2–0.4, so one flat weight. The consensus keeps its own rule.
+ */
+export function modelHistWeight(weeksPlayed: number): number {
+  return weeksPlayed >= MODEL_HIST_MIN_WEEKS ? MODEL_HIST_WEIGHT : 0;
+}
+export const MODEL_HIST_MIN_WEEKS = 2;
+export const MODEL_HIST_WEIGHT = 0.3;
+
+/** Model mode: a team's simulated week = its mean + (draws − mean) × this. 1 = the player draws as simulated: in the
+ *  backtest they put 19.3% of real team scores under their 20th percentile and 21.3% over the 80th (RMS z 1.05). */
+export const MODEL_SPREAD_SCALE = 1;
+/** Model mode: the team's spread stays the simulated one, not blended toward its past scores' SD (the same check). */
+export const MODEL_KEEPS_SPREAD = true;
 
 export function simulateLeague({
   selectedLeague,
@@ -121,6 +148,7 @@ export function simulateLeague({
   currentWeekGames,
   simSalt,
   impact,
+  model: modelArg,
 }: SimulateLeagueArgs): LeagueSimulation | null {
   if (!selectedLeague || !rosters.length) return null;
 
@@ -162,9 +190,21 @@ export function simulateLeague({
     return weeks.length ? weeks.reduce((sum, week) => sum + (weeklyProjections?.[week]?.[playerId] ?? 0), 0) / weeks.length : 0;
   };
 
-  // A player's strength in a week he plays: this week's projection, else (weekly mode) his
-  // average over the weeks Sleeper projects him back, else value-based.
+  // Model mode (stage 13): in season with the model's lines for this league. `modelThisWeek`: its lines are this
+  // week's, so this week's games draw from them (chance to play included). A player the model has no line for in its
+  // window reads the consensus chain below (`onConsensus`).
+  const model = simulationMode === "in_season" && modelArg ? modelArg : null;
+  const modelThisWeek = !!model && model.week === currentWeek;
+  const onConsensus = (playerId: string): boolean => !model || model.laterLine(playerId) == null;
+  // The consensus's weeklyStdDev includes the week-to-week availability swings the injury roll now draws on its own,
+  // hence × 0.82; the model's is the starters' simulated spread given they play.
+  const spreadScale = model ? 1 : 0.82;
+
+  // A player's strength in a week he plays: the model's newest line (model mode), else this week's
+  // projection, else (weekly mode) his average over the weeks Sleeper projects him back, else value-based.
   const scorePlayer = (playerId: string) => {
+    const line = model?.laterLine(playerId);
+    if (line != null) return line;
     const projected = projectionMap.get(String(playerId));
     if (typeof projected === "number" && projected > 0) return projected;
     if (weeklyMode) {
@@ -211,7 +251,8 @@ export function simulateLeague({
     const status = (p?.injury_status ?? "").trim();
     const ahead = Math.max(0, simWeek - currentWeek);
     const plays = status ? designationPlay(AVAILABILITY_MODEL, status) : 1;
-    const healthy = weeklyMissRate(AVAILABILITY_MODEL, pos, ahead + 1, p?.age);
+    // Stage 13: his durability tag (games missed hurt over the two seasons before) lifts or lowers the rate.
+    const healthy = weeklyMissRate(AVAILABILITY_MODEL, pos, ahead + 1, p?.age, playerDurabilityTag(playerId, nflState?.season));
     if (ahead === 0) return plays < 1 ? Math.max(healthy, 1 - plays) : healthy;
     if (!weeklyMode && plays < 1) {
       const longTerm = reportCode(status) == null; // IR, PUP, Sus, NFI…
@@ -222,8 +263,10 @@ export function simulateLeague({
     return healthy;
   };
 
-  /** Known before any dice roll: on bye, or (weekly mode) not projected to play that week. */
+  /** Known before any dice roll: on bye, or (weekly mode) not projected to play that week. Model mode, this week:
+   *  no model line this week (bye, ruled out); whether he plays is in the simulated games. */
   const isOutForWeek = (p: PoolPlayer, week: number): boolean => {
+    if (modelThisWeek && week === currentWeek && !onConsensus(p.id)) return model!.current(p.id) == null;
     if (weeklyMode) return !projectedToPlay(p.id, week);
     const byeWk = getPlayerByeWeek(p.id, p.nflTeam);
     return byeWk > 0 && byeWk === week;
@@ -275,6 +318,38 @@ export function simulateLeague({
   const rosterPoolMap = new Map<number, PoolPlayer[]>();
   rosters.forEach((rEntry) => rosterPoolMap.set(Number(rEntry.roster_id), buildRosterPool(rEntry)));
 
+  // Model mode, this week: who starts is set by this week's line (a player with only a later line is out this week).
+  const currentWeekScore = (playerId: string): number =>
+    (modelThisWeek && !onConsensus(playerId) ? model!.currentLine(playerId) ?? 0 : scorePlayer(playerId));
+  const currentPoolMap = new Map<number, PoolPlayer[]>();
+  if (modelThisWeek) {
+    rosterPoolMap.forEach((pool, rosterId) => currentPoolMap.set(rosterId, pool.map((p) => (onConsensus(p.id) ? p : { ...p, score: currentWeekScore(p.id) }))));
+  }
+  /** The pool ordered by the strength that sets `week`'s lineup. */
+  const poolForWeek = (rosterId: number, week: number): PoolPlayer[] =>
+    (modelThisWeek && week === currentWeek ? currentPoolMap.get(rosterId) : undefined) ?? rosterPoolMap.get(rosterId) ?? [];
+
+  /** Model mode: the SD of a lineup's points over the later simulated games (a consensus player adds his strength). */
+  const modelLineupSd = (pool: PoolPlayer[], used: Set<string>): number | null => {
+    if (!model) return null;
+    let total: Float64Array | null = null;
+    let fixed = 0;
+    for (const p of pool) {
+      if (!used.has(p.id)) continue;
+      const d = model.later(p.id);
+      if (!d) { fixed += p.score; continue; }
+      total ??= new Float64Array(d.length);
+      for (let s = 0; s < total.length; s++) total[s] += d[s % d.length];
+    }
+    if (!total || total.length < 2) return null;
+    let mean = 0;
+    for (let s = 0; s < total.length; s++) mean += total[s];
+    mean /= total.length;
+    let v = 0;
+    for (let s = 0; s < total.length; s++) v += (total[s] - mean) ** 2;
+    return mean + fixed > 0 ? Math.sqrt(v / total.length) * MODEL_SPREAD_SCALE : null;
+  };
+
   const buildLineupStrength = (pool: PoolPlayer[]) => {
     const { score: rawLineupScore, used } = pickBestStarters(pool, new Set());
     const bench = pool.filter((p) => !used.has(p.id));
@@ -314,11 +389,13 @@ export function simulateLeague({
       return Math.max(0.75, Math.min(1.35, raw));
     })();
 
+    // Model mode: the spread of the starters' simulated points (their own ranges and how they move together).
+    const modelSd = modelLineupSd(pool, used);
     return {
       lineupScore: weeklyLineupScore,
       benchDepth: weeklyBenchDepth,
       powerScore: Math.round((weeklyLineupScore + weeklyBenchDepth * 0.35) * 10) / 10,
-      weeklyStdDev: Math.max(8, (weeklyLineupScore * 0.16 + weeklyBenchDepth * 0.08) * teamVolatilityMultiplier),
+      weeklyStdDev: modelSd ?? Math.max(8, (weeklyLineupScore * 0.16 + weeklyBenchDepth * 0.08) * teamVolatilityMultiplier),
     };
   };
 
@@ -419,8 +496,8 @@ export function simulateLeague({
       const wVariance = scores.reduce((s, v, i) => s + weights[i] * (v - weightedMean) ** 2, 0) / totalWeight;
       const historicalStdDev = Math.max(6, Math.sqrt(wVariance));
 
-      if (scores.length >= 4) {
-        const histWeight = Math.min(0.65, 0.40 + (scores.length - 4) * 0.0625);
+      const histWeight = model ? modelHistWeight(scores.length) : scores.length >= 4 ? Math.min(0.65, 0.40 + (scores.length - 4) * 0.0625) : 0;
+      if (histWeight > 0) {
         // How far past scores ran from what the roster that scored them projected. On the real
         // roster the two lines agree; with a trade applied only the second is right.
         const earned = earnedLineupScore(row.rosterId);
@@ -430,9 +507,11 @@ export function simulateLeague({
       }
 
       const formulaStdDev = row.weeklyStdDev;
-      if (scores.length >= 6) {
+      // Model mode keeps the starters' simulated spread (MODEL_KEEPS_SPREAD, from the team-week backtest).
+      const keepSpread = !!model && MODEL_KEEPS_SPREAD;
+      if (!keepSpread && scores.length >= 6) {
         row.weeklyStdDev = historicalStdDev;
-      } else if (scores.length >= 3) {
+      } else if (!keepSpread && scores.length >= 3) {
         const blend = (scores.length - 2) / 4;
         row.weeklyStdDev = formulaStdDev * (1 - blend) + historicalStdDev * blend;
       }
@@ -479,8 +558,12 @@ export function simulateLeague({
     liveRemainingRaw: number;
     /** Lineup slots with no started starter in them. */
     openSlots: string[];
-    /** Every rostered player whose game has started: points so far, raw projection still to come. */
-    started: Map<string, { position: string; points: number; remainingRaw: number }>;
+    /** The started starters (their slots aren't open). */
+    lockedStarterIds: string[];
+    /** Every rostered player whose game has started: points so far, raw projection still to come, and (model mode)
+     *  what's still to come in each simulated game (lineupSim remainingDraws: his own spread, narrowing with the
+     *  game left). */
+    started: Map<string, { position: string; points: number; remainingRaw: number; remainingDraws?: Float32Array }>;
   }
   const fractionOfGameLeft = (team: string | null | undefined): number => {
     const game = team ? currentWeekGames?.[team] : undefined;
@@ -490,30 +573,37 @@ export function simulateLeague({
   const partialWeekByRoster = new Map<number, PartialWeek>();
   if (currentWeek > 0 && currentWeekGames) {
     (weeklyHistory.find((week) => week.week === currentWeek)?.matchups || []).forEach((entry) => {
-      const started = new Map<string, { position: string; points: number; remainingRaw: number }>();
+      const started = new Map<string, { position: string; points: number; remainingRaw: number; remainingDraws?: Float32Array }>();
       (entry.players || []).forEach((id) => {
         const p = players[id] as SleeperPlayer | undefined;
         if (!p || !["QB", "RB", "WR", "TE"].includes(p.position)) return;
         const left = fractionOfGameLeft(p.team);
         if (left >= 1) return;
-        started.set(id, { position: p.position, points: Number(entry.players_points?.[id] || 0), remainingRaw: scorePlayer(id) * left });
+        const remainingRaw = currentWeekScore(id) * left;
+        const set = modelThisWeek && !onConsensus(id) ? model!.current(id) : null;
+        started.set(id, {
+          position: p.position, points: Number(entry.players_points?.[id] || 0), remainingRaw,
+          ...(set ? { remainingDraws: remainingDraws(set, remainingRaw, left, set.pts.length) } : {}),
+        });
       });
       if (started.size === 0) return;
       let lockedPoints = 0;
       let liveRemainingRaw = 0;
       const openSlots: string[] = [];
+      const lockedStarterIds: string[] = [];
       // Sleeper lists starters in roster_positions order, so starters[i] fills lineupSlots[i].
       lineupSlots.forEach((slot: string, idx: number) => {
         const starter = entry.starters?.[idx];
         const done = starter ? started.get(starter) : undefined;
-        if (done) {
+        if (starter && done) {
           lockedPoints += done.points;
           liveRemainingRaw += done.remainingRaw;
+          lockedStarterIds.push(starter);
         } else {
           openSlots.push(slot);
         }
       });
-      partialWeekByRoster.set(Number(entry.roster_id), { lockedPoints, liveRemainingRaw, openSlots, started });
+      partialWeekByRoster.set(Number(entry.roster_id), { lockedPoints, liveRemainingRaw, openSlots, lockedStarterIds, started });
     });
   }
 
@@ -522,11 +612,11 @@ export function simulateLeague({
   const partialWeekOutlook = (rosterId: number, row: SimulationTeamRow): { mean: number; variance: number } | null => {
     const partial = partialWeekByRoster.get(rosterId);
     if (!partial) return null;
-    const pool = rosterPoolMap.get(rosterId) || [];
+    const pool = poolForWeek(rosterId, currentWeek);
     const out = new Set(pool.filter((p) => partial.started.has(p.id) || isOutForWeek(p, currentWeek)).map((p) => p.id));
     const restRaw = partial.liveRemainingRaw + pickBestStarters(pool, out, partial.openSlots).score;
     const baseRaw = rosterBaseScore.get(rosterId) || 1;
-    const sd = row.weeklyStdDev * 0.82;
+    const sd = row.weeklyStdDev * spreadScale;
     return {
       mean: partial.lockedPoints + row.lineupScore * (restRaw / baseRaw),
       variance: sd * sd * Math.min(1, restRaw / baseRaw),
@@ -555,12 +645,73 @@ export function simulateLeague({
   const injuryRoll = (playerId: string, simWeek: number, rng: () => number): number =>
     impact ? createSeededRandom(mixSeed(impactTrialSeed, simWeek, playerSeed(playerId), 1))() : rng();
 
-  const playMatch = (aRosterId: number, bRosterId: number, simWeek: number, rng: () => number) => {
+  /**
+   * `drawIndex` (model mode): which simulated NFL week this is, the same for every team in the fantasy week, so
+   * players in one NFL game (or one offense) move together across fantasy teams too. Negative (playoffs): drawn here.
+   */
+  const playMatch = (aRosterId: number, bRosterId: number, simWeek: number, rng: () => number, drawIndex = -1) => {
     const aRow = rowByRosterId.get(aRosterId);
     const bRow = rowByRosterId.get(bRosterId);
     if (!aRow || !bRow) {
       return { winner: aRosterId, loser: bRosterId, aPoints: 0, bPoints: 0, aMaxPf: 0, bMaxPf: 0, aGapShare: 1, bGapShare: 1 };
     }
+    const s = model ? (drawIndex >= 0 ? drawIndex : Math.floor(rng() * 2 ** 31)) : 0;
+
+    // Model mode (stage 13): the starters' points in simulated NFL week `s`. This week: who plays is in the simulated
+    // games (a player sits in the ones he doesn't play, and the lineup fills around him, as the injury roll does);
+    // later weeks and the playoffs: Sleeper's weekly projections and the injury roll decide who plays, the later
+    // draws what they score. Scaled to the team's blended strength (row.lineupScore ÷ its raw lineup), as the
+    // consensus's normal is; a player the model has no line for adds his strength.
+    const computeModelScore = (rosterId: number, row: SimulationTeamRow, partial: PartialWeek | undefined): WeekScore => {
+      const thisWeek = modelThisWeek && simWeek === currentWeek;
+      const pool = poolForWeek(rosterId, simWeek);
+      const drawOf = (p: PoolPlayer): number => {
+        if (onConsensus(p.id)) return p.score;
+        if (thisWeek) {
+          const set = model!.current(p.id);
+          return set ? set.pts[s % set.pts.length] : 0;
+        }
+        const d = model!.later(p.id);
+        return d ? d[s % d.length] : p.score;
+      };
+      const unavail = new Set<string>();
+      pool.forEach((p) => {
+        if (partial?.started.has(p.id)) {
+          unavail.add(p.id);
+        } else if (thisWeek && !onConsensus(p.id)) {
+          const set = model!.current(p.id);
+          if (!set || !set.played[s % set.played.length]) unavail.add(p.id);
+        } else if (simWeek > 0 && (isOutForWeek(p, simWeek) || injuryRoll(p.id, simWeek, rng) < getPlayerInjuryRate(p.id, p.position, simWeek))) {
+          unavail.add(p.id);
+        }
+      });
+      const baseRaw = rosterBaseScore.get(rosterId) || 1;
+      const calibration = row.lineupScore / baseRaw;
+      const picked = pickBestStarters(pool, unavail, partial?.openSlots ?? lineupSlots);
+      let openRaw = 0;
+      pool.forEach((p) => { if (picked.used.has(p.id)) openRaw += drawOf(p); });
+      let liveRaw = 0;
+      for (const id of partial?.lockedStarterIds ?? []) {
+        const st = partial!.started.get(id);
+        if (st) liveRaw += st.remainingDraws ? st.remainingDraws[s % st.remainingDraws.length] : st.remainingRaw;
+      }
+      // MODEL_SPREAD_SCALE widens or narrows around the week's expected rest (1: as simulated).
+      const expectedRaw = (partial?.liveRemainingRaw ?? 0) + picked.score;
+      const restRaw = expectedRaw + (liveRaw + openRaw - expectedRaw) * MODEL_SPREAD_SCALE;
+      const rest = Math.max(0, restRaw * calibration);
+      const points = (partial?.lockedPoints ?? 0) + rest;
+      if (!partial) return { points, maxPf: points, gapShare: 1 };
+      // Max PF: the best lineup in hindsight, real points for those who've played and this simulated week's for the rest.
+      const weekPlayers: PoolPlayer[] = [
+        ...[...partial.started].map(([id, st]) => ({
+          id, position: st.position, nflTeam: null,
+          score: st.points + (st.remainingDraws ? st.remainingDraws[s % st.remainingDraws.length] : st.remainingRaw) * calibration,
+        })),
+        ...pool.filter((p) => !unavail.has(p.id)).map((p) => ({ ...p, score: drawOf(p) * calibration })),
+      ];
+      const maxPf = Math.max(points, pickBestStarters(weekPlayers, new Set()).score);
+      return { points, maxPf, gapShare: Math.min(1, expectedRaw / baseRaw) };
+    };
 
     const computePartialScore = (rosterId: number, row: SimulationTeamRow, partial: PartialWeek, pool: PoolPlayer[]): WeekScore => {
       const unavail = new Set<string>();
@@ -625,6 +776,7 @@ export function simulateLeague({
     const computeScore = (rosterId: number, row: SimulationTeamRow): WeekScore => {
       const pool = rosterPoolMap.get(rosterId) || [];
       const partial = simWeek > 0 && simWeek === currentWeek ? partialWeekByRoster.get(rosterId) : undefined;
+      if (model) return computeModelScore(rosterId, row, partial);
       if (partial) return computePartialScore(rosterId, row, partial, pool);
       const points = computeWholeWeekScore(rosterId, row, pool);
       return { points, maxPf: points, gapShare: 1 };
@@ -796,13 +948,17 @@ export function simulateLeague({
         const bRatio = expectedWeekRatio(bRosterId, week.week);
         let aExpected = aRow.lineupScore * aRatio;
         let bExpected = bRow.lineupScore * bRatio;
-        let aProb = logisticWinProb(aRow.powerScore * aRatio, bRow.powerScore * bRatio, 14);
+        // Model mode: the chance one simulated week beats the other (each team's simulated spread).
+        const modelSpread = model ? Math.hypot(aRow.weeklyStdDev * aRatio, bRow.weeklyStdDev * bRatio) : 0;
+        let aProb = modelSpread > 0
+          ? normalCdf((aExpected - bExpected) / modelSpread)
+          : logisticWinProb(aRow.powerScore * aRatio, bRow.powerScore * bRatio, 14);
         // Part of this week already played: real points so far plus the expected rest, and the odds
         // from how much is still left to play on each side.
         const aOutlook = week.week === currentWeek ? partialWeekOutlook(aRosterId, aRow) : null;
         const bOutlook = week.week === currentWeek ? partialWeekOutlook(bRosterId, bRow) : null;
         if (aOutlook || bOutlook) {
-          const wholeWeekVariance = (row: SimulationTeamRow) => (row.weeklyStdDev * 0.82) ** 2;
+          const wholeWeekVariance = (row: SimulationTeamRow) => (row.weeklyStdDev * spreadScale) ** 2;
           aExpected = aOutlook?.mean ?? aExpected;
           bExpected = bOutlook?.mean ?? bExpected;
           const spread = Math.sqrt((aOutlook?.variance ?? wholeWeekVariance(aRow)) + (bOutlook?.variance ?? wholeWeekVariance(bRow)));
@@ -896,8 +1052,11 @@ export function simulateLeague({
       .filter((week) => week.week >= simStartWeek)
       .forEach((week) => {
         const weekPoints = new Map<number, number>();
+        // Model mode: one simulated NFL week for the whole fantasy week (a season's own, the same in a trade
+        // measurement's two runs).
+        const drawIndex = model ? mixSeed(leagueSeed, sim, week.week) : -1;
         week.pairs.forEach(([aRosterId, bRosterId]) => {
-          const result = playMatch(aRosterId, bRosterId, week.week, rng);
+          const result = playMatch(aRosterId, bRosterId, week.week, rng, drawIndex);
           pointMap.set(aRosterId, (pointMap.get(aRosterId) || 0) + result.aPoints);
           pointMap.set(bRosterId, (pointMap.get(bRosterId) || 0) + result.bPoints);
           maxPfMap.set(aRosterId, (maxPfMap.get(aRosterId) || 0) + result.aMaxPf + (maxPfGainPerWeek.get(aRosterId) || 0) * result.aGapShare);
@@ -1005,5 +1164,12 @@ export function simulateLeague({
     rows: ranked,
     weeklyMatchups: displayWeeks,
     rowByRosterId: new Map(ranked.map((row) => [row.rosterId, row])),
+    projectionSource: model ? "model" : "consensus",
+    ...(model ? {
+      modelFallbackStarters: [...rosterPoolMap.values()].reduce((n, pool) => {
+        const { used } = pickBestStarters(pool, new Set());
+        return n + [...used].filter((id) => onConsensus(id)).length;
+      }, 0),
+    } : {}),
   };
 }

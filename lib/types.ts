@@ -888,6 +888,10 @@ export interface LeagueSimulation {
   rows: SimulationTeamRow[];
   weeklyMatchups: SimulationDisplayWeek[];
   rowByRosterId: Map<number, SimulationTeamRow>;
+  /** Where the players' strengths came from (stage 13: the projection model, in season). Absent on older callers. */
+  projectionSource?: "consensus" | "model";
+  /** Model mode: starters (each team's best lineup) the model has no line for, read from the consensus instead. */
+  modelFallbackStarters?: number;
 }
 
 export interface PlayerValueSnapshotEntry {

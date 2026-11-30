@@ -94,6 +94,7 @@ import type {
 } from "../../../../lib/types";
 import type { PlayerUsage } from "../../../../hooks/usePlayerStats";
 import { fantasySkillPosition } from "../../../../lib/helpers/playerPosition";
+import { pickSimModel, type SimModelPick } from "../../../../lib/projections/simModelData";
 
 const log = logger("cron/simulation-history");
 
@@ -584,6 +585,19 @@ export async function GET(req: NextRequest): Promise<Response> {
   const season = nflState.season ?? CURRENT_YEAR;
   const isOffseason = currentWeek === 0;
 
+  // Stage 13 of the prediction-model plan: in season, the projection model once the switch rule passes (what every
+  // device that never picked shows), read once for the run (lib/projections/simModelData.ts), each league scoring it
+  // with its own scoring. Until then, with no save in the window, or on a read error: the consensus, as before.
+  let simModelPick: SimModelPick = { model: null, source: "consensus", reason: "offseason" };
+  if (!isOffseason) {
+    try {
+      simModelPick = await pickSimModel(supabase, Number(season), currentWeek, Date.now());
+    } catch (err) {
+      log.warn("projection model read failed — this run uses the consensus", { err: err instanceof Error ? err.message : String(err) });
+      simModelPick = { model: null, source: "consensus", reason: "model read failed" };
+    }
+  }
+
   // FantasyCalc values for only the formats these leagues use (dynasty + redraft per numQbs), plus the
   // superflex dynasty map the canonical rookie board is ranked by in the offseason. Each load
   // refreshes the cache itself, so the weekly run never depends on a user having warmed it.
@@ -769,6 +783,7 @@ export async function GET(req: NextRequest): Promise<Response> {
         // The daily snapshot is a historical trend point, not meant to be
         // byte-for-byte reproducible against any one live session's odds.
         simSalt: Math.floor(Math.random() * 1_000_000),
+        model: simModelPick.model?.forLeague(scoringSettings) ?? null,
       });
       if (!simulation) return [];
 
@@ -846,6 +861,8 @@ export async function GET(req: NextRequest): Promise<Response> {
       currentWeek,
       sleeperCalls,
       ownBoardTeams,
+      projectionSource: simModelPick.source,
+      projectionSourceReason: simModelPick.reason,
     },
     { status: allSkipped ? 502 : 200 }
   );

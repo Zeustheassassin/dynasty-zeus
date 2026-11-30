@@ -25,6 +25,7 @@ import type {
   LeagueHubTab, ProjectionRow, RookieBoardPlayer,
 } from "../lib/types";
 import type { PlayerUsage } from "../hooks/usePlayerStats";
+import type { SimModel } from "../lib/projections/simModel";
 import type { LeagueAssetDispositions, LeagueExpiringBlocks } from "../lib/types";
 
 // This view is explicitly read-only (see header comment) — spied rosters never touch the
@@ -44,6 +45,8 @@ interface UserScoutHubProps {
   projectionWeek: number;
   playerStats: Record<string, PlayerUsage> | null;
   rookies: RookieBoardPlayer[];
+  /** The projection model when the lineup tools use it (stage 13): each league's sim scores it with its own scoring. */
+  simModel?: SimModel | null;
 }
 
 const SPY_TABS: Array<{ id: LeagueHubTab; label: string }> = [
@@ -63,9 +66,9 @@ const BUCKET_ORDER: Record<string, number> = {
 };
 
 export default function UserScoutHub({
-  players, nflState, projectionData, projectionWeek, playerStats, rookies,
+  players, nflState, projectionData, projectionWeek, playerStats, rookies, simModel = null,
 }: UserScoutHubProps) {
-  const spy = useSpyState({ players, nflState, projectionData, projectionWeek, playerStats, rookies });
+  const spy = useSpyState({ players, nflState, projectionData, projectionWeek, playerStats, rookies, simModel });
   const tabState = useLeagueTabState();
   const [leagueHubTab, setLeagueHubTab] = useState<LeagueHubTab>("ROSTERS");
   const [input, setInput] = useState("");

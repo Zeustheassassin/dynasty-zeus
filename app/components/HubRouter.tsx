@@ -34,6 +34,7 @@ import type {
 } from "../../lib/types";
 import type { LineupAvailability } from "../../lib/helpers/lineupAvailability";
 import type { LineupProjections } from "../hooks/useLineupProjections";
+import type { SimModel } from "../../lib/projections/simModel";
 import type { AnnotatedTrade } from "../../hooks/useUserTrades";
 import type { PlayerUsage } from "../../hooks/usePlayerStats";
 import type { DashboardAlert, LeagueTransaction, InjuryReportPlayer } from "../../components/AlertsPage/alertsPageHelpers";
@@ -171,6 +172,8 @@ interface HubRouterProps {
   lineupProjections: LineupProjections;
   /** What the lineup tools read this week: the model's rows when it's on, else the consensus. */
   lineupProjectionData: ProjectionRow[];
+  /** The projection model for the Simulator when the lineup tools use it (stage 13); User Scout's sims read it. */
+  simModel: SimModel | null;
   selectedLeagueMateProfilesView: LeagueMateView[];
   ignoredOwnerIds: string[];
   toggleIgnoredOwner: (ownerId: string) => void;
@@ -377,6 +380,7 @@ export function HubRouter({
   lineupAvailability,
   lineupProjections,
   lineupProjectionData,
+  simModel,
   selectedLeagueMateProfilesView, ignoredOwnerIds, toggleIgnoredOwner,
   freeAgents, loadingCalcValues, calcValuesError, loadingDraftRefresh, rookies, draftedPlayerIds,
   loadRoster, loadRedraftValues, loadUserTrades, loadUserExposure, loadDraftScout,
@@ -609,6 +613,7 @@ export function HubRouter({
             projectionWeek={projectionWeek}
             playerStats={playerStats as Record<string, PlayerUsage> | null}
             rookies={rookies}
+            simModel={simModel}
           />
           </ErrorBoundary>
         )}

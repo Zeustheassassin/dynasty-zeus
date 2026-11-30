@@ -11,6 +11,8 @@ import { ROOKIE_YEAR } from "../../hooks/useRookieBoardState";
 import type { PlayerUsage } from "../../hooks/usePlayerStats";
 import type { ProjectionLoadedFor } from "../../hooks/useProjections";
 import type { ScoredWeeklyProjections } from "../../lib/helpers/weeklyProjections";
+import { DEFAULT_SCORING } from "../../lib/helpers/scoring";
+import type { SimModel } from "../../lib/projections/simModel";
 import type {
   SleeperLeague, SleeperRoster, SleeperPlayer, SleeperMatchup, SleeperNFLState,
   CommittedSimsByLeague, CachedSimRow, SimRow, SimulationTeamRow, LeagueSimulation,
@@ -61,6 +63,10 @@ export interface SimulatorCtx {
   liveWeekMatchupsFetchedAt: Record<string, number>;
   /** The user's board for the offseason mock rookie draft has settled for the selected league (or isn't needed). */
   rookieBoardReady: boolean;
+  /** The projection model when the lineup tools use it (stage 13, useSimModel); null: the consensus. */
+  simModel?: SimModel | null;
+  /** The model is wanted and still loading (Run All Sims waits). */
+  simModelLoading?: boolean;
   supabaseUser: User | null;
   leagues: SleeperLeague[];
   loadRoster: (league: SleeperLeague) => Promise<void>;
@@ -106,8 +112,15 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
     leagueAdjustedFcValues, leagueAdjustedRedraftValues,
     projectedRookiesByRoster, weeklyProjections, weeklyProjectionsSettled,
     currentWeekGames, scheduleWeek, liveWeekMatchupsFetchedAt, rookieBoardReady,
+    simModel = null, simModelLoading = false,
     supabaseUser, leagues, loadRoster,
   } = ctx;
+
+  // The model scored with the selected league's scoring (cached per scoring inside SimModel).
+  const leagueModel = useMemo(
+    () => (simModel && selectedLeague ? simModel.forLeague(selectedLeague.scoring_settings ?? DEFAULT_SCORING) : null),
+    [simModel, selectedLeague]
+  );
 
   const [leagueSimCache, setLeagueSimCache] = useState<Record<string, Record<number, CachedSimRow>>>({});
   const [readyLeagueId, setReadyLeagueId] = useState<string | null>(null);
@@ -273,6 +286,7 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
         weeklyProjections,
         currentWeekGames,
         simSalt,
+        model: leagueModel,
       }),
     [
       selectedLeague,
@@ -291,6 +305,7 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
       projectedRookiesByRoster,
       weeklyProjections,
       currentWeekGames,
+      leagueModel,
     ]
   );
 
@@ -322,12 +337,13 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
         currentWeekGames,
         simSalt,
         impact: { trials: TRADE_IMPACT_SEASONS, historyRosters: rosters },
+        model: leagueModel,
       });
     },
     [
       selectedLeague, rosters, players, nflState, projectionData, projectionWeek, playerStats,
       leagueWeeklyMatchups, standings, users, leagueAdjustedFcValues, leagueAdjustedRedraftValues,
-      projectedRookiesByRoster, weeklyProjections, currentWeekGames, simSalt,
+      projectedRookiesByRoster, weeklyProjections, currentWeekGames, simSalt, leagueModel,
     ]
   );
 
@@ -437,11 +453,12 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
       simRunStartedAt,
       scheduleWeek,
       rookieBoardReady,
+      modelReady: !simModelLoading,
     });
   }, [
     simQueue, selectedLeague, readyLeagueId, playersLoaded, nflState, projectionWeek,
     loadingProjections, projectionLoadedFor, loadingRedraft, redraftSettledNumQbs, leagueWeeklyMatchups,
-    weeklyProjectionsSettled, liveWeekMatchupsFetchedAt, simRunStartedAt, scheduleWeek, rookieBoardReady,
+    weeklyProjectionsSettled, liveWeekMatchupsFetchedAt, simRunStartedAt, scheduleWeek, rookieBoardReady, simModelLoading,
   ]);
   // Read by the skip timer's log line without restarting the timer on every change.
   const simRunWaitRef = useRef<SimRunWait | null>(null);

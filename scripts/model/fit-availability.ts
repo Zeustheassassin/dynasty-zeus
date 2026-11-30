@@ -76,6 +76,8 @@ const RETURN_MAX = 12;
 const MISS_AHEAD_MAX = 8;
 /** Durability edges: share of his team's games missed hurt over the two seasons before. */
 const DURABILITY_EDGES: [number, number] = [0.08, 0.2];
+/** Team games over the two seasons before that a durability tag needs. */
+const DURABILITY_MIN_GAMES = 8;
 
 // ── Observations ─────────────────────────────────────────────
 
@@ -521,9 +523,8 @@ function returnHazards(list: readonly Spell[]): AvailabilityModel["returnHazard"
   return out;
 }
 
-function durability(data: readonly SeasonData[], ahead: ReturnType<typeof missAhead>, out: string[]): AvailabilityModel["durability"] {
-  const bySeason = new Map(data.map((d) => [d.season, d]));
-  // Per player-season: team games he was on the roster for, and out hurt.
+/** Per player-season (`${season}|${gsis}`): his team's games he played or missed hurt, and the ones missed hurt. */
+export function hurtHistory(data: readonly SeasonData[]): Map<string, { games: number; hurt: number }> {
   const history = new Map<string, { games: number; hurt: number }>();
   for (const d of data) {
     for (const [team, list] of d.teamGames) {
@@ -546,13 +547,22 @@ function durability(data: readonly SeasonData[], ahead: ReturnType<typeof missAh
       history.set(k, h);
     }
   }
-  const tagOf = (season: number, id: string): DurabilityTag | null => {
-    let games = 0, hurt = 0;
-    for (const s of [season - 1, season - 2]) { const h = history.get(`${s}|${id}`); if (h) { games += h.games; hurt += h.hurt; } }
-    if (games < 8) return null;
-    const share = hurt / games;
-    return share >= DURABILITY_EDGES[1] ? "often" : share >= DURABILITY_EDGES[0] ? "some" : "durable";
-  };
+  return history;
+}
+
+/** His tag for `season`: the two seasons before it (null under DURABILITY_MIN_GAMES team games). */
+export function durabilityTagFrom(history: ReadonlyMap<string, { games: number; hurt: number }>, season: number, id: string): DurabilityTag | null {
+  let games = 0, hurt = 0;
+  for (const s of [season - 1, season - 2]) { const h = history.get(`${s}|${id}`); if (h) { games += h.games; hurt += h.hurt; } }
+  if (games < DURABILITY_MIN_GAMES) return null;
+  const share = hurt / games;
+  return share >= DURABILITY_EDGES[1] ? "often" : share >= DURABILITY_EDGES[0] ? "some" : "durable";
+}
+
+function durability(data: readonly SeasonData[], ahead: ReturnType<typeof missAhead>, out: string[]): AvailabilityModel["durability"] {
+  const bySeason = new Map(data.map((d) => [d.season, d]));
+  const history = hurtHistory(data);
+  const tagOf = (season: number, id: string) => durabilityTagFrom(history, season, id);
   const obs = new Map<DurabilityTag, { n: number; miss: number; exp: number }>();
   for (const d of data) {
     if (!bySeason.has(d.season - 2)) continue;

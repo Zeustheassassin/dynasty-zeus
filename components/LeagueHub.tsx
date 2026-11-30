@@ -252,6 +252,7 @@ function LeagueHub({
             user={user}
             loadingLeagueWeeklyMatchups={loadingLeagueWeeklyMatchups}
             onSaveSim={onSaveSim}
+            lineupProjections={lineupProjections}
           />
         )}
 

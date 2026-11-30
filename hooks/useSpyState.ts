@@ -34,6 +34,7 @@ import { getRegularSeasonWeeks, remainingRegularSeasonWeeks, scoreWeeklyProjecti
 import { useLeagueOverview } from "./useLeagueOverview";
 import { useWeeklyProjections } from "./useWeeklyProjections";
 import type { PlayerUsage } from "./usePlayerStats";
+import type { SimModel } from "../lib/projections/simModel";
 import type {
   SleeperUser, SleeperLeague, SleeperRoster, SleeperPlayer, SleeperNFLState,
   SleeperDraft, AugmentedPick, StandingRow,
@@ -148,10 +149,13 @@ interface UseSpyStateArgs {
   projectionWeek: number;
   playerStats: Record<string, PlayerUsage> | null;
   rookies: RookieBoardPlayer[];
+  /** The projection model when the lineup tools use it (stage 13, A7: the scouted leagues' sims run off it too),
+   *  scored with each league's own scoring. Null: the consensus. */
+  simModel?: SimModel | null;
 }
 
 export function useSpyState({
-  players, nflState, projectionData, projectionWeek, playerStats, rookies,
+  players, nflState, projectionData, projectionWeek, playerStats, rookies, simModel = null,
 }: UseSpyStateArgs) {
   const [username, setUsername] = useState("");
   const [lookupLoading, setLookupLoading] = useState(false);
@@ -331,6 +335,7 @@ export function useSpyState({
       // No weekly matchups here, so no live-week scores to count either.
       currentWeekGames: null,
       simSalt,
+      model: simModel ? simModel.forLeague(scoring ?? DEFAULT_SCORING) : null,
     });
 
     let selectedLeagueDirectionAdjusted: RosterDirectionProfile | null = null;
@@ -366,7 +371,7 @@ export function useSpyState({
       selectedLeagueDirectionAdjusted,
       selectedLeagueSimulation,
     };
-  }, [players, redraftValues, pickFcValues, nflState, rookies, projectionData, projectionWeek, playerStats, rawWeeklyProjections, simSalt]);
+  }, [players, redraftValues, pickFcValues, nflState, rookies, projectionData, projectionWeek, playerStats, rawWeeklyProjections, simSalt, simModel]);
 
   const selectSpyLeague = useCallback(async (league: SleeperLeague) => {
     if (!targetUser) return;

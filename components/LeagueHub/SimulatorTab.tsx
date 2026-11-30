@@ -10,6 +10,19 @@ import { ChartCard, ChartTooltip, ChartLegend, chartGridProps, chartAxisProps, c
 import { CHART_CATEGORICAL } from "../../lib/chartTheme";
 import type { SleeperUser, SimulationTeamRow } from "../../lib/types";
 import { Card } from "../ui/Card";
+import ProjectionSourceToggle from "../shared/ProjectionSourceToggle";
+import { MODEL_HIST_MIN_WEEKS, MODEL_HIST_WEIGHT } from "../../lib/helpers/simulation";
+import type { LineupProjections } from "../../app/hooks/useLineupProjections";
+
+/** One line on where the sim's player strengths come from (stage 13). */
+function simSourceText(source: "consensus" | "model" | undefined, fallbackStarters: number | undefined): string | null {
+  if (source !== "model") return null;
+  const fb = fallbackStarters ?? 0;
+  return "Players from the projection model: each team's week is its starters' points in one simulated NFL week "
+    + "(this week's games with each player's chance to play, later weeks each offense on its own), so teammates and "
+    + `players in one game rise and fall together; ${Math.round(MODEL_HIST_WEIGHT * 100)}% weight on each team's past scores from ${MODEL_HIST_MIN_WEEKS} weeks played.`
+    + (fb > 0 ? ` ${fb} starter${fb === 1 ? "" : "s"} across the league ha${fb === 1 ? "s" : "ve"} no model line and read the consensus.` : "");
+}
 
 interface SimulatorTabProps {
   user: SleeperUser | null;
@@ -18,12 +31,15 @@ interface SimulatorTabProps {
   // rather than passing a no-op — omitting it is what keeps the button from
   // showing a false "✓ Saved" confirmation for a save that never happened.
   onSaveSim?: (leagueId: string, rows: SimulationTeamRow[]) => void;
+  /** The app-wide Consensus | Model choice (stage 13: the sim follows it). Omitted in User Scout. */
+  lineupProjections?: LineupProjections;
 }
 
 function SimulatorTab({
   user,
   loadingLeagueWeeklyMatchups,
   onSaveSim,
+  lineupProjections,
 }: SimulatorTabProps) {
   const { selectedLeague, rosters } = useLeague();
   const { selectedLeagueSimulation } = useValues();
@@ -85,6 +101,14 @@ function SimulatorTab({
                 ? "Offseason mode uses season-long player projections to build optimal lineups, simulate standings, and estimate projected max PF before real schedules exist."
                 : "In-season mode blends real results, current schedule, and Monte Carlo rest-of-season sims for projected standings and playoff odds."}
             </div>
+            {selectedLeagueSimulation.simulationMode === "in_season" && lineupProjections?.enabled && (
+              <div className="mt-2"><ProjectionSourceToggle lp={lineupProjections} compact /></div>
+            )}
+            {simSourceText(selectedLeagueSimulation.projectionSource, selectedLeagueSimulation.modelFallbackStarters) && (
+              <p className="mt-1 text-[11px] text-slate-500">
+                {simSourceText(selectedLeagueSimulation.projectionSource, selectedLeagueSimulation.modelFallbackStarters)}
+              </p>
+            )}
           </div>
           <div className="flex flex-col items-end gap-1.5">
             <div className="text-[11px] text-slate-500">

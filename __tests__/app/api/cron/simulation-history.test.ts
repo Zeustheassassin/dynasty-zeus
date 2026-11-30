@@ -64,8 +64,10 @@ function makeQueryBuilder(table: string) {
   };
 }
 
-const h = vi.hoisted(() => ({ getFcValues: vi.fn(), simulateLeague: vi.fn(), getSeasonLines: vi.fn() }));
+const h = vi.hoisted(() => ({ getFcValues: vi.fn(), simulateLeague: vi.fn(), getSeasonLines: vi.fn(), pickSimModel: vi.fn() }));
 vi.mock("@/lib/server/fcValues", () => ({ getFcValues: h.getFcValues }));
+// Stage 13: the run's projection model (lib/projections/simModelData.ts), read once; the consensus unless a test says.
+vi.mock("@/lib/projections/simModelData", () => ({ pickSimModel: h.pickSimModel }));
 vi.mock("@/lib/server/nflSeasonLines", () => ({ getSeasonLines: h.getSeasonLines }));
 vi.mock("@/lib/helpers/simulation", () => ({ simulateLeague: h.simulateLeague }));
 const fcOk = { data: [], source: "cache", fetchedAt: "2026-09-21T09:00:00.000Z" };
@@ -161,6 +163,8 @@ beforeEach(() => {
   h.simulateLeague.mockReset();
   h.getSeasonLines.mockReset();
   h.getSeasonLines.mockRejectedValue(new Error("nflverse not mocked"));
+  h.pickSimModel.mockReset();
+  h.pickSimModel.mockResolvedValue({ model: null, source: "consensus", reason: "switch rule: consensus" });
   fetchRoutes = [];
   installFetch();
   pacer.rpm = [];
@@ -627,6 +631,51 @@ describe("GET weekly availability projections", () => {
     expect(h.simulateLeague).toHaveBeenCalledWith(expect.objectContaining({
       weeklyProjections: { 13: { te1: 11 }, 14: { wr1: 14 } },
     }));
+  });
+});
+
+describe("GET projection model (prediction model stage 13)", () => {
+  const league = {
+    league_id: "L-1", name: "Dynasty", settings: { taxi_slots: 2, best_ball: 0, playoff_week_start: 15 },
+    roster_positions: ["QB", "RB", "WR", "TE", "FLEX", "SUPER_FLEX", "BN"],
+    scoring_settings: { rec: 1, rec_yd: 0.1, bonus_rec_te: 0.5 },
+  };
+  const setup = () => {
+    fake.links = { rows: [{ sleeper_user_id: "s1" }], error: null };
+    route((u) => u.includes("/user/s1/leagues/"), [league]);
+    route((u) => u.includes("/state/nfl"), { season_type: "regular", week: 13, season: "2026" });
+    route((u) => u.includes("/rosters"), [{ roster_id: 1, owner_id: "owner1", settings: {} }]);
+    h.simulateLeague.mockReturnValue({
+      rows: [{ rosterId: 1, playoffOdds: 0.5, titleOdds: 0.1, expectedWins: 5, avgFinish: 4, finishRange: "3-5" }],
+    });
+  };
+
+  it("uses the model, scored with each league's scoring, once the switch rule passes, and says so", async () => {
+    setup();
+    const view = { week: 13 };
+    const forLeague = vi.fn(() => view);
+    h.pickSimModel.mockResolvedValue({ model: { forLeague }, source: "model", reason: "switch rule: model (900 players with a line)" });
+    const res = await (await loadGET())(makeReq(`Bearer ${SECRET}`));
+    const body = await res.json();
+    expect(h.pickSimModel).toHaveBeenCalledTimes(1);
+    expect(h.pickSimModel.mock.calls[0].slice(1, 3)).toEqual([2026, 13]);
+    expect(forLeague).toHaveBeenCalledWith(league.scoring_settings);
+    expect(h.simulateLeague).toHaveBeenCalledWith(expect.objectContaining({ model: view }));
+    expect(body.projectionSource).toBe("model");
+    expect(body.projectionSourceReason).toMatch(/switch rule: model/);
+  });
+
+  it("keeps the consensus when the rule doesn't pass, and when the model can't be read", async () => {
+    setup();
+    h.pickSimModel.mockResolvedValue({ model: null, source: "consensus", reason: "switch rule: consensus (0 full live weeks)" });
+    let body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
+    expect(h.simulateLeague).toHaveBeenCalledWith(expect.objectContaining({ model: null }));
+    expect(body.projectionSource).toBe("consensus");
+    h.pickSimModel.mockRejectedValue(new Error("db down"));
+    body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
+    expect(body.ok).toBe(true);
+    expect(body.projectionSource).toBe("consensus");
+    expect(body.projectionSourceReason).toBe("model read failed");
   });
 });
 

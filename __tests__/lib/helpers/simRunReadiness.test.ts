@@ -132,4 +132,10 @@ describe("getSimRunWait", () => {
     // Omitted = ready (no mock rookie draft to wait for).
     expect(getSimRunWait(readyInput())).toBeNull();
   });
+
+  it("waits for the projection model's weeks when the sim uses the model (stage 13), checked last", () => {
+    expect(getSimRunWait(readyInput({ modelReady: false }))).toBe("model");
+    expect(getSimRunWait(readyInput({ modelReady: false, rookieBoardReady: false }))).toBe("rookieBoard");
+    expect(getSimRunWait(readyInput({ modelReady: true }))).toBeNull();
+  });
 });

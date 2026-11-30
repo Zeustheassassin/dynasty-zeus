@@ -23,12 +23,13 @@ import { logger } from "../../lib/logger";
 import { selectAll } from "../../lib/supabasePages";
 import { useLocalStorage } from "../../lib/hooks/useLocalStorage";
 import { DEFAULT_SCORING } from "../../lib/helpers/scoring";
-import type { HubRunMeta, WeekGrade } from "../../lib/projections/hubRows";
+import type { HubRunMeta } from "../../lib/projections/hubRows";
 import {
-  coveringRuns, defaultLineupSource, isLineupSource, lastSettleAt, liveChance, modelProjectionRows, modelWeekLines, switchVerdict,
-  type LineupModelDbRow, type LineupSource, type ModelWeek, type RuledOutEntry, type SwitchVerdict,
+  coveringRuns, defaultLineupSource, isLineupSource, lastSettleAt, liveChance, modelProjectionRows, modelWeekLines,
+  type LineupSource, type ModelWeek, type RuledOutEntry, type SwitchVerdict,
 } from "../../lib/projections/lineupModel";
 import { WeekDraws } from "../../lib/projections/lineupSim";
+import { loadSwitchVerdict, readModelRows } from "../../lib/projections/simModelData";
 import { BROWSER_SIMS, RANGES_MODEL } from "../../lib/projections/rangesModel";
 import { useVisibilityPolling } from "./useVisibilityPolling";
 import type { ProjectionRow, SleeperPlayer } from "../../lib/types";
@@ -98,29 +99,11 @@ function readCachedVerdict(season: number): SwitchVerdict | null {
 }
 
 async function loadVerdict(season: number): Promise<SwitchVerdict> {
-  const runs = await selectAll<{ week: number; kind: string }>((from, to) =>
-    supabase.from("projection_model_runs").select("week, kind").eq("season", season).order("week").range(from, to));
-  const liveWeeks = [...new Set(runs.filter((r) => r.kind !== "retro").map((r) => r.week))];
-  const grades = liveWeeks.length === 0 ? [] : await selectAll<WeekGrade>((from, to) =>
-    supabase.from("projection_week_grades").select("week, rows").eq("season", season).in("week", liveWeeks).order("week").range(from, to));
-  const verdict = switchVerdict(season, grades);
+  const verdict = await loadSwitchVerdict(supabase, season);
   try {
     localStorage.setItem(VERDICT_KEY, JSON.stringify({ season, at: Date.now(), verdict }));
   } catch { /* storage full: read again next time */ }
   return verdict;
-}
-
-/** The saves' rows with the chance to play and the calls line (migrations 116 / 114; without them, the line alone). */
-async function readRows(runIds: string[]): Promise<LineupModelDbRow[]> {
-  const base = "run_id, gsis_id, sleeper_id, name, position, team, opponent, game_id, kickoff_at, stats";
-  try {
-    return await selectAll<LineupModelDbRow>((from, to) => supabase.from("projection_model_rows")
-      .select(`${base}, p_play, calls`).in("run_id", runIds).order("run_id").order("gsis_id").range(from, to));
-  } catch (err) {
-    if (!/p_play|calls/.test(String(err instanceof Error ? err.message : err))) throw err;
-    return selectAll<LineupModelDbRow>((from, to) => supabase.from("projection_model_rows")
-      .select(base).in("run_id", runIds).order("run_id").order("gsis_id").range(from, to));
-  }
 }
 
 async function readRuledOut(runIds: string[]): Promise<Map<string, RuledOutEntry[]>> {
@@ -177,7 +160,7 @@ export function useLineupProjections({ season, week, enabled, players, scoring }
         return;
       }
       const ids = live.map((r) => r.id);
-      const [rows, ruledOut] = await Promise.all([readRows(ids), readRuledOut(ids)]);
+      const [rows, ruledOut] = await Promise.all([readModelRows(supabase, ids), readRuledOut(ids)]);
       if (request !== requestRef.current) return;
       const lines = modelWeekLines(season, week, live, rows, ruledOut);
       latestRef.current = latest;
