@@ -7,12 +7,14 @@
 // ============================================================
 import React, { useMemo, useState } from "react";
 import { POS_BADGE } from "../../lib/uiTheme";
-import { pointsFor, type HubPlayer, type PointColumn } from "../../lib/projections/hubRows";
+import { hubRanges, pointsFor, type HubPlayer, type PointColumn } from "../../lib/projections/hubRows";
+import type { PlayerRange } from "../../lib/projections/gameSim";
+import { BROWSER_SIMS, RANGES_MODEL } from "../../lib/projections/rangesModel";
 import type { WeekData } from "../../hooks/useProjectionsHub";
 import PlayerDetail from "./PlayerDetail";
 import type { ShadowCallsApi } from "./ShadowCallControl";
 
-type SortKey = PointColumn | "diff" | "miss" | "name";
+type SortKey = PointColumn | "diff" | "miss" | "name" | "range";
 const POSITIONS = ["ALL", "QB", "RB", "WR", "TE"] as const;
 const PAGE = 100;
 
@@ -26,6 +28,7 @@ interface Column {
 
 const AHEAD: Column[] = [
   { key: "model", label: "Model", title: "The model: + Vegas where a line is posted, the model alone otherwise" },
+  { key: "range", label: "Bust – Boom", title: "The model's range in this scoring, given he plays: 1 game in 5 lands under the bust line, 1 in 5 over the boom line (1,000 simulated games; teammates and opponents move together). Sorts by the boom line.", wide: true },
   { key: "blend", label: "Consensus", title: "The app's consensus (FantasyPros, numberFire, ESPN, RotoWire blended)" },
   { key: "sleeper", label: "RotoWire", title: "RotoWire's projection on Sleeper", wide: true },
   { key: "espn", label: "ESPN", title: "ESPN's projection", wide: true },
@@ -55,11 +58,13 @@ interface Scored {
   /** |model (live, else retro) − actual|. */
   miss: number | null;
   closer: "model" | "consensus" | "tie" | null;
+  /** The model's simulated range in this scoring (weeks ahead). */
+  range: PlayerRange | null;
 }
 
 const SORT_VALUE: Record<Exclude<SortKey, "name">, (r: Scored) => number | null> = {
   model: (r) => r.model, model_alone: () => null, model_retro: (r) => r.retro, blend: (r) => r.blend, sleeper: (r) => r.sleeper,
-  espn: (r) => r.espn, actual: (r) => r.actual, diff: (r) => r.diff, miss: (r) => r.miss,
+  espn: (r) => r.espn, actual: (r) => r.actual, diff: (r) => r.diff, miss: (r) => r.miss, range: (r) => r.range?.p80 ?? null,
 };
 const kickoffLabel = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "");
 
@@ -83,6 +88,9 @@ export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, l
   const [shown, setShown] = useState(PAGE);
   const [open, setOpen] = useState<string | null>(null);
 
+  // Weeks ahead: every game simulated with this scoring (about half a second for a full week, once per week and scoring).
+  const ranges = useMemo(() => (finished ? null : hubRanges(RANGES_MODEL, data.players, scoring, BROWSER_SIMS)), [finished, data.players, scoring]);
+
   const scored = useMemo(() => data.players.map((p): Scored => {
     const model = pointsFor(p, "model", scoring);
     const retro = pointsFor(p, "model_retro", scoring);
@@ -92,12 +100,12 @@ export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, l
     const closer = actual == null || mine == null || blend == null ? null
       : Math.abs(mine - actual) < Math.abs(blend - actual) ? "model" : Math.abs(mine - actual) > Math.abs(blend - actual) ? "consensus" : "tie";
     return {
-      p, model, retro, blend, actual, closer,
+      p, model, retro, blend, actual, closer, range: ranges?.get(p.sleeperId) ?? null,
       sleeper: pointsFor(p, "sleeper", scoring), espn: pointsFor(p, "espn", scoring),
       diff: model != null && blend != null ? Math.round((model - blend) * 10) / 10 : null,
       miss: actual != null && mine != null ? Math.abs(mine - actual) : null,
     };
-  }), [data.players, scoring]);
+  }), [data.players, scoring, ranges]);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -189,6 +197,14 @@ export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, l
                           </td>
                         );
                       }
+                      if (c.key === "range") {
+                        return (
+                          <td key={c.key} className="text-right px-2 py-1.5 text-xs tabular-nums text-slate-400 whitespace-nowrap hidden md:table-cell"
+                            title={r.range ? `Median ${r.range.p50.toFixed(1)} · spike (${r.range.spikeLine.toFixed(1)}+) ${Math.round(r.range.spike * 100)}%${r.range.dud != null && r.range.dudLine != null ? ` · dud (under ${r.range.dudLine.toFixed(1)}) ${Math.round(r.range.dud * 100)}%` : ""}` : undefined}>
+                            {r.range ? `${r.range.p20.toFixed(1)} – ${r.range.p80.toFixed(1)}` : "–"}
+                          </td>
+                        );
+                      }
                       const v = SORT_VALUE[c.key as Exclude<SortKey, "name">](r);
                       const tone = c.key === "model" ? "text-sky-300 font-semibold" : c.key === "actual" ? "text-white font-semibold"
                         : c.key === "diff" ? (v == null ? "" : v >= 2 ? "text-emerald-400" : v <= -2 ? "text-red-400" : "text-slate-400") : "text-slate-300";
@@ -202,7 +218,7 @@ export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, l
                   {isOpen && (
                     <tr>
                       <td colSpan={columns.length + 2} className="p-0">
-                        <PlayerDetail player={r.p} week={data.week} scoring={scoring} loadReasons={loadReasons} shadows={finished ? undefined : shadows} />
+                        <PlayerDetail player={r.p} week={data.week} scoring={scoring} loadReasons={loadReasons} shadows={finished ? undefined : shadows} range={r.range} />
                       </td>
                     </tr>
                   )}

@@ -53,6 +53,7 @@ import { loadContextSources, loadEspnIds, loadInjuryReport, loadModelInputs, typ
 import { INACTIVES_FROM_MS, readInactives, type Inactives } from "../../../../lib/projections/inactives";
 import type { AvailabilityModel } from "../../../../lib/projections/availability";
 import availabilityJson from "../../../../lib/projections/models/availability.json";
+import { RANGES_MODEL } from "../../../../lib/projections/rangesModel";
 import { loadShadowCalls, type LoadedShadowCalls } from "../../../../lib/server/shadowCalls";
 import { modelDataSeasons } from "../../../../lib/nflverse/ingest";
 import { planSnapshotRun, upcomingKickoffs } from "../../../../lib/projections/sourceRows";
@@ -123,13 +124,21 @@ interface RunRecord {
 }
 
 /** `withCalls`: the run has a call (migration 114 is there), so every row carries the calls column. `withAvailability`:
- *  migration 116's p_play / availability columns are there. */
-const rowRecord = (runId: string, p: ModelPlayerRow, withCalls: boolean, withAvailability: boolean) => ({
+ *  migration 116's p_play / availability columns are there. `withRange`: migration 117's range column is. */
+const rowRecord = (runId: string, p: ModelPlayerRow, withCalls: boolean, withAvailability: boolean, withRange: boolean) => ({
   run_id: runId, gsis_id: p.gsis, sleeper_id: p.sleeperId, name: p.name, position: p.pos, team: p.team, opponent: p.opponent,
   game_id: p.gameId, kickoff_at: p.kickoffAt, tier: p.tier, fpts: p.fpts, stats: p.stats, stats_alone: p.statsAlone,
   vegas: p.vegas, pff_behind: p.pffBehind, ...(withCalls ? { calls: p.calls } : {}),
   ...(withAvailability ? { p_play: p.pPlay, availability: p.availability } : {}),
+  ...(withRange ? { range: p.range } : {}),
 });
+
+/** Migration 117 applied: projection_model_rows has range (checked once per run, like the availability columns). */
+let rangeColumn: Promise<boolean> | null = null;
+const hasRangeColumn = (db: Admin) => (rangeColumn ??= (async () => {
+  const { error } = await db.from("projection_model_rows").select("range").limit(1);
+  return !error;
+})());
 
 /** Migration 116 applied: projection_model_rows has p_play (checked once per run: GET clears it, a warm instance
  *  sees the migration as soon as it's applied). */
@@ -143,6 +152,7 @@ const hasAvailabilityColumns = (db: Admin) => (availabilityColumns ??= (async ()
 async function insertRun(db: Admin, run: RunRecord, players: readonly ModelPlayerRow[]): Promise<{ saved: boolean; rows: number }> {
   const withCalls = players.some((p) => p.calls);
   const withAvailability = players.some((p) => p.availability) && await hasAvailabilityColumns(db);
+  const withRange = players.some((p) => p.range) && await hasRangeColumn(db);
   const { data, error } = await db
     .from("projection_model_runs")
     .upsert({ ...run, model: MODEL_INFO }, { onConflict: "season,week,label", ignoreDuplicates: true })
@@ -152,7 +162,7 @@ async function insertRun(db: Admin, run: RunRecord, players: readonly ModelPlaye
   if (!id) return { saved: false, rows: 0 };
   let written = 0;
   for (let i = 0; i < players.length; i += INSERT_BATCH) {
-    const { error: rowErr } = await db.from("projection_model_rows").insert(players.slice(i, i + INSERT_BATCH).map((p) => rowRecord(id, p, withCalls, withAvailability)));
+    const { error: rowErr } = await db.from("projection_model_rows").insert(players.slice(i, i + INSERT_BATCH).map((p) => rowRecord(id, p, withCalls, withAvailability, withRange)));
     if (rowErr) {
       log.error("projection_model_rows insert failed", { label: run.label, batchStart: i, err: rowErr.message });
       continue;
@@ -217,7 +227,7 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
   });
   // The team layer again with the QB who suits up (a backup's own profile when the starter is out).
   const { ctx, changed: qbStarters } = withLiveStarters(base, live.toProject);
-  const projection = projectWeek(ctx, live.toProject, { reasons: true, shadows: shadows.calls, availability: live.availability });
+  const projection = projectWeek(ctx, live.toProject, { reasons: true, shadows: shadows.calls, availability: live.availability, ranges: RANGES_MODEL });
 
   // A slow run never saves a line for a game that has kicked off. ESPN's kickoff (flexed games included).
   const cutoff = Date.now();
@@ -289,7 +299,7 @@ async function runRetro(db: Admin, season: number, games: readonly GameScoreRow[
   for (const week of ready) {
     if (Date.now() - started > RUN_BUDGET_MS) break;
     if (!weekFullyLoaded(inputs, week)) { notLoaded.push(week); continue; }
-    const projection = projectWeek(ctx, retroTeamGames(ctx, week), { reasons: false });
+    const projection = projectWeek(ctx, retroTeamGames(ctx, week), { reasons: false, ranges: RANGES_MODEL });
     const result = await insertRun(db, {
       season, week, label: "retro", kind: "retro", window_kickoff_at: null,
       inputs: { teamGames: projection.teams.length, players: projection.players.length, pffRead: share(week), vegasTeams: projection.teams.filter((t) => t.vegas).length },
@@ -383,6 +393,7 @@ export async function GET(req: NextRequest): Promise<Response> {
 
   const started = Date.now();
   availabilityColumns = null;
+  rangeColumn = null;
   const { current: season } = modelDataSeasons(new Date(started));
   const summary: Record<string, unknown> = { season };
 

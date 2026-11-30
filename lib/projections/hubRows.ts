@@ -18,6 +18,7 @@ import { computeLeagueFpts } from "../helpers/scoring";
 import { blendSourceProjections, type ProjSourceId } from "./blend";
 import { buildReportCard, isReportPosition, type GradedSource, type ReportCard, type ReportPosition } from "./reportCard";
 import { GRADED_SOURCES, toGradeRows, type CompactGradeRow } from "./weekFinals";
+import { weekRanges, weekRowKey, type PlayerRange, type RangesModel, type WeekSimRow } from "./gameSim";
 
 export const LINE_SOURCES = ["model", "model_alone", "model_retro", "sleeper", "espn", "fantasypros", "numberfire", "actual"] as const;
 export type LineSource = (typeof LINE_SOURCES)[number];
@@ -37,6 +38,8 @@ export interface HubPlayer {
   pos: ReportPosition;
   team: string | null;
   opponent: string | null;
+  /** The model's game id (what the simulation groups the two offenses by; null: the model doesn't have him). */
+  gameId: string | null;
   kickoffAt: string | null;
   /** The model's depth tier (1 starter … 0 off the chart), when the model has him. */
   tier: number | null;
@@ -80,6 +83,7 @@ export interface ModelHubRow {
   position: string;
   team: string;
   opponent: string | null;
+  game_id?: string | null;
   kickoff_at: string | null;
   tier: number | null;
   stats: Record<string, number>;
@@ -109,7 +113,7 @@ function playerFor(out: Map<string, HubPlayer>, id: string, base: { name: string
   if (!isReportPosition(base.position)) return null;
   const g = base.team ? games.get(base.team) : undefined;
   p = {
-    sleeperId: id, gsis: null, name: base.name ?? id, pos: base.position, team: base.team, opponent: g?.opponent ?? null,
+    sleeperId: id, gsis: null, name: base.name ?? id, pos: base.position, team: base.team, opponent: g?.opponent ?? null, gameId: null,
     kickoffAt: g?.kickoffAt ?? null, tier: null, vegas: null, pffBehind: false, pPlay: null, lines: {},
   };
   out.set(id, p);
@@ -132,7 +136,7 @@ export function upcomingPlayers(
     const p = playerFor(out, id, r, games);
     if (!p) continue;
     Object.assign(p, {
-      gsis: r.gsis_id, opponent: r.opponent ?? p.opponent, kickoffAt: r.kickoff_at ?? p.kickoffAt, tier: r.tier, vegas: r.vegas, pffBehind: r.pff_behind,
+      gsis: r.gsis_id, team: r.team ?? p.team, gameId: r.game_id ?? null, opponent: r.opponent ?? p.opponent, kickoffAt: r.kickoff_at ?? p.kickoffAt, tier: r.tier, vegas: r.vegas, pffBehind: r.pff_behind,
       pPlay: r.p_play ?? null,
     });
     p.lines.model = { stats: r.stats, fpts: null };
@@ -184,6 +188,30 @@ export function blendStats(p: HubPlayer, scoring: Record<string, number>): Recor
   const perSource: Partial<Record<ProjSourceId, { stats: Record<string, number>; fpts: number | null }>> = {};
   for (const s of ["sleeper", "espn", "fantasypros", "numberfire"] as const) if (p.lines[s]) perSource[s] = p.lines[s]!;
   return blendSourceProjections(perSource, p.pos, scoring)?.stats ?? null;
+}
+
+// ── Ranges ───────────────────────────────────────────────────
+
+/**
+ * Each player's simulated range with the league's scoring (stage 10, gameSim.ts): the week's model lines simulated
+ * game by game (both offenses together), sleeperId → bust / median / boom lines and spike / dud odds given he plays.
+ * Players the model has no line or game for are left out.
+ */
+export function hubRanges(model: RangesModel, players: readonly HubPlayer[], scoring: Record<string, number>, sims: number): Map<string, PlayerRange> {
+  const rows: WeekSimRow[] = [];
+  const idOf = new Map<string, string>();
+  for (const p of players) {
+    const line = p.lines.model;
+    if (!line || !p.gsis || !p.gameId || !p.team) continue;
+    rows.push({ id: p.gsis, gameId: p.gameId, team: p.team, pos: p.pos, stats: line.stats, pPlay: p.pPlay ?? 1 });
+    idOf.set(weekRowKey(p.gameId, p.gsis), p.sleeperId);
+  }
+  const out = new Map<string, PlayerRange>();
+  for (const [key, r] of weekRanges(model, rows, scoring, { sims })) {
+    const id = idOf.get(key);
+    if (id) out.set(id, r.range);
+  }
+  return out;
 }
 
 // ── Accuracy ─────────────────────────────────────────────────

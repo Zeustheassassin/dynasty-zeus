@@ -15,6 +15,7 @@ import {
   type DirectoryPlayer, type ModelInputs,
 } from "@/lib/projections/modelRun";
 import { AVAILABILITY_MODEL } from "@/lib/projections/availabilityModel";
+import { RANGES_MODEL } from "@/lib/projections/rangesModel";
 import { postInactivesProbability } from "@/lib/projections/availability";
 
 const MODELS = path.resolve(__dirname, "../../../lib/projections/models");
@@ -340,6 +341,23 @@ describe("projectWeek", () => {
     const week = projectWeek(ctx, retroTeamGames(ctx, 2), { reasons: false });
     expect(week.players).toHaveLength(12);
     expect(new Set(week.players.map((p) => p.gameId))).toEqual(new Set(["2026_02_KC_LV"]));
+  });
+
+  it("with the ranges model (stage 10): every row gets a range around its line, the same every run; without it, none", () => {
+    expect(projectWeek(ctx, live.toProject, { reasons: false }).players.every((p) => p.range === null)).toBe(true);
+    const week = projectWeek(ctx, live.toProject, { reasons: false, ranges: RANGES_MODEL, sims: 800 });
+    for (const p of week.players) {
+      expect(p.range).not.toBeNull();
+      expect(p.range!.p20).toBeLessThanOrEqual(p.range!.p50);
+      expect(p.range!.p50).toBeLessThanOrEqual(p.range!.p80);
+      // The range sits around the line (DEFAULT_SCORING pays no yardage bonus, so the average is the line's points).
+      expect(Math.abs(p.range!.mean - p.fpts)).toBeLessThan(0.6);
+      expect(p.fpts).toBeCloseTo(computeLeagueFpts(p.stats, DEFAULT_SCORING, p.pos), 1);
+    }
+    const again = projectWeek(ctx, live.toProject, { reasons: false, ranges: RANGES_MODEL, sims: 800 });
+    expect(again.players.map((p) => p.range)).toEqual(week.players.map((p) => p.range));
+    const qb = week.players.find((p) => p.gsis === "KC-QB")!;
+    expect(qb.range!.p80 - qb.range!.p20).toBeGreaterThan(5);
   });
 });
 

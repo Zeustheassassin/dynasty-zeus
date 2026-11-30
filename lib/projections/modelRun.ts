@@ -33,6 +33,11 @@
 //                   the WRs they cover, never in the model's own; the
 //                   reasons when asked (stage 8: the weather, the starting
 //                   QB's profile and the play-caller, with what each adds)
+//                   With the ranges model (stage 10, gameSim.ts): every game
+//                   simulated, each row's bust / median / boom lines and
+//                   spike / dud odds (relative to his own projection;
+//                   DEFAULT_SCORING, given he plays), and
+//                   the yardage-bonus chances added to his stat line
 // retroTeamGames    a played week the way the backtest projects it: who
 //                   played suits up, from the games before it only
 // ============================================================
@@ -58,6 +63,7 @@ import {
   type AvailabilityInput, type AvailabilityModel,
 } from "./availability";
 import { projectWithAvailability, type AvailabilityFlip, type AvailabilityGame, type MixedProjection } from "./availabilityMix";
+import { DEFAULT_SIMS, weekRanges, weekRowKey, type PlayerRange, type RangesModel } from "./gameSim";
 
 // ── Inputs ───────────────────────────────────────────────────
 
@@ -529,6 +535,8 @@ export interface ModelPlayerRow {
   pPlay: number;
   /** What the chance read (null without the availability model). */
   availability: RowAvailability | null;
+  /** Stage 10: his simulated range in DEFAULT_SCORING points, given he plays (null without the ranges model). */
+  range: PlayerRange | null;
 }
 
 /** The availability inputs saved with a row (projection_model_rows.availability, migration 116). */
@@ -619,7 +627,7 @@ export interface WeekProjection {
  *  `availability` (stage 9, liveTeamGames): each line given he plays, mixed over who else might sit, with his chance. */
 export function projectWeek(
   ctx: ModelContext, toProject: readonly TeamGameToProject[],
-  opts: { reasons: boolean; shadows?: ReadonlyMap<string, ShadowCall>; availability?: LiveWeek["availability"] }
+  opts: { reasons: boolean; shadows?: ReadonlyMap<string, ShadowCall>; availability?: LiveWeek["availability"]; ranges?: RangesModel | null; sims?: number }
 ): WeekProjection {
   const usesVegas = (gameId: string, team: string) => ctx.team.vegas.get(teamGameKey(gameId, team))?.variant === "vegas";
   const volumeFor = (gameId: string, team: string) =>
@@ -715,8 +723,10 @@ export function projectWeek(
       calls: c && call ? { shadow: { cornerId: call.cornerId, name: call.name }, fpts: round2(computeLeagueFpts(c.stats, DEFAULT_SCORING, c.pos)), stats: roundStats(c.stats) } : null,
       pPlay: Math.round((opts.availability?.players.get(p.id)?.p ?? 1) * 1000) / 1000,
       availability: rowAvailability(opts.availability?.players.get(p.id)),
+      range: null,
     };
   });
+  if (opts.ranges) addRanges(opts.ranges, players, opts.sims ?? DEFAULT_SIMS);
 
   const teams: TeamRunSummary[] = toProject.map((g) => {
     const key = teamGameKey(g.gameId, g.team);
@@ -737,6 +747,19 @@ export function projectWeek(
     };
   });
   return { players, teams };
+}
+
+/** Simulates every game of the rows (gameSim.ts): each row's range, and the yardage-bonus chances into his stat line
+ *  (keys DEFAULT_SCORING doesn't pay, so `fpts` stays; a league that pays them scores them). Reads the saved (rounded)
+ *  lines, so the hub's re-run from the saved rows starts from the same numbers. */
+export function addRanges(model: RangesModel, players: ModelPlayerRow[], sims: number): void {
+  const ranges = weekRanges(model, players.map((p) => ({ id: p.gsis, gameId: p.gameId, team: p.team, pos: p.pos, stats: p.stats, pPlay: p.pPlay })), DEFAULT_SCORING, { sims });
+  for (const p of players) {
+    const r = ranges.get(weekRowKey(p.gameId, p.gsis));
+    if (!r) continue;
+    p.range = r.range;
+    if (Object.keys(r.bonus).length) p.stats = { ...p.stats, ...r.bonus };
+  }
 }
 
 /** "Who else might sit" lines: the flips that moved his line most (chance × change in points). */

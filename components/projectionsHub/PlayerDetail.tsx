@@ -4,10 +4,12 @@
 // the model alone, the after-the-games retro, RotoWire, ESPN, the app's
 // consensus and the real line, then the model's reasons (its latest live
 // save that had him), and for a WR in a week ahead, the CB shadow call
-// (stage 7).
+// (stage 7). Weeks ahead: his simulated range in the league's scoring
+// (stage 10).
 // ============================================================
 import { useEffect, useState } from "react";
 import { blendStats, type HubPlayer, type LineSource } from "../../lib/projections/hubRows";
+import { DUD_MIN_PROJECTION, type PlayerRange } from "../../lib/projections/gameSim";
 import ShadowCallControl, { type ShadowCallsApi } from "./ShadowCallControl";
 
 const STAT_ROWS: Array<{ key: string; label: string }> = [
@@ -35,9 +37,11 @@ interface PlayerDetailProps {
   loadReasons: (week: number, sleeperId: string) => Promise<{ reasons: string[]; takenAt: string } | null>;
   /** The week's CB shadow calls (weeks ahead only). */
   shadows?: ShadowCallsApi;
+  /** His simulated range in this scoring (weeks ahead; null: the model has no line for him). */
+  range?: PlayerRange | null;
 }
 
-export default function PlayerDetail({ player, week, scoring, loadReasons, shadows }: PlayerDetailProps) {
+export default function PlayerDetail({ player, week, scoring, loadReasons, shadows, range }: PlayerDetailProps) {
   const [reasons, setReasons] = useState<{ reasons: string[]; takenAt: string } | null | "loading">("loading");
 
   useEffect(() => {
@@ -79,6 +83,21 @@ export default function PlayerDetail({ player, week, scoring, loadReasons, shado
         </div>
       ) : (
         <p className="text-xs text-slate-500">No stat lines saved for him this week.</p>
+      )}
+
+      {range && (
+        <div className="text-xs text-slate-300">
+          <span className="font-semibold text-slate-400">Range, given he plays: </span>
+          bust <span className="tabular-nums text-rose-300">{range.p20.toFixed(1)}</span> · median <span className="tabular-nums text-white">{range.p50.toFixed(1)}</span> ·
+          boom <span className="tabular-nums text-emerald-300">{range.p80.toFixed(1)}</span> · average <span className="tabular-nums text-sky-300">{range.mean.toFixed(1)}</span>
+          <span className="text-slate-500"> · </span>spike ({range.spikeLine.toFixed(1)}+) <span className="tabular-nums">{Math.round(range.spike * 100)}%</span> ·{" "}
+          {range.dud != null && range.dudLine != null
+            ? <>dud (under {range.dudLine.toFixed(1)}) <span className="tabular-nums">{Math.round(range.dud * 100)}%</span></>
+            : <span className="text-slate-500">dud not rated (projected under {DUD_MIN_PROJECTION})</span>}
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            From 1,000 simulated games in this scoring: 1 game in 5 lands under the bust line and 1 in 5 over the boom line. A spike is 1.5× his projection or more (at least 15 points); a dud is under half of it. Teammates and opponents move together (a shootout lifts both pass games), and who else might sit is drawn too.
+          </p>
+        </div>
       )}
 
       {shadows && <ShadowCallControl player={player} shadows={shadows} />}

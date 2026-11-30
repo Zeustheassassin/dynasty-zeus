@@ -3,8 +3,9 @@
 
 import { describe, it, expect } from "vitest";
 import { DEFAULT_SCORING } from "@/lib/helpers/scoring";
+import { RANGES_MODEL } from "@/lib/projections/rangesModel";
 import {
-  accuracyCard, finishedPlayers, latestOutsideSnapshot, liveGradedWeeks, liveRunsToRead, pointsFor, sourcesInAllWeeks, upcomingPlayers,
+  accuracyCard, finishedPlayers, hubRanges, latestOutsideSnapshot, liveGradedWeeks, liveRunsToRead, pointsFor, sourcesInAllWeeks, upcomingPlayers,
   type HubRunMeta, type ModelHubRow, type SourceHubRow, type WeekGrade,
 } from "@/lib/projections/hubRows";
 
@@ -76,6 +77,31 @@ describe("upcomingPlayers", () => {
     // RotoWire 10.5 (weight 0.15) and FantasyPros 12 × 1 (0.35).
     expect(pointsFor(one, "blend", DEFAULT_SCORING)).toBeCloseTo((10.5 * 0.15 + 12 * 0.35) / 0.5, 1);
     expect(pointsFor(one, "espn", DEFAULT_SCORING)).toBeNull();
+  });
+});
+
+describe("hubRanges (stage 10)", () => {
+  it("simulates the model's lines game by game with the league's scoring; a player without a model game has none", () => {
+    const line = { rec_tgt: 9, rec: 6, rec_yd: 80, rec_td: 0.5 };
+    const qb = { pass_att: 34, pass_cmp: 22, pass_yd: 240, pass_td: 1.6, pass_int: 0.7, rush_att: 3, rush_yd: 12 };
+    const rows = [
+      mrow("b", "1", "KC", 6, { game_id: "2026_14_LV_KC", stats: line }),
+      mrow("b", "2", "LV", 6, { game_id: "2026_14_LV_KC", stats: line, p_play: 0.6 }),
+      mrow("b", "3", "KC", 6, { game_id: "2026_14_LV_KC", position: "QB", stats: qb }),
+      mrow("b", "4", "LV", 6, { game_id: "2026_14_LV_KC", position: "QB", stats: qb }),
+      mrow("b", "5", "KC", 6, { stats: line }),
+    ];
+    const players = upcomingPlayers(runs.filter((r) => r.id === "b"), rows, [{ source: "sleeper", sleeper_id: "77", name: "Outside Only", position: "WR", team: "KC", fpts: 9, stats: { rec: 4 } }], games);
+    expect(players.find((p) => p.sleeperId === "1")!.gameId).toBe("2026_14_LV_KC");
+    const ranges = hubRanges(RANGES_MODEL, players, DEFAULT_SCORING, 600);
+    expect([...ranges.keys()].sort()).toEqual(["1", "2", "3", "4"]);
+    const r = ranges.get("1")!;
+    expect(r.p20).toBeLessThan(r.p80);
+    expect(r.mean).toBeCloseTo(6 + 8 + 3, 0);
+    // Half-PPR scores the same draws lower.
+    expect(hubRanges(RANGES_MODEL, players, { ...DEFAULT_SCORING, rec: 0.5 }, 600).get("1")!.mean).toBeCloseTo(r.mean - 3, 0);
+    // Given he plays: a 60% chance doesn't cut his range.
+    expect(ranges.get("2")!.mean).toBeGreaterThan(15);
   });
 });
 
