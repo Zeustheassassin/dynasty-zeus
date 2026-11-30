@@ -3,11 +3,12 @@
 // on this season, which it has never seen (stage 5 of the 2026-11-29
 // prediction-model plan).
 // ============================================================
-//   npx jiti scripts/model/player-layer-live.ts [season=2026] [--explain=8]
+//   npx jiti scripts/model/player-layer-live.ts [season=2026] [--explain=8] [--core-too]
 //
-// Reads nfl_player_games, nfl_team_games, nfl_games and nfl_depth_charts for
-// the season and the one before from Supabase, read-only (history.ts
-// queryJson). The team layer (teamLayer.json) gives each offense's volume,
+// Reads nfl_player_games, nfl_team_games, nfl_games, nfl_depth_charts and
+// nfl_pff_player_games for the season and the one before from Supabase,
+// read-only (history.ts queryJson); PFF games the cron hasn't read yet come
+// from the offline download (.model-data/pff) when it has them. The team layer (teamLayer.json) gives each offense's volume,
 // alone and + Vegas; every played week is projected for the players who
 // suited up, from their earlier games only, and written to
 // .model-data/backtest/player-layer-<season>.json (the shape backtest.ts
@@ -29,12 +30,15 @@ import {
   buildObservations, depthTierIndex, explainProjection, missingTeammates, playedTeamGames, projectPlayers, startingQbs,
   teamGameKey, tierFor, tierKey, type PlayerLayerModel, type PlayerProjection, type TeamGameToProject, type TeamVolume,
 } from "../../lib/projections/playerLayer";
+import { PFF_ROLE_REPORTS, pffRoleIndex, pffTeamKey, type PffRoleIndex, type PffRoleRow } from "../../lib/projections/pffRoles";
 import { projectTeamGames, type TeamLayerModel, type TeamProjection } from "../../lib/projections/teamLayer";
-import { BACKTEST_DIR, dbUrl, playerLayerFile, queryJson, writeJson, type PlayerLayerSeasonFile } from "./history";
+import { BACKTEST_DIR, dbUrl, loadPffRoleRows, playerLayerFile, queryJson, writeJson, type PlayerLayerSeasonFile } from "./history";
 
 const args = process.argv.slice(2);
 const [season = 2026] = args.filter((a) => /^\d{4}$/.test(a)).map(Number);
 const EXPLAIN = Number(args.find((a) => a.startsWith("--explain="))?.slice("--explain=".length) ?? 8);
+/** Also write + Vegas with the core split (no share regression), graded by report-card.ts as "M + V, core split". */
+const CORE_TOO = args.includes("--core-too");
 const MODELS = path.resolve(__dirname, "../../lib/projections/models");
 
 const volumeOf = (p: TeamProjection | undefined): TeamVolume | null => {
@@ -46,6 +50,26 @@ const volumeOf = (p: TeamProjection | undefined): TeamVolume | null => {
 
 interface InjuryRow { week: number; gsis_id: string; team: string | null; report_status: string | null }
 
+interface PffDbRow { season: number; week: number; team: string | null; gsis_id: string | null; report: string; position: string | null; stats: Record<string, number> }
+
+/**
+ * PFF roles for the seasons: nfl_pff_player_games where the nfl-data cron has read the game, the offline download
+ * (fetch-pff-history.ts) for team-weeks it hasn't reached yet (it reads the newest games first, so last season
+ * comes last).
+ */
+function livePffRoles(url: string, seasons: readonly number[]): PffRoleIndex & { fromDb: number } {
+  const list = seasons.join(", ");
+  const reports = PFF_ROLE_REPORTS.map((r) => `'${r}'`).join(", ");
+  const dbRows = queryJson<PffDbRow>(url, `select json_agg(p) from (select season, week, team, gsis_id, report, position, stats from nfl_pff_player_games where season in (${list}) and report in (${reports})) p`);
+  const rows: PffRoleRow[] = dbRows.map((r) => ({ season: r.season, week: r.week, team: r.team, gsis: r.gsis_id, report: r.report, position: r.position, stats: r.stats }));
+  const covered = new Set(rows.filter((r) => r.team).map((r) => pffTeamKey(r.season, r.week, r.team!)));
+  const fromDb = covered.size;
+  const ids = queryJson<{ gsis_id: string; pff_id: number }>(url, `select json_agg(i) from (select gsis_id, pff_id from nfl_player_ids where pff_id is not null) i`);
+  const byPff = new Map(ids.map((i) => [i.pff_id, i.gsis_id]));
+  for (const s of seasons) for (const r of loadPffRoleRows(s, byPff)) if (r.team && !covered.has(pffTeamKey(r.season, r.week, r.team))) rows.push(r);
+  return { ...pffRoleIndex(rows), fromDb };
+}
+
 async function main() {
   const t0 = Date.now();
   const teamModel = JSON.parse(fs.readFileSync(path.join(MODELS, "teamLayer.json"), "utf8")) as TeamLayerModel;
@@ -56,9 +80,10 @@ async function main() {
   const games = queryJson<GameRow>(url, `select json_agg(g) from (select * from nfl_games where season in (${seasons})) g`);
   const teamRows = queryJson<TeamGameRow>(url, `select json_agg(t) from (select game_id, team, season, week, opponent, is_home, points_for, points_against, box, pbp from nfl_team_games where season in (${seasons})) t`);
   const charts = queryJson<DepthChartRow>(url, `select json_agg(c) from (select season, week, team, taken_at, chart from nfl_depth_charts where season in (${seasons})) c`);
-  console.log(`${rows.length} player-games, ${games.length} games, ${charts.length} depth charts (${seasons}) · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  const pff = livePffRoles(url, [season - 1, season]);
+  console.log(`${rows.length} player-games, ${games.length} games, ${charts.length} depth charts (${seasons}); PFF ${pff.teams.size} team-games (${pff.fromDb} from Supabase, the rest from .model-data/pff) · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
-  const obs = buildObservations({ rows, charts, games });
+  const obs = buildObservations({ rows, charts, games, pff });
   const sleeperOf = new Map<string, string>();
   const nameOf = new Map<string, string>();
   const nflversePos = new Map<string, string>();
@@ -76,16 +101,25 @@ async function main() {
   // Played weeks → the season file.
   const played = playedTeamGames(obs, inSeason);
   const file: PlayerLayerSeasonFile = { builtAt: new Date().toISOString(), season, trainedOn: model.trainedOn, variants: { alone: {}, vegas: {} } };
-  for (const variant of ["alone", "vegas"] as const) {
-    const lines = projectPlayers(model, obs, played, (gameId, t) => volumeOf(team[variant].get(teamGameKey(gameId, t))));
+  const { shareFit: _drop, ...coreModel } = model;
+  const runs = [
+    { variant: "alone" as const, m: model, vegas: "alone" as const }, { variant: "vegas" as const, m: model, vegas: "vegas" as const },
+    ...(CORE_TOO && model.shareFit ? [{ variant: "vegas_core" as const, m: coreModel as PlayerLayerModel, vegas: "vegas" as const }] : []),
+  ];
+  let behind = 0;
+  for (const run of runs) {
+    const lines = projectPlayers(run.m, obs, played, (gameId, t) => volumeOf(team[run.vegas].get(teamGameKey(gameId, t))));
+    const byWeek = (file.variants[run.variant] ??= {});
     for (const l of lines) {
+      if (run.variant === "vegas" && l.pffBehind && l.pos !== "QB") behind++;
       const id = sleeperOf.get(l.id);
-      if (id) (file.variants[variant][String(l.week)] ??= {})[id] = l.stats;
+      if (id) (byWeek[String(l.week)] ??= {})[id] = l.stats;
     }
   }
   writeJson(playerLayerFile(season), file);
   const weeks = Object.keys(file.variants.vegas).map(Number).sort((a, b) => a - b);
-  console.log(`Projected ${played.length} played team-games (weeks ${weeks[0]}–${weeks[weeks.length - 1]}) → ${path.relative(process.cwd(), playerLayerFile(season))}`);
+  console.log(`Projected ${played.length} played team-games (weeks ${weeks[0]}–${weeks[weeks.length - 1]}) → ${path.relative(process.cwd(), playerLayerFile(season))}` +
+    (model.shareFit?.tgt ? ` · ${behind} receiver-games split the core way (PFF behind on the offense's recent games)` : ""));
 
   // The next week.
   const ahead = games.filter((g) => g.season === season && !teamRows.some((t) => t.game_id === g.game_id));

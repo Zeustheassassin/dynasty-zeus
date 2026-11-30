@@ -1,7 +1,8 @@
 // ============================================================
 // Offline history for the projection model's fits and backtests: readers
-// for .model-data (git-ignored; written by fetch-nfl-history.ts and
-// fetch-rotowire-history.ts) and the rolling folds every backtest uses.
+// for .model-data (git-ignored; written by fetch-nfl-history.ts,
+// fetch-pff-history.ts and fetch-rotowire-history.ts) and the rolling folds
+// every backtest uses.
 // ============================================================
 
 import fs from "node:fs";
@@ -9,6 +10,8 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import type { DepthChartRow, PlayerGameRow, PlayerIdRow, GameRow, TeamGameRow } from "../../lib/nflverse/ingest";
 import { isReportPosition, type PoolDepth, type ReportPosition } from "../../lib/projections/reportCard";
+import { PFF_ROLE_REPORTS, type PffRoleRow } from "../../lib/projections/pffRoles";
+import type { PffPlayerGameRow } from "../../lib/pff/nflGameRows";
 
 export const MODEL_DATA = path.resolve(__dirname, "../../.model-data");
 export const NFLVERSE_DIR = path.join(MODEL_DATA, "nflverse");
@@ -24,6 +27,46 @@ function nflverseFile<T>(season: number, name: string): T[] {
   const file = path.join(NFLVERSE_DIR, String(season), `${name}.json`);
   if (!fs.existsSync(file)) throw new Error(`${file} missing: run npx jiti scripts/model/fetch-nfl-history.ts ${season} ${season}`);
   return readJson<T[]>(file);
+}
+
+// ── PFF (fetch-pff-history.ts) ───────────────────────────────
+
+export const PFF_DIR = path.join(MODEL_DATA, "pff");
+
+/** One saved game (.model-data/pff/<season>/<week>-<pffGameId>.json). */
+export interface PffHistoryGame {
+  pffGameId: number;
+  season: number;
+  week: number;
+  start: string | null;
+  awayTeam: string | null;
+  homeTeam: string | null;
+  reports: Partial<Record<string, PffPlayerGameRow[]>>;
+  errors?: Record<string, string>;
+}
+
+/** PFF player id → gsis id, from the nflverse rosters of the given seasons (first seen wins). */
+export function pffIdIndex(seasons: readonly number[]): Map<number, string> {
+  const out = new Map<number, string>();
+  for (const s of seasons) for (const p of loadPlayerIds(s)) if (p.pff_id != null && !out.has(p.pff_id)) out.set(p.pff_id, p.gsis_id);
+  return out;
+}
+
+/** One season's PFF offense + receiving rows (what pffRoleIndex reads); [] when the season wasn't downloaded. */
+export function loadPffRoleRows(season: number, byPff: ReadonlyMap<number, string>): PffRoleRow[] {
+  const dir = path.join(PFF_DIR, String(season));
+  if (!fs.existsSync(dir)) return [];
+  const out: PffRoleRow[] = [];
+  for (const f of fs.readdirSync(dir)) {
+    if (!f.endsWith(".json")) continue;
+    const g = readJson<PffHistoryGame>(path.join(dir, f));
+    for (const report of PFF_ROLE_REPORTS) {
+      for (const r of g.reports[report] ?? []) {
+        out.push({ season: g.season, week: g.week, team: r.team, gsis: byPff.get(r.playerId) ?? null, report, position: r.position, stats: r.stats });
+      }
+    }
+  }
+  return out;
 }
 
 export const loadPlayerGames = (season: number) => nflverseFile<PlayerGameRow>(season, "player_games");
@@ -72,8 +115,10 @@ export interface PlayerLayerSeasonFile {
   builtAt: string;
   season: number;
   trainedOn: number[];
-  /** variant → week → Sleeper id → stat line. */
-  variants: Record<"alone" | "vegas", Record<string, Record<string, Record<string, number>>>>;
+  /** variant → week → Sleeper id → stat line. `vegas_core`: + Vegas with the core split (no share regression),
+   *  written while the regression is being judged. */
+  variants: Record<"alone" | "vegas", Record<string, Record<string, Record<string, number>>>> &
+    Partial<Record<"vegas_core", Record<string, Record<string, Record<string, number>>>>>;
 }
 
 export const playerLayerFile = (season: number) => path.join(BACKTEST_DIR, `player-layer-${season}.json`);

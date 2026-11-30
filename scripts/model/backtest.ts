@@ -59,7 +59,7 @@ function modelSeason(season: number): PlayerLayerSeasonFile | null {
   return modelSeasons.get(season)!;
 }
 
-const modelCandidate = (variant: "alone" | "vegas", label: string): Candidate => ({
+const modelCandidate = (variant: "alone" | "vegas" | "vegas_core", label: string): Candidate => ({
   source: { id: `model_${variant}`, label, missingAsZero: true },
   prepare(fold) {
     const weeks = modelSeason(fold.test)?.variants[variant];
@@ -91,6 +91,8 @@ const CANDIDATES: Candidate[] = [
   },
   modelCandidate("alone", "Model"),
   modelCandidate("vegas", "Model + Vegas"),
+  // Written only while the share regression is judged (fit-player-layer.ts --core-too).
+  modelCandidate("vegas_core", "M + V, core split"),
 ];
 
 interface Truth {
@@ -165,7 +167,11 @@ async function main() {
     console.log(`${fold.test}: ${rows.length} rows (${rows.filter((r) => r.played).length} played; ${noSleeperId} played games without a Sleeper id skipped) · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   }
   // A model variant with no season file for any fold sits out (run fit-player-layer.ts first).
-  const sources = CANDIDATES.map((c) => c.source).filter((s) => !s.id.startsWith("model_") || folds.some((f) => modelSeason(f.test)));
+  const sources = CANDIDATES.map((c) => c.source).filter((s) => {
+    if (!s.id.startsWith("model_")) return true;
+    const variant = s.id.slice("model_".length) as keyof PlayerLayerSeasonFile["variants"];
+    return folds.some((f) => modelSeason(f.test)?.variants[variant]);
+  });
   const card = buildReportCard(all, sources, { depth: DEPTH });
   const text = formatReportCard(card);
   console.log("\n" + text);

@@ -2,11 +2,13 @@ import { describe, it, expect } from "vitest";
 import type { DepthChartRow, GameRow, PlayerGameRow } from "@/lib/nflverse/ingest";
 import {
   assembleStatLines, buildObservations, chartTiers, estimateRates, explainProjection, gameWeight, kneelsOf, KNEEL_YARDS, leagueConstants,
-  missingFromLastGames, missingTeammates, mixedShares, modelPosition, playedTeamGames, priorFor, projectPlayers, ratePriors, RATE_INDEX, RATES,
-  refilledPlayers, refillFactors, shapedShares, shrink, SNAP_CAP, teamHistoryIndex, teamTotals, tierFor, tierWeighted, vacatedSnaps, windowBefore,
-  windowSums,
-  type PlayerLayerModel, type RateParams, type SuitedUp, type TeamVolume,
+  logitShares, missingFromLastGames, missingTeammates, mixedShares, modelPosition, pffCoverage, playedTeamGames, positionRefill, priorFor, projectPlayers,
+  ratePriors, teamPffCoverage,
+  RATE_INDEX, RATES, refilledPlayers, refillFactors, shapedShares, shareFeature, shrink, SNAP_CAP, teamHistoryIndex, teamTotals, tierFor, tierWeighted,
+  vacatedSnaps, windowBefore, windowSums,
+  type PlayerLayerModel, type RateParams, type ShareContext, type SuitedUp, type TeamVolume,
 } from "@/lib/projections/playerLayer";
+import { pffRoleIndex, type PffRoleRow } from "@/lib/projections/pffRoles";
 
 const pg = (over: Partial<PlayerGameRow> & Pick<PlayerGameRow, "gsis_id" | "week" | "position">): PlayerGameRow => ({
   season: 2025, game_id: `2025_${String(over.week).padStart(2, "0")}_X`, team: "KC", opponent: "LV", name: null, sleeper_id: null,
@@ -323,6 +325,131 @@ describe("tierWeighted", () => {
   });
 });
 
+// ── PFF and the share regression ─────────────────────────────
+
+const pffRow = (over: Partial<PffRoleRow> & Pick<PffRoleRow, "gsis" | "report" | "position" | "stats">): PffRoleRow =>
+  ({ season: 2025, week: 1, team: "KC", ...over });
+
+describe("PFF rates", () => {
+  const rows = [
+    pg({ gsis_id: "A", week: 1, position: "WR", stats: { rec_tgt: 9 } }),
+    pg({ gsis_id: "B", week: 1, position: "WR", stats: { rec_tgt: 3 } }),
+    pg({ gsis_id: "C", week: 1, position: "RB", stats: { rec_tgt: 2, rush_att: 15 }, usage: { rush_designed: 15 } }),
+    pg({ gsis_id: "A", week: 2, game_id: "2025_02_X", position: "WR", stats: { rec_tgt: 7 } }), // PFF hasn't read week 2
+  ];
+  const pff = pffRoleIndex([
+    pffRow({ gsis: "OL", report: "offense", position: "C", stats: { snap_counts_total_pass: 40, snap_counts_total_run: 20 } }),
+    pffRow({ gsis: "A", report: "offense", position: "LWR", stats: { snap_counts_pass_route: 36, snap_counts_total_pass: 38 } }),
+    pffRow({ gsis: "A", report: "receiving", position: "LWR", stats: { slot_snaps: 19, wide_snaps: 19 } }),
+    pffRow({ gsis: "B", report: "offense", position: "SLWR", stats: { snap_counts_pass_route: 18, snap_counts_total_pass: 20 } }),
+    pffRow({ gsis: "C", report: "offense", position: "HB", stats: { snap_counts_pass_route: 10, snap_counts_total_pass: 14, snap_counts_total_run: 15 } }),
+  ]);
+  const obs = buildObservations({ rows, charts: [], games: [], pff });
+  const at = (id: string, week: number, key: string) => { const o = obs.get(id)!.find((x) => x.week === week)!; const r = RATE_INDEX.get(key)!; return [o.num[r], o.den[r]]; };
+
+  it("reads routes ÷ the team's pass plays, targets per route and an RB's share of the run plays", () => {
+    expect(teamTotals(rows, pff).get("2025_01_X|KC")).toMatchObject({ pff_pass: 40, pff_run: 20 });
+    expect(at("A", 1, "route")).toEqual([0.9, 1]);
+    expect(at("A", 1, "tprr")).toEqual([9, 36]);
+    expect(at("C", 1, "run_snap")).toEqual([0.75, 1]);
+    expect(at("A", 1, "slot")).toEqual([0.5, 1]); // targeted: his counts
+    expect(at("B", 1, "slot")).toEqual([1, 1]); // not targeted: his spot (SLWR)
+  });
+
+  it("leaves a game PFF hasn't read out of the PFF rates (and only those)", () => {
+    expect(at("A", 2, "route")).toEqual([0, 0]);
+    expect(at("A", 2, "tprr")).toEqual([0, 0]);
+    expect(at("A", 2, "tgt")[0]).toBe(7);
+  });
+});
+
+describe("the share regression", () => {
+  const ctx = (over: Partial<ShareContext>): ShareContext => ({ pos: "WR", tier: 1, rates: rates({}), snapRefill: 1, routeRefill: 1, ...over });
+
+  it("reads base features, position-only features and position × tier dummies", () => {
+    const c = ctx({ rates: rates({ tgt: 0.25, route: 0.8 }), routeRefill: 1.5 });
+    expect(shareFeature("log_tgt", c)).toBeCloseTo(Math.log(0.25), 12);
+    expect(shareFeature("WR:log_route", c)).toBeCloseTo(Math.log(0.8), 12);
+    expect(shareFeature("TE:log_route", c)).toBe(0);
+    expect(shareFeature("is_WR1", c)).toBe(1);
+    expect(shareFeature("is_WR2", c)).toBe(0);
+    expect(shareFeature("log_route_refill", c)).toBeCloseTo(Math.log(1.5), 12);
+    expect(shareFeature("log_tprr", c)).toBeCloseTo(Math.log(1e-4), 12); // an estimate of 0 is floored
+    expect(() => shareFeature("nope", c)).toThrow(/unknown share feature/);
+  });
+
+  it("splits by e^score over the eligible players; a coefficient of 1 on log(share) is the plain renormalization", () => {
+    const cs = [ctx({ rates: rates({ tgt: 0.3 }) }), ctx({ rates: rates({ tgt: 0.1 }) }), ctx({ pos: "QB", rates: rates({ tgt: 0.5 }) })];
+    const plain = logitShares({ features: ["log_tgt"], coef: [1] }, cs, [true, true, false]);
+    expect(plain[0]).toBeCloseTo(0.75, 12);
+    expect(plain[2]).toBe(0);
+    const starter = logitShares({ features: ["log_tgt", "is_WR1"], coef: [1, Math.log(2)] }, [cs[0], { ...cs[1], tier: 2 }], [true, true]);
+    expect(starter[0]).toBeCloseTo(0.6 / 0.7, 12);
+  });
+
+  it("runs the assembly's target and carry splits (and their TD parts) through the fit, refill as a feature", () => {
+    const shareFit = { tgt: { features: ["log_tgt", "log_route_refill"], coef: [1, 1] }, carry: { features: ["log_carry"], coef: [1] } };
+    const W3: SuitedUp = { id: "W3", pos: "WR", tier: 3, rates: rates({ tgt: 0.1, route: 0.3, snap: 0.3, catch: 0.6, ypt: 7 }) };
+    const players = [QB, { ...W1, tier: 1 as const, rates: rates({ tgt: 0.3, route: 0.9, snap: 0.9, catch: 0.65, ypt: 9 }) }, W3];
+    const plain = assembleStatLines(VOLUME, players, { ...MODEL, shareFit });
+    const byId = (lines: typeof plain, id: string) => lines.find((l) => l.id === id)!;
+    expect(byId(plain, "W3").shares.tgt).toBeCloseTo(0.25, 10);
+    expect(byId(plain, "W3").shares.recTd).toBeCloseTo(0.25, 10); // the TD mix reads the regression's target split
+    // A missing WR's 0.6 routes: W1 can only go to every route (0.9 → 1), W3 takes the rest (0.3 → 0.8).
+    expect(positionRefill(players, { WR: 0.6 }, "route").map((f) => +f.toFixed(4))).toEqual([1, +(1 / 0.9).toFixed(4), +(0.8 / 0.3).toFixed(4)]);
+    const refilled = assembleStatLines(VOLUME, players, { ...MODEL, shareFit }, { route: { WR: 0.6 } });
+    const w3 = (0.1 * 0.8 / 0.3) / (0.1 * 0.8 / 0.3 + 0.3 / 0.9);
+    expect(byId(refilled, "W3").shares.tgt).toBeCloseTo(w3, 10);
+    // Tier weights don't touch a split the regression owns.
+    const weighted = assembleStatLines(VOLUME, players, { ...MODEL, shareFit, tierWeight: { tgt: { WR3: 2 } } });
+    expect(byId(weighted, "W3").shares.tgt).toBeCloseTo(0.25, 10);
+  });
+});
+
+describe("PFF coverage: the regression only when PFF has read the offense's recent games", () => {
+  const rows: PlayerGameRow[] = [], pffRows: PffRoleRow[] = [];
+  for (let w = 1; w <= 4; w++) {
+    rows.push(pg({ gsis_id: "Q", week: w, game_id: `2025_0${w}_X`, position: "QB", stats: { pass_att: 35 } }));
+    rows.push(pg({ gsis_id: "A", week: w, game_id: `2025_0${w}_X`, position: "WR", stats: { rec_tgt: 8 } }));
+    rows.push(pg({ gsis_id: "B", week: w, game_id: `2025_0${w}_X`, position: "WR", stats: { rec_tgt: 2 } }));
+    if (w > 2) continue; // PFF has read weeks 1–2 only
+    pffRows.push(pffRow({ week: w, gsis: "OL", report: "offense", position: "C", stats: { snap_counts_total_pass: 40 } }));
+    pffRows.push(pffRow({ week: w, gsis: "A", report: "offense", position: "LWR", stats: { snap_counts_pass_route: 36 } }));
+    pffRows.push(pffRow({ week: w, gsis: "B", report: "offense", position: "RWR", stats: { snap_counts_pass_route: 36 } }));
+  }
+  const obs = buildObservations({ rows, charts: [], games: [], pff: pffRoleIndex(pffRows) });
+  const p: RateParams = { halfLife: 1, carry: 1, moved: 1, roleChange: 1, k: 0 };
+
+  it("weights the games PFF has read by the route share's game weights", () => {
+    const w = windowBefore(obs.get("A")!, { season: 2025, order: 2025_05, team: "KC", tier: 0 });
+    // Weeks 4, 3 unread (weights 1, 0.5); weeks 2, 1 read (0.25, 0.125).
+    expect(pffCoverage(w, p)).toBeCloseTo(0.375 / 1.875, 10);
+    expect(pffCoverage([], p)).toBeNull();
+    expect(teamPffCoverage([
+      { pos: "WR", rates: rates({ tgt: 0.3 }), coverage: 1 }, { pos: "WR", rates: rates({ tgt: 0.1 }), coverage: 0 },
+      { pos: "QB", rates: rates({}), coverage: 0 }, { pos: "TE", rates: rates({ tgt: 0.2 }), coverage: null },
+    ])).toBeCloseTo(0.75, 10);
+  });
+
+  it("splits targets the core way (and says so) when PFF is behind", () => {
+    const model: PlayerLayerModel = {
+      builtAt: "", trainedOn: [2025], params: Object.fromEntries(RATES.map((r) => [r.key, p])), priors: ratePriors([...obs.values()].flat()),
+      shape: {}, refill: { tgt: 0, carry: 0 }, tdMix: MODEL.tdMix, league: leagueConstants(rows),
+      // Routes are even, so a regression on routes alone would split 50 / 50; the core split reads the 80 / 20 targets.
+      shareFit: { tgt: { features: ["log_route"], coef: [1] } },
+    };
+    const game = (week: number) => ({ gameId: `2025_0${week}_X`, season: 2025, week, team: "KC", players: ["Q", "A", "B"].map((id) => ({ id, pos: (id === "Q" ? "QB" : "WR") as "QB" | "WR", tier: 0 as const })) });
+    const read = projectPlayers(model, obs, [game(3)], () => VOLUME).find((x) => x.id === "A")!;
+    expect(read.pffBehind).toBeUndefined();
+    expect(read.shares.tgt).toBeCloseTo(0.5, 10);
+    const behind = projectPlayers(model, obs, [game(5)], () => VOLUME).find((x) => x.id === "A")!;
+    expect(behind.pffBehind).toBe(true);
+    expect(behind.shares.tgt).toBeCloseTo(0.8, 10);
+    const lines = explainProjection({ model, projection: behind, history: obs.get("A"), volume: VOLUME, volumeLabel: "model alone", missing: [], nameOf: () => null });
+    expect(lines.some((l) => l.startsWith("PFF hasn't read enough of KC's recent games"))).toBe(true);
+  });
+});
+
 describe("explainProjection", () => {
   it("says where the line came from: volume, role, share vs his own and his group's, who's missing", () => {
     const rows: PlayerGameRow[] = [];
@@ -347,5 +474,28 @@ describe("explainProjection", () => {
     expect(lines[0]).toContain("KC offense (model + Vegas): 40.0 dropbacks");
     expect(lines.some((l) => l.startsWith("Targets") && l.includes("his recent 50.0%"))).toBe(true);
     expect(lines.some((l) => l.includes("Player B (WR, 50.0% of targets, 80.0% of snaps)"))).toBe(true);
+    // No PFF games of his own: no routes line.
+    expect(lines.some((l) => l.startsWith("Routes"))).toBe(false);
+  });
+
+  it("adds routes, targets per route and the slot when PFF has his games", () => {
+    const rows: PlayerGameRow[] = [], pffRows: PffRoleRow[] = [];
+    for (let w = 1; w <= 2; w++) {
+      rows.push(pg({ gsis_id: "Q", week: w, game_id: `2025_0${w}_X`, position: "QB", stats: { pass_att: 35, pass_cmp: 22, pass_yd: 250 } }));
+      rows.push(pg({ gsis_id: "A", week: w, game_id: `2025_0${w}_X`, position: "WR", stats: { rec_tgt: 8, rec: 6, rec_yd: 80 } }));
+      pffRows.push(pffRow({ week: w, gsis: "OL", report: "offense", position: "C", stats: { snap_counts_total_pass: 40 } }));
+      pffRows.push(pffRow({ week: w, gsis: "A", report: "offense", position: "SLWR", stats: { snap_counts_pass_route: 32 } }));
+    }
+    const obs = buildObservations({ rows, charts: [], games: [], pff: pffRoleIndex(pffRows) });
+    const flat: RateParams = { halfLife: 1e9, carry: 1, moved: 1, roleChange: 1, k: 0 };
+    const model: PlayerLayerModel = {
+      builtAt: "", trainedOn: [2025], params: Object.fromEntries(RATES.map((r) => [r.key, flat])), priors: ratePriors([...obs.values()].flat()),
+      shape: {}, refill: { tgt: 0, carry: 0 }, tdMix: MODEL.tdMix, league: leagueConstants(rows),
+    };
+    const game = { gameId: "2025_03_X", season: 2025, week: 3, team: "KC", players: [{ id: "Q", pos: "QB" as const, tier: 0 as const }, { id: "A", pos: "WR" as const, tier: 0 as const }] };
+    const [, a] = projectPlayers(model, obs, [game], () => VOLUME);
+    const lines = explainProjection({ model, projection: a, history: obs.get("A"), volume: VOLUME, volumeLabel: "model alone", missing: [], nameOf: () => null });
+    expect(lines.find((l) => l.startsWith("Routes"))).toBe("Routes on 80.0% of pass plays (his recent 80.0% over 2.0 weighted games; WRs off the chart 80.0%), " +
+      "0.25 targets per route (his recent 0.25 over 2.0 weighted games; WRs 0.25), in the slot on 100.0% of his pass snaps");
   });
 });

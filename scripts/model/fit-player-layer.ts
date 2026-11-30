@@ -4,7 +4,13 @@
 // and write the shipped model.
 // ============================================================
 //   npx jiti scripts/model/fit-player-layer.ts [firstTest=2022] [lastTest=2025] [--no-ship]
-// (--no-ship: the test seasons only, the shipped model left as it is)
+//        [--share=pff|nflverse|none] [--lambda=1] [--carry-split] [--core-too]
+// (--no-ship: the test seasons only, the shipped model left as it is;
+//  --share: the share regression's inputs (none = the core split: power,
+//  tier weights, snap refill); --carry-split: designed runs by the
+//  regression too (targets only by default); --core-too: also write each
+//  test season with the core split, graded by backtest.ts as "M + V, core
+//  split")
 //
 // For each test season S (rolling folds, history.ts):
 //   1. priors and league constants from 2018…S−1
@@ -12,38 +18,62 @@
 //      and a share's power) by coordinate descent on 2019…S−1, scored
 //      teacher-forced: the share's error with the team's real total, the
 //      rate's with his real touches (squared error: the model aims at the
-//      average, the headline number)
+//      average, the headline number). PFF's rates (route share, targets per
+//      route, RB run-play snaps, slot / inline) the same way, from
+//      .model-data/pff
 //   3. the snap refill (teammates out: their snaps water-filled over the
 //      players at their position who suit up, targets / carries growing
 //      with the refilled snaps by a fitted power, refit with the share's
-//      power), then the TD mixes per position, both teacher-forced
-//   4. the team layer as S would have had it (fit on 2018…S−1,
+//      power and the position × tier weights: the core split)
+//   4. the share regression: the target split as a conditional logit over
+//      who suits up (lib conditionalLogit.ts), its features per position
+//      (log target share estimate, route share, targets per route, snaps,
+//      the snap and route refill, slot / inline, position × tier), fit by
+//      maximum likelihood on the real counts (teacher-forced); designed runs
+//      keep the core split (--carry-split to test the regression there);
+//      then the TD mixes per position on top
+//   5. the team layer as S would have had it (fit on 2018…S−1,
 //      teamLayerFit.ts), alone and + Vegas, then every player who suited up
 //      in S projected from his earlier games only
 // Writes .model-data/backtest/player-layer-<S>.json (the stat lines, by
-// Sleeper id, both variants: backtest.ts grades them against RotoWire) and
+// Sleeper id, each variant: backtest.ts grades them against RotoWire) and
 // player-layer-<first>-<last>.md (each link's error next to the prior alone
-// and a flat average), then lib/projections/models/playerLayer.json: the
-// model fit on every season (weights, group averages, league constants;
-// no player rows).
+// and a flat average; the split's error and calibration by projected
+// targets, regression vs core), then lib/projections/models/playerLayer.json:
+// the model fit on every season (weights, group averages, coefficients,
+// league constants; no player rows).
 // ============================================================
 
 import fs from "node:fs";
 import path from "node:path";
 import type { PlayerGameRow } from "../../lib/nflverse/ingest";
+import { fitConditionalLogit, softmaxShares, scoreOf, type LogitData } from "../../lib/projections/conditionalLogit";
+import { pffRoleIndex, type PffRoleIndex } from "../../lib/projections/pffRoles";
 import {
   buildObservations, gameOrder, leagueConstants, missingFromLastGames, MODEL_POSITIONS, playedTeamGames, priorFor, projectPlayers, ratePriors,
-  RATES, REC_TD_PARTS, RATE_INDEX, refillFactors, RUSH_TD_PARTS, shapedShares, shrink, teamGameKey, teamHistoryIndex, windowBefore, windowSums,
-  type PlayerGameObs, type PlayerLayerModel, type RateParams, type TdMix, type TeamVolume, type WindowGame,
+  RATES, REC_TD_PARTS, RATE_INDEX, refillFactors, RUSH_TD_PARTS, shapedShares, shareFeatures, shrink, teamGameKey, teamHistoryIndex, windowBefore,
+  windowSums,
+  type ModelPosition, type PlayerGameObs, type PlayerLayerModel, type RateParams, type ShareContext, type ShareFit, type ShareKey, type TdMix,
+  type TeamVolume, type WindowGame,
 } from "../../lib/projections/playerLayer";
 import { projectTeamGames, type TeamProjection } from "../../lib/projections/teamLayer";
 import {
-  BACKTEST_DIR, HISTORY_FROM, loadDepthCharts, loadGames, loadPlayerGames, loadTeamGames, playerLayerFile, rollingFolds, writeJson, type PlayerLayerSeasonFile,
+  BACKTEST_DIR, HISTORY_FROM, loadDepthCharts, loadGames, loadPffRoleRows, loadPlayerGames, loadTeamGames, pffIdIndex, playerLayerFile, rollingFolds,
+  writeJson, type PlayerLayerSeasonFile,
 } from "./history";
 import { buildTeamLayerModel, prepare as prepareTeam } from "./teamLayerFit";
 
-const [firstTest = 2022, lastTest = 2025] = process.argv.slice(2).filter((a) => /^\d{4}$/.test(a)).map(Number);
-const NO_SHIP = process.argv.includes("--no-ship");
+const args = process.argv.slice(2);
+const [firstTest = 2022, lastTest = 2025] = args.filter((a) => /^\d{4}$/.test(a)).map(Number);
+const NO_SHIP = args.includes("--no-ship");
+const CORE_TOO = args.includes("--core-too");
+type ShareMode = "pff" | "nflverse" | "none";
+const SHARE_MODE = (args.find((a) => a.startsWith("--share="))?.slice("--share=".length) ?? "pff") as ShareMode;
+if (!["pff", "nflverse", "none"].includes(SHARE_MODE)) throw new Error(`--share must be pff, nflverse or none (got ${SHARE_MODE})`);
+const LAMBDA = Number(args.find((a) => a.startsWith("--lambda="))?.slice("--lambda=".length) ?? 1);
+/** The splits the regression owns. Designed runs stay on the core split unless --carry-split: on 2025 (fit on
+ *  2018–2024) the carry regression gained 0.2% in-sample and lost on the held-out season (RMSE 1.746 vs 1.735). */
+const SPLIT_KEYS: readonly ShareKey[] = args.includes("--carry-split") ? ["tgt", "carry"] : ["tgt"];
 const MODEL_FILE = path.resolve(__dirname, "../../lib/projections/models/playerLayer.json");
 /** The first season tuned on (2018 has no season before it in the files). */
 const TUNE_FROM = HISTORY_FROM + 1;
@@ -61,6 +91,7 @@ const REFILLS = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5];
 const TIER_WEIGHTS = [0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2, 1.3, 1.4, 1.6, 1.8, 2];
 const START: RateParams = { halfLife: 5, carry: 0.5, moved: 0.75, roleChange: 1, k: 4 };
 const FLAT: RateParams = { halfLife: 1e9, carry: 1, moved: 1, roleChange: 1, k: 0 };
+const ri = (key: string) => RATE_INDEX.get(key)!;
 
 // ── Rows to tune on ──────────────────────────────────────────
 
@@ -106,12 +137,23 @@ function tuneSet(obs: Map<string, PlayerGameObs[]>, seasons: ReadonlySet<number>
 type Priors = PlayerLayerModel["priors"];
 
 /** Each row's estimate of one rate (null = not estimated for his position). */
-function estimates(set: TuneSet, ri: number, p: RateParams, priors: Priors): (number | null)[] {
-  const rate = RATES[ri];
+function estimates(set: TuneSet, r: number, p: RateParams, priors: Priors): (number | null)[] {
+  const rate = RATES[r];
   return set.rows.map((row) => {
     if (!rate.positions.includes(row.o.pos)) return null;
-    return shrink(windowSums(row.window, ri, p), priorFor(priors, rate, row.o.pos, row.o.tier), p.k);
+    return shrink(windowSums(row.window, r, p), priorFor(priors, rate, row.o.pos, row.o.tier), p.k);
   });
+}
+
+/** Every rate's estimate per row (0 where it isn't estimated), what the share regression reads. */
+function rateMatrix(set: TuneSet, params: Record<string, RateParams>, priors: Priors): Float64Array[] {
+  const out = set.rows.map(() => new Float64Array(RATES.length));
+  RATES.forEach((rate, r) => {
+    const p = params[rate.key];
+    if (!p) return;
+    estimates(set, r, p, priors).forEach((v, i) => { out[i][r] = v ?? 0; });
+  });
+  return out;
 }
 
 /** The estimates raised to `power` and normalized over each team-game (shares). */
@@ -126,17 +168,29 @@ function normalizedShares(set: TuneSet, est: readonly (number | null)[], power: 
 
 interface LinkError { sse: number; n: number; abs: number }
 
-/** Teacher-forced error of one rate's estimates: shares × the team's real total vs his real count; rates × his real touches. */
-function linkError(set: TuneSet, ri: number, est: readonly (number | null)[], power = 1): LinkError {
-  const rate = RATES[ri];
+/** Teacher-forced error of shares (the team's real total × share vs his real count). */
+function shareError(set: TuneSet, r: number, shares: ArrayLike<number>, eligible: (i: number) => boolean): LinkError {
   let sse = 0, abs = 0, n = 0;
-  const shares = rate.kind === "share" ? normalizedShares(set, est, power) : null;
+  set.rows.forEach((row, i) => {
+    if (!eligible(i)) return;
+    const e = row.o.den[r] * shares[i] - row.o.num[r];
+    sse += e * e;
+    abs += Math.abs(e);
+    n++;
+  });
+  return { sse, abs, n };
+}
+
+/** Teacher-forced error of one rate's estimates: shares × the team's real total vs his real count; rates × his real touches. */
+function linkError(set: TuneSet, r: number, est: readonly (number | null)[], power = 1): LinkError {
+  const rate = RATES[r];
+  if (rate.kind === "share") return shareError(set, r, normalizedShares(set, est, power), (i) => est[i] != null);
+  let sse = 0, abs = 0, n = 0;
   set.rows.forEach((row, i) => {
     if (est[i] == null) return;
-    const den = row.o.den[ri];
-    if (rate.kind !== "share" && den <= 0) return;
-    const pred = shares ? den * shares[i] : den * est[i]!;
-    const e = pred - row.o.num[ri];
+    const den = row.o.den[r];
+    if (den <= 0) return;
+    const e = den * est[i]! - row.o.num[r];
     sse += e * e;
     abs += Math.abs(e);
     n++;
@@ -148,24 +202,24 @@ function linkError(set: TuneSet, ri: number, est: readonly (number | null)[], po
 interface Tuned { p: RateParams; power: number }
 
 /** Best k for the other weights, and its error. */
-function bestK(set: TuneSet, ri: number, base: RateParams, power: number, priors: Priors): { k: number; sse: number } {
-  const rate = RATES[ri];
-  const sums = set.rows.map((row) => (rate.positions.includes(row.o.pos) ? windowSums(row.window, ri, base) : null));
+function bestK(set: TuneSet, r: number, base: RateParams, power: number, priors: Priors): { k: number; sse: number } {
+  const rate = RATES[r];
+  const sums = set.rows.map((row) => (rate.positions.includes(row.o.pos) ? windowSums(row.window, r, base) : null));
   const priorOf = set.rows.map((row) => priorFor(priors, rate, row.o.pos, row.o.tier));
   let best = { k: KS[0], sse: Infinity };
   for (const k of KS) {
     const est = sums.map((s, i) => (s ? shrink(s, priorOf[i], k) : null));
-    const { sse } = linkError(set, ri, est, power);
+    const { sse } = linkError(set, r, est, power);
     if (sse < best.sse) best = { k, sse };
   }
   return best;
 }
 
 /** Coordinate descent over one rate's weights (and a share's power). */
-function tuneRate(set: TuneSet, ri: number, priors: Priors): Tuned {
-  const isShare = RATES[ri].kind === "share";
+function tuneRate(set: TuneSet, r: number, priors: Priors): Tuned {
+  const isShare = RATES[r].kind === "share";
   let t: Tuned = { p: { ...START }, power: 1 };
-  let best = bestK(set, ri, t.p, t.power, priors);
+  let best = bestK(set, r, t.p, t.power, priors);
   t.p.k = best.k;
   const axes: { key: keyof RateParams | "power"; values: number[] }[] = [
     { key: "halfLife", values: HALF_LIVES }, { key: "carry", values: CARRIES }, { key: "moved", values: MOVES }, { key: "roleChange", values: ROLES },
@@ -178,10 +232,10 @@ function tuneRate(set: TuneSet, ri: number, priors: Priors): Tuned {
         const current = axis.key === "power" ? t.power : t.p[axis.key];
         if (v === current) continue;
         const trial: Tuned = axis.key === "power" ? { p: t.p, power: v } : { p: { ...t.p, [axis.key]: v }, power: t.power };
-        const r = bestK(set, ri, trial.p, trial.power, priors);
-        if (r.sse < best.sse - 1e-9) {
-          best = r;
-          t = { p: { ...trial.p, k: r.k }, power: trial.power };
+        const res = bestK(set, r, trial.p, trial.power, priors);
+        if (res.sse < best.sse - 1e-9) {
+          best = res;
+          t = { p: { ...trial.p, k: res.k }, power: trial.power };
           changed = true;
         }
       }
@@ -208,13 +262,16 @@ function simplex(parts: number, step = 0.1): number[][] {
   return out;
 }
 
-/** Per-position mixes of the part shares (renormalized over each team-game), by coordinate descent over positions. */
+/** Per-position mixes of the part shares (renormalized over each team-game), by coordinate descent over positions.
+ *  `split`: a part's shares as the assembly gives them (the regression's), instead of its scaled estimates. */
 function tuneMix(
-  set: TuneSet, parts: readonly string[], tdKey: string, tuned: Record<string, Tuned>, priors: Priors, scale: (key: string, row: number) => number
+  set: TuneSet, parts: readonly string[], tdKey: string, tuned: Record<string, Tuned>, priors: Priors, scale: (key: string, row: number) => number,
+  split: Partial<Record<string, Float64Array>> = {}
 ): TdMix["rec"] {
-  const td = RATE_INDEX.get(tdKey)!;
+  const td = ri(tdKey);
   const shares = parts.map((k) => {
-    const est = estimates(set, RATE_INDEX.get(k)!, tuned[k].p, priors).map((v, i) => (v == null ? null : v * scale(k, i)));
+    if (split[k]) return split[k]!;
+    const est = estimates(set, ri(k), tuned[k].p, priors).map((v, i) => (v == null ? null : v * scale(k, i)));
     return Float64Array.from(normalizedShares(set, est, tuned[k].power));
   });
   const positions = MODEL_POSITIONS.filter((pos) => RATES[td].positions.includes(pos));
@@ -267,21 +324,23 @@ function tuneMix(
   return Object.fromEntries(positions.map((pos, k) => [pos, mix[k]])) as TdMix["rec"];
 }
 
-// ── Teammates out: the snap refill ───────────────────────────
+// ── Teammates out: the snap (and route) refill ───────────────
 
-/** Each row's refilled ÷ usual snaps (lib refillFactors), from the tuned snap share of who suits up and who's missing. */
-function refillOf(set: TuneSet, snap: Tuned, priors: Priors): Float64Array {
-  const ri = RATE_INDEX.get("snap")!;
-  const rate = RATES[ri];
-  const est = estimates(set, ri, snap.p, priors);
+/** Each row's refilled ÷ usual snaps or routes (lib refillFactors), from the estimates of who suits up and who's missing. */
+function refillOf(set: TuneSet, key: "snap" | "route", p: RateParams | undefined, priors: Priors): Float64Array {
   const out = new Float64Array(set.rows.length).fill(1);
+  if (!p) return out;
+  const r = ri(key);
+  const rate = RATES[r];
+  const est = estimates(set, r, p, priors);
   set.groups.forEach((g, gi) => {
     const vacated: Partial<Record<string, number>> = {};
     for (const m of set.missing[gi]) {
       if (!rate.positions.includes(m.o.pos)) continue;
-      vacated[m.o.pos] = (vacated[m.o.pos] ?? 0) + shrink(windowSums(m.window, ri, snap.p), priorFor(priors, rate, m.o.pos, m.o.tier), snap.p.k);
+      vacated[m.o.pos] = (vacated[m.o.pos] ?? 0) + shrink(windowSums(m.window, r, p), priorFor(priors, rate, m.o.pos, m.o.tier), p.k);
     }
     for (const pos of ["RB", "WR", "TE"] as const) {
+      if (!(vacated[pos]! > 0)) continue;
       const idx = g.filter((i) => set.rows[i].o.pos === pos);
       const f = refillFactors(idx.map((i) => est[i] ?? 0), vacated[pos] ?? 0);
       idx.forEach((i, j) => { out[i] = f[j]; });
@@ -294,21 +353,18 @@ interface Calibration { refill: number; power: number; weights: Record<string, n
 
 /**
  * One share's refill power, its own power and its position × tier weights, by coordinate descent
- * (teacher-forced). The weights only matter relative to each other, so the most common group stays at 1.
+ * (teacher-forced): the core split. The weights only matter relative to each other, so the most common group stays at 1.
  */
 function tuneCalibration(set: TuneSet, key: string, tuned: Tuned, priors: Priors, factor: Float64Array): Calibration {
-  const ri = RATE_INDEX.get(key)!;
-  const est = estimates(set, ri, tuned.p, priors);
+  const r = ri(key);
+  const est = estimates(set, r, tuned.p, priors);
   const groupOf = set.rows.map((row) => `${row.o.pos}${row.o.tier}`);
   const counts = new Map<string, number>();
   est.forEach((_, i) => { if (est[i] != null) counts.set(groupOf[i], (counts.get(groupOf[i]) ?? 0) + 1); });
   const groups = [...counts.keys()].sort();
   const anchor = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
   let c: Calibration = { refill: 0, power: tuned.power, weights: Object.fromEntries(groups.map((g) => [g, 1])) };
-  const sseOf = (x: Calibration) => {
-    const grown = est.map((v, i) => (v == null ? null : v * Math.pow(factor[i], x.refill) * (x.weights[groupOf[i]] ?? 1)));
-    return linkError(set, ri, grown, x.power).sse;
-  };
+  const sseOf = (x: Calibration) => linkError(set, r, coreEstimates(est, groupOf, factor, x), x.power).sse;
   let best = sseOf(c);
   const axes: { values: number[]; apply: (x: Calibration, v: number) => Calibration }[] = [
     { values: REFILLS, apply: (x, v) => ({ ...x, refill: v }) },
@@ -333,6 +389,93 @@ function tuneCalibration(set: TuneSet, key: string, tuned: Tuned, priors: Priors
   return c;
 }
 
+/** The core split's estimates before the power: estimate × refill^power × tier weight. */
+const coreEstimates = (est: readonly (number | null)[], groupOf: readonly string[], factor: ArrayLike<number>, c: Pick<Calibration, "refill" | "weights">) =>
+  est.map((v, i) => (v == null ? null : v * Math.pow(factor[i], c.refill) * (c.weights[groupOf[i]] ?? 1)));
+
+// ── The share regression ─────────────────────────────────────
+
+const TIERS = [0, 1, 2, 3] as const;
+const CATCHERS: readonly ModelPosition[] = ["RB", "WR", "TE"];
+const dummies = (positions: readonly ModelPosition[], anchor: string) =>
+  positions.flatMap((pos) => TIERS.map((t) => `is_${pos}${t}`)).filter((n) => n !== `is_${anchor}`);
+
+/** The regression's features for a split (position-prefixed: each position gets its own coefficient). */
+function featureSet(key: ShareKey, mode: Exclude<ShareMode, "none">): string[] {
+  const pff = mode === "pff";
+  if (key === "tgt") {
+    const per = ["log_tgt", "log_snap", "log_snap_refill", ...(pff ? ["log_route", "log_tprr", "log_route_refill"] : [])];
+    return [...CATCHERS.flatMap((pos) => per.map((f) => `${pos}:${f}`)), ...(pff ? ["WR:slot", "TE:slot", "TE:inline"] : []), ...dummies(CATCHERS, "WR1")];
+  }
+  const per: Record<ModelPosition, string[]> = {
+    QB: ["log_carry"],
+    RB: ["log_carry", "log_snap", "log_snap_refill", ...(pff ? ["log_run_snap", "log_route"] : [])],
+    WR: ["log_carry", "log_snap"],
+    TE: ["log_carry"],
+  };
+  return [...MODEL_POSITIONS.flatMap((pos) => per[pos].map((f) => `${pos}:${f}`)), ...dummies(MODEL_POSITIONS, "RB1")];
+}
+
+interface SplitInputs {
+  rates: Float64Array[];
+  snapRefill: Float64Array;
+  routeRefill: Float64Array;
+}
+
+function splitInputs(set: TuneSet, params: Record<string, RateParams>, priors: Priors): SplitInputs {
+  return { rates: rateMatrix(set, params, priors), snapRefill: refillOf(set, "snap", params.snap, priors), routeRefill: refillOf(set, "route", params.route, priors) };
+}
+
+const contextOf = (set: TuneSet, x: SplitInputs, i: number): ShareContext =>
+  ({ pos: set.rows[i].o.pos, tier: set.rows[i].o.tier, rates: x.rates[i], snapRefill: x.snapRefill[i], routeRefill: x.routeRefill[i] });
+
+const eligibleFor = (set: TuneSet, key: ShareKey) => {
+  const rate = RATES[ri(key)];
+  return (i: number) => rate.positions.includes(set.rows[i].o.pos);
+};
+
+function logitData(set: TuneSet, key: ShareKey, features: readonly string[], x: SplitInputs): LogitData {
+  const eligible = eligibleFor(set, key);
+  const r = ri(key);
+  const rowOf = new Map<number, number>();
+  const X: number[][] = [], y: number[] = [];
+  const groups: number[][] = [];
+  for (const g of set.groups) {
+    const members: number[] = [];
+    for (const i of g) {
+      if (!eligible(i)) continue;
+      rowOf.set(i, X.length);
+      members.push(X.length);
+      X.push(shareFeatures(features, contextOf(set, x, i)));
+      y.push(set.rows[i].o.num[r]);
+    }
+    if (members.length) groups.push(members);
+  }
+  return { X, y, groups };
+}
+
+/** Each row's share from a fitted split (0 = not eligible). */
+function regressionShares(set: TuneSet, key: ShareKey, fit: ShareFit, x: SplitInputs): Float64Array {
+  const eligible = eligibleFor(set, key);
+  const out = new Float64Array(set.rows.length);
+  for (const g of set.groups) {
+    const members = g.filter(eligible);
+    const shares = softmaxShares(members.map((i) => scoreOf(fit.coef, shareFeatures(fit.features, contextOf(set, x, i)))));
+    members.forEach((i, j) => { out[i] = shares[j]; });
+  }
+  return out;
+}
+
+/** Each row's share from the core split (the model's power, refill and tier weights). */
+function coreShares(set: TuneSet, key: ShareKey, model: Pick<PlayerLayerModel, "refill" | "tierWeight" | "shape">, x: SplitInputs): Float64Array {
+  const r = ri(key);
+  const eligible = eligibleFor(set, key);
+  const est = set.rows.map((_, i) => (eligible(i) ? x.rates[i][r] : null));
+  const groupOf = set.rows.map((row) => `${row.o.pos}${row.o.tier}`);
+  const c = { refill: model.refill[key], weights: model.tierWeight?.[key] ?? {} };
+  return Float64Array.from(normalizedShares(set, coreEstimates(est, groupOf, x.snapRefill, c), model.shape[key] ?? 1));
+}
+
 // ── One fit ──────────────────────────────────────────────────
 
 function fitModel(obs: Map<string, PlayerGameObs[]>, rows: readonly PlayerGameRow[], train: number[], log: (s: string) => void): PlayerLayerModel {
@@ -343,34 +486,52 @@ function fitModel(obs: Map<string, PlayerGameObs[]>, rows: readonly PlayerGameRo
   const set = tuneSet(obs, new Set(train.filter((s) => s >= TUNE_FROM)));
   const tuned: Record<string, Tuned> = {};
   const t0 = Date.now();
-  RATES.forEach((r, ri) => {
-    tuned[r.key] = tuneRate(set, ri, priors);
+  RATES.forEach((r, i) => {
+    tuned[r.key] = tuneRate(set, i, priors);
   });
   const t1 = Date.now();
-  const factor = refillOf(set, tuned.snap, priors);
+  const factor = refillOf(set, "snap", tuned.snap.p, priors);
   const tgtCal = tuneCalibration(set, "tgt", tuned.tgt, priors, factor);
   const carryCal = tuneCalibration(set, "carry", tuned.carry, priors, factor);
   tuned.tgt.power = tgtCal.power;
   tuned.carry.power = carryCal.power;
   const refill = { tgt: tgtCal.refill, carry: carryCal.refill };
   const tierWeight = { tgt: tgtCal.weights, carry: carryCal.weights };
-  // What the assembly does to each part's estimate: the refill (every part), the tier weight (targets, carries).
-  const scaleBy = (r: number) => (key: string, i: number) =>
-    Math.pow(factor[i], r) * ((tierWeight as Record<string, Record<string, number>>)[key]?.[`${set.rows[i].o.pos}${set.rows[i].o.tier}`] ?? 1);
-  const tdMix: TdMix = {
-    rec: tuneMix(set, REC_TD_PARTS, "rec_td", tuned, priors, scaleBy(refill.tgt)),
-    rush: tuneMix(set, RUSH_TD_PARTS, "rush_td", tuned, priors, scaleBy(refill.carry)),
-  };
-  const refilled = factor.reduce((n, f) => n + (f > 1.001 ? 1 : 0), 0);
-  log(`  tuned ${RATES.length} rates on ${set.rows.length} player-games · ${((t1 - t0) / 1000).toFixed(1)} s; refill (${refilled} player-games refilled) + TD mixes ${((Date.now() - t1) / 1000).toFixed(1)} s`);
   const params: Record<string, RateParams> = {};
   const shape: Record<string, number> = {};
   for (const r of RATES) {
     params[r.key] = tuned[r.key].p;
     if (r.kind === "share") shape[r.key] = tuned[r.key].power;
   }
+
+  // The share regression on the same rows, then the TD mixes reading its splits.
+  let shareFit: PlayerLayerModel["shareFit"];
+  const split: Partial<Record<string, Float64Array>> = {};
+  const t2 = Date.now();
+  if (SHARE_MODE !== "none") {
+    const x = splitInputs(set, params, priors);
+    shareFit = {};
+    for (const key of SPLIT_KEYS) {
+      const features = featureSet(key, SHARE_MODE);
+      const fit = fitConditionalLogit(logitData(set, key, features, x), { lambda: LAMBDA });
+      shareFit[key] = { features, coef: fit.coef };
+      split[key] = regressionShares(set, key, shareFit[key]!, x);
+      const coreSse = shareError(set, ri(key), coreShares(set, key, { shape, refill, tierWeight }, x), eligibleFor(set, key)).sse;
+      const fitSse = shareError(set, ri(key), split[key]!, eligibleFor(set, key)).sse;
+      log(`  ${key} split: regression SSE ${fitSse.toFixed(0)} vs core ${coreSse.toFixed(0)} in-sample (${fit.iterations} Newton steps)`);
+    }
+  }
+  // What the assembly does to each part's estimate: the refill (every part), the tier weight (targets, carries).
+  const scaleBy = (r: number) => (key: string, i: number) =>
+    Math.pow(factor[i], r) * ((tierWeight as Record<string, Record<string, number>>)[key]?.[`${set.rows[i].o.pos}${set.rows[i].o.tier}`] ?? 1);
+  const tdMix: TdMix = {
+    rec: tuneMix(set, REC_TD_PARTS, "rec_td", tuned, priors, scaleBy(refill.tgt), split),
+    rush: tuneMix(set, RUSH_TD_PARTS, "rush_td", tuned, priors, scaleBy(refill.carry), split),
+  };
+  const refilled = factor.reduce((n, f) => n + (f > 1.001 ? 1 : 0), 0);
+  log(`  tuned ${RATES.length} rates on ${set.rows.length} player-games · ${((t1 - t0) / 1000).toFixed(1)} s; refill (${refilled} player-games refilled) ${((t2 - t1) / 1000).toFixed(1)} s; split + TD mixes ${((Date.now() - t2) / 1000).toFixed(1)} s`);
   return {
-    builtAt: new Date().toISOString(), trainedOn: [...train], params, priors, shape, refill, tierWeight, tdMix,
+    builtAt: new Date().toISOString(), trainedOn: [...train], params, priors, shape, refill, tierWeight, ...(shareFit ? { shareFit } : {}), tdMix,
     league: leagueConstants(rows.filter((g) => trainSet.has(g.season))),
   };
 }
@@ -383,17 +544,48 @@ const weightText = (m: PlayerLayerModel) => Object.entries(m.tierWeight ?? {})
   .map(([key, w]) => `${key} ${Object.entries(w).map(([g, v]) => `${g} ${v}`).join(" ")}`).join(" · ");
 const mixText = (m: TdMix) => (["rec", "rush"] as const)
   .map((kind) => `${kind} ${Object.entries(m[kind]).map(([pos, w]) => `${pos} [${(w ?? []).join(", ")}]`).join(" ")}`).join(" · ");
+const coefText = (fit: ShareFit) => fit.features.map((f, k) => `${f} ${fit.coef[k].toFixed(2)}`).join(", ");
 
-/** Each link on the test season: RMSE of the fitted estimate, the prior alone, and a flat average of his games. */
+/** Projected-count buckets: Σ real ÷ Σ projected in each (1 = calibrated; < 1 = projected too many). */
+const BUCKETS = [0, 1, 3, 5, 8, 12] as const;
+function bucketText(set: TuneSet, r: number, shares: ArrayLike<number>, eligible: (i: number) => boolean): string {
+  const acc = BUCKETS.map(() => ({ pred: 0, real: 0, n: 0 }));
+  set.rows.forEach((row, i) => {
+    if (!eligible(i)) return;
+    const pred = row.o.den[r] * shares[i];
+    let b = BUCKETS.length - 1;
+    while (b > 0 && pred < BUCKETS[b]) b--;
+    acc[b].pred += pred;
+    acc[b].real += row.o.num[r];
+    acc[b].n++;
+  });
+  return acc.map((a, b) => `${BUCKETS[b]}${b + 1 < BUCKETS.length ? `–${BUCKETS[b + 1]}` : "+"}: ${a.pred > 0 ? (a.real / a.pred).toFixed(3) : "–"} (${a.n})`).join("  ");
+}
+
+/** Each link on the test season: RMSE of the fitted estimate, the prior alone, and a flat average of his games; then the splits. */
 function linkTable(obs: Map<string, PlayerGameObs[]>, season: number, model: PlayerLayerModel): string[] {
   const set = tuneSet(obs, new Set([season]));
   const out = [`  ${"link".padEnd(26)}${"fitted".padStart(9)}${"prior".padStart(9)}${"flat".padStart(9)}   (RMSE per player-game, teacher-forced)  weights`];
-  RATES.forEach((r, ri) => {
+  RATES.forEach((r, i) => {
     const power = model.shape[r.key] ?? 1;
-    const rmse = (p: RateParams, pw: number) => { const e = linkError(set, ri, estimates(set, ri, p, model.priors), pw); return Math.sqrt(e.sse / Math.max(1, e.n)); };
+    const rmse = (p: RateParams, pw: number) => { const e = linkError(set, i, estimates(set, i, p, model.priors), pw); return Math.sqrt(e.sse / Math.max(1, e.n)); };
     const priorOnly = { ...FLAT, k: 1e9 };
     out.push(`  ${r.label.padEnd(26)}${fmt(rmse(model.params[r.key], power)).padStart(9)}${fmt(rmse(priorOnly, 1)).padStart(9)}${fmt(rmse(FLAT, 1)).padStart(9)}   ${paramText(model.params[r.key])}${r.kind === "share" ? `, power ${power}` : ""}`);
   });
+  const x = splitInputs(set, model.params, model.priors);
+  for (const key of ["tgt", "carry"] as const) {
+    const r = ri(key), eligible = eligibleFor(set, key);
+    const core = coreShares(set, key, model, x);
+    const coreErr = shareError(set, r, core, eligible);
+    out.push(`  ${key} split, core:        RMSE ${fmt(Math.sqrt(coreErr.sse / coreErr.n))} · real ÷ projected by projected count ${bucketText(set, r, core, eligible)}`);
+    const fit = model.shareFit?.[key];
+    if (fit) {
+      const reg = regressionShares(set, key, fit, x);
+      const regErr = shareError(set, r, reg, eligible);
+      out.push(`  ${key} split, regression:  RMSE ${fmt(Math.sqrt(regErr.sse / regErr.n))} · real ÷ projected by projected count ${bucketText(set, r, reg, eligible)}`);
+      out.push(`    ${coefText(fit)}`);
+    }
+  }
   return out;
 }
 
@@ -404,6 +596,12 @@ const volumeOf = (p: TeamProjection | undefined): TeamVolume | null => {
   return { dropbacks: v.dropbacks, designed_rushes: v.designed_rushes, pass_yd: v.pass_yd ?? 0, rush_yd: v.rush_yd ?? 0, pass_td: v.pass_td ?? 0, rush_td: v.rush_td ?? 0 };
 };
 
+/** The model without the regression (the core split), for --core-too. */
+const coreOnly = (m: PlayerLayerModel): PlayerLayerModel => {
+  const { shareFit: _drop, ...rest } = m;
+  return rest;
+};
+
 async function main() {
   const t0 = Date.now();
   const seasons: number[] = [];
@@ -412,13 +610,15 @@ async function main() {
   const games = seasons.flatMap(loadGames);
   const charts = seasons.flatMap(loadDepthCharts);
   const teamRows = seasons.flatMap(loadTeamGames);
-  const obs = buildObservations({ rows, charts, games });
+  const byPff = pffIdIndex(seasons);
+  const pff: PffRoleIndex = pffRoleIndex(seasons.flatMap((s) => loadPffRoleRows(s, byPff)));
+  const obs = buildObservations({ rows, charts, games, pff });
   const sleeperOf = new Map<string, string>();
   for (const g of rows) if (g.sleeper_id) sleeperOf.set(g.gsis_id, g.sleeper_id);
-  console.log(`${rows.length} player-games, ${obs.size} players ${HISTORY_FROM}–${lastTest} · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  console.log(`${rows.length} player-games, ${obs.size} players ${HISTORY_FROM}–${lastTest}; PFF ${pff.teams.size} team-games, ${pff.players.size} player-games · split ${SHARE_MODE} (${SPLIT_KEYS.join(" + ")}), λ ${LAMBDA} · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   const teamP = prepareTeam(seasons);
 
-  const report: string[] = [`Player layer ${firstTest}–${lastTest}: each link on its test season (fit on the seasons before it)`];
+  const report: string[] = [`Player layer ${firstTest}–${lastTest}: each link on its test season (fit on the seasons before it) · split ${SHARE_MODE} (${SPLIT_KEYS.join(" + ")}), λ ${LAMBDA}`];
   for (const fold of rollingFolds(firstTest, lastTest)) {
     console.log(`fold ${fold.test}:`);
     const model = fitModel(obs, rows, fold.train, console.log);
@@ -426,10 +626,16 @@ async function main() {
     const inSeason = (g: { season: number }) => g.season === fold.test;
     const file: PlayerLayerSeasonFile = { builtAt: new Date().toISOString(), season: fold.test, trainedOn: fold.train, variants: { alone: {}, vegas: {} } };
     const toProject = playedTeamGames(obs, inSeason);
-    for (const variant of ["alone", "vegas"] as const) {
-      const team = new Map(projectTeamGames(teamModel, games, teamRows, inSeason, variant === "vegas").map((p) => [teamGameKey(p.gameId, p.team), p]));
-      const lines = projectPlayers(model, obs, toProject, (gameId, t) => volumeOf(team.get(teamGameKey(gameId, t))));
-      const byWeek = file.variants[variant];
+    const runs: { variant: keyof PlayerLayerSeasonFile["variants"]; vegas: boolean; m: PlayerLayerModel }[] = [
+      { variant: "alone", vegas: false, m: model }, { variant: "vegas", vegas: true, m: model },
+      ...(CORE_TOO && model.shareFit ? [{ variant: "vegas_core" as const, vegas: true, m: coreOnly(model) }] : []),
+    ];
+    const teamBy = new Map<boolean, Map<string, TeamProjection>>();
+    for (const vegas of [false, true]) teamBy.set(vegas, new Map(projectTeamGames(teamModel, games, teamRows, inSeason, vegas).map((p) => [teamGameKey(p.gameId, p.team), p])));
+    for (const run of runs) {
+      const team = teamBy.get(run.vegas)!;
+      const lines = projectPlayers(run.m, obs, toProject, (gameId, t) => volumeOf(team.get(teamGameKey(gameId, t))));
+      const byWeek = (file.variants[run.variant] ??= {});
       for (const l of lines) {
         const id = sleeperOf.get(l.id);
         if (!id) continue;
@@ -438,7 +644,7 @@ async function main() {
     }
     writeJson(playerLayerFile(fold.test), file);
     report.push("", `${fold.test} (fit on ${fold.train[0]}–${fold.train[fold.train.length - 1]}) · refill targets ${model.refill.tgt}, carries ${model.refill.carry} · TD mixes ${mixText(model.tdMix)} (${REC_TD_PARTS.join(" / ")}; ${RUSH_TD_PARTS.join(" / ")})`);
-    report.push(`  tier weights: ${weightText(model)}`);
+    report.push(`  tier weights (core split): ${weightText(model)}`);
     writeJson(path.join(BACKTEST_DIR, `player-layer-model-${fold.test}.json`), model);
     report.push(...linkTable(obs, fold.test, model));
     console.log(`  projected ${toProject.length} team-games · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
@@ -454,8 +660,9 @@ async function main() {
   console.log("shipped model (every season):");
   const shipped = fitModel(obs, rows, seasons, console.log);
   report.push("", `Shipped (fit on ${seasons[0]}–${seasons[seasons.length - 1]}) · refill targets ${shipped.refill.tgt}, carries ${shipped.refill.carry} · TD mixes ${mixText(shipped.tdMix)}`);
-  report.push(`  tier weights: ${weightText(shipped)}`);
+  report.push(`  tier weights (core split): ${weightText(shipped)}`);
   RATES.forEach((r) => report.push(`  ${r.label.padEnd(26)}${paramText(shipped.params[r.key])}${r.kind === "share" ? `, power ${shipped.shape[r.key]}` : ""}`));
+  for (const key of ["tgt", "carry"] as const) if (shipped.shareFit?.[key]) report.push(`  ${key} split: ${coefText(shipped.shareFit[key]!)}`);
   report.push(`  league: ${Object.entries(shipped.league).map(([k, v]) => `${k} ${fmt(v)}`).join(", ")}`);
 
   const text = report.join("\n");

@@ -49,15 +49,30 @@
 // position) by `k` games' worth of that average. The weights are fitted per
 // share / rate on held-out seasons (scripts/model/fit-player-layer.ts).
 //
+// PFF (pffRoles.ts) adds each receiver's routes run (÷ the team's pass
+// plays), targets per route, an RB's share of the run plays he's on the
+// field for, and where he lines up (slot / inline), estimated the same way.
+// The share regression: when the model carries a fitted `shareFit`, the
+// team's targets and designed runs split by a conditional logit
+// (conditionalLogit.ts) over who suits up: score = Σ coefficient × feature
+// (log of his target / carry share estimate, route share, targets per
+// route, snap share, refilled snaps or routes, position × tier), share =
+// e^score over the team's. The power, tier weights and snap refill above
+// are that model with three features; the regression fits every feature's
+// weight per position at once (they ran too bunched: 1–3 target projections
+// got 8–17% fewer, 4–8 got 3–12% more).
+//
 // Not here yet: 100-yard style bonuses and long-play counts (they need the
-// per-game ranges of stage 10), PFF routes run and slot / wide / inline roles
-// (the stage-5 PFF step), defense by alignment (stage 7), weather (stage 8),
-// availability (stage 9: the layer projects the players who suit up).
-// Pure: rows in (nfl_player_games / nfl_depth_charts / nfl_games shapes, the
-// same offline and in Supabase), numbers out.
+// per-game ranges of stage 10), defense by alignment (stage 7), weather
+// (stage 8), availability (stage 9: the layer projects the players who suit
+// up).
+// Pure: rows in (nfl_player_games / nfl_depth_charts / nfl_games /
+// nfl_pff_player_games shapes, the same offline and in Supabase), numbers out.
 // ============================================================
 
 import type { DepthChartRow, GameRow, PlayerGameRow } from "../nflverse/ingest";
+import { scoreOf, softmaxShares } from "./conditionalLogit";
+import { pffPlayerKey, pffTeamKey, type PffPlayerRole, type PffRoleIndex } from "./pffRoles";
 
 export const MODEL_POSITIONS = ["QB", "RB", "WR", "TE"] as const;
 export type ModelPosition = (typeof MODEL_POSITIONS)[number];
@@ -163,6 +178,8 @@ export interface TeamTotals {
   tgt: number; tgt_rz: number; tgt_ez: number; rec_td: number;
   designed: number; car_rz: number; car_i5: number; rush_td: number;
   qb_db: number;
+  /** PFF's pass / run plays that game (0 = PFF hasn't read it). */
+  pff_pass: number; pff_run: number;
 }
 
 const st = (g: PlayerGameRow, k: string) => g.stats?.[k] ?? 0;
@@ -178,13 +195,16 @@ export const KNEEL_YARDS = 1;
 
 export const teamGameKey = (gameId: string, team: string) => `${gameId}|${team}`;
 
-export function teamTotals(rows: readonly PlayerGameRow[]): Map<string, TeamTotals> {
+export function teamTotals(rows: readonly PlayerGameRow[], pff?: PffRoleIndex): Map<string, TeamTotals> {
   const out = new Map<string, TeamTotals>();
   for (const g of rows) {
     if (!g.game_id || !g.team) continue;
     const key = teamGameKey(g.game_id, g.team);
     let t = out.get(key);
-    if (!t) out.set(key, (t = { tgt: 0, tgt_rz: 0, tgt_ez: 0, rec_td: 0, designed: 0, car_rz: 0, car_i5: 0, rush_td: 0, qb_db: 0 }));
+    if (!t) {
+      const plays = pff?.teams.get(pffTeamKey(g.season, g.week, g.team));
+      out.set(key, (t = { tgt: 0, tgt_rz: 0, tgt_ez: 0, rec_td: 0, designed: 0, car_rz: 0, car_i5: 0, rush_td: 0, qb_db: 0, pff_pass: plays?.pass ?? 0, pff_run: plays?.run ?? 0 }));
+    }
     t.tgt += st(g, "rec_tgt");
     t.tgt_rz += us(g, "tgt_rz");
     t.tgt_ez += us(g, "tgt_ez");
@@ -210,19 +230,31 @@ export interface RateDef {
   kind: RateKind;
   /** Positions it's estimated for (the rest get 0). */
   positions: readonly ModelPosition[];
-  num: (g: PlayerGameRow) => number;
+  /** `role` = his PFF row that game (null = PFF hasn't read it or has no row for him). */
+  num: (g: PlayerGameRow, team: TeamTotals, role: PffPlayerRole | null) => number;
   /** Share: the team's total that game. Touch: his own count. Level: 1 when the game has the number, else 0. */
-  den: (g: PlayerGameRow, team: TeamTotals) => number;
+  den: (g: PlayerGameRow, team: TeamTotals, role: PffPlayerRole | null) => number;
 }
 
 const ALL: readonly ModelPosition[] = MODEL_POSITIONS;
 const CATCHERS: readonly ModelPosition[] = ["RB", "WR", "TE"];
 const QB_ONLY: readonly ModelPosition[] = ["QB"];
 
-const share = (key: string, label: string, positions: readonly ModelPosition[], num: RateDef["num"], den: (t: TeamTotals) => number): RateDef =>
-  ({ key, label, kind: "share", positions, num, den: (_g, t) => den(t) });
-const touch = (key: string, label: string, positions: readonly ModelPosition[], num: RateDef["num"], den: (g: PlayerGameRow) => number): RateDef =>
-  ({ key, label, kind: "touch", positions, num, den: (g) => den(g) });
+const share = (key: string, label: string, positions: readonly ModelPosition[], num: (g: PlayerGameRow) => number, den: (t: TeamTotals) => number): RateDef =>
+  ({ key, label, kind: "share", positions, num: (g) => num(g), den: (_g, t) => den(t) });
+const touch = (key: string, label: string, positions: readonly ModelPosition[], num: (g: PlayerGameRow) => number, den: (g: PlayerGameRow) => number): RateDef =>
+  ({ key, label, kind: "touch", positions, num: (g) => num(g), den: (g) => den(g) });
+/** A per-game fraction of the team's PFF plays (routes ÷ pass plays…), known only when PFF has his row. */
+const pffLevel = (key: string, label: string, positions: readonly ModelPosition[], part: (r: PffPlayerRole) => number, plays: (t: TeamTotals) => number): RateDef => ({
+  key, label, kind: "level", positions,
+  num: (_g, t, r) => (r && plays(t) > 0 ? Math.min(1, part(r) / plays(t)) : 0),
+  den: (_g, t, r) => (r && plays(t) > 0 ? 1 : 0),
+});
+/** His pass snaps lined up there ÷ all his aligned pass snaps. */
+const alignLevel = (key: string, label: string, positions: readonly ModelPosition[], part: (r: PffPlayerRole) => number): RateDef => {
+  const aligned = (r: PffPlayerRole | null) => (r ? r.slot + r.wide + r.inline : 0);
+  return { key, label, kind: "level", positions, num: (_g, _t, r) => (aligned(r) > 0 ? part(r!) / aligned(r) : 0), den: (_g, _t, r) => (aligned(r) > 0 ? 1 : 0) };
+};
 
 export const RATES: readonly RateDef[] = [
   share("tgt", "Target share", CATCHERS, (g) => st(g, "rec_tgt"), (t) => t.tgt),
@@ -247,6 +279,12 @@ export const RATES: readonly RateDef[] = [
   touch("cmp", "Completion rate", QB_ONLY, (g) => st(g, "pass_cmp"), (g) => st(g, "pass_att")),
   touch("int", "INTs per attempt", QB_ONLY, (g) => st(g, "pass_int"), (g) => st(g, "pass_att")),
   touch("pass_fd", "First downs per attempt", QB_ONLY, (g) => st(g, "pass_fd"), (g) => st(g, "pass_att")),
+  // PFF (the games it has read).
+  pffLevel("route", "Route share", CATCHERS, (r) => r.routes, (t) => t.pff_pass),
+  { key: "tprr", label: "Targets per route", kind: "touch", positions: CATCHERS, num: (g, _t, r) => (r && r.routes > 0 ? st(g, "rec_tgt") : 0), den: (_g, _t, r) => r?.routes ?? 0 },
+  pffLevel("run_snap", "Run-play snap share", ["RB"], (r) => r.runSnaps, (t) => t.pff_run),
+  alignLevel("slot", "Slot rate", ["WR", "TE"], (r) => r.slot),
+  alignLevel("inline", "Inline rate", ["TE"], (r) => r.inline),
 ];
 export const RATE_INDEX: ReadonlyMap<string, number> = new Map(RATES.map((r, i) => [r.key, i]));
 const R = (key: string) => RATE_INDEX.get(key)!;
@@ -273,13 +311,15 @@ export const gameOrder = (season: number, week: number) => season * 100 + week;
 export const playedGame = (g: Pick<PlayerGameRow, "offense_snaps" | "stats">) =>
   (g.offense_snaps ?? 0) > 0 || Object.keys(g.stats ?? {}).length > 0;
 
-/** Every played player-game's shares and rates (numerators and denominators), grouped by player, oldest first. */
+/** Every played player-game's shares and rates (numerators and denominators), grouped by player, oldest first.
+ *  Without `pff` (or for games PFF hasn't read) the PFF rates have no games. */
 export function buildObservations(input: {
   rows: readonly PlayerGameRow[];
   charts: readonly DepthChartRow[];
   games: readonly GameRow[];
+  pff?: PffRoleIndex;
 }): Map<string, PlayerGameObs[]> {
-  const totals = teamTotals(input.rows);
+  const totals = teamTotals(input.rows, input.pff);
   const tiers = depthTierIndex(input.charts);
   const starters = startingQbs(input.games);
   const out = new Map<string, PlayerGameObs[]>();
@@ -287,12 +327,13 @@ export function buildObservations(input: {
     const pos = modelPosition(g.position);
     if (!pos || !g.game_id || !g.team || !playedGame(g)) continue;
     const t = totals.get(teamGameKey(g.game_id, g.team))!;
+    const role = input.pff?.players.get(pffPlayerKey(g.season, g.week, g.gsis_id)) ?? null;
     const num = new Float64Array(RATES.length);
     const den = new Float64Array(RATES.length);
     RATES.forEach((r, i) => {
       if (!r.positions.includes(pos)) return;
-      num[i] = r.num(g);
-      den[i] = r.den(g, t);
+      num[i] = r.num(g, t, role);
+      den[i] = r.den(g, t, role);
     });
     const obs: PlayerGameObs = {
       gsis: g.gsis_id, season: g.season, week: g.week, order: gameOrder(g.season, g.week), gameId: g.game_id, team: g.team, pos,
@@ -480,10 +521,72 @@ export interface PlayerLayerModel {
   /** How much a player's target / carry estimate grows with his refilled snaps: estimate × (refilled ÷ his
    *  usual snap share)^power (0 = off). */
   refill: { tgt: number; carry: number };
-  /** Share key → position × depth tier ("WR1") → weight on the estimate before renormalizing (missing = 1). */
+  /** Share key → position × depth tier ("WR1") → weight on the estimate before renormalizing (missing = 1).
+   *  Not used for a share the regression splits (shareFit). */
   tierWeight?: Record<string, Record<string, number>>;
+  /** The share regression: "tgt" / "carry" → its features and coefficients (missing = the power / tier-weight split). */
+  shareFit?: Partial<Record<ShareKey, ShareFit>>;
   tdMix: TdMix;
   league: LeagueConstants;
+}
+
+// ── The share regression ─────────────────────────────────────
+
+export type ShareKey = "tgt" | "carry";
+
+export interface ShareFit {
+  /** Feature names (shareFeature). */
+  features: string[];
+  coef: number[];
+}
+
+/** What a player's share score reads before one game. */
+export interface ShareContext {
+  pos: ModelPosition;
+  tier: DepthTier;
+  /** estimateRates' output (before any refill). */
+  rates: ArrayLike<number>;
+  /** His refilled ÷ usual snaps and routes (1 = nobody's missing at his position). */
+  snapRefill: number;
+  routeRefill: number;
+}
+
+/** Below this a share or rate's log is floored (an estimate of 0). */
+const LOG_FLOOR = 1e-4;
+const logOf = (x: number) => Math.log(Math.max(LOG_FLOOR, x));
+
+const BASE_FEATURES: Readonly<Record<string, (c: ShareContext) => number>> = {
+  log_tgt: (c) => logOf(c.rates[R("tgt")]),
+  log_carry: (c) => logOf(c.rates[R("carry")]),
+  log_snap: (c) => logOf(c.rates[R("snap")]),
+  log_route: (c) => logOf(c.rates[R("route")]),
+  log_tprr: (c) => logOf(c.rates[R("tprr")]),
+  log_run_snap: (c) => logOf(c.rates[R("run_snap")]),
+  slot: (c) => c.rates[R("slot")],
+  inline: (c) => c.rates[R("inline")],
+  log_snap_refill: (c) => Math.log(c.snapRefill),
+  log_route_refill: (c) => Math.log(c.routeRefill),
+};
+
+/** A feature's value: a base feature, "WR:log_route" = log_route for WRs only (0 for the rest), "is_WR1" = 1 for that position × tier. */
+export function shareFeature(name: string, c: ShareContext): number {
+  if (name.startsWith("is_")) return `${c.pos}${c.tier}` === name.slice(3) ? 1 : 0;
+  const colon = name.indexOf(":");
+  if (colon > 0) return name.slice(0, colon) === c.pos ? shareFeature(name.slice(colon + 1), c) : 0;
+  const f = BASE_FEATURES[name];
+  if (!f) throw new Error(`unknown share feature "${name}"`);
+  return f(c);
+}
+
+export const shareFeatures = (names: readonly string[], c: ShareContext): number[] => names.map((n) => shareFeature(n, c));
+
+/** The regression's split over the eligible players (the rest get 0). */
+export function logitShares(fit: ShareFit, contexts: readonly ShareContext[], eligible: readonly boolean[]): number[] {
+  const idx = contexts.map((_, i) => i).filter((i) => eligible[i]);
+  const shares = softmaxShares(idx.map((i) => scoreOf(fit.coef, shareFeatures(fit.features, contexts[i]))));
+  const out = new Array<number>(contexts.length).fill(0);
+  idx.forEach((i, j) => { out[i] = shares[j]; });
+  return out;
 }
 
 /** League constants over the given rows (the team totals that go with them). */
@@ -607,17 +710,26 @@ export function refillFactors(usual: readonly number[], vacated: number): number
   return e.map((x) => Math.min(SNAP_CAP, hi * x) / x);
 }
 
-/** Players' rates with targets and carries (and their TD parts) grown by their refilled snaps. */
-export function refilledPlayers(
-  players: readonly SuitedUp[], vacated: Partial<Record<ModelPosition, number>> | undefined, refill: PlayerLayerModel["refill"] | undefined
-): SuitedUp[] {
-  if (!vacated || !refill || (refill.tgt === 0 && refill.carry === 0)) return [...players];
+/** Each player's refilled ÷ usual snaps (key "snap") or routes ("route"): the missing players' usual amount at
+ *  his position water-filled over the players there who suit up (refillFactors). QBs: 1. */
+export function positionRefill(players: readonly Pick<SuitedUp, "pos" | "rates">[], vacated: Partial<Record<ModelPosition, number>> | undefined, key: "snap" | "route" = "snap"): number[] {
   const factor = new Array<number>(players.length).fill(1);
+  if (!vacated) return factor;
   for (const pos of ["RB", "WR", "TE"] as const) {
+    if (!(vacated[pos]! > 0)) continue;
     const idx = players.map((p, i) => (p.pos === pos ? i : -1)).filter((i) => i >= 0);
-    const f = refillFactors(idx.map((i) => players[i].rates[R("snap")]), vacated[pos] ?? 0);
+    const f = refillFactors(idx.map((i) => players[i].rates[R(key)]), vacated[pos] ?? 0);
     idx.forEach((i, j) => { factor[i] = f[j]; });
   }
+  return factor;
+}
+
+/** Players' rates with targets and carries (and their TD parts) grown by their refilled snaps. */
+export function refilledPlayers(
+  players: readonly SuitedUp[], vacated: Partial<Record<ModelPosition, number>> | undefined, refill: PlayerLayerModel["refill"] | undefined,
+  factor: readonly number[] = positionRefill(players, vacated)
+): SuitedUp[] {
+  if (!vacated || !refill || (refill.tgt === 0 && refill.carry === 0)) return [...players];
   const recParts = REC_TD_PARTS.map(R), rushParts = RUSH_TD_PARTS.map(R);
   return players.map((p, i) => {
     if (factor[i] === 1) return p;
@@ -629,10 +741,9 @@ export function refilledPlayers(
   });
 }
 
-/** The stat lines of every player who suits up for one offense, from the team's volume. */
-/** Players' rates with each weighted share's estimate × its position × tier weight. */
-export function tierWeighted(players: readonly SuitedUp[], weights: PlayerLayerModel["tierWeight"]): SuitedUp[] {
-  const keys = Object.keys(weights ?? {});
+/** Players' rates with each weighted share's estimate × its position × tier weight (keys in `skip` left alone). */
+export function tierWeighted(players: readonly SuitedUp[], weights: PlayerLayerModel["tierWeight"], skip?: PlayerLayerModel["shareFit"]): SuitedUp[] {
+  const keys = Object.keys(weights ?? {}).filter((k) => !skip?.[k as ShareKey]);
   if (!keys.length) return [...players];
   return players.map((p) => {
     const rates = [...p.rates];
@@ -641,18 +752,37 @@ export function tierWeighted(players: readonly SuitedUp[], weights: PlayerLayerM
   });
 }
 
+/** Each position's usual snaps and routes of the players missing from the offense's last games (vacatedLevels). */
+export interface Vacated {
+  snap?: Partial<Record<ModelPosition, number>>;
+  route?: Partial<Record<ModelPosition, number>>;
+}
+
+/** The stat lines of every player who suits up for one offense, from the team's volume. `vacated`: a position →
+ *  snaps record (the snap refill alone) or both snaps and routes. */
 export function assembleStatLines(
   volume: TeamVolume, suitedUp: readonly SuitedUp[],
-  model: Pick<PlayerLayerModel, "tdMix" | "league" | "shape"> & Partial<Pick<PlayerLayerModel, "refill" | "tierWeight">>,
-  vacated?: Partial<Record<ModelPosition, number>>
+  model: Pick<PlayerLayerModel, "tdMix" | "league" | "shape"> & Partial<Pick<PlayerLayerModel, "refill" | "tierWeight" | "shareFit">>,
+  vacated?: Partial<Record<ModelPosition, number>> | Vacated
 ): PlayerLine[] {
   const L = model.league;
-  const players = tierWeighted(refilledPlayers(suitedUp, vacated, model.refill), model.tierWeight);
+  const v: Vacated = vacated && ("snap" in vacated || "route" in vacated) ? (vacated as Vacated) : { snap: vacated as Partial<Record<ModelPosition, number>> | undefined };
+  const snapRefill = positionRefill(suitedUp, v.snap, "snap");
+  const players = tierWeighted(refilledPlayers(suitedUp, v.snap, model.refill, snapRefill), model.tierWeight, model.shareFit);
   const isQb = (p: SuitedUp) => p.pos === "QB";
   const catcher = (p: SuitedUp) => p.pos !== "QB";
   const anyone = () => true;
   const power = (key: string) => model.shape[key] ?? 1;
   const shares = (key: string, eligible: (p: SuitedUp) => boolean) => normalize(players, R(key), eligible, power(key));
+  // The regression's split where the model has one (it reads the estimates before any refill: the refill is a feature).
+  const routeRefill = model.shareFit ? positionRefill(suitedUp, v.route, "route") : null;
+  const contexts = model.shareFit
+    ? suitedUp.map((p, i): ShareContext => ({ pos: p.pos, tier: p.tier ?? 0, rates: p.rates, snapRefill: snapRefill[i], routeRefill: routeRefill![i] }))
+    : null;
+  const mainShares = (key: ShareKey, eligible: (p: SuitedUp) => boolean) => {
+    const fit = model.shareFit?.[key];
+    return fit ? logitShares(fit, contexts!, players.map(eligible)) : shares(key, eligible);
+  };
 
   // QBs: dropbacks split by share, then each one's attempts / sacks / scrambles (made to add up).
   const dbShare = shares("db", isQb);
@@ -673,15 +803,15 @@ export function assembleStatLines(
 
   // Receivers.
   const teamTargets = attTotal * L.tgtPerAtt;
-  const tgtShare = shares("tgt", catcher);
+  const tgtShare = mainShares("tgt", catcher);
   const tgt = tgtShare.map((s) => teamTargets * s);
   const rawRecYd = players.map((p, i) => tgt[i] * Math.max(0, p.rates[R("ypt")]));
   const rawRecYdTotal = rawRecYd.reduce((s, v) => s + v, 0);
-  const recTdShare = mixedShares(REC_TD_PARTS.map((k) => shares(k, catcher)), players.map((p) => (catcher(p) ? p.pos : null)), model.tdMix.rec);
+  const recTdShare = mixedShares(REC_TD_PARTS.map((k) => (k === "tgt" ? tgtShare : shares(k, catcher))), players.map((p) => (catcher(p) ? p.pos : null)), model.tdMix.rec);
 
   // Rushers: designed runs split by share, a QB's scrambles are his own, the starting QB (the most
   // dropbacks) takes the kneel-downs.
-  const carryShare = shares("carry", anyone);
+  const carryShare = mainShares("carry", anyone);
   const liveCarries = players.map((_, i) => volume.designed_rushes * carryShare[i] + scr[i]);
   let kneeler = -1;
   players.forEach((p, i) => { if (isQb(p) && dbShare[i] > 0 && (kneeler < 0 || dbShare[i] > dbShare[kneeler])) kneeler = i; });
@@ -689,7 +819,7 @@ export function assembleStatLines(
   const rushAtt = liveCarries.map((c, i) => c + kneels[i]);
   const rawRushYd = players.map((p, i) => liveCarries[i] * p.rates[R("ypc")] - KNEEL_YARDS * kneels[i]);
   const rawRushYdTotal = rawRushYd.reduce((s, v) => s + v, 0);
-  const rushTdShare = mixedShares(RUSH_TD_PARTS.map((k) => shares(k, anyone)), players.map((p) => p.pos), model.tdMix.rush);
+  const rushTdShare = mixedShares(RUSH_TD_PARTS.map((k) => (k === "carry" ? carryShare : shares(k, anyone))), players.map((p) => p.pos), model.tdMix.rush);
 
   const tdScale = L.tdPerTeamGame > 0 ? (volume.pass_td + volume.rush_td) / L.tdPerTeamGame : 1;
 
@@ -751,6 +881,8 @@ export interface PlayerProjection extends PlayerLine {
   tier: DepthTier;
   /** estimateRates' output, kept for the reasons. */
   rates: number[];
+  /** PFF hadn't read enough of his offense's recent games (PFF_COVERAGE_MIN): targets split the core way. */
+  pffBehind?: boolean;
 }
 
 /** Each team's games (oldest first) and who played in each: what "missing from his team's last games" reads. */
@@ -802,15 +934,15 @@ export function missingFromLastGames(
   return [...out.values()];
 }
 
-/** Each position's usual snaps (snap share estimates) of the missing players: what the rest refill. */
+/** Each position's usual snaps (snap share estimates; key "route": route shares) of the missing players: what the rest refill. */
 export function vacatedSnaps(
   model: Pick<PlayerLayerModel, "params" | "priors">, obs: ReadonlyMap<string, readonly PlayerGameObs[]>, missing: readonly PlayerGameObs[],
-  season: number, order: number, team: string
+  season: number, order: number, team: string, key: "snap" | "route" = "snap"
 ): Partial<Record<ModelPosition, number>> {
   const out: Partial<Record<ModelPosition, number>> = {};
-  const ri = R("snap");
+  const ri = R(key);
   const rate = RATES[ri];
-  const p = model.params.snap;
+  const p = model.params[key];
   if (!p) return out;
   for (const m of missing) {
     if (!rate.positions.includes(m.pos)) continue;
@@ -818,6 +950,38 @@ export function vacatedSnaps(
     out[m.pos] = (out[m.pos] ?? 0) + shrink(windowSums(window, ri, p), priorFor(model.priors, rate, m.pos, m.tier), p.k);
   }
   return out;
+}
+
+/** Below this share of the suited receivers' recent games read by PFF (pffCoverage), targets split the core way. */
+export const PFF_COVERAGE_MIN = 0.75;
+
+/**
+ * How much of a player's window PFF has read, by the route share's game weights (his last games count most):
+ * 1 = every game, null = no games. The share regression leans on route share and targets per route, so a window
+ * PFF hasn't read (the nfl-data cron behind, a key problem) would read stale routes or a group's average.
+ */
+export function pffCoverage(window: readonly WindowGame[], p: RateParams | undefined): number | null {
+  if (!p) return null;
+  const r = R("route");
+  let all = 0, read = 0;
+  for (const w of window) {
+    const wt = gameWeight(w, p);
+    all += wt;
+    if (w.obs.den[r] > 0) read += wt;
+  }
+  return all > 0 ? read / all : null;
+}
+
+/** A team-game's coverage: the receivers' pffCoverage weighted by their target share estimates (1 when nobody has games). */
+export function teamPffCoverage(players: readonly { pos: ModelPosition; rates: ArrayLike<number>; coverage: number | null }[]): number {
+  let w = 0, sum = 0;
+  for (const p of players) {
+    if (p.pos === "QB" || p.coverage == null) continue;
+    const t = Math.max(0, p.rates[R("tgt")]);
+    w += t;
+    sum += t * p.coverage;
+  }
+  return w > 0 ? sum / w : 1;
 }
 
 /** Every listed player's stat line in each team-game, from his history (obs) and the team's volume. */
@@ -835,9 +999,26 @@ export function projectPlayers(
     const order = gameOrder(g.season, g.week);
     const target = (tier: DepthTier): EstimateTarget => ({ season: g.season, order, team: g.team, tier });
     const suited = g.players.map((p) => ({ ...p, rates: estimateRates(model, obs.get(p.id), p.pos, target(p.tier)) }));
-    const vacated = vacatedSnaps(model, obs, missingFromLastGames(index, obs, g), g.season, order, g.team);
-    const lines = assembleStatLines(volume, suited, model, vacated);
-    lines.forEach((line, i) => out.push({ ...line, gameId: g.gameId, season: g.season, week: g.week, team: g.team, tier: suited[i].tier, rates: suited[i].rates }));
+    const missing = missingFromLastGames(index, obs, g);
+    const vacated: Vacated = {
+      snap: vacatedSnaps(model, obs, missing, g.season, order, g.team, "snap"),
+      route: model.shareFit ? vacatedSnaps(model, obs, missing, g.season, order, g.team, "route") : undefined,
+    };
+    // PFF behind on this offense's recent games: the target split the core way.
+    let used = model;
+    let pffBehind = false;
+    if (model.shareFit?.tgt) {
+      const coverage = teamPffCoverage(suited.map((p) => ({ ...p, coverage: pffCoverage(windowBefore(obs.get(p.id) ?? [], target(p.tier)), model.params.route) })));
+      if (coverage < PFF_COVERAGE_MIN) {
+        pffBehind = true;
+        const { tgt: _core, ...rest } = model.shareFit;
+        used = { ...model, shareFit: rest };
+      }
+    }
+    const lines = assembleStatLines(volume, suited, used, vacated);
+    lines.forEach((line, i) => out.push({
+      ...line, gameId: g.gameId, season: g.season, week: g.week, team: g.team, tier: suited[i].tier, rates: suited[i].rates, ...(pffBehind ? { pffBehind } : {}),
+    }));
   }
   return out;
 }
@@ -909,8 +1090,9 @@ const TIER_WORD: Record<DepthTier, string> = { 0: "off the depth chart", 1: "sta
 const groupLabel = (pos: ModelPosition, tier: DepthTier) =>
   pos === "QB" ? (tier === 1 ? "starting QBs" : "backup QBs") : tier === 0 ? `${pos}s off the chart` : `${pos} ${TIER_WORD[tier]}s`;
 
-const ownText = (d: RateDetail, asPct: boolean) =>
-  d.own == null ? "no games of his own yet" : `his recent ${asPct ? pct(d.own) : one(d.own)} over ${one(d.games)} weighted games`;
+const two = (x: number) => x.toFixed(2);
+const ownText = (d: RateDetail, asPct: boolean | ((x: number) => string)) =>
+  d.own == null ? "no games of his own yet" : `his recent ${typeof asPct === "function" ? asPct(d.own) : asPct ? pct(d.own) : one(d.own)} over ${one(d.games)} weighted games`;
 
 /**
  * Plain-language reasons for one player's line: the team's volume, his shares and rates next to his own
@@ -941,6 +1123,14 @@ export function explainProjection(input: {
   } else {
     const d = detail("tgt");
     out.push(`Targets ${one(s.rec_tgt ?? 0)} = ${pct(p.shares.tgt)} of ${one(p.teamTargets)} team targets (${ownText(d, true)}; ${groupLabel(p.pos, p.tier)} ${pct(d.prior)})`);
+    if (p.pffBehind) out.push(`PFF hasn't read enough of ${p.team}'s recent games yet: targets split by the share estimates alone, without routes run`);
+    const r = model.params.route && model.params.tprr ? detail("route") : null;
+    if (r && r.own != null) {
+      const t = detail("tprr");
+      const slot = model.params.slot && p.pos !== "RB" ? detail("slot") : null;
+      out.push(`Routes on ${pct(r.value)} of pass plays (${ownText(r, true)}; ${groupLabel(p.pos, p.tier)} ${pct(r.prior)}), ` +
+        `${two(t.value)} targets per route (${ownText(t, two)}; ${p.pos}s ${two(t.prior)})${slot && slot.own != null ? `, in the slot on ${pct(slot.value)} of his pass snaps` : ""}`);
+    }
     const y = detail("ypt");
     out.push(`Yards per target ${one(y.value)} (${ownText(y, false)}; ${p.pos}s ${one(y.prior)}) → ${(s.rec_yd ?? 0).toFixed(0)} receiving yds`);
     out.push(`Receiving TDs ${(s.rec_td ?? 0).toFixed(2)} = ${pct(p.shares.recTd)} of the team's ${one(v.pass_td)} (targets, red-zone and end-zone looks, past TDs)`);
