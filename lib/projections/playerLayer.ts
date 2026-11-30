@@ -1,0 +1,959 @@
+// ============================================================
+// The player layer (stage 5 of the 2026-11-29 prediction-model plan): splits
+// the team layer's volume (teamLayer.ts) among the players who suit up and
+// turns each one's shares and per-touch rates into a stat line in Sleeper
+// keys, which computeLeagueFpts scores with any league's rules.
+// ============================================================
+// The chain for one team-game:
+//   team layer   dropbacks, designed runs, pass / rush yards, pass / rush TDs
+//   QBs          share of the QBs' dropbacks → attempts / sacks / scrambles,
+//                completions, INTs, first downs; the team's passing yards and
+//                TDs split by attempts
+//   receivers    share of targets (team targets = attempts × targets per
+//                attempt) → catches, first downs; yards = the team's passing
+//                yards split by targets × yards per target; TDs = the team's
+//                passing TDs split by a fitted mix of target, red-zone target,
+//                end-zone target and past TD shares
+//   rushers      share of designed runs (+ a QB's scrambles, + the starting
+//                QB's kneel-downs) → yards = the team's rushing yards split by
+//                carries × yards per carry (kneels left out of both, −1 yard
+//                each); TDs = the team's rushing TDs split by a mix of carry,
+//                red-zone carry, inside-5 carry and past TD shares
+// The TD mixes are fitted per position (a QB's share of the team's rushing
+// TDs is ~4 times his share of designed runs; a TE scores more per target
+// than a WR). Every share is renormalized over the players who suit up, so
+// a teammate who is out leaves his share to the rest; before that each
+// estimate is raised to a fitted power (> 1 = more to the players with the
+// big shares: a plain renormalization spreads a missing starter's share too
+// evenly over the backups), and the depth chart's new starter starts from a
+// starter's prior.
+//
+// Teammate out, by role and replacement quality: the snaps of the players
+// who played in the offense's last two games and don't suit up now go back
+// to the players at their position who do (water-filled: nobody past every
+// snap, so the backups take what the starters can't). A player's target and
+// carry estimates grow with his refilled snaps at his own per-snap rate
+// (raised to a fitted power: 0 = plain renormalization, 1 = his per-snap
+// rate holds on the new snaps), so a deep backup's per-snap rate is what the
+// missing starter's snaps are worth. Target and carry estimates are also
+// scaled by a fitted weight per position × depth tier before renormalizing
+// (starters' estimates ran 2–5% short of their real shares and the deep
+// tiers' long: the group averages and the shrinkage alone don't place the
+// split right).
+//
+// Each share or rate is a weighted average of the player's earlier games
+// (this season and last): a game's weight halves every `halfLife` of his
+// games, last season's × `carry`, a game for another team × `moved`, a game
+// in a different depth-chart role × `roleChange`. Then it is pulled toward
+// his group's average (shares: position × depth tier; per-touch rates:
+// position) by `k` games' worth of that average. The weights are fitted per
+// share / rate on held-out seasons (scripts/model/fit-player-layer.ts).
+//
+// Not here yet: 100-yard style bonuses and long-play counts (they need the
+// per-game ranges of stage 10), PFF routes run and slot / wide / inline roles
+// (the stage-5 PFF step), defense by alignment (stage 7), weather (stage 8),
+// availability (stage 9: the layer projects the players who suit up).
+// Pure: rows in (nfl_player_games / nfl_depth_charts / nfl_games shapes, the
+// same offline and in Supabase), numbers out.
+// ============================================================
+
+import type { DepthChartRow, GameRow, PlayerGameRow } from "../nflverse/ingest";
+
+export const MODEL_POSITIONS = ["QB", "RB", "WR", "TE"] as const;
+export type ModelPosition = (typeof MODEL_POSITIONS)[number];
+
+/** nflverse's position → the model's (FB is an RB). Null for anything else. */
+export function modelPosition(pos: string | null | undefined): ModelPosition | null {
+  if (pos === "FB" || pos === "HB") return "RB";
+  return (MODEL_POSITIONS as readonly string[]).includes(pos ?? "") ? (pos as ModelPosition) : null;
+}
+
+// ── Depth tiers ──────────────────────────────────────────────
+
+/** 1 starter, 2 second string, 3 deeper, 0 not on the chart. QBs: 1 = this game's starter. */
+export type DepthTier = 0 | 1 | 2 | 3;
+
+/** Order within the position (1 = top) up to which a player is tier 1, then tier 2; the rest are tier 3.
+ *  WR 1–3 start (three-receiver sets). */
+export const TIER_CUTS: Readonly<Record<ModelPosition, readonly [number, number]>> = { QB: [1, 2], RB: [1, 2], WR: [3, 5], TE: [1, 2] };
+
+/** A depth chart's spot → the model position it lists (ESPN's 2025+ spots and the older weekly files). */
+function chartPosition(pos: string): ModelPosition | "FB" | null {
+  const p = pos.toUpperCase();
+  if (p === "QB") return "QB";
+  if (p === "RB" || p === "HB") return "RB";
+  if (p === "FB") return "FB";
+  if (/^(L|R|S)?WR(E)?$/.test(p)) return "WR";
+  if (/^(L|R)?TE$/.test(p)) return "TE";
+  return null;
+}
+
+/**
+ * Each listed player's order within his position on one team-week's chart. The older weekly files
+ * list two or three WRs (and sometimes two TEs) at rank 1, one per spot; ESPN's daily charts rank
+ * the whole position. Sorting by rank, then by where the chart lists him, gives one order for both.
+ * A fullback is always tier 3 at RB.
+ */
+export function chartTiers(chart: DepthChartRow["chart"]): Map<string, { pos: ModelPosition; order: number; tier: DepthTier }> {
+  const groups = new Map<ModelPosition | "FB", { gsis: string; rank: number; at: number }[]>();
+  chart.forEach((c, at) => {
+    const pos = c.gsis ? chartPosition(c.pos ?? "") : null;
+    if (!pos) return;
+    const list = groups.get(pos);
+    const entry = { gsis: c.gsis!, rank: c.rank ?? 99, at };
+    if (list) list.push(entry);
+    else groups.set(pos, [entry]);
+  });
+  const out = new Map<string, { pos: ModelPosition; order: number; tier: DepthTier }>();
+  for (const [pos, list] of groups) {
+    list.sort((a, b) => a.rank - b.rank || a.at - b.at);
+    let order = 0;
+    const seen = new Set<string>();
+    for (const e of list) {
+      if (seen.has(e.gsis)) continue;
+      seen.add(e.gsis);
+      order++;
+      if (pos === "FB") {
+        if (!out.has(e.gsis)) out.set(e.gsis, { pos: "RB", order: 99, tier: 3 });
+        continue;
+      }
+      const [one, two] = TIER_CUTS[pos];
+      const tier: DepthTier = order <= one ? 1 : order <= two ? 2 : 3;
+      const prev = out.get(e.gsis);
+      if (!prev || prev.tier > tier || prev.tier === 0) out.set(e.gsis, { pos, order, tier });
+    }
+  }
+  return out;
+}
+
+export const tierKey = (season: number, week: number, team: string) => `${season}|${week}|${team}`;
+
+/** Every team-week's chart tiers, keyed by tierKey. */
+export function depthTierIndex(charts: readonly DepthChartRow[]): Map<string, ReturnType<typeof chartTiers>> {
+  return new Map(charts.map((c) => [tierKey(c.season, c.week, c.team), chartTiers(c.chart)]));
+}
+
+/** Each game's starting QBs (nflverse), `${gameId}|${team}` → gsis id. */
+export function startingQbs(games: readonly GameRow[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const g of games) {
+    if (g.home_qb_gsis) out.set(`${g.game_id}|${g.home_team}`, g.home_qb_gsis);
+    if (g.away_qb_gsis) out.set(`${g.game_id}|${g.away_team}`, g.away_qb_gsis);
+  }
+  return out;
+}
+
+/** A player's tier in one team-game: QBs by who started (else the chart), everyone else by the chart. */
+export function tierFor(
+  gsis: string, pos: ModelPosition, nflversePos: string | null, gameId: string | null, team: string,
+  tiers: ReturnType<typeof chartTiers> | undefined, starters: ReadonlyMap<string, string>
+): DepthTier {
+  if (nflversePos === "FB") return 3;
+  const listed = tiers?.get(gsis);
+  if (pos === "QB") {
+    const starter = gameId ? starters.get(`${gameId}|${team}`) : undefined;
+    if (starter) return starter === gsis ? 1 : listed ? (listed.order <= 2 ? 2 : 3) : 0;
+  }
+  return listed ? listed.tier : 0;
+}
+
+// ── Team totals (summed over the team's players that game) ───
+
+export interface TeamTotals {
+  tgt: number; tgt_rz: number; tgt_ez: number; rec_td: number;
+  designed: number; car_rz: number; car_i5: number; rush_td: number;
+  qb_db: number;
+}
+
+const st = (g: PlayerGameRow, k: string) => g.stats?.[k] ?? 0;
+const us = (g: PlayerGameRow, k: string) => g.usage?.[k] ?? 0;
+/** A QB's dropbacks: attempts + sacks + scrambles. */
+export const dropbacksOf = (g: PlayerGameRow) => st(g, "pass_att") + st(g, "pass_sack") + us(g, "rush_scramble");
+/** Carries that weren't kneel-downs: designed runs + scrambles (nflverse's play-by-play counts). */
+export const liveCarriesOf = (g: PlayerGameRow) => us(g, "rush_designed") + us(g, "rush_scramble");
+/** Kneel-downs: the carries play-by-play didn't count as designed runs or scrambles. */
+export const kneelsOf = (g: PlayerGameRow) => Math.max(0, st(g, "rush_att") - liveCarriesOf(g));
+/** Yards a kneel-down loses (nflverse lines don't split them out; about one each). */
+export const KNEEL_YARDS = 1;
+
+export const teamGameKey = (gameId: string, team: string) => `${gameId}|${team}`;
+
+export function teamTotals(rows: readonly PlayerGameRow[]): Map<string, TeamTotals> {
+  const out = new Map<string, TeamTotals>();
+  for (const g of rows) {
+    if (!g.game_id || !g.team) continue;
+    const key = teamGameKey(g.game_id, g.team);
+    let t = out.get(key);
+    if (!t) out.set(key, (t = { tgt: 0, tgt_rz: 0, tgt_ez: 0, rec_td: 0, designed: 0, car_rz: 0, car_i5: 0, rush_td: 0, qb_db: 0 }));
+    t.tgt += st(g, "rec_tgt");
+    t.tgt_rz += us(g, "tgt_rz");
+    t.tgt_ez += us(g, "tgt_ez");
+    t.rec_td += st(g, "rec_td");
+    t.designed += us(g, "rush_designed");
+    t.car_rz += us(g, "car_rz");
+    t.car_i5 += us(g, "car_i5");
+    t.rush_td += st(g, "rush_td");
+    if (modelPosition(g.position) === "QB") t.qb_db += dropbacksOf(g);
+  }
+  return out;
+}
+
+// ── Shares and rates ─────────────────────────────────────────
+
+/** share: of a team total, renormalized over who suits up; touch: per his own touch; level: a per-game
+ *  number (his snap share), averaged as is. Shares and levels read position × depth-tier priors. */
+export type RateKind = "share" | "touch" | "level";
+
+export interface RateDef {
+  key: string;
+  label: string;
+  kind: RateKind;
+  /** Positions it's estimated for (the rest get 0). */
+  positions: readonly ModelPosition[];
+  num: (g: PlayerGameRow) => number;
+  /** Share: the team's total that game. Touch: his own count. Level: 1 when the game has the number, else 0. */
+  den: (g: PlayerGameRow, team: TeamTotals) => number;
+}
+
+const ALL: readonly ModelPosition[] = MODEL_POSITIONS;
+const CATCHERS: readonly ModelPosition[] = ["RB", "WR", "TE"];
+const QB_ONLY: readonly ModelPosition[] = ["QB"];
+
+const share = (key: string, label: string, positions: readonly ModelPosition[], num: RateDef["num"], den: (t: TeamTotals) => number): RateDef =>
+  ({ key, label, kind: "share", positions, num, den: (_g, t) => den(t) });
+const touch = (key: string, label: string, positions: readonly ModelPosition[], num: RateDef["num"], den: (g: PlayerGameRow) => number): RateDef =>
+  ({ key, label, kind: "touch", positions, num, den: (g) => den(g) });
+
+export const RATES: readonly RateDef[] = [
+  share("tgt", "Target share", CATCHERS, (g) => st(g, "rec_tgt"), (t) => t.tgt),
+  share("tgt_rz", "Red-zone target share", CATCHERS, (g) => us(g, "tgt_rz"), (t) => t.tgt_rz),
+  share("tgt_ez", "End-zone target share", CATCHERS, (g) => us(g, "tgt_ez"), (t) => t.tgt_ez),
+  share("rec_td", "Receiving TD share", CATCHERS, (g) => st(g, "rec_td"), (t) => t.rec_td),
+  share("carry", "Designed-run share", ALL, (g) => us(g, "rush_designed"), (t) => t.designed),
+  share("car_rz", "Red-zone carry share", ALL, (g) => us(g, "car_rz"), (t) => t.car_rz),
+  share("car_i5", "Inside-5 carry share", ALL, (g) => us(g, "car_i5"), (t) => t.car_i5),
+  share("rush_td", "Rushing TD share", ALL, (g) => st(g, "rush_td"), (t) => t.rush_td),
+  share("db", "Dropback share", QB_ONLY, dropbacksOf, (t) => t.qb_db),
+  { key: "snap", label: "Snap share", kind: "level", positions: CATCHERS, num: (g) => g.offense_pct ?? 0, den: (g) => (g.offense_pct == null ? 0 : 1) },
+  touch("catch", "Catch rate", CATCHERS, (g) => st(g, "rec"), (g) => st(g, "rec_tgt")),
+  touch("ypt", "Yards per target", CATCHERS, (g) => st(g, "rec_yd"), (g) => st(g, "rec_tgt")),
+  touch("rec_fd", "First downs per catch", CATCHERS, (g) => st(g, "rec_fd"), (g) => st(g, "rec")),
+  touch("ypc", "Yards per carry", ALL, (g) => st(g, "rush_yd") + KNEEL_YARDS * kneelsOf(g), liveCarriesOf),
+  touch("rush_fd", "First downs per carry", ALL, (g) => st(g, "rush_fd"), liveCarriesOf),
+  touch("fum", "Lost fumbles per touch", ALL, (g) => st(g, "fum_lost"), (g) => st(g, "rec") + st(g, "rush_att") + (modelPosition(g.position) === "QB" ? dropbacksOf(g) : 0)),
+  touch("att_db", "Attempts per dropback", QB_ONLY, (g) => st(g, "pass_att"), dropbacksOf),
+  touch("sack_db", "Sacks per dropback", QB_ONLY, (g) => st(g, "pass_sack"), dropbacksOf),
+  touch("scr_db", "Scrambles per dropback", QB_ONLY, (g) => us(g, "rush_scramble"), dropbacksOf),
+  touch("cmp", "Completion rate", QB_ONLY, (g) => st(g, "pass_cmp"), (g) => st(g, "pass_att")),
+  touch("int", "INTs per attempt", QB_ONLY, (g) => st(g, "pass_int"), (g) => st(g, "pass_att")),
+  touch("pass_fd", "First downs per attempt", QB_ONLY, (g) => st(g, "pass_fd"), (g) => st(g, "pass_att")),
+];
+export const RATE_INDEX: ReadonlyMap<string, number> = new Map(RATES.map((r, i) => [r.key, i]));
+const R = (key: string) => RATE_INDEX.get(key)!;
+
+// ── Observations: one per player-game played ─────────────────
+
+export interface PlayerGameObs {
+  gsis: string;
+  season: number;
+  week: number;
+  /** season × 100 + week. */
+  order: number;
+  gameId: string;
+  team: string;
+  pos: ModelPosition;
+  tier: DepthTier;
+  num: Float64Array;
+  den: Float64Array;
+}
+
+export const gameOrder = (season: number, week: number) => season * 100 + week;
+
+/** A player-game counts as played with offensive snaps or any stat. */
+export const playedGame = (g: Pick<PlayerGameRow, "offense_snaps" | "stats">) =>
+  (g.offense_snaps ?? 0) > 0 || Object.keys(g.stats ?? {}).length > 0;
+
+/** Every played player-game's shares and rates (numerators and denominators), grouped by player, oldest first. */
+export function buildObservations(input: {
+  rows: readonly PlayerGameRow[];
+  charts: readonly DepthChartRow[];
+  games: readonly GameRow[];
+}): Map<string, PlayerGameObs[]> {
+  const totals = teamTotals(input.rows);
+  const tiers = depthTierIndex(input.charts);
+  const starters = startingQbs(input.games);
+  const out = new Map<string, PlayerGameObs[]>();
+  for (const g of input.rows) {
+    const pos = modelPosition(g.position);
+    if (!pos || !g.game_id || !g.team || !playedGame(g)) continue;
+    const t = totals.get(teamGameKey(g.game_id, g.team))!;
+    const num = new Float64Array(RATES.length);
+    const den = new Float64Array(RATES.length);
+    RATES.forEach((r, i) => {
+      if (!r.positions.includes(pos)) return;
+      num[i] = r.num(g);
+      den[i] = r.den(g, t);
+    });
+    const obs: PlayerGameObs = {
+      gsis: g.gsis_id, season: g.season, week: g.week, order: gameOrder(g.season, g.week), gameId: g.game_id, team: g.team, pos,
+      tier: tierFor(g.gsis_id, pos, g.position, g.game_id, g.team, tiers.get(tierKey(g.season, g.week, g.team)), starters),
+      num, den,
+    };
+    const list = out.get(g.gsis_id);
+    if (list) list.push(obs);
+    else out.set(g.gsis_id, [obs]);
+  }
+  for (const list of out.values()) list.sort((a, b) => a.order - b.order);
+  return out;
+}
+
+// ── The estimate before a game ───────────────────────────────
+
+export interface RateParams {
+  /** His games until an earlier game's weight halves. */
+  halfLife: number;
+  /** Weight on last season's games (1 = same as this season's). */
+  carry: number;
+  /** Weight on games for another team. */
+  moved: number;
+  /** Weight on games in a different depth tier (either one off the chart = no change). */
+  roleChange: number;
+  /** Games' worth of his group's average mixed in. */
+  k: number;
+}
+
+export interface RatePrior {
+  /** The group's rate: Σ numerator ÷ Σ denominator. */
+  mean: number;
+  /** The group's average denominator per game (k games of it = the prior's weight). */
+  den: number;
+}
+
+/** What the estimate is for: the game ahead. */
+export interface EstimateTarget {
+  season: number;
+  order: number;
+  team: string;
+  tier: DepthTier;
+}
+
+/** One earlier game in a player's window and what sets its weight. */
+export interface WindowGame {
+  obs: PlayerGameObs;
+  /** His games since (0 = his last one). */
+  ago: number;
+  lastSeason: boolean;
+  moved: boolean;
+  roleChange: boolean;
+}
+
+/** His games before the target (this season and last), newest first. `list` = his games, oldest first. */
+export function windowBefore(list: readonly PlayerGameObs[], target: EstimateTarget): WindowGame[] {
+  const out: WindowGame[] = [];
+  let ago = 0;
+  for (let j = list.length - 1; j >= 0; j--) {
+    const o = list[j];
+    if (o.order >= target.order) continue;
+    if (o.season < target.season - 1) break;
+    out.push({
+      obs: o, ago: ago++, lastSeason: o.season < target.season, moved: o.team !== target.team,
+      roleChange: o.tier !== 0 && target.tier !== 0 && o.tier !== target.tier,
+    });
+  }
+  return out;
+}
+
+export const gameWeight = (w: WindowGame, p: RateParams) =>
+  Math.pow(0.5, w.ago / p.halfLife) * (w.lastSeason ? p.carry : 1) * (w.moved ? p.moved : 1) * (w.roleChange ? p.roleChange : 1);
+
+export interface RateSums {
+  num: number;
+  den: number;
+  /** Weighted games. */
+  games: number;
+}
+
+/** Σ weight × numerator and × denominator over the window, for one rate. */
+export function windowSums(window: readonly WindowGame[], r: number, p: RateParams): RateSums {
+  let num = 0, den = 0, games = 0;
+  for (const w of window) {
+    const wt = gameWeight(w, p);
+    num += wt * w.obs.num[r];
+    den += wt * w.obs.den[r];
+    games += wt;
+  }
+  return { num, den, games };
+}
+
+/** The weighted average pulled toward the prior by k games of it. */
+export function shrink(s: Pick<RateSums, "num" | "den">, prior: RatePrior, k: number): number {
+  const pn = k * prior.mean * prior.den;
+  const pd = k * prior.den;
+  const d = s.den + pd;
+  return d > 0 ? (s.num + pn) / d : prior.mean;
+}
+
+/** The prior group a rate reads: shares by position × depth tier, per-touch rates by position. */
+export const priorGroup = (rate: RateDef, pos: ModelPosition, tier: DepthTier) => (rate.kind === "touch" ? pos : `${pos}${tier}`);
+
+/** Seasons until an older season's games count half in the group averages (league trends: TE usage and
+ *  completion rates have climbed every year since 2018). */
+export const PRIOR_SEASON_HALF_LIFE = 2;
+
+/**
+ * Each rate's group averages over the given player-games, the latest season's games counting most (each
+ * season back × 0.5^(1 / PRIOR_SEASON_HALF_LIFE)). A group with under `minGames` games reads its position's.
+ */
+export function ratePriors(obs: Iterable<PlayerGameObs>, minGames = 30, seasonHalfLife = PRIOR_SEASON_HALF_LIFE): Record<string, Record<string, RatePrior>> {
+  const all = [...obs];
+  const latest = all.reduce((m, o) => Math.max(m, o.season), -Infinity);
+  const acc = RATES.map(() => new Map<string, { num: number; den: number; n: number; games: number }>());
+  for (const o of all) {
+    const w = Math.pow(0.5, (latest - o.season) / seasonHalfLife);
+    RATES.forEach((r, i) => {
+      if (!r.positions.includes(o.pos)) return;
+      for (const key of [priorGroup(r, o.pos, o.tier), o.pos]) {
+        let a = acc[i].get(key);
+        if (!a) acc[i].set(key, (a = { num: 0, den: 0, n: 0, games: 0 }));
+        a.num += w * o.num[i];
+        a.den += w * o.den[i];
+        a.n += w;
+        a.games++;
+        if (r.kind === "touch") break;
+      }
+    });
+  }
+  const out: Record<string, Record<string, RatePrior>> = {};
+  RATES.forEach((r, i) => {
+    const groups: Record<string, RatePrior> = {};
+    const posLevel = (pos: string) => acc[i].get(pos);
+    for (const [key, a] of acc[i]) {
+      const base = a.games >= minGames ? a : posLevel(key.slice(0, 2)) ?? a;
+      groups[key] = { mean: base.den > 0 ? base.num / base.den : 0, den: base.n > 0 ? base.den / base.n : 0 };
+    }
+    out[r.key] = groups;
+  });
+  return out;
+}
+
+/** A rate's prior for a player: his group's, else his position's, else nothing (0). */
+export function priorFor(priors: Record<string, Record<string, RatePrior>>, rate: RateDef, pos: ModelPosition, tier: DepthTier): RatePrior {
+  const g = priors[rate.key];
+  return g?.[priorGroup(rate, pos, tier)] ?? g?.[pos] ?? { mean: 0, den: 0 };
+}
+
+// ── The model ────────────────────────────────────────────────
+
+export interface LeagueConstants {
+  /** Targets per pass attempt. */
+  tgtPerAtt: number;
+  /** Per team-game. */
+  pass2pt: number;
+  rec2pt: number;
+  rush2pt: number;
+  /** Offensive TDs per team-game (the 2-pt tries scale with them). */
+  tdPerTeamGame: number;
+  /** All fumbles per lost fumble. */
+  fumPerLost: number;
+  /** Kneel-downs per team-game (the starting QB's). */
+  kneels: number;
+}
+
+/** How each TD share is split, per position: weights over [overall share, red-zone share, end-zone / inside-5
+ *  share, past TD share]. The mixed shares are renormalized over the team. */
+export interface TdMix {
+  rec: Partial<Record<ModelPosition, readonly number[]>>;
+  rush: Partial<Record<ModelPosition, readonly number[]>>;
+}
+export const REC_TD_PARTS = ["tgt", "tgt_rz", "tgt_ez", "rec_td"] as const;
+export const RUSH_TD_PARTS = ["carry", "car_rz", "car_i5", "rush_td"] as const;
+
+export interface PlayerLayerModel {
+  builtAt: string;
+  trainedOn: number[];
+  /** Rate key → its fitted weights. */
+  params: Record<string, RateParams>;
+  /** Rate key → group → prior. */
+  priors: Record<string, Record<string, RatePrior>>;
+  /** Share key → the power each estimate is raised to before renormalizing (1 = as is). */
+  shape: Record<string, number>;
+  /** How much a player's target / carry estimate grows with his refilled snaps: estimate × (refilled ÷ his
+   *  usual snap share)^power (0 = off). */
+  refill: { tgt: number; carry: number };
+  /** Share key → position × depth tier ("WR1") → weight on the estimate before renormalizing (missing = 1). */
+  tierWeight?: Record<string, Record<string, number>>;
+  tdMix: TdMix;
+  league: LeagueConstants;
+}
+
+/** League constants over the given rows (the team totals that go with them). */
+export function leagueConstants(rows: readonly PlayerGameRow[]): LeagueConstants {
+  let tgt = 0, att = 0, pass2 = 0, rec2 = 0, rush2 = 0, tds = 0, fum = 0, lost = 0, kneels = 0;
+  const games = new Set<string>();
+  for (const g of rows) {
+    if (!g.game_id || !g.team || !modelPosition(g.position)) continue;
+    games.add(teamGameKey(g.game_id, g.team));
+    tgt += st(g, "rec_tgt");
+    att += st(g, "pass_att");
+    pass2 += st(g, "pass_2pt");
+    rec2 += st(g, "rec_2pt");
+    rush2 += st(g, "rush_2pt");
+    tds += st(g, "rec_td") + st(g, "rush_td");
+    fum += st(g, "fum");
+    lost += st(g, "fum_lost");
+    if (modelPosition(g.position) === "QB") kneels += kneelsOf(g);
+  }
+  const n = games.size || 1;
+  return {
+    tgtPerAtt: att > 0 ? tgt / att : 0.95, pass2pt: pass2 / n, rec2pt: rec2 / n, rush2pt: rush2 / n,
+    tdPerTeamGame: tds / n || 2.3, fumPerLost: lost > 0 ? fum / lost : 2, kneels: kneels / n,
+  };
+}
+
+/** Every rate's estimate for one player before one game. */
+export function estimateRates(model: Pick<PlayerLayerModel, "params" | "priors">, history: readonly PlayerGameObs[] | undefined, pos: ModelPosition, target: EstimateTarget): number[] {
+  const window = history ? windowBefore(history, target) : [];
+  return RATES.map((r, i) => {
+    if (!r.positions.includes(pos)) return 0;
+    const p = model.params[r.key];
+    const prior = priorFor(model.priors, r, pos, target.tier);
+    // A model fit before this rate existed: its group's average.
+    return p ? shrink(windowSums(window, i, p), prior, p.k) : prior.mean;
+  });
+}
+
+// ── Stat lines for one team-game ─────────────────────────────
+
+/** The team layer's numbers for one offense in one game (TeamProjection.values). */
+export interface TeamVolume {
+  dropbacks: number;
+  designed_rushes: number;
+  pass_yd: number;
+  rush_yd: number;
+  pass_td: number;
+  rush_td: number;
+}
+
+export interface SuitedUp {
+  id: string;
+  pos: ModelPosition;
+  /** His depth tier this game (the tier weights read it; 0 when not given). */
+  tier?: DepthTier;
+  /** estimateRates' output (RATES order). */
+  rates: readonly number[];
+}
+
+export interface PlayerLine {
+  id: string;
+  pos: ModelPosition;
+  stats: Record<string, number>;
+  /** His normalized shares this game (what the reasons show). */
+  shares: { tgt: number; carry: number; db: number; recTd: number; rushTd: number };
+  /** The team's targets this game (attempts × targets per attempt). */
+  teamTargets: number;
+}
+
+/** Values over their total (0s when the total is 0). */
+export function toShares(vals: readonly number[]): number[] {
+  const total = vals.reduce((s, v) => s + v, 0);
+  return vals.map((v) => (total > 0 ? v / total : 0));
+}
+
+/** One share's estimates (raised to `power`) over the eligible players' total (null = not eligible). */
+export const shapedShares = (estimates: readonly (number | null)[], power: number): number[] =>
+  toShares(estimates.map((v) => (v == null || !(v > 0) ? 0 : power === 1 ? v : Math.pow(v, power))));
+
+function normalize(players: readonly SuitedUp[], r: number, eligible: (p: SuitedUp) => boolean, power: number): number[] {
+  return shapedShares(players.map((p) => (eligible(p) ? p.rates[r] : null)), power);
+}
+
+/** Even weights when a position has no fitted mix. */
+const evenMix = (n: number) => new Array<number>(n).fill(1 / n);
+
+/** Each player's TD share: his position's mix of the part shares, renormalized over the team (null position = not eligible). */
+export function mixedShares(partShares: readonly (readonly number[])[], positions: readonly (ModelPosition | null)[], mix: TdMix["rec"]): number[] {
+  return toShares(positions.map((pos, i) => {
+    if (!pos) return 0;
+    const w = mix[pos] ?? evenMix(partShares.length);
+    const wsum = w.reduce((s, x) => s + x, 0) || 1;
+    let v = 0;
+    for (let m = 0; m < partShares.length; m++) v += (w[m] / wsum) * partShares[m][i];
+    return v;
+  }));
+}
+
+const round3 = (x: number) => Math.round(x * 1000) / 1000;
+
+/** Most of the offense's snaps a player can take. */
+export const SNAP_CAP = 1;
+
+/**
+ * Snaps left by missing teammates, water-filled over the players at their position who suit up: each
+ * one's usual snap share × a common factor ≥ 1, capped at SNAP_CAP, adding up to the group's usual total
+ * (theirs + the missing players'). Returns each player's refilled ÷ usual snaps (1 = unchanged).
+ */
+export function refillFactors(usual: readonly number[], vacated: number): number[] {
+  const e = usual.map((x) => Math.min(SNAP_CAP, Math.max(0.01, x)));
+  if (!(vacated > 0) || e.length === 0) return e.map(() => 1);
+  const goal = Math.min(e.length * SNAP_CAP, e.reduce((a, b) => a + b, 0) + vacated);
+  const filled = (f: number) => e.reduce((sum, x) => sum + Math.min(SNAP_CAP, f * x), 0);
+  let lo = 1, hi = 1;
+  while (filled(hi) < goal - 1e-9 && hi < 1e6) hi *= 2;
+  for (let it = 0; it < 60; it++) {
+    const mid = (lo + hi) / 2;
+    if (filled(mid) < goal) lo = mid;
+    else hi = mid;
+  }
+  return e.map((x) => Math.min(SNAP_CAP, hi * x) / x);
+}
+
+/** Players' rates with targets and carries (and their TD parts) grown by their refilled snaps. */
+export function refilledPlayers(
+  players: readonly SuitedUp[], vacated: Partial<Record<ModelPosition, number>> | undefined, refill: PlayerLayerModel["refill"] | undefined
+): SuitedUp[] {
+  if (!vacated || !refill || (refill.tgt === 0 && refill.carry === 0)) return [...players];
+  const factor = new Array<number>(players.length).fill(1);
+  for (const pos of ["RB", "WR", "TE"] as const) {
+    const idx = players.map((p, i) => (p.pos === pos ? i : -1)).filter((i) => i >= 0);
+    const f = refillFactors(idx.map((i) => players[i].rates[R("snap")]), vacated[pos] ?? 0);
+    idx.forEach((i, j) => { factor[i] = f[j]; });
+  }
+  const recParts = REC_TD_PARTS.map(R), rushParts = RUSH_TD_PARTS.map(R);
+  return players.map((p, i) => {
+    if (factor[i] === 1) return p;
+    const rates = [...p.rates];
+    const ft = Math.pow(factor[i], refill.tgt), fc = Math.pow(factor[i], refill.carry);
+    for (const r of recParts) rates[r] *= ft;
+    for (const r of rushParts) rates[r] *= fc;
+    return { ...p, rates };
+  });
+}
+
+/** The stat lines of every player who suits up for one offense, from the team's volume. */
+/** Players' rates with each weighted share's estimate × its position × tier weight. */
+export function tierWeighted(players: readonly SuitedUp[], weights: PlayerLayerModel["tierWeight"]): SuitedUp[] {
+  const keys = Object.keys(weights ?? {});
+  if (!keys.length) return [...players];
+  return players.map((p) => {
+    const rates = [...p.rates];
+    for (const key of keys) rates[R(key)] *= weights![key][`${p.pos}${p.tier ?? 0}`] ?? 1;
+    return { ...p, rates };
+  });
+}
+
+export function assembleStatLines(
+  volume: TeamVolume, suitedUp: readonly SuitedUp[],
+  model: Pick<PlayerLayerModel, "tdMix" | "league" | "shape"> & Partial<Pick<PlayerLayerModel, "refill" | "tierWeight">>,
+  vacated?: Partial<Record<ModelPosition, number>>
+): PlayerLine[] {
+  const L = model.league;
+  const players = tierWeighted(refilledPlayers(suitedUp, vacated, model.refill), model.tierWeight);
+  const isQb = (p: SuitedUp) => p.pos === "QB";
+  const catcher = (p: SuitedUp) => p.pos !== "QB";
+  const anyone = () => true;
+  const power = (key: string) => model.shape[key] ?? 1;
+  const shares = (key: string, eligible: (p: SuitedUp) => boolean) => normalize(players, R(key), eligible, power(key));
+
+  // QBs: dropbacks split by share, then each one's attempts / sacks / scrambles (made to add up).
+  const dbShare = shares("db", isQb);
+  const db = players.map((_, i) => volume.dropbacks * dbShare[i]);
+  const att = new Array<number>(players.length).fill(0);
+  const sacks = new Array<number>(players.length).fill(0);
+  const scr = new Array<number>(players.length).fill(0);
+  players.forEach((p, i) => {
+    if (!isQb(p) || db[i] <= 0) return;
+    const a = Math.max(0, p.rates[R("att_db")]), s = Math.max(0, p.rates[R("sack_db")]), c = Math.max(0, p.rates[R("scr_db")]);
+    const sum = a + s + c || 1;
+    att[i] = db[i] * a / sum;
+    sacks[i] = db[i] * s / sum;
+    scr[i] = db[i] * c / sum;
+  });
+  const attTotal = att.reduce((s, v) => s + v, 0);
+  const passShare = att.map((a) => (attTotal > 0 ? a / attTotal : 0));
+
+  // Receivers.
+  const teamTargets = attTotal * L.tgtPerAtt;
+  const tgtShare = shares("tgt", catcher);
+  const tgt = tgtShare.map((s) => teamTargets * s);
+  const rawRecYd = players.map((p, i) => tgt[i] * Math.max(0, p.rates[R("ypt")]));
+  const rawRecYdTotal = rawRecYd.reduce((s, v) => s + v, 0);
+  const recTdShare = mixedShares(REC_TD_PARTS.map((k) => shares(k, catcher)), players.map((p) => (catcher(p) ? p.pos : null)), model.tdMix.rec);
+
+  // Rushers: designed runs split by share, a QB's scrambles are his own, the starting QB (the most
+  // dropbacks) takes the kneel-downs.
+  const carryShare = shares("carry", anyone);
+  const liveCarries = players.map((_, i) => volume.designed_rushes * carryShare[i] + scr[i]);
+  let kneeler = -1;
+  players.forEach((p, i) => { if (isQb(p) && dbShare[i] > 0 && (kneeler < 0 || dbShare[i] > dbShare[kneeler])) kneeler = i; });
+  const kneels = players.map((_, i) => (i === kneeler ? L.kneels : 0));
+  const rushAtt = liveCarries.map((c, i) => c + kneels[i]);
+  const rawRushYd = players.map((p, i) => liveCarries[i] * p.rates[R("ypc")] - KNEEL_YARDS * kneels[i]);
+  const rawRushYdTotal = rawRushYd.reduce((s, v) => s + v, 0);
+  const rushTdShare = mixedShares(RUSH_TD_PARTS.map((k) => shares(k, anyone)), players.map((p) => p.pos), model.tdMix.rush);
+
+  const tdScale = L.tdPerTeamGame > 0 ? (volume.pass_td + volume.rush_td) / L.tdPerTeamGame : 1;
+
+  return players.map((p, i) => {
+    const s: Record<string, number> = {};
+    const put = (k: string, v: number) => { if (Number.isFinite(v) && Math.abs(v) >= 0.0005) s[k] = round3(v); };
+    if (isQb(p)) {
+      const cmp = att[i] * Math.max(0, p.rates[R("cmp")]);
+      put("pass_att", att[i]);
+      put("pass_cmp", cmp);
+      put("pass_inc", att[i] - cmp);
+      put("pass_yd", volume.pass_yd * passShare[i]);
+      put("pass_td", volume.pass_td * passShare[i]);
+      put("pass_int", att[i] * Math.max(0, p.rates[R("int")]));
+      put("pass_sack", sacks[i]);
+      put("pass_fd", att[i] * Math.max(0, p.rates[R("pass_fd")]));
+      put("pass_2pt", L.pass2pt * tdScale * passShare[i]);
+    } else {
+      const rec = tgt[i] * Math.max(0, Math.min(1, p.rates[R("catch")]));
+      put("rec_tgt", tgt[i]);
+      put("rec", rec);
+      put("rec_yd", rawRecYdTotal > 0 ? volume.pass_yd * rawRecYd[i] / rawRecYdTotal : 0);
+      put("rec_td", volume.pass_td * recTdShare[i]);
+      put("rec_fd", rec * Math.max(0, p.rates[R("rec_fd")]));
+      put("rec_2pt", L.rec2pt * tdScale * tgtShare[i]);
+    }
+    put("rush_att", rushAtt[i]);
+    put("rush_yd", rawRushYdTotal > 0 ? volume.rush_yd * rawRushYd[i] / rawRushYdTotal : 0);
+    put("rush_td", volume.rush_td * rushTdShare[i]);
+    put("rush_fd", liveCarries[i] * Math.max(0, p.rates[R("rush_fd")]));
+    put("rush_2pt", L.rush2pt * tdScale * carryShare[i]);
+    const touches = (s.rec ?? 0) + liveCarries[i] + (isQb(p) ? db[i] : 0);
+    const lost = touches * Math.max(0, p.rates[R("fum")]);
+    put("fum_lost", lost);
+    put("fum", lost * L.fumPerLost);
+    return {
+      id: p.id, pos: p.pos, stats: s, teamTargets,
+      shares: { tgt: tgtShare[i], carry: carryShare[i], db: dbShare[i], recTd: recTdShare[i], rushTd: rushTdShare[i] },
+    };
+  });
+}
+
+// ── Projecting team-games ────────────────────────────────────
+
+/** One offense in one game, and who suits up for it. */
+export interface TeamGameToProject {
+  gameId: string;
+  season: number;
+  week: number;
+  team: string;
+  players: { id: string; pos: ModelPosition; tier: DepthTier }[];
+}
+
+export interface PlayerProjection extends PlayerLine {
+  gameId: string;
+  season: number;
+  week: number;
+  team: string;
+  tier: DepthTier;
+  /** estimateRates' output, kept for the reasons. */
+  rates: number[];
+}
+
+/** Each team's games (oldest first) and who played in each: what "missing from his team's last games" reads. */
+export type TeamHistoryIndex = Map<string, { order: number; players: PlayerGameObs[] }[]>;
+
+export function teamHistoryIndex(obs: ReadonlyMap<string, readonly PlayerGameObs[]>): TeamHistoryIndex {
+  const byTeam = new Map<string, Map<number, PlayerGameObs[]>>();
+  for (const list of obs.values()) {
+    for (const o of list) {
+      let t = byTeam.get(o.team);
+      if (!t) byTeam.set(o.team, (t = new Map()));
+      const g = t.get(o.order);
+      if (g) g.push(o);
+      else t.set(o.order, [o]);
+    }
+  }
+  const out: TeamHistoryIndex = new Map();
+  for (const [team, games] of byTeam) out.set(team, [...games].sort((a, b) => a[0] - b[0]).map(([order, players]) => ({ order, players })));
+  return out;
+}
+
+/** The games a player missed counted from: the offense's last two games before this one (this season or last). */
+export const MISSING_LOOKBACK = 2;
+
+/**
+ * Players who played for the offense in its last MISSING_LOOKBACK games before this one and don't suit up
+ * now (and haven't played for another team since): each one's last game for it.
+ */
+export function missingFromLastGames(
+  index: TeamHistoryIndex, obs: ReadonlyMap<string, readonly PlayerGameObs[]>,
+  game: Pick<TeamGameToProject, "season" | "week" | "team"> & { players: readonly { id: string }[] }
+): PlayerGameObs[] {
+  const order = gameOrder(game.season, game.week);
+  const games = index.get(game.team) ?? [];
+  let end = games.length;
+  while (end > 0 && games[end - 1].order >= order) end--;
+  const recent = games.slice(Math.max(0, end - MISSING_LOOKBACK), end).filter((g) => Math.floor(g.order / 100) >= game.season - 1);
+  const suited = new Set(game.players.map((p) => p.id));
+  const out = new Map<string, PlayerGameObs>();
+  for (const g of [...recent].reverse()) {
+    for (const o of g.players) {
+      if (suited.has(o.gsis) || out.has(o.gsis)) continue;
+      const list = obs.get(o.gsis) ?? [];
+      let last: PlayerGameObs | null = null;
+      for (const x of list) if (x.order < order) last = x;
+      if (last && last.team === game.team) out.set(o.gsis, last);
+    }
+  }
+  return [...out.values()];
+}
+
+/** Each position's usual snaps (snap share estimates) of the missing players: what the rest refill. */
+export function vacatedSnaps(
+  model: Pick<PlayerLayerModel, "params" | "priors">, obs: ReadonlyMap<string, readonly PlayerGameObs[]>, missing: readonly PlayerGameObs[],
+  season: number, order: number, team: string
+): Partial<Record<ModelPosition, number>> {
+  const out: Partial<Record<ModelPosition, number>> = {};
+  const ri = R("snap");
+  const rate = RATES[ri];
+  const p = model.params.snap;
+  if (!p) return out;
+  for (const m of missing) {
+    if (!rate.positions.includes(m.pos)) continue;
+    const window = windowBefore(obs.get(m.gsis) ?? [], { season, order, team, tier: m.tier });
+    out[m.pos] = (out[m.pos] ?? 0) + shrink(windowSums(window, ri, p), priorFor(model.priors, rate, m.pos, m.tier), p.k);
+  }
+  return out;
+}
+
+/** Every listed player's stat line in each team-game, from his history (obs) and the team's volume. */
+export function projectPlayers(
+  model: PlayerLayerModel,
+  obs: ReadonlyMap<string, readonly PlayerGameObs[]>,
+  games: readonly TeamGameToProject[],
+  volumeFor: (gameId: string, team: string) => TeamVolume | null,
+  index: TeamHistoryIndex = teamHistoryIndex(obs)
+): PlayerProjection[] {
+  const out: PlayerProjection[] = [];
+  for (const g of games) {
+    const volume = volumeFor(g.gameId, g.team);
+    if (!volume) continue;
+    const order = gameOrder(g.season, g.week);
+    const target = (tier: DepthTier): EstimateTarget => ({ season: g.season, order, team: g.team, tier });
+    const suited = g.players.map((p) => ({ ...p, rates: estimateRates(model, obs.get(p.id), p.pos, target(p.tier)) }));
+    const vacated = vacatedSnaps(model, obs, missingFromLastGames(index, obs, g), g.season, order, g.team);
+    const lines = assembleStatLines(volume, suited, model, vacated);
+    lines.forEach((line, i) => out.push({ ...line, gameId: g.gameId, season: g.season, week: g.week, team: g.team, tier: suited[i].tier, rates: suited[i].rates }));
+  }
+  return out;
+}
+
+/** The team-games of the given rows: everyone who played for each offense (the backtest's "who suits up"). */
+export function playedTeamGames(obs: ReadonlyMap<string, readonly PlayerGameObs[]>, keep: (o: PlayerGameObs) => boolean): TeamGameToProject[] {
+  const out = new Map<string, TeamGameToProject>();
+  for (const list of obs.values()) {
+    for (const o of list) {
+      if (!keep(o)) continue;
+      const key = teamGameKey(o.gameId, o.team);
+      let g = out.get(key);
+      if (!g) out.set(key, (g = { gameId: o.gameId, season: o.season, week: o.week, team: o.team, players: [] }));
+      g.players.push({ id: o.gsis, pos: o.pos, tier: o.tier });
+    }
+  }
+  return [...out.values()].sort((a, b) => gameOrder(a.season, a.week) - gameOrder(b.season, b.week) || a.gameId.localeCompare(b.gameId) || a.team.localeCompare(b.team));
+}
+
+// ── Reasons ──────────────────────────────────────────────────
+
+/** One rate's pieces before a game: his own weighted average (null = no games with any), the weighted games
+ *  behind it, his group's average, and the estimate the model uses. */
+export interface RateDetail {
+  own: number | null;
+  games: number;
+  prior: number;
+  value: number;
+}
+
+export function rateDetail(
+  model: Pick<PlayerLayerModel, "params" | "priors">, history: readonly PlayerGameObs[] | undefined, pos: ModelPosition, target: EstimateTarget, key: string
+): RateDetail {
+  const ri = R(key);
+  const rate = RATES[ri];
+  const p = model.params[key];
+  const sums = windowSums(history ? windowBefore(history, target) : [], ri, p);
+  const prior = priorFor(model.priors, rate, pos, target.tier);
+  return { own: sums.den > 0 ? sums.num / sums.den : null, games: sums.games, prior: prior.mean, value: shrink(sums, prior, p.k) };
+}
+
+export interface MissingTeammate {
+  id: string;
+  pos: ModelPosition;
+  /** His estimated shares before this game (what leaves with him). */
+  tgt: number;
+  carry: number;
+  /** His usual snap share (what the players at his position refill). */
+  snap: number;
+}
+
+/** The missing players (missingFromLastGames) with the shares they'd have had. */
+export function missingTeammates(
+  model: Pick<PlayerLayerModel, "params" | "priors">, obs: ReadonlyMap<string, readonly PlayerGameObs[]>, game: TeamGameToProject,
+  index: TeamHistoryIndex = teamHistoryIndex(obs)
+): MissingTeammate[] {
+  const order = gameOrder(game.season, game.week);
+  return missingFromLastGames(index, obs, game)
+    .map((last) => {
+      const r = estimateRates(model, obs.get(last.gsis), last.pos, { season: game.season, order, team: game.team, tier: last.tier });
+      return { id: last.gsis, pos: last.pos, tgt: r[R("tgt")], carry: r[R("carry")], snap: r[R("snap")] };
+    })
+    .sort((a, b) => b.tgt + b.carry - (a.tgt + a.carry));
+}
+
+const pct = (x: number) => `${(100 * x).toFixed(1)}%`;
+const one = (x: number) => x.toFixed(1);
+const TIER_WORD: Record<DepthTier, string> = { 0: "off the depth chart", 1: "starter", 2: "second string", 3: "depth" };
+const groupLabel = (pos: ModelPosition, tier: DepthTier) =>
+  pos === "QB" ? (tier === 1 ? "starting QBs" : "backup QBs") : tier === 0 ? `${pos}s off the chart` : `${pos} ${TIER_WORD[tier]}s`;
+
+const ownText = (d: RateDetail, asPct: boolean) =>
+  d.own == null ? "no games of his own yet" : `his recent ${asPct ? pct(d.own) : one(d.own)} over ${one(d.games)} weighted games`;
+
+/**
+ * Plain-language reasons for one player's line: the team's volume, his shares and rates next to his own
+ * recent numbers and his group's average, his TD shares, and who's missing from his team's last games.
+ */
+export function explainProjection(input: {
+  model: Pick<PlayerLayerModel, "params" | "priors">;
+  projection: PlayerProjection;
+  history: readonly PlayerGameObs[] | undefined;
+  volume: TeamVolume;
+  volumeLabel: string;
+  missing: readonly MissingTeammate[];
+  nameOf: (id: string) => string | null;
+}): string[] {
+  const { model, projection: p, history, volume: v } = input;
+  const target: EstimateTarget = { season: p.season, order: gameOrder(p.season, p.week), team: p.team, tier: p.tier };
+  const detail = (key: string) => rateDetail(model, history, p.pos, target, key);
+  const s = p.stats;
+  const out: string[] = [];
+  out.push(`${p.team} offense (${input.volumeLabel}): ${one(v.dropbacks)} dropbacks, ${one(v.designed_rushes)} designed runs, ` +
+    `${v.pass_yd.toFixed(0)} passing yds / ${one(v.pass_td)} TDs, ${v.rush_yd.toFixed(0)} rushing yds / ${one(v.rush_td)} TDs`);
+  out.push(p.pos === "QB" ? (p.tier === 1 ? "Starting QB" : `QB, ${TIER_WORD[p.tier]}`) : `${p.pos} ${TIER_WORD[p.tier]} on the depth chart`);
+  if (p.pos === "QB") {
+    const d = detail("db");
+    out.push(`Dropbacks ${one(v.dropbacks * p.shares.db)} = ${pct(p.shares.db)} of the team's (${ownText(d, true)}; ${groupLabel("QB", p.tier)} ${pct(d.prior)})`);
+    const ypa = (s.pass_att ?? 0) > 0 ? (s.pass_yd ?? 0) / s.pass_att! : 0;
+    out.push(`Passing: ${one(s.pass_att ?? 0)} attempts, ${(s.pass_yd ?? 0).toFixed(0)} yds (${one(ypa)} a throw, the team's line), ${(s.pass_td ?? 0).toFixed(2)} TDs, ${(s.pass_int ?? 0).toFixed(2)} INTs`);
+  } else {
+    const d = detail("tgt");
+    out.push(`Targets ${one(s.rec_tgt ?? 0)} = ${pct(p.shares.tgt)} of ${one(p.teamTargets)} team targets (${ownText(d, true)}; ${groupLabel(p.pos, p.tier)} ${pct(d.prior)})`);
+    const y = detail("ypt");
+    out.push(`Yards per target ${one(y.value)} (${ownText(y, false)}; ${p.pos}s ${one(y.prior)}) → ${(s.rec_yd ?? 0).toFixed(0)} receiving yds`);
+    out.push(`Receiving TDs ${(s.rec_td ?? 0).toFixed(2)} = ${pct(p.shares.recTd)} of the team's ${one(v.pass_td)} (targets, red-zone and end-zone looks, past TDs)`);
+  }
+  if (p.shares.carry >= 0.02 || p.pos === "RB") {
+    const d = detail("carry");
+    out.push(`Designed runs ${one(v.designed_rushes * p.shares.carry)} = ${pct(p.shares.carry)} of the team's (${ownText(d, true)}; ${groupLabel(p.pos, p.tier)} ${pct(d.prior)})`);
+    const y = detail("ypc");
+    out.push(`Yards per carry ${one(y.value)} (${ownText(y, false)}; ${p.pos}s ${one(y.prior)}) → ${(s.rush_yd ?? 0).toFixed(0)} rushing yds, ${(s.rush_td ?? 0).toFixed(2)} TDs (${pct(p.shares.rushTd)} of the team's)`);
+  }
+  const gone = input.missing.filter((m) => m.tgt >= 0.05 || m.carry >= 0.1).slice(0, 4);
+  if (gone.length) {
+    out.push(`Not suiting up from ${p.team}'s last games: ${gone.map((m) => `${input.nameOf(m.id) ?? m.id} (${m.pos}, ${m.tgt >= 0.05 ? `${pct(m.tgt)} of targets` : `${pct(m.carry)} of runs`}, ${pct(m.snap)} of snaps)`).join(", ")}; their snaps go to the players at their position who suit up, their targets and runs with them`);
+  }
+  return out;
+}

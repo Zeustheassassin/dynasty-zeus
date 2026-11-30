@@ -11,8 +11,10 @@
 //   RotoWire   Sleeper's archive (fetch-rotowire-history.ts): the industry
 //              benchmark, its final pre-game numbers
 //   last-4     the naive benchmark (lib/projections/baselines.ts)
-// The model joins as one more candidate (stage 4 team layer, stage 5 player
-// layer) with a fit(fold) step; nothing else here changes.
+//   model      the projection model (stage 4 team layer + stage 5 player
+//              layer), alone and + Vegas, from fit-player-layer.ts's season
+//              files (each season projected by a fit on the seasons before
+//              it); left out when a season's file is missing
 //
 // Truth: nflverse's stat lines (.model-data/nflverse, in Sleeper keys; scored
 // the same as Sleeper's own lines: 318 of 318 players in 2023 week 7 matched
@@ -32,7 +34,8 @@ import {
   buildReportCard, formatReportCard, type GradedSource, type GradeRow, type ProjectionPoint, type ReportPosition,
 } from "../../lib/projections/reportCard";
 import {
-  BACKTEST_DIR, depthArg, loadGames, loadPlayerGames, loadPlayerIds, loadRotowire, playedGame, reportPosition, rollingFolds, writeJson, type Fold,
+  BACKTEST_DIR, depthArg, loadGames, loadPlayerGames, loadPlayerIds, loadRotowire, playedGame, playerLayerFile, reportPosition, rollingFolds, writeJson,
+  type Fold, type PlayerLayerSeasonFile,
 } from "./history";
 
 const [firstTest = 2022, lastTest = 2025] = process.argv.slice(2).filter((a) => /^\d{4}$/.test(a)).map(Number);
@@ -45,6 +48,24 @@ interface Candidate {
   source: GradedSource;
   prepare(fold: Fold): (week: number, playerId: string, position: ReportPosition) => Record<string, number> | null;
 }
+
+/** The model's season file, read once. */
+const modelSeasons = new Map<number, PlayerLayerSeasonFile | null>();
+function modelSeason(season: number): PlayerLayerSeasonFile | null {
+  if (!modelSeasons.has(season)) {
+    const file = playerLayerFile(season);
+    modelSeasons.set(season, fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as PlayerLayerSeasonFile) : null);
+  }
+  return modelSeasons.get(season)!;
+}
+
+const modelCandidate = (variant: "alone" | "vegas", label: string): Candidate => ({
+  source: { id: `model_${variant}`, label, missingAsZero: true },
+  prepare(fold) {
+    const weeks = modelSeason(fold.test)?.variants[variant];
+    return (week, id) => weeks?.[String(week)]?.[id] ?? null;
+  },
+});
 
 const CANDIDATES: Candidate[] = [
   {
@@ -68,6 +89,8 @@ const CANDIDATES: Candidate[] = [
       return (week, id) => project(id, fold.test, week)?.stats ?? null;
     },
   },
+  modelCandidate("alone", "Model"),
+  modelCandidate("vegas", "Model + Vegas"),
 ];
 
 interface Truth {
@@ -141,7 +164,9 @@ async function main() {
     all.push(...rows);
     console.log(`${fold.test}: ${rows.length} rows (${rows.filter((r) => r.played).length} played; ${noSleeperId} played games without a Sleeper id skipped) · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   }
-  const card = buildReportCard(all, CANDIDATES.map((c) => c.source), { depth: DEPTH });
+  // A model variant with no season file for any fold sits out (run fit-player-layer.ts first).
+  const sources = CANDIDATES.map((c) => c.source).filter((s) => !s.id.startsWith("model_") || folds.some((f) => modelSeason(f.test)));
+  const card = buildReportCard(all, sources, { depth: DEPTH });
   const text = formatReportCard(card);
   console.log("\n" + text);
   const base = path.join(BACKTEST_DIR, `backtest-${firstTest}-${lastTest}`);

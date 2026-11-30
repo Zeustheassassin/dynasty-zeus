@@ -14,6 +14,10 @@
 //   nfl_games                      kickoffs (stage 2)
 //   nfl_player_games               last season's games, for the last-4 average
 //                                  early in the season
+// The model (stage 4 team layer + stage 5 player layer, alone and + Vegas)
+// joins from .model-data/backtest/player-layer-<season>.json when
+// player-layer-live.ts has written it (the shipped model, never fit on this
+// season; it projects the players who suited up).
 // Blend = useProjections' consensus with all four sources on
 // (lib/projections/blend.ts); weeks saved only after the fact have no
 // numberFire (it serves the current week only), so their blend is the other
@@ -31,7 +35,7 @@ import { finalProjections, type SnapshotMeta, type SnapshotRow } from "../../lib
 import {
   buildReportCard, formatReportCard, type GradedSource, type GradeRow, type ProjectionPoint, type ReportCard, type ReportPosition,
 } from "../../lib/projections/reportCard";
-import { BACKTEST_DIR, dbUrl, depthArg, queryJson, reportPosition, writeJson } from "./history";
+import { BACKTEST_DIR, dbUrl, depthArg, playerLayerFile, queryJson, reportPosition, writeJson, type PlayerLayerSeasonFile } from "./history";
 
 const [season = 2026] = process.argv.slice(2).filter((a) => /^\d{4}$/.test(a)).map(Number);
 const SCORING = DEFAULT_SCORING;
@@ -49,6 +53,8 @@ const SOURCES: Record<string, GradedSource> = {
   numberfire: { id: "numberfire", label: "numberFire", missingAsZero: false },
   blend: { id: "blend", label: "App blend", missingAsZero: true },
   last4: { id: "last4", label: "Last-4 average", missingAsZero: true },
+  model_alone: { id: "model_alone", label: "Model", missingAsZero: true },
+  model_vegas: { id: "model_vegas", label: "Model + Vegas", missingAsZero: true },
 };
 
 const actualPlayed = (stats: Record<string, number>) => (stats.off_snp ?? 0) > 0 || hasProjectedVolume(stats);
@@ -76,6 +82,8 @@ async function main() {
     .map((g) => ({ season: g.season, week: g.week, playerId: g.sleeper_id, stats: g.stats }));
   for (const a of actuals) if (actualPlayed(a.stats)) played.push({ season, week: a.week, playerId: a.sleeper_id, stats: a.stats });
   const last4 = lastGamesProjector(played, 4, 1);
+  const modelFile = fs.existsSync(playerLayerFile(season)) ? (JSON.parse(fs.readFileSync(playerLayerFile(season), "utf8")) as PlayerLayerSeasonFile) : null;
+  if (!modelFile) console.log(`no ${playerLayerFile(season)}: run npx jiti scripts/model/player-layer-live.ts ${season} to grade the model`);
 
   const rows: GradeRow[] = [];
   const finalsLog: Record<number, Record<string, { live: number; backfill: number; dropped: number }>> = {};
@@ -118,6 +126,10 @@ async function main() {
       if (blend) proj.blend = { fpts: blend.fpts, stats: blend.stats ?? {} };
       const l4 = last4(id, season, week);
       if (l4) proj.last4 = { fpts: computeLeagueFpts(l4.stats, SCORING, position), stats: l4.stats };
+      for (const variant of ["alone", "vegas"] as const) {
+        const m = modelFile?.variants[variant][String(week)]?.[id];
+        if (m) proj[`model_${variant}`] = { fpts: computeLeagueFpts(m, SCORING, position), stats: m };
+      }
       const t = truth.get(id);
       const ry = rookieYear.get(id);
       rows.push({
@@ -136,7 +148,7 @@ async function main() {
   const has = (id: string) => rows.some((r) => r.proj[id] !== undefined);
   // Sources that list everyone (a player missing = projected 0). ESPN lists only its ~600 most-owned, so it
   // goes head to head on the players it lists, like FantasyPros and numberFire.
-  const main = ["sleeper", "blend", "last4"].filter(has).map((id) => SOURCES[id]);
+  const main = ["sleeper", "blend", "last4", "model_alone", "model_vegas"].filter(has).map((id) => SOURCES[id]);
   tables.push({ title: `Main: ${main.map((s) => s.label).join(", ")}`, card: buildReportCard(rows, main, { depth: DEPTH }) });
   for (const partial of ["espn", "fantasypros", "numberfire"].filter(has)) {
     const sources = [SOURCES[partial], ...main];

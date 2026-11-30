@@ -23,91 +23,14 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { fitDesign, makeDesign, predictLinear, type Design, type LinearModel } from "../../lib/projections/linearModel";
+import { predictLinear } from "../../lib/projections/linearModel";
 import { pointAccuracy, type PointAccuracy } from "../../lib/projections/reportCard";
-import {
-  lastGamesTeamMean, leagueMeans, ratingsBeforeGames, TEAM_TARGETS, teamFeatureNames, teamFeatures, teamGames, vegasView,
-  type RatingParams, type TeamGame, type TeamLayerModel, type TeamTargetModel, type TeamVariant,
-} from "../../lib/projections/teamLayer";
-import { BACKTEST_DIR, HISTORY_FROM, loadGames, loadTeamGames, rollingFolds, writeJson } from "./history";
+import { lastGamesTeamMean, TEAM_TARGETS, vegasView, type TeamVariant } from "../../lib/projections/teamLayer";
+import { BACKTEST_DIR, HISTORY_FROM, rollingFolds, writeJson } from "./history";
+import { buildTeamLayerModel, chooseBoth, fitAll, GRID, LAMBDAS, prepare, VARIANTS, type Choice } from "./teamLayerFit";
 
 const [firstTest = 2022, lastTest = 2025] = process.argv.slice(2).filter((a) => /^\d{4}$/.test(a)).map(Number);
 const MODEL_FILE = path.resolve(__dirname, "../../lib/projections/models/teamLayer.json");
-
-const GRID: RatingParams[] = [];
-for (const halfLife of [4, 8, 16]) for (const carry of [0.5, 1]) for (const prior of [2, 6]) GRID.push({ halfLife, carry, prior });
-const LAMBDAS = [1, 30, 300, 1000, 3000];
-const VARIANTS: TeamVariant[] = ["alone", "vegas"];
-
-interface Prepared {
-  played: TeamGame[];
-  /** [target index] → each played team-game's Vegas start for "+ Vegas" (0 when the target has none). */
-  start: number[][];
-  /** [grid index][variant] → each played team-game's features (null = none). */
-  X: Record<TeamVariant, (number[] | null)[]>[];
-  /** [target index] → each played team-game's outcome. */
-  y: number[][];
-}
-
-function prepare(seasons: number[]): Prepared & { tgs: TeamGame[] } {
-  const games = seasons.flatMap(loadGames);
-  const rows = seasons.flatMap(loadTeamGames);
-  const tgs = teamGames(games, rows);
-  const means = leagueMeans(rows);
-  const played = tgs.filter((g) => g.row && g.oppRow);
-  const X = GRID.map((p) => {
-    const ratings = ratingsBeforeGames(tgs, means, p);
-    return { alone: played.map((g) => teamFeatures(g, ratings, "alone")), vegas: played.map((g) => teamFeatures(g, ratings, "vegas")) };
-  });
-  const y = TEAM_TARGETS.map((t) => played.map((g) => t.get(g.row!)));
-  const start = TEAM_TARGETS.map((t) => played.map((g) => {
-    const v = vegasView(g);
-    return t.vegasOffset && v ? t.vegasOffset(v) : 0;
-  }));
-  return { tgs, played, X, y, start };
-}
-
-interface Choice { grid: number; lambda: number }
-
-function designFor(P: Prepared, seasons: ReadonlySet<number>, grid: number, variant: TeamVariant): { design: Design; idx: number[] } {
-  const idx = P.played.map((_, i) => i).filter((i) => seasons.has(P.played[i].season) && P.X[grid][variant][i]);
-  return { design: makeDesign(teamFeatureNames(variant), idx.map((i) => P.X[grid][variant][i]!)), idx };
-}
-
-/** The value a variant fits: the outcome, or for "+ Vegas" with a Vegas start, the outcome minus the start. */
-const fitTarget = (P: Prepared, ti: number, i: number, variant: TeamVariant) => P.y[ti][i] - (variant === "vegas" ? P.start[ti][i] : 0);
-const startOf = (P: Prepared, ti: number, i: number, variant: TeamVariant) => (variant === "vegas" ? P.start[ti][i] : 0);
-
-/** Every target's weights and λ for one variant: fit on `train` minus its last season, scored on that season. */
-function choose(P: Prepared, train: number[], variant: TeamVariant): Choice[] {
-  const fitSeasons = new Set(train.slice(0, -1));
-  const val = train[train.length - 1];
-  const best: { mae: number; choice: Choice }[] = TEAM_TARGETS.map(() => ({ mae: Infinity, choice: { grid: 0, lambda: LAMBDAS[0] } }));
-  for (let grid = 0; grid < GRID.length; grid++) {
-    const { design, idx } = designFor(P, fitSeasons, grid, variant);
-    const valIdx = P.played.map((_, i) => i).filter((i) => P.played[i].season === val && P.X[grid][variant][i]);
-    TEAM_TARGETS.forEach((_, ti) => {
-      for (const lambda of LAMBDAS) {
-        const m = fitDesign(design, idx.map((i) => fitTarget(P, ti, i, variant)), lambda);
-        const mae = valIdx.reduce((s, i) => s + Math.abs(startOf(P, ti, i, variant) + predictLinear(m, P.X[grid][variant][i]!) - P.y[ti][i]), 0) / valIdx.length;
-        if (mae < best[ti].mae) best[ti] = { mae, choice: { grid, lambda } };
-      }
-    });
-  }
-  return best.map((b) => b.choice);
-}
-
-/** Every target's model for one variant on `train`, with the chosen weights. */
-function fitAll(P: Prepared, train: number[], variant: TeamVariant, choices: Choice[]): LinearModel[] {
-  const seasons = new Set(train);
-  const designs = new Map<number, { design: Design; idx: number[] }>();
-  return TEAM_TARGETS.map((_, ti) => {
-    const { grid, lambda } = choices[ti];
-    let d = designs.get(grid);
-    if (!d) designs.set(grid, (d = designFor(P, seasons, grid, variant)));
-    return fitDesign(d.design, d.idx.map((i) => fitTarget(P, ti, i, variant)), lambda);
-  });
-}
 
 interface Graded { season: number; actual: number; last4: number; alone: number; vegas: number; implied: number }
 
@@ -127,7 +50,7 @@ async function main() {
   const graded: Graded[][] = TEAM_TARGETS.map(() => []);
   const foldChoices: Record<number, Record<TeamVariant, Choice[]>> = {};
   for (const fold of rollingFolds(firstTest, lastTest)) {
-    const choices = { alone: choose(P, fold.train, "alone"), vegas: choose(P, fold.train, "vegas") };
+    const choices = chooseBoth(P, fold.train);
     foldChoices[fold.test] = choices;
     const models = { alone: fitAll(P, fold.train, "alone", choices.alone), vegas: fitAll(P, fold.train, "vegas", choices.vegas) };
     P.played.forEach((g, i) => {
@@ -148,17 +71,8 @@ async function main() {
   }
 
   // The shipped model: every season, weights chosen on the last.
-  const finalChoices = { alone: choose(P, seasons, "alone"), vegas: choose(P, seasons, "vegas") };
-  const finalModels = { alone: fitAll(P, seasons, "alone", finalChoices.alone), vegas: fitAll(P, seasons, "vegas", finalChoices.vegas) };
-  const shipped: TeamLayerModel = { builtAt: new Date().toISOString(), trainedOn: seasons, targets: {} };
-  TEAM_TARGETS.forEach((t, ti) => {
-    const tm: TeamTargetModel = {
-      params: { alone: GRID[finalChoices.alone[ti].grid], vegas: GRID[finalChoices.vegas[ti].grid] },
-      models: { alone: finalModels.alone[ti], vegas: finalModels.vegas[ti] },
-      vegasOffset: !!t.vegasOffset,
-    };
-    shipped.targets[t.key] = tm;
-  });
+  const finalChoices = chooseBoth(P, seasons);
+  const shipped = buildTeamLayerModel(P, seasons, finalChoices);
 
   // ── Report ──
   const out: string[] = [];

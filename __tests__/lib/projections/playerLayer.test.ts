@@ -1,0 +1,351 @@
+import { describe, it, expect } from "vitest";
+import type { DepthChartRow, GameRow, PlayerGameRow } from "@/lib/nflverse/ingest";
+import {
+  assembleStatLines, buildObservations, chartTiers, estimateRates, explainProjection, gameWeight, kneelsOf, KNEEL_YARDS, leagueConstants,
+  missingFromLastGames, missingTeammates, mixedShares, modelPosition, playedTeamGames, priorFor, projectPlayers, ratePriors, RATE_INDEX, RATES,
+  refilledPlayers, refillFactors, shapedShares, shrink, SNAP_CAP, teamHistoryIndex, teamTotals, tierFor, tierWeighted, vacatedSnaps, windowBefore,
+  windowSums,
+  type PlayerLayerModel, type RateParams, type SuitedUp, type TeamVolume,
+} from "@/lib/projections/playerLayer";
+
+const pg = (over: Partial<PlayerGameRow> & Pick<PlayerGameRow, "gsis_id" | "week" | "position">): PlayerGameRow => ({
+  season: 2025, game_id: `2025_${String(over.week).padStart(2, "0")}_X`, team: "KC", opponent: "LV", name: null, sleeper_id: null,
+  offense_snaps: 40, offense_pct: 0.6, st_snaps: 0, stats: {}, usage: {}, ...over,
+});
+
+const game = (over: Partial<GameRow> & Pick<GameRow, "game_id" | "week">): GameRow => ({
+  season: 2025, kickoff_at: null, away_team: "LV", home_team: "KC", away_score: null, home_score: null, neutral_site: false,
+  away_rest: 7, home_rest: 7, spread_line: null, total_line: null, away_moneyline: null, home_moneyline: null, div_game: false,
+  roof: null, surface: null, temp: null, wind: null, away_qb_gsis: null, home_qb_gsis: null, away_qb_name: null, home_qb_name: null,
+  away_coach: null, home_coach: null, referee: null, stadium_id: null, stadium: null, pff_game_id: null, espn_game_id: null, pfr_game_id: null,
+  ...over,
+});
+
+const entry = (gsis: string, pos: string, rank: number, slot: number | null = null) => ({ name: gsis, gsis, espn: null, group: "Offense", pos, slot, rank });
+
+describe("modelPosition", () => {
+  it("folds FB / HB into RB and drops non-skill spots", () => {
+    expect(["QB", "RB", "FB", "HB", "WR", "TE", "OL", null].map(modelPosition)).toEqual(["QB", "RB", "RB", "RB", "WR", "TE", null, null]);
+  });
+});
+
+describe("chartTiers", () => {
+  it("reads the older weekly files (several WRs at rank 1) and ESPN's ranked charts the same way", () => {
+    // Older file: three WR spots at rank 1, two at rank 2.
+    const legacy = chartTiers([
+      entry("W1", "WR", 1), entry("W2", "WR", 1), entry("W3", "WR", 1), entry("W4", "WR", 2), entry("W5", "WR", 2), entry("W6", "WR", 3),
+      entry("T1", "TE", 1), entry("T2", "TE", 1), entry("R1", "HB", 1), entry("R2", "RB", 2), entry("F1", "FB", 1),
+    ]);
+    expect(["W1", "W2", "W3", "W4", "W5", "W6"].map((g) => legacy.get(g)!.tier)).toEqual([1, 1, 1, 2, 2, 3]);
+    expect([legacy.get("T1")!.tier, legacy.get("T2")!.tier]).toEqual([1, 2]);
+    expect([legacy.get("R1")!.tier, legacy.get("R2")!.tier, legacy.get("F1")!.tier]).toEqual([1, 2, 3]);
+    // ESPN: the position ranked 1…n over its spots (LWR / RWR / SWR).
+    const espn = chartTiers([entry("A", "LWR", 1, 1), entry("B", "RWR", 2, 2), entry("C", "SWR", 3, 8), entry("D", "LWR", 4, 1)]);
+    expect(["A", "B", "C", "D"].map((g) => espn.get(g)!.tier)).toEqual([1, 1, 1, 2]);
+  });
+
+  it("keeps a player's best spot when he is listed twice", () => {
+    const t = chartTiers([entry("A", "WR", 1), entry("B", "WR", 2), entry("C", "WR", 3), entry("D", "WR", 4), entry("A", "WR", 5)]);
+    expect(t.get("A")!.order).toBe(1);
+    expect(t.get("D")!.tier).toBe(2);
+  });
+});
+
+describe("tierFor", () => {
+  const tiers = chartTiers([entry("Q1", "QB", 1), entry("Q2", "QB", 2), entry("W1", "WR", 1)]);
+  const starters = new Map([["g1|KC", "Q2"]]);
+  it("makes this game's starting QB tier 1 whatever the chart says", () => {
+    expect(tierFor("Q2", "QB", "QB", "g1", "KC", tiers, starters)).toBe(1);
+    expect(tierFor("Q1", "QB", "QB", "g1", "KC", tiers, starters)).toBe(2);
+    // No starter on file: the chart decides.
+    expect(tierFor("Q1", "QB", "QB", "g9", "KC", tiers, starters)).toBe(1);
+  });
+  it("gives 0 off the chart and 3 to a fullback", () => {
+    expect(tierFor("W9", "WR", "WR", "g1", "KC", tiers, starters)).toBe(0);
+    expect(tierFor("W1", "RB", "FB", "g1", "KC", tiers, starters)).toBe(3);
+  });
+});
+
+describe("observations", () => {
+  const rows = [
+    pg({ gsis_id: "Q", week: 1, position: "QB", stats: { pass_att: 30, pass_sack: 2, rush_att: 5, rush_yd: 20 }, usage: { rush_scramble: 2, rush_designed: 1 } }),
+    pg({ gsis_id: "A", week: 1, position: "WR", stats: { rec_tgt: 9, rec: 6, rec_yd: 80 }, usage: { tgt_rz: 2 } }),
+    pg({ gsis_id: "B", week: 1, position: "WR", stats: { rec_tgt: 3, rec: 2, rec_yd: 20 } }),
+    pg({ gsis_id: "C", week: 1, position: "RB", stats: { rush_att: 20, rush_yd: 90 }, usage: { rush_designed: 20 } }),
+    pg({ gsis_id: "D", week: 1, position: "TE", offense_snaps: 0, stats: {} }), // didn't play
+  ];
+  const obs = buildObservations({ rows, charts: [], games: [] });
+
+  it("sums the team's totals over its players", () => {
+    expect(teamTotals(rows).get("2025_01_X|KC")).toMatchObject({ tgt: 12, tgt_rz: 2, designed: 21, qb_db: 34 });
+  });
+
+  it("keeps only played games, with shares against the team's totals", () => {
+    expect(obs.has("D")).toBe(false);
+    const a = obs.get("A")![0];
+    const t = RATE_INDEX.get("tgt")!;
+    expect([a.num[t], a.den[t]]).toEqual([9, 12]);
+    // A QB isn't in the target share; a WR isn't in the dropback share.
+    expect(obs.get("Q")![0].den[t]).toBe(0);
+    expect(a.den[RATE_INDEX.get("db")!]).toBe(0);
+  });
+
+  it("leaves kneel-downs out of yards per carry (adding back a yard each)", () => {
+    const q = rows[0];
+    expect(kneelsOf(q)).toBe(2); // 5 carries − 1 designed − 2 scrambles
+    const o = obs.get("Q")![0];
+    const ypc = RATE_INDEX.get("ypc")!;
+    expect([o.num[ypc], o.den[ypc]]).toEqual([20 + 2 * KNEEL_YARDS, 3]);
+  });
+});
+
+describe("the estimate", () => {
+  const mk = (week: number, season: number, team: string, tgt: number) =>
+    pg({ gsis_id: "A", week, season, game_id: `${season}_${week}_${team}`, team, position: "WR", stats: { rec_tgt: tgt } });
+  const teammates = (week: number, season: number, team: string) =>
+    pg({ gsis_id: `T${season}${week}`, week, season, game_id: `${season}_${week}_${team}`, team, position: "WR", stats: { rec_tgt: 10 } });
+  const rows = [
+    mk(1, 2023, "KC", 10), teammates(1, 2023, "KC"), // two seasons back: never read
+    mk(1, 2024, "KC", 10), teammates(1, 2024, "KC"),
+    mk(1, 2025, "BUF", 5), teammates(1, 2025, "BUF"),
+    mk(2, 2025, "BUF", 15), teammates(2, 2025, "BUF"),
+  ];
+  const obs = buildObservations({ rows, charts: [], games: [] });
+  const list = obs.get("A")!;
+  const target = { season: 2025, order: 2025_03, team: "BUF", tier: 0 as const };
+
+  it("reads this season and last, newest first, flagging last season and the other team", () => {
+    const w = windowBefore(list, target);
+    expect(w.map((x) => [x.obs.season, x.ago, x.lastSeason, x.moved])).toEqual([
+      [2025, 0, false, false], [2025, 1, false, false], [2024, 2, true, true],
+    ]);
+    // Nothing at or after the target game.
+    expect(windowBefore(list, { ...target, order: 2025_02 }).map((x) => x.obs.week)).toEqual([1, 1]);
+  });
+
+  it("halves a game's weight every half-life and discounts last season and another team", () => {
+    const p: RateParams = { halfLife: 1, carry: 0.5, moved: 0.5, roleChange: 1, k: 0 };
+    const w = windowBefore(list, target);
+    expect(w.map((x) => gameWeight(x, p))).toEqual([1, 0.5, 0.25 * 0.5 * 0.5]);
+    const t = RATE_INDEX.get("tgt")!;
+    const s = windowSums(w, t, p);
+    // Targets 15 / 25, 5 / 15, 10 / 20.
+    expect(s.num).toBeCloseTo(15 + 0.5 * 5 + 0.0625 * 10, 10);
+    expect(s.den).toBeCloseTo(25 + 0.5 * 15 + 0.0625 * 20, 10);
+  });
+
+  it("pulls toward the prior by k games of it", () => {
+    const prior = { mean: 0.2, den: 30 };
+    expect(shrink({ num: 12, den: 30 }, prior, 0)).toBeCloseTo(0.4, 10);
+    expect(shrink({ num: 12, den: 30 }, prior, 1)).toBeCloseTo((12 + 6) / 60, 10);
+    expect(shrink({ num: 0, den: 0 }, prior, 0)).toBe(0.2); // nothing at all: the prior
+  });
+});
+
+describe("ratePriors", () => {
+  it("averages shares by position × tier and per-touch rates by position, thin groups reading the position", () => {
+    const rows: PlayerGameRow[] = [];
+    for (let w = 1; w <= 4; w++) {
+      rows.push(pg({ gsis_id: "A", week: w, position: "WR", stats: { rec_tgt: 8, rec: 6, rec_yd: 60 } }));
+      rows.push(pg({ gsis_id: "B", week: w, position: "WR", stats: { rec_tgt: 2, rec: 1, rec_yd: 10 } }));
+    }
+    const charts: DepthChartRow[] = [1, 2, 3, 4].map((week) => ({
+      season: 2025, week, team: "KC", taken_at: null,
+      chart: [entry("A", "WR", 1), entry("X1", "WR", 2), entry("X2", "WR", 3), entry("B", "WR", 4)],
+    }));
+    const obs = buildObservations({ rows, charts, games: [] });
+    const all = [...obs.values()].flat();
+    const priors = ratePriors(all, 2);
+    const tgt = RATES[RATE_INDEX.get("tgt")!];
+    expect(priorFor(priors, tgt, "WR", 1)).toEqual({ mean: 0.8, den: 10 });
+    expect(priorFor(priors, tgt, "WR", 2)).toEqual({ mean: 0.2, den: 10 });
+    // A group with too few games reads the position's.
+    const thin = ratePriors(all, 5);
+    expect(priorFor(thin, tgt, "WR", 1).mean).toBeCloseTo(0.5, 10);
+    // Per-touch: by position only.
+    const ypt = RATES[RATE_INDEX.get("ypt")!];
+    expect(priorFor(priors, ypt, "WR", 1).mean).toBeCloseTo(70 / 10, 10);
+  });
+});
+
+describe("shares", () => {
+  it("raises estimates to a power before renormalizing (> 1 = more to the big shares)", () => {
+    expect(shapedShares([3, 1, null, -1], 1)).toEqual([0.75, 0.25, 0, 0]);
+    const shaped = shapedShares([0.3, 0.1], 2);
+    expect(shaped[0]).toBeCloseTo(0.9, 10);
+  });
+  it("mixes each player's parts by his position's weights, then renormalizes", () => {
+    const parts = [[0.5, 0.5], [1, 0]];
+    const mixed = mixedShares(parts, ["WR", "TE"], { WR: [1, 0], TE: [0, 1] });
+    expect(mixed).toEqual([1, 0]); // WR 0.5 · TE 0 → renormalized
+    expect(mixedShares(parts, ["WR", null], { WR: [0.5, 0.5] })).toEqual([1, 0]);
+  });
+});
+
+// ── Assembly ─────────────────────────────────────────────────
+
+const rates = (over: Record<string, number>): number[] => RATES.map((r) => over[r.key] ?? 0);
+const MODEL: Pick<PlayerLayerModel, "tdMix" | "league" | "shape"> = {
+  tdMix: { rec: { WR: [1, 0, 0, 0], TE: [1, 0, 0, 0], RB: [1, 0, 0, 0] }, rush: { QB: [1, 0, 0, 0], RB: [1, 0, 0, 0], WR: [1, 0, 0, 0], TE: [1, 0, 0, 0] } },
+  league: { tgtPerAtt: 1, pass2pt: 0, rec2pt: 0, rush2pt: 0, tdPerTeamGame: 2.4, fumPerLost: 2, kneels: 1 },
+  shape: {},
+};
+const VOLUME: TeamVolume = { dropbacks: 40, designed_rushes: 25, pass_yd: 250, rush_yd: 110, pass_td: 2, rush_td: 1 };
+const QB: SuitedUp = { id: "Q", pos: "QB", rates: rates({ db: 1, att_db: 0.9, sack_db: 0.05, scr_db: 0.05, cmp: 0.65, int: 0.02, carry: 0.1, ypc: 5 }) };
+const W1: SuitedUp = { id: "W1", pos: "WR", rates: rates({ tgt: 0.3, catch: 0.65, ypt: 9, carry: 0 }) };
+const W2: SuitedUp = { id: "W2", pos: "WR", rates: rates({ tgt: 0.2, catch: 0.6, ypt: 8 }) };
+const T1: SuitedUp = { id: "T1", pos: "TE", rates: rates({ tgt: 0.2, catch: 0.7, ypt: 7 }) };
+const R1: SuitedUp = { id: "R1", pos: "RB", rates: rates({ tgt: 0.1, catch: 0.8, ypt: 6, carry: 0.6, ypc: 4.4 }) };
+
+describe("assembleStatLines", () => {
+  const lines = assembleStatLines(VOLUME, [QB, W1, W2, T1, R1], MODEL);
+  const by = new Map(lines.map((l) => [l.id, l.stats]));
+  const total = (k: string) => lines.reduce((s, l) => s + (l.stats[k] ?? 0), 0);
+
+  it("splits the QB's dropbacks into attempts, sacks and scrambles", () => {
+    const q = by.get("Q")!;
+    expect(q.pass_att).toBeCloseTo(36, 2);
+    expect(q.pass_sack).toBeCloseTo(2, 2);
+    expect(q.pass_cmp).toBeCloseTo(36 * 0.65, 2);
+    expect(q.pass_yd).toBeCloseTo(250, 2);
+  });
+
+  it("adds receivers up to the team: targets = attempts × targets per attempt, yards and TDs = the team's", () => {
+    expect(total("rec_tgt")).toBeCloseTo(36, 2);
+    expect(total("rec_yd")).toBeCloseTo(250, 1);
+    expect(total("rec_td")).toBeCloseTo(2, 2);
+    expect(by.get("W1")!.rec_tgt).toBeCloseTo(36 * 0.375, 2);
+  });
+
+  it("adds rushers up to the team: designed runs + scrambles + the starter's kneels, rushing yards and TDs", () => {
+    expect(total("rush_att")).toBeCloseTo(25 + 2 + 1, 1);
+    expect(by.get("Q")!.rush_att).toBeCloseTo(25 * 0.1 / 0.7 + 2 + 1, 2);
+    expect(total("rush_yd")).toBeCloseTo(110, 1);
+    expect(total("rush_td")).toBeCloseTo(1, 2);
+  });
+
+  it("hands a missing teammate's share to the rest", () => {
+    const without = assembleStatLines(VOLUME, [QB, W2, T1, R1], MODEL);
+    const w2 = without.find((l) => l.id === "W2")!;
+    expect(w2.stats.rec_tgt).toBeCloseTo(36 * 0.4, 2);
+    // A power above 1 gives more of it to the bigger shares.
+    const shaped = assembleStatLines(VOLUME, [QB, W2, T1, R1], { ...MODEL, shape: { tgt: 2 } });
+    expect(shaped.find((l) => l.id === "R1")!.stats.rec_tgt!).toBeLessThan(without.find((l) => l.id === "R1")!.stats.rec_tgt!);
+  });
+});
+
+describe("projectPlayers", () => {
+  it("projects each team-game's players from their earlier games only", () => {
+    const rows: PlayerGameRow[] = [];
+    for (let w = 1; w <= 3; w++) {
+      rows.push(pg({ gsis_id: "Q", week: w, position: "QB", stats: { pass_att: 35, pass_cmp: 22, pass_yd: 250 } }));
+      rows.push(pg({ gsis_id: "A", week: w, position: "WR", stats: { rec_tgt: w === 3 ? 30 : 10, rec: 6, rec_yd: 80 } }));
+      rows.push(pg({ gsis_id: "B", week: w, position: "WR", stats: { rec_tgt: 10, rec: 6, rec_yd: 60 } }));
+    }
+    const games = [1, 2, 3].map((week) => game({ game_id: `2025_${String(week).padStart(2, "0")}_X`, week, home_qb_gsis: "Q" }));
+    const obs = buildObservations({ rows, charts: [], games });
+    const flat: RateParams = { halfLife: 1e9, carry: 1, moved: 1, roleChange: 1, k: 0 };
+    const model: PlayerLayerModel = {
+      builtAt: "", trainedOn: [2025], params: Object.fromEntries(RATES.map((r) => [r.key, flat])), priors: ratePriors([...obs.values()].flat()),
+      shape: {}, refill: { tgt: 0, carry: 0 }, tdMix: MODEL.tdMix, league: leagueConstants(rows),
+    };
+    const toProject = playedTeamGames(obs, (o) => o.week === 2);
+    expect(toProject).toHaveLength(1);
+    const out = projectPlayers(model, obs, toProject, () => VOLUME);
+    // Before week 2 only week 1 counts (week 3's 30 targets don't leak in): an even split.
+    const a = out.find((p) => p.id === "A")!;
+    const b = out.find((p) => p.id === "B")!;
+    expect(a.shares.tgt).toBeCloseTo(0.5, 10);
+    expect(b.shares.tgt).toBeCloseTo(0.5, 10);
+    expect(a.tier).toBe(0);
+    expect(out.find((p) => p.id === "Q")!.tier).toBe(1);
+    expect(estimateRates(model, obs.get("A"), "WR", { season: 2025, order: 2025_04, team: "KC", tier: 0 })[RATE_INDEX.get("tgt")!]).toBeCloseTo(50 / 80, 6); // (30 + 10 + 10) / (40 + 20 + 20)
+  });
+});
+
+describe("teammates out: the snap refill", () => {
+  it("water-fills the missing snaps over the position, nobody past every snap", () => {
+    // Usual snaps 0.9 / 0.6 / 0.2 and a missing starter's 0.9: the group's 2.6 refilled.
+    const f = refillFactors([0.9, 0.6, 0.2], 0.9);
+    const filled = [0.9, 0.6, 0.2].map((x, i) => x * f[i]);
+    expect(filled.reduce((a, b) => a + b, 0)).toBeCloseTo(2.6, 6);
+    expect(filled[0]).toBeCloseTo(SNAP_CAP, 6);
+    expect(f[2]).toBeGreaterThan(f[1]); // the deep backup's snaps grow the most, relatively
+    // Nothing missing: unchanged. More missing than the room can take: everyone at every snap.
+    expect(refillFactors([0.9, 0.6], 0)).toEqual([1, 1]);
+    expect(refillFactors([0.5, 0.5], 5).map((x) => x * 0.5)).toEqual([1, 1]);
+  });
+
+  it("grows targets and carries (and their TD parts) by the refilled snaps to the fitted power", () => {
+    const snapW2 = rates({ tgt: 0.2, snap: 0.5 });
+    const p: SuitedUp[] = [{ id: "W2", pos: "WR", rates: snapW2 }, { id: "Q", pos: "QB", rates: rates({ db: 1 }) }];
+    const out = refilledPlayers(p, { WR: 0.5 }, { tgt: 1, carry: 0 });
+    expect(out[0].rates[RATE_INDEX.get("tgt")!]).toBeCloseTo(0.4, 10); // 0.5 → 1.0 of the snaps
+    expect(out[0].rates[RATE_INDEX.get("carry")!]).toBe(0);
+    expect(out[1]).toBe(p[1]);
+    expect(refilledPlayers(p, { WR: 0.5 }, { tgt: 0, carry: 0 })[0]).toBe(p[0]);
+  });
+
+  it("finds who played in the offense's last two games and doesn't suit up (unless he moved on)", () => {
+    const rows: PlayerGameRow[] = [];
+    for (let w = 1; w <= 4; w++) {
+      rows.push(pg({ gsis_id: "A", week: w, position: "WR", stats: { rec_tgt: 5 }, offense_pct: 0.9 }));
+      if (w <= 3) rows.push(pg({ gsis_id: "B", week: w, position: "WR", stats: { rec_tgt: 5 }, offense_pct: 0.8 }));
+      if (w === 1) rows.push(pg({ gsis_id: "C", week: w, position: "WR", stats: { rec_tgt: 1 } }));
+      if (w <= 2) rows.push(pg({ gsis_id: "D", week: w, position: "TE", stats: { rec_tgt: 3 } }));
+      if (w === 3) rows.push(pg({ gsis_id: "D", week: w, team: "BUF", game_id: "2025_03_BUF", position: "TE", stats: { rec_tgt: 3 } }));
+    }
+    const obs = buildObservations({ rows, charts: [], games: [] });
+    const index = teamHistoryIndex(obs);
+    // Week 5: A suits up. B (weeks 1–3) is missing; C last played in week 1 (too long ago); D moved to BUF.
+    const missing = missingFromLastGames(index, obs, { season: 2025, week: 5, team: "KC", players: [{ id: "A" }] });
+    expect(missing.map((m) => m.gsis)).toEqual(["B"]);
+    const flat: RateParams = { halfLife: 1e9, carry: 1, moved: 1, roleChange: 1, k: 0 };
+    const model = { params: Object.fromEntries(RATES.map((r) => [r.key, flat])), priors: ratePriors([...obs.values()].flat()) };
+    expect(vacatedSnaps(model, obs, missing, 2025, 2025_05, "KC").WR).toBeCloseTo(0.8, 6);
+  });
+});
+
+describe("tierWeighted", () => {
+  it("scales each weighted share's estimate by its position × tier weight (missing = 1)", () => {
+    const players: SuitedUp[] = [
+      { id: "A", pos: "WR", tier: 1, rates: rates({ tgt: 0.2, carry: 0.1 }) },
+      { id: "B", pos: "WR", tier: 3, rates: rates({ tgt: 0.1 }) },
+      { id: "C", pos: "TE", rates: rates({ tgt: 0.1 }) },
+    ];
+    const out = tierWeighted(players, { tgt: { WR1: 1.2, WR3: 0.5, TE0: 2 } });
+    const t = RATE_INDEX.get("tgt")!;
+    expect(out.map((p) => p.rates[t])).toEqual([0.2 * 1.2, 0.1 * 0.5, 0.1 * 2]);
+    expect(out[0].rates[RATE_INDEX.get("carry")!]).toBe(0.1);
+    // In the assembly: the weighted estimates are what gets renormalized.
+    const lines = assembleStatLines(VOLUME, [QB, ...players], { ...MODEL, tierWeight: { tgt: { WR1: 1.2, WR3: 0.5, TE0: 2 } } });
+    expect(lines.find((l) => l.id === "A")!.shares.tgt).toBeCloseTo(0.24 / (0.24 + 0.05 + 0.2), 10);
+  });
+});
+
+describe("explainProjection", () => {
+  it("says where the line came from: volume, role, share vs his own and his group's, who's missing", () => {
+    const rows: PlayerGameRow[] = [];
+    for (let w = 1; w <= 2; w++) {
+      rows.push(pg({ gsis_id: "Q", week: w, position: "QB", stats: { pass_att: 35, pass_cmp: 22, pass_yd: 250 } }));
+      rows.push(pg({ gsis_id: "A", week: w, position: "WR", stats: { rec_tgt: 10, rec: 6, rec_yd: 80 }, offense_pct: 0.9 }));
+      rows.push(pg({ gsis_id: "B", week: w, position: "WR", stats: { rec_tgt: 10, rec: 6, rec_yd: 60 }, offense_pct: 0.8 }));
+    }
+    const obs = buildObservations({ rows, charts: [], games: [] });
+    const flat: RateParams = { halfLife: 1e9, carry: 1, moved: 1, roleChange: 1, k: 0 };
+    const model: PlayerLayerModel = {
+      builtAt: "", trainedOn: [2025], params: Object.fromEntries(RATES.map((r) => [r.key, flat])), priors: ratePriors([...obs.values()].flat()),
+      shape: {}, refill: { tgt: 1, carry: 1 }, tdMix: MODEL.tdMix, league: leagueConstants(rows),
+    };
+    const game = { gameId: "2025_03_X", season: 2025, week: 3, team: "KC", players: [{ id: "Q", pos: "QB" as const, tier: 0 as const }, { id: "A", pos: "WR" as const, tier: 0 as const }] };
+    const [, a] = projectPlayers(model, obs, [game], () => VOLUME);
+    expect(a.shares.tgt).toBe(1);
+    const lines = explainProjection({
+      model, projection: a, history: obs.get("A"), volume: VOLUME, volumeLabel: "model + Vegas",
+      missing: missingTeammates(model, obs, game), nameOf: (id) => ({ B: "Player B" })[id] ?? null,
+    });
+    expect(lines[0]).toContain("KC offense (model + Vegas): 40.0 dropbacks");
+    expect(lines.some((l) => l.startsWith("Targets") && l.includes("his recent 50.0%"))).toBe(true);
+    expect(lines.some((l) => l.includes("Player B (WR, 50.0% of targets, 80.0% of snaps)"))).toBe(true);
+  });
+});

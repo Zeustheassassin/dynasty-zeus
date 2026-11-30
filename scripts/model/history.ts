@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import type { PlayerGameRow, PlayerIdRow, GameRow, TeamGameRow } from "../../lib/nflverse/ingest";
+import type { DepthChartRow, PlayerGameRow, PlayerIdRow, GameRow, TeamGameRow } from "../../lib/nflverse/ingest";
 import { isReportPosition, type PoolDepth, type ReportPosition } from "../../lib/projections/reportCard";
 
 export const MODEL_DATA = path.resolve(__dirname, "../../.model-data");
@@ -30,6 +30,7 @@ export const loadPlayerGames = (season: number) => nflverseFile<PlayerGameRow>(s
 export const loadPlayerIds = (season: number) => nflverseFile<PlayerIdRow>(season, "ids");
 export const loadGames = (season: number) => nflverseFile<GameRow>(season, "games");
 export const loadTeamGames = (season: number) => nflverseFile<TeamGameRow>(season, "team_games");
+export const loadDepthCharts = (season: number) => nflverseFile<DepthChartRow>(season, "depth_charts");
 
 /** A player-game counts as played with offensive snaps or any stat. */
 export const playedGame = (g: Pick<PlayerGameRow, "offense_snaps" | "stats">) =>
@@ -64,6 +65,18 @@ export function loadRotowire(season: number): RotowireSeason {
   if (!fs.existsSync(file)) throw new Error(`${file} missing: run npx jiti scripts/model/fetch-rotowire-history.ts ${season} ${season}`);
   return readJson<RotowireSeason>(file);
 }
+
+// ── The player layer's test seasons (fit-player-layer.ts) ────
+
+export interface PlayerLayerSeasonFile {
+  builtAt: string;
+  season: number;
+  trainedOn: number[];
+  /** variant → week → Sleeper id → stat line. */
+  variants: Record<"alone" | "vegas", Record<string, Record<string, Record<string, number>>>>;
+}
+
+export const playerLayerFile = (season: number) => path.join(BACKTEST_DIR, `player-layer-${season}.json`);
 
 // ── Folds ────────────────────────────────────────────────────
 
