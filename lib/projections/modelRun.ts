@@ -25,7 +25,9 @@
 // withLiveStarters  the team layer again with the QB who suits up as each
 //                   offense's starter (stage 8: a backup's own profile)
 // projectWeek       the stat lines (given he plays, mixed over who else might
-//                   sit: availabilityMix.ts): + Vegas where a line is posted, the model
+//                   sit: availabilityMix.ts; with a share held back for the
+//                   players the live list misses, stage 10b: availability.ts
+//                   heldBackFor): + Vegas where a line is posted, the model
 //                   alone otherwise (checkpoint 1, 11/30); the alone line is
 //                   kept next to a Vegas one; the opposing defense's tilts by
 //                   alignment (stage 7, defenseLayer.ts) in both; the
@@ -59,7 +61,8 @@ import { PLAY_CALLER_SEED } from "./playCallers";
 import { effectText, type ContextGroup, type TeamGameContext } from "./teamContext";
 import { weatherLine, type GameWeatherInput } from "./weather";
 import {
-  availabilityLine, injuryGroup, playProbability, postInactivesProbability, practiceCode, reportCode, usageFactor, usageLine,
+  applyHeldBack, availabilityLine, heldBackFor, heldBackLine, injuryGroup, playProbability, postInactivesProbability, practiceCode, reportCode,
+  unlistedPhase, usageFactor, usageLine,
   type AvailabilityInput, type AvailabilityModel,
 } from "./availability";
 import { projectWithAvailability, type AvailabilityFlip, type AvailabilityGame, type MixedProjection } from "./availabilityMix";
@@ -266,8 +269,9 @@ export interface LiveWeek {
    *  its last one. */
   added: { id: string; team: string; why: "chart" | "traded" | "recent" }[];
   /** Stage 9: each offense's flips (an uncertain player sitting or playing, a QB swap), each player's chance, and the
-   *  model's usage multipliers (the reasons quote them). */
-  availability?: { games: AvailabilityGame[]; players: Map<string, PlayerAvailability>; usage: AvailabilityModel["usage"] };
+   *  model's usage multipliers (the reasons quote them). Stage 10b: the shares held back for players the list misses
+   *  (absent = none: projectWeek leaves the lines as they are). */
+  availability?: { games: AvailabilityGame[]; players: Map<string, PlayerAvailability>; usage: AvailabilityModel["usage"]; unlisted?: AvailabilityModel["unlisted"] };
 }
 
 /** Under this chance to play he's ruled out (Doubtful plays ~1% of the time, Out ~0.1%). */
@@ -485,7 +489,10 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
       }
     }
   }
-  return { toProject, ruledOut, added, ...(model ? { availability: { games: availGames, players: availPlayers, usage: model.usage } } : {}) };
+  return {
+    toProject, ruledOut, added,
+    ...(model ? { availability: { games: availGames, players: availPlayers, usage: model.usage, ...(model.unlisted ? { unlisted: model.unlisted } : {}) } } : {}),
+  };
 }
 
 /**
@@ -635,10 +642,16 @@ export function projectWeek(
   const defense = ctx.defense && ctx.model.defense ? defenseContext(ctx.model.defense, ctx.defense.index, ctx.defense.opponentOf) : null;
   // Every player-layer pass goes through the mixture when the run has availability (each offense's flips).
   const mixOf = opts.availability ? new Map(opts.availability.games.map((g) => [teamGameKey(g.game.gameId, g.game.team), g])) : null;
+  // Stage 10b: each listed player's line × (1 − the share held back for players the live list misses).
+  const unlisted = opts.availability?.unlisted ? { unlisted: opts.availability.unlisted } : null;
+  const whenOf = (p: { id: string; week: number }) => ({ post: !!opts.availability?.players.get(p.id)?.post, week: p.week });
+  const heldOf = (p: { id: string; pos: ModelPosition; week: number }) => heldBackFor(unlisted, whenOf(p), p.pos);
   const run = (games: readonly TeamGameToProject[], volume: (gameId: string, team: string) => TeamVolume | null, hook?: DefenseHook) => {
     const project = (list: readonly TeamGameToProject[]) => projectPlayers(ctx.model, ctx.obs, list, volume, ctx.index, hook);
     if (!mixOf) return { lines: project(games), effects: new Map() as MixedProjection["effects"] };
-    return projectWithAvailability(project, games.map((g) => mixOf.get(teamGameKey(g.gameId, g.team)) ?? { game: g, flips: [] }));
+    const mixed = projectWithAvailability(project, games.map((g) => mixOf.get(teamGameKey(g.gameId, g.team)) ?? { game: g, flips: [] }));
+    if (!unlisted) return mixed;
+    return { ...mixed, lines: mixed.lines.map((p) => ({ ...p, stats: applyHeldBack(p.stats, heldOf(p)) })) };
   };
   const mainRun = run(toProject, volumeFor, defense?.hook);
   const main = mainRun.lines;
@@ -702,6 +715,8 @@ export function projectWeek(
           const u = usageLine(avail.input, { usage: opts.availability!.usage });
           if (u && avail.usage !== 1) reasons.push(u);
         } else if (avail?.post) reasons.push("Active (the inactives are out)");
+        const held = unlisted ? heldBackLine(p.pos, heldOf(p), unlistedPhase(unlisted, whenOf(p))) : null;
+        if (held) reasons.push(held);
         reasons.push(...mixReasons(ctx, mainRun.effects.get(`${key}|${p.id}`), p.pos));
         const c = called.get(`${key}|${p.id}`);
         const call = callOf.get(`${key}|${p.id}`);

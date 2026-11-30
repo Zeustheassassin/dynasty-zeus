@@ -182,6 +182,33 @@ describe("shares", () => {
     expect(mixed).toEqual([1, 0]); // WR 0.5 · TE 0 → renormalized
     expect(mixedShares(parts, ["WR", null], { WR: [0.5, 0.5] })).toEqual([1, 0]);
   });
+  it("scales a position's mixed share before renormalizing (stage 10b: the QB's rushing TDs)", () => {
+    const parts = [[0.2, 0.8]];
+    const mix = { QB: [1], RB: [1] };
+    expect(mixedShares(parts, ["QB", "RB"], mix)).toEqual([0.2, 0.8]);
+    const scaled = mixedShares(parts, ["QB", "RB"], mix, { QB: 1.5 });
+    expect(scaled[0]).toBeCloseTo(0.3 / 1.1, 10);
+    expect(scaled[0] + scaled[1]).toBeCloseTo(1, 10);
+    // Only the ratios matter; a missing position reads 1.
+    expect(mixedShares(parts, ["QB", "RB"], mix, { QB: 3, RB: 2 })).toEqual(scaled);
+  });
+  it("reads the model's rushing-TD scale when it assembles the lines", () => {
+    const league = { tgtPerAtt: 1, pass2pt: 0, rec2pt: 0, rush2pt: 0, tdPerTeamGame: 2.4, fumPerLost: 2, kneels: 0 };
+    const rates = (over: Record<string, number>) => RATES.map((r) => over[r.key] ?? 0);
+    const players = [
+      { id: "qb", pos: "QB" as const, rates: rates({ db: 1, att_db: 1, carry: 0.2, rush_td: 0.2, ypc: 4 }) },
+      { id: "rb", pos: "RB" as const, rates: rates({ carry: 0.8, rush_td: 0.8, ypc: 4 }) },
+    ];
+    const volume = { dropbacks: 30, designed_rushes: 25, pass_yd: 200, rush_yd: 100, pass_td: 1, rush_td: 1 };
+    const tdMix = { rec: {}, rush: { QB: [0, 0, 0, 1], RB: [0, 0, 0, 1] } };
+    const plain = assembleStatLines(volume, players, { tdMix, league, shape: {} });
+    const scaled = assembleStatLines(volume, players, { tdMix: { ...tdMix, scale: { rush: { QB: 1.5 } } }, league, shape: {} });
+    expect(plain.map((l) => l.stats.rush_td)).toEqual([0.2, 0.8]);
+    expect(scaled[0].stats.rush_td).toBeCloseTo(0.273, 3);
+    expect(scaled[0].stats.rush_td + scaled[1].stats.rush_td).toBeCloseTo(1, 2);
+    // Carries and yards don't move: the scale is the TD split's alone.
+    expect(scaled.map((l) => l.stats.rush_att)).toEqual(plain.map((l) => l.stats.rush_att));
+  });
 });
 
 // ── Assembly ─────────────────────────────────────────────────

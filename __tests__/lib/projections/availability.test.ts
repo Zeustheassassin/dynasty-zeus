@@ -3,8 +3,9 @@
 
 import { describe, it, expect } from "vitest";
 import {
-  availabilityFeatures, availabilityLine, backBucket, designationPlay, durabilityTag, injuryGroup, playProbability, postInactivesProbability,
-  practiceCode, reportCell, reportCode, returnChance, usageFactor, usageLine, weeklyMissRate, type AvailabilityInput,
+  applyHeldBack, availabilityFeatures, availabilityLine, backBucket, designationPlay, durabilityTag, heldBackFor, heldBackLine, injuryGroup,
+  playProbability, postInactivesProbability, practiceCode, reportCell, reportCode, returnChance, UNLISTED_COUNT, UNLISTED_FAMILIES, UNLISTED_PHASES,
+  UNLISTED_STATS, unlistedPhase, usageFactor, usageLine, weeklyMissRate, type AvailabilityInput,
 } from "@/lib/projections/availability";
 import { AVAILABILITY_MODEL as M } from "@/lib/projections/availabilityModel";
 
@@ -106,5 +107,66 @@ describe("the shipped model", () => {
       .toBe("Questionable (hamstring), last practice: limited in practice → plays 71% of the time like this (2018–2025)");
     expect(availabilityLine(x({ missed: 3 }), 0.82)).toBe("missed his team's last 3 games → plays 82% of the time like this (2018–2025)");
     expect(availabilityLine(x(), 0, { postInactives: true })).toBe("Inactive");
+  });
+});
+
+describe("the share held back for players the live run doesn't list (stage 10b)", () => {
+  const model = { unlisted: { pre: { tgt: { WR: 0.03, RB: 0.05 }, carry: { RB: 0.04, QB: 0.02 }, pass: { QB: 0.025 } }, post: { tgt: { WR: 0.01 }, carry: { RB: 0.02 } } } };
+  const pre = { post: false }, post = { post: true };
+
+  it("reads a position's shares before and after the inactives, 0 where none is fitted or the model has none", () => {
+    expect(heldBackFor(model, pre, "RB")).toEqual({ tgt: 0.05, carry: 0.04, pass: 0 });
+    expect(heldBackFor(model, post, "RB")).toEqual({ tgt: 0, carry: 0.02, pass: 0 });
+    expect(heldBackFor(model, pre, "QB")).toEqual({ tgt: 0, carry: 0.02, pass: 0.025 });
+    expect(heldBackFor(model, pre, "TE")).toEqual({ tgt: 0, carry: 0, pass: 0 });
+    expect(heldBackFor({}, pre, "WR")).toEqual({ tgt: 0, carry: 0, pass: 0 });
+    expect(heldBackFor(null, post, "WR")).toEqual({ tgt: 0, carry: 0, pass: 0 });
+  });
+
+  it("reads week 1's own shares (the list starts from last season), before or after the inactives; without them, the usual ones", () => {
+    const withWeek1 = { unlisted: { ...model.unlisted, week1: { tgt: { WR: 0.12 } } } };
+    expect(unlistedPhase(withWeek1, { post: false, week: 1 })).toBe("week1");
+    expect(heldBackFor(withWeek1, { post: false, week: 1 }, "WR")).toEqual({ tgt: 0.12, carry: 0, pass: 0 });
+    expect(heldBackFor(withWeek1, { post: true, week: 1 }, "WR")).toEqual({ tgt: 0.12, carry: 0, pass: 0 });
+    expect(heldBackFor(withWeek1, { post: true, week: 2 }, "WR")).toEqual({ tgt: 0.01, carry: 0, pass: 0 });
+    expect(unlistedPhase(model, { post: true, week: 1 })).toBe("post");
+    expect(heldBackFor(model, { post: false, week: 1 }, "WR")).toEqual({ tgt: 0.03, carry: 0, pass: 0 });
+  });
+
+  it("scales each family's stats and leaves the rest of the line alone", () => {
+    const line = { rec_tgt: 10, rec: 6, rec_yd: 80, rec_td: 0.5, rec_fd: 4, rush_att: 20, rush_yd: 90, rush_td: 0.6, pass_att: 30, pass_yd: 240, fum_lost: 0.1 };
+    const out = applyHeldBack(line, { tgt: 0.1, carry: 0.2, pass: 0 });
+    expect(out).toMatchObject({ rec_tgt: 9, rec: 5.4, rec_yd: 72, rec_td: 0.45, rec_fd: 3.6, rush_att: 16, rush_yd: 72, pass_att: 30, pass_yd: 240, fum_lost: 0.1 });
+    expect(out.rush_td).toBeCloseTo(0.48, 10);
+    expect(line.rec_tgt).toBe(10);
+    expect(applyHeldBack(line, { tgt: 0, carry: 0, pass: 0.05 })).toMatchObject({ pass_att: 28.5, pass_yd: 228, rec_tgt: 10, rush_att: 20 });
+    // Nothing held: the same line back.
+    expect(applyHeldBack(line, { tgt: 0, carry: 0, pass: 0 })).toBe(line);
+  });
+
+  it("covers every stat the three families project", () => {
+    expect(Object.keys(UNLISTED_STATS).sort()).toEqual([...UNLISTED_FAMILIES].sort());
+    for (const f of UNLISTED_FAMILIES) expect(UNLISTED_STATS[f]).toContain(UNLISTED_COUNT[f]);
+  });
+
+  it("says what is held back in plain words", () => {
+    expect(heldBackLine("RB", { tgt: 0.05, carry: 0.04, pass: 0 }, "pre"))
+      .toBe("Held back for players not on this week's list (off injured reserve, a call-up, a signing): 5.0% of his targets, 4.0% of his carries (the listed players' lines ran that much high before the inactives, 2022–2025)");
+    expect(heldBackLine("QB", { tgt: 0, carry: 0.02, pass: 0.025 }, "post"))
+      .toBe("Held back for another QB (an injury, a blowout): 2.0% of his carries, 2.5% of his dropbacks (the listed players' lines ran that much high after the inactives, 2022–2025)");
+    expect(heldBackLine("WR", { tgt: 0.15, carry: 0, pass: 0 }, "week1")).toMatch(/15\.0% of his targets \(the listed players' lines ran that much high in week 1, 2022–2025\)$/);
+    expect(heldBackLine("WR", { tgt: 0, carry: 0, pass: 0 }, "pre")).toBeNull();
+  });
+
+  it("ships shares that hold a little back, never most of a line", () => {
+    if (!M.unlisted) return;
+    for (const phase of UNLISTED_PHASES) {
+      for (const f of UNLISTED_FAMILIES) {
+        for (const h of Object.values(M.unlisted[phase]?.[f] ?? {})) {
+          expect(h).toBeGreaterThanOrEqual(0);
+          expect(h).toBeLessThan(phase === "week1" ? 0.4 : 0.15);
+        }
+      }
+    }
   });
 });

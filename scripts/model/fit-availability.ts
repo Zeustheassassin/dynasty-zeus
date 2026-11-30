@@ -29,6 +29,13 @@
 //              each test season's multiplier from the other seasons (leave one
 //              season out), shrunk toward 1; graded by the fantasy-point miss
 //              on the rows it touches.
+//   unlisted   (stage 10b) the share of a listed player's line held back for
+//              players the live run doesn't list: 1 − real ÷ projected
+//              targets / carries / attempts over the listed players who
+//              played, before and after the inactives, by position. Read from
+//              .model-data/backtest/unlisted-<first>-<last>.json, which
+//              availability-backtest.ts writes (so run that first; without
+//              the file nothing is held back).
 //   missAhead  played game g → missed game g + k hurt (on the report or IR),
 //              k = 1–8, by position; age lift by band.
 //   returns    out-hurt spells: P(back next game | out k games), by injury
@@ -43,7 +50,8 @@ import type { InjuryRow, PlayerGameRow, GameRow } from "../../lib/nflverse/inges
 import type { RosterStatusRow } from "../../lib/nflverse/weekly";
 import {
   AGE_BANDS, ageBand, availabilityFeatures, backBucket, DURABILITY_TAGS, injuryGroup, INJURY_GROUPS, practiceCode, reportCell, reportCode,
-  type AvailabilityInput, type AvailabilityModel, type BackBucket, type DurabilityTag, type InjuryGroup,
+  UNLISTED_FAMILIES, UNLISTED_PHASES, UNLISTED_POSITIONS,
+  type AvailabilityInput, type AvailabilityModel, type BackBucket, type DurabilityTag, type InjuryGroup, type UnlistedFamily, type UnlistedPhase,
 } from "../../lib/projections/availability";
 import { depthTierIndex, tierKey, MODEL_POSITIONS, type ModelPosition } from "../../lib/projections/playerLayer";
 import { computeLeagueFpts, DEFAULT_SCORING } from "../../lib/helpers/scoring";
@@ -316,6 +324,68 @@ export function usageModel(rows: readonly UsageRow[]): AvailabilityModel["usage"
   return usage;
 }
 
+// ── Players the live run doesn't list (stage 10b) ────────────
+
+/** One season × phase × family × position of the live-style backtest (availability-backtest.ts): the listed players who
+ *  played, their lines given they play (nothing held back) next to their real counts, and what went to players the run
+ *  hadn't listed. pre / post = weeks 2 on, before / after the inactives; week1 = week 1 (before the inactives). */
+export interface UnlistedCell {
+  season: number; phase: UnlistedPhase; family: UnlistedFamily; pos: ModelPosition;
+  projected: number; real: number; unlisted: number;
+}
+
+export const unlistedFile = (first: number, last: number) => path.join(BACKTEST_DIR, `unlisted-${first}-${last}.json`);
+
+/** A held-back share shrinks toward 0 with this many projected targets / carries / attempts. */
+const UNLISTED_K = 300;
+
+const unlistedSums = (cells: readonly UnlistedCell[], phase: UnlistedPhase, family: UnlistedFamily, pos: ModelPosition) => {
+  let projected = 0, real = 0, unlisted = 0;
+  for (const c of cells) {
+    if (c.phase !== phase || c.family !== family || c.pos !== pos) continue;
+    projected += c.projected; real += c.real; unlisted += c.unlisted;
+  }
+  return { projected, real, unlisted };
+};
+
+/** The held-back shares of the cells: 1 − real ÷ projected over the listed players who played, shrunk toward 0 and
+ *  never under it (a share held back for other players; listed lines that ran low are the stat lines' to fix). */
+export function unlistedModel(cells: readonly UnlistedCell[]): NonNullable<AvailabilityModel["unlisted"]> {
+  const out: Record<UnlistedPhase, NonNullable<AvailabilityModel["unlisted"]>["pre"]> = { pre: {}, post: {}, week1: {} };
+  for (const phase of UNLISTED_PHASES) {
+    for (const family of UNLISTED_FAMILIES) {
+      for (const pos of UNLISTED_POSITIONS[family]) {
+        const s = unlistedSums(cells, phase, family, pos);
+        if (!(s.projected > 0)) continue;
+        (out[phase][family] ??= {})[pos] = Math.max(0, round4(1 - (s.real + UNLISTED_K) / (s.projected + UNLISTED_K)));
+      }
+    }
+  }
+  const { week1, ...rest } = out;
+  return Object.keys(week1).length ? out : rest;
+}
+
+export const UNLISTED_PHASE_LABEL: Record<UnlistedPhase, string> = { pre: "pre-inactives", post: "post-inactives", week1: "week 1" };
+
+/** The table of what's shipped: each cell's held-back share, the share that went to unlisted players, and the share
+ *  each season would have read from the others. */
+export function unlistedTable(cells: readonly UnlistedCell[], out: string[]) {
+  const seasons = [...new Set(cells.map((c) => c.season))].sort();
+  const all = unlistedModel(cells);
+  out.push(`Held back for players the live run doesn't list (1 − real ÷ projected over the listed players who played; ${seasons[0]}–${seasons[seasons.length - 1]}; pre / post = weeks 2 on):`);
+  out.push(`  ${"".padEnd(22)}${"held back".padStart(10)}${"to unlisted".padStart(13)}   each season from the others (${seasons.join(" / ")})`);
+  for (const phase of UNLISTED_PHASES) {
+    for (const family of UNLISTED_FAMILIES) {
+      for (const pos of UNLISTED_POSITIONS[family]) {
+        const s = unlistedSums(cells, phase, family, pos);
+        if (!(s.projected > 0)) continue;
+        const loo = seasons.map((x) => unlistedModel(cells.filter((c) => c.season !== x))[phase]?.[family]?.[pos] ?? 0);
+        out.push(`  ${`${UNLISTED_PHASE_LABEL[phase]} ${pos} ${family}`.padEnd(22)}${pct(all[phase]?.[family]?.[pos] ?? 0).padStart(10)}${pct(s.unlisted / Math.max(1, s.real + s.unlisted)).padStart(13)}   ${loo.map(pct).join(" / ")}`);
+      }
+    }
+  }
+}
+
 function gradeUsage(rows: readonly UsageRow[], out: string[]) {
   const seasons = [...new Set(rows.map((r) => r.season))].sort();
   out.push("Usage when he plays (leave one season out; MAE in fantasy points on the rows a multiplier touches):");
@@ -569,6 +639,12 @@ async function main() {
   const usage = usageRows(data);
   gradeUsage(usage, out);
 
+  out.push("");
+  const unlistedPath = unlistedFile(firstTest, lastTest);
+  const unlistedCells = fs.existsSync(unlistedPath) ? (JSON.parse(fs.readFileSync(unlistedPath, "utf8")) as { cells: UnlistedCell[] }).cells : null;
+  if (unlistedCells) unlistedTable(unlistedCells, out);
+  else out.push(`No ${path.basename(unlistedPath)} (run availability-backtest.ts first): shipping with nothing held back for unlisted players`);
+
   const ahead = missAhead(data);
   out.push("", "Missed hurt k games after playing (k = 1…8):");
   for (const pos of MODEL_POSITIONS) out.push(`  ${pos} ${ahead.curve[pos].map((x) => pct(x)).join(" ")} · age lift (≤24 / 25–27 / 28–30 / 31+) ${ahead.lift[pos].map((x) => fmt(x, 2)).join(" ")}`);
@@ -594,6 +670,7 @@ async function main() {
     ageLift: ahead.lift,
     returnHazard: returns,
     durability: dur,
+    ...(unlistedCells ? { unlisted: unlistedModel(unlistedCells) } : {}),
   };
   out.push("", `Shipped (fit on ${model.trainedOn[0]}–${model.trainedOn[model.trainedOn.length - 1]}): designation alone Q ${pct(model.designation.Questionable)} / D ${pct(model.designation.Doubtful)} / O ${pct(model.designation.Out)} play; active starters ${pct(model.active.starter)}, backups ${pct(model.active.backup)}; Out on the report ${pct(model.outRate)}, Doubtful ${pct(model.doubtfulRate)}`);
   const everyone = designationTable(all, () => true);

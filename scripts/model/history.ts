@@ -124,12 +124,15 @@ export interface PlayerLayerSeasonFile {
    *  written while the regression is being judged; `vegas_nodef`: + Vegas without the defense layer (stage 7);
    *  `vegas_no8`: + Vegas with the stage-7 team layer (no weather / QB profile / play-caller context, stage 8).
    *  Stage 9 (availability-backtest.ts): `vegas_pre_rule` / `vegas_pre` before the inactives (the stage-6 rule / the
-   *  availability model), `vegas_post` after them, `vegas_usage` who played + the usage multipliers. */
+   *  availability model), `vegas_post` after them, `vegas_usage` who played + the usage multipliers. Stage 10b:
+   *  `vegas_pre` / `vegas_post` hold a share back for players the live list misses; `vegas_pre_raw` /
+   *  `vegas_post_raw` are the same lines with nothing held back. */
   variants: Record<"alone" | "vegas", Record<string, Record<string, Record<string, number>>>> &
     Partial<Record<ExtraVariant, Record<string, Record<string, Record<string, number>>>>>;
 }
 
-export type ExtraVariant = "vegas_core" | "vegas_nodef" | "vegas_no8" | "vegas_pre_rule" | "vegas_pre" | "vegas_post" | "vegas_usage";
+export type ExtraVariant =
+  "vegas_core" | "vegas_nodef" | "vegas_no8" | "vegas_pre_rule" | "vegas_pre" | "vegas_post" | "vegas_pre_raw" | "vegas_post_raw" | "vegas_usage";
 
 export const playerLayerFile = (season: number) => path.join(BACKTEST_DIR, `player-layer-${season}.json`);
 

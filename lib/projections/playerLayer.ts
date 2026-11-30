@@ -21,7 +21,11 @@
 //                red-zone carry, inside-5 carry and past TD shares
 // The TD mixes are fitted per position (a QB's share of the team's rushing
 // TDs is ~4 times his share of designed runs; a TE scores more per target
-// than a WR). Every share is renormalized over the players who suit up, so
+// than a WR), each with a fitted scale for the position (stage 10b: an RB's
+// mix reads carry shares, which the backs own almost alone, and a QB's reads
+// past TD shares, so the mixes added up to more than the team's TDs and
+// renormalizing them cut the QB's share ~15%; the scale puts each position's
+// total back). Every share is renormalized over the players who suit up, so
 // a teammate who is out leaves his share to the rest; before that each
 // estimate is raised to a fitted power (> 1 = more to the players with the
 // big shares: a plain renormalization spreads a missing starter's share too
@@ -522,6 +526,8 @@ export interface LeagueConstants {
 export interface TdMix {
   rec: Partial<Record<ModelPosition, readonly number[]>>;
   rush: Partial<Record<ModelPosition, readonly number[]>>;
+  /** × a position's mixed share before renormalizing over the team (missing = 1). Only the scales' ratios matter. */
+  scale?: { rec?: Partial<Record<ModelPosition, number>>; rush?: Partial<Record<ModelPosition, number>> };
 }
 export const REC_TD_PARTS = ["tgt", "tgt_rz", "tgt_ez", "rec_td"] as const;
 export const RUSH_TD_PARTS = ["carry", "car_rz", "car_i5", "rush_td"] as const;
@@ -724,15 +730,19 @@ function normalize(players: readonly SuitedUp[], r: number, eligible: (p: Suited
 /** Even weights when a position has no fitted mix. */
 const evenMix = (n: number) => new Array<number>(n).fill(1 / n);
 
-/** Each player's TD share: his position's mix of the part shares, renormalized over the team (null position = not eligible). */
-export function mixedShares(partShares: readonly (readonly number[])[], positions: readonly (ModelPosition | null)[], mix: TdMix["rec"]): number[] {
+/** Each player's TD share: his position's mix of the part shares × the position's scale, renormalized over the team
+ *  (null position = not eligible). */
+export function mixedShares(
+  partShares: readonly (readonly number[])[], positions: readonly (ModelPosition | null)[], mix: TdMix["rec"],
+  scale?: Partial<Record<ModelPosition, number>>
+): number[] {
   return toShares(positions.map((pos, i) => {
     if (!pos) return 0;
     const w = mix[pos] ?? evenMix(partShares.length);
     const wsum = w.reduce((s, x) => s + x, 0) || 1;
     let v = 0;
     for (let m = 0; m < partShares.length; m++) v += (w[m] / wsum) * partShares[m][i];
-    return v;
+    return v * Math.max(0, scale?.[pos] ?? 1);
   }));
 }
 
@@ -870,7 +880,7 @@ export function assembleStatLines(
   const tgt = tgtShare.map((s) => teamTargets * s);
   const rawRecYd = players.map((p, i) => tgt[i] * Math.max(0, p.rates[R("ypt")]));
   const rawRecYdTotal = rawRecYd.reduce((s, v) => s + v, 0);
-  const recTdShare = mixedShares(REC_TD_PARTS.map((k) => (k === "tgt" ? tgtShare : shares(k, catcher))), players.map((p) => (catcher(p) ? p.pos : null)), model.tdMix.rec);
+  const recTdShare = mixedShares(REC_TD_PARTS.map((k) => (k === "tgt" ? tgtShare : shares(k, catcher))), players.map((p) => (catcher(p) ? p.pos : null)), model.tdMix.rec, model.tdMix.scale?.rec);
 
   // Rushers: designed runs split by share, a QB's scrambles are his own, the starting QB (the most
   // dropbacks) takes the kneel-downs.
@@ -882,7 +892,7 @@ export function assembleStatLines(
   const rushAtt = liveCarries.map((c, i) => c + kneels[i]);
   const rawRushYd = players.map((p, i) => liveCarries[i] * p.rates[R("ypc")] - KNEEL_YARDS * kneels[i]);
   const rawRushYdTotal = rawRushYd.reduce((s, v) => s + v, 0);
-  const rushTdShare = mixedShares(RUSH_TD_PARTS.map((k) => (k === "carry" ? carryShare : shares(k, anyone))), players.map((p) => p.pos), model.tdMix.rush);
+  const rushTdShare = mixedShares(RUSH_TD_PARTS.map((k) => (k === "carry" ? carryShare : shares(k, anyone))), players.map((p) => p.pos), model.tdMix.rush, model.tdMix.scale?.rush);
 
   const tdScale = L.tdPerTeamGame > 0 ? (volume.pass_td + volume.rush_td) / L.tdPerTeamGame : 1;
 

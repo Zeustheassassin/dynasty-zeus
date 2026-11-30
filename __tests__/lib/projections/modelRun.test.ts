@@ -223,7 +223,8 @@ describe("liveTeamGames + projectWeek with the availability model (stage 9)", ()
 
     // The lines: each is given he plays; his teammates' are mixed over him sitting (more targets than with him sure).
     const week = projectWeek(ctx, live.toProject, { reasons: true, availability: a });
-    const sure = projectWeek(ctx, liveTeamGames(ctx, { week: 3, games: WEEK3, directory: dir, report: new Map(), availability: AVAILABILITY_MODEL }).toProject, { reasons: false });
+    const sureLive = liveTeamGames(ctx, { week: 3, games: WEEK3, directory: dir, report: new Map(), availability: AVAILABILITY_MODEL });
+    const sure = projectWeek(ctx, sureLive.toProject, { reasons: false, availability: sureLive.availability });
     const wr2 = week.players.find((p) => p.gsis === "KC-WR2")!;
     expect(wr2.stats.rec_tgt).toBeGreaterThan(sure.players.find((p) => p.gsis === "KC-WR2")!.stats.rec_tgt);
     expect(wr2.reasons.some((r) => /^If KC-WR1 (sits|plays) \(\d+%, mixed in\)/.test(r))).toBe(true);
@@ -265,6 +266,42 @@ describe("liveTeamGames + projectWeek with the availability model (stage 9)", ()
     expect(live.availability!.games.find((g) => g.game.team === "KC")!.flips).toEqual([]);
     // LV's list isn't out: its players keep the pre-inactives chances.
     expect(live.availability!.players.get("LV-WR1")!.post).toBe(false);
+  });
+
+  it("holds a share of each listed line back for players the list misses (stage 10b), by position, before and after the inactives", () => {
+    const unlisted = { pre: { tgt: { WR: 0.1 }, carry: { RB: 0.2, QB: 0.05 }, pass: { QB: 0.04 } }, post: { tgt: { WR: 0.02 } } };
+    const input = { week: 3, games: WEEK3, directory: dir, report: new Map(), inactives: { teams: new Set(["LV"]), out: new Set<string>() } };
+    const none = liveTeamGames(ctx, { ...input, availability: { ...AVAILABILITY_MODEL, unlisted: undefined } });
+    expect(none.availability!.unlisted).toBeUndefined();
+    const live = liveTeamGames(ctx, { ...input, availability: { ...AVAILABILITY_MODEL, unlisted } });
+    expect(live.availability!.unlisted).toEqual(unlisted);
+    expect(live.toProject).toEqual(none.toProject);
+
+    const plain = projectWeek(ctx, none.toProject, { reasons: true, availability: none.availability });
+    const held = projectWeek(ctx, live.toProject, { reasons: true, availability: live.availability });
+    const of = (week: typeof plain, id: string) => week.players.find((p) => p.gsis === id)!;
+    const ratio = (id: string, stat: string) => of(held, id).stats[stat] / of(plain, id).stats[stat];
+    // KC (before the inactives): the WR's catches, the RB's carries, the QB's passing and carries.
+    for (const stat of ["rec_tgt", "rec", "rec_yd"]) expect(ratio("KC-WR1", stat)).toBeCloseTo(0.9, 2);
+    for (const stat of ["rush_att", "rush_yd"]) expect(ratio("KC-RB", stat)).toBeCloseTo(0.8, 2);
+    expect(ratio("KC-RB", "rec_tgt")).toBeCloseTo(1, 2);
+    for (const stat of ["pass_att", "pass_yd", "pass_td"]) expect(ratio("KC-QB", stat)).toBeCloseTo(0.96, 2);
+    expect(ratio("KC-QB", "rush_att")).toBeCloseTo(0.95, 2);
+    expect(ratio("KC-TE", "rec_tgt")).toBeCloseTo(1, 2);
+    // LV's inactives are out: its players read the after-the-inactives shares.
+    expect(of(held, "LV-WR1").availability).toMatchObject({ post: true });
+    expect(ratio("LV-WR1", "rec_tgt")).toBeCloseTo(0.98, 2);
+    expect(ratio("LV-RB", "rush_att")).toBeCloseTo(1, 2);
+    // The points, the line without Vegas and the reasons follow.
+    expect(of(held, "KC-WR1").fpts).toBeLessThan(of(plain, "KC-WR1").fpts);
+    expect(of(held, "KC-WR1").statsAlone!.rec_tgt / of(plain, "KC-WR1").statsAlone!.rec_tgt).toBeCloseTo(0.9, 2);
+    expect(of(held, "KC-WR1").reasons).toContain("Held back for players not on this week's list (off injured reserve, a call-up, a signing): 10.0% of his targets (the listed players' lines ran that much high before the inactives, 2022–2025)");
+    expect(of(held, "KC-QB").reasons.some((r) => r.startsWith("Held back for another QB (an injury, a blowout): 5.0% of his carries, 4.0% of his dropbacks"))).toBe(true);
+    expect(of(held, "KC-TE").reasons.some((r) => r.startsWith("Held back"))).toBe(false);
+    expect(plain.players.some((p) => p.reasons.some((r) => r.startsWith("Held back")))).toBe(false);
+    // A played week (who played suits up) holds nothing back.
+    const retro = projectWeek(ctx, retroTeamGames(ctx, 2), { reasons: true });
+    expect(retro.players.some((p) => p.reasons.some((r) => r.startsWith("Held back")))).toBe(false);
   });
 
   it("counts the games a chart starter just missed (his first game back)", () => {

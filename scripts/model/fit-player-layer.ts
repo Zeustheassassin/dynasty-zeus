@@ -5,6 +5,7 @@
 // ============================================================
 //   npx jiti scripts/model/fit-player-layer.ts [firstTest=2022] [lastTest=2025] [--no-ship]
 //        [--share=pff|nflverse|none] [--lambda=1] [--carry-split] [--core-too] [--no-defense]
+//        [--no-td-scale] [--rec-scale]
 // (--no-ship: the test seasons only, the shipped model left as it is;
 //  --share: the share regression's inputs (none = the core split: power,
 //  tier weights, snap refill); --carry-split: designed runs by the
@@ -32,7 +33,11 @@
 //      the snap and route refill, slot / inline, position × tier), fit by
 //      maximum likelihood on the real counts (teacher-forced); designed runs
 //      keep the core split (--carry-split to test the regression there);
-//      then the TD mixes per position on top
+//      then the TD mixes per position on top, and each position's scale on
+//      its rushing-TD mix (stage 10b: set so the position's projected TDs
+//      add up to its real ones on the training rows, the latest season
+//      counting most; RBs stay at 1, only the ratios matter. --rec-scale
+//      fits the receiving mixes' scales too, --no-td-scale none)
 //   4b. the defense layer (stage 7, lib defenseLayer.ts): every training
 //      offense team-game as its defense's game (real vs expected per stat),
 //      each stat's weights tuned at the team level (defenseFit.ts), then a
@@ -66,7 +71,7 @@ import {
 } from "../../lib/projections/defenseLayer";
 import { pffRoleIndex, type PffCoverageScheme, type PffRoleIndex } from "../../lib/projections/pffRoles";
 import {
-  buildObservations, gameOrder, leagueConstants, missingFromLastGames, MODEL_POSITIONS, playedTeamGames, priorFor, projectPlayers, ratePriors,
+  buildObservations, gameOrder, leagueConstants, missingFromLastGames, MODEL_POSITIONS, playedTeamGames, PRIOR_SEASON_HALF_LIFE, priorFor, projectPlayers, ratePriors,
   RATES, REC_TD_PARTS, RATE_INDEX, refillFactors, RUSH_TD_PARTS, shapedShares, shareFeatures, shrink, teamGameKey, teamHistoryIndex, windowBefore,
   windowSums,
   type ModelPosition, type PlayerGameObs, type PlayerLayerModel, type RateParams, type ShareContext, type ShareFit, type ShareKey, type TdMix,
@@ -93,6 +98,9 @@ const LAMBDA = Number(args.find((a) => a.startsWith("--lambda="))?.slice("--lamb
 /** The splits the regression owns. Designed runs stay on the core split unless --carry-split: on 2025 (fit on
  *  2018–2024) the carry regression gained 0.2% in-sample and lost on the held-out season (RMSE 1.746 vs 1.735). */
 const SPLIT_KEYS: readonly ShareKey[] = args.includes("--carry-split") ? ["tgt", "carry"] : ["tgt"];
+/** Stage 10b: which TD mixes get a fitted scale per position. Rushing by default (the QB's share ran ~15% short);
+ *  receiving stays unscaled until the February refit judges it (--rec-scale to test it). */
+const TD_SCALE = { rush: !args.includes("--no-td-scale"), rec: args.includes("--rec-scale") && !args.includes("--no-td-scale") };
 /** The defense layer (stage 7): on unless --no-defense. */
 const DEFENSE = !args.includes("--no-defense");
 /** Stage 8: the team layer's context groups (none = the stage-7 team layer). */
@@ -289,11 +297,20 @@ function simplex(parts: number, step = 0.1): number[][] {
 }
 
 /** Per-position mixes of the part shares (renormalized over each team-game), by coordinate descent over positions.
- *  `split`: a part's shares as the assembly gives them (the regression's), instead of its scaled estimates. */
+ *  `split`: a part's shares as the assembly gives them (the regression's), instead of its scaled estimates.
+ *  `anchor`: each position's scale on its mix too, set so its projected TDs add up to its real ones (the anchor's
+ *  stays 1); null = no scales. */
+interface TunedMix {
+  mix: TdMix["rec"];
+  scale: Partial<Record<ModelPosition, number>> | null;
+  /** Each position's real and projected TDs on the tuning rows (teacher-forced). */
+  real: Record<string, number>;
+  projected: Record<string, number>;
+}
 function tuneMix(
   set: TuneSet, parts: readonly string[], tdKey: string, tuned: Record<string, Tuned>, priors: Priors, scale: (key: string, row: number) => number,
-  split: Partial<Record<string, Float64Array>> = {}
-): TdMix["rec"] {
+  split: Partial<Record<string, Float64Array>> = {}, anchor: ModelPosition | null = null
+): TunedMix {
   const td = ri(tdKey);
   const shares = parts.map((k) => {
     if (split[k]) return split[k]!;
@@ -307,8 +324,9 @@ function tuneMix(
   const ownTd = Float64Array.from(set.rows.map((row) => row.o.num[td]));
   const scratch = new Float64Array(Math.max(...set.groups.map((g) => g.length)));
   const P = parts.length;
-  /** Same math as mixedShares (each position's weights, then renormalized over the team-game), without allocating. */
-  const sseOf = (w: readonly (readonly number[])[]) => {
+  /** Same math as mixedShares (each position's weights × its scale, then renormalized over the team-game), without
+   *  allocating. `sums`: each position's projected TDs added into it. */
+  const sseOf = (w: readonly (readonly number[])[], s: readonly number[], sums?: Float64Array, weight?: Float64Array) => {
     let sse = 0;
     for (const g of set.groups) {
       let total = 0;
@@ -316,38 +334,90 @@ function tuneMix(
         const i = g[j];
         const k = slot[i];
         let v = 0;
-        if (k >= 0) for (let m = 0; m < P; m++) v += w[k][m] * shares[m][i];
+        if (k >= 0) {
+          for (let m = 0; m < P; m++) v += w[k][m] * shares[m][i];
+          v *= s[k];
+        }
         scratch[j] = v;
         total += v;
       }
       for (let j = 0; j < g.length; j++) {
         const i = g[j];
         if (slot[i] < 0) continue;
-        const e = teamTd[i] * (total > 0 ? scratch[j] / total : 0) - ownTd[i];
+        const pred = teamTd[i] * (total > 0 ? scratch[j] / total : 0);
+        if (sums) sums[slot[i]] += (weight ? weight[i] : 1) * pred;
+        const e = pred - ownTd[i];
         sse += e * e;
       }
     }
     return sse;
   };
   const mix: number[][] = positions.map(() => [1, 0, 0, 0].slice(0, P));
-  let best = sseOf(mix);
+  const scales = positions.map(() => 1);
+  const real = positions.map((_, k) => ownTd.reduce((sum, y, i) => sum + (slot[i] === k ? y : 0), 0));
+  const projected = new Float64Array(positions.length);
   const grid = simplex(P);
-  for (let pass = 0; pass < 3; pass++) {
-    let changed = false;
-    positions.forEach((_, k) => {
-      for (const w of grid) {
-        const trial = mix.map((x, k2) => (k2 === k ? w : x));
-        const sse = sseOf(trial);
-        if (sse < best - 1e-9) {
-          best = sse;
-          mix[k] = w;
-          changed = true;
+  /** The mixes by squared error, the scales as they are. */
+  const tuneWeights = () => {
+    let best = sseOf(mix, scales);
+    for (let pass = 0; pass < 3; pass++) {
+      let changed = false;
+      positions.forEach((_, k) => {
+        for (const w of grid) {
+          const trial = mix.map((x, k2) => (k2 === k ? w : x));
+          const sse = sseOf(trial, scales);
+          if (sse < best - 1e-9) {
+            best = sse;
+            mix[k] = w;
+            changed = true;
+          }
         }
-      }
-    });
-    if (!changed) break;
+      });
+      if (!changed) break;
+    }
+  };
+  /**
+   * The scales by each position's total: × real ÷ projected until every position's projected TDs match its real ones
+   * (the team's TDs are split, so the totals always add up; a squared-error scale stops short of that, pulling a
+   * position whose shares are noisy toward zero instead of toward its average: held out it left QBs 14% short).
+   * The latest season counts most, the way the group averages do (ratePriors: QBs' share of rushing TDs has climbed
+   * since 2022). The anchor ends at 1.
+   */
+  const latest = set.rows.reduce((m, row) => Math.max(m, row.o.season), -Infinity);
+  const recency = Float64Array.from(set.rows.map((row) => Math.pow(0.5, (latest - row.o.season) / PRIOR_SEASON_HALF_LIFE)));
+  const realRecent = positions.map((_, k) => ownTd.reduce((sum, y, i) => sum + (slot[i] === k ? recency[i] * y : 0), 0));
+  const calibrate = () => {
+    for (let it = 0; it < 50; it++) {
+      projected.fill(0);
+      sseOf(mix, scales, projected, recency);
+      let off = 0;
+      positions.forEach((_, k) => {
+        if (!(projected[k] > 0) || !(realRecent[k] > 0)) return;
+        const ratio = realRecent[k] / projected[k];
+        scales[k] *= ratio;
+        off = Math.max(off, Math.abs(ratio - 1));
+      });
+      if (off < 1e-4) break;
+    }
+    const base = scales[positions.indexOf(anchor!)] || 1;
+    positions.forEach((_, k) => { scales[k] = Math.round((scales[k] / base) * 1000) / 1000; });
+  };
+  tuneWeights();
+  if (anchor != null && positions.includes(anchor)) {
+    for (let pass = 0; pass < 3; pass++) {
+      calibrate();
+      tuneWeights();
+    }
+    calibrate();
   }
-  return Object.fromEntries(positions.map((pos, k) => [pos, mix[k]])) as TdMix["rec"];
+  projected.fill(0);
+  sseOf(mix, scales, projected);
+  return {
+    mix: Object.fromEntries(positions.map((pos, k) => [pos, mix[k]])) as TdMix["rec"],
+    scale: anchor == null ? null : (Object.fromEntries(positions.map((pos, k) => [pos, scales[k]])) as Partial<Record<ModelPosition, number>>),
+    real: Object.fromEntries(positions.map((pos, k) => [pos, real[k]])),
+    projected: Object.fromEntries(positions.map((pos, k) => [pos, projected[k]])),
+  };
 }
 
 // ── Teammates out: the snap (and route) refill ───────────────
@@ -719,10 +789,14 @@ function fitModel(obs: Map<string, PlayerGameObs[]>, rows: readonly PlayerGameRo
   // What the assembly does to each part's estimate: the refill (every part), the tier weight (targets, carries).
   const scaleBy = (r: number) => (key: string, i: number) =>
     Math.pow(factor[i], r) * ((tierWeight as Record<string, Record<string, number>>)[key]?.[`${set.rows[i].o.pos}${set.rows[i].o.tier}`] ?? 1);
+  const recMix = tuneMix(set, REC_TD_PARTS, "rec_td", tuned, priors, scaleBy(refill.tgt), split, TD_SCALE.rec ? "WR" : null);
+  const rushMix = tuneMix(set, RUSH_TD_PARTS, "rush_td", tuned, priors, scaleBy(refill.carry), split, TD_SCALE.rush ? "RB" : null);
   const tdMix: TdMix = {
-    rec: tuneMix(set, REC_TD_PARTS, "rec_td", tuned, priors, scaleBy(refill.tgt), split),
-    rush: tuneMix(set, RUSH_TD_PARTS, "rush_td", tuned, priors, scaleBy(refill.carry), split),
+    rec: recMix.mix, rush: rushMix.mix,
+    ...(recMix.scale || rushMix.scale ? { scale: { ...(recMix.scale ? { rec: recMix.scale } : {}), ...(rushMix.scale ? { rush: rushMix.scale } : {}) } } : {}),
   };
+  const fitText = (m: TunedMix) => Object.keys(m.real).map((pos) => `${pos} ${m.projected[pos].toFixed(0)} / ${m.real[pos].toFixed(0)}`).join(", ");
+  log(`  TD mixes, projected / real TDs in-sample (teacher-forced): rec ${fitText(recMix)} · rush ${fitText(rushMix)}`);
   const refilled = factor.reduce((n, f) => n + (f > 1.001 ? 1 : 0), 0);
   log(`  tuned ${RATES.length} rates on ${set.rows.length} player-games · ${((t1 - t0) / 1000).toFixed(1)} s; refill (${refilled} player-games refilled) ${((t2 - t1) / 1000).toFixed(1)} s; defense + split + TD mixes ${((Date.now() - t2) / 1000).toFixed(1)} s`);
   const model: PlayerLayerModel = {
@@ -741,7 +815,7 @@ const paramText = (p: RateParams) => `half-life ${p.halfLife}, carry ${p.carry},
 const weightText = (m: PlayerLayerModel) => Object.entries(m.tierWeight ?? {})
   .map(([key, w]) => `${key} ${Object.entries(w).map(([g, v]) => `${g} ${v}`).join(" ")}`).join(" · ");
 const mixText = (m: TdMix) => (["rec", "rush"] as const)
-  .map((kind) => `${kind} ${Object.entries(m[kind]).map(([pos, w]) => `${pos} [${(w ?? []).join(", ")}]`).join(" ")}`).join(" · ");
+  .map((kind) => `${kind} ${Object.entries(m[kind]).map(([pos, w]) => `${pos} [${(w ?? []).join(", ")}]${m.scale?.[kind] ? ` ×${m.scale[kind]![pos as ModelPosition] ?? 1}` : ""}`).join(" ")}`).join(" · ");
 const coefText = (fit: ShareFit) => fit.features.map((f, k) => `${f} ${fit.coef[k].toFixed(2)}`).join(", ");
 
 /** Projected-count buckets: Σ real ÷ Σ projected in each (1 = calibrated; < 1 = projected too many). */

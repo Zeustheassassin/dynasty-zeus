@@ -179,6 +179,78 @@ export interface AvailabilityModel {
   returnHazard: Partial<Record<InjuryGroup | "all", number[]>>;
   /** Games missed to injury over the last two seasons (share of his team's games) → tag and × on missAhead. */
   durability: { edges: [number, number]; lift: Record<DurabilityTag, number> };
+  /** Stage 10b: the part of a listed player's line held back for players the live run doesn't list (heldBackFor),
+   *  before and after the inactives, and in week 1 (the list starts from last season's final game and the chart's
+   *  starters, so rookies and signings are off it). Absent = nothing held back. */
+  unlisted?: { pre: UnlistedShares; post: UnlistedShares; week1?: UnlistedShares };
+}
+
+// ── Players the live run doesn't list (stage 10b) ────────────
+
+/** What a held-back share scales: his receiving line, his rushing line, a QB's passing line. */
+export const UNLISTED_FAMILIES = ["tgt", "carry", "pass"] as const;
+export type UnlistedFamily = (typeof UNLISTED_FAMILIES)[number];
+/** The positions each family is fitted for. */
+export const UNLISTED_POSITIONS: Readonly<Record<UnlistedFamily, readonly ModelPosition[]>> = {
+  tgt: ["RB", "WR", "TE"], carry: ["QB", "RB", "WR"], pass: ["QB"],
+};
+export const UNLISTED_STATS: Readonly<Record<UnlistedFamily, readonly string[]>> = {
+  tgt: ["rec_tgt", "rec", "rec_yd", "rec_td", "rec_fd", "rec_2pt"],
+  carry: ["rush_att", "rush_yd", "rush_td", "rush_fd", "rush_2pt"],
+  pass: ["pass_att", "pass_cmp", "pass_inc", "pass_yd", "pass_td", "pass_int", "pass_sack", "pass_fd", "pass_2pt"],
+};
+/** The count each family is measured on. */
+export const UNLISTED_COUNT: Readonly<Record<UnlistedFamily, string>> = { tgt: "rec_tgt", carry: "rush_att", pass: "pass_att" };
+
+/**
+ * Family → position → the share held back (0.04 = his line × 0.96). The live run splits a team's targets and
+ * carries among the players it lists, but every week some go to players it didn't (a back off injured reserve, a
+ * practice-squad call-up, a signing, a backup QB after an injury or in a blowout), so the listed players' lines
+ * given they play ran high. Fitted on the held-out live-style backtest (availability-backtest.ts): 1 − real ÷
+ * projected over the listed players who played, never under 0.
+ */
+export type UnlistedShares = Partial<Record<UnlistedFamily, Partial<Record<ModelPosition, number>>>>;
+
+export type UnlistedPhase = "pre" | "post" | "week1";
+export const UNLISTED_PHASES: readonly UnlistedPhase[] = ["pre", "post", "week1"];
+
+/** Which shares a line reads: week 1's when the model has them, else before / after his team's inactives. */
+export const unlistedPhase = (model: Pick<AvailabilityModel, "unlisted"> | null | undefined, when: { post: boolean; week?: number }): UnlistedPhase =>
+  when.week === 1 && model?.unlisted?.week1 ? "week1" : when.post ? "post" : "pre";
+
+/** One player's held-back shares (0 where none is fitted). `post`: his team's inactives are out. */
+export function heldBackFor(
+  model: Pick<AvailabilityModel, "unlisted"> | null | undefined, when: { post: boolean; week?: number }, pos: ModelPosition
+): Record<UnlistedFamily, number> {
+  const shares = model?.unlisted?.[unlistedPhase(model, when)];
+  const of = (f: UnlistedFamily) => {
+    const h = shares?.[f]?.[pos];
+    return h != null && Number.isFinite(h) ? h : 0;
+  };
+  return { tgt: of("tgt"), carry: of("carry"), pass: of("pass") };
+}
+
+/** A stat line with each family's stats × (1 − its held-back share). The same line back when nothing is held. */
+export function applyHeldBack(stats: Readonly<Record<string, number>>, held: Readonly<Record<UnlistedFamily, number>>): Record<string, number> {
+  if (UNLISTED_FAMILIES.every((f) => held[f] === 0)) return stats as Record<string, number>;
+  const out: Record<string, number> = { ...stats };
+  for (const f of UNLISTED_FAMILIES) {
+    if (held[f] === 0) continue;
+    for (const k of UNLISTED_STATS[f]) if (out[k] != null) out[k] *= 1 - held[f];
+  }
+  return out;
+}
+
+const HELD_NOUN: Record<UnlistedFamily, string> = { tgt: "targets", carry: "carries", pass: "dropbacks" };
+const HELD_WHEN: Record<UnlistedPhase, string> = { pre: "before the inactives", post: "after the inactives", week1: "in week 1" };
+
+/** "Held back for players not on this week's list: 3.9% of his carries, 4.2% of his targets (…)". Null when nothing is. */
+export function heldBackLine(pos: ModelPosition, held: Readonly<Record<UnlistedFamily, number>>, phase: UnlistedPhase): string | null {
+  const parts = UNLISTED_FAMILIES.filter((f) => held[f] >= 0.0005 && (f !== "pass" || pos === "QB") && (f !== "tgt" || pos !== "QB"))
+    .map((f) => `${(held[f] * 100).toFixed(1)}% of his ${HELD_NOUN[f]}`);
+  if (!parts.length) return null;
+  const who = pos === "QB" ? "another QB (an injury, a blowout)" : "players not on this week's list (off injured reserve, a call-up, a signing)";
+  return `Held back for ${who}: ${parts.join(", ")} (the listed players' lines ran that much high ${HELD_WHEN[phase]}, 2022–2025)`;
 }
 
 const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));

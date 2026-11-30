@@ -101,6 +101,9 @@ const CANDIDATES: Candidate[] = [
   modelCandidate("vegas_pre_rule", "M + V, pre, old rule"),
   modelCandidate("vegas_pre", "M + V, pre-inactives"),
   modelCandidate("vegas_post", "M + V, post-inactives"),
+  // Stage 10b: the same two with nothing held back for players the live list misses.
+  modelCandidate("vegas_pre_raw", "M + V, pre, none held"),
+  modelCandidate("vegas_post_raw", "M + V, post, none held"),
   modelCandidate("vegas_usage", "M + V + usage"),
 ];
 

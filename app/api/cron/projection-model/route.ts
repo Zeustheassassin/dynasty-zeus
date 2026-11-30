@@ -91,8 +91,12 @@ const WEATHER_CLIMATE = weatherClimateJson as unknown as WeatherClimate;
 const AVAILABILITY = availabilityJson as unknown as AvailabilityModel;
 const MODEL_INFO = {
   team: { builtAt: TEAM_MODEL.builtAt, trainedOn: TEAM_MODEL.trainedOn, context: TEAM_MODEL.context?.groups ?? [] },
-  player: { builtAt: PLAYER_MODEL.builtAt, trainedOn: PLAYER_MODEL.trainedOn, shareFit: Object.keys(PLAYER_MODEL.shareFit ?? {}), defense: !!PLAYER_MODEL.defense },
-  availability: { builtAt: AVAILABILITY.builtAt, trainedOn: AVAILABILITY.trainedOn },
+  player: {
+    builtAt: PLAYER_MODEL.builtAt, trainedOn: PLAYER_MODEL.trainedOn, shareFit: Object.keys(PLAYER_MODEL.shareFit ?? {}), defense: !!PLAYER_MODEL.defense,
+    tdScale: !!PLAYER_MODEL.tdMix.scale,
+  },
+  // heldBack (stage 10b): the lines hold a share back for players the live list misses (which runs did, for the report card).
+  availability: { builtAt: AVAILABILITY.builtAt, trainedOn: AVAILABILITY.trainedOn, heldBack: !!AVAILABILITY.unlisted },
 };
 
 type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
