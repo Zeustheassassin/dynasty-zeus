@@ -5,6 +5,7 @@ import { buildGamedayDashboardEntries } from "../../lib/helpers";
 import { withConcurrency } from "../../lib/concurrency";
 import { GAMEDAY_DASHBOARD_CONCURRENCY } from "../../lib/constants";
 import type { StatLine } from "../../lib/helpers/gamedayLive";
+import type { GamedayModelInputs } from "../../lib/helpers/gameday";
 import type {
   SleeperLeague, SleeperUser, SleeperPlayer, ProjectionRow,
   GamedayDashboardEntry, GamedayDashboardRaw, TeamGameState,
@@ -17,6 +18,8 @@ export interface GamedayDashboardInputs {
   scheduleByTeam: Record<string, TeamGameState>;
   /** Live cumulative stat lines for per-stat pace (optional; empty = points-level pace). */
   liveStatsByPlayerId?: Record<string, StatLine>;
+  /** Stage 12: the model's simulated games when the lineup tools use the model (null: the consensus). */
+  model?: GamedayModelInputs | null;
 }
 
 // Stable empty default so an omitted `liveStatsByPlayerId` doesn't bust the memo every render.
@@ -31,7 +34,7 @@ const NO_LIVE_STATS: Record<string, StatLine> = {};
 // The fetched data is stored raw and the scored entries are derived from it
 // with the *current* players/projections/scoreboard, so a live scoreboard
 // update re-scores every card without another round of Sleeper requests.
-export function useGamedayDashboard({ user, players, projectionData, scheduleByTeam, liveStatsByPlayerId = NO_LIVE_STATS }: GamedayDashboardInputs) {
+export function useGamedayDashboard({ user, players, projectionData, scheduleByTeam, liveStatsByPlayerId = NO_LIVE_STATS, model = null }: GamedayDashboardInputs) {
   const [rawEntries, setRawEntries] = useState<GamedayDashboardRaw[]>([]);
   const [loadingGamedayDashboard, setLoadingGamedayDashboard] = useState(false);
   const [gamedayDashboardWeek, setGamedayDashboardWeek] = useState<number | null>(null);
@@ -41,10 +44,10 @@ export function useGamedayDashboard({ user, players, projectionData, scheduleByT
   const gamedayDashboardEntries = useMemo(
     (): GamedayDashboardEntry[] => (
       gamedayDashboardWeek
-        ? buildGamedayDashboardEntries(rawEntries, user, gamedayDashboardWeek, players, projectionData, scheduleByTeam, liveStatsByPlayerId)
+        ? buildGamedayDashboardEntries(rawEntries, user, gamedayDashboardWeek, players, projectionData, scheduleByTeam, liveStatsByPlayerId, model)
         : []
     ),
-    [rawEntries, user, gamedayDashboardWeek, players, projectionData, scheduleByTeam, liveStatsByPlayerId]
+    [rawEntries, user, gamedayDashboardWeek, players, projectionData, scheduleByTeam, liveStatsByPlayerId, model]
   );
 
   /** Full load: rosters + users + matchups for every league. `bypass` only skips

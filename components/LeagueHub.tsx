@@ -22,6 +22,7 @@ import type {
   SimRunProgress,
 } from "../lib/types";
 import type { LineupAvailability } from "../lib/helpers/lineupAvailability";
+import type { LineupProjections } from "../app/hooks/useLineupProjections";
 import type { LeagueStepSession } from "../lib/helpers/actionQueue";
 import type { SimRunWait } from "../lib/helpers/simRunReadiness";
 import { LEAGUE_HUB_GROUPS } from "../lib/leagueHubGroups";
@@ -86,6 +87,10 @@ interface LeagueHubProps {
   refreshingRosterOverview: boolean;
   leagueLineupStatus: Record<string, LeagueLineupStatus | null>;
   lineupAvailability: LineupAvailability;
+  /** Stage 12: consensus or the model in the Lineup Coach (useLineupProjections). */
+  lineupProjections: LineupProjections;
+  /** What the Lineup Coach reads this week (the model's rows when it's on, else the consensus). */
+  lineupProjectionData: ProjectionRow[];
 
   // Computed
   selectedLeagueMateProfilesView: LeagueMateView[];
@@ -95,7 +100,6 @@ interface LeagueHubProps {
   toggleIgnoredOwner: (ownerId: string) => void;
 
   // Projections / season state (used by Starters tab)
-  projectionData: ProjectionRow[];
   nflState: SleeperNFLState | null;
   scheduleByTeam: Record<string, TeamGameState>;
 
@@ -142,9 +146,11 @@ function LeagueHub({
   leagueOverviewUpdatedAt, refreshRosterOverview, refreshingRosterOverview,
   leagueLineupStatus,
   lineupAvailability,
+  lineupProjections,
+  lineupProjectionData,
   selectedLeagueMateProfilesView,
   ignoredOwnerIds, toggleIgnoredOwner,
-  projectionData, nflState, scheduleByTeam,
+  nflState, scheduleByTeam,
   freeAgents, personalOrdering, loadingCalcValues,
   loadRoster, loadLeagueOverview, loadRedraftValues,
   saveLeagueNote, onSaveSim, handleRunAllSims,
@@ -328,10 +334,11 @@ function LeagueHub({
 
         {leagueHubTab === "STARTERS" && (
           <StartersTab
-            projectionData={projectionData}
+            projectionData={lineupProjectionData}
             nflState={nflState}
             scheduleByTeam={scheduleByTeam}
             availability={lineupAvailability}
+            lineupProjections={lineupProjections}
           />
         )}
 

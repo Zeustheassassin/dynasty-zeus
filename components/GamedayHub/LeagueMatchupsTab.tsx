@@ -31,9 +31,11 @@ const PACE_SOURCE_HINT: Record<GamedayLineupRow["paceSource"], string> = {
   projection: "Pre-game projection (game not in progress)",
 };
 
-/** "12.3 pts now • 4.5 left • 16.8 proj" for a starter line. */
+/** "12.3 pts now • 4.5 left • 16.8 proj" for a starter line; once his game is under way or over, the pre-game
+ *  projection it started from stays beside it (stage 12: the original kept). */
 const pointsLine = (row: GamedayLineupRow | GamedayReserveRow): string =>
-  `${row.actualPoints.toFixed(1)} pts now • ${row.remainingProjection.toFixed(1)} left • ${row.projectedFinal.toFixed(1)} proj`;
+  `${row.actualPoints.toFixed(1)} pts now • ${row.remainingProjection.toFixed(1)} left • ${row.projectedFinal.toFixed(1)} proj`
+  + ((row.gameState === "Live" || row.gameState === "Final") && row.preGame > 0 ? ` • pre-game ${row.preGame.toFixed(1)}` : "");
 
 /** A collapsible reserve-player row list — the Bench and Taxi sections of a team card are the
  *  same layout twice (code-review catch: they were hand-duplicated JSX, ~28 lines each), so any
@@ -166,7 +168,8 @@ function LeagueMatchupsTab({
               Official Sleeper matchup totals for the current week, with projected remaining points for each lineup slot.
             </div>
             <div className="mt-2 text-[11px] text-gray-500">
-              Live games show the clock and score; projected remaining points scale with time left and how each player is pacing.
+              Live games show the clock and score; projected remaining points scale with time left and how each player is pacing
+              from his pre-game projection{gamedayMatchupCards.some((c) => c.teams.some((t) => t.remainingDraws)) ? " (the model's, with win chances from its simulated games)" : ""}.
             </div>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">

@@ -90,8 +90,10 @@ export function computeLeagueFpts(
 
 /** Sources that report a raw per-category stat breakdown — their contribution
  *  to a projection row's blended fpts can be exactly regenerated for any
- *  league by re-running computeLeagueFpts against the row's own `stats`. */
-const RAW_STAT_SOURCES = new Set(["sleeper", "espn"]);
+ *  league by re-running computeLeagueFpts against the row's own `stats`.
+ *  "model": the prediction model's rows in the lineup tools (stage 12,
+ *  lib/projections/lineupModel.ts), a full stat line given he plays. */
+const RAW_STAT_SOURCES = new Set(["sleeper", "espn", "model"]);
 
 /**
  * Reproduces the exact multi-source weighted blend useProjections.loadProjections

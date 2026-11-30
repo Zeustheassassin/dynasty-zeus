@@ -17,9 +17,17 @@ import {
   lineupSlotLabel,
   getEarlyLockDay,
   formatDayTime,
+  gameFractionRemaining,
+  isInjuryExcludedFromLineup,
+  projectionScoringKey,
+  DEFAULT_SCORING,
   type LineupAvailability,
   type InjuryNewsFlag,
 } from "../../lib/helpers";
+import { liveChance } from "../../lib/projections/lineupChance";
+import { bestWinLineup, drawsRange, playedRange, remainingDraws, winChance, type DrawRange } from "../../lib/projections/lineupSim";
+import type { LineupProjections } from "../../app/hooks/useLineupProjections";
+import ProjectionSourceToggle from "../shared/ProjectionSourceToggle";
 import { useLeague } from "../../lib/LeagueContext";
 import { useValues } from "../../lib/ValuesContext";
 import { useMyRoster } from "../../lib/RosterContext";
@@ -38,7 +46,14 @@ interface StartersTabProps {
    *  Out/In calls (built in useAppState — the League Overview dot reads the
    *  same object, so the two can't disagree). */
   availability: LineupAvailability;
+  /** Stage 12: consensus or the model (the toggle; with the model, `projectionData` holds its rows and the week's
+   *  simulated games give real ranges and the win chance). */
+  lineupProjections: LineupProjections;
 }
+
+/** A model-mode "best win chance" lineup is offered only when it beats the most-points one by this much. */
+const MIN_WIN_GAIN = 0.01;
+const pct = (x: number) => `${Math.round(100 * x)}%`;
 
 const DAY_LETTER = { Wed: "W", Thu: "T", Fri: "F", Sat: "S" } as const;
 
@@ -53,7 +68,7 @@ const NEWS_LEAN_CLASSES: Record<InjuryNewsFlag["lean"], string> = {
   "likely-in": "text-emerald-300 bg-emerald-500/10 border-emerald-800",
 };
 
-function StartersTab({ projectionData, nflState, scheduleByTeam, availability }: StartersTabProps) {
+function StartersTab({ projectionData, nflState, scheduleByTeam, availability, lineupProjections: lp }: StartersTabProps) {
   // ESPN's fresher injury statuses over Sleeper's up-to-24h-old map.
   const players = availability.players;
   const { news, overrides, setOverride } = availability;
@@ -64,12 +79,16 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
   // "Lean Volatile" toggle: swaps the Suggested Lineup's slot-fill criterion
   // from median consensus to ceiling, so the user can preview a higher-
   // variance lineup when the matchup read below says they're an underdog.
+  // With the model (stage 12) the same switch reads "Best win chance": the
+  // lineup with the best chance to beat this week's opponent on the
+  // simulated games.
   const [leanVolatile, setLeanVolatile] = useState(false);
   // Tagged with the request it answers so a switch to a different league/week
   // while a fetch is in flight can't have the OLD league's opponent flash up
   // once that stale call resolves — derived `oppMatchup` below only trusts a
-  // result whose tag still matches the current inputs.
-  const [oppMatchupResult, setOppMatchupResult] = useState<{ key: string; matchup: SleeperMatchup | null } | null>(null);
+  // result whose tag still matches the current inputs. `mine` (stage 12): the
+  // user's own matchup row, whose points so far the model's win chance reads.
+  const [oppMatchupResult, setOppMatchupResult] = useState<{ key: string; matchup: SleeperMatchup | null; mine: SleeperMatchup | null } | null>(null);
 
   const week = nflState?.week;
   const isInSeason = nflState?.season_type === "regular";
@@ -96,13 +115,14 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
               (m) => m.matchup_id === mine.matchup_id && Number(m.roster_id) !== Number(rosterId)
             ) ?? null
           : null;
-        setOppMatchupResult({ key: matchupRequestKey, matchup: opp });
+        setOppMatchupResult({ key: matchupRequestKey, matchup: opp, mine: mine ?? null });
       })
-      .catch(() => { if (!cancelled) setOppMatchupResult({ key: matchupRequestKey, matchup: null }); });
+      .catch(() => { if (!cancelled) setOppMatchupResult({ key: matchupRequestKey, matchup: null, mine: null }); });
     return () => { cancelled = true; };
   }, [matchupRequestKey, leagueId, week, rosterId]);
 
   const oppMatchup = oppMatchupResult?.key === matchupRequestKey ? oppMatchupResult.matchup : null;
+  const myMatchup = oppMatchupResult?.key === matchupRequestKey ? oppMatchupResult.mine : null;
 
   if (!selectedLeague || !roster) return (
     <p className="text-sm text-slate-500">Select a league from Rosters &amp; Rules first.</p>
@@ -113,10 +133,18 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
   );
   const hasKickoffData = projectionData.some((row) => getProjectionKickoffAt(row));
 
+  // The model (stage 12): `projectionData` holds its rows, each his line given he plays (in this league's scoring);
+  // the coach ranks and shows expected points = line × his chance to play.
+  const modelOn = isInSeason && lp.active === "model";
+  const chanceOf = (id: string) => {
+    const proj = projectionBySleeperId.get(String(id));
+    return proj?.model ? liveChance(proj.model, lp.chanceAt) : 1;
+  };
   const playerScore = (id: string) => {
     if (isInSeason) {
       const proj = projectionBySleeperId.get(String(id));
-      return proj?.fpts ?? 0;
+      if (!proj) return 0;
+      return proj.model ? Math.round(proj.fpts * liveChance(proj.model, lp.chanceAt) * 10) / 10 : proj.fpts;
     }
     return redraftValues[id] ?? 0;
   };
@@ -169,20 +197,99 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
   // knows who plays first.
   const hasScheduleKickoffs = isInSeason && (Object.keys(scheduleByTeam).length > 0 || hasKickoffData);
 
-  const coach = computeSuggestedLineup({
+  const coachInput = {
     rosterPositions: positions,
     starters: roster.starters,
     playerIds: eligiblePlayerIds,
     players,
     scoreFn: playerScore,
-    rankScoreFn: playerRankScore,
+    rankScoreFn: modelOn ? playerScore : playerRankScore,
     kickoffFn: isInSeason ? scheduledKickoff : playerKickoffAt,
     hasKickoffData: hasScheduleKickoffs,
     isLockedFn: playerIsLocked,
     isExcludedFn: isInSeason ? isExcludedFn : undefined,
     isByeFn: playerIsOnBye,
-  });
+  };
+  const mostPoints = computeSuggestedLineup(coachInput);
+
+  // ── The model's simulated games (stage 12): real ranges and the win chance ──
+  // Each player's points in every simulated game as this lineup would count them: his game ahead → his own draws
+  // scaled to his expected points (0 when the coach treats him as out); under way → his points so far + what's left,
+  // the spread narrowing as it runs out; over → his points. Draws line up by simulated game across both rosters.
+  const draws = modelOn ? lp.draws : null;
+  const leagueScoring = selectedLeague.scoring_settings ?? DEFAULT_SCORING;
+  const scoringKey = projectionScoringKey(leagueScoring);
+  const sims = draws?.sims ?? 0;
+  const drawSetOf = (id: string) => (draws ? draws.points(id, leagueScoring, scoringKey) : null);
+  const simCache = new Map<string, Float32Array>();
+  const simPoints = (id: string, actual: number): Float32Array => {
+    const key = `${id}|${actual}`;
+    const hit = simCache.get(key);
+    if (hit) return hit;
+    const state = playerGameState(id);
+    let out: Float32Array;
+    if (state === "No game") out = new Float32Array(sims);
+    else if (state === "Final") out = new Float32Array(sims).fill(actual);
+    else if (state === "Live") {
+      const f = gameFractionRemaining(scheduleByTeam[players[id]?.team ?? ""]) ?? 0.5;
+      const line = projectionBySleeperId.get(id)?.fpts ?? 0;
+      out = remainingDraws(drawSetOf(id), Math.max(line * f, 0), f, sims);
+      for (let s = 0; s < out.length; s++) out[s] += actual;
+    } else {
+      const p = players[id];
+      const out0 = p && (isInjuryExcludedFromLineup(p) || isExcludedFn(id));
+      out = out0 ? new Float32Array(sims) : remainingDraws(drawSetOf(id), playerScore(id), 1, sims);
+    }
+    simCache.set(key, out);
+    return out;
+  };
+  const myActual = (id: string) => Number(myMatchup?.players_points?.[id] ?? 0);
+  const oppActual = (id: string) => Number(oppMatchup?.players_points?.[id] ?? 0);
+  const sumDraws = (ids: readonly string[], actualOf: (id: string) => number) => {
+    const total = new Float32Array(sims);
+    for (const id of ids) {
+      const d = simPoints(id, actualOf(id));
+      for (let s = 0; s < sims; s++) total[s] += d[s];
+    }
+    return total;
+  };
+  const oppStarterIds = (oppMatchup?.starters ?? []).map(String).filter((id) => id && id !== "0");
+  const oppDraws = draws && oppMatchup ? sumDraws(oppStarterIds, oppActual) : null;
+  const lineupIds = (rows: { player: SleeperPlayer | null }[]) => rows.map((r) => r.player?.player_id).filter((id): id is string => !!id);
+
+  // The lineup with the best chance to win: one-player changes from the most-points lineup on the same simulated
+  // games, starters whose game has kicked off staying put, nobody the coach treats as out or on bye coming in.
+  const winSearch = (() => {
+    if (!draws || !oppDraws) return null;
+    const isPinned = (id: string | undefined) => !!id && roster.starters?.includes(id) && playerIsLocked(id);
+    const open = mostPoints.lineup.map((r, i) => ({ r, i })).filter(({ r }) => !isPinned(r.player?.player_id));
+    const fixed = sumDraws(mostPoints.lineup.filter((r) => isPinned(r.player?.player_id)).map((r) => r.player!.player_id), myActual);
+    const candidates = eligiblePlayerIds
+      .filter((id) => players[id] && !playerIsLocked(id) && !playerIsOnBye(id) && !isInjuryExcludedFromLineup(players[id]) && !isExcludedFn(id))
+      .map((id) => ({ id, position: players[id].position }));
+    for (const { r } of open) if (r.player && !candidates.some((c) => c.id === r.player!.player_id)) candidates.push({ id: r.player.player_id, position: r.player.position });
+    return bestWinLineup({
+      slots: open.map(({ r }) => r.slot), start: open.map(({ r }) => r.player?.player_id ?? null), candidates,
+      drawsOf: (id) => simPoints(id, myActual(id)), fixed, opp: oppDraws,
+    });
+  })();
+  const winSet = winSearch && winSearch.win - winSearch.startWin >= MIN_WIN_GAIN ? new Set(winSearch.ids.filter((x): x is string => !!x)) : null;
+  const winMode = modelOn && leanVolatile && !!winSet;
+  const coach = winMode
+    ? computeSuggestedLineup({ ...coachInput, rankScoreFn: (id: string) => (winSet!.has(id) ? 10_000 : 0) + playerScore(id) })
+    : mostPoints;
   const { lineup, swaps, currentLineupScore, suggestedLineupScore } = coach;
+  const lineupDraws = draws ? sumDraws(lineupIds(lineup), myActual) : null;
+  const lineupRange: DrawRange | null = lineupDraws ? drawsRange(lineupDraws) : null;
+  const currentDraws = draws ? sumDraws(lineupIds(coach.currentStarterRows), myActual) : null;
+  const winNow = lineupDraws && oppDraws ? winChance(lineupDraws, oppDraws) : null;
+  const winCurrent = currentDraws && oppDraws ? winChance(currentDraws, oppDraws) : null;
+  const oppMean = oppDraws ? drawsRange(oppDraws).mean : null;
+  // His bust – boom given he plays, in this league's scoring (the hub's range).
+  const playerRange = (id: string) => {
+    const set = drawSetOf(id);
+    return set ? playedRange(set) : null;
+  };
   const lineupDelta = suggestedLineupScore - currentLineupScore;
 
   // A Thursday/Friday/Saturday starter sitting in FLEX: the flex locks with him at kickoff. Same
@@ -244,13 +351,25 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
     return null;
   };
 
+  // The model's chance to play, when it's short of sure (his line if he plays alongside).
+  const chanceReason = (p: SleeperPlayer | null) => {
+    if (!modelOn || !p) return null;
+    const c = chanceOf(p.player_id);
+    const line = projectionBySleeperId.get(p.player_id)?.fpts;
+    return c < 0.97 && line != null ? `${p.full_name} plays ${pct(c)} (${line.toFixed(1)} if he plays)` : null;
+  };
+
   const lineupCoachNotes = swaps.map(({ slot, suggested, current, delta }) => {
     const volatility = playerVolatility(suggested.player_id);
     const reasonParts = [
-      delta > 0
-        ? `${isInSeason ? "Projection" : "Redraft score"} improves by ${delta.toFixed(1)}`
+      winMode && delta <= 0
+        ? "Fewer expected points, a better chance to win this matchup"
+        : delta > 0
+        ? `${isInSeason ? (modelOn ? "Expected points improve" : "Projection improves") : "Redraft score improves"} by ${delta.toFixed(1)}`
         : `${isInSeason ? "Projection" : "Redraft score"} is safer for this slot`,
       availabilityReason(current),
+      chanceReason(current),
+      chanceReason(suggested),
       volatility?.level === "volatile"
         ? `wide range across sources (${volatility.floor.toFixed(1)}–${volatility.ceiling.toFixed(1)})`
         : null,
@@ -263,7 +382,8 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
 
   // Floor/ceiling range for the suggested lineup as shown — reflects
   // whichever slot-fill mode (balanced/volatile) is currently active.
-  const suggestedRange = isInSeason
+  // With the model the simulated games give the real one (lineupRange above).
+  const suggestedRange = isInSeason && !modelOn
     ? getLineupRange(
         lineup.map((row) => (row.player ? projectionBySleeperId.get(row.player.player_id) ?? null : null))
       )
@@ -271,10 +391,12 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
 
   const oppName = oppMatchup ? (users[String(oppMatchup.roster_id)] || `Team ${oppMatchup.roster_id}`) : null;
   const oppProjectedScore = isInSeason && oppMatchup
-    ? getOpponentProjectedScore(oppMatchup, projectionBySleeperId)
+    ? modelOn ? oppMean : getOpponentProjectedScore(oppMatchup, projectionBySleeperId)
     : null;
+  // With the model both sides read as expected finals (points so far + what's still to come), so a lineup whose games
+  // are over doesn't read as 0 against an opponent's actual points.
   const matchupLean = oppProjectedScore != null
-    ? getMatchupLean(suggestedLineupScore, oppProjectedScore)
+    ? getMatchupLean(modelOn && lineupRange ? lineupRange.mean : suggestedLineupScore, oppProjectedScore)
     : null;
 
   // User's framing: favored -> protect the lead (stick with balanced);
@@ -304,7 +426,10 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
 
   // Only flags the extremes (wide or tight spread across sources) — a
   // player in between gets no badge, so most rows stay unmarked.
+  // With the model: his chance to play when short of sure, his bust – boom
+  // range given he plays, a call badge, or why the model has no line.
   const renderVolatilityBadge = (id: string) => {
+    if (modelOn) return renderModelBadges(id);
     const v = playerVolatility(id);
     if (!v || v.level === "neutral") return null;
     const isVolatile = v.level === "volatile";
@@ -317,6 +442,45 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
       >
         {isVolatile ? "VOLATILE" : "SAFE"}
       </span>
+    );
+  };
+
+  const renderModelBadges = (id: string) => {
+    const proj = projectionBySleeperId.get(id);
+    const p = players[id];
+    if (!proj) {
+      // Only while his game is ahead: once it kicks off his points come from the matchup, not a projection.
+      if (!p || !["QB", "RB", "WR", "TE"].includes(p.position) || playerGameState(id) !== "Upcoming") return null;
+      const why = lp.modelWeek?.ruledOut.get(id);
+      return (
+        <span title={why ? `The model has him out: ${why}` : "Not on the model's list this week, so it counts him as 0"}
+          className="text-[9px] font-semibold px-1 rounded border border-slate-700 text-slate-400 shrink-0">
+          {why ? "OUT (model)" : "no line"}
+        </span>
+      );
+    }
+    const c = chanceOf(id);
+    const r = playerRange(id);
+    return (
+      <>
+        {proj.model?.call && (
+          <span title={`Your call in the Projections Hub: ${proj.model.call}`} className="text-[9px] font-semibold px-1 rounded border border-violet-800 text-violet-300 shrink-0">
+            CALL
+          </span>
+        )}
+        {c < 0.97 && (
+          <span title={`Plays ${pct(c)} of the time (the model's chance to play); ${proj.fpts.toFixed(1)} if he plays, shown as ${(proj.fpts * c).toFixed(1)} expected`}
+            className={`text-[9px] font-semibold tabular-nums shrink-0 ${c < 0.5 ? "text-rose-400" : c < 0.8 ? "text-amber-400" : "text-slate-400"}`}>
+            {pct(c)}
+          </span>
+        )}
+        {r && (
+          <span title={`If he plays: bust ${r.p20.toFixed(1)} · median ${r.p50.toFixed(1)} · boom ${r.p80.toFixed(1)} (20th / 50th / 80th percentile of the simulated games)`}
+            className="text-[10px] tabular-nums text-slate-500 shrink-0">
+            {Math.round(r.p20)}–{Math.round(r.p80)}
+          </span>
+        )}
+      </>
     );
   };
 
@@ -366,11 +530,12 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
     <div className="space-y-3">
       <p className="text-xs text-slate-500 mb-1">
         {isInSeason
-          ? <>Week {week} starters based on <span className="text-slate-300 font-medium">consensus projections</span></>
+          ? <>Week {week} starters based on <span className="text-slate-300 font-medium">{modelOn ? "the model's projections (with your calls)" : "consensus projections"}</span></>
           : <>Offseason starters based on <span className="text-slate-300 font-medium">redraft rankings</span></>
         }
         {" — "}<span className="text-slate-300">{selectedLeague.name}</span>
       </p>
+      {isInSeason && <ProjectionSourceToggle lp={lp} />}
       {isInSeason && (
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
           <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -398,8 +563,26 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
                   Suggested lineup range: <span className="text-slate-300">{suggestedRange.floor.toFixed(1)}–{suggestedRange.ceiling.toFixed(1)}</span>
                 </div>
               )}
-              {matchupAdvice && (
+              {lineupRange && (
+                <div className="mt-1 text-[11px] text-slate-500" title="20th / 50th / 80th percentile of the suggested lineup's total over the model's simulated games (teammates and opponents moving together)">
+                  Suggested lineup: <span className="text-slate-300">{lineupRange.mean.toFixed(1)}</span> expected final · bust{" "}
+                  <span className="text-slate-300">{lineupRange.p20.toFixed(1)}</span> · boom <span className="text-slate-300">{lineupRange.p80.toFixed(1)}</span>
+                </div>
+              )}
+              {winNow != null && (
+                <div className="mt-1 text-[11px] text-slate-500">
+                  Win chance: <span className={`font-semibold ${winNow >= 0.5 ? "text-emerald-400" : "text-amber-400"}`}>{pct(winNow)}</span> with the suggested lineup
+                  {winCurrent != null && Math.abs(winCurrent - winNow) >= 0.005 && <> ({pct(winCurrent)} as you&apos;re set now)</>}
+                  {modelOn && winSearch && winSet && !winMode && (
+                    <> · best win chance {pct(winSearch.win)} with another lineup</>
+                  )}
+                </div>
+              )}
+              {!modelOn && matchupAdvice && (
                 <div className="mt-1 text-[11px] text-slate-500">{matchupAdvice}</div>
+              )}
+              {modelOn && oppMatchup && !winSet && winNow != null && (
+                <div className="mt-1 text-[11px] text-slate-500">The most-points lineup is also your best chance to win this week.</div>
               )}
             </div>
             <div className="flex items-center gap-1 shrink-0">
@@ -407,19 +590,23 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability }:
                 type="button"
                 onClick={() => setLeanVolatile(false)}
                 className={`text-[10px] font-semibold px-2 py-1 rounded-full border transition ${
-                  !leanVolatile ? "bg-sky-900 border-sky-700 text-sky-300" : "bg-slate-800 border-slate-700 text-slate-500 hover:text-slate-300"
+                  !leanVolatile || (modelOn && !winSet) ? "bg-sky-900 border-sky-700 text-sky-300" : "bg-slate-800 border-slate-700 text-slate-500 hover:text-slate-300"
                 }`}
               >
-                Balanced
+                {modelOn ? "Most points" : "Balanced"}
               </button>
               <button
                 type="button"
                 onClick={() => setLeanVolatile(true)}
-                className={`text-[10px] font-semibold px-2 py-1 rounded-full border transition ${
-                  leanVolatile ? "bg-amber-900 border-amber-700 text-amber-300" : "bg-slate-800 border-slate-700 text-slate-500 hover:text-slate-300"
+                disabled={modelOn && !winSet}
+                title={modelOn
+                  ? winSet ? "The lineup with the best chance to beat this opponent on the simulated games" : "No lineup beats the most-points one's win chance by a point or more"
+                  : undefined}
+                className={`text-[10px] font-semibold px-2 py-1 rounded-full border transition disabled:opacity-40 disabled:cursor-not-allowed ${
+                  winMode || (!modelOn && leanVolatile) ? "bg-amber-900 border-amber-700 text-amber-300" : "bg-slate-800 border-slate-700 text-slate-500 hover:text-slate-300"
                 }`}
               >
-                Lean Volatile
+                {modelOn ? "Best win chance" : "Lean Volatile"}
               </button>
             </div>
           </div>

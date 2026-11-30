@@ -799,3 +799,69 @@ describe("getPlayoffOdds / getMyPlayoffOddsByLeague — To-Do's playoff pills (1
     expect(odds).toEqual({ a: 41.5, b: null });
   });
 });
+
+// ── Stage 12: the model in Gameday ──────────────────────────────────────
+
+describe("buildGamedayMatchups — the model's lines (stage 12)", () => {
+  const QB_LINE = { pass_att: 34, pass_cmp: 22, pass_yd: 250, pass_td: 1.8, pass_int: 0.7, rush_att: 3, rush_yd: 15 };
+  const WR_LINE = { rec_tgt: 9, rec: 6, rec_yd: 80, rec_td: 0.5 };
+  const KICK = Date.now() + 6 * HOUR;
+  const league = mkLeague({ roster_positions: ["QB", "WR", "BN"], scoring_settings: { pass_yd: 0.04, pass_td: 4, pass_int: -2, rush_yd: 0.1, rec: 1, rec_yd: 0.1, rec_td: 6 } });
+  const rosters = [
+    mkRoster({ roster_id: 1, owner_id: "me", starters: ["qb1", "wr1"], players: ["qb1", "wr1"] }),
+    mkRoster({ roster_id: 2, owner_id: "opp", starters: ["qb2", "wr2"], players: ["qb2", "wr2"] }),
+  ];
+  const matchups = [
+    mkMatchup({ matchup_id: 1, roster_id: 1, starters: ["qb1", "wr1"] }),
+    mkMatchup({ matchup_id: 1, roster_id: 2, starters: ["qb2", "wr2"] }),
+  ];
+  const players = {
+    qb1: mkPlayer({ player_id: "qb1", team: "SF" }), wr1: mkPlayer({ player_id: "wr1", team: "SF", position: "WR" }),
+    qb2: mkPlayer({ player_id: "qb2", team: "SEA" }), wr2: mkPlayer({ player_id: "wr2", team: "SEA", position: "WR", injury_status: "Questionable" }),
+  };
+  const modelRow = (sleeperId: string, team: string, pos: string, stats: Record<string, number>, pPlay: number): ProjectionRow => ({
+    sleeperId, full_name: sleeperId, position: pos, team, fpts: 0, sources: ["model"], kickoffAt: KICK, stats, sourceFpts: null,
+    sourceWeights: { model: 1 }, model: { pPlay, savedAt: Date.now() - HOUR, kickoffAt: KICK, fixedChance: false, gameId: "G1", call: null },
+  });
+  const projections = [
+    modelRow("qb1", "SF", "QB", QB_LINE, 1), modelRow("wr1", "SF", "WR", WR_LINE, 1),
+    modelRow("qb2", "SEA", "QB", QB_LINE, 1), modelRow("wr2", "SEA", "WR", WR_LINE, 0.4),
+  ];
+  const sched = fullSchedule({ SF: { kickoffAt: KICK, state: "Upcoming", opponent: "SEA" }, SEA: { kickoffAt: KICK, state: "Upcoming", opponent: "SF" } });
+
+  it("reads a model line given he plays × his chance to play, and keeps the pre-game line on the row", () => {
+    const [built] = buildGamedayMatchups(league, rosters, matchups, 1, players, projections, {}, sched);
+    const opp = built.teams.find((t) => t.rosterId === 2)!;
+    const wr2 = opp.starterRows.find((r) => r.playerId === "wr2")!;
+    expect(wr2.fromModel).toBe(true);
+    expect(wr2.preGame).toBeCloseTo(6 + 8 + 3, 1);
+    // The model's 40% stands in for the Questionable tag's share.
+    expect(wr2.remainingProjection).toBeCloseTo(0.4 * 17, 1);
+    expect(wr2.fractionRemaining).toBe(1);
+    // An Out tag still rules a model line out.
+    const out = { ...players, wr2: { ...players.wr2, injury_status: "Out" } };
+    const [built2] = buildGamedayMatchups(league, rosters, matchups, 1, out, projections, {}, sched);
+    expect(built2.teams.find((t) => t.rosterId === 2)!.starterRows.find((r) => r.playerId === "wr2")!.remainingProjection).toBe(0);
+  });
+
+  it("with the simulated games: each team's points still to come game by game, a range, and the win chance from them", async () => {
+    const { WeekDraws } = await import("@/lib/projections/lineupSim");
+    const { RANGES_MODEL } = await import("@/lib/projections/rangesModel");
+    const draws = new WeekDraws(RANGES_MODEL, projections.map((p) => ({
+      sleeperId: p.sleeperId, gsis: `g-${p.sleeperId}`, gameId: "G1", team: p.team!, pos: p.position as "QB" | "WR", stats: p.stats!, chance: p.model!.pPlay,
+    })), 1000);
+    const [built] = buildGamedayMatchups(league, rosters, matchups, 1, players, projections, {}, sched, {}, { draws, chanceAt: 0 });
+    const me = built.teams.find((t) => t.rosterId === 1)!, opp = built.teams.find((t) => t.rosterId === 2)!;
+    expect(me.remainingDraws).toHaveLength(1000);
+    const avg = (xs: Float32Array) => xs.reduce((s, x) => s + x, 0) / xs.length;
+    expect(avg(me.remainingDraws!)).toBeCloseTo(me.remainingProjection, 0);
+    expect(me.finalRange!.p20).toBeLessThan(me.finalRange!.p80);
+    const p = getMatchupWinProbability(me, opp)!;
+    expect(p).toBeGreaterThan(0.5); // their WR plays 40% of the time
+    expect(getMatchupWinProbability(opp, me)).toBeCloseTo(1 - p, 2);
+    // Without the draws: the normal approximation, no range.
+    const [plain] = buildGamedayMatchups(league, rosters, matchups, 1, players, projections, {}, sched);
+    expect(plain.teams[0].remainingDraws).toBeNull();
+    expect(plain.teams[0].finalRange).toBeNull();
+  });
+});

@@ -5,6 +5,8 @@ import type { GamedayHubTab } from "../app/hooks/useHubRouting";
 import ErrorBoundary from "./ErrorBoundary";
 import LeagueMatchupsTab from "./GamedayHub/LeagueMatchupsTab";
 import GamedayDashboardTab from "./GamedayHub/GamedayDashboardTab";
+import ProjectionSourceToggle from "./shared/ProjectionSourceToggle";
+import type { LineupProjections } from "../app/hooks/useLineupProjections";
 
 interface GamedayHubProps {
   // League selection
@@ -35,6 +37,8 @@ interface GamedayHubProps {
   /** League Overview's sim results — the dashboard sorts and tags by the user's playoff odds. */
   committedSimsByLeague: CommittedSimsByLeague;
   leagueSimCache: Record<string, Record<number, CachedSimRow>>;
+  /** Stage 12: consensus or the model (the same toggle as the Lineup Coach). */
+  lineupProjections: LineupProjections;
 }
 
 const TABS: { id: GamedayHubTab; label: string }[] = [
@@ -62,9 +66,15 @@ function GamedayHub({
   onRefreshGamedayDashboard,
   committedSimsByLeague,
   leagueSimCache,
+  lineupProjections,
 }: GamedayHubProps) {
   return (
     <div className="max-w-6xl mx-auto px-4 py-6 space-y-5">
+      {lineupProjections.enabled && (
+        <div className="rounded-xl border border-gray-800 bg-gray-900/60 px-3 py-2">
+          <ProjectionSourceToggle lp={lineupProjections} />
+        </div>
+      )}
       <div className="flex gap-1 border-b border-gray-800">
         {TABS.map((tab) => (
           <button

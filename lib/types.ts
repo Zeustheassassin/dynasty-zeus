@@ -305,6 +305,25 @@ export interface ProjectionRow {
    *  Sleeper's weight to 1.0) — null when no source matched. Optional since
    *  rows built outside useProjections (tests, cron snapshots) won't have it. */
   sourceWeights?: Record<string, number> | null;
+  /** Stage 12 (prediction model in the lineup tools): set on the model's rows only (lib/projections/lineupModel.ts
+   *  modelProjectionRows). `stats` / `fpts` are then his line GIVEN HE PLAYS; this carries his chance to play
+   *  (expected points = line × liveChance, expectedProjectionFpts). Absent on the consensus. */
+  model?: ModelRowMeta | null;
+}
+
+/** What a model ProjectionRow carries besides its line (lineupModel.ts). */
+export interface ModelRowMeta {
+  /** Chance to play as saved (the user's call's where one changed it). */
+  pPlay: number;
+  /** When the save behind the line was taken (ms). */
+  savedAt: number;
+  kickoffAt: number | null;
+  /** A plays / sits call: the chance holds all week. */
+  fixedChance: boolean;
+  /** The model's game id (the simulation groups both offenses by it). */
+  gameId: string;
+  /** Badge for the user's call that changed the line (null: none). */
+  call: string | null;
 }
 
 export interface FantasyCalcPickValue {
@@ -653,6 +672,13 @@ export interface GamedayLineupRow {
    *  "points" = pace read from Sleeper's points total (no/lagging stat feed, or no clock),
    *  "projection" = not in progress (pre-game / final / no game). */
   paceSource: "projection" | "points" | "stats";
+  /** Stage 12: the full-game projection before kickoff (his line, given he plays, in this league's scoring), kept
+   *  next to the live numbers so a hot or cold start reads against what was expected (D16: the original kept). */
+  preGame: number;
+  /** Share of his game still to play (1 before kickoff, 0 when over or no game). */
+  fractionRemaining: number;
+  /** Stage 12: the projection came from the model (the lineup tools' toggle), not the consensus. */
+  fromModel: boolean;
 }
 
 /** Same shape as GamedayLineupRow minus `slot` — a bench/taxi player isn't in a roster slot.
@@ -699,6 +725,11 @@ export interface GamedayTeamView {
   benchRows: GamedayReserveRow[];
   taxiRows: GamedayReserveRow[];
   benchRegret: BenchRegret;
+  /** Stage 12, the model in the lineup tools: the starters' points still to come in each of the week's simulated
+   *  games (lib/projections/lineupSim.ts; null with the consensus). The win chance and the range read it. */
+  remainingDraws?: Float32Array | null;
+  /** The final score's bust (20th percentile) / boom (80th) from those games (null with the consensus). */
+  finalRange?: { p20: number; p80: number } | null;
 }
 
 export interface GamedayMatchup {

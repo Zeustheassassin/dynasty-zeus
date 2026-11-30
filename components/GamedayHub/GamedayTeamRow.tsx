@@ -54,9 +54,16 @@ function GamedayTeamRow({ team, resultStatus, winProbability }: GamedayTeamRowPr
       <div className="mt-2 flex items-center justify-between gap-3 text-xs text-gray-400">
         <span>
           Projected final: <span className="text-gray-200">{team.projectedFinal.toFixed(1)}</span>
+          {team.finalRange && resultStatus?.final !== true && (
+            <span className="text-gray-500" title="Bust (20th percentile) and boom (80th) of the final score over the model's simulated games">
+              {" "}({team.finalRange.p20.toFixed(0)}–{team.finalRange.p80.toFixed(0)})
+            </span>
+          )}
         </span>
         {winPct != null && resultStatus?.final !== true && (
-          <span title="Chance to win this matchup, from projected finals and remaining-points spread">
+          <span title={team.remainingDraws
+            ? "Chance to win this matchup over the model's simulated games (teammates and opponents moving together)"
+            : "Chance to win this matchup, from projected finals and remaining-points spread"}>
             Win <span className="font-semibold text-gray-200">{Math.round(winPct * 100)}%</span>
           </span>
         )}

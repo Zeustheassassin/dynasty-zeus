@@ -27,7 +27,6 @@ import {
   DEFAULT_SCORING,
   getLeagueNumQbs,
   buildLeagueLineupStatus,
-  recomputeConsensusFpts,
   resolveGameState,
   isGameStartedState,
   hasTeamGameStarted,
@@ -74,6 +73,10 @@ import { useNflSchedule } from "./useNflSchedule";
 import { useGamedayDashboard } from "./useGamedayDashboard";
 import { useVisibilityPolling } from "./useVisibilityPolling";
 import { useGamedayLiveData } from "./useGamedayLiveData";
+import { useLineupProjections } from "./useLineupProjections";
+import { hubSeason } from "../../hooks/useProjectionsHub";
+import { expectedProjectionFpts } from "../../lib/projections/lineupChance";
+import type { GamedayModelInputs } from "../../lib/helpers/gameday";
 import { useActivityState } from "./useActivityState";
 import { usePlayerAnnotations } from "./usePlayerAnnotations";
 import { usePersonalRankings } from "./usePersonalRankings";
@@ -283,6 +286,25 @@ const { playerStats } = usePlayerStats(nflStatsSeason, nflStatsWeek);
 // because the value is a primitive: dependency arrays compare it by value.
 const currentNflWeek = getCurrentNflWeek(nflState);
 
+// Stage 12 of the prediction-model plan: which projections the lineup tools read (the Lineup Coach, the Overview
+// dot / To-Do, Gameday). One choice app-wide so they never disagree; the consensus until the user picks the model or
+// the switch rule does. Everything else (Simulator, Data Hub, Trade tools) keeps the consensus `projectionData`.
+const modelSeason = useMemo(() => hubSeason(), []);
+const lineupProjections = useLineupProjections({
+  season: modelSeason,
+  week: currentNflWeek,
+  enabled: currentNflWeek > 0,
+  players,
+  scoring: selectedLeague?.scoring_settings ?? null,
+});
+const lineupModelActive = lineupProjections.active === "model";
+const lineupProjectionData = lineupModelActive ? lineupProjections.rows : projectionData;
+const lineupProjectionReady = lineupModelActive || projectionLoaded;
+const lineupChanceAt = lineupProjections.chanceAt;
+const gamedayModel = useMemo((): GamedayModelInputs | null => (
+  lineupModelActive ? { draws: lineupProjections.draws, chanceAt: lineupChanceAt } : null
+), [lineupModelActive, lineupProjections.draws, lineupChanceAt]);
+
 // Weeks 1–17 the Live Draft Board is blank and makes no Sleeper calls (user 10/10) — see
 // isDraftBoardDormant. Before nflState loads that's unknown, so the Board's load waits for it
 // rather than spend two calls it may not need. Primitives, compared by value in dependency arrays.
@@ -342,7 +364,7 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
   const {
     gamedayDashboardEntries, loadingGamedayDashboard, gamedayDashboardWeek, gamedayDashboardUpdatedAt,
     loadGamedayDashboard, refreshGamedayDashboardMatchups,
-  } = useGamedayDashboard({ user, players: gamedayPlayers, projectionData, scheduleByTeam, liveStatsByPlayerId });
+  } = useGamedayDashboard({ user, players: gamedayPlayers, projectionData: lineupProjectionData, scheduleByTeam, liveStatsByPlayerId, model: gamedayModel });
 
   const {
     leagueOverviewData,
@@ -1441,7 +1463,7 @@ const saveSnapshotNow = async () => {
   // return contract and threaded through HubRouter into LeagueMatchupsTab.
   const gamedayWeek = currentNflWeek;
   const gamedayMatchupCards = useMemo((): GamedayMatchup[] => {
-    const built = buildGamedayMatchups(selectedLeague, rosters, gamedayMatchups, gamedayWeek, gamedayPlayers, projectionData, users, scheduleByTeam, liveStatsByPlayerId);
+    const built = buildGamedayMatchups(selectedLeague, rosters, gamedayMatchups, gamedayWeek, gamedayPlayers, lineupProjectionData, users, scheduleByTeam, liveStatsByPlayerId, gamedayModel);
     if (built.length < 2) return built;
 
     // Feature the user's own matchup first, ahead of the soonest-kickoff
@@ -1455,7 +1477,7 @@ const saveSnapshotNow = async () => {
     const [mine] = reordered.splice(myIndex, 1);
     reordered.unshift(mine);
     return reordered;
-  }, [selectedLeague, rosters, gamedayMatchups, gamedayWeek, gamedayPlayers, projectionData, users, scheduleByTeam, liveStatsByPlayerId, user?.user_id]);
+  }, [selectedLeague, rosters, gamedayMatchups, gamedayWeek, gamedayPlayers, lineupProjectionData, users, scheduleByTeam, liveStatsByPlayerId, gamedayModel, user?.user_id]);
   const selectedGamedayMatchup = useMemo(
     () => gamedayMatchupCards.find((card) => card.matchupId === selectedGamedayMatchupId) || gamedayMatchupCards[0] || null,
     [gamedayMatchupCards, selectedGamedayMatchupId]
@@ -2176,7 +2198,7 @@ const saveSnapshotNow = async () => {
   // Per-league "is this week's lineup already optimal" status for the League
   // Overview status dot. Reuses the exact same greedy fill (computeSuggestedLineup)
   // the Starters tab runs — never a separate calculation. Scoring ALWAYS goes
-  // through recomputeConsensusFpts against that league's OWN scoring_settings,
+  // through recomputeConsensusFpts (expectedProjectionFpts: a model row × his chance to play) against that league's OWN scoring_settings,
   // unconditionally, for every league — the same "always score against the
   // league you're pointed at, never the globally selected one" rule
   // buildGamedayMatchups (lib/helpers/gameday.ts) already follows for the
@@ -2214,13 +2236,13 @@ const saveSnapshotNow = async () => {
       !isInSeason ||
       !user?.user_id ||
       !leagueOverviewLoaded ||
-      !projectionLoaded ||
-      projectionData.length === 0 ||
+      !lineupProjectionReady ||
+      lineupProjectionData.length === 0 ||
       loadingSchedule ||
       Object.keys(scheduleByTeam).length === 0
     ) return status;
 
-    const projectionBySleeperId = new Map(projectionData.map((row) => [String(row.sleeperId), row]));
+    const projectionBySleeperId = new Map(lineupProjectionData.map((row) => [String(row.sleeperId), row]));
     // A projection row's own kickoff, if its source sent one — only the fallback for a team
     // missing from a partial schedule (resolveGameState); the schedule's kickoff wins below.
     const kickoffFn = (id: string) => {
@@ -2247,10 +2269,11 @@ const saveSnapshotNow = async () => {
       if (!myRoster) { status[league.league_id] = null; return; }
 
       const scoringSettings = league.scoring_settings;
+      // The consensus as always; a model row (stage 12) is his line × his chance to play.
       const scoreFn = (id: string) => {
         const row = projectionBySleeperId.get(String(id));
         if (!row) return 0;
-        return recomputeConsensusFpts(row, scoringSettings);
+        return expectedProjectionFpts(row, scoringSettings, lineupChanceAt);
       };
       const rosterPositions = league.roster_positions?.filter((p) => !["BN", "IR", "TAXI"].includes(p)) ?? [];
       const taxiSet = new Set((myRoster.taxi ?? []).map((id) => String(id)));
@@ -2291,7 +2314,7 @@ const saveSnapshotNow = async () => {
     });
 
     return status;
-  }, [leagueOverviewData, leagueOverviewLoaded, projectionData, projectionLoaded, lineupAvailability, scheduleByTeam, loadingSchedule, roster, rosterAsOf, currentNflWeek, user?.user_id, selectedLeague?.league_id]);
+  }, [leagueOverviewData, leagueOverviewLoaded, lineupProjectionData, lineupProjectionReady, lineupChanceAt, lineupAvailability, scheduleByTeam, loadingSchedule, roster, rosterAsOf, currentNflWeek, user?.user_id, selectedLeague?.league_id]);
 
   // ── To-Do hub ───────────────────────────────────────────────────────────────
   // Every move the user's leagues need made in Sleeper (lib/helpers/actionQueue.ts): lineup items
@@ -3601,6 +3624,8 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     leagueOverviewUpdatedAt,
     leagueLineupStatus,
     lineupAvailability,
+    lineupProjections,
+    lineupProjectionData,
     selectedLeagueMateProfilesView,
     ignoredOwnerIds,
     toggleIgnoredOwner,

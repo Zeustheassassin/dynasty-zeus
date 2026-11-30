@@ -2,9 +2,9 @@
 // ============================================================
 // Projections Hub — v0 (stage 6 of the 2026-11-29 prediction-model plan):
 // the model's shadow run next to the consensus and, after the games, the
-// real points. Nothing else in the app reads the model yet: the Lineup
-// Coach, Gameday and the Simulator still use the consensus (stage 12 adds
-// the toggle once the model has earned it).
+// real points. Stage 12: the Lineup Coach, the Overview dot / To-Do and
+// Gameday read the consensus or the model (one toggle app-wide, shown here
+// too; useLineupProjections); the Simulator still uses the consensus.
 // ============================================================
 //   Players    the chosen week, scored with the league you pick: model,
 //              consensus, RotoWire, ESPN; graded weeks add the real points
@@ -42,6 +42,8 @@ import PlayersTable from "./projectionsHub/PlayersTable";
 import AccuracyPanel from "./projectionsHub/AccuracyPanel";
 import PlayCallersPanel from "./projectionsHub/PlayCallersPanel";
 import GameContextList from "./projectionsHub/GameContextList";
+import ProjectionSourceToggle from "./shared/ProjectionSourceToggle";
+import type { LineupProjections } from "../app/hooks/useLineupProjections";
 
 // The rules popout reads every shipped model file (~70 KB): loaded only when opened.
 const ModelRulesDialog = dynamic(() => import("./projectionsHub/ModelRulesDialog"), { ssr: false });
@@ -51,12 +53,14 @@ interface ProjectionsHubProps {
   allLeagueData: DashboardLeagueEntry[];
   players: Record<string, SleeperPlayer>;
   onOpenPlayer: (id: string) => void;
+  /** Stage 12: the lineup tools' projections (the same toggle as the Lineup Coach and Gameday). */
+  lineupProjections?: LineupProjections;
 }
 
 const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "–");
 const KIND_LABEL: Record<string, string> = { routine: "morning save", pre_kickoff: "pre-kickoff save", retro: "retro" };
 
-export default function ProjectionsHub({ leagues, allLeagueData, players, onOpenPlayer }: ProjectionsHubProps) {
+export default function ProjectionsHub({ leagues, allLeagueData, players, onOpenPlayer, lineupProjections }: ProjectionsHubProps) {
   const season = useMemo(() => hubSeason(), []);
   const names = useMemo(() => new Map(Object.entries(players).map(([id, p]) => [id, p.full_name || `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim()])), [players]);
   const { index, indexError, week, setWeek, weekData, loadingWeek, weekError, loadReasons, reload } = useProjectionsHub(season, names);
@@ -120,9 +124,11 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
           </button>
         </div>
         <p className="text-xs text-slate-400 mt-0.5">
-          The model&apos;s shadow run: its projection for every QB, RB, WR and TE next to the app&apos;s consensus and, after the games, the real points.
-          The Lineup Coach, Gameday and the Simulator still use the consensus.
+          The model&apos;s projection for every QB, RB, WR and TE next to the app&apos;s consensus and, after the games, the real points.
+          The Lineup Coach and Gameday use the {lineupProjections?.active === "model" ? "model with your calls" : "consensus"}, picked below;
+          the Simulator still uses the consensus.
         </p>
+        {lineupProjections?.enabled && <div className="mt-2"><ProjectionSourceToggle lp={lineupProjections} /></div>}
       </div>
 
       {indexError && (

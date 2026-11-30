@@ -3,7 +3,9 @@
 // Used by GamedayHub to determine game state and display times.
 // ============================================================
 import { sum } from "./math";
-import { recomputeConsensusFpts, DEFAULT_SCORING } from "./scoring";
+import { recomputeConsensusFpts, DEFAULT_SCORING, projectionScoringKey } from "./scoring";
+import { liveChance } from "../projections/lineupChance";
+import { drawsRange, remainingDraws, winChance, type WeekDraws } from "../projections/lineupSim";
 import {
   gameFractionRemaining, formatGameDetail, playerAvailability, projectRemainingPoints,
   playerRemainingStdDev, winProbability, computeBenchRegret, projectRemainingFromStats,
@@ -160,6 +162,11 @@ export function getMatchupWinProbability(a: GamedayTeamView, b: GamedayTeamView)
     && b.upcomingStarters === 0 && b.liveStarters === 0;
   if (done) return a.actualPoints > b.actualPoints ? 1 : a.actualPoints < b.actualPoints ? 0 : 0.5;
   if (a.remainingStdDev === 0 && b.remainingStdDev === 0) return null;
+  // The model's simulated games (stage 12): both sides' points still to come, game by game, so a shared QB and
+  // his receiver, or two players in one shootout, move together as they really do.
+  if (a.remainingDraws && b.remainingDraws && a.remainingDraws.length === b.remainingDraws.length) {
+    return winChance(a.remainingDraws, b.remainingDraws, a.actualPoints, b.actualPoints);
+  }
   // Starters on opposite sides who share an NFL team/game move together, which
   // tightens the spread of the score *difference*.
   const covariance = crossTeamCovariance(toCorrelated(a), toCorrelated(b));
@@ -208,12 +215,23 @@ export function getGamedayResultStatus(
   };
 }
 
+/** Stage 12: the model in Gameday (the lineup tools' toggle). With the model's rows as `projectionData`, the week's
+ *  simulated games give each team's points still to come game by game (the win chance and the range), and
+ *  `chanceAt` is the moment chances to play are read at (useLineupProjections). */
+export interface GamedayModelInputs {
+  draws: WeekDraws | null;
+  chanceAt: number;
+}
+
 /**
  * Builds this week's full matchup grid for one league: groups raw Sleeper
  * matchup rows by matchup_id, and for each roster computes actual/remaining/
  * projected-final points per starter slot plus sorted bench/taxi. Shared by
  * the single-league Gameday view and the cross-league Gameday Dashboard so
  * the two never drift apart.
+ * A model row (ProjectionRow.model, stage 12) is his line given he plays: his
+ * chance to play stands in for the tag-based share until his game starts,
+ * an Out tag still zeroes him, and once he's playing he counts fully.
  */
 export function buildGamedayMatchups(
   league: SleeperLeague | null | undefined,
@@ -227,7 +245,8 @@ export function buildGamedayMatchups(
   /** Live cumulative stat lines by Sleeper player id (see /api/stats/sleeper-live).
    *  Optional: without it — or when it disagrees with Sleeper's official points —
    *  pace is read from points instead. */
-  liveStatsByPlayerId: Record<string, StatLine> = {}
+  liveStatsByPlayerId: Record<string, StatLine> = {},
+  model: GamedayModelInputs | null = null
 ): GamedayMatchup[] {
   if (!league || !rosters.length || !week) return [];
 
@@ -247,8 +266,10 @@ export function buildGamedayMatchups(
   // leak one league's scoring into another's projected numbers. No-ops back
   // to `fpts` for rows without stats/sourceWeights (tests, older snapshots).
   const leagueScoring = league.scoring_settings ?? DEFAULT_SCORING;
+  const scoringKey = projectionScoringKey(leagueScoring);
   const scoreProjection = (projection: ProjectionRow | null | undefined): number =>
     projection ? recomputeConsensusFpts(projection, leagueScoring) : 0;
+  const now = Date.now();
 
   matchups.forEach((entry) => {
     const matchupId = Number(entry?.matchup_id || 0);
@@ -265,7 +286,12 @@ export function buildGamedayMatchups(
     const { state: gameState, kickoffAt } = resolveGameState(player?.team, scheduleByTeam, fallbackKickoffAt);
     const scheduled = player?.team ? scheduleByTeam[player.team] : undefined;
     const projected = scoreProjection(projection);
-    const availability = playerAvailability(player, { kickoffAt, now: Date.now(), started: gameState !== "Upcoming" });
+    const tagAvailability = playerAvailability(player, { kickoffAt, now, started: gameState !== "Upcoming" });
+    // A model line is given he plays: an Out tag still rules him out, his game under way means he's playing, and
+    // before it his chance to play (the model's, settled once the inactives are out) stands in for the tag's share.
+    const availability = projection?.model
+      ? tagAvailability === 0 ? 0 : gameState !== "Upcoming" ? 1 : liveChance(projection.model, model?.chanceAt ?? now)
+      : tagAvailability;
 
     // Fraction of the game left. null = Live with no clock data (older payload,
     // or the game state came from the kickoff heuristic because the team isn't
@@ -329,7 +355,25 @@ export function buildGamedayMatchups(
       remainingProjection,
       projectedFinal: actualPoints + remainingProjection,
       remainingStdDev: playerRemainingStdDev(projection, projected, fraction ?? 0.5, availability),
+      preGame: projected,
+      fractionRemaining: fraction ?? 0.5,
+      fromModel: !!projection?.model,
     };
+  };
+
+  // The team's points still to come in each simulated game (the model only): each starter's own draws, scaled to what
+  // Gameday expects him to add (pace and all), the spread narrowing as his game runs out.
+  const teamDraws = (rows: GamedayLineupRow[]): Float32Array | null => {
+    const draws = model?.draws;
+    if (!draws) return null;
+    const total = new Float32Array(draws.sims);
+    for (const row of rows) {
+      if (!row.playerId || !(row.remainingProjection > 0)) continue;
+      const set = draws.points(row.playerId, leagueScoring, scoringKey);
+      const rd = remainingDraws(set, row.remainingProjection, row.fractionRemaining, draws.sims);
+      for (let s = 0; s < total.length; s++) total[s] += rd[s];
+    }
+    return total;
   };
 
   const buildTeamView = (entry: SleeperMatchup): GamedayTeamView => {
@@ -383,6 +427,8 @@ export function buildGamedayMatchups(
 
     const ownerId = rosterEntry?.owner_id ?? "";
     const remainingTotal = sum(starterRows.map((row) => row.remainingProjection));
+    const remainingDrawsTotal = teamDraws(starterRows);
+    const range = remainingDrawsTotal ? drawsRange(remainingDrawsTotal, Number(entry?.points || 0)) : null;
     return {
       rosterId,
       ownerId,
@@ -405,6 +451,8 @@ export function buildGamedayMatchups(
       benchRows,
       taxiRows,
       benchRegret,
+      remainingDraws: remainingDrawsTotal,
+      finalRange: range ? { p20: range.p20, p80: range.p80 } : null,
     };
   };
 
@@ -442,7 +490,8 @@ export function buildGamedayDashboardEntries(
   players: Record<string, SleeperPlayer>,
   projectionData: ProjectionRow[],
   scheduleByTeam: Record<string, TeamGameState>,
-  liveStatsByPlayerId: Record<string, StatLine> = {}
+  liveStatsByPlayerId: Record<string, StatLine> = {},
+  model: GamedayModelInputs | null = null
 ): GamedayDashboardEntry[] {
   return raw.map((item): GamedayDashboardEntry => {
     const { league, rosters, users, matchups } = item;
@@ -474,7 +523,7 @@ export function buildGamedayDashboardEntries(
       }
     });
 
-    const [matchup] = buildGamedayMatchups(league, rosters, scopedMatchups, week, players, projectionData, userMap, scheduleByTeam, liveStatsByPlayerId);
+    const [matchup] = buildGamedayMatchups(league, rosters, scopedMatchups, week, players, projectionData, userMap, scheduleByTeam, liveStatsByPlayerId, model);
     const myTeam = matchup?.teams.find((t) => t.rosterId === myRoster.roster_id) ?? null;
     const oppTeam = matchup?.teams.find((t) => t.rosterId !== myRoster.roster_id) ?? null;
     return { league, myTeam, oppTeam, ...mine, error: false };

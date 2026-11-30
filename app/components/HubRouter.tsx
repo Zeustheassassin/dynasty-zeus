@@ -33,6 +33,7 @@ import type {
   TeamGameState, LeagueLineupStatus,
 } from "../../lib/types";
 import type { LineupAvailability } from "../../lib/helpers/lineupAvailability";
+import type { LineupProjections } from "../hooks/useLineupProjections";
 import type { AnnotatedTrade } from "../../hooks/useUserTrades";
 import type { PlayerUsage } from "../../hooks/usePlayerStats";
 import type { DashboardAlert, LeagueTransaction, InjuryReportPlayer } from "../../components/AlertsPage/alertsPageHelpers";
@@ -166,6 +167,10 @@ interface HubRouterProps {
   leagueOverviewUpdatedAt: number | null;
   leagueLineupStatus: Record<string, LeagueLineupStatus | null>;
   lineupAvailability: LineupAvailability;
+  /** Stage 12: consensus or the model in the lineup tools (the toggle, the model's week, its simulated games). */
+  lineupProjections: LineupProjections;
+  /** What the lineup tools read this week: the model's rows when it's on, else the consensus. */
+  lineupProjectionData: ProjectionRow[];
   selectedLeagueMateProfilesView: LeagueMateView[];
   ignoredOwnerIds: string[];
   toggleIgnoredOwner: (ownerId: string) => void;
@@ -370,6 +375,8 @@ export function HubRouter({
   leagueOverviewUpdatedAt,
   leagueLineupStatus,
   lineupAvailability,
+  lineupProjections,
+  lineupProjectionData,
   selectedLeagueMateProfilesView, ignoredOwnerIds, toggleIgnoredOwner,
   freeAgents, loadingCalcValues, calcValuesError, loadingDraftRefresh, rookies, draftedPlayerIds,
   loadRoster, loadRedraftValues, loadUserTrades, loadUserExposure, loadDraftScout,
@@ -562,10 +569,11 @@ export function HubRouter({
             refreshingRosterOverview={refreshingRosterOverview}
             leagueLineupStatus={leagueLineupStatus}
             lineupAvailability={lineupAvailability}
+            lineupProjections={lineupProjections}
+            lineupProjectionData={lineupProjectionData}
             selectedLeagueMateProfilesView={selectedLeagueMateProfilesView}
             ignoredOwnerIds={ignoredOwnerIds}
             toggleIgnoredOwner={toggleIgnoredOwner}
-            projectionData={projectionData}
             nflState={nflState}
             scheduleByTeam={scheduleByTeam}
             freeAgents={freeAgents}
@@ -612,6 +620,7 @@ export function HubRouter({
             allLeagueData={allLeagueData}
             players={players}
             onOpenPlayer={setPlayerProfileId}
+            lineupProjections={lineupProjections}
           />
           </ErrorBoundary>
         )}
@@ -638,6 +647,7 @@ export function HubRouter({
             onRefreshGamedayDashboard={onRefreshGamedayDashboard}
             committedSimsByLeague={committedSimsByLeague}
             leagueSimCache={leagueSimCache}
+            lineupProjections={lineupProjections}
           />
           </ErrorBoundary>
         )}
