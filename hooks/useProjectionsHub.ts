@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import type { TeamRunSummary } from "../lib/projections/modelRun";
 import { supabase } from "../lib/supabaseclient";
 import { logger } from "../lib/logger";
 import { selectAll } from "../lib/supabasePages";
@@ -49,7 +50,12 @@ export interface RunInfo {
     teamGames?: number; players?: number; vegasTeams?: number; pffRead?: number | null; pffBehindTeams?: string[];
     ruledOut?: Array<{ id: string; team: string; pos: string; why: string; name: string | null; sleeperId: string | null }>;
     added?: Array<{ id: string; team: string; why: string; name: string | null }>;
+    /** Stage 8: the starters the team layer used where nflverse listed another QB. */
+    qbStarters?: Array<{ gameId: string; team: string; from: string | null; to: string; fromName: string | null; toName: string | null }>;
+    context?: { groups?: string[]; weatherTable?: boolean; forecastGames?: number; climateGames?: number; callerTable?: boolean; savedCallers?: number };
   };
+  /** Each offense's team-layer line (stage 8: with its weather, QB and play-caller). */
+  teams?: TeamRunSummary[];
 }
 
 export interface WeekData {
@@ -138,7 +144,7 @@ export function useProjectionsHub(season: number, names: ReadonlyMap<string, str
         const live = liveRunsToRead(index.runs, week);
         const latestRun = live[live.length - 1] ?? null;
         const runInfoP = latestRun
-          ? supabase.from("projection_model_runs").select("label, kind, taken_at, inputs").eq("id", latestRun.id).maybeSingle()
+          ? supabase.from("projection_model_runs").select("label, kind, taken_at, inputs, teams").eq("id", latestRun.id).maybeSingle()
           : Promise.resolve({ data: null, error: null });
 
         let players: HubPlayer[];

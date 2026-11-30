@@ -20,6 +20,11 @@
 //                off a bye, dome or closed roof, time zones traveled, a
 //                west-coast team at a 1 pm ET kickoff, division game, a new
 //                starting QB (either side)
+//   context      (stage 8, teamContext.ts, the groups the model was fit
+//                with) the game's weather, the starting QB's own profile as
+//                a gap to the offense's rating (a backup starting), the
+//                play-caller's tendencies as a gap to it (a new staff), how
+//                new the caller and head coach are
 //   Vegas        (the "+ Vegas" variant only) the implied team total, margin
 //                and game total from nflverse's line (spread_line > 0 = home
 //                favored). The user's call (11/29): Vegas only if it truly
@@ -33,7 +38,11 @@
 // ============================================================
 
 import type { GameRow, TeamGameRow } from "../nflverse/ingest";
+import { gameStadiumId } from "../weather/nflStadiums";
 import { predictLinear, type LinearModel } from "./linearModel";
+import {
+  CONTEXT_FEATURES, contextFeatureNames, contextFeatures, type ContextGroup, type ContextParams, type GapRatings, type TeamGameContext,
+} from "./teamContext";
 
 // ── What a team is rated on ──────────────────────────────────
 
@@ -137,6 +146,11 @@ export interface TeamGame {
   /** nflverse's line: > 0 = home favored. */
   spreadLine: number | null;
   totalLine: number | null;
+  /** This team's head coach (nflverse), the stadium (venue fixes applied) and nflverse's roof, the kickoff. */
+  headCoach: string | null;
+  stadiumId: string | null;
+  roof: string | null;
+  kickoffAt: string | null;
   /** The offense's own row (the outcomes), null for a game not played yet. */
   row: TeamGameRow | null;
   /** The opponent's row (what this team's defense allowed). */
@@ -163,6 +177,7 @@ export function teamGames(games: readonly GameRow[], rows: readonly TeamGameRow[
         qb: side === "home" ? g.home_qb_gsis : g.away_qb_gsis,
         oppQb: side === "home" ? g.away_qb_gsis : g.home_qb_gsis,
         spreadLine: g.spread_line, totalLine: g.total_line,
+        headCoach: side === "home" ? g.home_coach : g.away_coach, stadiumId: gameStadiumId(g), roof: g.roof, kickoffAt: g.kickoff_at,
         row: byKey.get(`${g.game_id}|${team}`) ?? null,
         oppRow: byKey.get(`${g.game_id}|${opponent}`) ?? null,
       });
@@ -265,14 +280,27 @@ const VEGAS = ["vegas_team_total", "vegas_margin", "vegas_total"] as const;
 
 export type TeamVariant = "alone" | "vegas";
 
-export const teamFeatureNames = (variant: TeamVariant): string[] => [
+export const teamFeatureNames = (variant: TeamVariant, groups: readonly ContextGroup[] = []): string[] => [
   ...RATED_STATS.map((s) => `off_${s.key}`),
   ...RATED_STATS.map((s) => `opp_def_${s.key}`),
   ...SCRIPT_STATS.map((k) => `own_def_${k}`),
   ...SCRIPT_STATS.map((k) => `opp_off_${k}`),
   ...SITUATION,
+  ...contextFeatureNames(groups),
   ...(variant === "vegas" ? VEGAS : []),
 ];
+
+/** The context a feature vector reads (stage 8): each team-game's (teamContexts), the groups, the QB prior. */
+export interface TeamContextInput {
+  byGame: ReadonlyMap<string, TeamGameContext>;
+  groups: readonly ContextGroup[];
+  qbPrior: ContextParams["qbPrior"];
+}
+
+const gapRatings = (off: readonly number[]): GapRatings => ({
+  epa_dropback: off[STAT_INDEX.get("epa_dropback")!], sack_rate: off[STAT_INDEX.get("sack_rate")!], int_rate: off[STAT_INDEX.get("int_rate")!],
+  neutral_proe: off[STAT_INDEX.get("neutral_proe")!], neutral_sec_snap: off[STAT_INDEX.get("neutral_sec_snap")!],
+});
 
 const clampRest = (d: number | null) => (d == null ? 7 : Math.max(3, Math.min(14, d)));
 
@@ -283,9 +311,9 @@ export function vegasView(g: Pick<TeamGame, "listedHome" | "spreadLine" | "total
   return { margin, teamTotal: g.totalLine / 2 + margin / 2, total: g.totalLine };
 }
 
-/** One team-game's feature vector (order = teamFeatureNames). Null without both teams' ratings (or, for
- *  "+ Vegas", without a line). */
-export function teamFeatures(g: TeamGame, ratings: Map<string, TeamRatings>, variant: TeamVariant): number[] | null {
+/** One team-game's feature vector (order = teamFeatureNames with the context's groups). Null without both teams'
+ *  ratings (or, for "+ Vegas", without a line). */
+export function teamFeatures(g: TeamGame, ratings: Map<string, TeamRatings>, variant: TeamVariant, context: TeamContextInput | null = null): number[] | null {
   const own = ratings.get(`${g.gameId}|${g.team}`);
   const opp = ratings.get(`${g.gameId}|${g.opponent}`);
   if (!own || !opp) return null;
@@ -306,6 +334,12 @@ export function teamFeatures(g: TeamGame, ratings: Map<string, TeamRatings>, var
     ...SCRIPT_STATS.map((k) => opp.off[STAT_INDEX.get(k)!]),
     ...situation,
   ];
+  if (context && context.groups.length) {
+    x.push(...contextFeatures(
+      context.groups, context.byGame.get(`${g.gameId}|${g.team}`), context.byGame.get(`${g.gameId}|${g.opponent}`),
+      gapRatings(own.off), gapRatings(opp.off), context.qbPrior,
+    ));
+  }
   if (variant === "vegas") {
     const v = vegasView(g);
     if (!v) return null;
@@ -350,6 +384,8 @@ export interface TeamLayerModel {
   builtAt: string;
   trainedOn: number[];
   targets: Record<string, TeamTargetModel>;
+  /** Stage 8: the context the model was fit with (absent = none: the stage-4 model). */
+  context?: ContextParams;
 }
 
 export interface TeamProjection {
@@ -359,19 +395,40 @@ export interface TeamProjection {
   /** Target key → expected value (never below 0). */
   values: Record<string, number>;
   variant: TeamVariant;
+  /** Stage 8: what each context group adds to each target (the projection minus the same one with the group
+   *  neutral: a calm day, the QB and caller matching the offense's own numbers). Only with a context model. */
+  effects?: Partial<Record<ContextGroup, Record<string, number>>>;
+}
+
+/** A group's features at neutral: calm outdoor weather (indoor stays as is), no QB / caller gap, nothing new. */
+function neutralize(x: number[], names: readonly string[], group: ContextGroup, qbPrior: ContextParams["qbPrior"]): number[] {
+  const out = [...x];
+  for (const f of CONTEXT_FEATURES[group]) {
+    const j = names.indexOf(f);
+    if (j < 0) continue;
+    if (group === "weather") out[j] = f === "wx_wind" && x[j] > 0 ? 6 : 0;
+    else if (f === "qb_ay_att") out[j] = qbPrior.ay;
+    else if (f === "qb_scr_rate") out[j] = qbPrior.scr;
+    else if (f === "qb_exp") continue;
+    else out[j] = 0;
+  }
+  return out;
 }
 
 /**
  * Projects every team-game in `toProject` with the shipped model: ratings from `history`
  * (every earlier game this season and last), the "+ Vegas" variant when asked for and the
- * game has a line, else the model alone.
+ * game has a line, else the model alone. `contexts`: every team-game's context (teamContexts),
+ * read when the model was fit with one (a missing game's reads as no weather / an unknown QB
+ * and caller).
  */
 export function projectTeamGames(
   model: TeamLayerModel,
   games: readonly GameRow[],
   rows: readonly TeamGameRow[],
   toProject: (g: TeamGame) => boolean,
-  useVegas: boolean
+  useVegas: boolean,
+  contexts: ReadonlyMap<string, TeamGameContext> | null = null
 ): TeamProjection[] {
   const tgs = teamGames(games, rows);
   const means = leagueMeans(rows);
@@ -382,19 +439,31 @@ export function projectTeamGames(
     if (!r) cache.set(key, (r = ratingsBeforeGames(tgs, means, p)));
     return r;
   };
+  const context: TeamContextInput | null = model.context?.groups.length
+    ? { byGame: contexts ?? new Map(), groups: model.context.groups, qbPrior: model.context.qbPrior }
+    : null;
   const out: TeamProjection[] = [];
   for (const g of tgs.filter(toProject)) {
     const values: Record<string, number> = {};
+    const effects: NonNullable<TeamProjection["effects"]> = {};
     let variant: TeamVariant = "alone";
     for (const [key, t] of Object.entries(model.targets)) {
-      const xv = useVegas ? teamFeatures(g, ratingsFor(t.params.vegas), "vegas") : null;
-      const x = xv ?? teamFeatures(g, ratingsFor(t.params.alone), "alone");
+      const xv = useVegas ? teamFeatures(g, ratingsFor(t.params.vegas), "vegas", context) : null;
+      const x = xv ?? teamFeatures(g, ratingsFor(t.params.alone), "alone", context);
       if (!x) continue;
       if (xv) variant = "vegas";
       const start = xv && t.vegasOffset ? (TEAM_TARGETS.find((tt) => tt.key === key)?.vegasOffset?.(vegasView(g)!) ?? 0) : 0;
-      values[key] = Math.max(0, start + predictLinear(xv ? t.models.vegas : t.models.alone, x));
+      const m = xv ? t.models.vegas : t.models.alone;
+      const y = predictLinear(m, x);
+      values[key] = Math.max(0, start + y);
+      if (context) {
+        for (const group of context.groups) {
+          const e = (effects[group] ??= {});
+          e[key] = y - predictLinear(m, neutralize(x, m.features, group, context.qbPrior));
+        }
+      }
     }
-    out.push({ gameId: g.gameId, team: g.team, opponent: g.opponent, values, variant });
+    out.push({ gameId: g.gameId, team: g.team, opponent: g.opponent, values, variant, ...(context ? { effects } : {}) });
   }
   return out;
 }

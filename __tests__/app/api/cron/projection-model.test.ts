@@ -69,11 +69,16 @@ const h = vi.hoisted(() => ({
   fetchSleeperPlayers: vi.fn(),
   loadModelInputs: vi.fn(),
   loadInjuryReport: vi.fn(),
+  // Stage 8: no saved weather or play-caller rows.
+  loadContextSources: vi.fn(async () => ({
+    sources: { history: null, callerRows: [], weather: new Map() },
+    notes: { weatherTable: true, savedWeather: 0, forecastGames: 0, climateGames: 0, callerTable: true, savedCallers: 0 },
+  })),
 }));
 vi.mock("@/lib/server/projectionSources", () => ({
   fetchSleeperState: h.fetchSleeperState, fetchWeekSchedule: h.fetchWeekSchedule, fetchSleeperPlayers: h.fetchSleeperPlayers,
 }));
-vi.mock("@/lib/server/modelInputs", () => ({ loadModelInputs: h.loadModelInputs, loadInjuryReport: h.loadInjuryReport }));
+vi.mock("@/lib/server/modelInputs", () => ({ loadModelInputs: h.loadModelInputs, loadInjuryReport: h.loadInjuryReport, loadContextSources: h.loadContextSources }));
 
 // ── In-memory Supabase ───────────────────────────────────────
 

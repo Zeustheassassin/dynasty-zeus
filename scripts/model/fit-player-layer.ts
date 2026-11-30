@@ -42,8 +42,11 @@
 //      def_tgt per position, and is fit without it too: the "+ Vegas, no
 //      defense" variant every test season is graded against
 //   5. the team layer as S would have had it (fit on 2018…S−1,
-//      teamLayerFit.ts), alone and + Vegas, then every player who suited up
-//      in S projected from his earlier games only
+//      teamLayerFit.ts), alone and + Vegas, with the stage-8 context
+//      (weather, the starting QB's profile, the play-caller; --groups as in
+//      fit-team-layer.ts) and without it (the "+ Vegas, no stage 8"
+//      variant), then every player who suited up in S projected from his
+//      earlier games only
 // Writes .model-data/backtest/player-layer-<S>.json (the stat lines, by
 // Sleeper id, each variant: backtest.ts grades them against RotoWire) and
 // player-layer-<first>-<last>.md (each link's error next to the prior alone
@@ -76,6 +79,8 @@ import {
 } from "./history";
 import { tuneDefenseStat } from "./defenseFit";
 import { buildTeamLayerModel, prepare as prepareTeam } from "./teamLayerFit";
+import { offlineContext } from "./contextData";
+import { CONTEXT_GROUPS, type ContextGroup } from "../../lib/projections/teamContext";
 
 const args = process.argv.slice(2);
 const [firstTest = 2022, lastTest = 2025] = args.filter((a) => /^\d{4}$/.test(a)).map(Number);
@@ -90,6 +95,9 @@ const LAMBDA = Number(args.find((a) => a.startsWith("--lambda="))?.slice("--lamb
 const SPLIT_KEYS: readonly ShareKey[] = args.includes("--carry-split") ? ["tgt", "carry"] : ["tgt"];
 /** The defense layer (stage 7): on unless --no-defense. */
 const DEFENSE = !args.includes("--no-defense");
+/** Stage 8: the team layer's context groups (none = the stage-7 team layer). */
+const groupsArg = args.find((a) => a.startsWith("--groups="))?.slice("--groups=".length) ?? CONTEXT_GROUPS.join(",");
+const TEAM_GROUPS = (groupsArg === "none" ? [] : groupsArg.split(",").filter(Boolean)) as ContextGroup[];
 /** Each defense-game's man / zone coverage snaps (PFF coverage_scheme), set once the history is loaded. */
 let COVERAGE: ReadonlyMap<string, PffCoverageScheme> | undefined;
 const MODEL_FILE = path.resolve(__dirname, "../../lib/projections/models/playerLayer.json");
@@ -835,28 +843,35 @@ async function main() {
   const sleeperOf = new Map<string, string>();
   for (const g of rows) if (g.sleeper_id) sleeperOf.set(g.gsis_id, g.sleeper_id);
   console.log(`${rows.length} player-games, ${obs.size} players ${HISTORY_FROM}–${lastTest}; PFF ${pff.teams.size} team-games, ${pff.players.size} player-games · split ${SHARE_MODE} (${SPLIT_KEYS.join(" + ")}), λ ${LAMBDA}${DEFENSE ? " · defense layer" : ""} · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-  const teamP = prepareTeam(seasons);
+  const context = offlineContext({ games, teamRows, playerRows: rows, groups: TEAM_GROUPS });
+  const teamP = prepareTeam(seasons, context, TEAM_GROUPS);
+  const teamP0 = TEAM_GROUPS.length ? prepareTeam(seasons) : null;
 
   const report: string[] = [`Player layer ${firstTest}–${lastTest}: each link on its test season (fit on the seasons before it) · split ${SHARE_MODE} (${SPLIT_KEYS.join(" + ")}), λ ${LAMBDA}${DEFENSE ? " · defense layer" : ""}`];
   for (const fold of rollingFolds(firstTest, lastTest)) {
     console.log(`fold ${fold.test}:`);
     const { model, noDefense } = fitModel(obs, rows, fold.train, opponentOf, console.log);
     const teamModel = buildTeamLayerModel(teamP, fold.train);
+    const teamModel0 = teamP0 ? buildTeamLayerModel(teamP0, fold.train) : null;
     // The defenses' games through the test season (its earlier weeks feed its later ones), with this fold's estimates.
     const defIndex = model.defense ? defenseIndex(defenseGamesFor(model, obs, opponentOf, (o) => o.season <= fold.test, pff.coverage)) : null;
     const hook = model.defense && defIndex ? defenseContext(model.defense, defIndex, opponentOf).hook : undefined;
     const inSeason = (g: { season: number }) => g.season === fold.test;
     const file: PlayerLayerSeasonFile = { builtAt: new Date().toISOString(), season: fold.test, trainedOn: fold.train, variants: { alone: {}, vegas: {} } };
     const toProject = playedTeamGames(obs, inSeason);
-    const runs: { variant: keyof PlayerLayerSeasonFile["variants"]; vegas: boolean; m: PlayerLayerModel; hook?: typeof hook }[] = [
+    const runs: { variant: keyof PlayerLayerSeasonFile["variants"]; vegas: boolean; m: PlayerLayerModel; hook?: typeof hook; noContext?: boolean }[] = [
       { variant: "alone", vegas: false, m: model, hook }, { variant: "vegas", vegas: true, m: model, hook },
       ...(noDefense ? [{ variant: "vegas_nodef" as const, vegas: true, m: noDefense }] : []),
       ...(CORE_TOO && model.shareFit ? [{ variant: "vegas_core" as const, vegas: true, m: coreOnly(noDefense ?? model) }] : []),
+      ...(teamModel0 ? [{ variant: "vegas_no8" as const, vegas: true, m: model, hook, noContext: true }] : []),
     ];
-    const teamBy = new Map<boolean, Map<string, TeamProjection>>();
-    for (const vegas of [false, true]) teamBy.set(vegas, new Map(projectTeamGames(teamModel, games, teamRows, inSeason, vegas).map((p) => [teamGameKey(p.gameId, p.team), p])));
+    const teamBy = new Map<string, Map<string, TeamProjection>>();
+    for (const vegas of [false, true]) {
+      teamBy.set(String(vegas), new Map(projectTeamGames(teamModel, games, teamRows, inSeason, vegas, context.byGame).map((p) => [teamGameKey(p.gameId, p.team), p])));
+    }
+    if (teamModel0) teamBy.set("no8", new Map(projectTeamGames(teamModel0, games, teamRows, inSeason, true).map((p) => [teamGameKey(p.gameId, p.team), p])));
     for (const run of runs) {
-      const team = teamBy.get(run.vegas)!;
+      const team = teamBy.get(run.noContext ? "no8" : String(run.vegas))!;
       const lines = projectPlayers(run.m, obs, toProject, (gameId, t) => volumeOf(team.get(teamGameKey(gameId, t))), undefined, run.hook);
       const byWeek = (file.variants[run.variant] ??= {});
       for (const l of lines) {

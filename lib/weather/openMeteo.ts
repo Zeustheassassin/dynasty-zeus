@@ -158,3 +158,37 @@ export function weatherCodeLabel(code: number | null | undefined): string | null
   if (code <= 86) return "Snow showers";
   return "Thunderstorm";
 }
+
+// ── Forecast (NFL projections, stage 8 of the 2026-11-29 prediction-model plan) ──
+// Same free service, no key, ~16 days ahead; the same hourly fields plus the
+// chance of rain. Several stadiums per request, hours in UTC.
+
+export const FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
+export const FORECAST_HOURLY_VARS = [...HOURLY_VARS, "precipitation_probability"] as const;
+
+export function forecastUrl(points: readonly WeatherPoint[], start: string, end: string): string {
+  const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
+  const q = new URLSearchParams({
+    latitude: points.map((p) => r4(p.latitude)).join(","),
+    longitude: points.map((p) => r4(p.longitude)).join(","),
+    start_date: start,
+    end_date: end,
+    hourly: FORECAST_HOURLY_VARS.join(","),
+    temperature_unit: "fahrenheit",
+    wind_speed_unit: "mph",
+    precipitation_unit: "inch",
+    timezone: "GMT",
+  });
+  return `${FORECAST_URL}?${q.toString()}`;
+}
+
+/** The forecast's hourly series for each point, in order. Throws on a failed request. */
+export async function fetchForecast(
+  points: readonly WeatherPoint[], start: string, end: string, fetchImpl: typeof fetch = fetch,
+): Promise<(HourlyWeather & { precipitation_probability?: (number | null)[] })[]> {
+  const res = await fetchImpl(forecastUrl(points, start, end), { signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) throw new Error(`Open-Meteo forecast ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
+  const body: unknown = await res.json();
+  const list = Array.isArray(body) ? body : [body];
+  return list.map((p) => ((p as { hourly?: HourlyWeather }).hourly ?? { time: [] }));
+}

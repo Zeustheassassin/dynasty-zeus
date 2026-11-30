@@ -9,6 +9,12 @@
 // and "vegas_nodef" is the same model with the defense's inputs left out (not
 // refit: the backtest's "no defense" is a refit, this is the same weights
 // without the tilts), graded by report-card.ts as "M + V, no defense".
+// Stage 8: the team layer reads its context (weather: the archive files for
+// played games, .model-data/weather; the starting QB's profile with
+// contextHistory.json for older seasons; the play-callers, built-in + the
+// user's rows); "vegas_no8" is the same player layer on the stage-7 team
+// layer (.model-data/backtest/teamLayer-stage7.json, saved from git before
+// the refit), graded as "M + V, no stage 8".
 //
 // Reads nfl_player_games, nfl_team_games, nfl_games, nfl_depth_charts and
 // nfl_pff_player_games for the season and the one before from Supabase,
@@ -39,6 +45,10 @@ import { defenseContext, defenseGamesFor, defenseIndex, opponentLookup } from ".
 import { PFF_ROLE_REPORTS, pffRoleIndex, pffTeamKey, type PffRoleIndex, type PffRoleRow } from "../../lib/projections/pffRoles";
 import { projectTeamGames, type TeamLayerModel, type TeamProjection } from "../../lib/projections/teamLayer";
 import { BACKTEST_DIR, dbUrl, loadPffRoleRows, playerLayerFile, queryJson, writeJson, type PlayerLayerSeasonFile } from "./history";
+import { buildTeamContexts } from "../../lib/projections/contextRun";
+import { mergeCallerRows, PLAY_CALLER_SEED } from "../../lib/projections/playCallers";
+import type { ContextHistory } from "../../lib/projections/teamContext";
+import { archiveWeather, savedCallerRows } from "./contextData";
 
 const args = process.argv.slice(2);
 const [season = 2026] = args.filter((a) => /^\d{4}$/.test(a)).map(Number);
@@ -99,10 +109,21 @@ async function main() {
     nflversePos.set(g.gsis_id, g.position);
   }
   const inSeason = (g: { season: number }) => g.season === season;
+  // Stage 8: the team layer's context.
+  const historyFile = path.join(MODELS, "contextHistory.json");
+  const history = fs.existsSync(historyFile) ? (JSON.parse(fs.readFileSync(historyFile, "utf8")) as ContextHistory) : null;
+  const weather = archiveWeather(games.filter(inSeason));
+  const contexts = teamModel.context?.groups.length
+    ? buildTeamContexts(teamModel.context, games, teamRows, rows, { history, callerRows: mergeCallerRows(PLAY_CALLER_SEED, savedCallerRows()), weather: weather.byGame })
+    : null;
+  if (contexts) console.log(`context: ${teamModel.context!.groups.join(", ")} · ${contexts.size} team-games, archive weather missing for ${weather.missing} outdoor games`);
   const team = {
-    alone: new Map(projectTeamGames(teamModel, games, teamRows, inSeason, false).map((p) => [teamGameKey(p.gameId, p.team), p])),
-    vegas: new Map(projectTeamGames(teamModel, games, teamRows, inSeason, true).map((p) => [teamGameKey(p.gameId, p.team), p])),
+    alone: new Map(projectTeamGames(teamModel, games, teamRows, inSeason, false, contexts).map((p) => [teamGameKey(p.gameId, p.team), p])),
+    vegas: new Map(projectTeamGames(teamModel, games, teamRows, inSeason, true, contexts).map((p) => [teamGameKey(p.gameId, p.team), p])),
   };
+  const stage7File = path.join(BACKTEST_DIR, "teamLayer-stage7.json");
+  const stage7 = contexts && fs.existsSync(stage7File) ? (JSON.parse(fs.readFileSync(stage7File, "utf8")) as TeamLayerModel) : null;
+  const teamNo8 = stage7 ? new Map(projectTeamGames(stage7, games, teamRows, inSeason, true).map((p) => [teamGameKey(p.gameId, p.team), p])) : null;
 
   // The defenses' games, this season and last (stage 7).
   const opponentOf = opponentLookup(games);
@@ -118,10 +139,12 @@ async function main() {
     { variant: "alone" as const, m: model, vegas: "alone" as const, hook }, { variant: "vegas" as const, m: model, vegas: "vegas" as const, hook },
     ...(hook ? [{ variant: "vegas_nodef" as const, m: model, vegas: "vegas" as const, hook: undefined }] : []),
     ...(CORE_TOO && model.shareFit ? [{ variant: "vegas_core" as const, m: coreModel as PlayerLayerModel, vegas: "vegas" as const, hook: undefined }] : []),
+    ...(teamNo8 ? [{ variant: "vegas_no8" as const, m: model, vegas: "no8" as const, hook }] : []),
   ];
+  const teamFor = (v: "alone" | "vegas" | "no8") => (v === "no8" ? teamNo8! : team[v]);
   let behind = 0;
   for (const run of runs) {
-    const lines = projectPlayers(run.m, obs, played, (gameId, t) => volumeOf(team[run.vegas].get(teamGameKey(gameId, t))), undefined, run.hook);
+    const lines = projectPlayers(run.m, obs, played, (gameId, t) => volumeOf(teamFor(run.vegas).get(teamGameKey(gameId, t))), undefined, run.hook);
     const byWeek = (file.variants[run.variant] ??= {});
     for (const l of lines) {
       if (run.variant === "vegas" && l.pffBehind && l.pos !== "QB") behind++;

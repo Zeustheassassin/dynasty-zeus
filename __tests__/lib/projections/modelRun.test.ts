@@ -11,7 +11,7 @@ import type { PlayerLayerModel } from "@/lib/projections/playerLayer";
 import type { TeamLayerModel } from "@/lib/projections/teamLayer";
 import { computeLeagueFpts, DEFAULT_SCORING } from "@/lib/helpers/scoring";
 import {
-  isRuledOut, liveTeamGames, pffReadShare, prepareModel, projectWeek, promoteStartingQb, retroTeamGames, roundStats, weekFullyLoaded,
+  isRuledOut, liveTeamGames, pffReadShare, prepareModel, projectWeek, promoteStartingQb, retroTeamGames, roundStats, weekFullyLoaded, withLiveStarters,
   type DirectoryPlayer, type ModelInputs,
 } from "@/lib/projections/modelRun";
 
@@ -192,6 +192,32 @@ describe("liveTeamGames", () => {
     // KC-QB2 has no Sleeper id on file (no games, not in ids), so the directory can't move him: his chart team stands.
     expect(live.toProject.find((g) => g.team === "KC")!.players.filter((p) => p.pos === "QB")).toEqual([{ id: "KC-QB2", pos: "QB", tier: 1 }]);
     expect(live.added).toContainEqual({ id: "KC-QB2", team: "KC", why: "chart" });
+  });
+});
+
+describe("withLiveStarters (stage 8)", () => {
+  it("projects the team layer again with the QB who suits up where nflverse lists another, and says so", () => {
+    const backup: PlayerGameRow = {
+      season: S, week: 2, gsis_id: "KC-QB2", game_id: "2026_02_KC_LV", team: "KC", opponent: "LV", position: "QB", name: "KC-QB2",
+      sleeper_id: "s-KC-QB2", offense_snaps: 60, offense_pct: 1, st_snaps: 0, stats: { pass_att: 30, pass_cmp: 14, pass_yd: 140, pass_int: 3, pass_sack: 5 },
+      usage: { passing_epa: -20, passing_air_yards: 200 },
+    };
+    const games = GAMES.map((g) => (g.week === 3 ? { ...g, home_qb_gsis: "KC-QB", away_qb_gsis: "LV-QB" } : g));
+    const base = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs({ games, rows: playerRows({ skip: ["KC-QB@2"], extra: [backup] }), charts: charts([entry("KC-QB2", "QB", 2)]) }));
+    const dir = { ...directory({ "s-KC-QB": { injury_status: "Out" } }), "s-KC-QB2": { team: "KC" } };
+    const live = liveTeamGames(base, { week: 3, games: WEEK3, directory: dir, report: new Map() });
+    const { ctx, changed } = withLiveStarters(base, live.toProject);
+    expect(changed).toEqual([{ gameId: "2026_03_LV_KC", team: "KC", from: "KC-QB", to: "KC-QB2" }]);
+    expect(ctx.games.find((g) => g.week === 3)!.home_qb_gsis).toBe("KC-QB2");
+    const key = "2026_03_LV_KC|KC";
+    expect(ctx.team.vegas.get(key)!.values.pass_yd).not.toBeCloseTo(base.team.vegas.get(key)!.values.pass_yd, 3);
+    if (TEAM_MODEL.context?.groups.includes("qb")) {
+      expect(ctx.teamContexts!.get(key)!.qbId).toBe("KC-QB2");
+      expect(ctx.team.vegas.get(key)!.values.pass_yd).toBeLessThan(base.team.vegas.get(key)!.values.pass_yd);
+    }
+    // Nothing to change: the same context back.
+    const same = liveTeamGames(base, { week: 3, games: WEEK3, directory: directory(), report: new Map() });
+    expect(withLiveStarters(base, same.toProject).ctx).toBe(base);
   });
 });
 

@@ -17,6 +17,7 @@ export const MODEL_DATA = path.resolve(__dirname, "../../.model-data");
 export const NFLVERSE_DIR = path.join(MODEL_DATA, "nflverse");
 export const ROTOWIRE_DIR = path.join(MODEL_DATA, "rotowire");
 export const BACKTEST_DIR = path.join(MODEL_DATA, "backtest");
+export const WEATHER_DIR = path.join(MODEL_DATA, "weather");
 
 /** The first season with offline history (veterans; rookies start 2015 later). */
 export const HISTORY_FROM = 2018;
@@ -116,9 +117,10 @@ export interface PlayerLayerSeasonFile {
   season: number;
   trainedOn: number[];
   /** variant → week → Sleeper id → stat line. `vegas_core`: + Vegas with the core split (no share regression),
-   *  written while the regression is being judged; `vegas_nodef`: + Vegas without the defense layer (stage 7). */
+   *  written while the regression is being judged; `vegas_nodef`: + Vegas without the defense layer (stage 7);
+   *  `vegas_no8`: + Vegas with the stage-7 team layer (no weather / QB profile / play-caller context, stage 8). */
   variants: Record<"alone" | "vegas", Record<string, Record<string, Record<string, number>>>> &
-    Partial<Record<"vegas_core" | "vegas_nodef", Record<string, Record<string, Record<string, number>>>>>;
+    Partial<Record<"vegas_core" | "vegas_nodef" | "vegas_no8", Record<string, Record<string, Record<string, number>>>>>;
 }
 
 export const playerLayerFile = (season: number) => path.join(BACKTEST_DIR, `player-layer-${season}.json`);

@@ -9,6 +9,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { DepthChartRow, GameRow, PlayerGameRow, TeamGameRow } from "../nflverse/ingest";
 import { PFF_ROLE_REPORTS, pffRoleIndex, type PffRoleRow } from "../projections/pffRoles";
 import type { ModelInputs } from "../projections/modelRun";
+import type { ContextSources } from "../projections/contextRun";
+import { callerRowFromDb, mergeCallerRows, PLAY_CALLER_SEED, type PlayCallerDbRow, type PlayCallerRow } from "../projections/playCallers";
+import type { ContextHistory } from "../projections/teamContext";
+import type { WeatherClimate } from "../projections/weather";
+import { modelWeatherByGame, type GameWeatherRow } from "../projections/weatherRows";
 import { selectAll, selectAllParallel } from "../supabasePages";
 
 const PLAYER_GAME_COLUMNS = "season, week, gsis_id, game_id, team, opponent, position, name, sleeper_id, offense_snaps, offense_pct, st_snaps, stats, usage";
@@ -82,4 +87,53 @@ export async function loadInjuryReport(db: SupabaseClient, season: number, week:
   const rows = await selectAll<{ gsis_id: string; report_status: string | null }>((from, to) =>
     db.from("nfl_injury_reports").select("gsis_id, report_status").eq("season", season).eq("week", week).order("gsis_id").range(from, to));
   return new Map(rows.map((r) => [r.gsis_id, r.report_status]));
+}
+
+// ── Stage 8: the team layer's context ────────────────────────
+
+const missingTable = (message: string) => /does not exist|schema cache|could not find/i.test(message);
+
+/** The user's play-caller rows (migration 115); `missing` when the table isn't there yet. */
+export async function loadSavedCallers(db: SupabaseClient): Promise<{ rows: PlayCallerRow[]; missing: boolean }> {
+  const { data, error } = await db.from("nfl_play_callers").select("season, team, from_week, caller, role, mentor, note, updated_at").order("season").order("team").order("from_week");
+  if (error) {
+    if (missingTable(error.message)) return { rows: [], missing: true };
+    throw new Error(`nfl_play_callers read failed: ${error.message}`);
+  }
+  return { rows: ((data ?? []) as PlayCallerDbRow[]).map(callerRowFromDb), missing: false };
+}
+
+export interface LoadedContext {
+  sources: ContextSources;
+  notes: { weatherTable: boolean; savedWeather: number; forecastGames: number; climateGames: number; callerTable: boolean; savedCallers: number };
+}
+
+/**
+ * The context sources for a run: each game's weather (saved forecast / archive, else the climate), the play-caller
+ * table (built in + the user's rows), older seasons' QB and caller sums (shipped). Missing tables (migration 115
+ * not applied) read as none saved.
+ */
+export async function loadContextSources(
+  db: SupabaseClient, inputs: Pick<ModelInputs, "season" | "games">, history: ContextHistory | null, climate: WeatherClimate | null, now: number
+): Promise<LoadedContext> {
+  const [weatherRes, callers] = await Promise.all([
+    db.from("nfl_game_weather").select("game_id, source, temp_f, wind_mph, gust_mph, precip_in, snow_in, precip_prob, weather_code").eq("season", inputs.season),
+    loadSavedCallers(db),
+  ]);
+  let saved: GameWeatherRow[] = [];
+  let weatherTable = true;
+  if (weatherRes.error) {
+    if (!missingTable(weatherRes.error.message)) throw new Error(`nfl_game_weather read failed: ${weatherRes.error.message}`);
+    weatherTable = false;
+  } else saved = (weatherRes.data ?? []) as GameWeatherRow[];
+  const games = inputs.games.filter((g) => g.season === inputs.season);
+  const weather = modelWeatherByGame(games, saved, climate, now);
+  const values = [...weather.values()];
+  return {
+    sources: { history, callerRows: mergeCallerRows(PLAY_CALLER_SEED, callers.rows), weather },
+    notes: {
+      weatherTable, savedWeather: saved.length, forecastGames: values.filter((w) => w?.source === "forecast").length,
+      climateGames: values.filter((w) => w?.source === "climate").length, callerTable: !callers.missing, savedCallers: callers.rows.length,
+    },
+  };
 }

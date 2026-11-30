@@ -10,7 +10,9 @@ import { objectTable, type NflverseTable } from "@/lib/nflverse/table";
 // Each table's columns, read from migration 112: the fake refuses a row with any other column, as
 // PostgREST does ("Could not find the 'updated_at' column"). It missed exactly that on 2026-11-29:
 // every PFF save stamped updated_at on nfl_pff_player_games, which has none, so nothing was kept.
-const MIGRATION = fs.readFileSync(path.resolve(__dirname, "../../../../supabase/migrations/112_nfl_model_data.sql"), "utf8");
+// Migration 115 (stage 8) adds nfl_game_weather, written by the weather step.
+const MIGRATION = ["112_nfl_model_data.sql", "115_weather_and_play_callers.sql"]
+  .map((f) => fs.readFileSync(path.resolve(__dirname, "../../../../supabase/migrations", f), "utf8")).join("\n");
 const COLUMNS: Record<string, Set<string>> = {};
 for (const m of MIGRATION.matchAll(/CREATE TABLE IF NOT EXISTS public\.(\w+) \(([\s\S]*?)\r?\n\);/g)) {
   COLUMNS[m[1]] = new Set(m[2].split(/\r?\n/).map((l) => l.trim().split(/\s+/)[0]).filter((c) => c && /^[a-z_]+$/.test(c)));
@@ -26,10 +28,17 @@ const h = vi.hoisted(() => ({
   loadNflverseTable: vi.fn(),
   fetchPffWeekGames: vi.fn(),
   fetchPffGameReports: vi.fn(),
+  fetchForecast: vi.fn(),
+  fetchArchive: vi.fn(),
 }));
 vi.mock("@/lib/server/nflverse", async (orig) => ({
   ...(await orig<typeof import("@/lib/server/nflverse")>()),
   loadNflverseTable: h.loadNflverseTable,
+}));
+vi.mock("@/lib/weather/openMeteo", async (orig) => ({
+  ...(await orig<typeof import("@/lib/weather/openMeteo")>()),
+  fetchForecast: h.fetchForecast,
+  fetchArchive: h.fetchArchive,
 }));
 vi.mock("@/lib/pff/nflGames", () => ({
   createModelPffClient: () => ({ get: vi.fn() }),
@@ -55,6 +64,7 @@ function builder(table: string) {
     in: (c: string, vs: unknown[]) => { filters.push((r) => vs.includes(r[c])); return b; },
     not: (c: string) => { filters.push((r) => r[c] != null); return b; },
     range: () => b,
+    order: () => b,
     then: (resolve: (v: unknown) => unknown) => Promise.resolve(run()).then(resolve),
     upsert: (rows: Row[], opts: { onConflict: string; ignoreDuplicates?: boolean }) => {
       const bad = rows.map((r) => unknownColumn(table, r)).find(Boolean);
@@ -144,8 +154,8 @@ afterEach(() => {
 describe("GET /api/cron/nfl-data", () => {
   it("reads every table's columns from migration 112", () => {
     expect(Object.keys(COLUMNS).sort()).toEqual([
-      "nfl_depth_charts", "nfl_game_lines", "nfl_games", "nfl_injury_reports", "nfl_pff_games", "nfl_pff_player_games",
-      "nfl_player_games", "nfl_player_ids", "nfl_team_games",
+      "nfl_depth_charts", "nfl_game_lines", "nfl_game_weather", "nfl_games", "nfl_injury_reports", "nfl_pff_games", "nfl_pff_player_games",
+      "nfl_play_callers", "nfl_player_games", "nfl_player_ids", "nfl_team_games",
     ]);
     expect([...COLUMNS.nfl_pff_player_games]).toEqual(["pff_game_id", "report", "pff_player_id", "season", "week", "team", "gsis_id", "name", "position", "stats"]);
     expect(COLUMNS.nfl_games.has("updated_at")).toBe(true);
@@ -183,6 +193,35 @@ describe("GET /api/cron/nfl-data", () => {
     expect(db.nfl_pff_games[0].fetched_at).toBeTruthy();
     expect(db.nfl_pff_player_games.map((r) => `${r.report}:${r.gsis_id}`).sort()).toEqual(["offense:wr1", "receiving:wr1"]);
     expect(body.pff).toMatchObject({ read: 1, due: 1 });
+  });
+
+  it("weather: forecasts outdoor games ≤ 8 days out, backfills played ones from the archive, skips domes", async () => {
+    const hourly = (fromIso: string, hours: number, temp: number, wind: number) => {
+      const t0 = Date.parse(fromIso);
+      const time = Array.from({ length: hours }, (_, i) => new Date(t0 + i * 3_600_000).toISOString().slice(0, 16));
+      return { time, temperature_2m: time.map(() => temp), wind_speed_10m: time.map(() => wind), precipitation: time.map(() => 0), snowfall: time.map(() => 0), precipitation_probability: time.map(() => 30) };
+    };
+    h.fetchForecast.mockReset().mockImplementation(async () => [hourly("2026-12-06T00:00:00Z", 48, 24, 17)]);
+    h.fetchArchive.mockReset().mockImplementation(async () => [hourly("2026-11-15T00:00:00Z", 48, 41, 9)]);
+    vi.setSystemTime(SUN_1020_ET); // outside 06/18 ET: no nflverse read
+    db.nfl_games = [
+      { game_id: "2026_13_JAX_CHI", season: 2026, week: 13, kickoff_at: "2026-12-06T18:00:00Z", stadium_id: "CHI98", roof: "outdoors" },
+      { game_id: "2026_13_GB_NO", season: 2026, week: 13, kickoff_at: "2026-12-06T18:00:00Z", stadium_id: "NOR00", roof: "dome" },
+      { game_id: "2026_11_X_CHI", season: 2026, week: 11, kickoff_at: "2026-11-15T18:00:00Z", stadium_id: "CHI98", roof: "outdoors" },
+    ];
+    const GET = await loadGET();
+    const body = await (await GET(makeReq(`Bearer ${SECRET}`))).json();
+    expect(body.weather).toMatchObject({ forecast: { due: 1, saved: 1 }, archive: { due: 1, saved: 1 }, rows: 2 });
+    expect(h.fetchForecast).toHaveBeenCalledTimes(1);
+    expect(db.nfl_game_weather.map((r) => [r.game_id, r.source, r.temp_f, r.wind_mph, r.precip_prob])).toEqual([
+      ["2026_13_JAX_CHI", "forecast", 24, 17, 30], ["2026_11_X_CHI", "archive", 41, 9, null],
+    ]);
+    // An hour later the forecast isn't due again (3 h), and the archive row stays.
+    h.fetchForecast.mockClear();
+    vi.setSystemTime(SUN_1020_ET + 3_600_000);
+    const again = await (await GET(makeReq(`Bearer ${SECRET}`))).json();
+    expect(again.weather).toMatchObject({ forecast: { due: 0 }, archive: { due: 0 } });
+    expect(h.fetchForecast).not.toHaveBeenCalled();
   });
 
   it("later runs outside 06/18 ET skip nflverse; a final PFF game isn't read again", async () => {

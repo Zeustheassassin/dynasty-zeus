@@ -17,6 +17,11 @@
 //      user's CB shadow calls for the week (migration 114) add a second
 //      line on the receivers they cover (projection_model_rows.calls),
 //      the model's own line left as it is.
+//      Stage 8 (migration 115): the team layer reads each game's weather
+//      (the saved forecast ≤ 7 days out, the stadium's climate beyond), the
+//      starting QB's own profile (the QB who suits up: a backup when the
+//      starter is out) and the play-caller (built-in table + the user's
+//      rows); the reasons say what each adds.
 //   2. retro: each played week once, projected from the games before it
 //      with who played known (the backtest's version), after PFF has read
 //      97% of the games before it (the share regression reads routes).
@@ -35,12 +40,12 @@ import { logger } from "../../../../lib/logger";
 import { verifyCron } from "../../../../lib/server/verifyCron";
 import { selectAll } from "../../../../lib/supabasePages";
 import { fetchSleeperPlayers, fetchSleeperState, fetchWeekSchedule } from "../../../../lib/server/projectionSources";
-import { loadInjuryReport, loadModelInputs, type LoadedModelInputs } from "../../../../lib/server/modelInputs";
+import { loadContextSources, loadInjuryReport, loadModelInputs, type LoadedContext, type LoadedModelInputs } from "../../../../lib/server/modelInputs";
 import { loadShadowCalls, type LoadedShadowCalls } from "../../../../lib/server/shadowCalls";
 import { modelDataSeasons } from "../../../../lib/nflverse/ingest";
 import { planSnapshotRun, upcomingKickoffs } from "../../../../lib/projections/sourceRows";
 import {
-  liveTeamGames, PFF_READY_SHARE, pffReadShare, prepareModel, projectWeek, retroTeamGames, weekFullyLoaded,
+  liveTeamGames, PFF_READY_SHARE, pffReadShare, prepareModel, projectWeek, retroTeamGames, weekFullyLoaded, withLiveStarters,
   type ModelContext, type ModelPlayerRow, type TeamRunSummary,
 } from "../../../../lib/projections/modelRun";
 import {
@@ -49,8 +54,12 @@ import {
 import type { SnapshotMeta, SnapshotRow } from "../../../../lib/projections/snapshotFinals";
 import type { PlayerLayerModel } from "../../../../lib/projections/playerLayer";
 import type { TeamLayerModel } from "../../../../lib/projections/teamLayer";
+import type { ContextHistory } from "../../../../lib/projections/teamContext";
+import type { WeatherClimate } from "../../../../lib/projections/weather";
 import teamLayerJson from "../../../../lib/projections/models/teamLayer.json";
 import playerLayerJson from "../../../../lib/projections/models/playerLayer.json";
+import contextHistoryJson from "../../../../lib/projections/models/contextHistory.json";
+import weatherClimateJson from "../../../../lib/projections/models/weatherClimate.json";
 
 const log = logger("cron/projection-model");
 
@@ -64,13 +73,15 @@ const MODEL_ROUTINE_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as 
 
 const TEAM_MODEL = teamLayerJson as unknown as TeamLayerModel;
 const PLAYER_MODEL = playerLayerJson as unknown as PlayerLayerModel;
+const CONTEXT_HISTORY = contextHistoryJson as unknown as ContextHistory;
+const WEATHER_CLIMATE = weatherClimateJson as unknown as WeatherClimate;
 const MODEL_INFO = {
-  team: { builtAt: TEAM_MODEL.builtAt, trainedOn: TEAM_MODEL.trainedOn },
+  team: { builtAt: TEAM_MODEL.builtAt, trainedOn: TEAM_MODEL.trainedOn, context: TEAM_MODEL.context?.groups ?? [] },
   player: { builtAt: PLAYER_MODEL.builtAt, trainedOn: PLAYER_MODEL.trainedOn, shareFit: Object.keys(PLAYER_MODEL.shareFit ?? {}), defense: !!PLAYER_MODEL.defense },
 };
 
 type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
-type Prepared = { inputs: LoadedModelInputs; ctx: ModelContext };
+type Prepared = { inputs: LoadedModelInputs; ctx: ModelContext; context: LoadedContext["notes"] };
 
 /** Runs one step; a failure is logged and reported, and the run goes on. */
 async function step<T>(summary: Record<string, unknown>, name: string, fn: () => Promise<T>): Promise<T | null> {
@@ -150,7 +161,7 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
   const plan = planSnapshotRun(Date.now(), schedule, new Set((labelRows ?? []).map((r) => r.label as string)), MODEL_ROUTINE_DAYS);
   if (!plan.label || !plan.kind) return { week, plan };
 
-  const [{ inputs, ctx }, directory, report, shadows] = await Promise.all([
+  const [{ inputs, ctx: base, context: contextNotes }, directory, report, shadows] = await Promise.all([
     context(), fetchSleeperPlayers(), loadInjuryReport(db, season, week),
     // A failed read of the calls never stops the save: the model's own lines don't need them.
     loadShadowCalls(db, season, week).catch((err): LoadedShadowCalls & { error: string } => {
@@ -167,7 +178,9 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
   const games = inputs.games
     .filter((g) => g.season === season && g.week === week && ahead(g.home_team) && ahead(g.away_team))
     .map((g) => ({ gameId: g.game_id, home: g.home_team, away: g.away_team }));
-  const live = liveTeamGames(ctx, { week, games, directory, report });
+  const live = liveTeamGames(base, { week, games, directory, report });
+  // The team layer again with the QB who suits up (a backup's own profile when the starter is out).
+  const { ctx, changed: qbStarters } = withLiveStarters(base, live.toProject);
   const projection = projectWeek(ctx, live.toProject, { reasons: true, shadows: shadows.calls });
 
   // A slow run never saves a line for a game that has kicked off. ESPN's kickoff (flexed games included).
@@ -186,6 +199,8 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
     ruledOut: live.ruledOut.map((r) => ({ ...r, name: nameOf(r.id), sleeperId: ctx.sleeperOf.get(r.id) ?? null })),
     added: live.added.map((a) => ({ ...a, name: nameOf(a.id) })),
     defense: !!ctx.defense,
+    context: { groups: TEAM_MODEL.context?.groups ?? [], ...contextNotes },
+    qbStarters: qbStarters.map((c) => ({ ...c, fromName: c.from ? nameOf(c.from) : null, toName: nameOf(c.to) })),
     shadowCalls: shadows.missingTable ? "migration 114 not applied" : [...shadows.calls.values()].map((c) => ({
       receiver: c.receiver, name: nameOf(c.receiver), defense: c.defense, corner: c.name, cornerId: c.cornerId,
       tilt: { tgt: Math.round(c.profile.tgt * 1000) / 1000, ypt: Math.round(c.profile.ypt * 1000) / 1000, catch: Math.round(c.profile.catch * 1000) / 1000 },
@@ -336,7 +351,10 @@ export async function GET(req: NextRequest): Promise<Response> {
 
   // The model's inputs are read once, and only by a step that needs them.
   let prepared: Promise<Prepared> | null = null;
-  const context = () => (prepared ??= loadModelInputs(supabase, season).then((inputs) => ({ inputs, ctx: prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs) })));
+  const context = () => (prepared ??= loadModelInputs(supabase, season).then(async (inputs) => {
+    const loaded = await loadContextSources(supabase, inputs, CONTEXT_HISTORY, WEATHER_CLIMATE, Date.now());
+    return { inputs, ctx: prepareModel(TEAM_MODEL, PLAYER_MODEL, { ...inputs, context: loaded.sources }), context: loaded.notes };
+  }));
 
   const state = await fetchSleeperState();
   if (state?.season_type === "regular" && Number(state.season) === season && state.week) {

@@ -16,13 +16,16 @@
 //                   (Sleeper Out / IR / Doubtful / PUP / Suspended, or Out /
 //                   Doubtful on the week's injury report); one QB per team,
 //                   the starter (the chart's next QB when he's out)
+// withLiveStarters  the team layer again with the QB who suits up as each
+//                   offense's starter (stage 8: a backup's own profile)
 // projectWeek       the stat lines: + Vegas where a line is posted, the model
 //                   alone otherwise (checkpoint 1, 11/30); the alone line is
 //                   kept next to a Vegas one; the opposing defense's tilts by
 //                   alignment (stage 7, defenseLayer.ts) in both; the
 //                   user's CB shadow calls (shadow.ts) as a second line on
 //                   the WRs they cover, never in the model's own; the
-//                   reasons when asked
+//                   reasons when asked (stage 8: the weather, the starting
+//                   QB's profile and the play-caller, with what each adds)
 // retroTeamGames    a played week the way the backtest projects it: who
 //                   played suits up, from the games before it only
 // ============================================================
@@ -39,6 +42,10 @@ import {
   type TeamHistoryIndex, type TeamVolume,
 } from "./playerLayer";
 import { projectTeamGames, type TeamLayerModel, type TeamProjection } from "./teamLayer";
+import { buildTeamContexts, type ContextSources } from "./contextRun";
+import { PLAY_CALLER_SEED } from "./playCallers";
+import { effectText, type ContextGroup, type TeamGameContext } from "./teamContext";
+import { weatherLine, type GameWeatherInput } from "./weather";
 
 // ── Inputs ───────────────────────────────────────────────────
 
@@ -55,6 +62,9 @@ export interface ModelInputs {
   pff: PffRoleIndex;
   /** nfl_player_ids: Sleeper ids and names for players with no games yet (a chart-only player). */
   ids: readonly { gsis_id: string; sleeper_id: string | null }[];
+  /** Stage 8: the team layer's context sources (weather per game, play-callers, older seasons' sums). Absent = no
+   *  weather, the built-in play-caller table, no older history. */
+  context?: ContextSources;
 }
 
 /** A Sleeper directory entry (the fields the run reads). */
@@ -81,6 +91,29 @@ export interface ModelContext {
   team: { alone: Map<string, TeamProjection>; vegas: Map<string, TeamProjection> };
   /** Every defense's games this season and last (defenseLayer.ts), when the model has a defense layer. */
   defense: { index: Map<string, DefenseGame[]>; opponentOf: (gameId: string, team: string) => string | null } | null;
+  /** Stage 8: every team-game's context (weather, starting QB, play-caller), when the team layer reads one. */
+  teamContexts: Map<string, TeamGameContext> | null;
+  /** The inputs (withLiveStarters projects the team layer again from them). */
+  inputs: ModelInputs;
+}
+
+const contextSources = (inputs: ModelInputs): ContextSources =>
+  inputs.context ?? { history: null, callerRows: PLAY_CALLER_SEED, weather: new Map() };
+
+/** The team layer for this season's games: contexts (when the model reads them), alone and + Vegas. */
+function teamLayerFor(teamModel: TeamLayerModel, inputs: ModelInputs, games: readonly GameRow[]) {
+  const contexts = teamModel.context?.groups.length
+    ? buildTeamContexts(teamModel.context, games, inputs.teamRows, inputs.rows, contextSources(inputs))
+    : null;
+  const inSeason = (g: { season: number }) => g.season === inputs.season;
+  const keyed = (list: TeamProjection[]) => new Map(list.map((p) => [teamGameKey(p.gameId, p.team), p]));
+  return {
+    contexts,
+    team: {
+      alone: keyed(projectTeamGames(teamModel, games, inputs.teamRows, inSeason, false, contexts)),
+      vegas: keyed(projectTeamGames(teamModel, games, inputs.teamRows, inSeason, true, contexts)),
+    },
+  };
 }
 
 export function prepareModel(teamModel: TeamLayerModel, model: PlayerLayerModel, inputs: ModelInputs): ModelContext {
@@ -96,8 +129,6 @@ export function prepareModel(teamModel: TeamLayerModel, model: PlayerLayerModel,
     nflversePos.set(g.gsis_id, g.position);
   }
   for (const c of inputs.charts) for (const e of c.chart) if (e.gsis && e.name && !nameOf.has(e.gsis)) nameOf.set(e.gsis, e.name);
-  const inSeason = (g: { season: number }) => g.season === season;
-  const keyed = (list: TeamProjection[]) => new Map(list.map((p) => [teamGameKey(p.gameId, p.team), p]));
   // The defenses' games: every offense team-game this season and last, its players' real numbers vs the model's
   // estimates before the game (last season's early games read fewer earlier games than the backtest did: Supabase
   // holds two seasons).
@@ -105,15 +136,38 @@ export function prepareModel(teamModel: TeamLayerModel, model: PlayerLayerModel,
   const defense = model.defense
     ? { index: defenseIndex(defenseGamesFor(model, obs, opponentOf, (o) => o.season >= season - 1, inputs.pff.coverage)), opponentOf }
     : null;
+  const { contexts, team } = teamLayerFor(teamModel, inputs, inputs.games);
   return {
     defense,
     season, teamModel, model, games: inputs.games, obs, index: teamHistoryIndex(obs),
     tiers: depthTierIndex(inputs.charts), starters: startingQbs(inputs.games), sleeperOf, nameOf, nflversePos,
-    team: {
-      alone: keyed(projectTeamGames(teamModel, inputs.games, inputs.teamRows, inSeason, false)),
-      vegas: keyed(projectTeamGames(teamModel, inputs.games, inputs.teamRows, inSeason, true)),
-    },
+    team, teamContexts: contexts, inputs,
   };
+}
+
+/**
+ * The team layer with the QB who suits up as each offense's starter (liveTeamGames: a backup when the starter is
+ * ruled out) where nflverse lists another (or none, beyond this week): his own profile and the new-QB flag.
+ * Unchanged when every starter matches.
+ */
+export function withLiveStarters(ctx: ModelContext, toProject: readonly TeamGameToProject[]): { ctx: ModelContext; changed: { gameId: string; team: string; from: string | null; to: string }[] } {
+  const starterOf = new Map(toProject.map((g) => [teamGameKey(g.gameId, g.team), g.players.find((p) => p.pos === "QB" && p.tier === 1)?.id ?? null]));
+  const changed: { gameId: string; team: string; from: string | null; to: string }[] = [];
+  const games = ctx.games.map((g) => {
+    let out = g;
+    for (const side of ["home", "away"] as const) {
+      const team = side === "home" ? g.home_team : g.away_team;
+      const starter = starterOf.get(teamGameKey(g.game_id, team));
+      const listed = side === "home" ? g.home_qb_gsis : g.away_qb_gsis;
+      if (!starter || starter === listed) continue;
+      out = side === "home" ? { ...out, home_qb_gsis: starter } : { ...out, away_qb_gsis: starter };
+      changed.push({ gameId: g.game_id, team, from: listed, to: starter });
+    }
+    return out;
+  });
+  if (changed.length === 0) return { ctx, changed };
+  const { contexts, team } = teamLayerFor(ctx.teamModel, ctx.inputs, games);
+  return { ctx: { ...ctx, games, team, teamContexts: contexts }, changed };
 }
 
 // ── Who suits up ─────────────────────────────────────────────
@@ -314,6 +368,37 @@ export interface TeamRunSummary {
   vegas: boolean;
   values: Record<string, number>;
   alone: Record<string, number> | null;
+  /** Stage 8: the game's weather, the starting QB and play-caller the team layer read, and what each group added. */
+  context?: {
+    weather: GameWeatherInput | null;
+    qb: string | null;
+    caller: string | null;
+    callerNew: number;
+    effects: Partial<Record<ContextGroup, Record<string, number>>>;
+  };
+}
+
+/** The team's context lines for the reasons (every player of the team-game gets them). */
+export function contextLines(ctx: ModelContext, gameId: string, team: string, vegas: boolean): string[] {
+  const key = teamGameKey(gameId, team);
+  const c = ctx.teamContexts?.get(key);
+  const effects = (vegas ? ctx.team.vegas : ctx.team.alone).get(key)?.effects;
+  if (!c || !effects) return [];
+  const lines: string[] = [];
+  if (c.weather) {
+    const t = effectText(effects.weather);
+    lines.push(`${weatherLine(c.weather)}${t ? ` → the offense: ${t}` : ""}`);
+  }
+  const qb = effectText(effects.qb);
+  if (c.qb && qb) {
+    const name = c.qbId ? ctx.nameOf.get(c.qbId) ?? "the starter" : "the starter";
+    lines.push(`Starting QB ${name}'s own passing (${c.qb.epa >= 0 ? "+" : "−"}${Math.abs(c.qb.epa).toFixed(2)} EPA a dropback, shrunk by his experience) → the offense: ${qb}`);
+  }
+  const caller = effectText(effects.caller);
+  if (c.callerName && caller) {
+    lines.push(`Play-caller ${c.callerName}${c.callerNew >= 0.5 ? ", new to the team," : ""}: his tendencies → the offense: ${caller}`);
+  }
+  return lines;
 }
 
 /** Stat values to 3 decimals, zeros dropped (the rows are stored). */
@@ -401,6 +486,7 @@ export function projectWeek(
           model: ctx.model, projection: p, history: ctx.obs.get(p.id), volume, volumeLabel: vegas ? "model + Vegas" : "model alone",
           missing, nameOf: (id) => ctx.nameOf.get(id) ?? null,
         });
+        reasons.push(...contextLines(ctx, p.gameId, p.team, vegas));
         const tilts = defense?.tiltsFor(p.gameId, p.team, p.season, p.week) ?? null;
         if (tilts && p.defense) reasons.push(...defenseLines(ctx, tilts, p, null));
         const c = called.get(`${key}|${p.id}`);
@@ -429,9 +515,17 @@ export function projectWeek(
     const vegas = usesVegas(g.gameId, g.team);
     const pick = (vegas ? ctx.team.vegas.get(key) : ctx.team.alone.get(key))?.values ?? {};
     const round = (v: Record<string, number>) => Object.fromEntries(Object.entries(v).map(([k, x]) => [k, round2(x)]));
+    const c = ctx.teamContexts?.get(key);
+    const effects = (vegas ? ctx.team.vegas : ctx.team.alone).get(key)?.effects;
     return {
       team: g.team, opponent: opponentOf(g.gameId, g.team) ?? "", gameId: g.gameId, kickoffAt: gameOf.get(g.gameId)?.kickoff_at ?? null,
       vegas, values: round(pick), alone: vegas ? round(ctx.team.alone.get(key)?.values ?? {}) : null,
+      ...(c && effects ? {
+        context: {
+          weather: c.weather, qb: c.qbId, caller: c.callerName, callerNew: round2(c.callerNew),
+          effects: Object.fromEntries(Object.entries(effects).map(([grp, e]) => [grp, round(e ?? {})])),
+        },
+      } : {}),
     };
   });
   return { players, teams };

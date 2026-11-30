@@ -7,6 +7,7 @@ import {
   teamFeatureNames, teamFeatures, teamGames, vegasView, type TeamLayerModel,
 } from "@/lib/projections/teamLayer";
 import type { LinearModel } from "@/lib/projections/linearModel";
+import { DEFAULT_CONTEXT, type TeamGameContext } from "@/lib/projections/teamContext";
 
 const game = (over: Partial<GameRow> & Pick<GameRow, "game_id" | "season" | "week" | "home_team" | "away_team">): GameRow => ({
   kickoff_at: "2025-09-07T17:00:00.000Z", away_score: null, home_score: null, neutral_site: false, away_rest: 7, home_rest: 7,
@@ -128,13 +129,48 @@ describe("projectTeamGames", () => {
   });
 });
 
+describe("projectTeamGames with a context (stage 8)", () => {
+  const names = teamFeatureNames("alone", ["weather", "qb"]);
+  const lm = (beta: Record<string, number>, intercept: number): LinearModel => ({
+    features: names, means: names.map(() => 0), sds: names.map((n) => (n in beta ? 1 : 0)), beta: names.map((n) => beta[n] ?? 0), intercept, lambda: 1, n: 1,
+  });
+  const model: TeamLayerModel = {
+    builtAt: "", trainedOn: [2025],
+    targets: {
+      pass_yd: {
+        params: { alone: { halfLife: 4, carry: 1, prior: 2 }, vegas: { halfLife: 4, carry: 1, prior: 2 } },
+        models: { alone: lm({ wx_wind: -2, qb_epa_gap: 100 }, 230), vegas: lm({}, 0) },
+        vegasOffset: false,
+      },
+    },
+    context: { ...DEFAULT_CONTEXT, groups: ["weather", "qb"], qbPrior: { epa: 0, sack: 0.07, int: 0.03, ay: 8, scr: 0.05, td: 0.04 } },
+  };
+  const g = game({ game_id: "w", season: 2025, week: 5, home_team: "BUF", away_team: "NYJ", spread_line: null, total_line: null });
+  const windy = { source: "forecast" as const, features: [26, 11, 0, 0, 0], temp_f: 45, wind_mph: 26, precip_in: 0, snow_in: 0, precip_prob: null, odds: null };
+  const contexts = new Map<string, TeamGameContext>([["w|BUF", {
+    weather: windy, qb: { epa: -0.2, sack: 0.07, int: 0.03, ay: 8, scr: 0.05, td: 0.04, exp: 1 }, qbId: "Q", caller: null, callerName: null, callerNew: 0, hcNew: 0,
+  }]]);
+
+  it("reads the game's weather and the QB gap, and says what each group added", () => {
+    const out = projectTeamGames(model, [g], [], (t) => t.team === "BUF", false, contexts);
+    const buf = out[0];
+    // The prior rating's EPA per dropback is 0 (no rows), so the QB gap is −0.2.
+    expect(buf.values.pass_yd).toBeCloseTo(230 - 2 * 26 - 20, 6);
+    expect(buf.effects!.weather!.pass_yd).toBeCloseTo(-2 * (26 - 6), 6); // vs a calm day
+    expect(buf.effects!.qb!.pass_yd).toBeCloseTo(-20, 6);
+    // No context for NYJ: no weather, an unknown QB.
+    expect(projectTeamGames(model, [g], [], (t) => t.team === "NYJ", false, contexts)[0].values.pass_yd).toBeCloseTo(230, 6);
+  });
+});
+
 describe("the shipped model", () => {
   it("has both variants for every target, built on today's feature list", () => {
     const shipped = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../lib/projections/models/teamLayer.json"), "utf8")) as TeamLayerModel;
     expect(Object.keys(shipped.targets).sort()).toEqual(TEAM_TARGETS.map((t) => t.key).sort());
+    const groups = shipped.context?.groups ?? [];
     for (const [key, t] of Object.entries(shipped.targets)) {
-      expect(t.models.alone.features).toEqual(teamFeatureNames("alone"));
-      expect(t.models.vegas.features).toEqual(teamFeatureNames("vegas"));
+      expect(t.models.alone.features).toEqual(teamFeatureNames("alone", groups));
+      expect(t.models.vegas.features).toEqual(teamFeatureNames("vegas", groups));
       expect(t.vegasOffset).toBe(key === "points");
     }
   });

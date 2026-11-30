@@ -6,14 +6,18 @@
 // ============================================================
 // Every target's rating weights (GRID) and ridge λ (LAMBDAS) are chosen by
 // fitting on the train seasons minus the last and scoring on the last, then
-// refit on all the train seasons.
+// refit on all the train seasons. Stage 8: `prepare` takes the context
+// (contextData.ts offlineContext) and the groups to read from it; none = the
+// stage-4 features.
 // ============================================================
 
 import { fitDesign, makeDesign, predictLinear, type Design, type LinearModel } from "../../lib/projections/linearModel";
 import {
   leagueMeans, ratingsBeforeGames, TEAM_TARGETS, teamFeatureNames, teamFeatures, teamGames, vegasView,
-  type RatingParams, type TeamGame, type TeamLayerModel, type TeamTargetModel, type TeamVariant,
+  type RatingParams, type TeamContextInput, type TeamGame, type TeamLayerModel, type TeamTargetModel, type TeamVariant,
 } from "../../lib/projections/teamLayer";
+import type { ContextGroup, ContextParams } from "../../lib/projections/teamContext";
+import type { OfflineContext } from "./contextData";
 import { loadGames, loadTeamGames } from "./history";
 
 export const GRID: RatingParams[] = [];
@@ -30,31 +34,36 @@ export interface Prepared {
   X: Record<TeamVariant, (number[] | null)[]>[];
   /** [target index] → each played team-game's outcome. */
   y: number[][];
+  /** The context groups the features read ([] = the stage-4 features), and the context's parameters. */
+  groups: ContextGroup[];
+  contextParams: ContextParams | null;
 }
 
-export function prepare(seasons: number[]): Prepared {
+/** `context` + `groups`: the stage-8 context features for those groups (none without a context). */
+export function prepare(seasons: number[], context: OfflineContext | null = null, groups: readonly ContextGroup[] = context?.params.groups ?? []): Prepared {
   const games = seasons.flatMap(loadGames);
   const rows = seasons.flatMap(loadTeamGames);
   const tgs = teamGames(games, rows);
   const means = leagueMeans(rows);
   const played = tgs.filter((g) => g.row && g.oppRow);
+  const ctx: TeamContextInput | null = context && groups.length ? { byGame: context.byGame, groups, qbPrior: context.params.qbPrior } : null;
   const X = GRID.map((p) => {
     const ratings = ratingsBeforeGames(tgs, means, p);
-    return { alone: played.map((g) => teamFeatures(g, ratings, "alone")), vegas: played.map((g) => teamFeatures(g, ratings, "vegas")) };
+    return { alone: played.map((g) => teamFeatures(g, ratings, "alone", ctx)), vegas: played.map((g) => teamFeatures(g, ratings, "vegas", ctx)) };
   });
   const y = TEAM_TARGETS.map((t) => played.map((g) => t.get(g.row!)));
   const start = TEAM_TARGETS.map((t) => played.map((g) => {
     const v = vegasView(g);
     return t.vegasOffset && v ? t.vegasOffset(v) : 0;
   }));
-  return { tgs, played, X, y, start };
+  return { tgs, played, X, y, start, groups: ctx ? [...groups] : [], contextParams: ctx && context ? { ...context.params, groups: [...groups] } : null };
 }
 
 export interface Choice { grid: number; lambda: number }
 
 function designFor(P: Prepared, seasons: ReadonlySet<number>, grid: number, variant: TeamVariant): { design: Design; idx: number[] } {
   const idx = P.played.map((_, i) => i).filter((i) => seasons.has(P.played[i].season) && P.X[grid][variant][i]);
-  return { design: makeDesign(teamFeatureNames(variant), idx.map((i) => P.X[grid][variant][i]!)), idx };
+  return { design: makeDesign(teamFeatureNames(variant, P.groups), idx.map((i) => P.X[grid][variant][i]!)), idx };
 }
 
 /** The value a variant fits: the outcome, or for "+ Vegas" with a Vegas start, the outcome minus the start. */
@@ -99,7 +108,7 @@ export const chooseBoth = (P: Prepared, train: number[]): Record<TeamVariant, Ch
 /** The team layer as it ships (lib/projections/teamLayer.ts TeamLayerModel), fit on `train`. */
 export function buildTeamLayerModel(P: Prepared, train: number[], choices: Record<TeamVariant, Choice[]> = chooseBoth(P, train)): TeamLayerModel {
   const models = { alone: fitAll(P, train, "alone", choices.alone), vegas: fitAll(P, train, "vegas", choices.vegas) };
-  const out: TeamLayerModel = { builtAt: new Date().toISOString(), trainedOn: [...train], targets: {} };
+  const out: TeamLayerModel = { builtAt: new Date().toISOString(), trainedOn: [...train], targets: {}, ...(P.contextParams ? { context: P.contextParams } : {}) };
   TEAM_TARGETS.forEach((t, ti) => {
     const tm: TeamTargetModel = {
       params: { alone: GRID[choices.alone[ti].grid], vegas: GRID[choices.vegas[ti].grid] },

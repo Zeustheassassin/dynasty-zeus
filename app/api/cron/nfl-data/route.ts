@@ -9,7 +9,12 @@
 //      injury reports (with the practice log), depth charts. The current
 //      season every time; the previous season once, while its tables are
 //      empty.
-//   2. PFF (every run, with the time left): each game's nine reports 36 h
+//   2. weather (every run; stage 8, migration 115): Open-Meteo's forecast
+//      for this season's games ≤ 8 days out whose weather reaches the field
+//      (every 3 h, hourly in the last 12 h; one request for all stadiums),
+//      and the archive for games played without one (a few stadiums a run).
+//      Skipped with a note until migration 115 is applied.
+//   3. PFF (every run, with the time left): each game's nine reports 36 h
 //      after kickoff and once more 5 days after, newest first, previous
 //      season included, leaving 40 reads a minute for the app's own PFF use.
 // Builders: lib/nflverse/ingest.ts (shared with the offline history script).
@@ -29,6 +34,11 @@ import {
   isFinalPffRead, matchPffGame, PFF_FIRST_READ_AFTER_MS, pffGamesDue, type PffGameState,
 } from "../../../../lib/pff/nflGameRows";
 import { easternClock } from "../../../../lib/projections/sourceRows";
+import { NFL_STADIUMS } from "../../../../lib/weather/nflStadiums";
+import { fetchArchive, fetchForecast } from "../../../../lib/weather/openMeteo";
+import {
+  archiveDue, dateSpan, forecastDue, weatherRow, weatherStadium, type GameWeatherRow, type SavedWeather, type WeatherGame,
+} from "../../../../lib/projections/weatherRows";
 import { PBP_COLUMNS, pbpGameAggregates } from "../../../../lib/nflverse/pbp";
 import {
   gamesFromTable, injuriesFromTable, playerIdsFromRosters, playerWeeksFromTable, snapCountsFromTable, teamWeeksFromTable,
@@ -48,6 +58,8 @@ const RUN_BUDGET_MS = 200_000;
 const UPSERT_BATCH = 500;
 /** PFF week lists read per run (one read each). */
 const PFF_WEEKS_PER_RUN = 6;
+/** Stadiums whose played games get archive weather per run (one request each). */
+const ARCHIVE_STADIUMS_PER_RUN = 8;
 
 type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
 
@@ -154,7 +166,58 @@ async function runNflverse(supabase: Admin, now: number, current: number, previo
   }
 }
 
-// ── Part 2: PFF ──────────────────────────────────────────────
+// ── Part 2: weather ──────────────────────────────────────────
+
+async function runWeather(supabase: Admin, season: number): Promise<Record<string, unknown>> {
+  const { data: saved, error } = await supabase.from("nfl_game_weather").select("game_id, source, fetched_at").eq("season", season);
+  if (error) {
+    if (/nfl_game_weather|does not exist|schema cache/i.test(error.message)) return { skipped: "migration 115 not applied" };
+    throw new Error(`nfl_game_weather read failed: ${error.message}`);
+  }
+  const games = await selectAll<WeatherGame>((from, to) =>
+    supabase.from("nfl_games").select("game_id, season, week, kickoff_at, stadium_id, roof").eq("season", season).order("game_id").range(from, to));
+  const now = Date.now();
+  const fetchedAt = new Date(now).toISOString();
+  const rows: GameWeatherRow[] = [];
+  const out: Record<string, unknown> = {};
+
+  // Forecasts: one request, every due game's stadium.
+  const due = forecastDue(games, (saved ?? []) as SavedWeather[], now);
+  const span = dateSpan(due);
+  if (due.length && span) {
+    const stadiums = [...new Set(due.map((g) => weatherStadium(g)!))];
+    const series = await fetchForecast(stadiums.map((id) => ({ latitude: NFL_STADIUMS[id].lat, longitude: NFL_STADIUMS[id].lon })), span.start, span.end);
+    const byStadium = new Map(stadiums.map((id, i) => [id, series[i]]));
+    for (const g of due) {
+      const r = weatherRow(g, "forecast", byStadium.get(weatherStadium(g)!) ?? { time: [] }, fetchedAt);
+      if (r) rows.push(r);
+    }
+  }
+  out.forecast = { due: due.length, saved: rows.length };
+
+  // The archive: games played without a forecast, a few stadiums a run.
+  const old = archiveDue(games, (saved ?? []) as SavedWeather[], now);
+  const byStadium = new Map<string, WeatherGame[]>();
+  for (const g of old) {
+    const id = weatherStadium(g)!;
+    (byStadium.get(id) ?? byStadium.set(id, []).get(id)!).push(g);
+  }
+  let archived = 0;
+  for (const [id, list] of [...byStadium].slice(0, ARCHIVE_STADIUMS_PER_RUN)) {
+    const s = dateSpan(list);
+    if (!s) continue;
+    const [hourly] = await fetchArchive([{ latitude: NFL_STADIUMS[id].lat, longitude: NFL_STADIUMS[id].lon }], s.start, s.end);
+    for (const g of list) {
+      const r = weatherRow(g, "archive", hourly ?? { time: [] }, fetchedAt);
+      if (r) { rows.push(r); archived++; }
+    }
+  }
+  out.archive = { due: old.length, saved: archived, stadiumsLeft: Math.max(0, byStadium.size - ARCHIVE_STADIUMS_PER_RUN) };
+  out.rows = await upsertAll(supabase, "nfl_game_weather", rows, "game_id", null);
+  return out;
+}
+
+// ── Part 3: PFF ──────────────────────────────────────────────
 
 interface GameDbRow { game_id: string; season: number; week: number; kickoff_at: string | null; away_team: string; home_team: string; pff_game_id: number | null }
 interface PffGameDbRow { pff_game_id: number; season: number; week: number; kickoff_at: string | null; fetched_at: string | null; final: boolean }
@@ -259,6 +322,7 @@ export async function GET(req: NextRequest): Promise<Response> {
       return part;
     });
   }
+  await step(summary, "weather", () => runWeather(supabase, current));
   await step(summary, "pff", () => runPff(supabase, started, [current, previous]));
 
   return NextResponse.json({ ok: true, ms: Date.now() - started, ...summary });

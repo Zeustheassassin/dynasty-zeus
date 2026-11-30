@@ -13,6 +13,10 @@
 //              hooks/useShadowCalls.ts, migration 114).
 //   Accuracy   the report card over the graded weeks (live weeks = saved
 //              before the games; season so far = the retro model).
+//   Play-callers  who calls each offense's plays this season, for the user
+//              to check and correct (stage 8, hooks/usePlayCallers.ts,
+//              migration 115); under Players, each offense's weather,
+//              starting QB and play-caller as the model read them.
 // Data: hooks/useProjectionsHub.ts (migrations 111–113, written by the
 // projection-snapshots and projection-model crons).
 // ============================================================
@@ -24,6 +28,8 @@ import { hubSeason, useProjectionsHub, weekFinished } from "../hooks/useProjecti
 import { useShadowCalls } from "../hooks/useShadowCalls";
 import PlayersTable from "./projectionsHub/PlayersTable";
 import AccuracyPanel from "./projectionsHub/AccuracyPanel";
+import PlayCallersPanel from "./projectionsHub/PlayCallersPanel";
+import GameContextList from "./projectionsHub/GameContextList";
 
 interface ProjectionsHubProps {
   leagues: SleeperLeague[];
@@ -42,7 +48,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
   const shadowCalls = useShadowCalls(season, week);
   const shadows = useMemo(() => ({ calls: shadowCalls.calls, missing: shadowCalls.missing, cornersFor: shadowCalls.cornersFor, save: shadowCalls.save, clear: shadowCalls.clear }),
     [shadowCalls.calls, shadowCalls.missing, shadowCalls.cornersFor, shadowCalls.save, shadowCalls.clear]);
-  const [tab, setTab] = useState<"PLAYERS" | "ACCURACY">("PLAYERS");
+  const [tab, setTab] = useState<"PLAYERS" | "ACCURACY" | "CALLERS">("PLAYERS");
   const [scoringId, setScoringId] = useState("default");
   const [showOut, setShowOut] = useState(false);
 
@@ -101,7 +107,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
           {leagues.map((l) => <option key={l.league_id} value={l.league_id}>{l.name}</option>)}
         </select>
         <div className="flex rounded-lg overflow-hidden border border-slate-700 ml-auto" role="tablist">
-          {([["PLAYERS", "Players"], ["ACCURACY", "Accuracy"]] as const).map(([id, text]) => (
+          {([["PLAYERS", "Players"], ["ACCURACY", "Accuracy"], ["CALLERS", "Play-callers"]] as const).map(([id, text]) => (
             <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
               className={`px-3 py-1 text-sm ${tab === id ? "bg-slate-700 text-white" : "bg-slate-900 text-slate-400 hover:text-white"}`}>{text}</button>
           ))}
@@ -134,6 +140,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
               <PlayersTable data={weekData} scoring={scoring} myPlayers={myPlayers} onOpenPlayer={onOpenPlayer} loadReasons={loadReasons} shadows={shadows} />
             </div>
           )}
+          {weekData?.mode === "ahead" && run && <GameContextList run={run} />}
           {weekData?.mode === "ahead" && ruledOut.length > 0 && (
             <div className="rounded-xl border border-slate-800 bg-slate-900/40">
               <button onClick={() => setShowOut((v) => !v)} aria-expanded={showOut} className="w-full text-left px-3 py-2 text-xs text-slate-300">
@@ -150,6 +157,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
       )}
 
       {tab === "ACCURACY" && index && <AccuracyPanel season={season} grades={index.grades} week={week} />}
+      {tab === "CALLERS" && <PlayCallersPanel season={season} week={week} />}
     </div>
   );
 }
