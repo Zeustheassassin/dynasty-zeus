@@ -10,13 +10,20 @@ import type { DepthChartRow, GameRow, PlayerGameRow, TeamGameRow } from "@/lib/n
 import { pffRoleIndex } from "@/lib/projections/pffRoles";
 
 const COLUMNS: Record<string, Set<string>> = {};
-for (const file of ["111_projection_snapshots.sql", "112_nfl_model_data.sql", "113_projection_model.sql"]) {
+for (const file of ["111_projection_snapshots.sql", "112_nfl_model_data.sql", "113_projection_model.sql", "114_projection_shadow_calls.sql", "116_projection_availability.sql"]) {
   const sql = fs.readFileSync(path.resolve(__dirname, "../../../../supabase/migrations", file), "utf8");
   for (const m of sql.matchAll(/CREATE TABLE IF NOT EXISTS public\.(\w+) \(([\s\S]*?)\r?\n\);/g)) {
     COLUMNS[m[1]] = new Set(m[2].split(/\r?\n/).map((l) => l.trim().split(/\s+/)[0]).filter((c) => c && /^[a-z_]+$/.test(c)));
   }
+  for (const m of sql.matchAll(/ALTER TABLE public\.(\w+) ADD COLUMN IF NOT EXISTS (\w+)/g)) COLUMNS[m[1]]?.add(m[2]);
 }
 const unknownColumn = (table: string, row: Record<string, unknown>) => Object.keys(row).find((k) => !COLUMNS[table]?.has(k));
+/** A select of a column the migrations don't have fails, as PostgREST does (tables the migrations don't define pass). */
+const unknownSelected = (table: string, cols: string | undefined) =>
+  COLUMNS[table] && cols ? cols.split(",").map((c) => c.trim()).find((c) => c && c !== "*" && !COLUMNS[table].has(c)) : undefined;
+/** Migration 116's columns, set aside to run the cron as if it isn't applied. */
+const without116 = () => { for (const c of ["p_play", "availability"]) COLUMNS.projection_model_rows.delete(c); };
+const with116 = () => { for (const c of ["p_play", "availability"]) COLUMNS.projection_model_rows.add(c); };
 
 const SECRET = "cron-secret";
 const S = 2026;
@@ -69,6 +76,8 @@ const h = vi.hoisted(() => ({
   fetchSleeperPlayers: vi.fn(),
   loadModelInputs: vi.fn(),
   loadInjuryReport: vi.fn(),
+  loadEspnIds: vi.fn(async () => new Map([["4001", "KC-WR2"]])),
+  fetchEspnInjuryFeed: vi.fn(async (): Promise<unknown> => null),
   // Stage 8: no saved weather or play-caller rows.
   loadContextSources: vi.fn(async () => ({
     sources: { history: null, callerRows: [], weather: new Map() },
@@ -77,8 +86,11 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/server/projectionSources", () => ({
   fetchSleeperState: h.fetchSleeperState, fetchWeekSchedule: h.fetchWeekSchedule, fetchSleeperPlayers: h.fetchSleeperPlayers,
+  fetchEspnInjuryFeed: h.fetchEspnInjuryFeed,
 }));
-vi.mock("@/lib/server/modelInputs", () => ({ loadModelInputs: h.loadModelInputs, loadInjuryReport: h.loadInjuryReport, loadContextSources: h.loadContextSources }));
+vi.mock("@/lib/server/modelInputs", () => ({
+  loadModelInputs: h.loadModelInputs, loadInjuryReport: h.loadInjuryReport, loadContextSources: h.loadContextSources, loadEspnIds: h.loadEspnIds,
+}));
 
 // ── In-memory Supabase ───────────────────────────────────────
 
@@ -93,8 +105,11 @@ function builder(table: string) {
   let sort: { col: string; asc: boolean } | null = null;
   let window: [number, number] | null = null;
   let cap: number | null = null;
+  let selected: string | undefined;
   const run = () => {
     if (failTable === table) return { data: null, count: null, error: { message: `relation "public.${table}" does not exist` } };
+    const badSelect = unknownSelected(table, selected);
+    if (badSelect) return { data: null, count: null, error: { message: `column ${table}.${badSelect} does not exist` } };
     let rows = (db[table] ?? []).filter((r) => filters.every((f) => f(r)));
     if (sort) {
       const { col, asc } = sort;
@@ -127,7 +142,7 @@ function builder(table: string) {
     return { data: out.map((r) => ({ id: r.id })), error: null };
   };
   const b: Record<string, unknown> = {
-    select: (_cols?: string, opts?: { head?: boolean }) => { if (opts?.head) head = true; return b; },
+    select: (cols?: string, opts?: { head?: boolean }) => { selected = cols; if (opts?.head) head = true; return b; },
     eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return b; },
     in: (c: string, vs: unknown[]) => { filters.push((r) => vs.includes(r[c])); return b; },
     not: (c: string) => { filters.push((r) => r[c] != null); return b; },
@@ -190,7 +205,9 @@ beforeEach(() => {
   h.loadModelInputs.mockImplementation(async () => ({
     season: S, rows: PLAYER_ROWS, games: GAMES, teamRows: TEAM_ROWS, charts: CHARTS, pff: pffRoleIndex([]), ids: [], pffGames: [], ms: 5,
   }));
-  h.loadInjuryReport.mockResolvedValue(new Map([["LV-TE", "Out"]]));
+  h.loadInjuryReport.mockImplementation(async (_db: unknown, _s: number, week: number) => (week === 3 ? new Map([["LV-TE", { report_status: "Out" }]]) : new Map()));
+  h.fetchEspnInjuryFeed.mockResolvedValue(null);
+  with116();
 });
 
 afterEach(() => {
@@ -229,11 +246,15 @@ describe("GET /api/cron/projection-model", () => {
     const [routine] = runsOf("routine");
     expect(routine).toMatchObject({ season: S, week: 3, label: "routine:2026-09-22", window_kickoff_at: null });
     expect((routine.inputs as { ruledOut: Array<{ id: string; why: string }> }).ruledOut).toEqual([
-      expect.objectContaining({ id: "LV-TE", why: "injury report: Out", name: "LV TE", sleeperId: "s-LV-TE" }),
+      expect.objectContaining({ id: "LV-TE", why: "Out: plays 0% of the time like this", name: "LV TE", sleeperId: "s-LV-TE" }),
     ]);
     const live = rowsOf(routine.id);
     expect(live).toHaveLength(9);
     expect(live.every((r) => r.kickoff_at === "2026-09-27T17:00:00.000Z" && r.vegas === true && r.stats_alone != null)).toBe(true);
+    // Stage 9 (migration 116): each row's chance to play and what it read; nobody listed, so every chance is high.
+    expect(live.every((r) => typeof r.p_play === "number" && (r.p_play as number) > 0.9 && (r.availability as { post: boolean }).post === false)).toBe(true);
+    expect((routine.model as { availability: { trainedOn: number[] } }).availability.trainedOn.length).toBeGreaterThan(0);
+    expect((routine.inputs as { availability: { inactives: unknown } }).availability.inactives).toBeNull(); // no kickoff within 100 min
     expect(db.projection_model_reasons).toHaveLength(9);
     expect(db.projection_model_reasons.every((r) => r.week === 3 && r.run_id === routine.id && (r.reasons as string[]).length > 2)).toBe(true);
     // The model files the run used.
@@ -288,6 +309,34 @@ describe("GET /api/cron/projection-model", () => {
     // The reasons now come from the newer save.
     const pre = runsOf("pre_kickoff")[0];
     expect(db.projection_model_reasons.every((r) => r.run_id === pre.id)).toBe(true);
+  });
+
+  it("after the inactives (ESPN), rules out the inactive and reads everyone else on the team as active", async () => {
+    vi.setSystemTime(SUN_1250_ET);
+    h.fetchEspnInjuryFeed.mockResolvedValue({
+      injuries: [{ injuries: [{
+        status: "Out", date: "2026-09-27T15:31Z", details: { fantasyStatus: { abbreviation: "INACTIVE" } },
+        athlete: { team: { abbreviation: "KC" }, links: [{ href: "https://www.espn.com/nfl/player/_/id/4001/kc-wr2" }] },
+      }] }],
+    });
+    const { body } = await run();
+    expect(body.live).toMatchObject({ plan: { kind: "pre_kickoff" }, saved: true, rows: 8 });
+    const [pre] = runsOf("pre_kickoff");
+    const inputs = pre.inputs as { ruledOut: Array<{ id: string; why: string }>; availability: { inactives: { teams: string[]; out: number } } };
+    expect(inputs.ruledOut).toContainEqual(expect.objectContaining({ id: "KC-WR2", why: "inactive" }));
+    expect(inputs.availability.inactives).toEqual({ teams: ["KC"], out: 1 });
+    const rows = rowsOf(pre.id);
+    // KC's actives read the fitted active rate; LV's list isn't out, so its players keep the pre-inactives chance.
+    expect(rows.filter((r) => r.team === "KC").every((r) => (r.availability as { post: boolean }).post)).toBe(true);
+    expect(rows.filter((r) => r.team === "LV").every((r) => !(r.availability as { post: boolean }).post)).toBe(true);
+  });
+
+  it("saves the rows without the chance to play until migration 116 is applied", async () => {
+    without116();
+    const { body } = await run();
+    expect(body.live).toMatchObject({ saved: true, rows: 9 });
+    const rows = rowsOf(runsOf("routine")[0].id);
+    expect(rows.every((r) => !("p_play" in r) && !("availability" in r))).toBe(true);
   });
 
   it("never saves a game that has kicked off", async () => {

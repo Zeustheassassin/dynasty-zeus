@@ -7,7 +7,7 @@
 // ============================================================
 
 import {
-  ESPN_FANTASY_BASE_URL, ESPN_SCOREBOARD_BASE_URL, FANTASYPROS_BASE_URL, NUMBERFIRE_GQL_URL,
+  ESPN_FANTASY_BASE_URL, ESPN_INJURIES_URL, ESPN_SCOREBOARD_BASE_URL, FANTASYPROS_BASE_URL, NUMBERFIRE_GQL_URL,
   SLEEPER_BASE_URL, SLEEPER_PROJECTIONS_BASE,
 } from "../constants";
 import { parseEspnScoreboard, type EspnEvent } from "../espnScoreboard";
@@ -17,6 +17,7 @@ import {
   type EspnPlayerRaw, type NumberFireRaw, type SleeperProjectionItem, type SourceProjectionRow,
 } from "../projections/sourceRows";
 import type { TeamGameState } from "../types";
+import type { EspnInjuryFeed } from "../projections/inactives";
 
 const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 const TIMEOUT_MS = 20_000;
@@ -155,6 +156,9 @@ export interface SleeperNflState {
 }
 
 export const fetchSleeperState = () => sleeperJson<SleeperNflState>(`${SLEEPER_BASE_URL}/state/nfl`);
+
+/** ESPN's league injury feed (every position; game-day inactives marked "INACTIVE"), or null. ~9 MB, uncached. */
+export const fetchEspnInjuryFeed = () => getJson<EspnInjuryFeed>(ESPN_INJURIES_URL);
 
 /** A regular-season week's games by team (Sleeper team codes), or null. */
 export async function fetchWeekSchedule(season: number, week: number): Promise<Record<string, TeamGameState> | null> {

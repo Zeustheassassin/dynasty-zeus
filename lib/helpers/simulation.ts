@@ -15,6 +15,9 @@ import {
 import { getRegularSeasonWeeks, remainingRegularSeasonWeeks, type ScoredWeeklyProjections } from "./weeklyProjections";
 import { gameFractionRemaining, normalCdf } from "./gamedayLive";
 import { pickLineupSlots } from "./lineup";
+import { designationPlay, injuryGroup, reportCode, returnChance, weeklyMissRate } from "../projections/availability";
+import { AVAILABILITY_MODEL } from "../projections/availabilityModel";
+import type { ModelPosition } from "../projections/playerLayer";
 import type { PlayerUsage } from "../../hooks/usePlayerStats";
 import type {
   SleeperLeague, SleeperRoster, SleeperPlayer, SleeperMatchup, SleeperNFLState,
@@ -194,30 +197,29 @@ export function simulateLeague({
     return 0;
   };
 
-  // Per-player weekly injury risk, replacing the old flat 6.5% roll. BASE_INJURY_RATE
-  // stays the mid-tier (average age/durability) rate so the league-wide center of mass
-  // is unchanged from before; age/position pushes durability risk up or down around it
-  // every week (same thresholds as dataHubHelpers' ageRiskScore), while a live
-  // Sleeper injury_status only informs the *current* week — future weeks have no basis
-  // to assume a Questionable/Doubtful tag still holds, so only durability carries there.
-  const BASE_INJURY_RATE = 0.065;
-  const durabilityMultiplier = (age: number | null | undefined, position: string): number => {
-    if (!age) return 1;
-    const [young, mid] = position === "RB" ? [23, 26] : [24, 27];
-    if (age <= young) return 0.7;
-    if (age <= mid) return 1;
-    return 1.5;
-  };
+  // Per-player weekly chance of missing a game (prediction model stage 9, fitted on 2018–2025: availability.ts,
+  // models/availability.json), replacing the flat 6.5% × age band and the 25 / 75 / 97% this-week misses:
+  //  - this week, a Sleeper designation reads the fitted rate for starters (Questionable plays ~71%, Doubtful ~1%,
+  //    Out ~0.1%; IR / PUP / Sus never);
+  //  - otherwise a player expected to play misses the game k weeks after his last one at the fitted rate for his
+  //    position (5% the next game, rising to ~15% eight games on: injuries pile up), × his age band's lift;
+  //  - without Sleeper's weekly projections (which already zero the weeks he's out), a player out now gets his
+  //    injury type's chance of being back by that week (IR / PUP: none for the first 4 weeks).
   const getPlayerInjuryRate = (playerId: string, position: string, simWeek: number): number => {
     const p = players[playerId] as SleeperPlayer | undefined;
-    let rate = BASE_INJURY_RATE * durabilityMultiplier(p?.age, position);
-    if (simWeek === currentWeek) {
-      const status = (p?.injury_status ?? "").trim();
-      if (/^(?:q|questionable)$/i.test(status)) rate = Math.max(rate, 0.25);
-      else if (/^(?:d|doubtful)$/i.test(status)) rate = Math.max(rate, 0.75);
-      else if (status && !/^(?:active|probable)$/i.test(status)) rate = Math.max(rate, 0.97);
+    const pos = position as ModelPosition;
+    const status = (p?.injury_status ?? "").trim();
+    const ahead = Math.max(0, simWeek - currentWeek);
+    const plays = status ? designationPlay(AVAILABILITY_MODEL, status) : 1;
+    const healthy = weeklyMissRate(AVAILABILITY_MODEL, pos, ahead + 1, p?.age);
+    if (ahead === 0) return plays < 1 ? Math.max(healthy, 1 - plays) : healthy;
+    if (!weeklyMode && plays < 1) {
+      const longTerm = reportCode(status) == null; // IR, PUP, Sus, NFI…
+      if (longTerm && ahead < 4) return 1;
+      const back = returnChance(AVAILABILITY_MODEL, injuryGroup(p?.injury_body_part), longTerm ? 4 : 1, ahead);
+      return Math.max(healthy, 1 - back);
     }
-    return Math.min(0.97, rate);
+    return healthy;
   };
 
   /** Known before any dice roll: on bye, or (weekly mode) not projected to play that week. */

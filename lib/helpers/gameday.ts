@@ -265,7 +265,7 @@ export function buildGamedayMatchups(
     const { state: gameState, kickoffAt } = resolveGameState(player?.team, scheduleByTeam, fallbackKickoffAt);
     const scheduled = player?.team ? scheduleByTeam[player.team] : undefined;
     const projected = scoreProjection(projection);
-    const availability = playerAvailability(player);
+    const availability = playerAvailability(player, { kickoffAt, now: Date.now(), started: gameState !== "Upcoming" });
 
     // Fraction of the game left. null = Live with no clock data (older payload,
     // or the game state came from the kickoff heuristic because the team isn't

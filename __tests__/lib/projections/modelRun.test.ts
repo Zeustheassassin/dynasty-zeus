@@ -11,9 +11,11 @@ import type { PlayerLayerModel } from "@/lib/projections/playerLayer";
 import type { TeamLayerModel } from "@/lib/projections/teamLayer";
 import { computeLeagueFpts, DEFAULT_SCORING } from "@/lib/helpers/scoring";
 import {
-  isRuledOut, liveTeamGames, pffReadShare, prepareModel, projectWeek, promoteStartingQb, retroTeamGames, roundStats, weekFullyLoaded, withLiveStarters,
+  isRuledOut, liveTeamGames, MIN_PLAY, pffReadShare, prepareModel, projectWeek, promoteStartingQb, retroTeamGames, roundStats, weekFullyLoaded, withLiveStarters,
   type DirectoryPlayer, type ModelInputs,
 } from "@/lib/projections/modelRun";
+import { AVAILABILITY_MODEL } from "@/lib/projections/availabilityModel";
+import { postInactivesProbability } from "@/lib/projections/availability";
 
 const MODELS = path.resolve(__dirname, "../../../lib/projections/models");
 const TEAM_MODEL = JSON.parse(fs.readFileSync(path.join(MODELS, "teamLayer.json"), "utf8")) as TeamLayerModel;
@@ -192,6 +194,83 @@ describe("liveTeamGames", () => {
     // KC-QB2 has no Sleeper id on file (no games, not in ids), so the directory can't move him: his chart team stands.
     expect(live.toProject.find((g) => g.team === "KC")!.players.filter((p) => p.pos === "QB")).toEqual([{ id: "KC-QB2", pos: "QB", tier: 1 }]);
     expect(live.added).toContainEqual({ id: "KC-QB2", team: "KC", why: "chart" });
+  });
+});
+
+describe("liveTeamGames + projectWeek with the availability model (stage 9)", () => {
+  const LIMITED = "Limited Participation in Practice";
+  const DNP = "Did Not Participate In Practice";
+  const ctx = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs({ charts: charts([entry("KC-QB2", "QB", 2)]) }));
+  const dir = { ...directory(), "s-KC-QB2": { team: "KC" } };
+
+  it("gives each candidate a chance: a Questionable receiver stays in with a flip, Doubtful is ruled out, the rest are near sure", () => {
+    const live = liveTeamGames(ctx, {
+      week: 3, games: WEEK3, directory: dir, availability: AVAILABILITY_MODEL,
+      report: new Map([["KC-WR1", { report_status: "Questionable", practice_status: LIMITED, report_primary: "Hamstring" }], ["LV-RB", { report_status: "Doubtful" }]]),
+    });
+    const a = live.availability!;
+    expect(a.players.get("KC-WR1")!.p).toBeGreaterThan(MIN_PLAY);
+    expect(a.players.get("KC-WR1")!.p).toBeLessThan(0.9);
+    expect(a.players.get("KC-WR1")!.input).toMatchObject({ report: "Questionable", practice: "LP", injury: "hamstring" });
+    expect(a.players.get("KC-WR1")!.usage).toBeLessThan(1);
+    expect(a.players.get("KC-WR2")!.p).toBeGreaterThan(0.9);
+    expect(live.ruledOut).toContainEqual(expect.objectContaining({ id: "LV-RB", why: expect.stringMatching(/^Doubtful: plays \d+% of the time like this$/) }));
+    const kc = a.games.find((g) => g.game.team === "KC")!;
+    const wr1 = a.players.get("KC-WR1")!.p;
+    expect(kc.flips).toEqual(wr1 >= 0.5 ? [{ id: "KC-WR1", chance: 1 - wr1, drop: ["KC-WR1"], add: [] }] : [expect.objectContaining({ id: "KC-WR1", chance: wr1 })]);
+    expect(kc.game.players.find((p) => p.id === "KC-WR1")?.usage ?? 1).toBeLessThan(1);
+
+    // The lines: each is given he plays; his teammates' are mixed over him sitting (more targets than with him sure).
+    const week = projectWeek(ctx, live.toProject, { reasons: true, availability: a });
+    const sure = projectWeek(ctx, liveTeamGames(ctx, { week: 3, games: WEEK3, directory: dir, report: new Map(), availability: AVAILABILITY_MODEL }).toProject, { reasons: false });
+    const wr2 = week.players.find((p) => p.gsis === "KC-WR2")!;
+    expect(wr2.stats.rec_tgt).toBeGreaterThan(sure.players.find((p) => p.gsis === "KC-WR2")!.stats.rec_tgt);
+    expect(wr2.reasons.some((r) => /^If KC-WR1 (sits|plays) \(\d+%, mixed in\)/.test(r))).toBe(true);
+    const row = week.players.find((p) => p.gsis === "KC-WR1")!;
+    expect(row.pPlay).toBeCloseTo(wr1, 3);
+    expect(row.availability).toMatchObject({ report: "Questionable", practice: "LP", injury: "hamstring", missed: 0, post: false });
+    expect(row.reasons.some((r) => r.startsWith("Questionable (hamstring), last practice: limited in practice → plays"))).toBe(true);
+    expect(week.players.filter((p) => p.team === "LV").every((p) => p.gsis !== "LV-RB")).toBe(true);
+  });
+
+  it("swaps an uncertain starting QB with the next on the chart, the likelier one in the base", () => {
+    const live = liveTeamGames(ctx, {
+      week: 3, games: WEEK3, directory: dir, availability: AVAILABILITY_MODEL,
+      report: new Map([["KC-QB", { report_status: "Questionable", practice_status: DNP, report_primary: "Ankle" }]]),
+    });
+    const kc = live.availability!.games.find((g) => g.game.team === "KC")!;
+    const p = live.availability!.players.get("KC-QB")!.p;
+    expect(kc.game.players.filter((x) => x.pos === "QB").map((x) => x.id)).toEqual([p >= 0.5 ? "KC-QB" : "KC-QB2"]);
+    expect(kc.flips).toContainEqual(expect.objectContaining({ id: "KC-QB", chance: p >= 0.5 ? 1 - p : p }));
+    expect(live.availability!.players.get("KC-QB2")!.p).toBeCloseTo(1 - p, 10);
+    expect(live.ruledOut.some((r) => r.id === "KC-QB2")).toBe(false);
+    // Both QBs get a line; each one's chance rides on the row.
+    const week = projectWeek(ctx, live.toProject, { reasons: false, availability: live.availability });
+    const qbs = week.players.filter((x) => x.team === "KC" && x.pos === "QB");
+    expect(qbs.map((x) => x.gsis).sort()).toEqual(["KC-QB", "KC-QB2"]);
+    expect(qbs.reduce((s, x) => s + x.pPlay, 0)).toBeCloseTo(1, 2);
+  });
+
+  it("after the inactives: the inactive is out, everyone else on the team reads the chance to play once active", () => {
+    const live = liveTeamGames(ctx, {
+      week: 3, games: WEEK3, directory: dir, availability: AVAILABILITY_MODEL,
+      report: new Map([["KC-WR1", { report_status: "Questionable", practice_status: LIMITED }]]),
+      inactives: { teams: new Set(["KC"]), out: new Set(["KC-TE"]) },
+    });
+    expect(live.ruledOut).toContainEqual({ id: "KC-TE", team: "KC", pos: "TE", why: "inactive" });
+    const wr1 = live.availability!.players.get("KC-WR1")!;
+    expect(wr1).toMatchObject({ post: true, p: postInactivesProbability(AVAILABILITY_MODEL, false, true, wr1.input) });
+    expect(wr1.p).toBeGreaterThan(0.9);
+    expect(live.availability!.games.find((g) => g.game.team === "KC")!.flips).toEqual([]);
+    // LV's list isn't out: its players keep the pre-inactives chances.
+    expect(live.availability!.players.get("LV-WR1")!.post).toBe(false);
+  });
+
+  it("counts the games a chart starter just missed (his first game back)", () => {
+    const back = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs({ rows: playerRows({ skip: ["KC-WR3@2"] }) }));
+    const live = liveTeamGames(back, { week: 3, games: WEEK3, directory: directory(), report: new Map(), availability: AVAILABILITY_MODEL });
+    expect(live.availability!.players.get("KC-WR3")!.input).toMatchObject({ missed: 1 });
+    expect(live.availability!.players.get("KC-WR2")!.input).toMatchObject({ missed: 0 });
   });
 });
 

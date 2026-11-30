@@ -169,6 +169,12 @@ export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, l
                         {myPlayers.has(r.p.sleeperId) && <span className="text-[10px] text-emerald-400" title="On your roster">●</span>}
                         {!finished && r.p.vegas === false && <span className="text-[10px] text-slate-500" title="No Vegas line posted yet: the model alone">no line</span>}
                         {!finished && r.p.pffBehind && <span className="text-[10px] text-amber-400" title="PFF hasn't read enough of his offense's recent games: targets split without routes run">PFF</span>}
+                        {!finished && r.p.pPlay != null && r.p.pPlay < 0.97 && (
+                          <span className={`text-[10px] tabular-nums ${r.p.pPlay < 0.5 ? "text-rose-400" : r.p.pPlay < 0.8 ? "text-amber-400" : "text-slate-400"}`}
+                            title={`Plays ${Math.round(r.p.pPlay * 100)}% of the time like this (the model's availability: injury report, last practice, injury type, games just missed; after the inactives, the list). His model line is given he plays; expected points = line × chance.`}>
+                            {Math.round(r.p.pPlay * 100)}%
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="px-2 py-1.5 text-xs text-slate-400 hidden sm:table-cell whitespace-nowrap">

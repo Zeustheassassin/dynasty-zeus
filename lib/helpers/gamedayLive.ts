@@ -8,6 +8,7 @@ import { clamp } from "./math";
 import { computeLeagueFpts } from "./scoring";
 import { pickLineupSlots } from "./lineup";
 import { getProjectionVolatility } from "./projectionVolatility";
+import { AVAILABILITY_MODEL, INACTIVES_OUT_MS } from "../projections/availabilityModel";
 import type {
   ProjectionRow, SleeperPlayer, TeamGameState, BenchRegret, BenchRegretSwap,
 } from "../types";
@@ -70,21 +71,31 @@ export const formatGameDetail = (game: TeamGameState | null | undefined, team?: 
 
 // ── Who can't score ─────────────────────────────────────────
 
-/** Expected share of a Doubtful player's projection actually played. */
-export const DOUBTFUL_FACTOR = 0.2;
+/** Expected share of a Doubtful player's projection actually played: how often a Doubtful starter played, 2018–2025
+ *  (prediction model stage 9, models/availability.json; was a flat 20%). */
+export const DOUBTFUL_FACTOR = AVAILABILITY_MODEL.designation.Doubtful;
+/** The same for a Questionable starter (~71%), until the inactives are out (INACTIVES_OUT_MS before kickoff). */
+export const QUESTIONABLE_FACTOR = AVAILABILITY_MODEL.designation.Questionable;
 
 /** Statuses that mean the player will not (or no longer can) play. */
 const RULED_OUT_RE = /\bout\b|\bir\b|\bpup\b|\bsus\b|suspend|inactive|injured reserve|retired/;
 
-/** 0 for a player who can't play, a reduced factor for Doubtful, else 1.
- *  Deliberately mirrors the Lineup Coach's injury gate (Out/IR/Doubtful) but
- *  adds the other "can't play" tags. Sleeper's players map is cached for up to
- *  a day, so this reads the last-known status, not a live inactives list. */
-export const playerAvailability = (player: SleeperPlayer | null | undefined): number => {
+/** 0 for a player who can't play, the fitted share for Doubtful and (before the inactives) Questionable, else 1.
+ *  The "can't play" tags mirror the Lineup Coach's injury gate (Out/IR/Doubtful) plus the other ruled-out ones.
+ *  Sleeper's players map is cached for up to a day (Gameday overlays ESPN's fresher report): this reads the
+ *  last-known status. `timing`: once the inactives are out (INACTIVES_OUT_MS before kickoff, or the game is under
+ *  way), a Questionable player who isn't ruled out is active and counts fully. */
+export const playerAvailability = (
+  player: SleeperPlayer | null | undefined, timing?: { kickoffAt: number | null | undefined; now: number; started?: boolean }
+): number => {
   if (!player) return 1;
   const s = `${player.injury_status ?? ""} ${player.status ?? ""}`.toLowerCase();
   if (RULED_OUT_RE.test(s)) return 0;
   if (/doubtful/.test(s)) return DOUBTFUL_FACTOR;
+  if (/questionable/.test(s) || /^q$/.test((player.injury_status ?? "").trim().toLowerCase())) {
+    const settled = !!timing?.started || (timing?.kickoffAt != null && Number.isFinite(timing.kickoffAt) && timing.now >= timing.kickoffAt - INACTIVES_OUT_MS);
+    return settled || !timing ? 1 : QUESTIONABLE_FACTOR;
+  }
   return 1;
 };
 // ── Remaining-points model ──────────────────────────────────

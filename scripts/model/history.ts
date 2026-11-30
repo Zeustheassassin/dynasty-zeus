@@ -8,7 +8,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import type { DepthChartRow, PlayerGameRow, PlayerIdRow, GameRow, TeamGameRow } from "../../lib/nflverse/ingest";
+import type { DepthChartRow, InjuryRow, PlayerGameRow, PlayerIdRow, GameRow, TeamGameRow } from "../../lib/nflverse/ingest";
+import type { RosterStatusRow } from "../../lib/nflverse/weekly";
 import { isReportPosition, type PoolDepth, type ReportPosition } from "../../lib/projections/reportCard";
 import { PFF_ROLE_REPORTS, type PffRoleRow } from "../../lib/projections/pffRoles";
 import type { PffPlayerGameRow } from "../../lib/pff/nflGameRows";
@@ -75,6 +76,9 @@ export const loadPlayerIds = (season: number) => nflverseFile<PlayerIdRow>(seaso
 export const loadGames = (season: number) => nflverseFile<GameRow>(season, "games");
 export const loadTeamGames = (season: number) => nflverseFile<TeamGameRow>(season, "team_games");
 export const loadDepthCharts = (season: number) => nflverseFile<DepthChartRow>(season, "depth_charts");
+export const loadInjuries = (season: number) => nflverseFile<InjuryRow>(season, "injuries");
+/** Each week's roster status (fetch-nfl-history.ts, stage 9). */
+export const loadRosterStatus = (season: number) => nflverseFile<RosterStatusRow>(season, "roster_status");
 
 /** A player-game counts as played with offensive snaps or any stat. */
 export const playedGame = (g: Pick<PlayerGameRow, "offense_snaps" | "stats">) =>
@@ -118,10 +122,14 @@ export interface PlayerLayerSeasonFile {
   trainedOn: number[];
   /** variant → week → Sleeper id → stat line. `vegas_core`: + Vegas with the core split (no share regression),
    *  written while the regression is being judged; `vegas_nodef`: + Vegas without the defense layer (stage 7);
-   *  `vegas_no8`: + Vegas with the stage-7 team layer (no weather / QB profile / play-caller context, stage 8). */
+   *  `vegas_no8`: + Vegas with the stage-7 team layer (no weather / QB profile / play-caller context, stage 8).
+   *  Stage 9 (availability-backtest.ts): `vegas_pre_rule` / `vegas_pre` before the inactives (the stage-6 rule / the
+   *  availability model), `vegas_post` after them, `vegas_usage` who played + the usage multipliers. */
   variants: Record<"alone" | "vegas", Record<string, Record<string, Record<string, number>>>> &
-    Partial<Record<"vegas_core" | "vegas_nodef" | "vegas_no8", Record<string, Record<string, Record<string, number>>>>>;
+    Partial<Record<ExtraVariant, Record<string, Record<string, Record<string, number>>>>>;
 }
+
+export type ExtraVariant = "vegas_core" | "vegas_nodef" | "vegas_no8" | "vegas_pre_rule" | "vegas_pre" | "vegas_post" | "vegas_usage";
 
 export const playerLayerFile = (season: number) => path.join(BACKTEST_DIR, `player-layer-${season}.json`);
 

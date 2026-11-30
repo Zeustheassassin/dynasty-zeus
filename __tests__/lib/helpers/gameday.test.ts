@@ -4,6 +4,7 @@ import {
   getEarlyLockDay, isGameStartedState, hasTeamGameStarted, getGamedayPlayoffOdds, sortGamedayDashboardEntries,
   isBeforeSundaySlate, getPlayoffOdds, getMyPlayoffOddsByLeague,
 } from "@/lib/helpers/gameday";
+import { DOUBTFUL_FACTOR } from "@/lib/helpers/gamedayLive";
 import type {
   SleeperLeague, SleeperRoster, SleeperMatchup, SleeperPlayer, ProjectionRow, TeamGameState,
   GamedayDashboardEntry, CachedSimRow, SimRow, LeagueOverviewEntry,
@@ -427,7 +428,9 @@ describe("buildGamedayMatchups — live accuracy", () => {
     const doubtful = { ...players, qb1: mkPlayer({ player_id: "qb1", team: "SF", position: "QB", injury_status: "Doubtful" }) };
     const schedule = fullSchedule({ SF: { kickoffAt: 5, state: "Upcoming" }, SEA: { kickoffAt: 5, state: "Upcoming" } });
     const { myRow } = build(schedule, { myProj: 20, playerOverrides: doubtful });
-    expect(myRow.remainingProjection).toBeCloseTo(4, 10);
+    // The fitted share of Doubtful starters who played (stage 9: ~1%, was a flat 20%).
+    expect(myRow.remainingProjection).toBeCloseTo(20 * DOUBTFUL_FACTOR, 10);
+    expect(myRow.remainingProjection).toBeGreaterThan(0);
   });
 
   it("gives a team a remaining spread that shrinks as its games finish", () => {

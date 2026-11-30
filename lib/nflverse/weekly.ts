@@ -248,6 +248,38 @@ const ID_TEXT = (v: unknown): string | null => {
   return /^\d+\.0+$/.test(s) ? s.replace(/\.0+$/, "") : s;
 };
 
+/** One player's roster status in one regular-season week (the availability fit, stage 9). */
+export interface RosterStatusRow {
+  season: number;
+  week: number;
+  gsis_id: string;
+  team: string | null;
+  position: string | null;
+  /** ACT (active roster), INA (game-day inactive), RES (IR / PUP / NFI…), CUT, DEV (practice squad), RET… */
+  status: string | null;
+  /** The league's transaction code: A01 active, I01 / I02 inactive, R01 IR, R48 IR to return, R04 PUP, P01 practice squad… */
+  code: string | null;
+}
+
+/** Each QB / RB / WR / TE / FB's regular-season roster status by week (weekly rosters' status columns). */
+export function rosterStatusFromTable(t: NflverseTable): RosterStatusRow[] {
+  const r = Object.fromEntries(
+    ["season", "week", "game_type", "gsis_id", "team", "position", "status", "status_description_abbr"].map((c) => [c, columnOrNull(t, c)])
+  );
+  const out: RosterStatusRow[] = [];
+  for (let i = 0; i < t.numRows; i++) {
+    const gsis = cellStr(r.gsis_id(i)), season = cellInt(r.season(i)), week = cellInt(r.week(i));
+    const position = cellStr(r.position(i));
+    if (!gsis || season == null || week == null || week < 1 || week > 18 || (cellStr(r.game_type(i)) ?? "REG") !== "REG") continue;
+    if (!position || !["QB", "RB", "WR", "TE", "FB"].includes(position)) continue;
+    out.push({
+      season, week, gsis_id: gsis, team: normalizeTeam(cellStr(r.team(i))), position,
+      status: cellStr(r.status(i)), code: cellStr(r.status_description_abbr(i)),
+    });
+  }
+  return out;
+}
+
 /**
  * One entry per gsis id: its ids from any roster week (a later week's id wins,
  * a missing one doesn't erase an earlier one), its name / team / position from

@@ -8,7 +8,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { DepthChartRow, GameRow, PlayerGameRow, TeamGameRow } from "../nflverse/ingest";
 import { PFF_ROLE_REPORTS, pffRoleIndex, type PffRoleRow } from "../projections/pffRoles";
-import type { ModelInputs } from "../projections/modelRun";
+import type { ModelInputs, ReportDetail } from "../projections/modelRun";
 import type { ContextSources } from "../projections/contextRun";
 import { callerRowFromDb, mergeCallerRows, PLAY_CALLER_SEED, type PlayCallerDbRow, type PlayCallerRow } from "../projections/playCallers";
 import type { ContextHistory } from "../projections/teamContext";
@@ -83,10 +83,20 @@ export async function loadModelInputs(db: SupabaseClient, season: number): Promi
 }
 
 /** The week's injury report: gsis → status (Out / Doubtful / Questionable / null). */
-export async function loadInjuryReport(db: SupabaseClient, season: number, week: number): Promise<Map<string, string | null>> {
-  const rows = await selectAll<{ gsis_id: string; report_status: string | null }>((from, to) =>
-    db.from("nfl_injury_reports").select("gsis_id, report_status").eq("season", season).eq("week", week).order("gsis_id").range(from, to));
-  return new Map(rows.map((r) => [r.gsis_id, r.report_status]));
+/** The week's injury report: gsis → status, last practice and injury (the availability model reads all three, stage 9). */
+export async function loadInjuryReport(db: SupabaseClient, season: number, week: number): Promise<Map<string, ReportDetail>> {
+  if (week < 1) return new Map();
+  const rows = await selectAll<{ gsis_id: string } & ReportDetail>((from, to) =>
+    db.from("nfl_injury_reports").select("gsis_id, report_status, practice_status, report_primary, practice_primary")
+      .eq("season", season).eq("week", week).order("gsis_id").range(from, to));
+  return new Map(rows.map(({ gsis_id, ...r }) => [gsis_id, r]));
+}
+
+/** ESPN athlete id → gsis (nfl_player_ids), for ESPN's inactive list (stage 9). */
+export async function loadEspnIds(db: SupabaseClient): Promise<Map<string, string>> {
+  const rows = await selectAll<{ gsis_id: string; espn_id: string }>((from, to) =>
+    db.from("nfl_player_ids").select("gsis_id, espn_id").not("espn_id", "is", null).order("gsis_id").range(from, to));
+  return new Map(rows.map((r) => [String(r.espn_id), r.gsis_id]));
 }
 
 // ── Stage 8: the team layer's context ────────────────────────

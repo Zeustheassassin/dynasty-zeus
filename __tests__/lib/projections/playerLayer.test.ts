@@ -5,7 +5,7 @@ import {
   logitShares, missingFromLastGames, missingTeammates, mixedShares, modelPosition, pffCoverage, playedTeamGames, positionRefill, priorFor, projectPlayers,
   ratePriors, teamPffCoverage,
   RATE_INDEX, RATES, refilledPlayers, refillFactors, shapedShares, shareFeature, shrink, SNAP_CAP, teamHistoryIndex, teamTotals, tierFor, tierWeighted,
-  vacatedSnaps, windowBefore, windowSums,
+  usageShares, vacatedSnaps, windowBefore, windowSums,
   type PlayerLayerModel, type RateParams, type ShareContext, type SuitedUp, type TeamVolume,
 } from "@/lib/projections/playerLayer";
 import { pffRoleIndex, type PffRoleRow } from "@/lib/projections/pffRoles";
@@ -233,6 +233,29 @@ describe("assembleStatLines", () => {
     // A power above 1 gives more of it to the bigger shares.
     const shaped = assembleStatLines(VOLUME, [QB, W2, T1, R1], { ...MODEL, shape: { tgt: 2 } });
     expect(shaped.find((l) => l.id === "R1")!.stats.rec_tgt!).toBeLessThan(without.find((l) => l.id === "R1")!.stats.rec_tgt!);
+  });
+
+  it("scales a player's shares by his usage (availability, stage 9), teammates absorbing the rest", () => {
+    const hurt = assembleStatLines(VOLUME, [QB, { ...W1, usage: 0.8 }, W2, T1, R1], MODEL);
+    const h = new Map(hurt.map((l) => [l.id, l.stats]));
+    expect(h.get("W1")!.rec_tgt!).toBeLessThan(by.get("W1")!.rec_tgt!);
+    expect(h.get("W2")!.rec_tgt!).toBeGreaterThan(by.get("W2")!.rec_tgt!);
+    expect(hurt.reduce((s, l) => s + (l.stats.rec_tgt ?? 0), 0)).toBeCloseTo(36, 2);
+    expect(hurt.reduce((s, l) => s + (l.stats.rec_td ?? 0), 0)).toBeCloseTo(2, 2);
+    // W1's share × 0.8, renormalized: 0.375 × 0.8 / (1 − 0.375 × 0.2).
+    expect(h.get("W1")!.rec_tgt!).toBeCloseTo(36 * (0.375 * 0.8) / (1 - 0.375 * 0.2), 2);
+    // Usage 1 changes nothing.
+    expect(assembleStatLines(VOLUME, [QB, { ...W1, usage: 1 }, W2, T1, R1], MODEL)).toEqual(lines);
+  });
+});
+
+describe("usageShares", () => {
+  it("scales the eligible shares and renormalizes them to their total, leaving the rest", () => {
+    const out = usageShares([0.5, 0.3, 0.2, 0.9], [0.5, 1, 1, 0.1], [true, true, true, false]);
+    expect(out[3]).toBe(0.9);
+    expect(out[0] + out[1] + out[2]).toBeCloseTo(1, 10);
+    expect(out[0]).toBeCloseTo(0.25 / 0.75, 10);
+    expect(usageShares([0, 0], [0.5, 0.5], [true, true])).toEqual([0, 0]);
   });
 });
 

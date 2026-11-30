@@ -43,6 +43,8 @@ export interface HubPlayer {
   /** The model's line used Vegas (null: the model doesn't have him). */
   vegas: boolean | null;
   pffBehind: boolean;
+  /** Stage 9: the model's chance he plays (null: not saved; migration 116). His model line is given he plays. */
+  pPlay: number | null;
   lines: Partial<Record<LineSource, HubLine>>;
 }
 
@@ -84,6 +86,8 @@ export interface ModelHubRow {
   stats_alone: Record<string, number> | null;
   vegas: boolean;
   pff_behind: boolean;
+  /** Migration 116 (absent before it). */
+  p_play?: number | null;
 }
 
 export interface SourceHubRow {
@@ -106,7 +110,7 @@ function playerFor(out: Map<string, HubPlayer>, id: string, base: { name: string
   const g = base.team ? games.get(base.team) : undefined;
   p = {
     sleeperId: id, gsis: null, name: base.name ?? id, pos: base.position, team: base.team, opponent: g?.opponent ?? null,
-    kickoffAt: g?.kickoffAt ?? null, tier: null, vegas: null, pffBehind: false, lines: {},
+    kickoffAt: g?.kickoffAt ?? null, tier: null, vegas: null, pffBehind: false, pPlay: null, lines: {},
   };
   out.set(id, p);
   return p;
@@ -129,6 +133,7 @@ export function upcomingPlayers(
     if (!p) continue;
     Object.assign(p, {
       gsis: r.gsis_id, opponent: r.opponent ?? p.opponent, kickoffAt: r.kickoff_at ?? p.kickoffAt, tier: r.tier, vegas: r.vegas, pffBehind: r.pff_behind,
+      pPlay: r.p_play ?? null,
     });
     p.lines.model = { stats: r.stats, fpts: null };
     p.lines.model_alone = { stats: r.stats_alone ?? r.stats, fpts: null };

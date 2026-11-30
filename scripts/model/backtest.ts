@@ -34,7 +34,7 @@ import {
   buildReportCard, formatReportCard, type GradedSource, type GradeRow, type ProjectionPoint, type ReportPosition,
 } from "../../lib/projections/reportCard";
 import {
-  BACKTEST_DIR, depthArg, loadGames, loadPlayerGames, loadPlayerIds, loadRotowire, playedGame, playerLayerFile, reportPosition, rollingFolds, writeJson,
+  BACKTEST_DIR, depthArg, type ExtraVariant, loadGames, loadPlayerGames, loadPlayerIds, loadRotowire, playedGame, playerLayerFile, reportPosition, rollingFolds, writeJson,
   type Fold, type PlayerLayerSeasonFile,
 } from "./history";
 
@@ -59,7 +59,7 @@ function modelSeason(season: number): PlayerLayerSeasonFile | null {
   return modelSeasons.get(season)!;
 }
 
-const modelCandidate = (variant: "alone" | "vegas" | "vegas_core" | "vegas_nodef" | "vegas_no8", label: string): Candidate => ({
+const modelCandidate = (variant: "alone" | "vegas" | ExtraVariant, label: string): Candidate => ({
   source: { id: `model_${variant}`, label, missingAsZero: true },
   prepare(fold) {
     const weeks = modelSeason(fold.test)?.variants[variant];
@@ -97,6 +97,11 @@ const CANDIDATES: Candidate[] = [
   modelCandidate("vegas_nodef", "M + V, no defense"),
   // The same player layer on the team layer without the stage-8 context (weather, QB profile, play-caller).
   modelCandidate("vegas_no8", "M + V, no stage 8"),
+  // Stage 9 (availability-backtest.ts): who suits up the way the live run decides it.
+  modelCandidate("vegas_pre_rule", "M + V, pre, old rule"),
+  modelCandidate("vegas_pre", "M + V, pre-inactives"),
+  modelCandidate("vegas_post", "M + V, post-inactives"),
+  modelCandidate("vegas_usage", "M + V + usage"),
 ];
 
 interface Truth {

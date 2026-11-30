@@ -677,6 +677,22 @@ export interface SuitedUp {
   tier?: DepthTier;
   /** estimateRates' output (RATES order). */
   rates: readonly number[];
+  /** × his target / carry / TD shares, teammates absorbing the rest (availability.ts usageFactor: his first game back,
+   *  playing through a tag). 1 when absent. */
+  usage?: number;
+}
+
+/** Each eligible player's share × his usage, renormalized to the eligible total (the rest are unchanged). */
+export function usageShares(shares: readonly number[], usage: readonly number[], eligible: readonly boolean[]): number[] {
+  let total = 0, sum = 0;
+  const scaled = shares.map((x, i) => {
+    if (!eligible[i]) return x;
+    total += x;
+    const y = x * (usage[i] ?? 1);
+    sum += y;
+    return y;
+  });
+  return sum > 0 ? scaled.map((x, i) => (eligible[i] ? (x * total) / sum : x)) : [...shares];
 }
 
 export interface PlayerLine {
@@ -811,7 +827,11 @@ export function assembleStatLines(
   const catcher = (p: SuitedUp) => p.pos !== "QB";
   const anyone = () => true;
   const power = (key: string) => model.shape[key] ?? 1;
-  const shares = (key: string, eligible: (p: SuitedUp) => boolean) => normalize(players, R(key), eligible, power(key));
+  // Usage (availability): his share × usage, teammates absorbing the rest; every split below reads it.
+  const usage = suitedUp.map((p) => p.usage ?? 1);
+  const usageOn = usage.some((u) => u !== 1);
+  const withUsage = (sh: number[], eligible: (p: SuitedUp) => boolean) => (usageOn ? usageShares(sh, usage, players.map(eligible)) : sh);
+  const shares = (key: string, eligible: (p: SuitedUp) => boolean) => withUsage(normalize(players, R(key), eligible, power(key)), eligible);
   // The regression's split where the model has one (it reads the estimates before any refill: the refill is a feature).
   const routeRefill = model.shareFit ? positionRefill(suitedUp, v.route, "route") : null;
   const contexts = model.shareFit
@@ -819,7 +839,7 @@ export function assembleStatLines(
     : null;
   const mainShares = (key: ShareKey, eligible: (p: SuitedUp) => boolean) => {
     const fit = model.shareFit?.[key];
-    return fit ? logitShares(fit, contexts!, players.map(eligible)) : shares(key, eligible);
+    return fit ? withUsage(logitShares(fit, contexts!, players.map(eligible)), eligible) : shares(key, eligible);
   };
   /** The target split without the defense (what the reasons compare against), when the regression reads def_tgt. */
   const tgtFit = model.shareFit?.tgt;
@@ -846,7 +866,7 @@ export function assembleStatLines(
   // Receivers.
   const teamTargets = attTotal * L.tgtPerAtt;
   const tgtShare = mainShares("tgt", catcher);
-  const tgtNoDef = readsDef ? logitShares(tgtFit!, contexts!.map((c) => ({ ...c, defTgt: 0, manEdge: 0 })), players.map(catcher)) : null;
+  const tgtNoDef = readsDef ? withUsage(logitShares(tgtFit!, contexts!.map((c) => ({ ...c, defTgt: 0, manEdge: 0 })), players.map(catcher)), catcher) : null;
   const tgt = tgtShare.map((s) => teamTargets * s);
   const rawRecYd = players.map((p, i) => tgt[i] * Math.max(0, p.rates[R("ypt")]));
   const rawRecYdTotal = rawRecYd.reduce((s, v) => s + v, 0);
@@ -914,7 +934,8 @@ export interface TeamGameToProject {
   season: number;
   week: number;
   team: string;
-  players: { id: string; pos: ModelPosition; tier: DepthTier }[];
+  /** usage: × his shares (availability.ts usageFactor), absent = 1. */
+  players: { id: string; pos: ModelPosition; tier: DepthTier; usage?: number }[];
 }
 
 export interface PlayerProjection extends PlayerLine {

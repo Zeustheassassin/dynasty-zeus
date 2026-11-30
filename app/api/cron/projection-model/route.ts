@@ -17,6 +17,15 @@
 //      user's CB shadow calls for the week (migration 114) add a second
 //      line on the receivers they cover (projection_model_rows.calls),
 //      the model's own line left as it is.
+//      Stage 9 (migration 116): who suits up reads the availability model
+//      (models/availability.json): each player's chance to play from the
+//      week's injury report (status, last practice, injury type), last
+//      week's report and the games he just missed; once a team's inactives
+//      are out (ESPN's feed, read from 100 min before a kickoff), inactive =
+//      out and everyone else active (the pre-kickoff save = the post-
+//      inactives refresh). Each line is given he plays, mixed over who else
+//      might sit; projection_model_rows.p_play / availability hold the
+//      chance (saved once 116 is applied; until then the rows go without).
 //      Stage 8 (migration 115): the team layer reads each game's weather
 //      (the saved forecast ≤ 7 days out, the stadium's climate beyond), the
 //      starting QB's own profile (the QB who suits up: a backup when the
@@ -39,8 +48,11 @@ import { getSupabaseAdmin } from "../../../../lib/supabaseAdmin";
 import { logger } from "../../../../lib/logger";
 import { verifyCron } from "../../../../lib/server/verifyCron";
 import { selectAll } from "../../../../lib/supabasePages";
-import { fetchSleeperPlayers, fetchSleeperState, fetchWeekSchedule } from "../../../../lib/server/projectionSources";
-import { loadContextSources, loadInjuryReport, loadModelInputs, type LoadedContext, type LoadedModelInputs } from "../../../../lib/server/modelInputs";
+import { fetchEspnInjuryFeed, fetchSleeperPlayers, fetchSleeperState, fetchWeekSchedule } from "../../../../lib/server/projectionSources";
+import { loadContextSources, loadEspnIds, loadInjuryReport, loadModelInputs, type LoadedContext, type LoadedModelInputs } from "../../../../lib/server/modelInputs";
+import { INACTIVES_FROM_MS, readInactives, type Inactives } from "../../../../lib/projections/inactives";
+import type { AvailabilityModel } from "../../../../lib/projections/availability";
+import availabilityJson from "../../../../lib/projections/models/availability.json";
 import { loadShadowCalls, type LoadedShadowCalls } from "../../../../lib/server/shadowCalls";
 import { modelDataSeasons } from "../../../../lib/nflverse/ingest";
 import { planSnapshotRun, upcomingKickoffs } from "../../../../lib/projections/sourceRows";
@@ -75,9 +87,11 @@ const TEAM_MODEL = teamLayerJson as unknown as TeamLayerModel;
 const PLAYER_MODEL = playerLayerJson as unknown as PlayerLayerModel;
 const CONTEXT_HISTORY = contextHistoryJson as unknown as ContextHistory;
 const WEATHER_CLIMATE = weatherClimateJson as unknown as WeatherClimate;
+const AVAILABILITY = availabilityJson as unknown as AvailabilityModel;
 const MODEL_INFO = {
   team: { builtAt: TEAM_MODEL.builtAt, trainedOn: TEAM_MODEL.trainedOn, context: TEAM_MODEL.context?.groups ?? [] },
   player: { builtAt: PLAYER_MODEL.builtAt, trainedOn: PLAYER_MODEL.trainedOn, shareFit: Object.keys(PLAYER_MODEL.shareFit ?? {}), defense: !!PLAYER_MODEL.defense },
+  availability: { builtAt: AVAILABILITY.builtAt, trainedOn: AVAILABILITY.trainedOn },
 };
 
 type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
@@ -108,16 +122,27 @@ interface RunRecord {
   teams: TeamRunSummary[];
 }
 
-/** `withCalls`: the run has a call (migration 114 is there), so every row carries the calls column. */
-const rowRecord = (runId: string, p: ModelPlayerRow, withCalls: boolean) => ({
+/** `withCalls`: the run has a call (migration 114 is there), so every row carries the calls column. `withAvailability`:
+ *  migration 116's p_play / availability columns are there. */
+const rowRecord = (runId: string, p: ModelPlayerRow, withCalls: boolean, withAvailability: boolean) => ({
   run_id: runId, gsis_id: p.gsis, sleeper_id: p.sleeperId, name: p.name, position: p.pos, team: p.team, opponent: p.opponent,
   game_id: p.gameId, kickoff_at: p.kickoffAt, tier: p.tier, fpts: p.fpts, stats: p.stats, stats_alone: p.statsAlone,
   vegas: p.vegas, pff_behind: p.pffBehind, ...(withCalls ? { calls: p.calls } : {}),
+  ...(withAvailability ? { p_play: p.pPlay, availability: p.availability } : {}),
 });
+
+/** Migration 116 applied: projection_model_rows has p_play (checked once per run: GET clears it, a warm instance
+ *  sees the migration as soon as it's applied). */
+let availabilityColumns: Promise<boolean> | null = null;
+const hasAvailabilityColumns = (db: Admin) => (availabilityColumns ??= (async () => {
+  const { error } = await db.from("projection_model_rows").select("p_play").limit(1);
+  return !error;
+})());
 
 /** One run and its rows; a label already saved (another run got there first) writes nothing. */
 async function insertRun(db: Admin, run: RunRecord, players: readonly ModelPlayerRow[]): Promise<{ saved: boolean; rows: number }> {
   const withCalls = players.some((p) => p.calls);
+  const withAvailability = players.some((p) => p.availability) && await hasAvailabilityColumns(db);
   const { data, error } = await db
     .from("projection_model_runs")
     .upsert({ ...run, model: MODEL_INFO }, { onConflict: "season,week,label", ignoreDuplicates: true })
@@ -127,7 +152,7 @@ async function insertRun(db: Admin, run: RunRecord, players: readonly ModelPlaye
   if (!id) return { saved: false, rows: 0 };
   let written = 0;
   for (let i = 0; i < players.length; i += INSERT_BATCH) {
-    const { error: rowErr } = await db.from("projection_model_rows").insert(players.slice(i, i + INSERT_BATCH).map((p) => rowRecord(id, p, withCalls)));
+    const { error: rowErr } = await db.from("projection_model_rows").insert(players.slice(i, i + INSERT_BATCH).map((p) => rowRecord(id, p, withCalls, withAvailability)));
     if (rowErr) {
       log.error("projection_model_rows insert failed", { label: run.label, batchStart: i, err: rowErr.message });
       continue;
@@ -161,8 +186,15 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
   const plan = planSnapshotRun(Date.now(), schedule, new Set((labelRows ?? []).map((r) => r.label as string)), MODEL_ROUTINE_DAYS);
   if (!plan.label || !plan.kind) return { week, plan };
 
-  const [{ inputs, ctx: base, context: contextNotes }, directory, report, shadows] = await Promise.all([
-    context(), fetchSleeperPlayers(), loadInjuryReport(db, season, week),
+  // After the inactives (stage 9): ESPN's feed, read only when a game still ahead kicks off within INACTIVES_FROM_MS.
+  const kickoffs = new Map(Object.entries(schedule).filter(([, g]) => g.state === "Upcoming" && Number.isFinite(g.kickoffAt)).map(([team, g]) => [team, g.kickoffAt]));
+  const inactivesDue = [...kickoffs.values()].some((k) => k - Date.now() <= INACTIVES_FROM_MS);
+  const [{ inputs, ctx: base, context: contextNotes }, directory, report, lastReport, inactives, shadows] = await Promise.all([
+    context(), fetchSleeperPlayers(), loadInjuryReport(db, season, week), loadInjuryReport(db, season, week - 1),
+    // A failed read of the feed never stops the save: the pre-inactives chances stand.
+    inactivesDue ? Promise.all([fetchEspnInjuryFeed(), loadEspnIds(db)]).then(([feed, ids]): Inactives | { error: string } =>
+      feed ? readInactives(feed, kickoffs, ids, Date.now()) : { error: "ESPN injury feed unavailable" })
+      .catch((err): { error: string } => ({ error: String(err) })) : Promise.resolve(null),
     // A failed read of the calls never stops the save: the model's own lines don't need them.
     loadShadowCalls(db, season, week).catch((err): LoadedShadowCalls & { error: string } => {
       log.error("shadow calls read failed", { err: String(err) });
@@ -178,10 +210,14 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
   const games = inputs.games
     .filter((g) => g.season === season && g.week === week && ahead(g.home_team) && ahead(g.away_team))
     .map((g) => ({ gameId: g.game_id, home: g.home_team, away: g.away_team }));
-  const live = liveTeamGames(base, { week, games, directory, report });
+  const posted = inactives && "teams" in inactives ? inactives : null;
+  const live = liveTeamGames(base, {
+    week, games, directory, report, availability: AVAILABILITY,
+    lastReport: new Map([...lastReport].map(([id, r]) => [id, r.report_status])), inactives: posted,
+  });
   // The team layer again with the QB who suits up (a backup's own profile when the starter is out).
   const { ctx, changed: qbStarters } = withLiveStarters(base, live.toProject);
-  const projection = projectWeek(ctx, live.toProject, { reasons: true, shadows: shadows.calls });
+  const projection = projectWeek(ctx, live.toProject, { reasons: true, shadows: shadows.calls, availability: live.availability });
 
   // A slow run never saves a line for a game that has kicked off. ESPN's kickoff (flexed games included).
   const cutoff = Date.now();
@@ -196,6 +232,12 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
     pffRead: pffShare == null ? null : Math.round(pffShare * 1000) / 1000,
     pffBehindTeams: [...new Set(players.filter((p) => p.pffBehind && p.pos !== "QB").map((p) => p.team))].sort(),
     directory: directory != null, injuryReport: report.size,
+    availability: {
+      uncertain: [...(live.availability?.players ?? new Map()).entries()].filter(([, a]) => a.p < 0.97)
+        .map(([id, a]) => ({ id, name: nameOf(id), p: Math.round(a.p * 1000) / 1000, report: a.input?.report ?? null, practice: a.input?.practice ?? null, post: a.post })),
+      flips: live.availability?.games.reduce((s, g) => s + g.flips.length, 0) ?? 0,
+      inactives: inactives == null ? null : "error" in inactives ? inactives : { teams: [...inactives.teams].sort(), out: inactives.out.size },
+    },
     ruledOut: live.ruledOut.map((r) => ({ ...r, name: nameOf(r.id), sleeperId: ctx.sleeperOf.get(r.id) ?? null })),
     added: live.added.map((a) => ({ ...a, name: nameOf(a.id) })),
     defense: !!ctx.defense,
@@ -340,6 +382,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   }
 
   const started = Date.now();
+  availabilityColumns = null;
   const { current: season } = modelDataSeasons(new Date(started));
   const summary: Record<string, unknown> = { season };
 

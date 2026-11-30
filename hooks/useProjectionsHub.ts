@@ -20,6 +20,20 @@ import {
 
 const log = logger("hooks/useProjectionsHub");
 
+/** The live saves' rows, with each one's chance to play once migration 116 is applied (without it, the same read minus p_play). */
+async function readModelRows(runIds: string[]): Promise<ModelHubRow[]> {
+  try {
+    return await selectAll<ModelHubRow>((from, to) => supabase.from("projection_model_rows")
+      .select("run_id, gsis_id, sleeper_id, name, position, team, opponent, kickoff_at, tier, stats, stats_alone, vegas, pff_behind, p_play")
+      .in("run_id", runIds).order("run_id").order("gsis_id").range(from, to));
+  } catch (err) {
+    if (!/p_play/.test(String(err instanceof Error ? err.message : err))) throw err;
+    return selectAll<ModelHubRow>((from, to) => supabase.from("projection_model_rows")
+      .select("run_id, gsis_id, sleeper_id, name, position, team, opponent, kickoff_at, tier, stats, stats_alone, vegas, pff_behind")
+      .in("run_id", runIds).order("run_id").order("gsis_id").range(from, to));
+  }
+}
+
 /** The season the model's tables hold now: the current one from March (lib/nflverse/ingest modelDataSeasons). */
 export const hubSeason = (now: Date = new Date()) => (now.getUTCMonth() >= 2 ? now.getUTCFullYear() : now.getUTCFullYear() - 1);
 
@@ -161,10 +175,7 @@ export function useProjectionsHub(season: number, names: ReadonlyMap<string, str
           const snap = latestOutsideSnapshot(index.snapshots, week);
           outsideTakenAt = snap?.taken_at ?? null;
           const [modelRows, outside] = await Promise.all([
-            live.length === 0 ? Promise.resolve([] as ModelHubRow[]) : selectAll<ModelHubRow>((from, to) =>
-              supabase.from("projection_model_rows")
-                .select("run_id, gsis_id, sleeper_id, name, position, team, opponent, kickoff_at, tier, stats, stats_alone, vegas, pff_behind")
-                .in("run_id", live.map((r) => r.id)).order("run_id").order("gsis_id").range(from, to)),
+            live.length === 0 ? Promise.resolve([] as ModelHubRow[]) : readModelRows(live.map((r) => r.id)),
             !snap ? Promise.resolve([] as SourceHubRow[]) : selectAll<SourceHubRow>((from, to) =>
               supabase.from("projection_snapshot_rows").select("source, sleeper_id, name, position, team, fpts, stats")
                 .eq("snapshot_id", snap.id).order("id").range(from, to)),

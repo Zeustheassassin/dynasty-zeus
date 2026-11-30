@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  gameFractionRemaining, formatGameDetail, playerAvailability, DOUBTFUL_FACTOR,
+  gameFractionRemaining, formatGameDetail, playerAvailability, DOUBTFUL_FACTOR, QUESTIONABLE_FACTOR,
   gameScriptMultiplier, projectRemainingPoints, playerRemainingStdDev,
   normalCdf, winProbability, computeBenchRegret, getGamedayPollPlan,
   POLL_LIVE_SCOREBOARD_MS, POLL_LIVE_MATCHUPS_MS, POLL_LIVE_DASHBOARD_MS, POLL_IDLE_SCOREBOARD_MS,
@@ -86,6 +86,16 @@ describe("playerAvailability", () => {
   it("discounts Doubtful, leaves Questionable and healthy alone", () => {
     expect(playerAvailability(p({ injury_status: "Doubtful" }))).toBe(DOUBTFUL_FACTOR);
     expect(playerAvailability(p({ injury_status: "Questionable" }))).toBe(1);
+    // Stage 9: before the inactives a Questionable player counts at the fitted share; once they're out (90 min before
+    // kickoff) or the game is under way, fully.
+    const kickoffAt = Date.parse("2026-11-29T18:00:00Z");
+    const q = p({ injury_status: "Questionable" });
+    expect(playerAvailability(q, { kickoffAt, now: kickoffAt - 3 * 3600_000 })).toBe(QUESTIONABLE_FACTOR);
+    expect(QUESTIONABLE_FACTOR).toBeGreaterThan(0.6);
+    expect(QUESTIONABLE_FACTOR).toBeLessThan(0.85);
+    expect(playerAvailability(q, { kickoffAt, now: kickoffAt - 60 * 60_000 })).toBe(1);
+    expect(playerAvailability(q, { kickoffAt: null, now: kickoffAt, started: true })).toBe(1);
+    expect(DOUBTFUL_FACTOR).toBeLessThan(0.05);
     expect(playerAvailability(p({ injury_status: null, status: "Active" }))).toBe(1);
   });
 
@@ -178,7 +188,7 @@ describe("projectRemainingPoints", () => {
   });
 
   it("applies availability (Doubtful) and game script", () => {
-    expect(projectRemainingPoints({ ...base, projected: 20, actual: 0, fractionRemaining: 1, availability: DOUBTFUL_FACTOR })).toBeCloseTo(4, 10);
+    expect(projectRemainingPoints({ ...base, projected: 20, actual: 0, fractionRemaining: 1, availability: DOUBTFUL_FACTOR })).toBeCloseTo(20 * DOUBTFUL_FACTOR, 10);
     const script = projectRemainingPoints({ ...base, position: "RB", projected: 20, actual: 10, fractionRemaining: 0.5, lead: 14 });
     expect(script).toBeCloseTo(10 * 1.12, 10);
   });
