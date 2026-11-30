@@ -356,19 +356,24 @@ export function projectWeek(
   for (const p of projectPlayers(ctx.model, ctx.obs, withVegas, (gameId, team) => volumeOf(ctx.team.alone.get(teamGameKey(gameId, team))), ctx.index, defense?.hook)) {
     alone.set(`${teamGameKey(p.gameId, p.team)}|${p.id}`, p);
   }
-  // The user's shadow calls: each team-game with one, projected again with the corner's tilts on that receiver.
+  // The user's shadow calls: each team-game with one, projected again with the corner's tilts on that receiver. A call
+  // counts only against the defense he's playing (a stale call for a corner on another team changes nothing).
+  const applies = (id: string, gameId: string, team: string) => {
+    const call = opts.shadows?.get(id);
+    return !!call && call.defense === ctx.defense?.opponentOf(gameId, team);
+  };
   const shadows = opts.shadows && defense ? opts.shadows : null;
   const called = new Map<string, PlayerProjection>();
   const callOf = new Map<string, ShadowCall>();
   if (shadows && shadows.size && ctx.model.defense) {
-    const games = toProject.filter((g) => g.players.some((p) => shadows.has(p.id)));
+    const games = toProject.filter((g) => g.players.some((p) => applies(p.id, g.gameId, g.team)));
     const shadowed = defenseContext(ctx.model.defense, ctx.defense!.index, ctx.defense!.opponentOf, (gsis, _gameId, _team, base) => {
       const call = shadows.get(gsis);
       return call && call.defense === base.defense ? shadowOverride(base, call) : null;
     });
     for (const p of projectPlayers(ctx.model, ctx.obs, games, volumeFor, ctx.index, shadowed.hook)) {
       const call = shadows.get(p.id);
-      if (!call) continue;
+      if (!call || !applies(p.id, p.gameId, p.team)) continue;
       called.set(`${teamGameKey(p.gameId, p.team)}|${p.id}`, p);
       callOf.set(`${teamGameKey(p.gameId, p.team)}|${p.id}`, call);
     }

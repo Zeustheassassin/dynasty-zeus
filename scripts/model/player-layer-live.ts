@@ -5,6 +5,11 @@
 // ============================================================
 //   npx jiti scripts/model/player-layer-live.ts [season=2026] [--explain=8] [--core-too]
 //
+// The defense layer (stage 7) is in "alone" / "vegas" when the model has one,
+// and "vegas_nodef" is the same model with the defense's inputs left out (not
+// refit: the backtest's "no defense" is a refit, this is the same weights
+// without the tilts), graded by report-card.ts as "M + V, no defense".
+//
 // Reads nfl_player_games, nfl_team_games, nfl_games, nfl_depth_charts and
 // nfl_pff_player_games for the season and the one before from Supabase,
 // read-only (history.ts queryJson); PFF games the cron hasn't read yet come
@@ -30,6 +35,7 @@ import {
   buildObservations, depthTierIndex, explainProjection, missingTeammates, playedTeamGames, projectPlayers, startingQbs,
   teamGameKey, tierFor, tierKey, type PlayerLayerModel, type PlayerProjection, type TeamGameToProject, type TeamVolume,
 } from "../../lib/projections/playerLayer";
+import { defenseContext, defenseGamesFor, defenseIndex, opponentLookup } from "../../lib/projections/defenseLayer";
 import { PFF_ROLE_REPORTS, pffRoleIndex, pffTeamKey, type PffRoleIndex, type PffRoleRow } from "../../lib/projections/pffRoles";
 import { projectTeamGames, type TeamLayerModel, type TeamProjection } from "../../lib/projections/teamLayer";
 import { BACKTEST_DIR, dbUrl, loadPffRoleRows, playerLayerFile, queryJson, writeJson, type PlayerLayerSeasonFile } from "./history";
@@ -98,17 +104,24 @@ async function main() {
     vegas: new Map(projectTeamGames(teamModel, games, teamRows, inSeason, true).map((p) => [teamGameKey(p.gameId, p.team), p])),
   };
 
+  // The defenses' games, this season and last (stage 7).
+  const opponentOf = opponentLookup(games);
+  const hook = model.defense
+    ? defenseContext(model.defense, defenseIndex(defenseGamesFor(model, obs, opponentOf, (o) => o.season >= season - 1, pff.coverage)), opponentOf).hook
+    : undefined;
+
   // Played weeks → the season file.
   const played = playedTeamGames(obs, inSeason);
   const file: PlayerLayerSeasonFile = { builtAt: new Date().toISOString(), season, trainedOn: model.trainedOn, variants: { alone: {}, vegas: {} } };
-  const { shareFit: _drop, ...coreModel } = model;
+  const { shareFit: _drop, defense: _def, ...coreModel } = model;
   const runs = [
-    { variant: "alone" as const, m: model, vegas: "alone" as const }, { variant: "vegas" as const, m: model, vegas: "vegas" as const },
-    ...(CORE_TOO && model.shareFit ? [{ variant: "vegas_core" as const, m: coreModel as PlayerLayerModel, vegas: "vegas" as const }] : []),
+    { variant: "alone" as const, m: model, vegas: "alone" as const, hook }, { variant: "vegas" as const, m: model, vegas: "vegas" as const, hook },
+    ...(hook ? [{ variant: "vegas_nodef" as const, m: model, vegas: "vegas" as const, hook: undefined }] : []),
+    ...(CORE_TOO && model.shareFit ? [{ variant: "vegas_core" as const, m: coreModel as PlayerLayerModel, vegas: "vegas" as const, hook: undefined }] : []),
   ];
   let behind = 0;
   for (const run of runs) {
-    const lines = projectPlayers(run.m, obs, played, (gameId, t) => volumeOf(team[run.vegas].get(teamGameKey(gameId, t))));
+    const lines = projectPlayers(run.m, obs, played, (gameId, t) => volumeOf(team[run.vegas].get(teamGameKey(gameId, t))), undefined, run.hook);
     const byWeek = (file.variants[run.variant] ??= {});
     for (const l of lines) {
       if (run.variant === "vegas" && l.pffBehind && l.pos !== "QB") behind++;
@@ -148,7 +161,7 @@ async function main() {
     const v = team.vegas.get(teamGameKey(gameId, t));
     return v?.variant === "vegas" ? volumeOf(v) : volumeOf(team.alone.get(teamGameKey(gameId, t)));
   };
-  const next = projectPlayers(model, obs, toProject, volumeFor);
+  const next = projectPlayers(model, obs, toProject, volumeFor, undefined, hook);
   const fpts = (p: PlayerProjection) => computeLeagueFpts(p.stats, DEFAULT_SCORING, p.pos);
   next.sort((a, b) => fpts(b) - fpts(a));
   const out: string[] = [`Week ${nextWeek} (${ruledOut.size} ruled Out / Doubtful on the report so far; everyone else from his team's last game suits up)`];

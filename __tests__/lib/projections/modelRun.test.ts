@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DepthChartRow, GameRow, PlayerGameRow, TeamGameRow } from "@/lib/nflverse/ingest";
 import { pffRoleIndex } from "@/lib/projections/pffRoles";
+import type { ShadowCall } from "@/lib/projections/shadow";
 import type { PlayerLayerModel } from "@/lib/projections/playerLayer";
 import type { TeamLayerModel } from "@/lib/projections/teamLayer";
 import { computeLeagueFpts, DEFAULT_SCORING } from "@/lib/helpers/scoring";
@@ -234,6 +235,45 @@ describe("projectWeek", () => {
     const week = projectWeek(ctx, retroTeamGames(ctx, 2), { reasons: false });
     expect(week.players).toHaveLength(12);
     expect(new Set(week.players.map((p) => p.gameId))).toEqual(new Set(["2026_02_KC_LV"]));
+  });
+});
+
+describe("projectWeek: the defense layer and a CB shadow call (stage 7)", () => {
+  const ctx = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs());
+  const live = liveTeamGames(ctx, { week: 3, games: WEEK3, directory: directory(), report: new Map() });
+  const profile = { tgt: 0.6, ypt: 0.8, catch: 0.9, covSnaps: 400, targets: 50, games: 10 };
+  const call = (defense: string): ShadowCall => ({ receiver: "KC-WR1", defense, cornerId: 77, name: "LV Corner", profile });
+
+  it("builds each defense's games from the played weeks when the model has a defense layer", () => {
+    expect(PLAYER_MODEL.defense).toBeDefined();
+    expect(ctx.defense).not.toBeNull();
+    expect(ctx.defense!.index.get("LV")!.map((g) => g.week)).toEqual([1, 2]);
+  });
+
+  it("keeps the model's own line and puts the line with the call beside it, with both in the reasons", () => {
+    const plain = projectWeek(ctx, live.toProject, { reasons: true });
+    const called = projectWeek(ctx, live.toProject, { reasons: true, shadows: new Map([["KC-WR1", call("LV")]]) });
+    const a = plain.players.find((p) => p.gsis === "KC-WR1")!, b = called.players.find((p) => p.gsis === "KC-WR1")!;
+    expect(b.stats).toEqual(a.stats);
+    expect(a.calls).toBeNull();
+    expect(b.calls!.shadow).toEqual({ cornerId: 77, name: "LV Corner" });
+    expect(b.calls!.stats.rec_tgt).toBeLessThan(b.stats.rec_tgt);
+    expect(b.calls!.stats.rec_yd).toBeLessThan(b.stats.rec_yd);
+    expect(b.calls!.fpts).toBeCloseTo(computeLeagueFpts(b.calls!.stats, DEFAULT_SCORING, "WR"), 1);
+    expect(b.reasons.some((r) => r.startsWith("With your shadow call (LV Corner on him)"))).toBe(true);
+    expect(b.reasons.some((r) => r.startsWith("Your call: LV Corner follows him"))).toBe(true);
+    // Only the receiver with the call gets a second line.
+    expect(called.players.filter((p) => p.calls).map((p) => p.gsis)).toEqual(["KC-WR1"]);
+  });
+
+  it("ignores a call naming a corner from a team he isn't playing, and a model without the defense layer", () => {
+    const wrong = projectWeek(ctx, live.toProject, { reasons: false, shadows: new Map([["KC-WR1", call("DEN")]]) });
+    expect(wrong.players.every((p) => p.calls == null)).toBe(true);
+    const { defense: _drop, ...noDefense } = PLAYER_MODEL;
+    const ctx0 = prepareModel(TEAM_MODEL, noDefense, inputs());
+    expect(ctx0.defense).toBeNull();
+    const week = projectWeek(ctx0, live.toProject, { reasons: false, shadows: new Map([["KC-WR1", call("LV")]]) });
+    expect(week.players.every((p) => p.calls == null)).toBe(true);
   });
 });
 

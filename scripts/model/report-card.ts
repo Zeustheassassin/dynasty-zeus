@@ -56,6 +56,7 @@ const SOURCES: Record<string, GradedSource> = {
   model_alone: { id: "model_alone", label: "Model", missingAsZero: true },
   model_vegas: { id: "model_vegas", label: "Model + Vegas", missingAsZero: true },
   model_vegas_core: { id: "model_vegas_core", label: "M + V, core split", missingAsZero: true },
+  model_vegas_nodef: { id: "model_vegas_nodef", label: "M + V, no defense", missingAsZero: true },
 };
 
 const actualPlayed = (stats: Record<string, number>) => (stats.off_snp ?? 0) > 0 || hasProjectedVolume(stats);
@@ -127,7 +128,7 @@ async function main() {
       if (blend) proj.blend = { fpts: blend.fpts, stats: blend.stats ?? {} };
       const l4 = last4(id, season, week);
       if (l4) proj.last4 = { fpts: computeLeagueFpts(l4.stats, SCORING, position), stats: l4.stats };
-      for (const variant of ["alone", "vegas", "vegas_core"] as const) {
+      for (const variant of ["alone", "vegas", "vegas_core", "vegas_nodef"] as const) {
         const m = modelFile?.variants[variant]?.[String(week)]?.[id];
         if (m) proj[`model_${variant}`] = { fpts: computeLeagueFpts(m, SCORING, position), stats: m };
       }
@@ -149,7 +150,7 @@ async function main() {
   const has = (id: string) => rows.some((r) => r.proj[id] !== undefined);
   // Sources that list everyone (a player missing = projected 0). ESPN lists only its ~600 most-owned, so it
   // goes head to head on the players it lists, like FantasyPros and numberFire.
-  const main = ["sleeper", "blend", "last4", "model_alone", "model_vegas", "model_vegas_core"].filter(has).map((id) => SOURCES[id]);
+  const main = ["sleeper", "blend", "last4", "model_alone", "model_vegas", "model_vegas_core", "model_vegas_nodef"].filter(has).map((id) => SOURCES[id]);
   tables.push({ title: `Main: ${main.map((s) => s.label).join(", ")}`, card: buildReportCard(rows, main, { depth: DEPTH }) });
   for (const partial of ["espn", "fantasypros", "numberfire"].filter(has)) {
     const sources = [SOURCES[partial], ...main];
