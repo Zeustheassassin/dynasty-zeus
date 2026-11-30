@@ -1,0 +1,262 @@
+// Tests for one live run of the projection model (prediction model stage 6): who suits up, the one-QB rule,
+// and the stat lines + reasons, on a two-team season with the shipped team and player models.
+
+import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import type { DepthChartRow, GameRow, PlayerGameRow, TeamGameRow } from "@/lib/nflverse/ingest";
+import { pffRoleIndex } from "@/lib/projections/pffRoles";
+import type { PlayerLayerModel } from "@/lib/projections/playerLayer";
+import type { TeamLayerModel } from "@/lib/projections/teamLayer";
+import { computeLeagueFpts, DEFAULT_SCORING } from "@/lib/helpers/scoring";
+import {
+  isRuledOut, liveTeamGames, pffReadShare, prepareModel, projectWeek, promoteStartingQb, retroTeamGames, roundStats, weekFullyLoaded,
+  type DirectoryPlayer, type ModelInputs,
+} from "@/lib/projections/modelRun";
+
+const MODELS = path.resolve(__dirname, "../../../lib/projections/models");
+const TEAM_MODEL = JSON.parse(fs.readFileSync(path.join(MODELS, "teamLayer.json"), "utf8")) as TeamLayerModel;
+const PLAYER_MODEL = JSON.parse(fs.readFileSync(path.join(MODELS, "playerLayer.json"), "utf8")) as PlayerLayerModel;
+
+const S = 2026;
+
+const game = (over: Partial<GameRow> & Pick<GameRow, "game_id" | "week" | "home_team" | "away_team">): GameRow => ({
+  season: S, kickoff_at: null, away_score: null, home_score: null, neutral_site: false,
+  away_rest: 7, home_rest: 7, spread_line: null, total_line: null, away_moneyline: null, home_moneyline: null, div_game: true,
+  roof: "outdoors", surface: null, temp: null, wind: null, away_qb_gsis: null, home_qb_gsis: null, away_qb_name: null, home_qb_name: null,
+  away_coach: null, home_coach: null, referee: null, stadium_id: null, stadium: null, pff_game_id: null, espn_game_id: null, pfr_game_id: null,
+  ...over,
+});
+
+const GAMES: GameRow[] = [
+  game({ game_id: "2026_01_LV_KC", week: 1, home_team: "KC", away_team: "LV", kickoff_at: "2026-09-13T17:00:00Z", away_score: 17, home_score: 24, spread_line: 3.5, total_line: 47.5 }),
+  game({ game_id: "2026_02_KC_LV", week: 2, home_team: "LV", away_team: "KC", kickoff_at: "2026-09-20T20:25:00Z", away_score: 27, home_score: 20, spread_line: -2.5, total_line: 46.5 }),
+  game({ game_id: "2026_03_LV_KC", week: 3, home_team: "KC", away_team: "LV", kickoff_at: "2026-09-27T17:00:00Z", spread_line: 3, total_line: 45 }),
+];
+
+const LINES: Record<string, { position: string; stats: Record<string, number>; usage?: Record<string, number> }> = {
+  QB: { position: "QB", stats: { pass_att: 34, pass_cmp: 22, pass_inc: 12, pass_yd: 250, pass_td: 2, pass_int: 1, pass_sack: 2, rush_att: 3, rush_yd: 12 }, usage: { rush_scramble: 1, rush_designed: 1 } },
+  RB: { position: "RB", stats: { rush_att: 18, rush_yd: 80, rush_td: 1, rec_tgt: 3, rec: 2, rec_yd: 15 }, usage: { rush_designed: 18 } },
+  WR1: { position: "WR", stats: { rec_tgt: 9, rec: 6, rec_yd: 80, rec_td: 1 } },
+  WR2: { position: "WR", stats: { rec_tgt: 6, rec: 4, rec_yd: 50 } },
+  WR3: { position: "WR", stats: { rec_tgt: 4, rec: 3, rec_yd: 30 } },
+  TE: { position: "TE", stats: { rec_tgt: 5, rec: 4, rec_yd: 40 } },
+};
+
+/** Players: `${team}-${role}` gsis ids, Sleeper ids `s-${gsis}`. */
+const ROSTER: Record<string, string[]> = { KC: ["QB", "RB", "WR1", "WR2", "WR3", "TE"], LV: ["QB", "RB", "WR1", "WR2", "WR3", "TE"] };
+
+function playerRows(opts: { skip?: string[]; extra?: PlayerGameRow[] } = {}): PlayerGameRow[] {
+  const out: PlayerGameRow[] = [];
+  for (const g of GAMES.filter((x) => x.home_score != null)) {
+    for (const team of [g.home_team, g.away_team]) {
+      for (const role of ROSTER[team]) {
+        const id = `${team}-${role}`;
+        if (opts.skip?.includes(`${id}@${g.week}`)) continue;
+        const line = LINES[role];
+        out.push({
+          season: S, week: g.week, gsis_id: id, game_id: g.game_id, team, opponent: team === g.home_team ? g.away_team : g.home_team,
+          position: line.position, name: id, sleeper_id: `s-${id}`, offense_snaps: 55, offense_pct: 0.85, st_snaps: 0,
+          stats: line.stats, usage: line.usage ?? {},
+        });
+      }
+    }
+  }
+  return [...out, ...(opts.extra ?? [])];
+}
+
+function teamRows(): TeamGameRow[] {
+  const out: TeamGameRow[] = [];
+  for (const g of GAMES.filter((x) => x.home_score != null)) {
+    for (const team of [g.home_team, g.away_team]) {
+      const home = team === g.home_team;
+      out.push({
+        game_id: g.game_id, team, season: S, week: g.week, opponent: home ? g.away_team : g.home_team, is_home: home,
+        points_for: home ? g.home_score : g.away_score, points_against: home ? g.away_score : g.home_score,
+        box: { passing_yards: 250, rushing_yards: 105, passing_tds: 2, rushing_tds: 1, sacks_suffered: 2, passing_interceptions: 1 },
+        pbp: {
+          plays: 64, dropbacks: 38, designed_rushes: 24, drives: 11, pass_plays: 38, epa_pass: 3, epa_rush: 0.5, success_pass: 18, success_rush: 10,
+          neutral_pass: 20, neutral_xpass_sum: 19, neutral_xpass_n: 32, neutral_gap_s: 900, neutral_gaps: 30, td_drives: 3, rz_drives: 4,
+        },
+      });
+    }
+  }
+  return out;
+}
+
+const entry = (gsis: string, pos: string, rank: number) => ({ name: gsis, gsis, espn: null, group: "Offense", pos, slot: null, rank });
+
+function charts(extraKc: ReturnType<typeof entry>[] = []): DepthChartRow[] {
+  const out: DepthChartRow[] = [];
+  for (const week of [1, 2, 3]) {
+    for (const team of ["KC", "LV"]) {
+      out.push({
+        season: S, week, team, taken_at: null,
+        chart: [
+          entry(`${team}-QB`, "QB", 1), entry(`${team}-RB`, "RB", 1), entry(`${team}-WR1`, "WR", 1), entry(`${team}-WR2`, "WR", 2),
+          entry(`${team}-WR3`, "WR", 3), entry(`${team}-TE`, "TE", 1), ...(team === "KC" && week === 3 ? extraKc : []),
+        ],
+      });
+    }
+  }
+  return out;
+}
+
+const inputs = (over: Partial<ModelInputs> = {}): ModelInputs => ({
+  season: S, rows: playerRows(), games: GAMES, teamRows: teamRows(), charts: charts(), pff: pffRoleIndex([]), ids: [], ...over,
+});
+
+const directory = (over: Record<string, Partial<DirectoryPlayer>> = {}): Record<string, DirectoryPlayer> => {
+  const out: Record<string, DirectoryPlayer> = {};
+  for (const [team, roles] of Object.entries(ROSTER)) for (const role of roles) out[`s-${team}-${role}`] = { team, injury_status: null };
+  for (const [id, d] of Object.entries(over)) out[id] = { ...(out[id] ?? { team: null }), ...d };
+  return out;
+};
+
+const WEEK3 = [{ gameId: "2026_03_LV_KC", home: "KC", away: "LV" }];
+const ids = (list: { id: string }[]) => list.map((p) => p.id).sort();
+
+describe("isRuledOut", () => {
+  it("rules out every Sleeper designation but Questionable / Probable, and the report's Out / Doubtful", () => {
+    const statuses = ["Out", "O", "IR", "IR-Designated", "Doubtful", "D", "PUP", "Sus", "NFI", "Questionable", "Q", "Probable", "Active", "", null];
+    expect(statuses.map((s) => isRuledOut(s, null))).toEqual([true, true, true, true, true, true, true, true, true, false, false, false, false, false, false]);
+    expect(isRuledOut(null, "Doubtful")).toBe(true);
+    expect(isRuledOut("Questionable", "Questionable")).toBe(false);
+  });
+});
+
+describe("liveTeamGames", () => {
+  it("suits up the team's last game minus the ruled out; adds a chart starter back from injury, not a second string who sat", () => {
+    // KC's WR3 missed week 2 (hurt), back as a starter on the week-3 chart; TE2 (never played) is second string.
+    const ctx = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs({
+      rows: playerRows({ skip: ["KC-WR3@2"] }),
+      charts: charts([entry("KC-TE2", "TE", 2)]),
+    }));
+    const live = liveTeamGames(ctx, {
+      week: 3, games: WEEK3, directory: directory({ "s-KC-WR1": { injury_status: "Out" }, "s-LV-TE": { injury_status: "Questionable" } }),
+      report: new Map([["LV-RB", "Doubtful"]]),
+    });
+    const kc = live.toProject.find((g) => g.team === "KC")!;
+    const lv = live.toProject.find((g) => g.team === "LV")!;
+    expect(ids(kc.players)).toEqual(["KC-QB", "KC-RB", "KC-TE", "KC-WR2", "KC-WR3"]);
+    expect(ids(lv.players)).toEqual(["LV-QB", "LV-TE", "LV-WR1", "LV-WR2", "LV-WR3"]);
+    expect(live.ruledOut.map((r) => [r.id, r.why])).toEqual(expect.arrayContaining([["KC-WR1", "Sleeper: Out"], ["LV-RB", "injury report: Doubtful"]]));
+    expect(live.added).toEqual([{ id: "KC-WR3", team: "KC", why: "chart" }]);
+    expect(kc.players.find((p) => p.id === "KC-QB")!.tier).toBe(1);
+  });
+
+  it("follows Sleeper's team: a player traded since his last game moves; one Sleeper lists on no team doesn't play", () => {
+    const ctx = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs());
+    const live = liveTeamGames(ctx, {
+      week: 3, games: WEEK3, directory: directory({ "s-LV-WR1": { team: "KC" }, "s-LV-WR3": { team: null } }), report: new Map(),
+    });
+    const kc = live.toProject.find((g) => g.team === "KC")!;
+    const lv = live.toProject.find((g) => g.team === "LV")!;
+    expect(ids(kc.players)).toContain("LV-WR1");
+    expect(ids(lv.players)).not.toContain("LV-WR1");
+    expect(ids(lv.players)).not.toContain("LV-WR3");
+    expect(live.added).toEqual([{ id: "LV-WR1", team: "KC", why: "traded" }]);
+  });
+
+  it("keeps nflverse's teams when the directory isn't read", () => {
+    const ctx = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs());
+    const live = liveTeamGames(ctx, { week: 3, games: WEEK3, directory: null, report: new Map() });
+    expect(live.toProject.map((g) => g.players.length)).toEqual([6, 6]);
+  });
+
+  it("suits up one QB: the backup who filled in sits once the starter is back", () => {
+    // KC's QB missed week 2; the backup started it.
+    const backup: PlayerGameRow = {
+      season: S, week: 2, gsis_id: "KC-QB2", game_id: "2026_02_KC_LV", team: "KC", opponent: "LV", position: "QB", name: "KC-QB2",
+      sleeper_id: "s-KC-QB2", offense_snaps: 60, offense_pct: 1, st_snaps: 0, stats: LINES.QB.stats, usage: LINES.QB.usage!,
+    };
+    const ctx = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs({
+      rows: playerRows({ skip: ["KC-QB@2"], extra: [backup] }), charts: charts([entry("KC-QB2", "QB", 2)]),
+    }));
+    const dir = { ...directory(), "s-KC-QB2": { team: "KC" } };
+    const live = liveTeamGames(ctx, { week: 3, games: WEEK3, directory: dir, report: new Map() });
+    const kc = live.toProject.find((g) => g.team === "KC")!;
+    expect(kc.players.filter((p) => p.pos === "QB")).toEqual([{ id: "KC-QB", pos: "QB", tier: 1 }]);
+    expect(live.ruledOut).toContainEqual({ id: "KC-QB2", team: "KC", pos: "QB", why: "backup QB" });
+
+    // The starter ruled out again: the backup starts (tier 1).
+    const out = liveTeamGames(ctx, { week: 3, games: WEEK3, directory: { ...dir, "s-KC-QB": { team: "KC", injury_status: "IR" } }, report: new Map() });
+    expect(out.toProject.find((g) => g.team === "KC")!.players.filter((p) => p.pos === "QB")).toEqual([{ id: "KC-QB2", pos: "QB", tier: 1 }]);
+  });
+
+  it("takes the chart's next QB when nobody who played can", () => {
+    const ctx = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs({ charts: charts([entry("KC-QB2", "QB", 2)]) }));
+    const dir = { ...directory({ "s-KC-QB": { injury_status: "Out" } }), "s-KC-QB2": { team: "KC" } };
+    const live = liveTeamGames(ctx, { week: 3, games: WEEK3, directory: dir, report: new Map() });
+    // KC-QB2 has no Sleeper id on file (no games, not in ids), so the directory can't move him: his chart team stands.
+    expect(live.toProject.find((g) => g.team === "KC")!.players.filter((p) => p.pos === "QB")).toEqual([{ id: "KC-QB2", pos: "QB", tier: 1 }]);
+    expect(live.added).toContainEqual({ id: "KC-QB2", team: "KC", why: "chart" });
+  });
+});
+
+describe("promoteStartingQb", () => {
+  it("makes the highest QB on the chart the starter when none is", () => {
+    const players = [{ id: "A", pos: "QB" as const, tier: 2 as const }, { id: "B", pos: "QB" as const, tier: 3 as const }, { id: "W", pos: "WR" as const, tier: 1 as const }];
+    promoteStartingQb(players, new Map([["A", { order: 3 }], ["B", { order: 2 }]]), () => 0);
+    expect(players.map((p) => p.tier)).toEqual([2, 1, 1]);
+  });
+});
+
+describe("projectWeek", () => {
+  const ctx = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs());
+  const live = liveTeamGames(ctx, { week: 3, games: WEEK3, directory: directory(), report: new Map() });
+
+  it("gives every suited player a line + Vegas (the game has a line), the alone line beside it, and the reasons", () => {
+    const week = projectWeek(ctx, live.toProject, { reasons: true });
+    expect(week.players).toHaveLength(12);
+    for (const p of week.players) {
+      expect(p.vegas).toBe(true);
+      expect(p.statsAlone).not.toBeNull();
+      expect(p.sleeperId).toBe(`s-${p.gsis}`);
+      expect(p.kickoffAt).toBe("2026-09-27T17:00:00Z");
+      expect(p.opponent).toBe(p.team === "KC" ? "LV" : "KC");
+      expect(p.fpts).toBeCloseTo(computeLeagueFpts(p.stats, DEFAULT_SCORING, p.pos), 1);
+      expect(p.reasons.length).toBeGreaterThan(2);
+    }
+    const qb = week.players.find((p) => p.gsis === "KC-QB")!;
+    expect(qb.stats.pass_att).toBeGreaterThan(20);
+    expect(qb.reasons[0]).toMatch(/^KC offense \(model \+ Vegas\)/);
+    expect(week.teams.map((t) => [t.team, t.vegas, t.alone != null])).toEqual([["KC", true, true], ["LV", true, true]]);
+  });
+
+  it("uses the model alone (no alone copy, no reasons unless asked) where no line is posted", () => {
+    const noLine = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs({ games: GAMES.map((g) => (g.week === 3 ? { ...g, spread_line: null, total_line: null } : g)) }));
+    const week = projectWeek(noLine, liveTeamGames(noLine, { week: 3, games: WEEK3, directory: null, report: new Map() }).toProject, { reasons: false });
+    expect(week.players.every((p) => !p.vegas && p.statsAlone == null && p.reasons.length === 0)).toBe(true);
+  });
+
+  it("projects a played week from the players who played (retro)", () => {
+    const week = projectWeek(ctx, retroTeamGames(ctx, 2), { reasons: false });
+    expect(week.players).toHaveLength(12);
+    expect(new Set(week.players.map((p) => p.gameId))).toEqual(new Set(["2026_02_KC_LV"]));
+  });
+});
+
+describe("readiness", () => {
+  it("knows a week is loaded when every game has team rows and player rows", () => {
+    const i = inputs();
+    expect([1, 2, 3].map((w) => weekFullyLoaded(i, w))).toEqual([true, true, false]);
+    expect(weekFullyLoaded({ ...i, rows: i.rows.filter((r) => !(r.week === 2 && r.team === "LV")) }, 2)).toBe(false);
+  });
+
+  it("reads the share of PFF games read before a week (last season and earlier weeks)", () => {
+    const pff = [
+      { season: 2025, week: 18, fetched_at: "x" }, { season: 2026, week: 1, fetched_at: "x" }, { season: 2026, week: 2, fetched_at: null },
+      { season: 2026, week: 3, fetched_at: null },
+    ];
+    expect(pffReadShare(pff, S, 2)).toBe(1);
+    expect(pffReadShare(pff, S, 3)).toBeCloseTo(2 / 3);
+    expect(pffReadShare([], S, 3)).toBeNull();
+  });
+});
+
+describe("roundStats", () => {
+  it("keeps three decimals and drops zeros", () => {
+    expect(roundStats({ rec: 4.12345, rec_td: 0.0001, rush_yd: 0, bad: NaN })).toEqual({ rec: 4.123 });
+  });
+});

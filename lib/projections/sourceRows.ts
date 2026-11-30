@@ -371,8 +371,12 @@ export interface SnapshotPlan {
 }
 
 /** What this hourly run should do for the week whose games are next (`existingLabels` = the
- *  labels already saved for that week). */
-export function planSnapshotRun(now: number, schedule: Record<string, TeamGameState>, existingLabels: ReadonlySet<string>): SnapshotPlan {
+ *  labels already saved for that week). `routineDays`: the weekdays of the routine save (the
+ *  projection model saves daily). */
+export function planSnapshotRun(
+  now: number, schedule: Record<string, TeamGameState>, existingLabels: ReadonlySet<string>,
+  routineDays: readonly string[] = ROUTINE_DAYS
+): SnapshotPlan {
   const clock = easternClock(now);
   const routineHour = (ROUTINE_HOURS_ET as readonly number[]).includes(clock.hour);
   const pullActuals = routineHour && (ACTUALS_DAYS as readonly string[]).includes(clock.weekday);
@@ -381,7 +385,7 @@ export function planSnapshotRun(now: number, schedule: Record<string, TeamGameSt
     const label = `pre_kickoff:${new Date(next).toISOString()}`;
     if (!existingLabels.has(label)) return { label, kind: "pre_kickoff", windowKickoffAt: next, pullActuals };
   }
-  if (routineHour && (ROUTINE_DAYS as readonly string[]).includes(clock.weekday) && upcomingKickoffs(schedule).length > 0) {
+  if (routineHour && routineDays.includes(clock.weekday) && upcomingKickoffs(schedule).length > 0) {
     const label = `routine:${clock.date}`;
     if (!existingLabels.has(label)) return { label, kind: "routine", windowKickoffAt: null, pullActuals };
   }

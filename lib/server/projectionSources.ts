@@ -124,9 +124,11 @@ export interface SlimSleeperPlayer {
   fantasy_positions: string[] | null;
   team: string | null;
   active: boolean | null;
+  /** Sleeper's designation (Questionable / Doubtful / Out / IR / PUP / Sus…), null when healthy. */
+  injury_status?: string | null;
 }
 
-/** Sleeper's player directory, trimmed to what name matching needs. */
+/** Sleeper's player directory, trimmed to what name matching and the projection model need. */
 export async function fetchSleeperPlayers(): Promise<Record<string, SlimSleeperPlayer> | null> {
   const raw = await sleeperJson<Record<string, Record<string, unknown>>>(`${SLEEPER_BASE_URL}/players/nfl`, 60_000);
   if (!raw || typeof raw !== "object") return null;
@@ -140,6 +142,7 @@ export async function fetchSleeperPlayers(): Promise<Record<string, SlimSleeperP
       fantasy_positions: Array.isArray(p.fantasy_positions) ? (p.fantasy_positions as string[]) : null,
       team: (p.team as string) ?? null,
       active: (p.active as boolean) ?? null,
+      injury_status: typeof p.injury_status === "string" && p.injury_status ? p.injury_status : null,
     };
   }
   return out;

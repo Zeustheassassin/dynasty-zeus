@@ -1,0 +1,205 @@
+// ============================================================
+// The Projections Hub's rows (stage 6 of the 2026-11-29 prediction-model
+// plan, Hub v0: mine vs consensus vs actual). Pure: the saved rows the hub
+// reads from Supabase in, one row per player out, scored with any league's
+// rules on the way to the screen.
+// ============================================================
+// A week ahead (or under way): each player's latest model save (the latest
+// routine save and every save after it; a pre-kickoff save holds only the
+// games still ahead, so a player whose game started keeps his last line
+// before it), and the latest outside save (every source in one save).
+// A finished week: projection_week_finals (each source's last save before
+// his kickoff, built by the cron) and Sleeper's real lines.
+// The consensus is the app's blend (blend.ts), rebuilt for the league's
+// scoring; FantasyPros and numberFire enter it with their own number.
+// ============================================================
+
+import { computeLeagueFpts } from "../helpers/scoring";
+import { blendSourceProjections, type ProjSourceId } from "./blend";
+import { buildReportCard, isReportPosition, type GradedSource, type ReportCard, type ReportPosition } from "./reportCard";
+import { GRADED_SOURCES, toGradeRows, type CompactGradeRow } from "./weekFinals";
+
+export const LINE_SOURCES = ["model", "model_alone", "model_retro", "sleeper", "espn", "fantasypros", "numberfire", "actual"] as const;
+export type LineSource = (typeof LINE_SOURCES)[number];
+/** What the table can show per player (the consensus is computed, not saved). */
+export type PointColumn = Exclude<LineSource, "fantasypros" | "numberfire"> | "blend";
+
+export interface HubLine {
+  stats: Record<string, number>;
+  /** The source's own points (FantasyPros / numberFire: what the blend uses). */
+  fpts: number | null;
+}
+
+export interface HubPlayer {
+  sleeperId: string;
+  gsis: string | null;
+  name: string;
+  pos: ReportPosition;
+  team: string | null;
+  opponent: string | null;
+  kickoffAt: string | null;
+  /** The model's depth tier (1 starter … 0 off the chart), when the model has him. */
+  tier: number | null;
+  /** The model's line used Vegas (null: the model doesn't have him). */
+  vegas: boolean | null;
+  pffBehind: boolean;
+  lines: Partial<Record<LineSource, HubLine>>;
+}
+
+// ── Reading the saves ────────────────────────────────────────
+
+export interface HubRunMeta {
+  id: string;
+  week: number;
+  kind: string;
+  label: string;
+  taken_at: string;
+}
+
+/** The live model runs a week ahead needs: its latest routine save and every save after it (oldest first). */
+export function liveRunsToRead(runs: readonly HubRunMeta[], week: number): HubRunMeta[] {
+  const live = runs.filter((r) => r.week === week && r.kind !== "retro").sort((a, b) => Date.parse(a.taken_at) - Date.parse(b.taken_at));
+  let start = 0;
+  live.forEach((r, i) => { if (r.kind === "routine") start = i; });
+  return live.slice(start);
+}
+
+/** The outside save to show for a week ahead: the latest one taken before the week's games ended (not a backfill). */
+export function latestOutsideSnapshot<T extends { week: number; kind: string; taken_at: string }>(snapshots: readonly T[], week: number): T | null {
+  const live = snapshots.filter((s) => s.week === week && s.kind !== "backfill").sort((a, b) => Date.parse(b.taken_at) - Date.parse(a.taken_at));
+  return live[0] ?? snapshots.find((s) => s.week === week) ?? null;
+}
+
+export interface ModelHubRow {
+  run_id: string;
+  gsis_id: string;
+  sleeper_id: string | null;
+  name: string | null;
+  position: string;
+  team: string;
+  opponent: string | null;
+  kickoff_at: string | null;
+  tier: number | null;
+  stats: Record<string, number>;
+  stats_alone: Record<string, number> | null;
+  vegas: boolean;
+  pff_behind: boolean;
+}
+
+export interface SourceHubRow {
+  source: string;
+  sleeper_id: string | null;
+  name: string | null;
+  position: string;
+  team: string | null;
+  fpts: number | null;
+  stats: Record<string, number>;
+}
+
+/** The week's games: team → opponent and kickoff. */
+export type WeekGames = ReadonlyMap<string, { opponent: string; kickoffAt: string | null }>;
+
+function playerFor(out: Map<string, HubPlayer>, id: string, base: { name: string | null; position: string; team: string | null }, games: WeekGames): HubPlayer | null {
+  let p = out.get(id);
+  if (p) return p;
+  if (!isReportPosition(base.position)) return null;
+  const g = base.team ? games.get(base.team) : undefined;
+  p = {
+    sleeperId: id, gsis: null, name: base.name ?? id, pos: base.position, team: base.team, opponent: g?.opponent ?? null,
+    kickoffAt: g?.kickoffAt ?? null, tier: null, vegas: null, pffBehind: false, lines: {},
+  };
+  out.set(id, p);
+  return p;
+}
+
+/** A week ahead: each player's latest model row (runs oldest first) and the outside save's rows. */
+export function upcomingPlayers(
+  runsOldestFirst: readonly HubRunMeta[], modelRows: readonly ModelHubRow[], outside: readonly SourceHubRow[], games: WeekGames
+): HubPlayer[] {
+  const order = new Map(runsOldestFirst.map((r, i) => [r.id, i]));
+  const latest = new Map<string, ModelHubRow>();
+  for (const r of modelRows) {
+    if (!r.sleeper_id || !order.has(r.run_id)) continue;
+    const prev = latest.get(r.sleeper_id);
+    if (!prev || order.get(r.run_id)! > order.get(prev.run_id)!) latest.set(r.sleeper_id, r);
+  }
+  const out = new Map<string, HubPlayer>();
+  for (const [id, r] of latest) {
+    const p = playerFor(out, id, r, games);
+    if (!p) continue;
+    Object.assign(p, {
+      gsis: r.gsis_id, opponent: r.opponent ?? p.opponent, kickoffAt: r.kickoff_at ?? p.kickoffAt, tier: r.tier, vegas: r.vegas, pffBehind: r.pff_behind,
+    });
+    p.lines.model = { stats: r.stats, fpts: null };
+    p.lines.model_alone = { stats: r.stats_alone ?? r.stats, fpts: null };
+  }
+  addSourceRows(out, outside, games);
+  return [...out.values()];
+}
+
+function addSourceRows(out: Map<string, HubPlayer>, rows: readonly SourceHubRow[], games: WeekGames) {
+  for (const r of rows) {
+    if (!r.sleeper_id || !(LINE_SOURCES as readonly string[]).includes(r.source)) continue;
+    const p = playerFor(out, r.sleeper_id, r, games);
+    if (!p) continue;
+    p.lines[r.source as LineSource] = { stats: r.stats ?? {}, fpts: r.fpts };
+    if (p.name === p.sleeperId && r.name) p.name = r.name;
+  }
+}
+
+/** A finished week: every source's final and the real lines. */
+export function finishedPlayers(
+  finals: readonly SourceHubRow[], actuals: readonly { sleeper_id: string; position: string; team: string | null; stats: Record<string, number> }[],
+  games: WeekGames, names: ReadonlyMap<string, string>
+): HubPlayer[] {
+  const out = new Map<string, HubPlayer>();
+  addSourceRows(out, finals, games);
+  for (const a of actuals) {
+    const p = playerFor(out, a.sleeper_id, { name: names.get(a.sleeper_id) ?? null, position: a.position, team: a.team }, games);
+    if (p) p.lines.actual = { stats: a.stats, fpts: null };
+  }
+  return [...out.values()];
+}
+
+// ── Points ───────────────────────────────────────────────────
+
+/** A player's points from one column with the league's scoring (null: no line from that source). */
+export function pointsFor(p: HubPlayer, column: PointColumn, scoring: Record<string, number>): number | null {
+  if (column === "blend") {
+    const perSource: Partial<Record<ProjSourceId, { stats: Record<string, number>; fpts: number | null }>> = {};
+    for (const s of ["sleeper", "espn", "fantasypros", "numberfire"] as const) if (p.lines[s]) perSource[s] = p.lines[s]!;
+    return blendSourceProjections(perSource, p.pos, scoring)?.fpts ?? null;
+  }
+  const line = p.lines[column];
+  return line ? Math.round(computeLeagueFpts(line.stats, scoring, p.pos) * 10) / 10 : null;
+}
+
+/** The consensus stat line (RotoWire + ESPN weighted, blend.ts), for the detail panel. */
+export function blendStats(p: HubPlayer, scoring: Record<string, number>): Record<string, number> | null {
+  const perSource: Partial<Record<ProjSourceId, { stats: Record<string, number>; fpts: number | null }>> = {};
+  for (const s of ["sleeper", "espn", "fantasypros", "numberfire"] as const) if (p.lines[s]) perSource[s] = p.lines[s]!;
+  return blendSourceProjections(perSource, p.pos, scoring)?.stats ?? null;
+}
+
+// ── Accuracy ─────────────────────────────────────────────────
+
+export interface WeekGrade {
+  week: number;
+  rows: CompactGradeRow[];
+}
+
+/** The sources every graded week in the scope has (a source missing from a week would grade other players). */
+export function sourcesInAllWeeks(grades: readonly WeekGrade[], candidates: readonly (keyof typeof GRADED_SOURCES)[]): GradedSource[] {
+  return candidates
+    .filter((id) => grades.length > 0 && grades.every((g) => g.rows.some((r) => r.p[id] !== undefined)))
+    .map((id) => GRADED_SOURCES[id]);
+}
+
+/** The report card over the graded weeks (DEFAULT_SCORING, as the cron graded them). */
+export function accuracyCard(season: number, grades: readonly WeekGrade[], sources: readonly GradedSource[]): ReportCard | null {
+  if (grades.length === 0 || sources.length === 0) return null;
+  return buildReportCard(grades.flatMap((g) => toGradeRows(season, g.week, g.rows)), sources);
+}
+
+/** Weeks the model was saved live before the games (the shadow run's honest weeks). */
+export const liveGradedWeeks = (grades: readonly WeekGrade[]): WeekGrade[] => grades.filter((g) => g.rows.some((r) => r.p.model !== undefined));

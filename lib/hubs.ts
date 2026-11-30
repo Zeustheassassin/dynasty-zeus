@@ -29,6 +29,7 @@ export const HUBS = [
   { id: "TRADE_HUB",      label: "Trade Hub",      wide: true  },
   { id: "DATA_HUB",       label: "Data Hub",       wide: false },
   { id: "GAMEDAY_HUB",    label: "Gameday Hub",    wide: true  },
+  { id: "PROJECTIONS",    label: "Projections Hub", wide: true  },
   { id: "SCOUTING_HUB",   label: "Scouting Hub",   wide: true  },
   { id: "DRAFT",          label: "Draft Hub",      wide: true  },
   { id: "ALERTS",         label: "Alert Hub",      wide: true  },

@@ -64,6 +64,7 @@ const LeagueHub = dynamic(() => import("../../components/LeagueHub"), { ssr: fal
 const TradeHub = dynamic(() => import("../../components/TradeHub"), { ssr: false, loading: HubSkeleton });
 const ScoutingHub = dynamic(() => import("../../components/ScoutingHub"), { ssr: false, loading: HubSkeleton });
 const UserScoutHub = dynamic(() => import("../../components/UserScoutHub"), { ssr: false, loading: HubSkeleton });
+const ProjectionsHub = dynamic(() => import("../../components/ProjectionsHub"), { ssr: false, loading: HubSkeleton });
 
 // ── Local types ──────────────────────────────────────────────────────────────
 type DataHubTabId = "RANKINGS" | "VALUE_TRENDS" | "PROJECTIONS" | "STAT_PROJECTIONS" | "LEAGUEMATES" | "DEPTH_CHARTS" | "CONTRACTS" | "MY_SHARES" | "ROSTER_CHECK" | "COMPARE";
@@ -600,6 +601,17 @@ export function HubRouter({
             projectionWeek={projectionWeek}
             playerStats={playerStats as Record<string, PlayerUsage> | null}
             rookies={rookies}
+          />
+          </ErrorBoundary>
+        )}
+
+        {mainTab === "PROJECTIONS" && (
+          <ErrorBoundary label="Projections Hub">
+          <ProjectionsHub
+            leagues={leagues}
+            allLeagueData={allLeagueData}
+            players={players}
+            onOpenPlayer={setPlayerProfileId}
           />
           </ErrorBoundary>
         )}

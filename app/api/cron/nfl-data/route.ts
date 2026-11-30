@@ -21,6 +21,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "../../../../lib/supabaseAdmin";
 import { logger } from "../../../../lib/logger";
 import { verifyCron } from "../../../../lib/server/verifyCron";
+import { selectAll } from "../../../../lib/supabasePages";
 import { loadNflverseTable, NFLVERSE_FILES } from "../../../../lib/server/nflverse";
 import { PffError } from "../../../../lib/pff/client";
 import { createModelPffClient, fetchPffGameReports, fetchPffWeekGames } from "../../../../lib/pff/nflGames";
@@ -45,7 +46,6 @@ export const maxDuration = 300;
 /** No new PFF game is started past this point of the run (a game is nine reads, and one wait for the PFF minute to reset can add 65 s). */
 const RUN_BUDGET_MS = 200_000;
 const UPSERT_BATCH = 500;
-const PAGE = 1000;
 /** PFF week lists read per run (one read each). */
 const PFF_WEEKS_PER_RUN = 6;
 
@@ -62,17 +62,6 @@ async function upsertAll(
     if (error) throw new Error(`${table} upsert failed at row ${i}: ${error.message}`);
   }
   return rows.length;
-}
-
-/** Every row of a filtered select, a page at a time (PostgREST caps a response at 1,000 rows). */
-async function selectAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await page(from, from + PAGE - 1);
-    if (error) throw new Error(error.message);
-    out.push(...(data ?? []));
-    if (!data || data.length < PAGE) return out;
-  }
 }
 
 async function hasSeasonRows(supabase: Admin, table: string, season: number): Promise<boolean> {

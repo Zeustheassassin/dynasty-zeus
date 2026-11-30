@@ -1,0 +1,341 @@
+// ============================================================
+// Cron — the projection model's shadow run (stage 6 of the 2026-11-29
+// prediction-model plan; tables in migration 113).
+// ============================================================
+// Hourly at :50 through the season (vercel.json), ten minutes after the
+// outside-source saves (projection-snapshots at :40). Three steps, each
+// logged and reported on its own so one failing doesn't stop the others:
+//   1. live save: the week whose games are next, on the snapshot cron's
+//      clock (planSnapshotRun) but daily: a routine save every morning
+//      (07–08 ET) and a pre-kickoff save 5–65 min before each kickoff.
+//      The model (teamLayer.json + playerLayer.json) runs on Supabase's
+//      nflverse + PFF rows; who suits up = lib/projections/modelRun.ts
+//      liveTeamGames (Sleeper's team and designations, the week's injury
+//      report, the depth chart). Only games that haven't kicked off are
+//      saved, so every saved line was made before its game.
+//   2. retro: each played week once, projected from the games before it
+//      with who played known (the backtest's version), after PFF has read
+//      97% of the games before it (the share regression reads routes).
+//   3. finals + grades: each finished week with real stats: every source's
+//      last save before each player's kickoff (outside sources and the
+//      model) → projection_week_finals, and the graded rows →
+//      projection_week_grades; rebuilt when Sleeper's stats are re-pulled
+//      (stat corrections) or a newer save lands for the week.
+// Auth: Authorization: Bearer ${CRON_SECRET} (verifyCron). Writes with the
+// service-role client; the tables are read-only for signed-in users.
+// ============================================================
+
+import { NextRequest, NextResponse } from "next/server";
+import { getSupabaseAdmin } from "../../../../lib/supabaseAdmin";
+import { logger } from "../../../../lib/logger";
+import { verifyCron } from "../../../../lib/server/verifyCron";
+import { selectAll } from "../../../../lib/supabasePages";
+import { fetchSleeperPlayers, fetchSleeperState, fetchWeekSchedule } from "../../../../lib/server/projectionSources";
+import { loadInjuryReport, loadModelInputs, type LoadedModelInputs } from "../../../../lib/server/modelInputs";
+import { modelDataSeasons } from "../../../../lib/nflverse/ingest";
+import { planSnapshotRun, upcomingKickoffs } from "../../../../lib/projections/sourceRows";
+import {
+  liveTeamGames, PFF_READY_SHARE, pffReadShare, prepareModel, projectWeek, retroTeamGames, weekFullyLoaded,
+  type ModelContext, type ModelPlayerRow, type TeamRunSummary,
+} from "../../../../lib/projections/modelRun";
+import {
+  finalTableRows, gradeRows, gradeStale, newestSave, weekFinals, type ActualLine, type ModelRowLite, type ModelRunMeta,
+} from "../../../../lib/projections/weekFinals";
+import type { SnapshotMeta, SnapshotRow } from "../../../../lib/projections/snapshotFinals";
+import type { PlayerLayerModel } from "../../../../lib/projections/playerLayer";
+import type { TeamLayerModel } from "../../../../lib/projections/teamLayer";
+import teamLayerJson from "../../../../lib/projections/models/teamLayer.json";
+import playerLayerJson from "../../../../lib/projections/models/playerLayer.json";
+
+const log = logger("cron/projection-model");
+
+export const maxDuration = 300;
+
+/** No new finished week is graded past this point of the run. */
+const RUN_BUDGET_MS = 220_000;
+const INSERT_BATCH = 500;
+/** The model saves every morning (the outside sources: Tue / Wed / Fri / Sun). */
+const MODEL_ROUTINE_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+
+const TEAM_MODEL = teamLayerJson as unknown as TeamLayerModel;
+const PLAYER_MODEL = playerLayerJson as unknown as PlayerLayerModel;
+const MODEL_INFO = {
+  team: { builtAt: TEAM_MODEL.builtAt, trainedOn: TEAM_MODEL.trainedOn },
+  player: { builtAt: PLAYER_MODEL.builtAt, trainedOn: PLAYER_MODEL.trainedOn, shareFit: Object.keys(PLAYER_MODEL.shareFit ?? {}) },
+};
+
+type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
+type Prepared = { inputs: LoadedModelInputs; ctx: ModelContext };
+
+/** Runs one step; a failure is logged and reported, and the run goes on. */
+async function step<T>(summary: Record<string, unknown>, name: string, fn: () => Promise<T>): Promise<T | null> {
+  try {
+    const result = await fn();
+    summary[name] = result;
+    return result;
+  } catch (err) {
+    log.error(`step ${name} failed`, { err: String(err) });
+    summary[name] = { error: String(err) };
+    return null;
+  }
+}
+
+// ── Saving a run ─────────────────────────────────────────────
+
+interface RunRecord {
+  season: number;
+  week: number;
+  label: string;
+  kind: "routine" | "pre_kickoff" | "retro";
+  window_kickoff_at: string | null;
+  inputs: Record<string, unknown>;
+  teams: TeamRunSummary[];
+}
+
+const rowRecord = (runId: string, p: ModelPlayerRow) => ({
+  run_id: runId, gsis_id: p.gsis, sleeper_id: p.sleeperId, name: p.name, position: p.pos, team: p.team, opponent: p.opponent,
+  game_id: p.gameId, kickoff_at: p.kickoffAt, tier: p.tier, fpts: p.fpts, stats: p.stats, stats_alone: p.statsAlone,
+  vegas: p.vegas, pff_behind: p.pffBehind,
+});
+
+/** One run and its rows; a label already saved (another run got there first) writes nothing. */
+async function insertRun(db: Admin, run: RunRecord, players: readonly ModelPlayerRow[]): Promise<{ saved: boolean; rows: number }> {
+  const { data, error } = await db
+    .from("projection_model_runs")
+    .upsert({ ...run, model: MODEL_INFO }, { onConflict: "season,week,label", ignoreDuplicates: true })
+    .select("id");
+  if (error) throw new Error(`projection_model_runs insert failed: ${error.message}`);
+  const id = Array.isArray(data) && data[0]?.id;
+  if (!id) return { saved: false, rows: 0 };
+  let written = 0;
+  for (let i = 0; i < players.length; i += INSERT_BATCH) {
+    const { error: rowErr } = await db.from("projection_model_rows").insert(players.slice(i, i + INSERT_BATCH).map((p) => rowRecord(id, p)));
+    if (rowErr) {
+      log.error("projection_model_rows insert failed", { label: run.label, batchStart: i, err: rowErr.message });
+      continue;
+    }
+    written += Math.min(INSERT_BATCH, players.length - i);
+  }
+  // Each player's latest reasons for the week (the last save before his kickoff ends up holding his final's).
+  const reasons = players.filter((p) => p.reasons.length > 0).map((p) => ({
+    season: run.season, week: run.week, gsis_id: p.gsis, sleeper_id: p.sleeperId, run_id: id, taken_at: new Date().toISOString(), reasons: p.reasons,
+  }));
+  for (let i = 0; i < reasons.length; i += INSERT_BATCH) {
+    const { error: reasonErr } = await db.from("projection_model_reasons").upsert(reasons.slice(i, i + INSERT_BATCH), { onConflict: "season,week,gsis_id" });
+    if (reasonErr) log.error("projection_model_reasons upsert failed", { label: run.label, batchStart: i, err: reasonErr.message });
+  }
+  return { saved: true, rows: written };
+}
+
+// ── 1. The live save ─────────────────────────────────────────
+
+async function runLive(db: Admin, season: number, stateWeek: number, context: () => Promise<Prepared>) {
+  let week = stateWeek;
+  let schedule = await fetchWeekSchedule(season, week);
+  if (schedule && upcomingKickoffs(schedule).length === 0 && week < 18) {
+    const next = await fetchWeekSchedule(season, week + 1);
+    if (next) { week += 1; schedule = next; }
+  }
+  if (!schedule) return { week, error: "schedule unavailable" };
+
+  const { data: labelRows, error } = await db.from("projection_model_runs").select("label").eq("season", season).eq("week", week);
+  if (error) throw new Error(`projection_model_runs read failed: ${error.message}`);
+  const plan = planSnapshotRun(Date.now(), schedule, new Set((labelRows ?? []).map((r) => r.label as string)), MODEL_ROUTINE_DAYS);
+  if (!plan.label || !plan.kind) return { week, plan };
+
+  const [{ inputs, ctx }, directory, report] = await Promise.all([context(), fetchSleeperPlayers(), loadInjuryReport(db, season, week)]);
+  const now = Date.now();
+  const kickoffOf = (team: string) => schedule![team]?.kickoffAt;
+  const ahead = (team: string) => {
+    const g = schedule![team];
+    return g?.state === "Upcoming" && g.status !== "postponed" && Number.isFinite(g.kickoffAt) && g.kickoffAt > now;
+  };
+  const games = inputs.games
+    .filter((g) => g.season === season && g.week === week && ahead(g.home_team) && ahead(g.away_team))
+    .map((g) => ({ gameId: g.game_id, home: g.home_team, away: g.away_team }));
+  const live = liveTeamGames(ctx, { week, games, directory, report });
+  const projection = projectWeek(ctx, live.toProject, { reasons: true });
+
+  // A slow run never saves a line for a game that has kicked off. ESPN's kickoff (flexed games included).
+  const cutoff = Date.now();
+  const players = projection.players
+    .filter((p) => (kickoffOf(p.team) ?? 0) > cutoff)
+    .map((p) => ({ ...p, kickoffAt: new Date(kickoffOf(p.team)!).toISOString() }));
+  const teams = projection.teams.filter((t) => (kickoffOf(t.team) ?? 0) > cutoff);
+  const nameOf = (id: string) => ctx.nameOf.get(id) ?? null;
+  const pffShare = pffReadShare(inputs.pffGames, season, week);
+  const runInputs = {
+    teamGames: teams.length, players: players.length, vegasTeams: teams.filter((t) => t.vegas).length,
+    pffRead: pffShare == null ? null : Math.round(pffShare * 1000) / 1000,
+    pffBehindTeams: [...new Set(players.filter((p) => p.pffBehind && p.pos !== "QB").map((p) => p.team))].sort(),
+    directory: directory != null, injuryReport: report.size,
+    ruledOut: live.ruledOut.map((r) => ({ ...r, name: nameOf(r.id), sleeperId: ctx.sleeperOf.get(r.id) ?? null })),
+    added: live.added.map((a) => ({ ...a, name: nameOf(a.id) })),
+    loadMs: inputs.ms,
+  };
+  const saved = await insertRun(db, {
+    season, week, label: plan.label, kind: plan.kind,
+    window_kickoff_at: plan.windowKickoffAt ? new Date(plan.windowKickoffAt).toISOString() : null,
+    inputs: runInputs, teams,
+  }, players);
+  return { week, plan, ...saved, teamGames: teams.length, ruledOut: live.ruledOut.length, added: live.added.length, pffBehindTeams: runInputs.pffBehindTeams };
+}
+
+// ── 2. Retro weeks ───────────────────────────────────────────
+
+interface GameScoreRow { week: number; away_team: string; home_team: string; kickoff_at: string | null; away_score: number | null; home_score: number | null }
+
+/** Weeks whose every game has a final score in nfl_games. */
+const finishedWeeks = (games: readonly GameScoreRow[]): number[] => {
+  const byWeek = new Map<number, boolean>();
+  for (const g of games) byWeek.set(g.week, (byWeek.get(g.week) ?? true) && g.away_score != null && g.home_score != null);
+  return [...byWeek].filter(([, done]) => done).map(([w]) => w).sort((a, b) => a - b);
+};
+
+async function runRetro(db: Admin, season: number, games: readonly GameScoreRow[], context: () => Promise<Prepared>, started: number) {
+  const { data: runs, error } = await db.from("projection_model_runs").select("week").eq("season", season).eq("kind", "retro");
+  if (error) throw new Error(`projection_model_runs read failed: ${error.message}`);
+  const done = new Set((runs ?? []).map((r) => r.week as number));
+  const todo = finishedWeeks(games).filter((w) => !done.has(w));
+  if (todo.length === 0) return { todo: 0 };
+
+  const pffGames = await selectAll<{ season: number; week: number; fetched_at: string | null }>((from, to) =>
+    db.from("nfl_pff_games").select("season, week, fetched_at").in("season", [season - 1, season]).order("pff_game_id").range(from, to));
+  const share = (w: number) => pffReadShare(pffGames, season, w);
+  const ready = todo.filter((w) => { const s = share(w); return s == null || s >= PFF_READY_SHARE; });
+  const waiting = todo.filter((w) => !ready.includes(w)).map((w) => ({ week: w, pffRead: Math.round((share(w) ?? 0) * 1000) / 1000 }));
+  if (ready.length === 0) return { todo: todo.length, waitingOnPff: waiting };
+
+  const { inputs, ctx } = await context();
+  const saved: Array<{ week: number; rows: number }> = [];
+  const notLoaded: number[] = [];
+  for (const week of ready) {
+    if (Date.now() - started > RUN_BUDGET_MS) break;
+    if (!weekFullyLoaded(inputs, week)) { notLoaded.push(week); continue; }
+    const projection = projectWeek(ctx, retroTeamGames(ctx, week), { reasons: false });
+    const result = await insertRun(db, {
+      season, week, label: "retro", kind: "retro", window_kickoff_at: null,
+      inputs: { teamGames: projection.teams.length, players: projection.players.length, pffRead: share(week), vegasTeams: projection.teams.filter((t) => t.vegas).length },
+      teams: projection.teams,
+    }, projection.players);
+    saved.push({ week, rows: result.rows });
+  }
+  return { todo: todo.length, saved, notLoaded, waitingOnPff: waiting };
+}
+
+// ── 3. Finals + grades ───────────────────────────────────────
+
+interface SnapshotDbRow { id: string; week: number; kind: SnapshotMeta["kind"]; label: string; taken_at: string; sources: Record<string, unknown> | null }
+interface RunDbRow extends ModelRunMeta { week: number }
+
+/** projection_snapshots.sources holds {rows, matched} per source; snapshotFinals wants a count. */
+const sourceCounts = (sources: Record<string, unknown> | null): Record<string, number> =>
+  Object.fromEntries(Object.entries(sources ?? {}).map(([k, v]) => [k, typeof v === "number" ? v : Number((v as { rows?: unknown } | null)?.rows) || 0]));
+
+async function runFinals(db: Admin, season: number, games: readonly GameScoreRow[], started: number) {
+  const weeks = finishedWeeks(games);
+  if (weeks.length === 0) return { weeks: 0 };
+  const [grades, snapshots, runs, actualsAt] = await Promise.all([
+    selectAll<{ week: number; finals_built_at: string | null; actuals_at: string | null }>((from, to) =>
+      db.from("projection_week_grades").select("week, finals_built_at, actuals_at").eq("season", season).order("week").range(from, to)),
+    selectAll<SnapshotDbRow>((from, to) =>
+      db.from("projection_snapshots").select("id, week, kind, label, taken_at, sources").eq("season", season).order("id").range(from, to)),
+    selectAll<RunDbRow>((from, to) =>
+      db.from("projection_model_runs").select("id, week, kind, label, taken_at").eq("season", season).order("id").range(from, to)),
+    Promise.all(weeks.map(async (w) => {
+      const { data } = await db.from("nfl_weekly_actuals").select("fetched_at").eq("season", season).eq("week", w).order("fetched_at", { ascending: false }).limit(1);
+      return (data?.[0]?.fetched_at as string | undefined) ?? null;
+    })),
+  ]);
+  const gradeOf = new Map(grades.map((g) => [g.week, g]));
+  const newestOf = (w: number) => newestSave([...snapshots.filter((s) => s.week === w).map((s) => s.taken_at), ...runs.filter((r) => r.week === w).map((r) => r.taken_at)]);
+  const stale = weeks.filter((w, i) => gradeStale(gradeOf.get(w), actualsAt[i], newestOf(w)));
+  if (stale.length === 0) return { weeks: weeks.length, stale: 0 };
+
+  const rookieYear = new Map((await selectAll<{ sleeper_id: string; rookie_year: number }>((from, to) =>
+    db.from("nfl_player_ids").select("sleeper_id, rookie_year").not("sleeper_id", "is", null).not("rookie_year", "is", null).order("gsis_id").range(from, to)))
+    .map((r) => [r.sleeper_id, r.rookie_year]));
+
+  const built: Array<{ week: number; finals: number; graded: number }> = [];
+  for (const week of stale) {
+    if (Date.now() - started > RUN_BUDGET_MS) break;
+    const metas: SnapshotMeta[] = snapshots.filter((s) => s.week === week).map((s) => ({ id: s.id, kind: s.kind, label: s.label, taken_at: s.taken_at, sources: sourceCounts(s.sources) }));
+    const weekRuns = runs.filter((r) => r.week === week);
+    const [outsideRows, modelRows, actuals] = await Promise.all([
+      metas.length === 0 ? Promise.resolve([] as SnapshotRow[]) : selectAll<SnapshotRow>((from, to) =>
+        db.from("projection_snapshot_rows").select("snapshot_id, source, sleeper_id, name, position, team, fpts, stats")
+          .in("snapshot_id", metas.map((m) => m.id)).not("sleeper_id", "is", null).order("id").range(from, to)),
+      weekRuns.length === 0 ? Promise.resolve([] as ModelRowLite[]) : selectAll<ModelRowLite>((from, to) =>
+        db.from("projection_model_rows").select("run_id, sleeper_id, name, position, team, fpts, stats, stats_alone")
+          .in("run_id", weekRuns.map((r) => r.id)).order("run_id").order("gsis_id").range(from, to)),
+      selectAll<ActualLine>((from, to) =>
+        db.from("nfl_weekly_actuals").select("sleeper_id, position, stats").eq("season", season).eq("week", week).order("sleeper_id").range(from, to)),
+    ]);
+    const kickoff = new Map<string, number>();
+    for (const g of games.filter((x) => x.week === week && x.kickoff_at)) {
+      kickoff.set(g.away_team, Date.parse(g.kickoff_at!));
+      kickoff.set(g.home_team, Date.parse(g.kickoff_at!));
+    }
+    const finals = weekFinals({ metas, rows: outsideRows }, { runs: weekRuns, rows: modelRows }, (team) => (team ? kickoff.get(team) ?? null : null));
+    const table = finalTableRows(season, week, finals);
+    for (let i = 0; i < table.length; i += INSERT_BATCH) {
+      const { error } = await db.from("projection_week_finals").upsert(table.slice(i, i + INSERT_BATCH), { onConflict: "season,week,source,sleeper_id" });
+      if (error) throw new Error(`projection_week_finals upsert failed (week ${week}): ${error.message}`);
+    }
+    const rows = gradeRows(finals, actuals, rookieYear, season);
+    const { error } = await db.from("projection_week_grades").upsert({
+      season, week, built_at: new Date().toISOString(), finals_built_at: newestOf(week), actuals_at: actualsAt[weeks.indexOf(week)],
+      counts: finals.counts, rows,
+    }, { onConflict: "season,week" });
+    if (error) throw new Error(`projection_week_grades upsert failed (week ${week}): ${error.message}`);
+    built.push({ week, finals: table.length, graded: rows.length });
+  }
+  return { weeks: weeks.length, stale: stale.length, built };
+}
+
+// ── The run ──────────────────────────────────────────────────
+
+export async function GET(req: NextRequest): Promise<Response> {
+  const unauthorized = verifyCron(req, log);
+  if (unauthorized) return unauthorized;
+  const supabase = getSupabaseAdmin();
+  if (!supabase) {
+    log.error("Supabase service-role env vars not configured");
+    return NextResponse.json({ error: "Server misconfiguration" }, { status: 500 });
+  }
+
+  const started = Date.now();
+  const { current: season } = modelDataSeasons(new Date(started));
+  const summary: Record<string, unknown> = { season };
+
+  const { error: tableErr } = await supabase.from("projection_model_runs").select("id", { count: "exact", head: true }).eq("season", season);
+  if (tableErr) {
+    log.error("projection_model_runs read failed (migration 113 applied?)", { err: tableErr.message });
+    return NextResponse.json({ ok: false, error: tableErr.message }, { status: 500 });
+  }
+
+  // The model's inputs are read once, and only by a step that needs them.
+  let prepared: Promise<Prepared> | null = null;
+  const context = () => (prepared ??= loadModelInputs(supabase, season).then((inputs) => ({ inputs, ctx: prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs) })));
+
+  const state = await fetchSleeperState();
+  if (state?.season_type === "regular" && Number(state.season) === season && state.week) {
+    await step(summary, "live", () => runLive(supabase, season, Number(state.week), context));
+  } else {
+    summary.live = { skipped: "not the regular season" };
+  }
+
+  // The season's schedule and scores (272 games: one page).
+  const { data: gameRows, error: gamesErr } = await supabase.from("nfl_games")
+    .select("week, away_team, home_team, kickoff_at, away_score, home_score").eq("season", season);
+  if (gamesErr) {
+    log.error("nfl_games read failed", { err: gamesErr.message });
+    summary.retro = summary.finals = { error: `nfl_games read failed: ${gamesErr.message}` };
+  } else {
+    const games = (gameRows ?? []) as GameScoreRow[];
+    await step(summary, "retro", () => runRetro(supabase, season, games, context, started));
+    await step(summary, "finals", () => runFinals(supabase, season, games, started));
+  }
+
+  return NextResponse.json({ ok: true, ms: Date.now() - started, ...summary });
+}

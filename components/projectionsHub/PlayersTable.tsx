@@ -1,0 +1,214 @@
+"use client";
+// ============================================================
+// The week's players (Projections Hub v0): the model next to the app's
+// consensus, RotoWire and ESPN, and after the games the real points, all
+// scored with the chosen league's rules. A row opens the stat lines and the
+// model's reasons.
+// ============================================================
+import React, { useMemo, useState } from "react";
+import { POS_BADGE } from "../../lib/uiTheme";
+import { pointsFor, type HubPlayer, type PointColumn } from "../../lib/projections/hubRows";
+import type { WeekData } from "../../hooks/useProjectionsHub";
+import PlayerDetail from "./PlayerDetail";
+
+type SortKey = PointColumn | "diff" | "miss" | "name";
+const POSITIONS = ["ALL", "QB", "RB", "WR", "TE"] as const;
+const PAGE = 100;
+
+interface Column {
+  key: SortKey;
+  label: string;
+  title: string;
+  /** Hidden on small screens. */
+  wide?: boolean;
+}
+
+const AHEAD: Column[] = [
+  { key: "model", label: "Model", title: "The model: + Vegas where a line is posted, the model alone otherwise" },
+  { key: "blend", label: "Consensus", title: "The app's consensus (FantasyPros, numberFire, ESPN, RotoWire blended)" },
+  { key: "sleeper", label: "RotoWire", title: "RotoWire's projection on Sleeper", wide: true },
+  { key: "espn", label: "ESPN", title: "ESPN's projection", wide: true },
+  { key: "diff", label: "Model − Cons.", title: "How far the model is from the consensus" },
+];
+const FINISHED: Column[] = [
+  { key: "actual", label: "Actual", title: "His real points (Sleeper's stat line)" },
+  { key: "model", label: "Model", title: "The model's last save before his kickoff" },
+  { key: "blend", label: "Consensus", title: "The app's consensus from each source's last save before his kickoff" },
+  { key: "sleeper", label: "RotoWire", title: "RotoWire's last save before his kickoff", wide: true },
+  { key: "model_retro", label: "Retro", title: "The model run after the week from the games before it, knowing who played (the backtest's version)", wide: true },
+  { key: "miss", label: "Closer", title: "Which was closer to his real points: the model (live, else retro) or the consensus" },
+];
+
+const fmt = (x: number | null) => (x == null ? "–" : x.toFixed(1));
+
+interface Scored {
+  p: HubPlayer;
+  model: number | null;
+  retro: number | null;
+  blend: number | null;
+  actual: number | null;
+  sleeper: number | null;
+  espn: number | null;
+  /** Model − consensus. */
+  diff: number | null;
+  /** |model (live, else retro) − actual|. */
+  miss: number | null;
+  closer: "model" | "consensus" | "tie" | null;
+}
+
+const SORT_VALUE: Record<Exclude<SortKey, "name">, (r: Scored) => number | null> = {
+  model: (r) => r.model, model_alone: () => null, model_retro: (r) => r.retro, blend: (r) => r.blend, sleeper: (r) => r.sleeper,
+  espn: (r) => r.espn, actual: (r) => r.actual, diff: (r) => r.diff, miss: (r) => r.miss,
+};
+const kickoffLabel = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "");
+
+interface PlayersTableProps {
+  data: WeekData;
+  scoring: Record<string, number>;
+  myPlayers: ReadonlySet<string>;
+  onOpenPlayer: (id: string) => void;
+  loadReasons: (week: number, sleeperId: string) => Promise<{ reasons: string[]; takenAt: string } | null>;
+}
+
+export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, loadReasons }: PlayersTableProps) {
+  const finished = data.mode === "finished";
+  const columns = finished ? FINISHED : AHEAD;
+  const [pos, setPos] = useState<(typeof POSITIONS)[number]>("ALL");
+  const [search, setSearch] = useState("");
+  const [mineOnly, setMineOnly] = useState(false);
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean } | null>(null);
+  const [shown, setShown] = useState(PAGE);
+  const [open, setOpen] = useState<string | null>(null);
+
+  const scored = useMemo(() => data.players.map((p): Scored => {
+    const model = pointsFor(p, "model", scoring);
+    const retro = pointsFor(p, "model_retro", scoring);
+    const blend = pointsFor(p, "blend", scoring);
+    const actual = pointsFor(p, "actual", scoring);
+    const mine = model ?? retro;
+    const closer = actual == null || mine == null || blend == null ? null
+      : Math.abs(mine - actual) < Math.abs(blend - actual) ? "model" : Math.abs(mine - actual) > Math.abs(blend - actual) ? "consensus" : "tie";
+    return {
+      p, model, retro, blend, actual, closer,
+      sleeper: pointsFor(p, "sleeper", scoring), espn: pointsFor(p, "espn", scoring),
+      diff: model != null && blend != null ? Math.round((model - blend) * 10) / 10 : null,
+      miss: actual != null && mine != null ? Math.abs(mine - actual) : null,
+    };
+  }), [data.players, scoring]);
+
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const key = sort?.key ?? (finished ? "actual" : "model");
+    const desc = sort?.desc ?? true;
+    const value = (r: Scored): number | string | null => (key === "name" ? r.p.name : SORT_VALUE[key](r));
+    const fallback = (r: Scored) => r.model ?? r.blend ?? r.sleeper ?? 0;
+    return scored
+      .filter((r) => (pos === "ALL" || r.p.pos === pos) && (!mineOnly || myPlayers.has(r.p.sleeperId)) && (!q || r.p.name.toLowerCase().includes(q)))
+      .filter((r) => finished ? (r.actual ?? 0) !== 0 || (r.model ?? r.retro ?? r.blend ?? 0) > 0 : (r.model ?? 0) > 0 || (r.blend ?? 0) > 0 || (r.sleeper ?? 0) > 0)
+      .sort((a, b) => {
+        const va = value(a), vb = value(b);
+        if (typeof va === "string" || typeof vb === "string") return String(va ?? "").localeCompare(String(vb ?? "")) * (desc ? -1 : 1);
+        if (va == null && vb == null) return fallback(b) - fallback(a);
+        if (va == null) return 1;
+        if (vb == null) return -1;
+        return (desc ? vb - va : va - vb) || fallback(b) - fallback(a);
+      });
+  }, [scored, pos, mineOnly, myPlayers, search, sort, finished]);
+
+  const headerClick = (key: SortKey) => setSort((s) => (s?.key === key ? { key, desc: !s.desc } : { key, desc: key !== "name" && key !== "miss" }));
+  const arrow = (key: SortKey) => (sort?.key === key ? (sort.desc ? " ▾" : " ▴") : "");
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex rounded-lg overflow-hidden border border-slate-700" role="group" aria-label="Position">
+          {POSITIONS.map((p) => (
+            <button key={p} onClick={() => { setPos(p); setShown(PAGE); }}
+              className={`px-2.5 py-1 text-xs ${pos === p ? "bg-slate-700 text-white" : "bg-slate-900 text-slate-400 hover:text-white"}`}>{p}</button>
+          ))}
+        </div>
+        <input value={search} onChange={(e) => { setSearch(e.target.value); setShown(PAGE); }} placeholder="Search players"
+          aria-label="Search players" className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white w-40 focus:outline-none focus:border-blue-500" />
+        <label className="flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer">
+          <input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} className="accent-blue-500" />
+          My players
+        </label>
+        <span className="text-xs text-slate-500 ml-auto">{visible.length} players</span>
+      </div>
+
+      <div className="overflow-x-auto rounded-xl border border-slate-800">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-900/80 text-xs text-slate-400">
+            <tr>
+              <th className="text-left font-medium px-3 py-2 cursor-pointer select-none" onClick={() => headerClick("name")}>Player{arrow("name")}</th>
+              <th className="text-left font-medium px-2 py-2 hidden sm:table-cell">Game</th>
+              {columns.map((c) => (
+                <th key={c.key} title={c.title} onClick={() => headerClick(c.key)}
+                  className={`text-right font-medium px-2 py-2 cursor-pointer select-none whitespace-nowrap ${c.wide ? "hidden md:table-cell" : ""}`}>
+                  {c.label}{arrow(c.key)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {visible.slice(0, shown).map((r) => {
+              const isOpen = open === r.p.sleeperId;
+              return (
+                <React.Fragment key={r.p.sleeperId}>
+                  <tr className={`border-t border-slate-800 hover:bg-slate-800/40 cursor-pointer ${isOpen ? "bg-slate-800/40" : ""}`}
+                    onClick={() => setOpen(isOpen ? null : r.p.sleeperId)} aria-expanded={isOpen}>
+                    <td className="px-3 py-1.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${POS_BADGE[r.p.pos] ?? ""}`}>{r.p.pos}</span>
+                        <button className="text-white hover:underline truncate text-left" onClick={(e) => { e.stopPropagation(); onOpenPlayer(r.p.sleeperId); }}>
+                          {r.p.name}
+                        </button>
+                        {myPlayers.has(r.p.sleeperId) && <span className="text-[10px] text-emerald-400" title="On your roster">●</span>}
+                        {!finished && r.p.vegas === false && <span className="text-[10px] text-slate-500" title="No Vegas line posted yet: the model alone">no line</span>}
+                        {!finished && r.p.pffBehind && <span className="text-[10px] text-amber-400" title="PFF hasn't read enough of his offense's recent games: targets split without routes run">PFF</span>}
+                      </div>
+                    </td>
+                    <td className="px-2 py-1.5 text-xs text-slate-400 hidden sm:table-cell whitespace-nowrap">
+                      {r.p.team ?? "FA"}{r.p.opponent ? ` v ${r.p.opponent}` : ""}
+                      {!finished && r.p.kickoffAt && <span className="text-slate-600"> · {kickoffLabel(r.p.kickoffAt)}</span>}
+                    </td>
+                    {columns.map((c) => {
+                      if (c.key === "miss") {
+                        return (
+                          <td key={c.key} className="text-right px-2 py-1.5 text-xs whitespace-nowrap">
+                            {r.closer === "model" ? <span className="text-sky-300">Model</span> : r.closer === "consensus" ? <span className="text-slate-400">Cons.</span> : r.closer === "tie" ? "tie" : "–"}
+                          </td>
+                        );
+                      }
+                      const v = SORT_VALUE[c.key as Exclude<SortKey, "name">](r);
+                      const tone = c.key === "model" ? "text-sky-300 font-semibold" : c.key === "actual" ? "text-white font-semibold"
+                        : c.key === "diff" ? (v == null ? "" : v >= 2 ? "text-emerald-400" : v <= -2 ? "text-red-400" : "text-slate-400") : "text-slate-300";
+                      return (
+                        <td key={c.key} className={`text-right px-2 py-1.5 tabular-nums ${tone} ${c.wide ? "hidden md:table-cell" : ""}`}>
+                          {c.key === "diff" && v != null && v > 0 ? "+" : ""}{fmt(v)}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                  {isOpen && (
+                    <tr>
+                      <td colSpan={columns.length + 2} className="p-0">
+                        <PlayerDetail player={r.p} week={data.week} scoring={scoring} loadReasons={loadReasons} />
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {visible.length > shown && (
+        <button onClick={() => setShown((n) => n + PAGE)} className="text-xs text-blue-400 hover:text-blue-300">
+          Show {Math.min(PAGE, visible.length - shown)} more
+        </button>
+      )}
+      {visible.length === 0 && <p className="text-sm text-slate-500">No players match.</p>}
+    </div>
+  );
+}

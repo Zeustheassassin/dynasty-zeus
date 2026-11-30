@@ -1,0 +1,312 @@
+// Tests for the projection-model cron (prediction model stage 6). The model's inputs, Sleeper and ESPN are
+// mocked (a two-team season; the model code itself is covered in __tests__/lib/projections/modelRun.test.ts
+// and weekFinals.test.ts); Supabase is an in-memory fake that applies writes and refuses any column the
+// migrations don't have, as PostgREST does.
+
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import type { DepthChartRow, GameRow, PlayerGameRow, TeamGameRow } from "@/lib/nflverse/ingest";
+import { pffRoleIndex } from "@/lib/projections/pffRoles";
+
+const COLUMNS: Record<string, Set<string>> = {};
+for (const file of ["111_projection_snapshots.sql", "112_nfl_model_data.sql", "113_projection_model.sql"]) {
+  const sql = fs.readFileSync(path.resolve(__dirname, "../../../../supabase/migrations", file), "utf8");
+  for (const m of sql.matchAll(/CREATE TABLE IF NOT EXISTS public\.(\w+) \(([\s\S]*?)\r?\n\);/g)) {
+    COLUMNS[m[1]] = new Set(m[2].split(/\r?\n/).map((l) => l.trim().split(/\s+/)[0]).filter((c) => c && /^[a-z_]+$/.test(c)));
+  }
+}
+const unknownColumn = (table: string, row: Record<string, unknown>) => Object.keys(row).find((k) => !COLUMNS[table]?.has(k));
+
+const SECRET = "cron-secret";
+const S = 2026;
+const KICKOFF = Date.parse("2026-09-27T17:00:00Z"); // week 3, Sunday 1 pm ET
+const TUE_0750_ET = Date.parse("2026-09-22T11:50:00Z");
+const SUN_1250_ET = Date.parse("2026-09-27T16:50:00Z");
+
+// ── The season: KC and LV play weeks 1–2, week 3 is ahead ─────
+
+const game = (over: Partial<GameRow> & Pick<GameRow, "game_id" | "week" | "home_team" | "away_team">): GameRow => ({
+  season: S, kickoff_at: null, away_score: null, home_score: null, neutral_site: false, away_rest: 7, home_rest: 7, spread_line: null,
+  total_line: null, away_moneyline: null, home_moneyline: null, div_game: true, roof: "outdoors", surface: null, temp: null, wind: null,
+  away_qb_gsis: null, home_qb_gsis: null, away_qb_name: null, home_qb_name: null, away_coach: null, home_coach: null, referee: null,
+  stadium_id: null, stadium: null, pff_game_id: null, espn_game_id: null, pfr_game_id: null, ...over,
+});
+const GAMES: GameRow[] = [
+  game({ game_id: "2026_01_LV_KC", week: 1, home_team: "KC", away_team: "LV", kickoff_at: "2026-09-13T17:00:00Z", away_score: 17, home_score: 24, spread_line: 3.5, total_line: 47.5 }),
+  game({ game_id: "2026_02_KC_LV", week: 2, home_team: "LV", away_team: "KC", kickoff_at: "2026-09-20T20:25:00Z", away_score: 27, home_score: 20, spread_line: -2.5, total_line: 46.5 }),
+  game({ game_id: "2026_03_LV_KC", week: 3, home_team: "KC", away_team: "LV", kickoff_at: "2026-09-27T17:00:00Z", spread_line: 3, total_line: 45 }),
+];
+const ROLES: Record<string, { position: string; stats: Record<string, number>; usage?: Record<string, number> }> = {
+  QB: { position: "QB", stats: { pass_att: 34, pass_cmp: 22, pass_yd: 250, pass_td: 2, pass_int: 1, pass_sack: 2, rush_att: 3, rush_yd: 12 }, usage: { rush_scramble: 1, rush_designed: 1 } },
+  RB: { position: "RB", stats: { rush_att: 18, rush_yd: 80, rush_td: 1, rec_tgt: 3, rec: 2, rec_yd: 15 }, usage: { rush_designed: 18 } },
+  WR1: { position: "WR", stats: { rec_tgt: 9, rec: 6, rec_yd: 80, rec_td: 1 } },
+  WR2: { position: "WR", stats: { rec_tgt: 6, rec: 4, rec_yd: 50 } },
+  TE: { position: "TE", stats: { rec_tgt: 5, rec: 4, rec_yd: 40 } },
+};
+const played = GAMES.filter((g) => g.home_score != null);
+const PLAYER_ROWS: PlayerGameRow[] = played.flatMap((g) => [g.home_team, g.away_team].flatMap((team) => Object.entries(ROLES).map(([role, r]) => ({
+  season: S, week: g.week, gsis_id: `${team}-${role}`, game_id: g.game_id, team, opponent: team === g.home_team ? g.away_team : g.home_team,
+  position: r.position, name: `${team} ${role}`, sleeper_id: `s-${team}-${role}`, offense_snaps: 55, offense_pct: 0.85, st_snaps: 0, stats: r.stats, usage: r.usage ?? {},
+}))));
+const TEAM_ROWS: TeamGameRow[] = played.flatMap((g) => [g.home_team, g.away_team].map((team) => ({
+  game_id: g.game_id, team, season: S, week: g.week, opponent: team === g.home_team ? g.away_team : g.home_team, is_home: team === g.home_team,
+  points_for: team === g.home_team ? g.home_score : g.away_score, points_against: team === g.home_team ? g.away_score : g.home_score,
+  box: { passing_yards: 250, rushing_yards: 105, passing_tds: 2, rushing_tds: 1, sacks_suffered: 2, passing_interceptions: 1 },
+  pbp: { plays: 64, dropbacks: 38, designed_rushes: 24, drives: 11, pass_plays: 38, epa_pass: 3, epa_rush: 0.5, success_pass: 18, success_rush: 10, neutral_pass: 20, neutral_xpass_sum: 19, neutral_xpass_n: 32, neutral_gap_s: 900, neutral_gaps: 30, td_drives: 3, rz_drives: 4 },
+})));
+const CHARTS: DepthChartRow[] = [1, 2, 3].flatMap((week) => ["KC", "LV"].map((team) => ({
+  season: S, week, team, taken_at: null,
+  chart: [["QB", "QB", 1], ["RB", "RB", 1], ["WR1", "WR", 1], ["WR2", "WR", 2], ["TE", "TE", 1]].map(([role, pos, rank]) => ({
+    name: `${team} ${role}`, gsis: `${team}-${role}`, espn: null, group: "Offense", pos: pos as string, slot: null, rank: rank as number,
+  })),
+})));
+const DIRECTORY = Object.fromEntries(PLAYER_ROWS.map((r) => [r.sleeper_id!, { player_id: r.sleeper_id!, full_name: r.name, position: r.position, fantasy_positions: [r.position], team: r.team, active: true, injury_status: null as string | null }]));
+
+const h = vi.hoisted(() => ({
+  fetchSleeperState: vi.fn(),
+  fetchWeekSchedule: vi.fn(),
+  fetchSleeperPlayers: vi.fn(),
+  loadModelInputs: vi.fn(),
+  loadInjuryReport: vi.fn(),
+}));
+vi.mock("@/lib/server/projectionSources", () => ({
+  fetchSleeperState: h.fetchSleeperState, fetchWeekSchedule: h.fetchWeekSchedule, fetchSleeperPlayers: h.fetchSleeperPlayers,
+}));
+vi.mock("@/lib/server/modelInputs", () => ({ loadModelInputs: h.loadModelInputs, loadInjuryReport: h.loadInjuryReport }));
+
+// ── In-memory Supabase ───────────────────────────────────────
+
+type Row = Record<string, unknown>;
+let db: Record<string, Row[]>;
+let failTable: string | null;
+let nextId: number;
+
+function builder(table: string) {
+  const filters: Array<(r: Row) => boolean> = [];
+  let head = false;
+  let sort: { col: string; asc: boolean } | null = null;
+  let window: [number, number] | null = null;
+  let cap: number | null = null;
+  const run = () => {
+    if (failTable === table) return { data: null, count: null, error: { message: `relation "public.${table}" does not exist` } };
+    let rows = (db[table] ?? []).filter((r) => filters.every((f) => f(r)));
+    if (sort) {
+      const { col, asc } = sort;
+      rows = [...rows].sort((a, b) => (String(a[col]) < String(b[col]) ? -1 : String(a[col]) > String(b[col]) ? 1 : 0) * (asc ? 1 : -1));
+    }
+    if (window) rows = rows.slice(window[0], window[1] + 1);
+    if (cap != null) rows = rows.slice(0, cap);
+    return head ? { count: rows.length, data: null, error: null } : { data: rows.map((r) => ({ ...r })), error: null };
+  };
+  const write = (rows: Row[], opts: { onConflict?: string; ignoreDuplicates?: boolean } | null) => {
+    const bad = rows.map((r) => unknownColumn(table, r)).find(Boolean);
+    if (bad) return { data: null, error: { message: `Could not find the '${bad}' column of '${table}' in the schema cache` } };
+    const list = (db[table] ??= []);
+    const out: Row[] = [];
+    for (const r of rows) {
+      const keys = opts?.onConflict?.split(",") ?? null;
+      const i = keys ? list.findIndex((x) => keys.every((k) => x[k] === r[k])) : -1;
+      if (i >= 0) {
+        if (!opts?.ignoreDuplicates) list[i] = { ...list[i], ...r };
+        continue;
+      }
+      const added: Row = { ...r };
+      if (table === "projection_model_runs") {
+        added.id ??= `run-${++nextId}`;
+        added.taken_at ??= new Date().toISOString();
+      }
+      list.push(added);
+      out.push(added);
+    }
+    return { data: out.map((r) => ({ id: r.id })), error: null };
+  };
+  const b: Record<string, unknown> = {
+    select: (_cols?: string, opts?: { head?: boolean }) => { if (opts?.head) head = true; return b; },
+    eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return b; },
+    in: (c: string, vs: unknown[]) => { filters.push((r) => vs.includes(r[c])); return b; },
+    not: (c: string) => { filters.push((r) => r[c] != null); return b; },
+    order: (col: string, opts?: { ascending?: boolean }) => { sort ??= { col, asc: opts?.ascending !== false }; return b; },
+    range: (from: number, to: number) => { window = [from, to]; return b; },
+    limit: (n: number) => { cap = n; return b; },
+    then: (resolve: (v: unknown) => unknown) => Promise.resolve(run()).then(resolve),
+    upsert: (rows: Row | Row[], opts: { onConflict: string; ignoreDuplicates?: boolean }) => {
+      const result = write(Array.isArray(rows) ? rows : [rows], opts);
+      return { select: () => Promise.resolve(result), then: (r: (v: unknown) => unknown) => Promise.resolve(result).then(r) };
+    },
+    insert: (rows: Row[]) => Promise.resolve(write(rows, null)),
+  };
+  return b;
+}
+vi.mock("@supabase/supabase-js", () => ({ createClient: () => ({ from: (table: string) => builder(table) }) }));
+
+function makeReq(auth?: string) {
+  const headers = new Headers();
+  if (auth !== undefined) headers.set("authorization", auth);
+  return { headers } as unknown as import("next/server").NextRequest;
+}
+async function run() {
+  vi.resetModules();
+  const { GET } = await import("../../../../app/api/cron/projection-model/route");
+  const res = await GET(makeReq(`Bearer ${SECRET}`));
+  return { status: res.status, body: await res.json() };
+}
+
+const ORIG = { CRON_SECRET: process.env.CRON_SECRET, URL: process.env.NEXT_PUBLIC_SUPABASE_URL, KEY: process.env.SUPABASE_SERVICE_ROLE_KEY };
+
+function seed() {
+  db = {
+    nfl_games: GAMES.map((g) => ({ ...g })),
+    projection_model_runs: [],
+    nfl_pff_games: [],
+    nfl_player_ids: PLAYER_ROWS.filter((r) => r.week === 1).map((r) => ({ gsis_id: r.gsis_id, sleeper_id: r.sleeper_id, rookie_year: r.gsis_id.startsWith("KC") ? 2026 : 2021 })),
+    projection_snapshots: [1, 2].map((week) => ({ id: `snap-${week}`, season: S, week, label: "backfill:sleeper", kind: "backfill", taken_at: "2026-09-22T11:40:00Z", sources: { sleeper: { rows: 10, matched: 10 } } })),
+    projection_snapshot_rows: [1, 2].flatMap((week) => PLAYER_ROWS.filter((r) => r.week === week).map((r, i) => ({
+      id: `row-${week}-${i}`, snapshot_id: `snap-${week}`, source: "sleeper", sleeper_id: r.sleeper_id, name: r.name, position: r.position, team: r.team, fpts: null, stats: { rec: 4, rec_yd: 50 },
+    }))),
+    nfl_weekly_actuals: PLAYER_ROWS.map((r) => ({ season: S, week: r.week, sleeper_id: r.sleeper_id, position: r.position, team: r.team, stats: { ...r.stats, off_snp: 55 }, fetched_at: "2026-09-22T11:40:00Z" })),
+    projection_week_grades: [],
+  };
+}
+
+beforeEach(() => {
+  seed();
+  failTable = null;
+  nextId = 0;
+  process.env.CRON_SECRET = SECRET;
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://x.supabase.co";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "service.role.key";
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(TUE_0750_ET);
+  h.fetchSleeperState.mockResolvedValue({ season: "2026", week: 3, season_type: "regular" });
+  h.fetchWeekSchedule.mockImplementation(async (_s: number, week: number) =>
+    week === 3 ? { KC: { kickoffAt: KICKOFF, state: "Upcoming" }, LV: { kickoffAt: KICKOFF, state: "Upcoming" } } : null);
+  h.fetchSleeperPlayers.mockResolvedValue(DIRECTORY);
+  h.loadModelInputs.mockImplementation(async () => ({
+    season: S, rows: PLAYER_ROWS, games: GAMES, teamRows: TEAM_ROWS, charts: CHARTS, pff: pffRoleIndex([]), ids: [], pffGames: [], ms: 5,
+  }));
+  h.loadInjuryReport.mockResolvedValue(new Map([["LV-TE", "Out"]]));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.clearAllMocks();
+  for (const [k, v] of [["CRON_SECRET", ORIG.CRON_SECRET], ["NEXT_PUBLIC_SUPABASE_URL", ORIG.URL], ["SUPABASE_SERVICE_ROLE_KEY", ORIG.KEY]] as const) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+
+const runsOf = (kind: string) => db.projection_model_runs.filter((r) => r.kind === kind);
+const rowsOf = (runId: unknown) => (db.projection_model_rows ?? []).filter((r) => r.run_id === runId);
+
+describe("GET /api/cron/projection-model", () => {
+  it("rejects a request without the cron secret", async () => {
+    vi.resetModules();
+    const { GET } = await import("../../../../app/api/cron/projection-model/route");
+    expect((await GET(makeReq())).status).toBe(401);
+    expect(db.projection_model_runs).toEqual([]);
+  });
+
+  it("answers 500 until migration 113 is applied", async () => {
+    failTable = "projection_model_runs";
+    const { status, body } = await run();
+    expect(status).toBe(500);
+    expect(body.ok).toBe(false);
+    expect(h.loadModelInputs).not.toHaveBeenCalled();
+  });
+
+  it("Tuesday morning: saves next week's lines with reasons, projects the played weeks afterwards, and grades them", async () => {
+    const { status, body } = await run();
+    expect(status).toBe(200);
+    expect(body.live).toMatchObject({ week: 3, plan: { label: "routine:2026-09-22", kind: "routine" }, saved: true, rows: 9, ruledOut: 1 });
+
+    const [routine] = runsOf("routine");
+    expect(routine).toMatchObject({ season: S, week: 3, label: "routine:2026-09-22", window_kickoff_at: null });
+    expect((routine.inputs as { ruledOut: Array<{ id: string; why: string }> }).ruledOut).toEqual([
+      expect.objectContaining({ id: "LV-TE", why: "injury report: Out", name: "LV TE", sleeperId: "s-LV-TE" }),
+    ]);
+    const live = rowsOf(routine.id);
+    expect(live).toHaveLength(9);
+    expect(live.every((r) => r.kickoff_at === "2026-09-27T17:00:00.000Z" && r.vegas === true && r.stats_alone != null)).toBe(true);
+    expect(db.projection_model_reasons).toHaveLength(9);
+    expect(db.projection_model_reasons.every((r) => r.week === 3 && r.run_id === routine.id && (r.reasons as string[]).length > 2)).toBe(true);
+    // The model files the run used.
+    expect((routine.model as { player: { trainedOn: number[] } }).player.trainedOn.length).toBeGreaterThan(0);
+
+    // Retro: both played weeks, everyone who played (10 each), no reasons stored.
+    expect(runsOf("retro").map((r) => r.week).sort()).toEqual([1, 2]);
+    for (const r of runsOf("retro")) expect(rowsOf(r.id)).toHaveLength(10);
+    expect(db.projection_model_reasons.some((r) => r.week !== 3)).toBe(false);
+
+    // Finals + grades for weeks 1–2: RotoWire's backfill and the retro model.
+    expect(body.finals).toMatchObject({ weeks: 2, stale: 2 });
+    const finals = db.projection_week_finals;
+    expect(new Set(finals.map((f) => `${f.week}|${f.source}`))).toEqual(new Set(["1|sleeper", "1|model_retro", "2|sleeper", "2|model_retro"]));
+    expect(finals.find((f) => f.source === "model_retro")).toMatchObject({ final_from: "retro" });
+    const grades = db.projection_week_grades;
+    expect(grades.map((g) => g.week).sort()).toEqual([1, 2]);
+    const graded = grades[0].rows as Array<{ id: string; played: boolean; rookie?: boolean; p: Record<string, number> }>;
+    expect(graded).toHaveLength(10);
+    expect(graded.every((g) => g.played && g.p.sleeper != null && g.p.model_retro != null && g.p.blend != null)).toBe(true);
+    expect(graded.find((g) => g.id === "s-KC-QB")!.rookie).toBe(true);
+    expect(grades[0].actuals_at).toBe("2026-09-22T11:40:00Z");
+  });
+
+  it("does nothing new on the next run in the same hour", async () => {
+    await run();
+    const counts = () => ({ runs: db.projection_model_runs.length, rows: db.projection_model_rows.length, grades: db.projection_week_grades.map((g) => g.built_at) });
+    const before = counts();
+    const { body } = await run();
+    expect(body.live.plan.label).toBeNull();
+    expect(body.retro).toEqual({ todo: 0 });
+    expect(body.finals).toMatchObject({ stale: 0 });
+    expect(counts()).toEqual(before);
+    expect(h.loadModelInputs).toHaveBeenCalledTimes(1); // the second run never needed the inputs
+  });
+
+  it("regrades a week after a stat correction", async () => {
+    await run();
+    for (const a of db.nfl_weekly_actuals.filter((r) => r.week === 2)) a.fetched_at = "2026-09-23T11:40:00Z";
+    vi.setSystemTime(TUE_0750_ET + 3_600_000);
+    const { body } = await run();
+    expect(body.finals).toMatchObject({ stale: 1, built: [expect.objectContaining({ week: 2 })] });
+    expect(db.projection_week_grades.find((g) => g.week === 2)!.actuals_at).toBe("2026-09-23T11:40:00Z");
+  });
+
+  it("saves again 10 minutes before kickoff, with the window it's for", async () => {
+    await run();
+    vi.setSystemTime(SUN_1250_ET);
+    const { body } = await run();
+    expect(body.live).toMatchObject({ plan: { label: "pre_kickoff:2026-09-27T17:00:00.000Z", kind: "pre_kickoff" }, saved: true, rows: 9 });
+    expect(runsOf("pre_kickoff")[0]).toMatchObject({ window_kickoff_at: "2026-09-27T17:00:00.000Z" });
+    // The reasons now come from the newer save.
+    const pre = runsOf("pre_kickoff")[0];
+    expect(db.projection_model_reasons.every((r) => r.run_id === pre.id)).toBe(true);
+  });
+
+  it("never saves a game that has kicked off", async () => {
+    vi.setSystemTime(SUN_1250_ET);
+    h.fetchWeekSchedule.mockImplementation(async (_s: number, week: number) =>
+      week === 3 ? { KC: { kickoffAt: KICKOFF, state: "Upcoming" }, LV: { kickoffAt: KICKOFF, state: "Live" } } : null);
+    const { body } = await run();
+    expect(body.live).toMatchObject({ saved: true, rows: 0, teamGames: 0 });
+  });
+
+  it("waits on PFF before projecting a played week afterwards", async () => {
+    db.nfl_pff_games = [{ season: 2025, week: 18, fetched_at: null }, { season: 2026, week: 1, fetched_at: "2026-09-15T00:00:00Z" }];
+    const { body } = await run();
+    expect(runsOf("retro")).toEqual([]);
+    expect(body.retro.waitingOnPff).toEqual([{ week: 1, pffRead: 0 }, { week: 2, pffRead: 0.5 }]);
+    // The finals go ahead with RotoWire alone; the retro model joins them once it's saved (a newer save → rebuilt).
+    expect(new Set(db.projection_week_finals.map((f) => f.source))).toEqual(new Set(["sleeper"]));
+  });
+
+  it("outside the regular season skips the live save but still grades finished weeks", async () => {
+    h.fetchSleeperState.mockResolvedValue({ season: "2026", week: 1, season_type: "post" });
+    const { body } = await run();
+    expect(body.live).toEqual({ skipped: "not the regular season" });
+    expect(runsOf("routine")).toEqual([]);
+    expect(db.projection_week_grades).toHaveLength(2);
+  });
+});

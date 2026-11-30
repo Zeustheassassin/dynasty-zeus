@@ -1,0 +1,99 @@
+"use client";
+// ============================================================
+// One player's lines side by side (Projections Hub v0): the model + Vegas,
+// the model alone, the after-the-games retro, RotoWire, ESPN, the app's
+// consensus and the real line, then the model's reasons (its latest live
+// save that had him).
+// ============================================================
+import { useEffect, useState } from "react";
+import { blendStats, type HubPlayer, type LineSource } from "../../lib/projections/hubRows";
+
+const STAT_ROWS: Array<{ key: string; label: string }> = [
+  { key: "pass_att", label: "Pass att" }, { key: "pass_cmp", label: "Completions" }, { key: "pass_yd", label: "Pass yds" },
+  { key: "pass_td", label: "Pass TD" }, { key: "pass_int", label: "INT" },
+  { key: "rush_att", label: "Carries" }, { key: "rush_yd", label: "Rush yds" }, { key: "rush_td", label: "Rush TD" },
+  { key: "rec_tgt", label: "Targets" }, { key: "rec", label: "Receptions" }, { key: "rec_yd", label: "Rec yds" }, { key: "rec_td", label: "Rec TD" },
+  { key: "fum_lost", label: "Fumbles lost" },
+];
+
+const COLUMNS: Array<{ id: LineSource | "blend"; label: string }> = [
+  { id: "model", label: "Model" }, { id: "model_alone", label: "No Vegas" }, { id: "model_retro", label: "Retro" },
+  { id: "sleeper", label: "RotoWire" }, { id: "espn", label: "ESPN" }, { id: "blend", label: "Consensus" }, { id: "actual", label: "Actual" },
+];
+
+const fmtStat = (key: string, v: number | undefined) => {
+  if (v == null) return "–";
+  return /_yd$/.test(key) ? v.toFixed(0) : /_td$|_int$|fum_lost/.test(key) ? v.toFixed(2) : v.toFixed(1);
+};
+
+interface PlayerDetailProps {
+  player: HubPlayer;
+  week: number;
+  scoring: Record<string, number>;
+  loadReasons: (week: number, sleeperId: string) => Promise<{ reasons: string[]; takenAt: string } | null>;
+}
+
+export default function PlayerDetail({ player, week, scoring, loadReasons }: PlayerDetailProps) {
+  const [reasons, setReasons] = useState<{ reasons: string[]; takenAt: string } | null | "loading">("loading");
+
+  useEffect(() => {
+    let cancelled = false;
+    loadReasons(week, player.sleeperId).then((r) => { if (!cancelled) setReasons(r); });
+    return () => { cancelled = true; };
+  }, [loadReasons, week, player.sleeperId]);
+
+  const consensus = blendStats(player, scoring);
+  const lineOf = (id: LineSource | "blend") => (id === "blend" ? consensus : player.lines[id]?.stats ?? null);
+  const columns = COLUMNS.filter((c) => lineOf(c.id) != null);
+  const rows = STAT_ROWS.filter((r) => columns.some((c) => (lineOf(c.id)?.[r.key] ?? 0) !== 0));
+
+  return (
+    <div className="px-3 py-3 bg-slate-950/60 border-t border-slate-800 space-y-3">
+      {rows.length > 0 ? (
+        <div className="overflow-x-auto">
+          <table className="text-xs text-slate-300 min-w-[420px]">
+            <thead>
+              <tr className="text-slate-500">
+                <th className="text-left font-medium pr-4 py-1">Stat</th>
+                {columns.map((c) => <th key={c.id} className="text-right font-medium px-2 py-1">{c.label}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.key} className="border-t border-slate-800/60">
+                  <td className="pr-4 py-1 text-slate-400">{r.label}</td>
+                  {columns.map((c) => (
+                    <td key={c.id} className={`text-right px-2 py-1 tabular-nums ${c.id === "model" ? "text-sky-300" : c.id === "actual" ? "text-white" : ""}`}>
+                      {fmtStat(r.key, lineOf(c.id)?.[r.key])}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="text-[11px] text-slate-500 mt-1">Consensus stat line = RotoWire and ESPN weighted the way the app blends them.</p>
+        </div>
+      ) : (
+        <p className="text-xs text-slate-500">No stat lines saved for him this week.</p>
+      )}
+
+      <div>
+        <div className="text-xs font-semibold text-slate-400 mb-1">Why the model has him here</div>
+        {reasons === "loading" ? (
+          <p className="text-xs text-slate-500">Loading…</p>
+        ) : reasons && reasons.reasons.length > 0 ? (
+          <>
+            <ul className="text-xs text-slate-300 space-y-0.5 list-disc pl-4">
+              {reasons.reasons.map((r, i) => <li key={i}>{r}</li>)}
+            </ul>
+            <p className="text-[11px] text-slate-500 mt-1">From the model&apos;s save of {new Date(reasons.takenAt).toLocaleString()}.</p>
+          </>
+        ) : (
+          <p className="text-xs text-slate-500">
+            {player.lines.model ? "No reasons saved for this line." : "The model has no live line for him this week (not projected to play, or the week was before the shadow run)."}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}

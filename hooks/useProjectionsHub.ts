@@ -1,0 +1,198 @@
+"use client";
+import { useCallback, useEffect, useState } from "react";
+import { supabase } from "../lib/supabaseclient";
+import { logger } from "../lib/logger";
+import { selectAll } from "../lib/supabasePages";
+import {
+  finishedPlayers, latestOutsideSnapshot, liveRunsToRead, upcomingPlayers,
+  type HubPlayer, type HubRunMeta, type ModelHubRow, type SourceHubRow, type WeekGrade,
+} from "../lib/projections/hubRows";
+
+// ============================================================
+// useProjectionsHub — the Projections Hub's reads (stage 6 of the
+// 2026-11-29 prediction-model plan). Shared tables, read-only for signed-in
+// users (migrations 111–113): the season's index once (games, the model's
+// and the outside sources' saves, the graded weeks), then the chosen week
+// (a week ahead: the latest saves; a graded week: the finals and the real
+// lines), and a player's reasons when his row is opened.
+// ============================================================
+
+const log = logger("hooks/useProjectionsHub");
+
+/** The season the model's tables hold now: the current one from March (lib/nflverse/ingest modelDataSeasons). */
+export const hubSeason = (now: Date = new Date()) => (now.getUTCMonth() >= 2 ? now.getUTCFullYear() : now.getUTCFullYear() - 1);
+
+export interface HubGame {
+  game_id: string;
+  week: number;
+  away_team: string;
+  home_team: string;
+  kickoff_at: string | null;
+  away_score: number | null;
+  home_score: number | null;
+}
+
+export interface HubIndex {
+  games: HubGame[];
+  runs: HubRunMeta[];
+  snapshots: Array<{ id: string; week: number; kind: string; label: string; taken_at: string }>;
+  grades: WeekGrade[];
+  /** projection_model_runs isn't there yet. */
+  migrationMissing: boolean;
+}
+
+export interface RunInfo {
+  label: string;
+  kind: string;
+  taken_at: string;
+  inputs: {
+    teamGames?: number; players?: number; vegasTeams?: number; pffRead?: number | null; pffBehindTeams?: string[];
+    ruledOut?: Array<{ id: string; team: string; pos: string; why: string; name: string | null; sleeperId: string | null }>;
+    added?: Array<{ id: string; team: string; why: string; name: string | null }>;
+  };
+}
+
+export interface WeekData {
+  week: number;
+  /** "finished": graded finals + real lines; "ahead": the latest saves. */
+  mode: "finished" | "ahead";
+  players: HubPlayer[];
+  /** The latest live model save of the week (its counts and who it left out). */
+  run: RunInfo | null;
+  outsideTakenAt: string | null;
+}
+
+const isMissingRelation = (msg: string) => /does not exist|schema cache|Could not find the table/i.test(msg);
+
+/** A week every game of which has a final score. */
+export const weekFinished = (games: readonly HubGame[], week: number) => {
+  const list = games.filter((g) => g.week === week);
+  return list.length > 0 && list.every((g) => g.away_score != null && g.home_score != null);
+};
+
+/** The week to open on: the first with a game not final, else the last. */
+export function defaultWeek(games: readonly HubGame[]): number | null {
+  const weeks = [...new Set(games.map((g) => g.week))].sort((a, b) => a - b);
+  return weeks.find((w) => !weekFinished(games, w)) ?? weeks[weeks.length - 1] ?? null;
+}
+
+function weekGames(games: readonly HubGame[], week: number) {
+  const out = new Map<string, { opponent: string; kickoffAt: string | null }>();
+  for (const g of games.filter((x) => x.week === week)) {
+    out.set(g.home_team, { opponent: g.away_team, kickoffAt: g.kickoff_at });
+    out.set(g.away_team, { opponent: g.home_team, kickoffAt: g.kickoff_at });
+  }
+  return out;
+}
+
+export function useProjectionsHub(season: number, names: ReadonlyMap<string, string>) {
+  const [index, setIndex] = useState<HubIndex | null>(null);
+  const [indexError, setIndexError] = useState<string | null>(null);
+  const [week, setWeek] = useState<number | null>(null);
+  const [weekData, setWeekData] = useState<WeekData | null>(null);
+  const [loadingWeek, setLoadingWeek] = useState(false);
+  const [weekError, setWeekError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [games, runs, snapshots, grades] = await Promise.all([
+          selectAll<HubGame>((from, to) => supabase.from("nfl_games").select("game_id, week, away_team, home_team, kickoff_at, away_score, home_score")
+            .eq("season", season).order("game_id").range(from, to)),
+          selectAll<HubRunMeta>((from, to) => supabase.from("projection_model_runs").select("id, week, kind, label, taken_at")
+            .eq("season", season).order("taken_at").range(from, to)).catch((err: Error) => {
+            if (isMissingRelation(err.message)) return null;
+            throw err;
+          }),
+          selectAll<HubIndex["snapshots"][number]>((from, to) => supabase.from("projection_snapshots").select("id, week, kind, label, taken_at")
+            .eq("season", season).order("taken_at").range(from, to)),
+          selectAll<WeekGrade>((from, to) => supabase.from("projection_week_grades").select("week, rows")
+            .eq("season", season).order("week").range(from, to)).catch((err: Error) => {
+            if (isMissingRelation(err.message)) return [] as WeekGrade[];
+            throw err;
+          }),
+        ]);
+        if (cancelled) return;
+        setIndex({ games, runs: runs ?? [], snapshots, grades, migrationMissing: runs == null });
+        setIndexError(null);
+        setWeek((w) => w ?? defaultWeek(games));
+      } catch (err) {
+        if (cancelled) return;
+        log.error("projections hub index read failed", { err: String(err) });
+        setIndexError(String(err instanceof Error ? err.message : err));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [season, reloadKey]);
+
+  useEffect(() => {
+    if (!index || week == null) return;
+    let cancelled = false;
+    (async () => {
+      setLoadingWeek(true);
+      try {
+        const games = weekGames(index.games, week);
+        const graded = index.grades.some((g) => g.week === week) && weekFinished(index.games, week);
+        const live = liveRunsToRead(index.runs, week);
+        const latestRun = live[live.length - 1] ?? null;
+        const runInfoP = latestRun
+          ? supabase.from("projection_model_runs").select("label, kind, taken_at, inputs").eq("id", latestRun.id).maybeSingle()
+          : Promise.resolve({ data: null, error: null });
+
+        let players: HubPlayer[];
+        let outsideTakenAt: string | null = null;
+        if (graded) {
+          const [finals, actuals] = await Promise.all([
+            selectAll<SourceHubRow>((from, to) => supabase.from("projection_week_finals").select("source, sleeper_id, name, position, team, fpts, stats")
+              .eq("season", season).eq("week", week).order("source").order("sleeper_id").range(from, to)),
+            selectAll<{ sleeper_id: string; position: string; team: string | null; stats: Record<string, number> }>((from, to) =>
+              supabase.from("nfl_weekly_actuals").select("sleeper_id, position, team, stats").eq("season", season).eq("week", week).order("sleeper_id").range(from, to)),
+          ]);
+          players = finishedPlayers(finals, actuals, games, names);
+        } else {
+          const snap = latestOutsideSnapshot(index.snapshots, week);
+          outsideTakenAt = snap?.taken_at ?? null;
+          const [modelRows, outside] = await Promise.all([
+            live.length === 0 ? Promise.resolve([] as ModelHubRow[]) : selectAll<ModelHubRow>((from, to) =>
+              supabase.from("projection_model_rows")
+                .select("run_id, gsis_id, sleeper_id, name, position, team, opponent, kickoff_at, tier, stats, stats_alone, vegas, pff_behind")
+                .in("run_id", live.map((r) => r.id)).order("run_id").order("gsis_id").range(from, to)),
+            !snap ? Promise.resolve([] as SourceHubRow[]) : selectAll<SourceHubRow>((from, to) =>
+              supabase.from("projection_snapshot_rows").select("source, sleeper_id, name, position, team, fpts, stats")
+                .eq("snapshot_id", snap.id).order("id").range(from, to)),
+          ]);
+          players = upcomingPlayers(live, modelRows, outside, games);
+        }
+        const { data: run, error: runErr } = await runInfoP;
+        if (runErr) log.warn("projection_model_runs read failed", { err: runErr.message });
+        if (cancelled) return;
+        setWeekData({ week, mode: graded ? "finished" : "ahead", players, run: (run as RunInfo | null) ?? null, outsideTakenAt });
+        setWeekError(null);
+      } catch (err) {
+        if (cancelled) return;
+        log.error("projections hub week read failed", { week, err: String(err) });
+        setWeekError(String(err instanceof Error ? err.message : err));
+      } finally {
+        if (!cancelled) setLoadingWeek(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [index, week, season, names]);
+
+  /** A player's reasons from the latest live model save that had him (null: none saved). */
+  const loadReasons = useCallback(async (forWeek: number, sleeperId: string): Promise<{ reasons: string[]; takenAt: string } | null> => {
+    const { data, error } = await supabase.from("projection_model_reasons").select("reasons, taken_at")
+      .eq("season", season).eq("week", forWeek).eq("sleeper_id", sleeperId).limit(1).maybeSingle();
+    if (error) {
+      log.warn("projection_model_reasons read failed", { err: error.message });
+      return null;
+    }
+    return data ? { reasons: (data.reasons as string[]) ?? [], takenAt: data.taken_at as string } : null;
+  }, [season]);
+
+  const reload = useCallback(() => setReloadKey((k) => k + 1), []);
+
+  return { index, indexError, week, setWeek, weekData, loadingWeek, weekError, loadReasons, reload };
+}
