@@ -10,7 +10,8 @@ import type { DepthChartRow, GameRow, PlayerGameRow, TeamGameRow } from "@/lib/n
 import { pffRoleIndex } from "@/lib/projections/pffRoles";
 
 const COLUMNS: Record<string, Set<string>> = {};
-for (const file of ["111_projection_snapshots.sql", "112_nfl_model_data.sql", "113_projection_model.sql", "114_projection_shadow_calls.sql", "116_projection_availability.sql"]) {
+for (const file of ["111_projection_snapshots.sql", "112_nfl_model_data.sql", "113_projection_model.sql", "114_projection_shadow_calls.sql", "116_projection_availability.sql",
+  "117_projection_ranges.sql", "118_projection_player_calls.sql"]) {
   const sql = fs.readFileSync(path.resolve(__dirname, "../../../../supabase/migrations", file), "utf8");
   for (const m of sql.matchAll(/CREATE TABLE IF NOT EXISTS public\.(\w+) \(([\s\S]*?)\r?\n\);/g)) {
     COLUMNS[m[1]] = new Set(m[2].split(/\r?\n/).map((l) => l.trim().split(/\s+/)[0]).filter((c) => c && /^[a-z_]+$/.test(c)));
@@ -18,9 +19,26 @@ for (const file of ["111_projection_snapshots.sql", "112_nfl_model_data.sql", "1
   for (const m of sql.matchAll(/ALTER TABLE public\.(\w+) ADD COLUMN IF NOT EXISTS (\w+)/g)) COLUMNS[m[1]]?.add(m[2]);
 }
 const unknownColumn = (table: string, row: Record<string, unknown>) => Object.keys(row).find((k) => !COLUMNS[table]?.has(k));
+/** One selected item: "col", "alias:col", "alias:col->key" / "col->>key" (PostgREST's JSON paths). */
+const parseSelect = (item: string) => {
+  const m = /^(?:(\w+):)?(\w+)(?:(->>?)(\w+))?$/.exec(item.trim());
+  return m ? { alias: m[1] ?? (m[4] ?? m[2]), col: m[2], key: m[4] ?? null, text: m[3] === "->>" } : { alias: item.trim(), col: item.trim(), key: null, text: false };
+};
 /** A select of a column the migrations don't have fails, as PostgREST does (tables the migrations don't define pass). */
 const unknownSelected = (table: string, cols: string | undefined) =>
-  COLUMNS[table] && cols ? cols.split(",").map((c) => c.trim()).find((c) => c && c !== "*" && !COLUMNS[table].has(c)) : undefined;
+  COLUMNS[table] && cols ? cols.split(",").map((c) => c.trim()).find((c) => c && c !== "*" && !COLUMNS[table].has(parseSelect(c).col)) : undefined;
+/** A row with the JSON-path items of a select added under their aliases (plain columns pass through). */
+const withPaths = (row: Row, cols: string | undefined): Row => {
+  if (!cols) return { ...row };
+  const out: Row = { ...row };
+  for (const item of cols.split(",")) {
+    const p = parseSelect(item);
+    if (!p.key) continue;
+    const v = (row[p.col] as Record<string, unknown> | null | undefined)?.[p.key];
+    out[p.alias] = v == null ? null : p.text && typeof v !== "string" ? JSON.stringify(v) : v;
+  }
+  return out;
+};
 /** Migration 116's columns, set aside to run the cron as if it isn't applied. */
 const without116 = () => { for (const c of ["p_play", "availability"]) COLUMNS.projection_model_rows.delete(c); };
 const with116 = () => { for (const c of ["p_play", "availability"]) COLUMNS.projection_model_rows.add(c); };
@@ -117,7 +135,7 @@ function builder(table: string) {
     }
     if (window) rows = rows.slice(window[0], window[1] + 1);
     if (cap != null) rows = rows.slice(0, cap);
-    return head ? { count: rows.length, data: null, error: null } : { data: rows.map((r) => ({ ...r })), error: null };
+    return head ? { count: rows.length, data: null, error: null } : { data: rows.map((r) => withPaths(r, selected)), error: null };
   };
   const write = (rows: Row[], opts: { onConflict?: string; ignoreDuplicates?: boolean } | null) => {
     const bad = rows.map((r) => unknownColumn(table, r)).find(Boolean);
@@ -149,6 +167,10 @@ function builder(table: string) {
     order: (col: string, opts?: { ascending?: boolean }) => { sort ??= { col, asc: opts?.ascending !== false }; return b; },
     range: (from: number, to: number) => { window = [from, to]; return b; },
     limit: (n: number) => { cap = n; return b; },
+    overrideTypes: () => b,
+    gte: (c: string, v: number) => { filters.push((r) => (r[c] as number) >= v); return b; },
+    gt: (c: string, v: number) => { filters.push((r) => (r[c] as number) > v); return b; },
+    lte: (c: string, v: number) => { filters.push((r) => (r[c] as number) <= v); return b; },
     then: (resolve: (v: unknown) => unknown) => Promise.resolve(run()).then(resolve),
     upsert: (rows: Row | Row[], opts: { onConflict: string; ignoreDuplicates?: boolean }) => {
       const result = write(Array.isArray(rows) ? rows : [rows], opts);
@@ -277,6 +299,37 @@ describe("GET /api/cron/projection-model", () => {
     expect(graded.every((g) => g.played && g.p.sleeper != null && g.p.model_retro != null && g.p.blend != null)).toBe(true);
     expect(graded.find((g) => g.id === "s-KC-QB")!.rookie).toBe(true);
     expect(grades[0].actuals_at).toBe("2026-09-22T11:40:00Z");
+  });
+
+  it("applies the week's calls on players beside the model's own line, and saves again within the hour when a call changes (stage 11)", async () => {
+    await run();
+    const routine = runsOf("routine")[0];
+    expect((routine.inputs as { callsKey: string }).callsKey).toBe("");
+    // The user calls KC's WR2 out after the morning save.
+    db.projection_player_calls = [{
+      season: S, week: 3, player_gsis: "KC-WR2", player_sleeper_id: "s-KC-WR2", player_name: "KC WR2", team: "KC", position: "WR",
+      play: "sits", role_of_gsis: null, role_of_name: null, usage: null, note: "coach said so", updated_at: "2026-09-22T12:10:00Z",
+    }];
+    vi.setSystemTime(TUE_0750_ET + 3_600_000);
+    const { body } = await run();
+    expect(body.live).toMatchObject({ plan: { label: "calls:2026-09-22T12:50", kind: "calls" }, saved: true, calls: { applied: 1, skipped: 0 } });
+    const saved = runsOf("calls")[0];
+    expect((saved.inputs as { callsKey: string }).callsKey).toBe("KC-WR2:sits::|");
+    expect((saved.inputs as { playerCalls: unknown[] }).playerCalls).toEqual([expect.objectContaining({ id: "KC-WR2", play: "sits", applied: true, skipped: null })]);
+    const rows = rowsOf(saved.id);
+    const of = (id: string) => rows.find((r) => r.gsis_id === id)!;
+    expect(of("KC-WR2").calls).toMatchObject({ play: "sits", fpts: 0, stats: {} });
+    const wr1 = of("KC-WR1");
+    expect((wr1.calls as { stats: Record<string, number> }).stats.rec_tgt).toBeGreaterThan((wr1.stats as Record<string, number>).rec_tgt);
+    // The model's own lines are the morning's (same inputs), the other offense untouched by a receiver's call.
+    for (const r of rows) expect(r.stats).toEqual(rowsOf(routine.id).find((x) => x.gsis_id === r.gsis_id)!.stats);
+    expect(rows.filter((r) => r.team === "LV").every((r) => r.calls == null)).toBe(true);
+
+    // The next hour, nothing changed: no save.
+    vi.setSystemTime(TUE_0750_ET + 2 * 3_600_000);
+    const again = await run();
+    expect(again.body.live.plan.label).toBeNull();
+    expect(runsOf("calls")).toHaveLength(1);
   });
 
   it("does nothing new on the next run in the same hour", async () => {

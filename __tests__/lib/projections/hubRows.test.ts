@@ -5,9 +5,11 @@ import { describe, it, expect } from "vitest";
 import { DEFAULT_SCORING } from "@/lib/helpers/scoring";
 import { RANGES_MODEL } from "@/lib/projections/rangesModel";
 import {
-  accuracyCard, finishedPlayers, hubRanges, latestOutsideSnapshot, liveGradedWeeks, liveRunsToRead, pointsFor, sourcesInAllWeeks, upcomingPlayers,
+  accuracyCard, calledGradedWeeks, callsChangedAny, callsGrade, columnMiss, finishedPlayers, hubRanges, latestOutsideSnapshot, liveGradedWeeks, liveRunsToRead,
+  playerWeekRows, pointsFor, projectedShares, sourcesInAllWeeks, upcomingPlayers, weeklyMae,
   type HubRunMeta, type ModelHubRow, type SourceHubRow, type WeekGrade,
 } from "@/lib/projections/hubRows";
+import { GRADED_SOURCES } from "@/lib/projections/weekFinals";
 
 const runs: HubRunMeta[] = [
   { id: "a", week: 14, kind: "routine", label: "routine:2026-12-07", taken_at: "2026-12-07T12:50:00Z" },
@@ -148,5 +150,97 @@ describe("accuracy", () => {
     expect(all.grades.model_retro.mae).toBeCloseTo((2 + 1 + 3 + 1) / 4);
     expect(all.grades.sleeper.mae).toBeCloseTo((5 + 4 + 5 + 1) / 4);
     expect(accuracyCard(2026, [], [])).toBeNull();
+  });
+});
+
+describe("your calls in the hub (stage 11)", () => {
+  const read = liveRunsToRead(runs, 14);
+  const model = [
+    mrow("c", "1", "KC", 6, { calls: { role: { gsis: "g7", name: "Out Receiver" }, fpts: 16, stats: { rec: 8, rec_yd: 80 } } }),
+    mrow("c", "2", "KC", 4, { calls: { teammates: ["P1"], fpts: 6, stats: { rec: 3, rec_yd: 30 } } }),
+    mrow("c", "3", "KC", 2),
+  ];
+  const players = upcomingPlayers(read, model, [], games);
+  const byId = new Map(players.map((p) => [p.sleeperId, p]));
+
+  it("carries each model row's line with your calls as the model_calls line, the model's own beside it", () => {
+    expect(byId.get("1")!.calls).toMatchObject({ role: { gsis: "g7", name: "Out Receiver" } });
+    expect(pointsFor(byId.get("1")!, "model_calls", DEFAULT_SCORING)).toBe(16);
+    expect(pointsFor(byId.get("1")!, "model", DEFAULT_SCORING)).toBe(12);
+    expect(byId.get("3")!.lines.model_calls).toBeUndefined();
+    expect(callsChangedAny(players, DEFAULT_SCORING)).toBe(true);
+    expect(callsChangedAny([byId.get("3")!], DEFAULT_SCORING)).toBe(false);
+  });
+
+  it("gives a player his projected share of the targets the model gives his team's listed players", () => {
+    // Targets aren't in these lines; carry them in.
+    const withTargets = players.map((p) => ({ ...p, lines: { ...p.lines, model: { stats: { ...p.lines.model!.stats, rec_tgt: Number(p.sleeperId) * 2 }, fpts: null } } }));
+    const one = withTargets.find((p) => p.sleeperId === "1")!;
+    expect(projectedShares(withTargets, one).tgt).toBeCloseTo(2 / 12);
+    expect(projectedShares(withTargets, one).carry).toBeNull();
+  });
+});
+
+describe("the player page (stage 11)", () => {
+  const finals = new Map<number, SourceHubRow[]>([
+    [12, [
+      { source: "model_retro", sleeper_id: "1", name: "P1", position: "WR", team: "KC", fpts: null, stats: { rec: 5, rec_yd: 50 } },
+      { source: "sleeper", sleeper_id: "1", name: "P1", position: "WR", team: "KC", fpts: null, stats: { rec: 4, rec_yd: 40 } },
+    ]],
+    [13, [
+      { source: "model", sleeper_id: "1", name: "P1", position: "WR", team: "KC", fpts: null, stats: { rec: 6, rec_yd: 60 } },
+      { source: "model_retro", sleeper_id: "1", name: "P1", position: "WR", team: "KC", fpts: null, stats: { rec: 9, rec_yd: 90 } },
+      { source: "model_calls", sleeper_id: "1", name: "P1", position: "WR", team: "KC", fpts: null, stats: { rec: 7, rec_yd: 70 } },
+      { source: "sleeper", sleeper_id: "1", name: "P1", position: "WR", team: "KC", fpts: null, stats: { rec: 5, rec_yd: 50 } },
+    ]],
+  ]);
+  const actuals = new Map<number, { position: string; team: string | null; stats: Record<string, number> }>([
+    [12, { position: "WR", team: "KC", stats: { rec: 7, rec_yd: 70, off_snp: 50 } }],
+    [13, { position: "WR", team: "KC", stats: { rec: 4, rec_yd: 40, off_snp: 50 } }],
+    [14, { position: "WR", team: "KC", stats: { off_snp: 0 } }],
+  ]);
+  const rows = playerWeekRows(finals, actuals, "WR", DEFAULT_SCORING);
+
+  it("scores every graded week: the live model where it was saved, else the retro run", () => {
+    expect(rows.map((r) => [r.week, r.played, r.model, r.live])).toEqual([[12, true, 10, false], [13, true, 12, true], [14, false, null, false]]);
+    expect(rows[1].points).toMatchObject({ actual: 8, model_calls: 14, model_retro: 18, sleeper: 10 });
+    expect(rows[0].points.blend).toBeCloseTo(8);
+  });
+
+  it("averages a column's miss over the weeks he played", () => {
+    expect(columnMiss(rows, (r) => r.model)).toEqual({ n: 2, mae: (4 + 4) / 2 });
+    expect(columnMiss(rows, (r) => r.points.espn)).toBeNull();
+  });
+});
+
+describe("the report card's extras (stage 11)", () => {
+  const grades: WeekGrade[] = [
+    { week: 13, rows: [
+      { id: "1", name: null, pos: "WR", played: true, a: 10, p: { sleeper: 15, model: 12, model_calls: 11 }, k: "r" },
+      { id: "2", name: null, pos: "WR", played: true, a: 8, p: { sleeper: 9, model: 8, model_calls: 6 }, k: "t" },
+      { id: "3", name: null, pos: "WR", played: false, a: 0, p: { sleeper: 6, model: 0, model_calls: 7 }, k: "p" },
+      { id: "4", name: null, pos: "WR", played: true, a: 5, p: { sleeper: 6, model: 6, model_calls: 0 }, k: "s" },
+      { id: "5", name: null, pos: "WR", played: true, a: 6, p: { sleeper: 7, model: 6, model_calls: 6 } },
+    ] },
+    { week: 14, rows: [{ id: "1", name: null, pos: "WR", played: true, a: 9, p: { sleeper: 10, model: 9, model_calls: 9 } }] },
+  ];
+
+  it("grades your calls on the rows they changed, and the plays / sits calls right or wrong", () => {
+    expect(calledGradedWeeks(grades).map((g) => g.week)).toEqual([13]);
+    const g = callsGrade(grades)!;
+    expect(g.n).toBe(3);
+    expect(g.model).toBeCloseTo((2 + 0 + 1) / 3);
+    expect(g.yours).toBeCloseTo((1 + 2 + 5) / 3);
+    expect([g.yoursCloser, g.modelCloser]).toEqual([1, 2]);
+    expect(g.plays).toEqual({ right: 0, wrong: 1 });
+    expect(g.sits).toEqual({ right: 0, wrong: 1 });
+    expect(callsGrade([grades[1]])).toBeNull();
+  });
+
+  it("gives each week's top-200 miss by source", () => {
+    const weekly = weeklyMae(2026, grades, [GRADED_SOURCES.model, GRADED_SOURCES.sleeper]);
+    expect(weekly.map((w) => w.week)).toEqual([13, 14]);
+    expect(weekly[1].mae.model).toBe(0);
+    expect(weekly[1].mae.sleeper).toBe(1);
   });
 });

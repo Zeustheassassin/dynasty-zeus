@@ -26,6 +26,14 @@
 //      inactives refresh). Each line is given he plays, mixed over who else
 //      might sit; projection_model_rows.p_play / availability hold the
 //      chance (saved once 116 is applied; until then the rows go without).
+//      Stage 11 (migration 118): the user's calls on players (plays / sits,
+//      takes a teammate's role, more / less work; lib/projections/
+//      playerCalls.ts) project the games they touch a second time, CB
+//      shadows included, and each row's line with every call is saved in
+//      projection_model_rows.calls beside the model's own. A call made or
+//      cleared after the week's latest save (the calls' signature differs
+//      from the one it read) makes a "calls" save on the next hourly run,
+//      so it shows up within the hour.
 //      Stage 8 (migration 115): the team layer reads each game's weather
 //      (the saved forecast ≤ 7 days out, the stadium's climate beyond), the
 //      starting QB's own profile (the QB who suits up: a backup when the
@@ -38,7 +46,9 @@
 //      last save before each player's kickoff (outside sources and the
 //      model) → projection_week_finals, and the graded rows →
 //      projection_week_grades; rebuilt when Sleeper's stats are re-pulled
-//      (stat corrections) or a newer save lands for the week.
+//      (stat corrections), a newer save lands for the week, or the graded
+//      rows' layout changes (GRADE_VERSION: stage 11 added the model's
+//      saved ranges and "model + your calls").
 // Auth: Authorization: Bearer ${CRON_SECRET} (verifyCron). Writes with the
 // service-role client; the tables are read-only for signed-in users.
 // ============================================================
@@ -55,14 +65,15 @@ import type { AvailabilityModel } from "../../../../lib/projections/availability
 import availabilityJson from "../../../../lib/projections/models/availability.json";
 import { RANGES_MODEL } from "../../../../lib/projections/rangesModel";
 import { loadShadowCalls, type LoadedShadowCalls } from "../../../../lib/server/shadowCalls";
+import { loadPlayerCalls, type LoadedPlayerCalls } from "../../../../lib/server/playerCalls";
 import { modelDataSeasons } from "../../../../lib/nflverse/ingest";
 import { planSnapshotRun, upcomingKickoffs } from "../../../../lib/projections/sourceRows";
 import {
-  liveTeamGames, PFF_READY_SHARE, pffReadShare, prepareModel, projectWeek, retroTeamGames, weekFullyLoaded, withLiveStarters,
-  type ModelContext, type ModelPlayerRow, type TeamRunSummary,
+  addCallLines, liveTeamGames, PFF_READY_SHARE, pffReadShare, prepareModel, projectWeek, retroTeamGames, weekFullyLoaded, withLiveStarters,
+  type LiveWeekInput, type ModelContext, type ModelPlayerRow, type TeamRunSummary,
 } from "../../../../lib/projections/modelRun";
 import {
-  finalTableRows, gradeRows, gradeStale, newestSave, weekFinals, type ActualLine, type ModelRowLite, type ModelRunMeta,
+  finalTableRows, GRADE_VERSION, gradeRows, gradeStale, newestSave, weekFinals, type ActualLine, type ModelRowLite, type ModelRunMeta,
 } from "../../../../lib/projections/weekFinals";
 import type { SnapshotMeta, SnapshotRow } from "../../../../lib/projections/snapshotFinals";
 import type { PlayerLayerModel } from "../../../../lib/projections/playerLayer";
@@ -121,7 +132,8 @@ interface RunRecord {
   season: number;
   week: number;
   label: string;
-  kind: "routine" | "pre_kickoff" | "retro";
+  /** "calls" (stage 11): an extra save because the week's calls changed since its latest save. */
+  kind: "routine" | "pre_kickoff" | "retro" | "calls";
   window_kickoff_at: string | null;
   inputs: Record<string, unknown>;
   teams: TeamRunSummary[];
@@ -195,9 +207,22 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
   }
   if (!schedule) return { week, error: "schedule unavailable" };
 
-  const { data: labelRows, error } = await db.from("projection_model_runs").select("label").eq("season", season).eq("week", week);
+  const { data: labelRows, error } = await db.from("projection_model_runs").select("label, kind, taken_at, calls_key:inputs->>callsKey").eq("season", season).eq("week", week);
   if (error) throw new Error(`projection_model_runs read failed: ${error.message}`);
-  const plan = planSnapshotRun(Date.now(), schedule, new Set((labelRows ?? []).map((r) => r.label as string)), MODEL_ROUTINE_DAYS);
+  // Stage 11: the week's calls on players (a failed read never stops the save: the model's own lines don't need them).
+  const playerCalls = await loadPlayerCalls(db, season, week).catch((err): LoadedPlayerCalls & { error: string } => {
+    log.error("player calls read failed", { err: String(err) });
+    return { calls: new Map(), rows: [], signature: "", missingTable: false, error: String(err) };
+  });
+  const scheduled = planSnapshotRun(Date.now(), schedule, new Set((labelRows ?? []).map((r) => r.label as string)), MODEL_ROUTINE_DAYS);
+  let plan: { label: string | null; kind: RunRecord["kind"] | null; windowKickoffAt: number | null } = scheduled;
+  if (!plan.label && !("error" in playerCalls)) {
+    // A call made or cleared since the week's latest live save: save again now (games still ahead only).
+    const latest = (labelRows ?? []).filter((r) => r.kind !== "retro").sort((a, b) => Date.parse(String(b.taken_at)) - Date.parse(String(a.taken_at)))[0];
+    if (latest && (latest.calls_key ?? "") !== playerCalls.signature && upcomingKickoffs(schedule).length > 0) {
+      plan = { label: `calls:${new Date().toISOString().slice(0, 16)}`, kind: "calls", windowKickoffAt: null };
+    }
+  }
   if (!plan.label || !plan.kind) return { week, plan };
 
   // After the inactives (stage 9): ESPN's feed, read only when a game still ahead kicks off within INACTIVES_FROM_MS.
@@ -225,13 +250,19 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
     .filter((g) => g.season === season && g.week === week && ahead(g.home_team) && ahead(g.away_team))
     .map((g) => ({ gameId: g.game_id, home: g.home_team, away: g.away_team }));
   const posted = inactives && "teams" in inactives ? inactives : null;
-  const live = liveTeamGames(base, {
+  const liveInput: LiveWeekInput = {
     week, games, directory, report, availability: AVAILABILITY,
     lastReport: new Map([...lastReport].map(([id, r]) => [id, r.report_status])), inactives: posted,
-  });
+  };
+  const live = liveTeamGames(base, liveInput);
   // The team layer again with the QB who suits up (a backup's own profile when the starter is out).
   const { ctx, changed: qbStarters } = withLiveStarters(base, live.toProject);
   const projection = projectWeek(ctx, live.toProject, { reasons: true, shadows: shadows.calls, availability: live.availability, ranges: RANGES_MODEL });
+  // Stage 11: the user's calls on players, as a second line beside the model's own on the games they touch.
+  const withCalls = playerCalls.calls.size
+    ? addCallLines(base, projection, liveTeamGames(base, { ...liveInput, calls: playerCalls.calls }), playerCalls.calls,
+      { reasons: true, shadows: shadows.calls, ranges: RANGES_MODEL })
+    : null;
 
   // A slow run never saves a line for a game that has kicked off. ESPN's kickoff (flexed games included).
   const cutoff = Date.now();
@@ -262,6 +293,14 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
       tilt: { tgt: Math.round(c.profile.tgt * 1000) / 1000, ypt: Math.round(c.profile.ypt * 1000) / 1000, catch: Math.round(c.profile.catch * 1000) / 1000 },
       applied: players.some((p) => p.gsis === c.receiver && p.calls),
     })),
+    // Stage 11: the signature of the calls this save read (a later change triggers a "calls" save) and each call.
+    callsKey: "error" in playerCalls ? null : playerCalls.signature,
+    playerCalls: "error" in playerCalls ? { error: playerCalls.error } : playerCalls.missingTable ? "migration 118 not applied" : playerCalls.rows.map((r) => ({
+      id: r.player_gsis, name: r.player_name ?? nameOf(r.player_gsis), team: r.team, play: r.play, roleOf: r.role_of_name, usage: r.usage,
+      applied: withCalls?.applied.some((a) => a.id === r.player_gsis) ?? false,
+      skipped: withCalls?.skipped.find((s) => s.id === r.player_gsis)?.why ?? null,
+    })),
+    callRows: withCalls?.rows ?? 0,
     loadMs: inputs.ms,
   };
   const saved = await insertRun(db, {
@@ -269,7 +308,10 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
     window_kickoff_at: plan.windowKickoffAt ? new Date(plan.windowKickoffAt).toISOString() : null,
     inputs: runInputs, teams,
   }, players);
-  return { week, plan, ...saved, teamGames: teams.length, ruledOut: live.ruledOut.length, added: live.added.length, pffBehindTeams: runInputs.pffBehindTeams };
+  return {
+    week, plan, ...saved, teamGames: teams.length, ruledOut: live.ruledOut.length, added: live.added.length, pffBehindTeams: runInputs.pffBehindTeams,
+    calls: withCalls ? { applied: withCalls.applied.length, skipped: withCalls.skipped.length, rows: withCalls.rows } : null,
+  };
 }
 
 // ── 2. Retro weeks ───────────────────────────────────────────
@@ -327,8 +369,9 @@ async function runFinals(db: Admin, season: number, games: readonly GameScoreRow
   const weeks = finishedWeeks(games);
   if (weeks.length === 0) return { weeks: 0 };
   const [grades, snapshots, runs, actualsAt] = await Promise.all([
-    selectAll<{ week: number; finals_built_at: string | null; actuals_at: string | null }>((from, to) =>
-      db.from("projection_week_grades").select("week, finals_built_at, actuals_at").eq("season", season).order("week").range(from, to)),
+    selectAll<{ week: number; finals_built_at: string | null; actuals_at: string | null; version: number | null }>((from, to) =>
+      db.from("projection_week_grades").select("week, finals_built_at, actuals_at, version:counts->version").eq("season", season).order("week").range(from, to)
+        .overrideTypes<{ week: number; finals_built_at: string | null; actuals_at: string | null; version: number | null }[], { merge: false }>()),
     selectAll<SnapshotDbRow>((from, to) =>
       db.from("projection_snapshots").select("id, week, kind, label, taken_at, sources").eq("season", season).order("id").range(from, to)),
     selectAll<RunDbRow>((from, to) =>
@@ -347,6 +390,8 @@ async function runFinals(db: Admin, season: number, games: readonly GameScoreRow
     db.from("nfl_player_ids").select("sleeper_id, rookie_year").not("sleeper_id", "is", null).not("rookie_year", "is", null).order("gsis_id").range(from, to)))
     .map((r) => [r.sleeper_id, r.rookie_year]));
 
+  // The model rows' calls (migration 114) and saved range (117), when the columns are there.
+  const modelColumns = `run_id, sleeper_id, name, position, team, fpts, stats, stats_alone, calls${await hasRangeColumn(db) ? ", range" : ""}`;
   const built: Array<{ week: number; finals: number; graded: number }> = [];
   for (const week of stale) {
     if (Date.now() - started > RUN_BUDGET_MS) break;
@@ -357,8 +402,8 @@ async function runFinals(db: Admin, season: number, games: readonly GameScoreRow
         db.from("projection_snapshot_rows").select("snapshot_id, source, sleeper_id, name, position, team, fpts, stats")
           .in("snapshot_id", metas.map((m) => m.id)).not("sleeper_id", "is", null).order("id").range(from, to)),
       weekRuns.length === 0 ? Promise.resolve([] as ModelRowLite[]) : selectAll<ModelRowLite>((from, to) =>
-        db.from("projection_model_rows").select("run_id, sleeper_id, name, position, team, fpts, stats, stats_alone")
-          .in("run_id", weekRuns.map((r) => r.id)).order("run_id").order("gsis_id").range(from, to)),
+        db.from("projection_model_rows").select(modelColumns)
+          .in("run_id", weekRuns.map((r) => r.id)).order("run_id").order("gsis_id").range(from, to).overrideTypes<ModelRowLite[], { merge: false }>()),
       selectAll<ActualLine>((from, to) =>
         db.from("nfl_weekly_actuals").select("sleeper_id, position, stats").eq("season", season).eq("week", week).order("sleeper_id").range(from, to)),
     ]);
@@ -376,7 +421,7 @@ async function runFinals(db: Admin, season: number, games: readonly GameScoreRow
     const rows = gradeRows(finals, actuals, rookieYear, season);
     const { error } = await db.from("projection_week_grades").upsert({
       season, week, built_at: new Date().toISOString(), finals_built_at: newestOf(week), actuals_at: actualsAt[weeks.indexOf(week)],
-      counts: finals.counts, rows,
+      counts: { ...finals.counts, version: GRADE_VERSION }, rows,
     }, { onConflict: "season,week" });
     if (error) throw new Error(`projection_week_grades upsert failed (week ${week}): ${error.message}`);
     built.push({ week, finals: table.length, graded: rows.length });

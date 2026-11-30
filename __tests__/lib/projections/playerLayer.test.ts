@@ -9,6 +9,7 @@ import {
   type PlayerLayerModel, type RateParams, type ShareContext, type SuitedUp, type TeamVolume,
 } from "@/lib/projections/playerLayer";
 import { pffRoleIndex, type PffRoleRow } from "@/lib/projections/pffRoles";
+import { RATE_INDEX as ROLE_INDEX, RATES as ALL_RATES, ROLE_RATES, withRole } from "@/lib/projections/playerLayer";
 
 const pg = (over: Partial<PlayerGameRow> & Pick<PlayerGameRow, "gsis_id" | "week" | "position">): PlayerGameRow => ({
   season: 2025, game_id: `2025_${String(over.week).padStart(2, "0")}_X`, team: "KC", opponent: "LV", name: null, sleeper_id: null,
@@ -547,5 +548,17 @@ describe("explainProjection", () => {
     const lines = explainProjection({ model, projection: a, history: obs.get("A"), volume: VOLUME, volumeLabel: "model alone", missing: [], nameOf: () => null });
     expect(lines.find((l) => l.startsWith("Routes"))).toBe("Routes on 80.0% of pass plays (his recent 80.0% over 2.0 weighted games; WRs off the chart 80.0%), " +
       "0.25 targets per route (his recent 0.25 over 2.0 weighted games; WRs 0.25), in the slot on 100.0% of his pass snaps");
+  });
+});
+
+describe("withRole (stage 11: the user's role call)", () => {
+  it("takes the teammate's shares, snaps, routes and alignment, and keeps his own per-touch rates", () => {
+    const own = ALL_RATES.map(() => 1);
+    const role = ALL_RATES.map(() => 2);
+    const out = withRole(own, role);
+    for (const r of ALL_RATES) expect(out[ROLE_INDEX.get(r.key)!], r.key).toBe(ROLE_RATES.includes(r.key) ? 2 : 1);
+    expect(ROLE_RATES.every((k) => ROLE_INDEX.has(k))).toBe(true);
+    // Per-touch rates stay his.
+    for (const k of ["catch", "ypt", "tprr", "ypc"]) expect(ROLE_RATES).not.toContain(k);
   });
 });

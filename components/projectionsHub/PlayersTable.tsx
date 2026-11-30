@@ -3,13 +3,17 @@
 // The week's players (Projections Hub v0): the model next to the app's
 // consensus, RotoWire and ESPN, and after the games the real points, all
 // scored with the chosen league's rules. A row opens the stat lines and the
-// model's reasons.
+// model's reasons. Stage 11: the user's calls (a badge on the player, the
+// "Yours" column = the model + your calls) and the player page.
 // ============================================================
 import React, { useMemo, useState } from "react";
 import { POS_BADGE } from "../../lib/uiTheme";
-import { hubRanges, pointsFor, type HubPlayer, type PointColumn } from "../../lib/projections/hubRows";
+import { callsChangedAny, pointsFor, type HubPlayer, type PointColumn } from "../../lib/projections/hubRows";
+import { callBadge, callFromRow } from "../../lib/projections/playerCalls";
+import type { PlayerCallRow } from "../../lib/projections/playerCalls";
+import type { ProjectionCallsApi } from "../../hooks/useProjectionCalls";
+import type { Teammate } from "./PlayerCallControl";
 import type { PlayerRange } from "../../lib/projections/gameSim";
-import { BROWSER_SIMS, RANGES_MODEL } from "../../lib/projections/rangesModel";
 import type { WeekData } from "../../hooks/useProjectionsHub";
 import PlayerDetail from "./PlayerDetail";
 import type { ShadowCallsApi } from "./ShadowCallControl";
@@ -26,6 +30,7 @@ interface Column {
   wide?: boolean;
 }
 
+const YOURS: Column = { key: "model_calls", label: "Yours", title: "The model + your calls: the line with your calls where one changed it (the cron saves it beside the model's own and grades it on its own)" };
 const AHEAD: Column[] = [
   { key: "model", label: "Model", title: "The model: + Vegas where a line is posted, the model alone otherwise" },
   { key: "range", label: "Bust – Boom", title: "The model's range in this scoring, given he plays: 1 game in 5 lands under the bust line, 1 in 5 over the boom line (1,000 simulated games; teammates and opponents move together). Sorts by the boom line.", wide: true },
@@ -60,10 +65,12 @@ interface Scored {
   closer: "model" | "consensus" | "tie" | null;
   /** The model's simulated range in this scoring (weeks ahead). */
   range: PlayerRange | null;
+  /** The model + your calls (stage 11; null: no line with calls). */
+  yours: number | null;
 }
 
 const SORT_VALUE: Record<Exclude<SortKey, "name">, (r: Scored) => number | null> = {
-  model: (r) => r.model, model_alone: () => null, model_retro: (r) => r.retro, blend: (r) => r.blend, sleeper: (r) => r.sleeper,
+  model: (r) => r.model, model_alone: () => null, model_retro: (r) => r.retro, model_calls: (r) => r.yours, blend: (r) => r.blend, sleeper: (r) => r.sleeper,
   espn: (r) => r.espn, actual: (r) => r.actual, diff: (r) => r.diff, miss: (r) => r.miss, range: (r) => r.range?.p80 ?? null,
 };
 const kickoffLabel = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "");
@@ -76,20 +83,52 @@ interface PlayersTableProps {
   loadReasons: (week: number, sleeperId: string) => Promise<{ reasons: string[]; takenAt: string } | null>;
   /** The week's CB shadow calls (stage 7), for weeks ahead. */
   shadows?: ShadowCallsApi;
+  /** Stage 11: the week's calls on players, who the model has out (for ids and role choices), its latest save. */
+  calls?: {
+    api: ProjectionCallsApi; ruledOut: ReadonlyArray<{ id: string; team: string; pos: string; name: string | null; sleeperId: string | null }>; latestSaveAt: string | null;
+    /** His position on his team in Sleeper's directory (role calls on a teammate off the week's list). */
+    rosterOf?: (team: string | null, pos: string, except: string) => Array<{ sleeperId: string; name: string }>;
+  };
+  /** Stage 11: open a player's page. */
+  onOpenPage?: (sleeperId: string) => void;
+  /** Weeks ahead: each player's simulated range in this scoring (the hub runs it once for the table and the player page). */
+  ranges: ReadonlyMap<string, PlayerRange> | null;
 }
 
-export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, loadReasons, shadows }: PlayersTableProps) {
+export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, loadReasons, shadows, calls, onOpenPage, ranges }: PlayersTableProps) {
   const finished = data.mode === "finished";
-  const columns = finished ? FINISHED : AHEAD;
+  // "Yours" shows once a call changed a line (or one is saved for a week ahead).
+  const showYours = finished ? callsChangedAny(data.players, scoring) : data.players.some((p) => p.calls) || (calls?.api.calls.size ?? 0) > 0;
+  const base = finished ? FINISHED : AHEAD;
+  const columns = showYours ? [...base.slice(0, base.findIndex((c) => c.key === "model") + 1), YOURS, ...base.slice(base.findIndex((c) => c.key === "model") + 1)] : base;
+  // The week's calls by Sleeper id (a call can be on a player the model has out: his id comes from that list).
+  const callBySleeper = useMemo(() => {
+    const out = new Map<string, PlayerCallRow>();
+    for (const r of calls?.api.calls.values() ?? []) if (r.player_sleeper_id) out.set(r.player_sleeper_id, r);
+    return out;
+  }, [calls]);
+  const gsisOf = (p: HubPlayer) => p.gsis ?? calls?.ruledOut.find((r) => r.sleeperId === p.sleeperId)?.id ?? null;
+  const teammatesOf = (p: HubPlayer, gsis: string | null): Teammate[] => {
+    const seen = new Set<string>(gsis ? [gsis] : []);
+    const out: Teammate[] = [];
+    for (const r of calls?.ruledOut ?? []) {
+      if (r.team !== p.team || r.pos !== p.pos || seen.has(r.id)) continue;
+      seen.add(r.id);
+      out.push({ gsis: r.id, name: r.name ?? r.id, out: true });
+    }
+    for (const q of data.players) {
+      if (q.team !== p.team || q.pos !== p.pos || !q.gsis || seen.has(q.gsis) || !q.lines.model) continue;
+      seen.add(q.gsis);
+      out.push({ gsis: q.gsis, name: q.name });
+    }
+    return out;
+  };
   const [pos, setPos] = useState<(typeof POSITIONS)[number]>("ALL");
   const [search, setSearch] = useState("");
   const [mineOnly, setMineOnly] = useState(false);
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean } | null>(null);
   const [shown, setShown] = useState(PAGE);
   const [open, setOpen] = useState<string | null>(null);
-
-  // Weeks ahead: every game simulated with this scoring (about half a second for a full week, once per week and scoring).
-  const ranges = useMemo(() => (finished ? null : hubRanges(RANGES_MODEL, data.players, scoring, BROWSER_SIMS)), [finished, data.players, scoring]);
 
   const scored = useMemo(() => data.players.map((p): Scored => {
     const model = pointsFor(p, "model", scoring);
@@ -100,7 +139,7 @@ export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, l
     const closer = actual == null || mine == null || blend == null ? null
       : Math.abs(mine - actual) < Math.abs(blend - actual) ? "model" : Math.abs(mine - actual) > Math.abs(blend - actual) ? "consensus" : "tie";
     return {
-      p, model, retro, blend, actual, closer, range: ranges?.get(p.sleeperId) ?? null,
+      p, model, retro, blend, actual, closer, range: ranges?.get(p.sleeperId) ?? null, yours: pointsFor(p, "model_calls", scoring),
       sleeper: pointsFor(p, "sleeper", scoring), espn: pointsFor(p, "espn", scoring),
       diff: model != null && blend != null ? Math.round((model - blend) * 10) / 10 : null,
       miss: actual != null && mine != null ? Math.abs(mine - actual) : null,
@@ -175,6 +214,19 @@ export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, l
                           {r.p.name}
                         </button>
                         {myPlayers.has(r.p.sleeperId) && <span className="text-[10px] text-emerald-400" title="On your roster">●</span>}
+                        {(() => {
+                          const row = callBySleeper.get(r.p.sleeperId);
+                          const call = row ? callFromRow(row) : null;
+                          if (call) {
+                            return (
+                              <span className="text-[10px] font-semibold rounded border border-violet-700 px-1 text-violet-200 whitespace-nowrap"
+                                title={`Your call: ${callBadge(call)}${row?.note ? ` (${row.note})` : ""}`}>{callBadge(call)}</span>
+                            );
+                          }
+                          return !finished && r.p.calls?.teammates?.length
+                            ? <span className="text-[10px] text-violet-300" title={`His line moves with your calls on ${r.p.calls.teammates.join(", ")} (Yours)`}>◆</span>
+                            : null;
+                        })()}
                         {!finished && r.p.vegas === false && <span className="text-[10px] text-slate-500" title="No Vegas line posted yet: the model alone">no line</span>}
                         {!finished && r.p.pffBehind && <span className="text-[10px] text-amber-400" title="PFF hasn't read enough of his offense's recent games: targets split without routes run">PFF</span>}
                         {!finished && r.p.pPlay != null && r.p.pPlay < 0.97 && (
@@ -206,7 +258,7 @@ export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, l
                         );
                       }
                       const v = SORT_VALUE[c.key as Exclude<SortKey, "name">](r);
-                      const tone = c.key === "model" ? "text-sky-300 font-semibold" : c.key === "actual" ? "text-white font-semibold"
+                      const tone = c.key === "model" ? "text-sky-300 font-semibold" : c.key === "model_calls" ? "text-violet-300" : c.key === "actual" ? "text-white font-semibold"
                         : c.key === "diff" ? (v == null ? "" : v >= 2 ? "text-emerald-400" : v <= -2 ? "text-red-400" : "text-slate-400") : "text-slate-300";
                       return (
                         <td key={c.key} className={`text-right px-2 py-1.5 tabular-nums ${tone} ${c.wide ? "hidden md:table-cell" : ""}`}>
@@ -218,7 +270,12 @@ export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, l
                   {isOpen && (
                     <tr>
                       <td colSpan={columns.length + 2} className="p-0">
-                        <PlayerDetail player={r.p} week={data.week} scoring={scoring} loadReasons={loadReasons} shadows={finished ? undefined : shadows} range={r.range} />
+                        <PlayerDetail player={r.p} week={data.week} scoring={scoring} loadReasons={loadReasons} shadows={finished ? undefined : shadows} range={r.range}
+                          calls={!finished && calls ? (() => {
+                            const gsis = gsisOf(r.p);
+                            return gsis ? { api: calls.api, gsis, teammates: teammatesOf(r.p, gsis), latestSaveAt: calls.latestSaveAt, roster: calls.rosterOf?.(r.p.team, r.p.pos, r.p.sleeperId) } : undefined;
+                          })() : undefined}
+                          onOpenPage={onOpenPage ? () => onOpenPage(r.p.sleeperId) : undefined} />
                       </td>
                     </tr>
                   )}

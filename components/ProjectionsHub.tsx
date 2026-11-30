@@ -17,19 +17,34 @@
 //              to check and correct (stage 8, hooks/usePlayCallers.ts,
 //              migration 115); under Players, each offense's weather,
 //              starting QB and play-caller as the model read them.
+// Stage 11 (Hub v1): the user's calls on players (plays / sits, a
+// teammate's role, more / less work; hooks/useProjectionCalls.ts, migration
+// 118) with badges and the "Yours" line; the player page (his week, season
+// graded week by week, role game by game; PlayerPage.tsx); the full report
+// card (ranges, tiers, rookies, calibration, your calls); the rules popout
+// (every number the model runs on, ModelRulesDialog.tsx).
 // Data: hooks/useProjectionsHub.ts (migrations 111–113, written by the
 // projection-snapshots and projection-model crons).
 // ============================================================
 import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { DEFAULT_SCORING } from "../lib/helpers/scoring";
 import type { SleeperLeague, SleeperPlayer } from "../lib/types";
 import type { DashboardLeagueEntry } from "./Dashboard/TeamSummaryGrid";
 import { hubSeason, useProjectionsHub, weekFinished } from "../hooks/useProjectionsHub";
 import { useShadowCalls } from "../hooks/useShadowCalls";
+import { useProjectionCalls } from "../hooks/useProjectionCalls";
+import { hubRanges } from "../lib/projections/hubRows";
+import { BROWSER_SIMS, RANGES_MODEL } from "../lib/projections/rangesModel";
+import type { Teammate } from "./projectionsHub/PlayerCallControl";
+import PlayerPage from "./projectionsHub/PlayerPage";
 import PlayersTable from "./projectionsHub/PlayersTable";
 import AccuracyPanel from "./projectionsHub/AccuracyPanel";
 import PlayCallersPanel from "./projectionsHub/PlayCallersPanel";
 import GameContextList from "./projectionsHub/GameContextList";
+
+// The rules popout reads every shipped model file (~70 KB): loaded only when opened.
+const ModelRulesDialog = dynamic(() => import("./projectionsHub/ModelRulesDialog"), { ssr: false });
 
 interface ProjectionsHubProps {
   leagues: SleeperLeague[];
@@ -51,6 +66,9 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
   const [tab, setTab] = useState<"PLAYERS" | "ACCURACY" | "CALLERS">("PLAYERS");
   const [scoringId, setScoringId] = useState("default");
   const [showOut, setShowOut] = useState(false);
+  const [pageFor, setPageFor] = useState<string | null>(null);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const playerCalls = useProjectionCalls(season, week);
 
   const scoring = scoringId === "default" ? DEFAULT_SCORING : leagues.find((l) => l.league_id === scoringId)?.scoring_settings ?? DEFAULT_SCORING;
   const myPlayers = useMemo(() => {
@@ -72,12 +90,35 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
   };
 
   const run = weekData?.run ?? null;
-  const ruledOut = run?.inputs.ruledOut ?? [];
+  const ruledOut = useMemo(() => run?.inputs.ruledOut ?? [], [run]);
+  const scoringLabel = scoringId === "default" ? "PPR, TE +0.5" : leagues.find((l) => l.league_id === scoringId)?.name ?? "league";
+  // Weeks ahead: every game simulated with this scoring (about half a second a week, once per week and scoring).
+  const ranges = useMemo(() => (weekData && weekData.mode === "ahead" ? hubRanges(RANGES_MODEL, weekData.players, scoring, BROWSER_SIMS) : null), [weekData, scoring]);
+  // Role calls can name a teammate off the week's list (a season-ending injury): his position on his team in Sleeper.
+  const rosterOf = useMemo(() => (team: string | null, pos: string, except: string) => (team == null ? [] : Object.entries(players)
+    .filter(([id, p]) => id !== except && p.team === team && p.position === pos)
+    .map(([id, p]) => ({ sleeperId: id, name: p.full_name || `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim() || id }))), [players]);
+  const callsCtx = useMemo(() => ({ api: playerCalls, ruledOut, latestSaveAt: run?.taken_at ?? null, rosterOf }), [playerCalls, ruledOut, run, rosterOf]);
+
+  // The player page's call control: his id and his teammates at his position (the model's rows and who it has out).
+  const pagePlayer = pageFor ? weekData?.players.find((p) => p.sleeperId === pageFor) ?? null : null;
+  const pageGsis = pagePlayer?.gsis ?? ruledOut.find((r) => r.sleeperId === pageFor)?.id ?? null;
+  const pageTeammates: Teammate[] = pagePlayer ? [
+    ...ruledOut.filter((r) => r.team === pagePlayer.team && r.pos === pagePlayer.pos && r.id !== pageGsis).map((r) => ({ gsis: r.id, name: r.name ?? r.id, out: true })),
+    ...(weekData?.players ?? []).filter((q) => q.team === pagePlayer.team && q.pos === pagePlayer.pos && q.gsis && q.gsis !== pageGsis && q.lines.model)
+      .map((q) => ({ gsis: q.gsis!, name: q.name })),
+  ] : [];
+  const pageDirectory = pageFor ? players[pageFor] : undefined;
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-6 space-y-4">
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-3">
-        <h2 className="text-lg font-semibold text-white">Projections Hub</h2>
+        <div className="flex items-center gap-3">
+          <h2 className="text-lg font-semibold text-white">Projections Hub</h2>
+          <button onClick={() => setRulesOpen(true)} className="ml-auto rounded border border-slate-700 px-2 py-0.5 text-xs text-slate-300 hover:border-slate-500 hover:text-white">
+            Model rules
+          </button>
+        </div>
         <p className="text-xs text-slate-400 mt-0.5">
           The model&apos;s shadow run: its projection for every QB, RB, WR and TE next to the app&apos;s consensus and, after the games, the real points.
           The Lineup Coach, Gameday and the Simulator still use the consensus.
@@ -108,13 +149,23 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
         </select>
         <div className="flex rounded-lg overflow-hidden border border-slate-700 ml-auto" role="tablist">
           {([["PLAYERS", "Players"], ["ACCURACY", "Accuracy"], ["CALLERS", "Play-callers"]] as const).map(([id, text]) => (
-            <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
+            <button key={id} role="tab" aria-selected={tab === id} onClick={() => { setTab(id); setPageFor(null); }}
               className={`px-3 py-1 text-sm ${tab === id ? "bg-slate-700 text-white" : "bg-slate-900 text-slate-400 hover:text-white"}`}>{text}</button>
           ))}
         </div>
       </div>
 
-      {tab === "PLAYERS" && (
+      {tab === "PLAYERS" && pageFor && (
+        <PlayerPage season={season} sleeperId={pageFor} scoring={scoring} scoringLabel={scoringLabel} weekData={weekData}
+          directory={{ name: names.get(pageFor) ?? pageFor, team: pageDirectory?.team ?? null, pos: pageDirectory?.position ?? null }}
+          range={ranges?.get(pageFor) ?? null} loadReasons={loadReasons} shadows={shadows}
+          calls={pageGsis && weekData?.mode === "ahead" && pagePlayer ? {
+            api: playerCalls, gsis: pageGsis, teammates: pageTeammates, latestSaveAt: run?.taken_at ?? null, roster: rosterOf(pagePlayer.team, pagePlayer.pos, pagePlayer.sleeperId),
+          } : undefined}
+          onBack={() => setPageFor(null)} onOpenProfile={onOpenPlayer} />
+      )}
+
+      {tab === "PLAYERS" && !pageFor && (
         <>
           {weekData && (
             <div className="text-xs text-slate-400 space-y-0.5">
@@ -137,7 +188,8 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
           {loadingWeek && !weekData && <div className="h-64 rounded-2xl bg-slate-800/30 animate-pulse" />}
           {weekData && (
             <div className={loadingWeek ? "opacity-60 transition-opacity" : ""}>
-              <PlayersTable data={weekData} scoring={scoring} myPlayers={myPlayers} onOpenPlayer={onOpenPlayer} loadReasons={loadReasons} shadows={shadows} />
+              <PlayersTable data={weekData} scoring={scoring} myPlayers={myPlayers} onOpenPlayer={onOpenPlayer} loadReasons={loadReasons} shadows={shadows}
+                calls={callsCtx} onOpenPage={setPageFor} ranges={ranges} />
             </div>
           )}
           {weekData?.mode === "ahead" && run && <GameContextList run={run} />}
@@ -158,6 +210,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
 
       {tab === "ACCURACY" && index && <AccuracyPanel season={season} grades={index.grades} week={week} />}
       {tab === "CALLERS" && <PlayCallersPanel season={season} week={week} />}
+      {rulesOpen && <ModelRulesDialog onClose={() => setRulesOpen(false)} />}
     </div>
   );
 }

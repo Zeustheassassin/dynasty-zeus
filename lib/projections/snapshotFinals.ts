@@ -34,6 +34,22 @@ export interface SnapshotRow {
   team: string | null;
   fpts: number | null;
   stats: Record<string, number>;
+  /** Model rows only (stage 11, weekFinals.ts): the saved range (DEFAULT_SCORING, given he plays), and which of the
+   *  user's calls a "model + your calls" line applied (playerCalls.ts callKinds). Carried through to the finals. */
+  range?: SavedRange | null;
+  kinds?: string;
+}
+
+/** projection_model_rows.range (gameSim.ts PlayerRange, migration 117). */
+export interface SavedRange {
+  mean: number;
+  p20: number;
+  p50: number;
+  p80: number;
+  spikeLine: number;
+  spike: number;
+  dudLine: number | null;
+  dud: number | null;
 }
 
 export interface FinalProjection {

@@ -42,6 +42,12 @@
 //                   the yardage-bonus chances added to his stat line
 // retroTeamGames    a played week the way the backtest projects it: who
 //                   played suits up, from the games before it only
+// addCallLines      (stage 11) the user's calls on players (playerCalls.ts:
+//                   plays / sits, takes a teammate's role, more / less work):
+//                   liveTeamGames again with the calls, the team-games they
+//                   touch projected again (CB shadows included), each row's
+//                   line with every call kept beside the model's own
+//                   (`calls`), which never moves
 // ============================================================
 
 import { computeLeagueFpts, DEFAULT_SCORING } from "../helpers/scoring";
@@ -49,8 +55,9 @@ import type { DepthChartRow, GameRow, PlayerGameRow, TeamGameRow } from "../nflv
 import { defenseContext, defenseGamesFor, defenseIndex, defenseReasons, opponentLookup, type DefenseGame, type DefenseTilts } from "./defenseLayer";
 import type { PffRoleIndex } from "./pffRoles";
 import { shadowOverride, type ShadowCall } from "./shadow";
+import { callText, type AppliedCalls, type CallsLine, type PlayerCall } from "./playerCalls";
 import {
-  buildObservations, depthTierIndex, explainProjection, gameOrder, missingTeammates, playedTeamGames,
+  buildObservations, depthTierIndex, explainProjection, gameOrder, missingTeammates, modelPosition, playedTeamGames,
   projectPlayers, startingQbs, teamGameKey, teamHistoryIndex, tierFor, tierKey,
   type DefenseHook, type DepthTier, type ModelPosition, type PlayerGameObs, type PlayerLayerModel, type PlayerProjection, type TeamGameToProject,
   type TeamHistoryIndex, type TeamVolume,
@@ -240,6 +247,16 @@ export interface LiveWeekInput {
   lastReport?: ReadonlyMap<string, string | null>;
   /** After the inactives (ESPN): the teams whose inactives are out, and who's inactive. */
   inactives?: { teams: ReadonlySet<string>; out: ReadonlySet<string> } | null;
+  /** Stage 11: the user's calls for the week (gsis → call). Absent = the model's own week. */
+  calls?: ReadonlyMap<string, PlayerCall> | null;
+}
+
+/** A call that touched a team-game (stage 11), or one that couldn't. */
+export interface CallApplied {
+  id: string;
+  gameId: string;
+  team: string;
+  pos: ModelPosition;
 }
 
 export interface RuledOut {
@@ -267,12 +284,17 @@ export interface LiveWeek {
   ruledOut: RuledOut[];
   /** Suiting up from the depth chart, a trade, or (with the availability model) one of his team's recent games — not
    *  its last one. */
-  added: { id: string; team: string; why: "chart" | "traded" | "recent" }[];
+  added: { id: string; team: string; why: "chart" | "traded" | "recent" | "call" }[];
+  /** Stage 11 (with `calls`): the calls that changed a team-game, and the ones that couldn't (not on a team playing in
+   *  these games, or already out in the model's own week). */
+  calls?: { applied: CallApplied[]; skipped: { id: string; why: string }[] };
   /** Stage 9: each offense's flips (an uncertain player sitting or playing, a QB swap), each player's chance, and the
    *  model's usage multipliers (the reasons quote them). Stage 10b: the shares held back for players the list misses
    *  (absent = none: projectWeek leaves the lines as they are). */
   availability?: { games: AvailabilityGame[]; players: Map<string, PlayerAvailability>; usage: AvailabilityModel["usage"]; unlisted?: AvailabilityModel["unlisted"] };
 }
+
+type CandidateWhy = "last" | "chart" | "traded" | "recent" | "call";
 
 /** Under this chance to play he's ruled out (Doubtful plays ~1% of the time, Out ~0.1%). */
 export const MIN_PLAY = 0.05;
@@ -331,6 +353,23 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
     return d ? d.team ?? null : fallback;
   };
 
+  // Stage 11: the user's calls. A player who plays or takes a role by the call suits up for the team Sleeper lists him on
+  // (else his last team, else the team whose chart has him), at his last position.
+  const calls = input.calls && input.calls.size ? input.calls : null;
+  const chartTeamOf = (id: string): string | null => {
+    for (const g of input.games) for (const team of [g.home, g.away]) if (ctx.tiers.get(tierKey(season, input.week, team))?.has(id)) return team;
+    return null;
+  };
+  const callTeam = (id: string): string | null => currentTeam(id, lastBefore(id)?.team ?? chartTeamOf(id) ?? "") || null;
+  const callPos = (id: string, chart: ReturnType<typeof ctx.tiers.get>): ModelPosition | null =>
+    lastBefore(id)?.pos ?? chart?.get(id)?.pos ?? modelPosition(ctx.nflversePos.get(id));
+  /** The depth tier of the role he takes: the teammate's in his last game, else the teammate's on this week's chart. */
+  const roleTier = (roleId: string, chart: ReturnType<typeof ctx.tiers.get>): DepthTier | null => {
+    const t = lastBefore(roleId)?.tier ?? chart?.get(roleId)?.tier ?? null;
+    return t != null && t >= 1 ? (t as DepthTier) : null;
+  };
+  const callApplied: CallApplied[] = [];
+
   const ruledOut: RuledOut[] = [];
   const added: LiveWeek["added"] = [];
   const toProject: TeamGameToProject[] = [];
@@ -346,8 +385,19 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
     }
   }
 
+  /** availabilityOf with the user's call on him: sits = out, plays = sure (even past a designation), usage × his own. */
+  const availabilityWithCall = (id: string, pos: ModelPosition, team: string, gameId: string, starter: boolean, why: CandidateWhy):
+    { a: PlayerAvailability } | { out: string } => {
+    const call = calls?.get(id);
+    if (call?.play === "sits") return { out: "your call: sits" };
+    let res = availabilityOf(id, pos, team, gameId, starter, why);
+    if (call?.play === "plays") res = { a: "a" in res ? { ...res.a, p: 1 } : { p: 1, usage: 1, input: null, post: false } };
+    if ("a" in res && call?.usage) res = { a: { ...res.a, usage: res.a.usage * call.usage } };
+    return res;
+  };
+
   /** P(plays) and usage for one candidate (null = ruled out, with why). */
-  const availabilityOf = (id: string, pos: ModelPosition, team: string, gameId: string, starter: boolean, why: "last" | "chart" | "traded" | "recent"):
+  const availabilityOf = (id: string, pos: ModelPosition, team: string, gameId: string, starter: boolean, why: CandidateWhy):
     { a: PlayerAvailability } | { out: string } => {
     const status = dirOf(id)?.injury_status ?? null;
     const report = reportOf(input.report.get(id));
@@ -373,7 +423,7 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
   for (const g of input.games) {
     for (const team of [g.home, g.away]) {
       const chart = ctx.tiers.get(tierKey(season, input.week, team));
-      const candidates = new Map<string, { pos: ModelPosition; why: "last" | "chart" | "traded" | "recent" }>();
+      const candidates = new Map<string, { pos: ModelPosition; why: CandidateWhy }>();
       const lastOrder = teamLastOrder.get(team);
       if (lastOrder != null) {
         for (const g2 of ctx.index.get(team) ?? []) {
@@ -403,20 +453,29 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
         const last = lastBefore(id);
         if (last && !candidates.has(id)) candidates.set(id, { pos: last.pos, why: "traded" });
       }
+      // The user's calls: a player who plays or takes a role by the call is a candidate (back from IR, a call-up).
+      for (const [id, call] of calls ?? []) {
+        if (candidates.has(id) || !(call.play === "plays" || call.roleOf) || callTeam(id) !== team) continue;
+        const pos = callPos(id, chart);
+        if (pos) candidates.set(id, { pos, why: "call" });
+      }
 
       const players: TeamGameToProject["players"] = [];
       const flips: AvailabilityFlip[] = [];
       const chances = new Map<string, PlayerAvailability>();
       for (const [id, c] of candidates) {
         if (currentTeam(id, team) !== team) continue;
-        const tier: DepthTier = tierFor(id, c.pos, ctx.nflversePos.get(id) ?? c.pos, g.gameId, team, chart, ctx.starters);
-        const res = availabilityOf(id, c.pos, team, g.gameId, chart?.get(id)?.tier === 1, c.why);
+        const call = calls?.get(id);
+        const ownTier: DepthTier = tierFor(id, c.pos, ctx.nflversePos.get(id) ?? c.pos, g.gameId, team, chart, ctx.starters);
+        const role = call?.roleOf && c.pos !== "QB" ? call.roleOf.gsis : null;
+        const tier: DepthTier = role ? roleTier(role, chart) ?? ownTier : ownTier;
+        const res = availabilityWithCall(id, c.pos, team, g.gameId, chart?.get(id)?.tier === 1, c.why);
         if ("out" in res) {
           ruledOut.push({ id, team, pos: c.pos, why: res.out });
           continue;
         }
         chances.set(id, res.a);
-        players.push({ id, pos: c.pos, tier, ...(res.a.usage !== 1 ? { usage: res.a.usage } : {}) });
+        players.push({ id, pos: c.pos, tier, ...(res.a.usage !== 1 ? { usage: res.a.usage } : {}), ...(role ? { roleOf: role } : {}) });
         if (c.why !== "last" && (c.why !== "recent" || res.a.p >= 0.5)) added.push({ id, team, why: c.why });
       }
       // One QB: the starter. The backtest suits up a backup only when he played (an injury, a blowout); live,
@@ -424,6 +483,7 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
       const qbOrder = (id: string) => chart?.get(id)?.order ?? 99;
       const nextQb = (skip: ReadonlySet<string>) => [...(chart ?? [])].filter(([, c]) => c.pos === "QB").sort((a, b) => a[1].order - b[1].order)
         .map(([id]) => id).find((id) => !skip.has(id) && currentTeam(id, team) === team && !ruledOut.some((r) => r.id === id && r.team === team)
+          && calls?.get(id)?.play !== "sits"
           && !(model ? sleeperHardOut(dirOf(id)?.injury_status) || reportCode(reportOf(input.report.get(id))?.report_status) === "Out"
             : isRuledOut(dirOf(id)?.injury_status, reportOf(input.report.get(id))?.report_status)));
       if (!players.some((p) => p.pos === "QB")) {
@@ -435,6 +495,9 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
         }
       }
       promoteStartingQb(players, chart, (id) => lastBefore(id)?.order ?? 0);
+      // The user's call that a QB plays: he's the starter (one QB plays), whoever the chart has.
+      const calledQb = players.find((p) => p.pos === "QB" && calls?.get(p.id)?.play === "plays");
+      if (calledQb) for (const p of players) if (p.pos === "QB") p.tier = p === calledQb ? 1 : 2;
       const starter = players.find((p) => p.pos === "QB" && p.tier === 1);
       // An uncertain starter (stage 9): a swap with the next QB, the likelier one in the base.
       const starterP = starter ? chances.get(starter.id)?.p ?? 1 : 1;
@@ -449,7 +512,7 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
         if (p.pos !== "QB" || p === starter) continue;
         players.splice(i, 1);
         if (swap?.backup === p.id) continue;
-        ruledOut.push({ id: p.id, team, pos: "QB", why: "backup QB" });
+        ruledOut.push({ id: p.id, team, pos: "QB", why: calledQb && p !== calledQb ? "your call: another QB starts" : "backup QB" });
       }
       if (swap && starter) {
         const backupEntry = { id: swap.backup, pos: "QB" as const, tier: 1 as const };
@@ -483,14 +546,25 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
       }
       const tg: TeamGameToProject = { gameId: g.gameId, season, week: input.week, team, players };
       toProject.push(tg);
+      // Which calls touched this team-game: a player in it (or in one of its flips) by a call, or ruled out by one.
+      for (const [id] of calls ?? []) {
+        const pos = players.find((p) => p.id === id)?.pos ?? flips.flatMap((f) => f.add).find((a) => a.id === id)?.pos
+          ?? ruledOut.find((r) => r.id === id && r.team === team && r.why.startsWith("your call"))?.pos;
+        if (pos) callApplied.push({ id, gameId: g.gameId, team, pos });
+      }
       if (model) {
         availGames.push({ game: tg, flips });
         for (const [id, a] of chances) availPlayers.set(id, a);
       }
     }
   }
+  const skipped = [...(calls?.keys() ?? [])].filter((id) => !callApplied.some((c) => c.id === id)).map((id) => {
+    const team = callTeam(id);
+    return { id, why: team && input.games.some((g) => g.home === team || g.away === team) ? "the model's own week already has him that way" : "not on a team playing in these games" };
+  });
   return {
     toProject, ruledOut, added,
+    ...(calls ? { calls: { applied: callApplied, skipped } } : {}),
     ...(model ? { availability: { games: availGames, players: availPlayers, usage: model.usage, ...(model.unlisted ? { unlisted: model.unlisted } : {}) } } : {}),
   };
 }
@@ -536,8 +610,9 @@ export interface ModelPlayerRow {
   pffBehind: boolean;
   /** Plain-language reasons (explainProjection + the defense's lines), [] unless asked for. */
   reasons: string[];
-  /** The line with the user's calls (a CB shadow) when one changed it; `stats` stays the model's own. */
-  calls: { shadow: { cornerId: number; name: string }; fpts: number; stats: Record<string, number> } | null;
+  /** The line with the user's calls (a CB shadow; stage 11: plays / sits, a role, more / less work, a teammate's call)
+   *  when one changed it; `stats` stays the model's own. */
+  calls: CallsLine | null;
   /** Stage 9: P(plays) (1 without the availability model). `stats` / `fpts` are his line given he plays; expected = fpts × pPlay. */
   pPlay: number;
   /** What the chance read (null without the availability model). */
@@ -648,10 +723,12 @@ export function projectWeek(
   const heldOf = (p: { id: string; pos: ModelPosition; week: number }) => heldBackFor(unlisted, whenOf(p), p.pos);
   const run = (games: readonly TeamGameToProject[], volume: (gameId: string, team: string) => TeamVolume | null, hook?: DefenseHook) => {
     const project = (list: readonly TeamGameToProject[]) => projectPlayers(ctx.model, ctx.obs, list, volume, ctx.index, hook);
-    if (!mixOf) return { lines: project(games), effects: new Map() as MixedProjection["effects"] };
+    if (!mixOf) return { lines: project(games), effects: new Map() as MixedProjection["effects"], before: null };
     const mixed = projectWithAvailability(project, games.map((g) => mixOf.get(teamGameKey(g.gameId, g.team)) ?? { game: g, flips: [] }));
-    if (!unlisted) return mixed;
-    return { ...mixed, lines: mixed.lines.map((p) => ({ ...p, stats: applyHeldBack(p.stats, heldOf(p)) })) };
+    if (!unlisted) return { ...mixed, before: null };
+    // The lines before the hold-back too (stage 11: the reasons show both steps).
+    const before = new Map(mixed.lines.map((p) => [`${teamGameKey(p.gameId, p.team)}|${p.id}`, p.stats]));
+    return { ...mixed, before, lines: mixed.lines.map((p) => ({ ...p, stats: applyHeldBack(p.stats, heldOf(p)) })) };
   };
   const mainRun = run(toProject, volumeFor, defense?.hook);
   const main = mainRun.lines;
@@ -716,7 +793,10 @@ export function projectWeek(
           if (u && avail.usage !== 1) reasons.push(u);
         } else if (avail?.post) reasons.push("Active (the inactives are out)");
         const held = unlisted ? heldBackLine(p.pos, heldOf(p), unlistedPhase(unlisted, whenOf(p))) : null;
-        if (held) reasons.push(held);
+        if (held) {
+          const steps = heldBackSteps(p.pos, mainRun.before?.get(`${key}|${p.id}`), p.stats);
+          reasons.push(steps ? `${held}: ${steps}` : held);
+        }
         reasons.push(...mixReasons(ctx, mainRun.effects.get(`${key}|${p.id}`), p.pos));
         const c = called.get(`${key}|${p.id}`);
         const call = callOf.get(`${key}|${p.id}`);
@@ -762,6 +842,115 @@ export function projectWeek(
     };
   });
   return { players, teams };
+}
+
+/** The held-back line's two steps for the reasons (stage 11): "targets 6.9 → 6.6, carries 12.4 → 11.7". The share lines
+ *  in the reasons are before the hold-back, the stat line after it. */
+export function heldBackSteps(pos: ModelPosition, before: Record<string, number> | undefined, after: Record<string, number>): string | null {
+  if (!before) return null;
+  const keys: Array<[string, string]> = pos === "QB" ? [["pass_att", "attempts"], ["rush_att", "carries"]] : [["rec_tgt", "targets"], ["rush_att", "carries"]];
+  const parts = keys.filter(([k]) => (before[k] ?? 0) >= 0.5 && Math.abs((before[k] ?? 0) - (after[k] ?? 0)) >= 0.05)
+    .map(([k, noun]) => `${noun} ${(before[k] ?? 0).toFixed(1)} → ${(after[k] ?? 0).toFixed(1)}`);
+  return parts.length ? parts.join(", ") : null;
+}
+
+// ── The user's calls (stage 11) ──────────────────────────────
+
+/** Same line within rounding (no call changed it); the simulated bonus chances aside. */
+const sameLine = (a: Record<string, number>, b: Record<string, number>) => {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)].filter((k) => !k.startsWith("bonus_")));
+  for (const k of keys) if (Math.abs((a[k] ?? 0) - (b[k] ?? 0)) > 0.002) return false;
+  return true;
+};
+
+/**
+ * The user's calls on players (stage 11): `liveCalls` = liveTeamGames with the calls; the team-games they touch (and the
+ * other side of a game where a call changes the starting QB: the team layer reads "a new starting QB" both ways) are
+ * projected again, CB shadows included, and each row there whose line moved (or who has a call) gets `calls` = his line
+ * with every call. The model's own lines (`stats`) never move. A player the model has out who plays by the call gets a
+ * row of his own: no line from the model (0), his line with the call. Mutates `week`; returns what applied.
+ */
+export function addCallLines(
+  base: ModelContext, week: WeekProjection, liveCalls: LiveWeek, calls: ReadonlyMap<string, PlayerCall>,
+  opts: { reasons: boolean; shadows?: ReadonlyMap<string, ShadowCall>; ranges?: RangesModel | null; sims?: number }
+): { applied: CallApplied[]; skipped: { id: string; why: string }[]; rows: number } {
+  const applied = liveCalls.calls?.applied ?? [];
+  const skipped = liveCalls.calls?.skipped ?? [];
+  if (applied.length === 0) return { applied, skipped, rows: 0 };
+  const { ctx } = withLiveStarters(base, liveCalls.toProject);
+  const affected = new Set<string>();
+  const gameOf = new Map(ctx.games.map((g) => [g.game_id, g]));
+  for (const a of applied) {
+    affected.add(teamGameKey(a.gameId, a.team));
+    const g = gameOf.get(a.gameId);
+    if (a.pos === "QB" && g) affected.add(teamGameKey(a.gameId, g.home_team === a.team ? g.away_team : g.home_team));
+  }
+  const games = liveCalls.toProject.filter((g) => affected.has(teamGameKey(g.gameId, g.team)));
+  const availability = liveCalls.availability
+    ? { ...liveCalls.availability, games: liveCalls.availability.games.filter((g) => affected.has(teamGameKey(g.game.gameId, g.game.team))) }
+    : undefined;
+  // With the ranges model: the bonus chances in the lines with calls too (a league that pays them scores them alike).
+  const run = projectWeek(ctx, games, { reasons: false, shadows: opts.shadows, availability, ranges: opts.ranges ?? null, sims: opts.sims });
+
+  const name = (id: string) => ctx.nameOf.get(id) ?? "a teammate";
+  const own = (id: string): AppliedCalls => {
+    const c = calls.get(id);
+    if (!c) return {};
+    return { ...(c.play ? { play: c.play } : {}), ...(c.roleOf ? { role: c.roleOf } : {}), ...(c.usage ? { usage: c.usage } : {}) };
+  };
+  /** The calls on other players in his game (his teammates', or the other side's starting QB). */
+  const others = (id: string, gameId: string) => [...new Set(applied.filter((a) => a.gameId === gameId && a.id !== id).map((a) => name(a.id)))];
+  const rowKey = (gameId: string, gsis: string) => `${gameId}|${gsis}`;
+  const mainOf = new Map(week.players.map((p) => [rowKey(p.gameId, p.gsis), p]));
+  const callOf = new Map(run.players.map((p) => [rowKey(p.gameId, p.gsis), p]));
+  let rows = 0;
+  const reason = (p: ModelPlayerRow, line: CallsLine) => {
+    if (!opts.reasons) return;
+    const d = line.fpts - p.fpts;
+    p.reasons.push(`With your calls (${callText(line)}): ${line.fpts.toFixed(1)} pts (${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(1)} on the model's own line)`);
+  };
+
+  // Rows in the model's own week.
+  for (const p of week.players) {
+    if (!affected.has(teamGameKey(p.gameId, p.team))) continue;
+    const c = callOf.get(rowKey(p.gameId, p.gsis));
+    const mine = own(p.gsis);
+    // A teammate's call is named only on lines without one of his own (his own call says what moved it).
+    const teammates = Object.keys(mine).length ? [] : others(p.gsis, p.gameId);
+    const meta: AppliedCalls = { ...mine, ...(teammates.length ? { teammates } : {}) };
+    if (!c) {
+      // Out with the calls (he sits, or another QB starts).
+      p.calls = { ...meta, fpts: 0, stats: {}, pPlay: 0 };
+    } else {
+      const line = c.calls?.stats ?? c.stats;
+      const hasOwn = Object.keys(mine).length > 0 || !!c.calls?.shadow;
+      if (!hasOwn && sameLine(line, p.stats)) {
+        p.calls = null;
+        continue;
+      }
+      p.calls = {
+        ...meta, ...(c.calls?.shadow ? { shadow: c.calls.shadow } : {}),
+        fpts: c.calls?.fpts ?? c.fpts, stats: line, pPlay: c.pPlay,
+      };
+    }
+    rows++;
+    reason(p, p.calls);
+  }
+  // Players who suit up only with the calls.
+  for (const c of run.players) {
+    if (mainOf.has(rowKey(c.gameId, c.gsis))) continue;
+    const teammates = Object.keys(own(c.gsis)).length ? [] : others(c.gsis, c.gameId);
+    const line: CallsLine = {
+      ...own(c.gsis), ...(teammates.length ? { teammates } : {}), ...(c.calls?.shadow ? { shadow: c.calls.shadow } : {}),
+      fpts: c.calls?.fpts ?? c.fpts, stats: c.calls?.stats ?? c.stats, pPlay: c.pPlay,
+    };
+    week.players.push({
+      ...c, fpts: 0, stats: {}, statsAlone: null, pPlay: 0, availability: null, range: null, calls: line,
+      reasons: opts.reasons ? [`The model doesn't have him playing this week; with your calls (${callText(line)}): ${line.fpts.toFixed(1)} pts`] : [],
+    });
+    rows++;
+  }
+  return { applied, skipped, rows };
 }
 
 /** Simulates every game of the rows (gameSim.ts): each row's range, and the yardage-bonus chances into his stat line

@@ -112,6 +112,13 @@ export interface ProjectionPoint {
   stats?: Record<string, number>;
   p20?: number;
   p80?: number;
+  /** Stage 11 (the model's saved ranges): the median, and the spike / dud lines with their chances given he plays
+   *  (dud null when not rated). */
+  p50?: number;
+  spikeLine?: number;
+  spike?: number;
+  dudLine?: number | null;
+  dud?: number | null;
 }
 
 export interface GradeRow {
@@ -290,8 +297,32 @@ export interface SourceGrade extends PointAccuracy {
   buckets: CalibrationBucket[];
   /** Per-stat misses for the stats this source projects (position slices only). */
   stats: Record<string, StatAccuracy>;
-  /** Share of real points under its 20th / over its 80th percentile (null = no ranges). */
-  range: { n: number; below: number; above: number } | null;
+  /** Share of real points under its 20th / over its 80th percentile (null = no ranges); stage 11: under its median
+   *  (null when the ranges have none). Want 20% / 20% / 50%. */
+  range: { n: number; below: number; above: number; belowMedian: number | null } | null;
+  /** Stage 11: spikes and duds, the average chance said vs how often it happened (null = no spike / dud odds). */
+  spikeDud: { spikes: OddsCheck; duds: OddsCheck | null } | null;
+}
+
+/** A set of chances next to what happened: n rows, the average chance said, the share that happened. */
+export interface OddsCheck {
+  n: number;
+  said: number;
+  happened: number;
+}
+
+/** Spike / dud odds said vs happened (rows with a spike line; duds only where rated). */
+export function oddsChecks(rows: readonly { a: number; p: ProjectionPoint }[]): { spikes: OddsCheck; duds: OddsCheck | null } | null {
+  const spiked = rows.filter((r) => r.p.spikeLine != null && r.p.spike != null);
+  if (spiked.length === 0) return null;
+  const rated = spiked.filter((r) => r.p.dudLine != null && r.p.dud != null);
+  const check = (list: typeof spiked, said: (p: ProjectionPoint) => number, hit: (r: (typeof spiked)[number]) => boolean): OddsCheck => ({
+    n: list.length, said: list.reduce((s, r) => s + said(r.p), 0) / list.length, happened: list.filter(hit).length / list.length,
+  });
+  return {
+    spikes: check(spiked, (p) => p.spike!, (r) => r.a >= r.p.spikeLine!),
+    duds: rated.length ? check(rated, (p) => p.dud!, (r) => r.a < r.p.dudLine!) : null,
+  };
 }
 
 function gradeSource(
@@ -330,10 +361,12 @@ function gradeSource(
     const p = projectionFor(r, source)!;
     return p.p20 != null && p.p80 != null;
   });
+  const withMedian = ranged.filter((r) => projectionFor(r, source)!.p50 != null);
   const range = ranged.length === 0 ? null : {
     n: ranged.length,
     below: ranged.filter((r) => r.actual.fpts < projectionFor(r, source)!.p20!).length / ranged.length,
     above: ranged.filter((r) => r.actual.fpts > projectionFor(r, source)!.p80!).length / ranged.length,
+    belowMedian: withMedian.length ? withMedian.filter((r) => r.actual.fpts < projectionFor(r, source)!.p50!).length / withMedian.length : null,
   };
 
   return {
@@ -342,6 +375,7 @@ function gradeSource(
     buckets: calibrationBuckets(pairs),
     stats,
     range,
+    spikeDud: oddsChecks(rows.map((r) => ({ a: r.actual.fpts, p: projectionFor(r, source)! }))),
   };
 }
 

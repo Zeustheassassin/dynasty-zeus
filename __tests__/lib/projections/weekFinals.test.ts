@@ -6,7 +6,7 @@ import { computeLeagueFpts, DEFAULT_SCORING } from "@/lib/helpers/scoring";
 import { buildReportCard } from "@/lib/projections/reportCard";
 import type { SnapshotMeta, SnapshotRow } from "@/lib/projections/snapshotFinals";
 import {
-  finalTableRows, GRADED_SOURCES, gradeRows, gradeStale, modelSnapshots, newestSave, toGradeRows, weekFinals,
+  finalTableRows, GRADE_VERSION, GRADED_SOURCES, gradeRows, gradeStale, modelSnapshots, newestSave, toGradeRows, weekFinals,
   type ActualLine, type ModelRowLite, type ModelRunMeta,
 } from "@/lib/projections/weekFinals";
 
@@ -78,7 +78,7 @@ describe("weekFinals", () => {
     const table = finalTableRows(2026, 14, finals);
     expect(table.find((r) => r.source === "model_retro" && r.sleeper_id === "1")).toMatchObject({ final_from: "retro", season: 2026, week: 14 });
     expect(table.find((r) => r.source === "model" && r.sleeper_id === "2")).toMatchObject({ final_from: "live", taken_at: "2026-12-06T20:50:00Z" });
-    expect(new Set(table.map((r) => r.source))).toEqual(new Set(["sleeper", "espn", "model", "model_alone", "model_retro"]));
+    expect(new Set(table.map((r) => r.source))).toEqual(new Set(["sleeper", "espn", "model", "model_alone", "model_calls", "model_retro"]));
   });
 
   it("grades who played and anyone projected, with the app consensus rebuilt", () => {
@@ -110,6 +110,50 @@ describe("weekFinals", () => {
   });
 });
 
+describe("model + your calls and the saved ranges (stage 11)", () => {
+  const range = { mean: 13, p20: 7, p50: 12, p80: 18, spikeLine: 19.5, spike: 0.18, dudLine: 6.5, dud: 0.2 };
+  const withCalls: ModelRowLite[] = modelRows.map((r) => {
+    if (r.run_id === "r-1pm" && r.sleeper_id === "1") {
+      return { ...r, range, calls: { role: { gsis: "KC-WR9", name: "Teammate" }, fpts: 16, stats: { rec: 7, rec_yd: 90 } } };
+    }
+    if (r.run_id === "r-4pm" && r.sleeper_id === "2") return { ...r, calls: { play: "sits" as const, fpts: 0, stats: {} } };
+    if (r.run_id === "r-retro") return { ...r, range: { ...range, dudLine: null, dud: null } };
+    return r;
+  });
+  const finals = weekFinals({ metas: outsideMetas, rows: outsideRows }, { runs, rows: withCalls }, kickoffFor);
+
+  it("adds model_calls: the line with the calls where one changed it, the model's own line everywhere else", () => {
+    const m = modelSnapshots(runs, withCalls);
+    expect(m.metas.find((x) => x.id === "r-sun")!.sources).toEqual({ model: 3, model_alone: 3, model_calls: 3 });
+    const calls = finals.bySource.get("model_calls")!;
+    expect(calls.get("1")!.row).toMatchObject({ stats: { rec: 7, rec_yd: 90 }, kinds: "r" });
+    expect(calls.get("2")!.row).toMatchObject({ stats: {}, kinds: "s" });
+    // The model's own final never moves.
+    expect(finals.bySource.get("model")!.get("1")!.row.stats).toEqual({ rec: 6, rec_yd: 70 });
+  });
+
+  it("keeps each model source's saved range and the call kinds in the graded rows, and back into the report card", () => {
+    const actuals: ActualLine[] = [
+      { sleeper_id: "1", position: "WR", stats: { rec: 8, rec_yd: 110, rec_td: 1, off_snp: 60 } },
+      { sleeper_id: "2", position: "WR", stats: { rec: 2, rec_yd: 20, off_snp: 30 } },
+    ];
+    const rows = gradeRows(finals, actuals, new Map(), 2026);
+    const one = rows.find((r) => r.id === "1")!;
+    expect(one.r).toEqual({ model: [7, 12, 18, 19.5, 0.18, 6.5, 0.2], model_retro: [7, 12, 18, 19.5, 0.18, null, null] });
+    expect(one.k).toBe("r");
+    expect(one.p.model_calls).toBeCloseTo(16);
+    expect(rows.find((r) => r.id === "2")).toMatchObject({ k: "s", p: { model_calls: 0 } });
+    const g = toGradeRows(2026, 14, rows).find((r) => r.playerId === "1")!;
+    expect(g.proj.model).toMatchObject({ p20: 7, p50: 12, p80: 18, spikeLine: 19.5, spike: 0.18, dudLine: 6.5, dud: 0.2 });
+    const card = buildReportCard(toGradeRows(2026, 14, rows), [GRADED_SOURCES.model, GRADED_SOURCES.model_calls]);
+    const all = card.slices.find((s) => s.group == null && !s.position && !s.tier && !s.cohort)!;
+    // Player 1 scored 25: over the boom line (18) and a spike (19.5+); not a dud.
+    expect(all.grades.model.range).toEqual({ n: 1, below: 0, above: 1, belowMedian: 0 });
+    expect(all.grades.model.spikeDud).toEqual({ spikes: { n: 1, said: 0.18, happened: 1 }, duds: { n: 1, said: 0.2, happened: 0 } });
+    expect(all.grades.model_calls.range).toBeNull();
+  });
+});
+
 describe("rebuild checks", () => {
   it("finds the newest save", () => {
     expect(newestSave(["2026-12-06T12:40:00Z", null, "2026-12-09T13:50:00Z", "bad"])).toBe("2026-12-09T13:50:00.000Z");
@@ -117,8 +161,10 @@ describe("rebuild checks", () => {
   });
 
   it("rebuilds a week never graded, after a stat correction, or after a newer save; never before real stats", () => {
-    const grade = { finals_built_at: "2026-12-09T13:50:00.000Z", actuals_at: "2026-12-08T12:40:00Z" };
+    const grade = { finals_built_at: "2026-12-09T13:50:00.000Z", actuals_at: "2026-12-08T12:40:00Z", version: GRADE_VERSION };
     expect(gradeStale(undefined, null, null)).toBe(false);
+    // Stage 11: a week graded with an older row layout (no version) is rebuilt once.
+    expect(gradeStale({ ...grade, version: undefined }, "2026-12-08T12:40:00Z", "2026-12-09T13:50:00.000Z")).toBe(true);
     expect(gradeStale(undefined, "2026-12-08T12:40:00Z", null)).toBe(true);
     expect(gradeStale(grade, "2026-12-08T12:40:00Z", "2026-12-09T13:50:00.000Z")).toBe(false);
     expect(gradeStale(grade, "2026-12-09T12:40:00Z", "2026-12-09T13:50:00.000Z")).toBe(true);

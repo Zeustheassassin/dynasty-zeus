@@ -944,8 +944,23 @@ export interface TeamGameToProject {
   season: number;
   week: number;
   team: string;
-  /** usage: × his shares (availability.ts usageFactor), absent = 1. */
-  players: { id: string; pos: ModelPosition; tier: DepthTier; usage?: number }[];
+  /** usage: × his shares (availability.ts usageFactor), absent = 1. roleOf (stage 11, the user's role call): he takes over
+   *  that teammate's role (ROLE_RATES read from the teammate's games at this tier; the teammate's snaps don't refill). */
+  players: { id: string; pos: ModelPosition; tier: DepthTier; usage?: number; roleOf?: string }[];
+}
+
+/** The rates a role call moves (stage 11): his shares of the team's work, his snaps, routes and alignment. The per-touch
+ *  rates (catch rate, yards a target / carry, targets per route, first downs, fumbles) stay his own. */
+export const ROLE_RATES: readonly string[] = ["tgt", "tgt_rz", "tgt_ez", "rec_td", "carry", "car_rz", "car_i5", "rush_td", "snap", "route", "run_snap", "slot", "inline"];
+
+/** His estimated rates with a teammate's role (ROLE_RATES from the teammate's estimate, the rest his own). */
+export function withRole(own: readonly number[], role: readonly number[]): number[] {
+  const out = [...own];
+  for (const key of ROLE_RATES) {
+    const i = RATE_INDEX.get(key);
+    if (i != null) out[i] = role[i];
+  }
+  return out;
 }
 
 export interface PlayerProjection extends PlayerLine {
@@ -1093,10 +1108,15 @@ export function projectPlayers(
     if (!volume) continue;
     const order = gameOrder(g.season, g.week);
     const target = (tier: DepthTier): EstimateTarget => ({ season: g.season, order, team: g.team, tier });
-    const estimated = g.players.map((p) => ({ ...p, rates: estimateRates(model, obs.get(p.id), p.pos, target(p.tier)) }));
+    const estimated = g.players.map((p) => {
+      const own = estimateRates(model, obs.get(p.id), p.pos, target(p.tier));
+      return { ...p, rates: p.roleOf ? withRole(own, estimateRates(model, obs.get(p.roleOf), p.pos, target(p.tier))) : own };
+    });
     const adj = defense?.(g, estimated) ?? null;
     const suited = adj ? estimated.map((p, i) => ({ ...p, rates: adj.rates[i] })) : estimated;
-    const missing = missingFromLastGames(index, obs, g);
+    // A role call: the teammate's snaps go to the player who took his role, not to the rest of the room.
+    const taken = new Set(g.players.map((p) => p.roleOf).filter((x): x is string => !!x));
+    const missing = missingFromLastGames(index, obs, g).filter((m) => !taken.has(m.gsis));
     const vacated: Vacated = {
       snap: vacatedSnaps(model, obs, missing, g.season, order, g.team, "snap"),
       route: model.shareFit ? vacatedSnaps(model, obs, missing, g.season, order, g.team, "route") : undefined,

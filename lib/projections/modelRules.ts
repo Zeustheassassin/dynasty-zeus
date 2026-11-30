@@ -1,0 +1,280 @@
+// ============================================================
+// The projection model's rules popout (stage 11 of the 2026-11-29
+// prediction-model plan; the user's Q7: every coefficient shown). Pure:
+// the shipped model files and the code's constants in, labelled tables
+// out, so the popout can't drift from what the cron runs. Not per player
+// (a player's own numbers are in his reasons).
+// ============================================================
+// Sections, in the order a projection is built:
+//   who suits up      the live list's rules and the availability model
+//   team layer        each team number's ridge regression (per SD, + Vegas
+//                     and alone), rating weights, context
+//   player layer      each rate's window and shrinkage, group averages, the
+//                     target-share regression, refill, tier weights, TD split,
+//                     league constants
+//   defense           each defense tilt's window, shrinkage and size
+//   ranges            the simulation's spreads, correlations, early exits,
+//                     spike / dud rule
+//   your calls        CB shadow prior, the role and work calls
+// ============================================================
+
+import type { AvailabilityModel } from "./availability";
+import { DUD_MIN_PROJECTION, DUD_RATIO, FACTOR_LABEL, FACTORS, SPIKE_MIN_POINTS, SPIKE_RATIO, type RangesModel } from "./gameSim";
+import { MAX_FLIPS, MIN_PLAY, MIX_SURE, RECENT_GAMES } from "./modelRun";
+import { RATES, ROLE_RATES, type PlayerLayerModel } from "./playerLayer";
+import { DEFAULT_CORNER_BASELINE, SHADOW_PRIOR } from "./shadow";
+import type { TeamLayerModel } from "./teamLayer";
+import { USAGE_CALLS } from "./playerCalls";
+
+export interface RuleTable {
+  title?: string;
+  note?: string;
+  head: string[];
+  rows: (string | number | null)[][];
+}
+
+export interface RuleSection {
+  key: string;
+  title: string;
+  note: string;
+  /** label → value lines. */
+  facts?: Array<[string, string]>;
+  tables?: RuleTable[];
+}
+
+export interface ModelFiles {
+  team: TeamLayerModel;
+  player: PlayerLayerModel;
+  availability: AvailabilityModel;
+  ranges: RangesModel;
+}
+
+const r = (x: number | null | undefined, d = 3) => (x == null || !Number.isFinite(x) ? null : Math.round(x * 10 ** d) / 10 ** d);
+const when = (m: { builtAt: string; trainedOn: number[] }) =>
+  `fit ${m.builtAt.slice(0, 10)} on ${m.trainedOn.length ? `${Math.min(...m.trainedOn)}–${Math.max(...m.trainedOn)}` : "–"}`;
+
+// ── Labels ───────────────────────────────────────────────────
+
+const STAT_LABEL: Record<string, string> = {
+  plays: "plays", dropbacks: "dropbacks", designed_rushes: "designed runs", drives: "drives", points: "points", pass_yd: "passing yards",
+  rush_yd: "rushing yards", pass_td: "passing TDs", rush_td: "rushing TDs", neutral_proe: "pass rate over expected (neutral)",
+  neutral_sec_snap: "seconds a snap (neutral)", epa_dropback: "EPA a dropback", epa_rush: "EPA a rush", success_pass: "pass success rate",
+  success_rush: "rush success rate", sack_rate: "sack rate", int_rate: "INT rate", points_drive: "points a drive", td_drive: "TDs a drive",
+  rz_drive: "red-zone trips a drive",
+};
+const SITUATION_LABEL: Record<string, string> = {
+  home: "Home (1) / away (−1)", rest: "Days of rest", opp_rest: "Opponent's days of rest", short_week: "Short week", off_bye: "Off a bye",
+  opp_off_bye: "Opponent off a bye", indoor: "Dome or closed roof", tz_shift: "Time zones traveled", west_early: "West-coast team at 1 pm ET",
+  div_game: "Division game", new_qb: "New starting QB", opp_new_qb: "Opponent's new starting QB", wx_wind: "Wind (mph)", wx_wind_hi: "High wind",
+  wx_cold: "Cold", wx_wet: "Rain", wx_snow: "Snow", qb_epa_gap: "Starting QB's EPA vs the offense's", qb_sack_gap: "Starting QB's sack rate vs the offense's",
+  qb_int_gap: "Starting QB's INT rate vs the offense's", qb_ay_att: "Starting QB's air yards an attempt", qb_scr_rate: "Starting QB's scramble rate",
+  qb_exp: "Starting QB's experience", opp_qb_epa_gap: "Opponent QB's EPA vs his offense's", vegas_team_total: "Vegas: implied team total",
+  vegas_margin: "Vegas: expected margin", vegas_total: "Vegas: game total",
+};
+const SIDE_LABEL: Array<[string, string]> = [["opp_def_", "Opponent defense"], ["own_def_", "His defense"], ["opp_off_", "Opponent offense"], ["off_", "His offense"]];
+
+/** A team-layer feature in words. */
+export function teamFeatureLabel(name: string): string {
+  if (SITUATION_LABEL[name]) return SITUATION_LABEL[name];
+  for (const [prefix, side] of SIDE_LABEL) if (name.startsWith(prefix)) return `${side}: ${STAT_LABEL[name.slice(prefix.length)] ?? name.slice(prefix.length)}`;
+  return name;
+}
+
+const TARGET_LABEL: Record<string, string> = {
+  dropbacks: "Dropbacks", designed_rushes: "Designed runs", points: "Points", pass_yd: "Pass yds", rush_yd: "Rush yds", pass_td: "Pass TD", rush_td: "Rush TD",
+};
+
+const RATE_LABEL = new Map(RATES.map((x) => [x.key, x.label]));
+
+/** A share-regression feature in words ("WR:log_route" → "WR: log route share"). */
+export function shareFeatureLabel(name: string): string {
+  const words: Record<string, string> = {
+    log_tgt: "log target share (his estimate)", log_snap: "log snap share", log_snap_refill: "log snap refill", log_route: "log route share",
+    log_tprr: "log targets per route", log_route_refill: "log route refill", def_tgt: "the defense's tilt on his alignment", man_edge: "man vs zone edge",
+    slot: "slot rate", inline: "inline rate",
+  };
+  const m = /^(QB|RB|WR|TE):(.+)$/.exec(name);
+  if (m) return `${m[1]}: ${words[m[2]] ?? m[2]}`;
+  const tier = /^is_(QB|RB|WR|TE)(\d)$/.exec(name);
+  if (tier) return `${tier[1]} at depth tier ${tier[2] === "0" ? "0 (off the chart)" : tier[2]}`;
+  return name;
+}
+
+const AVAIL_WORDS: Record<string, string> = {
+  backup: "a backup", "backup*healthy": "a backup, not on the report", missed1: "missed his team's last game", "missed2+": "missed 2+ of its games",
+  "missed*unlisted": "missed games, not on the report", "Q*starter": "Questionable starter", "Q*thursday": "Questionable, Thursday game",
+  "Q*listedLast": "Questionable, listed last week too", "Q*missed": "Questionable, missed games", "cell:O": "Out",
+};
+
+/** An availability feature in words. */
+export function availabilityFeatureLabel(name: string): string {
+  if (AVAIL_WORDS[name]) return AVAIL_WORDS[name];
+  const cell = /^cell:(Q|none)\|(DNP|LP|FP|none)$/.exec(name);
+  if (cell) return `${cell[1] === "Q" ? "Questionable" : "Not listed"}, last practice ${cell[2] === "none" ? "unknown" : cell[2]}`;
+  const inj = /^(Q|list)\*inj:(.+)$/.exec(name);
+  if (inj) return `${inj[1] === "Q" ? "Questionable" : "Listed"} with ${inj[2].replace("_", " / ")}`;
+  const pos = /^(Q\*)?pos:(QB|RB|WR|TE)$/.exec(name);
+  if (pos) return `${pos[1] ? "Questionable " : ""}${pos[2]}`;
+  return name;
+}
+
+// ── Sections ─────────────────────────────────────────────────
+
+function whoSuitsUp(a: AvailabilityModel): RuleSection {
+  const held = (key: "pre" | "post" | "week1") => a.unlisted?.[key];
+  const heldRows: RuleTable["rows"] = [];
+  for (const fam of ["tgt", "carry", "pass"] as const) {
+    for (const pos of ["QB", "RB", "WR", "TE"] as const) {
+      const v = [held("pre"), held("post"), held("week1")].map((h) => (h?.[fam] as Record<string, number> | undefined)?.[pos]);
+      if (v.every((x) => x == null)) continue;
+      heldRows.push([`${pos} ${fam === "tgt" ? "targets" : fam === "carry" ? "carries" : "passing"}`, ...v.map((x) => (x == null ? null : `${(x * 100).toFixed(1)}%`))]);
+    }
+  }
+  return {
+    key: "suits", title: "Who suits up (stage 9 availability)", note: `${when(a)}. Each player's chance to play; his line is given he plays, mixed over who else might sit.`,
+    facts: [
+      ["Candidates", `everyone in his team's last game, a starter on this week's chart, a player traded in, anyone from its last ${RECENT_GAMES} games`],
+      ["Ruled out under", `${(MIN_PLAY * 100).toFixed(0)}% to play`],
+      ["Counted as sure from", `${(MIX_SURE * 100).toFixed(0)}% (his own chance still scales expected points)`],
+      ["Flips per offense", `${MAX_FLIPS} at most (closest to 50% first)`],
+      ["Out on the final report", `plays ${(a.outRate * 100).toFixed(1)}%`],
+      ["Doubtful on the final report", `plays ${(a.doubtfulRate * 100).toFixed(1)}%`],
+      ["Designation alone (browser)", Object.entries(a.designation).map(([k, v]) => `${k} ${(v * 100).toFixed(1)}%`).join(" · ")],
+      ["Active once the inactives are out", `starter ${(a.active.starter * 100).toFixed(1)}%, backup ${(a.active.backup * 100).toFixed(1)}%`],
+      ["Durability tag", `games missed hurt over two seasons: under ${(a.durability.edges[0] * 100).toFixed(0)}% durable, ${(a.durability.edges[1] * 100).toFixed(0)}%+ often; miss rate × ${Object.entries(a.durability.lift).map(([k, v]) => `${k} ${v}`).join(" / ")}`],
+    ],
+    tables: [
+      { title: "Chance to play before the inactives (logistic)", note: `Intercept ${a.pre.intercept}; positive = likelier to play.`, head: ["Input", "Coefficient"],
+        rows: a.pre.features.map((f, i) => [availabilityFeatureLabel(f), r(a.pre.coef[i])]) },
+      ...(a.post ? [{ title: "Once the inactives are out (logistic)", note: `Intercept ${a.post.intercept}.`, head: ["Input", "Coefficient"],
+        rows: a.post.features.map((f, i) => [availabilityFeatureLabel(f), r(a.post!.coef[i])]) }] : []),
+      { title: "Usage when he plays (× his shares)", head: ["Case", "QB", "RB", "WR", "TE"],
+        rows: [
+          ...Object.entries(a.usage.back).map(([k, v]) => [`First game back after ${k} missed`, v?.QB ?? null, v?.RB ?? null, v?.WR ?? null, v?.TE ?? null]),
+          ...Object.entries(a.usage.hurt).map(([k, v]) => [`Playing through ${availabilityFeatureLabel(`cell:${k}`)}`, v?.QB ?? null, v?.RB ?? null, v?.WR ?? null, v?.TE ?? null]),
+        ] },
+      { title: "Missing a game k weeks ahead (the Simulator)", head: ["Position", ...Array.from({ length: 8 }, (_, i) => `+${i + 1}`)],
+        rows: (["QB", "RB", "WR", "TE"] as const).map((p) => [p, ...(a.missAhead[p] ?? []).map((x) => `${(x * 100).toFixed(1)}%`)]) },
+      ...(heldRows.length ? [{ title: "Held back for players the live list misses (stage 10b)", head: ["Line", "Before inactives", "After", "Week 1"], rows: heldRows }] : []),
+    ],
+  };
+}
+
+function teamLayer(t: TeamLayerModel): RuleSection {
+  const targets = Object.keys(t.targets);
+  const table = (variant: "vegas" | "alone"): RuleTable => {
+    const features = [...new Set(targets.flatMap((k) => t.targets[k].models[variant].features))];
+    return {
+      title: variant === "vegas" ? "Coefficients, + Vegas (per standard deviation of the input)" : "Coefficients, model alone (per standard deviation)",
+      note: variant === "vegas" ? "Points start from the implied team total and fit only the correction." : "Weeks without a posted line.",
+      head: ["Input", ...targets.map((k) => TARGET_LABEL[k] ?? k)],
+      rows: features.map((f) => [teamFeatureLabel(f), ...targets.map((k) => {
+        const m = t.targets[k].models[variant];
+        const i = m.features.indexOf(f);
+        return i < 0 ? null : r(m.beta[i]);
+      })]),
+    };
+  };
+  return {
+    key: "team", title: "Team layer (stage 4, context stage 8)", note: `${when(t)}. Each offense's numbers per game: a ridge regression per number on both teams' ratings (their earlier games), the situation, weather and the starting QB.`,
+    facts: [
+      ["Context groups in the model", (t.context?.groups ?? []).join(", ") || "none"],
+      ...(t.context ? [
+        ["Inexperienced-QB prior", `${t.context.qbK} pseudo-dropbacks of what QBs under ${t.context.qbPriorBelow} career dropbacks did (EPA ${t.context.qbPrior.epa}, sack ${t.context.qbPrior.sack}, INT ${t.context.qbPrior.int})`] as [string, string],
+        ["Last season's weight", String(t.context.carry)] as [string, string],
+      ] : []),
+    ],
+    tables: [
+      { title: "Each number's fit", head: ["Number", "Half-life (games)", "Last season ×", "Prior (games)", "λ (ridge)", "Team-games", "Vegas start"],
+        rows: targets.map((k) => {
+          const m = t.targets[k];
+          return [TARGET_LABEL[k] ?? k, `${m.params.vegas.halfLife} / ${m.params.alone.halfLife}`, `${m.params.vegas.carry} / ${m.params.alone.carry}`,
+            `${m.params.vegas.prior} / ${m.params.alone.prior}`, `${m.models.vegas.lambda} / ${m.models.alone.lambda}`, m.models.vegas.n, m.vegasOffset ? "yes" : "no"];
+        }), note: "+ Vegas / alone." },
+      table("vegas"),
+      table("alone"),
+    ],
+  };
+}
+
+function playerLayer(p: PlayerLayerModel): RuleSection {
+  const rateKeys = Object.keys(p.params);
+  const priorText = (key: string) => Object.entries(p.priors[key] ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([g, v]) => `${g} ${r(v.mean, 3)}`).join(" · ");
+  const fit = p.shareFit?.tgt;
+  const mixRows: RuleTable["rows"] = [];
+  for (const [kind, parts] of [["rec", ["target share", "red-zone targets", "end-zone targets", "past TD share"]], ["rush", ["carry share", "red-zone carries", "inside-5 carries", "past TD share"]]] as const) {
+    for (const [pos, w] of Object.entries(p.tdMix[kind] ?? {})) {
+      const scale = p.tdMix.scale?.[kind] as Record<string, number> | undefined;
+      mixRows.push([`${kind === "rec" ? "Receiving" : "Rushing"} TDs, ${pos}`, ...w.map((x, i) => `${parts[i]} ${x}`), scale?.[pos] ?? 1]);
+    }
+  }
+  return {
+    key: "player", title: "Player layer (stage 5)", note: `${when(p)}. Each player's shares of his team's numbers and his per-touch rates from his own games (this season and last), pulled toward his group's average, then split from the team layer.`,
+    facts: [
+      ["Refill (teammates out)", `targets × (refilled ÷ usual snaps)^${p.refill.tgt}, carries ^${p.refill.carry}`],
+      ["League constants", Object.entries(p.league).map(([k, v]) => `${k} ${r(v)}`).join(" · ")],
+      ["A role call moves", ROLE_RATES.map((k) => RATE_LABEL.get(k) ?? k).join(", ")],
+    ],
+    tables: [
+      { title: "Each rate's window", note: "Half-life in his games; last season / another team / another depth tier count that much; k = games of his group's average mixed in.",
+        head: ["Rate", "Half-life", "Last season ×", "Other team ×", "Other tier ×", "k", "Shape power"],
+        rows: rateKeys.map((k) => [RATE_LABEL.get(k) ?? k, p.params[k].halfLife, p.params[k].carry, p.params[k].moved, p.params[k].roleChange, p.params[k].k, p.shape[k] ?? null]) },
+      { title: "Group averages (what a rate shrinks to)", note: "Shares by position × depth tier (WR1 = a starter), per-touch rates by position.", head: ["Rate", "Averages"],
+        rows: rateKeys.map((k) => [RATE_LABEL.get(k) ?? k, priorText(k)]) },
+      ...(fit ? [{ title: "Target-share regression (conditional logit)", note: "share = e^score over the teammates who suit up; score = Σ coefficient × input.", head: ["Input", "Coefficient"],
+        rows: fit.features.map((f, i) => [shareFeatureLabel(f), r(fit.coef[i])]) }] : []),
+      ...(p.tierWeight ? [{ title: "Depth-tier weights (core splits)", head: ["Share", ...Object.keys(Object.values(p.tierWeight)[0] ?? {})],
+        rows: Object.entries(p.tierWeight).map(([k, w]) => [RATE_LABEL.get(k) ?? k, ...Object.keys(Object.values(p.tierWeight!)[0] ?? {}).map((g) => w[g] ?? null)]) }] : []),
+      { title: "TD split", note: "Each position's TD share = a mix of these shares, × its scale (stage 10b), renormalized over who suits up.", head: ["TDs", "Part 1", "Part 2", "Part 3", "Part 4", "Scale"], rows: mixRows },
+    ],
+  };
+}
+
+function defenseLayer(p: PlayerLayerModel): RuleSection | null {
+  if (!p.defense) return null;
+  return {
+    key: "defense", title: "Defense by alignment (stage 7)", note: "Each defense's tilt = its real numbers ÷ what the player layer expected of the same players, over its earlier games; the rate × tilt^β.",
+    tables: [{ head: ["Tilt", "Half-life (games)", "Last season ×", "k (games of average)", "β", "League bias ÷"],
+      rows: Object.entries(p.defense.stats).map(([k, v]) => [k.replace("_", " "), v.halfLife, v.carry, v.k, v.beta, r(v.cal)]) }],
+  };
+}
+
+function ranges(m: RangesModel): RuleSection {
+  const label = (f: string) => FACTOR_LABEL[f as keyof typeof FACTOR_LABEL] ?? f;
+  return {
+    key: "ranges", title: "Ranges: the simulated games (stage 10)", note: `${when(m)}. Every game simulated: both offenses' realized numbers drawn together, split to players, scored with the league's rules.`,
+    facts: [
+      ["Bust / boom", "20th / 80th percentile of his simulated games, given he plays"],
+      ["Spike", `${SPIKE_RATIO}× his projection and at least ${SPIKE_MIN_POINTS} points`],
+      ["Dud", `under ${DUD_RATIO}× his projection, rated when he's projected ${DUD_MIN_PROJECTION}+`],
+      ["Split concentration (κ)", `targets ${m.kappa.tgt}, carries ${m.kappa.carry} (higher = shares closer to projected)`],
+      ["Early exit", Object.entries(m.exit).map(([k, v]) => `${k} ${(v * 100).toFixed(1)}%`).join(" · ")],
+      ["Yards shape (gamma)", `receiving ${Object.entries(m.yardShape.rec).map(([k, v]) => `${k} ${v}`).join(", ")}; rushing ${Object.entries(m.yardShape.rush).map(([k, v]) => `${k} ${v}`).join(", ")}`],
+      ["TDs tilted to the bigger day", `receiving ^${m.tdPower.rec}, rushing ^${m.tdPower.rush}`],
+    ],
+    tables: [
+      { title: "Spread of each team number (SD of its log)", head: ["Number", "σ"], rows: Object.entries(m.sigma).map(([k, v]) => [label(k), v]) },
+      { title: "Correlation within an offense", head: ["", ...FACTORS.map(label)], rows: m.own.map((row, i) => [label(FACTORS[i]), ...row]) },
+      { title: "Correlation with the opponent's offense", note: "Rows = his offense, columns = the opponent's.", head: ["", ...FACTORS.map(label)], rows: m.cross.map((row, i) => [label(FACTORS[i]), ...row]) },
+    ],
+  };
+}
+
+function calls(): RuleSection {
+  return {
+    key: "calls", title: "Your calls (stages 7 and 11)", note: "Never in the model's own line: the line with them is saved beside it and graded on its own.",
+    facts: [
+      ["Plays / sits", "this week only; plays = sure to suit up (a QB who plays starts), sits = out (teammates refill his snaps)"],
+      ["Takes a teammate's role", `his ${ROLE_RATES.map((k) => RATE_LABEL.get(k) ?? k).join(", ")} = the teammate's, at the teammate's depth tier; his per-touch rates stay his`],
+      ["More / less work", `× his shares: ${USAGE_CALLS.join(", ")}`],
+      ["CB shadow prior", `${SHADOW_PRIOR.covSnaps} coverage snaps / ${SHADOW_PRIOR.targets} targets of the league's outside corners, his games' weight halving every ${SHADOW_PRIOR.halfLife}`],
+      ["Outside-corner baseline", `${DEFAULT_CORNER_BASELINE.tgtPerCov} targets a coverage snap, ${DEFAULT_CORNER_BASELINE.ypt} yards a target, ${(DEFAULT_CORNER_BASELINE.catch * 100).toFixed(1)}% caught`],
+    ],
+  };
+}
+
+/** Every section of the rules popout. */
+export function modelRules(m: ModelFiles): RuleSection[] {
+  return [whoSuitsUp(m.availability), teamLayer(m.team), playerLayer(m.player), defenseLayer(m.player), ranges(m.ranges), calls()]
+    .filter((s): s is RuleSection => s != null);
+}

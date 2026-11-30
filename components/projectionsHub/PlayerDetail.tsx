@@ -5,12 +5,15 @@
 // consensus and the real line, then the model's reasons (its latest live
 // save that had him), and for a WR in a week ahead, the CB shadow call
 // (stage 7). Weeks ahead: his simulated range in the league's scoring
-// (stage 10).
+// (stage 10) and the user's call on him (stage 11: plays / sits, a
+// teammate's role, more / less work; "Yours" = the line with every call).
 // ============================================================
 import { useEffect, useState } from "react";
 import { blendStats, type HubPlayer, type LineSource } from "../../lib/projections/hubRows";
 import { DUD_MIN_PROJECTION, type PlayerRange } from "../../lib/projections/gameSim";
 import ShadowCallControl, { type ShadowCallsApi } from "./ShadowCallControl";
+import PlayerCallControl, { type Teammate } from "./PlayerCallControl";
+import type { ProjectionCallsApi } from "../../hooks/useProjectionCalls";
 
 const STAT_ROWS: Array<{ key: string; label: string }> = [
   { key: "pass_att", label: "Pass att" }, { key: "pass_cmp", label: "Completions" }, { key: "pass_yd", label: "Pass yds" },
@@ -21,7 +24,7 @@ const STAT_ROWS: Array<{ key: string; label: string }> = [
 ];
 
 const COLUMNS: Array<{ id: LineSource | "blend"; label: string }> = [
-  { id: "model", label: "Model" }, { id: "model_alone", label: "No Vegas" }, { id: "model_retro", label: "Retro" },
+  { id: "model", label: "Model" }, { id: "model_calls", label: "Yours" }, { id: "model_alone", label: "No Vegas" }, { id: "model_retro", label: "Retro" },
   { id: "sleeper", label: "RotoWire" }, { id: "espn", label: "ESPN" }, { id: "blend", label: "Consensus" }, { id: "actual", label: "Actual" },
 ];
 
@@ -39,9 +42,13 @@ interface PlayerDetailProps {
   shadows?: ShadowCallsApi;
   /** His simulated range in this scoring (weeks ahead; null: the model has no line for him). */
   range?: PlayerRange | null;
+  /** Stage 11 (weeks ahead): the call control. */
+  calls?: { api: ProjectionCallsApi; gsis: string; teammates: Teammate[]; latestSaveAt: string | null; roster?: Array<{ sleeperId: string; name: string }> };
+  /** Stage 11: open his player page. */
+  onOpenPage?: () => void;
 }
 
-export default function PlayerDetail({ player, week, scoring, loadReasons, shadows, range }: PlayerDetailProps) {
+export default function PlayerDetail({ player, week, scoring, loadReasons, shadows, range, calls, onOpenPage }: PlayerDetailProps) {
   const [reasons, setReasons] = useState<{ reasons: string[]; takenAt: string } | null | "loading">("loading");
 
   useEffect(() => {
@@ -52,7 +59,9 @@ export default function PlayerDetail({ player, week, scoring, loadReasons, shado
 
   const consensus = blendStats(player, scoring);
   const lineOf = (id: LineSource | "blend") => (id === "blend" ? consensus : player.lines[id]?.stats ?? null);
-  const columns = COLUMNS.filter((c) => lineOf(c.id) != null);
+  // "Yours" only where it differs from the model's own (a finished week has it for everyone).
+  const yoursDiffers = !!player.lines.model_calls && JSON.stringify(player.lines.model_calls.stats) !== JSON.stringify(player.lines.model?.stats ?? null);
+  const columns = COLUMNS.filter((c) => lineOf(c.id) != null && (c.id !== "model_calls" || yoursDiffers));
   const rows = STAT_ROWS.filter((r) => columns.some((c) => (lineOf(c.id)?.[r.key] ?? 0) !== 0));
 
   return (
@@ -71,7 +80,7 @@ export default function PlayerDetail({ player, week, scoring, loadReasons, shado
                 <tr key={r.key} className="border-t border-slate-800/60">
                   <td className="pr-4 py-1 text-slate-400">{r.label}</td>
                   {columns.map((c) => (
-                    <td key={c.id} className={`text-right px-2 py-1 tabular-nums ${c.id === "model" ? "text-sky-300" : c.id === "actual" ? "text-white" : ""}`}>
+                    <td key={c.id} className={`text-right px-2 py-1 tabular-nums ${c.id === "model" ? "text-sky-300" : c.id === "model_calls" ? "text-violet-300" : c.id === "actual" ? "text-white" : ""}`}>
                       {fmtStat(r.key, lineOf(c.id)?.[r.key])}
                     </td>
                   ))}
@@ -100,7 +109,11 @@ export default function PlayerDetail({ player, week, scoring, loadReasons, shado
         </div>
       )}
 
+      {calls && <PlayerCallControl player={player} gsis={calls.gsis} week={week} teammates={calls.teammates} api={calls.api} latestSaveAt={calls.latestSaveAt} roster={calls.roster} />}
       {shadows && <ShadowCallControl player={player} shadows={shadows} />}
+      {onOpenPage && (
+        <button onClick={onOpenPage} className="text-xs text-blue-400 hover:text-blue-300">Player page: his season, role and every week graded →</button>
+      )}
 
       <div>
         <div className="text-xs font-semibold text-slate-400 mb-1">Why the model has him here</div>

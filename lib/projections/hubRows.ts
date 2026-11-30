@@ -12,15 +12,18 @@
 // his kickoff, built by the cron) and Sleeper's real lines.
 // The consensus is the app's blend (blend.ts), rebuilt for the league's
 // scoring; FantasyPros and numberFire enter it with their own number.
+// Stage 11: each model row's line with the user's calls (`calls`, the
+// "model + your calls" source) next to the model's own.
 // ============================================================
 
 import { computeLeagueFpts } from "../helpers/scoring";
 import { blendSourceProjections, type ProjSourceId } from "./blend";
 import { buildReportCard, isReportPosition, type GradedSource, type ReportCard, type ReportPosition } from "./reportCard";
-import { GRADED_SOURCES, toGradeRows, type CompactGradeRow } from "./weekFinals";
+import { actualPlayed, GRADED_SOURCES, toGradeRows, type CompactGradeRow } from "./weekFinals";
 import { weekRanges, weekRowKey, type PlayerRange, type RangesModel, type WeekSimRow } from "./gameSim";
+import type { CallsLine } from "./playerCalls";
 
-export const LINE_SOURCES = ["model", "model_alone", "model_retro", "sleeper", "espn", "fantasypros", "numberfire", "actual"] as const;
+export const LINE_SOURCES = ["model", "model_alone", "model_retro", "model_calls", "sleeper", "espn", "fantasypros", "numberfire", "actual"] as const;
 export type LineSource = (typeof LINE_SOURCES)[number];
 /** What the table can show per player (the consensus is computed, not saved). */
 export type PointColumn = Exclude<LineSource, "fantasypros" | "numberfire"> | "blend";
@@ -48,6 +51,8 @@ export interface HubPlayer {
   pffBehind: boolean;
   /** Stage 9: the model's chance he plays (null: not saved; migration 116). His model line is given he plays. */
   pPlay: number | null;
+  /** Stage 11: his line with the user's calls and what applied (weeks ahead; null: no call changed his line). */
+  calls: CallsLine | null;
   lines: Partial<Record<LineSource, HubLine>>;
 }
 
@@ -92,6 +97,8 @@ export interface ModelHubRow {
   pff_behind: boolean;
   /** Migration 116 (absent before it). */
   p_play?: number | null;
+  /** Migration 114 / stage 11: the line with the user's calls. */
+  calls?: CallsLine | null;
 }
 
 export interface SourceHubRow {
@@ -114,7 +121,7 @@ function playerFor(out: Map<string, HubPlayer>, id: string, base: { name: string
   const g = base.team ? games.get(base.team) : undefined;
   p = {
     sleeperId: id, gsis: null, name: base.name ?? id, pos: base.position, team: base.team, opponent: g?.opponent ?? null, gameId: null,
-    kickoffAt: g?.kickoffAt ?? null, tier: null, vegas: null, pffBehind: false, pPlay: null, lines: {},
+    kickoffAt: g?.kickoffAt ?? null, tier: null, vegas: null, pffBehind: false, pPlay: null, calls: null, lines: {},
   };
   out.set(id, p);
   return p;
@@ -137,10 +144,11 @@ export function upcomingPlayers(
     if (!p) continue;
     Object.assign(p, {
       gsis: r.gsis_id, team: r.team ?? p.team, gameId: r.game_id ?? null, opponent: r.opponent ?? p.opponent, kickoffAt: r.kickoff_at ?? p.kickoffAt, tier: r.tier, vegas: r.vegas, pffBehind: r.pff_behind,
-      pPlay: r.p_play ?? null,
+      pPlay: r.p_play ?? null, calls: r.calls ?? null,
     });
     p.lines.model = { stats: r.stats, fpts: null };
     p.lines.model_alone = { stats: r.stats_alone ?? r.stats, fpts: null };
+    if (r.calls) p.lines.model_calls = { stats: r.calls.stats ?? {}, fpts: r.calls.fpts };
   }
   addSourceRows(out, outside, games);
   return [...out.values()];
@@ -232,6 +240,117 @@ export function sourcesInAllWeeks(grades: readonly WeekGrade[], candidates: read
 export function accuracyCard(season: number, grades: readonly WeekGrade[], sources: readonly GradedSource[]): ReportCard | null {
   if (grades.length === 0 || sources.length === 0) return null;
   return buildReportCard(grades.flatMap((g) => toGradeRows(season, g.week, g.rows)), sources);
+}
+
+// ── The player page (stage 11) ───────────────────────────────
+
+export interface PlayerWeekRow {
+  week: number;
+  team: string | null;
+  /** He played (snaps or any volume). */
+  played: boolean;
+  /** Points by column in the league's scoring (null: no final from that source). */
+  points: Partial<Record<PointColumn, number | null>>;
+  /** The model's live final, else the retro one (the honest number where it exists). */
+  model: number | null;
+  live: boolean;
+}
+
+/** One player's graded weeks: every source's final and his real points, scored with the league's rules. */
+export function playerWeekRows(
+  finalsByWeek: ReadonlyMap<number, readonly SourceHubRow[]>,
+  actuals: ReadonlyMap<number, { position: string; team: string | null; stats: Record<string, number> }>,
+  pos: ReportPosition, scoring: Record<string, number>
+): PlayerWeekRow[] {
+  const weeks = [...new Set([...finalsByWeek.keys(), ...actuals.keys()])].sort((a, b) => a - b);
+  return weeks.map((week) => {
+    const p: HubPlayer = {
+      sleeperId: "", gsis: null, name: "", pos, team: null, opponent: null, gameId: null, kickoffAt: null, tier: null, vegas: null,
+      pffBehind: false, pPlay: null, calls: null, lines: {},
+    };
+    for (const r of finalsByWeek.get(week) ?? []) {
+      if ((LINE_SOURCES as readonly string[]).includes(r.source)) p.lines[r.source as LineSource] = { stats: r.stats ?? {}, fpts: r.fpts };
+      p.team ??= r.team;
+    }
+    const a = actuals.get(week);
+    if (a) p.lines.actual = { stats: a.stats, fpts: null };
+    const points: PlayerWeekRow["points"] = {};
+    for (const c of ["actual", "model", "model_retro", "model_calls", "blend", "sleeper", "espn"] as const) points[c] = pointsFor(p, c, scoring);
+    return {
+      week, team: a?.team ?? p.team, played: !!a && actualPlayed(a.stats), points,
+      model: points.model ?? points.model_retro ?? null, live: points.model != null,
+    };
+  });
+}
+
+/** Average miss of a column over the weeks he played (null: none graded). */
+export function columnMiss(rows: readonly PlayerWeekRow[], pick: (r: PlayerWeekRow) => number | null | undefined): { n: number; mae: number } | null {
+  const pairs = rows.filter((r) => r.played && r.points.actual != null && pick(r) != null);
+  if (pairs.length === 0) return null;
+  return { n: pairs.length, mae: pairs.reduce((s, r) => s + Math.abs(pick(r)! - r.points.actual!), 0) / pairs.length };
+}
+
+/** His projected share of his team's targets / carries in a week's model rows (of the players the run lists). */
+export function projectedShares(players: readonly HubPlayer[], who: HubPlayer): { tgt: number | null; carry: number | null } {
+  if (!who.lines.model || !who.team) return { tgt: null, carry: null };
+  const team = players.filter((p) => p.team === who.team && p.lines.model);
+  const sum = (k: string) => team.reduce((s, p) => s + (p.lines.model!.stats[k] ?? 0) * (p.pPlay ?? 1), 0);
+  const mine = (k: string) => (who.lines.model!.stats[k] ?? 0) * (who.pPlay ?? 1);
+  const t = sum("rec_tgt"), c = sum("rush_att");
+  return { tgt: t > 0 ? mine("rec_tgt") / t : null, carry: c > 0 && who.pos !== "QB" ? mine("rush_att") / c : null };
+}
+
+/** A finished week's "model + your calls" differs from the model somewhere (a call changed a line). */
+export const callsChangedAny = (players: readonly HubPlayer[], scoring: Record<string, number>): boolean =>
+  players.some((p) => {
+    const c = pointsFor(p, "model_calls", scoring);
+    return c != null && c !== pointsFor(p, "model", scoring);
+  });
+
+/** Graded weeks with a row a call changed (stage 11: `k` on the "model + your calls" final). */
+export const calledGradedWeeks = (grades: readonly WeekGrade[]): WeekGrade[] => grades.filter((g) => g.rows.some((r) => r.k));
+
+export interface CallsGrade {
+  /** Played rows a call changed, and the average miss there of the model alone vs with your calls. */
+  n: number;
+  model: number;
+  yours: number;
+  yoursCloser: number;
+  modelCloser: number;
+  /** Plays / sits calls: right = he played (plays) or didn't (sits). */
+  plays: { right: number; wrong: number };
+  sits: { right: number; wrong: number };
+}
+
+/** "Model + your calls" against the model on the rows a call changed (stage 11), from the graded weeks. */
+export function callsGrade(grades: readonly WeekGrade[]): CallsGrade | null {
+  const rows = grades.flatMap((g) => g.rows).filter((r) => r.k);
+  if (rows.length === 0) return null;
+  const played = rows.filter((r) => r.played && r.p.model_calls != null);
+  const miss = (r: CompactGradeRow, k: string) => Math.abs((r.p[k] ?? 0) - r.a);
+  const tally = (code: "p" | "s") => {
+    const list = rows.filter((r) => r.k!.includes(code));
+    const right = list.filter((r) => (code === "p" ? r.played : !r.played)).length;
+    return { right, wrong: list.length - right };
+  };
+  return {
+    n: played.length,
+    model: played.length ? played.reduce((s, r) => s + miss(r, "model"), 0) / played.length : 0,
+    yours: played.length ? played.reduce((s, r) => s + miss(r, "model_calls"), 0) / played.length : 0,
+    yoursCloser: played.filter((r) => miss(r, "model_calls") < miss(r, "model")).length,
+    modelCloser: played.filter((r) => miss(r, "model") < miss(r, "model_calls")).length,
+    plays: tally("p"),
+    sits: tally("s"),
+  };
+}
+
+/** Each graded week's top-200 average miss by source (the sources every week in the list has). */
+export function weeklyMae(season: number, grades: readonly WeekGrade[], sources: readonly GradedSource[]): Array<{ week: number; mae: Record<string, number> }> {
+  return grades.map((g) => {
+    const card = accuracyCard(season, [g], sources);
+    const top = card?.slices.find((s) => s.group === "top200" && s.position == null && !s.tier && !s.cohort && s.season == null);
+    return { week: g.week, mae: Object.fromEntries(Object.entries(top?.grades ?? {}).map(([k, v]) => [k, v.mae])) };
+  });
 }
 
 /** Weeks the model was saved live before the games (the shadow run's honest weeks). */

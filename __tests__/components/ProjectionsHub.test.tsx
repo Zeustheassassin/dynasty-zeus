@@ -17,12 +17,33 @@ vi.mock("@/lib/supabaseclient", () => {
       const rows = (h.db[table] ?? []).filter((r) => filters.every((f) => f(r)));
       return single ? { data: rows[0] ?? null, error: null } : { data: rows, error: null };
     };
+    let del = false;
     const b: Record<string, unknown> = {
-      select: () => b, order: () => b, range: () => b, limit: () => b,
+      select: () => b, order: () => b, range: () => b, limit: () => b, overrideTypes: () => b,
       eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return b; },
       in: (c: string, vs: unknown[]) => { filters.push((r) => vs.includes(r[c])); return b; },
+      gte: (c: string, v: number) => { filters.push((r) => (r[c] as number) >= v); return b; },
+      gt: (c: string, v: number) => { filters.push((r) => (r[c] as number) > v); return b; },
+      lte: (c: string, v: number) => { filters.push((r) => (r[c] as number) <= v); return b; },
+      // Stage 11: the calls are written from the hub.
+      upsert: (rows: Row | Row[]) => {
+        const list = (h.db[table] ??= []);
+        for (const r of Array.isArray(rows) ? rows : [rows]) {
+          const i = list.findIndex((x) => x.season === r.season && x.week === r.week && x.player_gsis === r.player_gsis);
+          if (i >= 0) list[i] = { ...list[i], ...r };
+          else list.push({ ...r });
+        }
+        return Promise.resolve({ error: null });
+      },
+      delete: () => { del = true; return b; },
       maybeSingle: () => { single = true; return Promise.resolve(run()); },
-      then: (resolve: (v: unknown) => unknown) => Promise.resolve(run()).then(resolve),
+      then: (resolve: (v: unknown) => unknown) => {
+        if (del) {
+          h.db[table] = (h.db[table] ?? []).filter((r) => !filters.every((f) => f(r)));
+          return Promise.resolve({ error: null }).then(resolve);
+        }
+        return Promise.resolve(run()).then(resolve);
+      },
     };
     return b;
   }
@@ -63,12 +84,17 @@ beforeEach(() => {
       { season: S, week: 12, source: "model_retro", sleeper_id: "1", name: "Travis Kelce", position: "TE", team: "KC", fpts: null, stats: { rec: 6, rec_yd: 70 } },
     ],
     nfl_weekly_actuals: [{ season: S, week: 12, sleeper_id: "1", position: "TE", team: "KC", stats: { rec: 7, rec_yd: 80 } }],
+    nfl_player_ids: [{ gsis_id: "g8", sleeper_id: "8" }],
   };
 });
 afterEach(cleanup);
 
 const LEAGUES = [{ league_id: "L1", name: "Dynasty One", scoring_settings: { rec: 0.5, rec_yd: 0.1, bonus_rec_te: 0 } }] as unknown as SleeperLeague[];
-const PLAYERS = { "1": { full_name: "Travis Kelce" } } as unknown as Record<string, SleeperPlayer>;
+const PLAYERS = {
+  "1": { full_name: "Travis Kelce", team: "KC", position: "TE" },
+  // Off the week's list (a season-ending injury): his role can still be called.
+  "8": { full_name: "Long Injured", team: "KC", position: "TE" },
+} as unknown as Record<string, SleeperPlayer>;
 
 function renderHub() {
   const onOpenPlayer = vi.fn();
@@ -106,8 +132,44 @@ describe("ProjectionsHub", () => {
     const row = await screen.findByRole("row", { name: /Travis Kelce/ });
     await waitFor(() => expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toContain("18.5")); // 7 + 8 + 3.5 TE bonus
     fireEvent.click(screen.getByRole("tab", { name: "Accuracy" }));
-    expect(await screen.findByText("Model (retro)")).toBeTruthy();
-    expect(screen.getByText("RotoWire (Sleeper)")).toBeTruthy();
+    expect((await screen.findAllByText("Model (retro)")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("RotoWire (Sleeper)").length).toBeGreaterThan(0);
+    // Stage 11: the full report card's sections.
+    expect(screen.getByRole("region", { name: "Ranges" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Calibration" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Rookies vs veterans" })).toBeTruthy();
+  });
+
+  it("makes a call on a player for the week ahead (stage 11), badges it, and opens his player page", async () => {
+    renderHub();
+    fireEvent.click(await screen.findByRole("row", { name: /Kelce Travis/ }));
+    expect(await screen.findByText("Your call, week 13")).toBeTruthy();
+    expect(await screen.findByRole("option", { name: "Long Injured (not on this week's list)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Sits" }));
+    fireEvent.change(screen.getByLabelText("Why"), { target: { value: "ankle" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save call" }));
+    await waitFor(() => expect(h.db.projection_player_calls).toEqual([expect.objectContaining({ week: 13, player_gsis: "g1", play: "sits", note: "ankle", team: "KC" })]));
+    // The badge on his row, and the call waiting for the next save.
+    await waitFor(() => expect(within(screen.getByRole("row", { name: /Kelce Travis/ })).getByText("sits")).toBeTruthy());
+    // (The fixture's save is dated ahead of the clock, so the call reads as in it; a real call after a save is waiting.)
+    expect(screen.getByText(/^(waiting for the next save|in the latest save)$/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Player page/ }));
+    expect(await screen.findByRole("button", { name: "← Back to players" })).toBeTruthy();
+    // His graded week 12: real 18.5 (7 + 8 + 3.5 TE bonus), the retro model 16.0 (6 + 7 + 3).
+    const season = await screen.findByRole("region", { name: "Season, week by week" });
+    await waitFor(() => expect(within(season).getAllByRole("cell").map((c) => c.textContent)).toEqual(expect.arrayContaining(["18.5"])));
+    expect(within(season).getAllByRole("cell").some((c) => c.textContent?.startsWith("16.0"))).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "← Back to players" }));
+    expect(await screen.findByRole("row", { name: /Kelce Travis/ })).toBeTruthy();
+  });
+
+  it("opens the model rules", async () => {
+    renderHub();
+    fireEvent.click(await screen.findByRole("button", { name: "Model rules" }));
+    expect(await screen.findByRole("dialog", { name: "Projection model rules" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: /Team layer/ }));
+    expect(screen.getByText("Coefficients, + Vegas (per standard deviation of the input)")).toBeTruthy();
   });
 
   it("says so before migration 113 is applied", async () => {

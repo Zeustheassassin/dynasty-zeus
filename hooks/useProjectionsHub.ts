@@ -20,14 +20,15 @@ import {
 
 const log = logger("hooks/useProjectionsHub");
 
-/** The live saves' rows, with each one's chance to play once migration 116 is applied (without it, the same read minus p_play). */
+/** The live saves' rows, with each one's chance to play once migration 116 is applied (without it, the same read minus p_play)
+ *  and the line with the user's calls (migration 114). */
 async function readModelRows(runIds: string[]): Promise<ModelHubRow[]> {
   try {
     return await selectAll<ModelHubRow>((from, to) => supabase.from("projection_model_rows")
-      .select("run_id, gsis_id, sleeper_id, name, position, team, opponent, game_id, kickoff_at, tier, stats, stats_alone, vegas, pff_behind, p_play")
+      .select("run_id, gsis_id, sleeper_id, name, position, team, opponent, game_id, kickoff_at, tier, stats, stats_alone, vegas, pff_behind, p_play, calls")
       .in("run_id", runIds).order("run_id").order("gsis_id").range(from, to));
   } catch (err) {
-    if (!/p_play/.test(String(err instanceof Error ? err.message : err))) throw err;
+    if (!/p_play|calls/.test(String(err instanceof Error ? err.message : err))) throw err;
     return selectAll<ModelHubRow>((from, to) => supabase.from("projection_model_rows")
       .select("run_id, gsis_id, sleeper_id, name, position, team, opponent, game_id, kickoff_at, tier, stats, stats_alone, vegas, pff_behind")
       .in("run_id", runIds).order("run_id").order("gsis_id").range(from, to));

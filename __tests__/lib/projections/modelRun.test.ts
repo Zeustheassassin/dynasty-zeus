@@ -11,9 +11,11 @@ import type { PlayerLayerModel } from "@/lib/projections/playerLayer";
 import type { TeamLayerModel } from "@/lib/projections/teamLayer";
 import { computeLeagueFpts, DEFAULT_SCORING } from "@/lib/helpers/scoring";
 import {
-  isRuledOut, liveTeamGames, MIN_PLAY, pffReadShare, prepareModel, projectWeek, promoteStartingQb, retroTeamGames, roundStats, weekFullyLoaded, withLiveStarters,
+  addCallLines, heldBackSteps, isRuledOut, liveTeamGames, MIN_PLAY, pffReadShare, prepareModel, projectWeek, promoteStartingQb, retroTeamGames, roundStats,
+  weekFullyLoaded, withLiveStarters,
   type DirectoryPlayer, type ModelInputs,
 } from "@/lib/projections/modelRun";
+import type { PlayerCall } from "@/lib/projections/playerCalls";
 import { AVAILABILITY_MODEL } from "@/lib/projections/availabilityModel";
 import { RANGES_MODEL } from "@/lib/projections/rangesModel";
 import { postInactivesProbability } from "@/lib/projections/availability";
@@ -295,7 +297,9 @@ describe("liveTeamGames + projectWeek with the availability model (stage 9)", ()
     // The points, the line without Vegas and the reasons follow.
     expect(of(held, "KC-WR1").fpts).toBeLessThan(of(plain, "KC-WR1").fpts);
     expect(of(held, "KC-WR1").statsAlone!.rec_tgt / of(plain, "KC-WR1").statsAlone!.rec_tgt).toBeCloseTo(0.9, 2);
-    expect(of(held, "KC-WR1").reasons).toContain("Held back for players not on this week's list (off injured reserve, a call-up, a signing): 10.0% of his targets (the listed players' lines ran that much high before the inactives, 2022–2025)");
+    // Stage 11: both steps (his targets before the hold-back → after it).
+    const before = (of(held, "KC-WR1").stats.rec_tgt / 0.9).toFixed(1), after = of(held, "KC-WR1").stats.rec_tgt.toFixed(1);
+    expect(of(held, "KC-WR1").reasons).toContain(`Held back for players not on this week's list (off injured reserve, a call-up, a signing): 10.0% of his targets (the listed players' lines ran that much high before the inactives, 2022–2025): targets ${before} → ${after}`);
     expect(of(held, "KC-QB").reasons.some((r) => r.startsWith("Held back for another QB (an injury, a blowout): 5.0% of his carries, 4.0% of his dropbacks"))).toBe(true);
     expect(of(held, "KC-TE").reasons.some((r) => r.startsWith("Held back"))).toBe(false);
     expect(plain.players.some((p) => p.reasons.some((r) => r.startsWith("Held back")))).toBe(false);
@@ -434,6 +438,94 @@ describe("projectWeek: the defense layer and a CB shadow call (stage 7)", () => 
     expect(ctx0.defense).toBeNull();
     const week = projectWeek(ctx0, live.toProject, { reasons: false, shadows: new Map([["KC-WR1", call("LV")]]) });
     expect(week.players.every((p) => p.calls == null)).toBe(true);
+  });
+});
+
+describe("the user's calls on players (stage 11)", () => {
+  const ctx = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs({ charts: charts([entry("KC-QB2", "QB", 2)]) }));
+  const dir = { ...directory({ "s-KC-WR1": { injury_status: "Out" } }), "s-KC-QB2": { team: "KC" } };
+  const base = { week: 3, games: WEEK3, directory: dir, report: new Map(), availability: AVAILABILITY_MODEL };
+  const calls = (list: PlayerCall[]) => new Map(list.map((c) => [c.gsis, c]));
+  const kcOf = (live: ReturnType<typeof liveTeamGames>) => live.toProject.find((g) => g.team === "KC")!;
+
+  it("sits rules him out, plays puts a ruled-out player back for sure, a role gives him the teammate's tier; each says what it touched", () => {
+    const own = liveTeamGames(ctx, base);
+    expect(ids(kcOf(own).players)).not.toContain("KC-WR1");
+    expect(own.calls).toBeUndefined();
+
+    const sits = liveTeamGames(ctx, { ...base, calls: calls([{ gsis: "KC-TE", play: "sits" }]) });
+    expect(ids(kcOf(sits).players)).not.toContain("KC-TE");
+    expect(sits.ruledOut).toContainEqual({ id: "KC-TE", team: "KC", pos: "TE", why: "your call: sits" });
+    expect(sits.calls!.applied).toEqual([{ id: "KC-TE", gameId: "2026_03_LV_KC", team: "KC", pos: "TE" }]);
+
+    const plays = liveTeamGames(ctx, { ...base, calls: calls([{ gsis: "KC-WR1", play: "plays" }]) });
+    expect(ids(kcOf(plays).players)).toContain("KC-WR1");
+    expect(plays.availability!.players.get("KC-WR1")!.p).toBe(1);
+
+    // WR3 takes WR1's role (WR1 out): WR1's depth tier, the role marked on his entry; × 1.25 work on WR2.
+    const role = liveTeamGames(ctx, { ...base, calls: calls([{ gsis: "KC-WR3", roleOf: { gsis: "KC-WR1", name: "KC WR1" } }, { gsis: "KC-WR2", usage: 1.25 }]) });
+    const wr3 = kcOf(role).players.find((p) => p.id === "KC-WR3")!;
+    expect(wr3).toMatchObject({ roleOf: "KC-WR1", tier: kcOf(own).players.find((p) => p.id === "KC-WR3")!.tier });
+    expect(kcOf(role).players.find((p) => p.id === "KC-WR2")!.usage).toBeCloseTo(1.25 * (own.availability!.players.get("KC-WR2")!.usage), 6);
+
+    // A call on a player not on a team in these games is skipped, with why.
+    const away = liveTeamGames(ctx, { ...base, calls: calls([{ gsis: "NYJ-WR1", play: "plays" }]) });
+    expect(away.calls).toEqual({ applied: [], skipped: [{ id: "NYJ-WR1", why: "not on a team playing in these games" }] });
+  });
+
+  it("a QB who plays by the call starts: the chart's starter sits", () => {
+    const live = liveTeamGames(ctx, { ...base, calls: calls([{ gsis: "KC-QB2", play: "plays" }]) });
+    expect(kcOf(live).players.filter((p) => p.pos === "QB")).toEqual([expect.objectContaining({ id: "KC-QB2", pos: "QB", tier: 1 })]);
+    expect(live.ruledOut).toContainEqual({ id: "KC-QB", team: "KC", pos: "QB", why: "your call: another QB starts" });
+  });
+
+  it("keeps the model's own lines and saves each touched line with the calls beside it (a role, sits, a QB who plays)", () => {
+    const live = liveTeamGames(ctx, base);
+    const { ctx: c } = withLiveStarters(ctx, live.toProject);
+    const fresh = () => projectWeek(c, live.toProject, { reasons: true, availability: live.availability });
+    const own = fresh();
+
+    // A role: WR3 takes the injured WR1's role.
+    const roleCalls = calls([{ gsis: "KC-WR3", roleOf: { gsis: "KC-WR1", name: "KC WR1" } }]);
+    const week = fresh();
+    const res = addCallLines(ctx, week, liveTeamGames(ctx, { ...base, calls: roleCalls }), roleCalls, { reasons: true });
+    expect(res.applied.map((a) => a.id)).toEqual(["KC-WR3"]);
+    for (const p of week.players) expect(p.stats).toEqual(own.players.find((q) => q.gsis === p.gsis)!.stats);
+    const wr3 = week.players.find((p) => p.gsis === "KC-WR3")!;
+    expect(wr3.calls).toMatchObject({ role: { gsis: "KC-WR1", name: "KC WR1" } });
+    expect(wr3.calls!.stats.rec_tgt).toBeGreaterThan(wr3.stats.rec_tgt);
+    expect(wr3.calls!.fpts).toBeCloseTo(computeLeagueFpts(wr3.calls!.stats, DEFAULT_SCORING, "WR"), 1);
+    expect(wr3.reasons.some((r) => r.startsWith("With your calls (takes KC WR1's role): "))).toBe(true);
+    const wr2 = week.players.find((p) => p.gsis === "KC-WR2")!;
+    expect(wr2.calls).toMatchObject({ teammates: ["KC-WR3"] });
+    expect(wr2.calls!.stats.rec_tgt).toBeLessThan(wr2.stats.rec_tgt);
+    // The other offense's lines don't move with a receiver's call.
+    expect(week.players.filter((p) => p.team === "LV").every((p) => p.calls == null)).toBe(true);
+
+    // Sits: his line with the calls is nothing; his teammates' grow.
+    const sitCalls = calls([{ gsis: "KC-WR2", play: "sits" }]);
+    const sat = fresh();
+    addCallLines(ctx, sat, liveTeamGames(ctx, { ...base, calls: sitCalls }), sitCalls, { reasons: false });
+    expect(sat.players.find((p) => p.gsis === "KC-WR2")!.calls).toEqual({ play: "sits", fpts: 0, stats: {}, pPlay: 0 });
+    const te = sat.players.find((p) => p.gsis === "KC-TE")!;
+    expect(te.calls!.stats.rec_tgt).toBeGreaterThan(te.stats.rec_tgt);
+
+    // A backup QB who plays: a row of his own (no line from the model), the starter out, the other side moves too.
+    const qbCalls = calls([{ gsis: "KC-QB2", play: "plays" }]);
+    const qb = fresh();
+    addCallLines(ctx, qb, liveTeamGames(ctx, { ...base, calls: qbCalls }), qbCalls, { reasons: true });
+    const qb2 = qb.players.find((p) => p.gsis === "KC-QB2")!;
+    expect(qb2).toMatchObject({ fpts: 0, stats: {}, pPlay: 0, calls: { play: "plays" } });
+    expect(qb2.calls!.stats.pass_att).toBeGreaterThan(20);
+    expect(qb2.reasons[0]).toMatch(/^The model doesn't have him playing this week; with your calls \(plays\): /);
+    expect(qb.players.find((p) => p.gsis === "KC-QB")!.calls).toMatchObject({ fpts: 0, stats: {}, teammates: ["KC-QB2"] });
+    expect(qb.players.filter((p) => p.team === "LV").some((p) => p.calls != null)).toBe(true);
+  });
+
+  it("writes the held-back line's two steps for the reasons", () => {
+    expect(heldBackSteps("WR", { rec_tgt: 6.9, rush_att: 0.1 }, { rec_tgt: 6.6, rush_att: 0.1 })).toBe("targets 6.9 → 6.6");
+    expect(heldBackSteps("QB", { pass_att: 35, rush_att: 4 }, { pass_att: 33.4, rush_att: 3.7 })).toBe("attempts 35.0 → 33.4, carries 4.0 → 3.7");
+    expect(heldBackSteps("WR", undefined, { rec_tgt: 6 })).toBeNull();
   });
 });
 
