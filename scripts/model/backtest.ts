@@ -59,7 +59,7 @@ function modelSeason(season: number): PlayerLayerSeasonFile | null {
   return modelSeasons.get(season)!;
 }
 
-const modelCandidate = (variant: "alone" | "vegas" | "vegas_core", label: string): Candidate => ({
+const modelCandidate = (variant: "alone" | "vegas" | "vegas_core" | "vegas_nodef", label: string): Candidate => ({
   source: { id: `model_${variant}`, label, missingAsZero: true },
   prepare(fold) {
     const weeks = modelSeason(fold.test)?.variants[variant];
@@ -93,6 +93,8 @@ const CANDIDATES: Candidate[] = [
   modelCandidate("vegas", "Model + Vegas"),
   // Written only while the share regression is judged (fit-player-layer.ts --core-too).
   modelCandidate("vegas_core", "M + V, core split"),
+  // The same fit without the defense layer (stage 7): what the defense has to beat.
+  modelCandidate("vegas_nodef", "M + V, no defense"),
 ];
 
 interface Truth {

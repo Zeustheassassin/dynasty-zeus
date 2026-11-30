@@ -8,7 +8,9 @@
 // ============================================================
 //   Players    the chosen week, scored with the league you pick: model,
 //              consensus, RotoWire, ESPN; graded weeks add the real points
-//              and the retro model. A row opens the stat lines and why.
+//              and the retro model. A row opens the stat lines and why;
+//              a WR in a week ahead takes a CB shadow call (stage 7,
+//              hooks/useShadowCalls.ts, migration 114).
 //   Accuracy   the report card over the graded weeks (live weeks = saved
 //              before the games; season so far = the retro model).
 // Data: hooks/useProjectionsHub.ts (migrations 111–113, written by the
@@ -19,6 +21,7 @@ import { DEFAULT_SCORING } from "../lib/helpers/scoring";
 import type { SleeperLeague, SleeperPlayer } from "../lib/types";
 import type { DashboardLeagueEntry } from "./Dashboard/TeamSummaryGrid";
 import { hubSeason, useProjectionsHub, weekFinished } from "../hooks/useProjectionsHub";
+import { useShadowCalls } from "../hooks/useShadowCalls";
 import PlayersTable from "./projectionsHub/PlayersTable";
 import AccuracyPanel from "./projectionsHub/AccuracyPanel";
 
@@ -36,6 +39,9 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
   const season = useMemo(() => hubSeason(), []);
   const names = useMemo(() => new Map(Object.entries(players).map(([id, p]) => [id, p.full_name || `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim()])), [players]);
   const { index, indexError, week, setWeek, weekData, loadingWeek, weekError, loadReasons, reload } = useProjectionsHub(season, names);
+  const shadowCalls = useShadowCalls(season, week);
+  const shadows = useMemo(() => ({ calls: shadowCalls.calls, missing: shadowCalls.missing, cornersFor: shadowCalls.cornersFor, save: shadowCalls.save, clear: shadowCalls.clear }),
+    [shadowCalls.calls, shadowCalls.missing, shadowCalls.cornersFor, shadowCalls.save, shadowCalls.clear]);
   const [tab, setTab] = useState<"PLAYERS" | "ACCURACY">("PLAYERS");
   const [scoringId, setScoringId] = useState("default");
   const [showOut, setShowOut] = useState(false);
@@ -125,7 +131,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
           {loadingWeek && !weekData && <div className="h-64 rounded-2xl bg-slate-800/30 animate-pulse" />}
           {weekData && (
             <div className={loadingWeek ? "opacity-60 transition-opacity" : ""}>
-              <PlayersTable data={weekData} scoring={scoring} myPlayers={myPlayers} onOpenPlayer={onOpenPlayer} loadReasons={loadReasons} />
+              <PlayersTable data={weekData} scoring={scoring} myPlayers={myPlayers} onOpenPlayer={onOpenPlayer} loadReasons={loadReasons} shadows={shadows} />
             </div>
           )}
           {weekData?.mode === "ahead" && ruledOut.length > 0 && (

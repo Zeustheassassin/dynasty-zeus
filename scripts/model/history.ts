@@ -116,9 +116,9 @@ export interface PlayerLayerSeasonFile {
   season: number;
   trainedOn: number[];
   /** variant → week → Sleeper id → stat line. `vegas_core`: + Vegas with the core split (no share regression),
-   *  written while the regression is being judged. */
+   *  written while the regression is being judged; `vegas_nodef`: + Vegas without the defense layer (stage 7). */
   variants: Record<"alone" | "vegas", Record<string, Record<string, Record<string, number>>>> &
-    Partial<Record<"vegas_core", Record<string, Record<string, Record<string, number>>>>>;
+    Partial<Record<"vegas_core" | "vegas_nodef", Record<string, Record<string, Record<string, number>>>>>;
 }
 
 export const playerLayerFile = (season: number) => path.join(BACKTEST_DIR, `player-layer-${season}.json`);

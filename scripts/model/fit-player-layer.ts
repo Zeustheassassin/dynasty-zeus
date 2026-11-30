@@ -4,13 +4,14 @@
 // and write the shipped model.
 // ============================================================
 //   npx jiti scripts/model/fit-player-layer.ts [firstTest=2022] [lastTest=2025] [--no-ship]
-//        [--share=pff|nflverse|none] [--lambda=1] [--carry-split] [--core-too]
+//        [--share=pff|nflverse|none] [--lambda=1] [--carry-split] [--core-too] [--no-defense]
 // (--no-ship: the test seasons only, the shipped model left as it is;
 //  --share: the share regression's inputs (none = the core split: power,
 //  tier weights, snap refill); --carry-split: designed runs by the
 //  regression too (targets only by default); --core-too: also write each
 //  test season with the core split, graded by backtest.ts as "M + V, core
-//  split")
+//  split"; --no-defense: no defense layer, and no "M + V, no defense"
+//  variant)
 //
 // For each test season S (rolling folds, history.ts):
 //   1. priors and league constants from 2018…S−1
@@ -32,6 +33,14 @@
 //      maximum likelihood on the real counts (teacher-forced); designed runs
 //      keep the core split (--carry-split to test the regression there);
 //      then the TD mixes per position on top
+//   4b. the defense layer (stage 7, lib defenseLayer.ts): every training
+//      offense team-game as its defense's game (real vs expected per stat),
+//      each stat's weights tuned at the team level (defenseFit.ts), then a
+//      scale on each family's β refit at the player level, teacher-forced
+//      the way the assembly uses it (yards renormalized to the team's,
+//      designed runs through the core split); the target regression gets
+//      def_tgt per position, and is fit without it too: the "+ Vegas, no
+//      defense" variant every test season is graded against
 //   5. the team layer as S would have had it (fit on 2018…S−1,
 //      teamLayerFit.ts), alone and + Vegas, then every player who suited up
 //      in S projected from his earlier games only
@@ -48,7 +57,11 @@ import fs from "node:fs";
 import path from "node:path";
 import type { PlayerGameRow } from "../../lib/nflverse/ingest";
 import { fitConditionalLogit, softmaxShares, scoreOf, type LogitData } from "../../lib/projections/conditionalLogit";
-import { pffRoleIndex, type PffRoleIndex } from "../../lib/projections/pffRoles";
+import {
+  defenseContext, defenseGamesFor, defenseIndex, DEFENSE_STATS, groupMix, manEdgeOf, mixLogTilt, opponentLookup, playerDefenseEffect, tiltsBefore,
+  type DefenseGame, type DefenseModel, type DefenseStatParams,
+} from "../../lib/projections/defenseLayer";
+import { pffRoleIndex, type PffCoverageScheme, type PffRoleIndex } from "../../lib/projections/pffRoles";
 import {
   buildObservations, gameOrder, leagueConstants, missingFromLastGames, MODEL_POSITIONS, playedTeamGames, priorFor, projectPlayers, ratePriors,
   RATES, REC_TD_PARTS, RATE_INDEX, refillFactors, RUSH_TD_PARTS, shapedShares, shareFeatures, shrink, teamGameKey, teamHistoryIndex, windowBefore,
@@ -61,6 +74,7 @@ import {
   BACKTEST_DIR, HISTORY_FROM, loadDepthCharts, loadGames, loadPffRoleRows, loadPlayerGames, loadTeamGames, pffIdIndex, playerLayerFile, rollingFolds,
   writeJson, type PlayerLayerSeasonFile,
 } from "./history";
+import { tuneDefenseStat } from "./defenseFit";
 import { buildTeamLayerModel, prepare as prepareTeam } from "./teamLayerFit";
 
 const args = process.argv.slice(2);
@@ -74,6 +88,10 @@ const LAMBDA = Number(args.find((a) => a.startsWith("--lambda="))?.slice("--lamb
 /** The splits the regression owns. Designed runs stay on the core split unless --carry-split: on 2025 (fit on
  *  2018–2024) the carry regression gained 0.2% in-sample and lost on the held-out season (RMSE 1.746 vs 1.735). */
 const SPLIT_KEYS: readonly ShareKey[] = args.includes("--carry-split") ? ["tgt", "carry"] : ["tgt"];
+/** The defense layer (stage 7): on unless --no-defense. */
+const DEFENSE = !args.includes("--no-defense");
+/** Each defense-game's man / zone coverage snaps (PFF coverage_scheme), set once the history is loaded. */
+let COVERAGE: ReadonlyMap<string, PffCoverageScheme> | undefined;
 const MODEL_FILE = path.resolve(__dirname, "../../lib/projections/models/playerLayer.json");
 /** The first season tuned on (2018 has no season before it in the files). */
 const TUNE_FROM = HISTORY_FROM + 1;
@@ -401,10 +419,10 @@ const dummies = (positions: readonly ModelPosition[], anchor: string) =>
   positions.flatMap((pos) => TIERS.map((t) => `is_${pos}${t}`)).filter((n) => n !== `is_${anchor}`);
 
 /** The regression's features for a split (position-prefixed: each position gets its own coefficient). */
-function featureSet(key: ShareKey, mode: Exclude<ShareMode, "none">): string[] {
+function featureSet(key: ShareKey, mode: Exclude<ShareMode, "none">, withDefense = false): string[] {
   const pff = mode === "pff";
   if (key === "tgt") {
-    const per = ["log_tgt", "log_snap", "log_snap_refill", ...(pff ? ["log_route", "log_tprr", "log_route_refill"] : [])];
+    const per = ["log_tgt", "log_snap", "log_snap_refill", ...(pff ? ["log_route", "log_tprr", "log_route_refill"] : []), ...(withDefense ? ["def_tgt", ...(pff ? ["man_edge"] : [])] : [])];
     return [...CATCHERS.flatMap((pos) => per.map((f) => `${pos}:${f}`)), ...(pff ? ["WR:slot", "TE:slot", "TE:inline"] : []), ...dummies(CATCHERS, "WR1")];
   }
   const per: Record<ModelPosition, string[]> = {
@@ -420,14 +438,20 @@ interface SplitInputs {
   rates: Float64Array[];
   snapRefill: Float64Array;
   routeRefill: Float64Array;
+  /** Each row's def_tgt and man_edge (0s without the defense layer). */
+  defTgt: Float64Array;
+  manEdge: Float64Array;
 }
 
 function splitInputs(set: TuneSet, params: Record<string, RateParams>, priors: Priors): SplitInputs {
-  return { rates: rateMatrix(set, params, priors), snapRefill: refillOf(set, "snap", params.snap, priors), routeRefill: refillOf(set, "route", params.route, priors) };
+  return {
+    rates: rateMatrix(set, params, priors), snapRefill: refillOf(set, "snap", params.snap, priors), routeRefill: refillOf(set, "route", params.route, priors),
+    defTgt: new Float64Array(set.rows.length), manEdge: new Float64Array(set.rows.length),
+  };
 }
 
 const contextOf = (set: TuneSet, x: SplitInputs, i: number): ShareContext =>
-  ({ pos: set.rows[i].o.pos, tier: set.rows[i].o.tier, rates: x.rates[i], snapRefill: x.snapRefill[i], routeRefill: x.routeRefill[i] });
+  ({ pos: set.rows[i].o.pos, tier: set.rows[i].o.tier, rates: x.rates[i], snapRefill: x.snapRefill[i], routeRefill: x.routeRefill[i], defTgt: x.defTgt[i], manEdge: x.manEdge[i] });
 
 const eligibleFor = (set: TuneSet, key: ShareKey) => {
   const rate = RATES[ri(key)];
@@ -476,9 +500,152 @@ function coreShares(set: TuneSet, key: ShareKey, model: Pick<PlayerLayerModel, "
   return Float64Array.from(normalizedShares(set, coreEstimates(est, groupOf, x.snapRefill, c), model.shape[key] ?? 1));
 }
 
+// ── The defense layer ────────────────────────────────────────
+
+type OpponentOf = (gameId: string, team: string) => string | null;
+type DefIndex = ReadonlyMap<string, readonly DefenseGame[]>;
+
+/** Each row's opposing defense's tilts before the game (shared by a team-game's rows; null = no opponent). */
+function rowTilts(set: TuneSet, def: DefenseModel, index: DefIndex, opponentOf: OpponentOf): (Float64Array | null)[] {
+  const out: (Float64Array | null)[] = new Array(set.rows.length).fill(null);
+  for (const g of set.groups) {
+    const o = set.rows[g[0]].o;
+    const opp = opponentOf(o.gameId, o.team);
+    if (!opp) continue;
+    const t = tiltsBefore(def, index, opp, o.season, o.order).tilt;
+    for (const i of g) out[i] = t;
+  }
+  return out;
+}
+
+/** Each row's def_tgt and man_edge (the target regression's defense features). */
+function rowDefense(set: TuneSet, def: DefenseModel, tilts: readonly (Float64Array | null)[], x: Pick<SplitInputs, "rates">): Pick<SplitInputs, "defTgt" | "manEdge"> {
+  const skip = (i: number) => set.rows[i].o.pos === "QB" || !tilts[i];
+  return {
+    defTgt: Float64Array.from(set.rows.map((row, i) => (skip(i) ? 0 : mixLogTilt(def, tilts[i]!, "tgt", groupMix(row.o.pos, x.rates[i][ri("slot")]), true)))),
+    manEdge: Float64Array.from(set.rows.map((_, i) => (skip(i) ? 0 : manEdgeOf(def, tilts[i]!, x.rates[i])))),
+  };
+}
+
+/** The β families refit at the player level: a scale on the team-level β of each one's stats. */
+const DEF_FAMILIES = {
+  ypt: ["ypt_wide", "ypt_slot", "ypt_te", "ypt_rb"],
+  catch: ["catch_wide", "catch_slot", "catch_te", "catch_rb"],
+  carry: ["carry_qb", "carry_rb"],
+  ypc: ["ypc_qb", "ypc_rb"],
+  scr: ["scr"], sack: ["sack"], cmp: ["cmp"], int: ["int"],
+} as const;
+type DefFamily = keyof typeof DEF_FAMILIES;
+const DEF_FAMILY_RATE: Record<DefFamily, string> = { ypt: "ypt", catch: "catch", carry: "carry", ypc: "ypc", scr: "scr_db", sack: "sack_db", cmp: "cmp", int: "int" };
+const DEF_SCALES = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+
+const scaledDefense = (def: DefenseModel, family: DefFamily, scale: number): DefenseModel => ({
+  ...def,
+  stats: Object.fromEntries(Object.entries(def.stats).map(([k, p]) => [k, (DEF_FAMILIES[family] as readonly string[]).includes(k) ? { ...p, beta: p.beta * scale } : p])),
+});
+
+/**
+ * Teacher-forced squared error of one family's rate after the defense (null = without it), the assembly's math: yards per
+ * target / carry renormalized to the team-game's real yards over the real targets / carries; designed runs through the
+ * core split over the real total; catches, completions, INTs × the real targets / attempts; scrambles and sacks out of
+ * the real dropbacks with the QB's attempt / sack / scramble split.
+ */
+function familySse(
+  set: TuneSet, family: DefFamily, def: DefenseModel | null, tilts: readonly (Float64Array | null)[], x: SplitInputs,
+  core: Pick<PlayerLayerModel, "refill" | "tierWeight" | "shape">
+): number {
+  const key = DEF_FAMILY_RATE[family];
+  const r = ri(key);
+  const mult = new Float64Array(set.rows.length).fill(1);
+  if (def) {
+    set.rows.forEach((row, i) => {
+      if (!tilts[i]) return;
+      mult[i] = playerDefenseEffect(def, tilts[i]!, row.o.pos, Array.from(x.rates[i])).mult[key] ?? 1;
+    });
+  }
+  const est = (i: number) => Math.max(0, x.rates[i][r]);
+  let sse = 0;
+  const add = (pred: number, real: number) => { const e = pred - real; sse += e * e; };
+  if (family === "ypt" || family === "ypc") {
+    for (const g of set.groups) {
+      const members = g.filter((i) => set.rows[i].o.den[r] > 0 && (family === "ypc" || set.rows[i].o.pos !== "QB"));
+      let Y = 0, W = 0;
+      for (const i of members) {
+        Y += set.rows[i].o.num[r];
+        W += set.rows[i].o.den[r] * est(i) * mult[i];
+      }
+      for (const i of members) add(W > 0 ? (Y * set.rows[i].o.den[r] * est(i) * mult[i]) / W : 0, set.rows[i].o.num[r]);
+    }
+    return sse;
+  }
+  if (family === "carry") {
+    const w = core.tierWeight?.carry ?? {};
+    const power = core.shape.carry ?? 1;
+    for (const g of set.groups) {
+      const v = g.map((i) => {
+        const o = set.rows[i].o;
+        const e = est(i) * Math.pow(x.snapRefill[i], core.refill.carry) * (w[`${o.pos}${o.tier}`] ?? 1) * mult[i];
+        return e > 0 ? Math.pow(e, power) : 0;
+      });
+      const total = v.reduce((a, b) => a + b, 0);
+      g.forEach((i, j) => add(total > 0 ? (set.rows[i].o.den[r] * v[j]) / total : 0, set.rows[i].o.num[r]));
+    }
+    return sse;
+  }
+  set.rows.forEach((row, i) => {
+    const den = row.o.den[r];
+    if (!(den > 0) || (family !== "catch" && row.o.pos !== "QB")) return;
+    if (family === "scr" || family === "sack") {
+      const a = Math.max(0, x.rates[i][ri("att_db")]), s0 = Math.max(0, x.rates[i][ri("sack_db")]), c0 = Math.max(0, x.rates[i][ri("scr_db")]);
+      const s = family === "sack" ? s0 * mult[i] : s0, c = family === "scr" ? c0 * mult[i] : c0;
+      const sum = a + s + c;
+      add(sum > 0 ? (den * (family === "scr" ? c : s)) / sum : 0, row.o.num[r]);
+      return;
+    }
+    const v = est(i) * mult[i];
+    add(den * (family === "int" ? v : Math.min(1, v)), row.o.num[r]);
+  });
+  return sse;
+}
+
+/** The defense layer on the training seasons: each stat's team-level weights, then each family's β scale at the player level. */
+function fitDefense(
+  set: TuneSet, obs: Map<string, PlayerGameObs[]>, trainSet: ReadonlySet<number>, opponentOf: OpponentOf,
+  m: Pick<PlayerLayerModel, "params" | "priors" | "shape" | "refill" | "tierWeight">, x: SplitInputs, log: (s: string) => void
+): { def: DefenseModel; index: DefIndex; tilts: (Float64Array | null)[] } {
+  const t0 = Date.now();
+  const dg = defenseGamesFor(m, obs, opponentOf, (o) => trainSet.has(o.season), COVERAGE);
+  const index = defenseIndex(dg);
+  const tune = dg.filter((g) => g.season >= TUNE_FROM);
+  const stats: Record<string, DefenseStatParams> = {};
+  DEFENSE_STATS.forEach((s, k) => {
+    const { sse: _sse, baseSse: _base, ...p } = tuneDefenseStat(tune, index, k, dg);
+    stats[s.key] = p;
+  });
+  let def: DefenseModel = { stats };
+  const tilts = rowTilts(set, def, index, opponentOf);
+  const scales: string[] = [];
+  for (const family of Object.keys(DEF_FAMILIES) as DefFamily[]) {
+    let best = { scale: 0, sse: familySse(set, family, null, tilts, x, m) };
+    const without = best.sse;
+    for (const scale of DEF_SCALES) {
+      if (scale === 0) continue;
+      const sse = familySse(set, family, scaledDefense(def, family, scale), tilts, x, m);
+      if (sse < best.sse - 1e-9) best = { scale, sse };
+    }
+    def = scaledDefense(def, family, best.scale);
+    scales.push(`${family} ×${best.scale} (${(100 * (1 - best.sse / without)).toFixed(2)}%)`);
+  }
+  log(`  defense: ${dg.length} team-games; β scales (in-sample gain) ${scales.join(", ")} · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  return { def, index, tilts };
+}
+
 // ── One fit ──────────────────────────────────────────────────
 
-function fitModel(obs: Map<string, PlayerGameObs[]>, rows: readonly PlayerGameRow[], train: number[], log: (s: string) => void): PlayerLayerModel {
+/** A fit: the model, and the same model without the defense layer (its target regression fit without def_tgt). */
+interface Fitted { model: PlayerLayerModel; noDefense: PlayerLayerModel | null }
+
+function fitModel(obs: Map<string, PlayerGameObs[]>, rows: readonly PlayerGameRow[], train: number[], opponentOf: OpponentOf, log: (s: string) => void): Fitted {
   const trainSet = new Set(train);
   const priorObs: PlayerGameObs[] = [];
   for (const list of obs.values()) for (const o of list) if (trainSet.has(o.season)) priorObs.push(o);
@@ -504,21 +671,41 @@ function fitModel(obs: Map<string, PlayerGameObs[]>, rows: readonly PlayerGameRo
     if (r.kind === "share") shape[r.key] = tuned[r.key].power;
   }
 
+  // The defense layer (its tilts and β scales), read by the target regression as def_tgt.
+  const t2 = Date.now();
+  let x = splitInputs(set, params, priors);
+  let defense: DefenseModel | undefined;
+  if (DEFENSE) {
+    const d = fitDefense(set, obs, trainSet, opponentOf, { params, priors, shape, refill, tierWeight }, x, log);
+    defense = d.def;
+    x = { ...x, ...rowDefense(set, defense, d.tilts, x) };
+  }
+
   // The share regression on the same rows, then the TD mixes reading its splits.
   let shareFit: PlayerLayerModel["shareFit"];
+  let noDefenseFit: PlayerLayerModel["shareFit"];
   const split: Partial<Record<string, Float64Array>> = {};
-  const t2 = Date.now();
   if (SHARE_MODE !== "none") {
-    const x = splitInputs(set, params, priors);
     shareFit = {};
+    noDefenseFit = {};
     for (const key of SPLIT_KEYS) {
-      const features = featureSet(key, SHARE_MODE);
+      const withDef = DEFENSE && key === "tgt";
+      const features = featureSet(key, SHARE_MODE, withDef);
       const fit = fitConditionalLogit(logitData(set, key, features, x), { lambda: LAMBDA });
       shareFit[key] = { features, coef: fit.coef };
       split[key] = regressionShares(set, key, shareFit[key]!, x);
       const coreSse = shareError(set, ri(key), coreShares(set, key, { shape, refill, tierWeight }, x), eligibleFor(set, key)).sse;
       const fitSse = shareError(set, ri(key), split[key]!, eligibleFor(set, key)).sse;
-      log(`  ${key} split: regression SSE ${fitSse.toFixed(0)} vs core ${coreSse.toFixed(0)} in-sample (${fit.iterations} Newton steps)`);
+      let noDefText = "";
+      if (withDef) {
+        const nf = featureSet(key, SHARE_MODE, false);
+        const fit0 = fitConditionalLogit(logitData(set, key, nf, x), { lambda: LAMBDA });
+        noDefenseFit[key] = { features: nf, coef: fit0.coef };
+        noDefText = `, without the defense features ${shareError(set, ri(key), regressionShares(set, key, noDefenseFit[key]!, x), eligibleFor(set, key)).sse.toFixed(0)}`;
+      } else {
+        noDefenseFit[key] = shareFit[key];
+      }
+      log(`  ${key} split: regression SSE ${fitSse.toFixed(0)}${noDefText} vs core ${coreSse.toFixed(0)} in-sample (${fit.iterations} Newton steps)`);
     }
   }
   // What the assembly does to each part's estimate: the refill (every part), the tier weight (targets, carries).
@@ -529,11 +716,14 @@ function fitModel(obs: Map<string, PlayerGameObs[]>, rows: readonly PlayerGameRo
     rush: tuneMix(set, RUSH_TD_PARTS, "rush_td", tuned, priors, scaleBy(refill.carry), split),
   };
   const refilled = factor.reduce((n, f) => n + (f > 1.001 ? 1 : 0), 0);
-  log(`  tuned ${RATES.length} rates on ${set.rows.length} player-games · ${((t1 - t0) / 1000).toFixed(1)} s; refill (${refilled} player-games refilled) ${((t2 - t1) / 1000).toFixed(1)} s; split + TD mixes ${((Date.now() - t2) / 1000).toFixed(1)} s`);
-  return {
-    builtAt: new Date().toISOString(), trainedOn: [...train], params, priors, shape, refill, tierWeight, ...(shareFit ? { shareFit } : {}), tdMix,
-    league: leagueConstants(rows.filter((g) => trainSet.has(g.season))),
+  log(`  tuned ${RATES.length} rates on ${set.rows.length} player-games · ${((t1 - t0) / 1000).toFixed(1)} s; refill (${refilled} player-games refilled) ${((t2 - t1) / 1000).toFixed(1)} s; defense + split + TD mixes ${((Date.now() - t2) / 1000).toFixed(1)} s`);
+  const model: PlayerLayerModel = {
+    builtAt: new Date().toISOString(), trainedOn: [...train], params, priors, shape, refill, tierWeight, ...(shareFit ? { shareFit } : {}),
+    ...(defense ? { defense } : {}), tdMix, league: leagueConstants(rows.filter((g) => trainSet.has(g.season))),
   };
+  const noDefense: PlayerLayerModel | null = defense ? { ...model, defense: undefined, ...(noDefenseFit ? { shareFit: noDefenseFit } : {}) } : null;
+  if (noDefense) delete noDefense.defense;
+  return { model, noDefense };
 }
 
 // ── Report helpers ───────────────────────────────────────────
@@ -562,8 +752,12 @@ function bucketText(set: TuneSet, r: number, shares: ArrayLike<number>, eligible
   return acc.map((a, b) => `${BUCKETS[b]}${b + 1 < BUCKETS.length ? `–${BUCKETS[b + 1]}` : "+"}: ${a.pred > 0 ? (a.real / a.pred).toFixed(3) : "–"} (${a.n})`).join("  ");
 }
 
-/** Each link on the test season: RMSE of the fitted estimate, the prior alone, and a flat average of his games; then the splits. */
-function linkTable(obs: Map<string, PlayerGameObs[]>, season: number, model: PlayerLayerModel): string[] {
+/** The defense layer's test-season inputs: every defense's games (the test season's earlier weeks included) and the schedule. */
+interface DefenseEval { index: DefIndex; opponentOf: OpponentOf; noDefense: PlayerLayerModel | null }
+
+/** Each link on the test season: RMSE of the fitted estimate, the prior alone, and a flat average of his games; then the splits
+ *  and, with the defense layer, each family's teacher-forced error with vs without it. */
+function linkTable(obs: Map<string, PlayerGameObs[]>, season: number, model: PlayerLayerModel, defEval?: DefenseEval): string[] {
   const set = tuneSet(obs, new Set([season]));
   const out = [`  ${"link".padEnd(26)}${"fitted".padStart(9)}${"prior".padStart(9)}${"flat".padStart(9)}   (RMSE per player-game, teacher-forced)  weights`];
   RATES.forEach((r, i) => {
@@ -572,7 +766,13 @@ function linkTable(obs: Map<string, PlayerGameObs[]>, season: number, model: Pla
     const priorOnly = { ...FLAT, k: 1e9 };
     out.push(`  ${r.label.padEnd(26)}${fmt(rmse(model.params[r.key], power)).padStart(9)}${fmt(rmse(priorOnly, 1)).padStart(9)}${fmt(rmse(FLAT, 1)).padStart(9)}   ${paramText(model.params[r.key])}${r.kind === "share" ? `, power ${power}` : ""}`);
   });
-  const x = splitInputs(set, model.params, model.priors);
+  let x = splitInputs(set, model.params, model.priors);
+  const x0 = x;
+  let tilts: (Float64Array | null)[] | null = null;
+  if (model.defense && defEval) {
+    tilts = rowTilts(set, model.defense, defEval.index, defEval.opponentOf);
+    x = { ...x, ...rowDefense(set, model.defense, tilts, x) };
+  }
   for (const key of ["tgt", "carry"] as const) {
     const r = ri(key), eligible = eligibleFor(set, key);
     const core = coreShares(set, key, model, x);
@@ -583,11 +783,28 @@ function linkTable(obs: Map<string, PlayerGameObs[]>, season: number, model: Pla
       const reg = regressionShares(set, key, fit, x);
       const regErr = shareError(set, r, reg, eligible);
       out.push(`  ${key} split, regression:  RMSE ${fmt(Math.sqrt(regErr.sse / regErr.n))} · real ÷ projected by projected count ${bucketText(set, r, reg, eligible)}`);
+      const fit0 = defEval?.noDefense?.shareFit?.[key];
+      if (fit0 && fit0 !== fit) {
+        const e0 = shareError(set, r, regressionShares(set, key, fit0, x0), eligible);
+        out.push(`  ${key} split, regression without the defense features: RMSE ${fmt(Math.sqrt(e0.sse / e0.n))} (defense ${(100 * (1 - regErr.sse / e0.sse)).toFixed(2)}% SSE)`);
+      }
       out.push(`    ${coefText(fit)}`);
     }
   }
+  if (model.defense && tilts) {
+    out.push(`  defense, teacher-forced SSE with vs without (held out): ${(Object.keys(DEF_FAMILIES) as DefFamily[]).map((f) => {
+      const without = familySse(set, f, null, tilts!, x, model), withDef = familySse(set, f, model.defense!, tilts!, x, model);
+      return `${f} ${(100 * (1 - withDef / without)).toFixed(2)}%`;
+    }).join(", ")}`);
+    out.push(`  defense weights: ${defenseText(model.defense)}`);
+  }
   return out;
 }
+
+const defenseText = (d: DefenseModel) => DEFENSE_STATS.map((s) => {
+  const p = d.stats[s.key];
+  return p ? `${s.key} h${p.halfLife}/c${p.carry}/k${p.k}/β${fmt(p.beta, 2)}` : `${s.key} –`;
+}).join(" · ");
 
 const volumeOf = (p: TeamProjection | undefined): TeamVolume | null => {
   if (!p) return null;
@@ -598,7 +815,7 @@ const volumeOf = (p: TeamProjection | undefined): TeamVolume | null => {
 
 /** The model without the regression (the core split), for --core-too. */
 const coreOnly = (m: PlayerLayerModel): PlayerLayerModel => {
-  const { shareFit: _drop, ...rest } = m;
+  const { shareFit: _drop, defense: _def, ...rest } = m;
   return rest;
 };
 
@@ -613,28 +830,34 @@ async function main() {
   const byPff = pffIdIndex(seasons);
   const pff: PffRoleIndex = pffRoleIndex(seasons.flatMap((s) => loadPffRoleRows(s, byPff)));
   const obs = buildObservations({ rows, charts, games, pff });
+  const opponentOf = opponentLookup(games);
+  COVERAGE = pff.coverage;
   const sleeperOf = new Map<string, string>();
   for (const g of rows) if (g.sleeper_id) sleeperOf.set(g.gsis_id, g.sleeper_id);
-  console.log(`${rows.length} player-games, ${obs.size} players ${HISTORY_FROM}–${lastTest}; PFF ${pff.teams.size} team-games, ${pff.players.size} player-games · split ${SHARE_MODE} (${SPLIT_KEYS.join(" + ")}), λ ${LAMBDA} · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  console.log(`${rows.length} player-games, ${obs.size} players ${HISTORY_FROM}–${lastTest}; PFF ${pff.teams.size} team-games, ${pff.players.size} player-games · split ${SHARE_MODE} (${SPLIT_KEYS.join(" + ")}), λ ${LAMBDA}${DEFENSE ? " · defense layer" : ""} · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   const teamP = prepareTeam(seasons);
 
-  const report: string[] = [`Player layer ${firstTest}–${lastTest}: each link on its test season (fit on the seasons before it) · split ${SHARE_MODE} (${SPLIT_KEYS.join(" + ")}), λ ${LAMBDA}`];
+  const report: string[] = [`Player layer ${firstTest}–${lastTest}: each link on its test season (fit on the seasons before it) · split ${SHARE_MODE} (${SPLIT_KEYS.join(" + ")}), λ ${LAMBDA}${DEFENSE ? " · defense layer" : ""}`];
   for (const fold of rollingFolds(firstTest, lastTest)) {
     console.log(`fold ${fold.test}:`);
-    const model = fitModel(obs, rows, fold.train, console.log);
+    const { model, noDefense } = fitModel(obs, rows, fold.train, opponentOf, console.log);
     const teamModel = buildTeamLayerModel(teamP, fold.train);
+    // The defenses' games through the test season (its earlier weeks feed its later ones), with this fold's estimates.
+    const defIndex = model.defense ? defenseIndex(defenseGamesFor(model, obs, opponentOf, (o) => o.season <= fold.test, pff.coverage)) : null;
+    const hook = model.defense && defIndex ? defenseContext(model.defense, defIndex, opponentOf).hook : undefined;
     const inSeason = (g: { season: number }) => g.season === fold.test;
     const file: PlayerLayerSeasonFile = { builtAt: new Date().toISOString(), season: fold.test, trainedOn: fold.train, variants: { alone: {}, vegas: {} } };
     const toProject = playedTeamGames(obs, inSeason);
-    const runs: { variant: keyof PlayerLayerSeasonFile["variants"]; vegas: boolean; m: PlayerLayerModel }[] = [
-      { variant: "alone", vegas: false, m: model }, { variant: "vegas", vegas: true, m: model },
-      ...(CORE_TOO && model.shareFit ? [{ variant: "vegas_core" as const, vegas: true, m: coreOnly(model) }] : []),
+    const runs: { variant: keyof PlayerLayerSeasonFile["variants"]; vegas: boolean; m: PlayerLayerModel; hook?: typeof hook }[] = [
+      { variant: "alone", vegas: false, m: model, hook }, { variant: "vegas", vegas: true, m: model, hook },
+      ...(noDefense ? [{ variant: "vegas_nodef" as const, vegas: true, m: noDefense }] : []),
+      ...(CORE_TOO && model.shareFit ? [{ variant: "vegas_core" as const, vegas: true, m: coreOnly(noDefense ?? model) }] : []),
     ];
     const teamBy = new Map<boolean, Map<string, TeamProjection>>();
     for (const vegas of [false, true]) teamBy.set(vegas, new Map(projectTeamGames(teamModel, games, teamRows, inSeason, vegas).map((p) => [teamGameKey(p.gameId, p.team), p])));
     for (const run of runs) {
       const team = teamBy.get(run.vegas)!;
-      const lines = projectPlayers(run.m, obs, toProject, (gameId, t) => volumeOf(team.get(teamGameKey(gameId, t))));
+      const lines = projectPlayers(run.m, obs, toProject, (gameId, t) => volumeOf(team.get(teamGameKey(gameId, t))), undefined, run.hook);
       const byWeek = (file.variants[run.variant] ??= {});
       for (const l of lines) {
         const id = sleeperOf.get(l.id);
@@ -646,7 +869,7 @@ async function main() {
     report.push("", `${fold.test} (fit on ${fold.train[0]}–${fold.train[fold.train.length - 1]}) · refill targets ${model.refill.tgt}, carries ${model.refill.carry} · TD mixes ${mixText(model.tdMix)} (${REC_TD_PARTS.join(" / ")}; ${RUSH_TD_PARTS.join(" / ")})`);
     report.push(`  tier weights (core split): ${weightText(model)}`);
     writeJson(path.join(BACKTEST_DIR, `player-layer-model-${fold.test}.json`), model);
-    report.push(...linkTable(obs, fold.test, model));
+    report.push(...linkTable(obs, fold.test, model, defIndex ? { index: defIndex, opponentOf, noDefense } : undefined));
     console.log(`  projected ${toProject.length} team-games · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   }
 
@@ -658,11 +881,12 @@ async function main() {
     return;
   }
   console.log("shipped model (every season):");
-  const shipped = fitModel(obs, rows, seasons, console.log);
+  const { model: shipped } = fitModel(obs, rows, seasons, opponentOf, console.log);
   report.push("", `Shipped (fit on ${seasons[0]}–${seasons[seasons.length - 1]}) · refill targets ${shipped.refill.tgt}, carries ${shipped.refill.carry} · TD mixes ${mixText(shipped.tdMix)}`);
   report.push(`  tier weights (core split): ${weightText(shipped)}`);
   RATES.forEach((r) => report.push(`  ${r.label.padEnd(26)}${paramText(shipped.params[r.key])}${r.kind === "share" ? `, power ${shipped.shape[r.key]}` : ""}`));
   for (const key of ["tgt", "carry"] as const) if (shipped.shareFit?.[key]) report.push(`  ${key} split: ${coefText(shipped.shareFit[key]!)}`);
+  if (shipped.defense) report.push(`  defense: ${defenseText(shipped.defense)}`);
   report.push(`  league: ${Object.entries(shipped.league).map(([k, v]) => `${k} ${fmt(v)}`).join(", ")}`);
 
   const text = report.join("\n");

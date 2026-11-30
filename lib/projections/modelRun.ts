@@ -18,14 +18,20 @@
 //                   the starter (the chart's next QB when he's out)
 // projectWeek       the stat lines: + Vegas where a line is posted, the model
 //                   alone otherwise (checkpoint 1, 11/30); the alone line is
-//                   kept next to a Vegas one; the reasons when asked
+//                   kept next to a Vegas one; the opposing defense's tilts by
+//                   alignment (stage 7, defenseLayer.ts) in both; the
+//                   user's CB shadow calls (shadow.ts) as a second line on
+//                   the WRs they cover, never in the model's own; the
+//                   reasons when asked
 // retroTeamGames    a played week the way the backtest projects it: who
 //                   played suits up, from the games before it only
 // ============================================================
 
 import { computeLeagueFpts, DEFAULT_SCORING } from "../helpers/scoring";
 import type { DepthChartRow, GameRow, PlayerGameRow, TeamGameRow } from "../nflverse/ingest";
+import { defenseContext, defenseGamesFor, defenseIndex, defenseReasons, opponentLookup, type DefenseGame, type DefenseTilts } from "./defenseLayer";
 import type { PffRoleIndex } from "./pffRoles";
+import { shadowOverride, type ShadowCall } from "./shadow";
 import {
   buildObservations, depthTierIndex, explainProjection, gameOrder, missingTeammates, playedTeamGames,
   projectPlayers, startingQbs, teamGameKey, teamHistoryIndex, tierFor, tierKey,
@@ -73,6 +79,8 @@ export interface ModelContext {
   nflversePos: Map<string, string>;
   /** `${gameId}|${team}` → this season's team projections. */
   team: { alone: Map<string, TeamProjection>; vegas: Map<string, TeamProjection> };
+  /** Every defense's games this season and last (defenseLayer.ts), when the model has a defense layer. */
+  defense: { index: Map<string, DefenseGame[]>; opponentOf: (gameId: string, team: string) => string | null } | null;
 }
 
 export function prepareModel(teamModel: TeamLayerModel, model: PlayerLayerModel, inputs: ModelInputs): ModelContext {
@@ -90,7 +98,15 @@ export function prepareModel(teamModel: TeamLayerModel, model: PlayerLayerModel,
   for (const c of inputs.charts) for (const e of c.chart) if (e.gsis && e.name && !nameOf.has(e.gsis)) nameOf.set(e.gsis, e.name);
   const inSeason = (g: { season: number }) => g.season === season;
   const keyed = (list: TeamProjection[]) => new Map(list.map((p) => [teamGameKey(p.gameId, p.team), p]));
+  // The defenses' games: every offense team-game this season and last, its players' real numbers vs the model's
+  // estimates before the game (last season's early games read fewer earlier games than the backtest did: Supabase
+  // holds two seasons).
+  const opponentOf = opponentLookup(inputs.games);
+  const defense = model.defense
+    ? { index: defenseIndex(defenseGamesFor(model, obs, opponentOf, (o) => o.season >= season - 1, inputs.pff.coverage)), opponentOf }
+    : null;
   return {
+    defense,
     season, teamModel, model, games: inputs.games, obs, index: teamHistoryIndex(obs),
     tiers: depthTierIndex(inputs.charts), starters: startingQbs(inputs.games), sleeperOf, nameOf, nflversePos,
     team: {
@@ -284,8 +300,10 @@ export interface ModelPlayerRow {
   statsAlone: Record<string, number> | null;
   vegas: boolean;
   pffBehind: boolean;
-  /** Plain-language reasons (explainProjection), [] unless asked for. */
+  /** Plain-language reasons (explainProjection + the defense's lines), [] unless asked for. */
   reasons: string[];
+  /** The line with the user's calls (a CB shadow) when one changed it; `stats` stays the model's own. */
+  calls: { shadow: { cornerId: number; name: string }; fpts: number; stats: Record<string, number> } | null;
 }
 
 export interface TeamRunSummary {
@@ -323,15 +341,37 @@ export interface WeekProjection {
   teams: TeamRunSummary[];
 }
 
-/** The stat lines for the team-games: + Vegas where posted, else alone (and the alone line next to it). */
-export function projectWeek(ctx: ModelContext, toProject: readonly TeamGameToProject[], opts: { reasons: boolean }): WeekProjection {
+/** The stat lines for the team-games: + Vegas where posted, else alone (and the alone line next to it). `shadows`: the
+ *  user's CB shadow calls for the week (receiver gsis → call), each one's line kept apart from the model's own. */
+export function projectWeek(
+  ctx: ModelContext, toProject: readonly TeamGameToProject[], opts: { reasons: boolean; shadows?: ReadonlyMap<string, ShadowCall> }
+): WeekProjection {
   const usesVegas = (gameId: string, team: string) => ctx.team.vegas.get(teamGameKey(gameId, team))?.variant === "vegas";
-  const main = projectPlayers(ctx.model, ctx.obs, toProject, (gameId, team) =>
-    usesVegas(gameId, team) ? volumeOf(ctx.team.vegas.get(teamGameKey(gameId, team))) : volumeOf(ctx.team.alone.get(teamGameKey(gameId, team))), ctx.index);
+  const volumeFor = (gameId: string, team: string) =>
+    usesVegas(gameId, team) ? volumeOf(ctx.team.vegas.get(teamGameKey(gameId, team))) : volumeOf(ctx.team.alone.get(teamGameKey(gameId, team)));
+  const defense = ctx.defense && ctx.model.defense ? defenseContext(ctx.model.defense, ctx.defense.index, ctx.defense.opponentOf) : null;
+  const main = projectPlayers(ctx.model, ctx.obs, toProject, volumeFor, ctx.index, defense?.hook);
   const withVegas = toProject.filter((g) => usesVegas(g.gameId, g.team));
   const alone = new Map<string, PlayerProjection>();
-  for (const p of projectPlayers(ctx.model, ctx.obs, withVegas, (gameId, team) => volumeOf(ctx.team.alone.get(teamGameKey(gameId, team))), ctx.index)) {
+  for (const p of projectPlayers(ctx.model, ctx.obs, withVegas, (gameId, team) => volumeOf(ctx.team.alone.get(teamGameKey(gameId, team))), ctx.index, defense?.hook)) {
     alone.set(`${teamGameKey(p.gameId, p.team)}|${p.id}`, p);
+  }
+  // The user's shadow calls: each team-game with one, projected again with the corner's tilts on that receiver.
+  const shadows = opts.shadows && defense ? opts.shadows : null;
+  const called = new Map<string, PlayerProjection>();
+  const callOf = new Map<string, ShadowCall>();
+  if (shadows && shadows.size && ctx.model.defense) {
+    const games = toProject.filter((g) => g.players.some((p) => shadows.has(p.id)));
+    const shadowed = defenseContext(ctx.model.defense, ctx.defense!.index, ctx.defense!.opponentOf, (gsis, _gameId, _team, base) => {
+      const call = shadows.get(gsis);
+      return call && call.defense === base.defense ? shadowOverride(base, call) : null;
+    });
+    for (const p of projectPlayers(ctx.model, ctx.obs, games, volumeFor, ctx.index, shadowed.hook)) {
+      const call = shadows.get(p.id);
+      if (!call) continue;
+      called.set(`${teamGameKey(p.gameId, p.team)}|${p.id}`, p);
+      callOf.set(`${teamGameKey(p.gameId, p.team)}|${p.id}`, call);
+    }
   }
 
   const gameOf = new Map(ctx.games.map((g) => [g.game_id, g]));
@@ -356,14 +396,26 @@ export function projectWeek(ctx: ModelContext, toProject: readonly TeamGameToPro
           model: ctx.model, projection: p, history: ctx.obs.get(p.id), volume, volumeLabel: vegas ? "model + Vegas" : "model alone",
           missing, nameOf: (id) => ctx.nameOf.get(id) ?? null,
         });
+        const tilts = defense?.tiltsFor(p.gameId, p.team, p.season, p.week) ?? null;
+        if (tilts && p.defense) reasons.push(...defenseLines(ctx, tilts, p, null));
+        const c = called.get(`${key}|${p.id}`);
+        const call = callOf.get(`${key}|${p.id}`);
+        if (tilts && c?.defense && call) {
+          const pts = computeLeagueFpts(c.stats, DEFAULT_SCORING, c.pos) - computeLeagueFpts(p.stats, DEFAULT_SCORING, p.pos);
+          reasons.push(`With your shadow call (${call.name} on him): ${round2(computeLeagueFpts(c.stats, DEFAULT_SCORING, c.pos)).toFixed(1)} pts (${pts >= 0 ? "+" : "−"}${Math.abs(pts).toFixed(1)} on the model's own line)`);
+          reasons.push(...defenseLines(ctx, shadowOverride(tilts, call).tilts, c, call));
+        }
       }
     }
     const a = vegas ? alone.get(`${key}|${p.id}`) : undefined;
+    const c = called.get(`${key}|${p.id}`);
+    const call = callOf.get(`${key}|${p.id}`);
     return {
       gsis: p.id, sleeperId: ctx.sleeperOf.get(p.id) ?? null, name: ctx.nameOf.get(p.id) ?? null, pos: p.pos, team: p.team,
       opponent: opponentOf(p.gameId, p.team), gameId: p.gameId, kickoffAt: gameOf.get(p.gameId)?.kickoff_at ?? null, tier: p.tier,
       fpts: round2(computeLeagueFpts(p.stats, DEFAULT_SCORING, p.pos)), stats: roundStats(p.stats),
       statsAlone: a ? roundStats(a.stats) : null, vegas, pffBehind: !!p.pffBehind, reasons,
+      calls: c && call ? { shadow: { cornerId: call.cornerId, name: call.name }, fpts: round2(computeLeagueFpts(c.stats, DEFAULT_SCORING, c.pos)), stats: roundStats(c.stats) } : null,
     };
   });
 
@@ -378,6 +430,15 @@ export function projectWeek(ctx: ModelContext, toProject: readonly TeamGameToPro
     };
   });
   return { players, teams };
+}
+
+/** The defense's reason lines for one player (defenseReasons), with or without a shadow call. */
+function defenseLines(ctx: ModelContext, tilts: DefenseTilts, p: PlayerProjection, call: ShadowCall | null): string[] {
+  if (!ctx.model.defense || !p.defense) return [];
+  return defenseReasons({
+    model: ctx.model.defense, tilts, pos: p.pos, rates: p.rates, mult: p.defense.mult, tgtChange: p.defense.tgtChange,
+    shadow: call ? { name: call.name, profile: call.profile } : null,
+  });
 }
 
 // ── Readiness ────────────────────────────────────────────────

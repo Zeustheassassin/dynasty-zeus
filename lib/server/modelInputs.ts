@@ -2,7 +2,7 @@
 // Server-only: the projection model's inputs from Supabase (migration 112's
 // tables), for the projection-model cron. This season and the one before,
 // a page at a time with a few pages in flight; PFF rows come back with just
-// the six counts the roles read (pffRoles.ts), not PFF's whole report.
+// the counts the roles read (pffRoles.ts), not PFF's whole report.
 // ============================================================
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -16,6 +16,9 @@ const PLAYER_GAME_COLUMNS = "season, week, gsis_id, game_id, team, opponent, pos
 const PFF_FIELDS = {
   pass: "snap_counts_total_pass", run: "snap_counts_total_run", route: "snap_counts_pass_route",
   slot: "slot_snaps", wide: "wide_snaps", inline: "inline_snaps",
+  // Stage 7: receivers vs man / zone (receiving_scheme), the defense's man / zone coverage snaps (coverage_scheme).
+  man_routes: "man_routes", man_targets: "man_targets", zone_routes: "zone_routes", zone_targets: "zone_targets",
+  man_cov: "man_snap_counts_coverage", zone_cov: "zone_snap_counts_coverage",
 } as const;
 const PFF_COLUMNS: string = `season, week, team, gsis_id, report, position, ${Object.entries(PFF_FIELDS).map(([alias, key]) => `${alias}:stats->${key}`).join(", ")}`;
 

@@ -10,6 +10,7 @@ import { POS_BADGE } from "../../lib/uiTheme";
 import { pointsFor, type HubPlayer, type PointColumn } from "../../lib/projections/hubRows";
 import type { WeekData } from "../../hooks/useProjectionsHub";
 import PlayerDetail from "./PlayerDetail";
+import type { ShadowCallsApi } from "./ShadowCallControl";
 
 type SortKey = PointColumn | "diff" | "miss" | "name";
 const POSITIONS = ["ALL", "QB", "RB", "WR", "TE"] as const;
@@ -68,9 +69,11 @@ interface PlayersTableProps {
   myPlayers: ReadonlySet<string>;
   onOpenPlayer: (id: string) => void;
   loadReasons: (week: number, sleeperId: string) => Promise<{ reasons: string[]; takenAt: string } | null>;
+  /** The week's CB shadow calls (stage 7), for weeks ahead. */
+  shadows?: ShadowCallsApi;
 }
 
-export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, loadReasons }: PlayersTableProps) {
+export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, loadReasons, shadows }: PlayersTableProps) {
   const finished = data.mode === "finished";
   const columns = finished ? FINISHED : AHEAD;
   const [pos, setPos] = useState<(typeof POSITIONS)[number]>("ALL");
@@ -193,7 +196,7 @@ export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, l
                   {isOpen && (
                     <tr>
                       <td colSpan={columns.length + 2} className="p-0">
-                        <PlayerDetail player={r.p} week={data.week} scoring={scoring} loadReasons={loadReasons} />
+                        <PlayerDetail player={r.p} week={data.week} scoring={scoring} loadReasons={loadReasons} shadows={finished ? undefined : shadows} />
                       </td>
                     </tr>
                   )}

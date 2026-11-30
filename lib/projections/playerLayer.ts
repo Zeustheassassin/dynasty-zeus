@@ -62,16 +62,22 @@
 // weight per position at once (they ran too bunched: 1–3 target projections
 // got 8–17% fewer, 4–8 got 3–12% more).
 //
+// The opposing defense (stage 7, defenseLayer.ts): projectPlayers takes a
+// hook that adjusts each player's rates by the defense's tilts (yards per
+// target and catch rate by his wide / slot mix, designed-run shares, a QB's
+// scrambles / sacks / completions / INTs) and gives each catcher his
+// "def_tgt", a feature of the target regression.
+//
 // Not here yet: 100-yard style bonuses and long-play counts (they need the
-// per-game ranges of stage 10), defense by alignment (stage 7), weather
-// (stage 8), availability (stage 9: the layer projects the players who suit
-// up).
+// per-game ranges of stage 10), weather (stage 8), availability (stage 9:
+// the layer projects the players who suit up).
 // Pure: rows in (nfl_player_games / nfl_depth_charts / nfl_games /
 // nfl_pff_player_games shapes, the same offline and in Supabase), numbers out.
 // ============================================================
 
 import type { DepthChartRow, GameRow, PlayerGameRow } from "../nflverse/ingest";
 import { scoreOf, softmaxShares } from "./conditionalLogit";
+import type { DefenseModel } from "./defenseLayer";
 import { pffPlayerKey, pffTeamKey, type PffPlayerRole, type PffRoleIndex } from "./pffRoles";
 
 export const MODEL_POSITIONS = ["QB", "RB", "WR", "TE"] as const;
@@ -250,6 +256,13 @@ const pffLevel = (key: string, label: string, positions: readonly ModelPosition[
   num: (_g, t, r) => (r && plays(t) > 0 ? Math.min(1, part(r) / plays(t)) : 0),
   den: (_g, t, r) => (r && plays(t) > 0 ? 1 : 0),
 });
+/** Targets per route vs one coverage (games with a receiving_scheme row: he was targeted). */
+const schemeTprr = (key: string, label: string, tgt: (s: NonNullable<PffPlayerRole["scheme"]>) => number, routes: (s: NonNullable<PffPlayerRole["scheme"]>) => number): RateDef => ({
+  key, label, kind: "touch", positions: CATCHERS,
+  num: (_g, _t, r) => (r?.scheme && routes(r.scheme) > 0 ? tgt(r.scheme) : 0),
+  den: (_g, _t, r) => (r?.scheme ? routes(r.scheme) : 0),
+});
+
 /** His pass snaps lined up there ÷ all his aligned pass snaps. */
 const alignLevel = (key: string, label: string, positions: readonly ModelPosition[], part: (r: PffPlayerRole) => number): RateDef => {
   const aligned = (r: PffPlayerRole | null) => (r ? r.slot + r.wide + r.inline : 0);
@@ -285,6 +298,10 @@ export const RATES: readonly RateDef[] = [
   pffLevel("run_snap", "Run-play snap share", ["RB"], (r) => r.runSnaps, (t) => t.pff_run),
   alignLevel("slot", "Slot rate", ["WR", "TE"], (r) => r.slot),
   alignLevel("inline", "Inline rate", ["TE"], (r) => r.inline),
+  // Stage 7: targets per route vs man and vs zone (PFF's receiving_scheme, games he was targeted in), read with how much
+  // man the defense plays (defenseLayer.ts man_edge).
+  schemeTprr("man_tprr", "Targets per route vs man", (s) => s.manTargets, (s) => s.manRoutes),
+  schemeTprr("zone_tprr", "Targets per route vs zone", (s) => s.zoneTargets, (s) => s.zoneRoutes),
 ];
 export const RATE_INDEX: ReadonlyMap<string, number> = new Map(RATES.map((r, i) => [r.key, i]));
 const R = (key: string) => RATE_INDEX.get(key)!;
@@ -526,6 +543,8 @@ export interface PlayerLayerModel {
   tierWeight?: Record<string, Record<string, number>>;
   /** The share regression: "tgt" / "carry" → its features and coefficients (missing = the power / tier-weight split). */
   shareFit?: Partial<Record<ShareKey, ShareFit>>;
+  /** The defense layer's weights (stage 7, defenseLayer.ts; missing = no defense tilts). */
+  defense?: DefenseModel;
   tdMix: TdMix;
   league: LeagueConstants;
 }
@@ -549,6 +568,10 @@ export interface ShareContext {
   /** His refilled ÷ usual snaps and routes (1 = nobody's missing at his position). */
   snapRefill: number;
   routeRefill: number;
+  /** The opposing defense's log tilt of targets toward his alignment (defenseLayer.ts; 0 = none). */
+  defTgt?: number;
+  /** The defense's man tilt × his man-vs-zone edge (defenseLayer.ts; 0 = none). */
+  manEdge?: number;
 }
 
 /** Below this a share or rate's log is floored (an estimate of 0). */
@@ -566,7 +589,17 @@ const BASE_FEATURES: Readonly<Record<string, (c: ShareContext) => number>> = {
   inline: (c) => c.rates[R("inline")],
   log_snap_refill: (c) => Math.log(c.snapRefill),
   log_route_refill: (c) => Math.log(c.routeRefill),
+  def_tgt: (c) => c.defTgt ?? 0,
+  man_edge: (c) => c.manEdge ?? 0,
 };
+
+/** The target regression's coefficient on a feature for a position (its "WR:" one + an unprefixed one; 0 = none). */
+export function featureCoef(fit: ShareFit | undefined, pos: ModelPosition, feature: string): number {
+  if (!fit) return 0;
+  const k = fit.features.indexOf(`${pos}:${feature}`);
+  const all = fit.features.indexOf(feature);
+  return (k >= 0 ? fit.coef[k] : 0) + (all >= 0 ? fit.coef[all] : 0);
+}
 
 /** A feature's value: a base feature, "WR:log_route" = log_route for WRs only (0 for the rest), "is_WR1" = 1 for that position × tier. */
 export function shareFeature(name: string, c: ShareContext): number {
@@ -654,6 +687,8 @@ export interface PlayerLine {
   shares: { tgt: number; carry: number; db: number; recTd: number; rushTd: number };
   /** The team's targets this game (attempts × targets per attempt). */
   teamTargets: number;
+  /** His target share with the defense's def_tgt / man_edge ÷ without them (set when the regression read one). */
+  defTgtChange?: number;
 }
 
 /** Values over their total (0s when the total is 0). */
@@ -759,12 +794,15 @@ export interface Vacated {
 }
 
 /** The stat lines of every player who suits up for one offense, from the team's volume. `vacated`: a position →
- *  snaps record (the snap refill alone) or both snaps and routes. */
+ *  snaps record (the snap refill alone) or both snaps and routes. `defTgt`: each player's def_tgt (defenseLayer.ts),
+ *  read by a target regression that has the feature. */
 export function assembleStatLines(
   volume: TeamVolume, suitedUp: readonly SuitedUp[],
   model: Pick<PlayerLayerModel, "tdMix" | "league" | "shape"> & Partial<Pick<PlayerLayerModel, "refill" | "tierWeight" | "shareFit">>,
-  vacated?: Partial<Record<ModelPosition, number>> | Vacated
+  vacated?: Partial<Record<ModelPosition, number>> | Vacated,
+  defense?: { defTgt: readonly number[]; manEdge?: readonly number[] }
 ): PlayerLine[] {
+  const defTgt = defense?.defTgt, manEdge = defense?.manEdge;
   const L = model.league;
   const v: Vacated = vacated && ("snap" in vacated || "route" in vacated) ? (vacated as Vacated) : { snap: vacated as Partial<Record<ModelPosition, number>> | undefined };
   const snapRefill = positionRefill(suitedUp, v.snap, "snap");
@@ -777,12 +815,16 @@ export function assembleStatLines(
   // The regression's split where the model has one (it reads the estimates before any refill: the refill is a feature).
   const routeRefill = model.shareFit ? positionRefill(suitedUp, v.route, "route") : null;
   const contexts = model.shareFit
-    ? suitedUp.map((p, i): ShareContext => ({ pos: p.pos, tier: p.tier ?? 0, rates: p.rates, snapRefill: snapRefill[i], routeRefill: routeRefill![i] }))
+    ? suitedUp.map((p, i): ShareContext => ({ pos: p.pos, tier: p.tier ?? 0, rates: p.rates, snapRefill: snapRefill[i], routeRefill: routeRefill![i], defTgt: defTgt?.[i] ?? 0, manEdge: manEdge?.[i] ?? 0 }))
     : null;
   const mainShares = (key: ShareKey, eligible: (p: SuitedUp) => boolean) => {
     const fit = model.shareFit?.[key];
     return fit ? logitShares(fit, contexts!, players.map(eligible)) : shares(key, eligible);
   };
+  /** The target split without the defense (what the reasons compare against), when the regression reads def_tgt. */
+  const tgtFit = model.shareFit?.tgt;
+  const readsDef = !!(tgtFit && defense && tgtFit.features.some((f) => f.endsWith("def_tgt") || f.endsWith("man_edge")) &&
+    (defTgt!.some((x) => x !== 0) || !!manEdge?.some((x) => x !== 0)));
 
   // QBs: dropbacks split by share, then each one's attempts / sacks / scrambles (made to add up).
   const dbShare = shares("db", isQb);
@@ -804,6 +846,7 @@ export function assembleStatLines(
   // Receivers.
   const teamTargets = attTotal * L.tgtPerAtt;
   const tgtShare = mainShares("tgt", catcher);
+  const tgtNoDef = readsDef ? logitShares(tgtFit!, contexts!.map((c) => ({ ...c, defTgt: 0, manEdge: 0 })), players.map(catcher)) : null;
   const tgt = tgtShare.map((s) => teamTargets * s);
   const rawRecYd = players.map((p, i) => tgt[i] * Math.max(0, p.rates[R("ypt")]));
   const rawRecYdTotal = rawRecYd.reduce((s, v) => s + v, 0);
@@ -858,6 +901,7 @@ export function assembleStatLines(
     return {
       id: p.id, pos: p.pos, stats: s, teamTargets,
       shares: { tgt: tgtShare[i], carry: carryShare[i], db: dbShare[i], recTd: recTdShare[i], rushTd: rushTdShare[i] },
+      ...(tgtNoDef && tgtNoDef[i] > 0 ? { defTgtChange: tgtShare[i] / tgtNoDef[i] } : {}),
     };
   });
 }
@@ -883,7 +927,26 @@ export interface PlayerProjection extends PlayerLine {
   rates: number[];
   /** PFF hadn't read enough of his offense's recent games (PFF_COVERAGE_MIN): targets split the core way. */
   pffBehind?: boolean;
+  /** What the opposing defense did to his line (a DefenseHook ran): his def_tgt and man_edge, the multipliers on his
+   *  rates, his target share with ÷ without the defense. */
+  defense?: { defTgt: number; manEdge: number; mult: Record<string, number>; tgtChange?: number };
 }
+
+/** What the opposing defense does to one offense's players (defenseLayer.ts defenseHook), in suited order. */
+export interface DefenseAdjustment {
+  /** Each player's rates after the defense's tilts. */
+  rates: number[][];
+  /** Each player's def_tgt and man_edge (0 for QBs). */
+  defTgt: number[];
+  manEdge: number[];
+  /** Each player's target-estimate multiplier for the core split (a CB shadow's; 1 = none). */
+  coreTgt?: number[];
+  /** Each player's rate key → multiplier applied. */
+  mult: Record<string, number>[];
+}
+
+/** The opposing defense for one team-game (null = nothing known: the line without it). */
+export type DefenseHook = (g: TeamGameToProject, suited: readonly SuitedUp[]) => DefenseAdjustment | null;
 
 /** Each team's games (oldest first) and who played in each: what "missing from his team's last games" reads. */
 export type TeamHistoryIndex = Map<string, { order: number; players: PlayerGameObs[] }[]>;
@@ -990,7 +1053,8 @@ export function projectPlayers(
   obs: ReadonlyMap<string, readonly PlayerGameObs[]>,
   games: readonly TeamGameToProject[],
   volumeFor: (gameId: string, team: string) => TeamVolume | null,
-  index: TeamHistoryIndex = teamHistoryIndex(obs)
+  index: TeamHistoryIndex = teamHistoryIndex(obs),
+  defense?: DefenseHook
 ): PlayerProjection[] {
   const out: PlayerProjection[] = [];
   for (const g of games) {
@@ -998,7 +1062,9 @@ export function projectPlayers(
     if (!volume) continue;
     const order = gameOrder(g.season, g.week);
     const target = (tier: DepthTier): EstimateTarget => ({ season: g.season, order, team: g.team, tier });
-    const suited = g.players.map((p) => ({ ...p, rates: estimateRates(model, obs.get(p.id), p.pos, target(p.tier)) }));
+    const estimated = g.players.map((p) => ({ ...p, rates: estimateRates(model, obs.get(p.id), p.pos, target(p.tier)) }));
+    const adj = defense?.(g, estimated) ?? null;
+    const suited = adj ? estimated.map((p, i) => ({ ...p, rates: adj.rates[i] })) : estimated;
     const missing = missingFromLastGames(index, obs, g);
     const vacated: Vacated = {
       snap: vacatedSnaps(model, obs, missing, g.season, order, g.team, "snap"),
@@ -1015,9 +1081,23 @@ export function projectPlayers(
         used = { ...model, shareFit: rest };
       }
     }
-    const lines = assembleStatLines(volume, suited, used, vacated);
+    // The core target split has no defense features: the regression's coefficients on them scale the estimate the same
+    // way (× e^(coef × feature)), and a shadow's own multiplier on top.
+    let players = suited;
+    if (adj && !used.shareFit?.tgt) {
+      const fit = model.shareFit?.tgt;
+      players = suited.map((p, i) => {
+        const m = Math.exp(featureCoef(fit, p.pos, "def_tgt") * adj.defTgt[i] + featureCoef(fit, p.pos, "man_edge") * adj.manEdge[i]) * (adj.coreTgt?.[i] ?? 1);
+        if (m === 1) return p;
+        const rates = [...p.rates];
+        rates[R("tgt")] *= m;
+        return { ...p, rates };
+      });
+    }
+    const lines = assembleStatLines(volume, players, used, vacated, adj ? { defTgt: adj.defTgt, manEdge: adj.manEdge } : undefined);
     lines.forEach((line, i) => out.push({
-      ...line, gameId: g.gameId, season: g.season, week: g.week, team: g.team, tier: suited[i].tier, rates: suited[i].rates, ...(pffBehind ? { pffBehind } : {}),
+      ...line, gameId: g.gameId, season: g.season, week: g.week, team: g.team, tier: suited[i].tier, rates: estimated[i].rates, ...(pffBehind ? { pffBehind } : {}),
+      ...(adj ? { defense: { defTgt: adj.defTgt[i], manEdge: adj.manEdge[i], mult: adj.mult[i], ...(line.defTgtChange != null ? { tgtChange: line.defTgtChange } : {}) } } : {}),
     }));
   }
   return out;

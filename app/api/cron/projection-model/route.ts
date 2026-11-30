@@ -12,7 +12,11 @@
 //      nflverse + PFF rows; who suits up = lib/projections/modelRun.ts
 //      liveTeamGames (Sleeper's team and designations, the week's injury
 //      report, the depth chart). Only games that haven't kicked off are
-//      saved, so every saved line was made before its game.
+//      saved, so every saved line was made before its game. The opposing
+//      defense's tilts by alignment are in every line (stage 7); the
+//      user's CB shadow calls for the week (migration 114) add a second
+//      line on the receivers they cover (projection_model_rows.calls),
+//      the model's own line left as it is.
 //   2. retro: each played week once, projected from the games before it
 //      with who played known (the backtest's version), after PFF has read
 //      97% of the games before it (the share regression reads routes).
@@ -32,6 +36,7 @@ import { verifyCron } from "../../../../lib/server/verifyCron";
 import { selectAll } from "../../../../lib/supabasePages";
 import { fetchSleeperPlayers, fetchSleeperState, fetchWeekSchedule } from "../../../../lib/server/projectionSources";
 import { loadInjuryReport, loadModelInputs, type LoadedModelInputs } from "../../../../lib/server/modelInputs";
+import { loadShadowCalls, type LoadedShadowCalls } from "../../../../lib/server/shadowCalls";
 import { modelDataSeasons } from "../../../../lib/nflverse/ingest";
 import { planSnapshotRun, upcomingKickoffs } from "../../../../lib/projections/sourceRows";
 import {
@@ -61,7 +66,7 @@ const TEAM_MODEL = teamLayerJson as unknown as TeamLayerModel;
 const PLAYER_MODEL = playerLayerJson as unknown as PlayerLayerModel;
 const MODEL_INFO = {
   team: { builtAt: TEAM_MODEL.builtAt, trainedOn: TEAM_MODEL.trainedOn },
-  player: { builtAt: PLAYER_MODEL.builtAt, trainedOn: PLAYER_MODEL.trainedOn, shareFit: Object.keys(PLAYER_MODEL.shareFit ?? {}) },
+  player: { builtAt: PLAYER_MODEL.builtAt, trainedOn: PLAYER_MODEL.trainedOn, shareFit: Object.keys(PLAYER_MODEL.shareFit ?? {}), defense: !!PLAYER_MODEL.defense },
 };
 
 type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
@@ -92,14 +97,16 @@ interface RunRecord {
   teams: TeamRunSummary[];
 }
 
-const rowRecord = (runId: string, p: ModelPlayerRow) => ({
+/** `withCalls`: the run has a call (migration 114 is there), so every row carries the calls column. */
+const rowRecord = (runId: string, p: ModelPlayerRow, withCalls: boolean) => ({
   run_id: runId, gsis_id: p.gsis, sleeper_id: p.sleeperId, name: p.name, position: p.pos, team: p.team, opponent: p.opponent,
   game_id: p.gameId, kickoff_at: p.kickoffAt, tier: p.tier, fpts: p.fpts, stats: p.stats, stats_alone: p.statsAlone,
-  vegas: p.vegas, pff_behind: p.pffBehind,
+  vegas: p.vegas, pff_behind: p.pffBehind, ...(withCalls ? { calls: p.calls } : {}),
 });
 
 /** One run and its rows; a label already saved (another run got there first) writes nothing. */
 async function insertRun(db: Admin, run: RunRecord, players: readonly ModelPlayerRow[]): Promise<{ saved: boolean; rows: number }> {
+  const withCalls = players.some((p) => p.calls);
   const { data, error } = await db
     .from("projection_model_runs")
     .upsert({ ...run, model: MODEL_INFO }, { onConflict: "season,week,label", ignoreDuplicates: true })
@@ -109,7 +116,7 @@ async function insertRun(db: Admin, run: RunRecord, players: readonly ModelPlaye
   if (!id) return { saved: false, rows: 0 };
   let written = 0;
   for (let i = 0; i < players.length; i += INSERT_BATCH) {
-    const { error: rowErr } = await db.from("projection_model_rows").insert(players.slice(i, i + INSERT_BATCH).map((p) => rowRecord(id, p)));
+    const { error: rowErr } = await db.from("projection_model_rows").insert(players.slice(i, i + INSERT_BATCH).map((p) => rowRecord(id, p, withCalls)));
     if (rowErr) {
       log.error("projection_model_rows insert failed", { label: run.label, batchStart: i, err: rowErr.message });
       continue;
@@ -143,7 +150,14 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
   const plan = planSnapshotRun(Date.now(), schedule, new Set((labelRows ?? []).map((r) => r.label as string)), MODEL_ROUTINE_DAYS);
   if (!plan.label || !plan.kind) return { week, plan };
 
-  const [{ inputs, ctx }, directory, report] = await Promise.all([context(), fetchSleeperPlayers(), loadInjuryReport(db, season, week)]);
+  const [{ inputs, ctx }, directory, report, shadows] = await Promise.all([
+    context(), fetchSleeperPlayers(), loadInjuryReport(db, season, week),
+    // A failed read of the calls never stops the save: the model's own lines don't need them.
+    loadShadowCalls(db, season, week).catch((err): LoadedShadowCalls & { error: string } => {
+      log.error("shadow calls read failed", { err: String(err) });
+      return { calls: new Map(), missingTable: false, error: String(err) };
+    }),
+  ]);
   const now = Date.now();
   const kickoffOf = (team: string) => schedule![team]?.kickoffAt;
   const ahead = (team: string) => {
@@ -154,7 +168,7 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
     .filter((g) => g.season === season && g.week === week && ahead(g.home_team) && ahead(g.away_team))
     .map((g) => ({ gameId: g.game_id, home: g.home_team, away: g.away_team }));
   const live = liveTeamGames(ctx, { week, games, directory, report });
-  const projection = projectWeek(ctx, live.toProject, { reasons: true });
+  const projection = projectWeek(ctx, live.toProject, { reasons: true, shadows: shadows.calls });
 
   // A slow run never saves a line for a game that has kicked off. ESPN's kickoff (flexed games included).
   const cutoff = Date.now();
@@ -171,6 +185,12 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
     directory: directory != null, injuryReport: report.size,
     ruledOut: live.ruledOut.map((r) => ({ ...r, name: nameOf(r.id), sleeperId: ctx.sleeperOf.get(r.id) ?? null })),
     added: live.added.map((a) => ({ ...a, name: nameOf(a.id) })),
+    defense: !!ctx.defense,
+    shadowCalls: shadows.missingTable ? "migration 114 not applied" : [...shadows.calls.values()].map((c) => ({
+      receiver: c.receiver, name: nameOf(c.receiver), defense: c.defense, corner: c.name, cornerId: c.cornerId,
+      tilt: { tgt: Math.round(c.profile.tgt * 1000) / 1000, ypt: Math.round(c.profile.ypt * 1000) / 1000, catch: Math.round(c.profile.catch * 1000) / 1000 },
+      applied: players.some((p) => p.gsis === c.receiver && p.calls),
+    })),
     loadMs: inputs.ms,
   };
   const saved = await insertRun(db, {

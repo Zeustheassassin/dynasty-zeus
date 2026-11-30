@@ -3,10 +3,12 @@
 // One player's lines side by side (Projections Hub v0): the model + Vegas,
 // the model alone, the after-the-games retro, RotoWire, ESPN, the app's
 // consensus and the real line, then the model's reasons (its latest live
-// save that had him).
+// save that had him), and for a WR in a week ahead, the CB shadow call
+// (stage 7).
 // ============================================================
 import { useEffect, useState } from "react";
 import { blendStats, type HubPlayer, type LineSource } from "../../lib/projections/hubRows";
+import ShadowCallControl, { type ShadowCallsApi } from "./ShadowCallControl";
 
 const STAT_ROWS: Array<{ key: string; label: string }> = [
   { key: "pass_att", label: "Pass att" }, { key: "pass_cmp", label: "Completions" }, { key: "pass_yd", label: "Pass yds" },
@@ -31,9 +33,11 @@ interface PlayerDetailProps {
   week: number;
   scoring: Record<string, number>;
   loadReasons: (week: number, sleeperId: string) => Promise<{ reasons: string[]; takenAt: string } | null>;
+  /** The week's CB shadow calls (weeks ahead only). */
+  shadows?: ShadowCallsApi;
 }
 
-export default function PlayerDetail({ player, week, scoring, loadReasons }: PlayerDetailProps) {
+export default function PlayerDetail({ player, week, scoring, loadReasons, shadows }: PlayerDetailProps) {
   const [reasons, setReasons] = useState<{ reasons: string[]; takenAt: string } | null | "loading">("loading");
 
   useEffect(() => {
@@ -76,6 +80,8 @@ export default function PlayerDetail({ player, week, scoring, loadReasons }: Pla
       ) : (
         <p className="text-xs text-slate-500">No stat lines saved for him this week.</p>
       )}
+
+      {shadows && <ShadowCallControl player={player} shadows={shadows} />}
 
       <div>
         <div className="text-xs font-semibold text-slate-400 mb-1">Why the model has him here</div>
