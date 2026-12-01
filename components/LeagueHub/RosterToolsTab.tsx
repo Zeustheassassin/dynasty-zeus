@@ -16,6 +16,7 @@ import {
 import type { TooltipContentProps } from "recharts";
 import type { NameType, ValueType } from "recharts/types/component/DefaultTooltipContent";
 import RosterSelect from "../shared/RosterSelect";
+import { DirectionCard } from "../shared/DirectionCard";
 import { ChartCard, ChartTooltip, ChartLegend, chartTickStyle } from "../charts/ChartCard";
 import { CHART_CATEGORICAL, CHART_CHROME, CHART_FONT_STYLE } from "../../lib/chartTheme";
 import { usePlayers } from "../../lib/PlayersContext";
@@ -146,14 +147,11 @@ function TeamNeedsCard({ profile }: { profile: ReturnType<typeof getRosterDirect
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
       <div className="flex items-center gap-2 mb-2">
-        <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${profile.bucketColor}`}>
-          {profile.bucket}
-        </span>
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Needs by position</span>
         <span className="text-xs text-slate-500">
-          Dyn {profile.dynRank}/{profile.n} &middot; Rdft {profile.redRank}/{profile.n}
+          Market value {profile.dynRank}/{profile.n}
         </span>
       </div>
-      <p className="text-sm text-slate-300 mb-3">{profile.summary}</p>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">Strengths</div>
@@ -188,7 +186,7 @@ function RosterToolsTab({ allPicks }: RosterToolsTabProps) {
   const players = usePlayers();
   const { selectedLeague, rosters } = useLeague();
   const { myRoster } = useMyRoster();
-  const { leagueAdjustedFcValues, leagueAdjustedRedraftValues, pickFcValues } = useValues();
+  const { leagueAdjustedFcValues, leagueAdjustedRedraftValues, pickFcValues, selectedLeagueDirections } = useValues();
   const [pickedRosterId, setPickedRosterId] = useState<number | null>(null);
   // Default to the user's own roster once it loads, without a setState-in-effect
   // sync loop — falls back to whatever RosterSelect's onChange has since picked.
@@ -236,6 +234,8 @@ function RosterToolsTab({ allPicks }: RosterToolsTabProps) {
     });
   }, [rosterId, rosters, allPicks, players, pickFcValues, leagueAdjustedRedraftValues, dynastyValueForPlayer]);
 
+  const direction = rosterId != null ? selectedLeagueDirections?.teams.get(Number(rosterId)) : undefined;
+
   if (!selectedLeague || !rosters.length) {
     return <p className="text-sm text-slate-500">Select a league from Rosters &amp; Rules first to view team tools.</p>;
   }
@@ -253,6 +253,7 @@ function RosterToolsTab({ allPicks }: RosterToolsTabProps) {
         <>
           <RosterAgeCurveChart points={agePoints} />
           <PositionalStrengthRadar radarData={radarData} />
+          {direction && <DirectionCard direction={direction} source={selectedLeagueDirections?.source} title="Direction" />}
           <TeamNeedsCard profile={profile} />
         </>
       )}

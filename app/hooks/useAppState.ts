@@ -88,7 +88,11 @@ import { usePlayerAnnotations } from "./usePlayerAnnotations";
 import { usePersonalRankings } from "./usePersonalRankings";
 import { usePickValueOverrides, PICK_VALUE_OVERRIDES_KEY } from "./usePickValueOverrides";
 import { buildConsensusOrder, buildPersonalDispositions, buildPersonalSignals, buildPersonalRankGaps } from "../../lib/helpers/personalRankings";
-import { MY_DISPOSITIONS, pickDispositionKey, normalizeDisposition } from "../../lib/helpers/dispositions";
+import { MY_DISPOSITIONS, pickDispositionKey, normalizeDisposition, activeDirectionLane } from "../../lib/helpers/dispositions";
+import { appLeagueDirections, newestSim, oddsFromSaved, oddsFromSimulation } from "../../lib/helpers/direction/appDirections";
+import type { LeagueDirections } from "../../lib/helpers/direction/leagueDirection";
+import { applyLaneOverride, legacyBucket, type DirectionLane } from "../../lib/helpers/direction/teamDirection";
+import { useDirectionOutlook, useSharedOdds } from "../../hooks/useLeagueDirections";
 import { getDangerIdsByLeague, withDangerTags } from "../../lib/helpers/rosterCrunch";
 import type { PersonalSignal } from "../../lib/helpers/personalRankings";
 import { useSimulatorState } from "./useSimulatorState";
@@ -166,6 +170,7 @@ export function useAppState() {
     toggleIgnoredOwner,
     noInterestPlayers, setNoInterestPlayers, setNoInterest,
     discardedTrades, setDiscardedTrades, discardFinderTrade,
+    directionLanes, setDirectionLanes, setDirectionLane,
     lineupAvailabilityOverrides, setLineupAvailabilityOverrides, setLineupAvailabilityOverride,
     saveLeagueNote,
     savePlayerNote,
@@ -606,9 +611,10 @@ useEffect(() => {
       if (data && data.length > 0) {
         const playerMap: LeagueExpiringBlocks = {};
         const tradeMap: LeagueExpiringBlocks = {};
+        const laneMap: LeagueExpiringBlocks = {};
         data.forEach((row: { league_id: string; kind: string; block_key: string; expires_at: string }) => {
           const lid = String(row.league_id);
-          const target = row.kind === "TRADE_DISCARD" ? tradeMap : playerMap;
+          const target = row.kind === "TRADE_DISCARD" ? tradeMap : row.kind === "DIRECTION_LANE" ? laneMap : playerMap;
           if (!target[lid]) target[lid] = {};
           target[lid][String(row.block_key)] = row.expires_at;
         });
@@ -626,6 +632,12 @@ useEffect(() => {
             merged[lid] = { ...(prev[lid] ?? {}), ...(tradeMap[lid] ?? {}) };
           }
           setLocalStorageItem("discardedFinderTrades_v1", merged);
+          return merged;
+        });
+        // One lane per league: the saved row replaces this device's copy for that league.
+        setDirectionLanes((prev) => {
+          const merged: LeagueExpiringBlocks = { ...prev, ...laneMap };
+          setLocalStorageItem("directionLanes_v1", merged);
           return merged;
         });
       }
@@ -684,7 +696,7 @@ useEffect(() => {
       setLocalStorageItem("lineupAvailability_v1", map);
     });
   return () => { cancelled = true; };
-}, [supabaseUser, loadNotes, setSupabaseMessage, setLeagueNotes, setLeaguePlayerTags, setPlayerNotes, setPersonalOrdering, setPickValueOverrides, setNoInterestPlayers, setDiscardedTrades, setLineupAvailabilityOverrides]);
+}, [supabaseUser, loadNotes, setSupabaseMessage, setLeagueNotes, setLeaguePlayerTags, setPlayerNotes, setPersonalOrdering, setPickValueOverrides, setNoInterestPlayers, setDiscardedTrades, setDirectionLanes, setLineupAvailabilityOverrides]);
 
 // Load network consensus draft data for the current draft year. Drives
 // predictedDraftPicks once draftCount >= CONSENSUS_MIN_DRAFTS; until then
@@ -769,6 +781,7 @@ const signOut = async () => {
   setLeaguePlayerTags({});
   setNoInterestPlayers({});
   setDiscardedTrades({});
+  setDirectionLanes({});
   setLineupAvailabilityOverrides({});
   setPersonalOrdering([]);
   setPickValueOverrides({});
@@ -1994,10 +2007,46 @@ const saveSnapshotNow = async () => {
     return profile ? { ...profile, winNowSource: directionWinNowSource } : null;
   }, [selectedLeague, readyLeagueId, rosters, allPicks, players, pickFcValues, leagueAdjustedRedraftValues, directionRedraftValues, directionWinNowSource, leagueAdjustedFcValues, user?.user_id]);
 
-  // Combines dynasty rank, redraft rank, simulation playoff odds, and core age into one profile.
-  // This is the authoritative direction — use this everywhere instead of raw selectedLeagueDirection.
-  // Returns null while waiting for consistent data — consumers must show a loading state.
-  const selectedLeagueDirectionAdjusted = useMemo(() => {
+  // ── The rebuilt Direction (Finder rework stage 20) ───────────────────────
+  // Every team in the selected league: the Simulator's odds (the newer of the user's saved run and the shared weekly
+  // history when one covers every team, so the label doesn't move with a live re-roll; else the live run), the
+  // model's lineup strength for three seasons, picks at their projected slots. The model's saves are always read (no Consensus | Model choice here). The user's own
+  // lane call for the league is laid over their team.
+  const directionOutlook = useDirectionOutlook(currentNflWeek);
+  const directionSeason = Number(nflState?.season) || modelSeason;
+  const directionClock = useMemo(() => ({ week: currentNflWeek, season: directionSeason }), [currentNflWeek, directionSeason]);
+  const directionLeagueIds = useMemo(() => leagues.map((l) => l.league_id), [leagues]);
+  const sharedOdds = useSharedOdds(directionLeagueIds, directionSeason, currentNflWeek);
+  const selectedLeagueDirections = useMemo((): LeagueDirections | null => {
+    const leagueId = selectedLeague?.league_id;
+    if (!leagueId || !rosters.length || !directionOutlook.ready || !sharedOdds) return null;
+    if (readyLeagueId !== leagueId) return null;
+    const leagueRosterIds = new Set(rosters.map((r) => Number(r.roster_id)));
+    if (allPicks.length > 0 && !allPicks.some((p) => leagueRosterIds.has(Number(p.roster_id)))) return null;
+    if (!Object.keys(leagueAdjustedFcValues).length) return null;
+    const covers = (ids: Iterable<number>) => { const have = new Set(ids); return rosters.every((r) => have.has(Number(r.roster_id))); };
+    const live = selectedLeagueSimulation && covers(selectedLeagueSimulation.rowByRosterId.keys()) ? oddsFromSimulation(selectedLeagueSimulation) : null;
+    const saved = newestSim(rosters.map((r) => Number(r.roster_id)), oddsFromSaved(leagueSimCache[leagueId], committedSimsByLeague[leagueId]), sharedOdds[leagueId]);
+    const sim = saved ? { ...saved, simSlots: live?.simSlots } : live;
+    const recentTrades = new Map(Object.entries(leagueMateTradeIntel).map(([rid, t]) => [Number(rid), { picksIn: t.picksIn || 0, picksOut: t.picksOut || 0 }]));
+    const built = appLeagueDirections({
+      league: selectedLeague, rosters, picks: allPicks, players, outlook: directionOutlook.outlook,
+      week: currentNflWeek, season: directionSeason, sim,
+      dynastyValue: (id: string) => leagueAdjustedFcValues[id] ?? players[id]?.value ?? 0,
+      redraftValues: leagueAdjustedRedraftValues, pickValues: pickFcValues, recentTrades,
+    });
+    if (!built) return null;
+    const myRosterId = rosters.find((r) => r.owner_id === user?.user_id)?.roster_id;
+    const choice = activeDirectionLane(directionLanes[leagueId]);
+    const mine = myRosterId != null ? built.teams.get(Number(myRosterId)) : undefined;
+    if (choice && mine) built.teams.set(Number(myRosterId), applyLaneOverride(mine, choice.lane, choice.until));
+    return built;
+  }, [selectedLeague, readyLeagueId, rosters, allPicks, players, directionOutlook, sharedOdds, currentNflWeek, directionSeason, leagueSimCache, committedSimsByLeague,
+    selectedLeagueSimulation, leagueMateTradeIntel, leagueAdjustedFcValues, leagueAdjustedRedraftValues, pickFcValues, directionLanes, user?.user_id]);
+
+  // The old bucket adjusted by age and playoff odds: what the old Trade Finder read. Kept for the fields the old
+  // pipeline still takes from it (ranks, position ranks, playoff odds) until it is replaced.
+  const selectedLeagueDirectionOld = useMemo(() => {
     if (!selectedLeagueDirection || !selectedLeague?.league_id) return null;
     const myRosterId = rosters.find((r) => r.owner_id === user?.user_id)?.roster_id;
     if (!myRosterId) return null;
@@ -2046,6 +2095,18 @@ const saveSnapshotNow = async () => {
       hasSimData: true,
     };
   }, [selectedLeague?.league_id, selectedLeagueDirection, selectedLeagueSimulation, committedSimsByLeague, rosters, user?.user_id]);
+
+  // The authoritative direction for the user's team in the selected league: use this everywhere. `direction` is the
+  // rebuilt read every screen shows; `bucket` follows it (legacyBucket) so the old Finder's gates build the board the
+  // panel above it describes. Null while the sim, the rosters or the model's saves are still coming in.
+  const selectedLeagueDirectionAdjusted = useMemo((): RosterDirectionProfile | null => {
+    if (!selectedLeagueDirectionOld || !directionOutlook.ready || !sharedOdds) return null;
+    const myRosterId = rosters.find((r) => r.owner_id === user?.user_id)?.roster_id;
+    const mine = myRosterId != null ? selectedLeagueDirections?.teams.get(Number(myRosterId)) : undefined;
+    if (!mine) return selectedLeagueDirectionOld;
+    const bucket = legacyBucket(mine);
+    return { ...selectedLeagueDirectionOld, direction: mine, bucket, bucketColor: getBucketColor(bucket) };
+  }, [selectedLeagueDirectionOld, selectedLeagueDirections, directionOutlook.ready, sharedOdds, rosters, user?.user_id]);
 
   const selectedLeagueDynamicPickValues = useMemo(() => {
     const leagueId = selectedLeague?.league_id;
@@ -2426,6 +2487,8 @@ const saveSnapshotNow = async () => {
           dynastyValueForPlayer,
         });
         if (!directionProfile) return null;
+        // What the screens show for this team (the old pipeline keeps reading the bucket beside it).
+        const mateProfile: RosterDirectionProfile = { ...directionProfile, direction: selectedLeagueDirections?.teams.get(Number(r.roster_id)) };
 
         const rosterPlayers = (r.players || [])
           .map((id: string) => {
@@ -2482,7 +2545,7 @@ const saveSnapshotNow = async () => {
           rosterId: r.roster_id,
           ownerId: r.owner_id,
           ownerName: users[r.owner_id] || `Team ${r.roster_id}`,
-          directionProfile,
+          directionProfile: mateProfile,
           tradeCount30d: tradeIntel.tradeCount30d || 0,
           picksIn30d: tradeIntel.picksIn || 0,
           picksOut30d: tradeIntel.picksOut || 0,
@@ -2518,7 +2581,7 @@ const saveSnapshotNow = async () => {
         if (b.tradeCount30d !== a.tradeCount30d) return b.tradeCount30d - a.tradeCount30d;
         return a.ownerName.localeCompare(b.ownerName);
       }) as LeagueMateView[];
-  }, [selectedLeague, rosters, user?.user_id, allPicks, players, pickFcValues, directionRedraftValues, leagueAdjustedFcValues, leagueMateTradeIntel, users, crossLeagueMateIntel]);
+  }, [selectedLeague, rosters, user?.user_id, allPicks, players, pickFcValues, directionRedraftValues, leagueAdjustedFcValues, leagueMateTradeIntel, users, crossLeagueMateIntel, selectedLeagueDirections]);
   const selectedLeagueMateProfilesView = useMemo(
     () =>
       selectedLeagueMateProfiles.length > 0
@@ -3602,6 +3665,10 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     selectedLeagueDirectionAdjusted,
     selectedLeagueSimulation,
     selectedLeagueDynamicPickValues,
+    selectedLeagueDirections,
+    directionLanes,
+    setDirectionLane: setDirectionLane as (leagueId: string, lane: DirectionLane | null) => void,
+    directionClock,
     myRoster: roster,
     previewTradeSimulation,
   };

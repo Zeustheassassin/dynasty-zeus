@@ -392,6 +392,11 @@ export type StrategicBucket =
   | "Hopeless";
 
 export interface RosterDirectionProfile {
+  /** The rebuilt Direction's read of this team (Finder rework stage 20; lib/helpers/direction/teamDirection.ts):
+   *  what every screen shows. Absent until the league's read is built. */
+  direction?: import("./helpers/direction/teamDirection").TeamDirection;
+  /** The old 3×3 bucket. For the user's own team it follows `direction` (legacyBucket) so the old Trade Finder's
+   *  gates agree with what is shown; opponents inside the old pipeline keep the old read until it is replaced. */
   bucket: StrategicBucket;
   rawBucket?: StrategicBucket;
   /** Where the redraft rank came from (prediction model stage 15): the model's win-now values (rest of season, or
@@ -1084,6 +1089,9 @@ export type LeagueAssetDispositions = Record<string, Record<string, AssetDisposi
 // see buildTradeFingerprint in components/tradeHub/shared.ts). See
 // lib/helpers/dispositions.ts's isBlockActive for how expiry is checked.
 export type LeagueExpiringBlocks = Record<string, Record<string, string>>;
+/** The user's own call on a league's direction (the "I disagree" tap): leagueId → lane → ISO expires_at
+ *  (finder_temp_blocks, kind DIRECTION_LANE; one lane per league). */
+export type DirectionLaneChoices = LeagueExpiringBlocks;
 
 // The user's own call on a player for one NFL week, applied in every league
 // (lineup_availability_overrides). OUT = keep him out of suggested lineups;

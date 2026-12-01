@@ -4,7 +4,10 @@ import type {
   RosterDirectionProfile,
   LeagueSimulation,
   DynamicPickValue,
+  DirectionLaneChoices,
 } from "./types";
+import type { LeagueDirections } from "./helpers/direction/leagueDirection";
+import type { DirectionLane } from "./helpers/direction/teamDirection";
 
 interface ValuesContextValue {
   leagueAdjustedFcValues: Record<string, number>;
@@ -27,6 +30,14 @@ interface ValuesContextValue {
   selectedLeagueDirectionAdjusted: RosterDirectionProfile | null;
   selectedLeagueSimulation: LeagueSimulation | null;
   selectedLeagueDynamicPickValues: Record<string, DynamicPickValue>;
+  /** The rebuilt Direction for every team in the selected league, and every future pick's projected slot (Finder
+   *  rework stage 20). Null until its inputs are in. */
+  selectedLeagueDirections: LeagueDirections | null;
+  /** The user's own call on a league's direction (the "I disagree" tap), and its setter (null lane = clear). */
+  directionLanes: DirectionLaneChoices;
+  setDirectionLane: (leagueId: string, lane: DirectionLane | null) => void;
+  /** The NFL week (0 outside the regular season) and season Direction is read for, in every league. */
+  directionClock: { week: number; season: number };
   /** On-demand "what if" trade preview — re-runs the simulator with a hypothetical roster
    * swap applied. Callers invoke this only when the user asks (e.g. a Preview button), never
    * automatically, since it re-runs the full Monte Carlo simulation on the main thread. */
@@ -50,6 +61,10 @@ const ValuesContext = createContext<ValuesContextValue>({
   selectedLeagueDirectionAdjusted: null,
   selectedLeagueSimulation: null,
   selectedLeagueDynamicPickValues: {},
+  selectedLeagueDirections: null,
+  directionLanes: {},
+  setDirectionLane: () => {},
+  directionClock: { week: 0, season: new Date().getUTCFullYear() },
   previewTradeSimulation: () => null,
 });
 
@@ -66,6 +81,10 @@ export function ValuesProvider({
   selectedLeagueDirectionAdjusted,
   selectedLeagueSimulation,
   selectedLeagueDynamicPickValues,
+  selectedLeagueDirections,
+  directionLanes,
+  setDirectionLane,
+  directionClock,
   previewTradeSimulation,
 }: ValuesContextValue & { children: React.ReactNode }) {
   // The rest-spread previously rebuilt the value object on every render; memoise
@@ -84,6 +103,10 @@ export function ValuesProvider({
       selectedLeagueDirectionAdjusted,
       selectedLeagueSimulation,
       selectedLeagueDynamicPickValues,
+      selectedLeagueDirections,
+      directionLanes,
+      setDirectionLane,
+      directionClock,
       previewTradeSimulation,
     }),
     [
@@ -98,6 +121,10 @@ export function ValuesProvider({
       selectedLeagueDirectionAdjusted,
       selectedLeagueSimulation,
       selectedLeagueDynamicPickValues,
+      selectedLeagueDirections,
+      directionLanes,
+      setDirectionLane,
+      directionClock,
       previewTradeSimulation,
     ],
   );

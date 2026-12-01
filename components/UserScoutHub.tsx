@@ -11,9 +11,14 @@
 import { useMemo, useState } from "react";
 import { AppProviders } from "../app/providers/AppProviders";
 import { useSpyState } from "../hooks/useSpyState";
+import { useDirectionOutlook } from "../hooks/useLeagueDirections";
+import { appLeagueDirections, oddsFromSimulation } from "../lib/helpers/direction/appDirections";
+import { DIRECTION_ORDER, directionShort } from "../lib/helpers/direction/teamDirection";
+import { getCurrentNflWeek } from "../lib/helpers/season";
+import { DirectionBadge } from "./shared/DirectionCard";
 import { useLeagueTabState } from "./LeagueHub/hooks/useLeagueTabState";
 import {
-  getRosterDirectionProfile, getAdjustedDirectionBucket, getBucketColor,
+  getRosterDirectionProfile,
 } from "../lib/helpers";
 import PowerRankingsTab from "./LeagueHub/PowerRankingsTab";
 import OppRostersTab from "./LeagueHub/OppRostersTab";
@@ -58,12 +63,7 @@ const SPY_TABS: Array<{ id: LeagueHubTab; label: string }> = [
 ];
 
 const GRID =
-  "grid grid-cols-[minmax(180px,1.4fr)_minmax(170px,1.1fr)_56px_56px_56px_56px_64px] gap-2 items-center px-1";
-
-const BUCKET_ORDER: Record<string, number> = {
-  Elite: 0, "True Contender": 1, "Almost There": 2, "Fading Contender": 3,
-  "Window Closing": 4, Purgatory: 5, Rebuilder: 6, Stranded: 7, "Fading Out": 8, Hopeless: 9,
-};
+  "grid grid-cols-[minmax(180px,1.4fr)_minmax(170px,1.1fr)_48px_48px_48px_56px_56px_64px] gap-2 items-center px-1";
 
 export default function UserScoutHub({
   players, nflState, projectionData, projectionWeek, playerStats, rookies, simModel = null,
@@ -77,9 +77,31 @@ export default function UserScoutHub({
     targetUser, targetLeagues, lookup, lookupLoading, lookupError, reset,
     pickFcValues, redraftValues,
     leagueOverviewData, loadingLeagueOverview, leagueOverviewLoaded,
-    spyPlayoffByLeague, simProgress, simRunning, runAllSpySims,
+    spyPlayoffByLeague, spyOddsByLeague, simProgress, simRunning, runAllSpySims,
     selectedSpyLeague, selectSpyLeague, clearSelectedLeague, loadingLeague, spyLeagueBundle,
   } = spy;
+
+  // The rebuilt Direction (Finder rework stage 20): a league simulated here reads its odds; one that hasn't been
+  // is read from lineup strength alone. No lane calls in a read-only view.
+  const week = getCurrentNflWeek(nflState);
+  const season = Number(nflState?.season) || new Date().getUTCFullYear();
+  const directionClock = useMemo(() => ({ week, season }), [week, season]);
+  const { outlook, ready: directionReady } = useDirectionOutlook(week);
+  const spyDirections = useMemo(() => {
+    if (!spyLeagueBundle || !directionReady) return null;
+    return appLeagueDirections({
+      league: spyLeagueBundle.league, rosters: spyLeagueBundle.rosters, picks: spyLeagueBundle.allPicks, players, outlook, week, season,
+      sim: oddsFromSimulation(spyLeagueBundle.selectedLeagueSimulation),
+      dynastyValue: (id: string) => spyLeagueBundle.leagueAdjustedFcValues[id] ?? players[id]?.value ?? 0,
+      redraftValues: spyLeagueBundle.leagueAdjustedRedraftValues, pickValues: pickFcValues,
+    });
+  }, [spyLeagueBundle, directionReady, outlook, week, season, players, pickFcValues]);
+  const spyDirectionAdjusted = useMemo(() => {
+    const base = spyLeagueBundle?.selectedLeagueDirectionAdjusted ?? null;
+    const rosterId = spyLeagueBundle?.myRoster?.roster_id;
+    const mine = rosterId != null ? spyDirections?.teams.get(Number(rosterId)) : undefined;
+    return base && mine ? { ...base, direction: mine } : base;
+  }, [spyLeagueBundle, spyDirections]);
 
   const overviewRows = useMemo(() => {
     if (!targetUser) return [];
@@ -103,25 +125,29 @@ export default function UserScoutHub({
         if (!profile) return null;
         const playoffOdds = spyPlayoffByLeague[league.league_id];
         const hasSim = playoffOdds != null;
-        const adjBucket = getAdjustedDirectionBucket(profile.bucket, profile, playoffOdds ?? 0, hasSim);
+        const saved = spyOddsByLeague[league.league_id];
+        const direction = directionReady ? appLeagueDirections({
+          league, rosters: lr, picks: ownedPicks, players, outlook, week, season,
+          sim: saved ? { odds: new Map(Object.entries(saved).map(([rid, o]) => [Number(rid), o])) } : null,
+          dynastyValue: (id: string) => players[id]?.value ?? 0, redraftValues, pickValues: pickFcValues,
+        })?.teams.get(Number(myRosterId)) ?? null : null;
         return {
           league,
           ...profile,
-          bucket: adjBucket,
-          bucketColor: getBucketColor(adjBucket),
+          direction,
           playoffOdds: playoffOdds ?? 0,
           hasSim,
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null)
       .sort((a, b) => {
-        const d = (BUCKET_ORDER[a.bucket] ?? 999) - (BUCKET_ORDER[b.bucket] ?? 999);
+        const d = (a.direction ? DIRECTION_ORDER[a.direction.label] : 999) - (b.direction ? DIRECTION_ORDER[b.direction.label] : 999);
         if (d !== 0) return d;
         if (b.playoffOdds !== a.playoffOdds) return b.playoffOdds - a.playoffOdds;
         if (a.dynRank !== b.dynRank) return a.dynRank - b.dynRank;
         return a.league.name.localeCompare(b.league.name);
       });
-  }, [targetUser, targetLeagues, leagueOverviewData, players, pickFcValues, redraftValues, spyPlayoffByLeague]);
+  }, [targetUser, targetLeagues, leagueOverviewData, players, pickFcValues, redraftValues, spyPlayoffByLeague, spyOddsByLeague, directionReady, outlook, week, season]);
 
   const submit = () => { if (input.trim() && !lookupLoading) lookup(input); };
 
@@ -202,7 +228,9 @@ export default function UserScoutHub({
                 leagueAdjustedRedraftValues={spyLeagueBundle.leagueAdjustedRedraftValues}
                 pickFcValues={pickFcValues}
                 selectedLeagueDirection={spyLeagueBundle.selectedLeagueDirection}
-                selectedLeagueDirectionAdjusted={spyLeagueBundle.selectedLeagueDirectionAdjusted}
+                selectedLeagueDirectionAdjusted={spyDirectionAdjusted}
+                selectedLeagueDirections={spyDirections}
+                directionClock={directionClock}
                 selectedLeagueSimulation={spyLeagueBundle.selectedLeagueSimulation}
                 selectedLeagueDynamicPickValues={{}}
                 myRoster={spyLeagueBundle.myRoster}
@@ -317,12 +345,13 @@ export default function UserScoutHub({
                 <p className="text-sm text-slate-500">No dynasty leagues found.</p>
               ) : (
                 <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 overflow-x-auto">
-                  <div className="min-w-[700px]">
+                  <div className="min-w-[740px]">
                     <div className={`${GRID} text-[10px] uppercase tracking-wide text-slate-500 mb-1 pb-2 border-b border-slate-800`}>
                       <span>League</span>
                       <span>Direction</span>
-                      <span className="text-center">Dyn</span>
-                      <span className="text-center">Rdft</span>
+                      <span className="text-center" title="Rank by lineup strength this season">Now</span>
+                      <span className="text-center" title="Rank by projected lineup strength next season, picks counted">Next</span>
+                      <span className="text-center" title="Rank by projected lineup strength the season after, picks counted">Yr 3</span>
                       <span className="text-center">Stnd</span>
                       <span className="text-center">MaxPF</span>
                       <span className="text-center">Playoff%</span>
@@ -337,11 +366,20 @@ export default function UserScoutHub({
                             {row.league.name}
                           </button>
                           <div className="min-w-0">
-                            <span className={`inline-flex max-w-full text-[10px] font-semibold px-2 py-0.5 rounded-full border truncate ${row.bucketColor}`}>{row.bucket}</span>
-                            <div className="mt-0.5 text-[10px] text-slate-500 truncate">{row.shortAction}</div>
+                            {row.direction ? (
+                              <>
+                                <DirectionBadge direction={row.direction} />
+                                <div className="mt-0.5 text-[10px] text-slate-500 truncate" title={row.direction.why.join("\n")}>{directionShort(row.direction)}</div>
+                              </>
+                            ) : (
+                              <span className="text-[10px] text-slate-600">…</span>
+                            )}
                           </div>
-                          <span className="text-center text-slate-300">{row.dynRank}<span className="text-slate-600">/{row.n}</span></span>
-                          <span className="text-center text-slate-300">{row.redRank}<span className="text-slate-600">/{row.n}</span></span>
+                          {[0, 1, 2].map((k) => (
+                            <span key={k} className="text-center text-slate-300">
+                              {row.direction ? <>{row.direction.years[k].rank}<span className="text-slate-600">/{row.n}</span></> : <span className="text-slate-600">—</span>}
+                            </span>
+                          ))}
                           <span className="text-center text-slate-300">{row.standRank}<span className="text-slate-600">/{row.n}</span></span>
                           <span className="text-center text-slate-300">{row.maxPfRank}<span className="text-slate-600">/{row.n}</span></span>
                           <div className="text-center">

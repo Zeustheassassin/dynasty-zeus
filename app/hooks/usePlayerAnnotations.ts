@@ -5,7 +5,7 @@ import { supabase } from "../../lib/supabaseclient";
 import { logger } from "../../lib/logger";
 import { getLocalStorageItem, setLocalStorageItem } from "@/lib/hooks/useLocalStorage";
 import { useDebouncedKeyedEffect } from "@/lib/hooks/useDebouncedKeyedEffect";
-import { addDays, TRADE_DISCARD_DAYS } from "@/lib/helpers/dispositions";
+import { addDays, DIRECTION_LANE_DAYS, TRADE_DISCARD_DAYS } from "@/lib/helpers/dispositions";
 import { lineupWeekKey } from "@/lib/helpers/lineupAvailability";
 import type {
   AssetDisposition,
@@ -38,6 +38,10 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
   );
   const [discardedTrades, setDiscardedTrades] = useState<LeagueExpiringBlocks>(() =>
     getLocalStorageItem<LeagueExpiringBlocks>("discardedFinderTrades_v1", {})
+  );
+  // The user's own call on a league's direction (kind DIRECTION_LANE): leagueId -> lane -> ISO expires_at.
+  const [directionLanes, setDirectionLanes] = useState<LeagueExpiringBlocks>(() =>
+    getLocalStorageItem<LeagueExpiringBlocks>("directionLanes_v1", {})
   );
   // The user's per-week Out/In calls for the Lineup Coach, in every league
   // (lineup_availability_overrides). See LineupAvailabilityOverrides in lib/types.ts.
@@ -189,6 +193,30 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
     );
   }, [setFinderTempBlock]);
 
+  // Sets the lane the user wants for a league for DIRECTION_LANE_DAYS (null: back to the app's own read). One lane
+  // per league: the league's earlier choice is removed first, then the new one saved.
+  const setDirectionLane = useCallback((leagueId: string, lane: string | null) => {
+    const sbUser = supabaseUserRef.current;
+    const until = lane ? addDays(DIRECTION_LANE_DAYS) : null;
+    setDirectionLanes((prev) => {
+      const updated = { ...prev, [leagueId]: lane && until ? { [lane]: until } : {} };
+      setLocalStorageItem("directionLanes_v1", updated);
+      return updated;
+    });
+    if (!sbUser) return;
+    supabase.from("finder_temp_blocks").delete()
+      .eq("user_id", sbUser.id).eq("league_id", leagueId).eq("kind", "DIRECTION_LANE")
+      .then(({ error }) => {
+        if (error) { log.error("direction lane clear failed", { err: error.message }); return; }
+        if (!lane || !until) return;
+        return supabase.from("finder_temp_blocks")
+          .upsert({ user_id: sbUser.id, league_id: leagueId, kind: "DIRECTION_LANE", block_key: lane, expires_at: until },
+                  { onConflict: "user_id,league_id,kind,block_key" })
+          .then(({ error: saveError }) => { if (saveError) log.error("direction lane save failed", { err: saveError.message }); });
+      })
+      .then(() => {}, (err: unknown) => log.error("direction lane save failed", { err: String(err) }));
+  }, []);
+
   // Sets (or clears, when value is null) the user's call on a player for one
   // NFL week. Only that week's entries are kept locally — older weeks no
   // longer apply to anything.
@@ -246,6 +274,9 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
     discardedTrades,
     setDiscardedTrades,
     discardFinderTrade,
+    directionLanes,
+    setDirectionLanes,
+    setDirectionLane,
     lineupAvailabilityOverrides,
     setLineupAvailabilityOverrides,
     setLineupAvailabilityOverride,

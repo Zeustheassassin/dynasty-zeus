@@ -8,8 +8,10 @@ import { RosterProvider } from "../../lib/RosterContext";
 import type { User as SupabaseUser } from "@supabase/auth-js";
 import type {
   SleeperPlayer, SleeperLeague, SleeperRoster,
-  RosterDirectionProfile, LeagueSimulation, DynamicPickValue,
+  RosterDirectionProfile, LeagueSimulation, DynamicPickValue, DirectionLaneChoices,
 } from "../../lib/types";
+import type { LeagueDirections } from "../../lib/helpers/direction/leagueDirection";
+import type { DirectionLane } from "../../lib/helpers/direction/teamDirection";
 
 interface AppProvidersProps {
   supabaseUser: SupabaseUser | null;
@@ -33,6 +35,13 @@ interface AppProvidersProps {
   selectedLeagueDirectionAdjusted: RosterDirectionProfile | null;
   selectedLeagueSimulation: LeagueSimulation | null;
   selectedLeagueDynamicPickValues: Record<string, DynamicPickValue>;
+  /** The rebuilt Direction for the selected league (every team), the user's own lane calls and their setter.
+   *  Optional: read-only spy mode has no lane calls. */
+  selectedLeagueDirections?: LeagueDirections | null;
+  directionLanes?: DirectionLaneChoices;
+  setDirectionLane?: (leagueId: string, lane: DirectionLane | null) => void;
+  /** The NFL week (0 outside the regular season) and season Direction is read for. */
+  directionClock: { week: number; season: number };
   myRoster: SleeperRoster | null;
   /** On-demand "what if" trade preview — re-runs the simulator with a hypothetical roster
    * swap applied. Optional so read-only views (e.g. UserScoutHub's spy mode, which never
@@ -48,6 +57,7 @@ interface AppProvidersProps {
 
 // Stable defaults so read-only spy mode doesn't hand ValuesProvider a new object every render.
 const NO_OVERRIDES: Record<string, number> = {};
+const NO_LANES: DirectionLaneChoices = {};
 const noop = () => {};
 
 export function AppProviders({
@@ -67,6 +77,10 @@ export function AppProviders({
   selectedLeagueDirectionAdjusted,
   selectedLeagueSimulation,
   selectedLeagueDynamicPickValues,
+  selectedLeagueDirections = null,
+  directionLanes = NO_LANES,
+  setDirectionLane = noop,
+  directionClock,
   myRoster,
   previewTradeSimulation = () => null,
   children,
@@ -87,6 +101,10 @@ export function AppProviders({
       selectedLeagueDirectionAdjusted={selectedLeagueDirectionAdjusted}
       selectedLeagueSimulation={selectedLeagueSimulation}
       selectedLeagueDynamicPickValues={selectedLeagueDynamicPickValues}
+      selectedLeagueDirections={selectedLeagueDirections}
+      directionLanes={directionLanes}
+      setDirectionLane={setDirectionLane}
+      directionClock={directionClock}
       previewTradeSimulation={previewTradeSimulation}
     >
     <RosterProvider myRoster={myRoster}>

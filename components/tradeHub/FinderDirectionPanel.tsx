@@ -1,6 +1,9 @@
 "use client";
 import type { RosterDirectionProfile, LeagueMateView } from "../../lib/types";
 import type { FinderStrategyOverride, FinderTierMode } from "./finderTypes";
+import { useLeague } from "../../lib/LeagueContext";
+import { useValues } from "../../lib/ValuesContext";
+import { DirectionCard } from "../shared/DirectionCard";
 
 interface FinderDirectionPanelProps {
   loadingCalcValues: boolean;
@@ -55,6 +58,10 @@ export function FinderDirectionPanel({
   finderTierMode,
   setFinderTierMode,
 }: FinderDirectionPanelProps) {
+  const { selectedLeague } = useLeague();
+  const { selectedLeagueDirections, setDirectionLane } = useValues();
+  const direction = finderDirectionProfile?.direction;
+  const leagueId = selectedLeague?.league_id;
   return (
     <>
       {loadingCalcValues ? (
@@ -77,7 +84,7 @@ export function FinderDirectionPanel({
           <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
             <div>
               <div className="flex items-center gap-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Direction Engine</div>
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Direction</div>
                 <button
                   type="button"
                   onClick={() => { setDirectionRefreshing(true); onRefreshDirection(); }}
@@ -97,32 +104,34 @@ export function FinderDirectionPanel({
                   {directionRefreshing || leagueUpdating ? "Updating…" : "Update league"}
                 </button>
               </div>
-              <div className="mt-1 text-sm text-slate-200">{finderDirectionProfile.summary}</div>
-              {(finderDirectionProfile.winNowSource === "model-ros" || finderDirectionProfile.winNowSource === "model-next") && (
-                <div className="mt-1 text-[11px] text-slate-500">
-                  Redraft rank from the model: {finderDirectionProfile.winNowSource === "model-ros" ? "rest-of-season points" : "next season's points"} above a replacement starter in this league.
-                </div>
-              )}
+              {!direction && <div className="mt-1 text-sm text-slate-200">{finderDirectionProfile.summary}</div>}
             </div>
-            <div className="flex flex-col items-end gap-1 self-start">
-              <span className={`inline-flex text-[10px] font-semibold px-2 py-1 rounded-full border ${finderDirectionProfile.bucketColor}`}>
-                {finderDirectionProfile.bucket}
-              </span>
-              {finderDirectionProfile.rawBucket &&
-               finderDirectionProfile.rawBucket !== finderDirectionProfile.bucket && (
-                <span className="text-[9px] text-slate-500 whitespace-nowrap">
-                  base: {finderDirectionProfile.rawBucket} → age + sim adjusted
+            {!direction && (
+              <div className="flex flex-col items-end gap-1 self-start">
+                <span className={`inline-flex text-[10px] font-semibold px-2 py-1 rounded-full border ${finderDirectionProfile.bucketColor}`}>
+                  {finderDirectionProfile.bucket}
                 </span>
-              )}
+              </div>
+            )}
+          </div>
+          {direction ? (
+            <div className="mt-2">
+              <DirectionCard
+                direction={direction}
+                source={selectedLeagueDirections?.source}
+                title="Your team"
+                onChooseLane={leagueId ? (lane) => setDirectionLane(leagueId, lane) : undefined}
+              />
             </div>
-          </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {finderDirectionProfile.actions.map((action: string) => (
-              <span key={action} className="rounded-full border border-blue-800 bg-blue-950/40 px-3 py-1 text-[11px] text-blue-200">
-                {action}
-              </span>
-            ))}
-          </div>
+          ) : (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {finderDirectionProfile.actions.map((action: string) => (
+                <span key={action} className="rounded-full border border-blue-800 bg-blue-950/40 px-3 py-1 text-[11px] text-blue-200">
+                  {action}
+                </span>
+              ))}
+            </div>
+          )}
           {selectedLeagueMateProfilesView.length > 0 && (
             <div className="mt-3">
               <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Best Partner Targets</div>

@@ -17,6 +17,8 @@ import { MY_DISPOSITIONS, pickDispositionKey } from "../../lib/helpers/dispositi
 import { DispositionPicker } from "../shared/DispositionPicker";
 import { ContractChips } from "../contracts/ContractSituation";
 import { ShareLinkButton } from "../shared/ShareLinkButton";
+import { DirectionBadge } from "../shared/DirectionCard";
+import { directionShort } from "../../lib/helpers/direction/teamDirection";
 import { buildConsensusOrder, reconcilePersonalOrdering } from "../../lib/helpers/personalRankings";
 import type { SleeperLeague, SleeperUser, SleeperTradedPick, SleeperPlayer, AssetDisposition, LeagueAssetDispositions } from "../../lib/types";
 
@@ -183,19 +185,25 @@ function RostersTab({
               <div className="border-b border-slate-800 pb-2 mb-2 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-[11px] uppercase tracking-wide text-slate-500">Roster Direction</div>
-                  <div className="mt-0.5 text-xs text-slate-200">{dir.summary}</div>
+                  <div className="mt-0.5 text-xs text-slate-200">{dir.direction?.headline ?? dir.summary}</div>
                 </div>
-                <div className="text-[11px] text-slate-400 whitespace-nowrap">
-                  <span className="font-semibold text-emerald-400">{dir.bucket}</span>
-                  {dir.rawBucket && dir.rawBucket !== dir.bucket && (
-                    <span className="ml-1 text-slate-500">({dir.rawBucket} by assets)</span>
-                  )}
-                </div>
+                {dir.direction ? (
+                  <div className="flex shrink-0 flex-col items-end gap-0.5">
+                    <DirectionBadge direction={dir.direction} />
+                    <span className="text-[11px] text-slate-400 whitespace-nowrap">{directionShort(dir.direction)}</span>
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-slate-400 whitespace-nowrap">
+                    <span className="font-semibold text-emerald-400">{dir.bucket}</span>
+                  </div>
+                )}
               </div>
               <div className="grid grid-cols-3 sm:grid-cols-6 gap-x-3 gap-y-1">
                 {[
-                  { label: "Dynasty", value: ordinal(dir.dynRank) },
-                  { label: "Redraft", value: ordinal(dir.redRank) },
+                  ...(dir.direction
+                    ? dir.direction.years.map((y) => ({ label: `${y.season} lineup`, value: ordinal(y.rank) }))
+                    : [{ label: "Dynasty", value: ordinal(dir.dynRank) }, { label: "Redraft", value: ordinal(dir.redRank) }]),
+                  { label: "Market value", value: ordinal(dir.dynRank) },
                   { label: "Standings", value: ordinal(dir.standRank) },
                   { label: "Max PF", value: ordinal(dir.maxPfRank) },
                   { label: "Core Age", value: dir.coreAge || "-" },

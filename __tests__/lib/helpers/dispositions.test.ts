@@ -9,7 +9,26 @@ import {
   TRADE_DISCARD_DAYS,
   addDays,
   isBlockActive,
+  activeDirectionLane,
+  DIRECTION_LANE_DAYS,
 } from "@/lib/helpers/dispositions";
+
+describe("activeDirectionLane (the user's own call on a league's direction)", () => {
+  it("returns the lane while it holds", () => {
+    const until = addDays(DIRECTION_LANE_DAYS);
+    expect(activeDirectionLane({ sell: until })).toEqual({ lane: "sell", until });
+  });
+  it("null when nothing is set, the call has run out, or the key isn't a lane", () => {
+    expect(activeDirectionLane(undefined)).toBeNull();
+    expect(activeDirectionLane({})).toBeNull();
+    expect(activeDirectionLane({ push: new Date(Date.now() - 1000).toISOString() })).toBeNull();
+    expect(activeDirectionLane({ tank: addDays(5) })).toBeNull();
+  });
+  it("with two saved, the one that holds longest wins", () => {
+    const later = addDays(20);
+    expect(activeDirectionLane({ push: addDays(3), build: later })).toEqual({ lane: "build", until: later });
+  });
+});
 
 describe("normalizeDisposition", () => {
   it("collapses the legacy WANT_TO_TRADE value onto SHOPPING", () => {

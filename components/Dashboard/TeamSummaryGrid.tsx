@@ -3,9 +3,10 @@ import { useMemo } from "react";
 import type { SleeperRoster, LeagueOverviewEntry, CommittedSimsByLeague, CachedSimRow, LeagueMgmtData } from "../../lib/types";
 import { useDashboardPlayoffOdds, type LeagueRosterKey } from "../../hooks/useDashboardPlayoffOdds";
 import { MultiPointSparkline } from "../charts/MultiPointSparkline";
-import { usePlayers } from "../../lib/PlayersContext";
-import { useValues } from "../../lib/ValuesContext";
-import { getCrossLeagueDirections, DIRECTION_BUCKET_ORDER, getCommitmentNameColor, getFuturePaidBadge } from "../../lib/helpers";
+import { getCommitmentNameColor, getFuturePaidBadge } from "../../lib/helpers";
+import { useMyLeagueDirections } from "../../hooks/useLeagueDirections";
+import { DIRECTION_LABELS, directionColor, directionShort } from "../../lib/helpers/direction/teamDirection";
+import { DirectionBadge } from "../shared/DirectionCard";
 import { sortByPlayoffOdds } from "./teamSummaryHelpers";
 import { CardButton } from "../ui/Card";
 import Badge from "../ui/Badge";
@@ -32,16 +33,10 @@ interface TeamSummaryGridProps {
 // record from the already-loaded roster (allLeagueData, read off the League
 // Overview's roster fetch) plus a playoff-odds trend sparkline sourced
 // from Phase F's league_simulation_history table. No new per-league fetch
-// beyond the batched odds-history read. Also shows each league's strategic
-// direction bucket (same Elite/True Contender/.../Hopeless vocabulary as
-// Team Tools) via getCrossLeagueDirections, once leagueOverviewData loads.
+// beyond the batched odds-history read. Also shows each league's Direction
+// (the rebuilt read, Finder rework stage 20: useMyLeagueDirections) and the
+// lane it puts the team in, once leagueOverviewData and the model's saves load.
 export default function TeamSummaryGrid({ entries, loading, onSelectLeague, leagueOverviewData, committedSimsByLeague, leagueSimCache, leagueMgmtData }: TeamSummaryGridProps) {
-  const players = usePlayers();
-  // Same value source OverviewTab/LeagueMatesTab/UserScoutHub use (selected
-  // league's scoring-adjusted values) — using unadjusted values here made
-  // this tally's bucket counts disagree with Overview's for borderline teams.
-  const { pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues } = useValues();
-
   const oddsKeys = useMemo(() => {
     const keys: LeagueRosterKey[] = [];
     entries.forEach((e) => {
@@ -58,27 +53,6 @@ export default function TeamSummaryGrid({ entries, loading, onSelectLeague, leag
     });
     return map;
   }, [entries]);
-
-  // Feed each league's latest known playoff odds into the same
-  // getAdjustedDirectionBucket step OverviewTab/LeagueMatesTab/UserScoutHub
-  // all apply — otherwise this tally shows the RAW pre-adjustment bucket,
-  // which can disagree with the "real" bucket shown everywhere else for the
-  // same team (see getCrossLeagueDirections' header comment). Source must
-  // match OverviewTab's precedence (live "Run All Sims" commit, then the
-  // Supabase sim cache) — the weekly league_simulation_history cron table
-  // used for the sparkline below lags behind or is missing for some leagues,
-  // which previously made this tally's bucket counts disagree with Overview's.
-  const playoffOddsByLeague = useMemo(() => {
-    const map: Record<string, number> = {};
-    Object.entries(myRosterIdByLeague).forEach(([leagueId, rosterId]) => {
-      const committedRow = committedSimsByLeague[leagueId]?.[rosterId];
-      const cachedSimRow = leagueSimCache[leagueId]?.[rosterId];
-      if (committedRow || cachedSimRow) {
-        map[leagueId] = committedRow?.playoffOdds ?? cachedSimRow?.playoff_odds ?? 0;
-      }
-    });
-    return map;
-  }, [myRosterIdByLeague, committedSimsByLeague, leagueSimCache]);
 
   // The card's own displayed "X% playoff / Y% title odds" line used to read
   // straight from the weekly league_simulation_history cron snapshot — a
@@ -104,21 +78,16 @@ export default function TeamSummaryGrid({ entries, loading, onSelectLeague, leag
     return map;
   }, [myRosterIdByLeague, committedSimsByLeague, leagueSimCache]);
 
-  const directions = useMemo(
-    () => getCrossLeagueDirections({
-      leagueOverviewData, myRosterIdByLeague, players, pickFcValues,
-      redraftValues: leagueAdjustedRedraftValues, dynastyValues: leagueAdjustedFcValues, playoffOddsByLeague,
-    }),
-    [leagueOverviewData, myRosterIdByLeague, players, pickFcValues, leagueAdjustedRedraftValues, leagueAdjustedFcValues, playoffOddsByLeague]
-  );
+  // The same read League Overview shows (same saved sims, same values), so the two can't disagree.
+  const { byLeague: directions } = useMyLeagueDirections({ leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache });
 
   const directionTally = useMemo(() => {
     const counts: Partial<Record<string, number>> = {};
     Object.values(directions).forEach((d) => {
-      counts[d.bucket] = (counts[d.bucket] ?? 0) + 1;
+      counts[d.label] = (counts[d.label] ?? 0) + 1;
     });
-    return DIRECTION_BUCKET_ORDER
-      .map((bucket) => ({ bucket, count: counts[bucket] ?? 0 }))
+    return DIRECTION_LABELS
+      .map((label) => ({ label, count: counts[label] ?? 0 }))
       .filter((row) => row.count > 0);
   }, [directions]);
 
@@ -126,16 +95,29 @@ export default function TeamSummaryGrid({ entries, loading, onSelectLeague, leag
   // a hodgepodge, effectively alphabetical-ish) — mirrors the same live-commit-then-sim-cache-
   // then-cron precedence the card itself displays below, so the ordering always matches the
   // number shown.
+  // The odds a tile shows: the reading Direction used for the league (the newer of the user's saved run and the
+  // shared weekly history), so the label and the numbers under it can't come from different runs; before Direction
+  // is in, the saved run, then the history's last week.
+  const latestOdds = useMemo(() => {
+    const map: Record<string, { playoffOdds: number; titleOdds: number }> = {};
+    entries.forEach((entry) => {
+      if (!entry.leagueId) return;
+      const d = directions[entry.leagueId];
+      const history = historyByLeague[entry.leagueId];
+      const cronLatest = history && history.length > 0 ? history[history.length - 1] : null;
+      const latest = d && d.playoffOdds != null && d.years[0].titleSource === "sim"
+        ? { playoffOdds: d.playoffOdds, titleOdds: d.years[0].title }
+        : latestSimByLeague[entry.leagueId] ?? cronLatest;
+      if (latest) map[entry.leagueId] = { playoffOdds: latest.playoffOdds, titleOdds: latest.titleOdds };
+    });
+    return map;
+  }, [entries, directions, historyByLeague, latestSimByLeague]);
+
   const sortedEntries = useMemo(() => {
     return sortByPlayoffOdds(
-      entries.map((entry) => {
-        const history = entry.leagueId ? historyByLeague[entry.leagueId] : undefined;
-        const cronLatest = history && history.length > 0 ? history[history.length - 1] : null;
-        const latest = (entry.leagueId ? latestSimByLeague[entry.leagueId] : undefined) ?? cronLatest;
-        return { entry, playoffOdds: latest?.playoffOdds };
-      })
+      entries.map((entry) => ({ entry, playoffOdds: entry.leagueId ? latestOdds[entry.leagueId]?.playoffOdds : undefined }))
     );
-  }, [entries, historyByLeague, latestSimByLeague]);
+  }, [entries, latestOdds]);
 
   if (loading && entries.length === 0) {
     return (
@@ -157,23 +139,19 @@ export default function TeamSummaryGrid({ entries, loading, onSelectLeague, leag
     <div className="space-y-3">
       {directionTally.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {directionTally.map(({ bucket, count }) => {
-            const bucketColor = Object.values(directions).find((d) => d.bucket === bucket)?.bucketColor ?? "text-gray-300 bg-gray-800 border-gray-600";
-            return (
-              <Badge key={bucket} className={`gap-1.5 py-1 ${bucketColor}`}>
-                {bucket}
-                <span className="opacity-80">×{count}</span>
-              </Badge>
-            );
-          })}
+          {directionTally.map(({ label, count }) => (
+            <Badge key={label} className={`gap-1.5 py-1 ${directionColor(label)}`}>
+              {label}
+              <span className="opacity-80">×{count}</span>
+            </Badge>
+          ))}
         </div>
       )}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {sortedEntries.map((entry, idx) => {
           const history = entry.leagueId ? historyByLeague[entry.leagueId] : undefined;
-          const cronLatest = history && history.length > 0 ? history[history.length - 1] : null;
-          const latest = (entry.leagueId ? latestSimByLeague[entry.leagueId] : undefined) ?? cronLatest;
+          const latest = entry.leagueId ? latestOdds[entry.leagueId] : undefined;
           const settings = entry.roster?.settings;
           const direction = entry.leagueId ? directions[entry.leagueId] : undefined;
           const mgmtRow = entry.leagueId ? leagueMgmtData[entry.leagueId] : undefined;
@@ -189,13 +167,12 @@ export default function TeamSummaryGrid({ entries, loading, onSelectLeague, leag
             >
               <div className="flex items-start justify-between gap-2">
                 <div className={`truncate text-sm font-semibold ${nameColor || "text-white"}`}>{entry.leagueName ?? "League"}</div>
-                {direction && (
-                  <Badge className={`text-[10px] ${direction.bucketColor}`}>{direction.bucket}</Badge>
-                )}
+                {direction && <DirectionBadge direction={direction} className="shrink-0" />}
               </div>
               <div className="mt-2 flex items-center justify-between">
-                <span className="font-mono text-sm text-slate-300">
-                  {settings ? `${settings.wins}-${settings.losses}${settings.ties > 0 ? `-${settings.ties}` : ""}` : "—"}
+                <span className="min-w-0 truncate text-sm text-slate-300">
+                  <span className="font-mono">{settings ? `${settings.wins}-${settings.losses}${settings.ties > 0 ? `-${settings.ties}` : ""}` : "—"}</span>
+                  {direction && <span className="ml-2 text-xs text-slate-400">{directionShort(direction)}</span>}
                 </span>
                 {history && history.length >= 2 && (
                   <MultiPointSparkline values={history.map((h) => h.playoffOdds)} higherIsBetter />

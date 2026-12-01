@@ -62,6 +62,22 @@ export const TRADE_DISCARD_DAYS = 14;
 export const addDays = (days: number): string =>
   new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
 
+/** How long the user's own call on a league's direction holds (the user's D9 answer: 30 days). */
+export const DIRECTION_LANE_DAYS = 30;
+const DIRECTION_LANES = ["push", "retool", "build", "sell"] as const;
+
+/** The lane the user set for a league, while it holds (null = the app's own read stands). */
+export const activeDirectionLane = (
+  choices: Record<string, string> | undefined
+): { lane: (typeof DIRECTION_LANES)[number]; until: string } | null => {
+  let best: { lane: (typeof DIRECTION_LANES)[number]; until: string } | null = null;
+  for (const lane of DIRECTION_LANES) {
+    const until = choices?.[lane];
+    if (until && Date.parse(until) > Date.now() && (!best || Date.parse(until) > Date.parse(best.until))) best = { lane, until };
+  }
+  return best;
+};
+
 /** True if an expiry timestamp exists and hasn't passed yet. Undefined/missing = not blocked. */
 export const isBlockActive = (expiresAt: string | undefined): boolean =>
   !!expiresAt && Date.parse(expiresAt) > Date.now();

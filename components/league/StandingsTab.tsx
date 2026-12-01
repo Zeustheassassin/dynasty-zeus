@@ -7,6 +7,8 @@
 import { useMemo } from "react";
 import { useLeague } from "../../lib/LeagueContext";
 import { useMyRoster } from "../../lib/RosterContext";
+import { useValues } from "../../lib/ValuesContext";
+import { DirectionBadge } from "../shared/DirectionCard";
 import { getDynastyTier, type DynastyTier } from "../../lib/helpers/direction/bucket";
 import { orderStandingsForDisplay } from "../../lib/helpers/standings";
 import { CHART_STATUS, CHART_DIVERGING } from "../../lib/chartTheme";
@@ -44,6 +46,7 @@ const TIER_LABEL: Record<DynastyTier, string> = {
 export default function StandingsTab({ standings, selectedLeagueMateProfilesView = [] }: StandingsTabProps) {
   const { selectedLeague, rosters, users } = useLeague();
   const { myRoster: roster } = useMyRoster();
+  const { selectedLeagueDirections } = useValues();
 
   const profileByRosterId = useMemo(
     () => new Map(selectedLeagueMateProfilesView.map((v) => [v.rosterId, v])),
@@ -91,6 +94,7 @@ export default function StandingsTab({ standings, selectedLeagueMateProfilesView
         const efficiency = team.max_pf > 0 ? Math.round((team.fpts / team.max_pf) * 100) : null;
         const profile = profileByRosterId.get(team.roster_id)?.directionProfile;
         const tier = profile ? getDynastyTier(profile.dynRank, rosters.length) : null;
+        const direction = selectedLeagueDirections?.teams.get(Number(team.roster_id));
         return (
           <div key={team.roster_id}>
             <div
@@ -104,7 +108,9 @@ export default function StandingsTab({ standings, selectedLeagueMateProfilesView
                   {index + 1}.{" "}
                   <span>{users[team.owner_id] || "Team"}</span>
                 </span>
-                {profile && (
+                {direction ? (
+                  <DirectionBadge direction={direction} className="shrink-0" />
+                ) : profile && (
                   <span
                     className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border shrink-0 ${profile.bucketColor}`}
                     title={profile.summary}

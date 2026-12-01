@@ -1,8 +1,6 @@
 "use client";
 import React from "react";
 import {
-  getBucketColor,
-  getAdjustedDirectionBucket,
   getRosterDirectionProfile,
   getCommitmentNameColor,
   isFuturePaid,
@@ -13,6 +11,9 @@ import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { useValues } from "../../lib/ValuesContext";
 import { refreshAllLeagueRosters, getMyOneOhOneOdds } from "./overviewTabHelpers";
+import { useMyLeagueDirections } from "../../hooks/useLeagueDirections";
+import { DIRECTION_ORDER, directionShort } from "../../lib/helpers/direction/teamDirection";
+import { DirectionBadge } from "../shared/DirectionCard";
 import type {
   SleeperLeague,
   SleeperUser,
@@ -154,19 +155,20 @@ function OverviewTab({
     return () => clearTimeout(t);
   }, [leagues, selectedLeague, loadRoster, loadLeagueOverview, lastRefreshedAt]);
 
+  // The rebuilt Direction for the user's team in every league (Finder rework stage 20), from the same saved sims
+  // the Playoff% column shows.
+  const myRosterIdByLeague = React.useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const league of leagues) {
+      const rosterId = leagueOverviewData[league.league_id]?.rosters.find((r) => r.owner_id === user?.user_id)?.roster_id;
+      if (rosterId != null) map[league.league_id] = Number(rosterId);
+    }
+    return map;
+  }, [leagues, leagueOverviewData, user?.user_id]);
+  const { byLeague: directions } = useMyLeagueDirections({ leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache });
+
   const leagueRows = React.useMemo(() => {
-    const bucketOrder: Record<string, number> = {
-      Elite: 0,
-      "True Contender": 1,
-      "Almost There": 2,
-      "Fading Contender": 3,
-      "Window Closing": 4,
-      Purgatory: 5,
-      Rebuilder: 6,
-      Stranded: 7,
-      "Fading Out": 8,
-      Hopeless: 9,
-    };
+    const orderOf = (row: { direction: (typeof directions)[string] | null }) => (row.direction ? DIRECTION_ORDER[row.direction.label] : 999);
     return leagues.map((league) => {
     const entry = leagueOverviewData[league.league_id];
     if (!entry) return null;
@@ -197,8 +199,6 @@ function OverviewTab({
     const simAge = cachedSimRow?.computed_at
       ? Math.round((mountedAt - new Date(cachedSimRow.computed_at).getTime()) / (1000 * 60 * 60))
       : null;
-    const adjBucket = getAdjustedDirectionBucket(profile.bucket, profile, playoffOdds, hasCachedSim);
-    const adjColor = getBucketColor(adjBucket);
 
     // entry.picks already only spans the next undrafted seasons (this league's
     // draft-complete seasons are pre-filtered out), so the earliest season present
@@ -233,9 +233,7 @@ function OverviewTab({
       league,
       ...profile,
       record,
-      bucket: adjBucket,
-      bucketColor: adjColor,
-      rawBucket: profile.bucket,
+      direction: directions[league.league_id] ?? null,
       playoffOdds,
       hasCachedSim,
       simAge,
@@ -255,7 +253,7 @@ function OverviewTab({
       if (sortConfig.key === "league") {
         cmp = a.league.name.localeCompare(b.league.name);
       } else if (sortConfig.key === "direction") {
-        cmp = (bucketOrder[a.bucket] ?? 999) - (bucketOrder[b.bucket] ?? 999);
+        cmp = orderOf(a) - orderOf(b);
       } else if (sortConfig.key === "oneOhOne") {
         cmp = (a.oneOhOneOdds ?? -1) - (b.oneOhOneOdds ?? -1);
       } else {
@@ -264,13 +262,13 @@ function OverviewTab({
       if (cmp !== 0) return cmp * dirMul;
       return a.league.name.localeCompare(b.league.name);
     }
-    const bucketDiff = (bucketOrder[a.bucket] ?? 999) - (bucketOrder[b.bucket] ?? 999);
+    const bucketDiff = orderOf(a) - orderOf(b);
     if (bucketDiff !== 0) return bucketDiff;
     if (b.playoffOdds !== a.playoffOdds) return b.playoffOdds - a.playoffOdds;
     if (a.dynRank !== b.dynRank) return a.dynRank - b.dynRank;
     return a.league.name.localeCompare(b.league.name);
   });
-  }, [leagues, leagueOverviewData, user, calcFcValues, redraftValues, pickFcValues, players, committedSimsByLeague, leagueSimCache, mountedAt, leagueMgmtData, sortConfig]);
+  }, [leagues, leagueOverviewData, user, calcFcValues, redraftValues, pickFcValues, players, committedSimsByLeague, leagueSimCache, mountedAt, leagueMgmtData, sortConfig, directions]);
 
   // T/F/S flags shown per league. Every row reserves room for the most any league shows, so the
   // dots stay in one column.
@@ -281,7 +279,7 @@ function OverviewTab({
   if (loadingLeagueOverview && !leagueOverviewLoaded) return <p className="text-sm text-blue-400">Loading league data…</p>;
   if (!leagues.length) return <p className="text-sm text-slate-500">No leagues found.</p>;
 
-  const GRID = "grid grid-cols-[minmax(180px,1.4fr)_52px_minmax(170px,1.1fr)_56px_56px_56px_56px_64px_56px_72px_56px_48px_48px_48px] gap-2 items-center px-1";
+  const GRID = "grid grid-cols-[minmax(180px,1.4fr)_52px_minmax(170px,1.1fr)_48px_48px_48px_56px_56px_64px_56px_72px_56px_48px_48px_48px] gap-2 items-center px-1";
 
   return (
     <div className="space-y-3">
@@ -346,7 +344,7 @@ function OverviewTab({
       </div>
 
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 overflow-x-auto">
-        <div className="min-w-[1110px]">
+        <div className="min-w-[1150px]">
           <div className={`${GRID} text-[10px] uppercase tracking-wide text-slate-500 mb-1 pb-2 border-b border-slate-800`}>
             <button
               type="button"
@@ -363,8 +361,9 @@ function OverviewTab({
             >
               Direction{sortConfig?.key === "direction" && <span>{sortConfig.dir === "asc" ? "▲" : "▼"}</span>}
             </button>
-            <span className="text-center">Dyn</span>
-            <span className="text-center">Rdft</span>
+            <span className="text-center" title="Rank by lineup strength this season (the model's rest-of-season points, best lineup)">Now</span>
+            <span className="text-center" title="Rank by projected lineup strength next season, picks counted">Next</span>
+            <span className="text-center" title="Rank by projected lineup strength the season after, picks counted">Yr 3</span>
             <span className="text-center">Stnd</span>
             <span className="text-center">MaxPF</span>
             <button
@@ -477,11 +476,20 @@ function OverviewTab({
                   {row.record.wins}-{row.record.losses}{row.record.ties > 0 ? `-${row.record.ties}` : ""}
                 </span>
                 <div className="min-w-0">
-                  <span className={`inline-flex max-w-full text-[10px] font-semibold px-2 py-0.5 rounded-full border truncate ${row.bucketColor}`}>{row.bucket}</span>
-                  <div className="mt-0.5 text-[10px] text-slate-500 truncate">{row.shortAction}</div>
+                  {row.direction ? (
+                    <>
+                      <DirectionBadge direction={row.direction} />
+                      <div className="mt-0.5 text-[10px] text-slate-500 truncate" title={row.direction.why.join("\n")}>{directionShort(row.direction)}</div>
+                    </>
+                  ) : (
+                    <span className="text-[10px] text-slate-600">…</span>
+                  )}
                 </div>
-                <span className="text-center text-slate-300">{row.dynRank}<span className="text-slate-600">/{row.n}</span></span>
-                <span className="text-center text-slate-300">{row.redRank}<span className="text-slate-600">/{row.n}</span></span>
+                {[0, 1, 2].map((k) => (
+                  <span key={k} className="text-center text-slate-300">
+                    {row.direction ? <>{row.direction.years[k].rank}<span className="text-slate-600">/{row.n}</span></> : <span className="text-slate-600">—</span>}
+                  </span>
+                ))}
                 <span className="text-center text-slate-300">{row.standRank}<span className="text-slate-600">/{row.n}</span></span>
                 <span className="text-center text-slate-300">{row.maxPfRank}<span className="text-slate-600">/{row.n}</span></span>
                 <div className="text-center">

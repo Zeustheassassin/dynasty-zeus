@@ -197,6 +197,14 @@ export function useSpyState({
 
   // Multi-league sims (Run All Sims) — target's playoff% per league, in memory only.
   const [spyPlayoffByLeague, setSpyPlayoffByLeague] = useState<Record<string, number>>({});
+  // Every team's odds in each league simulated so far (Direction reads the whole league, not one team).
+  const [spyOddsByLeague, setSpyOddsByLeague] = useState<Record<string, Record<number, { playoff: number; title: number }>>>({});
+  const keepLeagueOdds = useCallback((leagueId: string, sim: LeagueSimulation | null) => {
+    if (!sim) return;
+    const odds: Record<number, { playoff: number; title: number }> = {};
+    for (const row of sim.rows) odds[Number(row.rosterId)] = { playoff: Number(row.playoffOdds) || 0, title: Number(row.titleOdds) || 0 };
+    setSpyOddsByLeague((prev) => ({ ...prev, [leagueId]: odds }));
+  }, []);
   const [simProgress, setSimProgress] = useState<{ done: number; total: number } | null>(null);
   const [simRunning, setSimRunning] = useState(false);
 
@@ -240,6 +248,7 @@ export function useSpyState({
     setSelectedSpyLeague(null);
     setSpyLeagueBundle(null);
     setSpyPlayoffByLeague({});
+    setSpyOddsByLeague({});
     setSimProgress(null);
     try {
       const resolved = await sleeperApi.getUserByUsername(name);
@@ -389,12 +398,13 @@ export function useSpyState({
       const myRosterId = core.myRoster?.roster_id;
       const odds = myRosterId != null ? bundle.selectedLeagueSimulation?.rowByRosterId.get(Number(myRosterId))?.playoffOdds : undefined;
       if (odds != null) setSpyPlayoffByLeague((prev) => ({ ...prev, [league.league_id]: odds }));
+      keepLeagueOdds(league.league_id, bundle.selectedLeagueSimulation);
     } catch (err) {
       log.error("selectSpyLeague failed", { err: String(err) });
     } finally {
       setLoadingLeague(false);
     }
-  }, [targetUser, players, buildBundle]);
+  }, [targetUser, players, buildBundle, keepLeagueOdds]);
 
   const clearSelectedLeague = useCallback(() => {
     setSelectedSpyLeague(null);
@@ -420,6 +430,7 @@ export function useSpyState({
             const bundle = buildBundle(league, core, calcFcValues);
             const odds = bundle.selectedLeagueSimulation?.rowByRosterId.get(Number(core.myRoster.roster_id))?.playoffOdds;
             if (odds != null) setSpyPlayoffByLeague((prev) => ({ ...prev, [league.league_id]: odds }));
+            keepLeagueOdds(league.league_id, bundle.selectedLeagueSimulation);
           }
         } catch (err) {
           log.warn("run-all sim league failed", { league: league.league_id, err: String(err) });
@@ -429,7 +440,7 @@ export function useSpyState({
     } finally {
       setSimRunning(false);
     }
-  }, [targetUser, targetLeagues, simRunning, players, buildBundle]);
+  }, [targetUser, targetLeagues, simRunning, players, buildBundle, keepLeagueOdds]);
 
   const reset = useCallback(() => {
     lookupSeq.current++; // invalidate any lookup still in flight
@@ -440,6 +451,7 @@ export function useSpyState({
     setSelectedSpyLeague(null);
     setSpyLeagueBundle(null);
     setSpyPlayoffByLeague({});
+    setSpyOddsByLeague({});
     setSimProgress(null);
   }, []);
 
@@ -452,7 +464,7 @@ export function useSpyState({
     pickFcValues, redraftValues,
     // overview
     leagueOverviewData, loadingLeagueOverview, leagueOverviewLoaded, loadLeagueOverview,
-    spyPlayoffByLeague, simProgress, simRunning, runAllSpySims,
+    spyPlayoffByLeague, spyOddsByLeague, simProgress, simRunning, runAllSpySims,
     // drill-down
     selectedSpyLeague, selectSpyLeague, clearSelectedLeague, loadingLeague, spyLeagueBundle,
   };
