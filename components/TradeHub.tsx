@@ -219,6 +219,7 @@ function TradeHub({
         {/* ── Trade Calculator ── */}
         {tradeHubSection === "CALCULATOR" && (
           <TradeCalculator
+            fcTrendData={fcTrendData}
             calcOpponentRosterId={calcOpponentRosterId}
             setCalcOpponentRosterId={setCalcOpponentRosterId}
             calcGive={calcGive}

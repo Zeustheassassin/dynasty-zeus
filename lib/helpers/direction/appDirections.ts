@@ -9,15 +9,24 @@
 import type { CachedSimRow, LeagueSimulation, SimRow, SleeperPlayer } from "../../types";
 import type { ModelValueModel } from "../../projections/modelValue";
 import type { NextSeasonRow, RosRow } from "../../projections/outlook";
+import type { ModelPosition } from "../../projections/playerLayer";
+import type { RookieModel } from "../../projections/rookieModel";
 import { modelLineupSlots } from "../../projections/teamOutlook";
+import { nextWinNowLines, replacementLevels } from "../../projections/winNow";
 import modelValueJson from "../../projections/models/modelValue.json";
+import rookiesJson from "../../projections/models/rookies.json";
+import { VALUE_ENGINE_MODEL } from "../valueEngine/model";
+import { leagueSlotCurve, type SlotCurvePoint } from "../valueEngine/slotCurve";
 import { getStoredPickValue } from "../picks";
 import { DEFAULT_SCORING } from "../scoring";
-import { LAST_LINEUP_WEEK, marketHorizons, modelHorizons } from "./horizons";
-import { buildLeagueDirections, type LeagueDirections } from "./leagueDirection";
+import { LAST_LINEUP_WEEK, marketHorizons, modelHorizons, type Horizons } from "./horizons";
+import { buildLeagueDirections, DIRECTION_MODEL, type LeagueDirections } from "./leagueDirection";
 import type { DirectionPick } from "./pickSlots";
 
-const MODEL_VALUE = modelValueJson as unknown as ModelValueModel;
+export const MODEL_VALUE = modelValueJson as unknown as ModelValueModel;
+/** Market value from which a rostered player with no next-season line gets the stand-in's later seasons. */
+export const STAND_IN_FLOOR = 500;
+const ROOKIE_MODEL = rookiesJson as unknown as RookieModel;
 
 /** The model's two saves as the app reads them (hooks/useOutlook.ts useModelOutlook). */
 export interface DirectionOutlook {
@@ -100,26 +109,79 @@ export interface AppDirectionInput {
   recentTrades?: ReadonlyMap<number, { picksIn: number; picksOut: number }> | null;
 }
 
+/** The league's scoring, with Sleeper's defaults under anything it leaves out. */
+export const appScoring = (league: AppDirectionInput["league"]): Record<string, number> => league.scoring_settings ?? DEFAULT_SCORING;
+
+/** The three-season player lines a league is read on: the model's saves, or the market stand-in when none can be read. */
+export function appHorizons(input: Pick<AppDirectionInput, "league" | "rosters" | "players" | "outlook" | "week" | "season" | "dynastyValue" | "redraftValues">): Horizons {
+  const inSeason = input.week >= 1 && input.week <= LAST_LINEUP_WEEK;
+  const outlook = input.outlook;
+  const horizons = outlook && outlook.next.length > 0
+    ? modelHorizons({ ros: inSeason ? outlook.ros : [], next: outlook.next, nextSeason: (outlook.nextFiledSeason ?? input.season) + 1, scoring: appScoring(input.league), model: MODEL_VALUE })
+    : null;
+  const rostered = input.rosters.flatMap((r) => [...(r.players ?? [])]);
+  const standIn = (playerIds: Iterable<string>, mode: "ros" | "next") => marketHorizons({
+    playerIds, positionOf: (id) => input.players[id]?.position, ageOf: (id) => input.players[id]?.age,
+    redraft: input.redraftValues, dynasty: input.dynastyValue, season: input.season, mode,
+  });
+  if (!horizons) return standIn(rostered, inSeason ? "ros" : "next");
+  // The model has no next-season line for a player with no season to project from (most often one lost to injury):
+  // no line is not no value. A rostered player the market still prices keeps the stand-in's later seasons, and
+  // whatever the model has for the rest of this one.
+  const missing = rostered.filter((id) => {
+    const h = horizons.byId.get(id);
+    const later = horizons.mode === "ros" ? (h?.w[1] ?? 0) + (h?.w[2] ?? 0) : (h?.w[0] ?? 0) + (h?.w[1] ?? 0) + (h?.w[2] ?? 0);
+    return !(later > 0) && input.dynastyValue(id) >= STAND_IN_FLOOR;
+  });
+  if (missing.length > 0) {
+    const filled = standIn(missing, horizons.mode);
+    horizons.standIn = new Set<string>();
+    for (const [id, s] of filled.byId) {
+      const h = horizons.byId.get(id);
+      horizons.byId.set(id, { pos: s.pos, w: horizons.mode === "ros" ? [h?.w[0] ?? 0, s.w[1], s.w[2]] : s.w });
+      horizons.standIn.add(id);
+    }
+  }
+  return horizons;
+}
+
+// One curve per next-season save and league format (the Dashboard reads dozens of leagues, most on a few formats).
+const curveCache = new WeakMap<readonly NextSeasonRow[], Map<string, SlotCurvePoint[]>>();
+
+/**
+ * What a rookie-draft pick adds in this league's own format (stage 21): its scoring, its lineup and its size, from
+ * the model's next-season lines. Null without a next-season save: Direction's 12-team Superflex curve stands in.
+ */
+export function appSlotCurve(input: Pick<AppDirectionInput, "league" | "rosters" | "outlook">): SlotCurvePoint[] | null {
+  const next = input.outlook?.next;
+  const slots = modelLineupSlots(input.league.roster_positions ?? []);
+  if (!next || next.length === 0 || slots.length === 0) return null;
+  const scoring = appScoring(input.league);
+  const key = `${input.rosters.length}|${slots.join(",")}|${JSON.stringify(scoring)}`;
+  let byFormat = curveCache.get(next);
+  if (!byFormat) { byFormat = new Map(); curveCache.set(next, byFormat); }
+  const hit = byFormat.get(key);
+  if (hit) return hit;
+  const replacement = replacementLevels(nextWinNowLines(next, scoring), slots, input.rosters.length);
+  const perWeek = Object.fromEntries(Object.entries(replacement).map(([pos, pts]) => [pos, pts / 17])) as Record<ModelPosition, number>;
+  const curve = leagueSlotCurve({ model: VALUE_ENGINE_MODEL, rookies: ROOKIE_MODEL, scoring, replacementPerWeek: perWeek });
+  byFormat.set(key, curve);
+  return curve;
+}
+
+export const appPicks = (picks: AppDirectionInput["picks"]): DirectionPick[] =>
+  picks.map((p) => ({ season: p.season, round: Number(p.round), roster_id: p.roster_id, owner_id: p.owner_id ?? p.roster_id, slot: p.slot ?? null }));
+
 /** Every team's direction in one league (null: the league has no lineup slots the model can fill, or no rosters). */
 export function appLeagueDirections(input: AppDirectionInput): LeagueDirections | null {
   const slots = modelLineupSlots(input.league.roster_positions ?? []);
   if (slots.length === 0 || input.rosters.length < 2) return null;
-  const inSeason = input.week >= 1 && input.week <= LAST_LINEUP_WEEK;
-  const scoring = input.league.scoring_settings ?? DEFAULT_SCORING;
-  const outlook = input.outlook;
-  let horizons = outlook && outlook.next.length > 0
-    ? modelHorizons({ ros: inSeason ? outlook.ros : [], next: outlook.next, nextSeason: (outlook.nextFiledSeason ?? input.season) + 1, scoring, model: MODEL_VALUE })
-    : null;
-  if (!horizons) {
-    horizons = marketHorizons({
-      playerIds: input.rosters.flatMap((r) => [...(r.players ?? [])]),
-      positionOf: (id) => input.players[id]?.position, ageOf: (id) => input.players[id]?.age,
-      redraft: input.redraftValues, dynasty: input.dynastyValue, season: input.season, mode: inSeason ? "ros" : "next",
-    });
-  }
-  const picks: DirectionPick[] = input.picks.map((p) => ({ season: p.season, round: Number(p.round), roster_id: p.roster_id, owner_id: p.owner_id ?? p.roster_id, slot: p.slot ?? null }));
+  const horizons = appHorizons(input);
+  const picks = appPicks(input.picks);
+  const curve = horizons.source === "model" ? appSlotCurve(input) : null;
   return buildLeagueDirections({
     rosters: input.rosters, picks, slots, horizons,
+    model: curve && curve.length > 0 ? { ...DIRECTION_MODEL, slotCurve: curve } : DIRECTION_MODEL,
     week: horizons.mode === "ros" ? input.week : 0,
     odds: input.sim?.odds ?? null, simSlots: input.sim?.simSlots ?? null, avgFinish: input.sim?.avgFinish ?? null,
     marketValue: input.dynastyValue,

@@ -104,9 +104,11 @@ export interface DirectionOutlookState {
   ready: boolean;
 }
 
-export function useDirectionOutlook(week: number): DirectionOutlookState {
+/** `enabled` false = not signed in yet: the saves are readable by signed-in users only, so nothing is read (and the
+ *  screens wait) until it turns true. */
+export function useDirectionOutlook(week: number, enabled = true): DirectionOutlookState {
   const season = useMemo(() => hubSeason(), []);
-  const read = useModelOutlook(season, week > 0, true);
+  const read = useModelOutlook(season, week > 0, enabled);
   return useMemo((): DirectionOutlookState => {
     if (read.status === "loading" || read.status === "off") return { outlook: null, ready: false };
     if (read.status === "error" || read.next.length === 0) return { outlook: null, ready: true };

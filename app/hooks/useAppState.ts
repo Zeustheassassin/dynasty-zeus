@@ -90,6 +90,7 @@ import { usePickValueOverrides, PICK_VALUE_OVERRIDES_KEY } from "./usePickValueO
 import { buildConsensusOrder, buildPersonalDispositions, buildPersonalSignals, buildPersonalRankGaps } from "../../lib/helpers/personalRankings";
 import { MY_DISPOSITIONS, pickDispositionKey, normalizeDisposition, activeDirectionLane } from "../../lib/helpers/dispositions";
 import { appLeagueDirections, newestSim, oddsFromSaved, oddsFromSimulation } from "../../lib/helpers/direction/appDirections";
+import { slotKey, slotOddsFromRead } from "../../lib/helpers/direction/pickSlots";
 import type { LeagueDirections } from "../../lib/helpers/direction/leagueDirection";
 import { applyLaneOverride, legacyBucket, type DirectionLane } from "../../lib/helpers/direction/teamDirection";
 import { useDirectionOutlook, useSharedOdds } from "../../hooks/useLeagueDirections";
@@ -2012,7 +2013,7 @@ const saveSnapshotNow = async () => {
   // history when one covers every team, so the label doesn't move with a live re-roll; else the live run), the
   // model's lineup strength for three seasons, picks at their projected slots. The model's saves are always read (no Consensus | Model choice here). The user's own
   // lane call for the league is laid over their team.
-  const directionOutlook = useDirectionOutlook(currentNflWeek);
+  const directionOutlook = useDirectionOutlook(currentNflWeek, !!supabaseUser);
   const directionSeason = Number(nflState?.season) || modelSeason;
   const directionClock = useMemo(() => ({ week: currentNflWeek, season: directionSeason }), [currentNflWeek, directionSeason]);
   const directionLeagueIds = useMemo(() => leagues.map((l) => l.league_id), [leagues]);
@@ -2119,6 +2120,8 @@ const saveSnapshotNow = async () => {
 
     const totalTeams = rosters.length || 12;
     const slots = Array.from({ length: totalTeams }, (_, idx) => idx + 1);
+    // The class the Simulator's finish decides (the one after the season in play).
+    const simClass = (selectedLeagueDirections?.season ?? Number(CURRENT_YEAR)) + 1;
 
     // Rank-based slot assignment: sort all rosters by their mean expected slot
     // (worst team = lowest mean slot = gets slot 1, best = slot N).
@@ -2197,7 +2200,12 @@ const saveSnapshotNow = async () => {
           }];
         }
 
-        const rawSlotProbabilities = slots.map((slot) => rosterProjection.slotProbabilities?.[slot] ?? (1 / totalTeams));
+        // A class past the next one is drafted off a later season's finish, not this one's: its slot comes from
+        // Direction's projection of that season (each team's lineup strength then, Finder rework stages 20-21).
+        const projected = Number(pick.season) > simClass ? selectedLeagueDirections?.pickSlots.get(slotKey(pick.season, pick.roster_id)) : undefined;
+        const rawSlotProbabilities = projected
+          ? slotOddsFromRead(projected, totalTeams)
+          : slots.map((slot) => rosterProjection.slotProbabilities?.[slot] ?? (1 / totalTeams));
         const slotTotal = sum(rawSlotProbabilities) || 1;
         const slotProbabilities = rawSlotProbabilities.map((probability) => probability / slotTotal);
         const slotValues = slots.map((slot) => {
@@ -2212,7 +2220,9 @@ const saveSnapshotNow = async () => {
           return acc;
         }, { early: 0, mid: 0, late: 0 });
         // Rank-based slot: integer 1–N where 1 = worst team in league (picks first).
-        const expectedSlot = rosterRankSlot.get(Number(pick.roster_id)) ?? Math.round((totalTeams + 1) / 2);
+        const expectedSlot = projected
+          ? Math.min(totalTeams, Math.max(1, Math.round(projected.slot)))
+          : rosterRankSlot.get(Number(pick.roster_id)) ?? Math.round((totalTeams + 1) / 2);
         // Linear interpolation between the floor and ceiling slot values.
         // FantasyCalc has a huge slot-1 premium that makes raw per-slot values non-linear —
         // users expect slot 2 to be close to the range top, not halfway down. Interpolating
@@ -2277,7 +2287,7 @@ const saveSnapshotNow = async () => {
         }];
       })
     ) as Record<string, DynamicPickValue>;
-  }, [selectedLeague?.league_id, selectedLeague?.settings?.playoff_teams, selectedLeagueSimulation, allPicks, pickFcValues, userCurveRounds, rosters]);
+  }, [selectedLeague?.league_id, selectedLeague?.settings?.playoff_teams, selectedLeagueSimulation, allPicks, pickFcValues, userCurveRounds, rosters, selectedLeagueDirections]);
 
   // What the Lineup Coach knows beyond Sleeper's player map: ESPN's fresher
   // statuses (gamedayPlayers), this week's ESPN news reads, and the user's own

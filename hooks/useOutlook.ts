@@ -69,7 +69,9 @@ async function readOutlook(season: number, kind: OutlookKind): Promise<OutlookRe
 /**
  * The newest save of one kind and its rows (null run = nothing saved yet). Next season's save is filed under the
  * season just played, so from March (when `season` is the new one, with no games yet) it is read from the season
- * before (stage 15). Kept for OUTLOOK_CACHE_MS; a failed read isn't kept.
+ * before (stage 15). Kept for OUTLOOK_CACHE_MS; a failed read isn't kept, and neither is one that finds no save: a
+ * read made before sign-in comes back empty (the tables are readable by signed-in users only), and keeping that
+ * answer left a fresh sign-in on the market stand-in for half an hour (found in stage 21's browser check).
  */
 export function loadOutlook(season: number, kind: OutlookKind): Promise<OutlookRead> {
   const key = `${season}:${kind}`;
@@ -77,7 +79,8 @@ export function loadOutlook(season: number, kind: OutlookKind): Promise<OutlookR
   if (hit && Date.now() - hit.at < OUTLOOK_CACHE_MS) return hit.promise;
   const promise = readOutlook(season, kind);
   cache.set(key, { at: Date.now(), promise });
-  promise.catch(() => { if (cache.get(key)?.promise === promise) cache.delete(key); });
+  const forget = () => { if (cache.get(key)?.promise === promise) cache.delete(key); };
+  promise.then((res) => { if (!res.run) forget(); }, forget);
   return promise;
 }
 

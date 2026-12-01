@@ -49,6 +49,9 @@ export interface Horizons {
   /** "ros": a season is under way and its remaining weeks are the first horizon. "next": the coming season is. */
   mode: "ros" | "next";
   source: "model" | "market";
+  /** On the model's lines: the players the model has no next-season line for (a season lost to injury leaves it
+   *  nothing to project from), whose later seasons are the market stand-in's (stage 21). */
+  standIn?: Set<string>;
 }
 
 /**

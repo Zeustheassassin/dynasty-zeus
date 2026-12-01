@@ -1,9 +1,11 @@
 "use client";
 import React from "react";
-import { getStoredPickValue, CURRENT_YEAR } from "../../lib/helpers";
+import { getStoredPickValue } from "../../lib/helpers";
 import type {
-  TradeAttempt, SleeperPlayer, AugmentedPick, SleeperUser,
+  TradeAttempt, SleeperPlayer, AugmentedPick, SleeperUser, FcTrendEntry,
 } from "../../lib/types";
+import { useValueEngine } from "../../hooks/useValueEngine";
+import TradeRead from "./TradeRead";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { useValues } from "../../lib/ValuesContext";
@@ -39,6 +41,8 @@ interface TradeCalculatorProps {
   loadUserTrades: (ownerId: string, bypass?: boolean) => void;
   ignoredOwnerIds: string[];
   toggleIgnoredOwner: (ownerId: string) => void;
+  /** FantasyCalc's trend rows: the engine's read flags a market spike the model hasn't followed. */
+  fcTrendData?: FcTrendEntry[];
 }
 
 function TradeCalculator({
@@ -50,11 +54,13 @@ function TradeCalculator({
   loadingCalcValues, allPicks, user,
   onMarkAttempted, sessionMarked, onSessionMark,
   setPlayerProfileId, loadUserExposure, loadUserTrades,
-  ignoredOwnerIds, toggleIgnoredOwner,
+  ignoredOwnerIds, toggleIgnoredOwner, fcTrendData,
 }: TradeCalculatorProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
   const { leagueAdjustedFcValues: calcFcValues, pickFcValues, selectedLeagueDynamicPickValues } = useValues();
+  // The new value engine's read of the trade below the verdict (Finder rework stage 21).
+  const valueEngine = useValueEngine(allPicks, fcTrendData);
 
   const rosterToUser: Record<number, string> = {};
   rosters.forEach((r) => { rosterToUser[r.roster_id] = r.owner_id; });
@@ -91,7 +97,6 @@ function TradeCalculator({
   const getPickValue = (key: string) => {
     const pick = allPicks.find((p) => pickKey(p) === key);
     if (!pick) return 0;
-    if (Number(pick.season) > Number(CURRENT_YEAR) + 1) return getStoredPickValue(pickFcValues, pick);
     return pickInsight(pick)?.expectedValue ?? getStoredPickValue(pickFcValues, pick);
   };
   const pickLabel = (p: AugmentedPick) => {
@@ -103,9 +108,7 @@ function TradeCalculator({
       : `${p.season} Rd ${p.round}`;
     if (p.slot && p.slot.includes(".")) return `${slotLabel}${via}`;
     const dynamic = pickInsight(p);
-    const suffix = dynamic && Number(p.season) <= Number(CURRENT_YEAR) + 1
-      ? ` · Predicted Slot ${dynamic.expectedSlot}`
-      : "";
+    const suffix = dynamic ? ` · Predicted Slot ${dynamic.expectedSlot}` : "";
     return `${slotLabel}${suffix}${via}`;
   };
 
@@ -478,6 +481,17 @@ function TradeCalculator({
         onMarkAttempted={onMarkAttempted}
         sessionMarked={sessionMarked}
         onSessionMark={onSessionMark}
+      />
+
+      <TradeRead
+        engine={valueEngine}
+        myRosterId={myRoster?.roster_id ?? null}
+        oppRosterId={calcOpponentRosterId}
+        give={calcGive}
+        receive={calcReceive}
+        givePicks={allPicks.filter((p) => calcGivePicks.includes(pickKey(p)))}
+        receivePicks={allPicks.filter((p) => calcReceivePicks.includes(pickKey(p)))}
+        oppName={(opponentRoster && users[opponentRoster.owner_id]) || "Them"}
       />
     </div>
   );

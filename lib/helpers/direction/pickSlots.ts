@@ -133,6 +133,17 @@ export function pickAdds(
   return out;
 }
 
+/**
+ * A slot read as odds for each place in the round (index 0 = the first pick), for the screens that show a pick's
+ * spread: a bell around the expected slot, as wide as the read's 10th-to-90th range (2.56 standard deviations).
+ */
+export function slotOddsFromRead(read: SlotRead, n: number): number[] {
+  const sd = Math.max(0.6, (read.hi - read.lo) / 2.56);
+  const raw = Array.from({ length: Math.max(1, n) }, (_, i) => Math.exp(-0.5 * ((i + 1 - read.slot) / sd) ** 2));
+  const total = raw.reduce((s, v) => s + v, 0);
+  return total > 0 ? raw.map((v) => v / total) : raw.map(() => 1 / raw.length);
+}
+
 /** The key a pick's slot read is kept under: its class and the roster it came from. */
 export const slotKey = (season: string | number, rosterId: number | string): string => `${season}|${Number(rosterId)}`;
 
