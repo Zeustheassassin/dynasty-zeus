@@ -499,7 +499,7 @@ async function runOutlook(db: Admin, season: number, liveWeek: number | null, co
     const live = liveTeamGames(ctx, { week: liveWeek, games, directory, report, availability: AVAILABILITY, lastReport: lastStatus });
     const current = projectWeek(withLiveStarters(ctx, live.toProject).ctx, live.toProject, { reasons: false, availability: live.availability }).players;
     const ros = projectRestOfSeason(ctx, {
-      week: liveWeek, directory, report, lastReport: lastStatus, availability: AVAILABILITY, current, scale: SEASON_SIM.scale ?? null,
+      week: liveWeek, directory, report, lastReport: lastStatus, availability: AVAILABILITY, current, scale: SEASON_SIM.scale ?? null, qbJob: SEASON_SIM.qbJob ?? null,
       tagOf: (gsis) => { const sid = ctx.sleeperOf.get(gsis); return sid ? playerDurabilityTag(sid, season) : null; },
     });
     result.ros = await saveOutlook(db, season, week, "ros", takenAt, {

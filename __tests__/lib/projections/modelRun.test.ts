@@ -607,6 +607,21 @@ describe("projectRestOfSeason", () => {
     expect(qb.weeks[1].mu).toBeUndefined();
   });
 
+  it("lowers a QB's later chances by his chance of losing the job, by how strong his line is", () => {
+    const ctx = season();
+    const base = { week: 3, lastWeek: 18, directory: directory(), report: new Map(), availability: AVAILABILITY_MODEL, matchups: false };
+    const plain = projectRestOfSeason(ctx, base);
+    const chance = (res: typeof plain, id: string, w: number) => res.rows.find((r) => r.gsis === id)!.weeks.find((x) => x.w === w)!.p;
+    // Every QB here is under the edge: 10% a week.
+    const weak = projectRestOfSeason(ctx, { ...base, qbJob: { edges: [99], hazard: [0.1, 0] } });
+    expect(chance(weak, "KC-QB", 4)).toBeCloseTo(0.9 * chance(plain, "KC-QB", 4), 2);
+    expect(chance(weak, "KC-QB", 5)).toBeCloseTo(0.81 * chance(plain, "KC-QB", 5), 2);
+    // Past the edge the last rate applies (none here); the other positions never move.
+    const strong = projectRestOfSeason(ctx, { ...base, qbJob: { edges: [1], hazard: [0.1, 0] } });
+    expect(chance(strong, "KC-QB", 5)).toBe(chance(plain, "KC-QB", 5));
+    expect(chance(weak, "KC-WR1", 5)).toBe(chance(plain, "KC-WR1", 5));
+  });
+
   it("scales the later lines by position and weeks ahead when given a scale", () => {
     const ctx = season();
     const plain = projectRestOfSeason(ctx, { week: 3, lastWeek: 18, directory: directory(), report: new Map(), availability: AVAILABILITY_MODEL, matchups: false });
@@ -624,7 +639,10 @@ describe("aheadChance", () => {
   const healthy = { pos: "WR" as const, pNow: 0.98, healthy: true, injury: null, missed: 0, age: 26, tag: null };
   it("reads a healthy player's weekly miss rate, never above his chance this week", () => {
     const one = aheadChance(AVAILABILITY_MODEL, healthy, 1), five = aheadChance(AVAILABILITY_MODEL, healthy, 5);
-    expect(one).toBeCloseTo(1 - AVAILABILITY_MODEL.missAhead.WR[1] * AVAILABILITY_MODEL.ageLift.WR[1], 5);
+    // One week ahead: halfway between the miss rates one and two games on (this week's report is already known).
+    const curve = AVAILABILITY_MODEL.missAhead.WR, lift = AVAILABILITY_MODEL.ageLift.WR[1];
+    expect(one).toBeCloseTo(1 - ((curve[0] + curve[1]) / 2) * lift, 5);
+    expect(aheadChance(AVAILABILITY_MODEL, healthy, 2)).toBeCloseTo(1 - curve[2] * lift, 5);
     expect(five).toBeLessThan(one);
     expect(aheadChance(AVAILABILITY_MODEL, { ...healthy, pNow: 0.4 }, 1)).toBe(0.4);
     // Past the fitted curve the chance keeps falling.

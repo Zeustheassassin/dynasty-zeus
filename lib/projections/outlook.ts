@@ -128,6 +128,10 @@ export interface SeasonSimModel {
   /** × a later week's line by position and weeks ahead (AHEAD_BUCKETS; absent = 1): real ÷ projected points of the
    *  players who played, measured in the same backtest. */
   scale?: Record<ModelPosition, number[]>;
+  /** A starting QB's chance of losing the job each week ahead, by his line this week (default scoring): hazard[i] under
+   *  edges[i], the last one at or past every edge. The injury curves alone had QBs playing 83% of games 5–8 weeks
+   *  out against a real 75% (benchings), 80% against 64% for the weakest starters. Absent = none. */
+  qbJob?: { edges: number[]; hazard: number[] };
 }
 
 /** Weeks ahead (1 = the week after the one that's next) → the scale's bucket: 1, 2–4, 5–8, 9+. */
@@ -135,6 +139,17 @@ export const AHEAD_BUCKETS: readonly string[] = ["1", "2–4", "5–8", "9+"];
 export const aheadBucket = (weeksAhead: number): number => (weeksAhead <= 1 ? 0 : weeksAhead <= 4 ? 1 : weeksAhead <= 8 ? 2 : 3);
 export const aheadScaleOf = (scale: SeasonSimModel["scale"] | null | undefined, pos: ModelPosition, weeksAhead: number): number =>
   (weeksAhead >= 1 ? scale?.[pos]?.[aheadBucket(weeksAhead)] : null) ?? 1;
+
+/**
+ * × a QB's chance to play a later week: (1 − his weekly chance of losing the job)^weeks ahead, the chance read from
+ * his line this week (the weaker the starter, the likelier a benching). 1 without the fit, and for the week that's next.
+ */
+export function qbJobFactor(job: SeasonSimModel["qbJob"] | null | undefined, line: number, weeksAhead: number): number {
+  if (!job || weeksAhead < 1) return 1;
+  let tier = job.edges.findIndex((edge) => line < edge);
+  if (tier < 0) tier = job.edges.length;
+  return Math.pow(1 - Math.min(1, Math.max(0, job.hazard[tier] ?? 0)), weeksAhead);
+}
 
 /** Top-N finishes the odds are counted for. */
 export const FINISH_CUTS: readonly number[] = [5, 12, 24, 36];

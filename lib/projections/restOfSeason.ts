@@ -25,6 +25,9 @@
 //                  ahead (the lines far out ran a few percent high: roles
 //                  fade, and the mixture adds each teammate's absence on its
 //                  own)
+//   a QB's job     his chance for a later week × the chance he still has the
+//                  job by then (fitted by how weak a starter his line says
+//                  he is: benchings, which the injury curves don't see)
 //   the matchup    the same lines again with every opponent league-average
 //                  and no defense tilts: line ÷ that = how the schedule moves
 //                  him, week by week
@@ -38,7 +41,7 @@ import {
   liveTeamGames, neutralOpponentContext, projectWeek, withLiveStarters,
   type AheadCandidate, type DirectoryPlayer, type LiveWeek, type LiveWeekInput, type ModelContext, type ModelPlayerRow,
 } from "./modelRun";
-import { aheadScaleOf, compactLine, type OutlookWeek, type RosRow, type SeasonSimModel } from "./outlook";
+import { aheadScaleOf, compactLine, qbJobFactor, type OutlookWeek, type RosRow, type SeasonSimModel } from "./outlook";
 import { playedGame, type ModelPosition } from "./playerLayer";
 
 /** Under this chance to play a later week he gets no line for it. */
@@ -51,7 +54,7 @@ export const ROS_MIX_SURE = 0.97;
 export const ROS_MAX_FLIPS = 12;
 /** Past the fitted miss curve's last week (8 ahead) the chance of missing keeps growing this much a week (injuries
  *  that end a season, lost jobs; measured in the rest-of-season backtest, 2022–2025). */
-export const MISS_PAST_CURVE = 0.012;
+export const MISS_PAST_CURVE = 0.008;
 /** × his chance in the season's last week (starters rested: the top 200 played 72% of week-18 games against 80%
  *  by the curve; measured the same way). */
 export const LAST_WEEK_PLAY = 0.9;
@@ -82,7 +85,12 @@ export interface AheadInput {
  */
 export function aheadChance(model: Pick<AvailabilityModel, "missAhead" | "ageLift" | "durability" | "returnHazard">, x: AheadInput, weeksAhead: number): number {
   const curve = (model.missAhead[x.pos] ?? model.missAhead.WR).length;
-  const stays = Math.max(0, 1 - weeklyMissRate(model, x.pos, weeksAhead + 1, x.age, x.tag) - MISS_PAST_CURVE * Math.max(0, weeksAhead + 1 - curve));
+  const rate = (k: number) => weeklyMissRate(model, x.pos, k, x.age, x.tag);
+  // The curve counts weeks from his last game played. The week after next is two games on, but this week's injury
+  // report is already known, so its rate sits halfway between one game on and two (the top 200 played 94% of those
+  // games; two games on alone says 91%).
+  const miss = weeksAhead === 1 ? (rate(1) + rate(2)) / 2 : rate(weeksAhead + 1);
+  const stays = Math.max(0, 1 - miss - MISS_PAST_CURVE * Math.max(0, weeksAhead + 1 - curve));
   if (x.healthy) return Math.min(x.pNow, stays);
   const back = x.pNow + (1 - x.pNow) * returnChance(model, x.injury, x.missed + 1, weeksAhead);
   return stays * back;
@@ -104,6 +112,8 @@ export interface RosInput {
   matchups?: boolean;
   /** × each later week's line by position and weeks ahead (outlook.ts aheadScaleOf; fitted in the backtest). */
   scale?: SeasonSimModel["scale"] | null;
+  /** A QB's weekly chance of losing the job, by his line (outlook.ts qbJobFactor; fitted in the backtest). */
+  qbJob?: SeasonSimModel["qbJob"] | null;
 }
 
 export interface RosResult {
@@ -152,7 +162,15 @@ export function projectRestOfSeason(base: ModelContext, input: RosInput): RosRes
     if (!r) byPlayer.set(p.gsis, (r = { gsis: p.gsis, sleeperId: p.sleeperId, name: p.name, pos: p.pos, team: p.team, weeks: [], played: null }));
     return r;
   };
+  // A QB's line in his first game ahead (before the scale): what his chance of keeping the job reads.
+  const qbLine = new Map<string, number>();
+  const jobFactor = (p: Pick<ModelPlayerRow, "gsis" | "pos" | "stats">, weeksAhead: number): number => {
+    if (p.pos !== "QB" || !input.qbJob) return 1;
+    if (!qbLine.has(p.gsis)) qbLine.set(p.gsis, fptsOf(p.stats, "QB"));
+    return qbJobFactor(input.qbJob, qbLine.get(p.gsis)!, weeksAhead);
+  };
   for (const p of input.current ?? []) {
+    jobFactor(p, 0);
     rowFor(p).weeks.push({ w: input.week, opp: p.opponent, p: p.pPlay, st: compactLine(p.stats) });
   }
   let teamGames = 0, flips = 0;
@@ -166,7 +184,8 @@ export function projectRestOfSeason(base: ModelContext, input: RosInput): RosRes
     const even = neutral ? keyed(neutral) : null;
     for (const p of lines) {
       const k = aheadScaleOf(input.scale, p.pos, w - input.week);
-      const week: OutlookWeek = { w, opp: p.opponent, p: p.pPlay, st: compactLine(k === 1 ? p.stats : scaleLine(p.stats, k)) };
+      const job = jobFactor(p, w - input.week);
+      const week: OutlookWeek = { w, opp: p.opponent, p: job === 1 ? p.pPlay : Math.round(p.pPlay * job * 1000) / 1000, st: compactLine(k === 1 ? p.stats : scaleLine(p.stats, k)) };
       const n = even?.get(`${p.gameId}|${p.gsis}`), r = real?.get(`${p.gameId}|${p.gsis}`);
       if (n && r) {
         const flat = fptsOf(n.stats, p.pos);

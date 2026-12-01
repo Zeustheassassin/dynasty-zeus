@@ -45,6 +45,11 @@ const NO_SHIP = args.includes("--no-ship");
 const LAMBDA = Number(args.find((a) => a.startsWith("--lambda="))?.slice("--lambda=".length) ?? 10);
 /** Pairs train only when his season S was worth this many points (--min-total): the fit is for players who matter. */
 const MIN_TOTAL = Number(args.find((a) => a.startsWith("--min-total="))?.slice("--min-total=".length) ?? 0);
+/** Seasons until an older pair counts half (--half-life, default 2 like the player layer's group averages; 0 = every
+ *  pair the same): the league drifts (scoring fell after 2021: the fit ran +0.85 and +0.51 points a game high on
+ *  2022 and 2023, −0.25 / +0.29 on 2024 / 2025), so the newest pairs say most about next season. Held out, 2 trims
+ *  the lean from +0.35 to +0.26 at the same miss (2.94). */
+const HALF_LIFE = Number(args.find((a) => a.startsWith("--half-life="))?.slice("--half-life=".length) ?? 2);
 const MODEL_FILE = path.resolve(__dirname, "../../lib/projections/models/nextSeason.json");
 const POOL: Record<ModelPosition, number> = { QB: 32, RB: 56, WR: 80, TE: 32 };
 type Vacancy = "overlap" | "plain" | "none";
@@ -165,6 +170,8 @@ async function main() {
 
   function fit(train: readonly Pair[], vacancy: Vacancy): NextSeasonModel {
     const pos = {} as NextSeasonModel["pos"];
+    const newest = Math.max(...train.map((p) => p.S));
+    const recency = (p: Pair) => (HALF_LIFE > 0 ? Math.pow(0.5, (newest - p.S) / HALF_LIFE) : 1);
     for (const P of MODEL_POSITIONS) {
       const list = train.filter((p) => p.pos === P && pts(p.cur.line.perGame, P) * p.cur.line.games >= MIN_TOTAL);
       const played = list.filter((p) => p.next && p.next.games >= NEXT_MIN_GAMES);
@@ -172,11 +179,11 @@ async function main() {
       const stats: NextSeasonModel["pos"][ModelPosition]["stats"] = {};
       for (const stat of NEXT_COMPONENTS[P]) {
         let num = 0, den = 0;
-        for (const p of list) { num += p.cur.line.games * (p.cur.line.perGame[stat] ?? 0); den += p.cur.line.games; }
+        for (const p of list) { num += recency(p) * p.cur.line.games * (p.cur.line.perGame[stat] ?? 0); den += recency(p) * p.cur.line.games; }
         meanOf[stat] = den > 0 ? num / den : 0;
-        stats[stat] = fitRidge([...NEXT_FEATURES], played.map((p) => nextSeasonFeatures(p.input[vacancy], stat, meanOf[stat])), played.map((p) => p.next!.perGame[stat] ?? 0), LAMBDA, played.map((p) => p.next!.games));
+        stats[stat] = fitRidge([...NEXT_FEATURES], played.map((p) => nextSeasonFeatures(p.input[vacancy], stat, meanOf[stat])), played.map((p) => p.next!.perGame[stat] ?? 0), LAMBDA, played.map((p) => recency(p) * p.next!.games));
       }
-      const games = fitRidge([...GAMES_FEATURES], list.map((p) => gamesFeatures(p.input[vacancy])), list.map((p) => p.next?.games ?? 0), LAMBDA);
+      const games = fitRidge([...GAMES_FEATURES], list.map((p) => gamesFeatures(p.input[vacancy])), list.map((p) => p.next?.games ?? 0), LAMBDA, list.map(recency));
       pos[P] = { mean: meanOf, stats, games, curve: [] };
     }
     const model: NextSeasonModel = { builtAt: new Date().toISOString(), trainedOn: [...new Set(train.map((p) => p.S + 1))].sort(), pos };
@@ -202,7 +209,7 @@ async function main() {
   }
 
   // ── The folds ───────────────────────────────────────────────
-  interface Graded { pos: ModelPosition; model: Record<Vacancy, { ppg: number; games: number }>; last: { ppg: number; games: number }; two: number; real: { ppg: number; games: number } | null }
+  interface Graded { T: number; pos: ModelPosition; model: Record<Vacancy, { ppg: number; games: number }>; last: { ppg: number; games: number }; two: number; real: { ppg: number; games: number } | null }
   const graded: Graded[] = [];
   for (let T = firstTest; T <= lastTest; T++) {
     const train = pairs.filter((p) => p.S + 1 < T);
@@ -216,7 +223,7 @@ async function main() {
         const last = pts(p.cur.line.perGame, P);
         const prev = p.input.none.prev;
         graded.push({
-          pos: P,
+          T, pos: P,
           model: Object.fromEntries(VACANCIES.map((v) => { const l = projectNextSeason(models[v], p.input[v]); return [v, { ppg: pts(l.st, P), games: l.games }]; })) as Graded["model"],
           last: { ppg: last, games: p.cur.line.games }, two: prev ? (2 * last + pts(prev.perGame, P)) / 3 : last,
           real: p.next ? { ppg: pts(p.next.perGame, P), games: p.next.games } : null,
@@ -226,7 +233,7 @@ async function main() {
     console.log(`test ${T}: trained on ${train.length} pairs, ${test.length} to project`);
   }
 
-  const out: string[] = [`Next season ${firstTest}–${lastTest} (each season projected from the one before by a fit on earlier pairs; DEFAULT_SCORING; ridge λ ${LAMBDA}; trained on seasons worth ${MIN_TOTAL}+ points)`];
+  const out: string[] = [`Next season ${firstTest}–${lastTest} (each season projected from the one before by a fit on earlier pairs; DEFAULT_SCORING; ridge λ ${LAMBDA}; trained on seasons worth ${MIN_TOTAL}+ points${HALF_LIFE > 0 ? `; an older pair counts half every ${HALF_LIFE} seasons` : ""})`];
   const table = (list: readonly Graded[], name: string) => {
     const played = list.filter((g) => g.real && g.real.games >= 6);
     const ppg = (f: (g: Graded) => number) => mae(played.map((g) => f(g) - g.real!.ppg)).toFixed(2);
@@ -240,6 +247,14 @@ async function main() {
   out.push("");
   table(graded, "all");
   for (const P of MODEL_POSITIONS) table(graded.filter((g) => g.pos === P), P);
+  // Where the lean comes from: the model's points per game minus the real ones, by the season projected.
+  out.push("", "The model's lean by season projected (model − real points per game, players with 6+ games; last season − real next to it):");
+  for (let T = firstTest; T <= lastTest; T++) {
+    const list = graded.filter((g) => g.T === T && g.real && g.real.games >= 6);
+    if (list.length === 0) continue;
+    const lean = (sel: readonly Graded[], f: (g: Graded) => number) => { const v = mean(sel.map((g) => f(g) - g.real!.ppg)); return `${v >= 0 ? "+" : ""}${v.toFixed(2)}`; };
+    out.push(`  ${T}  all ${lean(list, (g) => g.model.overlap.ppg)} (last season ${lean(list, (g) => g.last.ppg)}) · ${MODEL_POSITIONS.map((P) => `${P} ${lean(list.filter((g) => g.pos === P), (g) => g.model.overlap.ppg)}`).join(" · ")}`);
+  }
 
   const shipped = fit(pairs, "overlap");
   out.push("", `Age curves (fit on every pair; next season's points per game for the same season's line at each age ÷ the same at the middle age, and in brackets ÷ his season before; middle ages ${MODEL_POSITIONS.map((P) => `${P} ${AGE_MID[P]}`).join(", ")}):`);

@@ -90,7 +90,7 @@ async function main() {
     const live = liveTeamGames(ctx, { week, games: weekGames, directory, report, availability, lastReport });
     const current = projectWeek(withLiveStarters(ctx, live.toProject).ctx, live.toProject, { reasons: false, availability: live.availability }).players;
     const ros = projectRestOfSeason(ctx, {
-      week, directory, report, lastReport, availability, current, scale: sim.scale ?? null,
+      week, directory, report, lastReport, availability, current, scale: sim.scale ?? null, qbJob: sim.qbJob ?? null,
       tagOf: (gsis) => { const sid = ctx.sleeperOf.get(gsis); return sid ? playerDurabilityTag(sid, season) : null; },
     });
     const bytes = Buffer.byteLength(JSON.stringify(ros.rows.map((r) => ({ weeks: r.weeks, played: r.played }))));

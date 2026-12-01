@@ -5,7 +5,7 @@ import { describe, it, expect } from "vitest";
 import { computeLeagueFpts, DEFAULT_SCORING } from "@/lib/helpers/scoring";
 import { makeRng } from "@/lib/projections/gameSim";
 import {
-  aheadBucket, aheadScaleOf, compactLine, FINISH_CUTS, nextSeasonSummary, normalInv, rosSummary, simulateFinish, simulatePlays,
+  aheadBucket, aheadScaleOf, compactLine, FINISH_CUTS, nextSeasonSummary, normalInv, qbJobFactor, rosSummary, simulateFinish, simulatePlays,
   type NextSeasonRow, type RosRow, type SeasonSimModel,
 } from "@/lib/projections/outlook";
 
@@ -65,6 +65,18 @@ describe("compactLine and the scale buckets", () => {
     // The week whose games are next is never scaled; no scale = 1.
     expect(aheadScaleOf(scale, "WR", 0)).toBe(1);
     expect(aheadScaleOf(null, "WR", 6)).toBe(1);
+  });
+});
+
+describe("qbJobFactor", () => {
+  const job = { edges: [14, 17], hazard: [0.04, 0.015, 0.007] };
+  it("compounds his weekly chance of losing the job, read from his line", () => {
+    expect(qbJobFactor(job, 12, 3)).toBeCloseTo(0.96 ** 3, 9);
+    expect(qbJobFactor(job, 14, 2)).toBeCloseTo(0.985 ** 2, 9);
+    expect(qbJobFactor(job, 22, 10)).toBeCloseTo(0.993 ** 10, 9);
+    // The week that's next and a model without the fit: no change.
+    expect(qbJobFactor(job, 12, 0)).toBe(1);
+    expect(qbJobFactor(null, 12, 5)).toBe(1);
   });
 });
 

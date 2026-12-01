@@ -46,7 +46,7 @@ import {
   liveTeamGames, prepareModel, projectWeek, withLiveStarters, type DirectoryPlayer, type ModelInputs, type ReportDetail,
 } from "../../lib/projections/modelRun";
 import {
-  AHEAD_BUCKETS, aheadBucket, aheadScaleOf, compactLine, FINISH_CUTS, PLAYOFF_WEEKS, simulateFinish, simulatePlays, normalInv, type RosRow, type SeasonSimModel,
+  AHEAD_BUCKETS, aheadBucket, aheadScaleOf, compactLine, qbJobFactor, FINISH_CUTS, PLAYOFF_WEEKS, simulateFinish, simulatePlays, normalInv, type RosRow, type SeasonSimModel,
 } from "../../lib/projections/outlook";
 import { makeRng } from "../../lib/projections/gameSim";
 import { pffRoleIndex } from "../../lib/projections/pffRoles";
@@ -91,7 +91,7 @@ function foldAvailability(data: readonly SeasonData[], train: readonly number[],
 // ── What one as-of run leaves behind ─────────────────────────
 
 /** One game ahead of one player: the line given he plays, his chance, and what happened. */
-interface Entry { j: number; w: number; line: number; raw: number; p: number; mu: number | null; played: boolean; actual: number }
+interface Entry { j: number; w: number; line: number; raw: number; p: number; p0: number; mu: number | null; played: boolean; actual: number }
 
 interface PlayerRun {
   season: number; asOf: number; gsis: string; pos: ModelPosition;
@@ -214,7 +214,7 @@ async function main() {
         const entries: Entry[] = r.weeks.map((w) => {
           const actual = truth.get(`${w.w}|${r.gsis}`);
           const line = fp(w.st, r.pos);
-          return { j: w.w - A, w: w.w, line, raw: line, p: w.p, mu: w.mu ?? null, played: actual != null, actual: actual ?? 0 };
+          return { j: w.w - A, w: w.w, line, raw: line, p: w.p, p0: w.p, mu: w.mu ?? null, played: actual != null, actual: actual ?? 0 };
         });
         let actualTotal = 0, actualPlayoff = 0;
         for (let w = A; w <= lastWeek; w++) {
@@ -250,6 +250,30 @@ async function main() {
     const scale = scaleFrom((s) => s !== r.season);
     for (const p of r.players) for (const e of p.entries) e.line = e.raw * aheadScaleOf(scale, p.pos, e.j);
     r.rows = r.rows.map((row) => ({ ...row, weeks: row.weeks.map((w) => { const k = aheadScaleOf(scale, row.pos, w.w - r.asOf); return k === 1 ? w : { ...w, st: compactLine(scaleLine(w.st, k)) }; }) }));
+  }
+
+  // ── A QB's chance of keeping the job: each season's chances × the other seasons' fit ──
+  const JOB_EDGES = [14, 17];
+  const jobTier = (line: number) => { const i = JOB_EDGES.findIndex((e) => line < e); return i < 0 ? JOB_EDGES.length : i; };
+  /** Per tier, the weekly hazard h that makes Σ chance × (1 − h)^weeks ahead = the games the QBs played. */
+  const jobFrom = (keep: (season: number) => boolean): NonNullable<SeasonSimModel["qbJob"]> => {
+    const hazard = [0, 1, 2].map((tier) => {
+      const es = runs.filter((r) => keep(r.season)).flatMap((r) => r.players.filter((p) => p.inPool && p.pos === "QB" && jobTier(p.carry) === tier).flatMap((p) => p.entries.filter((e) => e.j >= 1)));
+      const real = es.reduce((x, e) => x + (e.played ? 1 : 0), 0);
+      const expected = (h: number) => es.reduce((x, e) => x + e.p0 * Math.pow(1 - h, e.j), 0);
+      if (es.length === 0 || expected(0) <= real) return 0;
+      let lo = 0, hi = 0.3;
+      for (let it = 0; it < 40; it++) { const mid = (lo + hi) / 2; if (expected(mid) > real) lo = mid; else hi = mid; }
+      return round4((lo + hi) / 2);
+    });
+    return { edges: JOB_EDGES, hazard };
+  };
+  for (const r of runs) {
+    const job = jobFrom((s) => s !== r.season);
+    const lineOf = new Map(r.players.filter((p) => p.pos === "QB").map((p) => [p.gsis, p.carry]));
+    for (const p of r.players) if (p.pos === "QB") for (const e of p.entries) e.p = e.p0 * qbJobFactor(job, p.carry, e.j);
+    r.rows = r.rows.map((row) => (row.pos !== "QB" || !lineOf.has(row.gsis) ? row
+      : { ...row, weeks: row.weeks.map((w) => ({ ...w, p: w.p * qbJobFactor(job, lineOf.get(row.gsis)!, w.w - r.asOf) })) }));
   }
 
   // ── Grades ──────────────────────────────────────────────────
@@ -378,12 +402,13 @@ async function main() {
       if (Math.abs(sim - realVar) < best.gap) best = { phi, gap: Math.abs(sim - realVar), sim };
     }
     notes.phi = `${seqs.length} player-runs · games played vs expected, squared miss ${realVar.toFixed(2)}; simulated at ${best.phi}: ${best.sim.toFixed(2)}`;
-    return { builtAt: new Date().toISOString(), trainedOn: seasons.filter((s) => s >= firstTest && keep(s)), pos, phi: best.phi, scale: scaleFrom(keep), notes };
+    return { builtAt: new Date().toISOString(), trainedOn: seasons.filter((s) => s >= firstTest && keep(s)), pos, phi: best.phi, scale: scaleFrom(keep), qbJob: jobFrom(keep), notes };
   }
   const shipped = fitSim(() => true);
   out.push("", "The season simulation's spreads (all seasons):");
   for (const P of MODEL_POSITIONS) out.push(`  ${P}: how he turns out ±${(100 * shipped.pos[P].talentSd).toFixed(1)}% · one game's spread ${shipped.pos[P].weekSd[0].toFixed(2)} + ${shipped.pos[P].weekSd[1].toFixed(3)} × his line · ${shipped.notes[P]}`);
   out.push(`  a missed week carries into the next: ${shipped.phi} · ${shipped.notes.phi}`);
+  out.push(`  a starting QB loses the job, per week ahead, by his line this week: ${shipped.qbJob!.hazard.map((h, i) => `${i === 0 ? `under ${JOB_EDGES[0]}` : i < JOB_EDGES.length ? `${JOB_EDGES[i - 1]}–${JOB_EDGES[i]}` : `${JOB_EDGES[i - 1]}+`}: ${(100 * h).toFixed(1)}%`).join(" · ")}`);
   out.push("  how he turns out, by as-of week (real ÷ projected points per game, spread): " + AS_OF.map((A) => {
     const list = spreads.filter((s) => s.asOf === A).map((s) => s.ratio);
     return `wk ${A} ${Math.sqrt(mean(list.map((r) => (r - mean(list)) ** 2))).toFixed(3)} (${list.length})`;

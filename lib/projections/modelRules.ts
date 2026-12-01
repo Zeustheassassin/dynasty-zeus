@@ -308,6 +308,8 @@ function restOfSeason(a: AvailabilityModel, s: SeasonSimModel): RuleSection {
       ["A healthy player's chance", `1 − the chance of missing a game that many weeks ahead (the table under Who suits up), − ${MISS_PAST_CURVE} a week past week 8; never above his chance this week`],
       ["A hurt player's chance", "he plays this week, or is back by then (the return rates below, by injury type and games already missed) × the same miss rate"],
       ["The season's last week", `× ${LAST_WEEK_PLAY} (starters rested)`],
+      ...(s.qbJob ? [["A QB keeping the job", `his chance × (1 − the weekly rate)^weeks ahead; the rate by his line this week: ${s.qbJob.hazard.map((h, i) =>
+        `${i === 0 ? `under ${s.qbJob!.edges[0]} points` : i < s.qbJob!.edges.length ? `${s.qbJob!.edges[i - 1]}–${s.qbJob!.edges[i]}` : `${s.qbJob!.edges[i - 1]}+`} ${(100 * h).toFixed(1)}%`).join(", ")}`] as [string, string]] : []),
       ["No line that week", `under a ${pct(ROS_MIN_PLAY)} chance to play it`],
       ["Teammates' absences", `everyone under ${pct(ROS_MIX_SURE)} is mixed in: his line is the average over each of up to ${ROS_MAX_FLIPS} teammates sitting or playing`],
       ["The matchup", "his line (the model alone) ÷ the same line against a league-average opponent with no defense tilts"],
