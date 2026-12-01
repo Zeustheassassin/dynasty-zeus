@@ -4,6 +4,13 @@
 // fetch-finder-data.ts and fetch-fantasycalc-history.ts saved and writes
 // .model-data/backtest/finder-measure-2026.md (git-ignored: it names
 // leaguemates).
+//
+// Corrected 2026-12-01 (stage 23): the offer-log sections first counted the
+// completed trades the Trade Log's button wrote as accepted Finder offers
+// the user sent (82 of the 87 "accepted Finder offers"; Sleeper says the
+// other owner proposed about half of them). Those rows are now left out
+// (finderData.ts isTradeLogOffer). For what predicts a yes, read
+// fit-acceptance.ts: it takes the answers from Sleeper's own record.
 // ============================================================
 //   npx jiti scripts/model/finder-measure.ts
 //
@@ -23,7 +30,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { BACKTEST_DIR } from "./history";
 import {
-  loadOffers, loadLeagues, loadPlayers, loadOddsLookup, loadTransactions, Market, txTime, ageAt, dayOf, SEASON,
+  loadOffers, loadLeagues, loadPlayers, loadOddsLookup, loadTransactions, Market, txTime, ageAt, dayOf, SEASON, isTradeLogOffer,
 } from "./finderData";
 import type { Offer, LeagueHistory, Tx } from "./finderData";
 import { snapshot, dealFeatures, finderTerms, oppDirectionTerms, packageValue, tradesBefore, isVet, isYoung } from "./finderFeatures";
@@ -252,7 +259,7 @@ for (const o of offers) {
 
 const RESOLVED = new Set(["ACCEPTED", "DECLINED", "NO_RESPONSE", "COUNTERED"]);
 /** Offers the user sent that got an answer (or silence). */
-const sent = resolved.filter((r) => r.o.initiated_by === "ME" && RESOLVED.has(r.o.status) && (r.o.source === "FINDER" || r.o.source === "CALCULATOR"));
+const sent = resolved.filter((r) => r.o.initiated_by === "ME" && RESOLVED.has(r.o.status) && (r.o.source === "FINDER" || r.o.source === "CALCULATOR") && !isTradeLogOffer(r.o));
 /** Offers the user received. */
 const received = resolved.filter((r) => r.o.initiated_by === "THEM" && RESOLVED.has(r.o.status));
 

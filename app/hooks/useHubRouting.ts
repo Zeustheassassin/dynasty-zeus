@@ -10,7 +10,7 @@ import { getLocalStorageItem, setLocalStorageItem } from "../../lib/hooks/useLoc
 // MARKET was dropped in Phase B4/R2 — Trade Hub's Market Trends moved into Data
 // Hub's Value Trends tab; a stale "MARKET" in localStorage now falls back to
 // CALCULATOR via `restore()` below.
-const TRADE_HUB_SECTIONS = ["CALCULATOR", "FINDER", "TRADE_LOG", "ATTEMPTS"] as const;
+const TRADE_HUB_SECTIONS = ["CALCULATOR", "FINDER", "TRADE_LOG", "ATTEMPTS", "OWNERS"] as const;
 type TradeHubSection = typeof TRADE_HUB_SECTIONS[number];
 const DATA_HUB_TABS = ["RANKINGS", "MODEL_MARKET", "VALUE_TRENDS", "PROJECTIONS", "STAT_PROJECTIONS", "LEAGUEMATES", "DEPTH_CHARTS", "CONTRACTS", "MY_SHARES", "ROSTER_CHECK", "COMPARE"] as const;
 type DataHubTab = typeof DATA_HUB_TABS[number];

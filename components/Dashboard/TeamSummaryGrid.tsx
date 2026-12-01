@@ -7,6 +7,9 @@ import { getCommitmentNameColor, getFuturePaidBadge } from "../../lib/helpers";
 import { useMyLeagueDirections } from "../../hooks/useLeagueDirections";
 import { DIRECTION_LABELS, directionColor, directionShort } from "../../lib/helpers/direction/teamDirection";
 import { DirectionBadge } from "../shared/DirectionCard";
+import { ActivityGradeChip } from "../shared/ActivityGradeChip";
+import { useLeagueActivity, leagueActivityTitle } from "../../hooks/useOwnerBook";
+import { useAuth } from "../../lib/AuthContext";
 import { sortByPlayoffOdds } from "./teamSummaryHelpers";
 import { CardButton } from "../ui/Card";
 import Badge from "../ui/Badge";
@@ -80,6 +83,8 @@ export default function TeamSummaryGrid({ entries, loading, onSelectLeague, leag
 
   // The same read League Overview shows (same saved sims, same values), so the two can't disagree.
   const { byLeague: directions } = useMyLeagueDirections({ leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache });
+  const { supabaseUser } = useAuth();
+  const activity = useLeagueActivity(supabaseUser?.id, leagueOverviewData);
 
   const directionTally = useMemo(() => {
     const counts: Partial<Record<string, number>> = {};
@@ -184,11 +189,16 @@ export default function TeamSummaryGrid({ entries, loading, onSelectLeague, leag
                     ? `${latest.playoffOdds.toFixed(0)}% playoff · ${latest.titleOdds.toFixed(0)}% title odds`
                     : "No simulator history yet"}
                 </span>
-                {paidBadge && (
-                  <span className={`shrink-0 text-[9px] font-semibold px-1.5 py-0.5 rounded-full border ${paidBadge.colorClass}`}>
-                    {paidBadge.label}
-                  </span>
-                )}
+                <span className="flex shrink-0 items-center gap-1.5">
+                  {entry.leagueId && activity[entry.leagueId] && (
+                    <ActivityGradeChip prefix="Trades" grade={activity[entry.leagueId].grade} title={leagueActivityTitle(activity[entry.leagueId])} />
+                  )}
+                  {paidBadge && (
+                    <span className={`shrink-0 text-[9px] font-semibold px-1.5 py-0.5 rounded-full border ${paidBadge.colorClass}`}>
+                      {paidBadge.label}
+                    </span>
+                  )}
+                </span>
               </div>
             </CardButton>
           );

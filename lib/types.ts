@@ -6,6 +6,7 @@
 // All interfaces mirror the real shape returned by Sleeper's API.
 // ============================================================
 
+import type { AcceptPrediction } from "./helpers/acceptance/acceptanceModel";
 import type { RoleFit } from "./scouting/roleFit";
 import type { RouteVariant } from "./scouting/routeVariants";
 import type { LandingSaved } from "./scouting/teamLanding";
@@ -165,6 +166,8 @@ export interface SleeperTransaction {
   settings: Record<string, number> | null;
   metadata: Record<string, string> | null;
   consenter_ids: number[];
+  /** Sleeper user id of whoever sent the offer that went through (trades). */
+  creator?: string | null;
 }
 
 export type AnnotatedTransaction = SleeperTransaction & {
@@ -1104,7 +1107,9 @@ export type LineupAvailabilityOverrides = Record<string, Record<string, LineupAv
 // ── Trade attempts ────────────────────────────────────────────
 
 export type TradeAttemptStatus = "PENDING" | "ACCEPTED" | "DECLINED" | "COUNTERED" | "NO_RESPONSE";
-export type TradeAttemptSource = "FINDER" | "CALCULATOR" | "PREDICTED_DECLINE";
+/** TRADE_LOG: a completed trade logged afterwards from the Trade Log (not an offer the app saw go out). Rows that
+ *  button wrote before 2026-12-01 carry FINDER: lib/helpers/acceptance/offerLog.ts isTradeLogRow tells them apart. */
+export type TradeAttemptSource = "FINDER" | "CALCULATOR" | "PREDICTED_DECLINE" | "TRADE_LOG";
 export type TradeAttemptDirection = "ME" | "THEM";
 
 export interface TradeAttemptAsset {
@@ -1136,6 +1141,9 @@ export interface TradeAttempt {
   counter_details: string | null;
   attempted_at: string;
   resolved_at: string | null;
+  /** The acceptance model's chance of a yes when the offer was marked as sent, with the inputs behind it
+   *  (migration 122; absent on rows from before it and on offers the user received). */
+  prediction?: AcceptPrediction | null;
 }
 
 // ── "Never Accept" structured reason (TradeCard.tsx) ────────────

@@ -614,6 +614,8 @@ useEffect(() => {
         const tradeMap: LeagueExpiringBlocks = {};
         const laneMap: LeagueExpiringBlocks = {};
         data.forEach((row: { league_id: string; kind: string; block_key: string; expires_at: string }) => {
+          // Owner asks (the Trade Hub's Owners tab) are read by useOwnerAsks, not here.
+          if (row.kind === "OWNER_ASK") return;
           const lid = String(row.league_id);
           const target = row.kind === "TRADE_DISCARD" ? tradeMap : row.kind === "DIRECTION_LANE" ? laneMap : playerMap;
           if (!target[lid]) target[lid] = {};

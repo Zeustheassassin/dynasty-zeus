@@ -194,7 +194,7 @@ interface HubRouterProps {
   refreshDraftBoard: () => Promise<void>;
   setPlayerProfileId: (id: string | null) => void;
   setCalcOpponentRosterId: (id: number | null) => void;
-  setTradeHubSection: (section: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS") => void;
+  setTradeHubSection: (section: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS") => void;
 
   // Gameday Hub
   gamedayWeek: number;
@@ -280,7 +280,7 @@ interface HubRouterProps {
   draftPredictionView: DraftPredictionView;
 
   // Trade Hub
-  tradeHubSection: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS";
+  tradeHubSection: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS";
   calcOpponentRosterId: number | null;
   selectedLeagueDraftHasOccurred: boolean;
   leaguePlayerTags: LeagueAssetDispositions;
@@ -796,6 +796,8 @@ export function HubRouter({
     playerStats={playerStats}
     crossLeagueExposure={shares}
     fcTrendData={fcTrendData}
+    leagueOverviewData={leagueOverviewData}
+    allTradeAttempts={allTradeAttempts}
   />
   </ErrorBoundary>
 )}

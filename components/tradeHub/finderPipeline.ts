@@ -14,6 +14,7 @@ import {
 import type { TradeSide, TradeFairness } from "./FinderScoring";
 import { computeFinderAdjustedNet } from "./calculatorUtils";
 import { finderPickKey } from "./finderUtils";
+import { isTradeLogRow } from "../../lib/helpers/acceptance/offerLog";
 import { buildTradeFingerprint } from "./shared";
 import type { FinderTierMode, TradeResult } from "./finderTypes";
 import { valueBearingGive } from "./finderTypes";
@@ -464,7 +465,8 @@ export function prepareFinderPipeline(
   // ── Format win-rate map from logged FINDER attempts ────────────────────
   const formatWinRates = (() => {
     const resolved = tradeAttempts.filter(
-      (a) => a.source === "FINDER" && a.initiated_by === "ME" && a.status !== "PENDING"
+      // Not the completed trades the Trade Log's button used to write as accepted Finder offers.
+      (a) => a.source === "FINDER" && a.initiated_by === "ME" && a.status !== "PENDING" && !isTradeLogRow(a)
     );
     const scores = new Map<string, { score: number; count: number }>();
     for (const a of resolved) {

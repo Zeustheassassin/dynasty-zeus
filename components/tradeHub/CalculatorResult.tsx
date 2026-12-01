@@ -270,7 +270,8 @@ function CalculatorResult({
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-4">
+            {/* Wraps on a phone: the bars and the gauge side by side are wider than the card there. */}
+            <div className="flex flex-wrap items-center gap-4 max-w-full">
               <TradeValueBars totalGiveAdj={totalGiveAdj} totalReceiveAdj={totalReceiveAdj} />
               <TradeMarginGauge net={net} totalGiveAdj={totalGiveAdj} totalReceiveAdj={totalReceiveAdj} />
             </div>

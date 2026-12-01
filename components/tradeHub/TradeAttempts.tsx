@@ -142,7 +142,7 @@ function TradeAttempts({
             <div className="flex flex-wrap items-center gap-2 mb-3">
               <span className="text-sm font-semibold text-blue-300">{attempt.partner_name}</span>
               <span className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-400 uppercase">
-                {attempt.source}
+                {attempt.source === "TRADE_LOG" ? "Trade Log" : attempt.source}
               </span>
               {attempt.initiated_by === "THEM" ? (
                 <span className="rounded-full border border-indigo-700 bg-indigo-950/30 px-2 py-0.5 text-[10px] font-semibold text-indigo-300">
@@ -156,6 +156,14 @@ function TradeAttempts({
               <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${sc.border} ${sc.color}`}>
                 {sc.label}
               </span>
+              {attempt.prediction && typeof attempt.prediction.p === "number" && (
+                <span
+                  className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300 tabular-nums"
+                  title={`The acceptance model's chance of a yes when this was marked as sent (fit of ${attempt.prediction.v}), range ${Math.round(attempt.prediction.lo * 100)}–${Math.round(attempt.prediction.hi * 100)}%.`}
+                >
+                  Model said {attempt.prediction.p < 0.095 ? (attempt.prediction.p * 100).toFixed(1) : Math.round(attempt.prediction.p * 100)}%
+                </span>
+              )}
               <div className="ml-auto flex flex-col items-end text-[10px] text-slate-500">
                 <span>{attempt.initiated_by === "THEM" ? "Received" : "Offered"} {formatDate(attempt.attempted_at)}</span>
                 {attempt.resolved_at && attempt.status !== "PENDING" && (

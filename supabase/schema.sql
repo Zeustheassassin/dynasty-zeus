@@ -246,7 +246,9 @@ create table if not exists trade_attempts (
   status text not null default 'PENDING',
   counter_details text,
   attempted_at timestamptz not null default now(),
-  resolved_at timestamptz
+  resolved_at timestamptz,
+  -- Migration 122: the acceptance model's chance of a yes when the offer was marked as sent.
+  prediction jsonb
 );
 alter table trade_attempts enable row level security;
 drop policy if exists "trade_attempts_self" on trade_attempts;

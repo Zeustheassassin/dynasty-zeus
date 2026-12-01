@@ -1,0 +1,96 @@
+{
+  "fitted": "2026-12-01",
+  "note": "scripts/model/fit-owners.ts: appetite (Poisson on the league's pace) and the 60-day move chance (logistic), on the leagues the app follows",
+  "windowDays": 60,
+  "lookbackDays": 180,
+  "appetite": {
+    "features": [
+      "lown",
+      "lrecent",
+      "lother",
+      "hasOther",
+      "lleague"
+    ],
+    "means": [
+      -0.37044,
+      -0.67858,
+      -0.14545,
+      0.48763,
+      -0.11202
+    ],
+    "sds": [
+      0.92309,
+      1.02845,
+      0.56589,
+      0.49985,
+      0.6572
+    ],
+    "beta": [
+      0.37522,
+      0.09446,
+      0.16752,
+      0.04636,
+      -0.34032
+    ],
+    "intercept": -0.10093
+  },
+  "move": {
+    "intercept": -2.663,
+    "coef": {
+      "buyer": -0.61917,
+      "buyerYoung": 0.97371,
+      "drafted": 0.17248,
+      "held": 0.08019,
+      "heldShare": -0.52011,
+      "lapp": 1.15322,
+      "lleague": 0.8776,
+      "lrank": -0.35878,
+      "lv": 0.36099,
+      "lv2": -0.39391,
+      "oddsKnown": 1.08512,
+      "over": 0.01954,
+      "posRB": 0.12393,
+      "posTE": -0.21687,
+      "posWR": -0.03201,
+      "rookie": -0.14658,
+      "seller": 0.21637,
+      "sellerOver": 0.21636,
+      "share": -0.10182,
+      "top1": -0.1404,
+      "top3": -0.25097,
+      "tradedFor120": 0.02987,
+      "tradedFor30": -0.13447,
+      "young": -0.24791
+    },
+    "teamMeans": {
+      "lleague": -0.56931,
+      "oddsKnown": 0.36579
+    }
+  },
+  "moveValueOnly": {
+    "intercept": -3.36946,
+    "coef": {
+      "lv": 0.56388,
+      "lv2": -0.41212
+    }
+  },
+  "hard": {
+    "rel": 0.6,
+    "top": 15,
+    "minValue": 300
+  },
+  "asks": {
+    "moveLift": 3.4,
+    "moveDays": 60,
+    "positionDays": 45
+  },
+  "grades": {
+    "ownerA": 8.5,
+    "ownerB": 4.3,
+    "ownerC": 2.8,
+    "leagueA": 5.2,
+    "leagueB": 3.05,
+    "leagueC": 0.94,
+    "leagueD": 0
+  }
+}

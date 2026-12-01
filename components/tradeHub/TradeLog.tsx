@@ -201,8 +201,9 @@ function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId
                         give_picks: picksGiven.map((p) => ({ key: p.name, label: p.name, value: p.val })),
                         receive_players: received.map((r) => ({ player_id: r.player_id, name: r.name, position: r.pos, value: r.val })),
                         receive_picks: picksReceived.map((p) => ({ key: p.name, label: p.name, value: p.val })),
-                        source: "FINDER",
-                        initiated_by: "ME",
+                        // A completed trade, not an offer the app saw go out; Sleeper says who proposed it.
+                        source: "TRADE_LOG",
+                        initiated_by: trade.creator && user?.user_id && trade.creator !== user.user_id ? "THEM" : "ME",
                         status: "ACCEPTED",
                         counter_details: null,
                       });

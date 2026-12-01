@@ -6,6 +6,8 @@ import type {
 } from "../../lib/types";
 import { useValueEngine } from "../../hooks/useValueEngine";
 import TradeRead from "./TradeRead";
+import AcceptanceCard from "./AcceptanceCard";
+import type { UseAcceptance } from "../../hooks/useAcceptance";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { useValues } from "../../lib/ValuesContext";
@@ -43,6 +45,8 @@ interface TradeCalculatorProps {
   toggleIgnoredOwner: (ownerId: string) => void;
   /** FantasyCalc's trend rows: the engine's read flags a market spike the model hasn't followed. */
   fcTrendData?: FcTrendEntry[];
+  /** The acceptance model for this league (Finder rework stage 23). */
+  readAcceptance?: UseAcceptance["read"];
 }
 
 function TradeCalculator({
@@ -54,7 +58,7 @@ function TradeCalculator({
   loadingCalcValues, allPicks, user,
   onMarkAttempted, sessionMarked, onSessionMark,
   setPlayerProfileId, loadUserExposure, loadUserTrades,
-  ignoredOwnerIds, toggleIgnoredOwner, fcTrendData,
+  ignoredOwnerIds, toggleIgnoredOwner, fcTrendData, readAcceptance,
 }: TradeCalculatorProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
@@ -481,6 +485,17 @@ function TradeCalculator({
         onMarkAttempted={onMarkAttempted}
         sessionMarked={sessionMarked}
         onSessionMark={onSessionMark}
+      />
+
+      {/* The same values the "I Sent This" button saves with the offer, so the number shown is the number kept. */}
+      <AcceptanceCard
+        oppName={(opponentRoster && users[opponentRoster.owner_id]) || "the other owner"}
+        result={readAcceptance?.(calcOpponentRosterId, {
+          give_players: calcGive.map((id) => ({ value: calcVal(id), position: players[id]?.position ?? null })),
+          give_picks: calcGivePicks.map((k) => ({ value: getPickValue(k) })),
+          receive_players: calcReceive.map((id) => ({ value: calcVal(id), position: players[id]?.position ?? null })),
+          receive_picks: calcReceivePicks.map((k) => ({ value: getPickValue(k) })),
+        }) ?? null}
       />
 
       <TradeRead

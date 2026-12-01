@@ -1,11 +1,11 @@
 "use client";
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import type {
   TradeAttempt, TradeAttemptStatus,
   SleeperLeague, SleeperUser,
   AugmentedPick,
   LeagueMateView, TradePartnerRanking, HistoricalSnapshot,
-  FcTrendEntry,
+  FcTrendEntry, LeagueOverviewEntry,
   AssetDisposition, LeagueAssetDispositions, LeagueExpiringBlocks,
 } from "../lib/types";
 import type { AnnotatedTrade } from "../hooks/useUserTrades";
@@ -18,13 +18,19 @@ import TradeCalculator from "./tradeHub/TradeCalculator";
 import TradeFinder from "./tradeHub/TradeFinder";
 import TradeLog from "./tradeHub/TradeLog";
 import TradeAttempts from "./tradeHub/TradeAttempts";
+import { OwnersTab } from "./tradeHub/OwnersTab";
+import { useAcceptance } from "../hooks/useAcceptance";
 import type { FinderStrategyOverride, FinderTierMode } from "./tradeHub/finderTypes";
 import type { MainTab } from "../lib/hubs";
 
+// Stable empty defaults (spy views and tests don't pass the Owners tab's inputs).
+const NO_OVERVIEW: Record<string, LeagueOverviewEntry> = {};
+const NO_ATTEMPTS: TradeAttempt[] = [];
+
 // ── Props ──────────────────────────────────────────────────────────────────
 interface TradeHubProps {
-  tradeHubSection: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS";
-  setTradeHubSection: (section: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS") => void;
+  tradeHubSection: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS";
+  setTradeHubSection: (section: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS") => void;
   // Cross-link to Data Hub's Value Trends tab, where Market Trends moved (Phase B4/R2)
   setMainTab: (tab: MainTab) => void;
   setDataHubTab: (tab: "RANKINGS" | "VALUE_TRENDS" | "PROJECTIONS" | "STAT_PROJECTIONS" | "LEAGUEMATES" | "DEPTH_CHARTS" | "CONTRACTS" | "MY_SHARES" | "COMPARE") => void;
@@ -73,6 +79,10 @@ interface TradeHubProps {
   playerStats?: Record<string, { avgTargets: number; avgCarries: number; snapPct: number; gamesPlayed: number; recentTargets?: number; recentCarries?: number; recentSnapPct?: number; targetTrend?: number; carryTrend?: number; snapTrend?: number }> | null;
   projectionData?: { sleeperId: string; fpts: number }[] | null;
   crossLeagueExposure?: Record<string, { count: number }> | null;
+  /** Every league's rosters (the Owners tab reads owners across them). */
+  leagueOverviewData?: Record<string, LeagueOverviewEntry>;
+  /** The user's whole offer log, every league. */
+  allTradeAttempts?: TradeAttempt[];
 }
 
 function TradeHub({
@@ -99,6 +109,7 @@ function TradeHub({
   playerStats,
   crossLeagueExposure,
   fcTrendData,
+  leagueOverviewData, allTradeAttempts,
 }: TradeHubProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
@@ -140,6 +151,12 @@ function TradeHub({
 
   const handleSessionMark = (fp: string) =>
     setSessionMarked((prev) => new Set([...prev, fp]));
+
+  // Every offer marked as sent keeps the acceptance model's chance of a yes (Finder rework stage 23).
+  const acceptance = useAcceptance(leagueOverviewData);
+  const { withPrediction } = acceptance;
+  const markAttempted = useCallback<TradeHubProps["onMarkAttempted"]>(
+    (attempt) => onMarkAttempted(withPrediction(attempt)), [onMarkAttempted, withPrediction]);
 
   return (
     <>
@@ -203,6 +220,16 @@ function TradeHub({
             >
               Completed Trades
             </button>
+            <button
+              onClick={() => setTradeHubSection("OWNERS")}
+              className={`pb-2 px-1 text-sm font-semibold transition whitespace-nowrap ${
+                tradeHubSection === "OWNERS"
+                  ? `border-b-2 border-blue-400 ${ACCENT_CLASSES.text}`
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              Owners
+            </button>
           </div>
         </nav>
 
@@ -239,7 +266,7 @@ function TradeHub({
             loadingCalcValues={loadingCalcValues}
             allPicks={allPicks}
             user={user}
-            onMarkAttempted={onMarkAttempted}
+            onMarkAttempted={markAttempted}
             sessionMarked={sessionMarked}
             onSessionMark={handleSessionMark}
             setPlayerProfileId={setPlayerProfileId}
@@ -247,6 +274,7 @@ function TradeHub({
             loadUserTrades={loadUserTrades}
             ignoredOwnerIds={ignoredOwnerIds}
             toggleIgnoredOwner={toggleIgnoredOwner}
+            readAcceptance={acceptance.read}
           />
         )}
 
@@ -292,7 +320,7 @@ function TradeHub({
             projectionData={projectionData}
             setPlayerProfileId={setPlayerProfileId}
             tradeAttempts={tradeAttempts}
-            onMarkAttempted={onMarkAttempted}
+            onMarkAttempted={markAttempted}
             sessionMarked={sessionMarked}
             onSessionMark={handleSessionMark}
             setViewRosterRosterId={setViewRosterRosterId}
@@ -308,6 +336,11 @@ function TradeHub({
           />
         )}
 
+        {/* ── Owners (Finder rework stage 22) ── */}
+        {tradeHubSection === "OWNERS" && (
+          <OwnersTab leagueOverviewData={leagueOverviewData ?? NO_OVERVIEW} allTradeAttempts={allTradeAttempts ?? NO_ATTEMPTS} />
+        )}
+
         {/* ── Attempted Trades ── */}
         {tradeHubSection === "ATTEMPTS" && (
           <TradeAttempts
@@ -318,7 +351,7 @@ function TradeHub({
             onUpdateAttemptStatus={onUpdateAttemptStatus}
             onDeleteAttempt={onDeleteAttempt}
             onLoadTradeAttempts={onLoadTradeAttempts}
-            onMarkAttempted={onMarkAttempted}
+            onMarkAttempted={markAttempted}
             allPicks={allPicks}
             user={user}
           />
@@ -333,7 +366,7 @@ function TradeHub({
             tradeHubUserId={tradeHubUserId}
             user={user}
             loadUserTrades={loadUserTrades}
-            onMarkAttempted={onMarkAttempted}
+            onMarkAttempted={markAttempted}
           />
         )}
 

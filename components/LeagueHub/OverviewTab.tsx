@@ -14,6 +14,9 @@ import { refreshAllLeagueRosters, getMyOneOhOneOdds } from "./overviewTabHelpers
 import { useMyLeagueDirections } from "../../hooks/useLeagueDirections";
 import { DIRECTION_ORDER, directionShort } from "../../lib/helpers/direction/teamDirection";
 import { DirectionBadge } from "../shared/DirectionCard";
+import { ActivityGradeChip } from "../shared/ActivityGradeChip";
+import { useLeagueActivity, leagueActivityTitle } from "../../hooks/useOwnerBook";
+import { useAuth } from "../../lib/AuthContext";
 import type {
   SleeperLeague,
   SleeperUser,
@@ -166,6 +169,8 @@ function OverviewTab({
     return map;
   }, [leagues, leagueOverviewData, user?.user_id]);
   const { byLeague: directions } = useMyLeagueDirections({ leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache });
+  const { supabaseUser } = useAuth();
+  const activity = useLeagueActivity(supabaseUser?.id, leagueOverviewData);
 
   const leagueRows = React.useMemo(() => {
     const orderOf = (row: { direction: (typeof directions)[string] | null }) => (row.direction ? DIRECTION_ORDER[row.direction.label] : 999);
@@ -471,6 +476,9 @@ function OverviewTab({
                   >
                     {row.league.name}
                   </button>
+                  {activity[row.league.league_id] && (
+                    <span className="shrink-0"><ActivityGradeChip grade={activity[row.league.league_id].grade} title={leagueActivityTitle(activity[row.league.league_id])} /></span>
+                  )}
                 </div>
                 <span className="text-center text-slate-300 font-mono">
                   {row.record.wins}-{row.record.losses}{row.record.ties > 0 ? `-${row.record.ties}` : ""}

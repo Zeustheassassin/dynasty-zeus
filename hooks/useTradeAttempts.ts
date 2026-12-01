@@ -62,11 +62,13 @@ export function useTradeAttempts(supabaseUser: SupabaseUser | null) {
   ) => {
     const user = userRef.current;
     if (!user) return;
-    const { data, error } = await supabase
-      .from("trade_attempts")
-      .insert({ ...attempt, user_id: user.id })
-      .select()
-      .single();
+    const { prediction, ...rest } = attempt;
+    const row = prediction ? { ...rest, prediction, user_id: user.id } : { ...rest, user_id: user.id };
+    let { data, error } = await supabase.from("trade_attempts").insert(row).select().single();
+    // Before migration 122 the table has no `prediction` column: the offer is still logged, without it.
+    if (error && prediction && /prediction/i.test(`${error.message ?? ""} ${(error as { details?: string }).details ?? ""}`)) {
+      ({ data, error } = await supabase.from("trade_attempts").insert({ ...rest, user_id: user.id }).select().single());
+    }
     if (!error && data) {
       setTradeAttempts((prev) => [data as TradeAttempt, ...prev]);
       setAllTradeAttempts((prev) => [data as TradeAttempt, ...prev]);

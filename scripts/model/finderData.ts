@@ -41,8 +41,18 @@ export interface Offer {
   initiated_by: "ME" | "THEM";
   status: string;
   attempted_at: string;
+  /** When the answer was marked (null on a row inserted with its answer already set). */
+  resolved_at?: string | null;
 }
 export const loadOffers = (): Offer[] => readJsonl<Offer>("attempts.jsonl");
+/**
+ * A completed trade logged afterwards with the Trade Log's "Log in Attempted Trades" button, not an offer that went
+ * out and came back with a yes. Until 2026-12-01 the button wrote source FINDER and "sent by me" whoever had proposed
+ * the trade (stage 23 found Sleeper naming the other owner on 41 of the 73 it could match); the telltale is an
+ * accepted row with no answer date. Anything that counts accepted offers leaves these out.
+ */
+export const isTradeLogOffer = (o: Offer): boolean =>
+  o.source === "TRADE_LOG" || (o.source === "FINDER" && o.status === "ACCEPTED" && o.initiated_by === "ME" && !o.resolved_at);
 
 // ── League transactions ──────────────────────────────────────
 
