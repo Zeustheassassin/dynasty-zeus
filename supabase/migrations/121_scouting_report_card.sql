@@ -128,7 +128,8 @@ END $$;
 
 -- ── 3. A season's totals per player ─────────────────────────
 CREATE OR REPLACE FUNCTION public.nfl_season_totals(p_season integer, p_keys text[])
-RETURNS TABLE (sleeper_id text, position text, games integer, last_week integer, stats jsonb)
+-- "position" is quoted: it's a keyword, and unquoted it's a syntax error as an output column name here.
+RETURNS TABLE (sleeper_id text, "position" text, games integer, last_week integer, stats jsonb)
 LANGUAGE sql
 STABLE
 SECURITY INVOKER
