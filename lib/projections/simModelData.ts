@@ -12,14 +12,20 @@
 //               while Sleeper still shows the week just played)
 //   past weeks  SIM_LOOKBACK_WEEKS back: the retro save (every team, who
 //               suited up known) where there is one, else the live saves
+//   rest of season  (stage 14) the newest rest-of-season save's weeks per
+//               player (migration 120; none on a database without it): the
+//               Simulator's later weeks read each week's line from it
 // Tables: projection_model_runs / projection_model_rows (113; p_play 116,
-// calls 114 / 118, read without them on a database that lacks them), nfl_games.
+// calls 114 / 118, read without them on a database that lacks them), nfl_games,
+// projection_outlook_runs / projection_outlook_rows (120).
 // ============================================================
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { selectAll } from "../supabasePages";
 import { coveringRuns, modelWeekLines, switchVerdict, type LineupModelDbRow, type ModelWeek, type SwitchVerdict } from "./lineupModel";
-import { SIM_LOOKBACK_WEEKS, SimModel, type SimModelData } from "./simModel";
+import { SIM_LOOKBACK_WEEKS, SimModel, type SimModelData, type SimRosPlayer } from "./simModel";
+import type { OutlookWeek } from "./outlook";
+import type { ModelPosition } from "./playerLayer";
 import type { HubRunMeta, WeekGrade } from "./hubRows";
 
 const ROW_COLUMNS = "run_id, gsis_id, sleeper_id, name, position, team, opponent, game_id, kickoff_at, stats";
@@ -36,6 +42,26 @@ export async function readModelRows(db: SupabaseClient, runIds: readonly string[
     return selectAll<LineupModelDbRow>((from, to) => db.from("projection_model_rows")
       .select(ROW_COLUMNS).in("run_id", ids).order("run_id").order("gsis_id").range(from, to));
   }
+}
+
+/**
+ * The newest rest-of-season save's later weeks by Sleeper id (null: nothing saved, or migration 120 not applied; a
+ * failed read is the caller's to catch). The rows stamped with the run's taken_at are the save's.
+ */
+export async function loadSimRos(db: SupabaseClient, season: number): Promise<Map<string, SimRosPlayer> | null> {
+  const { data, error } = await db.from("projection_outlook_runs").select("week, taken_at").eq("season", season).eq("kind", "ros").order("week", { ascending: false }).limit(1);
+  if (error) {
+    if (/does not exist|schema cache|could not find/i.test(error.message)) return null;
+    throw new Error(`projection_outlook_runs read failed: ${error.message}`);
+  }
+  const run = data?.[0] as { week: number; taken_at: string } | undefined;
+  if (!run) return null;
+  const rows = await selectAll<{ sleeper_id: string; position: string; weeks: OutlookWeek[] | null }>((from, to) => db.from("projection_outlook_rows")
+    .select("sleeper_id, position, weeks:data->weeks").eq("season", season).eq("week", run.week).eq("kind", "ros").eq("taken_at", run.taken_at)
+    .not("sleeper_id", "is", null).order("gsis_id").range(from, to).overrideTypes<{ sleeper_id: string; position: string; weeks: OutlookWeek[] | null }[], { merge: false }>());
+  const out = new Map<string, SimRosPlayer>();
+  for (const r of rows) if (Array.isArray(r.weeks) && r.weeks.length) out.set(r.sleeper_id, { pos: r.position as ModelPosition, weeks: r.weeks });
+  return out.size ? out : null;
 }
 
 /** Which saves each week needs: this and next week's covering live saves, past weeks' retro (else covering live). */
@@ -59,11 +85,13 @@ export function simRunsByWeek(
  */
 export async function loadSimModelData(db: SupabaseClient, season: number, week: number, current?: ModelWeek | null): Promise<SimModelData | null> {
   const from = Math.max(1, week - SIM_LOOKBACK_WEEKS);
-  const [runs, games] = await Promise.all([
+  const [runs, games, ros] = await Promise.all([
     selectAll<HubRunMeta>((a, b) => db.from("projection_model_runs").select("id, week, kind, label, taken_at")
       .eq("season", season).gte("week", from).lte("week", week + 1).order("taken_at").order("id").range(a, b)),
     selectAll<{ game_id: string; week: number; kickoff_at: string | null }>((a, b) => db.from("nfl_games").select("game_id, week, kickoff_at")
       .eq("season", season).gte("week", from).lte("week", week + 1).order("game_id").range(a, b)),
+    // The Simulator runs without it (each player's newest weekly line every week), so a failed read isn't fatal.
+    loadSimRos(db, season).catch(() => null),
   ]);
   const byWeek = simRunsByWeek(week, runs, games);
   if (current !== undefined) byWeek.delete(week);
@@ -78,7 +106,7 @@ export async function loadSimModelData(db: SupabaseClient, season: number, week:
   weeks.delete(week);
   const others = [...weeks.values()].filter((w) => w.simLines.length > 0).sort((a, b) => b.week - a.week);
   if (!cur && others.length === 0) return null;
-  return { season, week, current: cur && cur.simLines.length > 0 ? cur : null, others };
+  return { season, week, current: cur && cur.simLines.length > 0 ? cur : null, others, ros };
 }
 
 /** The switch rule's verdict (K4) from the graded live weeks: the lineup tools' default, and the cron's. */
@@ -110,5 +138,5 @@ export async function pickSimModel(db: SupabaseClient, season: number, week: num
   const data = await loadSimModelData(db, season, week);
   if (!data) return { model: null, source: "consensus", reason: `no model save for weeks ${Math.max(1, week - SIM_LOOKBACK_WEEKS)}–${week + 1}` };
   const model = new SimModel(data, { chanceAt: now });
-  return { model, source: "model", reason: `switch rule: model (${model.size} players with a line${data.current ? "" : `, none this week`})` };
+  return { model, source: "model", reason: `switch rule: model (${model.size} players with a line${data.current ? "" : `, none this week`}; rest-of-season lines for ${model.rosSize})` };
 }

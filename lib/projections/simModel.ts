@@ -20,6 +20,17 @@
 //   forLeague   one league's scoring: a player's line in its points (his
 //               strength: who starts) and his points per simulated game,
 //               scored once per scoring and cached.
+//   rest of season  (stage 14) with the cron's rest-of-season save
+//               (restOfSeason.ts: every later game projected with its real
+//               opponent, teammates' likely absences mixed in), a player's
+//               strength is his expected points per game over the weeks
+//               still ahead, and each later week's simulated points are
+//               scaled to that week's line (weekScale), so a soft or hard
+//               stretch of schedule, a bye and a returning teammate are in
+//               the weeks they happen. The spread and the teammates moving
+//               together still come from the offense simulated on its own:
+//               simulating every later game against its opponent for every
+//               scoring would hold ~130 MB of draws in September.
 // A player with no model line in the window (a deep backup, a long injury
 // with no recent line) isn't in here: the Simulator reads the consensus
 // chain for him and counts him (fallbackStarters).
@@ -30,6 +41,7 @@ import { liveChance, type ModelLine, type ModelWeek } from "./lineupModel";
 import { WeekDraws, type DrawSet } from "./lineupSim";
 import { RANGES_MODEL } from "./rangesModel";
 import type { RangesModel } from "./gameSim";
+import type { OutlookWeek } from "./outlook";
 
 /** Weeks back a player's newest line is looked for (a bye, a short absence). */
 export const SIM_LOOKBACK_WEEKS = 2;
@@ -45,7 +57,18 @@ export interface SimModelData {
   current: ModelWeek | null;
   /** Lines of the other weeks read, newest week first (next week's saves, then the weeks before). */
   others: readonly ModelWeek[];
+  /** Stage 14: the rest-of-season save by Sleeper id (null / absent: none saved, the newest weekly line every week). */
+  ros?: ReadonlyMap<string, SimRosPlayer> | null;
 }
+
+/** One player of the rest-of-season save: his games still ahead. */
+export interface SimRosPlayer {
+  pos: ModelLine["pos"];
+  weeks: readonly OutlookWeek[];
+}
+
+/** A later week's line never moves his simulated points by more than this factor either way. */
+export const WEEK_SCALE_MAX = 2;
 
 /** One league's view of the model (simulateLeague's `model`). */
 export interface SimLeagueModel {
@@ -57,8 +80,13 @@ export interface SimLeagueModel {
   current(id: string): DrawSet | null;
   /** His newest line given he plays, in this league's points (null: the model has none: the consensus chain). */
   laterLine(id: string): number | null;
-  /** His points in each simulated later game given he plays (null with laterLine). */
+  /** His points in each simulated later game given he plays (null: no weekly line in the window). */
   later(id: string): Float32Array | null;
+  /** Stage 14: × his later draws in `week` (that week's rest-of-season line ÷ the line the draws were simulated
+   *  from; 1 without a rest-of-season line that week). */
+  weekScale(id: string, week: number): number;
+  /** Stage 14: his rest-of-season line in `week`, given he plays (null: none that week). */
+  weekLine(id: string, week: number): number | null;
 }
 
 interface BaseLine extends ModelLine {
@@ -105,6 +133,7 @@ export class SimModel {
   readonly laterDraws: WeekDraws;
   private readonly currentLines: ReadonlyMap<string, ModelLine>;
   private readonly laterLines: ReadonlyMap<string, BaseLine>;
+  private readonly ros: ReadonlyMap<string, SimRosPlayer> | null;
   private readonly leagues = new Map<string, SimLeagueModel>();
 
   constructor(data: SimModelData, opts: SimModelOptions) {
@@ -120,11 +149,19 @@ export class SimModel {
       : null;
     this.laterLines = newestLines(data);
     this.laterDraws = opts.laterDraws ?? buildLaterDraws(data, model, sims);
+    this.ros = data.ros ?? null;
   }
 
   /** Players with a line anywhere in the window. */
   get size(): number {
     return this.laterLines.size;
+  }
+
+  /** Players with a rest-of-season line after this week (0: no save read). */
+  get rosSize(): number {
+    let n = 0;
+    for (const p of this.ros?.values() ?? []) if (p.weeks.some((w) => w.w > this.week)) n++;
+    return n;
   }
 
   /** The league's view, cached per scoring. */
@@ -135,6 +172,39 @@ export class SimModel {
     const currentPts = new Map<string, number | null>();
     const laterPts = new Map<string, number | null>();
     const laterSets = new Map<string, Float32Array | null>();
+    // His newest weekly line in this league's points: what his later draws were simulated from.
+    const newestPts = (id: string): number | null => {
+      let v = laterPts.get(id);
+      if (v === undefined) {
+        const l = this.laterLines.get(id);
+        v = l ? computeLeagueFpts(l.stats, scoring, l.pos) : null;
+        laterPts.set(id, v);
+      }
+      return v;
+    };
+    // The rest-of-season save: each later week's line, and his expected points per game played over them.
+    const rosWeeks = new Map<string, { byWeek: Map<number, number>; perGame: number } | null>();
+    const rosOf = (id: string) => {
+      let v = rosWeeks.get(id);
+      if (v === undefined) {
+        const p = this.ros?.get(id);
+        const later = p?.weeks.filter((w) => w.w > this.week) ?? [];
+        if (!p || later.length === 0) v = null;
+        else {
+          const byWeek = new Map<number, number>();
+          let total = 0, games = 0;
+          for (const w of later) {
+            const pts = computeLeagueFpts(w.st, scoring, p.pos);
+            byWeek.set(w.w, pts);
+            total += w.p * pts;
+            games += w.p;
+          }
+          v = games > 0 ? { byWeek, perGame: total / games } : null;
+        }
+        rosWeeks.set(id, v);
+      }
+      return v;
+    };
     const view: SimLeagueModel = {
       week: this.week,
       currentLine: (id) => {
@@ -147,14 +217,13 @@ export class SimModel {
         return v;
       },
       current: (id) => (this.currentDraws && this.currentLines.has(id) ? this.currentDraws.points(id, scoring, key) : null),
-      laterLine: (id) => {
-        let v = laterPts.get(id);
-        if (v === undefined) {
-          const l = this.laterLines.get(id);
-          v = l ? computeLeagueFpts(l.stats, scoring, l.pos) : null;
-          laterPts.set(id, v);
-        }
-        return v;
+      laterLine: (id) => rosOf(id)?.perGame ?? newestPts(id),
+      weekLine: (id, week) => rosOf(id)?.byWeek.get(week) ?? null,
+      weekScale: (id, week) => {
+        const line = rosOf(id)?.byWeek.get(week);
+        const base = newestPts(id);
+        if (line == null || base == null || !(base > 0)) return 1;
+        return Math.min(WEEK_SCALE_MAX, Math.max(1 / WEEK_SCALE_MAX, line / base));
       },
       later: (id) => {
         let v = laterSets.get(id);

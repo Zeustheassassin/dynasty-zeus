@@ -1,0 +1,144 @@
+// ============================================================
+// Offline: the cron's outlook step on the live tables, without saving
+// (stage 14 of the 2026-11-29 prediction-model plan). Reads Supabase
+// read-only (psql) and Sleeper's player directory, runs the same code as
+// app/api/cron/projection-model step 4 (rest of season + next season), and
+// prints what the Projections Hub's two tabs will show, with how long each
+// part took.
+// ============================================================
+//   npx jiti scripts/model/outlook-live.ts [season=2026] [--top=12] [--player=<name part>]
+// ============================================================
+
+import fs from "node:fs";
+import path from "node:path";
+import { DEFAULT_SCORING } from "../../lib/helpers/scoring";
+import type { DepthChartRow, GameRow, PlayerGameRow, TeamGameRow } from "../../lib/nflverse/ingest";
+import type { AvailabilityModel } from "../../lib/projections/availability";
+import { playerDurabilityTag } from "../../lib/projections/durability";
+import { liveTeamGames, prepareModel, projectWeek, withLiveStarters, type DirectoryPlayer, type ReportDetail } from "../../lib/projections/modelRun";
+import { projectNextSeasonRows, type NextSeasonModel } from "../../lib/projections/nextSeason";
+import { FINISH_CUTS, nextSeasonSummary, PLAYOFF_WEEKS, rosSummary, simulateFinish, type SeasonSimModel } from "../../lib/projections/outlook";
+import { PFF_ROLE_REPORTS, pffRoleIndex, pffTeamKey, type PffRoleRow } from "../../lib/projections/pffRoles";
+import { mergeCallerRows, PLAY_CALLER_SEED } from "../../lib/projections/playCallers";
+import { MODEL_POSITIONS, modelPosition, type PlayerLayerModel } from "../../lib/projections/playerLayer";
+import { projectRestOfSeason } from "../../lib/projections/restOfSeason";
+import type { ContextHistory } from "../../lib/projections/teamContext";
+import type { TeamLayerModel } from "../../lib/projections/teamLayer";
+import { archiveWeather, savedCallerRows } from "./contextData";
+import { dbUrl, loadPffRoleRows, queryJson } from "./history";
+
+const args = process.argv.slice(2);
+const [season = 2026] = args.filter((a) => /^\d{4}$/.test(a)).map(Number);
+const TOP = Number(args.find((a) => a.startsWith("--top="))?.slice("--top=".length) ?? 12);
+const PLAYER = args.find((a) => a.startsWith("--player="))?.slice("--player=".length).toLowerCase() ?? null;
+const MODELS = path.resolve(__dirname, "../../lib/projections/models");
+const read = <T>(name: string) => JSON.parse(fs.readFileSync(path.join(MODELS, name), "utf8")) as T;
+
+interface PffDbRow { season: number; week: number; team: string | null; gsis_id: string | null; report: string; position: string | null; stats: Record<string, number> }
+
+async function main() {
+  const t0 = Date.now();
+  const url = dbUrl();
+  const seasons = `${season - 1}, ${season}`;
+  const rows = queryJson<PlayerGameRow>(url, `select json_agg(p) from (select season, week, gsis_id, game_id, team, opponent, position, name, sleeper_id, offense_snaps, offense_pct, st_snaps, stats, usage from nfl_player_games where season in (${seasons})) p`);
+  const games = queryJson<GameRow>(url, `select json_agg(g) from (select * from nfl_games where season in (${seasons})) g`);
+  const teamRows = queryJson<TeamGameRow>(url, `select json_agg(t) from (select game_id, team, season, week, opponent, is_home, points_for, points_against, box, pbp from nfl_team_games where season in (${seasons})) t`);
+  const charts = queryJson<DepthChartRow>(url, `select json_agg(c) from (select season, week, team, taken_at, chart from nfl_depth_charts where season in (${seasons})) c`);
+  const ids = queryJson<{ gsis_id: string; sleeper_id: string | null; pff_id: number | null }>(url, `select json_agg(i) from (select gsis_id, sleeper_id, pff_id from nfl_player_ids) i`);
+  const reports = PFF_ROLE_REPORTS.map((r) => `'${r}'`).join(", ");
+  const pffDb = queryJson<PffDbRow>(url, `select json_agg(p) from (select season, week, team, gsis_id, report, position, stats from nfl_pff_player_games where season in (${seasons}) and report in (${reports})) p`);
+  const pffRows: PffRoleRow[] = pffDb.map((r) => ({ season: r.season, week: r.week, team: r.team, gsis: r.gsis_id, report: r.report, position: r.position, stats: r.stats }));
+  const covered = new Set(pffRows.filter((r) => r.team).map((r) => pffTeamKey(r.season, r.week, r.team!)));
+  const byPff = new Map(ids.filter((i) => i.pff_id != null).map((i) => [i.pff_id!, i.gsis_id]));
+  for (const s of [season - 1, season]) for (const r of loadPffRoleRows(s, byPff)) if (r.team && !covered.has(pffTeamKey(r.season, r.week, r.team))) pffRows.push(r);
+  const weather = archiveWeather(games.filter((g) => g.season === season)).byGame;
+  console.log(`${rows.length} player-games, ${games.length} games · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+
+  const t1 = Date.now();
+  const ctx = prepareModel(read<TeamLayerModel>("teamLayer.json"), read<PlayerLayerModel>("playerLayer.json"), {
+    season, rows, games, teamRows, charts, pff: pffRoleIndex(pffRows), ids,
+    context: { history: read<ContextHistory>("contextHistory.json"), callerRows: mergeCallerRows(PLAY_CALLER_SEED, savedCallerRows()), weather },
+  });
+  const availability = read<AvailabilityModel>("availability.json");
+  const sim = read<SeasonSimModel>("seasonSim.json");
+  const nextModel = read<NextSeasonModel>("nextSeason.json");
+  console.log(`model prepared · ${((Date.now() - t1) / 1000).toFixed(1)} s`);
+
+  // Sleeper's directory (public), trimmed the way the cron's is.
+  const raw = (await (await fetch("https://api.sleeper.app/v1/players/nfl")).json()) as Record<string, Record<string, unknown>>;
+  const now = Date.now();
+  const directory: Record<string, DirectoryPlayer & { years_exp: number | null }> = {};
+  for (const [id, p] of Object.entries(raw)) {
+    const birth = typeof p.birth_date === "string" ? Date.parse(p.birth_date) : NaN;
+    directory[id] = {
+      team: (p.team as string) ?? null, injury_status: typeof p.injury_status === "string" && p.injury_status ? p.injury_status : null, full_name: (p.full_name as string) ?? null,
+      age: Number.isFinite(birth) ? (now - birth) / (365.25 * 86400_000) : typeof p.age === "number" ? p.age : null,
+      years_exp: typeof p.years_exp === "number" ? p.years_exp : null,
+    };
+  }
+
+  const played = new Set(teamRows.filter((t) => t.season === season).map((t) => t.game_id));
+  const ahead = games.filter((g) => g.season === season && !played.has(g.game_id) && g.kickoff_at != null && Date.parse(g.kickoff_at) > now);
+  if (ahead.length) {
+    const week = Math.min(...ahead.map((g) => g.week));
+    const reportRows = (w: number) => queryJson<{ gsis_id: string } & ReportDetail>(url,
+      `select json_agg(i) from (select gsis_id, report_status, practice_status, report_primary, practice_primary from nfl_injury_reports where season = ${season} and week = ${w}) i`);
+    const report = new Map(reportRows(week).map(({ gsis_id, ...r }) => [gsis_id, r]));
+    const lastReport = new Map(reportRows(week - 1).map((r) => [r.gsis_id, r.report_status]));
+    const t2 = Date.now();
+    const weekGames = ahead.filter((g) => g.week === week).map((g) => ({ gameId: g.game_id, home: g.home_team, away: g.away_team }));
+    const live = liveTeamGames(ctx, { week, games: weekGames, directory, report, availability, lastReport });
+    const current = projectWeek(withLiveStarters(ctx, live.toProject).ctx, live.toProject, { reasons: false, availability: live.availability }).players;
+    const ros = projectRestOfSeason(ctx, {
+      week, directory, report, lastReport, availability, current, scale: sim.scale ?? null,
+      tagOf: (gsis) => { const sid = ctx.sleeperOf.get(gsis); return sid ? playerDurabilityTag(sid, season) : null; },
+    });
+    const bytes = Buffer.byteLength(JSON.stringify(ros.rows.map((r) => ({ weeks: r.weeks, played: r.played }))));
+    console.log(`\nRest of season as of week ${week}: ${ros.rows.length} players, ${ros.info.teamGames} team-games ahead, ${ros.info.flips} flips · this week ${((Date.now() - t2 - ros.info.ms) / 1000).toFixed(1)} s + later weeks ${(ros.info.ms / 1000).toFixed(1)} s · ${(bytes / 1024).toFixed(0)} KB to save`);
+    const t3 = Date.now();
+    const odds = simulateFinish(ros.rows, DEFAULT_SCORING, sim);
+    const playoffOdds = simulateFinish(ros.rows, DEFAULT_SCORING, sim, { weeks: PLAYOFF_WEEKS });
+    console.log(`finish odds simulated (season and playoff weeks) · ${((Date.now() - t3) / 1000).toFixed(2)} s`);
+    const pct = (x: number | undefined) => (x == null ? "  –" : `${Math.round(100 * x)}%`.padStart(4));
+    for (const P of MODEL_POSITIONS) {
+      const list = ros.rows.filter((r) => r.pos === P).map((r) => ({ r, s: rosSummary(r, DEFAULT_SCORING) })).sort((a, b) => b.s.total - a.s.total);
+      console.log(`\n${P}  ${"player".padEnd(22)} tm   games   ppg  to come  wks ${PLAYOFF_WEEKS.join("–")}   sched  season  finish  ${FINISH_CUTS.map((c) => `top${c}`.padStart(5)).join(" ")}   playoff-weeks top12`);
+      for (const { r, s } of list.slice(0, TOP)) {
+        const o = odds.get(r.gsis), po = playoffOdds.get(r.gsis);
+        console.log(`    ${(r.name ?? r.gsis).slice(0, 22).padEnd(22)} ${(r.team ?? "–").padEnd(4)} ${s.games.toFixed(1).padStart(5)} ${s.ppg.toFixed(1).padStart(5)} ${s.total.toFixed(0).padStart(8)} ${s.playoffTotal.toFixed(0).padStart(10)}  ${(s.sos == null ? "–" : s.sos.toFixed(2)).padStart(6)} ${s.season.toFixed(0).padStart(7)}  ${String(o?.medianRank ?? "–").padStart(6)}  ${FINISH_CUTS.map((_, c) => pct(o?.top[c]).padStart(5)).join(" ")}   ${pct(po?.top[1])}`);
+      }
+    }
+    if (PLAYER) {
+      for (const r of ros.rows.filter((x) => (x.name ?? "").toLowerCase().includes(PLAYER))) {
+        console.log(`\n${r.name} (${r.pos}, ${r.team}) · so far ${r.played?.g ?? 0} games`);
+        for (const w of r.weeks) console.log(`  wk ${String(w.w).padStart(2)} vs ${(w.opp ?? "–").padEnd(3)} plays ${Math.round(100 * w.p)}% · ${rosSummary({ ...r, weeks: [w] }, DEFAULT_SCORING).ppg.toFixed(1)} pts · matchup ${w.mu == null ? "–" : w.mu.toFixed(2)}`);
+      }
+    }
+  } else console.log("\nNo games ahead this season: next season only");
+
+  const t4 = Date.now();
+  const september = Date.parse(`${season + 1}-09-01T00:00:00Z`);
+  const next = projectNextSeasonRows(nextModel, {
+    season, rows, modelPosition, yearsToSeptember: (september - now) / (365.25 * 86400_000),
+    who: (gsis) => {
+      const sid = ctx.sleeperOf.get(gsis) ?? null;
+      const d = sid ? directory[sid] : null;
+      return { sleeperId: sid, name: ctx.nameOf.get(gsis) ?? d?.full_name ?? null, team: d?.team ?? null, age: d?.age ?? null, exp: d?.years_exp ?? null };
+    },
+  });
+  console.log(`\nNext season (${season + 1}): ${next.length} veterans · ${((Date.now() - t4) / 1000).toFixed(2)} s · ${(Buffer.byteLength(JSON.stringify(next)) / 1024).toFixed(0)} KB to save`);
+  for (const P of MODEL_POSITIONS) {
+    const list = next.filter((r) => r.pos === P).map((r) => ({ r, s: nextSeasonSummary(r, DEFAULT_SCORING) })).sort((a, b) => b.s.total - a.s.total);
+    console.log(`\n${P}  ${"player".padEnd(22)} tm   age   this season   next ppg  games  total`);
+    for (const { r, s } of list.slice(0, TOP)) {
+      console.log(`    ${(r.name ?? r.gsis).slice(0, 22).padEnd(22)} ${(r.team ?? "–").padEnd(4)} ${(r.age == null ? "–" : r.age.toFixed(0)).padStart(3)} ${`${s.basePpg.toFixed(1)} / ${r.baseGames} g`.padStart(13)} ${s.ppg.toFixed(1).padStart(9)} ${s.games.toFixed(1).padStart(6)} ${s.total.toFixed(0).padStart(6)}`);
+    }
+  }
+  if (PLAYER) for (const r of next.filter((x) => (x.name ?? "").toLowerCase().includes(PLAYER))) console.log(`\n${r.name}: ${r.why.join(" · ")}`);
+  console.log(`\n${((Date.now() - t0) / 1000).toFixed(1)} s in all`);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

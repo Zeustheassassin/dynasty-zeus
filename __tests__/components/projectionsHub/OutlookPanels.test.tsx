@@ -1,0 +1,171 @@
+// @vitest-environment jsdom
+// The Projections Hub's stage-14 tabs: Rest of season (the league's numbers, the finish odds once simulated, a
+// row's weeks), Next season (the per-game line, the reasons, the age curves), and the Reception Perception import
+// (preview before saving, then only the new and changed rows saved).
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { computeLeagueFpts, DEFAULT_SCORING } from "@/lib/helpers/scoring";
+import type { NextSeasonRow, RosRow } from "@/lib/projections/outlook";
+import type { OutlookData } from "@/hooks/useOutlook";
+import type { RpDbRow } from "@/lib/projections/receptionPerception";
+import type { SleeperPlayer } from "@/lib/types";
+
+const rp = vi.hoisted(() => ({
+  state: { saved: { rows: [] as unknown[], updatedAt: null as string | null }, gsisOf: new Map<string, string>(), missing: false, error: null as string | null },
+  save: vi.fn(async (_rows: readonly unknown[]): Promise<string | null> => null),
+}));
+vi.mock("@/hooks/useReceptionPerception", () => ({ useReceptionPerception: () => ({ ...rp.state, save: rp.save }) }));
+
+import RestOfSeasonPanel from "@/components/projectionsHub/RestOfSeasonPanel";
+import NextSeasonPanel from "@/components/projectionsHub/NextSeasonPanel";
+import ReceptionPerceptionPanel from "@/components/projectionsHub/ReceptionPerceptionPanel";
+
+const WR = { rec_tgt: 8, rec: 5, rec_yd: 70, rec_td: 0.5 };
+const wrPts = computeLeagueFpts(WR, DEFAULT_SCORING, "WR");
+const times = (st: Record<string, number>, k: number) => Object.fromEntries(Object.entries(st).map(([key, v]) => [key, v * k]));
+const ros = (gsis: string, name: string, k: number): RosRow => ({
+  gsis, sleeperId: `s-${gsis}`, name, pos: "WR", team: "KC",
+  weeks: [14, 15, 16].map((w) => ({ w, opp: w === 15 ? "DEN" : "LV", p: 0.9, st: times(WR, k), mu: w === 15 ? 1.1 : 1 })),
+  played: { g: 12, st: times(WR, 12 * k) },
+});
+const run = { week: 14, taken_at: "2026-12-01T12:55:00Z", info: { through: 12 } };
+const loaded = <T,>(rows: T[]): OutlookData<T> => ({ run, rows, loading: false, missing: false, error: null });
+
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+describe("RestOfSeasonPanel", () => {
+  const rows = [ros("a", "Alpha Receiver", 1.5), ros("b", "Bravo Receiver", 1)];
+  const props = { scoring: DEFAULT_SCORING, scoringLabel: "PPR, TE +0.5", myPlayers: new Set(["s-b"]), onOpenPlayer: vi.fn() };
+
+  it("shows each player's games, points to come, playoff weeks and schedule, best first", async () => {
+    render(<RestOfSeasonPanel data={loaded(rows)} {...props} />);
+    expect(screen.getByText(/as of week 14/)).toBeTruthy();
+    expect(screen.getByText(/the season so far counts weeks 1–12/)).toBeTruthy();
+    const body = screen.getAllByRole("row").slice(1);
+    expect(within(body[0]).getByText("Alpha Receiver")).toBeTruthy();
+    const cells = within(body[0]).getAllByRole("cell").map((c) => c.textContent);
+    expect(cells[1]).toBe("2.7");
+    expect(cells[2]).toBe((1.5 * wrPts).toFixed(1));
+    expect(cells[3]).toBe((2.7 * 1.5 * wrPts).toFixed(0));
+    expect(cells[4]).toBe((1.8 * 1.5 * wrPts).toFixed(0));
+    expect(cells[5]).toBe((3 / (2 + 1 / 1.1)).toFixed(2));
+    // The finish odds arrive after the table paints.
+    await waitFor(() => expect(within(screen.getAllByRole("row")[1]).getAllByRole("cell")[7].textContent).toBe("WR1"));
+    expect(within(screen.getAllByRole("row")[1]).getAllByRole("cell")[8].textContent).toBe("100%");
+  });
+
+  it("opens a row's weeks and filters to my players", async () => {
+    render(<RestOfSeasonPanel data={loaded(rows)} {...props} />);
+    fireEvent.click(screen.getAllByRole("row")[1]);
+    expect(screen.getByText("Week 15")).toBeTruthy();
+    expect(screen.getByText("vs DEN")).toBeTruthy();
+    expect(screen.getByText("×1.10")).toBeTruthy();
+    expect(screen.getByText(/So far: \d+ points in 12 games/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("My players"));
+    expect(screen.queryByText("Alpha Receiver")).toBeNull();
+    expect(screen.getByText("Bravo Receiver")).toBeTruthy();
+    fireEvent.click(screen.getByText("Bravo Receiver"));
+    expect(props.onOpenPlayer).toHaveBeenCalledWith("s-b");
+  });
+
+  it("says what's missing: the migration, a failed read, no save yet", () => {
+    const { rerender } = render(<RestOfSeasonPanel data={{ run: null, rows: [], loading: false, missing: true, error: null }} {...props} />);
+    expect(screen.getByText(/Migration 120 isn't applied yet/)).toBeTruthy();
+    rerender(<RestOfSeasonPanel data={{ run: null, rows: [], loading: false, missing: false, error: "boom" }} {...props} />);
+    expect(screen.getByText(/Couldn't read the rest-of-season save: boom/)).toBeTruthy();
+    rerender(<RestOfSeasonPanel data={{ run: null, rows: [], loading: false, missing: false, error: null }} {...props} />);
+    expect(screen.getByText(/hasn't saved the rest of the season yet/)).toBeTruthy();
+  });
+});
+
+describe("NextSeasonPanel", () => {
+  const row = (gsis: string, name: string, k: number, age: number): NextSeasonRow => ({
+    gsis, sleeperId: `s-${gsis}`, name, pos: "WR", team: "KC", age, games: 15, st: times(WR, k), base: WR, baseGames: 11,
+    why: ["This season: 14.5 points a game over 11 games", `Age ${age} next September`],
+  });
+  const props = { season: 2026, scoring: DEFAULT_SCORING, scoringLabel: "PPR, TE +0.5", myPlayers: new Set<string>(), onOpenPlayer: vi.fn() };
+
+  it("shows next season's line next to this season's, and why", () => {
+    render(<NextSeasonPanel data={loaded([row("a", "Alpha Receiver", 0.8, 31), row("b", "Bravo Receiver", 1.2, 23)])} {...props} />);
+    expect(screen.getByText(/2027, saved/)).toBeTruthy();
+    const body = screen.getAllByRole("row").slice(1);
+    expect(within(body[0]).getByText("Bravo Receiver")).toBeTruthy();
+    const cells = within(body[0]).getAllByRole("cell").map((c) => c.textContent);
+    expect(cells[1]).toBe("23");
+    expect(cells[3]).toBe((1.2 * wrPts).toFixed(1));
+    expect(cells[4]).toBe(`+${(0.2 * wrPts).toFixed(1)}`);
+    expect(cells[5]).toBe("15.0");
+    expect(cells[6]).toBe((15 * 1.2 * wrPts).toFixed(0));
+    fireEvent.click(body[0]);
+    expect(screen.getByText("Age 23 next September")).toBeTruthy();
+    expect(screen.getByText(/Per game next season: 9\.6 targets/)).toBeTruthy();
+  });
+
+  it("shows the fitted age curves", () => {
+    render(<NextSeasonPanel data={loaded([row("a", "Alpha Receiver", 1, 27)])} {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: /The fitted age curves/ }));
+    expect(screen.getByText(/What the same season is worth next year at each age/)).toBeTruthy();
+    expect(screen.getAllByText("1.00").length).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe("ReceptionPerceptionPanel", () => {
+  const ALIGN = `"Player","Year","Snaps","Outside%","LWide%","RWide%","Slot%","Backfield%","Off LOS%","On LOS%"`;
+  const align = (name: string, year: number, outside: number, onLos: number) => `"${name}","${year}","400","${outside}","${outside / 2}","${outside / 2}","${100 - outside}","0.0","${100 - onLos}","${onLos}"`;
+  const file = (text: string) => { const f = new File([text], "Alignment Data.csv", { type: "text/csv" }); return Object.assign(f, { text: async () => text }); };
+  const players = { "s-al": { full_name: "Al Outside", position: "WR", years_exp: 3 }, "s-sam": { full_name: "Sam Slot", position: "WR", years_exp: 1 } } as unknown as Record<string, SleeperPlayer>;
+  const pick = (text: string) => fireEvent.change(screen.getByLabelText("Reception Perception CSV files"), { target: { files: [file(text)] } });
+
+  beforeEach(() => {
+    rp.state.saved = { rows: [], updatedAt: null };
+    rp.state.gsisOf = new Map([["s-al", "g-al"]]);
+    rp.state.missing = false;
+  });
+
+  it("previews an import, names who it couldn't match, and saves on Save", async () => {
+    render(<ReceptionPerceptionPanel season={2026} players={players} onOpenPlayer={vi.fn()} />);
+    expect(screen.getByText("Nothing saved yet.")).toBeTruthy();
+    pick([ALIGN, align("Al Outside", 2025, 90, 88), align("Sam Slot", 2025, 20, 10), align("Old Timer", 2015, 80, 50)].join("\n"));
+    expect(await screen.findByText("What this import would do")).toBeTruthy();
+    expect(screen.getByText("3 new")).toBeTruthy();
+    expect(screen.getByText(/Not matched to a Sleeper player \(1; saved by name, without an id\): Old Timer \(2015\)/)).toBeTruthy();
+    expect(screen.getByText("Route Percentage: not among the files")).toBeTruthy();
+    expect(rp.save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save 3 player-seasons" }));
+    await waitFor(() => expect(rp.save).toHaveBeenCalledTimes(1));
+    const saved = rp.save.mock.calls[0][0] as RpDbRow[];
+    const byName = new Map(saved.map((r) => [r.player_name, r]));
+    expect(byName.size).toBe(3);
+    expect(byName.get("Al Outside")).toMatchObject({ sleeper_id: "s-al", gsis_id: "g-al", season: 2025, role: expect.stringMatching(/^[XZ]/) });
+    expect(byName.get("Sam Slot")).toMatchObject({ sleeper_id: "s-sam", gsis_id: null, role: expect.stringMatching(/^Slot/) });
+    expect(byName.get("Old Timer")).toMatchObject({ sleeper_id: null, gsis_id: null, season: 2015 });
+    expect(await screen.findByText("Saved 3 player-seasons.")).toBeTruthy();
+  });
+
+  it("saves nothing when the files match what's saved, and lists the saved receivers with their role", async () => {
+    render(<ReceptionPerceptionPanel season={2026} players={players} onOpenPlayer={vi.fn()} />);
+    const text = [ALIGN, align("Al Outside", 2025, 90, 88), align("Sam Slot", 2025, 20, 10)].join("\n");
+    pick(text);
+    fireEvent.click(await screen.findByRole("button", { name: "Save 2 player-seasons" }));
+    await waitFor(() => expect(rp.save).toHaveBeenCalledTimes(1));
+    cleanup();
+    // What came back from the database: the same rows, their JSON keys in another order.
+    const reorder = (v: unknown): unknown => (Array.isArray(v) ? v.map(reorder) : v && typeof v === "object"
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).reverse().map(([k, x]) => [k, reorder(x)])) : v);
+    rp.state.saved = { rows: (rp.save.mock.calls[0][0] as RpDbRow[]).map((r) => reorder(r)), updatedAt: "2026-12-01T13:00:00Z" };
+    render(<ReceptionPerceptionPanel season={2026} players={players} onOpenPlayer={vi.fn()} />);
+    expect(screen.getByText(/Saved now: 2 player-seasons, 2025–2025/)).toBeTruthy();
+    const table = screen.getAllByRole("row").slice(1);
+    expect(within(table[0]).getByText("Al Outside")).toBeTruthy();
+    expect(table.some((r) => within(r).queryByText("Sam Slot") && within(r).queryByText("Slot"))).toBe(true);
+    pick(text);
+    expect(await screen.findByRole("button", { name: "Nothing to save" })).toBeTruthy();
+    expect(screen.getByText(/0 new/)).toBeTruthy();
+  });
+
+  it("asks for migration 119 when the table isn't there", () => {
+    rp.state.missing = true;
+    render(<ReceptionPerceptionPanel season={2026} players={players} onOpenPlayer={vi.fn()} />);
+    expect(screen.getByText(/Migration 119 isn't applied yet/)).toBeTruthy();
+  });
+});

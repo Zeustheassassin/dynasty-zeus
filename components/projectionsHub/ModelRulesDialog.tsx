@@ -14,12 +14,18 @@ import teamLayerJson from "../../lib/projections/models/teamLayer.json";
 import playerLayerJson from "../../lib/projections/models/playerLayer.json";
 import { AVAILABILITY_MODEL } from "../../lib/projections/availabilityModel";
 import { RANGES_MODEL } from "../../lib/projections/rangesModel";
+import type { SeasonSimModel } from "../../lib/projections/outlook";
+import type { NextSeasonModel } from "../../lib/projections/nextSeason";
+import seasonSimJson from "../../lib/projections/models/seasonSim.json";
+import nextSeasonJson from "../../lib/projections/models/nextSeason.json";
 
 const FILES: ModelFiles = {
   team: teamLayerJson as unknown as TeamLayerModel,
   player: playerLayerJson as unknown as PlayerLayerModel,
   availability: AVAILABILITY_MODEL,
   ranges: RANGES_MODEL,
+  seasonSim: seasonSimJson as unknown as SeasonSimModel,
+  nextSeason: nextSeasonJson as unknown as NextSeasonModel,
 };
 
 const cell = (v: string | number | null) => (v == null ? "–" : typeof v === "number" ? String(v) : v);

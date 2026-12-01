@@ -671,8 +671,11 @@ export function simulateLeague({
           const set = model!.current(p.id);
           return set ? set.pts[s % set.pts.length] : 0;
         }
+        // Later weeks: his simulated points scaled to that week's rest-of-season line (stage 14: the real opponent,
+        // teammates' likely absences); with no weekly line to simulate from, that week's line itself.
         const d = model!.later(p.id);
-        return d ? d[s % d.length] : p.score;
+        if (!d) return (simWeek > 0 ? model!.weekLine(p.id, simWeek) : null) ?? p.score;
+        return d[s % d.length] * (simWeek > 0 ? model!.weekScale(p.id, simWeek) : 1);
       };
       const unavail = new Set<string>();
       pool.forEach((p) => {

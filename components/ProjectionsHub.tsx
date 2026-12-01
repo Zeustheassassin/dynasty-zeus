@@ -4,7 +4,7 @@
 // the model's shadow run next to the consensus and, after the games, the
 // real points. Stage 12: the Lineup Coach, the Overview dot / To-Do and
 // Gameday read the consensus or the model (one toggle app-wide, shown here
-// too; useLineupProjections); the Simulator still uses the consensus.
+// too; useLineupProjections); since stage 13 the Simulator follows it too.
 // ============================================================
 //   Players    the chosen week, scored with the league you pick: model,
 //              consensus, RotoWire, ESPN; graded weeks add the real points
@@ -17,6 +17,12 @@
 //              to check and correct (stage 8, hooks/usePlayCallers.ts,
 //              migration 115); under Players, each offense's weather,
 //              starting QB and play-caller as the model read them.
+// Stage 14: Rest of season (every game still ahead, the fantasy-playoff
+// weeks, schedule strength, finish odds: RestOfSeasonPanel.tsx), Next season
+// (per-game line, expected games, the fitted age curves:
+// NextSeasonPanel.tsx), both from the cron's morning save (hooks/
+// useOutlook.ts, migration 120); and the Reception Perception import
+// (ReceptionPerceptionPanel.tsx, migration 119).
 // Stage 11 (Hub v1): the user's calls on players (plays / sits, a
 // teammate's role, more / less work; hooks/useProjectionCalls.ts, migration
 // 118) with badges and the "Yours" line; the player page (his week, season
@@ -44,9 +50,22 @@ import PlayCallersPanel from "./projectionsHub/PlayCallersPanel";
 import GameContextList from "./projectionsHub/GameContextList";
 import ProjectionSourceToggle from "./shared/ProjectionSourceToggle";
 import type { LineupProjections } from "../app/hooks/useLineupProjections";
+import { useNextSeason, useRestOfSeason } from "../hooks/useOutlook";
 
 // The rules popout reads every shipped model file (~70 KB): loaded only when opened.
 const ModelRulesDialog = dynamic(() => import("./projectionsHub/ModelRulesDialog"), { ssr: false });
+// Stage 14's tabs, each loaded when first opened (the season simulation, the next-season model's age curves, the CSV parser).
+const tabSkeleton = () => <div className="h-64 rounded-2xl bg-slate-800/30 animate-pulse" />;
+const RestOfSeasonPanel = dynamic(() => import("./projectionsHub/RestOfSeasonPanel"), { ssr: false, loading: tabSkeleton });
+const NextSeasonPanel = dynamic(() => import("./projectionsHub/NextSeasonPanel"), { ssr: false, loading: tabSkeleton });
+const ReceptionPerceptionPanel = dynamic(() => import("./projectionsHub/ReceptionPerceptionPanel"), { ssr: false, loading: tabSkeleton });
+
+type HubTab = "PLAYERS" | "ROS" | "NEXT" | "ACCURACY" | "CALLERS" | "RP";
+const TABS: readonly (readonly [HubTab, string])[] = [
+  ["PLAYERS", "Players"], ["ROS", "Rest of season"], ["NEXT", "Next season"], ["ACCURACY", "Accuracy"], ["CALLERS", "Play-callers"], ["RP", "Reception Perception"],
+];
+/** Tabs that read the week picked at the top. */
+const WEEK_TABS: readonly HubTab[] = ["PLAYERS", "ACCURACY", "CALLERS"];
 
 interface ProjectionsHubProps {
   leagues: SleeperLeague[];
@@ -67,7 +86,11 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
   const shadowCalls = useShadowCalls(season, week);
   const shadows = useMemo(() => ({ calls: shadowCalls.calls, missing: shadowCalls.missing, cornersFor: shadowCalls.cornersFor, save: shadowCalls.save, clear: shadowCalls.clear }),
     [shadowCalls.calls, shadowCalls.missing, shadowCalls.cornersFor, shadowCalls.save, shadowCalls.clear]);
-  const [tab, setTab] = useState<"PLAYERS" | "ACCURACY" | "CALLERS">("PLAYERS");
+  const [tab, setTab] = useState<HubTab>("PLAYERS");
+  // Read the first time its tab opens, then kept.
+  const [opened, setOpened] = useState<ReadonlySet<HubTab>>(new Set());
+  const restOfSeason = useRestOfSeason(season, opened.has("ROS"));
+  const nextSeason = useNextSeason(season, opened.has("NEXT"));
   const [scoringId, setScoringId] = useState("default");
   const [showOut, setShowOut] = useState(false);
   const [pageFor, setPageFor] = useState<string | null>(null);
@@ -125,8 +148,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
         </div>
         <p className="text-xs text-slate-400 mt-0.5">
           The model&apos;s projection for every QB, RB, WR and TE next to the app&apos;s consensus and, after the games, the real points.
-          The Lineup Coach and Gameday use the {lineupProjections?.active === "model" ? "model with your calls" : "consensus"}, picked below;
-          the Simulator still uses the consensus.
+          The Lineup Coach, Gameday and the Simulator use the {lineupProjections?.active === "model" ? "model with your calls" : "consensus"}, picked below.
         </p>
         {lineupProjections?.enabled && <div className="mt-2"><ProjectionSourceToggle lp={lineupProjections} /></div>}
       </div>
@@ -144,18 +166,23 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <select value={week ?? ""} onChange={(e) => setWeek(Number(e.target.value))} aria-label="Week"
-          className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg px-2 py-1 focus:outline-none focus:border-blue-500">
-          {weeks.map((w) => <option key={w} value={w}>Week {w}{weekNote(w) ? ` · ${weekNote(w)}` : ""}</option>)}
-        </select>
-        <select value={scoringId} onChange={(e) => setScoringId(e.target.value)} aria-label="Scoring"
-          className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg px-2 py-1 focus:outline-none focus:border-blue-500 max-w-[16rem]">
-          <option value="default">PPR, TE +0.5 (default)</option>
-          {leagues.map((l) => <option key={l.league_id} value={l.league_id}>{l.name}</option>)}
-        </select>
-        <div className="flex rounded-lg overflow-hidden border border-slate-700 ml-auto" role="tablist">
-          {([["PLAYERS", "Players"], ["ACCURACY", "Accuracy"], ["CALLERS", "Play-callers"]] as const).map(([id, text]) => (
-            <button key={id} role="tab" aria-selected={tab === id} onClick={() => { setTab(id); setPageFor(null); }}
+        {WEEK_TABS.includes(tab) && (
+          <select value={week ?? ""} onChange={(e) => setWeek(Number(e.target.value))} aria-label="Week"
+            className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg px-2 py-1 focus:outline-none focus:border-blue-500">
+            {weeks.map((w) => <option key={w} value={w}>Week {w}{weekNote(w) ? ` · ${weekNote(w)}` : ""}</option>)}
+          </select>
+        )}
+        {tab !== "RP" && tab !== "CALLERS" && (
+          <select value={scoringId} onChange={(e) => setScoringId(e.target.value)} aria-label="Scoring"
+            className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg px-2 py-1 focus:outline-none focus:border-blue-500 max-w-[16rem]">
+            <option value="default">PPR, TE +0.5 (default)</option>
+            {leagues.map((l) => <option key={l.league_id} value={l.league_id}>{l.name}</option>)}
+          </select>
+        )}
+        <div className="flex flex-wrap rounded-lg overflow-hidden border border-slate-700 ml-auto" role="tablist">
+          {TABS.map(([id, text]) => (
+            <button key={id} role="tab" aria-selected={tab === id}
+              onClick={() => { setTab(id); setPageFor(null); setOpened((s) => (s.has(id) ? s : new Set([...s, id]))); }}
               className={`px-3 py-1 text-sm ${tab === id ? "bg-slate-700 text-white" : "bg-slate-900 text-slate-400 hover:text-white"}`}>{text}</button>
           ))}
         </div>
@@ -214,6 +241,9 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
         </>
       )}
 
+      {tab === "ROS" && <RestOfSeasonPanel data={restOfSeason} scoring={scoring} scoringLabel={scoringLabel} myPlayers={myPlayers} onOpenPlayer={onOpenPlayer} />}
+      {tab === "NEXT" && <NextSeasonPanel data={nextSeason} season={season} scoring={scoring} scoringLabel={scoringLabel} myPlayers={myPlayers} onOpenPlayer={onOpenPlayer} />}
+      {tab === "RP" && <ReceptionPerceptionPanel season={season} players={players} onOpenPlayer={onOpenPlayer} />}
       {tab === "ACCURACY" && index && <AccuracyPanel season={season} grades={index.grades} week={week} />}
       {tab === "CALLERS" && <PlayCallersPanel season={season} week={week} />}
       {rulesOpen && <ModelRulesDialog onClose={() => setRulesOpen(false)} />}

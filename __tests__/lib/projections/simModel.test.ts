@@ -166,3 +166,42 @@ describe("loadSimModelData / pickSimModel", () => {
     expect(pick.reason).toMatch(/switch rule: consensus/);
   });
 });
+
+// Stage 14: with the rest-of-season save, a player's strength is his expected points per game over the weeks still
+// ahead, and each later week's draws are scaled to that week's line.
+describe("SimModel with the rest-of-season save", () => {
+  const wrPts = computeLeagueFpts(WR, DEFAULT_SCORING, "WR");
+  const ros = new Map([
+    ["s2", { pos: "WR" as const, weeks: [
+      { w: 13, opp: "DEN", p: 0.3, st: WR },
+      { w: 14, opp: "LV", p: 0.9, st: { ...WR, rec_yd: 105 } },
+      { w: 15, opp: "LAC", p: 0.9, st: { ...WR, rec_yd: 35 } },
+    ] }],
+    ["s9", { pos: "RB" as const, weeks: [{ w: 16, opp: "KC", p: 0.5, st: RB }] }],
+  ]);
+  const model = new SimModel({ ...data(), ros }, { chanceAt: Date.parse("2026-12-04T00:00:00Z"), sims: 300 });
+  const league = model.forLeague(DEFAULT_SCORING);
+
+  it("reads a later week's line and scales his draws to it", () => {
+    expect(league.weekLine("s2", 14)).toBeCloseTo(wrPts + 3.5, 5);
+    expect(league.weekScale("s2", 14)).toBeCloseTo((wrPts + 3.5) / wrPts, 5);
+    expect(league.weekScale("s2", 15)).toBeCloseTo((wrPts - 3.5) / wrPts, 5);
+    // This week isn't a later week; a week he has no line for (a bye) and a player without a save scale by 1.
+    expect(league.weekLine("s2", 13)).toBeNull();
+    expect(league.weekScale("s2", 16)).toBe(1);
+    expect(league.weekScale("s1", 14)).toBe(1);
+  });
+
+  it("uses his expected points per game over the later weeks as his strength", () => {
+    expect(league.laterLine("s2")).toBeCloseTo(wrPts, 5);
+    // No rest-of-season line: the newest weekly line, as before.
+    expect(league.laterLine("s1")).toBeCloseTo(computeLeagueFpts({ ...QB, pass_yd: 300 }, DEFAULT_SCORING, "QB"), 5);
+  });
+
+  it("gives a player with only a rest-of-season line a strength and that week's line, no draws", () => {
+    expect(league.laterLine("s9")).toBeCloseTo(computeLeagueFpts(RB, DEFAULT_SCORING, "RB"), 5);
+    expect(league.later("s9")).toBeNull();
+    expect(league.weekLine("s9", 16)).toBeCloseTo(computeLeagueFpts(RB, DEFAULT_SCORING, "RB"), 5);
+    expect(model.rosSize).toBe(2);
+  });
+});

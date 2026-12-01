@@ -70,7 +70,7 @@ import { weatherLine, type GameWeatherInput } from "./weather";
 import {
   applyHeldBack, availabilityLine, heldBackFor, heldBackLine, injuryGroup, playProbability, postInactivesProbability, practiceCode, reportCode,
   unlistedPhase, usageFactor, usageLine,
-  type AvailabilityInput, type AvailabilityModel,
+  type AvailabilityInput, type AvailabilityModel, type InjuryGroup,
 } from "./availability";
 import { projectWithAvailability, type AvailabilityFlip, type AvailabilityGame, type MixedProjection } from "./availabilityMix";
 import { DEFAULT_SIMS, weekRanges, weekRowKey, type PlayerRange, type RangesModel } from "./gameSim";
@@ -100,6 +100,8 @@ export interface DirectoryPlayer {
   team: string | null;
   injury_status?: string | null;
   full_name?: string | null;
+  /** Sleeper's age in years (rest of season: the age band of his weekly miss rate). */
+  age?: number | null;
 }
 
 export interface ModelContext {
@@ -171,6 +173,17 @@ export function prepareModel(teamModel: TeamLayerModel, model: PlayerLayerModel,
     tiers: depthTierIndex(inputs.charts), starters: startingQbs(inputs.games), sleeperOf, nameOf, nflversePos,
     team, teamContexts: contexts, inputs,
   };
+}
+
+/**
+ * Stage 14 (schedule strength): the same context with every offense facing a league-average opponent and no defense
+ * tilts, the model alone. A player's line here is his line "against an average defense"; his real line ÷ this one
+ * is the matchup.
+ */
+export function neutralOpponentContext(ctx: ModelContext, toProject: (g: { season: number; week: number }) => boolean): ModelContext {
+  const neutral = new Map(projectTeamGames(ctx.teamModel, ctx.games, ctx.inputs.teamRows, toProject, false, ctx.teamContexts, { neutralOpponent: true })
+    .map((p) => [teamGameKey(p.gameId, p.team), p]));
+  return { ...ctx, team: { alone: neutral, vegas: neutral }, defense: null };
 }
 
 /**
@@ -249,6 +262,35 @@ export interface LiveWeekInput {
   inactives?: { teams: ReadonlySet<string>; out: ReadonlySet<string> } | null;
   /** Stage 11: the user's calls for the week (gsis → call). Absent = the model's own week. */
   calls?: ReadonlyMap<string, PlayerCall> | null;
+  /** Stage 14 (rest of season): `week` is a later week projected from now. The list is built as of this week (the week
+   *  whose games are next: who played lately, trades), the chart and the games are `week`'s. */
+  asOfWeek?: number;
+  /** Stage 14: each candidate's chance for a later week from what's known now (restOfSeason.ts: a healthy player's
+   *  weekly miss rate, a hurt player's chance of being back by then). */
+  ahead?: (c: AheadCandidate) => { a: PlayerAvailability } | { out: string };
+  /** His team's games this season a candidate may have last played in (default RECENT_GAMES). */
+  recentGames?: number;
+  /** The most flips per offense (default MAX_FLIPS). */
+  maxFlips?: number;
+  /** A chance to play at or past this counts as sure in the mixture (default MIX_SURE). */
+  mixSure?: number;
+}
+
+/** What the rest-of-season chance reads about one candidate (LiveWeekInput.ahead). */
+export interface AheadCandidate {
+  id: string;
+  pos: ModelPosition;
+  team: string;
+  /** His availability for the week whose games are next. */
+  now: { a: PlayerAvailability } | { out: string };
+  /** Sleeper has him on a list the model doesn't read as a game status (IR, PUP, Sus…). */
+  hardOut: boolean;
+  /** On this week's injury or practice report. */
+  listed: boolean;
+  injury: InjuryGroup | null;
+  /** His team's games in a row he missed just before this week. */
+  missed: number;
+  age: number | null;
 }
 
 /** A call that touched a team-game (stage 11), or one that couldn't. */
@@ -317,8 +359,10 @@ const pctText = (p: number) => `${Math.round(p * 100)}%`;
 
 export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek {
   const { season } = ctx;
-  const order = gameOrder(season, input.week);
+  const order = gameOrder(season, input.asOfWeek ?? input.week);
   const model = input.availability ?? null;
+  const maxFlips = input.maxFlips ?? MAX_FLIPS;
+  const mixSure = input.mixSure ?? MIX_SURE;
   const lastBefore = (id: string): PlayerGameObs | null => {
     let last: PlayerGameObs | null = null;
     for (const o of ctx.obs.get(id) ?? []) if (o.order < order) last = o;
@@ -396,8 +440,20 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
     return res;
   };
 
-  /** P(plays) and usage for one candidate (null = ruled out, with why). */
+  /** P(plays) and usage for one candidate (null = ruled out, with why); a later week's through `ahead`. */
   const availabilityOf = (id: string, pos: ModelPosition, team: string, gameId: string, starter: boolean, why: CandidateWhy):
+    { a: PlayerAvailability } | { out: string } => {
+    const now = availabilityNow(id, pos, team, gameId, starter, why);
+    if (!input.ahead) return now;
+    const report = reportOf(input.report.get(id));
+    return input.ahead({
+      id, pos, team, now, hardOut: sleeperHardOut(dirOf(id)?.injury_status),
+      listed: reportCode(report?.report_status) != null || practiceCode(report?.practice_status) != null || reportCode(dirOf(id)?.injury_status) != null,
+      injury: injuryGroup(report?.report_primary ?? report?.practice_primary), missed: why === "last" || why === "traded" ? 0 : missedGames(id, team),
+      age: dirOf(id)?.age ?? null,
+    });
+  };
+  const availabilityNow = (id: string, pos: ModelPosition, team: string, gameId: string, starter: boolean, why: CandidateWhy):
     { a: PlayerAvailability } | { out: string } => {
     const status = dirOf(id)?.injury_status ?? null;
     const report = reportOf(input.report.get(id));
@@ -436,11 +492,12 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
       }
       // With the availability model: his team's earlier recent games this season (QBs keep the one-QB rule).
       if (model) {
-        const recent = new Set((teamOrders.get(team) ?? []).filter((o) => o >= gameOrder(season, 1)).slice(-RECENT_GAMES));
+        const recent = new Set((teamOrders.get(team) ?? []).filter((o) => o >= gameOrder(season, 1)).slice(-(input.recentGames ?? RECENT_GAMES)));
         for (const g2 of ctx.index.get(team) ?? []) {
           if (!recent.has(g2.order) || g2.order === lastOrder) continue;
           for (const o of g2.players) {
-            if (o.pos === "QB" || candidates.has(o.gsis)) continue;
+            // A later week (stage 14): a QB who is hurt now may be back by then (the one-QB rule below still holds).
+            if ((o.pos === "QB" && !input.ahead) || candidates.has(o.gsis)) continue;
             const last = lastBefore(o.gsis);
             if (last && last.team === team && last.season === season) candidates.set(o.gsis, { pos: o.pos, why: "recent" });
           }
@@ -484,7 +541,7 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
       const nextQb = (skip: ReadonlySet<string>) => [...(chart ?? [])].filter(([, c]) => c.pos === "QB").sort((a, b) => a[1].order - b[1].order)
         .map(([id]) => id).find((id) => !skip.has(id) && currentTeam(id, team) === team && !ruledOut.some((r) => r.id === id && r.team === team)
           && calls?.get(id)?.play !== "sits"
-          && !(model ? sleeperHardOut(dirOf(id)?.injury_status) || reportCode(reportOf(input.report.get(id))?.report_status) === "Out"
+          && !(model ? sleeperHardOut(dirOf(id)?.injury_status) || (!input.ahead && reportCode(reportOf(input.report.get(id))?.report_status) === "Out")
             : isRuledOut(dirOf(id)?.injury_status, reportOf(input.report.get(id))?.report_status)));
       if (!players.some((p) => p.pos === "QB")) {
         const next = nextQb(new Set());
@@ -502,7 +559,7 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
       // An uncertain starter (stage 9): a swap with the next QB, the likelier one in the base.
       const starterP = starter ? chances.get(starter.id)?.p ?? 1 : 1;
       let swap: { backup: string } | null = null;
-      if (model && starter && starterP < MIX_SURE) {
+      if (model && starter && starterP < mixSure) {
         const inList = players.filter((p) => p.pos === "QB" && p !== starter).sort((a, b) => qbOrder(a.id) - qbOrder(b.id))[0]?.id;
         const backup = inList ?? nextQb(new Set([starter.id]));
         if (backup) swap = { backup };
@@ -525,9 +582,9 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
         chances.set(swap.backup, { p: 1 - starterP, usage: 1, input: null, post: false });
       }
       // The other uncertain players: in the base at 50%+ (a flip sits him), out of it under 50% (a flip plays him).
-      const ranked = players.filter((p) => p.pos !== "QB" && (chances.get(p.id)?.p ?? 1) < MIX_SURE)
+      const ranked = players.filter((p) => p.pos !== "QB" && (chances.get(p.id)?.p ?? 1) < mixSure)
         .sort((a, b) => Math.abs(0.5 - chances.get(a.id)!.p) - Math.abs(0.5 - chances.get(b.id)!.p));
-      const uncertain = ranked.slice(0, Math.max(0, MAX_FLIPS - flips.length));
+      const uncertain = ranked.slice(0, Math.max(0, maxFlips - flips.length));
       // Past the cap: under 50% he's left out (no line), 50%+ he counts as sure.
       for (const p of ranked.slice(uncertain.length)) {
         const chance = chances.get(p.id)!.p;

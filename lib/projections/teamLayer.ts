@@ -313,9 +313,12 @@ export function vegasView(g: Pick<TeamGame, "listedHome" | "spreadLine" | "total
 
 /** One team-game's feature vector (order = teamFeatureNames with the context's groups). Null without both teams'
  *  ratings (or, for "+ Vegas", without a line). */
-export function teamFeatures(g: TeamGame, ratings: Map<string, TeamRatings>, variant: TeamVariant, context: TeamContextInput | null = null): number[] | null {
+export function teamFeatures(
+  g: TeamGame, ratings: Map<string, TeamRatings>, variant: TeamVariant, context: TeamContextInput | null = null, neutralOpponent: TeamRatings | null = null
+): number[] | null {
   const own = ratings.get(`${g.gameId}|${g.team}`);
-  const opp = ratings.get(`${g.gameId}|${g.opponent}`);
+  // `neutralOpponent` (stage 14, schedule strength): the opponent's ratings replaced by a league-average team's.
+  const opp = neutralOpponent ?? ratings.get(`${g.gameId}|${g.opponent}`);
   if (!own || !opp) return null;
   const tz = TEAM_TZ[g.team] ?? 0;
   const venueTz = g.home === -1 ? (TEAM_TZ[g.opponent] ?? 0) : tz;
@@ -428,7 +431,8 @@ export function projectTeamGames(
   rows: readonly TeamGameRow[],
   toProject: (g: TeamGame) => boolean,
   useVegas: boolean,
-  contexts: ReadonlyMap<string, TeamGameContext> | null = null
+  contexts: ReadonlyMap<string, TeamGameContext> | null = null,
+  opts: { neutralOpponent?: boolean } = {}
 ): TeamProjection[] {
   const tgs = teamGames(games, rows);
   const means = leagueMeans(rows);
@@ -443,13 +447,16 @@ export function projectTeamGames(
     ? { byGame: contexts ?? new Map(), groups: model.context.groups, qbPrior: model.context.qbPrior }
     : null;
   const out: TeamProjection[] = [];
+  const K = RATED_STATS.length;
   for (const g of tgs.filter(toProject)) {
+    const mean = opts.neutralOpponent ? (means.get(g.season - 1) ?? means.get(g.season))?.mean ?? new Array<number>(K).fill(0) : null;
+    const neutral: TeamRatings | null = mean ? { off: mean, def: mean, lastQb: null, games: 0 } : null;
     const values: Record<string, number> = {};
     const effects: NonNullable<TeamProjection["effects"]> = {};
     let variant: TeamVariant = "alone";
     for (const [key, t] of Object.entries(model.targets)) {
-      const xv = useVegas ? teamFeatures(g, ratingsFor(t.params.vegas), "vegas", context) : null;
-      const x = xv ?? teamFeatures(g, ratingsFor(t.params.alone), "alone", context);
+      const xv = useVegas && !neutral ? teamFeatures(g, ratingsFor(t.params.vegas), "vegas", context) : null;
+      const x = xv ?? teamFeatures(g, ratingsFor(t.params.alone), "alone", context, neutral);
       if (!x) continue;
       if (xv) variant = "vegas";
       const start = xv && t.vegasOffset ? (TEAM_TARGETS.find((tt) => tt.key === key)?.vegasOffset?.(vegasView(g)!) ?? 0) : 0;

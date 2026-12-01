@@ -56,7 +56,7 @@ export function useSimModel(lp: LineupProjections): SimModelState {
 
   const loaded = others?.key === key ? others : null;
   const data = useMemo((): SimModelData | null => (
-    active && loaded && lp.modelWeek ? { season: lp.season, week: lp.week, current: lp.modelWeek, others: loaded.data?.others ?? [] } : null
+    active && loaded && lp.modelWeek ? { season: lp.season, week: lp.week, current: lp.modelWeek, others: loaded.data?.others ?? [], ros: loaded.data?.ros ?? null } : null
   ), [active, loaded, lp.modelWeek, lp.season, lp.week]);
   // Later weeks' games don't depend on the chances to play, so an inactives update doesn't simulate them again.
   const laterDraws = useMemo(() => (data ? buildLaterDraws(data) : null), [data]);

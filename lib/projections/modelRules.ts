@@ -16,6 +16,11 @@
 //   ranges            the simulation's spreads, correlations, early exits,
 //                     spike / dud rule
 //   your calls        CB shadow prior, the role and work calls
+//   rest of season    (stage 14) how a later week's list, chances and lines
+//                     are made, the scale by weeks ahead, the season
+//                     simulation's spreads
+//   next season       (stage 14) every stat's ridge per position, the games
+//                     ridge, the age curves
 // ============================================================
 
 import type { AvailabilityModel } from "./availability";
@@ -25,6 +30,11 @@ import { RATES, ROLE_RATES, type PlayerLayerModel } from "./playerLayer";
 import { DEFAULT_CORNER_BASELINE, SHADOW_PRIOR } from "./shadow";
 import type { TeamLayerModel } from "./teamLayer";
 import { USAGE_CALLS } from "./playerCalls";
+import { AHEAD_BUCKETS, FINISH_CUTS, FINISH_POOL, FINISH_SIMS, PLAYOFF_WEEKS, type SeasonSimModel } from "./outlook";
+import { LAST_WEEK_PLAY, MISS_PAST_CURVE, ROS_MAX_FLIPS, ROS_MIN_PLAY, ROS_MIX_SURE } from "./restOfSeason";
+import { AGE_MID, GAMES_FEATURES, LATE_GAMES, NEXT_COMPONENTS, NEXT_FEATURES, NEXT_MIN_GAMES, SHRINK_GAMES, type NextSeasonModel } from "./nextSeason";
+import { INJURY_GROUPS } from "./availability";
+import { MODEL_POSITIONS } from "./playerLayer";
 
 export interface RuleTable {
   title?: string;
@@ -47,6 +57,9 @@ export interface ModelFiles {
   player: PlayerLayerModel;
   availability: AvailabilityModel;
   ranges: RangesModel;
+  /** Stage 14 (absent = the sections are left out). */
+  seasonSim?: SeasonSimModel;
+  nextSeason?: NextSeasonModel;
 }
 
 const r = (x: number | null | undefined, d = 3) => (x == null || !Number.isFinite(x) ? null : Math.round(x * 10 ** d) / 10 ** d);
@@ -273,8 +286,75 @@ function calls(): RuleSection {
   };
 }
 
+// ── Stage 14: rest of season, next season ────────────────────
+
+const NEXT_FEATURE_LABEL: Record<string, string> = {
+  cur: "this season, per game (pulled toward the position's average)", late: "his last six games, per game", prev: "last season, per game",
+  no_prev: "no earlier season", no_prev_cur: "no earlier season × this season", games: "games this season (a 17-game pace)",
+  age: "age vs the middle age", age2: "age vs the middle age, squared", cur_age: "this season × age", cur_age2: "this season × age squared",
+  second_year: "coming off his rookie season", second_year_cur: "coming off his rookie season × this season", moved: "changed teams",
+  moved_cur: "changed teams × this season", vacated: "touches a game opened up at his spots",
+  ppg: "points per game this season", prev_games: "games last season",
+};
+export const nextFeatureLabel = (f: string) => NEXT_FEATURE_LABEL[f] ?? f;
+
+function restOfSeason(a: AvailabilityModel, s: SeasonSimModel): RuleSection {
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  return {
+    key: "ros", title: "Rest of season (stage 14)",
+    note: `${when(s)}. Every game still ahead projected from what's known now, with its real opponent; the finish odds simulate the season from those lines.`,
+    facts: [
+      ["A later week's list", "who played for the team this season and is still on it, the chart's starters, trades; this week's injury report read as of now"],
+      ["A healthy player's chance", `1 − the chance of missing a game that many weeks ahead (the table under Who suits up), − ${MISS_PAST_CURVE} a week past week 8; never above his chance this week`],
+      ["A hurt player's chance", "he plays this week, or is back by then (the return rates below, by injury type and games already missed) × the same miss rate"],
+      ["The season's last week", `× ${LAST_WEEK_PLAY} (starters rested)`],
+      ["No line that week", `under a ${pct(ROS_MIN_PLAY)} chance to play it`],
+      ["Teammates' absences", `everyone under ${pct(ROS_MIX_SURE)} is mixed in: his line is the average over each of up to ${ROS_MAX_FLIPS} teammates sitting or playing`],
+      ["The matchup", "his line (the model alone) ÷ the same line against a league-average opponent with no defense tilts"],
+      ["Fantasy-playoff weeks", PLAYOFF_WEEKS.join(", ")],
+      ["Finish odds", `${FINISH_SIMS} simulated seasons per scoring; the top ${MODEL_POSITIONS.map((p) => `${FINISH_POOL[p]} ${p}s`).join(", ")} by expected points; top ${FINISH_CUTS.join(" / ")}`],
+      ["A missed week carries into the next", `${s.phi} (0 = every week on its own; 1 = out once, out for good)`],
+    ],
+    tables: [
+      ...(s.scale ? [{ title: "× a later week's line, by weeks ahead", note: "Real ÷ projected points of the players who played, 2022–2025: the lines far out ran high (roles fade).",
+        head: ["Position", ...AHEAD_BUCKETS.map((b) => `+${b}`)], rows: MODEL_POSITIONS.map((p) => [p, ...(s.scale![p] ?? [])]) }] : []),
+      { title: "The season simulation's spreads", note: "How he turns out: one draw per player for the rest of the season (log scale). One game: a + b × his line.",
+        head: ["Position", "How he turns out (±)", "One game: a", "b"], rows: MODEL_POSITIONS.map((p) => [p, s.pos[p].talentSd, s.pos[p].weekSd[0], s.pos[p].weekSd[1]]) },
+      { title: "Back for the next game, after k games out", head: ["Injury", ...Array.from({ length: 8 }, (_, i) => `${i + 1}`)],
+        rows: (["all", ...INJURY_GROUPS] as const).filter((g) => a.returnHazard[g]).map((g) => [g === "all" ? "all injuries" : g.replace("_", " / "), ...a.returnHazard[g]!.slice(0, 8).map((x) => r(x, 2))]) },
+    ],
+  };
+}
+
+function nextSeason(n: NextSeasonModel): RuleSection {
+  const perSd = (m: { features: string[]; beta: number[] }, f: string) => { const j = m.features.indexOf(f); return j < 0 ? null : r(m.beta[j], 3); };
+  return {
+    key: "next", title: "Next season (stage 14)",
+    note: `${when(n)}. Each stat per game played next season is its own ridge regression per position; expected games is another. Veterans only: rookies and offseason moves come later.`,
+    facts: [
+      ["Who gets a line", `${NEXT_MIN_GAMES}+ games this season`],
+      ["This season's number", `pulled toward the position's average by ${SHRINK_GAMES} games' worth; "late" = his last ${LATE_GAMES} games`],
+      ["Middle ages", MODEL_POSITIONS.map((p) => `${p} ${AGE_MID[p]}`).join(", ")],
+      ["Everything else on his line", "first downs, sacks, 2-point tries and fumbles follow their parent stat at this season's ratio"],
+      ["Expected games", "this season's games (a season in progress at its 17-game pace), his points per game, his age, last season's games"],
+    ],
+    tables: [
+      ...MODEL_POSITIONS.map((p) => ({
+        title: `${p}: each stat's coefficients (per standard deviation of the input)`, head: ["Input", ...NEXT_COMPONENTS[p]],
+        rows: NEXT_FEATURES.map((f) => [nextFeatureLabel(f), ...NEXT_COMPONENTS[p].map((stat) => perSd(n.pos[p].stats[stat], f))]),
+      })),
+      { title: "Expected games (per standard deviation of the input)", head: ["Input", ...MODEL_POSITIONS],
+        rows: [["average (the intercept)", ...MODEL_POSITIONS.map((p) => r(n.pos[p].games.intercept, 2))], ...GAMES_FEATURES.map((f) => [nextFeatureLabel(f), ...MODEL_POSITIONS.map((p) => perSd(n.pos[p].games, f))])] },
+      { title: "Age curves", note: "Next season's points per game for the same season's line at each age ÷ the same at the middle age.",
+        head: ["Age", ...MODEL_POSITIONS], rows: n.pos.QB.curve.map((c) => [c.age, ...MODEL_POSITIONS.map((p) => n.pos[p].curve.find((x) => x.age === c.age)?.mult ?? null)]) },
+    ],
+  };
+}
+
 /** Every section of the rules popout. */
 export function modelRules(m: ModelFiles): RuleSection[] {
-  return [whoSuitsUp(m.availability), teamLayer(m.team), playerLayer(m.player), defenseLayer(m.player), ranges(m.ranges), calls()]
-    .filter((s): s is RuleSection => s != null);
+  return [
+    whoSuitsUp(m.availability), teamLayer(m.team), playerLayer(m.player), defenseLayer(m.player), ranges(m.ranges), calls(),
+    m.seasonSim ? restOfSeason(m.availability, m.seasonSim) : null, m.nextSeason ? nextSeason(m.nextSeason) : null,
+  ].filter((s): s is RuleSection => s != null);
 }

@@ -19,6 +19,7 @@ import type { PlayerCall } from "@/lib/projections/playerCalls";
 import { AVAILABILITY_MODEL } from "@/lib/projections/availabilityModel";
 import { RANGES_MODEL } from "@/lib/projections/rangesModel";
 import { postInactivesProbability } from "@/lib/projections/availability";
+import { aheadChance, LAST_WEEK_PLAY, projectRestOfSeason, ROS_MIN_PLAY } from "@/lib/projections/restOfSeason";
 
 const MODELS = path.resolve(__dirname, "../../../lib/projections/models");
 const TEAM_MODEL = JSON.parse(fs.readFileSync(path.join(MODELS, "teamLayer.json"), "utf8")) as TeamLayerModel;
@@ -550,5 +551,93 @@ describe("readiness", () => {
 describe("roundStats", () => {
   it("keeps three decimals and drops zeros", () => {
     expect(roundStats({ rec: 4.12345, rec_td: 0.0001, rush_yd: 0, bad: NaN })).toEqual({ rec: 4.123 });
+  });
+});
+
+// Stage 14: every game still ahead, from what's known now.
+describe("projectRestOfSeason", () => {
+  const later = [
+    game({ game_id: "2026_04_KC_LV", week: 4, home_team: "LV", away_team: "KC", kickoff_at: "2026-10-04T17:00:00Z" }),
+    game({ game_id: "2026_05_LV_KC", week: 5, home_team: "KC", away_team: "LV", kickoff_at: "2026-10-11T17:00:00Z" }),
+  ];
+  const season = () => {
+    const base = charts();
+    const more = [4, 5].flatMap((week) => base.filter((c) => c.week === 3).map((c) => ({ ...c, week })));
+    return prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs({ games: [...GAMES, ...later], charts: [...base, ...more] }));
+  };
+  const run = (dir = directory()) => projectRestOfSeason(season(), { week: 3, lastWeek: 18, directory: dir, report: new Map(), availability: AVAILABILITY_MODEL });
+
+  it("projects each later week with its opponent, a chance to play and the matchup", () => {
+    const { rows, info } = run();
+    expect(info.weeks).toEqual([4, 5]);
+    const wr = rows.find((r) => r.gsis === "KC-WR1")!;
+    expect(wr.weeks.map((w) => [w.w, w.opp])).toEqual([[4, "LV"], [5, "LV"]]);
+    // A healthy starter: the weekly miss rate, growing with the weeks ahead.
+    expect(wr.weeks[0].p).toBeGreaterThan(0.85);
+    expect(wr.weeks[0].p).toBeLessThan(0.99);
+    expect(wr.weeks[1].p).toBeLessThan(wr.weeks[0].p);
+    expect(wr.weeks[0].st.rec_tgt).toBeGreaterThan(4);
+    expect(wr.weeks[0].mu).toBeGreaterThan(0.7);
+    expect(wr.weeks[0].mu).toBeLessThan(1.4);
+    // The season so far: two games' worth of his line.
+    expect(wr.played).toEqual({ g: 2, st: { rec_tgt: 18, rec: 12, rec_yd: 160, rec_td: 2 } });
+  });
+
+  it("lifts his teammates' lines for the chance a player on injured reserve stays out", () => {
+    const healthy = run().rows;
+    const hurt = run(directory({ "s-KC-WR1": { injury_status: "IR" } })).rows;
+    const wr1 = hurt.find((r) => r.gsis === "KC-WR1")!;
+    const wr1Healthy = healthy.find((r) => r.gsis === "KC-WR1")!;
+    // His chance of being back grows by the week, and stays under a healthy player's.
+    expect(wr1.weeks[0].p).toBeGreaterThanOrEqual(ROS_MIN_PLAY);
+    expect(wr1.weeks[0].p).toBeLessThan(wr1Healthy.weeks[0].p);
+    expect(wr1.weeks[1].p).toBeGreaterThan(wr1.weeks[0].p);
+    const tgt = (list: typeof hurt, id: string) => list.find((r) => r.gsis === id)!.weeks[0].st.rec_tgt;
+    expect(tgt(hurt, "KC-WR2")).toBeGreaterThan(tgt(healthy, "KC-WR2"));
+  });
+
+  it("keeps the week whose games are next from the weekly save's rows", () => {
+    const ctx = season();
+    const live = liveTeamGames(ctx, { week: 3, games: WEEK3, directory: directory(), report: new Map(), availability: AVAILABILITY_MODEL });
+    const current = projectWeek(ctx, live.toProject, { reasons: false, availability: live.availability }).players;
+    const { rows } = projectRestOfSeason(ctx, { week: 3, lastWeek: 18, directory: directory(), report: new Map(), availability: AVAILABILITY_MODEL, current, matchups: false });
+    const qb = rows.find((r) => r.gsis === "KC-QB")!;
+    expect(qb.weeks.map((w) => w.w)).toEqual([3, 4, 5]);
+    expect(qb.weeks[0].p).toBe(current.find((p) => p.gsis === "KC-QB")!.pPlay);
+    expect(qb.weeks[1].mu).toBeUndefined();
+  });
+
+  it("scales the later lines by position and weeks ahead when given a scale", () => {
+    const ctx = season();
+    const plain = projectRestOfSeason(ctx, { week: 3, lastWeek: 18, directory: directory(), report: new Map(), availability: AVAILABILITY_MODEL, matchups: false });
+    const scaled = projectRestOfSeason(ctx, {
+      week: 3, lastWeek: 18, directory: directory(), report: new Map(), availability: AVAILABILITY_MODEL, matchups: false,
+      scale: { QB: [1, 1, 1, 1], RB: [1, 1, 1, 1], WR: [0.9, 0.5, 1, 1], TE: [1, 1, 1, 1] },
+    });
+    const yd = (res: typeof plain, w: number) => res.rows.find((r) => r.gsis === "KC-WR1")!.weeks.find((x) => x.w === w)!.st.rec_yd;
+    expect(yd(scaled, 4)).toBeCloseTo(0.9 * yd(plain, 4), 1);
+    expect(yd(scaled, 5)).toBeCloseTo(0.5 * yd(plain, 5), 1);
+  });
+});
+
+describe("aheadChance", () => {
+  const healthy = { pos: "WR" as const, pNow: 0.98, healthy: true, injury: null, missed: 0, age: 26, tag: null };
+  it("reads a healthy player's weekly miss rate, never above his chance this week", () => {
+    const one = aheadChance(AVAILABILITY_MODEL, healthy, 1), five = aheadChance(AVAILABILITY_MODEL, healthy, 5);
+    expect(one).toBeCloseTo(1 - AVAILABILITY_MODEL.missAhead.WR[1] * AVAILABILITY_MODEL.ageLift.WR[1], 5);
+    expect(five).toBeLessThan(one);
+    expect(aheadChance(AVAILABILITY_MODEL, { ...healthy, pNow: 0.4 }, 1)).toBe(0.4);
+    // Past the fitted curve the chance keeps falling.
+    expect(aheadChance(AVAILABILITY_MODEL, healthy, 12)).toBeLessThan(aheadChance(AVAILABILITY_MODEL, healthy, 8));
+  });
+
+  it("gives a player who is out now his chance of being back by then", () => {
+    const out = { ...healthy, pNow: 0, healthy: false, injury: "hamstring" as const, missed: 1 };
+    const one = aheadChance(AVAILABILITY_MODEL, out, 1), four = aheadChance(AVAILABILITY_MODEL, out, 4);
+    expect(one).toBeGreaterThan(0.2);
+    expect(one).toBeLessThan(0.6);
+    expect(four).toBeGreaterThan(one);
+    expect(four).toBeLessThan(aheadChance(AVAILABILITY_MODEL, healthy, 4));
+    expect(LAST_WEEK_PLAY).toBeLessThan(1);
   });
 });

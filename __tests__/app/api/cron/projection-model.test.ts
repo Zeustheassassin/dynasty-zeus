@@ -11,7 +11,7 @@ import { pffRoleIndex } from "@/lib/projections/pffRoles";
 
 const COLUMNS: Record<string, Set<string>> = {};
 for (const file of ["111_projection_snapshots.sql", "112_nfl_model_data.sql", "113_projection_model.sql", "114_projection_shadow_calls.sql", "116_projection_availability.sql",
-  "117_projection_ranges.sql", "118_projection_player_calls.sql"]) {
+  "117_projection_ranges.sql", "118_projection_player_calls.sql", "120_projection_outlook.sql"]) {
   const sql = fs.readFileSync(path.resolve(__dirname, "../../../../supabase/migrations", file), "utf8");
   for (const m of sql.matchAll(/CREATE TABLE IF NOT EXISTS public\.(\w+) \(([\s\S]*?)\r?\n\);/g)) {
     COLUMNS[m[1]] = new Set(m[2].split(/\r?\n/).map((l) => l.trim().split(/\s+/)[0]).filter((c) => c && /^[a-z_]+$/.test(c)));
@@ -330,6 +330,58 @@ describe("GET /api/cron/projection-model", () => {
     const again = await run();
     expect(again.body.live.plan.label).toBeNull();
     expect(runsOf("calls")).toHaveLength(1);
+  });
+
+  it("saves the rest of the season and next season once a morning (stage 14)", async () => {
+    const { body } = await run();
+    expect(body.outlook).toMatchObject({ week: 3, next: 0 });
+    expect(body.outlook.ros).toBeGreaterThan(0);
+    const runs = db.projection_outlook_runs;
+    expect(runs.map((r) => [r.season, r.week, r.kind]).sort()).toEqual([[S, 3, "next"], [S, 3, "ros"]]);
+    const rosRun = runs.find((r) => r.kind === "ros")!;
+    const rows = db.projection_outlook_rows.filter((r) => r.kind === "ros");
+    expect(rows).toHaveLength(body.outlook.ros);
+    // Every row carries the save's stamp, this week's game and the season so far.
+    expect(rows.every((r) => r.taken_at === rosRun.taken_at && r.week === 3)).toBe(true);
+    const wr = rows.find((r) => r.gsis_id === "KC-WR1")!;
+    const data = wr.data as { weeks: { w: number; opp: string; p: number; st: Record<string, number> }[]; played: { g: number; st: Record<string, number> } };
+    expect(data.weeks.map((w) => [w.w, w.opp])).toEqual([[3, "LV"]]);
+    expect(data.weeks[0].st.rec_tgt).toBeGreaterThan(4);
+    expect(data.played).toEqual({ g: 2, st: { rec_tgt: 18, rec: 12, rec_yd: 160, rec_td: 2 } });
+    expect(wr).toMatchObject({ sleeper_id: "s-KC-WR1", position: "WR", team: "KC" });
+    // The player the report has Out has no game ahead and too few points to keep.
+    expect(rows.some((r) => r.gsis_id === "LV-TE" && (r.data as { weeks: unknown[] }).weeks.length > 0)).toBe(false);
+    expect((rosRun.info as { through: number; rows: number }).through).toBe(2);
+
+    // The next hour: saved already. The next morning: saved again, the week's rows replaced.
+    vi.setSystemTime(TUE_0750_ET + 3_600_000);
+    expect((await run()).body.outlook).toEqual({ skipped: "saved in the last 20 hours" });
+    vi.setSystemTime(TUE_0750_ET + 24 * 3_600_000);
+    const next = await run();
+    expect(next.body.outlook.ros).toBe(body.outlook.ros);
+    expect(db.projection_outlook_runs).toHaveLength(2);
+    expect(db.projection_outlook_rows.filter((r) => r.kind === "ros")).toHaveLength(body.outlook.ros);
+    expect(db.projection_outlook_runs.find((r) => r.kind === "ros")!.taken_at).not.toBe(rosRun.taken_at);
+  });
+
+  it("skips the outlook before 7 am ET and until migration 120 is applied", async () => {
+    vi.setSystemTime(TUE_0750_ET - 2 * 3_600_000);
+    expect((await run()).body.outlook).toEqual({ skipped: "before 7 am ET" });
+    vi.setSystemTime(TUE_0750_ET);
+    failTable = "projection_outlook_runs";
+    const { body } = await run();
+    expect(body.outlook).toEqual({ skipped: "migration 120 not applied" });
+    expect(body.live.saved).toBe(true);
+    expect(db.projection_outlook_rows ?? []).toEqual([]);
+  });
+
+  it("saves next season alone after the regular season", async () => {
+    h.fetchSleeperState.mockResolvedValue({ season: "2026", week: 1, season_type: "post" });
+    const { body } = await run();
+    expect(body.live).toEqual({ skipped: "not the regular season" });
+    expect(body.outlook).toMatchObject({ week: 19, next: 0 });
+    expect(body.outlook.ros).toBeUndefined();
+    expect(db.projection_outlook_runs.map((r) => [r.week, r.kind])).toEqual([[19, "next"]]);
   });
 
   it("does nothing new on the next run in the same hour", async () => {

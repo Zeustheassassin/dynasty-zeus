@@ -49,6 +49,13 @@
 //      (stat corrections), a newer save lands for the week, or the graded
 //      rows' layout changes (GRADE_VERSION: stage 11 added the model's
 //      saved ranges and "model + your calls").
+//   4. outlook (stage 14, migration 120): once a morning (and again only if
+//      the day's save is missing), the rest of the season (every game still
+//      ahead with its real opponent: lib/projections/restOfSeason.ts) and
+//      next season (per-game line and expected games for every veteran:
+//      nextSeason.ts) → projection_outlook_runs / _rows, one save per as-of
+//      week (a morning's save replaces the week's earlier one). After the
+//      regular season only next season is saved.
 // Auth: Authorization: Bearer ${CRON_SECRET} (verifyCron). Writes with the
 // service-role client; the tables are read-only for signed-in users.
 // ============================================================
@@ -80,6 +87,13 @@ import type { PlayerLayerModel } from "../../../../lib/projections/playerLayer";
 import type { TeamLayerModel } from "../../../../lib/projections/teamLayer";
 import type { ContextHistory } from "../../../../lib/projections/teamContext";
 import type { WeatherClimate } from "../../../../lib/projections/weather";
+import { projectRestOfSeason } from "../../../../lib/projections/restOfSeason";
+import { projectNextSeasonRows, type NextSeasonModel } from "../../../../lib/projections/nextSeason";
+import type { NextSeasonRow, RosRow, SeasonSimModel } from "../../../../lib/projections/outlook";
+import { playerDurabilityTag } from "../../../../lib/projections/durability";
+import { modelPosition } from "../../../../lib/projections/playerLayer";
+import seasonSimJson from "../../../../lib/projections/models/seasonSim.json";
+import nextSeasonJson from "../../../../lib/projections/models/nextSeason.json";
 import teamLayerJson from "../../../../lib/projections/models/teamLayer.json";
 import playerLayerJson from "../../../../lib/projections/models/playerLayer.json";
 import contextHistoryJson from "../../../../lib/projections/models/contextHistory.json";
@@ -100,6 +114,13 @@ const PLAYER_MODEL = playerLayerJson as unknown as PlayerLayerModel;
 const CONTEXT_HISTORY = contextHistoryJson as unknown as ContextHistory;
 const WEATHER_CLIMATE = weatherClimateJson as unknown as WeatherClimate;
 const AVAILABILITY = availabilityJson as unknown as AvailabilityModel;
+const SEASON_SIM = seasonSimJson as unknown as SeasonSimModel;
+const NEXT_SEASON = nextSeasonJson as unknown as NextSeasonModel;
+/** The outlook is saved again once the newest save is this old (a morning's save, then nothing until the next). */
+const OUTLOOK_EVERY_MS = 20 * 3600_000;
+/** …and not before this hour (US Eastern): after the morning's weekly save and the overnight data pulls. */
+const OUTLOOK_FROM_HOUR_ET = 7;
+const OUTLOOK_BATCH = 200;
 const MODEL_INFO = {
   team: { builtAt: TEAM_MODEL.builtAt, trainedOn: TEAM_MODEL.trainedOn, context: TEAM_MODEL.context?.groups ?? [] },
   player: {
@@ -198,7 +219,9 @@ async function insertRun(db: Admin, run: RunRecord, players: readonly ModelPlaye
 
 // ── 1. The live save ─────────────────────────────────────────
 
-async function runLive(db: Admin, season: number, stateWeek: number, context: () => Promise<Prepared>) {
+type Directory = Awaited<ReturnType<typeof fetchSleeperPlayers>>;
+
+async function runLive(db: Admin, season: number, stateWeek: number, context: () => Promise<Prepared>, sleeperDirectory: () => Promise<Directory>) {
   let week = stateWeek;
   let schedule = await fetchWeekSchedule(season, week);
   if (schedule && upcomingKickoffs(schedule).length === 0 && week < 18) {
@@ -229,7 +252,7 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
   const kickoffs = new Map(Object.entries(schedule).filter(([, g]) => g.state === "Upcoming" && Number.isFinite(g.kickoffAt)).map(([team, g]) => [team, g.kickoffAt]));
   const inactivesDue = [...kickoffs.values()].some((k) => k - Date.now() <= INACTIVES_FROM_MS);
   const [{ inputs, ctx: base, context: contextNotes }, directory, report, lastReport, inactives, shadows] = await Promise.all([
-    context(), fetchSleeperPlayers(), loadInjuryReport(db, season, week), loadInjuryReport(db, season, week - 1),
+    context(), sleeperDirectory(), loadInjuryReport(db, season, week), loadInjuryReport(db, season, week - 1),
     // A failed read of the feed never stops the save: the pre-inactives chances stand.
     inactivesDue ? Promise.all([fetchEspnInjuryFeed(), loadEspnIds(db)]).then(([feed, ids]): Inactives | { error: string } =>
       feed ? readInactives(feed, kickoffs, ids, Date.now()) : { error: "ESPN injury feed unavailable" })
@@ -429,6 +452,80 @@ async function runFinals(db: Admin, season: number, games: readonly GameScoreRow
   return { weeks: weeks.length, stale: stale.length, built };
 }
 
+// ── 4. The outlook: rest of season + next season ─────────────
+
+const etHour = (now: number) => Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(new Date(now))) % 24;
+
+/** One save of one kind: the rows first, then the run that points at them (readers take the rows stamped with the
+ *  run's taken_at, so a failed batch leaves the earlier save in place and the next hourly run tries again). */
+async function saveOutlook(
+  db: Admin, season: number, week: number, kind: "ros" | "next", takenAt: string, info: Record<string, unknown>,
+  rows: readonly { gsis: string; sleeperId: string | null; name: string | null; pos: string; team: string | null; data: unknown }[]
+): Promise<number> {
+  for (let i = 0; i < rows.length; i += OUTLOOK_BATCH) {
+    const { error } = await db.from("projection_outlook_rows").upsert(rows.slice(i, i + OUTLOOK_BATCH).map((r) => ({
+      season, week, kind, gsis_id: r.gsis, sleeper_id: r.sleeperId, name: r.name, position: r.pos, team: r.team, taken_at: takenAt, data: r.data,
+    })), { onConflict: "season,week,kind,gsis_id" });
+    if (error) throw new Error(`projection_outlook_rows upsert failed (${kind}, batch ${i}): ${error.message}`);
+  }
+  const { error } = await db.from("projection_outlook_runs").upsert({ season, week, kind, taken_at: takenAt, info: { ...info, rows: rows.length, model: MODEL_INFO } }, { onConflict: "season,week,kind" });
+  if (error) throw new Error(`projection_outlook_runs upsert failed (${kind}): ${error.message}`);
+  return rows.length;
+}
+
+/**
+ * `liveWeek`: the week whose games are next (null after the regular season: next season only, saved under week 19).
+ */
+async function runOutlook(db: Admin, season: number, liveWeek: number | null, context: () => Promise<Prepared>, sleeperDirectory: () => Promise<Directory>, started: number) {
+  const { data: last, error } = await db.from("projection_outlook_runs").select("taken_at").eq("season", season).order("taken_at", { ascending: false }).limit(1);
+  if (error) return { skipped: /does not exist|schema cache|could not find/i.test(error.message) ? "migration 120 not applied" : `projection_outlook_runs read failed: ${error.message}` };
+  const now = Date.now();
+  const newest = last?.[0]?.taken_at ? Date.parse(String(last[0].taken_at)) : 0;
+  if (now - newest < OUTLOOK_EVERY_MS) return { skipped: "saved in the last 20 hours" };
+  if (etHour(now) < OUTLOOK_FROM_HOUR_ET) return { skipped: "before 7 am ET" };
+  if (now - started > RUN_BUDGET_MS) return { skipped: "out of time this run" };
+
+  const [{ inputs, ctx }, directory] = await Promise.all([context(), sleeperDirectory()]);
+  const takenAt = new Date().toISOString();
+  const week = liveWeek ?? 19;
+  const result: Record<string, unknown> = { week };
+
+  if (liveWeek != null) {
+    const [report, lastReport] = await Promise.all([loadInjuryReport(db, season, liveWeek), loadInjuryReport(db, season, liveWeek - 1)]);
+    const lastStatus = new Map([...lastReport].map(([id, r]) => [id, r.report_status]));
+    // This week's games still ahead, the way the weekly save projects them (before the inactives, no calls).
+    const games = inputs.games.filter((g) => g.season === season && g.week === liveWeek && g.kickoff_at != null && Date.parse(g.kickoff_at) > now)
+      .map((g) => ({ gameId: g.game_id, home: g.home_team, away: g.away_team }));
+    const live = liveTeamGames(ctx, { week: liveWeek, games, directory, report, availability: AVAILABILITY, lastReport: lastStatus });
+    const current = projectWeek(withLiveStarters(ctx, live.toProject).ctx, live.toProject, { reasons: false, availability: live.availability }).players;
+    const ros = projectRestOfSeason(ctx, {
+      week: liveWeek, directory, report, lastReport: lastStatus, availability: AVAILABILITY, current, scale: SEASON_SIM.scale ?? null,
+      tagOf: (gsis) => { const sid = ctx.sleeperOf.get(gsis); return sid ? playerDurabilityTag(sid, season) : null; },
+    });
+    result.ros = await saveOutlook(db, season, week, "ros", takenAt, {
+      ...ros.info, gamesThisWeek: games.length, directory: directory != null,
+      // The season so far counts the weeks nflverse has loaded.
+      through: Math.max(0, ...inputs.rows.filter((r) => r.season === season).map((r) => r.week)),
+    },
+      ros.rows.map((r: RosRow) => ({ gsis: r.gsis, sleeperId: r.sleeperId, name: r.name, pos: r.pos, team: r.team, data: { weeks: r.weeks, played: r.played } })));
+    result.rosMs = ros.info.ms;
+  }
+
+  // Next season: every veteran with 4+ games this season, from this season's and last season's rows.
+  const september = Date.parse(`${season + 1}-09-01T00:00:00Z`);
+  const next: NextSeasonRow[] = projectNextSeasonRows(NEXT_SEASON, {
+    season, rows: inputs.rows, modelPosition, yearsToSeptember: (september - now) / (365.25 * 86400_000),
+    who: (gsis) => {
+      const sid = ctx.sleeperOf.get(gsis) ?? null;
+      const d = sid && directory ? directory[sid] : null;
+      return { sleeperId: sid, name: ctx.nameOf.get(gsis) ?? d?.full_name ?? null, team: d?.team ?? null, age: d?.age ?? null, exp: d?.years_exp ?? null };
+    },
+  });
+  result.next = await saveOutlook(db, season, week, "next", takenAt, { through: Math.max(0, ...inputs.rows.filter((r) => r.season === season).map((r) => r.week)), nextSeason: { builtAt: NEXT_SEASON.builtAt } },
+    next.map((r) => ({ gsis: r.gsis, sleeperId: r.sleeperId, name: r.name, pos: r.pos, team: r.team, data: { age: r.age, games: r.games, st: r.st, base: r.base, baseGames: r.baseGames, why: r.why } })));
+  return result;
+}
+
 // ── The run ──────────────────────────────────────────────────
 
 export async function GET(req: NextRequest): Promise<Response> {
@@ -459,9 +556,15 @@ export async function GET(req: NextRequest): Promise<Response> {
     return { inputs, ctx: prepareModel(TEAM_MODEL, PLAYER_MODEL, { ...inputs, context: loaded.sources }), context: loaded.notes };
   }));
 
+  // Sleeper's directory is read once, by the steps that need it.
+  let directoryOnce: Promise<Directory> | null = null;
+  const sleeperDirectory = () => (directoryOnce ??= fetchSleeperPlayers());
+
   const state = await fetchSleeperState();
+  let liveWeek: number | null = null;
   if (state?.season_type === "regular" && Number(state.season) === season && state.week) {
-    await step(summary, "live", () => runLive(supabase, season, Number(state.week), context));
+    const live = await step(summary, "live", () => runLive(supabase, season, Number(state.week), context, sleeperDirectory));
+    liveWeek = live?.week ?? Number(state.week);
   } else {
     summary.live = { skipped: "not the regular season" };
   }
@@ -477,6 +580,7 @@ export async function GET(req: NextRequest): Promise<Response> {
     await step(summary, "retro", () => runRetro(supabase, season, games, context, started));
     await step(summary, "finals", () => runFinals(supabase, season, games, started));
   }
+  await step(summary, "outlook", () => runOutlook(supabase, season, liveWeek, context, sleeperDirectory, started));
 
   return NextResponse.json({ ok: true, ms: Date.now() - started, ...summary });
 }

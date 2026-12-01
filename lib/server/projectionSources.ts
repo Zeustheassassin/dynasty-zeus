@@ -127,6 +127,16 @@ export interface SlimSleeperPlayer {
   active: boolean | null;
   /** Sleeper's designation (Questionable / Doubtful / Out / IR / PUP / Sus…), null when healthy. */
   injury_status?: string | null;
+  /** Stage 14: his age in years (from the birth date when Sleeper has one) and seasons of experience (0 = a rookie). */
+  age?: number | null;
+  years_exp?: number | null;
+}
+
+/** Age in years from Sleeper's birth_date ("1998-03-14"), else its whole-year age. */
+export function sleeperAge(birthDate: unknown, age: unknown, now = Date.now()): number | null {
+  const t = typeof birthDate === "string" ? Date.parse(birthDate) : NaN;
+  if (Number.isFinite(t)) return Math.round(((now - t) / (365.25 * 86400_000)) * 100) / 100;
+  return typeof age === "number" && Number.isFinite(age) && age > 0 ? age : null;
 }
 
 /** Sleeper's player directory, trimmed to what name matching and the projection model need. */
@@ -144,6 +154,8 @@ export async function fetchSleeperPlayers(): Promise<Record<string, SlimSleeperP
       team: (p.team as string) ?? null,
       active: (p.active as boolean) ?? null,
       injury_status: typeof p.injury_status === "string" && p.injury_status ? p.injury_status : null,
+      age: sleeperAge(p.birth_date, p.age),
+      years_exp: typeof p.years_exp === "number" && Number.isFinite(p.years_exp) ? p.years_exp : null,
     };
   }
   return out;

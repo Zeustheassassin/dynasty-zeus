@@ -95,6 +95,8 @@ function fakeModel(line: (id: string) => number | null, sits: (id: string) => bo
       if (l == null) return null;
       return Float32Array.from({ length: SIMS }, (_, s) => l * shape(id, s + 1));
     },
+    weekScale: () => 1,
+    weekLine: () => null,
   };
 }
 

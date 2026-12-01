@@ -1,0 +1,306 @@
+// ============================================================
+// The longer views of the projection model (stage 14 of the 2026-11-29
+// prediction-model plan): rest of season and next season. Pure and
+// client-safe: the saved rows' shapes (restOfSeason.ts and nextSeason.ts
+// build them in the cron), each league's numbers from them, and the finish
+// odds, simulated in the browser per scoring.
+// ============================================================
+//   RosRow        one player: a stat line for every game still ahead (given
+//                 he plays), his chance to play each one, how the opponent
+//                 moves the line (the matchup), and his season so far
+//   rosSummary    one league's view: expected games, points per game played,
+//                 the total still to come, the fantasy-playoff weeks (15–17),
+//                 schedule strength, and the season total with what he has
+//                 already scored
+//   simulateFinish  the finish odds: every season simulated (who plays each
+//                 week: his chances, a missed week making the next one more
+//                 likely missed; how good he turns out to be: one draw per
+//                 player for the rest of the season; each game's noise), the
+//                 players ranked at their position in each one
+// The simulation's spreads (seasonSim.json) are fitted in the rest-of-season
+// backtest (scripts/model/ros-backtest.ts) on 2022–2025.
+// ============================================================
+
+import { computeLeagueFpts } from "../helpers/scoring";
+import { makeRng } from "./gameSim";
+import type { ModelPosition } from "./playerLayer";
+
+// ── Saved rows ───────────────────────────────────────────────
+
+/** One game still ahead. */
+export interface OutlookWeek {
+  w: number;
+  opp: string | null;
+  /** P(he plays it), from what's known now. */
+  p: number;
+  /** His stat line given he plays (Sleeper keys). */
+  st: Record<string, number>;
+  /** The matchup: his line (the model alone) ÷ the same line against a league-average opponent. Null when the line
+   *  is too small to compare, and for the week whose games are next (the weekly save's own line). */
+  mu?: number | null;
+}
+
+/** His season so far (nflverse's lines, the weeks loaded when the save was made). */
+export interface OutlookPlayed {
+  g: number;
+  st: Record<string, number>;
+}
+
+export interface RosRow {
+  gsis: string;
+  sleeperId: string | null;
+  name: string | null;
+  pos: ModelPosition;
+  team: string | null;
+  weeks: OutlookWeek[];
+  played: OutlookPlayed | null;
+}
+
+/** The fantasy playoffs in most leagues (Sleeper's default). */
+export const PLAYOFF_WEEKS: readonly number[] = [15, 16, 17];
+
+/** Stat values to 2 decimals, the tiny ones dropped (a season of weeks is saved per player). */
+export function compactLine(stats: Readonly<Record<string, number>>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(stats)) {
+    if (!Number.isFinite(v) || k.startsWith("bonus_")) continue;
+    const r = Math.round(v * 100) / 100;
+    if (r !== 0) out[k] = r;
+  }
+  return out;
+}
+
+// ── One league's view ────────────────────────────────────────
+
+export interface RosSummary {
+  /** Expected games still to play (Σ chance). */
+  games: number;
+  /** Expected points still to come (Σ chance × line). */
+  total: number;
+  /** Points per game he plays (total ÷ games; 0 with no game ahead). */
+  ppg: number;
+  /** The same over the fantasy-playoff weeks. */
+  playoffGames: number;
+  playoffTotal: number;
+  /** Schedule strength: expected points ÷ the same against league-average opponents (1.05 = 5% easier than average).
+   *  Null when no week ahead has a matchup. */
+  sos: number | null;
+  playoffSos: number | null;
+  /** Scored so far, and the games behind it. */
+  banked: number;
+  bankedGames: number;
+  /** banked + total. */
+  season: number;
+}
+
+export function rosSummary(row: RosRow, scoring: Record<string, number>, playoffWeeks: readonly number[] = PLAYOFF_WEEKS): RosSummary {
+  let games = 0, total = 0, pg = 0, pt = 0, num = 0, den = 0, pnum = 0, pden = 0;
+  for (const wk of row.weeks) {
+    const pts = computeLeagueFpts(wk.st, scoring, row.pos);
+    const inPlayoffs = playoffWeeks.includes(wk.w);
+    games += wk.p;
+    total += wk.p * pts;
+    if (inPlayoffs) { pg += wk.p; pt += wk.p * pts; }
+    if (wk.mu != null && wk.mu > 0) {
+      num += wk.p * pts;
+      den += (wk.p * pts) / wk.mu;
+      if (inPlayoffs) { pnum += wk.p * pts; pden += (wk.p * pts) / wk.mu; }
+    }
+  }
+  const banked = row.played ? computeLeagueFpts(row.played.st, scoring, row.pos) : 0;
+  return {
+    games, total, ppg: games > 0 ? total / games : 0, playoffGames: pg, playoffTotal: pt,
+    sos: den > 0 ? num / den : null, playoffSos: pden > 0 ? pnum / pden : null,
+    banked, bankedGames: row.played?.g ?? 0, season: banked + total,
+  };
+}
+
+// ── The finish odds ──────────────────────────────────────────
+
+export interface SeasonSimModel {
+  builtAt: string;
+  trainedOn: number[];
+  /** Per position. talentSd: the spread (log scale) of how his points per game the rest of the way turn out next to
+   *  the projection, one draw per player-season. weekSd: one game's spread around that = a + b × his line. */
+  pos: Record<ModelPosition, { talentSd: number; weekSd: [number, number] }>;
+  /** How much a missed week carries into the next (0 = each week on its own, 1 = out once, out for good). */
+  phi: number;
+  /** × a later week's line by position and weeks ahead (AHEAD_BUCKETS; absent = 1): real ÷ projected points of the
+   *  players who played, measured in the same backtest. */
+  scale?: Record<ModelPosition, number[]>;
+}
+
+/** Weeks ahead (1 = the week after the one that's next) → the scale's bucket: 1, 2–4, 5–8, 9+. */
+export const AHEAD_BUCKETS: readonly string[] = ["1", "2–4", "5–8", "9+"];
+export const aheadBucket = (weeksAhead: number): number => (weeksAhead <= 1 ? 0 : weeksAhead <= 4 ? 1 : weeksAhead <= 8 ? 2 : 3);
+export const aheadScaleOf = (scale: SeasonSimModel["scale"] | null | undefined, pos: ModelPosition, weeksAhead: number): number =>
+  (weeksAhead >= 1 ? scale?.[pos]?.[aheadBucket(weeksAhead)] : null) ?? 1;
+
+/** Top-N finishes the odds are counted for. */
+export const FINISH_CUTS: readonly number[] = [5, 12, 24, 36];
+/** How many at a position are simulated: nobody past these makes the top 36. */
+export const FINISH_POOL: Readonly<Record<ModelPosition, number>> = { QB: 48, RB: 100, WR: 130, TE: 56 };
+export const FINISH_SIMS = 2000;
+
+export interface FinishOdds {
+  /** His rank at his position by expected points. */
+  rank: number;
+  /** The simulated totals' median and 20th / 80th percentiles. */
+  median: number;
+  p20: number;
+  p80: number;
+  /** His median finish. */
+  medianRank: number;
+  /** P(top N) for each of FINISH_CUTS. */
+  top: number[];
+}
+
+/** Φ⁻¹ (Acklam's rational approximation; |error| < 1.2e−9 after no refinement, far finer than a chance to play). */
+export function normalInv(p: number): number {
+  if (!(p > 0)) return -Infinity;
+  if (!(p < 1)) return Infinity;
+  const a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.357751867269, -30.66479806614716, 2.506628277459239];
+  const b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572];
+  const c = [-0.007784894002430293, -0.3223964580411365, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783];
+  const d = [0.007784695709041462, 0.3224671290700398, 2.445134137142996, 3.754408661907416];
+  const lo = 0.02425;
+  if (p < lo) {
+    const q = Math.sqrt(-2 * Math.log(p));
+    return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+  }
+  if (p > 1 - lo) return -normalInv(1 - p);
+  const q = p - 0.5, r = q * q;
+  return ((((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q) / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+}
+
+/**
+ * Who plays each week of one simulated season: each week's chance holds on its own, and a hidden health score carries
+ * from week to week (× phi), so a missed week makes the next one more likely missed. `thresholds` = normalInv(chance).
+ * Writes 1 / 0 into `out`.
+ */
+export function simulatePlays(thresholds: ArrayLike<number>, phi: number, normal: () => number, out: Uint8Array): void {
+  const keep = Math.sqrt(Math.max(0, 1 - phi * phi));
+  let z = normal();
+  for (let k = 0; k < thresholds.length; k++) {
+    if (k > 0) z = phi * z + keep * normal();
+    out[k] = z < thresholds[k] ? 1 : 0;
+  }
+}
+
+export interface FinishOptions {
+  sims?: number;
+  seed?: number;
+  /** Count what he has scored so far (the season's finish); false = the rest of the season alone. */
+  banked?: boolean;
+  /** Only these weeks (the fantasy playoffs); banked points never count then. */
+  weeks?: readonly number[];
+}
+
+const quantile = (sorted: Float64Array, q: number) => {
+  if (sorted.length === 0) return 0;
+  const at = q * (sorted.length - 1);
+  const lo = Math.floor(at), hi = Math.ceil(at);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (at - lo);
+};
+
+/**
+ * The finish odds for one scoring: at each position the FINISH_POOL players with the most expected points are
+ * simulated `sims` times and ranked in every one. Keyed by gsis id.
+ */
+export function simulateFinish(rows: readonly RosRow[], scoring: Record<string, number>, model: SeasonSimModel, opts: FinishOptions = {}): Map<string, FinishOdds> {
+  const sims = opts.sims ?? FINISH_SIMS;
+  const useBanked = (opts.banked ?? true) && !opts.weeks;
+  const rng = makeRng(opts.seed ?? 14);
+  const out = new Map<string, FinishOdds>();
+  const byPos = new Map<ModelPosition, { row: RosRow; lines: number[]; thr: number[]; banked: number; expected: number }[]>();
+  for (const row of rows) {
+    const weeks = opts.weeks ? row.weeks.filter((w) => opts.weeks!.includes(w.w)) : row.weeks;
+    const lines = weeks.map((w) => computeLeagueFpts(w.st, scoring, row.pos));
+    const banked = useBanked && row.played ? computeLeagueFpts(row.played.st, scoring, row.pos) : 0;
+    const expected = banked + weeks.reduce((s, w, k) => s + w.p * lines[k], 0);
+    if (!(expected > 0)) continue;
+    const list = byPos.get(row.pos) ?? byPos.set(row.pos, []).get(row.pos)!;
+    list.push({ row, lines, thr: weeks.map((w) => normalInv(w.p)), banked, expected });
+  }
+  for (const [pos, all] of byPos) {
+    const pool = [...all].sort((a, b) => b.expected - a.expected).slice(0, FINISH_POOL[pos]);
+    const n = pool.length;
+    const par = model.pos[pos];
+    const totals = pool.map(() => new Float64Array(sims));
+    const maxWeeks = pool.reduce((m, p) => Math.max(m, p.lines.length), 0);
+    const plays = new Uint8Array(maxWeeks);
+    pool.forEach((p, i) => {
+      const t = totals[i];
+      for (let s = 0; s < sims; s++) {
+        let pts = p.banked;
+        if (p.lines.length) {
+          const talent = Math.exp(par.talentSd * rng.normal() - (par.talentSd * par.talentSd) / 2);
+          simulatePlays(p.thr, model.phi, rng.normal, plays);
+          for (let k = 0; k < p.lines.length; k++) {
+            if (!plays[k]) continue;
+            const line = p.lines[k] * talent;
+            pts += Math.max(0, line + (par.weekSd[0] + par.weekSd[1] * p.lines[k]) * rng.normal());
+          }
+        }
+        t[s] = pts;
+      }
+    });
+    // Rank within the position in every simulated season.
+    const top = pool.map(() => FINISH_CUTS.map(() => 0));
+    const ranks = pool.map(() => new Float64Array(sims));
+    const order = pool.map((_, i) => i);
+    for (let s = 0; s < sims; s++) {
+      order.sort((a, b) => totals[b][s] - totals[a][s]);
+      for (let r = 0; r < n; r++) {
+        const i = order[r];
+        ranks[i][s] = r + 1;
+        FINISH_CUTS.forEach((cut, c) => { if (r < cut) top[i][c]++; });
+      }
+    }
+    pool.forEach((p, i) => {
+      const sorted = totals[i].slice().sort();
+      const rk = ranks[i].slice().sort();
+      out.set(p.row.gsis, {
+        rank: i + 1, median: quantile(sorted, 0.5), p20: quantile(sorted, 0.2), p80: quantile(sorted, 0.8),
+        medianRank: Math.round(quantile(rk, 0.5)), top: top[i].map((c) => c / sims),
+      });
+    });
+  }
+  return out;
+}
+
+// ── Next season ──────────────────────────────────────────────
+
+/** One player's next season (nextSeason.ts): per-game stats in a full healthy game, expected games, and why. */
+export interface NextSeasonRow {
+  gsis: string;
+  sleeperId: string | null;
+  name: string | null;
+  pos: ModelPosition;
+  team: string | null;
+  /** His age on September 1 of the season projected. */
+  age: number | null;
+  /** Expected games (of 17). */
+  games: number;
+  /** His stat line per game played (Sleeper keys). */
+  st: Record<string, number>;
+  /** This season's per-game line it started from. */
+  base: Record<string, number>;
+  /** Games this season behind `base`. */
+  baseGames: number;
+  /** Plain-language reasons. */
+  why: string[];
+}
+
+export interface NextSeasonSummary {
+  ppg: number;
+  games: number;
+  total: number;
+  /** This season's points per game, same scoring. */
+  basePpg: number;
+}
+
+export function nextSeasonSummary(row: NextSeasonRow, scoring: Record<string, number>): NextSeasonSummary {
+  const ppg = computeLeagueFpts(row.st, scoring, row.pos);
+  return { ppg, games: row.games, total: ppg * row.games, basePpg: computeLeagueFpts(row.base, scoring, row.pos) };
+}
