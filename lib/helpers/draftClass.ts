@@ -91,6 +91,15 @@ export function nflDraftDay(year: number): Date {
 }
 
 /**
+ * When round 1 starts: the first night at 8:00 pm Eastern (daylight time every
+ * late April, UTC−4), so midnight UTC. The draft-eve record (migration 121's
+ * scouting_draft_start) freezes then.
+ */
+export function nflDraftStart(year: number): Date {
+  return new Date(Date.UTC(year, 3, nflDraftDay(year).getDate() + 1, 0, 0));
+}
+
+/**
  * When the NFL draft's last round usually ends: the Saturday after its first
  * night, 6:00 pm Central (the user, 2026-11-27). Central is on daylight time
  * (UTC−5) every late April, so 23:00 UTC.

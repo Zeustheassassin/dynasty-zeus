@@ -15,10 +15,12 @@ const RBStatsTable = dynamic(() => import("./RBStatsTable"), { ssr: false });
 const QBStatsTable = dynamic(() => import("./QBStatsTable"), { ssr: false });
 const TEStatsTable = dynamic(() => import("./TEStatsTable"), { ssr: false });
 const GradingChecks = dynamic(() => import("./GradingChecks"), { ssr: false });
+const ReportCardTab = dynamic(() => import("./ReportCardTab"), { ssr: false });
 
 // The four position tables, plus the Grading checks (Stage 4: tag readiness and
-// tests, garbage time, era scale, AE Score components).
-type PositionTab = "WR" | "RB" | "QB" | "TE" | "Grading";
+// tests, garbage time, era scale, AE Score components) and the NFL report card
+// (prediction model stage 18: drafted classes against their NFL seasons).
+type PositionTab = "WR" | "RB" | "QB" | "TE" | "Grading" | "Report";
 
 interface Props {
   prospects: Prospect[];
@@ -54,6 +56,7 @@ const POSITION_LABELS: Record<PositionTab, string> = {
   WR: "Wide Receiver",
   TE: "Tight End",
   Grading: "Grading checks",
+  Report: "NFL report card",
 };
 
 const POSITION_DESCRIPTIONS: Record<PositionTab, string> = {
@@ -62,6 +65,7 @@ const POSITION_DESCRIPTIONS: Record<PositionTab, string> = {
   QB: "Role fit (Creator · Distributor · Vertical · Dual-threat) · AAE · Accuracy by depth, coverage, timing, pressure, platform, handling & route mix · Decision timing breakdown",
   TE: "Role fit (Inline Y · Move · H-back · Blocking) · TE-SAER · Open% by positioning, location & coverage · TE-SAEB · Block success above expected",
   Grading: "Where the grading pieces that wait on data stand: per-play difficulty tags (and their held-out tests), garbage time, the era scale check, and every AE Score component's pool, spread and trust",
+  Report: "Each drafted class's board against its players' first three NFL seasons, with their draft picks as the bar: provisional until year 3 is over",
 };
 
 export default function AnalysisHub({
@@ -101,7 +105,7 @@ export default function AnalysisHub({
       {/* Position tabs + filter row */}
       <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
         <div className="flex gap-1 border-b border-slate-800">
-          {(["QB", "RB", "WR", "TE", "Grading"] as PositionTab[]).map((pos) => (
+          {(["QB", "RB", "WR", "TE", "Grading", "Report"] as PositionTab[]).map((pos) => (
             <button
               key={pos}
               onClick={() => setPosTab(pos)}
@@ -112,7 +116,7 @@ export default function AnalysisHub({
               }`}
             >
               <span className="hidden sm:inline">{POSITION_LABELS[pos]}</span>
-              <span className="sm:hidden">{pos === "Grading" ? "Checks" : pos}</span>
+              <span className="sm:hidden">{pos === "Grading" ? "Checks" : pos === "Report" ? "NFL" : pos}</span>
               {pos === "Grading" && dueCount > 0 && (
                 <span
                   className="ml-1.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300"
@@ -125,8 +129,8 @@ export default function AnalysisHub({
           ))}
         </div>
 
-        {/* Draft year filter */}
-        <div className="flex items-center gap-2">
+        {/* Draft year filter (the report card picks its own drafted class) */}
+        <div className={`flex items-center gap-2 ${posTab === "Report" ? "hidden" : ""}`}>
           <span className="text-xs text-slate-500">Class:</span>
           <button
             onClick={() => setDraftYearFilter(null)}
@@ -223,6 +227,7 @@ export default function AnalysisHub({
           onUnmarkDue={onUnmarkDue}
         />
       )}
+      {posTab === "Report" && <ReportCardTab prospects={prospects} onSelectProspect={onSelectProspect} />}
     </div>
   );
 }

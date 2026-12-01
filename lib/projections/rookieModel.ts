@@ -218,6 +218,8 @@ export const EARLY_PICK = 64;
 export interface RookieLine {
   /** Per game he plays (Sleeper keys). */
   st: Record<string, number>;
+  /** Year 1's default-scoring points per game from the pick-and-age fit (the base `later`'s multipliers apply to). */
+  ppg: number;
   /** Expected games of 17. */
   games: number;
   /** × his points per game: bust (20th percentile) / median / boom (80th). */
@@ -257,7 +259,7 @@ export function projectRookie(model: RookieModel, x: RookieInput): RookieLine {
   const games = SEASON_GAMES * sigmoid(predictLinear(m.games, vector(m.games, x, m)));
   const y1 = Math.exp(predictLinear(m.ppg, vector(m.ppg, x, m)));
   return {
-    st, games,
+    st, games, ppg: y1,
     range: x.pick != null && x.pick <= EARLY_PICK ? m.range.early : m.range.late,
     hit: sigmoid(predictLinear(m.hit.fit, vector(m.hit.fit, x, m))), hitCut: m.hit.cut,
     later: m.later.map((l) => ({

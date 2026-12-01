@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { draftBoardClass, firstKickoff, nflDraftDay, nflDraftEnd, nflDraftOver } from "../../../lib/helpers/draftClass";
+import { draftBoardClass, firstKickoff, nflDraftDay, nflDraftEnd, nflDraftOver, nflDraftStart } from "../../../lib/helpers/draftClass";
 import type { TeamGameState } from "../../../lib/types";
 
 // The 2026 opener, NE @ SEA: 8:20 pm ET on Wednesday 9/9/2026 (ESPN's Week 1).
@@ -55,6 +55,15 @@ describe("firstKickoff", () => {
     expect(firstKickoff({}, 2027)).toBeNull();
     expect(firstKickoff(null, 2027)).toBeNull();
     expect(firstKickoff({ NE: game("2026-09-10T00:20:00Z") }, 2027)).toBeNull();
+  });
+});
+
+describe("nflDraftStart", () => {
+  it("is round 1 at 8:00 pm ET (midnight UTC), the same instant migration 121's scouting_draft_start gives", () => {
+    expect(nflDraftStart(2026).toISOString()).toBe("2026-04-24T00:00:00.000Z");
+    expect(nflDraftStart(2027).toISOString()).toBe("2027-04-23T00:00:00.000Z");
+    expect(nflDraftStart(2028).toISOString()).toBe("2028-04-28T00:00:00.000Z");
+    expect(nflDraftStart(2027).getTime()).toBeLessThan(nflDraftEnd(2027).getTime());
   });
 });
 

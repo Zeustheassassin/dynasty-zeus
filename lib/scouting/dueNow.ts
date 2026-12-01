@@ -184,7 +184,7 @@ function datedSpecs(year: number): DatedSpec[] {
     {
       key: "class_check", cycle: `${season}`,
       title: `The ${season} class check`,
-      detail: `After NFL week 18: the ${season} class's draft-day snapshot against its rookie year (Draft History's outcome tiers; 50 WRs + 11 RBs). A reading, not a retune.`,
+      detail: `After NFL week 18: Analysis → NFL report card for the ${season} class, its board against its rookie year (year 1 of 3; the final grade comes after year 3), beside Draft History's outcome tiers. A reading, not a retune.`,
       start: new Date(year, 0, 5),
     },
     {

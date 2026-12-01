@@ -17,10 +17,10 @@ describe("buildBoardScores", () => {
   const prospects = [prospect("q", "QB"), prospect("w", "WR"), prospect("k", "K")];
   const samples = new Map([["q", sample("QB", 120, 120 / 180, "half")], ["w", sample("WR", null, 0, "low")]]);
 
-  it("saves Dynasty, Dynasty+, the sample dot and the weights, rounded", () => {
-    const m = buildBoardScores(prospects, new Map([["q", dyn(1.23456, 3.98765)]]), samples, DEFAULT_DYNASTY_WEIGHTS);
+  it("saves Dynasty, Dynasty+, the AE Score under them, the sample dot and the weights, rounded", () => {
+    const m = buildBoardScores(prospects, new Map([["q", { ...dyn(1.23456, 3.98765), aeScore: 0.98765 }]]), samples, DEFAULT_DYNASTY_WEIGHTS);
     expect(m.get("q")).toEqual({
-      dynasty: 1.235, plus: 3.988,
+      dynasty: 1.235, plus: 3.988, ae: 0.988,
       sample: { n: 120, share: 0.667, tier: "half" },
       weights: { age: 1, size: 1, draft: 2 },
     });
@@ -28,7 +28,7 @@ describe("buildBoardScores", () => {
 
   it("keeps a prospect without an AE Score (null Dynasty) and skips one without a sample dot", () => {
     const m = buildBoardScores(prospects, new Map(), samples, DEFAULT_DYNASTY_WEIGHTS);
-    expect(m.get("w")).toMatchObject({ dynasty: null, plus: null, sample: { n: null, share: 0, tier: "low" } });
+    expect(m.get("w")).toMatchObject({ dynasty: null, plus: null, ae: null, sample: { n: null, share: 0, tier: "low" } });
     expect(m.has("k")).toBe(false);
   });
 
@@ -69,6 +69,8 @@ describe("boardScoresKey", () => {
 
   it("changes with any saved number, and is null for nothing saved", () => {
     expect(boardScoresKey({ ...saved, dynasty: 1.21 })).not.toBe(boardScoresKey(saved));
+    // The AE Score (stage 18) counts: a row saved before it had none, so the first visit after rewrites it once.
+    expect(boardScoresKey({ ...saved, ae: 0.9 })).not.toBe(boardScoresKey(saved));
     expect(boardScoresKey({ ...saved, weights: { age: 1, size: 1, draft: 2.25 } })).not.toBe(boardScoresKey(saved));
     expect(boardScoresKey(null)).toBeNull();
   });

@@ -1286,6 +1286,11 @@ export interface Prospect {
    *  absent before the migration, and never sent on insert. */
   sleeper_id?: string | null;
   sleeper_link?: SleeperLinkMeta | null;
+  /** The board going into his class's NFL draft (migration 121; lib/scouting/reportCard.ts): a trigger rewrites it on
+   *  every write until round 1, then it's frozen. Null = his class was drafted before the migration (2026), or the
+   *  row was added after round 1. Optional: absent before the migration, and never sent (the trigger owns it). */
+  draft_record?: DraftRecord | null;
+  draft_record_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -1630,6 +1635,22 @@ export interface AEScoreLock {
 // Draft Hub's rookie board, which never computes scores itself. Live and
 // without traits, at the Dynasty sliders' weights then
 // (lib/scouting/boardScores.ts).
+/** prospects.draft_record (migration 121): OVR, position rank, Pre grade, consensus rank and the saved board scores
+ *  as they stood when his class's draft started. Every field can be missing (nothing saved yet then). */
+export interface DraftRecord {
+  ovr?: number | null;
+  pos_rank?: number | null;
+  pre?: number | null;
+  consensus?: number | null;
+  dynasty?: number | null;
+  plus?: number | null;
+  plus_projected?: boolean;
+  ae?: number | null;
+  sample?: BoardScores["sample"];
+  weights?: BoardScores["weights"];
+  saved_at?: string;
+}
+
 export interface BoardScores {
   /** Dynasty Score; null without an AE Score. */
   dynasty: number | null;
@@ -1639,6 +1660,9 @@ export interface BoardScores {
   plus_projected?: boolean;
   /** With plus_projected: projected undrafted, since his class's consensus upload left him off (NC; 2026-11-28). Absent = not. */
   plus_nc?: boolean;
+  /** The AE Score the Dynasty Score was built on (tape only). Absent on rows saved before stage 18 of the prediction
+   *  model plan (2026-12-01); the NFL report card grades it beside Dynasty. */
+  ae?: number | null;
   /** The sample dot (lib/scouting/sampleSize.ts): plays charted (null under the
    *  floor), share of a full sample (0–1) and its tier. */
   sample: { n: number | null; share: number; tier: "full" | "half" | "quarter" | "low" };

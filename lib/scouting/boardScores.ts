@@ -38,6 +38,8 @@ export function buildBoardScores(
     out.set(p.id, {
       dynasty: roundOrNull(d?.dynasty, 3),
       plus: roundOrNull(d?.plus, 3),
+      // The tape-only score under Dynasty (stage 18): the draft-eve record (migration 121) keeps it for the NFL report card.
+      ae: roundOrNull(d?.aeScore, 3),
       ...(d?.plus != null && d.projected ? { plus_projected: true } : {}),
       ...(d?.plus != null && d.projectedUndrafted ? { plus_projected: true, plus_nc: true } : {}),
       sample: { n: s.n, share: round(s.share, 3), tier: s.tier },
@@ -51,7 +53,7 @@ export function buildBoardScores(
 export function boardScoresKey(b: Partial<BoardScoresValue> | null | undefined): string | null {
   if (!b) return null;
   return [
-    b.dynasty ?? null, b.plus ?? null, b.plus_projected ? 1 : 0, b.plus_nc ? 1 : 0,
+    b.dynasty ?? null, b.plus ?? null, b.plus_projected ? 1 : 0, b.plus_nc ? 1 : 0, b.ae ?? null,
     b.sample?.n ?? null, b.sample?.share ?? null, b.sample?.tier ?? null,
     b.weights?.age ?? null, b.weights?.size ?? null, b.weights?.draft ?? null,
   ].join("|");

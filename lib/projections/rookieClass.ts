@@ -68,7 +68,7 @@ function windowLine(model: RookieModel, x: RookieInput, from: number, to: number
   for (const l of lines) for (const [k, v] of Object.entries(l.st)) st[k] = (st[k] ?? 0) + (v * l.games) / Math.max(games, 1e-9);
   const mid = lines[Math.floor(n / 2)];
   return {
-    st, games: games / n, range: mid.range, hit: lines.reduce((s, l) => s + l.hit, 0) / n, hitCut: mid.hitCut,
+    st, games: games / n, ppg: lines.reduce((s, l) => s + l.ppg, 0) / n, range: mid.range, hit: lines.reduce((s, l) => s + l.hit, 0) / n, hitCut: mid.hitCut,
     later: mid.later.map((_l, k) => ({ mult: lines.reduce((s, l) => s + l.later[k].mult, 0) / n, games: lines.reduce((s, l) => s + l.later[k].games, 0) / n })),
   };
 }
