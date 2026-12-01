@@ -1241,6 +1241,20 @@ describe("the offseason on next season's lines (prediction model stage 15)", () 
     for (const id of [1, 2, 3, 5, 6]) expect(row(sim, id).lineupScore).toBe(row(base, id).lineupScore);
   });
 
+  it("reads a projected rookie's rookie-model line by his pool id (stage 16), and FC ÷ 425 without one", () => {
+    const rookie = (id: string, score: number) => ({ id, position: "RB", nflTeam: "KC", score });
+    const rookies = new Map([[4, [rookie("rookie_archrunner", 1)]], [1, [rookie("9001", 1)]]]);
+    const base = simulateLeague(mkArgs({ projectedRookiesByRoster: rookies }))!;
+    const row = (s: LeagueSimulation, id: number) => s.rows.find((r) => r.rosterId === id)!;
+    // On the model, roster 4's rookie has a line far above the pool; roster 1's rookie has none and keeps his score.
+    const lines = new Map([["rookie_archrunner", 60]]);
+    const sim = simulateLeague(mkArgs({ projectedRookiesByRoster: rookies, offseasonLines: lines }))!;
+    expect(row(sim, 4).lineupScore).toBeGreaterThan(row(base, 4).lineupScore);
+    expect(row(sim, 1).lineupScore).toBe(row(base, 1).lineupScore);
+    // Off the model the rookies are untouched.
+    expect(summarize(simulateLeague(mkArgs({ projectedRookiesByRoster: rookies, offseasonLines: null }))!)).toEqual(summarize(base));
+  });
+
   it("changes nothing when no lines are passed, and nothing in season", () => {
     expect(summarize(simulateLeague(mkArgs({ offseasonLines: null }))!)).toEqual(summarize(simulateLeague(mkArgs())!));
     const lines = new Map([["100", 99]]);

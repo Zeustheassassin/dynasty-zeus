@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabaseclient";
 import { logger } from "../lib/logger";
 import { selectAll } from "../lib/supabasePages";
-import type { NextSeasonRow, OutlookPlayed, OutlookWeek, RosRow } from "../lib/projections/outlook";
+import type { NextSeasonRow, OutlookPlayed, OutlookWeek, RookieInfo, RosRow } from "../lib/projections/outlook";
 import type { RosterStatus } from "../lib/projections/offseason";
 import type { ModelPosition } from "../lib/projections/playerLayer";
 
@@ -53,6 +53,7 @@ export const nextRowFromDb = (r: DbRow): NextSeasonRow => ({
   ...who(r), age: (r.data.age as number | null | undefined) ?? null, games: Number(r.data.games) || 0, st: (r.data.st as Record<string, number> | undefined) ?? {},
   base: (r.data.base as Record<string, number> | undefined) ?? {}, baseGames: Number(r.data.baseGames) || 0, why: (r.data.why as string[] | undefined) ?? [],
   ...(typeof r.data.status === "string" ? { status: r.data.status as RosterStatus, from: (r.data.from as string | null | undefined) ?? null } : {}),
+  ...(r.data.rookie && typeof r.data.rookie === "object" ? { rookie: r.data.rookie as RookieInfo } : {}),
 });
 
 /**

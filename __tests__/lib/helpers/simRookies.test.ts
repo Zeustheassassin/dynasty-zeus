@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   consensusPlaceholder, consensusPlaces, leagueRookieLists, ownerBoardRows, rosterOwnerUserId, type OwnerBoard,
 } from "@/lib/helpers/simRookies";
-import { projectRookiesByRoster, rookieDraftDone } from "@/lib/helpers/rookieProjection";
+import { projectRookiesByRoster, rookieDraftDone, rookiePoolId } from "@/lib/helpers/rookieProjection";
 import { leagueFormat } from "@/lib/helpers/leagueFormat";
 import { homeFormat, leagueValues, usualFormatLeagues } from "@/lib/helpers/positionalValue";
 import { curveValueAt, leagueBoardRows, pickValueCurve } from "@/lib/helpers/leagueBoard";
@@ -116,6 +116,14 @@ describe("leagueRookieLists", () => {
     const { pool, ownPickLists } = leagueRookieLists(market, []);
     expect(names(pool)).toEqual(names(market));
     expect(ownPickLists.size).toBe(0);
+  });
+});
+
+describe("rookiePoolId", () => {
+  it("is his Sleeper id, else a name-based id until Sleeper lists him (what the rookie model's lines are keyed by)", () => {
+    expect(rookiePoolId({ player_id: "9001", name: "Arch Runner" })).toBe("9001");
+    expect(rookiePoolId({ player_id: null, name: "Arch Runner Jr." })).toBe("rookie_archrunner");
+    expect(rookiePoolId({ player_id: null, name: "D'Andre O'Neal III" })).toBe("rookie_dandreoneal");
   });
 });
 

@@ -18,6 +18,10 @@ import type { SeasonSimModel } from "../../lib/projections/outlook";
 import type { NextSeasonModel } from "../../lib/projections/nextSeason";
 import seasonSimJson from "../../lib/projections/models/seasonSim.json";
 import nextSeasonJson from "../../lib/projections/models/nextSeason.json";
+import rookiesJson from "../../lib/projections/models/rookies.json";
+import rookieWeeklyJson from "../../lib/projections/models/rookieWeekly.json";
+import type { RookieModel } from "../../lib/projections/rookieModel";
+import type { RookieWeeklyModel } from "../../lib/projections/rookieWeekly";
 
 const FILES: ModelFiles = {
   team: teamLayerJson as unknown as TeamLayerModel,
@@ -26,6 +30,8 @@ const FILES: ModelFiles = {
   ranges: RANGES_MODEL,
   seasonSim: seasonSimJson as unknown as SeasonSimModel,
   nextSeason: nextSeasonJson as unknown as NextSeasonModel,
+  rookies: rookiesJson as unknown as RookieModel,
+  rookieWeekly: rookieWeeklyJson as unknown as RookieWeeklyModel,
 };
 
 const cell = (v: string | number | null) => (v == null ? "–" : typeof v === "number" ? String(v) : v);

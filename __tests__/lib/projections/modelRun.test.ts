@@ -271,6 +271,39 @@ describe("liveTeamGames + projectWeek with the availability model (stage 9)", ()
     expect(live.availability!.players.get("LV-WR1")!.post).toBe(false);
   });
 
+  it("scales a rookie's line by his draft round and the part of the season (stage 16), and nobody else's", () => {
+    const factor = {
+      R1: { "1-2": 1.2, "3-4": 1.1, "5-8": 1.05, "9+": 1.08 }, "R2-3": { "1-2": 0.9, "3-4": 1.25, "5-8": 1.1, "9+": 1.05 },
+      "R4-7": { "1-2": 0.9, "3-4": 1, "5-8": 1, "9+": 1 }, UDFA: { "1-2": 0.8, "3-4": 0.9, "5-8": 1, "9+": 1 },
+    };
+    const rookieIds = [
+      { gsis_id: "KC-WR1", sleeper_id: "s-KC-WR1", rookie_year: S, draft_number: 8 },
+      { gsis_id: "KC-RB", sleeper_id: "s-KC-RB", rookie_year: S, draft_number: null },
+      { gsis_id: "KC-QB", sleeper_id: "s-KC-QB", rookie_year: S, draft_number: 50 },
+      { gsis_id: "KC-TE", sleeper_id: "s-KC-TE", rookie_year: S - 1, draft_number: 20 },
+    ];
+    const withRookies = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs({ charts: charts([entry("KC-QB2", "QB", 2)]), ids: rookieIds, rookieWeekly: { builtAt: "", trainedOn: [], factor, n: factor } }));
+    expect(withRookies.rookies).toEqual(new Map([["KC-WR1", 8], ["KC-RB", null], ["KC-QB", 50]]));
+    // No factors passed (the offline backtests): the context carries no rookies.
+    expect(ctx.rookies).toBeUndefined();
+    const input = { week: 3, games: WEEK3, directory: dir, report: new Map(), availability: AVAILABILITY_MODEL };
+    const plain = projectWeek(ctx, liveTeamGames(ctx, input).toProject, { reasons: true, availability: liveTeamGames(ctx, input).availability });
+    const live = liveTeamGames(withRookies, input);
+    const scaled = projectWeek(withRookies, live.toProject, { reasons: true, availability: live.availability });
+    const of = (week: typeof plain, id: string) => week.players.find((p) => p.gsis === id)!;
+    const ratio = (id: string, stat: string) => of(scaled, id).stats[stat] / of(plain, id).stats[stat];
+    // Week 3: a first-round WR ×1.1, an undrafted back ×0.9; a second-round QB and last year's rookie untouched.
+    for (const stat of ["rec_tgt", "rec_yd"]) expect(ratio("KC-WR1", stat)).toBeCloseTo(1.1, 2);
+    for (const stat of ["rush_att", "rush_yd", "rec_tgt"]) expect(ratio("KC-RB", stat)).toBeCloseTo(0.9, 2);
+    expect(ratio("KC-QB", "pass_att")).toBeCloseTo(1, 4);
+    expect(ratio("KC-TE", "rec_tgt")).toBeCloseTo(1, 4);
+    expect(ratio("KC-WR2", "rec_tgt")).toBeCloseTo(1, 4);
+    expect(of(scaled, "KC-WR1").fpts).toBeGreaterThan(of(plain, "KC-WR1").fpts);
+    expect(of(scaled, "KC-WR1").statsAlone!.rec_tgt / of(plain, "KC-WR1").statsAlone!.rec_tgt).toBeCloseTo(1.1, 2);
+    expect(of(scaled, "KC-WR1").reasons).toContain("Rookie, pick 8: ×1.10 (first-round rookies scored 10% more than projected in weeks 3–4)");
+    expect(of(scaled, "KC-QB").reasons!.some((r) => r.startsWith("Rookie,"))).toBe(false);
+  });
+
   it("holds a share of each listed line back for players the list misses (stage 10b), by position, before and after the inactives", () => {
     const unlisted = { pre: { tgt: { WR: 0.1 }, carry: { RB: 0.2, QB: 0.05 }, pass: { QB: 0.04 } }, post: { tgt: { WR: 0.02 } } };
     const input = { week: 3, games: WEEK3, directory: dir, report: new Map(), inactives: { teams: new Set(["LV"]), out: new Set<string>() } };

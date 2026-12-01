@@ -77,6 +77,8 @@ import { DEFAULT_SIMS, weekRanges, weekRowKey, type PlayerRange, type RangesMode
 
 // ── Inputs ───────────────────────────────────────────────────
 
+import { applyRookieFactor, rookieFactorLine, rookieWeekFactor, type RookieWeeklyModel } from "./rookieWeekly";
+
 export interface ModelInputs {
   season: number;
   /** nfl_player_games for this season and last. */
@@ -89,7 +91,10 @@ export interface ModelInputs {
   charts: readonly DepthChartRow[];
   pff: PffRoleIndex;
   /** nfl_player_ids: Sleeper ids and names for players with no games yet (a chart-only player). */
-  ids: readonly { gsis_id: string; sleeper_id: string | null }[];
+  ids: readonly { gsis_id: string; sleeper_id: string | null; rookie_year?: number | null; draft_number?: number | null }[];
+  /** Stage 16: the factors on this season's rookies' weekly lines (rookieWeekly.ts). Absent = none: the offline
+   *  backtests leave it out, because the factors are fitted on their lines. */
+  rookieWeekly?: RookieWeeklyModel | null;
   /** Stage 8: the team layer's context sources (weather per game, play-callers, older seasons' sums). Absent = no
    *  weather, the built-in play-caller table, no older history. */
   context?: ContextSources;
@@ -125,6 +130,10 @@ export interface ModelContext {
   teamContexts: Map<string, TeamGameContext> | null;
   /** The inputs (withLiveStarters projects the team layer again from them). */
   inputs: ModelInputs;
+  /** Stage 16: this season's rookies (gsis → overall pick, null = undrafted) and the factors on their weekly lines
+   *  (rookieWeekly.ts). Absent (the offline backtests, whose lines the factors are fitted on) = no factor. */
+  rookies?: ReadonlyMap<string, number | null>;
+  rookieWeekly?: RookieWeeklyModel | null;
 }
 
 const contextSources = (inputs: ModelInputs): ContextSources =>
@@ -159,6 +168,8 @@ export function prepareModel(teamModel: TeamLayerModel, model: PlayerLayerModel,
     nflversePos.set(g.gsis_id, g.position);
   }
   for (const c of inputs.charts) for (const e of c.chart) if (e.gsis && e.name && !nameOf.has(e.gsis)) nameOf.set(e.gsis, e.name);
+  const rookies = new Map<string, number | null>();
+  for (const i of inputs.ids) if (i.rookie_year === season) rookies.set(i.gsis_id, i.draft_number ?? null);
   // The defenses' games: every offense team-game this season and last, its players' real numbers vs the model's
   // estimates before the game (last season's early games read fewer earlier games than the backtest did: Supabase
   // holds two seasons).
@@ -172,6 +183,7 @@ export function prepareModel(teamModel: TeamLayerModel, model: PlayerLayerModel,
     season, teamModel, model, games: inputs.games, obs, index: teamHistoryIndex(obs),
     tiers: depthTierIndex(inputs.charts), starters: startingQbs(inputs.games), sleeperOf, nameOf, nflversePos,
     team, teamContexts: contexts, inputs,
+    ...(inputs.rookieWeekly ? { rookies, rookieWeekly: inputs.rookieWeekly } : {}),
   };
 }
 
@@ -778,14 +790,20 @@ export function projectWeek(
   const unlisted = opts.availability?.unlisted ? { unlisted: opts.availability.unlisted } : null;
   const whenOf = (p: { id: string; week: number }) => ({ post: !!opts.availability?.players.get(p.id)?.post, week: p.week });
   const heldOf = (p: { id: string; pos: ModelPosition; week: number }) => heldBackFor(unlisted, whenOf(p), p.pos);
+  // Stage 16: a rookie's line × the factor for his draft round and this point of the season (1 for everyone else).
+  const rookieFactorOf = (p: { id: string; pos: ModelPosition; week: number }): number =>
+    (ctx.rookieWeekly && ctx.rookies?.has(p.id) ? rookieWeekFactor(ctx.rookieWeekly, p.pos, ctx.rookies.get(p.id) ?? null, p.week) : 1);
+  const rookieScaled = (lines: PlayerProjection[]): PlayerProjection[] =>
+    (ctx.rookieWeekly && ctx.rookies?.size ? lines.map((p) => { const f = rookieFactorOf(p); return f === 1 ? p : { ...p, stats: applyRookieFactor(p.stats, f) }; }) : lines);
   const run = (games: readonly TeamGameToProject[], volume: (gameId: string, team: string) => TeamVolume | null, hook?: DefenseHook) => {
     const project = (list: readonly TeamGameToProject[]) => projectPlayers(ctx.model, ctx.obs, list, volume, ctx.index, hook);
-    if (!mixOf) return { lines: project(games), effects: new Map() as MixedProjection["effects"], before: null };
+    if (!mixOf) return { lines: rookieScaled(project(games)), effects: new Map() as MixedProjection["effects"], before: null };
     const mixed = projectWithAvailability(project, games.map((g) => mixOf.get(teamGameKey(g.gameId, g.team)) ?? { game: g, flips: [] }));
-    if (!unlisted) return { ...mixed, before: null };
+    const lines = rookieScaled(mixed.lines);
+    if (!unlisted) return { ...mixed, lines, before: null };
     // The lines before the hold-back too (stage 11: the reasons show both steps).
-    const before = new Map(mixed.lines.map((p) => [`${teamGameKey(p.gameId, p.team)}|${p.id}`, p.stats]));
-    return { ...mixed, before, lines: mixed.lines.map((p) => ({ ...p, stats: applyHeldBack(p.stats, heldOf(p)) })) };
+    const before = new Map(lines.map((p) => [`${teamGameKey(p.gameId, p.team)}|${p.id}`, p.stats]));
+    return { ...mixed, before, lines: lines.map((p) => ({ ...p, stats: applyHeldBack(p.stats, heldOf(p)) })) };
   };
   const mainRun = run(toProject, volumeFor, defense?.hook);
   const main = mainRun.lines;
@@ -849,6 +867,8 @@ export function projectWeek(
           const u = usageLine(avail.input, { usage: opts.availability!.usage });
           if (u && avail.usage !== 1) reasons.push(u);
         } else if (avail?.post) reasons.push("Active (the inactives are out)");
+        const rookieLine = ctx.rookies?.has(p.id) ? rookieFactorLine(ctx.rookies.get(p.id) ?? null, p.week, rookieFactorOf(p)) : null;
+        if (rookieLine) reasons.push(rookieLine);
         const held = unlisted ? heldBackLine(p.pos, heldOf(p), unlistedPhase(unlisted, whenOf(p))) : null;
         if (held) {
           const steps = heldBackSteps(p.pos, mainRun.before?.get(`${key}|${p.id}`), p.stats);

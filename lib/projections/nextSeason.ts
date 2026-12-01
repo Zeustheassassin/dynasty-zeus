@@ -30,7 +30,7 @@ import type { PlayerGameRow } from "../nflverse/ingest";
 import { predictLinear, type LinearModel } from "./linearModel";
 import {
   countsAsMoved, hasNoLine, nextSeasonTeam, rosterMoves, rosterReason, seasonShares, vacatedWork,
-  type RosterClock, type RosterFacts, type RosterView,
+  type RosterClock, type RosterFacts, type RosterView, type SeasonShare,
 } from "./offseason";
 import type { NextSeasonRow } from "./outlook";
 import type { PffRoleIndex } from "./pffRoles";
@@ -227,6 +227,27 @@ export interface NextSeasonRoster {
   clock: Omit<RosterClock, "season">;
 }
 
+/** Each veteran's share of last season's work and his team going into next season (stage 15), as the next-season rows
+ *  and the rookie rows (stage 16: the rooms rookies walk into) both read them. */
+export interface RosterContext {
+  shares: Map<string, SeasonShare>;
+  views: Map<string, RosterView>;
+}
+
+export function rosterContext(input: {
+  season: number;
+  rows: readonly PlayerGameRow[];
+  sleeperOf: (gsis: string) => string | null;
+  modelPosition: (pos: string) => ModelPosition | null;
+  roster: NextSeasonRoster;
+}): RosterContext {
+  const clock: RosterClock = { ...input.roster.clock, season: input.season };
+  const shares = seasonShares(input.rows, input.season, input.roster.pff, input.modelPosition);
+  const views = new Map<string, RosterView>();
+  for (const s of shares.values()) views.set(s.gsis, nextSeasonTeam(s.team, input.roster.facts(s.gsis, input.sleeperOf(s.gsis)), clock));
+  return { shares, views };
+}
+
 /** Every veteran's next season from the live rows: this season's and last season's games by player. */
 export function projectNextSeasonRows(model: NextSeasonModel, input: {
   season: number;
@@ -251,12 +272,9 @@ export function projectNextSeasonRows(model: NextSeasonModel, input: {
   for (const g of input.rows) if (g.season === input.season && g.team) (teamWeeks.get(g.team) ?? teamWeeks.set(g.team, new Set()).get(g.team)!).add(g.week);
   // Stage 15: each player's team going into next season, and the work that opened up or closed around him.
   const roster = input.roster;
-  const clock: RosterClock | null = roster ? { ...roster.clock, season: input.season } : null;
-  const shares = roster ? seasonShares(input.rows, input.season, roster.pff, input.modelPosition) : null;
-  const views = new Map<string, RosterView>();
-  if (roster && shares && clock) {
-    for (const s of shares.values()) views.set(s.gsis, nextSeasonTeam(s.team, roster.facts(s.gsis, input.who(s.gsis)?.sleeperId ?? null), clock));
-  }
+  const context = roster ? rosterContext({ season: input.season, rows: input.rows, sleeperOf: (gsis) => input.who(gsis)?.sleeperId ?? null, modelPosition: input.modelPosition, roster }) : null;
+  const shares = context?.shares ?? null;
+  const views = context?.views ?? new Map<string, RosterView>();
   const moves = shares ? rosterMoves(shares.values(), (s) => views.get(s.gsis)?.team ?? null) : null;
   const out: NextSeasonRow[] = [];
   for (const [gsis, a] of byPlayer) {
@@ -267,7 +285,7 @@ export function projectNextSeasonRows(model: NextSeasonModel, input: {
     if (!who) continue;
     const base = { pos: a.pos, age: who.age == null ? null : who.age + input.yearsToSeptember, secondYear: who.exp === 0, cur, prev: seasonLine(a.prev) };
     const share = shares?.get(gsis), view = views.get(gsis);
-    if (share && view && moves) {
+    if (roster && share && view && moves) {
       // On no team with the preseason under way (the user's S4 answer), or retired: no line.
       if (hasNoLine(view.status)) continue;
       // Work vacated on the team he's with next season (his own until a new one is known), as the fit read it.

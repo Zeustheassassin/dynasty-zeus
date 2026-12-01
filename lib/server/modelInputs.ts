@@ -62,8 +62,9 @@ export async function loadModelInputs(db: SupabaseClient, season: number): Promi
     selectAllParallel<PffSlimRow>(count("nfl_pff_player_games", PFF_ROLE_REPORTS), (from, to) =>
       db.from("nfl_pff_player_games").select(PFF_COLUMNS).in("season", seasons).in("report", [...PFF_ROLE_REPORTS])
         .order("pff_game_id").order("report").order("pff_player_id").range(from, to).overrideTypes<PffSlimRow[], { merge: false }>()),
-    selectAll<{ gsis_id: string; sleeper_id: string | null }>((from, to) =>
-      db.from("nfl_player_ids").select("gsis_id, sleeper_id").not("sleeper_id", "is", null).order("gsis_id").range(from, to)),
+    // rookie_year / draft_number: this season's rookies and their picks (stage 16, the weekly rookie factors).
+    selectAll<{ gsis_id: string; sleeper_id: string | null; rookie_year: number | null; draft_number: number | null }>((from, to) =>
+      db.from("nfl_player_ids").select("gsis_id, sleeper_id, rookie_year, draft_number").not("sleeper_id", "is", null).order("gsis_id").range(from, to)),
     selectAll<PffGameState>((from, to) =>
       db.from("nfl_pff_games").select("season, week, fetched_at").in("season", seasons).order("pff_game_id").range(from, to)),
   ]);

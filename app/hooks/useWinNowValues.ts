@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { logger } from "../../lib/logger";
 import { loadOutlook, nextRowFromDb, rosRowFromDb } from "../../hooks/useOutlook";
-import { nextSeasonSummary, type NextSeasonRow, type RosRow } from "../../lib/projections/outlook";
+import { nextSeasonSummary, rookieStrength, type NextSeasonRow, type RosRow } from "../../lib/projections/outlook";
 import { DEFAULT_SCORING } from "../../lib/helpers/scoring";
 import {
   nextWinNowLines, rosWinNowLines, startingSlots, winNowHorizon, winNowValues, type WinNowHorizon, type WinNowResult,
@@ -86,7 +86,12 @@ export function useWinNowValues({ enabled, season, week, rosterPositions, teams,
     if (!current || inSeason || current.next.length === 0) return null;
     const rules = scoring ?? DEFAULT_SCORING;
     const map = new Map<string, number>();
-    for (const r of current.next) if (r.sleeperId) map.set(r.sleeperId, nextSeasonSummary(r, rules).ppg);
+    for (const r of current.next) {
+      if (!r.sleeperId) continue;
+      const s = nextSeasonSummary(r, rules);
+      // Stage 16: a rookie plays the games he's expected to, so his weekly strength counts them.
+      map.set(r.sleeperId, r.rookie ? rookieStrength(s.ppg, s.games) : s.ppg);
+    }
     return map;
   }, [current, inSeason, scoring]);
 

@@ -24,6 +24,9 @@ import type { LeagueValue } from "../../lib/helpers/positionalValue";
 import { useLeaguePositionalValues } from "../../hooks/useLeaguePositionalValues";
 import type { BoardScores, SleeperLeague, SleeperNFLState } from "../../lib/types";
 import { posBadge } from "./shared";
+import { useBoardRookieRows } from "../../hooks/useRookieProjections";
+import { nextSeasonSummary, type NextSeasonRow } from "../../lib/projections/outlook";
+import { DEFAULT_SCORING } from "../../lib/helpers/scoring";
 
 const log = logger("components/draftHub/RookieBigBoard");
 
@@ -46,15 +49,17 @@ const NOTE_SYNC_DELAY_MS = 800;
 const SAMPLE_UNIT: Record<string, string> = { QB: "throws", RB: "runs", WR: "routes", TE: "routes" };
 
 // One grid for the header and every row, so the columns line up:
-// OVR · sample dot · player · Dyn · Dyn+ · FC · tier · note. A league's order
-// adds his move from OVR after the place (# · ± · sample dot · …); on a phone
-// the move sits under the place instead, so the name keeps its width.
+// OVR · sample dot · player · Dyn · Dyn+ · FC · Proj · tier · note. A league's
+// order adds his move from OVR after the place (# · ± · sample dot · …); on a
+// phone the move sits under the place instead, and Proj (the rookie model's
+// year-1 points, prediction model stage 16) under the name, so the name keeps
+// its width.
 const GRID =
   "grid grid-cols-[1.5rem_0.625rem_minmax(0,1fr)_2.25rem_2.25rem_2.5rem_2.25rem_1rem] " +
-  "sm:grid-cols-[2rem_0.75rem_minmax(0,1fr)_3rem_3rem_3.5rem_3rem_1.5rem] gap-1 sm:gap-2 items-center";
+  "sm:grid-cols-[2rem_0.75rem_minmax(0,1fr)_3rem_3rem_3.5rem_2.75rem_3rem_1.5rem] gap-1 sm:gap-2 items-center";
 const LEAGUE_GRID =
   "grid grid-cols-[1.5rem_0.625rem_minmax(0,1fr)_2.25rem_2.25rem_2.5rem_2.25rem_1rem] " +
-  "sm:grid-cols-[2rem_2rem_0.75rem_minmax(0,1fr)_3rem_3rem_3.5rem_3rem_1.5rem] gap-1 sm:gap-2 items-center";
+  "sm:grid-cols-[2rem_2rem_0.75rem_minmax(0,1fr)_3rem_3rem_3.5rem_2.75rem_3rem_1.5rem] gap-1 sm:gap-2 items-center";
 
 const signed = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
 
@@ -63,6 +68,20 @@ const DYN_TOOLTIP = "Dynasty Score as of your last Scouting Big Board visit (liv
 const PLUS_TOOLTIP = "Dynasty Score Plus: Dynasty plus draft capital. Shows once the NFL draft round is set on the Scouting Big Board; before that, projected (P) from the consensus big board uploaded there.";
 const FC_TOOLTIP = "FantasyCalc Superflex dynasty value, matched by name to FantasyCalc's rookies of this class. Blank until FantasyCalc lists him.";
 const NO_SCORES = "No saved scores yet: open Scouting → Big Board to save them";
+const PROJ_TOOLTIP = "The projection model's rookie season: points a game he plays × expected games, from his draft pick and the room he joins (before the draft: his place on the consensus big board, no team). Display only: it never moves the board. Hover a row's for the range, hit chance and years 2–3.";
+
+/** A row's Proj hover: the line, its range, the hit chance, years 2–3 and where the pick comes from. */
+function projTitle(row: NextSeasonRow, scoring: Record<string, number>, scoringName: string): string {
+  const s = nextSeasonSummary(row, scoring);
+  const r = row.rookie;
+  if (!r) return "";
+  const later = r.later.map((l, i) => `year ${i + 2}: ${(s.ppg * l.mult).toFixed(1)} × ${l.games.toFixed(1)} games`).join(", ");
+  return `Rookie season (${scoringName}): ${s.ppg.toFixed(1)} points a game × ${s.games.toFixed(1)} games = ${s.total.toFixed(0)}. ` +
+    `Range ${(s.ppg * r.range[0]).toFixed(1)}–${(s.ppg * r.range[2]).toFixed(1)} a game. Hit chance ${(100 * r.hit).toFixed(0)}% (a top-${r.hitCut} ${row.pos} season within three years). ` +
+    `${later}. ${row.why[0]}${row.team ? `, ${row.team}` : ""}.`;
+}
+
+const NO_PROSPECTS: DraftBoardProspect[] = [];
 
 interface LoadedBoard {
   /** The load this answers (user, class, reload count). */
@@ -288,6 +307,8 @@ export default function RookieBigBoard({
     for (const p of rows ?? []) out.set(p.id, boardFcValue(p, fcMap, fcBySleeper));
     return out;
   }, [rows, fcMap, fcBySleeper]);
+  // Prediction model stage 16: each prospect's rookie season (display only).
+  const rookieRows = useBoardRookieRows(rows ?? NO_PROSPECTS, board?.year ?? null, !!board);
 
   // ── Saves ───────────────────────────────────────────────────
   // Notes ride the user's rookie_board_tiers row for the year; the upsert
@@ -435,6 +456,9 @@ export default function RookieBigBoard({
 
   const searching = !!rookieSearch.trim();
   const grid = leagueView ? LEAGUE_GRID : GRID;
+  // Proj is scored with the picked league's rules (the app's default without one).
+  const projScoring = leagueView && viewFormat ? viewFormat.scoring : DEFAULT_SCORING;
+  const projScoringName = leagueView && viewFormat ? viewFormat.name : "PPR, TE +0.5";
   const noteProspect = expandedNoteId ? board.rows.find((p) => p.id === expandedNoteId) : undefined;
 
   return (
@@ -664,6 +688,7 @@ export default function RookieBigBoard({
         <span className="text-right" title={DYN_TOOLTIP}>Dyn</span>
         <span className="text-right" title={PLUS_TOOLTIP}>Dyn+</span>
         <span className="text-right" title={FC_TOOLTIP}>FC</span>
+        <span className="hidden sm:block text-right" title={PROJ_TOOLTIP}>Proj</span>
         <span className="text-center" title={`Tier: ${TIER_STEP.toFixed(2)} brackets of ${scoreName}, T1 holding the class's top score. Filled automatically.`}>Tier</span>
         <span aria-hidden="true" />
       </div>
@@ -686,6 +711,9 @@ export default function RookieBigBoard({
         const taken = boardProspectTaken(p, draftedPlayerIds);
         const s = p.board_scores;
         const badge = posBadge[p.position] || "bg-slate-700 text-slate-400";
+        const proj = rookieRows.get(p.id);
+        const projTotal = proj ? nextSeasonSummary(proj, projScoring).total : null;
+        const projHover = proj ? projTitle(proj, projScoring, projScoringName) : PROJ_TOOLTIP;
         const dynTitle = !s ? NO_SCORES
           : s.dynasty == null ? "Needs an AE Score first (chart more of him in Scouting)"
           : `${DYN_TOOLTIP} Age ×${s.weights.age}, size ×${s.weights.size}.`;
@@ -740,12 +768,16 @@ export default function RookieBigBoard({
                     ? <span className="text-indigo-300">{nfl}</span>
                     : <span className="text-slate-500">{p.school || "—"}</span>}
                   {taken && <span className="ml-1.5 font-bold text-slate-400">TAKEN</span>}
+                  {projTotal != null && <span className="sm:hidden ml-1.5 text-sky-300/80 tabular-nums" title={projHover}>proj {projTotal.toFixed(0)}</span>}
                 </div>
               </div>
               {scoreCell(s?.dynasty, dynTitle)}
               {scoreCell(s?.plus, plusTitle, s?.plus_projected ? (s.plus_nc ? "NC" : "P") : null)}
               <span className="text-right text-[10px] font-mono text-slate-400 tabular-nums" title={FC_TOOLTIP}>
                 {fc > 0 ? fc.toLocaleString() : "—"}
+              </span>
+              <span className="hidden sm:block text-right text-[10px] font-mono text-sky-300 tabular-nums" title={projHover}>
+                {projTotal != null ? projTotal.toFixed(0) : "—"}
               </span>
               <span
                 title={myTier

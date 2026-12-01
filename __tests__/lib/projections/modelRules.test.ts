@@ -11,6 +11,8 @@ import type { PlayerLayerModel } from "@/lib/projections/playerLayer";
 import type { TeamLayerModel } from "@/lib/projections/teamLayer";
 import { AVAILABILITY_MODEL } from "@/lib/projections/availabilityModel";
 import { RANGES_MODEL } from "@/lib/projections/rangesModel";
+import type { RookieModel } from "@/lib/projections/rookieModel";
+import { ROOKIE_BANDS, type RookieWeeklyModel } from "@/lib/projections/rookieWeekly";
 
 const MODELS = path.resolve(__dirname, "../../../lib/projections/models");
 const FILES: ModelFiles = {
@@ -20,15 +22,17 @@ const FILES: ModelFiles = {
   ranges: RANGES_MODEL,
   seasonSim: JSON.parse(fs.readFileSync(path.join(MODELS, "seasonSim.json"), "utf8")) as SeasonSimModel,
   nextSeason: JSON.parse(fs.readFileSync(path.join(MODELS, "nextSeason.json"), "utf8")) as NextSeasonModel,
+  rookies: JSON.parse(fs.readFileSync(path.join(MODELS, "rookies.json"), "utf8")) as RookieModel,
+  rookieWeekly: JSON.parse(fs.readFileSync(path.join(MODELS, "rookieWeekly.json"), "utf8")) as RookieWeeklyModel,
 };
 
 describe("modelRules", () => {
   const sections = modelRules(FILES);
 
   it("has a section for each layer, in the order a projection is built", () => {
-    expect(sections.map((s) => s.key)).toEqual(["suits", "team", "player", "defense", "ranges", "calls", "ros", "next"]);
-    // Without the stage-14 files the two sections are left out.
-    expect(modelRules({ ...FILES, seasonSim: undefined, nextSeason: undefined }).map((s) => s.key)).toEqual(["suits", "team", "player", "defense", "ranges", "calls"]);
+    expect(sections.map((s) => s.key)).toEqual(["suits", "team", "player", "defense", "ranges", "calls", "ros", "next", "rookies"]);
+    // Without the stage-14 and stage-16 files their sections are left out.
+    expect(modelRules({ ...FILES, seasonSim: undefined, nextSeason: undefined, rookies: undefined }).map((s) => s.key)).toEqual(["suits", "team", "player", "defense", "ranges", "calls"]);
     for (const s of sections) expect((s.facts?.length ?? 0) + (s.tables?.length ?? 0)).toBeGreaterThan(0);
   });
 
@@ -62,6 +66,28 @@ describe("modelRules", () => {
     }
     for (const f of FILES.player.shareFit?.tgt?.features ?? []) expect(shareFeatureLabel(f), f).not.toBe(f);
     for (const f of [...AVAILABILITY_MODEL.pre.features, ...(AVAILABILITY_MODEL.post?.features ?? [])]) expect(availabilityFeatureLabel(f), f).not.toBe(f);
+  });
+
+  it("shows the rookie curves, what the room adds, the range and the weekly factors (stage 16)", () => {
+    const rookies = sections.find((s) => s.key === "rookies")!;
+    for (const p of ["QB", "RB", "WR", "TE"]) {
+      const curve = rookies.tables!.find((t) => t.title === `${p}: the curve in the average room (default scoring)`)!;
+      expect(curve.rows).toHaveLength(12);
+      expect(curve.rows[0][0]).toBe(1);
+      expect(curve.rows[11][0]).toBe("undrafted");
+      // A season = points a game × games, falling with the pick.
+      expect(Number(curve.rows[0][3])).toBeGreaterThan(Number(curve.rows[7][3]));
+    }
+    expect(rookies.tables!.find((t) => t.title?.startsWith("RB:"))!.note).toMatch(/work that left his room.*the best veteran there/);
+    expect(rookies.tables!.find((t) => t.title?.startsWith("TE:"))!.note).toContain("weight, past round 1 −");
+    expect(rookies.tables!.find((t) => t.title?.startsWith("Range"))!.rows).toHaveLength(4);
+    const weekly = rookies.tables!.find((t) => t.title?.startsWith("In season"))!;
+    expect(weekly.rows).toHaveLength(ROOKIE_BANDS.length);
+    expect(weekly.rows[0][0]).toBe("round 1");
+    expect(weekly.rows[3][0]).toBe("undrafted");
+    expect(String(weekly.rows[0][1])).toMatch(/^×1\.\d\d \(\d+\)$/);
+    // Without the weekly factors the table is left out.
+    expect(modelRules({ ...FILES, rookieWeekly: undefined }).find((s) => s.key === "rookies")!.tables!.some((t) => t.title?.startsWith("In season"))).toBe(false);
   });
 
   it("lists each rate's window and the target-share regression", () => {

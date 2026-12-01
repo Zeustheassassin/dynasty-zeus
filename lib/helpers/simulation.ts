@@ -111,7 +111,9 @@ export interface SimulateLeagueArgs {
   model?: SimLeagueModel | null;
   /** Offseason only (stage 15): next season's points per game by Sleeper id, this league's scoring
    *  (lib/projections/outlook.ts nextSeasonSummary). A player in it reads that line as his strength instead of the
-   *  season-long consensus projection; anyone else (rookies, players with under 4 games) keeps the consensus chain.
+   *  season-long consensus projection; anyone else (players with under 4 games) keeps the consensus chain. Stage 16:
+   *  a rookie's line is in it too (drafted ones by Sleeper id from the cron's save; the mock rookie draft's by
+   *  rookiePoolId from the draft board), his points a game scaled by his expected games (outlook.ts rookieStrength).
    *  Null / omitted: the consensus, as before. */
   offseasonLines?: ReadonlyMap<string, number> | null;
 }
@@ -320,8 +322,13 @@ export function simulateLeague({
       .filter((p): p is PoolPlayer => p !== null)
       // Out for every week left (season-ending IR, a backup who won't play): not part of the team.
       .filter((p) => !weeklyMode || remainingWeeks.some((week) => projectedToPlay(p.id, week)));
+    // Stage 16: on the model, a projected rookie with a rookie-model line reads it (his points a game scaled by
+    // his expected games), in the units the pool's other strengths are in; without one he keeps FC ÷ 425.
     const rookieExtras: PoolPlayer[] = simulationMode === "offseason"
-      ? (projectedRookiesByRoster.get(Number(rEntry.roster_id)) || [])
+      ? (projectedRookiesByRoster.get(Number(rEntry.roster_id)) || []).map((p) => {
+          const line = nextSeasonLines?.get(p.id);
+          return line != null ? { ...p, score: line * (projectionIsSeason ? regularSeasonWeeks : 1) } : p;
+        })
       : [];
     return [...existing, ...rookieExtras];
   };

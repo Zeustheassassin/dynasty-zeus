@@ -40,7 +40,7 @@ import {
   lineupWeekKey,
   type LineupAvailability,
 } from "../../lib/helpers";
-import { projectRookiesByRoster, rookieDraftDone } from "../../lib/helpers/rookieProjection";
+import { projectRookiesByRoster, rookieDraftDone, rookiePoolId } from "../../lib/helpers/rookieProjection";
 import { consensusPlaceholder } from "../../lib/helpers/simRookies";
 import { rookieMarketValue } from "../../lib/helpers/rookiePool";
 import { buildStandingRows } from "../../lib/helpers/standings";
@@ -76,6 +76,8 @@ import { useGamedayLiveData } from "./useGamedayLiveData";
 import { useLineupProjections } from "./useLineupProjections";
 import { useSimModel } from "./useSimModel";
 import { useWinNowValues } from "./useWinNowValues";
+import { useBoardRookieRows } from "../../hooks/useRookieProjections";
+import { nextSeasonSummary, rookieStrength } from "../../lib/projections/outlook";
 import { hubSeason } from "../../hooks/useProjectionsHub";
 import { expectedProjectionFpts } from "../../lib/projections/lineupChance";
 import type { GamedayModelInputs } from "../../lib/helpers/gameday";
@@ -1723,6 +1725,35 @@ const saveSnapshotNow = async () => {
     () => consensusPlaceholder(draftBoardProspects, liveDraftOrderView.curve),
     [draftBoardProspects, liveDraftOrderView.curve],
   );
+  // Prediction model stage 16: while the model is the Simulator's offseason source, the mock draft's rookies read
+  // the rookie model. A drafted rookie on Sleeper is already in the cron's next-season save (winNow.nextPpg, by
+  // Sleeper id); the rest come from the draft board: a prospect's applied pick and his team's room, or before the
+  // draft his place on the consensus big board. A rookie on neither keeps FC ÷ 425.
+  const rookieModelRuns = simMockDraftRuns && winNow.nextPpg != null;
+  const boardRookieRows = useBoardRookieRows(draftBoardProspects, draftBoardProspects[0]?.draft_class_year ?? null, rookieModelRuns);
+  const offseasonLines = useMemo((): ReadonlyMap<string, number> | null => {
+    const base = winNow.nextPpg;
+    if (!base || !rookieModelRuns || boardRookieRows.size === 0) return base;
+    const rules = selectedLeague?.scoring_settings ?? DEFAULT_SCORING;
+    const byId = new Map<string, number>(), byName = new Map<string, number>();
+    for (const p of draftBoardProspects) {
+      const row = boardRookieRows.get(p.id);
+      if (!row) continue;
+      const s = nextSeasonSummary(row, rules);
+      const strength = rookieStrength(s.ppg, s.games);
+      if (p.sleeper_id) byId.set(String(p.sleeper_id), strength);
+      const key = normalizeRookieName(p.name);
+      if (key && !byName.has(key)) byName.set(key, strength);
+    }
+    const out = new Map(base);
+    for (const r of marketPool) {
+      const id = rookiePoolId(r);
+      if (out.has(id)) continue;
+      const strength = (r.player_id ? byId.get(String(r.player_id)) : undefined) ?? byName.get(normalizeRookieName(r.name));
+      if (strength != null) out.set(id, strength);
+    }
+    return out;
+  }, [winNow.nextPpg, rookieModelRuns, boardRookieRows, draftBoardProspects, marketPool, selectedLeague?.scoring_settings]);
   const projectedRookiesByRoster = useMemo(
     () => projectRookiesByRoster({
       selectedLeague,
@@ -1837,7 +1868,7 @@ const saveSnapshotNow = async () => {
     rookieBoardReady,
     simModel,
     simModelLoading: simModelStatus === "loading",
-    offseasonLines: winNow.nextPpg,
+    offseasonLines,
     supabaseUser,
     leagues,
     loadRoster,

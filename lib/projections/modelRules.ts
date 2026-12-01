@@ -21,6 +21,9 @@
 //                     simulation's spreads
 //   next season       (stage 14) every stat's ridge per position, the games
 //                     ridge, the age curves
+//   rookies           (stage 16) the capital curves, what the room and a
+//                     tight end's weight add, the range and hit chance, and
+//                     the factors on a rookie's weekly line
 // ============================================================
 
 import type { AvailabilityModel } from "./availability";
@@ -35,6 +38,10 @@ import { LAST_WEEK_PLAY, MISS_PAST_CURVE, ROS_MAX_FLIPS, ROS_MIN_PLAY, ROS_MIX_S
 import { AGE_MID, GAMES_FEATURES, LATE_GAMES, NEXT_COMPONENTS, NEXT_FEATURES, NEXT_MIN_GAMES, SHRINK_GAMES, type NextSeasonModel } from "./nextSeason";
 import { INJURY_GROUPS } from "./availability";
 import { MODEL_POSITIONS } from "./playerLayer";
+import { computeLeagueFpts, DEFAULT_SCORING } from "../helpers/scoring";
+import { CURVE_FLOOR, CURVE_KNOTS, EARLY_PICK, projectRookie, WEIGHT_FROM_PICK, type RookieModel } from "./rookieModel";
+import { FACTOR_PRIOR, ROOKIE_BANDS, ROOKIE_PHASES, type RookieWeeklyModel } from "./rookieWeekly";
+import { ROOKIE_FULL_GAMES } from "./outlook";
 
 export interface RuleTable {
   title?: string;
@@ -57,6 +64,9 @@ export interface ModelFiles {
   player: PlayerLayerModel;
   availability: AvailabilityModel;
   ranges: RangesModel;
+  /** Stage 16 (absent = the section is left out). */
+  rookies?: RookieModel;
+  rookieWeekly?: RookieWeeklyModel;
   /** Stage 14 (absent = the sections are left out). */
   seasonSim?: SeasonSimModel;
   nextSeason?: NextSeasonModel;
@@ -332,7 +342,7 @@ function nextSeason(n: NextSeasonModel): RuleSection {
   const perSd = (m: { features: string[]; beta: number[] }, f: string) => { const j = m.features.indexOf(f); return j < 0 ? null : r(m.beta[j], 3); };
   return {
     key: "next", title: "Next season (stage 14)",
-    note: `${when(n)}. Each stat per game played next season is its own ridge regression per position; expected games is another. Veterans only: rookies and offseason moves come later.`,
+    note: `${when(n)}. Each stat per game played next season is its own ridge regression per position; expected games is another. Veterans only (4+ games): a rookie's first season is the Rookies section's.`,
     facts: [
       ["Who gets a line", `${NEXT_MIN_GAMES}+ games this season`],
       ["This season's number", `pulled toward the position's average by ${SHRINK_GAMES} games' worth; "late" = his last ${LATE_GAMES} games`],
@@ -353,10 +363,62 @@ function nextSeason(n: NextSeasonModel): RuleSection {
   };
 }
 
+const ROOKIE_INPUT: Record<string, string> = {
+  vac: "work that left his room, net of veterans who came", top: "the best veteran there (points a game)", wt_late: "weight, past round 1",
+  age: "age", held: "the share his room's veterans hold", ahead: "same-position rookies drafted ahead of him", vol: "the team's volume",
+};
+const CURVE_PICKS: readonly (number | null)[] = [1, 5, 10, 20, 32, 50, 64, 100, 140, 200, 250, null];
+
+function rookies(m: RookieModel, weekly: RookieWeeklyModel | undefined): RuleSection {
+  const pts = (st: Record<string, number>, p: (typeof MODEL_POSITIONS)[number]) => computeLeagueFpts(st, DEFAULT_SCORING, p);
+  const line = (p: (typeof MODEL_POSITIONS)[number], pick: number | null) => projectRookie(m, { pos: p, pick, age: null, ahead: 0, room: null });
+  const key: Record<(typeof MODEL_POSITIONS)[number], string> = { QB: "pass_att", RB: "rush_att", WR: "rec_tgt", TE: "rec_tgt" };
+  const extra = (f: { features: string[]; beta: number[] }, asPct: boolean) => f.features
+    .map((name, j) => ({ name, b: f.beta[j] })).filter((x) => ROOKIE_INPUT[x.name] && Math.abs(x.b) > 1e-6)
+    .map((x) => `${ROOKIE_INPUT[x.name]} ${asPct ? `${x.b >= 0 ? "+" : "−"}${Math.abs(100 * (Math.exp(x.b) - 1)).toFixed(0)}%` : `${x.b >= 0 ? "+" : "−"}${Math.abs(x.b).toFixed(2)}`}`).join("; ") || "the pick alone";
+  return {
+    key: "rookies", title: "Rookies (stage 16)",
+    note: `Fitted ${m.builtAt.slice(0, 10)} on the ${m.trainedOn[0]}–${m.trainedOn[m.trainedOn.length - 1]} draft classes, an older class counting half every 2 classes (rookies do more than they did). A first-year player's line comes from where he was drafted and the room he joined; before the draft, from his place on the consensus big board with no team.`,
+    facts: [
+      ["The capital curve", `each stat per game he plays = e^(a line in ln pick), straight between pick ${CURVE_KNOTS.RB[0]} and ${CURVE_KNOTS.RB[1]} for RB / WR / TE and between ${CURVE_KNOTS.QB[0]} and ${CURVE_KNOTS.QB[1]} for QBs (a first-round QB is drafted to start); an undrafted rookie has his own level`],
+      ["A pick earlier than any fitted", `reads as the earliest one: ${MODEL_POSITIONS.filter((p) => CURVE_FLOOR[p] > 1).map((p) => `${p} pick ${CURVE_FLOOR[p]}`).join(", ")}`],
+      ["Expected games", "games of 17 from the same curve (healthy or not, playing or not), as a share between 0 and 1"],
+      ["A projected pick (before the draft)", "the picks within 25% of his consensus place, averaged; past pick 257, or not on the consensus board, undrafted; no team, the average room"],
+      ["The room", "read from last season and today's rosters: the share of the team's carries (backs), targets (catchers) or pass attempts (QBs) that left, net of the veterans who came, and the best veteran still there"],
+      ["A tight end's weight", `read past pick ${WEIGHT_FROM_PICK} only (a first-round tight end was drafted to catch passes whatever he weighs); the average drafted TE weighs ${Math.round(m.pos.TE.wt)} lb`],
+      ["Range", `his points a game × the 20th / 50th / 80th percentile of real ÷ projected among rookies with 4+ games, held out; picks 1–${EARLY_PICK} and later picks apart`],
+      ["Hit chance", `a top-${m.pos.QB.hit.cut} (QB, TE) or top-${m.pos.RB.hit.cut} (RB, WR) season at his position by points a game (8+ games) within three years`],
+      ["Years 2 and 3", "the same curve fitted on second and third seasons, from the pick alone (what players drafted there went on to do)"],
+      ["In the Simulator", `his points a game × expected games ÷ ${ROOKIE_FULL_GAMES} (never above his points a game): a rookie plays the games he's expected to`],
+      ["What didn't earn a place (held-out classes 2019–2025)", "age, the team's volume, a second rookie in the room, the 40, and the room weighted by where he really lined up as a rookie (a perfect read of his role)"],
+    ],
+    tables: [
+      ...MODEL_POSITIONS.map((p) => ({
+        title: `${p}: the curve in the average room (default scoring)`,
+        note: `Beside the pick: ${extra(m.pos[p].stats[key[p]], true)} on his ${key[p] === "pass_att" ? "attempts" : key[p] === "rush_att" ? "carries" : "targets"} a game per standard deviation; games: ${extra(m.pos[p].games, false)} (log-odds).`,
+        head: ["Pick", "Points a game", "Games", "Season", "Hit chance", "Year 2 a game", "Year 3 a game"],
+        rows: CURVE_PICKS.map((pick) => {
+          const l = line(p, pick), ppg = pts(l.st, p);
+          return [pick == null ? "undrafted" : pick, r(ppg, 1), r(l.games, 1), r(ppg * l.games, 0), `${Math.round(100 * l.hit)}%`, r(ppg * l.later[0].mult, 1), r(ppg * l.later[1].mult, 1)];
+        }),
+      })),
+      { title: "Range: × his points a game (bust / median / boom)", head: ["Position", `Picks 1–${EARLY_PICK}`, "Later picks"],
+        rows: MODEL_POSITIONS.map((p) => [p, m.pos[p].range.early.map((x) => `×${x.toFixed(2)}`).join(" / "), m.pos[p].range.late.map((x) => `×${x.toFixed(2)}`).join(" / ")]) },
+      ...(weekly ? [{
+        title: "In season: × a rookie's weekly line, by draft round and week",
+        note: `Real ÷ projected points of the rookies who played, ${weekly.trainedOn[0]}–${weekly.trainedOn[weekly.trainedOn.length - 1]} (the weekly model doesn't know where a player was drafted), each cell pulled toward 1 by ${FACTOR_PRIOR} player-games. RB / WR / TE, and first-round QBs. It corrects the average: held out, rookies' lean went from −0.32 points to 0 and the miss didn't change.`,
+        head: ["Drafted", ...ROOKIE_PHASES.map((ph) => `Weeks ${ph}`)],
+        rows: ROOKIE_BANDS.map((b) => [b === "UDFA" ? "undrafted" : b.replace("R", "round ").replace("-", "–"), ...ROOKIE_PHASES.map((ph) => `×${weekly.factor[b][ph].toFixed(2)} (${weekly.n[b][ph]})`)]),
+      }] : []),
+    ],
+  };
+}
+
 /** Every section of the rules popout. */
 export function modelRules(m: ModelFiles): RuleSection[] {
   return [
     whoSuitsUp(m.availability), teamLayer(m.team), playerLayer(m.player), defenseLayer(m.player), ranges(m.ranges), calls(),
     m.seasonSim ? restOfSeason(m.availability, m.seasonSim) : null, m.nextSeason ? nextSeason(m.nextSeason) : null,
+    m.rookies ? rookies(m.rookies, m.rookieWeekly) : null,
   ].filter((s): s is RuleSection => s != null);
 }

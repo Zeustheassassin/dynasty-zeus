@@ -15,8 +15,10 @@
 // first one still there down its list. A rookie's strength is his FC value ÷
 // 425 either way; until FantasyCalc values him, `unvaluedRookieValue` (his
 // consensus place's pick value, simRookies.ts consensusPlaceholder) stands in,
-// for his place in the market's order too. (The user's later rookie stat
-// projections idea would replace both.)
+// for his place in the market's order too. Prediction model stage 16: while
+// the model is the Simulator's offseason source, a rookie with a rookie-model
+// line reads that as his strength instead (simulateLeague, by rookiePoolId);
+// who drafts whom still follows the market and the boards.
 // ============================================================
 import type { PoolPlayer } from "./simulation";
 import type {
@@ -48,6 +50,15 @@ export function rookieDraftDone(draftSettings: SleeperDraft | null): boolean {
   const rounds = Number(draftSettings?.settings?.rounds ?? draftSettings?.rounds ?? 99);
   return draftSettings?.status === "complete" && rounds <= 6;
 }
+
+const normName = (s: string) =>
+  s.toLowerCase()
+    .replace(/\s+jr\.?$|\s+sr\.?$|\s+ii$|\s+iii$|\s+iv$/i, "")
+    .replace(/[^a-z]/g, "");
+
+/** A projected rookie's id in the Simulator's pool: his Sleeper id, else a name-based one until Sleeper lists him.
+ *  The rookie model's lines are keyed by it (prediction model stage 16, simulateLeague's `offseasonLines`). */
+export const rookiePoolId = (r: Pick<RookieBoardPlayer, "player_id" | "name">): string => r.player_id ?? `rookie_${normName(r.name)}`;
 
 export function projectRookiesByRoster({
   selectedLeague,
@@ -86,11 +97,6 @@ export function projectRookiesByRoster({
   // (Until 2026-11-28 the even rounds were reversed either way, so with the order set the 1.01
   // team also picked first in round 2.)
   const orderSet = Object.values(draftSettings?.draft_order ?? {}).some((v) => Number(v) > 0);
-
-  const normName = (s: string) =>
-    s.toLowerCase()
-      .replace(/\s+jr\.?$|\s+sr\.?$|\s+ii$|\s+iii$|\s+iv$/i, "")
-      .replace(/[^a-z]/g, "");
 
   // The league's FC value by Sleeper id, else the rookie's own (never a same-named veteran's), else
   // the stand-in until FantasyCalc values him.
@@ -143,7 +149,7 @@ export function projectRookiesByRoster({
       if (best.name) usedNames.add(normName(best.name));
 
       const val = getRookieValue(best);
-      const syntheticId = best.player_id ?? `rookie_${normName(best.name)}`;
+      const syntheticId = rookiePoolId(best);
       result.get(rosterId)?.push({
         id: syntheticId,
         position: best.position,

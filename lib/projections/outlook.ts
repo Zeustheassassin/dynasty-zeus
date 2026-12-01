@@ -310,7 +310,31 @@ export interface NextSeasonRow {
   status?: RosterStatus;
   /** The team of his last game this season, when `team` isn't it. */
   from?: string | null;
+  /** Stage 16: a first-year player's row (rookieModel.ts): `base` is empty and `baseGames` 0. */
+  rookie?: RookieInfo;
 }
+
+/** What a rookie's row carries beside his line. */
+export interface RookieInfo {
+  /** His draft class (the season projected). */
+  classYear: number;
+  /** Overall pick (null = undrafted, or projected to be). A projected pick can be a fraction. */
+  pick: number | null;
+  /** The pick is the consensus big board's projection, not a real one (before the draft). */
+  projected?: boolean;
+  /** P(a top-`hitCut` season at his position, by points a game, within three years). */
+  hit: number;
+  hitCut: number;
+  /** × his points a game: bust (20th percentile) / median / boom (80th). */
+  range: [number, number, number];
+  /** Years 2 and 3: × his year-1 points a game, and expected games. */
+  later: { mult: number; games: number }[];
+}
+
+/** A rookie plays the games he's expected to and sits the rest, so as one weekly strength (the Simulator's) his
+ *  points a game are scaled by his expected games against a full healthy season's (15 of 17). */
+export const ROOKIE_FULL_GAMES = 15;
+export const rookieStrength = (ppg: number, games: number): number => ppg * Math.min(1, games / ROOKIE_FULL_GAMES);
 
 export interface NextSeasonSummary {
   ppg: number;

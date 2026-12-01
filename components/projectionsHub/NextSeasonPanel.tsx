@@ -5,8 +5,9 @@
 // every veteran with 4+ games this season, his per-game line and expected
 // games for next season (lib/projections/nextSeason.ts), scored with the
 // league picked above. A row opens the reasons and the stat line; the fitted
-// age curves sit under the table. Rookies and offseason moves come with
-// stages 15–16.
+// age curves sit under the table. Stage 16: once a class's draft is in, its
+// rookies ride the same save (lib/projections/rookieClass.ts), tagged with
+// their pick; before the draft the class is on the Draft Hub's board (Proj).
 // ============================================================
 import React, { useMemo, useState } from "react";
 import { nextSeasonSummary, type NextSeasonRow, type NextSeasonSummary } from "../../lib/projections/outlook";
@@ -57,6 +58,8 @@ export default function NextSeasonPanel({ data, season, scoring, scoringLabel, m
   const [open, setOpen] = useState<string | null>(null);
   const [shown, setShown] = useState(PAGE);
   const [showCurves, setShowCurves] = useState(false);
+  const [rookiesOnly, setRookiesOnly] = useState(false);
+  const rookieCount = useMemo(() => data.rows.filter((r) => r.rookie).length, [data.rows]);
 
   const scored = useMemo<Scored[]>(() => {
     const list = data.rows.map((row) => ({ row, s: nextSeasonSummary(row, scoring), posRank: 0 }));
@@ -72,15 +75,15 @@ export default function NextSeasonPanel({ data, season, scoring, scoringLabel, m
       switch (sort.key) {
         case "name": return x.row.name ?? "";
         case "age": return x.row.age;
-        case "base": return x.s.basePpg;
+        case "base": return x.row.rookie ? null : x.s.basePpg;
         case "ppg": return x.s.ppg;
         case "games": return x.s.games;
-        case "change": return x.s.ppg - x.s.basePpg;
+        case "change": return x.row.rookie ? null : x.s.ppg - x.s.basePpg;
         default: return x.s.total;
       }
     };
     return scored
-      .filter((x) => (pos === "ALL" || x.row.pos === pos) && (!mineOnly || (x.row.sleeperId != null && myPlayers.has(x.row.sleeperId))) && (!q || (x.row.name ?? "").toLowerCase().includes(q)))
+      .filter((x) => (pos === "ALL" || x.row.pos === pos) && (!rookiesOnly || !!x.row.rookie) && (!mineOnly || (x.row.sleeperId != null && myPlayers.has(x.row.sleeperId))) && (!q || (x.row.name ?? "").toLowerCase().includes(q)))
       .sort((a, b) => {
         const va = value(a), vb = value(b);
         if (typeof va === "string" || typeof vb === "string") return String(va ?? "").localeCompare(String(vb ?? "")) * (sort.desc ? -1 : 1);
@@ -89,7 +92,7 @@ export default function NextSeasonPanel({ data, season, scoring, scoringLabel, m
         if (vb == null) return -1;
         return (sort.desc ? vb - va : va - vb) || b.s.total - a.s.total;
       });
-  }, [scored, pos, mineOnly, myPlayers, search, sort]);
+  }, [scored, pos, mineOnly, rookiesOnly, myPlayers, search, sort]);
 
   if (data.missing) {
     return (
@@ -120,7 +123,10 @@ export default function NextSeasonPanel({ data, season, scoring, scoringLabel, m
         Sleeper has them on today: both seasons&apos; per-game numbers, his late-season role, his age next September, and the work that opened up or closed around him
         (players who left his team, veterans who arrived). {rosterInfo?.assumeGone
           ? "A deal that ended with the season and that the Contracts tab reads as leaving counts as gone until he re-signs; your stays / goes calls win."
-          : "Deals that end with the season count as gone only after the Super Bowl (the Contracts tab's leaves read; your stays / goes calls already count)."} Rookies aren&apos;t in yet.
+          : "Deals that end with the season count as gone only after the Super Bowl (the Contracts tab's leaves read; your stays / goes calls already count)."}{" "}
+        {rookieCount > 0
+          ? `The ${baseSeason + 1} rookies are in (${rookieCount}): each one's line comes from his draft pick and the room he joined (rookies drafted where he was since 2015, the newest classes counting most), with a range, a hit chance and years 2–3 in his row.`
+          : `The ${baseSeason + 1} rookies join once their draft is in. Until then the Draft Hub's board shows each prospect's projected rookie season (Proj), from his place on the consensus big board.`}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex rounded-lg overflow-hidden border border-slate-700" role="group" aria-label="Position">
@@ -135,6 +141,12 @@ export default function NextSeasonPanel({ data, season, scoring, scoringLabel, m
           <input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} className="accent-blue-500" />
           My players
         </label>
+        {rookieCount > 0 && (
+          <label className="flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer">
+            <input type="checkbox" checked={rookiesOnly} onChange={(e) => { setRookiesOnly(e.target.checked); setShown(PAGE); }} className="accent-blue-500" />
+            Rookies
+          </label>
+        )}
         <span className="text-xs text-slate-500 ml-auto">{visible.length} players</span>
       </div>
 
@@ -168,13 +180,19 @@ export default function NextSeasonPanel({ data, season, scoring, scoringLabel, m
                         {row.status && ROSTER_TAG[row.status] && (
                           <span className={`text-[10px] px-1.5 py-0.5 rounded border ${ROSTER_TAG[row.status]!.cls}`} title={ROSTER_TAG[row.status]!.title(row.from ?? null)}>{ROSTER_TAG[row.status]!.label}</span>
                         )}
+                        {row.rookie && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded border border-violet-700 text-violet-300 whitespace-nowrap"
+                            title={`${row.rookie.classYear} rookie: ${row.rookie.pick == null ? "undrafted" : `${row.rookie.projected ? "projected " : ""}pick ${row.rookie.pick}`}. Hit chance ${(100 * row.rookie.hit).toFixed(0)}% (a top-${row.rookie.hitCut} ${row.pos} season within three years).`}>
+                            Rookie · {row.rookie.pick == null ? "UDFA" : `${row.rookie.projected ? "proj " : ""}#${row.rookie.pick}`}
+                          </span>
+                        )}
                         {row.sleeperId != null && myPlayers.has(row.sleeperId) && <span className="text-[10px] text-emerald-400" title="On your roster">●</span>}
                       </div>
                     </td>
                     <td className="text-right px-2 py-1.5 tabular-nums text-slate-400">{row.age == null ? "–" : Math.round(row.age)}</td>
-                    <td className="text-right px-2 py-1.5 tabular-nums text-slate-400 hidden md:table-cell whitespace-nowrap">{s.basePpg.toFixed(1)} <span className="text-slate-600">· {row.baseGames} g</span></td>
+                    <td className="text-right px-2 py-1.5 tabular-nums text-slate-400 hidden md:table-cell whitespace-nowrap">{row.rookie ? "–" : <>{s.basePpg.toFixed(1)} <span className="text-slate-600">· {row.baseGames} g</span></>}</td>
                     <td className="text-right px-2 py-1.5 tabular-nums text-sky-300 font-semibold">{s.ppg.toFixed(1)}</td>
-                    <td className={`text-right px-2 py-1.5 tabular-nums ${change >= 1 ? "text-emerald-400" : change <= -1 ? "text-red-400" : "text-slate-400"}`}>{change > 0 ? "+" : ""}{change.toFixed(1)}</td>
+                    <td className={`text-right px-2 py-1.5 tabular-nums ${row.rookie ? "text-slate-600" : change >= 1 ? "text-emerald-400" : change <= -1 ? "text-red-400" : "text-slate-400"}`}>{row.rookie ? "–" : `${change > 0 ? "+" : ""}${change.toFixed(1)}`}</td>
                     <td className="text-right px-2 py-1.5 tabular-nums text-slate-300">{s.games.toFixed(1)}</td>
                     <td className="text-right px-2 py-1.5 tabular-nums text-slate-300">{s.total.toFixed(0)}</td>
                   </tr>
@@ -188,10 +206,17 @@ export default function NextSeasonPanel({ data, season, scoring, scoringLabel, m
                           Per game next season:{" "}
                           {STAT_LABEL.filter(([k]) => (row.st[k] ?? 0) >= 0.05).map(([k, label]) => `${row.st[k].toFixed(k.endsWith("_td") || k === "pass_int" ? 2 : 1)} ${label}`).join(" · ")}
                         </p>
-                        <p className="text-slate-500">
-                          This season:{" "}
-                          {STAT_LABEL.filter(([k]) => (row.base[k] ?? 0) >= 0.05).map(([k, label]) => `${row.base[k].toFixed(k.endsWith("_td") || k === "pass_int" ? 2 : 1)} ${label}`).join(" · ")}
-                        </p>
+                        {row.rookie ? (
+                          <p className="text-slate-500">
+                            With this scoring: {(s.ppg * row.rookie.range[0]).toFixed(1)} to {(s.ppg * row.rookie.range[2]).toFixed(1)} points a game (bust to boom) ·{" "}
+                            {row.rookie.later.map((l, i) => `year ${i + 2}: ${(s.ppg * l.mult).toFixed(1)} a game over ${l.games.toFixed(1)} games`).join(" · ")} (rookies taken where he was, from the pick alone)
+                          </p>
+                        ) : (
+                          <p className="text-slate-500">
+                            This season:{" "}
+                            {STAT_LABEL.filter(([k]) => (row.base[k] ?? 0) >= 0.05).map(([k, label]) => `${row.base[k].toFixed(k.endsWith("_td") || k === "pass_int" ? 2 : 1)} ${label}`).join(" · ")}
+                          </p>
+                        )}
                       </td>
                     </tr>
                   )}

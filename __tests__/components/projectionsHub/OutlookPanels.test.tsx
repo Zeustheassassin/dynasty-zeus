@@ -101,6 +101,49 @@ describe("NextSeasonPanel", () => {
     expect(screen.getByText(/Per game next season: 9\.6 targets/)).toBeTruthy();
   });
 
+  it("says where the rookies are until their draft is in", () => {
+    render(<NextSeasonPanel data={loaded([row("a", "Alpha Receiver", 1, 27)])} {...props} />);
+    expect(screen.getByText(/The 2027 rookies join once their draft is in/)).toBeTruthy();
+    expect(screen.queryByLabelText("Rookies")).toBeNull();
+  });
+
+  it("tags a rookie with his pick, shows his range, hit chance and years 2–3, and filters to rookies (stage 16)", () => {
+    const rookie: NextSeasonRow = {
+      gsis: "rookie:9001", sleeperId: "9001", name: "Arch Runner", pos: "WR", team: "KC", age: 21.6, games: 14, st: WR, base: {}, baseGames: 0,
+      why: ["Pick 12 of the 2027 draft", "Hit chance 46%: a top-24 WR season by points a game within three years"],
+      rookie: { classYear: 2027, pick: 12, hit: 0.46, hitCut: 24, range: [0.6, 0.95, 1.4], later: [{ mult: 1.1, games: 13 }, { mult: 1.2, games: 12.5 }] },
+    };
+    render(<NextSeasonPanel data={loaded([row("a", "Alpha Receiver", 1.2, 27), rookie])} {...props} />);
+    expect(screen.getByText(/The 2027 rookies are in \(1\)/)).toBeTruthy();
+    const body = screen.getAllByRole("row").slice(1);
+    const cells = within(body[1]).getAllByRole("cell").map((c) => c.textContent);
+    expect(within(body[1]).getByText("Rookie · #12")).toBeTruthy();
+    // No season behind him: nothing to compare with.
+    expect(cells[2]).toBe("–");
+    expect(cells[4]).toBe("–");
+    expect(cells[3]).toBe(wrPts.toFixed(1));
+    expect(cells[6]).toBe((14 * wrPts).toFixed(0));
+    fireEvent.click(body[1]);
+    expect(screen.getByText("Pick 12 of the 2027 draft")).toBeTruthy();
+    expect(screen.getByText(new RegExp(`With this scoring: ${(0.6 * wrPts).toFixed(1)} to ${(1.4 * wrPts).toFixed(1)} points a game`))).toBeTruthy();
+    expect(screen.getByText(new RegExp(`year 2: ${(1.1 * wrPts).toFixed(1)} a game over 13.0 games`))).toBeTruthy();
+    expect(screen.queryByText(/^This season:/)).toBeNull();
+    fireEvent.click(screen.getByLabelText("Rookies"));
+    expect(screen.getAllByRole("row").slice(1).filter((r) => within(r).queryByText("Alpha Receiver"))).toHaveLength(0);
+    expect(screen.getByText("Arch Runner")).toBeTruthy();
+  });
+
+  it("marks a projected pick and an undrafted rookie", () => {
+    const base = { sleeperId: null, pos: "WR" as const, team: null, age: null, games: 3, st: WR, base: {}, baseGames: 0, why: [] };
+    const info = { classYear: 2027, hit: 0.02, hitCut: 24, range: [0.3, 0.7, 1.4] as [number, number, number], later: [] };
+    render(<NextSeasonPanel data={loaded([
+      { ...base, gsis: "rookie:2027:a", name: "Projected One", rookie: { ...info, pick: 40, projected: true } },
+      { ...base, gsis: "rookie:2027:b", name: "Undrafted One", rookie: { ...info, pick: null } },
+    ])} {...props} />);
+    expect(screen.getByText("Rookie · proj #40")).toBeTruthy();
+    expect(screen.getByText("Rookie · UDFA")).toBeTruthy();
+  });
+
   it("shows the fitted age curves", () => {
     render(<NextSeasonPanel data={loaded([row("a", "Alpha Receiver", 1, 27)])} {...props} />);
     fireEvent.click(screen.getByRole("button", { name: /The fitted age curves/ }));

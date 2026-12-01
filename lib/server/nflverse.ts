@@ -30,6 +30,9 @@ export const NFLVERSE_FILES = {
   depthCharts: (season: number) => `depth_charts/depth_charts_${season}.parquet`,
   pbp: (season: number) => `pbp/play_by_play_${season}.parquet`,
   schedule: () => "schedules/games.parquet",
+  /** Every NFL draft pick since 1980 (the rookie model, stage 16). */
+  draftPicks: () => "draft_picks/draft_picks.parquet",
+  combine: () => "combine/combine.parquet",
 } as const;
 
 /** A parquet file's bytes as a table of the asked columns (missing ones are skipped; all when omitted). */

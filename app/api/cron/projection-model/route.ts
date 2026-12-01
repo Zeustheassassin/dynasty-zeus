@@ -88,7 +88,18 @@ import type { TeamLayerModel } from "../../../../lib/projections/teamLayer";
 import type { ContextHistory } from "../../../../lib/projections/teamContext";
 import type { WeatherClimate } from "../../../../lib/projections/weather";
 import { projectRestOfSeason } from "../../../../lib/projections/restOfSeason";
-import { projectNextSeasonRows, type NextSeasonModel } from "../../../../lib/projections/nextSeason";
+import { projectNextSeasonRows, rosterContext, type NextSeasonModel, type NextSeasonRoster } from "../../../../lib/projections/nextSeason";
+import { rookieTeamContext, type RookieModel } from "../../../../lib/projections/rookieModel";
+import { allRookieRooms, draftedClass, rookieClassRows, type RookieRooms } from "../../../../lib/projections/rookieClass";
+import rookiesJson from "../../../../lib/projections/models/rookies.json";
+import rookieWeeklyJson from "../../../../lib/projections/models/rookieWeekly.json";
+import type { RookieWeeklyModel } from "../../../../lib/projections/rookieWeekly";
+import type { DraftPickRow } from "../../../../lib/nflDraft";
+import { loadDraftYear } from "../../../../lib/cfd/draftPicks";
+import { getCfdReader } from "../../../../lib/cfd/client";
+import { nflDraftDay, nflDraftEnd } from "../../../../lib/helpers/draftClass";
+import { cellInt, cellNum, cellStr, columnOrNull } from "../../../../lib/nflverse/table";
+import { normalizeRookieName } from "../../../../lib/helpers/formatting";
 import { freeAgentsAssumedGone } from "../../../../lib/projections/offseason";
 import type { PffRoleIndex } from "../../../../lib/projections/pffRoles";
 import type { PlayerGameRow } from "../../../../lib/nflverse/ingest";
@@ -120,6 +131,10 @@ const WEATHER_CLIMATE = weatherClimateJson as unknown as WeatherClimate;
 const AVAILABILITY = availabilityJson as unknown as AvailabilityModel;
 const SEASON_SIM = seasonSimJson as unknown as SeasonSimModel;
 const NEXT_SEASON = nextSeasonJson as unknown as NextSeasonModel;
+/** Stage 16: the rookie model (the class that was just drafted, in the next-season save) and the factors on this
+ *  season's rookies' weekly lines. */
+const ROOKIES = rookiesJson as unknown as RookieModel;
+const ROOKIE_WEEKLY = rookieWeeklyJson as unknown as RookieWeeklyModel;
 /** The outlook is saved again once the newest save is this old (a morning's save, then nothing until the next). */
 const OUTLOOK_EVERY_MS = 20 * 3600_000;
 /** …and not before this hour (US Eastern): after the morning's weekly save and the overnight data pulls. */
@@ -133,6 +148,8 @@ const MODEL_INFO = {
   },
   // heldBack (stage 10b): the lines hold a share back for players the live list misses (which runs did, for the report card).
   availability: { builtAt: AVAILABILITY.builtAt, trainedOn: AVAILABILITY.trainedOn, heldBack: !!AVAILABILITY.unlisted },
+  // Stage 16: rookies' weekly lines carry the draft-round factor (which runs did, for the report card).
+  rookieWeekly: { builtAt: ROOKIE_WEEKLY.builtAt },
 };
 
 type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
@@ -491,6 +508,71 @@ interface NextSeasonSource {
   nameOf: ReadonlyMap<string, string>;
 }
 
+
+
+/** The class's measured weights by normalized name (nflverse's combine file; only a TE's is read). Empty on a failure. */
+async function combineWeights(classYear: number, notes: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  try {
+    // Loaded only here (once a morning, after a draft): the parquet reader is heavy and nothing else in this route needs it.
+    const { loadNflverseTable, NFLVERSE_FILES } = await import("../../../../lib/server/nflverse");
+    const t = await loadNflverseTable(NFLVERSE_FILES.combine(), ["season", "player_name", "pos", "wt"]);
+    const c = { season: columnOrNull(t, "season"), name: columnOrNull(t, "player_name"), pos: columnOrNull(t, "pos"), wt: columnOrNull(t, "wt") };
+    for (let i = 0; i < t.numRows; i++) {
+      const wt = cellNum(c.wt(i)), name = cellStr(c.name(i));
+      if (cellInt(c.season(i)) === classYear && cellStr(c.pos(i)) === "TE" && wt != null && name) out.set(normalizeRookieName(name), wt);
+    }
+  } catch (err) {
+    notes.push(`combine weights not read (${err instanceof Error ? err.message : String(err)}): tight ends read at the average weight`);
+  }
+  return out;
+}
+
+/** How long after a draft's last round the cron keeps asking CollegeFootballData for a draft it hasn't got whole. */
+const DRAFT_FETCH_DAYS = 30;
+
+/**
+ * The class's picks from the app's draft cache (cfd_draft_picks). The cache is otherwise filled only when the
+ * Scouting Big Board's Post-Draft tab asks, so from the draft's first night until it is stored whole (or
+ * DRAFT_FETCH_DAYS after its last round) the cron asks CollegeFootballData itself: loadDraftYear fetches an unfinished
+ * year at most hourly, and this step runs once a morning. Outside that window, or with no CFD key: the cache as it is.
+ */
+async function classPicks(db: Admin, classYear: number, now: number, notes: string[]): Promise<DraftPickRow[]> {
+  const inWindow = now >= nflDraftDay(classYear).getTime() && now <= nflDraftEnd(classYear).getTime() + DRAFT_FETCH_DAYS * 86_400_000;
+  try {
+    const run = await loadDraftYear(db, inWindow ? getCfdReader() : null, classYear, now);
+    if (run.fetched) notes.push(`the ${classYear} draft read from CollegeFootballData: ${run.picks.length} picks`);
+    return run.picks;
+  } catch (err) {
+    notes.push(`the ${classYear} draft not read (${err instanceof Error ? err.message : String(err)}): no rookies`);
+    return [];
+  }
+}
+
+/**
+ * Stage 16: the rooms every team's rookies walk into (always: the draft board reads them on draft night), and, once
+ * the class's draft is in the app's cache (cfd_draft_picks), a row for each drafted QB / RB / WR / TE and each
+ * undrafted one Sleeper has on a team.
+ */
+async function rookieRows(
+  db: Admin, season: number, src: NextSeasonSource, roster: NextSeasonRoster, directory: Directory, now: number
+): Promise<{ rows: NextSeasonRow[]; rooms: RookieRooms; info: Record<string, unknown> }> {
+  const context = rosterContext({ season, rows: src.rows, sleeperOf: (gsis) => src.sleeperOf.get(gsis) ?? null, modelPosition, roster });
+  const teamRooms = rookieTeamContext({ rows: src.rows, season, shares: context.shares, teamNext: (p) => context.views.get(p.gsis)?.team ?? null, modelPosition });
+  const rooms = allRookieRooms(new Set([...context.shares.values()].map((s) => s.team)), teamRooms.room);
+  const classYear = season + 1;
+  const notes: string[] = [];
+  const picks = await classPicks(db, classYear, now, notes);
+  if (picks.length === 0) return { rows: [], rooms, info: { classYear, picks: 0, notes: [...notes, `the ${classYear} draft isn't in the cache yet: the draft board projects the class from the consensus big board`] } };
+  const september = Date.parse(`${classYear}-09-01T00:00:00Z`);
+  const entrants = draftedClass({ classYear, picks, directory, yearsToSeptember: (september - now) / (365.25 * 86400_000), weights: await combineWeights(classYear, notes) });
+  const rows = rookieClassRows(ROOKIES, { classYear, entrants, rooms });
+  return {
+    rows, rooms,
+    info: { classYear, picks: picks.length, drafted: entrants.filter((e) => e.pick != null).length, undrafted: entrants.filter((e) => e.pick == null).length, onSleeper: entrants.filter((e) => e.sleeperId).length, builtAt: ROOKIES.builtAt, notes },
+  };
+}
+
 /**
  * Next season (stage 14), on next season's rosters (stage 15): every veteran with 4+ games in `season`, on the team
  * Sleeper has him on now, a deal that ends with the season read as gone once the Super Bowl is played, the user's
@@ -503,6 +585,7 @@ async function saveNextSeason(
   const roster = await loadRosterFacts(db, season, new Date(now), directory);
   const assumeGone = freeAgentsAssumedGone(now, season);
   const september = Date.parse(`${season + 1}-09-01T00:00:00Z`);
+  const rosterInput: NextSeasonRoster = { pff: src.pff, facts: roster.facts, clock: { assumeGone, preseason } };
   const next: NextSeasonRow[] = projectNextSeasonRows(NEXT_SEASON, {
     season, rows: src.rows, modelPosition, yearsToSeptember: (september - now) / (365.25 * 86400_000),
     who: (gsis) => {
@@ -510,17 +593,29 @@ async function saveNextSeason(
       const d = sid && directory ? directory[sid] : null;
       return { sleeperId: sid, name: src.nameOf.get(gsis) ?? d?.full_name ?? null, team: d?.team ?? null, age: d?.age ?? null, exp: d?.years_exp ?? null };
     },
-    roster: { pff: src.pff, facts: roster.facts, clock: { assumeGone, preseason } },
+    roster: rosterInput,
   });
   if (next.length === 0) return { skipped: `no player with a line for ${season + 1} yet` };
+  // Stage 16: the incoming class (a failure never stops the veterans' save).
+  let rookies: Awaited<ReturnType<typeof rookieRows>> = { rows: [], rooms: {}, info: {} };
+  try {
+    rookies = await rookieRows(db, season, src, rosterInput, directory, now);
+  } catch (err) {
+    log.error("rookie rows failed", { err: String(err) });
+    rookies.info = { error: err instanceof Error ? err.message : String(err) };
+  }
+  // A drafted rookie Sleeper already lists under a veteran's row can't happen (no games yet); a key clash keeps the veteran.
+  const taken = new Set(next.map((r) => r.sleeperId).filter(Boolean));
+  next.push(...rookies.rows.filter((r) => !r.sleeperId || !taken.has(r.sleeperId)));
   const status: Record<string, number> = {};
   for (const r of next) if (r.status) status[r.status] = (status[r.status] ?? 0) + 1;
   const saved = await saveOutlook(db, season, week, "next", takenAt, {
     through: Math.max(0, ...src.rows.filter((r) => r.season === season).map((r) => r.week)), nextSeason: { builtAt: NEXT_SEASON.builtAt },
     roster: { ...roster.summary, assumeGone, preseason, status, notes: roster.notes },
+    rookies: rookies.info, rookieRooms: rookies.rooms,
   },
-    next.map((r) => ({ gsis: r.gsis, sleeperId: r.sleeperId, name: r.name, pos: r.pos, team: r.team, data: { age: r.age, games: r.games, st: r.st, base: r.base, baseGames: r.baseGames, why: r.why, status: r.status ?? null, from: r.from ?? null } })));
-  return { rows: saved, status, assumeGone };
+    next.map((r) => ({ gsis: r.gsis, sleeperId: r.sleeperId, name: r.name, pos: r.pos, team: r.team, data: { age: r.age, games: r.games, st: r.st, base: r.base, baseGames: r.baseGames, why: r.why, status: r.status ?? null, from: r.from ?? null, ...(r.rookie ? { rookie: r.rookie } : {}) } })));
+  return { rows: saved, status, assumeGone, rookies: rookies.rows.length };
 }
 
 /** The outlook's morning gate (shared by the in-season save and the offseason one). */
@@ -620,7 +715,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   let prepared: Promise<Prepared> | null = null;
   const context = () => (prepared ??= loadModelInputs(supabase, season).then(async (inputs) => {
     const loaded = await loadContextSources(supabase, inputs, CONTEXT_HISTORY, WEATHER_CLIMATE, Date.now());
-    return { inputs, ctx: prepareModel(TEAM_MODEL, PLAYER_MODEL, { ...inputs, context: loaded.sources }), context: loaded.notes };
+    return { inputs, ctx: prepareModel(TEAM_MODEL, PLAYER_MODEL, { ...inputs, context: loaded.sources, rookieWeekly: ROOKIE_WEEKLY }), context: loaded.notes };
   }));
 
   // Sleeper's directory is read once, by the steps that need it.

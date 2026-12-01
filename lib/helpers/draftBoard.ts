@@ -22,7 +22,7 @@ export const DRAFT_BOARD_POSITIONS = ["QB", "RB", "WR", "TE"] as const;
 
 /** The prospect columns the board reads (the consensus rank prices a rookie FantasyCalc hasn't valued in the mock rookie draft: simRookies.ts). */
 export const DRAFT_BOARD_COLUMNS =
-  "id,name,position,school,draft_class_year,overall_rank,draft_round,draft_pick,draft_team,board_scores,sleeper_id,consensus_rank,consensus_class";
+  "id,name,position,school,draft_class_year,overall_rank,draft_round,draft_pick,draft_team,board_scores,sleeper_id,consensus_rank,consensus_class,weight";
 
 export type DraftBoardProspect =
   Pick<Prospect, "id" | "name" | "position" | "school" | "draft_class_year" | "overall_rank" | "draft_round" | "draft_pick" | "draft_team" | "consensus_rank" | "consensus_class">
@@ -30,6 +30,8 @@ export type DraftBoardProspect =
     board_scores?: BoardScores | null;
     /** His Sleeper player (the Sleeper link, migration 110); null until linked. */
     sleeper_id?: string | null;
+    /** His weight in pounds (measured once weighed in, else listed): the rookie model reads a tight end's (stage 16). */
+    weight?: number | null;
   };
 
 const byName = (a: DraftBoardProspect, b: DraftBoardProspect) =>
