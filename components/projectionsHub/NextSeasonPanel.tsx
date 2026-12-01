@@ -11,11 +11,20 @@
 import React, { useMemo, useState } from "react";
 import { nextSeasonSummary, type NextSeasonRow, type NextSeasonSummary } from "../../lib/projections/outlook";
 import { AGE_MID, type NextSeasonModel } from "../../lib/projections/nextSeason";
+import type { RosterStatus } from "../../lib/projections/offseason";
 import type { OutlookData } from "../../hooks/useOutlook";
 import nextSeasonJson from "../../lib/projections/models/nextSeason.json";
 
 const MODEL = nextSeasonJson as unknown as NextSeasonModel;
 const POSITIONS = ["ALL", "QB", "RB", "WR", "TE"] as const;
+/** Stage 15: how his team for next season was read (nothing shown for a player still with his team, under contract). */
+const ROSTER_TAG: Partial<Record<RosterStatus, { label: string; cls: string; title: (from: string | null) => string }>> = {
+  moved: { label: "New team", cls: "border-sky-700 text-sky-300", title: (from) => `Changed teams${from ? ` (was ${from})` : ""}` },
+  expiring: { label: "Deal up", cls: "border-amber-700 text-amber-300", title: (from) => `His deal ended and the Contracts tab reads him as leaving${from ? ` ${from}` : ""}: a new team's line until he re-signs` },
+  freeAgent: { label: "Free agent", cls: "border-amber-700 text-amber-300", title: (from) => `On no team now${from ? ` (last with ${from})` : ""}: a new team's line until he signs` },
+  goes: { label: "Your call: goes", cls: "border-rose-700 text-rose-300", title: (from) => `Your call on the Contracts tab: he leaves${from ? ` ${from}` : ""}` },
+  stays: { label: "Your call: stays", cls: "border-emerald-700 text-emerald-300", title: () => "His deal ends with the season; your call on the Contracts tab: he stays" },
+};
 const POS_BADGE: Record<string, string> = {
   QB: "bg-rose-950 text-rose-300", RB: "bg-emerald-950 text-emerald-300", WR: "bg-sky-950 text-sky-300", TE: "bg-amber-950 text-amber-300",
 };
@@ -100,12 +109,18 @@ export default function NextSeasonPanel({ data, season, scoring, scoringLabel, m
       className={`text-right font-medium px-2 py-2 cursor-pointer select-none whitespace-nowrap ${wide ? "hidden md:table-cell" : ""}`}>{label}{arrow(key)}</th>
   );
   const through = data.run.info.through;
+  // The save is filed under the season just played (stage 15: from March the hub's season is the new one).
+  const baseSeason = data.run.season ?? season;
+  const rosterInfo = data.run.info.roster as { assumeGone?: boolean; leaves?: number; calls?: number } | undefined;
 
   return (
     <div className="space-y-3">
       <p className="text-xs text-slate-400">
-        {season + 1}, saved {when(data.run.taken_at)}{through != null ? ` from weeks 1–${through} of ${season}` : ""} · scoring: {scoringLabel}. Veterans with 4+ games this season, on the team they&apos;re on today:
-        this season&apos;s and last season&apos;s per-game numbers, his late-season role, his age next September. Rookies and offseason moves aren&apos;t in yet.
+        {baseSeason + 1}, saved {when(data.run.taken_at)}{through != null ? ` from weeks 1–${through} of ${baseSeason}` : ""} · scoring: {scoringLabel}. Veterans with 4+ games in {baseSeason}, on the team
+        Sleeper has them on today: both seasons&apos; per-game numbers, his late-season role, his age next September, and the work that opened up or closed around him
+        (players who left his team, veterans who arrived). {rosterInfo?.assumeGone
+          ? "A deal that ended with the season and that the Contracts tab reads as leaving counts as gone until he re-signs; your stays / goes calls win."
+          : "Deals that end with the season count as gone only after the Super Bowl (the Contracts tab's leaves read; your stays / goes calls already count)."} Rookies aren&apos;t in yet.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex rounded-lg overflow-hidden border border-slate-700" role="group" aria-label="Position">
@@ -150,6 +165,9 @@ export default function NextSeasonPanel({ data, season, scoring, scoringLabel, m
                         <button className="text-white hover:underline truncate text-left disabled:no-underline" disabled={!row.sleeperId}
                           onClick={(e) => { e.stopPropagation(); if (row.sleeperId) onOpenPlayer(row.sleeperId); }}>{row.name ?? row.gsis}</button>
                         <span className="text-xs text-slate-500">{row.team ?? "FA"}</span>
+                        {row.status && ROSTER_TAG[row.status] && (
+                          <span className={`text-[10px] px-1.5 py-0.5 rounded border ${ROSTER_TAG[row.status]!.cls}`} title={ROSTER_TAG[row.status]!.title(row.from ?? null)}>{ROSTER_TAG[row.status]!.label}</span>
+                        )}
                         {row.sleeperId != null && myPlayers.has(row.sleeperId) && <span className="text-[10px] text-emerald-400" title="On your roster">●</span>}
                       </div>
                     </td>

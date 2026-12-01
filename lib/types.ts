@@ -393,6 +393,9 @@ export type StrategicBucket =
 export interface RosterDirectionProfile {
   bucket: StrategicBucket;
   rawBucket?: StrategicBucket;
+  /** Where the redraft rank came from (prediction model stage 15): the model's win-now values (rest of season, or
+   *  next season once this one's games are over) or the market's redraft values. Absent = the market. */
+  winNowSource?: "model-ros" | "model-next" | "market";
   bucketColor: string;
   dynRank: number;
   redRank: number;

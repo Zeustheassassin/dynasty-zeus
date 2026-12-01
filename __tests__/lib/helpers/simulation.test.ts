@@ -1224,6 +1224,30 @@ describe("simulateLeague — measuring a trade", () => {
   });
 });
 
+describe("the offseason on next season's lines (prediction model stage 15)", () => {
+  const strongest = (sim: LeagueSimulation) => [...sim.rows].sort((a, b) => b.lineupScore - a.lineupScore)[0].rosterId;
+
+  it("reads a player's next-season line as his strength, and the consensus for anyone without one", () => {
+    const base = simulateLeague(mkArgs())!;
+    // Roster 4's players get a line far above anything the redraft values give.
+    const f = buildFixture();
+    const roster4 = (f.rosters as { roster_id: number; players: string[] }[]).find((r) => r.roster_id === 4)!;
+    const lines = new Map(roster4.players.map((id) => [id, 40]));
+    const sim = simulateLeague(mkArgs({ offseasonLines: lines }))!;
+    expect(strongest(sim)).toBe(4);
+    const row = (s: LeagueSimulation, id: number) => s.rows.find((r) => r.rosterId === id)!;
+    expect(row(sim, 4).lineupScore).toBeGreaterThan(row(base, 4).lineupScore);
+    // Teams with no line are scored exactly as before.
+    for (const id of [1, 2, 3, 5, 6]) expect(row(sim, id).lineupScore).toBe(row(base, id).lineupScore);
+  });
+
+  it("changes nothing when no lines are passed, and nothing in season", () => {
+    expect(summarize(simulateLeague(mkArgs({ offseasonLines: null }))!)).toEqual(summarize(simulateLeague(mkArgs())!));
+    const lines = new Map([["100", 99]]);
+    expect(summarize(simulateLeague(inSeasonArgs({ offseasonLines: lines }))!)).toEqual(summarize(simulateLeague(inSeasonArgs())!));
+  });
+});
+
 describe("mixSeed", () => {
   it("is repeatable and sensitive to every part", () => {
     expect(mixSeed(1, 2, 3)).toBe(mixSeed(1, 2, 3));

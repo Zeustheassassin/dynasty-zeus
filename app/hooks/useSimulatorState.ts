@@ -65,6 +65,8 @@ export interface SimulatorCtx {
   rookieBoardReady: boolean;
   /** The projection model when the lineup tools use it (stage 13, useSimModel); null: the consensus. */
   simModel?: SimModel | null;
+  /** Offseason, with the model wanted: next season's points per game for the selected league (stage 15). */
+  offseasonLines?: ReadonlyMap<string, number> | null;
   /** The model is wanted and still loading (Run All Sims waits). */
   simModelLoading?: boolean;
   supabaseUser: User | null;
@@ -112,7 +114,7 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
     leagueAdjustedFcValues, leagueAdjustedRedraftValues,
     projectedRookiesByRoster, weeklyProjections, weeklyProjectionsSettled,
     currentWeekGames, scheduleWeek, liveWeekMatchupsFetchedAt, rookieBoardReady,
-    simModel = null, simModelLoading = false,
+    simModel = null, simModelLoading = false, offseasonLines = null,
     supabaseUser, leagues, loadRoster,
   } = ctx;
 
@@ -287,6 +289,7 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
         currentWeekGames,
         simSalt,
         model: leagueModel,
+        offseasonLines,
       }),
     [
       selectedLeague,
@@ -306,6 +309,7 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
       weeklyProjections,
       currentWeekGames,
       leagueModel,
+      offseasonLines,
     ]
   );
 
@@ -338,12 +342,13 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
         simSalt,
         impact: { trials: TRADE_IMPACT_SEASONS, historyRosters: rosters },
         model: leagueModel,
+        offseasonLines,
       });
     },
     [
       selectedLeague, rosters, players, nflState, projectionData, projectionWeek, playerStats,
       leagueWeeklyMatchups, standings, users, leagueAdjustedFcValues, leagueAdjustedRedraftValues,
-      projectedRookiesByRoster, weeklyProjections, currentWeekGames, simSalt, leagueModel,
+      projectedRookiesByRoster, weeklyProjections, currentWeekGames, simSalt, leagueModel, offseasonLines,
     ]
   );
 

@@ -28,7 +28,7 @@ const ros = (gsis: string, name: string, k: number): RosRow => ({
   weeks: [14, 15, 16].map((w) => ({ w, opp: w === 15 ? "DEN" : "LV", p: 0.9, st: times(WR, k), mu: w === 15 ? 1.1 : 1 })),
   played: { g: 12, st: times(WR, 12 * k) },
 });
-const run = { week: 14, taken_at: "2026-12-01T12:55:00Z", info: { through: 12 } };
+const run = { season: 2026, week: 14, taken_at: "2026-12-01T12:55:00Z", info: { through: 12 } };
 const loaded = <T,>(rows: T[]): OutlookData<T> => ({ run, rows, loading: false, missing: false, error: null });
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });

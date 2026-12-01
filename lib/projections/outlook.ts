@@ -23,6 +23,7 @@
 
 import { computeLeagueFpts } from "../helpers/scoring";
 import { makeRng } from "./gameSim";
+import type { RosterStatus } from "./offseason";
 import type { ModelPosition } from "./playerLayer";
 
 // ── Saved rows ───────────────────────────────────────────────
@@ -305,6 +306,10 @@ export interface NextSeasonRow {
   baseGames: number;
   /** Plain-language reasons. */
   why: string[];
+  /** Stage 15: how his team for next season was read (offseason.ts RosterStatus; absent on saves before it). */
+  status?: RosterStatus;
+  /** The team of his last game this season, when `team` isn't it. */
+  from?: string | null;
 }
 
 export interface NextSeasonSummary {

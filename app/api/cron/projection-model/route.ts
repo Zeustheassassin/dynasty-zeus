@@ -89,6 +89,10 @@ import type { ContextHistory } from "../../../../lib/projections/teamContext";
 import type { WeatherClimate } from "../../../../lib/projections/weather";
 import { projectRestOfSeason } from "../../../../lib/projections/restOfSeason";
 import { projectNextSeasonRows, type NextSeasonModel } from "../../../../lib/projections/nextSeason";
+import { freeAgentsAssumedGone } from "../../../../lib/projections/offseason";
+import type { PffRoleIndex } from "../../../../lib/projections/pffRoles";
+import type { PlayerGameRow } from "../../../../lib/nflverse/ingest";
+import { loadRosterFacts } from "../../../../lib/server/nextSeasonRoster";
 import type { NextSeasonRow, RosRow, SeasonSimModel } from "../../../../lib/projections/outlook";
 import { playerDurabilityTag } from "../../../../lib/projections/durability";
 import { modelPosition } from "../../../../lib/projections/playerLayer";
@@ -473,10 +477,54 @@ async function saveOutlook(
   return rows.length;
 }
 
+/** The season the outlook reads: the one in the tables until March, then the one just played (from March the tables'
+ *  "current" season is the new one, with no games until September). */
+function outlookBaseSeason(season: number, liveWeek: number | null, now: number): number {
+  const month = new Date(now).getUTCMonth();
+  return liveWeek == null && month >= 2 && month <= 7 ? season - 1 : season;
+}
+
+interface NextSeasonSource {
+  rows: readonly PlayerGameRow[];
+  pff: Pick<PffRoleIndex, "players"> | null;
+  sleeperOf: ReadonlyMap<string, string>;
+  nameOf: ReadonlyMap<string, string>;
+}
+
 /**
- * `liveWeek`: the week whose games are next (null after the regular season: next season only, saved under week 19).
+ * Next season (stage 14), on next season's rosters (stage 15): every veteran with 4+ games in `season`, on the team
+ * Sleeper has him on now, a deal that ends with the season read as gone once the Super Bowl is played, the user's
+ * stays / goes calls, and the work vacated around him. Nothing is saved when no player has a line (before the
+ * season's first games are loaded).
  */
-async function runOutlook(db: Admin, season: number, liveWeek: number | null, context: () => Promise<Prepared>, sleeperDirectory: () => Promise<Directory>, started: number) {
+async function saveNextSeason(
+  db: Admin, season: number, week: number, takenAt: string, src: NextSeasonSource, directory: Directory, now: number, preseason: boolean
+): Promise<Record<string, unknown>> {
+  const roster = await loadRosterFacts(db, season, new Date(now), directory);
+  const assumeGone = freeAgentsAssumedGone(now, season);
+  const september = Date.parse(`${season + 1}-09-01T00:00:00Z`);
+  const next: NextSeasonRow[] = projectNextSeasonRows(NEXT_SEASON, {
+    season, rows: src.rows, modelPosition, yearsToSeptember: (september - now) / (365.25 * 86400_000),
+    who: (gsis) => {
+      const sid = src.sleeperOf.get(gsis) ?? null;
+      const d = sid && directory ? directory[sid] : null;
+      return { sleeperId: sid, name: src.nameOf.get(gsis) ?? d?.full_name ?? null, team: d?.team ?? null, age: d?.age ?? null, exp: d?.years_exp ?? null };
+    },
+    roster: { pff: src.pff, facts: roster.facts, clock: { assumeGone, preseason } },
+  });
+  if (next.length === 0) return { skipped: `no player with a line for ${season + 1} yet` };
+  const status: Record<string, number> = {};
+  for (const r of next) if (r.status) status[r.status] = (status[r.status] ?? 0) + 1;
+  const saved = await saveOutlook(db, season, week, "next", takenAt, {
+    through: Math.max(0, ...src.rows.filter((r) => r.season === season).map((r) => r.week)), nextSeason: { builtAt: NEXT_SEASON.builtAt },
+    roster: { ...roster.summary, assumeGone, preseason, status, notes: roster.notes },
+  },
+    next.map((r) => ({ gsis: r.gsis, sleeperId: r.sleeperId, name: r.name, pos: r.pos, team: r.team, data: { age: r.age, games: r.games, st: r.st, base: r.base, baseGames: r.baseGames, why: r.why, status: r.status ?? null, from: r.from ?? null } })));
+  return { rows: saved, status, assumeGone };
+}
+
+/** The outlook's morning gate (shared by the in-season save and the offseason one). */
+async function outlookDue(db: Admin, season: number, started: number): Promise<{ skipped: string } | null> {
   const { data: last, error } = await db.from("projection_outlook_runs").select("taken_at").eq("season", season).order("taken_at", { ascending: false }).limit(1);
   if (error) return { skipped: /does not exist|schema cache|could not find/i.test(error.message) ? "migration 120 not applied" : `projection_outlook_runs read failed: ${error.message}` };
   const now = Date.now();
@@ -484,6 +532,35 @@ async function runOutlook(db: Admin, season: number, liveWeek: number | null, co
   if (now - newest < OUTLOOK_EVERY_MS) return { skipped: "saved in the last 20 hours" };
   if (etHour(now) < OUTLOOK_FROM_HOUR_ET) return { skipped: "before 7 am ET" };
   if (now - started > RUN_BUDGET_MS) return { skipped: "out of time this run" };
+  return null;
+}
+
+/**
+ * March to August: the tables' current season has no games, so next season is projected from the season just played
+ * (`season`, its rows and last season's read on their own: no team model is needed), on today's rosters. Saved under
+ * week 19 of `season`, like the saves after its last regular-season week.
+ */
+async function runOffseasonOutlook(db: Admin, season: number, sleeperDirectory: () => Promise<Directory>, started: number, preseason: boolean) {
+  const due = await outlookDue(db, season, started);
+  if (due) return due;
+  const [inputs, directory] = await Promise.all([loadModelInputs(db, season), sleeperDirectory()]);
+  const sleeperOf = new Map<string, string>(), nameOf = new Map<string, string>();
+  for (const i of inputs.ids) if (i.sleeper_id) sleeperOf.set(i.gsis_id, i.sleeper_id);
+  for (const g of inputs.rows) {
+    if (g.sleeper_id) sleeperOf.set(g.gsis_id, g.sleeper_id);
+    if (g.name) nameOf.set(g.gsis_id, g.name);
+  }
+  const next = await saveNextSeason(db, season, 19, new Date().toISOString(), { rows: inputs.rows, pff: inputs.pff, sleeperOf, nameOf }, directory, Date.now(), preseason);
+  return { week: 19, season, next };
+}
+
+/**
+ * `liveWeek`: the week whose games are next (null after the regular season: next season only, saved under week 19).
+ */
+async function runOutlook(db: Admin, season: number, liveWeek: number | null, context: () => Promise<Prepared>, sleeperDirectory: () => Promise<Directory>, started: number, preseason: boolean) {
+  const due = await outlookDue(db, season, started);
+  if (due) return due;
+  const now = Date.now();
 
   const [{ inputs, ctx }, directory] = await Promise.all([context(), sleeperDirectory()]);
   const takenAt = new Date().toISOString();
@@ -512,17 +589,7 @@ async function runOutlook(db: Admin, season: number, liveWeek: number | null, co
   }
 
   // Next season: every veteran with 4+ games this season, from this season's and last season's rows.
-  const september = Date.parse(`${season + 1}-09-01T00:00:00Z`);
-  const next: NextSeasonRow[] = projectNextSeasonRows(NEXT_SEASON, {
-    season, rows: inputs.rows, modelPosition, yearsToSeptember: (september - now) / (365.25 * 86400_000),
-    who: (gsis) => {
-      const sid = ctx.sleeperOf.get(gsis) ?? null;
-      const d = sid && directory ? directory[sid] : null;
-      return { sleeperId: sid, name: ctx.nameOf.get(gsis) ?? d?.full_name ?? null, team: d?.team ?? null, age: d?.age ?? null, exp: d?.years_exp ?? null };
-    },
-  });
-  result.next = await saveOutlook(db, season, week, "next", takenAt, { through: Math.max(0, ...inputs.rows.filter((r) => r.season === season).map((r) => r.week)), nextSeason: { builtAt: NEXT_SEASON.builtAt } },
-    next.map((r) => ({ gsis: r.gsis, sleeperId: r.sleeperId, name: r.name, pos: r.pos, team: r.team, data: { age: r.age, games: r.games, st: r.st, base: r.base, baseGames: r.baseGames, why: r.why } })));
+  result.next = await saveNextSeason(db, season, week, takenAt, { rows: inputs.rows, pff: inputs.pff, sleeperOf: ctx.sleeperOf, nameOf: ctx.nameOf }, directory, now, preseason);
   return result;
 }
 
@@ -580,7 +647,12 @@ export async function GET(req: NextRequest): Promise<Response> {
     await step(summary, "retro", () => runRetro(supabase, season, games, context, started));
     await step(summary, "finals", () => runFinals(supabase, season, games, started));
   }
-  await step(summary, "outlook", () => runOutlook(supabase, season, liveWeek, context, sleeperDirectory, started));
+  // Stage 15: from March to August the season just played is the one projected forward.
+  const preseason = state?.season_type === "pre";
+  const baseSeason = outlookBaseSeason(season, liveWeek, started);
+  await step(summary, "outlook", () => (baseSeason === season
+    ? runOutlook(supabase, season, liveWeek, context, sleeperDirectory, started, preseason)
+    : runOffseasonOutlook(supabase, baseSeason, sleeperDirectory, started, preseason)));
 
   return NextResponse.json({ ok: true, ms: Date.now() - started, ...summary });
 }

@@ -109,6 +109,11 @@ export interface SimulateLeagueArgs {
    *  week (this week's games with chance to play; later weeks each offense given he plays), so teammates and
    *  players in one game move together. Null / omitted: the consensus, as before. */
   model?: SimLeagueModel | null;
+  /** Offseason only (stage 15): next season's points per game by Sleeper id, this league's scoring
+   *  (lib/projections/outlook.ts nextSeasonSummary). A player in it reads that line as his strength instead of the
+   *  season-long consensus projection; anyone else (rookies, players with under 4 games) keeps the consensus chain.
+   *  Null / omitted: the consensus, as before. */
+  offseasonLines?: ReadonlyMap<string, number> | null;
 }
 
 /**
@@ -149,6 +154,7 @@ export function simulateLeague({
   simSalt,
   impact,
   model: modelArg,
+  offseasonLines,
 }: SimulateLeagueArgs): LeagueSimulation | null {
   if (!selectedLeague || !rosters.length) return null;
 
@@ -202,9 +208,13 @@ export function simulateLeague({
 
   // A player's strength in a week he plays: the model's newest line (model mode), else this week's
   // projection, else (weekly mode) his average over the weeks Sleeper projects him back, else value-based.
+  const nextSeasonLines = simulationMode === "offseason" ? offseasonLines ?? null : null;
   const scorePlayer = (playerId: string) => {
     const line = model?.laterLine(playerId);
     if (line != null) return line;
+    // Offseason on the model: next season's per-game line, in the units the season-long projections are read in.
+    const nextLine = nextSeasonLines?.get(String(playerId));
+    if (nextLine != null) return nextLine * (projectionIsSeason ? regularSeasonWeeks : 1);
     const projected = projectionMap.get(String(playerId));
     if (typeof projected === "number" && projected > 0) return projected;
     if (weeklyMode) {

@@ -35,7 +35,8 @@ import {
   AGE_MID, GAMES_FEATURES, gamesFeatures, NEXT_COMPONENTS, NEXT_FEATURES, NEXT_MIN_GAMES, nextSeasonFeatures, projectNextSeason, seasonLine, SEASON_GAMES,
   type NextSeasonInput, type NextSeasonModel, type SeasonLine,
 } from "../../lib/projections/nextSeason";
-import { pffPlayerKey, pffRoleIndex } from "../../lib/projections/pffRoles";
+import { rosterMoves, seasonShares, vacatedWork, type Align } from "../../lib/projections/offseason";
+import { pffRoleIndex } from "../../lib/projections/pffRoles";
 import { MODEL_POSITIONS, modelPosition, type ModelPosition } from "../../lib/projections/playerLayer";
 import { BACKTEST_DIR, HISTORY_FROM, loadPffRoleRows, loadPlayerGames, loadPlayerIds, loadRosterStatus, pffIdIndex } from "./history";
 
@@ -65,16 +66,13 @@ interface PlayerSeason {
   /** The team of his last game, and his shares of its targets and carries over the season. */
   team: string; tgtShare: number; carryShare: number;
   /** Where he lined up on pass snaps: wide / slot / inline / backfield (sums to 1). */
-  align: [number, number, number, number];
+  align: Align;
 }
 
 interface Pair {
   S: number; gsis: string; pos: ModelPosition; cur: PlayerSeason; next: SeasonLine | null;
   input: Record<Vacancy, NextSeasonInput>;
 }
-
-const DEFAULT_ALIGN: Record<ModelPosition, [number, number, number, number]> = { QB: [0, 0, 0, 0], RB: [0, 0, 0, 1], WR: [0.7, 0.3, 0, 0], TE: [0.1, 0.3, 0.6, 0] };
-const overlap = (a: readonly number[], b: readonly number[]) => a.reduce((s, x, i) => s + Math.min(x, b[i]), 0);
 
 async function main() {
   const t0 = Date.now();
@@ -93,13 +91,12 @@ async function main() {
       if (i.birth_date) birth.set(i.gsis_id, i.birth_date);
       if (i.rookie_year != null) rookieYear.set(i.gsis_id, i.rookie_year);
     }
+    // Teams, shares and alignment: the same function the cron runs live (lib/projections/offseason.ts).
+    const shares = seasonShares(rows, S, pff, modelPosition);
     const byPlayer = new Map<string, PlayerGameRow[]>();
-    const teamTgt = new Map<string, number>(), teamCar = new Map<string, number>();
     for (const g of rows) {
       if (!modelPosition(g.position) || !g.team) continue;
       (byPlayer.get(g.gsis_id) ?? byPlayer.set(g.gsis_id, []).get(g.gsis_id)!).push(g);
-      teamTgt.set(g.team, (teamTgt.get(g.team) ?? 0) + (g.stats?.rec_tgt ?? 0));
-      teamCar.set(g.team, (teamCar.get(g.team) ?? 0) + (g.stats?.rush_att ?? 0));
     }
     for (const r of loadRosterStatus(S)) {
       if (r.week !== 1) continue;
@@ -108,23 +105,10 @@ async function main() {
     for (const [gsis, list] of byPlayer) {
       list.sort((a, b) => a.week - b.week);
       const line = seasonLine(list);
-      const pos = modelPosition(list[list.length - 1].position);
-      if (!line || !pos) continue;
+      const share = shares.get(gsis);
+      if (!line || !share) continue;
       if (!teamNext.has(`${S}|${gsis}`)) teamNext.set(`${S}|${gsis}`, list[0].team ?? null);
-      const team = list[list.length - 1].team!;
-      const own = list.filter((g) => g.team === team);
-      let wide = 0, slot = 0, inline = 0;
-      for (const g of list) {
-        const r = pff.players.get(pffPlayerKey(S, g.week, gsis));
-        if (r) { wide += r.wide; slot += r.slot; inline += r.inline; }
-      }
-      const snaps = wide + slot + inline;
-      all.set(`${S}|${gsis}`, {
-        gsis, season: S, pos, line, team,
-        tgtShare: own.reduce((s, g) => s + (g.stats?.rec_tgt ?? 0), 0) / Math.max(1, teamTgt.get(team) ?? 0),
-        carryShare: own.reduce((s, g) => s + (g.stats?.rush_att ?? 0), 0) / Math.max(1, teamCar.get(team) ?? 0),
-        align: pos === "RB" || pos === "QB" || snaps < 20 ? DEFAULT_ALIGN[pos] : [wide / snaps, slot / snaps, inline / snaps, 0],
-      });
+      all.set(`${S}|${gsis}`, { ...share, season: S, line });
     }
   }
 
@@ -134,33 +118,22 @@ async function main() {
     if (S + 1 > lastTest) continue;
     const cur = [...all.values()].filter((p) => p.season === S);
     const nextTeamOf = (p: PlayerSeason) => teamNext.get(`${S + 1}|${p.gsis}`) ?? null;
-    const left = new Map<string, PlayerSeason[]>(), came = new Map<string, PlayerSeason[]>();
-    for (const p of cur) {
-      const to = nextTeamOf(p);
-      if (to === p.team) continue;
-      (left.get(p.team) ?? left.set(p.team, []).get(p.team)!).push(p);
-      if (to) (came.get(to) ?? came.set(to, []).get(to)!).push(p);
-    }
+    const moves = rosterMoves(cur, (p) => teamNext.get(`${S + 1}|${p.gsis}`) ?? null);
     for (const p of cur) {
       if (p.line.games < NEXT_MIN_GAMES) continue;
       const to = nextTeamOf(p);
       const team = to ?? p.team;
-      const vac = (weight: (o: PlayerSeason) => number, share: (o: PlayerSeason) => number) =>
-        (left.get(team) ?? []).filter((o) => o.gsis !== p.gsis).reduce((s, o) => s + share(o) * weight(o), 0) -
-        (came.get(team) ?? []).filter((o) => o.gsis !== p.gsis).reduce((s, o) => s + share(o) * weight(o), 0);
-      const catcher = (o: PlayerSeason) => (o.pos === "QB" || p.pos === "QB" ? 0 : 1);
-      const back = (o: PlayerSeason) => (o.pos === "RB" && p.pos === "RB" ? 1 : 0);
+      const overlap = vacatedWork(p, team, moves, "overlap"), plain = vacatedWork(p, team, moves, "plain");
       const b = birth.get(p.gsis);
       const base: Omit<NextSeasonInput, "vacTgt" | "vacCarry"> = {
         pos: p.pos, age: b ? (Date.parse(`${S + 1}-09-01`) - Date.parse(b)) / (365.25 * 86400_000) : null, secondYear: rookieYear.get(p.gsis) === S,
         cur: p.line, prev: all.get(`${S - 1}|${p.gsis}`)?.line ?? null, moved: !!to && to !== p.team,
       };
-      const vacCarry = vac(back, (o) => o.carryShare);
       pairs.push({
         S, gsis: p.gsis, pos: p.pos, cur: p, next: all.get(`${S + 1}|${p.gsis}`)?.line ?? null,
         input: {
-          overlap: { ...base, vacTgt: vac((o) => catcher(o) * overlap(p.align, o.align), (o) => o.tgtShare), vacCarry },
-          plain: { ...base, vacTgt: vac(catcher, (o) => o.tgtShare), vacCarry },
+          overlap: { ...base, ...overlap },
+          plain: { ...base, ...plain },
           none: { ...base, vacTgt: 0, vacCarry: 0 },
         },
       });

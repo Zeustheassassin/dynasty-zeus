@@ -28,7 +28,12 @@
 import { computeLeagueFpts, DEFAULT_SCORING } from "../helpers/scoring";
 import type { PlayerGameRow } from "../nflverse/ingest";
 import { predictLinear, type LinearModel } from "./linearModel";
+import {
+  countsAsMoved, hasNoLine, nextSeasonTeam, rosterMoves, rosterReason, seasonShares, vacatedWork,
+  type RosterClock, type RosterFacts, type RosterView,
+} from "./offseason";
 import type { NextSeasonRow } from "./outlook";
+import type { PffRoleIndex } from "./pffRoles";
 import { MODEL_POSITIONS, playedGame, type ModelPosition } from "./playerLayer";
 
 /** The stats projected directly, per position. */
@@ -185,7 +190,8 @@ const one = (x: number) => x.toFixed(1);
 
 /** The saved row (outlook.ts NextSeasonRow) with plain-language reasons. */
 export function nextSeasonRow(
-  model: NextSeasonModel, x: NextSeasonInput, who: { gsis: string; sleeperId: string | null; name: string | null; team: string | null }
+  model: NextSeasonModel, x: NextSeasonInput, who: { gsis: string; sleeperId: string | null; name: string | null; team: string | null },
+  roster?: { view: RosterView; lastTeam: string; season: number }
 ): NextSeasonRow {
   const line = projectNextSeason(model, x);
   const pts = (s: Record<string, number>) => computeLeagueFpts(s, DEFAULT_SCORING, x.pos);
@@ -198,14 +204,27 @@ export function nextSeasonRow(
   const effect = ageEffect(model, x.pos, x.age);
   if (x.age != null) why.push(`Age ${Math.round(x.age)} next September${effect != null && Math.round(x.age) !== AGE_MID[x.pos] ? `: ×${effect.toFixed(2)} next to a ${AGE_MID[x.pos]}-year-old ${x.pos} with the same season` : ""}`);
   if (x.secondYear) why.push("Coming off his rookie season");
-  if (x.moved) why.push("Changed teams");
+  const rosterLine = roster ? rosterReason(roster.view, roster.lastTeam, roster.season) : null;
+  if (rosterLine) why.push(rosterLine);
+  else if (x.moved) why.push("Changed teams");
   if (Math.abs(x.vacTgt) >= 0.03) why.push(`${x.vacTgt > 0 ? "Targets opened up" : "Targets added"} on his team at his spots: ${(100 * Math.abs(x.vacTgt)).toFixed(0)}% of the team's`);
   if (Math.abs(x.vacCarry) >= 0.05) why.push(`${x.vacCarry > 0 ? "Carries opened up" : "Carries added"} on his team: ${(100 * Math.abs(x.vacCarry)).toFixed(0)}% of the team's`);
   why.push(`Expected games: ${one(line.games)} of ${SEASON_GAMES} (${x.cur.of != null && x.cur.of < SEASON_GAMES ? `${x.cur.games} of his team's ${x.cur.of} games so far` : "this season's games"}, how good he is, his age)`);
   return {
     ...who, pos: x.pos, age: x.age == null ? null : Math.round(x.age * 10) / 10, games: Math.round(line.games * 10) / 10,
     st: round(line.st), base: round(x.cur.perGame), baseGames: x.cur.games, why,
+    ...(roster ? { status: roster.view.status, from: roster.view.team === roster.lastTeam ? null : roster.lastTeam } : {}),
   };
+}
+
+/** What stage 15 knows about next season's rosters (offseason.ts). Without it every player stays where Sleeper has him
+ *  and no work is vacated (stage 14's rows). */
+export interface NextSeasonRoster {
+  /** PFF alignment for the season played (null: every receiver reads his position's usual spots). */
+  pff: Pick<PffRoleIndex, "players"> | null;
+  /** Sleeper's team now, the last season of his deal, the user's call. */
+  facts: (gsis: string, sleeperId: string | null) => RosterFacts;
+  clock: Omit<RosterClock, "season">;
 }
 
 /** Every veteran's next season from the live rows: this season's and last season's games by player. */
@@ -217,6 +236,7 @@ export function projectNextSeasonRows(model: NextSeasonModel, input: {
   modelPosition: (pos: string) => ModelPosition | null;
   /** Fraction of a year from today to next September 1. */
   yearsToSeptember: number;
+  roster?: NextSeasonRoster;
 }): NextSeasonRow[] {
   const byPlayer = new Map<string, { pos: ModelPosition; cur: PlayerGameRow[]; prev: PlayerGameRow[]; lastTeam: string | null; prevTeam: string | null }>();
   for (const g of input.rows) {
@@ -229,6 +249,15 @@ export function projectNextSeasonRows(model: NextSeasonModel, input: {
   // Each team's games so far this season (a season in progress is read at its 17-game pace).
   const teamWeeks = new Map<string, Set<number>>();
   for (const g of input.rows) if (g.season === input.season && g.team) (teamWeeks.get(g.team) ?? teamWeeks.set(g.team, new Set()).get(g.team)!).add(g.week);
+  // Stage 15: each player's team going into next season, and the work that opened up or closed around him.
+  const roster = input.roster;
+  const clock: RosterClock | null = roster ? { ...roster.clock, season: input.season } : null;
+  const shares = roster ? seasonShares(input.rows, input.season, roster.pff, input.modelPosition) : null;
+  const views = new Map<string, RosterView>();
+  if (roster && shares && clock) {
+    for (const s of shares.values()) views.set(s.gsis, nextSeasonTeam(s.team, roster.facts(s.gsis, input.who(s.gsis)?.sleeperId ?? null), clock));
+  }
+  const moves = shares ? rosterMoves(shares.values(), (s) => views.get(s.gsis)?.team ?? null) : null;
   const out: NextSeasonRow[] = [];
   for (const [gsis, a] of byPlayer) {
     const cur = seasonLine(a.cur);
@@ -236,10 +265,21 @@ export function projectNextSeasonRows(model: NextSeasonModel, input: {
     if (!cur || cur.games < NEXT_MIN_GAMES || !MODEL_POSITIONS.includes(a.pos)) continue;
     const who = input.who(gsis);
     if (!who) continue;
+    const base = { pos: a.pos, age: who.age == null ? null : who.age + input.yearsToSeptember, secondYear: who.exp === 0, cur, prev: seasonLine(a.prev) };
+    const share = shares?.get(gsis), view = views.get(gsis);
+    if (share && view && moves) {
+      // On no team with the preseason under way (the user's S4 answer), or retired: no line.
+      if (hasNoLine(view.status)) continue;
+      // Work vacated on the team he's with next season (his own until a new one is known), as the fit read it.
+      const vac = vacatedWork(share, view.team ?? share.team, moves);
+      out.push(nextSeasonRow(model, { ...base, moved: countsAsMoved(view.status), ...vac },
+        { gsis, sleeperId: who.sleeperId, name: who.name, team: view.team }, { view, lastTeam: share.team, season: input.season }));
+      continue;
+    }
     const team = who.team ?? null;
     out.push(nextSeasonRow(model, {
-      pos: a.pos, age: who.age == null ? null : who.age + input.yearsToSeptember, secondYear: who.exp === 0, cur, prev: seasonLine(a.prev),
-      // A move between this season's last game and now (a trade, a signing); next season's roster is stage 15's.
+      ...base,
+      // A move between this season's last game and now (a trade, a signing).
       moved: !!team && !!a.lastTeam && team !== a.lastTeam, vacTgt: 0, vacCarry: 0,
     }, { gsis, sleeperId: who.sleeperId, name: who.name, team }));
   }

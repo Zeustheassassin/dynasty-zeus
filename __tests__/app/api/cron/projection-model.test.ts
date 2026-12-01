@@ -106,6 +106,13 @@ vi.mock("@/lib/server/projectionSources", () => ({
   fetchSleeperState: h.fetchSleeperState, fetchWeekSchedule: h.fetchWeekSchedule, fetchSleeperPlayers: h.fetchSleeperPlayers,
   fetchEspnInjuryFeed: h.fetchEspnInjuryFeed,
 }));
+// Stage 15: next season's rosters. The real loader reads the contract situation from Sleeper, ESPN, PFF and the draft
+// pages; here nobody's deal is read and nobody has a call.
+vi.mock("@/lib/server/nextSeasonRoster", () => ({
+  loadRosterFacts: async () => ({
+    facts: () => ({ teamNow: undefined, read: null, call: null }), summary: { reads: 0, leaves: 0, calls: 0, directory: true }, notes: [],
+  }),
+}));
 vi.mock("@/lib/server/modelInputs", () => ({
   loadModelInputs: h.loadModelInputs, loadInjuryReport: h.loadInjuryReport, loadContextSources: h.loadContextSources, loadEspnIds: h.loadEspnIds,
 }));
@@ -334,10 +341,11 @@ describe("GET /api/cron/projection-model", () => {
 
   it("saves the rest of the season and next season once a morning (stage 14)", async () => {
     const { body } = await run();
-    expect(body.outlook).toMatchObject({ week: 3, next: 0 });
+    // Two weeks in, nobody has the 4 games a next-season line needs: that save is skipped, not written empty.
+    expect(body.outlook).toMatchObject({ week: 3, next: { skipped: "no player with a line for 2027 yet" } });
     expect(body.outlook.ros).toBeGreaterThan(0);
     const runs = db.projection_outlook_runs;
-    expect(runs.map((r) => [r.season, r.week, r.kind]).sort()).toEqual([[S, 3, "next"], [S, 3, "ros"]]);
+    expect(runs.map((r) => [r.season, r.week, r.kind]).sort()).toEqual([[S, 3, "ros"]]);
     const rosRun = runs.find((r) => r.kind === "ros")!;
     const rows = db.projection_outlook_rows.filter((r) => r.kind === "ros");
     expect(rows).toHaveLength(body.outlook.ros);
@@ -359,7 +367,7 @@ describe("GET /api/cron/projection-model", () => {
     vi.setSystemTime(TUE_0750_ET + 24 * 3_600_000);
     const next = await run();
     expect(next.body.outlook.ros).toBe(body.outlook.ros);
-    expect(db.projection_outlook_runs).toHaveLength(2);
+    expect(db.projection_outlook_runs).toHaveLength(1);
     expect(db.projection_outlook_rows.filter((r) => r.kind === "ros")).toHaveLength(body.outlook.ros);
     expect(db.projection_outlook_runs.find((r) => r.kind === "ros")!.taken_at).not.toBe(rosRun.taken_at);
   });
@@ -379,9 +387,38 @@ describe("GET /api/cron/projection-model", () => {
     h.fetchSleeperState.mockResolvedValue({ season: "2026", week: 1, season_type: "post" });
     const { body } = await run();
     expect(body.live).toEqual({ skipped: "not the regular season" });
-    expect(body.outlook).toMatchObject({ week: 19, next: 0 });
+    expect(body.outlook).toMatchObject({ week: 19, next: { skipped: "no player with a line for 2027 yet" } });
     expect(body.outlook.ros).toBeUndefined();
-    expect(db.projection_outlook_runs.map((r) => [r.week, r.kind])).toEqual([[19, "next"]]);
+    expect(db.projection_outlook_runs ?? []).toEqual([]);
+  });
+
+  it("projects next season on today's rosters, and from March reads the season just played (stage 15)", async () => {
+    // Five games each: enough for a next-season line.
+    const five = [1, 2, 3, 4, 5].flatMap((week) => PLAYER_ROWS.filter((r) => r.week === 1).map((r) => ({ ...r, week })));
+    h.loadModelInputs.mockImplementation(async (_db: unknown, season: number) => ({
+      season, rows: five, games: GAMES, teamRows: TEAM_ROWS, charts: CHARTS, pff: pffRoleIndex([]), ids: [], pffGames: [], ms: 5,
+    }));
+    h.fetchSleeperState.mockResolvedValue({ season: "2026", week: 1, season_type: "post" });
+    const winter = await run();
+    expect(winter.body.outlook.next.rows).toBeGreaterThan(0);
+    expect(winter.body.outlook.next.assumeGone).toBe(false);
+    expect(db.projection_outlook_runs.map((r) => [r.season, r.week, r.kind])).toEqual([[S, 19, "next"]]);
+    const saved = db.projection_outlook_rows.filter((r) => r.kind === "next");
+    expect(saved).toHaveLength(winter.body.outlook.next.rows);
+    expect(saved.every((r) => (r.data as { status: string }).status === "same")).toBe(true);
+    expect((db.projection_outlook_runs[0].info as { roster: { assumeGone: boolean; status: Record<string, number> } }).roster).toMatchObject({ assumeGone: false, status: { same: saved.length } });
+
+    // March 10, 2027: the tables' season is 2027 (no games), so 2026 is the season projected forward, on its own inputs.
+    vi.setSystemTime(Date.parse("2027-03-10T12:50:00Z"));
+    h.fetchSleeperState.mockResolvedValue({ season: "2027", week: 0, season_type: "off" });
+    h.loadModelInputs.mockClear();
+    const march = await run();
+    expect(march.body.season).toBe(2027);
+    expect(march.body.outlook).toMatchObject({ week: 19, season: S });
+    expect(march.body.outlook.next.assumeGone).toBe(true);
+    expect(h.loadModelInputs.mock.calls.map((c) => c[1])).toEqual([S]);
+    expect(db.projection_outlook_runs.map((r) => [r.season, r.week, r.kind])).toEqual([[S, 19, "next"]]);
+    expect(db.projection_outlook_runs[0].taken_at).toBe("2027-03-10T12:50:00.000Z");
   });
 
   it("does nothing new on the next run in the same hour", async () => {

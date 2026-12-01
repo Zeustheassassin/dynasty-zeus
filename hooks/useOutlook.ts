@@ -4,6 +4,7 @@ import { supabase } from "../lib/supabaseclient";
 import { logger } from "../lib/logger";
 import { selectAll } from "../lib/supabasePages";
 import type { NextSeasonRow, OutlookPlayed, OutlookWeek, RosRow } from "../lib/projections/outlook";
+import type { RosterStatus } from "../lib/projections/offseason";
 import type { ModelPosition } from "../lib/projections/playerLayer";
 
 // ============================================================
@@ -18,6 +19,8 @@ const log = logger("hooks/useOutlook");
 export type OutlookKind = "ros" | "next";
 
 export interface OutlookRun {
+  /** The season the save is filed under (the one just played, for a next-season save made in the offseason). */
+  season: number;
   /** The week whose games were next when it was saved (19 = after the regular season). */
   week: number;
   taken_at: string;
@@ -49,12 +52,18 @@ export const rosRowFromDb = (r: DbRow): RosRow => ({
 export const nextRowFromDb = (r: DbRow): NextSeasonRow => ({
   ...who(r), age: (r.data.age as number | null | undefined) ?? null, games: Number(r.data.games) || 0, st: (r.data.st as Record<string, number> | undefined) ?? {},
   base: (r.data.base as Record<string, number> | undefined) ?? {}, baseGames: Number(r.data.baseGames) || 0, why: (r.data.why as string[] | undefined) ?? [],
+  ...(typeof r.data.status === "string" ? { status: r.data.status as RosterStatus, from: (r.data.from as string | null | undefined) ?? null } : {}),
 });
 
-/** The newest save of one kind and its rows (null run = nothing saved yet). */
+/**
+ * The newest save of one kind and its rows (null run = nothing saved yet). Next season's save is filed under the
+ * season just played, so from March (when `season` is the new one, with no games yet) it is read from the season
+ * before (stage 15).
+ */
 export async function loadOutlook(season: number, kind: OutlookKind): Promise<{ run: OutlookRun | null; rows: DbRow[]; missing: boolean }> {
-  const { data, error } = await supabase.from("projection_outlook_runs").select("week, taken_at, info")
-    .eq("season", season).eq("kind", kind).order("week", { ascending: false }).limit(1);
+  const seasons = kind === "next" ? [season, season - 1] : [season];
+  const { data, error } = await supabase.from("projection_outlook_runs").select("season, week, taken_at, info")
+    .in("season", seasons).eq("kind", kind).order("season", { ascending: false }).order("week", { ascending: false }).limit(1);
   if (error) {
     if (isMissingRelation(error.message)) return { run: null, rows: [], missing: true };
     throw new Error(error.message);
@@ -63,7 +72,7 @@ export async function loadOutlook(season: number, kind: OutlookKind): Promise<{ 
   if (!run) return { run: null, rows: [], missing: false };
   const rows = await selectAll<DbRow>((from, to) => supabase.from("projection_outlook_rows")
     .select("gsis_id, sleeper_id, name, position, team, data")
-    .eq("season", season).eq("week", run.week).eq("kind", kind).eq("taken_at", run.taken_at).order("gsis_id").range(from, to));
+    .eq("season", run.season).eq("week", run.week).eq("kind", kind).eq("taken_at", run.taken_at).order("gsis_id").range(from, to));
   return { run, rows, missing: false };
 }
 

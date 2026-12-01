@@ -98,6 +98,11 @@ export function FinderDirectionPanel({
                 </button>
               </div>
               <div className="mt-1 text-sm text-slate-200">{finderDirectionProfile.summary}</div>
+              {(finderDirectionProfile.winNowSource === "model-ros" || finderDirectionProfile.winNowSource === "model-next") && (
+                <div className="mt-1 text-[11px] text-slate-500">
+                  Redraft rank from the model: {finderDirectionProfile.winNowSource === "model-ros" ? "rest-of-season points" : "next season's points"} above a replacement starter in this league.
+                </div>
+              )}
             </div>
             <div className="flex flex-col items-end gap-1 self-start">
               <span className={`inline-flex text-[10px] font-semibold px-2 py-1 rounded-full border ${finderDirectionProfile.bucketColor}`}>

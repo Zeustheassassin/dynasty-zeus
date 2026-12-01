@@ -10,6 +10,7 @@ import {
   AGE_MID, ageEffect, fullSeasonGames, NEXT_FEATURES, NEXT_MIN_GAMES, nextSeasonFeatures, nextSeasonRow, projectNextSeason, projectNextSeasonRows,
   seasonLine, SEASON_GAMES, type NextSeasonInput, type NextSeasonModel, type SeasonLine,
 } from "@/lib/projections/nextSeason";
+import type { RosterFacts } from "@/lib/projections/offseason";
 import { modelPosition } from "@/lib/projections/playerLayer";
 
 const MODEL = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../lib/projections/models/nextSeason.json"), "utf8")) as NextSeasonModel;
@@ -121,5 +122,59 @@ describe("projectNextSeasonRows", () => {
     expect(out[0].games).toBeGreaterThan(12);
     expect(out[0].why.some((w) => w.startsWith("Last season:"))).toBe(true);
     expect(out[0].why).not.toContain("Changed teams");
+  });
+});
+
+describe("projectNextSeasonRows on next season's rosters (stage 15)", () => {
+  const game = (gsis: string, week: number, team: string, stats: Record<string, number>): PlayerGameRow => ({
+    season: 2026, week, gsis_id: gsis, game_id: `2026_${week}_${team}`, team, opponent: "LV", position: "WR", name: gsis, sleeper_id: `s-${gsis}`,
+    offense_snaps: 50, offense_pct: 0.8, st_snaps: 0, stats, usage: {},
+  });
+  const weeks = Array.from({ length: 12 }, (_, i) => i + 1);
+  const rows = [
+    ...weeks.map((w) => game("star", w, "KC", WR)),
+    ...weeks.map((w) => game("leaver", w, "KC", WR)),
+    ...weeks.map((w) => game("camp", w, "KC", WR)),
+    ...weeks.map((w) => game("signed", w, "DEN", WR)),
+  ];
+  const facts: Record<string, RosterFacts> = {
+    star: { teamNow: "KC", read: "back", call: null },
+    leaver: { teamNow: "KC", read: "leaves", call: null },
+    camp: { teamNow: null, read: null, call: null },
+    signed: { teamNow: "KC", read: null, call: null },
+  };
+  const run = (clock: { assumeGone: boolean; preseason: boolean }) => projectNextSeasonRows(MODEL, {
+    season: 2026, rows, modelPosition, yearsToSeptember: 0.5,
+    who: (gsis) => ({ sleeperId: `s-${gsis}`, name: gsis, team: facts[gsis]?.teamNow ?? null, age: 26, exp: 4 }),
+    roster: { pff: null, facts: (gsis) => facts[gsis], clock },
+  });
+  const by = (out: ReturnType<typeof run>) => new Map(out.map((r) => [r.gsis, r]));
+
+  it("keeps everyone with his team before the Super Bowl, a signing aside", () => {
+    const out = by(run({ assumeGone: false, preseason: false }));
+    expect(out.get("leaver")).toMatchObject({ team: "KC", status: "same", from: null });
+    expect(out.get("signed")).toMatchObject({ team: "KC", status: "moved", from: "DEN" });
+    expect(out.get("signed")!.why).toContain("Changed teams: DEN to KC");
+    expect(out.get("camp")).toMatchObject({ team: null, status: "freeAgent", from: "KC" });
+  });
+
+  it("reads a leaver as gone after it, and gives his targets to the teammates who stay", () => {
+    const before = by(run({ assumeGone: false, preseason: false }));
+    const after = by(run({ assumeGone: true, preseason: false }));
+    expect(after.get("leaver")).toMatchObject({ team: null, status: "expiring", from: "KC" });
+    expect(after.get("leaver")!.why.some((w) => w.includes("a new team's line"))).toBe(true);
+    // A deal that ends but reads as back stays put.
+    expect(after.get("star")).toMatchObject({ team: "KC", status: "same" });
+    // One more receiver gone from Kansas City: more targets for the one who stays.
+    expect(after.get("star")!.st.rec_tgt).toBeGreaterThan(before.get("star")!.st.rec_tgt);
+    // The reason line follows: the receiver who signed still adds more than the two who left opened, but less so.
+    const added = (r: { why: string[] }) => Number(/Targets added on his team at his spots: (\d+)%/.exec(r.why.join(" · "))?.[1]);
+    expect(added(after.get("star")!)).toBeLessThan(added(before.get("star")!));
+  });
+
+  it("drops a player still on no team once the preseason starts", () => {
+    const out = by(run({ assumeGone: true, preseason: true }));
+    expect(out.has("camp")).toBe(false);
+    expect(out.has("star")).toBe(true);
   });
 });

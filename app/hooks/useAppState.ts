@@ -75,6 +75,7 @@ import { useVisibilityPolling } from "./useVisibilityPolling";
 import { useGamedayLiveData } from "./useGamedayLiveData";
 import { useLineupProjections } from "./useLineupProjections";
 import { useSimModel } from "./useSimModel";
+import { useWinNowValues } from "./useWinNowValues";
 import { hubSeason } from "../../hooks/useProjectionsHub";
 import { expectedProjectionFpts } from "../../lib/projections/lineupChance";
 import type { GamedayModelInputs } from "../../lib/helpers/gameday";
@@ -1651,6 +1652,23 @@ const saveSnapshotNow = async () => {
     return applyScoringMultipliers(redraftValues, computeScoringMultipliers(scoring), players);
   }, [selectedLeague?.scoring_settings, redraftValues, players]);
 
+  // ── Win-now values (prediction model stage 15) ───────────────────────────
+  // While the model is the wanted source (the lineup tools' one Consensus | Model choice), the Direction grid's
+  // redraft rank reads the model's points above a replacement starter (rest of season; next season once this one's
+  // games are over) on the market's redraft scale. Null: the market's redraft values, as before.
+  const winNow = useWinNowValues({
+    enabled: lineupProjections.wanted === "model",
+    season: modelSeason,
+    week: currentNflWeek,
+    rosterPositions: selectedLeague?.roster_positions,
+    teams: rosters.length,
+    scoring: selectedLeague?.scoring_settings,
+    redraftValues: leagueAdjustedRedraftValues,
+  });
+  const directionRedraftValues = winNow.values ?? leagueAdjustedRedraftValues;
+  const directionWinNowSource: "model-ros" | "model-next" | "market" =
+    winNow.values ? (winNow.horizon === "ros" ? "model-ros" : "model-next") : "market";
+
   // ── The offseason mock rookie draft reads the user's board (positional value stage 8) ──
   // Outside the regular season, while the selected league's rookie draft is still ahead, the
   // Simulator (and Run All Sims, which saves it to the same history rows the weekly cron writes)
@@ -1819,6 +1837,7 @@ const saveSnapshotNow = async () => {
     rookieBoardReady,
     simModel,
     simModelLoading: simModelStatus === "loading",
+    offseasonLines: winNow.nextPpg,
     supabaseUser,
     leagues,
     loadRoster,
@@ -1942,16 +1961,18 @@ const saveSnapshotNow = async () => {
     if (!Object.keys(leagueAdjustedFcValues).length) return null;
     if (!Object.keys(leagueAdjustedRedraftValues).length) return null;
 
-    return getRosterDirectionProfile({
+    const profile = getRosterDirectionProfile({
       rosterId: myRosterId,
       rosters,
       ownedPicks: allPicks,
       players,
       pickValues: pickFcValues,
-      redraftValues: leagueAdjustedRedraftValues,
+      redraftValues: directionRedraftValues,
       dynastyValueForPlayer: (id: string) => leagueAdjustedFcValues[id] ?? players[id]?.value ?? 0,
     });
-  }, [selectedLeague, readyLeagueId, rosters, allPicks, players, pickFcValues, leagueAdjustedRedraftValues, leagueAdjustedFcValues, user?.user_id]);
+    // Where the redraft rank came from (stage 15), for the Direction panel.
+    return profile ? { ...profile, winNowSource: directionWinNowSource } : null;
+  }, [selectedLeague, readyLeagueId, rosters, allPicks, players, pickFcValues, leagueAdjustedRedraftValues, directionRedraftValues, directionWinNowSource, leagueAdjustedFcValues, user?.user_id]);
 
   // Combines dynasty rank, redraft rank, simulation playoff odds, and core age into one profile.
   // This is the authoritative direction — use this everywhere instead of raw selectedLeagueDirection.
@@ -2360,7 +2381,7 @@ const saveSnapshotNow = async () => {
       ownedPicks: allPicks,
       players,
       pickValues: pickFcValues,
-      redraftValues: leagueAdjustedRedraftValues,
+      redraftValues: directionRedraftValues,
       dynastyValueForPlayer,
     });
 
@@ -2373,7 +2394,7 @@ const saveSnapshotNow = async () => {
           ownedPicks: allPicks,
           players,
           pickValues: pickFcValues,
-          redraftValues: leagueAdjustedRedraftValues,
+          redraftValues: directionRedraftValues,
           dynastyValueForPlayer,
         });
         if (!directionProfile) return null;
@@ -2469,7 +2490,7 @@ const saveSnapshotNow = async () => {
         if (b.tradeCount30d !== a.tradeCount30d) return b.tradeCount30d - a.tradeCount30d;
         return a.ownerName.localeCompare(b.ownerName);
       }) as LeagueMateView[];
-  }, [selectedLeague, rosters, user?.user_id, allPicks, players, pickFcValues, leagueAdjustedRedraftValues, leagueAdjustedFcValues, leagueMateTradeIntel, users, crossLeagueMateIntel]);
+  }, [selectedLeague, rosters, user?.user_id, allPicks, players, pickFcValues, directionRedraftValues, leagueAdjustedFcValues, leagueMateTradeIntel, users, crossLeagueMateIntel]);
   const selectedLeagueMateProfilesView = useMemo(
     () =>
       selectedLeagueMateProfiles.length > 0

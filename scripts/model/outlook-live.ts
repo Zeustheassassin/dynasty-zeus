@@ -6,7 +6,11 @@
 // prints what the Projections Hub's two tabs will show, with how long each
 // part took.
 // ============================================================
-//   npx jiti scripts/model/outlook-live.ts [season=2026] [--top=12] [--player=<name part>]
+//   npx jiti scripts/model/outlook-live.ts [season=2026] [--top=12] [--player=<name part>] [--as-of=2027-02-20] [--preseason]
+//
+// --as-of moves only the roster clock (stage 15: a deal that ends with the
+// season reads as gone from the day after the Super Bowl); --preseason reads
+// an unsigned veteran as having no line.
 // ============================================================
 
 import fs from "node:fs";
@@ -16,7 +20,13 @@ import type { DepthChartRow, GameRow, PlayerGameRow, TeamGameRow } from "../../l
 import type { AvailabilityModel } from "../../lib/projections/availability";
 import { playerDurabilityTag } from "../../lib/projections/durability";
 import { liveTeamGames, prepareModel, projectWeek, withLiveStarters, type DirectoryPlayer, type ReportDetail } from "../../lib/projections/modelRun";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { NflContractRow } from "../../lib/nflContracts";
+import type { ContractOverrides } from "../../lib/contractSituation";
+import { loadContractSituation } from "../../lib/server/contractSituation";
 import { projectNextSeasonRows, type NextSeasonModel } from "../../lib/projections/nextSeason";
+import { freeAgentsAssumedGone, superBowlDate } from "../../lib/projections/offseason";
+import { buildRosterFacts } from "../../lib/server/nextSeasonRoster";
 import { FINISH_CUTS, nextSeasonSummary, PLAYOFF_WEEKS, rosSummary, simulateFinish, type SeasonSimModel } from "../../lib/projections/outlook";
 import { PFF_ROLE_REPORTS, pffRoleIndex, pffTeamKey, type PffRoleRow } from "../../lib/projections/pffRoles";
 import { mergeCallerRows, PLAY_CALLER_SEED } from "../../lib/projections/playCallers";
@@ -31,6 +41,8 @@ const args = process.argv.slice(2);
 const [season = 2026] = args.filter((a) => /^\d{4}$/.test(a)).map(Number);
 const TOP = Number(args.find((a) => a.startsWith("--top="))?.slice("--top=".length) ?? 12);
 const PLAYER = args.find((a) => a.startsWith("--player="))?.slice("--player=".length).toLowerCase() ?? null;
+const AS_OF = args.find((a) => a.startsWith("--as-of="))?.slice("--as-of=".length) ?? null;
+const PRESEASON = args.includes("--preseason");
 const MODELS = path.resolve(__dirname, "../../lib/projections/models");
 const read = <T>(name: string) => JSON.parse(fs.readFileSync(path.join(MODELS, name), "utf8")) as T;
 
@@ -55,8 +67,9 @@ async function main() {
   console.log(`${rows.length} player-games, ${games.length} games · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
   const t1 = Date.now();
+  const pffIndex = pffRoleIndex(pffRows);
   const ctx = prepareModel(read<TeamLayerModel>("teamLayer.json"), read<PlayerLayerModel>("playerLayer.json"), {
-    season, rows, games, teamRows, charts, pff: pffRoleIndex(pffRows), ids,
+    season, rows, games, teamRows, charts, pff: pffIndex, ids,
     context: { history: read<ContextHistory>("contextHistory.json"), callerRows: mergeCallerRows(PLAY_CALLER_SEED, savedCallerRows()), weather },
   });
   const availability = read<AvailabilityModel>("availability.json");
@@ -67,10 +80,11 @@ async function main() {
   // Sleeper's directory (public), trimmed the way the cron's is.
   const raw = (await (await fetch("https://api.sleeper.app/v1/players/nfl")).json()) as Record<string, Record<string, unknown>>;
   const now = Date.now();
-  const directory: Record<string, DirectoryPlayer & { years_exp: number | null }> = {};
+  const directory: Record<string, DirectoryPlayer & { years_exp: number | null; active: boolean | null }> = {};
   for (const [id, p] of Object.entries(raw)) {
     const birth = typeof p.birth_date === "string" ? Date.parse(p.birth_date) : NaN;
     directory[id] = {
+      active: typeof p.active === "boolean" ? p.active : null,
       team: (p.team as string) ?? null, injury_status: typeof p.injury_status === "string" && p.injury_status ? p.injury_status : null, full_name: (p.full_name as string) ?? null,
       age: Number.isFinite(birth) ? (now - birth) / (365.25 * 86400_000) : typeof p.age === "number" ? p.age : null,
       years_exp: typeof p.years_exp === "number" ? p.years_exp : null,
@@ -118,7 +132,20 @@ async function main() {
 
   const t4 = Date.now();
   const september = Date.parse(`${season + 1}-09-01T00:00:00Z`);
+  // Stage 15: next season's rosters (contracts, the user's calls, Sleeper's teams), read the way the cron does.
+  const clockNow = AS_OF ? Date.parse(`${AS_OF}T12:00:00Z`) : now;
+  // The contract situation through the cron's own loader; its one table read (active nfl_contracts, paged) answered from psql.
+  const contracts = queryJson<NflContractRow>(url, `select json_agg(c) from (select * from nfl_contracts where is_active order by otc_id) c`);
+  const page = { range: async (from: number, to: number) => ({ data: contracts.slice(from, to + 1), error: null }) };
+  const contractsDb = { from: () => ({ select: () => ({ eq: () => ({ order: () => page }) }) }) } as unknown as SupabaseClient;
+  const situation = await loadContractSituation(contractsDb, new Date(clockNow)).catch((err) => { console.log(`contract situation not read: ${String(err)}`); return null; });
+  if (situation?.notes.length) console.log(`contract situation notes: ${situation.notes.join(" · ")}`);
+  const overrides = queryJson<{ overrides: ContractOverrides | null }>(url, `select json_agg(o) from (select overrides from nfl_contract_overrides) o`).map((r) => r.overrides ?? {});
+  const roster = buildRosterFacts({ situation, overrides, directory, season });
+  const assumeGone = freeAgentsAssumedGone(clockNow, season);
+  console.log(`\nRosters as of ${new Date(clockNow).toISOString().slice(0, 10)} (Super Bowl ${new Date(superBowlDate(season)).toISOString().slice(0, 10)}): contract read for ${situation?.season ?? "–"}, ${roster.summary.reads} deals ending (${roster.summary.leaves} read as leaving), ${roster.summary.calls} of your calls · leavers read as gone: ${assumeGone ? "yes" : "not yet"}${PRESEASON ? " · preseason" : ""}`);
   const next = projectNextSeasonRows(nextModel, {
+    roster: { pff: pffIndex, facts: roster.facts, clock: { assumeGone, preseason: PRESEASON } },
     season, rows, modelPosition, yearsToSeptember: (september - now) / (365.25 * 86400_000),
     who: (gsis) => {
       const sid = ctx.sleeperOf.get(gsis) ?? null;
@@ -127,6 +154,13 @@ async function main() {
     },
   });
   console.log(`\nNext season (${season + 1}): ${next.length} veterans · ${((Date.now() - t4) / 1000).toFixed(2)} s · ${(Buffer.byteLength(JSON.stringify(next)) / 1024).toFixed(0)} KB to save`);
+  const counts: Record<string, number> = {};
+  for (const r of next) counts[r.status ?? "none"] = (counts[r.status ?? "none"] ?? 0) + 1;
+  console.log(`By roster status: ${Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(" · ")}`);
+  const changed = next.filter((r) => r.status && r.status !== "same").map((r) => ({ r, s: nextSeasonSummary(r, DEFAULT_SCORING) })).sort((a, b) => b.s.total - a.s.total);
+  for (const { r, s } of changed.slice(0, 40)) {
+    console.log(`    ${(r.status ?? "").padEnd(9)} ${r.pos} ${(r.name ?? r.gsis).slice(0, 22).padEnd(22)} ${(r.from ?? "").padEnd(3)} to ${(r.team ?? "–").padEnd(4)} ${s.basePpg.toFixed(1).padStart(5)} now, ${s.ppg.toFixed(1).padStart(5)} next`);
+  }
   for (const P of MODEL_POSITIONS) {
     const list = next.filter((r) => r.pos === P).map((r) => ({ r, s: nextSeasonSummary(r, DEFAULT_SCORING) })).sort((a, b) => b.s.total - a.s.total);
     console.log(`\n${P}  ${"player".padEnd(22)} tm   age   this season   next ppg  games  total`);
