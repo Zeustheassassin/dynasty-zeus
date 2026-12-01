@@ -4,9 +4,9 @@ import React from "react";
 export function useLeagueTabState() {
   const [leagueSearch, setLeagueSearch] = useState("");
   const [oppRosterOwnerId, setOppRosterOwnerId] = useState<string>("");
-  const [prSortKey, setPrSortKey] = useState<"dynTotal" | "redTotal" | "qbTotal" | "rbTotal" | "wrTotal" | "teTotal">("dynTotal");
+  const [prSortKey, setPrSortKey] = useState<"dynTotal" | "redTotal" | "qbTotal" | "rbTotal" | "wrTotal" | "teTotal" | "rosTotal" | "playoffTotal">("dynTotal");
   const [prSortAsc, setPrSortAsc] = useState(false);
-  const [prPopup, setPrPopup] = useState<{ rosterId: number; col: "dyn" | "red" | "QB" | "RB" | "WR" | "TE" } | null>(null);
+  const [prPopup, setPrPopup] = useState<{ rosterId: number; col: "dyn" | "red" | "QB" | "RB" | "WR" | "TE" | "ros" | "po" } | null>(null);
   const [prMode, setPrMode] = useState<"full" | "starters" | "bench">("full");
 
   return {

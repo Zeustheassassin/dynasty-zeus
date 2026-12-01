@@ -78,9 +78,11 @@ import { useSimModel } from "./useSimModel";
 import { useWinNowValues } from "./useWinNowValues";
 import { useBoardRookieRows } from "../../hooks/useRookieProjections";
 import { nextSeasonSummary, rookieStrength } from "../../lib/projections/outlook";
-import { hubSeason } from "../../hooks/useProjectionsHub";
+import { hubSeason } from "../../lib/projections/hubRows";
+import { useModelJumps } from "../../hooks/useModelJumps";
+import { baseWeeksLabel } from "../../lib/projections/modelJumps";
 import { expectedProjectionFpts } from "../../lib/projections/lineupChance";
-import type { GamedayModelInputs } from "../../lib/helpers/gameday";
+import { getMyPlayoffOddsByLeague, type GamedayModelInputs } from "../../lib/helpers/gameday";
 import { useActivityState } from "./useActivityState";
 import { usePlayerAnnotations } from "./usePlayerAnnotations";
 import { usePersonalRankings } from "./usePersonalRankings";
@@ -327,7 +329,6 @@ const pickFcValues = useMemo(
 // Rounds where the user priced picks slot by slot — pick cards read those as the user's curve.
 const userCurveRounds = useMemo(() => userSlotCurveRounds(pickValueOverrides), [pickValueOverrides]);
 const [fcTrendData, setFcTrendData] = useState<FcTrendEntry[]>([]);
-const [loadingFcTrends, setLoadingFcTrends] = useState(false);
 
 // Network consensus draft data for the current rookie draft year.
 // Used by predictedDraftPicks to override FC-value ordering once the user has
@@ -1421,18 +1422,6 @@ const loadRoster = useCallback(async (league: SleeperLeague) => {
 }, [user, beginLoadRoster, isLoadRosterCurrent]);
 loadRosterRef.current = loadRoster;
 
-const refreshFcTrends = async () => {
-  setLoadingFcTrends(true);
-  try {
-    const { trendData } = await fetchFantasyCalcValues(2, { force: true });
-    setFcTrendData(trendData);
-  } catch (err) {
-    log.error('refreshFcTrends failed', { err: String(err) });
-  } finally {
-    setLoadingFcTrends(false);
-  }
-};
-
 // Manual snapshot save — callable from the Data Hub button.
 // Uses generic FC values (players[id].value) rather than league-adjusted calcFcValues so that
 // scoring rule changes don't create artificial trend movement.
@@ -2377,6 +2366,13 @@ const saveSnapshotNow = async () => {
   // Every move the user's leagues need made in Sleeper (lib/helpers/actionQueue.ts): lineup items
   // straight off leagueLineupStatus above, roster/IR items off the same overview rosters Roster
   // Overview counts, IR eligibility from Sleeper's raw player map. No Sleeper calls of its own.
+  // Stage 17 (prediction model): the model's jumps this week (useModelJumps, in season) add a pickup
+  // item per league (the best free agent it sees breaking out) and the Alert Hub's model-jump alerts.
+  const modelJumps = useModelJumps(modelSeason, currentNflWeek > 0);
+  const myPlayoffOdds = useMemo(
+    () => (user?.user_id ? getMyPlayoffOddsByLeague(leagueOverviewData, user.user_id, committedSimsByLeague, leagueSimCache) : {}),
+    [user?.user_id, leagueOverviewData, committedSimsByLeague, leagueSimCache]
+  );
   const todoItems = useMemo((): ActionItem[] => {
     if (!user?.user_id || !leagueOverviewLoaded) return [];
     return buildActionQueue({
@@ -2387,8 +2383,9 @@ const saveSnapshotNow = async () => {
       players,
       lineupPlayers: lineupAvailability.players,
       scheduleByTeam,
+      pickups: modelJumps.data ? { jumps: modelJumps.data.byId, playoffOdds: myPlayoffOdds } : null,
     });
-  }, [user?.user_id, leagueOverviewLoaded, leagues, leagueOverviewData, leagueLineupStatus, players, lineupAvailability.players, scheduleByTeam]);
+  }, [user?.user_id, leagueOverviewLoaded, leagues, leagueOverviewData, leagueLineupStatus, players, lineupAvailability.players, scheduleByTeam, modelJumps.data, myPlayoffOdds]);
   // Done marks: this device, per Supabase account and NFL week (useTodoDone).
   const todoWeekKey = nflState?.season ? lineupWeekKey(nflState.season, currentNflWeek) : null;
   const { done: todoDone, markDone: markTodoDone, undoDone: undoTodoDone } = useTodoDone(supabaseUser?.id ?? null, todoWeekKey);
@@ -3346,6 +3343,40 @@ const saveSnapshotNow = async () => {
     if (alerts.length) mergeDashboardAlerts(alerts);
   }, [leagueTransactions, watchlistEntries, players, mergeDashboardAlerts]);
 
+  // ── Model-jump alerts (stage 17 of the prediction-model plan) ────────────
+  // A player on the user's rosters or watchlist whose weekly line from the model moved 3+ points and 30%
+  // in a few weeks (lib/projections/modelJumps.ts). One alert per player per week; stamped with the
+  // save's time so a re-merge doesn't move it.
+  useEffect(() => {
+    const data = modelJumps.data;
+    const season = nflState?.season;
+    if (!data || !season || data.jumps.length === 0) return;
+    const owned = new Map(dashboardOwnedPlayers.map((e) => [String(e.player_id), e]));
+    const watched = new Set(watchlistEntries.map((e) => e.player_id));
+    const alerts: AlertsCenterItem[] = [];
+    for (const j of data.jumps) {
+      const own = owned.get(j.sleeperId);
+      const watch = watched.has(j.sleeperId);
+      if (!own && !watch) continue;
+      const nm = players[j.sleeperId]?.full_name ?? j.name ?? j.sleeperId;
+      const up = j.direction === "up";
+      alerts.push({
+        id: `model-jump-${j.sleeperId}-${season}-w${j.week}`,
+        category: "model",
+        source: watch ? "watchlist" : "internal",
+        severity: Math.abs(j.delta) >= 6 ? "high" : "medium",
+        title: `${nm}: the model's line ${up ? "jumped" : "fell"}`,
+        detail: `${j.from.toFixed(1)} → ${j.to.toFixed(1)} a game (default scoring) from ${baseWeeksLabel(j.baseWeeks)} to week ${j.week}${own ? ` · on ${own.shareCount} of your roster${own.shareCount === 1 ? "" : "s"}` : " · on your watchlist"}.`,
+        actionable: true,
+        timestamp: data.takenAt || Date.now(),
+        playerId: j.sleeperId,
+        teamLabel: j.team,
+        payload: { modelDirection: j.direction, from: j.from, to: j.to, delta: j.delta, week: j.week },
+      });
+    }
+    if (alerts.length) mergeDashboardAlerts(alerts);
+  }, [modelJumps.data, nflState?.season, dashboardOwnedPlayers, watchlistEntries, players, mergeDashboardAlerts]);
+
   // ── Top-250 drop alerts (any top-250-by-FC-value player dropped in any league) ──
   // Surfaces potential pickups even if the player isn't on the watchlist. Skips
   // watchlist players — they're already handled by the effect above, and we don't
@@ -3789,8 +3820,6 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     buyLowPlayerIds,
     playerStats,
     fcTrendData,
-    loadingFcTrends,
-    refreshFcTrends,
     mgmtHubTab, setMgmtHubTab,
     leagueMgmtData, setLeagueMgmtData,
     commPaymentsData, setCommPaymentsData,

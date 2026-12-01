@@ -254,6 +254,7 @@ export default function UserScoutHub({
                   )}
                   {leagueHubTab === "POWER_RANKINGS" && (
                     <PowerRankingsTab
+                      nflState={nflState}
                       user={targetUser}
                       allPicks={spyLeagueBundle.allPicks}
                       loadingCalcValues={false}

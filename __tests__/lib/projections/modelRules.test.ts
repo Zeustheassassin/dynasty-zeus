@@ -13,6 +13,7 @@ import { AVAILABILITY_MODEL } from "@/lib/projections/availabilityModel";
 import { RANGES_MODEL } from "@/lib/projections/rangesModel";
 import type { RookieModel } from "@/lib/projections/rookieModel";
 import { ROOKIE_BANDS, type RookieWeeklyModel } from "@/lib/projections/rookieWeekly";
+import type { ModelValueModel } from "@/lib/projections/modelValue";
 
 const MODELS = path.resolve(__dirname, "../../../lib/projections/models");
 const FILES: ModelFiles = {
@@ -24,15 +25,26 @@ const FILES: ModelFiles = {
   nextSeason: JSON.parse(fs.readFileSync(path.join(MODELS, "nextSeason.json"), "utf8")) as NextSeasonModel,
   rookies: JSON.parse(fs.readFileSync(path.join(MODELS, "rookies.json"), "utf8")) as RookieModel,
   rookieWeekly: JSON.parse(fs.readFileSync(path.join(MODELS, "rookieWeekly.json"), "utf8")) as RookieWeeklyModel,
+  modelValue: JSON.parse(fs.readFileSync(path.join(MODELS, "modelValue.json"), "utf8")) as ModelValueModel,
 };
+
+describe("modelRules: stage 17", () => {
+  it("has the model value section last, with the later-season table by age", () => {
+    const s = modelRules(FILES);
+    const v = s[s.length - 1];
+    expect(v.key).toBe("value");
+    expect(v.tables![0].rows.length).toBeGreaterThan(3);
+    expect(v.facts!.some(([k]) => k === "Model jump (breakout)")).toBe(true);
+  });
+});
 
 describe("modelRules", () => {
   const sections = modelRules(FILES);
 
   it("has a section for each layer, in the order a projection is built", () => {
-    expect(sections.map((s) => s.key)).toEqual(["suits", "team", "player", "defense", "ranges", "calls", "ros", "next", "rookies"]);
-    // Without the stage-14 and stage-16 files their sections are left out.
-    expect(modelRules({ ...FILES, seasonSim: undefined, nextSeason: undefined, rookies: undefined }).map((s) => s.key)).toEqual(["suits", "team", "player", "defense", "ranges", "calls"]);
+    expect(sections.map((s) => s.key)).toEqual(["suits", "team", "player", "defense", "ranges", "calls", "ros", "next", "rookies", "value"]);
+    // Without the stage-14, 16 and 17 files their sections are left out.
+    expect(modelRules({ ...FILES, seasonSim: undefined, nextSeason: undefined, rookies: undefined, modelValue: undefined }).map((s) => s.key)).toEqual(["suits", "team", "player", "defense", "ranges", "calls"]);
     for (const s of sections) expect((s.facts?.length ?? 0) + (s.tables?.length ?? 0)).toBeGreaterThan(0);
   });
 

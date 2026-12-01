@@ -358,6 +358,7 @@ function LeagueHub({
 
         {leagueHubTab === "POWER_RANKINGS" && (
           <PowerRankingsTab
+            nflState={nflState}
             user={user}
             allPicks={allPicks}
             loadingCalcValues={loadingCalcValues}

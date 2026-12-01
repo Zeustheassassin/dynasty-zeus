@@ -42,6 +42,8 @@ import { computeLeagueFpts, DEFAULT_SCORING } from "../helpers/scoring";
 import { CURVE_FLOOR, CURVE_KNOTS, EARLY_PICK, projectRookie, WEIGHT_FROM_PICK, type RookieModel } from "./rookieModel";
 import { FACTOR_PRIOR, ROOKIE_BANDS, ROOKIE_PHASES, type RookieWeeklyModel } from "./rookieWeekly";
 import { ROOKIE_FULL_GAMES } from "./outlook";
+import { GAP_FLOOR_VALUE, GAP_MIN, GAP_SHARE, SHORT_SEASON_GAMES, VALUE_DECAY, type ModelValueModel } from "./modelValue";
+import { JUMP_BASE_FROM, JUMP_BASE_TO, JUMP_DOWN_RATIO, JUMP_FLOOR, JUMP_MIN_BASE_WEEKS, JUMP_MIN_POINTS, JUMP_UP_RATIO } from "./modelJumps";
 
 export interface RuleTable {
   title?: string;
@@ -70,6 +72,8 @@ export interface ModelFiles {
   /** Stage 14 (absent = the sections are left out). */
   seasonSim?: SeasonSimModel;
   nextSeason?: NextSeasonModel;
+  /** Stage 17 (absent = the section is left out). */
+  modelValue?: ModelValueModel;
 }
 
 const r = (x: number | null | undefined, d = 3) => (x == null || !Number.isFinite(x) ? null : Math.round(x * 10 ** d) / 10 ** d);
@@ -414,11 +418,49 @@ function rookies(m: RookieModel, weekly: RookieWeeklyModel | undefined): RuleSec
   };
 }
 
+// ── Model value and jumps (stage 17) ─────────────────────────
+
+const VALUE_AGES = [22, 24, 26, 28, 30, 32, 34];
+
+function modelValueSection(m: ModelValueModel): RuleSection {
+  return {
+    key: "value", title: "Model value, buy / sell, breakouts (stage 17)",
+    note: `The Data Hub's Model vs Market tab, Power Rankings' ROS / Playoffs / Next Yr columns, Waiver Watch's Breakout badge, the To-Do pickup and the Alert Hub's model-jump alerts. Later seasons ${when(m)}.`,
+    facts: [
+      ["Seasons", "the rest of this season (the rest-of-season lines × each week's chance to play), next season (points a game × expected games), then the 3 seasons after it: next season × the ratio in the table below by position and age"],
+      ["Replacement", "per position, the best player left once every team fills its starting lineup from the whole pool (the league's slots, flexes and Superflex); seasons after next use next season's level"],
+      ["Points above replacement", "counted with the season's spread (lognormal around the expected points: E[max(0, points − replacement)]), so a player projected at replacement keeps some value"],
+      ["Dynasty", `this season's rest + each later season, each × ${VALUE_DECAY} of the one before (the D5 Dynasty weights, 40 / 35 / 25)`],
+      ["Redraft", "this season's rest in season, next season otherwise"],
+      ["Scale", "× one number so the players the model values are worth together what the market (FantasyCalc, league-adjusted) gives them"],
+      ["Buy / sell", `a gap of at least ${GAP_MIN.toLocaleString()} and ${Math.round(GAP_SHARE * 100)}% of the larger side, on a player either side has at ${GAP_FLOOR_VALUE.toLocaleString()}+; "Short season" under ${SHORT_SEASON_GAMES} games this season`],
+      ["Model jump (breakout)", `his line for the week ahead (default scoring, given he plays) vs his average over the weeks ${JUMP_BASE_FROM}–${JUMP_BASE_TO} before it (${JUMP_MIN_BASE_WEEKS}+ of them): up = +${JUMP_MIN_POINTS} points, ×${JUMP_UP_RATIO}+ and ${JUMP_FLOOR}+ now; down = −${JUMP_MIN_POINTS}, ×${JUMP_DOWN_RATIO} or less from ${JUMP_FLOOR}+`],
+      ["To-Do pickup", "the best free agent breaking out in a league, one per league, not where your playoff odds are under 5%"],
+    ],
+    tables: [
+      {
+        title: "Later seasons ÷ next season, by age next September",
+        note: "Σ points in each later season ÷ Σ points next season, players with 50+ points over 4+ games the season before (retirements and lost jobs count as what they scored), smoothed by age.",
+        head: ["Age", ...MODEL_POSITIONS.map((p) => `${p} +1 / +2 / +3`)],
+        rows: VALUE_AGES.map((age) => [age, ...MODEL_POSITIONS.map((p) => {
+          const row = m.pos[p].later.find((l) => l.age === age);
+          return row ? row.k.map((k) => k.toFixed(2)).join(" / ") : null;
+        })]),
+      },
+      {
+        title: "Spread (log scale)",
+        head: ["Position", "Next season", "Wider each season after"],
+        rows: MODEL_POSITIONS.map((p) => [p, r(m.pos[p].sigmaNext, 2), r(m.pos[p].sigmaYear, 2)]),
+      },
+    ],
+  };
+}
+
 /** Every section of the rules popout. */
 export function modelRules(m: ModelFiles): RuleSection[] {
   return [
     whoSuitsUp(m.availability), teamLayer(m.team), playerLayer(m.player), defenseLayer(m.player), ranges(m.ranges), calls(),
     m.seasonSim ? restOfSeason(m.availability, m.seasonSim) : null, m.nextSeason ? nextSeason(m.nextSeason) : null,
-    m.rookies ? rookies(m.rookies, m.rookieWeekly) : null,
+    m.rookies ? rookies(m.rookies, m.rookieWeekly) : null, m.modelValue ? modelValueSection(m.modelValue) : null,
   ].filter((s): s is RuleSection => s != null);
 }

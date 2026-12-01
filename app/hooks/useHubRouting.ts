@@ -12,7 +12,7 @@ import { getLocalStorageItem, setLocalStorageItem } from "../../lib/hooks/useLoc
 // CALCULATOR via `restore()` below.
 const TRADE_HUB_SECTIONS = ["CALCULATOR", "FINDER", "TRADE_LOG", "ATTEMPTS"] as const;
 type TradeHubSection = typeof TRADE_HUB_SECTIONS[number];
-const DATA_HUB_TABS = ["RANKINGS", "VALUE_TRENDS", "PROJECTIONS", "STAT_PROJECTIONS", "LEAGUEMATES", "DEPTH_CHARTS", "CONTRACTS", "MY_SHARES", "ROSTER_CHECK", "COMPARE"] as const;
+const DATA_HUB_TABS = ["RANKINGS", "MODEL_MARKET", "VALUE_TRENDS", "PROJECTIONS", "STAT_PROJECTIONS", "LEAGUEMATES", "DEPTH_CHARTS", "CONTRACTS", "MY_SHARES", "ROSTER_CHECK", "COMPARE"] as const;
 type DataHubTab = typeof DATA_HUB_TABS[number];
 // HISTORICAL_BOARDS + HISTORICAL_LEAGUE_DRAFTS merged into HISTORICAL in Phase B4/R4.
 // FORMATS: the league format survey (stage 9 of the 2026-11-26 scouting plan).

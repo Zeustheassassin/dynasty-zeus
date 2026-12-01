@@ -56,6 +56,10 @@ export interface HubPlayer {
   lines: Partial<Record<LineSource, HubLine>>;
 }
 
+/** The season the model's tables hold now: the current one from March (lib/nflverse/ingest modelDataSeasons). Pure, so
+ *  client components can read it without the Supabase client (stage 17). */
+export const hubSeason = (now: Date = new Date()) => (now.getUTCMonth() >= 2 ? now.getUTCFullYear() : now.getUTCFullYear() - 1);
+
 // ── Reading the saves ────────────────────────────────────────
 
 export interface HubRunMeta {

@@ -35,8 +35,8 @@ async function readModelRows(runIds: string[]): Promise<ModelHubRow[]> {
   }
 }
 
-/** The season the model's tables hold now: the current one from March (lib/nflverse/ingest modelDataSeasons). */
-export const hubSeason = (now: Date = new Date()) => (now.getUTCMonth() >= 2 ? now.getUTCFullYear() : now.getUTCFullYear() - 1);
+/** The season the model's tables hold now (lib/projections/hubRows.ts; re-exported for the hub's callers). */
+export { hubSeason } from "../lib/projections/hubRows";
 
 export interface HubGame {
   game_id: string;

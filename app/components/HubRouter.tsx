@@ -69,7 +69,7 @@ const UserScoutHub = dynamic(() => import("../../components/UserScoutHub"), { ss
 const ProjectionsHub = dynamic(() => import("../../components/ProjectionsHub"), { ssr: false, loading: HubSkeleton });
 
 // ── Local types ──────────────────────────────────────────────────────────────
-type DataHubTabId = "RANKINGS" | "VALUE_TRENDS" | "PROJECTIONS" | "STAT_PROJECTIONS" | "LEAGUEMATES" | "DEPTH_CHARTS" | "CONTRACTS" | "MY_SHARES" | "ROSTER_CHECK" | "COMPARE";
+type DataHubTabId = "RANKINGS" | "MODEL_MARKET" | "VALUE_TRENDS" | "PROJECTIONS" | "STAT_PROJECTIONS" | "LEAGUEMATES" | "DEPTH_CHARTS" | "CONTRACTS" | "MY_SHARES" | "ROSTER_CHECK" | "COMPARE";
 
 // ── Props ────────────────────────────────────────────────────────────────────
 interface HubRouterProps {
@@ -314,8 +314,6 @@ interface HubRouterProps {
   buyLowPlayerIds: string[];
   playerStats: Record<string, { avgTargets: number; avgCarries: number; snapPct: number; gamesPlayed: number; recentTargets?: number; recentCarries?: number; recentSnapPct?: number; targetTrend?: number; carryTrend?: number; snapTrend?: number }> | null;
   fcTrendData: FcTrendEntry[];
-  loadingFcTrends: boolean;
-  refreshFcTrends: () => void;
 
   // Management Hub
   mgmtHubTab: MgmtHubTab;
@@ -411,7 +409,7 @@ export function HubRouter({
   tradeAttempts, loadingTradeAttempts, tradeAttemptsError, tradeAttemptsLeagueId,
   markTradeAttempted, updateAttemptStatus, deleteAttempt, loadTradeAttempts,
   onRefreshDirection, leagueUpdating, buyLowPlayerIds,
-  playerStats, fcTrendData, loadingFcTrends, refreshFcTrends,
+  playerStats, fcTrendData,
   mgmtHubTab, setMgmtHubTab, leagueMgmtData, setLeagueMgmtData,
   commPaymentsData, setCommPaymentsData, commToolsLeagueId, setCommToolsLeagueId,
   commToolsRosters, setCommToolsRosters, commToolsUsers, setCommToolsUsers,
@@ -700,9 +698,7 @@ export function HubRouter({
             loadingShares={loadingShares}
             historicalSnapshot={historicalSnapshot}
             onSaveSnapshot={saveSnapshotNow}
-            fcTrendData={fcTrendData}
-            loadingFcTrends={loadingFcTrends}
-            onRefreshFcTrends={refreshFcTrends}
+            currentNflWeek={getCurrentNflWeek(nflState)}
           />
           </ErrorBoundary>
         )}

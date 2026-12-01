@@ -3,18 +3,21 @@ import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabaseclient";
 import { logger } from "../lib/logger";
 import { selectAll } from "../lib/supabasePages";
-import type { NextSeasonRow, OutlookPlayed, OutlookWeek, RookieInfo, RosRow } from "../lib/projections/outlook";
-import type { RosterStatus } from "../lib/projections/offseason";
-import type { ModelPosition } from "../lib/projections/playerLayer";
+import { nextRowFromDb, rosRowFromDb, type NextSeasonRow, type OutlookDbRow, type RosRow } from "../lib/projections/outlook";
 
 // ============================================================
 // useOutlook — the projection model's longer views (stage 14 of the
 // 2026-11-29 prediction-model plan; migration 120): the latest rest-of-season
 // or next-season save, written once a morning by the projection-model cron.
 // A save's rows are the ones stamped with its run's taken_at.
+// Stage 17: one read per save per session (loadOutlook keeps it for
+// OUTLOOK_CACHE_MS), shared by the hub's tabs, Direction's win-now values,
+// the Model vs Market tab and Power Rankings (useModelOutlook).
 // ============================================================
 
 const log = logger("hooks/useOutlook");
+
+export { rosRowFromDb, nextRowFromDb } from "../lib/projections/outlook";
 
 export type OutlookKind = "ros" | "next";
 
@@ -25,11 +28,6 @@ export interface OutlookRun {
   week: number;
   taken_at: string;
   info: { through?: number; weeks?: number[]; rows?: number } & Record<string, unknown>;
-}
-
-interface DbRow {
-  gsis_id: string; sleeper_id: string | null; name: string | null; position: string; team: string | null;
-  data: Record<string, unknown>;
 }
 
 export interface OutlookData<Row> {
@@ -43,25 +41,16 @@ export interface OutlookData<Row> {
 
 const isMissingRelation = (msg: string) => /does not exist|schema cache|Could not find the table/i.test(msg);
 
-const who = (r: DbRow) => ({ gsis: r.gsis_id, sleeperId: r.sleeper_id, name: r.name, pos: r.position as ModelPosition, team: r.team });
+export interface OutlookRead { run: OutlookRun | null; rows: OutlookDbRow[]; missing: boolean }
 
-export const rosRowFromDb = (r: DbRow): RosRow => ({
-  ...who(r), weeks: (r.data.weeks as OutlookWeek[] | undefined) ?? [], played: (r.data.played as OutlookPlayed | null | undefined) ?? null,
-});
+/** A save is written once a morning: a read is kept this long. */
+export const OUTLOOK_CACHE_MS = 30 * 60 * 1000;
+const cache = new Map<string, { at: number; promise: Promise<OutlookRead> }>();
 
-export const nextRowFromDb = (r: DbRow): NextSeasonRow => ({
-  ...who(r), age: (r.data.age as number | null | undefined) ?? null, games: Number(r.data.games) || 0, st: (r.data.st as Record<string, number> | undefined) ?? {},
-  base: (r.data.base as Record<string, number> | undefined) ?? {}, baseGames: Number(r.data.baseGames) || 0, why: (r.data.why as string[] | undefined) ?? [],
-  ...(typeof r.data.status === "string" ? { status: r.data.status as RosterStatus, from: (r.data.from as string | null | undefined) ?? null } : {}),
-  ...(r.data.rookie && typeof r.data.rookie === "object" ? { rookie: r.data.rookie as RookieInfo } : {}),
-});
+/** Forget the cached reads (tests). */
+export const clearOutlookCache = () => cache.clear();
 
-/**
- * The newest save of one kind and its rows (null run = nothing saved yet). Next season's save is filed under the
- * season just played, so from March (when `season` is the new one, with no games yet) it is read from the season
- * before (stage 15).
- */
-export async function loadOutlook(season: number, kind: OutlookKind): Promise<{ run: OutlookRun | null; rows: DbRow[]; missing: boolean }> {
+async function readOutlook(season: number, kind: OutlookKind): Promise<OutlookRead> {
   const seasons = kind === "next" ? [season, season - 1] : [season];
   const { data, error } = await supabase.from("projection_outlook_runs").select("season, week, taken_at, info")
     .in("season", seasons).eq("kind", kind).order("season", { ascending: false }).order("week", { ascending: false }).limit(1);
@@ -71,13 +60,28 @@ export async function loadOutlook(season: number, kind: OutlookKind): Promise<{ 
   }
   const run = (data?.[0] as OutlookRun | undefined) ?? null;
   if (!run) return { run: null, rows: [], missing: false };
-  const rows = await selectAll<DbRow>((from, to) => supabase.from("projection_outlook_rows")
+  const rows = await selectAll<OutlookDbRow>((from, to) => supabase.from("projection_outlook_rows")
     .select("gsis_id, sleeper_id, name, position, team, data")
     .eq("season", run.season).eq("week", run.week).eq("kind", kind).eq("taken_at", run.taken_at).order("gsis_id").range(from, to));
   return { run, rows, missing: false };
 }
 
-function useOutlookKind<Row>(season: number, kind: OutlookKind, enabled: boolean, map: (r: DbRow) => Row): OutlookData<Row> {
+/**
+ * The newest save of one kind and its rows (null run = nothing saved yet). Next season's save is filed under the
+ * season just played, so from March (when `season` is the new one, with no games yet) it is read from the season
+ * before (stage 15). Kept for OUTLOOK_CACHE_MS; a failed read isn't kept.
+ */
+export function loadOutlook(season: number, kind: OutlookKind): Promise<OutlookRead> {
+  const key = `${season}:${kind}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < OUTLOOK_CACHE_MS) return hit.promise;
+  const promise = readOutlook(season, kind);
+  cache.set(key, { at: Date.now(), promise });
+  promise.catch(() => { if (cache.get(key)?.promise === promise) cache.delete(key); });
+  return promise;
+}
+
+function useOutlookKind<Row>(season: number, kind: OutlookKind, enabled: boolean, map: (r: OutlookDbRow) => Row): OutlookData<Row> {
   const [state, setState] = useState<OutlookData<Row>>({ run: null, rows: [], loading: false, missing: false, error: null });
   useEffect(() => {
     if (!enabled) return;
@@ -101,3 +105,45 @@ function useOutlookKind<Row>(season: number, kind: OutlookKind, enabled: boolean
 export const useRestOfSeason = (season: number, enabled: boolean) => useOutlookKind(season, "ros", enabled, rosRowFromDb);
 /** The next-season save. */
 export const useNextSeason = (season: number, enabled: boolean) => useOutlookKind(season, "next", enabled, nextRowFromDb);
+
+export interface ModelOutlook {
+  /** The rest-of-season rows (empty outside the regular season). */
+  ros: RosRow[];
+  next: NextSeasonRow[];
+  rosRun: OutlookRun | null;
+  nextRun: OutlookRun | null;
+  status: "off" | "loading" | "ready" | "error";
+}
+
+const OFF: ModelOutlook = { ros: [], next: [], rosRun: null, nextRun: null, status: "off" };
+const LOADING: ModelOutlook = { ...OFF, status: "loading" };
+
+/**
+ * Both longer views at once: the rest-of-season save while a regular-season week is under way or ahead (`inSeason`),
+ * and next season's either way. Read once `enabled` is true; the reads are shared through loadOutlook's cache.
+ */
+export type UseModelOutlookReturn = ModelOutlook;
+
+export function useModelOutlook(season: number, inSeason: boolean, enabled: boolean): UseModelOutlookReturn {
+  const key = `${season}:${inSeason ? "ros" : "next"}`;
+  const [loaded, setLoaded] = useState<{ key: string; value: ModelOutlook } | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    Promise.all([inSeason ? loadOutlook(season, "ros") : Promise.resolve(null), loadOutlook(season, "next")])
+      .then(([ros, next]) => {
+        if (cancelled) return;
+        setLoaded({ key, value: {
+          ros: (ros?.rows ?? []).map(rosRowFromDb), next: next.rows.map(nextRowFromDb), rosRun: ros?.run ?? null, nextRun: next.run, status: "ready",
+        } });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        log.warn("model outlook read failed", { key, err: String(err) });
+        setLoaded({ key, value: { ...OFF, status: "error" } });
+      });
+    return () => { cancelled = true; };
+  }, [enabled, season, inSeason, key]);
+  if (!enabled) return OFF;
+  return loaded?.key === key ? loaded.value : LOADING;
+}

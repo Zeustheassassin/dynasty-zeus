@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   buildWaiverWatch,
+  leagueBreakouts,
   computeValueRisers,
   getDropCandidates,
   isoDaysBefore,
@@ -13,6 +14,7 @@ import type {
   SleeperPlayer,
   SleeperRoster,
 } from "@/lib/types";
+import type { ModelJump } from "@/lib/projections/modelJumps";
 
 // To-Do hub Waiver Watch (Stage 2, 10/14): 7-day risers from two value snapshots, per-league free
 // agents, and the drop list's IR-overflow rule (3 IR slots + 5 eligible → IR players count).
@@ -183,6 +185,35 @@ describe("buildWaiverWatch", () => {
     const rows = build({ leagues: [{ ...A, display_order: 1 }, { ...B, display_order: 0 }, C] });
     expect(rows.map((r) => r.league.name)).toEqual(["Bravo", "Alpha"]);
     expect(rows[1].upgrade).toBe(1600);
+  });
+
+  // Stage 17: the model's breakouts (lib/projections/modelJumps.ts).
+  const jump = (id: string, from: number, to: number, direction: "up" | "down" = "up"): ModelJump =>
+    ({ sleeperId: id, name: id, pos: "WR", team: "KC", direction, from, to, delta: to - from, week: 13, baseWeeks: [9, 10, 11] });
+  const JUMPS = new Map([
+    ["fa1", jump("fa1", 8, 14)],      // a value riser in Alpha: badged
+    ["fa3", jump("fa3", 6, 12)],      // a riser in Bravo, not shown in Alpha (two risers there): listed as a breakout
+    ["theirs", jump("theirs", 9, 15)], // rostered: never
+    ["fa2", jump("fa2", 14, 9, "down")], // down: no badge
+  ]);
+
+  it("stage 17: badges a riser the model sees breaking out and lists the model's other free-agent breakouts", () => {
+    const [alpha, bravo] = build({ jumps: JUMPS });
+    expect(alpha.risers.map((r) => [r.playerId, r.breakout?.to ?? null])).toEqual([["fa1", 14], ["fa2", null]]);
+    expect(alpha.breakouts.map((b) => b.playerId)).toEqual(["fa3"]);
+    expect(alpha.breakouts[0]).toMatchObject({ value: 1200, jump: { from: 6, to: 12 } });
+    // Bravo: fa1 is rostered, fa3 is already a riser there.
+    expect(bravo.risers.find((r) => r.playerId === "fa3")?.breakout?.to).toBe(12);
+    expect(bravo.breakouts).toEqual([]);
+    // Without jumps (out of season) nothing changes.
+    expect(build()[0].breakouts).toEqual([]);
+    expect(build()[0].risers.every((r) => r.breakout === null)).toBe(true);
+  });
+
+  it("leagueBreakouts: up jumps only, nobody rostered, biggest line first", () => {
+    const list = leagueBreakouts(JUMPS, new Set(["theirs"]), PLAYERS);
+    expect(list.map((b) => b.playerId)).toEqual(["fa1", "fa3"]);
+    expect(leagueBreakouts(null, new Set(), PLAYERS)).toEqual([]);
   });
 
   it("still lists the lowest players with no risers", () => {

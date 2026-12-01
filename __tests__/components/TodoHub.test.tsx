@@ -5,6 +5,8 @@ import TodoHub from "@/components/TodoHub";
 import type { ActionItem, DoneRecord } from "@/lib/helpers/actionQueue";
 import type { LeagueOverviewEntry, SleeperLeague, SleeperPlayer, SleeperRoster, SleeperUser } from "@/lib/types";
 import type { WeeklyValueRisers } from "@/hooks/useWeeklyValueRisers";
+import type { ModelJumpsData } from "@/hooks/useModelJumps";
+import type { ModelJump } from "@/lib/projections/modelJumps";
 
 // Waiver Watch's Supabase read, stubbed per test.
 const risers = vi.hoisted(() => ({
@@ -13,6 +15,11 @@ const risers = vi.hoisted(() => ({
   },
 }));
 vi.mock("@/hooks/useWeeklyValueRisers", () => ({ useWeeklyValueRisers: () => risers.state }));
+// The model's jumps (stage 17), stubbed per test.
+const jumps = vi.hoisted(() => ({
+  state: { data: null, loading: false, error: null } as { data: ModelJumpsData | null; loading: boolean; error: string | null },
+}));
+vi.mock("@/hooks/useModelJumps", () => ({ useModelJumps: () => jumps.state }));
 
 // This project doesn't set `test.globals: true`, so testing-library's auto-cleanup never registers.
 afterEach(cleanup);
@@ -276,6 +283,30 @@ describe("TodoHub — Waiver Watch", () => {
   it("says when there isn't a week of value history yet", () => {
     renderWatch({ data: null });
     expect(screen.getByText(/need a week of value history/)).toBeTruthy();
+  });
+
+  it("stage 17: a Breakout badge on a riser the model sees breaking out, and the model's other free-agent breakouts", () => {
+    const jump = (id: string, from: number, to: number): ModelJump => ({
+      sleeperId: id, name: id, pos: "WR", team: "DET", direction: "up", from, to, delta: to - from, week: 13, baseWeeks: [9, 10, 11],
+    });
+    const list = [jump("hot", 8, 14), jump("warm", 5, 11), jump("mid", 6, 12), jump("p1", 7, 13)];
+    jumps.state = { data: { week: 13, takenAt: NOW, jumps: list, byId: new Map(list.map((j) => [j.sleeperId, j])) }, loading: false, error: null };
+    try {
+      renderWatch();
+      const alpha = within(screen.getByRole("region", { name: "Alpha" }));
+      // Hot Pickup is a value riser and a model breakout: badged in place.
+      expect(alpha.getAllByText("Breakout").length).toBeGreaterThanOrEqual(1);
+      // Ace Runner isn't a value riser but the model sees him breaking out; Mid Guy is on Alpha's roster.
+      expect(alpha.getByText("Breaking out (model)")).toBeTruthy();
+      expect(alpha.getByText("Ace Runner")).toBeTruthy();
+      expect(alpha.getByText("7.0 → 13.0")).toBeTruthy();
+      const bravo = within(screen.getByRole("region", { name: "Bravo" }));
+      // In Bravo, Hot Pickup is rostered and Warm Pickup is a riser; nobody else is free.
+      expect(bravo.queryByText("Hot Pickup")).toBeNull();
+      expect(screen.getByText(/rose 3\+ points and 30% from weeks 9–11 to week 13/)).toBeTruthy();
+    } finally {
+      jumps.state = { data: null, loading: false, error: null };
+    }
   });
 });
 

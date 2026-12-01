@@ -3,12 +3,10 @@ import React from "react";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { useValues } from "../../lib/ValuesContext";
-import type { SleeperUser, HistoricalSnapshot, FcTrendEntry, ProjectionRow } from "../../lib/types";
+import type { SleeperUser, HistoricalSnapshot } from "../../lib/types";
 import { computeValueTrends } from "../../lib/helpers/valueTrends";
 import { injuryBadge, injuryRiskBadge, ageColor } from "./dataHubHelpers";
 import type { ShareEntry } from "./dataHubTypes";
-import TradeMarket from "../tradeHub/TradeMarket";
-import BuyLowTab from "./BuyLowTab";
 import { MiniSparkline } from "../charts/MiniSparkline";
 
 const TREND_GRID = "grid grid-cols-[2rem_1fr_2.25rem_2.5rem_3.75rem_3.75rem_2.25rem_4rem_2.5rem] gap-2 items-center px-1";
@@ -41,13 +39,8 @@ interface ValueTrendsTabProps {
   onSaveSnapshot: () => Promise<void>;
   shares: Record<string, ShareEntry>;
   user: SleeperUser | null;
-  // Market Pulse view (merged in from Trade Hub's old Market Trends tab, Phase B4/R2)
-  fcTrendData: FcTrendEntry[];
-  loadingFcTrends: boolean;
-  onRefreshFcTrends: () => void;
-  // Buy Low view (merged in from Data Hub's old standalone Buy Low tab)
-  projectionData: ProjectionRow[];
-  setPlayerProfileId: (id: string | null) => void;
+  // Market Pulse and the old Buy Low view lived here until stage 17 of the prediction-model plan replaced them
+  // with Data Hub → Model vs Market (ModelMarketTab.tsx).
 }
 
 type TrendRow = {
@@ -80,14 +73,12 @@ const RATIO_MIN = 0.72;
 const RATIO_MAX = 1.35;
 
 function ValueTrendsTab({
-  historicalSnapshot, onSaveSnapshot, shares, user, fcTrendData, loadingFcTrends, onRefreshFcTrends,
-  projectionData, setPlayerProfileId,
+  historicalSnapshot, onSaveSnapshot, shares, user,
 }: ValueTrendsTabProps) {
   const players = usePlayers();
   const { rosters, users } = useLeague();
   const { leagueAdjustedFcValues: calcFcValues } = useValues();
 
-  const [view, setView] = React.useState<"MY_LEAGUE" | "BUY_LOW" | "MARKET_PULSE">("MY_LEAGUE");
   const [trendThreshold, setTrendThreshold] = React.useState(10);
   const [trendPos, setTrendPos] = React.useState("ALL");
   const [savingSnapshot, setSavingSnapshot] = React.useState(false);
@@ -234,52 +225,9 @@ function ValueTrendsTab({
     return { sellWindowTrades, buyWindowTrades };
   }, [snap, players, rosters, user, calcFcValues, users]);
 
-  const viewToggle = (
-    <div className="flex justify-center gap-2 mb-4">
-      {(["MARKET_PULSE", "BUY_LOW", "MY_LEAGUE"] as const).map((v) => (
-        <button
-          key={v}
-          onClick={() => setView(v)}
-          className={`px-3 py-1.5 rounded-full text-xs font-semibold transition ${
-            view === v ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:text-white"
-          }`}
-        >
-          {v === "MY_LEAGUE" ? "My League Trends" : v === "BUY_LOW" ? "Buy Low" : "Market Pulse"}
-        </button>
-      ))}
-    </div>
-  );
-
-  // Buy Low is a dynasty-rank-vs-projection-rank gap model — it doesn't depend
-  // on this league's snapshot either, so it's available even before one exists.
-  // Merged in from Data Hub's old standalone Buy Low tab to cut down top-level
-  // sub-tabs, same reasoning as Market Pulse's earlier merge.
-  if (view === "BUY_LOW") {
-    return (
-      <>
-        {viewToggle}
-        <BuyLowTab projectionData={projectionData} setPlayerProfileId={setPlayerProfileId} />
-      </>
-    );
-  }
-
-  // Market Pulse is FantasyCalc's league-wide trend data (30-day movers, most
-  // traded) — it doesn't depend on this league's snapshot, so it's available
-  // even before one exists. This is the old Trade Hub "Market Trends" tab,
-  // moved here in Phase B4/R2.
-  if (view === "MARKET_PULSE") {
-    return (
-      <>
-        {viewToggle}
-        <TradeMarket fcTrendData={fcTrendData} loadingFcTrends={loadingFcTrends} onRefreshFcTrends={onRefreshFcTrends} />
-      </>
-    );
-  }
-
   if (!snap) {
     return (
       <>
-        {viewToggle}
         <div className="flex flex-col items-center justify-center py-16 text-center gap-3">
           <div className="text-3xl">📊</div>
           <p className="text-base font-semibold text-white">No baseline snapshot yet</p>
@@ -364,7 +312,6 @@ function ValueTrendsTab({
 
   return (
     <>
-      {viewToggle}
       {/* Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div className="flex gap-1.5">

@@ -1,11 +1,12 @@
 "use client";
 import React, { useState } from "react";
 import type {
-  SleeperLeague, SleeperUser, ProjectionRow, LeagueMateStatEntry, HistoricalSnapshot, FcTrendEntry,
+  SleeperLeague, SleeperUser, ProjectionRow, LeagueMateStatEntry, HistoricalSnapshot,
 } from "../lib/types";
 import type { ShareEntry, ExposureData } from "./DataHub/dataHubTypes";
 import RankingsTab from "./DataHub/RankingsTab";
 import ValueTrendsTab from "./DataHub/ValueTrendsTab";
+import ModelMarketTab from "./DataHub/ModelMarketTab";
 import ProjectionsTab from "./DataHub/ProjectionsTab";
 import StatProjectionsTab from "./DataHub/StatProjectionsTab";
 import LeaguematesTab from "./DataHub/LeaguematesTab";
@@ -20,7 +21,7 @@ import { ACCENT_CLASSES } from "../lib/uiTheme";
 // ── Local types ─────────────────────────────────────────────────────────────
 // BUY_LOW is no longer a top-level tab — it's a view inside VALUE_TRENDS now
 // (same treatment MARKET_PULSE already got), to cut down top-level sub-tabs.
-type DataHubTabId = "RANKINGS" | "VALUE_TRENDS" | "PROJECTIONS" | "STAT_PROJECTIONS" | "LEAGUEMATES" | "DEPTH_CHARTS" | "CONTRACTS" | "MY_SHARES" | "ROSTER_CHECK" | "COMPARE";
+type DataHubTabId = "RANKINGS" | "MODEL_MARKET" | "VALUE_TRENDS" | "PROJECTIONS" | "STAT_PROJECTIONS" | "LEAGUEMATES" | "DEPTH_CHARTS" | "CONTRACTS" | "MY_SHARES" | "ROSTER_CHECK" | "COMPARE";
 
 interface DataHubProps {
   // Navigation
@@ -74,9 +75,9 @@ interface DataHubProps {
   // Value trends
   historicalSnapshot: HistoricalSnapshot | null;
   onSaveSnapshot: () => Promise<void>;
-  fcTrendData: FcTrendEntry[];
-  loadingFcTrends: boolean;
-  onRefreshFcTrends: () => void;
+
+  // Model vs Market: 0 outside the regular season
+  currentNflWeek: number;
 }
 
 // ── Component ──────────────────────────────────────────────────────────────
@@ -94,7 +95,7 @@ function DataHub({
   leagues, user,
   loadUserExposure, selectedUserId, externalShares, loadingShares,
   historicalSnapshot, onSaveSnapshot,
-  fcTrendData, loadingFcTrends, onRefreshFcTrends,
+  currentNflWeek,
 }: DataHubProps) {
   const [dynastyRankPos, setDynastyRankPos] = useState("ALL");
   const [leagueMateStats, setLeagueMateStats] = useState<LeagueMateStatEntry[]>([]);
@@ -107,7 +108,7 @@ function DataHub({
       {/* Sub-tab nav */}
       <nav aria-label="Data Hub" className="flex justify-center border-b border-slate-800 mb-6">
         <div className="flex justify-center gap-1 sm:gap-3 lg:gap-5 text-center flex-wrap">
-          {(["MY_SHARES", "ROSTER_CHECK", "RANKINGS", "VALUE_TRENDS", "PROJECTIONS", "STAT_PROJECTIONS", "DEPTH_CHARTS", "CONTRACTS", "LEAGUEMATES", "COMPARE"] as const).map((tab) => (
+          {(["MY_SHARES", "ROSTER_CHECK", "RANKINGS", "MODEL_MARKET", "VALUE_TRENDS", "PROJECTIONS", "STAT_PROJECTIONS", "DEPTH_CHARTS", "CONTRACTS", "LEAGUEMATES", "COMPARE"] as const).map((tab) => (
             <button
               key={tab}
               onClick={() => setDataHubTab(tab)}
@@ -118,6 +119,7 @@ function DataHub({
               }`}
             >
               {tab === "RANKINGS" ? "Rankings" :
+               tab === "MODEL_MARKET" ? "Model vs Market" :
                tab === "VALUE_TRENDS" ? "Value Trends" :
                tab === "PROJECTIONS" ? "Projections" :
                tab === "STAT_PROJECTIONS" ? "Stat Detail" :
@@ -159,12 +161,11 @@ function DataHub({
           onSaveSnapshot={onSaveSnapshot}
           shares={shares}
           user={user}
-          fcTrendData={fcTrendData}
-          loadingFcTrends={loadingFcTrends}
-          onRefreshFcTrends={onRefreshFcTrends}
-          projectionData={projectionData}
-          setPlayerProfileId={setPlayerProfileId}
         />
+      )}
+
+      {dataHubTab === "MODEL_MARKET" && (
+        <ModelMarketTab shares={shares} totalLeagues={totalLeagues} currentNflWeek={currentNflWeek} setPlayerProfileId={setPlayerProfileId} />
       )}
 
       {dataHubTab === "PROJECTIONS" && (

@@ -12,6 +12,7 @@ import {
   type ActionItem,
   type ActionQueueInput,
 } from "@/lib/helpers/actionQueue";
+import type { ModelJump } from "@/lib/projections/modelJumps";
 import { INACTIVES_LEAD_MS } from "@/lib/helpers/lineupAvailability";
 import type {
   LeagueLineupStatus,
@@ -101,6 +102,34 @@ const INPUT: ActionQueueInput = {
   leagues: [A, B, C], leagueOverviewData: OVERVIEW, lineupStatus: LINEUP, userId: ME, players: PLAYERS,
 };
 const byKey = (items: ActionItem[]) => new Map(items.map((i) => [i.key, i]));
+
+describe("buildActionQueue — the pickup (stage 17: the model's breakouts)", () => {
+  const PICK_PLAYERS: Record<string, SleeperPlayer> = { ...PLAYERS, fa: mk("fa", "WR"), fa2: mk("fa2", "TE"), gone: mk("gone", "WR") };
+  const jump = (id: string, to: number, direction: "up" | "down" = "up"): ModelJump =>
+    ({ sleeperId: id, name: id, pos: "WR", team: "KC", direction, from: 6, to, delta: to - 6, week: 13, baseWeeks: [9, 10, 11] });
+  const JUMPS = new Map([["fa", jump("fa", 12)], ["fa2", jump("fa2", 15)], ["p1", jump("p1", 20)], ["gone", jump("gone", 18, "down")]]);
+  const run = (odds: Record<string, number | null>) =>
+    buildActionQueue({ ...INPUT, players: PICK_PLAYERS, pickups: { jumps: JUMPS, playoffOdds: odds } }).filter((i) => i.kind === "pickup");
+
+  it("one per league: the best free agent breaking out (biggest line), never a rostered one or a fall", () => {
+    const items = run({ A: 40, B: null, C: 12 });
+    // p1 (the biggest line) is on Alpha's roster only.
+    expect(items.map((i) => i.key)).toEqual(["pickup:A:fa2", "pickup:B:p1", "pickup:C:p1"]);
+    const a = items[0];
+    expect(a).toMatchObject({ playerIds: ["fa2"], title: "Add Player fa2", appTab: "ROSTERS", deadline: null, asOf: 200 });
+    expect(a.detail).toContain("6.0 → 15.0 a game since weeks 9–11");
+    expect(a.detail).toContain("your lowest: ");
+  });
+  it("not where the playoff odds are under 5% (a tank lane: reverse Max PF sets the draft order)", () => {
+    expect(run({ A: 4, B: 0, C: 5 }).map((i) => i.leagueId)).toEqual(["C"]);
+  });
+  it("sorts after every other move in its league; none without jumps", () => {
+    const all = buildActionQueue({ ...INPUT, players: PICK_PLAYERS, pickups: { jumps: JUMPS, playoffOdds: {} } });
+    const alpha = all.filter((i) => i.leagueId === "A");
+    expect(alpha[alpha.length - 1].kind).toBe("pickup");
+    expect(buildActionQueue({ ...INPUT, players: PICK_PLAYERS }).some((i) => i.kind === "pickup")).toBe(false);
+  });
+});
 
 describe("buildActionQueue — lineup items", () => {
   it("lists a swap with its lock time, T badge and Starters landing", () => {

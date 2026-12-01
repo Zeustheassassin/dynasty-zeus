@@ -5,7 +5,13 @@
 //   - lineup kinds from each league's LeagueLineupStatus — the Lineup Coach run
 //     behind the League Overview dot, never a second calculation;
 //   - roster kinds from getRosterSlotSummary — Roster Overview's counts over
-//     Sleeper's raw player map (never the ESPN-overlaid one).
+//     Sleeper's raw player map (never the ESPN-overlaid one);
+//   - a pickup (stage 17 of the 2026-11-29 prediction-model plan): the best
+//     free agent the model sees breaking out in a league (Waiver Watch's
+//     list, lib/helpers/waiverWatch.ts leagueBreakouts), one per league, not
+//     in a league where the user's playoff odds are under
+//     PICKUP_MIN_PLAYOFF_ODDS (a tanking team wants fewer points: reverse
+//     Max PF sets the draft order in the user's leagues).
 // Pure: useAppState builds the list, the To-Do hub renders it. Done marks live
 // in localStorage (app/hooks/useTodoDone.ts); getActionState reads them.
 // getAttentionLeagues / getStepIndex drive stepping through the leagues with a
@@ -15,6 +21,8 @@ import { getRosterSlotSummary } from "./rosterSlots";
 import { LINEUP_DELTA_FLOOR, lineupSlotLabel as slotLabel } from "./lineup";
 import { getEarlyLockDay, isBeforeSundaySlate } from "./gameday";
 import { getSleeperLeagueOrder } from "./leagueOrder";
+import { getDropCandidates, leagueBreakouts } from "./waiverWatch";
+import { baseWeeksLabel, type ModelJump } from "../projections/modelJumps";
 import type {
   EarlyLockDay,
   LeagueLineupStatus,
@@ -24,7 +32,11 @@ import type {
   TeamGameState,
 } from "../types";
 
-export type ActionKind = "lineup" | "pivotRisk" | "emptySlot" | "overLimit" | "irStale" | "irEligible";
+export type ActionKind = "lineup" | "pivotRisk" | "emptySlot" | "overLimit" | "irStale" | "irEligible" | "pickup";
+
+/** A pickup item only where the user's playoff odds are at least this (%), or never simulated (the user's D8: under
+ *  5% any week is a tank lane). */
+export const PICKUP_MIN_PLAYOFF_ODDS = 5;
 
 /** The League Hub tab "Open in app" lands on. */
 export type ActionAppTab = "STARTERS" | "ROSTERS";
@@ -76,12 +88,15 @@ export interface ActionQueueInput {
   /** This week's NFL scoreboard — a player whose game has kicked off is locked in Sleeper, so
    *  there's no "Move to IR" item for him until the week turns over. */
   scheduleByTeam?: Record<string, TeamGameState>;
+  /** The model's jumps this week (useModelJumps) and the user's playoff odds per league (0-100, null = never
+   *  simulated): the pickup items. Absent / null outside the season or before the jumps load. */
+  pickups?: { jumps: ReadonlyMap<string, ModelJump>; playoffOdds: Record<string, number | null> } | null;
 }
 
 export const LINEUP_KINDS: readonly ActionKind[] = ["lineup", "pivotRisk", "emptySlot"];
 
 const KIND_ORDER: Record<ActionKind, number> = {
-  lineup: 0, pivotRisk: 1, emptySlot: 2, overLimit: 3, irStale: 4, irEligible: 5,
+  lineup: 0, pivotRisk: 1, emptySlot: 2, overLimit: 3, irStale: 4, irEligible: 5, pickup: 6,
 };
 
 /** A league in Sleeper — opens the league on the web and in the phone app (user-verified 10/14).
@@ -253,6 +268,27 @@ export function buildActionQueue(input: ActionQueueInput): ActionItem[] {
         title: `Move ${name(id)} to IR`,
         detail: `${statusOf(players, id) || "IR-eligible"} · ${plural(openIr, "open IR slot")}`,
       });
+    }
+
+    // ── Pickup: the best free agent the model sees breaking out here ──────────
+    const pick = input.pickups;
+    const odds = pick?.playoffOdds[leagueId];
+    if (pick && (odds == null || odds >= PICKUP_MIN_PLAYOFF_ODDS)) {
+      const rostered = new Set<string>();
+      for (const r of entry.rosters) for (const pid of [...(r.players ?? []), ...(r.reserve ?? []), ...(r.taxi ?? [])]) rostered.add(pid);
+      const best = leagueBreakouts(pick.jumps, rostered, players)[0];
+      if (best) {
+        const drop = getDropCandidates(league, myRoster, players)[0];
+        const { jump } = best;
+        items.push({
+          ...rosterBase,
+          key: `pickup:${leagueId}:${best.playerId}`,
+          kind: "pickup",
+          playerIds: [best.playerId],
+          title: `Add ${name(best.playerId)}`,
+          detail: `Breaking out: the model's line ${jump.from.toFixed(1)} → ${jump.to.toFixed(1)} a game since ${baseWeeksLabel(jump.baseWeeks)} · free agent here${drop ? ` · your lowest: ${name(drop.playerId)}` : ""}`,
+        });
+      }
     }
   }
   return items.sort(compareActionItems);

@@ -77,6 +77,7 @@ const KIND_TAG: Record<ActionKind, { label: string; cls: string }> = {
   overLimit: { label: "Roster", cls: STATUS_CLASSES.critical },
   irStale: { label: "IR", cls: STATUS_CLASSES.critical },
   irEligible: { label: "IR", cls: STATUS_CLASSES.serious },
+  pickup: { label: "Pickup", cls: STATUS_CLASSES.good },
 };
 
 const DAY_LETTER = { Wed: "W", Thu: "T", Fri: "F", Sat: "S" } as const;
@@ -290,6 +291,7 @@ function TodoHub({
 
       {waiverWatch ? (
         <WaiverWatchTab
+          isInSeason={isInSeason}
           user={user}
           leagues={leagues}
           players={players}

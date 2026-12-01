@@ -12,6 +12,11 @@ import { MultiPointSparkline } from "../charts/MultiPointSparkline";
 import { CHART_CATEGORICAL } from "../../lib/chartTheme";
 import { CartesianGrid } from "recharts";
 import { Card } from "../ui/Card";
+import { DEFAULT_SCORING } from "../../lib/helpers/scoring";
+import { getCurrentNflWeek } from "../../lib/helpers/season";
+import { useModelOutlook } from "../../hooks/useOutlook";
+import { hubSeason } from "../../lib/projections/hubRows";
+import { modelLineupSlots, teamNextSeason, teamRestOfSeason, type TeamOutlook } from "../../lib/projections/teamOutlook";
 
 /** Per-team "then vs. now" dynasty value, built from the daily
  *  player_value_history cron (migration 047) rather than the single-row
@@ -159,8 +164,8 @@ function TeamValueSparklineTable({
   );
 }
 
-type PrSortKey = "dynTotal" | "redTotal" | "qbTotal" | "rbTotal" | "wrTotal" | "teTotal";
-type PrColKey = "dyn" | "red" | "QB" | "RB" | "WR" | "TE";
+type PrSortKey = "dynTotal" | "redTotal" | "qbTotal" | "rbTotal" | "wrTotal" | "teTotal" | "rosTotal" | "playoffTotal";
+type PrColKey = "dyn" | "red" | "QB" | "RB" | "WR" | "TE" | "ros" | "po";
 
 function SortTh({ col, label, prSortKey, prSortAsc, setPrSortKey, setPrSortAsc }: {
   col: PrSortKey;
@@ -181,12 +186,13 @@ function SortTh({ col, label, prSortKey, prSortAsc, setPrSortKey, setPrSortAsc }
   );
 }
 
-function RankPill({ r, rosterId, col, teamCount, setPrPopup }: {
+function RankPill({ r, rosterId, col, teamCount, setPrPopup, title }: {
   r: number;
   rosterId: number;
   col: PrColKey;
   teamCount: number;
   setPrPopup: (popup: { rosterId: number; col: PrColKey } | null) => void;
+  title?: string;
 }) {
   const top3rd = Math.ceil(teamCount / 3);
   // Math.max(1, ...) guarantees the bottom bucket has at least one team even
@@ -203,6 +209,7 @@ function RankPill({ r, rosterId, col, teamCount, setPrPopup }: {
   return (
     <button
       onClick={() => setPrPopup({ rosterId, col })}
+      title={title}
       className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full border transition hover:opacity-80 cursor-pointer ${color}`}
     >
       {ordinal(r)}
@@ -225,6 +232,8 @@ interface PowerRankingsTabProps {
   ignoredOwnerIds: string[];
   toggleIgnoredOwner: (ownerId: string) => void;
   setPlayerProfileId: (id: string | null) => void;
+  /** Sleeper's NFL state: in the regular season the model columns are the rest of the season, otherwise next season. */
+  nflState?: { season_type?: string | null; week?: number | null } | null;
 }
 
 function PowerRankingsTab({
@@ -242,6 +251,7 @@ function PowerRankingsTab({
   ignoredOwnerIds,
   toggleIgnoredOwner,
   setPlayerProfileId,
+  nflState = null,
 }: PowerRankingsTabProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
@@ -256,6 +266,21 @@ function PowerRankingsTab({
     [rosters]
   );
   const { historyByPlayer } = usePlayerValueHistory(allRosterPlayerIds);
+
+  // Stage 17 (prediction model): each team's best lineup on the model's lines, the rest of the season (and its
+  // fantasy-playoff weeks) in season, next season otherwise (lib/projections/teamOutlook.ts).
+  const nflWeek = getCurrentNflWeek(nflState);
+  const outlook = useModelOutlook(hubSeason(), nflWeek > 0, true);
+  const teamModel = useMemo((): { horizon: "ros" | "next"; teams: Map<number, TeamOutlook> } | null => {
+    if (!selectedLeague || outlook.status !== "ready") return null;
+    const slots = modelLineupSlots(selectedLeague.roster_positions);
+    if (slots.length === 0) return null;
+    const map = new Map(rosters.map((r) => [r.roster_id, r.players ?? []]));
+    const scoring = selectedLeague.scoring_settings ?? DEFAULT_SCORING;
+    if (nflWeek > 0 && outlook.ros.some((r) => r.weeks.length > 0)) return { horizon: "ros", teams: teamRestOfSeason(map, outlook.ros, scoring, slots) };
+    if (outlook.next.length > 0) return { horizon: "next", teams: teamNextSeason(map, outlook.next, scoring, slots) };
+    return null;
+  }, [selectedLeague, outlook, rosters, nflWeek]);
 
   if (!selectedLeague || !rosters.length) return (
     <p className="text-sm text-slate-500">Select a league from Rosters &amp; Rules first to view Power Rankings.</p>
@@ -303,13 +328,17 @@ function PowerRankingsTab({
     const wrTotal  = playerList.filter((p) => p.position === "WR").reduce((s: number, p) => s + p.dynVal, 0);
     const teTotal  = playerList.filter((p) => p.position === "TE").reduce((s: number, p) => s + p.dynVal, 0);
 
-    return { roster_id: r.roster_id, ownerId, ownerName, playerList, pickVal, dynTotal, redTotal, qbTotal, rbTotal, wrTotal, teTotal };
+    const model = teamModel?.teams.get(r.roster_id);
+    const rosTotal = model?.total ?? 0;
+    const playoffTotal = model?.playoff ?? 0;
+
+    return { roster_id: r.roster_id, ownerId, ownerName, playerList, pickVal, dynTotal, redTotal, qbTotal, rbTotal, wrTotal, teTotal, rosTotal, playoffTotal };
   });
 
   const prRosterToName: Record<number, string> = {};
   rosters.forEach((r) => { prRosterToName[Number(r.roster_id)] = users[r.owner_id] || `Team ${r.roster_id}`; });
 
-  const rankMap = (key: "dynTotal"|"redTotal"|"qbTotal"|"rbTotal"|"wrTotal"|"teTotal") => {
+  const rankMap = (key: PrSortKey) => {
     const sorted = [...prRows].sort((a, b) => b[key] - a[key]);
     return Object.fromEntries(sorted.map((row, i) => [row.roster_id, i + 1]));
   };
@@ -320,6 +349,10 @@ function PowerRankingsTab({
   const rbRanks  = rankMap("rbTotal");
   const wrRanks  = rankMap("wrTotal");
   const teRanks  = rankMap("teTotal");
+  const rosRanks = rankMap("rosTotal");
+  const poRanks  = rankMap("playoffTotal");
+  const modelLabel = teamModel?.horizon === "next" ? "Next Yr" : "ROS";
+  const pts = (v: number) => `${Math.round(v).toLocaleString()} pts`;
 
   const n = prRows.length;
   const myRosterId = rosters.find((r) => r.owner_id === user?.user_id)?.roster_id;
@@ -335,7 +368,11 @@ function PowerRankingsTab({
     if (popRow) {
       const col = prPopup.col;
       let popPlayers: PRPlayer[] = [];
-      if (col === "dyn" || col === "red") {
+      const team = teamModel?.teams.get(popRow.roster_id);
+      const modelPts = (p: PRPlayer) => (col === "po" ? team?.byPlayerPlayoff.get(p.player_id) : team?.byPlayer.get(p.player_id)) ?? 0;
+      if (col === "ros" || col === "po") {
+        popPlayers = popRow.playerList.filter((p) => modelPts(p) > 0).sort((a, b) => modelPts(b) - modelPts(a));
+      } else if (col === "dyn" || col === "red") {
         popPlayers = [...popRow.playerList].sort((a, b) =>
           col === "dyn" ? b.dynVal - a.dynVal : b.redVal - a.redVal
         );
@@ -343,7 +380,9 @@ function PowerRankingsTab({
         popPlayers = popRow.playerList.filter((p) => p.position === col)
           .sort((a, b) => b.dynVal - a.dynVal);
       }
-      const colLabel = col === "dyn" ? "Dynasty" : col === "red" ? "Redraft" : col;
+      const colLabel = col === "dyn" ? "Dynasty" : col === "red" ? "Redraft"
+        : col === "ros" ? (teamModel?.horizon === "next" ? "Next season (model)" : "Rest of season (model)")
+        : col === "po" ? "Playoff weeks (model)" : col;
       popupContent = (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50" onClick={() => setPrPopup(null)}>
           <Card role="dialog" aria-modal="true" aria-labelledby="pr-popup-title" tabIndex={-1} onKeyDown={(e) => { if (e.key === 'Escape') setPrPopup(null); }} padding="lg" className="w-80 max-h-[80vh] overflow-y-auto shadow-2xl" onClick={e => e.stopPropagation()}>
@@ -362,7 +401,7 @@ function PowerRankingsTab({
                     <span className="text-[10px] text-slate-500 shrink-0">{p.position}</span>
                   </div>
                   <span className="text-xs text-slate-400 font-mono shrink-0 ml-2">
-                    {col === "red" ? (p.redVal || 0).toLocaleString() : (p.dynVal || 0).toLocaleString()}
+                    {col === "ros" || col === "po" ? modelPts(p).toFixed(1) : col === "red" ? (p.redVal || 0).toLocaleString() : (p.dynVal || 0).toLocaleString()}
                   </span>
                 </div>
               ))}
@@ -413,6 +452,9 @@ function PowerRankingsTab({
           {prMode === "full" && "Dynasty rank includes picks."}
           {prMode === "starters" && "Showing projected optimal starting lineup based on dynasty values."}
           {prMode === "bench" && "Showing projected bench (players outside the optimal starting lineup)."}
+          {teamModel && (teamModel.horizon === "ros"
+            ? " ROS and Playoffs: the best lineup each week still ahead on the projection model's lines (chance to play included; Playoffs = weeks 15–17), in every mode."
+            : " Next Yr: the best lineup on the projection model's next-season lines, a week × 17.")}
           {" "}Click any pill to see that team&apos;s roster. Click column headers to sort.
         </p>
         {Object.values(historyByPlayer).some((h) => h.length >= 2) ? (
@@ -435,6 +477,8 @@ function PowerRankingsTab({
                 <SortTh col="rbTotal" label="RB" prSortKey={prSortKey} prSortAsc={prSortAsc} setPrSortKey={setPrSortKey} setPrSortAsc={setPrSortAsc} />
                 <SortTh col="wrTotal" label="WR" prSortKey={prSortKey} prSortAsc={prSortAsc} setPrSortKey={setPrSortKey} setPrSortAsc={setPrSortAsc} />
                 <SortTh col="teTotal" label="TE" prSortKey={prSortKey} prSortAsc={prSortAsc} setPrSortKey={setPrSortKey} setPrSortAsc={setPrSortAsc} />
+                {teamModel && <SortTh col="rosTotal" label={modelLabel} prSortKey={prSortKey} prSortAsc={prSortAsc} setPrSortKey={setPrSortKey} setPrSortAsc={setPrSortAsc} />}
+                {teamModel?.horizon === "ros" && <SortTh col="playoffTotal" label="Playoffs" prSortKey={prSortKey} prSortAsc={prSortAsc} setPrSortKey={setPrSortKey} setPrSortAsc={setPrSortAsc} />}
                 {prMode === "full" && <th className="text-center pb-2 px-2 text-slate-600">Picks</th>}
               </tr>
             </thead>
@@ -465,7 +509,17 @@ function PowerRankingsTab({
                     <td className="text-center px-2 py-2.5"><RankPill r={qbRanks[row.roster_id]} rosterId={row.roster_id} col="QB" teamCount={n} setPrPopup={setPrPopup} /></td>
                     <td className="text-center px-2 py-2.5"><RankPill r={rbRanks[row.roster_id]} rosterId={row.roster_id} col="RB" teamCount={n} setPrPopup={setPrPopup} /></td>
                     <td className="text-center px-2 py-2.5"><RankPill r={wrRanks[row.roster_id]} rosterId={row.roster_id} col="WR" teamCount={n} setPrPopup={setPrPopup} /></td>
-                    <td className={`text-center px-2 py-2.5 ${prMode !== "full" ? "rounded-r-xl" : ""}`}><RankPill r={teRanks[row.roster_id]} rosterId={row.roster_id} col="TE" teamCount={n} setPrPopup={setPrPopup} /></td>
+                    <td className={`text-center px-2 py-2.5 ${prMode !== "full" && !teamModel ? "rounded-r-xl" : ""}`}><RankPill r={teRanks[row.roster_id]} rosterId={row.roster_id} col="TE" teamCount={n} setPrPopup={setPrPopup} /></td>
+                    {teamModel && (
+                      <td className={`text-center px-2 py-2.5 ${prMode !== "full" && teamModel.horizon === "next" ? "rounded-r-xl" : ""}`}>
+                        <RankPill r={rosRanks[row.roster_id]} rosterId={row.roster_id} col="ros" teamCount={n} setPrPopup={setPrPopup} title={pts(row.rosTotal)} />
+                      </td>
+                    )}
+                    {teamModel?.horizon === "ros" && (
+                      <td className={`text-center px-2 py-2.5 ${prMode !== "full" ? "rounded-r-xl" : ""}`}>
+                        <RankPill r={poRanks[row.roster_id]} rosterId={row.roster_id} col="po" teamCount={n} setPrPopup={setPrPopup} title={pts(row.playoffTotal)} />
+                      </td>
+                    )}
                     {prMode === "full" && <td className="text-center px-2 py-2.5 rounded-r-xl text-xs text-slate-400 font-mono">{row.pickVal > 0 ? row.pickVal.toLocaleString() : <span className="text-slate-700">—</span>}</td>}
                   </tr>
                 );

@@ -8,15 +8,24 @@
 //   - who's rostered from the League Overview rosters;
 //   - current values from players[id].value — the same raw FantasyCalc 2QB
 //     number Roster Overview reads, so 1QB leagues read QBs high.
+// Stage 17 of the 2026-11-29 prediction-model plan (the user's M8: "value
+// first + breakout combo"): the value risers stay first; a riser the model
+// also sees breaking out (lib/projections/modelJumps.ts: his weekly line up
+// 3+ points and 30% in a few weeks) gets a Breakout badge, and up to
+// WAIVER_BREAKOUT_COUNT more free agents the model sees breaking out are
+// listed under them (biggest line first), whatever their value did.
 // Pure: the Waiver Watch tab builds and renders it.
 // ============================================================
 import { isReserveEligible } from "../../components/AlertsPage/alertsPageHelpers";
 import { getRosterSlotSummary } from "./rosterSlots";
 import { getSleeperLeagueOrder } from "./leagueOrder";
 import type { LeagueOverviewEntry, SleeperLeague, SleeperPlayer, SleeperRoster } from "../types";
+import type { ModelJump } from "../projections/modelJumps";
 
 /** Rising free agents and drop candidates shown per league. */
 export const WAIVER_WATCH_COUNT = 2;
+/** Free agents the model sees breaking out, listed beside the value risers. */
+export const WAIVER_BREAKOUT_COUNT = 2;
 /** How far back the rise is measured — the base snapshot is the newest one at least this many
  *  days older than the latest. */
 export const WAIVER_RISE_DAYS = 7;
@@ -115,12 +124,23 @@ export interface WaiverRiser extends ValueRiser {
   value: number;
   /** Worth more than the user's lowest-value player in this league. */
   beatsLowest: boolean;
+  /** The model sees him breaking out (an up jump), else null. */
+  breakout: ModelJump | null;
+}
+
+/** A free agent the model sees breaking out (not already a value riser). */
+export interface WaiverBreakout {
+  playerId: string;
+  jump: ModelJump;
+  /** players[id].value (0 = not on FantasyCalc's list). */
+  value: number;
 }
 
 export interface WaiverWatchRow {
   league: SleeperLeague;
   risers: WaiverRiser[];
   lowest: DropCandidate[];
+  breakouts: WaiverBreakout[];
   /** Best rising free agent's value less the lowest player's, when positive — how much of an
    *  upgrade the pickup is. Null when no riser beats the lowest. */
   upgrade: number | null;
@@ -133,12 +153,29 @@ export interface WaiverWatchInput {
   players: Record<string, SleeperPlayer>;
   /** computeValueRisers' list, biggest gain first. */
   risers: ValueRiser[];
+  /** The model's jumps this week by Sleeper id (useModelJumps); null outside the season or before they load. */
+  jumps?: ReadonlyMap<string, ModelJump> | null;
+}
+
+/** The free agents the model sees breaking out in a league: up jumps, nobody in the league rosters, biggest line
+ *  first (then biggest rise). */
+export function leagueBreakouts(
+  jumps: ReadonlyMap<string, ModelJump> | null | undefined, rostered: ReadonlySet<string>, players: Record<string, SleeperPlayer>,
+  skip: ReadonlySet<string> = new Set()
+): WaiverBreakout[] {
+  if (!jumps) return [];
+  const out: WaiverBreakout[] = [];
+  for (const jump of jumps.values()) {
+    if (jump.direction !== "up" || rostered.has(jump.sleeperId) || skip.has(jump.sleeperId) || !players[jump.sleeperId]) continue;
+    out.push({ playerId: jump.sleeperId, jump, value: players[jump.sleeperId].value ?? 0 });
+  }
+  return out.sort((a, b) => b.jump.to - a.jump.to || b.jump.delta - a.jump.delta || a.playerId.localeCompare(b.playerId));
 }
 
 /** One row per league the user has a roster in, in the user's Sleeper order (the user's call,
  *  10/14; leagues with an upgrade are highlighted in place rather than moved up). */
 export function buildWaiverWatch(input: WaiverWatchInput): WaiverWatchRow[] {
-  const { leagues, leagueOverviewData, userId, players, risers } = input;
+  const { leagues, leagueOverviewData, userId, players, risers, jumps } = input;
   const rows: WaiverWatchRow[] = [];
   for (const league of leagues) {
     const entry = leagueOverviewData[league.league_id];
@@ -158,13 +195,16 @@ export function buildWaiverWatch(input: WaiverWatchInput): WaiverWatchRow[] {
       // Rostered anywhere in the league (actives, IR or taxi), or not in Sleeper's map to show.
       if (rostered.has(riser.playerId) || !players[riser.playerId]) continue;
       const value = players[riser.playerId].value ?? riser.to;
-      leagueRisers.push({ ...riser, value, beatsLowest: floor != null && value > floor });
+      const jump = jumps?.get(riser.playerId);
+      leagueRisers.push({ ...riser, value, beatsLowest: floor != null && value > floor, breakout: jump?.direction === "up" ? jump : null });
     }
+    const breakouts = leagueBreakouts(jumps, rostered, players, new Set(leagueRisers.map((r) => r.playerId))).slice(0, WAIVER_BREAKOUT_COUNT);
     const best = leagueRisers.filter((r) => r.beatsLowest).reduce((max, r) => Math.max(max, r.value), -Infinity);
     rows.push({
       league,
       risers: leagueRisers,
       lowest,
+      breakouts,
       upgrade: floor != null && best > floor ? best - floor : null,
     });
   }

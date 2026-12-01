@@ -345,7 +345,8 @@ export interface FcTrendEntry {
 
 // ── Alert / watchlist shapes ─────────────────────────────────
 
-export type AlertsCenterCategory = "market" | "status" | "league" | "watchlist";
+/** "model": a jump in the projection model's weekly line (stage 17 of the prediction-model plan). */
+export type AlertsCenterCategory = "market" | "status" | "league" | "watchlist" | "model";
 export type AlertsCenterSource = "internal" | "watchlist" | "external";
 export type AlertsCenterSeverity = "high" | "medium" | "low";
 

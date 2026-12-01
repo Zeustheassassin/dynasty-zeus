@@ -2,8 +2,11 @@
 import { useMemo } from "react";
 import type { LeagueOverviewEntry, SleeperLeague, SleeperPlayer, SleeperUser } from "../../lib/types";
 import type { ActionAppTab } from "../../lib/helpers/actionQueue";
-import { buildWaiverWatch, type DropCandidate, type WaiverRiser } from "../../lib/helpers/waiverWatch";
+import { buildWaiverWatch, type DropCandidate, type WaiverBreakout, type WaiverRiser } from "../../lib/helpers/waiverWatch";
 import { useWeeklyValueRisers } from "../../hooks/useWeeklyValueRisers";
+import { useModelJumps } from "../../hooks/useModelJumps";
+import { hubSeason } from "../../lib/projections/hubRows";
+import { baseWeeksLabel, type ModelJump } from "../../lib/projections/modelJumps";
 import { POS_COLOR, STATUS_CLASSES } from "../../lib/uiTheme";
 import Button from "../ui/Button";
 import EmptyState from "../ui/EmptyState";
@@ -15,7 +18,9 @@ import SleeperLink from "./SleeperLink";
 // value rose most this week beside the user's two lowest-value players
 // (lib/helpers/waiverWatch.ts), in the user's Sleeper league order. A pickup
 // worth more than the lowest player is highlighted, and each league shows the
-// user's playoff odds. Read-only — no Done marks.
+// user's playoff odds. Read-only — no Done marks. Stage 17 (prediction
+// model): a Breakout badge on a riser the model sees breaking out, and up to
+// two more free agents it sees breaking out (useModelJumps), in season.
 // ============================================================
 
 interface WaiverWatchTabProps {
@@ -26,7 +31,20 @@ interface WaiverWatchTabProps {
   /** The user's playoff odds per league (null = never simulated). */
   playoffOdds: Record<string, number | null>;
   overviewLoaded: boolean;
+  /** A regular-season week is under way or ahead: the model's breakouts are read. */
+  isInSeason: boolean;
   onOpenInApp: (leagueId: string, tab: ActionAppTab) => void;
+}
+
+const jumpTitle = (jump: ModelJump) =>
+  `The model's line for him: ${jump.from.toFixed(1)} a game over ${baseWeeksLabel(jump.baseWeeks)} → ${jump.to.toFixed(1)} for week ${jump.week} (default scoring, given he plays)`;
+
+function BreakoutBadge({ jump }: { jump: ModelJump }) {
+  return (
+    <span className={`shrink-0 text-[10px] font-semibold border rounded px-1.5 py-px ${STATUS_CLASSES.good}`} title={jumpTitle(jump)}>
+      Breakout
+    </span>
+  );
 }
 
 const shortDate = (iso: string) =>
@@ -48,7 +66,10 @@ function RiserRow({ riser, player, lowestName }: { riser: WaiverRiser; player: S
   return (
     <li className={`flex items-center gap-2 rounded-lg px-2 py-1.5 ${riser.beatsLowest ? "border border-emerald-800/80 bg-emerald-950/30" : ""}`}>
       <div className="min-w-0 flex-1 space-y-0.5">
-        <PlayerLabel player={player} id={riser.playerId} />
+        <span className="flex min-w-0 items-center gap-1.5">
+          <PlayerLabel player={player} id={riser.playerId} />
+          {riser.breakout && <BreakoutBadge jump={riser.breakout} />}
+        </span>
         {riser.beatsLowest && lowestName && (
           <div className="text-[11px] font-semibold text-emerald-300">Worth more than {lowestName}</div>
         )}
@@ -57,6 +78,26 @@ function RiserRow({ riser, player, lowestName }: { riser: WaiverRiser; player: S
         <div className="font-mono text-xs text-slate-200">{riser.value.toLocaleString()}</div>
         <div className="font-mono text-[11px] font-semibold text-emerald-400" title={`${riser.from.toLocaleString()} → ${riser.to.toLocaleString()}`}>
           +{riser.gain.toLocaleString()}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function BreakoutRow({ breakout, player }: { breakout: WaiverBreakout; player: SleeperPlayer | undefined }) {
+  const { jump } = breakout;
+  return (
+    <li className="flex items-center gap-2 rounded-lg px-2 py-1.5">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <PlayerLabel player={player} id={breakout.playerId} />
+        <BreakoutBadge jump={jump} />
+      </div>
+      <div className="shrink-0 text-right">
+        <div className="font-mono text-xs text-slate-200" title={breakout.value > 0 ? undefined : "Not on FantasyCalc's list"}>
+          {breakout.value > 0 ? breakout.value.toLocaleString() : "—"}
+        </div>
+        <div className="font-mono text-[11px] font-semibold text-emerald-400" title={jumpTitle(jump)}>
+          {jump.from.toFixed(1)} → {jump.to.toFixed(1)}
         </div>
       </div>
     </li>
@@ -88,15 +129,17 @@ function LowestRow({ candidate, player }: { candidate: DropCandidate; player: Sl
 }
 
 export default function WaiverWatchTab({
-  user, leagues, players, leagueOverviewData, playoffOdds, overviewLoaded, onOpenInApp,
+  user, leagues, players, leagueOverviewData, playoffOdds, overviewLoaded, isInSeason, onOpenInApp,
 }: WaiverWatchTabProps) {
   const { data, error, loading, retry } = useWeeklyValueRisers(true);
+  const jumps = useModelJumps(hubSeason(), isInSeason);
+  const jumpsById = jumps.data?.byId ?? null;
 
   const rows = useMemo(
     () => (overviewLoaded
-      ? buildWaiverWatch({ leagues, leagueOverviewData, userId: user.user_id, players, risers: data?.risers ?? [] })
+      ? buildWaiverWatch({ leagues, leagueOverviewData, userId: user.user_id, players, risers: data?.risers ?? [], jumps: jumpsById })
       : []),
-    [overviewLoaded, leagues, leagueOverviewData, user.user_id, players, data]
+    [overviewLoaded, leagues, leagueOverviewData, user.user_id, players, data, jumpsById]
   );
   const upgrades = rows.filter((r) => r.upgrade != null).length;
   const nameOf = (id: string) => players[id]?.full_name ?? id;
@@ -116,6 +159,9 @@ export default function WaiverWatchTab({
         <p className="text-[11px] text-slate-500">
           {data
             ? `Rising: biggest FantasyCalc value gain ${shortDate(data.baseDate)} → ${shortDate(data.latestDate)} among players no one in the league rosters. `
+            : ""}
+          {jumps.data
+            ? `Breakout: the model's weekly line for him rose 3+ points and 30% from ${baseWeeksLabel(jumps.data.jumps[0]?.baseWeeks ?? [])} to week ${jumps.data.week} (default scoring). `
             : ""}
           Your lowest leaves out taxi, K/DEF and IR — IR players count when you have more IR-eligible players than IR slots.
           Values are FantasyCalc superflex, so QBs read high in 1QB leagues.
@@ -173,6 +219,14 @@ export default function WaiverWatchTab({
                         <RiserRow key={riser.playerId} riser={riser} player={players[riser.playerId]} lowestName={lowestName} />
                       ))}
                     </ul>
+                  )}
+                  {row.breakouts.length > 0 && (
+                    <>
+                      <h4 className="px-2 pb-1 pt-2 text-[10px] uppercase tracking-wide text-slate-500">Breaking out (model)</h4>
+                      <ul className="space-y-1">
+                        {row.breakouts.map((b) => <BreakoutRow key={b.playerId} breakout={b} player={players[b.playerId]} />)}
+                      </ul>
+                    </>
                   )}
                 </div>
                 <div className="px-1.5 py-2">

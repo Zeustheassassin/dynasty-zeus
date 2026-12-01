@@ -344,6 +344,26 @@ export interface NextSeasonSummary {
   basePpg: number;
 }
 
+// ── The saved rows as read from projection_outlook_rows ──────
+
+export interface OutlookDbRow {
+  gsis_id: string; sleeper_id: string | null; name: string | null; position: string; team: string | null;
+  data: Record<string, unknown>;
+}
+
+const whoFromDb = (r: OutlookDbRow) => ({ gsis: r.gsis_id, sleeperId: r.sleeper_id, name: r.name, pos: r.position as ModelPosition, team: r.team });
+
+export const rosRowFromDb = (r: OutlookDbRow): RosRow => ({
+  ...whoFromDb(r), weeks: (r.data.weeks as OutlookWeek[] | undefined) ?? [], played: (r.data.played as OutlookPlayed | null | undefined) ?? null,
+});
+
+export const nextRowFromDb = (r: OutlookDbRow): NextSeasonRow => ({
+  ...whoFromDb(r), age: (r.data.age as number | null | undefined) ?? null, games: Number(r.data.games) || 0, st: (r.data.st as Record<string, number> | undefined) ?? {},
+  base: (r.data.base as Record<string, number> | undefined) ?? {}, baseGames: Number(r.data.baseGames) || 0, why: (r.data.why as string[] | undefined) ?? [],
+  ...(typeof r.data.status === "string" ? { status: r.data.status as RosterStatus, from: (r.data.from as string | null | undefined) ?? null } : {}),
+  ...(r.data.rookie && typeof r.data.rookie === "object" ? { rookie: r.data.rookie as RookieInfo } : {}),
+});
+
 export function nextSeasonSummary(row: NextSeasonRow, scoring: Record<string, number>): NextSeasonSummary {
   const ppg = computeLeagueFpts(row.st, scoring, row.pos);
   return { ppg, games: row.games, total: ppg * row.games, basePpg: computeLeagueFpts(row.base, scoring, row.pos) };
