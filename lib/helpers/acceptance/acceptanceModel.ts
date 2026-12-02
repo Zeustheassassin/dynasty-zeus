@@ -66,7 +66,7 @@ const ASK_SCALE = 2500;
 const REASON_FLOOR = 1.15;
 
 /** (Σ vᵏ)^(1/k), never under the best piece and never over the plain sum (valueEngine/packageValue.ts's rule). */
-function packageAt(values: readonly number[], k: number): number {
+export function packageAt(values: readonly number[], k: number): number {
   let total = 0, best = 0, sum = 0, count = 0;
   for (const v of values) {
     if (!(v > 0)) continue;
@@ -80,19 +80,41 @@ function packageAt(values: readonly number[], k: number): number {
 
 const top = (pieces: readonly AcceptPiece[]): number => pieces.reduce((m, p) => Math.max(m, p.value || 0), 0);
 
-export function acceptFeatures(f: AcceptFacts, k: number = model.k): AcceptVector {
-  const gets = packageAt(f.gets.map((p) => p.value), k), gives = packageAt(f.gives.map((p) => p.value), k);
-  const qbsIn = f.gets.filter((p) => !p.pick && p.position === "QB").length;
-  const qbsOut = f.gives.filter((p) => !p.pick && p.position === "QB").length;
+/** One side of an offer, added up once (the generator reads thousands of offers built from the same few sides). */
+export interface AcceptSide {
+  /** The package at the model's exponent (packageAt). */
+  pkg: number;
+  /** The best single piece's value. */
+  best: number;
+  count: number;
+  /** Every piece is a pick. */
+  allPicks: boolean;
+  qbs: number;
+}
+
+export function acceptSide(pieces: readonly AcceptPiece[], k: number = model.k): AcceptSide {
   return {
-    edge: Math.max(-EDGE_CAP, Math.min(EDGE_CAP, Math.log(Math.max(gets, 50) / Math.max(gives, 50)))),
-    best: top(f.gets) > top(f.gives) ? 1 : 0,
-    tierUp: f.gives.length < f.gets.length ? 1 : 0,
-    onlyPicks: f.gets.length > 0 && f.gets.every((p) => p.pick) ? 1 : 0,
-    ask: Math.log(Math.max(top(f.gives), ASK_FLOOR) / ASK_SCALE),
-    dealt: f.deals > 0 ? 1 : 0,
-    qbRoom: qbsIn > qbsOut && (f.capableQbs ?? 0) >= FULL_QB_ROOM ? 1 : 0,
+    pkg: packageAt(pieces.map((p) => p.value), k), best: top(pieces), count: pieces.length,
+    allPicks: pieces.length > 0 && pieces.every((p) => p.pick),
+    qbs: pieces.filter((p) => !p.pick && p.position === "QB").length,
   };
+}
+
+/** The model's inputs from the two sides as the deciding owner sees them. */
+export function featuresFromSides(gets: AcceptSide, gives: AcceptSide, deals: number, capableQbs: number | null): AcceptVector {
+  return {
+    edge: Math.max(-EDGE_CAP, Math.min(EDGE_CAP, Math.log(Math.max(gets.pkg, 50) / Math.max(gives.pkg, 50)))),
+    best: gets.best > gives.best ? 1 : 0,
+    tierUp: gives.count < gets.count ? 1 : 0,
+    onlyPicks: gets.allPicks ? 1 : 0,
+    ask: Math.log(Math.max(gives.best, ASK_FLOOR) / ASK_SCALE),
+    dealt: deals > 0 ? 1 : 0,
+    qbRoom: gets.qbs > gives.qbs && (capableQbs ?? 0) >= FULL_QB_ROOM ? 1 : 0,
+  };
+}
+
+export function acceptFeatures(f: AcceptFacts, k: number = model.k): AcceptVector {
+  return featuresFromSides(acceptSide(f.gets, k), acceptSide(f.gives, k), f.deals, f.capableQbs);
 }
 
 export interface AcceptModel {
@@ -154,6 +176,13 @@ function reasonText(feature: AcceptFeature, facts: AcceptFacts, x: AcceptVector,
     case "dealt": return x.dealt ? "He has made a trade with you before" : "No trade with you on record";
     case "qbRoom": return x.qbRoom ? `A QB going to a team that already holds ${facts.capableQbs ?? FULL_QB_ROOM} capable QBs` : "No QB added to a full room";
   }
+}
+
+/** The chance alone, from the model's inputs: no range and no reasons (the generator's first pass). */
+export function chanceOf(x: AcceptVector, m: AcceptModel = ACCEPT_MODEL): number {
+  let z = m.intercept;
+  for (const f of ACCEPT_FEATURES) z += (m.coef[f] ?? 0) * x[f];
+  return sigmoid(z);
 }
 
 /** The chance the other owner says yes. `m`: a fit other than the shipped one (the fit script's own). */

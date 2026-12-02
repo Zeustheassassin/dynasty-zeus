@@ -147,6 +147,8 @@ export interface SideRead {
   /** The change in expected lineup points a week. */
   lineup: LineupRead;
   before: LineupRead;
+  /** This season's change as the team counts it: a live team's fantasy-playoff weeks count PLAYOFF_WEIGHT times. */
+  now: number;
   /** The lineup changes × how much each season counts for this team, points a week. */
   weighted: number;
   /** Title odds this season, percent (a guide). Null when the league has no reading. */
@@ -198,6 +200,8 @@ export interface ValueEngine {
   k: number;
   /** The seasons the three lineup numbers are for. */
   seasons: [number, number, number];
+  /** The league's starting slots the lineups are filled in. */
+  slots: readonly string[];
   player: (id: string) => PlayerAsset | null;
   pick: (pick: DirectionPick) => PickAsset;
   team: (rosterId: number) => { lineup: LineupRead; direction: TeamDirection | null; players: readonly string[] } | null;
@@ -594,7 +598,7 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
       return {
         rosterId, direction, gives, gets,
         market: marketRead(gives.map((a) => a.market), gets.map((a) => a.market), model.packageK),
-        lineup: delta, before: base.lineup, weighted,
+        lineup: delta, before: base.lineup, now, weighted,
         title: before != null && afterTitle != null ? { before, after: afterTitle } : null,
         model: { gives: modelGives, gets: modelGets, edge: modelGets - modelGives, covered },
         rosterDelta, flags, senseless,
@@ -609,7 +613,7 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
 
   return {
     season, mode, source: usingModel ? "model" : "market", k: model.packageK,
-    seasons: [season, season + 1, season + 2],
+    seasons: [season, season + 1, season + 2], slots,
     player, pick, startChanceIn, readTrade, values,
     team: (rosterId) => {
       const base = baseOf(rosterId);

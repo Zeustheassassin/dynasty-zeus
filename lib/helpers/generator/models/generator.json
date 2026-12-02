@@ -1,0 +1,36 @@
+{
+  "fitted": "2026-12-01",
+  "note": "scripts/model/fit-generator.ts: the generator's cuts; maxBehind is read off this season's accepted offers, the rest are the user's answers and the plan's calls",
+  "minPiece": 300,
+  "minPackage": 1000,
+  "padShare": 0.2,
+  "maxBehind": 0.14,
+  "userBehind": {
+    "base": 0.05,
+    "perTitlePoint": 0.05,
+    "cap": 0.25
+  },
+  "minChanceShare": 0.5,
+  "topGainShare": 0.2,
+  "chancePower": 2,
+  "floorShare": 0.65,
+  "minGain": 150,
+  "minGainShare": 0.03,
+  "theirFloorShare": 0.03,
+  "lateVetRule": true,
+  "perPartner": 40,
+  "perAsk": 3,
+  "pairPool": {
+    "give": 16,
+    "ask": 14
+  },
+  "triplePool": 9,
+  "caps": {
+    "partner": 3,
+    "asked": 1,
+    "given": 3,
+    "sameAsk": 1
+  },
+  "limit": 12,
+  "pool": 60
+}

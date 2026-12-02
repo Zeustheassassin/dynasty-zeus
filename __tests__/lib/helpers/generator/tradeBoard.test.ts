@@ -1,0 +1,371 @@
+// The trade generator (Finder rework stage 24): what a trade is worth to a team by its Direction, and the board the
+// generator builds from a league's value engine: every cut, the caps, the order, and that it reads the same way twice.
+
+import { describe, it, expect } from "vitest";
+import { acceptChance, acceptFeatures, acceptSide, chanceOf, featuresFromSides, type AcceptPiece } from "@/lib/helpers/acceptance/acceptanceModel";
+import { appLeagueDirections, type AppDirectionInput } from "@/lib/helpers/direction/appDirections";
+import { applyLaneOverride, type TeamDirection } from "@/lib/helpers/direction/teamDirection";
+import {
+  buildTradeBoard, pieceKey, readOffer, startTradeBoard, tradeFingerprint, tradeFit, tradeLook, GENERATOR_MODEL,
+  type BoardInput, type GeneratorModel,
+} from "@/lib/helpers/generator/tradeBoard";
+import {
+  gainContext, otherProfile, ownProfile, sideGain, timeProfile, BUYER_WEIGHTS, FLOOR_SHARE, LATER_MASS, NEUTRAL_WEIGHTS, RESALE_SHARE, SELLER_WEIGHTS,
+} from "@/lib/helpers/generator/tradeGain";
+import { appValueEngine } from "@/lib/helpers/valueEngine/appEngine";
+import type { PickAsset, ValueEngine } from "@/lib/helpers/valueEngine/engine";
+
+type Pos = "QB" | "RB" | "WR" | "TE";
+const LEAGUE = { roster_positions: ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX", "SUPER_FLEX", "BN", "BN", "BN", "BN"], scoring_settings: { rec_yd: 0.1, rush_yd: 0.1, pass_yd: 0.04 } };
+const POSITIONS: Pos[] = ["QB", "QB", "QB", "RB", "RB", "RB", "WR", "WR", "WR", "WR", "TE", "TE"];
+
+/** Six teams of twelve; team t's players are worth `level[t]` × a per-slot base, tilted so rosters differ by position. */
+function league(level: number[]) {
+  const players: Record<string, { position: string; age: number; full_name: string; years_exp: number }> = {};
+  const dynasty: Record<string, number> = {}, redraft: Record<string, number> = {};
+  const rosters = level.map((lv, t) => {
+    const ids = POSITIONS.map((pos, n) => {
+      const id = `${pos}${t + 1}${String.fromCharCode(97 + n)}`;
+      // Odd teams are deep at receiver and thin at running back; even teams the other way round.
+      const tilt = pos === "WR" ? (t % 2 ? 1.35 : 0.7) : pos === "RB" ? (t % 2 ? 0.7 : 1.35) : 1;
+      players[id] = { position: pos, age: 23 + ((n * 3 + t) % 9), full_name: id, years_exp: 4 };
+      dynasty[id] = Math.round(lv * tilt * (6200 - 430 * n));
+      redraft[id] = Math.round(lv * tilt * (5000 - 380 * n) * (players[id].age >= 29 ? 1.25 : 0.9));
+      return id;
+    });
+    return { roster_id: t + 1, players: ids };
+  });
+  const picks = [2027, 2028].flatMap((season) => [1, 2].flatMap((round) => rosters.map((r) => ({ season, round, roster_id: r.roster_id, owner_id: r.roster_id }))));
+  const pickValues: Record<string, number> = {
+    "2027-1": 3200, "2027-1-early": 4300, "2027-1-mid": 3200, "2027-1-late": 2300, "2028-1": 2700,
+    "2027-2": 1300, "2027-2-early": 1700, "2027-2-mid": 1300, "2027-2-late": 1000, "2028-2": 1100,
+  };
+  return { players, dynasty, redraft, rosters, picks, pickValues };
+}
+
+const ODDS: Array<{ playoff: number; title: number }> = [
+  { playoff: 96, title: 40 }, { playoff: 88, title: 30 }, { playoff: 70, title: 18 }, { playoff: 40, title: 8 }, { playoff: 10, title: 3 }, { playoff: 2, title: 1 },
+];
+
+function build(level = [1.25, 1.15, 1.05, 0.95, 0.8, 0.65]) {
+  const L = league(level);
+  const inp: AppDirectionInput = {
+    league: LEAGUE, rosters: L.rosters, picks: L.picks, players: L.players as unknown as AppDirectionInput["players"], outlook: null, week: 10, season: 2026,
+    sim: { odds: new Map(L.rosters.map((r, i) => [r.roster_id, ODDS[i]])) },
+    dynastyValue: (id) => L.dynasty[id] ?? 0, redraftValues: L.redraft, pickValues: L.pickValues,
+  };
+  const directions = appLeagueDirections(inp)!;
+  const engine = appValueEngine({ ...inp, directions })!;
+  return { L, inp, directions, engine };
+}
+
+/** Loose enough that a small synthetic league fills a board; each test tightens the cut it is about. */
+const LOOSE: GeneratorModel = { ...GENERATOR_MODEL, minChanceShare: 0, topGainShare: 1, minGain: 1, minGainShare: 0, theirFloorShare: -9, lateVetRule: false };
+
+function boardInput(engine: ValueEngine, L: ReturnType<typeof league>, myRosterId: number, extra: Partial<BoardInput> = {}): BoardInput {
+  return { engine, myRosterId, rosters: L.rosters, picks: L.picks, owner: () => ({ deals: 0, capableQbs: 2 }), model: LOOSE, ...extra };
+}
+
+describe("how a team counts the seasons", () => {
+  it("reads the neutral team at the model's own rate, and only moves value between seasons for any other", () => {
+    const neutral = timeProfile(NEUTRAL_WEIGHTS, false);
+    expect(neutral.season).toEqual([1, 1, 1]);
+    expect(neutral.later).toBe(1);
+    for (const weights of [BUYER_WEIGHTS, SELLER_WEIGHTS, [70, 20, 10] as const]) {
+      const p = timeProfile(weights, false);
+      const total = NEUTRAL_WEIGHTS.reduce((s, w, i) => s + (w / 100) * p.season[i], 0) + LATER_MASS * p.later;
+      expect(total).toBeCloseTo(1 + LATER_MASS, 9);
+    }
+  });
+  it("has a seller count the last season and what comes after most, and a buyer this season most", () => {
+    const seller = timeProfile(SELLER_WEIGHTS, false), buyer = timeProfile(BUYER_WEIGHTS, false);
+    expect(seller.later).toBeGreaterThan(1);
+    expect(seller.season[0]).toBeLessThan(0.5);
+    expect(buyer.season[0]).toBeGreaterThan(1);
+    expect(buyer.later).toBeLessThan(1);
+    expect(seller.later).toBeGreaterThan(buyer.later * 1.5);
+  });
+  it("leans only as far as it is told", () => {
+    expect(timeProfile(SELLER_WEIGHTS, false, 0).season).toEqual([1, 1, 1]);
+    const half = timeProfile(SELLER_WEIGHTS, false, 0.5), full = timeProfile(SELLER_WEIGHTS, false);
+    expect(half.later).toBeGreaterThan(1);
+    expect(half.later).toBeLessThan(full.later);
+  });
+  it("reads the user's team by its Direction and another owner by how owners in his spot trade", () => {
+    const { directions } = build();
+    const top = directions.teams.get(1)!, bottom = directions.teams.get(6)!;
+    expect(top.likely).toBe("buyer");
+    expect(bottom.likely).toBe("seller");
+    expect(otherProfile(top).weights[0]).toBeCloseTo(0.5, 9);
+    expect(otherProfile(bottom).weights[2]).toBeCloseTo(0.6, 9);
+    expect(otherProfile(bottom).tank).toBe(bottom.tank || bottom.tanking);
+    expect(otherProfile(null).season).toEqual([1, 1, 1]);
+    // A Fringe team in the middle of the odds is read as neither: its lane (sell) is the user's rule, not its owner's.
+    const middle: TeamDirection = { ...directions.teams.get(4)!, likely: "either", tanking: false };
+    expect(otherProfile(middle).season).toEqual([1, 1, 1]);
+    const own = ownProfile(top);
+    expect(own.weights[0]).toBeCloseTo(top.weights[0] / 100, 9);
+    expect(ownProfile(applyLaneOverride(bottom, "push", null)).tank).toBe(false);
+  });
+});
+
+describe("what a trade is worth to a team", () => {
+  const { engine, L } = build();
+  const ctx = gainContext(engine);
+  const pickOf = (season: number, round: number, rosterId: number) => L.picks.find((p) => p.season === season && p.round === round && p.roster_id === rosterId)!;
+
+  it("adds up the lineup change, the value past the three seasons and half the market's package edge", () => {
+    const read = engine.readTrade({ a: { rosterId: 1, players: ["WR1g"], picks: [] }, b: { rosterId: 6, players: [], picks: [pickOf(2028, 1, 6)] } })!;
+    const g = sideGain(read.a, timeProfile(NEUTRAL_WEIGHTS, false), ctx);
+    expect(g.total).toBeCloseTo(g.lineup + g.later + g.resale + g.fit, 6);
+    expect(g.lineup).toBeCloseTo(g.seasons[0] + g.seasons[1] + g.seasons[2], 6);
+    expect(g.resale).toBeCloseTo(RESALE_SHARE * (read.a.market.gets - read.a.market.gives), 6);
+    expect(g.fit).toBe(0);
+    expect(sideGain(read.a, timeProfile(NEUTRAL_WEIGHTS, false), ctx, { dropCost: 200 }).total).toBeCloseTo(g.total - 200, 6);
+    expect(sideGain(read.a, timeProfile(NEUTRAL_WEIGHTS, false), ctx, { fit: 350 }).total).toBeCloseTo(g.total + 350, 6);
+  });
+  it("counts a player the best lineup leaves out at a share of what his seasons are worth, and a starter at nothing", () => {
+    const neutral = timeProfile(NEUTRAL_WEIGHTS, false);
+    const roster = engine.team(1)!.players;
+    // Team 1 has three quarterbacks for two spots (QB + Superflex): the third is spare, the first two aren't.
+    const withThird = ctx.spareOf(roster, neutral), withoutThird = ctx.spareOf(roster.filter((id) => id !== "QB1c"), neutral);
+    const third = engine.player("QB1c")!;
+    const spare = FLOOR_SHARE * (ctx.worthOf(third) - ctx.laterOf(third));
+    // (Within a tenth: in a season where he would out-score another flex player, that player is the spare one.)
+    expect(withThird - withoutThird).toBeGreaterThan(0.9 * spare);
+    expect(withThird - withoutThird).toBeLessThan(1.1 * spare);
+    // Take a starter away instead: the third steps into the lineup and stops being spare.
+    expect(ctx.spareOf(roster.filter((id) => id !== "QB1a"), neutral)).toBeLessThan(withThird - 0.9 * spare);
+    expect(ctx.spareOf(roster, neutral, 0)).toBe(0);
+    expect(ctx.spareOf([], neutral)).toBe(0);
+    // A seller counts the later seasons of a spare player for more than a buyer does.
+    expect(ctx.spareOf(roster, timeProfile(SELLER_WEIGHTS, false))).not.toBeCloseTo(ctx.spareOf(roster, timeProfile(BUYER_WEIGHTS, false)), 0);
+  });
+  it("gives the floor's part of a whole trade to each side, the players the trade never touches included", () => {
+    const neutral = timeProfile(NEUTRAL_WEIGHTS, false);
+    const third = engine.player("QB1c")!;
+    const spare = FLOOR_SHARE * (ctx.worthOf(third) - ctx.laterOf(third));
+    // Team 1 gives its spare quarterback for nothing: it loses what he counted for.
+    const gift = tradeFit(engine, ctx, { a: { rosterId: 1, players: ["QB1c"], picks: [] }, b: { rosterId: 6, players: [], picks: [] } }, neutral, neutral);
+    expect(gift.a).toBeLessThan(-0.9 * spare);
+    expect(gift.a).toBeGreaterThan(-1.1 * spare);
+    // It gives a starting quarterback instead: nothing spare leaves, but the third now starts, so the same is lost.
+    const starter = tradeFit(engine, ctx, { a: { rosterId: 1, players: ["QB1a"], picks: [] }, b: { rosterId: 6, players: [], picks: [] } }, neutral, neutral);
+    expect(starter.a).toBeLessThan(-0.9 * spare);
+    // Team 6 gets him: he starts there and pushes one of its own quarterbacks out of the lineup, who becomes spare.
+    expect(starter.b).toBeGreaterThan(0);
+    // A pick is never spare, and no floor means no part.
+    const pick = { a: { rosterId: 1, players: [], picks: [pickOf(2028, 1, 1)] }, b: { rosterId: 6, players: [], picks: [] } };
+    expect(tradeFit(engine, ctx, pick, neutral, neutral)).toEqual({ a: 0, b: 0 });
+    expect(tradeFit(engine, ctx, { a: { rosterId: 1, players: ["QB1c"], picks: [] }, b: { rosterId: 6, players: [], picks: [] } }, neutral, neutral, 0)).toEqual({ a: 0, b: 0 });
+  });
+  it("is worth more to a seller than to a buyer when a starter goes out for a future pick", () => {
+    const read = engine.readTrade({ a: { rosterId: 1, players: ["WR1g"], picks: [] }, b: { rosterId: 6, players: [], picks: [pickOf(2028, 1, 6)] } })!;
+    const seller = sideGain(read.a, timeProfile(SELLER_WEIGHTS, false), ctx).total;
+    const buyer = sideGain(read.a, timeProfile(BUYER_WEIGHTS, false), ctx).total;
+    expect(seller).toBeGreaterThan(buyer);
+    // And the other way round for the side that takes the starter and gives the pick.
+    expect(sideGain(read.b, timeProfile(BUYER_WEIGHTS, false), ctx).total).toBeGreaterThan(sideGain(read.b, timeProfile(SELLER_WEIGHTS, false), ctx).total);
+  });
+  it("counts this season's points against a tanking team", () => {
+    const read = engine.readTrade({ a: { rosterId: 1, players: ["QB1a"], picks: [] }, b: { rosterId: 6, players: ["TE6l"], picks: [] } })!;
+    expect(read.b.now).toBeGreaterThan(0);
+    const playing = sideGain(read.b, timeProfile(SELLER_WEIGHTS, false), ctx), tanking = sideGain(read.b, timeProfile(SELLER_WEIGHTS, true), ctx);
+    expect(playing.seasons[0]).toBeGreaterThan(0);
+    expect(tanking.seasons[0]).toBeCloseTo(-playing.seasons[0], 6);
+  });
+  it("reads a pick's value past the three seasons as its price less what it adds inside them, never under nothing", () => {
+    const near = engine.pick(pickOf(2027, 1, 6)), far = engine.pick(pickOf(2028, 1, 6));
+    for (const asset of [near, far] as PickAsset[]) {
+      expect(ctx.laterOf(asset)).toBeGreaterThanOrEqual(0);
+      expect(ctx.laterOf(asset)).toBeLessThanOrEqual(asset.market);
+    }
+    // A later class adds less inside the three seasons, so more of its price sits past them.
+    expect(ctx.laterOf(far) / far.market).toBeGreaterThan(ctx.laterOf(near) / near.market);
+  });
+  it("takes a player at the market's price when the model has no line, and moves it by the user's stance", () => {
+    const asset = engine.player("WR1g")!;
+    expect(asset.model).toBeNull();
+    expect(ctx.worthOf(asset)).toBe(asset.market);
+    const shifted = gainContext(engine, { shift: (a) => (a.kind === "player" && a.id === "WR1g" ? 1.2 : 1) });
+    expect(shifted.worthOf(asset)).toBeCloseTo(1.2 * asset.market, 6);
+    expect(shifted.laterOf(asset)).toBeCloseTo(1.2 * ctx.laterOf(asset), 6);
+  });
+});
+
+describe("the acceptance model, one side at a time", () => {
+  it("gives the same inputs and the same chance as the full read of an offer", () => {
+    const gets: AcceptPiece[] = [{ value: 3100, pick: false, position: "QB" }, { value: 900, pick: true, position: null }];
+    const gives: AcceptPiece[] = [{ value: 4200, pick: false, position: "WR" }];
+    const facts = { gets, gives, deals: 1, capableQbs: 3 };
+    const x = featuresFromSides(acceptSide(gets), acceptSide(gives), 1, 3);
+    expect(x).toEqual(acceptFeatures(facts));
+    expect(chanceOf(x)).toBeCloseTo(acceptChance(facts).chance, 12);
+    expect(x.qbRoom).toBe(1);
+    expect(x.tierUp).toBe(1);
+  });
+});
+
+describe("the board", () => {
+  const { engine, L } = build();
+  const board = buildTradeBoard(boardInput(engine, L, 3));
+
+  it("builds offers, best first, each with both teams' read and the chance the full model gives", () => {
+    expect(board.trades.length).toBeGreaterThan(0);
+    expect(board.trades.length).toBeLessThanOrEqual(LOOSE.limit);
+    for (let i = 1; i < board.trades.length; i++) expect(board.trades[i - 1].score).toBeGreaterThanOrEqual(board.trades[i].score);
+    for (const t of board.trades) {
+      expect(t.read.a.rosterId).toBe(3);
+      expect(t.read.b.rosterId).toBe(t.partnerRosterId);
+      expect(t.chance).toBeCloseTo(acceptChance(t.facts).chance, 12);
+      expect(t.score).toBeCloseTo(Math.pow(t.chance, LOOSE.chancePower) * t.gain.total, 6);
+      expect(t.give.length).toBeLessThanOrEqual(3);
+      expect(t.get.length).toBeLessThanOrEqual(2);
+      expect(t.key).toBe(tradeFingerprint(t.partnerRosterId, t.give.map(pieceKey), t.get.map(pieceKey)));
+      expect(t.shape).toBe(`${t.give.length} for ${t.get.length}`);
+    }
+    expect(board.stats.partners).toBe(5);
+    expect(board.stats.considered).toBeGreaterThan(board.stats.read);
+    expect(board.typicalChance).toBeGreaterThan(0);
+  });
+  it("reads the same board every time", () => {
+    const again = buildTradeBoard(boardInput(engine, L, 3));
+    expect(again.trades.map((t) => t.key)).toEqual(board.trades.map((t) => t.key));
+    expect(again.trades.map((t) => t.score)).toEqual(board.trades.map((t) => t.score));
+  });
+  it("gives the same board read owner by owner", () => {
+    const run = startTradeBoard(boardInput(engine, L, 3));
+    expect(run.partners).toEqual([1, 2, 4, 5, 6]);
+    run.runPartner(run.partners[0]);
+    const part = run.result();
+    expect(part.trades.every((t) => t.partnerRosterId === 1)).toBe(true);
+    for (const id of run.partners.slice(1)) run.runPartner(id);
+    expect(run.result().trades.map((t) => t.key)).toEqual(board.trades.map((t) => t.key));
+  });
+  it("keeps to its caps: offers to one owner, offers asking for the same piece, offers giving the same piece", () => {
+    const perPartner = new Map<number, number>(), asked = new Map<string, number>(), given = new Map<string, number>();
+    for (const t of board.trades) {
+      perPartner.set(t.partnerRosterId, (perPartner.get(t.partnerRosterId) ?? 0) + 1);
+      for (const a of t.get) asked.set(`${t.partnerRosterId}|${pieceKey(a)}`, (asked.get(`${t.partnerRosterId}|${pieceKey(a)}`) ?? 0) + 1);
+      for (const a of t.give) given.set(pieceKey(a), (given.get(pieceKey(a)) ?? 0) + 1);
+    }
+    expect(Math.max(...perPartner.values())).toBeLessThanOrEqual(LOOSE.caps.partner);
+    expect(Math.max(...asked.values())).toBeLessThanOrEqual(LOOSE.caps.asked);
+    expect(Math.max(...given.values())).toBeLessThanOrEqual(LOOSE.caps.given);
+    expect(new Set(board.trades.map((t) => tradeLook(t.partnerRosterId, t.give, t.get))).size).toBe(board.trades.length);
+  });
+  it("never offers padding: every piece of a side is worth a fair share of the side's best", () => {
+    for (const t of [...board.trades, ...board.pool]) {
+      for (const side of [t.give, t.get]) {
+        const best = Math.max(...side.map((a) => a.market));
+        for (const a of side) {
+          expect(a.market).toBeGreaterThanOrEqual(LOOSE.padShare * best);
+          expect(a.market).toBeGreaterThanOrEqual(LOOSE.minPiece);
+        }
+      }
+    }
+  });
+  it("never asks the other owner to come out further behind on the market than the lowball cut, nor the user than the user's own rule", () => {
+    const pushing = engine.team(3)!.direction!.lane === "push";
+    for (const t of [...board.trades, ...board.pool]) {
+      expect(t.read.b.market.edge).toBeGreaterThanOrEqual(-LOOSE.maxBehind - 1e-9);
+      expect(t.read.a.market.edge).toBeGreaterThanOrEqual(-(pushing ? LOOSE.userBehind.cap : LOOSE.userBehind.base) - 1e-9);
+    }
+  });
+});
+
+describe("the cuts", () => {
+  const { engine, L } = build();
+  const count = (model: Partial<GeneratorModel>, extra: Partial<BoardInput> = {}) => {
+    const b = buildTradeBoard(boardInput(engine, L, 3, { model: { ...LOOSE, limit: 999, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 }, ...model }, ...extra }));
+    return b;
+  };
+  const all = count({});
+
+  it("asks for a trade worth something to the other owner's team when told to", () => {
+    const strict = count({ theirFloorShare: 0.03 });
+    expect(strict.trades.length).toBeLessThan(all.trades.length);
+    for (const t of strict.trades) expect(t.theirs.total).toBeGreaterThanOrEqual(0.03 * Math.max(t.read.a.market.gives, t.read.a.market.gets) - 1e-6);
+    expect(strict.stats.rejected.theirGain ?? 0).toBeGreaterThan(0);
+  });
+  it("leaves out trades too small to be more than a waiver-wire swap", () => {
+    const strict = count({ minPackage: 6000 });
+    expect(strict.trades.length).toBeGreaterThan(0);
+    expect(strict.trades.length).toBeLessThan(all.trades.length);
+    for (const t of strict.trades) expect(Math.max(t.read.a.market.gives, t.read.a.market.gets)).toBeGreaterThanOrEqual(6000);
+  });
+  it("asks for a gain worth an offer", () => {
+    const strict = count({ minGain: 400, minGainShare: 0.05 });
+    for (const t of strict.trades) expect(t.gain.total).toBeGreaterThanOrEqual(Math.max(400, 0.05 * Math.max(t.read.a.market.gives, t.read.a.market.gets)) - 1e-6);
+    expect(strict.trades.length).toBeLessThanOrEqual(all.trades.length);
+  });
+  it("drops an offer under half a typical offer's chance, and a long shot without a top gain", () => {
+    const strict = count({ minChanceShare: 0.5, topGainShare: 0.2 });
+    for (const t of strict.trades) {
+      expect(t.chance).toBeGreaterThanOrEqual(0.5 * strict.typicalChance);
+      expect(t.longShot).toBe(t.chance < strict.typicalChance);
+    }
+    const longShots = strict.trades.filter((t) => t.longShot), rest = strict.trades.filter((t) => !t.longShot);
+    if (longShots.length && rest.length) expect(Math.min(...longShots.map((t) => t.gain.total))).toBeGreaterThanOrEqual(Math.min(...rest.map((t) => t.gain.total)));
+  });
+  it("leaves out the user's kept pieces, the pieces not to ask for, and offers already out", () => {
+    const first = all.trades[0];
+    const kept = pieceKey(first.give[0]), avoided = pieceKey(first.get[0]);
+    expect(count({}, { keep: new Set([kept]) }).trades.some((t) => t.give.some((a) => pieceKey(a) === kept))).toBe(false);
+    const avoid = count({}, { avoid: (partner, key) => partner === first.partnerRosterId && key === avoided });
+    expect(avoid.trades.some((t) => t.partnerRosterId === first.partnerRosterId && t.get.some((a) => pieceKey(a) === avoided))).toBe(false);
+    const skipped = count({}, { skip: new Set([first.key]) });
+    expect(skipped.trades.some((t) => t.key === first.key)).toBe(false);
+    expect(skipped.stats.rejected.skipped).toBe(1);
+  });
+  it("builds only offers to the owners asked for, and only ones that carry the pieces asked for", () => {
+    expect(count({}, { partners: [5] }).trades.every((t) => t.partnerRosterId === 5)).toBe(true);
+    const target = pieceKey(all.trades[0].get[0]);
+    const targeted = count({}, { mustGet: [target] });
+    expect(targeted.trades.length).toBeGreaterThan(0);
+    expect(targeted.trades.every((t) => t.get.some((a) => pieceKey(a) === target))).toBe(true);
+    const mine = pieceKey(all.trades[0].give[0]);
+    expect(count({}, { mustGive: [mine] }).trades.every((t) => t.give.some((a) => pieceKey(a) === mine))).toBe(true);
+  });
+  it("counts what a cut player costs when a roster has no room", () => {
+    const more = all.trades.find((t) => t.read.a.rosterDelta > 0);
+    if (!more) return;
+    const full = count({}, { openSpots: () => 0, mustGet: more.get.map(pieceKey), mustGive: more.give.map(pieceKey), partners: [more.partnerRosterId] });
+    const same = full.trades.find((t) => t.key === more.key) ?? full.pool.find((t) => t.key === more.key);
+    if (same) {
+      expect(same.gain.dropCost).toBeGreaterThan(0);
+      expect(same.gain.total).toBeCloseTo(more.gain.total - same.gain.dropCost, 6);
+      expect(same.gain.fit).toBeCloseTo(more.gain.fit, 6);
+    }
+  });
+  it("follows one offer through the first pass", () => {
+    const first = all.trades[0];
+    expect(count({}, { probe: first.key }).probe).toBe("read");
+    expect(count({}, { probe: "9|nobody|nothing" }).probe).toBe("not built");
+    expect(count({}).probe).toBeUndefined();
+  });
+});
+
+describe("any offer read the generator's way", () => {
+  const { engine, L } = build();
+  it("names the cuts an offer trips", () => {
+    const input = { engine, owner: () => ({ deals: 0, capableQbs: 2 }), model: { ...GENERATOR_MODEL, lateVetRule: false } };
+    // The user's third receiver for his best quarterback: he is asked to come out far behind.
+    const robbery = readOffer(input, { a: { rosterId: 3, players: ["WR3i"], picks: [] }, b: { rosterId: 5, players: ["QB5a"], picks: [] } })!;
+    expect(robbery.trips).toContain("lowball");
+    expect(robbery.read.a.market.edge).toBeGreaterThan(0);
+    // The other way round: the user is the one far behind.
+    const gift = readOffer(input, { a: { rosterId: 3, players: ["QB3a"], picks: [] }, b: { rosterId: 5, players: ["WR5i"], picks: [] } })!;
+    expect(gift.trips).toContain("userBehind");
+    expect(gift.trips).not.toContain("lowball");
+    expect(gift.score).toBeCloseTo(Math.pow(gift.chance, GENERATOR_MODEL.chancePower) * gift.gain.total, 6);
+    expect(readOffer(input, { a: { rosterId: 3, players: [], picks: [] }, b: { rosterId: 3, players: [], picks: [] } })).toBeNull();
+  });
+  it("tells two picks of the same class, round and slot apart by key but not by look", () => {
+    const a = engine.pick(L.picks.find((p) => p.season === 2027 && p.round === 1 && p.roster_id === 5)!);
+    const twin: PickAsset = { ...a, key: "2027-1-99", rosterId: 99 };
+    expect(pieceKey(a)).not.toBe(pieceKey(twin));
+    expect(tradeLook(2, [a], [])).toBe(tradeLook(2, [twin], []));
+    expect(tradeFingerprint(2, ["b", "a"], ["d", "c"])).toBe(tradeFingerprint(2, ["a", "b"], ["c", "d"]));
+  });
+});
