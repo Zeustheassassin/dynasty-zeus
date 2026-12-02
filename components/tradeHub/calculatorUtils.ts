@@ -1,65 +1,8 @@
-import type { SleeperRoster, SleeperPlayer } from "../../lib/types";
+import type { SleeperPlayer } from "../../lib/types";
 
-// Shared "essentially even" band for adjusted net, used by BOTH the Finder card badge and
-// the manual calculator verdict so the same value gap can't read EVEN on one surface and
-// WIN/LOSE on the other. Finder-native (stricter) value.
-export const EVEN_NET_THRESHOLD = 100;
-
-export function computeRosterDropCost(
-  roster: SleeperRoster | null | undefined,
-  netPlayerGain: number,
-  rosterLimit: number,
-  fcValues: Record<string, number>,
-): number {
-  if (!roster || netPlayerGain <= 0) return 0;
-  const currentCount = (roster.players ?? []).length;
-  const openSlots = Math.max(0, rosterLimit - currentCount);
-  const dropsNeeded = Math.max(0, netPlayerGain - openSlots);
-  if (dropsNeeded === 0) return 0;
-  const sorted = (roster.players ?? [])
-    .map((pid) => fcValues[pid] ?? 0)
-    .sort((a, b) => a - b);
-  return sorted.slice(0, dropsNeeded).reduce((s, v) => s + v, 0);
-}
-
-// A star discount applies when the best piece coming back is far below the value of the
-// star being traded away — one fixed threshold/cap for every trade. Value is value: whether
-// the star is offset by a player or a pick (or a mix) doesn't change how steep the discount
-// is, so this deliberately does NOT special-case picks or their round (a prior version did,
-// and the cap could swing 10x — 0.12 down to 0.0125 — purely because a low/mid-value pick was
-// present instead of a player of the same value, which was the reported bug).
-const STAR_DISCOUNT_THRESHOLD = 0.78;
-const STAR_DISCOUNT_MAX_PCT = 0.12;
-
-export function computeStarDiscounts(
-  allGiveVals: number[],
-  allRecvVals: number[],
-): { onReceive: number; onGive: number } {
-  if (allGiveVals.length === 0 || allRecvVals.length === 0) return { onReceive: 0, onGive: 0 };
-  const giveSorted = [...allGiveVals].sort((a, b) => b - a);
-  const recvSorted = [...allRecvVals].sort((a, b) => b - a);
-  let onReceive = 0;
-  let onGive = 0;
-  const pairs = Math.min(giveSorted.length, recvSorted.length);
-  for (let i = 0; i < pairs; i++) {
-    const gv = giveSorted[i];
-    const rv = recvSorted[i];
-    if (gv > rv && gv >= 2000) {
-      const ratio = rv / gv;
-      if (ratio < STAR_DISCOUNT_THRESHOLD)
-        onReceive -= Math.round(
-          Math.min((STAR_DISCOUNT_THRESHOLD - ratio) / 0.25, 1.0) * gv * STAR_DISCOUNT_MAX_PCT,
-        );
-    } else if (rv > gv && rv >= 2000) {
-      const ratio = gv / rv;
-      if (ratio < STAR_DISCOUNT_THRESHOLD)
-        onGive -= Math.round(
-          Math.min((STAR_DISCOUNT_THRESHOLD - ratio) / 0.25, 1.0) * rv * STAR_DISCOUNT_MAX_PCT,
-        );
-    }
-  }
-  return { onReceive, onGive };
-}
+// The Calculator's Position Health panel. The old verdict math that lived here (EVEN_NET_THRESHOLD, the drop cost,
+// the star discount) went in stage 26 of the 2026-11-30 Trade Finder rework plan: the verdict is the engine's read
+// (lib/helpers/generator/offerCheck.ts), which prices the best piece and a cut player itself.
 
 export function computePosTotals(
   playerIds: string[],

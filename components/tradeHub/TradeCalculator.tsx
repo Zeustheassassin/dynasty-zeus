@@ -1,19 +1,43 @@
 "use client";
-import React from "react";
+// ============================================================
+// The Trade Calculator. Since stage 26 of the 2026-11-30 Trade Finder rework
+// plan it runs on the same engine and the same generator input as the
+// Finder (hooks/useBoardBase.ts): packages priced with the best piece counting
+// most, a verdict that is the Finder's own read of the offer (would it make
+// the board, and if not, why not; for an offer the user got: accept, counter
+// or decline), offers close to it that pass, a fair and a strong offer for one
+// player of his, and who pays most for one piece of the user's. The old
+// verdict (plain sums, star discount, drop cost, a 100-point "even" band) and
+// the equalizer are gone.
+// ============================================================
+import React, { useCallback, useMemo } from "react";
 import { getStoredPickValue } from "../../lib/helpers";
 import type {
-  TradeAttempt, SleeperPlayer, AugmentedPick, SleeperUser, FcTrendEntry,
+  TradeAttempt, SleeperPlayer, AugmentedPick, SleeperUser, FcTrendEntry, LeagueExpiringBlocks,
 } from "../../lib/types";
-import { useValueEngine } from "../../hooks/useValueEngine";
+import { useBoardBase } from "../../hooks/useBoardBase";
 import TradeRead from "./TradeRead";
 import AcceptanceCard from "./AcceptanceCard";
 import type { UseAcceptance } from "../../hooks/useAcceptance";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { useValues } from "../../lib/ValuesContext";
-import { computeRosterDropCost, computeStarDiscounts, EVEN_NET_THRESHOLD } from "./calculatorUtils";
-import CalculatorResult from "./CalculatorResult";
+import { appPicks } from "../../lib/helpers/direction/appDirections";
+import { pickKeyOf, type EngineAsset, type TradeInput } from "../../lib/helpers/valueEngine/engine";
+import { checkOffer, type OfferFrom } from "../../lib/helpers/generator/offerCheck";
+import type { PlayerStances } from "../../lib/helpers/generator/stances";
+import CalculatorResult, { type CalcTotals } from "./CalculatorResult";
+import OfferVerdict from "./OfferVerdict";
+import NearbyOffers from "./NearbyOffers";
+import TargetSearch, { type CalcTarget } from "./TargetSearch";
+import { engineAssetNames } from "./shared";
 import { Card } from "../ui/Card";
+
+const calcPickKey = (p: AugmentedPick) => `${p.season}-${p.round}-${p.roster_id}`;
+const NO_ATTEMPTS: TradeAttempt[] = [];
+const NO_DISCARDS: LeagueExpiringBlocks = {};
+const NO_STANCES: PlayerStances = {};
+const NO_OWNER: UseAcceptance["owner"] = () => ({ deals: 0, capableQbs: null, dealsKnown: false });
 
 interface TradeCalculatorProps {
   calcOpponentRosterId: number | null;
@@ -47,6 +71,15 @@ interface TradeCalculatorProps {
   fcTrendData?: FcTrendEntry[];
   /** The acceptance model for this league (Finder rework stage 23). */
   readAcceptance?: UseAcceptance["read"];
+  /** What the generator reads besides the engine (stage 26): the offer log, the board's discards, the user's stances,
+   *  and what the acceptance model knows of each owner. */
+  attempts?: TradeAttempt[];
+  discardedTrades?: LeagueExpiringBlocks;
+  playerStances?: PlayerStances;
+  ownerFacts?: UseAcceptance["owner"];
+  /** Who made the offer on screen: the user, or the other owner (the received-offer checker). */
+  calcFrom: OfferFrom;
+  setCalcFrom: (from: OfferFrom) => void;
 }
 
 function TradeCalculator({
@@ -59,12 +92,17 @@ function TradeCalculator({
   onMarkAttempted, sessionMarked, onSessionMark,
   setPlayerProfileId, loadUserExposure, loadUserTrades,
   ignoredOwnerIds, toggleIgnoredOwner, fcTrendData, readAcceptance,
+  attempts, discardedTrades, playerStances, ownerFacts, calcFrom, setCalcFrom,
 }: TradeCalculatorProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
   const { leagueAdjustedFcValues: calcFcValues, pickFcValues, selectedLeagueDynamicPickValues } = useValues();
-  // The new value engine's read of the trade below the verdict (Finder rework stage 21).
-  const valueEngine = useValueEngine(allPicks, fcTrendData);
+  // The Finder's engine and generator input: one read of a trade on every screen.
+  const { engine: valueEngine, input: boardBase, partners: boardPartners, leagueId } = useBoardBase({
+    allPicks, fcTrendData, attempts: attempts ?? NO_ATTEMPTS, discardedTrades: discardedTrades ?? NO_DISCARDS,
+    playerStances: playerStances ?? NO_STANCES, ownerFacts: ownerFacts ?? NO_OWNER, ignoredOwnerIds,
+  });
+  const pickByKey = useMemo(() => new Map(allPicks.map((p) => [calcPickKey(p), p])), [allPicks]);
 
   const rosterToUser: Record<number, string> = {};
   rosters.forEach((r) => { rosterToUser[r.roster_id] = r.owner_id; });
@@ -89,7 +127,7 @@ function TradeCalculator({
     .sort((a, b) => calcVal(b.player_id) - calcVal(a.player_id))
     .filter((p) => !calcReceive.includes(p.player_id));
 
-  const pickKey = (p: AugmentedPick) => `${p.season}-${p.round}-${p.roster_id}`;
+  const pickKey = calcPickKey;
   const myAvailPicks = allPicks.filter(
     (p) => p.owner_id === myRoster?.roster_id && !calcGivePicks.includes(pickKey(p))
   );
@@ -98,9 +136,12 @@ function TradeCalculator({
   );
   const pickInsight = (pick: AugmentedPick) => selectedLeagueDynamicPickValues[pickKey(pick)];
 
+  // The engine's price once the league is read (the league's own curve at the pick's projected slot, what the verdict
+  // and the saved prediction use); the round's stored value until then.
   const getPickValue = (key: string) => {
-    const pick = allPicks.find((p) => pickKey(p) === key);
+    const pick = pickByKey.get(key);
     if (!pick) return 0;
+    if (valueEngine) return Math.round(valueEngine.pick(appPicks([pick])[0]).market);
     return pickInsight(pick)?.expectedValue ?? getStoredPickValue(pickFcValues, pick);
   };
   const pickLabel = (p: AugmentedPick) => {
@@ -116,42 +157,68 @@ function TradeCalculator({
     return `${slotLabel}${suffix}${via}`;
   };
 
-  const totalGive =
+  const plainGive =
     calcGive.reduce((s: number, id: string) => s + calcVal(id), 0) +
     calcGivePicks.reduce((s: number, k: string) => s + getPickValue(k), 0);
-  const totalReceive =
+  const plainReceive =
     calcReceive.reduce((s: number, id: string) => s + calcVal(id), 0) +
     calcReceivePicks.reduce((s: number, k: string) => s + getPickValue(k), 0);
 
-  const rosterLimit = (selectedLeague?.roster_positions ?? []).length || 25;
-  const fcValMap = calcFcValues as Record<string, number>;
+  // The trade as the engine reads it (a = the user).
+  const myRosterId = myRoster ? Number(myRoster.roster_id) : null;
+  const trade = useMemo<TradeInput | null>(() => {
+    if (myRosterId == null || calcOpponentRosterId == null) return null;
+    if (calcGive.length + calcGivePicks.length === 0 || calcReceive.length + calcReceivePicks.length === 0) return null;
+    const picksOf = (keys: readonly string[]) => keys.flatMap((k) => { const p = pickByKey.get(k); return p ? appPicks([p]) : []; });
+    return {
+      a: { rosterId: myRosterId, players: calcGive, picks: picksOf(calcGivePicks) },
+      b: { rosterId: Number(calcOpponentRosterId), players: calcReceive, picks: picksOf(calcReceivePicks) },
+    };
+  }, [myRosterId, calcOpponentRosterId, calcGive, calcGivePicks, calcReceive, calcReceivePicks, pickByKey]);
+  const tradeSignature = trade
+    ? `${trade.b.rosterId}|${[...calcGive, ...calcGivePicks].sort().join(",")}|${[...calcReceive, ...calcReceivePicks].sort().join(",")}`
+    : "";
+  const check = useMemo(() => (boardBase && trade ? checkOffer(boardBase, trade, calcFrom) : null), [boardBase, trade, calcFrom]);
+  const market = check?.offer.read.a.market;
+  const totals: CalcTotals = market
+    ? { give: market.gives, receive: market.gets, sumGive: market.sumGives, sumReceive: market.sumGets, weighted: true }
+    : { give: plainGive, receive: plainReceive, sumGive: plainGive, sumReceive: plainReceive, weighted: false };
 
-  const calcMyNetPlayerGain = calcReceive.length - calcGive.length;
-  const myDropCostCalc = calcMyNetPlayerGain > 0
-    ? computeRosterDropCost(myRoster, calcMyNetPlayerGain, rosterLimit, fcValMap)
-    : 0;
-  const oppDropCostCalc = calcMyNetPlayerGain < 0
-    ? computeRosterDropCost(opponentRoster, -calcMyNetPlayerGain, rosterLimit, fcValMap)
-    : 0;
+  const ownerName = useCallback((rosterId: number): string => {
+    const roster = rosters.find((r) => Number(r.roster_id) === Number(rosterId));
+    return (roster && users[roster.owner_id]) || `Team ${rosterId}`;
+  }, [rosters, users]);
+  const names = useCallback((assets: readonly EngineAsset[], holder: number) => engineAssetNames(assets, holder, ownerName), [ownerName]);
 
-  const allGiveVals = [
-    ...calcGive.map((id: string) => calcVal(id)),
-    ...calcGivePicks.map((k: string) => getPickValue(k)),
-  ];
-  const allRecvVals = [
-    ...calcReceive.map((id: string) => calcVal(id)),
-    ...calcReceivePicks.map((k: string) => getPickValue(k)),
-  ];
-  const { onReceive: calcStarOnReceive, onGive: calcStarOnGive } = computeStarDiscounts(
-    allGiveVals, allRecvVals,
-  );
+  /** An offer from a search, into the Calculator: it is now an offer the user is making. */
+  const loadTrade = (t: TradeInput) => {
+    setCalcOpponentRosterId(t.b.rosterId);
+    setCalcGive([...t.a.players]);
+    setCalcReceive([...t.b.players]);
+    setCalcGivePicks(t.a.picks.map((p) => pickKeyOf(p)));
+    setCalcReceivePicks(t.b.picks.map((p) => pickKeyOf(p)));
+    setCalcSearchA("");
+    setCalcSearchB("");
+    setCalcFrom("me");
+    if (typeof document !== "undefined") document.getElementById("calc-summary")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
-  const totalGiveAdj    = totalGive    + myDropCostCalc  + calcStarOnGive;
-  const totalReceiveAdj = Math.max(0, totalReceive + oppDropCostCalc + calcStarOnReceive);
-
-  const net = totalReceiveAdj - totalGiveAdj;
-  const verdict = Math.abs(net) <= EVEN_NET_THRESHOLD ? "EVEN" : net > 0 ? "YOU WIN" : "YOU LOSE";
-  const verdictColor = verdict === "EVEN" ? "text-amber-400" : verdict === "YOU WIN" ? "text-emerald-400" : "text-red-400";
+  // Target mode: one player of his and nothing of the user's; who pays most: one piece of the user's and nothing of his.
+  const target: CalcTarget | null = (() => {
+    const giving = calcGive.length + calcGivePicks.length, getting = calcReceive.length + calcReceivePicks.length;
+    if (giving === 0 && getting === 1 && calcReceive.length === 1 && opponentRoster?.players?.includes(calcReceive[0])) {
+      const id = calcReceive[0];
+      return { kind: "get", playerId: id, partner: Number(opponentRoster.roster_id), name: players[id]?.full_name ?? id };
+    }
+    if (getting === 0 && giving === 1) {
+      if (calcGive.length === 1 && myRoster?.players?.includes(calcGive[0])) {
+        return { kind: "give", key: calcGive[0], name: players[calcGive[0]]?.full_name ?? calcGive[0] };
+      }
+      const pick = calcGivePicks.length === 1 ? pickByKey.get(calcGivePicks[0]) : undefined;
+      if (pick && Number(pick.owner_id) === myRosterId) return { kind: "give", key: `pick:${calcGivePicks[0]}`, name: pickLabel(pick) };
+    }
+    return null;
+  })();
 
   const filterPlayers = (list: SleeperPlayer[], search: string) =>
     search.trim().length >= 1
@@ -453,6 +520,20 @@ function TradeCalculator({
         </Card>
       </div>
 
+      {target && myRosterId != null && (
+        <TargetSearch
+          base={boardBase}
+          partners={boardPartners}
+          target={target}
+          leagueId={leagueId}
+          ownerName={ownerName}
+          names={names}
+          myRosterId={myRosterId}
+          onLoad={loadTrade}
+        />
+      )}
+
+      <div id="calc-summary" className="scroll-mt-4" />
       <CalculatorResult
         calcGive={calcGive}
         setCalcGive={setCalcGive}
@@ -463,32 +544,36 @@ function TradeCalculator({
         calcReceivePicks={calcReceivePicks}
         setCalcReceivePicks={setCalcReceivePicks}
         allPicks={allPicks}
-        myAvailPlayers={myAvailPlayers}
-        theirAvailPlayers={theirAvailPlayers}
-        myAvailPicks={myAvailPicks}
-        theirAvailPicks={theirAvailPicks}
         myRoster={myRoster}
         calcOpponentRosterId={calcOpponentRosterId}
         calcVal={calcVal}
         getPickValue={getPickValue}
         pickKey={pickKey}
         pickLabel={pickLabel}
-        totalGiveAdj={totalGiveAdj}
-        totalReceiveAdj={totalReceiveAdj}
-        myDropCostCalc={myDropCostCalc}
-        oppDropCostCalc={oppDropCostCalc}
-        calcStarOnGive={calcStarOnGive}
-        calcStarOnReceive={calcStarOnReceive}
-        net={net}
-        verdict={verdict}
-        verdictColor={verdictColor}
+        totals={totals}
+        calcFrom={calcFrom}
+        setCalcFrom={setCalcFrom}
+        verdict={<OfferVerdict check={check} oppName={(opponentRoster && users[opponentRoster.owner_id]) || "Them"} missing={!trade ? "incomplete" : !boardBase ? "waiting" : "unreadable"} />}
+        afterSummary={check && boardBase && trade ? (
+          <NearbyOffers
+            base={boardBase}
+            trade={trade}
+            signature={`${tradeSignature}|${calcFrom}`}
+            from={calcFrom}
+            kind={check.kind}
+            oppName={(opponentRoster && users[opponentRoster.owner_id]) || "him"}
+            names={(assets, mine) => names(assets, mine ? trade.a.rosterId : trade.b.rosterId)}
+            onLoad={loadTrade}
+          />
+        ) : null}
         onMarkAttempted={onMarkAttempted}
         sessionMarked={sessionMarked}
         onSessionMark={onSessionMark}
       />
 
-      {/* The same values the "I Sent This" button saves with the offer, so the number shown is the number kept. */}
-      <AcceptanceCard
+      {/* The same values the "I Sent This" button saves with the offer, so the number shown is the number kept. An
+          offer he made has no chance of a yes to read: it is the user's call. */}
+      {calcFrom === "me" && <AcceptanceCard
         oppName={(opponentRoster && users[opponentRoster.owner_id]) || "the other owner"}
         result={readAcceptance?.(calcOpponentRosterId, {
           give_players: calcGive.map((id) => ({ value: calcVal(id), position: players[id]?.position ?? null })),
@@ -496,7 +581,7 @@ function TradeCalculator({
           receive_players: calcReceive.map((id) => ({ value: calcVal(id), position: players[id]?.position ?? null })),
           receive_picks: calcReceivePicks.map((k) => ({ value: getPickValue(k) })),
         }) ?? null}
-      />
+      />}
 
       <TradeRead
         engine={valueEngine}

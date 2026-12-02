@@ -3,13 +3,15 @@ import React, { useState } from "react";
 import { BarChart, Bar, XAxis, YAxis, Cell, LabelList } from "recharts";
 import type {
   TradeAttempt, TradeAttemptAsset, TradeAttemptPick,
-  SleeperPlayer, SleeperRoster, AugmentedPick, LeagueSimulation,
+  SleeperRoster, AugmentedPick, LeagueSimulation,
 } from "../../lib/types";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { useValues } from "../../lib/ValuesContext";
 import { buildTradeFingerprint } from "./shared";
 import { computePosTotals, computeLeagueRank } from "./calculatorUtils";
+import { OfferFromToggle } from "./OfferVerdict";
+import type { OfferFrom } from "../../lib/helpers/generator/offerCheck";
 import { CHART_CHROME, CHART_DIVERGING } from "../../lib/chartTheme";
 import { Card } from "../ui/Card";
 import { ContractChips, TradeContractNote } from "../contracts/ContractSituation";
@@ -24,28 +26,34 @@ interface CalculatorResultProps {
   calcReceivePicks: string[];
   setCalcReceivePicks: React.Dispatch<React.SetStateAction<string[]>>;
   allPicks: AugmentedPick[];
-  myAvailPlayers: SleeperPlayer[];
-  theirAvailPlayers: SleeperPlayer[];
-  myAvailPicks: AugmentedPick[];
-  theirAvailPicks: AugmentedPick[];
   myRoster: SleeperRoster | undefined;
   calcOpponentRosterId: number | null;
   calcVal: (id: string) => number;
   getPickValue: (key: string) => number;
   pickKey: (p: AugmentedPick) => string;
   pickLabel: (p: AugmentedPick) => string;
-  totalGiveAdj: number;
-  totalReceiveAdj: number;
-  myDropCostCalc: number;
-  oppDropCostCalc: number;
-  calcStarOnGive: number;
-  calcStarOnReceive: number;
-  net: number;
-  verdict: "EVEN" | "YOU WIN" | "YOU LOSE";
-  verdictColor: string;
+  /** The two packages: at the engine's even exponent (the best piece counting most) once the league is read, and
+   *  added up plainly. */
+  totals: CalcTotals;
+  /** Who made the offer, and the switch between the two questions. */
+  calcFrom: OfferFrom;
+  setCalcFrom: (from: OfferFrom) => void;
+  /** The engine's verdict (OfferVerdict). */
+  verdict: React.ReactNode;
+  /** Shown right under the summary: counters and offers close to this one. */
+  afterSummary?: React.ReactNode;
   onMarkAttempted: (attempt: Omit<TradeAttempt, "id" | "user_id" | "attempted_at" | "resolved_at">) => Promise<void>;
   sessionMarked: Set<string>;
   onSessionMark: (fingerprint: string) => void;
+}
+
+export interface CalcTotals {
+  give: number;
+  receive: number;
+  sumGive: number;
+  sumReceive: number;
+  /** True when give / receive are the engine's best-piece-weighted packages. */
+  weighted: boolean;
 }
 
 /** Compact side-by-side give/receive bar chart for the Trade Calculator verdict row. */
@@ -102,6 +110,24 @@ function TradeMarginGauge({ net, totalGiveAdj, totalReceiveAdj }: { net: number;
   );
 }
 
+/** A side's total: the best-piece-weighted package once the engine has read the league, the plain sum under it. */
+function PackageTotal({ value, sum, weighted, tone }: { value: number; sum: number; weighted: boolean; tone: string }) {
+  return (
+    <div className="mt-3 pt-2 border-t border-slate-700">
+      <div className="flex justify-between items-center">
+        <span className="text-xs text-slate-500">{weighted ? "Package" : "Total"}</span>
+        <span className={`text-base font-bold ${tone}`}>{Math.round(value).toLocaleString()}</span>
+      </div>
+      {weighted && Math.round(sum) !== Math.round(value) && (
+        <div className="flex justify-between items-center text-[11px] text-slate-500">
+          <span>added up plainly</span>
+          <span className="font-mono">{Math.round(sum).toLocaleString()}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Before → after odds line for the Simulator Preview panel; hidden when either side is missing. */
 function SimPreviewStatLine({ label, before, after, suffix }: { label: string; before?: number; after?: number; suffix: string }) {
   if (before == null || after == null) return null;
@@ -121,11 +147,9 @@ function SimPreviewStatLine({ label, before, after, suffix }: { label: string; b
 function CalculatorResult({
   calcGive, setCalcGive, calcReceive, setCalcReceive,
   calcGivePicks, setCalcGivePicks, calcReceivePicks, setCalcReceivePicks,
-  allPicks, myAvailPlayers, theirAvailPlayers, myAvailPicks, theirAvailPicks,
-  myRoster, calcOpponentRosterId,
+  allPicks, myRoster, calcOpponentRosterId,
   calcVal, getPickValue, pickKey, pickLabel,
-  totalGiveAdj, totalReceiveAdj, myDropCostCalc, oppDropCostCalc,
-  calcStarOnGive, calcStarOnReceive, net, verdict, verdictColor,
+  totals, calcFrom, setCalcFrom, verdict, afterSummary,
   onMarkAttempted, sessionMarked, onSessionMark,
 }: CalculatorResultProps) {
   const players = usePlayers();
@@ -196,22 +220,7 @@ function CalculatorResult({
                   () => setCalcGivePicks((prev) => prev.filter((x) => x !== k)));
               })}
             </div>
-            {myDropCostCalc > 0 && (
-              <div className="flex items-center justify-between px-3 py-1.5 bg-slate-800 rounded-lg">
-                <span className="text-xs text-amber-400 italic">Your Drop Cost</span>
-                <span className="text-xs text-amber-400 font-mono">+{myDropCostCalc.toLocaleString()}</span>
-              </div>
-            )}
-            {calcStarOnGive < 0 && (
-              <div className="flex items-center justify-between px-3 py-1.5 bg-slate-800 rounded-lg">
-                <span className="text-xs text-violet-400 italic">Star Discount</span>
-                <span className="text-xs text-violet-400 font-mono">{calcStarOnGive.toLocaleString()}</span>
-              </div>
-            )}
-            <div className="mt-3 pt-2 border-t border-slate-700 flex justify-between items-center">
-              <span className="text-xs text-slate-500">Total</span>
-              <span className="text-base font-bold text-red-400">{totalGiveAdj.toLocaleString()}</span>
-            </div>
+            <PackageTotal value={totals.give} sum={totals.sumGive} weighted={totals.weighted} tone="text-red-400" />
           </div>
 
           {/* You Receive */}
@@ -238,22 +247,7 @@ function CalculatorResult({
                   () => setCalcReceivePicks((prev) => prev.filter((x) => x !== k)));
               })}
             </div>
-            {oppDropCostCalc > 0 && (
-              <div className="flex items-center justify-between px-3 py-1.5 bg-slate-800 rounded-lg">
-                <span className="text-xs text-amber-400 italic">Their Drop Cost</span>
-                <span className="text-xs text-amber-400 font-mono">+{oppDropCostCalc.toLocaleString()}</span>
-              </div>
-            )}
-            {calcStarOnReceive < 0 && (
-              <div className="flex items-center justify-between px-3 py-1.5 bg-slate-800 rounded-lg">
-                <span className="text-xs text-violet-400 italic">Star Discount</span>
-                <span className="text-xs text-violet-400 font-mono">{calcStarOnReceive.toLocaleString()}</span>
-              </div>
-            )}
-            <div className="mt-3 pt-2 border-t border-slate-700 flex justify-between items-center">
-              <span className="text-xs text-slate-500">Total</span>
-              <span className="text-base font-bold text-emerald-400">{totalReceiveAdj.toLocaleString()}</span>
-            </div>
+            <PackageTotal value={totals.receive} sum={totals.sumReceive} weighted={totals.weighted} tone="text-emerald-400" />
           </div>
         </div>
 
@@ -261,19 +255,14 @@ function CalculatorResult({
 
         {/* Verdict */}
         {(calcGive.length > 0 || calcGivePicks.length > 0 || calcReceive.length > 0 || calcReceivePicks.length > 0) && (
-          <div className="mt-4 pt-4 border-t border-slate-700 flex items-center justify-between flex-wrap gap-4">
-            <div>
-              <span className={`text-xl font-black ${verdictColor}`}>{verdict}</span>
-              {verdict !== "EVEN" && (
-                <span className="ml-2 text-sm text-slate-400">
-                  by {Math.abs(net).toLocaleString()} pts
-                </span>
-              )}
-            </div>
+          <div className="mt-4 pt-4 border-t border-slate-700 space-y-3">
+            <OfferFromToggle from={calcFrom} onChange={setCalcFrom} />
+            {verdict}
+          <div className="flex items-center justify-between flex-wrap gap-4">
             {/* Wraps on a phone: the bars and the gauge side by side are wider than the card there. */}
             <div className="flex flex-wrap items-center gap-4 max-w-full">
-              <TradeValueBars totalGiveAdj={totalGiveAdj} totalReceiveAdj={totalReceiveAdj} />
-              <TradeMarginGauge net={net} totalGiveAdj={totalGiveAdj} totalReceiveAdj={totalReceiveAdj} />
+              <TradeValueBars totalGiveAdj={totals.give} totalReceiveAdj={totals.receive} />
+              <TradeMarginGauge net={totals.receive - totals.give} totalGiveAdj={totals.give} totalReceiveAdj={totals.receive} />
             </div>
             <div className="flex items-center gap-3">
               {calcOpponentRosterId != null && (calcGive.length > 0 || calcGivePicks.length > 0) && (calcReceive.length > 0 || calcReceivePicks.length > 0) && selectedLeague && (() => {
@@ -316,28 +305,32 @@ function CalculatorResult({
                 if (alreadyMarked) {
                   return <span className="text-xs text-emerald-400 font-semibold">✓ Recorded</span>;
                 }
-                return (
-                  <div className="flex gap-2">
-                    <button
-                      onClick={async () => {
-                        await onMarkAttempted(buildCalcPayload("ME"));
-                        onSessionMark(calcFp);
-                      }}
-                      className="text-xs font-semibold px-3 py-1 rounded-lg border border-orange-700 text-orange-400 hover:border-orange-500 hover:text-orange-300 transition"
-                    >
-                      I Sent This
-                    </button>
-                    <button
-                      onClick={async () => {
-                        await onMarkAttempted(buildCalcPayload("THEM"));
-                        onSessionMark(calcFp);
-                      }}
-                      className="text-xs font-semibold px-3 py-1 rounded-lg border border-indigo-700 text-indigo-400 hover:border-indigo-500 hover:text-indigo-300 transition"
-                    >
-                      They Sent This
-                    </button>
-                  </div>
+                const sent = (
+                  <button
+                    key="me"
+                    onClick={async () => {
+                      await onMarkAttempted(buildCalcPayload("ME"));
+                      onSessionMark(calcFp);
+                    }}
+                    className="text-xs font-semibold px-3 py-1 rounded-lg border border-orange-700 text-orange-400 hover:border-orange-500 hover:text-orange-300 transition"
+                  >
+                    I Sent This
+                  </button>
                 );
+                const got = (
+                  <button
+                    key="them"
+                    onClick={async () => {
+                      await onMarkAttempted(buildCalcPayload("THEM"));
+                      onSessionMark(calcFp);
+                    }}
+                    className="text-xs font-semibold px-3 py-1 rounded-lg border border-indigo-700 text-indigo-400 hover:border-indigo-500 hover:text-indigo-300 transition"
+                  >
+                    They Sent This
+                  </button>
+                );
+                // The offer's own maker first.
+                return <div className="flex gap-2">{calcFrom === "them" ? [got, sent] : [sent, got]}</div>;
               })()}
               <button
                 onClick={() => { setCalcGive([]); setCalcReceive([]); setCalcGivePicks([]); setCalcReceivePicks([]); }}
@@ -347,8 +340,11 @@ function CalculatorResult({
               </button>
             </div>
           </div>
+          </div>
         )}
       </Card>
+
+      {afterSummary}
 
       {/* Position Health Panel */}
       {(calcGive.length > 0 || calcReceive.length > 0) && (() => {
@@ -434,91 +430,8 @@ function CalculatorResult({
         </Card>
       )}
 
-      {/* Trade Equalizer */}
-      {verdict !== "EVEN" &&
-        (calcGive.length + calcGivePicks.length) > 0 &&
-        (calcReceive.length + calcReceivePicks.length) > 0 &&
-        (() => {
-          const gap = Math.abs(net);
-          const youWin = net > 0;
-
-          type EqCandidate = {
-            label: string; value: number; age?: number;
-            position?: string; isPick: boolean; onAdd: () => void;
-          };
-
-          const candidates: EqCandidate[] = youWin
-            ? [
-                ...myAvailPlayers.map((p) => ({
-                  label: p.full_name, value: calcVal(p.player_id),
-                  age: p.age, position: p.position, isPick: false,
-                  onAdd: () => setCalcGive((prev: string[]) => [...prev, p.player_id]),
-                })),
-                ...myAvailPicks.map((p) => ({
-                  label: pickLabel(p),
-                  value: getPickValue(pickKey(p)),
-                  isPick: true,
-                  onAdd: () => setCalcGivePicks((prev: string[]) => [...prev, pickKey(p)]),
-                })),
-              ]
-            : [
-                ...theirAvailPlayers.map((p) => ({
-                  label: p.full_name, value: calcVal(p.player_id),
-                  age: p.age, position: p.position, isPick: false,
-                  onAdd: () => setCalcReceive((prev: string[]) => [...prev, p.player_id]),
-                })),
-                ...theirAvailPicks.map((p) => ({
-                  label: pickLabel(p),
-                  value: getPickValue(pickKey(p)),
-                  isPick: true,
-                  onAdd: () => setCalcReceivePicks((prev: string[]) => [...prev, pickKey(p)]),
-                })),
-              ];
-
-          const suggestions = candidates
-            .filter((c) => c.value > 0)
-            .sort((a, b) => Math.abs(a.value - gap) - Math.abs(b.value - gap))
-            .slice(0, 5);
-
-          if (suggestions.length === 0) return null;
-
-          return (
-            <div className="mt-4 flex justify-center">
-              <Card padding="lg" className="w-full max-w-md">
-                <h3 className="text-sm font-semibold text-slate-200 mb-3">Equalize the Trade</h3>
-                <div className="flex justify-end gap-6 text-[11px] text-slate-500 mb-1 pr-9">
-                  <span>Age</span>
-                  <span>Value</span>
-                </div>
-                <div className="space-y-1">
-                  {suggestions.map((s) => (
-                    <div key={s.label} className="flex items-center justify-between px-3 py-2 bg-slate-800 rounded-lg">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-sm font-medium text-blue-400 truncate">{s.label}</span>
-                        <span className="text-[10px] bg-slate-700 text-slate-400 px-1.5 py-0.5 rounded font-bold uppercase shrink-0">
-                          {s.isPick ? "PICK" : s.position}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-3 shrink-0 ml-3">
-                        <span className="text-xs text-slate-400 w-8 text-right">{s.age ?? ""}</span>
-                        <span className="text-xs font-mono text-slate-300 w-12 text-right">{s.value.toLocaleString()}</span>
-                        <button
-                          onClick={s.onAdd}
-                          className="w-6 h-6 bg-blue-500 hover:bg-blue-400 rounded-full flex items-center justify-center text-white text-sm font-bold transition shrink-0"
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            </div>
-          );
-        })()}
-
       <p className="text-[10px] text-slate-700 mt-3">
-        Pick values shown as averages for that round. Drop Cost reflects the value of the lowest-ranked player your roster would need to cut to absorb extra incoming players. Star Discount applies when the best piece returning is far below the value of the star you&apos;re trading away.
+        Values are FantasyCalc&apos;s for this league; a pick is priced on the league&apos;s own curve at its projected slot. A package counts its best piece in full and each smaller one for less (the formula at which completed trades come out even); the plain sum is under it. The verdict is the Trade Finder&apos;s own read: what the trade is worth to each team by its direction, a player one of them would have to cut included.
       </p>
     </>
   );

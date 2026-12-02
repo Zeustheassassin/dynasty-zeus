@@ -609,18 +609,38 @@ export function buildTradeBoard(input: BoardInput): TradeBoard {
   return run.result();
 }
 
+/** The lines an offer is held to, as `readOffer` worked them out (the why-not tool prints them). */
+export interface OfferBars {
+  /** The bigger of the two packages at the even exponent. */
+  big: number;
+  /** The smallest gain to the user's team worth an offer, and to his. */
+  gain: number;
+  theirs: number;
+  /** How far behind on the market the user may come out (a share of the bigger package). */
+  allowedBehind: number;
+  /** The user's team is pushing for this season (the bar above moves with title odds; aging starters are allowed). */
+  pushing: boolean;
+}
+
+export type OfferRead = {
+  read: TradeRead; chance: number; gain: GainRead; theirs: GainRead; score: number; trips: RejectReason[]; bars: OfferBars;
+};
+
+export type OfferInput = Pick<BoardInput, "engine" | "owner" | "young" | "shift" | "openSpots" | "profile" | "model" | "acceptModel" | "priced">;
+
+/** The gain context `readOffer` builds, made once for many reads of one engine (the Calculator's nearby offers). */
+export const offerContext = (input: Pick<BoardInput, "engine" | "young">): GainContext => gainContext(input.engine, { young: input.young });
+
 /**
  * One offer read the generator's way, whoever built it (the Calculator, a received offer, a real trade in the
  * offline check): the chance, what it is worth to both teams, and which of the board's cuts it would trip.
+ * `ctx`: offerContext(input), when many offers are read on one engine.
  */
-export function readOffer(input: Pick<BoardInput, "engine" | "owner" | "young" | "shift" | "openSpots" | "profile" | "model" | "acceptModel" | "priced">, trade: TradeInput): {
-  read: TradeRead; chance: number; gain: GainRead; theirs: GainRead; score: number; trips: RejectReason[];
-} | null {
+export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext = offerContext(input)): OfferRead | null {
   const model = input.model ?? GENERATOR_MODEL, acceptModel = input.acceptModel ?? ACCEPT_MODEL;
   const { engine } = input;
   const read = engine.readTrade(trade);
   if (!read) return null;
-  const ctx = gainContext(engine, { young: input.young });
   const me = engine.team(trade.a.rosterId), him = engine.team(trade.b.rosterId);
   const myProfile = input.profile ?? ownProfile(me?.direction ?? null), hisProfile = otherProfile(him?.direction ?? null);
   const pieces = (assets: readonly EngineAsset[]): AcceptPiece[] => assets.map((a) => ({ value: a.market, pick: a.kind === "pick", position: a.kind === "player" ? a.pos : null }));
@@ -636,16 +656,17 @@ export function readOffer(input: Pick<BoardInput, "engine" | "owner" | "young" |
   const pushing = me?.direction?.lane === "push";
   const titleGain = read.a.title ? read.a.title.after - read.a.title.before : 0;
   const allowed = pushing ? Math.min(model.userBehind.cap, model.userBehind.base + model.userBehind.perTitlePoint * Math.max(0, titleGain)) : model.userBehind.base;
+  const bars: OfferBars = { big, gain: Math.max(model.minGain, model.minGainShare * big), theirs: model.theirFloorShare * big, allowedBehind: allowed, pushing };
   const trips: RejectReason[] = [];
   if (read.b.market.edge < -model.maxBehind) trips.push("lowball");
   if (read.a.market.edge < -allowed) trips.push("userBehind");
   if (chance < model.minChanceShare * acceptModel.base.rate) trips.push("chance");
-  if (gain.total < Math.max(model.minGain, model.minGainShare * big)) trips.push("gain");
+  if (gain.total < bars.gain) trips.push("gain");
   if (big < model.minPackage) trips.push("small");
-  if (theirs.total < model.theirFloorShare * big) trips.push("theirGain");
+  if (theirs.total < bars.theirs) trips.push("theirGain");
   if (read.b.senseless) trips.push("senseless");
   if (model.lateVetRule && !pushing && (read.a.flags.some((f) => f.code === "mainLate") || read.a.gets.some((a) => isLateVet(engine, a, me?.direction ?? null)))) trips.push("lateVet");
   const turnedDown = input.priced?.(trade.b.rosterId, read.b.gives.map(pieceKey)) ?? null;
   if (turnedDown != null && read.a.market.gives < turnedDown * (1 + PRICED_STEP)) trips.push("priced");
-  return { read, chance, gain, theirs, score: Math.pow(chance, model.chancePower) * gain.total, trips };
+  return { read, chance, gain, theirs, score: Math.pow(chance, model.chancePower) * gain.total, trips, bars };
 }

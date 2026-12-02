@@ -34,23 +34,21 @@ import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { useMyRoster } from "../../lib/RosterContext";
 import { useValues } from "../../lib/ValuesContext";
-import { useValueEngine } from "../../hooks/useValueEngine";
+import { useBoardBase } from "../../hooks/useBoardBase";
 import { useTradeBoard } from "../../hooks/useTradeBoard";
 import type { UseAcceptance } from "../../hooks/useAcceptance";
-import { appPicks } from "../../lib/helpers/direction/appDirections";
-import { getRosterSlotSummary } from "../../lib/helpers/rosterSlots";
-import { YOUNG_YEARS, type PickAsset } from "../../lib/helpers/valueEngine/engine";
-import { offerMemory } from "../../lib/helpers/generator/offerMemory";
+import type { PickAsset } from "../../lib/helpers/valueEngine/engine";
 import {
-  activeStance, stanceDaysLeft, stanceShift, STANCE_LABEL, type PlayerStances, type Stance,
+  activeStance, stanceDaysLeft, STANCE_LABEL, type PlayerStances, type Stance,
 } from "../../lib/helpers/generator/stances";
 import { GENERATOR_MODEL, type BoardInput, type BoardTrade, type RejectReason } from "../../lib/helpers/generator/tradeBoard";
+import { CUT_TEXT } from "../../lib/helpers/generator/offerCheck";
 import { tradeWindow } from "../../lib/helpers/generator/tradeWindow";
 import { DirectionCard } from "../shared/DirectionCard";
 import { Card } from "../ui/Card";
 import BoardCard, { chancePct } from "./BoardCard";
 import { FinderSearchInput } from "./FinderSearch";
-import type { PlayerWithValue } from "./shared";
+import { enginePickLabel, type PlayerWithValue } from "./shared";
 
 type TradeHubSection = "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS";
 
@@ -96,23 +94,6 @@ interface TradeFinderProps {
   setCalcSearchB: (s: string) => void;
 }
 
-const NO_BLOCKS: Record<string, string> = {};
-
-/** Why offers were left off, in the user's words, most common first (the generator's own cut names). */
-const CUT_TEXT: Readonly<Record<RejectReason, string>> = {
-  lowball: "would have read as a lowball to him",
-  userBehind: "left you too far behind on the market",
-  chance: "had too small a chance of a yes",
-  gain: "weren't worth an offer to your team",
-  theirGain: "weren't worth an offer to his team",
-  senseless: "made no sense for his direction",
-  lateVet: "brought back an aging starter your team isn't built for",
-  longShot: "were long shots without a big enough gain",
-  skipped: "are already out, were answered lately, or were discarded",
-  unread: "passed the first look but weren't among the best for that owner",
-  small: "were too small to be worth an offer",
-  priced: "weren't a better offer after he said no over the price",
-};
 
 function TradeFinder({
   allPicks, user, loadingCalcValues, fcTrendData, nflState, ignoredOwnerIds,
@@ -127,11 +108,10 @@ function TradeFinder({
   const { selectedLeague, rosters, users } = useLeague();
   const { myRoster } = useMyRoster();
   const { selectedLeagueDirections, setDirectionLane, previewTradeSimulation } = useValues();
-  const engine = useValueEngine(allPicks, fcTrendData);
-  const leagueId = selectedLeague?.league_id ? String(selectedLeague.league_id) : "";
-  const myRosterId = myRoster ? Number(myRoster.roster_id) : null;
-  // The timers run in days: the clock is read once when the screen opens.
-  const [now] = useState(() => Date.now());
+  // The engine, the user's roster, the owners, stances and the offer log's memory: the Calculator reads the same.
+  const { engine, input: baseInput, memory, partners: allPartners, ignored: ignoredInLeague, leagueId, myRosterId, now } = useBoardBase({
+    allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerFacts, ignoredOwnerIds,
+  });
   // Offers logged from this screen since it opened, with their league: the strip shows this league's.
   const [sentLog, setSentLog] = useState<{ leagueId: string; key: string; text: string }[]>([]);
 
@@ -141,43 +121,16 @@ function TradeFinder({
     return (roster && users[roster.owner_id]) || `Team ${rosterId}`;
   }, [rosters, users]);
 
-  const ignoredInLeague = useMemo(
-    () => rosters.filter((r) => ignoredOwnerIds.includes(r.owner_id) && Number(r.roster_id) !== myRosterId),
-    [rosters, ignoredOwnerIds, myRosterId]
-  );
-
-  // What the offer log holds back (offers out, answers on their timers, discards).
-  const memory = useMemo(
-    () => offerMemory({ leagueId, attempts, discards: discardedTrades[leagueId] ?? NO_BLOCKS, k: engine?.k ?? 1.45, now }),
-    [leagueId, attempts, discardedTrades, engine?.k, now]
-  );
-
   const input = useMemo<BoardInput | null>(() => {
-    if (!engine || !selectedLeague || myRosterId == null || !tradeWin.open) return null;
+    if (!baseInput || !tradeWin.open) return null;
     const mine = new Set(myRoster?.players ?? []);
-    const open = new Map<number, number>();
-    for (const r of rosters) {
-      const { active } = getRosterSlotSummary(selectedLeague, r, players);
-      open.set(Number(r.roster_id), Math.max(0, active.cap - active.filled));
-    }
-    const ignored = new Set(ignoredInLeague.map((r) => Number(r.roster_id)));
-    const partners = rosters.map((r) => Number(r.roster_id)).filter((id) =>
-      id !== myRosterId && !ignored.has(id) && (finderTargetOppRosterId == null || id === finderTargetOppRosterId));
     return {
-      engine, myRosterId, rosters, picks: appPicks(allPicks),
-      owner: (rosterId) => { const o = ownerFacts(rosterId); return { deals: o.deals, capableQbs: o.capableQbs }; },
-      young: (id) => (players[id]?.years_exp ?? 99) <= YOUNG_YEARS,
-      openSpots: (rosterId) => open.get(rosterId) ?? null,
-      shift: stanceShift(playerStances, mine, now),
-      skip: memory.skip, avoid: memory.avoid, avoidGive: memory.avoidGive, priced: memory.priced,
-      partners,
+      ...baseInput,
+      partners: allPartners.filter((id) => finderTargetOppRosterId == null || id === finderTargetOppRosterId),
       mustGive: finderPinnedPlayerId && mine.has(finderPinnedPlayerId) ? [finderPinnedPlayerId] : undefined,
       mustGet: finderTargetPlayerId && !mine.has(finderTargetPlayerId) ? [finderTargetPlayerId] : undefined,
     };
-  }, [
-    engine, selectedLeague, myRosterId, myRoster, tradeWin.open, rosters, players, allPicks, ownerFacts, playerStances, now, memory,
-    ignoredInLeague, finderTargetOppRosterId, finderPinnedPlayerId, finderTargetPlayerId,
-  ]);
+  }, [baseInput, tradeWin.open, myRoster, allPartners, finderTargetOppRosterId, finderPinnedPlayerId, finderTargetPlayerId]);
 
   const { board, progress, ms } = useTradeBoard(input, leagueId);
 
@@ -206,13 +159,7 @@ function TradeFinder({
     return out.sort((a, b) => a.stance.localeCompare(b.stance) || a.name.localeCompare(b.name));
   }, [playerStances, players, now]);
 
-  const pickLabel = useCallback((asset: PickAsset, holderRosterId: number): string => {
-    const slot = asset.slot;
-    const base = slot && slot.source === "set"
-      ? `${asset.season} ${asset.round}.${String(Math.round(slot.slot)).padStart(2, "0")}`
-      : `${asset.season} Rd ${asset.round}`;
-    return Number(asset.rosterId) !== Number(holderRosterId) ? `${base} (via ${ownerName(asset.rosterId)})` : base;
-  }, [ownerName]);
+  const pickLabel = useCallback((asset: PickAsset, holderRosterId: number): string => enginePickLabel(asset, holderRosterId, ownerName), [ownerName]);
 
   if (!selectedLeague) return <p className="text-sm text-slate-400">Select a league from the dropdown above to use the Trade Finder.</p>;
   if (loadingCalcValues) return <p className="text-sm text-blue-400">Loading player values…</p>;

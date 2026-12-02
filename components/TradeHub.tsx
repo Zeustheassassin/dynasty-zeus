@@ -9,6 +9,7 @@ import type {
 } from "../lib/types";
 import type { AnnotatedTrade } from "../hooks/useUserTrades";
 import type { PlayerStances, Stance } from "../lib/helpers/generator/stances";
+import type { OfferFrom } from "../lib/helpers/generator/offerCheck";
 import { usePlayers } from "../lib/PlayersContext";
 import { useLeague } from "../lib/LeagueContext";
 import { useValues } from "../lib/ValuesContext";
@@ -99,6 +100,8 @@ function TradeHub({
   const [calcSearchA, setCalcSearchA] = useState("");
   const [calcSearchB, setCalcSearchB] = useState("");
   const [calcShowAllPlayers, setCalcShowAllPlayers] = useState(false);
+  // Who made the offer in the Calculator: the user, or the other owner (the received-offer checker, stage 26).
+  const [calcFrom, setCalcFrom] = useState<OfferFrom>("me");
   // The Finder's three filters live here so they hold while the user looks at another Trade Hub tab.
   const [finderPinnedPlayerId, setFinderPinnedPlayerId] = useState<string | null>(null);
   const [finderTargetOppRosterId, setFinderTargetOppRosterId] = useState<number | null>(null);
@@ -254,6 +257,12 @@ function TradeHub({
             ignoredOwnerIds={ignoredOwnerIds}
             toggleIgnoredOwner={toggleIgnoredOwner}
             readAcceptance={acceptance.read}
+            attempts={finderAttempts}
+            discardedTrades={discardedTrades}
+            playerStances={playerStances}
+            ownerFacts={acceptance.owner}
+            calcFrom={calcFrom}
+            setCalcFrom={setCalcFrom}
           />
         )}
 

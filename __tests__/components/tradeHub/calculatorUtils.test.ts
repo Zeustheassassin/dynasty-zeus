@@ -1,96 +1,11 @@
 import { describe, it, expect } from "vitest";
-import type { SleeperRoster, SleeperPlayer } from "@/lib/types";
+import type { SleeperPlayer } from "@/lib/types";
 import {
-  computeRosterDropCost,
-  computeStarDiscounts,
   computePosTotals,
   computeLeagueRank,
 } from "@/components/tradeHub/calculatorUtils";
 
-const roster = (players: string[]) => ({ players }) as unknown as SleeperRoster;
 const sp = (position: string) => ({ position }) as unknown as SleeperPlayer;
-
-// ── computeRosterDropCost ────────────────────────────────────────────
-
-describe("computeRosterDropCost", () => {
-  it("returns 0 for null roster", () => {
-    expect(computeRosterDropCost(null, 2, 25, {})).toBe(0);
-  });
-
-  it("returns 0 when netPlayerGain is 0 or negative", () => {
-    expect(computeRosterDropCost(roster(["p1"]), 0, 25, {})).toBe(0);
-    expect(computeRosterDropCost(roster(["p1"]), -1, 25, {})).toBe(0);
-  });
-
-  it("returns 0 when open roster slots absorb the gain", () => {
-    // 3 players, limit 5, gain 2 → openSlots=2 → dropsNeeded=0
-    expect(computeRosterDropCost(roster(["p1", "p2", "p3"]), 2, 5, {})).toBe(0);
-  });
-
-  it("sums the lowest-value players dropped (ascending sort)", () => {
-    // 3 players fill the roster (limit=3), gain=2 → drop 2 cheapest
-    const fcValues = { p1: 100, p2: 300, p3: 200 };
-    // ascending sort: [100, 200, 300]; take 2 → 100 + 200 = 300
-    expect(computeRosterDropCost(roster(["p1", "p2", "p3"]), 2, 3, fcValues)).toBe(300);
-  });
-
-  it("uses 0 for players missing from fcValues", () => {
-    // roster full, gain=1, p1 not in fcValues → value 0
-    const fcValues = { p2: 500 };
-    // ascending sort: [0, 500]; take 1 → 0
-    expect(computeRosterDropCost(roster(["p1", "p2"]), 1, 2, fcValues)).toBe(0);
-  });
-
-  it("respects partial open slots", () => {
-    // 4 players, limit 5 → 1 open slot; gain=3 → dropsNeeded=max(0,3-1)=2
-    const fcValues = { p1: 50, p2: 100, p3: 200, p4: 300 };
-    // ascending sort: [50,100,200,300]; take 2 → 50+100=150
-    expect(computeRosterDropCost(roster(["p1", "p2", "p3", "p4"]), 3, 5, fcValues)).toBe(150);
-  });
-});
-
-// ── computeStarDiscounts ─────────────────────────────────────────────
-
-describe("computeStarDiscounts", () => {
-  it("returns zeros for empty value arrays", () => {
-    expect(computeStarDiscounts([], [])).toEqual({ onReceive: 0, onGive: 0 });
-  });
-
-  it("returns zeros when only one side is empty", () => {
-    expect(computeStarDiscounts([3000], [])).toEqual({ onReceive: 0, onGive: 0 });
-    expect(computeStarDiscounts([], [3000])).toEqual({ onReceive: 0, onGive: 0 });
-  });
-
-  it("returns zeros when values are equal (no star premium)", () => {
-    expect(computeStarDiscounts([3000], [3000])).toEqual({ onReceive: 0, onGive: 0 });
-  });
-
-  it("returns zeros when values are below 2000 (no star threshold)", () => {
-    expect(computeStarDiscounts([1500], [800])).toEqual({ onReceive: 0, onGive: 0 });
-  });
-
-  it("penalises onReceive when give star > receive (opponent gets the star)", () => {
-    // gv=4000 > rv=1000, gv >= 2000 → threshold=0.78, maxPct=0.12
-    // ratio=0.25 < 0.78; discount = min((0.78-0.25)/0.25, 1) * 4000 * 0.12 = 1 * 480 = 480
-    const { onReceive, onGive } = computeStarDiscounts([4000], [1000]);
-    expect(onReceive).toBe(-480);
-    expect(onGive).toBe(0);
-  });
-
-  it("penalises onGive when receive star > give (I am getting the star)", () => {
-    // rv=4000 > gv=1000, rv >= 2000
-    const { onReceive, onGive } = computeStarDiscounts([1000], [4000]);
-    expect(onReceive).toBe(0);
-    expect(onGive).toBe(-480);
-  });
-
-  it("applies no discount when ratio is at or above threshold", () => {
-    // gv=3000, rv=2500 → ratio=2500/3000≈0.833 ≥ 0.78 → no penalty
-    const { onReceive, onGive } = computeStarDiscounts([3000], [2500]);
-    expect(onReceive).toBe(0);
-    expect(onGive).toBe(0);
-  });
-});
 
 // ── computePosTotals ─────────────────────────────────────────────────
 
