@@ -482,7 +482,7 @@ function TradeFinder({
               </p>
               <p className="mt-1 text-[11px] text-slate-600">
                 {dues
-                  ? `League dues: a pick from ${engine.season + GENERATOR_MODEL.dues.fromYearsOut} or later costs the owner who gives it the dues he would pay ahead, once a season ($${dues.amount}${dues.known ? "" : ", assumed"} a season here, counted as ${dues.perSeason.toLocaleString("en-US")}; another owner’s at half). A season you have marked paid in the Management Hub costs nothing.`
+                  ? `League dues: giving a pick from ${engine.season + GENERATOR_MODEL.dues.fromYearsOut} or later costs you the dues you would pay ahead, once a season ($${dues.amount}${dues.known ? "" : ", assumed"} a season here, counted as ${dues.perSeason.toLocaleString("en-US")}). A season you have marked paid in the Management Hub costs nothing. ${GENERATOR_MODEL.dues.otherShare > 0 ? `Another owner’s dues count at ${Math.round(GENERATOR_MODEL.dues.otherShare * 100)}% when he is asked for one.` : "Nothing is counted for the other owner: asked for a pick that far out, owners have said yes as often as to any other offer."}`
                   : mgmt !== undefined ? "League dues: the Management Hub has no rule on dues for traded picks in this league (Picks Traded is unticked), so far-out picks cost nothing extra." : ""}
               </p>
             </details>

@@ -1,7 +1,7 @@
 // The trade generator (Finder rework stage 24): what a trade is worth to a team by its Direction, and the board the
 // generator builds from a league's value engine: every cut, the caps, the order, and that it reads the same way twice.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { acceptChance, acceptFeatures, acceptSide, chanceOf, featuresFromSides, type AcceptPiece } from "@/lib/helpers/acceptance/acceptanceModel";
 import { appLeagueDirections, type AppDirectionInput } from "@/lib/helpers/direction/appDirections";
 import { applyLaneOverride, type TeamDirection } from "@/lib/helpers/direction/teamDirection";
@@ -457,9 +457,13 @@ describe("the aging-veteran rule, any piece (stage 25)", () => {
   });
 });
 
+// The price-timing fit these tests read (a refit must not move a test): __tests__/fixtures/price-timing-fit.json, three
+// seasons in which every future pick rose about 5% a half month from mid-August to early October.
+vi.mock("@/lib/helpers/priceTiming/models/priceTiming.json", async () => ({ default: (await import("../../../fixtures/price-timing-fit.json")).default }));
+
 describe("price timing on the user's side (stage 27)", () => {
   const { engine, L } = build();
-  // Late August 2026: in the shipped model's season, future picks went on to rise against the market.
+  // Late August 2026: in the fit's seasons, future picks went on to rise against the market.
   const AUGUST = Date.UTC(2026, 7, 20);
   const wide = { ...LOOSE, limit: 999, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 } };
   const timingOfSide = (assets: readonly EngineAsset[], at: number) => assets.reduce((s, a) => s + a.market * assetTiming(a, at, L.rosters.length).change, 0);
@@ -485,8 +489,9 @@ describe("price timing on the user's side (stage 27)", () => {
       expect(g.total).toBeCloseTo(g.lineup + g.later + g.resale + g.fit + g.stance + g.timing - g.dropCost, 6);
     }
     // A pick coming in during a buy window adds to the gain.
-    const buying = withPick.find((t) => t.get.some((a) => a.kind === "pick") && !t.give.some((a) => a.kind === "pick"));
-    if (buying) expect(buying.gain.timing).toBeGreaterThan(0);
+    const buying = withPick.find((t) => t.get.some((a) => a.kind === "pick" && a.season > 2026) && !t.give.some((a) => a.kind === "pick"));
+    expect(buying).toBeDefined();
+    expect(buying!.gain.timing).toBeGreaterThan(0);
   });
 
   it("counts it at half for a team pushing for this season", () => {

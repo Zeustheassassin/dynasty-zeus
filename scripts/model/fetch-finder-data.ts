@@ -2,7 +2,7 @@
 // Offline: everything the Trade Finder measurement (stage 19 of the
 // 2026-11-30 Finder rework plan) and the acceptance fit after it read.
 // ============================================================
-//   npx jiti scripts/model/fetch-finder-data.ts [--force] [--db-only]
+//   npx jiti scripts/model/fetch-finder-data.ts [--force] [--db-only] [--mgmt-only]
 //
 // Two reads, both saved under .model-data/finder/ (git-ignored; the repo is
 // public and this is the user's own trade log and their leaguemates' names):
@@ -10,7 +10,9 @@
 // 1. Supabase, read-only (psql inside BEGIN TRANSACTION READ ONLY): the
 //    logged offers (trade_attempts), every league transaction the cron has
 //    cached (trades, waivers, free agents, commissioner moves; one row per
-//    transaction_id), the weekly odds history and the current sims.
+//    transaction_id), the weekly odds history, the current sims, and the
+//    user's Management Hub rows (league_management: each league's dues, the
+//    seasons paid and the "picks traded" rule; --mgmt-only reads just those).
 // 2. Sleeper's public API, one league at a time: the league, its rosters,
 //    users, traded picks, drafts and this season's draft picks, plus the
 //    player directory once. ~5 calls a league at ~4 a second (the documented
@@ -27,6 +29,7 @@ import { MODEL_DATA, dbUrl } from "./history";
 const args = process.argv.slice(2);
 const force = args.includes("--force");
 const dbOnly = args.includes("--db-only");
+const mgmtOnly = args.includes("--mgmt-only");
 
 const DIR = path.join(MODEL_DATA, "finder");
 const LEAGUE_DIR = path.join(DIR, "leagues");
@@ -62,6 +65,10 @@ async function getJson<T>(url: string): Promise<T | null> {
 async function main() {
   fs.mkdirSync(LEAGUE_DIR, { recursive: true });
   const url = dbUrl();
+  // The rows of whoever owns the offer log (the app has a few users; a league two of them share has two rows).
+  console.log("management hub", exportRows(url, "league_mgmt.jsonl",
+    "select to_jsonb(m) - 'user_id' from league_management m where m.user_id = (select user_id from trade_attempts group by user_id order by count(*) desc limit 1) order by league_id"));
+  if (mgmtOnly) return;
   console.log("offers", exportRows(url, "attempts.jsonl",
     "select to_jsonb(t) - 'user_id' from trade_attempts t order by attempted_at"));
   console.log("transactions", exportRows(url, "transactions.jsonl",

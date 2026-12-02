@@ -23,7 +23,11 @@
 // Tested and left out because they earned nothing held out: the owner's
 // appetite, the asked player's move chance and "hard to pry" (stage 22's
 // reading of them on the offers came from the mislabeled rows), his playoff
-// odds and who takes the picks, earlier declines, his need at a position.
+// odds and who takes the picks, earlier declines, his need at a position, and
+// (stage 27b) whether he is asked for a pick two or more seasons out, the one
+// his league's dues have to be paid ahead for: owners said yes to 12 of the
+// 59 offers that asked for one (13.5% after the logging correction, 7.5% for
+// all offers), and held out the input adds nothing, so it is no deterrent.
 //
 // The level (about 1 offer in 13) rests on one number the data can't give
 // outright, the share of declined offers that reach the log: the user's own

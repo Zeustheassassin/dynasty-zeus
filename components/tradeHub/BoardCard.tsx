@@ -24,6 +24,7 @@ import { TimingChip, TimingNotes } from "./PriceTiming";
 import { AskedTap } from "./AskedTap";
 import { duesSeasons, ownPicksTradedThrough, GENERATOR_MODEL, type LeagueDues } from "../../lib/helpers/generator/tradeBoard";
 import { seasonList } from "../../lib/helpers/generator/leagueDues";
+import { PRICE_TIMING } from "../../lib/helpers/priceTiming/priceTiming";
 import type { DirectionPick } from "../../lib/helpers/direction/pickSlots";
 
 const num = (x: number): string => Math.round(x).toLocaleString("en-US");
@@ -141,10 +142,12 @@ const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "timin
   { key: "resale", label: "Market edge, at half", title: "The two packages at the market's price, best piece weighted: what the pieces could be turned back into. Counted at half." },
   { key: "fit", label: "Depth that can be traded on", title: "A player the best lineup leaves out still counts for most of his worth. This is the change in that for the whole roster." },
   { key: "stance", label: "Your stance on the players", title: "Want, Avoid, Selling and Keep move what a player is worth to you. They never change the other owner's side." },
-  { key: "timing", label: "Price timing", title: "Which way the market's price of each piece moved over the next two months from this point of the year, in one season of prices: what you get less what you give, counted at half (and at half again for a team pushing for this season). An early read." },
+  { key: "timing", label: "Price timing", title: PRICE_TIMING.seasons.length < 2
+    ? "Which way the market's price of each piece moved over the next two months from this point of the year, in one season of prices: what you get less what you give, counted at half (and at half again for a team pushing for this season). An early read."
+    : `Which way the market's price of each piece moved over the next two months from this point of the year, on average over ${PRICE_TIMING.seasons.length} seasons of prices: what you get less what you give, counted at the share of an average move that came back in a season left out of the fit (and at half again for a team pushing for this season).` },
   { key: "cornerstone", label: "A young cornerstone, read as a pick is", title: "A first-round NFL pick in his first two seasons counts to a team at least as a pick of his price does: his whole value at the rate the team counts later seasons. Plus for the ones the team gets, minus for the ones it gives; and a team that isn't pushing lets a cornerstone quarterback go only for a quarter more." },
   { key: "dropCost", label: "A cut to make room", title: "The roster has no room for the extra players: the cheapest player it would have to cut." },
-  { key: "dues", label: "League dues paid ahead", title: "Giving a pick more than a year out means paying that season's dues now, and every season before it. Counted once a season; the other owner's counts at half." },
+  { key: "dues", label: "League dues paid ahead", title: "Giving a pick more than a year out means paying that season's dues now, and every season before it. Counted once a season, on your side only: asked for a pick that far out, other owners have said yes as often as to any other offer." },
 ];
 
 function GainBreakdown({ title, gain, seasons, tank }: { title: string; gain: GainRead; seasons: readonly [number, number, number]; tank: boolean }) {

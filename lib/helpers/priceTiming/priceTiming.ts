@@ -1,32 +1,35 @@
 // ============================================================
-// Price timing (stage 27 of the 2026-11-30 Trade Finder rework plan): which
-// way the market's price of a pick or a player has moved over the next two
-// months from this point of the year, and whether that opens a window to buy
-// or to sell. Pure. Fitted offline (scripts/model/fit-price-timing.ts) on
-// FantasyCalc's daily values; models/priceTiming.json holds the numbers.
+// Price timing (stages 27 and 27b of the 2026-11-30 Trade Finder rework plan):
+// which way the market's price of a pick or a player has moved over the next
+// two months from this point of the year, and whether that opens a window to
+// buy or to sell. Pure. Fitted offline (scripts/model/fit-price-timing.ts);
+// models/priceTiming.json holds the numbers.
 //
-// What it is: one season of prices (2026), so an early read (the user's
-// answer on V8). Every number is a move AGAINST THE MARKET (an asset's price
-// next to the 200 most valuable players' added up), which is what a trade
-// swaps: one asset's coming move for another's.
+// What it is: several seasons of daily prices. 2026 is FantasyCalc's (the
+// market the app trades on); the seasons before it are KeepTradeCut's daily
+// Superflex values put on FantasyCalc's scale. Every number is a move AGAINST
+// THE MARKET (an asset's price next to the 200 most valuable players' added
+// up), which is what a trade swaps: one asset's coming move for another's.
 //
 //   picks    a half-month-by-half-month price path for each kind of pick as
 //            its draft comes closer: this year's class before its draft (the
 //            top third of the first round apart from the rest), next year's
-//            class, and the classes after it. A read on any day adds up the
-//            next 60 days of that path, crossing into the new year when the
-//            window does (next year's pick becomes this year's on January 1).
+//            class, and the classes after it. The path is the average of the
+//            seasons on file, and each season's own path is kept beside it.
+//            A read on any day adds up the next 60 days, crossing into the
+//            new year when the window does (next year's pick becomes this
+//            year's on January 1).
 //   players  the average 60-day move of the players in a cell: price band ×
-//            young / prime / old / rookie × the part of the year. A cell
-//            counts only when 12 or more players are behind it and the move
-//            is 2.5 standard errors or more from zero and at least 3%;
-//            every other cell reads "no pattern".
+//            young / prime / old / rookie × the part of the year, one number
+//            a season. A cell counts only when enough seasons stand behind
+//            it and they agree; every other cell reads "no pattern".
 //
-// Everything is counted at `shrink` (half) wherever it changes a number the
-// app ranks on: one season cannot tell a yearly pattern from that year's
-// news. A measured move under `minMove` (4%) with no window open isn't read
-// at all. A window is called on the move as measured, and its text names
-// the season it was seen in.
+// Everything is counted at a `shrink` wherever it changes a number the app
+// ranks on: the share of a measured move that came back in a season left out
+// of the fit (one for picks, one for players). A measured move under
+// `minMove` with no window open isn't read at all. A window is called on the
+// average move, and only when the price went that way in most of the seasons
+// on file (`window.agree`); its text says in how many.
 // ============================================================
 
 import timingJson from "./models/priceTiming.json";
@@ -56,6 +59,9 @@ export interface PlayerCell {
   n: number;
   /** It passed the bar: the cell is read. */
   kept: boolean;
+  /** The seasons behind it, and in how many the cell moved the way `mean` does (absent: one season's fit). */
+  years?: number[];
+  agree?: number;
 }
 
 export interface PriceTimingModel {
@@ -65,17 +71,23 @@ export interface PriceTimingModel {
   seasons: number[];
   /** Days ahead a read looks. */
   horizon: number;
-  /** How much of a measured move counts where the app ranks on it. */
+  /** How much of a measured pick move counts where the app ranks on it: the share that came back in a season left
+   *  out of the fit (players: `players.shrink`). */
   shrink: number;
   /** A measured 60-day move smaller than this is not read at all (unless a window is open): one season's half-month
    *  steps wobble by a point or two, and a board shouldn't reshuffle on that. */
   minMove?: number;
-  /** A window: the price moved this much (as measured) at some point between `lookMin` and `lookMax` days ahead. */
-  window: { rise: number; fall: number; lookMin: number; lookMax: number };
+  /** A window: the price moved this much (as measured) at some point between `lookMin` and `lookMax` days ahead,
+   *  and, where each season's own path is on file, it went that way in at least `agree` of the seasons that cover
+   *  the stretch, `minSeasons` of them or more. */
+  window: { rise: number; fall: number; lookMin: number; lookMax: number; agree?: number; minSeasons?: number };
   /** Day of the year after which this year's class has no price: its rookie drafts are done. */
   draftDay: number;
   /** Log price change against the market over each half-month step (KNOTS), by pick class and group. */
   picks: Record<PickClass, Record<PickGroup, number[]>>;
+  /** Each season's own steps (null = no prices for the step that season): `picks` is their average. Absent: a
+   *  one-season fit. */
+  pickSeasons?: Record<string, Record<PickClass, Record<PickGroup, Array<number | null>>>>;
   /** Half-month steps with no prices behind them yet (read as no change). */
   noData: number[];
   players: {
@@ -89,6 +101,8 @@ export interface PriceTimingModel {
     /** Young up to this age; old from the position's age on. */
     youngAge: number;
     oldAge: Record<TimingPosition, number>;
+    /** How much of a cell's measured move counts (absent: the model's `shrink`). */
+    shrink?: number;
     /** Each price band's own 60-day drift, the whole year pooled: the read where no cell is kept. */
     drift: Array<{ mean: number; se: number; n: number; kept: boolean }>;
     cells: PlayerCell[];
@@ -109,6 +123,9 @@ export interface TimingRead {
   peak: { change: number; at: number } | null;
   /** One line for a card, or null when there is nothing to say. */
   text: string | null;
+  /** In how many of the seasons on file the price went the window's way, and the first and last of them. Absent
+   *  when the read rests on one season or no window is open. */
+  seasons?: { same: number; of: number; from: number; to: number };
 }
 
 export const NO_TIMING: TimingRead = { change: 0, raw: 0, window: null, peak: null, text: null };
@@ -168,18 +185,35 @@ export function pickClassIn(season: number, year: number): PickClass | null {
   return offset < 0 ? null : offset === 0 ? "this" : offset === 1 ? "next" : "later";
 }
 
-function finish(model: PriceTimingModel, at: number, cum60: number, best: { cum: number; day: number } | null, worst: { cum: number; day: number } | null, subject: string): TimingRead {
+export type SeasonCount = { same: number; of: number; from: number; to: number };
+
+/** Whether enough of the seasons on file went the window's way (true when no season's own path is on file). */
+function agreed(model: PriceTimingModel, count: SeasonCount | null): boolean {
+  if (!count) return true;
+  if (count.of < (model.window.minSeasons ?? 1)) return false;
+  return count.same >= Math.ceil((model.window.agree ?? 0) * count.of - 1e-9);
+}
+
+function finish(
+  model: PriceTimingModel, at: number, cum60: number, best: { cum: number; day: number } | null, worst: { cum: number; day: number } | null, subject: string,
+  /** How the seasons on file went by a day of the look-ahead (null: one season's fit). */
+  countAt: (day: number, up: boolean) => SeasonCount | null = () => null,
+): TimingRead {
   const raw = Math.exp(cum60) - 1;
-  const up = best && Math.exp(best.cum) - 1 >= model.window.rise ? best : null;
-  const down = worst && Math.exp(worst.cum) - 1 <= -model.window.fall ? worst : null;
+  const up = best && Math.exp(best.cum) - 1 >= model.window.rise && agreed(model, countAt(best.day, true)) ? best : null;
+  const down = worst && Math.exp(worst.cum) - 1 <= -model.window.fall && agreed(model, countAt(worst.day, false)) ? worst : null;
   const hit = up && down ? (Math.abs(up.cum) >= Math.abs(down.cum) ? up : down) : up ?? down;
   if (!hit) return { change: Math.abs(raw) < (model.minMove ?? 0) ? 0 : model.shrink * raw, raw, window: null, peak: null, text: null };
   const move = Math.exp(hit.cum) - 1;
   const window: TimingWindow = move > 0 ? "buy" : "sell";
   const when = at + hit.day * DAY;
+  const count = countAt(hit.day, move > 0);
   return {
     change: model.shrink * raw, raw, window, peak: { change: move, at: when },
-    text: `${seasonsText(model)}, ${subject} ${move > 0 ? "rose" : "fell"} ${pctText(move)} against the market from here by ${partOfMonth(when)}`,
+    text: count && count.of > 1
+      ? `In ${count.same} of ${count.of} seasons (${count.from}–${count.to}), ${subject} ${move > 0 ? "rose" : "fell"} against the market from here, ${pctText(move)} on average by ${partOfMonth(when)}`
+      : `${count ? `In ${count.from}` : seasonsText(model)}, ${subject} ${move > 0 ? "rose" : "fell"} ${pctText(move)} against the market from here by ${partOfMonth(when)}`,
+    ...(count && count.of > 1 ? { seasons: count } : {}),
   };
 }
 
@@ -190,13 +224,26 @@ export function pickTiming(pick: TimingPick, at: number, model: PriceTimingModel
   if (!first || pick.round < 1 || (first === "this" && start.day >= model.draftDay)) return NO_TIMING;
   let cum = 0, cum60 = 0;
   let best: { cum: number; day: number } | null = null, worst: { cum: number; day: number } | null = null;
+  // Each season's own path over the same days: a season that started the window in year Y reads year Y + 1's steps
+  // once the window crosses January 1. A season with a step missing drops out from that day on.
+  const bySeason = model.pickSeasons;
+  const keys = bySeason ? Object.keys(bySeason).map(Number).sort((a, b) => a - b) : [];
+  const running = keys.map(() => 0), alive = keys.map(() => true);
+  const paths: number[][] = keys.map(() => []);
   for (let i = 0; i < model.window.lookMax; i++) {
     const then = yearDay(at + i * DAY);
     const cls = pickClassIn(pick.season, then.year);
     // Past its draft the pick is a player: the path ends there.
     if (!cls || (cls === "this" && then.day >= model.draftDay)) break;
     const step = stepOf(then.day);
-    cum += (model.picks[cls][pickGroupOf(pick, cls)]?.[step.index] ?? 0) / step.length;
+    const group = pickGroupOf(pick, cls);
+    cum += (model.picks[cls][group]?.[step.index] ?? 0) / step.length;
+    for (let j = 0; j < keys.length; j++) {
+      const own = alive[j] ? bySeason![String(keys[j] + (then.year - start.year))]?.[cls]?.[group]?.[step.index] : null;
+      if (own == null) alive[j] = false;
+      else running[j] += own / step.length;
+      paths[j].push(alive[j] ? running[j] : NaN);
+    }
     // A pick drafted inside the window is read up to its draft.
     if (i < model.horizon) cum60 = cum;
     if (i + 1 >= model.window.lookMin) {
@@ -204,7 +251,20 @@ export function pickTiming(pick: TimingPick, at: number, model: PriceTimingModel
       if (!worst || cum < worst.cum) worst = { cum, day: i + 1 };
     }
   }
-  return finish(model, at, cum60, best, worst, PICK_WORDS[first][pickGroupOf(pick, first)]);
+  const countAt = (day: number, up: boolean): SeasonCount | null => {
+    if (!bySeason) return null;
+    let same = 0, of = 0, from = 0, to = 0;
+    for (let j = 0; j < keys.length; j++) {
+      const v = paths[j][day - 1];
+      if (v == null || Number.isNaN(v)) continue;
+      of++;
+      if (!from) from = keys[j];
+      to = keys[j];
+      if (up ? v > 0 : v < 0) same++;
+    }
+    return { same, of, from, to };
+  };
+  return finish(model, at, cum60, best, worst, PICK_WORDS[first][pickGroupOf(pick, first)], countAt);
 }
 
 export interface TimingPlayer {
@@ -251,22 +311,29 @@ export function playerTiming(player: TimingPlayer, at: number, model: PriceTimin
   const tier = tierIndex(player.value, model), phase = phaseIndex(day, model);
   if (tier < 0 || phase < 0) return NO_TIMING;
   const group = playerGroupOf(player, day, model);
+  const shrink = model.players.shrink ?? model.shrink;
   const cell = model.players.cells.find((c) => c.kept && c.tier === tier && c.group === group && c.phase === phase);
   if (!cell) {
     // No pattern of its own: the price band's drift, a number only (no window, nothing to print).
     const drift = model.players.drift?.[tier];
     return drift?.kept && Math.abs(drift.mean) >= (model.minMove ?? 0)
-      ? { change: model.shrink * drift.mean, raw: drift.mean, window: null, peak: null, text: null }
+      ? { change: shrink * drift.mean, raw: drift.mean, window: null, peak: null, text: null }
       : NO_TIMING;
   }
   const raw = cell.mean;
   const window: TimingWindow | null = raw >= model.window.rise ? "buy" : raw <= -model.window.fall ? "sell" : null;
   const from = model.players.tiers[tier], to = model.players.tiers[tier + 1];
   const band = to ? `priced ${from.toLocaleString("en-US")}–${to.toLocaleString("en-US")}` : `priced ${from.toLocaleString("en-US")} and up`;
+  const count: SeasonCount | null = cell.years && cell.years.length > 1 && cell.agree != null
+    ? { same: cell.agree, of: cell.years.length, from: cell.years[0], to: cell.years[cell.years.length - 1] }
+    : null;
   return {
-    change: model.shrink * raw, raw, window,
+    change: shrink * raw, raw, window,
     peak: window ? { change: raw, at: at + model.horizon * DAY } : null,
-    text: `${seasonsText(model)}, ${GROUP_WORDS[group]} ${band} ${raw > 0 ? "gained" : "lost"} ${pctText(raw)} against the market over two months from ${model.players.phaseNames[phase]}`,
+    text: count
+      ? `In ${count.same} of ${count.of} seasons (${count.from}–${count.to}), ${GROUP_WORDS[group]} ${band} ${raw > 0 ? "gained" : "lost"} against the market over two months from ${model.players.phaseNames[phase]}, ${pctText(raw)} on average`
+      : `${seasonsText(model)}, ${GROUP_WORDS[group]} ${band} ${raw > 0 ? "gained" : "lost"} ${pctText(raw)} against the market over two months from ${model.players.phaseNames[phase]}`,
+    ...(count && window ? { seasons: count } : {}),
   };
 }
 

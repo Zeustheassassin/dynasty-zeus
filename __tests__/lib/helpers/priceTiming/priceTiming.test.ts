@@ -140,6 +140,75 @@ describe("pickTiming", () => {
   });
 });
 
+describe("pickTiming over several seasons (stage 27b)", () => {
+  type Season = NonNullable<PriceTimingModel["pickSeasons"]>[string];
+  const empty = (): Array<number | null> => new Array(24).fill(0);
+  const season = (nextR1: (k: number) => number | null, thisR1: (k: number) => number | null = () => 0): Season => {
+    const of = (fn: (k: number) => number | null) => ({ r1top: empty().map((_, k) => fn(k)), r1: empty().map((_, k) => fn(k)), r2: empty(), r3: empty() });
+    return { this: of(thisR1), next: of(nextR1), later: of(() => 0) };
+  };
+  /** The average path of next year's firsts from the seasons given, as the fit ships it. */
+  const withSeasons = (seasons: Record<string, Season>, over: Partial<PriceTimingModel> = {}): PriceTimingModel => {
+    const m = model({ seasons: Object.keys(seasons).map(Number), pickSeasons: seasons, window: { rise: 0.1, fall: 0.08, lookMin: 30, lookMax: 75, agree: 2 / 3, minSeasons: 2 }, ...over });
+    for (const cls of ["this", "next"] as const) for (let k = 0; k < 24; k++) {
+      const xs = Object.values(seasons).map((y) => y[cls].r1[k]).filter((x): x is number => x != null);
+      m.picks[cls].r1[k] = xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
+      m.picks[cls].r1top[k] = m.picks[cls].r1[k];
+    }
+    return m;
+  };
+  const late = (size: number) => (k: number) => (k >= 15 && k <= 17 ? size : 0);
+
+  it("opens a window when the seasons agree, and says in how many the price went that way", () => {
+    const m = withSeasons({ "2024": season(late(0.04)), "2025": season(late(0.05)), "2026": season(late(0.03)) });
+    const read = pickTiming({ season: 2027, round: 1 }, on(2026, 8, 16), m);
+    expect(read.window).toBe("buy");
+    expect(read.seasons).toEqual({ same: 3, of: 3, from: 2024, to: 2026 });
+    expect(read.text).toMatch(/^In 3 of 3 seasons \(2024–2026\), next year's first-round picks rose against the market from here, 13% on average by /);
+    expect(read.change).toBeCloseTo(m.shrink * read.raw, 9);
+  });
+
+  it("opens none when the average is one season's doing", () => {
+    // The same average rise (+4% a step), but one season rose 36% a step and two fell.
+    const m = withSeasons({ "2024": season(late(-0.12)), "2025": season(late(-0.12)), "2026": season(late(0.36)) });
+    const read = pickTiming({ season: 2027, round: 1 }, on(2026, 8, 16), m);
+    expect(read.raw).toBeGreaterThan(0.1);
+    expect(read.window).toBeNull();
+    expect(read.text).toBeNull();
+    // The average move still counts at the weight: the weight is what one season's doing has been worth.
+    expect(read.change).toBeCloseTo(m.shrink * read.raw, 9);
+    // Two of three is enough.
+    const two = withSeasons({ "2024": season(late(0.06)), "2025": season(late(0.08)), "2026": season(late(-0.02)) });
+    const twoRead = pickTiming({ season: 2027, round: 1 }, on(2026, 8, 16), two);
+    expect(twoRead.window).toBe("buy");
+    expect(twoRead.seasons).toMatchObject({ same: 2, of: 3 });
+  });
+
+  it("needs two seasons that cover the stretch", () => {
+    // 2025 has no prices for one of the steps: it drops out, and one season can't open a window.
+    const gap = (k: number) => (k === 16 ? null : late(0.05)(k));
+    const m = withSeasons({ "2025": season(gap), "2026": season(late(0.05)) });
+    expect(pickTiming({ season: 2027, round: 1 }, on(2026, 8, 16), m).window).toBeNull();
+    // With one season wanted it opens, and the line names the one season.
+    const lone = withSeasons({ "2025": season(gap), "2026": season(late(0.05)) }, { window: { rise: 0.1, fall: 0.08, lookMin: 30, lookMax: 75, agree: 2 / 3, minSeasons: 1 } });
+    const read = pickTiming({ season: 2027, round: 1 }, on(2026, 8, 16), lone);
+    expect(read.window).toBe("buy");
+    expect(read.seasons).toBeUndefined();
+    expect(read.text).toMatch(/^In 2026, next year's first-round picks rose \d+% against the market from here by /);
+  });
+
+  it("past January 1 a season reads the next season's own steps", () => {
+    // Nothing in the fall; January's first two steps of this year's class: +9% a step in the seasons that followed
+    // 2024 and 2025 (the average path has all three seasons in it: +6% a step). The window that starts in 2026 has
+    // no 2027 on file and drops out of the count.
+    const jan = (size: number) => (k: number) => (k <= 1 ? size : 0);
+    const m = withSeasons({ "2024": season(() => 0), "2025": season(() => 0, jan(0.09)), "2026": season(() => 0, jan(0.09)) });
+    const read = pickTiming({ season: 2027, round: 1 }, on(2026, 12, 1), m);
+    expect(read.window).toBe("buy");
+    expect(read.seasons).toEqual({ same: 2, of: 2, from: 2024, to: 2025 });
+  });
+});
+
 describe("playerTiming", () => {
   const cell = { tier: 3, group: "young" as const, phase: 3, mean: -0.107, se: 0.018, n: 16, kept: true };
 
@@ -168,6 +237,20 @@ describe("playerTiming", () => {
     expect(read.change).toBeCloseTo(-0.0535, 6);
     expect(read.window).toBe("sell");
     expect(read.text).toBe("In 2026, young players priced 3,000 and up lost 11% against the market over two months from July and August");
+  });
+
+  it("a cell with several seasons behind it says in how many it went that way, and counts at the players' own weight", () => {
+    const m = model({ seasons: [2020, 2021, 2022, 2023, 2024, 2025, 2026] });
+    m.players.shrink = 0.3;
+    m.players.cells = [{ ...cell, years: [2020, 2021, 2022, 2023, 2024, 2025], agree: 5 }];
+    const read = playerTiming({ pos: "WR", age: 22, yearsExp: 2, value: 5200 }, on(2026, 7, 20), m);
+    expect(read.change).toBeCloseTo(0.3 * -0.107, 6);
+    expect(read.seasons).toEqual({ same: 5, of: 6, from: 2020, to: 2025 });
+    expect(read.text).toBe("In 5 of 6 seasons (2020–2025), young players priced 3,000 and up lost against the market over two months from July and August, 11% on average");
+    // A band's drift counts at the players' weight too.
+    m.players.cells = [];
+    m.players.drift[3] = { mean: -0.05, se: 0.01, n: 80, kept: true };
+    expect(playerTiming({ pos: "WR", age: 22, yearsExp: 2, value: 5200 }, on(2026, 7, 20), m).change).toBeCloseTo(0.3 * -0.05, 6);
   });
 
   it("a cell that didn't pass the bar is not read", () => {
@@ -245,9 +328,36 @@ describe("the shipped model", () => {
       expect(c.tier).toBeLessThan(m.players.tiers.length);
       expect(c.phase).toBeLessThan(m.players.phases.length);
       if (c.kept) { expect(c.n).toBeGreaterThanOrEqual(12); expect(Math.abs(c.mean)).toBeGreaterThanOrEqual(2.5 * c.se); }
+      if (c.kept && c.years) { expect(c.years.length).toBeGreaterThanOrEqual(4); expect(c.agree).toBeGreaterThanOrEqual(c.years.length - 1); }
     }
-    expect(m.shrink).toBeGreaterThan(0);
+    expect(m.shrink).toBeGreaterThanOrEqual(0);
     expect(m.shrink).toBeLessThanOrEqual(1);
+    expect(m.players.shrink ?? m.shrink).toBeGreaterThanOrEqual(0);
+    expect(m.players.shrink ?? m.shrink).toBeLessThanOrEqual(1);
+  });
+
+  it("the average path is the seasons' own paths averaged, step by step", () => {
+    if (!m.pickSeasons) return;
+    const years = Object.keys(m.pickSeasons);
+    expect(years.length).toBeGreaterThan(1);
+    for (const y of years) expect(m.seasons).toContain(Number(y));
+    for (const cls of ["this", "next", "later"] as const) for (const g of ["r1top", "r1", "r2", "r3"] as const) for (let k = 0; k < 24; k++) {
+      const xs = years.map((y) => m.pickSeasons![y][cls][g][k]).filter((x): x is number => x != null);
+      const avg = xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
+      expect(m.picks[cls][g][k]).toBeCloseTo(avg, 3);
+    }
+  });
+
+  it("every window it opens went that way in two of every three seasons on file", () => {
+    if (!m.pickSeasons) return;
+    for (let d = 0; d < 365; d += 5) for (const [season, round] of [[2027, 1], [2027, 2], [2028, 1], [2028, 3], [2029, 2]] as const) {
+      const read = pickTiming({ season, round, slot: 2, teams: 12 }, on(2027, 1, 1) + d * DAY, m);
+      if (!read.window) continue;
+      expect(read.seasons).toBeDefined();
+      expect(read.seasons!.of).toBeGreaterThanOrEqual(m.window.minSeasons ?? 1);
+      expect(read.seasons!.same / read.seasons!.of).toBeGreaterThanOrEqual((m.window.agree ?? 0) - 1e-9);
+      expect(read.text).toMatch(/^In \d of \d seasons \(20\d\d–20\d\d\), /);
+    }
   });
 
   it("this year's class has no path past its draft, and the steps with no prices read as no change", () => {

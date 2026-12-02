@@ -72,8 +72,12 @@
 //     have to pay for years that picks are traded from … which just isn't
 //     worth it to me"): a pick more than a year out costs the owner who
 //     gives it the dues of every season he would have to pay ahead, once a
-//     season. A price too; the other owner's counts at a share ("it deters
-//     some owners, not all")
+//     season. A price too, and on the user's side only: stage 28a counted
+//     the other owner's at half ("it deters some owners, not all"), and
+//     stage 27b measured it on the user's own offers (owners said yes to 12
+//     of 59 that asked for a pick that far out, 13.5% after the logging
+//     correction against 7.5% for all offers; held out by owner the input
+//     adds nothing either way), so `dues.otherShare` is 0
 //   • a piece too small next to its side's best piece to be more than padding,
 //     or a whole trade too small to be more than a waiver-wire swap
 //   • what the offer log says of this owner (stage 25, ./offerMemory.ts): a
@@ -138,7 +142,8 @@ export interface GeneratorModel {
   cornerstonePremium: number;
   /** League dues paid ahead: what a season of dues counts for in value (`perDollar` × the league's dues, `amount`
    *  when the league's aren't known), from how many seasons out a traded pick makes an owner pay (`fromYearsOut`: 2 =
-   *  the season after next), and the share of it counted on the other owner's side. Calls, not fits. */
+   *  the season after next), and the share of it counted on the other owner's side (0 since stage 27b: measured on
+   *  the user's offers, an owner asked for a far pick says yes as often as to anything else). The rest are calls. */
   dues: { perDollar: number; amount: number; fromYearsOut: number; otherShare: number };
   /** Offers read in full per owner, and how many of them may ask for the same pieces. */
   perPartner: number;

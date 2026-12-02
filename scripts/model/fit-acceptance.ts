@@ -27,8 +27,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { BACKTEST_DIR } from "./history";
-import { FINDER_DIR } from "./finderData";
-import { buildAcceptanceData, type AccRow } from "./acceptanceData";
+import { FINDER_DIR, SEASON } from "./finderData";
+import { buildAcceptanceData, FAR_PICK_SEASONS, type AccRow } from "./acceptanceData";
 import { fitLogistic, predictLogistic, type LogisticRow } from "./logisticFit";
 import {
   acceptChance, acceptFeatures, oneIn, ACCEPT_FEATURES, type AcceptFacts, type AcceptFeature, type AcceptModel, type AcceptPrediction,
@@ -166,6 +166,13 @@ const EXTRA_FN: Record<string, { label: string; fn: Fn; onlyKnown?: Fn }> = {
     fn: (r) => (r.extra.strengthRank > 0.66 ? Math.sign(netPicks(r)) : r.extra.strengthRank <= 0.34 ? -Math.sign(netPicks(r)) : 0),
   },
   priorNo: { label: "The user's earlier offers to him that got no yes (log)", fn: (r) => Math.log(1 + Math.min(r.extra.priorNo ?? 0, 6)) },
+  farAsk: { label: "He is asked for a pick two or more seasons out", fn: (r) => (r.gives.some((p) => p.far) ? 1 : 0) },
+  farAskRule: { label: "… in a league whose \"Picks Traded\" box is ticked (dues paid ahead)", fn: (r) => (r.extra.duesRule === 1 && r.gives.some((p) => p.far) ? 1 : 0) },
+  farAskNoRule: { label: "… in a league where it isn't ticked", fn: (r) => (r.extra.duesRule === 0 && r.gives.some((p) => p.far) ? 1 : 0) },
+  farAskDues: { label: "… times the league's dues (per $25)", fn: (r) => (r.gives.some((p) => p.far) ? Math.max(0, r.extra.duesAmount) / 25 : 0), onlyKnown: (r) => (r.extra.duesAmount >= 0 ? 1 : 0) },
+  farAskMain: { label: "The best piece asked of him is a pick two or more seasons out", fn: (r) => { const top = [...r.gives].sort((a, b) => b.value - a.value)[0]; return top?.far ? 1 : 0; } },
+  farGet: { label: "He gets a pick two or more seasons out", fn: (r) => (r.gets.some((p) => p.far) ? 1 : 0) },
+  nearAsk: { label: "He is asked for a pick of the next draft or this one", fn: (r) => (r.gives.some((p) => p.pick && !p.far) ? 1 : 0) },
   older: { label: "He gets a player aged 28 or more", fn: (r) => (r.gets.some((p) => !p.pick && (p.age ?? 0) >= 28) ? 1 : 0) },
   wantsMine: { label: "An open ask: he had asked the user for a piece he would get (owner book)", fn: (r) => r.extra.wantsMine ?? 0 },
   movingHis: { label: "An open ask: he had offered the user a player asked of him (owner book)", fn: (r) => r.extra.movingHis ?? 0 },
@@ -338,6 +345,25 @@ const full = heldOut(MODEL_NAMES);
     ...table(["Added input", "Log loss", "Gap to the model", "Order"],
       Object.entries(EXTRA_FN).map(([name, e]) => line(e.label, heldOut([...MODEL_NAMES, name])))), "",
     "The value edge and who gets the best piece carry the same signal (either one alone does the other's work), and the size of the ask adds little once they are in. Both stay: by themselves each tells a yes from a no (section 3), the offers the user received agree, and without the edge a better offer would read no better than a worse one with the same best piece.", "");
+
+  // Stage 27b: is an owner put off by being asked for a pick two or more seasons out (his league's dues for that
+  // season have to be paid ahead)? Stage 28a priced it on his side by a call; this is the measurement.
+  const farAsk = (r: AccRow) => r.gives.some((p) => p.far), nearAsk = (r: AccRow) => !farAsk(r) && r.gives.some((p) => p.pick);
+  const farGet = (r: AccRow) => r.gets.some((p) => p.far);
+  const rateOf = (rows: readonly AccRow[]) => sum(rows.map((r) => levelWeight(r) * r.y)) / Math.max(1e-9, sum(rows.map((r) => levelWeight(r))));
+  const cut = (label: string, rows: readonly AccRow[]): Array<string | number> => [label, rows.length, yes(rows), rows.length ? pct(rateOf(rows), 1) : "–"];
+  const modelSaid = (rows: readonly AccRow[]) => (rows.length ? pct(mean(rows.map((r) => acceptChance(r.facts).chance)), 1) : "–");
+  say("**A pick two or more seasons out.** The user rarely trades one: his leagues make an owner pay that season's dues ahead, \"which just isn't worth it to me … It also will deter other owners sometimes.\" Whether it deters the owners he sends offers to:", "",
+    ...table(["The user's offers", "Offers", "Accepted (rows)", "Accepted, with the logging correction"], [
+      cut("All", pool),
+      cut(`Asked him for a pick from ${SEASON + FAR_PICK_SEASONS} or later`, pool.filter(farAsk)),
+      cut("… in a league whose Management Hub row has Picks Traded ticked", pool.filter((r) => farAsk(r) && r.extra.duesRule === 1)),
+      cut("… where the far pick is the best piece asked for", pool.filter((r) => { const top = [...r.gives].sort((a, b) => b.value - a.value)[0]; return !!top?.far; })),
+      cut("Asked him for nearer picks only", pool.filter(nearAsk)),
+      cut("Asked him for players only", pool.filter((r) => !r.gives.some((p) => p.pick))),
+    ]), "",
+    `The shipped model, which has no such input, gave the far-pick offers ${modelSaid(pool.filter(farAsk))} on average: most of the gap to the rest is what it already reads (a far pick is a small ask, and often the only piece). Held out by owner the input adds nothing (the table above), whichever way it is cut. The user deciding: asked for a far pick in ${received.filter(farAsk).length} offers he received (${yes(received.filter(farAsk))} accepted), and handed one in ${received.filter(farGet).length} (${yes(received.filter(farGet))} accepted, ${pct(yes(received.filter(farGet)) / Math.max(1, received.filter(farGet).length))} against ${pct(yes(received) / Math.max(1, received.length))} for all he received). Among other owners' ${others.length.toLocaleString("en-US")} completed trades the side that said yes gave a far pick in ${pct(others.filter(farAsk).length / Math.max(1, others.length), 1)} and the side that proposed gave one in ${pct(others.filter(farGet).length / Math.max(1, others.length), 1)}.`, "",
+    "**So no input, and no deterrent to price.** Owners said yes to offers asking for a far pick at least as often as to the rest. The generator's charge on the other owner's side for a far pick (stage 28a counted half his dues) is taken out: generator.json `dues.otherShare` is 0. The user's own side stays as he said it.", "");
 }
 
 // ── 5. The shipped fit ───────────────────────────────────────
@@ -490,10 +516,19 @@ say("## 8. Limits", "",
   "- A declined offer is read as of the day it was logged, sometimes days after it was sent.", "");
 
 fs.mkdirSync(path.dirname(OUT_JSON), { recursive: true });
+// A refit that changes nothing but its date leaves the shipped file alone: the date is the version saved with every
+// offer's prediction, and it should move only when the numbers do.
+const sameAsShipped = (() => {
+  if (!fs.existsSync(OUT_JSON)) return false;
+  const strip = (m: Record<string, unknown>) => JSON.stringify({ ...m, fitted: "" });
+  try { return strip(JSON.parse(fs.readFileSync(OUT_JSON, "utf8")) as Record<string, unknown>) === strip(JSON.parse(JSON.stringify(modelOut)) as Record<string, unknown>); } catch { return false; }
+})();
 // One resampled fit a line, so the file stays readable in a diff.
-fs.writeFileSync(OUT_JSON, JSON.stringify({ ...modelOut, draws: "__DRAWS__" }, null, 2)
-  .replace("\"__DRAWS__\"", `[\n${modelOut.draws.map((d) => `    ${JSON.stringify(d)}`).join(",\n")}\n  ]`) + "\n");
+if (!sameAsShipped) {
+  fs.writeFileSync(OUT_JSON, JSON.stringify({ ...modelOut, draws: "__DRAWS__" }, null, 2)
+    .replace("\"__DRAWS__\"", `[\n${modelOut.draws.map((d) => `    ${JSON.stringify(d)}`).join(",\n")}\n  ]`) + "\n");
+}
 fs.mkdirSync(BACKTEST_DIR, { recursive: true });
 fs.writeFileSync(OUT_MD, out.join("\n") + "\n");
 console.log(out.join("\n"));
-console.log(`\nwrote ${OUT_JSON} and ${OUT_MD} in ${((Date.now() - t0) / 1000).toFixed(1)} s (user ${data.userFound ? "found" : "not found"})`);
+console.log(`\n${sameAsShipped ? `the fit matches the shipped ${OUT_JSON} (left as it is); wrote` : `wrote ${OUT_JSON} and`} ${OUT_MD} in ${((Date.now() - t0) / 1000).toFixed(1)} s (user ${data.userFound ? "found" : "not found"})`);

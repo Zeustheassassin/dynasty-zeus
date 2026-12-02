@@ -16,6 +16,7 @@ vi.mock("@/lib/PlayersContext", () => ({ usePlayers: () => fixture.players }));
 vi.mock("@/components/contracts/ContractSituation", () => ({ ContractChips: () => null, TradeContractNote: () => null }));
 
 import BoardCard from "@/components/tradeHub/BoardCard";
+import type { PriceTimingModel } from "@/lib/helpers/priceTiming/priceTiming";
 import PriceWindows, { TimingChip, TimingNotes } from "@/components/tradeHub/PriceTiming";
 import DeclineReasonTaps from "@/components/tradeHub/DeclineReasonTaps";
 import { StancePicker } from "@/components/shared/StancePicker";
@@ -123,9 +124,13 @@ describe("BoardCard", () => {
   });
 });
 
-describe("price timing on the screens (stage 27)", () => {
+// The price-timing fit these screens are tested on (a refit must not move a test): __tests__/fixtures/price-timing-fit.json,
+// three seasons in which every future pick rose about 5% a half month from mid-August to early October.
+vi.mock("@/lib/helpers/priceTiming/models/priceTiming.json", async () => ({ default: (await import("../../fixtures/price-timing-fit.json")).default }));
+
+describe("price timing on the screens (stages 27 and 27b)", () => {
   const { engine, input } = league();
-  // Late August 2026: in the one season of prices behind the shipped model, future picks went on to rise.
+  // Late August 2026: in the seasons behind the fit above, future picks went on to rise.
   const AUGUST = Date.UTC(2026, 7, 20), DECEMBER = Date.UTC(2026, 11, 20);
   const pick = engine.pick(input.picks.find((p) => p.season === 2027 && p.round === 1)!);
   const nameOf = (a: { kind: string; name?: string }) => (a.kind === "player" ? a.name ?? "" : "the 2027 1st");
@@ -134,7 +139,8 @@ describe("price timing on the screens (stage 27)", () => {
     const { rerender } = render(<TimingChip asset={pick} side="get" at={AUGUST} teams={6} />);
     const chip = screen.getByText("Buy window");
     expect(chip.className).toContain("emerald");
-    expect(chip.getAttribute("title")).toMatch(/In 2026, next year's first-round picks rose \d+% against the market from here by /);
+    expect(chip.getAttribute("title")).toMatch(/In 3 of 3 seasons \(2024–2026\), next year's first-round picks rose against the market from here, \d+% on average by /);
+    expect(chip.getAttribute("title")).not.toContain("early read");
     rerender(<TimingChip asset={pick} side="give" at={AUGUST} teams={6} />);
     expect(screen.getByText("Buy window").className).toContain("amber");
   });
@@ -144,18 +150,37 @@ describe("price timing on the screens (stage 27)", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("says in a line what the window is and which season it was seen in", () => {
+  it("says in a line what the window is and in how many seasons it was seen", () => {
     render(<TimingNotes gives={[]} gets={[pick]} at={AUGUST} teams={6} nameOf={nameOf} />);
     expect(screen.getByText(/Good timing: you’d get the 2027 1st in a buy window\./)).toBeTruthy();
-    expect(screen.getByText(/In 2026, next year's first-round picks rose/)).toBeTruthy();
+    expect(screen.getByText(/In 3 of 3 seasons \(2024–2026\), next year's first-round picks rose/)).toBeTruthy();
   });
 
-  it("lists the coming year's pick windows on the Finder's strip, open ones first marked, as an early read", () => {
+  it("lists the coming year's pick windows on the Finder's strip, open ones first marked, with the seasons behind them", () => {
     render(<PriceWindows at={AUGUST} engine={engine} myPlayerIds={[]} teams={6} />);
     expect(screen.getByText(/Price windows \(\d+ open now\)/)).toBeTruthy();
-    expect(screen.getByText("Early read")).toBeTruthy();
+    expect(screen.getByText("3 seasons")).toBeTruthy();
+    expect(screen.queryByText("Early read")).toBeNull();
+    expect(screen.getByText(/from daily prices in 2024–2026/)).toBeTruthy();
+    expect(screen.getByText(/counts a pick’s move at 40% and a player’s at 30%/)).toBeTruthy();
     expect(screen.getByText("2027 1sts")).toBeTruthy();
     expect(screen.getAllByText(/open now, through /).length).toBeGreaterThan(0);
+  });
+
+  it("marks a fit on one season as an early read", () => {
+    const flat = (): number[] => new Array(24).fill(0);
+    const rise = (): number[] => flat().map((_, k) => (k >= 15 && k <= 17 ? 0.05 : 0));
+    const groups = (fill: () => number[]) => ({ r1top: fill(), r1: fill(), r2: fill(), r3: fill() });
+    const one: PriceTimingModel = {
+      fitted: "2026-12-01", note: "test", seasons: [2026], horizon: 60, shrink: 0.5, minMove: 0.04,
+      window: { rise: 0.1, fall: 0.08, lookMin: 30, lookMax: 75 }, draftDay: 135,
+      picks: { this: groups(flat), next: groups(rise), later: groups(rise) }, noData: [],
+      players: { tiers: [500], phases: [0], phaseNames: ["All year"], lastStart: 365, youngAge: 23, oldAge: { QB: 31, RB: 27, WR: 28, TE: 29 }, drift: [{ mean: 0, se: 0.01, n: 50, kept: false }], cells: [] },
+    };
+    render(<><PriceWindows at={AUGUST} engine={engine} myPlayerIds={[]} teams={6} model={one} /><TimingChip asset={pick} side="get" at={AUGUST} teams={6} model={one} /></>);
+    expect(screen.getByText("Early read")).toBeTruthy();
+    expect(screen.getByText(/One season of prices, so the board counts these moves at 50%/)).toBeTruthy();
+    expect(screen.getByText("Buy window").getAttribute("title")).toMatch(/^In 2026, next year's first-round picks rose \d+% against the market from here by .*An early read from one season of prices\.$/);
   });
 
   it("the card carries the timing part of what the trade is worth when a date is given", () => {

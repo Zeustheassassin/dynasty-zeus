@@ -207,7 +207,7 @@ describe("league dues paid ahead (the user, 2026-12-02)", () => {
     expect(seasonList([2028, 2029, 2030])).toBe("2028, 2029 and 2030");
   });
 
-  it("takes the dues off what a trade is worth to the owner who gives the pick, his at a share", () => {
+  it("takes the dues off what a trade is worth to the user when he gives the pick, and the other owner's only at the model's share", () => {
     const b = build();
     const dues = { perSeason: 1500 };
     const give = (season: number): TradeInput => ({ a: { rosterId: 3, players: [], picks: [pickOf(b, season, 1, 3)] }, b: { rosterId: 5, players: ["WR5g"], picks: [] } });
@@ -218,14 +218,19 @@ describe("league dues paid ahead (the user, 2026-12-02)", () => {
     expect(readOffer(input(b, 3, { dues }), give(2028))!.gain.dues).toBe(1500);
     expect(readOffer(input(b, 3, { dues }), give(2027))!.gain.dues).toBe(0);
     expect(readOffer(input(b, 3, { dues: { perSeason: 1500, paid: (y) => y === 2028 } }), give(2029))!.gain.dues).toBe(1500);
-    // The other owner gives the far pick: half, and the user's paid years say nothing about his.
+    // The other owner gives the far pick: nothing is counted for him as shipped (stage 27b measured no deterrent),
+    // and the user's paid years say nothing about his.
     const ask: TradeInput = { a: { rosterId: 3, players: ["WR3g"], picks: [] }, b: { rosterId: 5, players: [], picks: [pickOf(b, 2029, 1, 5)] } };
     const asked = readOffer(input(b, 3, { dues: { perSeason: 1500, paid: () => true } }), ask)!;
-    expect(asked.theirs.dues).toBe(3000 * GENERATOR_MODEL.dues.otherShare);
+    expect(GENERATOR_MODEL.dues.otherShare).toBe(0);
+    expect(asked.theirs.dues).toBe(0);
     expect(asked.gain.dues).toBe(0);
-    // He has already traded one of his own 2029 picks: he is paid up, and it costs him nothing more.
+    // The share still works when it is set (stage 28a's half): his dues at that share,
+    const half = { ...GENERATOR_MODEL, dues: { ...GENERATOR_MODEL.dues, otherShare: 0.5 } };
+    expect(readOffer(input(b, 3, { model: half, dues: { perSeason: 1500, paid: () => true } }), ask)!.theirs.dues).toBe(1500);
+    // and nothing more when he has already traded one of his own 2029 picks: he is paid up.
     const traded = build({ traded: [[2029, 2, 5, 1]] });
-    const again = readOffer(input(traded, 3, { dues }), { ...ask, b: { rosterId: 5, players: [], picks: [pickOf(traded, 2029, 1, 5)] } })!;
+    const again = readOffer(input(traded, 3, { model: half, dues }), { ...ask, b: { rosterId: 5, players: [], picks: [pickOf(traded, 2029, 1, 5)] } })!;
     expect(again.theirs.dues).toBe(0);
   });
 

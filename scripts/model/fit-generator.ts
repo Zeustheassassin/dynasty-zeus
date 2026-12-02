@@ -38,7 +38,9 @@ import { lateVetWhy, tradeFit, LATE_AGE } from "../../lib/helpers/generator/trad
 import type { EngineAsset, SideRead, TradeInput, ValueEngine } from "../../lib/helpers/valueEngine/engine";
 import { VALUE_ENGINE_MODEL } from "../../lib/helpers/valueEngine/model";
 import { buildAcceptanceData } from "./acceptanceData";
-import { loadOffers, txTime, type LeagueHistory, type Tx } from "./finderData";
+import { loadLeagueMgmt, loadOffers, txTime, type LeagueHistory, type Tx } from "./finderData";
+import { leagueDues } from "../../lib/helpers/generator/leagueDues";
+import { PRICE_TIMING } from "../../lib/helpers/priceTiming/priceTiming";
 import { loadGeneratorData, type Built } from "./generatorData";
 import { BACKTEST_DIR } from "./history";
 
@@ -279,9 +281,12 @@ if (!BOARDS_ONLY) {
 
 // ── 4. The user's leagues today ──────────────────────────────
 
-// League dues paid ahead (stage 28a): the Management Hub's rows aren't saved offline, so every league is read at the
-// model's own dues with no season marked paid. The app reads each league's amount, paid years and rule.
-const userDues = { perSeason: model.dues.perDollar * model.dues.amount };
+// League dues paid ahead (stage 28a), read as the app reads them: each league's own dues, paid seasons and rule from
+// the user's Management Hub rows (fetch-finder-data.ts saves them since stage 27b). Without the file, every league
+// is read at the model's own dues with no season marked paid.
+const mgmtRows = loadLeagueMgmt();
+const duesFor = (leagueId: string, m: GeneratorModel = model): BoardInput["dues"] =>
+  (mgmtRows.size ? leagueDues(mgmtRows.get(leagueId) ?? null, m) : { perSeason: m.dues.perDollar * m.dues.amount });
 
 {
   const rows: Array<Array<string | number>> = [];
@@ -296,7 +301,7 @@ const userDues = { perSeason: model.dues.perDollar * model.dues.amount };
     const b = data.buildAt(lg, now);
     if (!b) continue;
     const t0 = performance.now();
-    const board = buildTradeBoard(boardInput(b, rid, { model, dues: userDues }));
+    const board = buildTradeBoard(boardInput(b, rid, { model, dues: duesFor(lg.id) }));
     const ms = performance.now() - t0;
     times.push(ms);
     all.push(...board.trades);
@@ -331,15 +336,15 @@ const userDues = { perSeason: model.dues.perDollar * model.dues.amount };
   const picksIn = (list: readonly BoardTrade[]) => list.filter((t) => t.get.some((a) => a.kind === "pick")).length;
   const picksOut = (list: readonly BoardTrade[]) => list.filter((t) => t.give.some((a) => a.kind === "pick")).length;
   const plain: BoardTrade[][] = [];
-  const builds = mine.map(({ lg, rid }) => ({ rid, b: data.buildAt(lg, now) })).filter((x): x is { rid: number; b: Built } => !!x.b);
-  for (const { rid, b } of builds) plain.push(buildTradeBoard(boardInput(b, rid, { model, dues: userDues })).trades);
+  const builds = mine.map(({ lg, rid }) => ({ lg, rid, b: data.buildAt(lg, now) })).filter((x): x is { lg: LeagueHistory; rid: number; b: Built } => !!x.b);
+  for (const { lg, rid, b } of builds) plain.push(buildTradeBoard(boardInput(b, rid, { model, dues: duesFor(lg.id) })).trades);
   const flat = plain.flat();
   timingRows.push(["No date (no timing)", flat.length, "–", "–", "–", picksIn(flat), picksOut(flat)]);
   for (const [label, at] of dates) {
     const dated: BoardTrade[] = [];
     let same = 0;
-    builds.forEach(({ rid, b }, i) => {
-      const trades = buildTradeBoard(boardInput(b, rid, { model, at, dues: userDues })).trades;
+    builds.forEach(({ lg, rid, b }, i) => {
+      const trades = buildTradeBoard(boardInput(b, rid, { model, at, dues: duesFor(lg.id) })).trades;
       const keys = new Set(plain[i].map((t) => t.key));
       same += trades.filter((t) => keys.has(t.key)).length;
       dated.push(...trades);
@@ -417,19 +422,26 @@ const userDues = { perSeason: model.dues.perDollar * model.dues.amount };
       return { n, giveFar, askFar };
     };
     const noDues = builds.map(({ rid, b }) => buildTradeBoard(boardInput(b, rid, { model })).trades);
-    const before = count(noDues), after = count(plain);
-    let same = 0;
-    plain.forEach((trades, i) => { const keys = new Set(noDues[i].map((t) => t.key)); same += trades.filter((t) => keys.has(t.key)).length; });
-    say(`**League dues paid ahead.** A pick ${model.dues.fromYearsOut} or more seasons out costs the owner who gives it the dues of every season he would pay ahead, once a season: ${int(userDues.perSeason)} of value a season here ($${model.dues.amount} at ${model.dues.perDollar} a dollar; the app reads each league's own dues, paid years and rule from the Management Hub), the other owner's at ${pct(model.dues.otherShare)}.`, "",
-      ...table(["Boards", "Offers", "Give a pick that far out", "Ask for one"], [
-        ["No dues read", before.n, before.giveFar, before.askFar],
-        ["Dues read", after.n, after.giveFar, after.askFar],
-      ]), "",
-      `${same} of the ${after.n} offers are on both.`, "");
+    // Stage 28a also charged the other owner half his dues for a far pick asked of him. Stage 27b measured that on
+    // the user's own offers (fit-acceptance.ts) and took it out: the same boards with it, for the size of the change.
+    const halfModel: GeneratorModel = { ...model, dues: { ...model.dues, otherShare: 0.5 } };
+    const withHis = builds.map(({ lg, rid, b }) => buildTradeBoard(boardInput(b, rid, { model: halfModel, dues: duesFor(lg.id, halfModel) })).trades);
+    const before = count(noDues), after = count(plain), half = count(withHis);
+    const sameAs = (other: BoardTrade[][]) => { let n = 0; plain.forEach((trades, i) => { const keys = new Set(other[i].map((t) => t.key)); n += trades.filter((t) => keys.has(t.key)).length; }); return n; };
+    const ruled = builds.filter(({ lg }) => duesFor(lg.id) != null);
+    const amounts = ruled.map(({ lg }) => (mgmtRows.get(lg.id)?.amount ? `$${String(mgmtRows.get(lg.id)!.amount).replace(/[^0-9.]/g, "")}` : `$${model.dues.amount} (assumed)`));
+    const tally = new Map<string, number>();
+    for (const x of amounts) tally.set(x, (tally.get(x) ?? 0) + 1);
+    say(`**League dues paid ahead.** A pick ${model.dues.fromYearsOut} or more seasons out costs the user the dues of every season he would pay ahead, once a season, at ${model.dues.perDollar} of value a dollar. ${mgmtRows.size ? `Read from the user's Management Hub rows as the app reads them: ${ruled.length} of ${builds.length} leagues have the rule (${[...tally].sort((x, y) => y[1] - x[1]).map(([k, n]) => `${n} at ${k}`).join(", ")}), and a season marked paid costs nothing.` : `No Management Hub rows on file: every league at $${model.dues.amount}, no season marked paid.`} The other owner's side: ${model.dues.otherShare > 0 ? `at ${pct(model.dues.otherShare)}` : "not charged (stage 27b: owners said yes to offers asking for a far pick at least as often as to the rest)"}.`, "",
+      ...table(["Boards", "Offers", "Give a pick that far out", "Ask for one", "Offers also on the shipped boards"], [
+        ["No dues read", before.n, before.giveFar, before.askFar, sameAs(noDues)],
+        ["Dues on the user's side only (shipped)", after.n, after.giveFar, after.askFar, "–"],
+        ["… and the other owner's at half (stage 28a)", half.n, half.giveFar, half.askFar, sameAs(withHis)],
+      ]), "");
   }
 
-  say("## 6. Price timing on the boards (stage 27)", "",
-    "The same leagues with the date given to the generator: the coming two months' price moves of what the user gets, less what he gives, counted at half the measured move (and at half again for a team pushing for this season).", "",
+  say("## 6. Price timing on the boards (stages 27 and 27b)", "",
+    `The same leagues with the date given to the generator: the coming two months' price moves of what the user gets, less what he gives, a pick's move counted at ${pct(PRICE_TIMING.shrink)} of the measured one and a player's at ${pct(PRICE_TIMING.players.shrink ?? PRICE_TIMING.shrink)} (and at half again for a team pushing for this season).`, "",
     ...table(["Board read on", "Offers", "Also on the board with no date", "Middle timing part", "Timing part, 10th to 90th; offers where it is 10%+ of the gain", "Offers that bring a pick in", "Offers that send a pick out"], timingRows), "");
 }
 

@@ -15,6 +15,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { MODEL_DATA } from "./history";
+import type { LeagueMgmtRow } from "../../lib/types";
 
 export const FINDER_DIR = path.join(MODEL_DATA, "finder");
 const FC_DIR = path.join(MODEL_DATA, "fantasycalc", "2026");
@@ -83,6 +84,17 @@ export function loadTransactions(): Map<string, Tx[]> {
     by.get(id)!.push(t);
   }
   for (const list of by.values()) list.sort((a, b) => txTime(a) - txTime(b));
+  return by;
+}
+
+// ── The Management Hub ───────────────────────────────────────
+
+/** The user's Management Hub row for each league (dues, the seasons paid, the "picks traded" box), as
+ *  fetch-finder-data.ts saved them. Empty when the file isn't there. */
+export function loadLeagueMgmt(): Map<string, LeagueMgmtRow> {
+  const by = new Map<string, LeagueMgmtRow>();
+  if (!fs.existsSync(path.join(FINDER_DIR, "league_mgmt.jsonl"))) return by;
+  for (const row of readJsonl<LeagueMgmtRow & { league_id: string }>("league_mgmt.jsonl")) by.set(String(row.league_id), row);
   return by;
 }
 

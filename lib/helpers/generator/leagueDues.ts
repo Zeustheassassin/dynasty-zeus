@@ -26,6 +26,13 @@
 // if the user stays, so what is priced is tying the money up early in a
 // league that may not last. Counted once a season, however many picks of that
 // season move.
+//
+// The other owner's side ("it also will deter other owners sometimes") was
+// counted at half in stage 28a and is not counted since stage 27b: on the
+// user's own offers an owner asked for a pick two or more seasons out said
+// yes at least as often as to any other offer (scripts/model/fit-acceptance.ts,
+// "A pick two or more seasons out"). The share is generator.json's
+// `dues.otherShare`.
 // ============================================================
 
 import type { LeagueMgmtRow } from "../../types";

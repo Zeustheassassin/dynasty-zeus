@@ -27,7 +27,7 @@
     "perDollar": 60,
     "amount": 25,
     "fromYearsOut": 2,
-    "otherShare": 0.5
+    "otherShare": 0
   },
   "perPartner": 40,
   "perAsk": 3,

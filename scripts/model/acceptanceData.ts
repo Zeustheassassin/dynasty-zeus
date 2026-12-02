@@ -30,15 +30,19 @@
 // ============================================================
 
 import {
-  loadOffers, loadLeagues, loadPlayers, loadOddsLookup, loadTransactions, Market, txTime, ageAt, dayOf, SEASON, isTradeLogOffer,
+  loadOffers, loadLeagues, loadLeagueMgmt, loadPlayers, loadOddsLookup, loadTransactions, Market, txTime, ageAt, dayOf, SEASON, isTradeLogOffer,
 } from "./finderData";
 import type { DirPlayer, LeagueHistory, Offer, OwnedPick, Tx } from "./finderData";
 import { buildOwnerBook, type OwnerBookInput, type OwnerLeagueInput, type OwnerTrade, type TeamOwnerRead } from "../../lib/helpers/owners/ownerBook";
 import type { AcceptFacts, AcceptPiece } from "../../lib/helpers/acceptance/acceptanceModel";
+import { GENERATOR_MODEL } from "../../lib/helpers/generator/tradeBoard";
+import { duesAmount } from "../../lib/helpers/generator/leagueDues";
 import type { TradeAttempt } from "../../lib/types";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
+/** A pick this many seasons out or more makes the owner who trades it pay dues ahead (generator.json). */
+export const FAR_PICK_SEASONS = GENERATOR_MODEL.dues.fromYearsOut;
 const SEASON_START = Date.UTC(SEASON, 8, 3);
 /** A side under this much market value isn't a real offer (a throw-in for nothing). */
 export const MIN_SIDE_VALUE = 300;
@@ -52,6 +56,8 @@ export interface RowPiece extends AcceptPiece {
   redraft: number;
   /** A player: 1 = the most valuable player on the roster he would leave. */
   rank: number | null;
+  /** A pick two or more seasons out (FAR_PICK_SEASONS): the one a league's dues have to be paid ahead for. */
+  far: boolean;
   /** A player the deciding owner would give: the owner book's chance he leaves in a trade within 60 days. */
   chance: number | null;
   age: number | null;
@@ -111,6 +117,8 @@ const median = (xs: readonly number[]) => { const s = [...xs].sort((a, b) => a -
 
 export function buildAcceptanceData(opts: { others?: boolean; log?: (msg: string) => void } = {}): AcceptanceData {
   const say = opts.log ?? (() => {});
+  // The user's Management Hub rows: each league's dues and the "picks traded" box.
+  const mgmt = loadLeagueMgmt();
   const market = new Market();
   const directory = loadPlayers();
   const leagues = loadLeagues();
@@ -236,12 +244,12 @@ export function buildAcceptanceData(opts: { others?: boolean; log?: (msg: string
     const i = list.findIndex((p) => p.id === pid);
     return {
       kind: "player", id: pid, name: d?.full_name ?? pid, position: d?.position ?? null, pick: false,
-      value: market.dyn(pid, snap.at), redraft: market.red(pid, snap.at), age: d ? ageAt(d, snap.at) : null,
+      value: market.dyn(pid, snap.at), redraft: market.red(pid, snap.at), age: d ? ageAt(d, snap.at) : null, far: false,
       rank: i >= 0 ? i + 1 : null, chance: null,
     };
   };
   const pickPiece = (snap: Snap, season: number, round: number, orig: number): RowPiece => ({
-    kind: "pick", id: `${season}-${round}-${orig}`, name: `${season} round ${round}`, position: null, pick: true,
+    kind: "pick", id: `${season}-${round}-${orig}`, name: `${season} round ${round}`, position: null, pick: true, far: season >= SEASON + FAR_PICK_SEASONS,
     value: pickValue(snap, season, round, orig), redraft: 0, age: null, rank: null, chance: null,
   });
 
@@ -354,6 +362,9 @@ export function buildAcceptanceData(opts: { others?: boolean; log?: (msg: string
         unvalued: [...gets, ...gives].filter((p) => !(p.value > 0)).length,
         month: new Date(snap.at).getUTCMonth() + 1,
         rookieDraftDone: lg.rookieDraftStart != null && snap.at >= lg.rookieDraftStart ? 1 : 0,
+        // The league's dues as the user's Management Hub holds them (−1 = no row for the league).
+        duesRule: mgmt.has(lg.id) ? (mgmt.get(lg.id)!.picks_traded ? 1 : 0) : -1,
+        duesAmount: mgmt.has(lg.id) ? duesAmount(mgmt.get(lg.id)!.amount) ?? 0 : -1,
       },
     });
   }
