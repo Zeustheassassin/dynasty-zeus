@@ -14,6 +14,10 @@
   "topGainShare": 0.2,
   "chancePower": 2,
   "floorShare": 0.65,
+  "timingShare": {
+    "push": 0.5,
+    "other": 1
+  },
   "minGain": 150,
   "minGainShare": 0.03,
   "theirFloorShare": 0.03,

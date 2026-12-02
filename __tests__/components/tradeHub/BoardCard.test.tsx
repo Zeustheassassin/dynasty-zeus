@@ -16,6 +16,7 @@ vi.mock("@/lib/PlayersContext", () => ({ usePlayers: () => fixture.players }));
 vi.mock("@/components/contracts/ContractSituation", () => ({ ContractChips: () => null, TradeContractNote: () => null }));
 
 import BoardCard from "@/components/tradeHub/BoardCard";
+import PriceWindows, { TimingChip, TimingNotes } from "@/components/tradeHub/PriceTiming";
 import DeclineReasonTaps from "@/components/tradeHub/DeclineReasonTaps";
 import { StancePicker } from "@/components/shared/StancePicker";
 import { useTradeBoard } from "@/hooks/useTradeBoard";
@@ -60,9 +61,9 @@ describe("BoardCard", () => {
     onSetStance: vi.fn(), onOpenPlayer: vi.fn(), onOpenRoster: vi.fn(), onOpenInCalculator: vi.fn(),
     onSent: vi.fn(async () => {}), onDiscard: vi.fn(), previewTradeSimulation: vi.fn(() => null),
   });
-  const card = (h: ReturnType<typeof handlers>, extra: { sent?: boolean; stances?: Record<string, { stance: "want" | "avoid" | "selling" | "keep"; until: string }> } = {}) => render(
+  const card = (h: ReturnType<typeof handlers>, extra: { sent?: boolean; at?: number; stances?: Record<string, { stance: "want" | "avoid" | "selling" | "keep"; until: string }> } = {}) => render(
     <BoardCard
-      trade={trade} engine={engine} oppName="Sam" myRosterId={3}
+      trade={trade} engine={engine} oppName="Sam" myRosterId={3} at={extra.at ?? Date.UTC(2026, 11, 20)} teams={6}
       pickLabel={(a) => `${a.season} Rd ${a.round}`} stances={extra.stances ?? {}} sent={extra.sent ?? false} {...h}
     />
   );
@@ -119,6 +120,58 @@ describe("BoardCard", () => {
     expect(hisSelect.value).toBe("want");
     fireEvent.change(hisSelect, { target: { value: "" } });
     expect(h.onSetStance).toHaveBeenCalledWith(his.id, null);
+  });
+});
+
+describe("price timing on the screens (stage 27)", () => {
+  const { engine, input } = league();
+  // Late August 2026: in the one season of prices behind the shipped model, future picks went on to rise.
+  const AUGUST = Date.UTC(2026, 7, 20), DECEMBER = Date.UTC(2026, 11, 20);
+  const pick = engine.pick(input.picks.find((p) => p.season === 2027 && p.round === 1)!);
+  const nameOf = (a: { kind: string; name?: string }) => (a.kind === "player" ? a.name ?? "" : "the 2027 1st");
+
+  it("marks a pick coming in during a buy window as good timing, and the same pick going out as poor timing", () => {
+    const { rerender } = render(<TimingChip asset={pick} side="get" at={AUGUST} teams={6} />);
+    const chip = screen.getByText("Buy window");
+    expect(chip.className).toContain("emerald");
+    expect(chip.getAttribute("title")).toMatch(/In 2026, next year's first-round picks rose \d+% against the market from here by /);
+    rerender(<TimingChip asset={pick} side="give" at={AUGUST} teams={6} />);
+    expect(screen.getByText("Buy window").className).toContain("amber");
+  });
+
+  it("shows no chip and no line where no window is open", () => {
+    const { container } = render(<><TimingChip asset={pick} side="get" at={DECEMBER} teams={6} /><TimingNotes gives={[pick]} gets={[]} at={DECEMBER} teams={6} nameOf={nameOf} /></>);
+    expect(container.textContent).toBe("");
+  });
+
+  it("says in a line what the window is and which season it was seen in", () => {
+    render(<TimingNotes gives={[]} gets={[pick]} at={AUGUST} teams={6} nameOf={nameOf} />);
+    expect(screen.getByText(/Good timing: you’d get the 2027 1st in a buy window\./)).toBeTruthy();
+    expect(screen.getByText(/In 2026, next year's first-round picks rose/)).toBeTruthy();
+  });
+
+  it("lists the coming year's pick windows on the Finder's strip, open ones first marked, as an early read", () => {
+    render(<PriceWindows at={AUGUST} engine={engine} myPlayerIds={[]} teams={6} />);
+    expect(screen.getByText(/Price windows \(\d+ open now\)/)).toBeTruthy();
+    expect(screen.getByText("Early read")).toBeTruthy();
+    expect(screen.getByText("2027 1sts")).toBeTruthy();
+    expect(screen.getAllByText(/open now, through /).length).toBeGreaterThan(0);
+  });
+
+  it("the card carries the timing part of what the trade is worth when a date is given", () => {
+    const dated = buildTradeBoard({ ...input, at: AUGUST, model: { ...LOOSE, limit: 999, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 } } });
+    const trade = [...dated.trades, ...dated.pool].find((t) => t.get.some((a) => a.kind === "pick") && Math.abs(t.gain.timing) >= 1);
+    expect(trade).toBeDefined();
+    render(
+      <BoardCard
+        trade={trade!} engine={engine} oppName="Sam" myRosterId={3} at={AUGUST} teams={6}
+        pickLabel={(a) => `${a.season} Rd ${a.round}`} stances={{}} sent={false}
+        onSetStance={vi.fn()} onOpenPlayer={vi.fn()} onOpenRoster={vi.fn()} onOpenInCalculator={vi.fn()}
+        onSent={vi.fn(async () => {})} onDiscard={vi.fn()} previewTradeSimulation={vi.fn(() => null)}
+      />
+    );
+    expect(screen.getAllByText("Price timing").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Buy window").length).toBeGreaterThan(0);
   });
 });
 

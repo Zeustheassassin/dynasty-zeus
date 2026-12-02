@@ -319,6 +319,35 @@ if (!BOARDS_ONLY) {
     ...table(["Shape (you give for you get)", "Offers"], [...shapes].sort((a, b) => b[1] - a[1]).map(([s, n]) => [s, n])), "",
     ...table(["What the offer is for", "Offers"], [...purposes].sort((a, b) => b[1] - a[1]).map(([s, n]) => [PURPOSE_LABEL[s as keyof typeof PURPOSE_LABEL], n])), "",
     "## 5. The boards", "", ...boards);
+
+  // Price timing (stage 27): the same boards with a date given, so the coming price moves count on the user's side.
+  // "As if" dates read today's rosters and prices on another day of the year: how far the calendar alone moves a board.
+  const dates: Array<[string, number]> = [["Today", now], ["As if May 1", Date.UTC(2026, 4, 1)], ["As if July 20", Date.UTC(2026, 6, 20)], ["As if August 20", Date.UTC(2026, 7, 20)]];
+  const timingRows: Array<Array<string | number>> = [];
+  const picksIn = (list: readonly BoardTrade[]) => list.filter((t) => t.get.some((a) => a.kind === "pick")).length;
+  const picksOut = (list: readonly BoardTrade[]) => list.filter((t) => t.give.some((a) => a.kind === "pick")).length;
+  const plain: BoardTrade[][] = [];
+  const builds = mine.map(({ lg, rid }) => ({ rid, b: data.buildAt(lg, now) })).filter((x): x is { rid: number; b: Built } => !!x.b);
+  for (const { rid, b } of builds) plain.push(buildTradeBoard(boardInput(b, rid, { model })).trades);
+  const flat = plain.flat();
+  timingRows.push(["No date (no timing)", flat.length, "–", "–", "–", picksIn(flat), picksOut(flat)]);
+  for (const [label, at] of dates) {
+    const dated: BoardTrade[] = [];
+    let same = 0;
+    builds.forEach(({ rid, b }, i) => {
+      const trades = buildTradeBoard(boardInput(b, rid, { model, at })).trades;
+      const keys = new Set(plain[i].map((t) => t.key));
+      same += trades.filter((t) => keys.has(t.key)).length;
+      dated.push(...trades);
+    });
+    const share = dated.map((t) => Math.abs(t.gain.timing) / Math.max(1, Math.abs(t.gain.total)));
+    timingRows.push([label, dated.length, `${same} (${pct(same / Math.max(1, flat.length))})`, int(median(dated.map((t) => t.gain.timing))),
+      `${int(quantile(dated.map((t) => t.gain.timing), 0.1))} to ${int(quantile(dated.map((t) => t.gain.timing), 0.9))}; ${pct(dated.filter((_, i) => share[i] >= 0.1).length / Math.max(1, dated.length))} of offers`,
+      picksIn(dated), picksOut(dated)]);
+  }
+  say("## 6. Price timing on the boards (stage 27)", "",
+    "The same leagues with the date given to the generator: the coming two months' price moves of what the user gets, less what he gives, counted at half the measured move (and at half again for a team pushing for this season).", "",
+    ...table(["Board read on", "Offers", "Also on the board with no date", "Middle timing part", "Timing part, 10th to 90th; offers where it is 10%+ of the gain", "Offers that bring a pick in", "Offers that send a pick out"], timingRows), "");
 }
 
 if (!QUICK) {

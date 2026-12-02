@@ -48,9 +48,11 @@ import { DirectionCard } from "../shared/DirectionCard";
 import { Card } from "../ui/Card";
 import BoardCard, { chancePct } from "./BoardCard";
 import { FinderSearchInput } from "./FinderSearch";
+import PriceWindows from "./PriceTiming";
 import { enginePickLabel, type PlayerWithValue } from "./shared";
 
 type TradeHubSection = "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS";
+const NO_PLAYERS: readonly string[] = [];
 
 interface TradeFinderProps {
   allPicks: AugmentedPick[];
@@ -273,6 +275,9 @@ function TradeFinder({
           />
         )}
 
+        {/* When picks have been cheap and dear through the year, and the user's own players in a window today */}
+        <PriceWindows at={now} engine={engine} myPlayerIds={myRoster?.players ?? NO_PLAYERS} teams={rosters.length} />
+
         {/* The user's stances, every league */}
         {stanceList.length > 0 && (
           <details className="group rounded-lg border border-slate-700/60 bg-slate-800/40 px-3 py-2">
@@ -408,6 +413,8 @@ function TradeFinder({
               onOpenRoster={setViewRosterRosterId}
               onOpenInCalculator={openInCalculator}
               sent={sentKeys.has(trade.key)}
+              at={now}
+              teams={rosters.length}
               onSent={async (t) => {
                 await onMarkAttempted(toAttempt(t));
                 const names = (assets: BoardTrade["give"], holder: number) => assets.map((a) => (a.kind === "player" ? a.name : pickLabel(a, holder))).join(" + ");

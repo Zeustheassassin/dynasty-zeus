@@ -87,6 +87,8 @@ export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades,
       young: (id) => (players[id]?.years_exp ?? 99) <= YOUNG_YEARS,
       openSpots: (rosterId) => open.get(rosterId) ?? null,
       shift: stanceShift(playerStances, mine, now),
+      // The day prices are read on: the coming price moves count on the user's side of every read (price timing).
+      at: now,
       skip: memory.skip, avoid: memory.avoid, avoidGive: memory.avoidGive, priced: memory.priced,
     };
   }, [engine, selectedLeague, myRosterId, myRoster, rosters, players, allPicks, ownerFacts, playerStances, now, memory]);

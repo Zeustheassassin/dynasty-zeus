@@ -20,6 +20,7 @@ import { DirectionBadge } from "../shared/DirectionCard";
 import { StancePicker } from "../shared/StancePicker";
 import { ContractChips, TradeContractNote } from "../contracts/ContractSituation";
 import { Card } from "../ui/Card";
+import { TimingChip, TimingNotes } from "./PriceTiming";
 
 const num = (x: number): string => Math.round(x).toLocaleString("en-US");
 const signedNum = (x: number): string => `${x > 0 ? "+" : x < 0 ? "−" : ""}${num(Math.abs(x))}`;
@@ -53,22 +54,30 @@ export interface BoardCardProps {
   onDiscard: (trade: BoardTrade) => void;
   /** Already logged as sent from this screen. */
   sent: boolean;
+  /** The day the board's prices were read on, and the league's size (price timing). */
+  at: number;
+  teams: number;
   previewTradeSimulation: (myRosterId: number, opponentRosterId: number, giveIds: string[], receiveIds: string[]) => LeagueSimulation | null;
 }
 
 function PieceRow({
-  asset, holderRosterId, mine, pickLabel, stances, onSetStance, onOpenPlayer,
+  asset, holderRosterId, mine, pickLabel, stances, onSetStance, onOpenPlayer, at, teams,
 }: {
   asset: EngineAsset; holderRosterId: number; mine: boolean;
   pickLabel: BoardCardProps["pickLabel"]; stances: PlayerStances;
   onSetStance: BoardCardProps["onSetStance"]; onOpenPlayer: BoardCardProps["onOpenPlayer"];
+  at: number; teams: number;
 }) {
   const players = usePlayers();
+  const timing = <TimingChip asset={asset} side={mine ? "give" : "get"} at={at} teams={teams} />;
   if (asset.kind === "pick") {
     const slot = asset.slot;
     return (
       <div className="min-w-0 rounded-lg bg-slate-800 px-2 py-1.5">
-        <div className="truncate text-xs font-semibold text-white">{pickLabel(asset, holderRosterId)}</div>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-xs font-semibold text-white">{pickLabel(asset, holderRosterId)}</span>
+          {timing}
+        </div>
         <div className="mt-0.5 flex items-center justify-between gap-1.5">
           <span className="truncate text-[10px] text-slate-500">
             PICK{slot && slot.source !== "set" ? ` · slot ${Math.round(slot.slot)} (${slot.lo}–${slot.hi})` : ""}
@@ -84,6 +93,7 @@ function PieceRow({
     <div className="min-w-0 rounded-lg bg-slate-800 px-2 py-1.5">
       <div className="flex min-w-0 items-center gap-1.5">
         <button onClick={() => onOpenPlayer(asset.id)} className="truncate text-left text-xs font-semibold text-white transition hover:text-blue-400">{asset.name}</button>
+        {timing}
         <span className="hidden items-center gap-1 sm:inline-flex"><ContractChips sleeperId={asset.id} /></span>
       </div>
       <div className="mt-0.5 flex items-center justify-between gap-1.5">
@@ -110,11 +120,12 @@ function PieceRow({
   );
 }
 
-const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "dropCost"; label: string; title: string }[] = [
+const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "timing" | "dropCost"; label: string; title: string }[] = [
   { key: "later", label: "Value past those seasons", title: "What the pieces are worth after the three seasons, in less out, at the rate this team counts later seasons." },
   { key: "resale", label: "Market edge, at half", title: "The two packages at the market's price, best piece weighted: what the pieces could be turned back into. Counted at half." },
   { key: "fit", label: "Depth that can be traded on", title: "A player the best lineup leaves out still counts for most of his worth. This is the change in that for the whole roster." },
   { key: "stance", label: "Your stance on the players", title: "Want, Avoid, Selling and Keep move what a player is worth to you. They never change the other owner's side." },
+  { key: "timing", label: "Price timing", title: "Which way the market's price of each piece moved over the next two months from this point of the year, in one season of prices: what you get less what you give, counted at half (and at half again for a team pushing for this season). An early read." },
   { key: "dropCost", label: "A cut to make room", title: "The roster has no room for the extra players: the cheapest player it would have to cut." },
 ];
 
@@ -163,7 +174,7 @@ function LineupRow({ label, side }: { label: string; side: SideRead }) {
 
 export default function BoardCard({
   trade, engine, oppName, myRosterId, pickLabel, stances, onSetStance, onOpenPlayer, onOpenRoster,
-  onOpenInCalculator, onSent, onDiscard, sent, previewTradeSimulation,
+  onOpenInCalculator, onSent, onDiscard, sent, at, teams, previewTradeSimulation,
 }: BoardCardProps) {
   const { read, accept } = trade;
   const his = read.b.direction, mine = read.a.direction;
@@ -242,7 +253,7 @@ export default function BoardCard({
           <div className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-red-400">You give</div>
           <div className="space-y-1">
             {trade.give.map((a) => (
-              <PieceRow key={a.kind === "pick" ? `pick:${a.key}` : a.id} asset={a} holderRosterId={myRosterId} mine pickLabel={pickLabel} stances={stances} onSetStance={onSetStance} onOpenPlayer={onOpenPlayer} />
+              <PieceRow key={a.kind === "pick" ? `pick:${a.key}` : a.id} asset={a} holderRosterId={myRosterId} mine pickLabel={pickLabel} stances={stances} onSetStance={onSetStance} onOpenPlayer={onOpenPlayer} at={at} teams={teams} />
             ))}
           </div>
         </div>
@@ -250,7 +261,7 @@ export default function BoardCard({
           <div className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-emerald-400">You get</div>
           <div className="space-y-1">
             {trade.get.map((a) => (
-              <PieceRow key={a.kind === "pick" ? `pick:${a.key}` : a.id} asset={a} holderRosterId={trade.partnerRosterId} mine={false} pickLabel={pickLabel} stances={stances} onSetStance={onSetStance} onOpenPlayer={onOpenPlayer} />
+              <PieceRow key={a.kind === "pick" ? `pick:${a.key}` : a.id} asset={a} holderRosterId={trade.partnerRosterId} mine={false} pickLabel={pickLabel} stances={stances} onSetStance={onSetStance} onOpenPlayer={onOpenPlayer} at={at} teams={teams} />
             ))}
           </div>
         </div>
@@ -308,6 +319,10 @@ export default function BoardCard({
             {notes.map((text) => <li key={text} className="text-[11px] text-amber-300/90">{text}</li>)}
           </ul>
         )}
+        <TimingNotes
+          gives={trade.give} gets={trade.get} at={at} teams={teams}
+          nameOf={(a, side) => (a.kind === "player" ? a.name : pickLabel(a, side === "give" ? myRosterId : trade.partnerRosterId))}
+        />
       </div>
 
       {/* Why */}

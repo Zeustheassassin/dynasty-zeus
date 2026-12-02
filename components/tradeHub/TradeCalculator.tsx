@@ -553,7 +553,16 @@ function TradeCalculator({
         totals={totals}
         calcFrom={calcFrom}
         setCalcFrom={setCalcFrom}
-        verdict={<OfferVerdict check={check} oppName={(opponentRoster && users[opponentRoster.owner_id]) || "Them"} missing={!trade ? "incomplete" : !boardBase ? "waiting" : "unreadable"} />}
+        verdict={
+          <OfferVerdict
+            check={check}
+            oppName={(opponentRoster && users[opponentRoster.owner_id]) || "Them"}
+            missing={!trade ? "incomplete" : !boardBase ? "waiting" : "unreadable"}
+            timing={boardBase?.at != null && trade && myRosterId != null
+              ? { at: boardBase.at, teams: rosters.length, nameOf: (asset, side) => names([asset], side === "give" ? myRosterId : trade.b.rosterId) }
+              : null}
+          />
+        }
         afterSummary={check && boardBase && trade ? (
           <NearbyOffers
             base={boardBase}

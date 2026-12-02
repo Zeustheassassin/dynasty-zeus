@@ -13,7 +13,9 @@
 // Every number is the generator's own read (lib/helpers/generator/offerCheck.ts).
 // ============================================================
 import { chancePct } from "./BoardCard";
+import { TimingNotes } from "./PriceTiming";
 import type { OfferCheck, OfferFrom, VerdictKind } from "../../lib/helpers/generator/offerCheck";
+import type { EngineAsset } from "../../lib/helpers/valueEngine/engine";
 
 const num = (x: number): string => Math.round(x).toLocaleString("en-US");
 const signedNum = (x: number): string => `${x > 0 ? "+" : x < 0 ? "−" : ""}${num(Math.abs(x))}`;
@@ -54,7 +56,14 @@ const NO_VERDICT_TEXT: Readonly<Record<NoVerdict, string>> = {
   unreadable: "The engine can’t read this trade (a piece isn’t on either roster): the verdict needs both teams’ players.",
 };
 
-export default function OfferVerdict({ check, oppName, missing }: { check: OfferCheck | null; oppName: string; missing: NoVerdict }) {
+export default function OfferVerdict({
+  check, oppName, missing, timing,
+}: {
+  check: OfferCheck | null; oppName: string; missing: NoVerdict;
+  /** The day prices are read on, the league's size and how a piece is named: with it, the pieces in a buy or a sell
+   *  window are listed (price timing). */
+  timing?: { at: number; teams: number; nameOf: (asset: EngineAsset, side: "give" | "get") => string } | null;
+}) {
   if (!check) return <p className="text-sm text-slate-400">{NO_VERDICT_TEXT[missing]}</p>;
   const { offer, from } = check;
   const market = offer.read.a.market;
@@ -70,6 +79,7 @@ export default function OfferVerdict({ check, oppName, missing }: { check: Offer
         </ul>
       )}
       {check.caution && <p className="text-xs text-amber-300">{check.caution}</p>}
+      {timing && <TimingNotes gives={offer.read.a.gives} gets={offer.read.a.gets} at={timing.at} teams={timing.teams} nameOf={timing.nameOf} />}
       {check.held && from === "me" && (
         <p className="text-xs text-slate-400">This exact offer is already out, was answered lately, or was discarded on the board.</p>
       )}
@@ -82,7 +92,7 @@ export default function OfferVerdict({ check, oppName, missing }: { check: Offer
         </div>
         <div>
           <dt className="text-slate-500">Worth to your team</dt>
-          <dd className={`tabular-nums font-semibold ${tone(offer.gain.total)}`} title="Lineup points over three seasons at your team's Direction weights, value past them, half the market edge, and what spare players count for.">
+          <dd className={`tabular-nums font-semibold ${tone(offer.gain.total)}`} title="Lineup points over three seasons at your team's Direction weights, value past them, half the market edge, what spare players count for, and price timing.">
             {signedNum(offer.gain.total)}
           </dd>
         </div>

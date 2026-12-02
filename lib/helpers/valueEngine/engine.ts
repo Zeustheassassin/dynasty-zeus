@@ -82,6 +82,8 @@ export interface PlayerAsset {
   name: string;
   pos: ModelPosition;
   age: number | null;
+  /** Sleeper's years_exp (0 = a rookie), when the directory has it. */
+  yearsExp?: number | null;
   market: number;
   /** The model's dynasty and redraft value on the market's scale (null = no model line). */
   model: number | null;
@@ -396,7 +398,7 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
     }
     if (row?.status && CONTRACT_NOTE[row.status]) flags.push({ code: "contract", text: CONTRACT_NOTE[row.status] });
     const asset: PlayerAsset = {
-      kind: "player", id, name, pos, age: info?.age ?? (p?.age != null ? Math.floor(p.age - 1) : null), market,
+      kind: "player", id, name, pos, age: info?.age ?? (p?.age != null ? Math.floor(p.age - 1) : null), yearsExp: info?.yearsExp ?? null, market,
       model: modelValue, modelRedraft: mv && values && values.redraftScale > 0 ? mv.redraft : null,
       perWeek: [yearOf(id, 0), yearOf(id, 1), yearOf(id, 2)],
       tier, seasonsLeft: tier != null && p ? seasonsLeft(model, p.pos, tier, baseAge(id)) : null,

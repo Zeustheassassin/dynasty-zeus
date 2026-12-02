@@ -17,6 +17,11 @@
 //   resale   the two packages at the market's price, best piece weighted
 //            (packageValue.ts), at half weight: what the team could turn the
 //            pieces back into ("market value second", the 11/30 call on 4.11).
+//   timing   the user's side only (stage 27): which way the market's price
+//            of each piece has moved over the next two months from this
+//            point of the year (../priceTiming/priceTiming.ts), what comes
+//            in less what goes out, counted at the share the user's lane
+//            allows. The other owner isn't read as timing the market.
 //   floor    a player the team's best lineup leaves out in a season still
 //            counts for FLOOR_SHARE of what that season of his is worth: he
 //            is depth, and he can be traded on. Without it a pick counts at
@@ -118,6 +123,9 @@ export interface GainRead {
   /** The user's own stance on the pieces (Want / Avoid / Selling / Keep): what he gets counted at his price for
    *  them, less the same for what he gives. 0 for the other owner, and with no stance set. */
   stance: number;
+  /** Price timing: the coming two months' price moves of what the user gets, less the same for what he gives, at
+   *  the share his lane allows. 0 for the other owner, and when no date was given. */
+  timing: number;
 }
 
 export interface GainContext {
@@ -222,7 +230,7 @@ export function gainContext(engine: ValueEngine, opts: { young?: (id: string) =>
 }
 
 /** What the trade is worth to one side, read at `profile`. */
-export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext, opts: { dropCost?: number; resaleShare?: number; fit?: number; stance?: number } = {}): GainRead {
+export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext, opts: { dropCost?: number; resaleShare?: number; fit?: number; stance?: number; timing?: number } = {}): GainRead {
   const d = [side.now, side.lineup.years[1], side.lineup.years[2]];
   const neutral0 = NEUTRAL_WEIGHTS[0];
   const rate = (y: 0 | 1 | 2) => ctx.pointValue * (NEUTRAL_WEIGHTS[y] / neutral0) * profile.season[y];
@@ -237,8 +245,8 @@ export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext,
   for (const a of side.gives) laterOut += ctx.laterOf(a);
   const later = profile.later * (laterIn - laterOut);
   const resale = (opts.resaleShare ?? RESALE_SHARE) * (side.market.gets - side.market.gives);
-  const dropCost = opts.dropCost ?? 0, fit = opts.fit ?? 0, stance = opts.stance ?? 0;
-  return { total: lineup + later + resale + fit + stance - dropCost, seasons, lineup, later, resale, fit, dropCost, stance };
+  const dropCost = opts.dropCost ?? 0, fit = opts.fit ?? 0, stance = opts.stance ?? 0, timing = opts.timing ?? 0;
+  return { total: lineup + later + resale + fit + stance + timing - dropCost, seasons, lineup, later, resale, fit, dropCost, stance, timing };
 }
 
 /**

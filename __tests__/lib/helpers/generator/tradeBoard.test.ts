@@ -12,8 +12,9 @@ import {
 import {
   gainContext, otherProfile, ownProfile, sideGain, timeProfile, BUYER_WEIGHTS, FLOOR_SHARE, LATER_MASS, NEUTRAL_WEIGHTS, RESALE_SHARE, SELLER_WEIGHTS,
 } from "@/lib/helpers/generator/tradeGain";
+import { assetTiming } from "@/lib/helpers/priceTiming/priceTiming";
 import { appValueEngine } from "@/lib/helpers/valueEngine/appEngine";
-import type { PickAsset, ValueEngine } from "@/lib/helpers/valueEngine/engine";
+import type { EngineAsset, PickAsset, ValueEngine } from "@/lib/helpers/valueEngine/engine";
 
 type Pos = "QB" | "RB" | "WR" | "TE";
 const LEAGUE = { roster_positions: ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX", "SUPER_FLEX", "BN", "BN", "BN", "BN"], scoring_settings: { rec_yd: 0.1, rush_yd: 0.1, pass_yd: 0.04 } };
@@ -451,5 +452,56 @@ describe("the aging-veteran rule, any piece (stage 25)", () => {
     expect(isLateVet(fake, aging, { ...me.direction!, targetYear: engine.season + 2 })).toBe(true);
     expect(isLateVet({ ...engine, startChanceIn: () => 0.6 } as typeof engine, aging, { ...me.direction!, targetYear: engine.season + 2 })).toBe(false);
     expect(isLateVet(fake, { ...aging, tier: 0 as const }, { ...me.direction!, targetYear: engine.season + 2 })).toBe(false);
+  });
+});
+
+describe("price timing on the user's side (stage 27)", () => {
+  const { engine, L } = build();
+  // Late August 2026: in the shipped model's season, future picks went on to rise against the market.
+  const AUGUST = Date.UTC(2026, 7, 20);
+  const wide = { ...LOOSE, limit: 999, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 } };
+  const timingOfSide = (assets: readonly EngineAsset[], at: number) => assets.reduce((s, a) => s + a.market * assetTiming(a, at, L.rosters.length).change, 0);
+
+  it("reads no timing without a date, and never for the other owner", () => {
+    const board = buildTradeBoard(boardInput(engine, L, 5, { model: wide }));
+    expect(board.trades.length).toBeGreaterThan(0);
+    for (const t of board.trades) { expect(t.gain.timing).toBe(0); expect(t.theirs.timing).toBe(0); }
+    const dated = buildTradeBoard(boardInput(engine, L, 5, { model: wide, at: AUGUST }));
+    for (const t of dated.trades) expect(t.theirs.timing).toBe(0);
+  });
+
+  it("counts the coming price moves of what the user gets less what he gives, in full for a team that isn't pushing", () => {
+    expect(engine.team(5)!.direction?.lane).not.toBe("push");
+    expect(GENERATOR_MODEL.timingShare.other).toBe(1);
+    const board = buildTradeBoard(boardInput(engine, L, 5, { model: wide, at: AUGUST }));
+    const withPick = [...board.trades, ...board.pool].filter((t) => [...t.give, ...t.get].some((a) => a.kind === "pick"));
+    expect(withPick.length).toBeGreaterThan(0);
+    for (const t of withPick) {
+      const expected = timingOfSide(t.get, AUGUST) - timingOfSide(t.give, AUGUST);
+      expect(t.gain.timing).toBeCloseTo(expected, 6);
+      const g = t.gain;
+      expect(g.total).toBeCloseTo(g.lineup + g.later + g.resale + g.fit + g.stance + g.timing - g.dropCost, 6);
+    }
+    // A pick coming in during a buy window adds to the gain.
+    const buying = withPick.find((t) => t.get.some((a) => a.kind === "pick") && !t.give.some((a) => a.kind === "pick"));
+    if (buying) expect(buying.gain.timing).toBeGreaterThan(0);
+  });
+
+  it("counts it at half for a team pushing for this season", () => {
+    expect(engine.team(1)!.direction?.lane).toBe("push");
+    const board = buildTradeBoard(boardInput(engine, L, 1, { model: wide, at: AUGUST }));
+    const t = [...board.trades, ...board.pool].find((x) => [...x.give, ...x.get].some((a) => a.kind === "pick"));
+    expect(t).toBeDefined();
+    expect(t!.gain.timing).toBeCloseTo(GENERATOR_MODEL.timingShare.push * (timingOfSide(t!.get, AUGUST) - timingOfSide(t!.give, AUGUST)), 6);
+  });
+
+  it("reads one offer the same way the board does", () => {
+    const input = boardInput(engine, L, 5, { model: wide, at: AUGUST });
+    const board = buildTradeBoard(input);
+    const t = [...board.trades, ...board.pool].find((x) => [...x.give, ...x.get].some((a) => a.kind === "pick"))!;
+    const offer = readOffer(input, t.input)!;
+    expect(offer.gain.timing).toBeCloseTo(t.gain.timing, 6);
+    expect(offer.gain.total).toBeCloseTo(t.gain.total, 6);
+    expect(readOffer({ ...input, at: undefined }, t.input)!.gain.timing).toBe(0);
   });
 });
