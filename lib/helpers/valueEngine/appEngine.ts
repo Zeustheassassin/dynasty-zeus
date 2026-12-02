@@ -45,6 +45,9 @@ export interface AppEngineInput extends AppDirectionInput {
   trend30?: Readonly<Record<string, number>> | null;
   /** The first fantasy-playoff week (Sleeper's `playoff_week_start`); absent = week 15. */
   playoffWeekStart?: number | null;
+  /** Overall NFL draft pick by Sleeper id, for the players the caller knows it for (nfl_player_ids.draft_number):
+   *  what makes a young player a cornerstone to the trade generator (lib/helpers/generator/tradeGain.ts). */
+  draftPicks?: Readonly<Record<string, number>> | null;
 }
 
 /** The league's own pick curve, or Direction's 12-team Superflex one when no next-season save can be read. */
@@ -71,7 +74,7 @@ export function appValueEngine(input: AppEngineInput): ValueEngine | null {
       redraft: (id) => input.redraftValues[id] ?? 0,
       pickAt: (pick, place) => pickMarketAt(input.pickValues, pick, place, teams),
     },
-    info: (id) => { const p = input.players[id]; return p ? { name: p.full_name, position: p.position, age: p.age, yearsExp: (p as { years_exp?: number | null }).years_exp ?? null } : undefined; },
+    info: (id) => { const p = input.players[id]; return p ? { name: p.full_name, position: p.position, age: p.age, yearsExp: (p as { years_exp?: number | null }).years_exp ?? null, draftPick: input.draftPicks?.[id] ?? null } : undefined; },
     curve: appEngineCurve(input),
     trend30: input.trend30 ? (id) => input.trend30![id] : undefined,
     playoffWeeks,

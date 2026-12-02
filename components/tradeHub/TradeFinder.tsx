@@ -28,7 +28,8 @@
 // ============================================================
 import React, { useCallback, useMemo, useState } from "react";
 import type {
-  AugmentedPick, FcTrendEntry, LeagueExpiringBlocks, SleeperPlayer, SleeperUser, TradeAttempt, TradeAttemptAsset, TradeAttemptPick,
+  AugmentedPick, FcTrendEntry, LeagueExpiringBlocks, LeagueMgmtRow, SleeperPlayer, SleeperUser, TradeAttempt, TradeAttemptAsset, TradeAttemptPick,
+  TradeAttemptStatus,
 } from "../../lib/types";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
@@ -41,7 +42,8 @@ import type { PickAsset } from "../../lib/helpers/valueEngine/engine";
 import {
   activeStance, stanceDaysLeft, STANCE_LABEL, type PlayerStances, type Stance,
 } from "../../lib/helpers/generator/stances";
-import { GENERATOR_MODEL, type BoardInput, type BoardTrade, type RejectReason } from "../../lib/helpers/generator/tradeBoard";
+import { GENERATOR_MODEL, LATE_AGE, type BoardInput, type BoardTrade, type RejectReason } from "../../lib/helpers/generator/tradeBoard";
+import { waitingOffers } from "../../lib/helpers/generator/offerLoop";
 import { CUT_TEXT } from "../../lib/helpers/generator/offerCheck";
 import { tradeWindow } from "../../lib/helpers/generator/tradeWindow";
 import { DirectionCard } from "../shared/DirectionCard";
@@ -49,6 +51,8 @@ import { Card } from "../ui/Card";
 import BoardCard, { chancePct } from "./BoardCard";
 import { FinderSearchInput } from "./FinderSearch";
 import PriceWindows from "./PriceTiming";
+import WaitingOffers from "./WaitingOffers";
+import type { AskedTaps } from "./AskedTap";
 import { enginePickLabel, type PlayerWithValue } from "./shared";
 
 type TradeHubSection = "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS";
@@ -94,6 +98,14 @@ interface TradeFinderProps {
   setCalcReceivePicks: React.Dispatch<React.SetStateAction<string[]>>;
   setCalcSearchA: (s: string) => void;
   setCalcSearchB: (s: string) => void;
+  /** The Management Hub's row for the league (dues for traded picks). Undefined: not read. */
+  mgmt?: LeagueMgmtRow | null;
+  /** "He asked about him" taps on the user's pieces. */
+  asks?: AskedTaps;
+  /** Offers the user got: record the answer, open one in the Calculator, or start logging a new one there. */
+  onUpdateAttemptStatus?: (id: string, status: TradeAttemptStatus) => Promise<void>;
+  onOpenAttempt?: (attempt: TradeAttempt) => void;
+  onLogReceived?: () => void;
 }
 
 
@@ -105,15 +117,18 @@ function TradeFinder({
   finderTargetPlayerId, setFinderTargetPlayerId,
   setPlayerProfileId, setViewRosterRosterId, setTradeHubSection,
   setCalcOpponentRosterId, setCalcGive, setCalcReceive, setCalcGivePicks, setCalcReceivePicks, setCalcSearchA, setCalcSearchB,
+  mgmt, asks, onUpdateAttemptStatus, onOpenAttempt, onLogReceived,
 }: TradeFinderProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
   const { myRoster } = useMyRoster();
   const { selectedLeagueDirections, setDirectionLane, previewTradeSimulation } = useValues();
   // The engine, the user's roster, the owners, stances and the offer log's memory: the Calculator reads the same.
-  const { engine, input: baseInput, memory, partners: allPartners, ignored: ignoredInLeague, leagueId, myRosterId, now } = useBoardBase({
-    allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerFacts, ignoredOwnerIds,
+  const { engine, input: baseInput, memory, partners: allPartners, ignored: ignoredInLeague, leagueId, myRosterId, now, dues } = useBoardBase({
+    allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerFacts, ignoredOwnerIds, mgmt,
   });
+  // Offers other owners sent that still wait on an answer.
+  const waiting = useMemo(() => waitingOffers(attempts, leagueId), [attempts, leagueId]);
   // Offers logged from this screen since it opened, with their league: the strip shows this league's.
   const [sentLog, setSentLog] = useState<{ leagueId: string; key: string; text: string }[]>([]);
 
@@ -305,6 +320,18 @@ function TradeFinder({
         )}
       </Card>
 
+      {onUpdateAttemptStatus && onOpenAttempt && onLogReceived && (
+        <WaitingOffers
+          offers={waiting}
+          base={baseInput}
+          myRosterId={myRosterId}
+          now={now}
+          onAnswer={onUpdateAttemptStatus}
+          onOpen={onOpenAttempt}
+          onLogNew={onLogReceived}
+        />
+      )}
+
       {!tradeWin.open && (
         <Card>
           <p className="text-sm text-slate-200">
@@ -415,6 +442,10 @@ function TradeFinder({
               sent={sentKeys.has(trade.key)}
               at={now}
               teams={rosters.length}
+              asked={asks ? (ref) => asks.asked(trade.partnerRosterId, ref) : undefined}
+              onToggleAsked={asks ? (ref) => asks.toggle(trade.partnerRosterId, ref) : undefined}
+              dues={dues}
+              picks={baseInput?.picks}
               onSent={async (t) => {
                 await onMarkAttempted(toAttempt(t));
                 const names = (assets: BoardTrade["give"], holder: number) => assets.map((a) => (a.kind === "player" ? a.name : pickLabel(a, holder))).join(" + ");
@@ -446,7 +477,13 @@ function TradeFinder({
               )}
               <p className="mt-1 text-[11px] text-slate-600">
                 A piece under {GENERATOR_MODEL.minPiece.toLocaleString()} in value is never offered or asked for, and a trade whose bigger side is under {GENERATOR_MODEL.minPackage.toLocaleString()} is left out.
-                {myDirection && myDirection.lane !== "push" && " Your team isn’t pushing for this season, so a starter unlikely to still be one in the season it is built for is never asked for."}
+                {myDirection && myDirection.lane !== "push" && myDirection.targetYear > engine.season && ` Your team is built for ${myDirection.targetYear}, so an aging player is never asked for: a quarterback from ${LATE_AGE.QB}, a running back from ${LATE_AGE.RB}, a receiver or tight end from ${LATE_AGE.WR}, and anyone younger who is unlikely to still start that season.`}
+                {" "}A first-round NFL pick in his first two seasons is read as a pick is{myDirection && myDirection.lane !== "push" ? `, and a quarterback among them leaves your team only for ${Math.round(GENERATOR_MODEL.cornerstonePremium * 100)}% over that` : ""}.
+              </p>
+              <p className="mt-1 text-[11px] text-slate-600">
+                {dues
+                  ? `League dues: a pick from ${engine.season + GENERATOR_MODEL.dues.fromYearsOut} or later costs the owner who gives it the dues he would pay ahead, once a season ($${dues.amount}${dues.known ? "" : ", assumed"} a season here, counted as ${dues.perSeason.toLocaleString("en-US")}; another owner’s at half). A season you have marked paid in the Management Hub costs nothing.`
+                  : mgmt !== undefined ? "League dues: the Management Hub has no rule on dues for traded picks in this league (Picks Traded is unticked), so far-out picks cost nothing extra." : ""}
               </p>
             </details>
           )}

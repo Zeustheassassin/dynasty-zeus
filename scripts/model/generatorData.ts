@@ -19,6 +19,29 @@ import { MODEL_DATA } from "./history";
 
 const DAY = 86_400_000;
 
+/**
+ * Overall NFL draft pick by Sleeper id for the last two classes (what makes a young player a cornerstone to the
+ * generator; the app reads nfl_player_ids.draft_number). Offline: last season's nflverse id file carries the Sleeper
+ * id and the pick; this season's class has no id file yet, so its picks (nflverse draft_picks.json) are matched to
+ * the directory's rookies by name and position.
+ */
+export function loadDraftPicks(directory: Record<string, { player_id: string; full_name: string; position: string; years_exp: number | null }>): Record<string, number> {
+  const out: Record<string, number> = {};
+  const read = <T>(file: string): T[] => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) as T[] : []);
+  for (const r of read<{ sleeper_id: string | null; rookie_year: number | null; draft_number: number | null }>(path.join(MODEL_DATA, "nflverse", String(SEASON - 1), "ids.json"))) {
+    if (r.sleeper_id && r.draft_number && (r.rookie_year ?? 0) >= SEASON - 1) out[String(r.sleeper_id)] = r.draft_number;
+  }
+  const norm = (s: string) => s.toLowerCase().replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, "").replace(/[^a-z]/g, "");
+  const rookies = new Map<string, string>();
+  for (const p of Object.values(directory)) if (p.years_exp === 0 && p.full_name) rookies.set(`${norm(p.full_name)}|${p.position}`, p.player_id);
+  for (const r of read<{ season: number; pick: number; name: string; pos: string }>(path.join(MODEL_DATA, "nflverse", "draft_picks.json"))) {
+    if (r.season !== SEASON) continue;
+    const id = rookies.get(`${norm(r.name)}|${r.pos}`);
+    if (id) out[id] = r.pick;
+  }
+  return out;
+}
+
 export interface Built {
   lg: LeagueHistory;
   at: number;
@@ -55,6 +78,7 @@ export function loadGeneratorData() {
   const players = Object.fromEntries(Object.values(directory).map((p) => [p.player_id, { position: p.position, age: p.age ?? undefined, full_name: p.full_name, years_exp: p.years_exp }])) as unknown as AppDirectionInput["players"];
   /** A first- or second-year player. */
   const young = (id: string) => (directory[id]?.years_exp ?? 9) <= 1;
+  const draftPicks = loadDraftPicks(directory);
 
   /** Saved odds, FantasyCalc's values that day, the model's lines of today. */
   function buildAt(lg: LeagueHistory, at: number): Built | null {
@@ -90,7 +114,7 @@ export function loadGeneratorData() {
     };
     const directions = appLeagueDirections(input);
     if (!directions) return null;
-    const engine = appValueEngine({ ...input, directions, playoffWeekStart: lg.file.league.settings?.playoff_week_start });
+    const engine = appValueEngine({ ...input, directions, playoffWeekStart: lg.file.league.settings?.playoff_week_start, draftPicks });
     if (!engine) return null;
     return { lg, at, directions, engine, picks: picks.map((p) => ({ ...p, slot: p.slot ?? null })), rosters, qbCut: market.positionCut("QB", 32, at) };
   }
@@ -128,5 +152,5 @@ export function loadGeneratorData() {
     return out;
   }
 
-  return { market, directory, leagues, txByLeague, rosSave, nextSave, young, buildAt, recentTrades };
+  return { market, directory, leagues, txByLeague, rosSave, nextSave, young, draftPicks, buildAt, recentTrades };
 }

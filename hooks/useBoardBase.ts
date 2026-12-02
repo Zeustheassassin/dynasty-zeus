@@ -8,13 +8,14 @@
 // read the same input, so a trade reads the same on every screen.
 // ============================================================
 import { useMemo, useState } from "react";
-import type { AugmentedPick, FcTrendEntry, LeagueExpiringBlocks, SleeperRoster, TradeAttempt } from "../lib/types";
+import type { AugmentedPick, FcTrendEntry, LeagueExpiringBlocks, LeagueMgmtRow, SleeperRoster, TradeAttempt } from "../lib/types";
 import { usePlayers } from "../lib/PlayersContext";
 import { useLeague } from "../lib/LeagueContext";
 import { useMyRoster } from "../lib/RosterContext";
 import { appPicks } from "../lib/helpers/direction/appDirections";
 import { getRosterSlotSummary } from "../lib/helpers/rosterSlots";
 import { YOUNG_YEARS, type ValueEngine } from "../lib/helpers/valueEngine/engine";
+import { leagueDues } from "../lib/helpers/generator/leagueDues";
 import { offerMemory, type OfferMemory } from "../lib/helpers/generator/offerMemory";
 import { stanceShift, type PlayerStances } from "../lib/helpers/generator/stances";
 import type { BoardBaseInput } from "../lib/helpers/generator/offerCheck";
@@ -33,6 +34,9 @@ export interface BoardBaseArgs {
   /** What the acceptance model knows of an owner (hooks/useAcceptance.ts): the same facts a saved prediction uses. */
   ownerFacts: UseAcceptance["owner"];
   ignoredOwnerIds: readonly string[];
+  /** The Management Hub's row for the league on screen (dues, paid years, the rule on dues for traded picks).
+   *  Undefined = not handed in: no dues are read. Null = the league has no row: the rule is assumed. */
+  mgmt?: LeagueMgmtRow | null;
 }
 
 export interface BoardBase {
@@ -48,9 +52,11 @@ export interface BoardBase {
   myRosterId: number | null;
   /** The clock the timers run on, read once when the screen opens. */
   now: number;
+  /** The league's dues as the generator counts them (null: no rule on dues for traded picks, or none read). */
+  dues: ReturnType<typeof leagueDues>;
 }
 
-export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerFacts, ignoredOwnerIds }: BoardBaseArgs): BoardBase {
+export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerFacts, ignoredOwnerIds, mgmt }: BoardBaseArgs): BoardBase {
   const players = usePlayers();
   const { selectedLeague, rosters } = useLeague();
   const { myRoster } = useMyRoster();
@@ -58,6 +64,7 @@ export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades,
   const leagueId = selectedLeague?.league_id ? String(selectedLeague.league_id) : "";
   const myRosterId = myRoster ? Number(myRoster.roster_id) : null;
   const [now] = useState(() => Date.now());
+  const dues = useMemo(() => (mgmt === undefined ? null : leagueDues(mgmt)), [mgmt]);
 
   const memory = useMemo(
     () => offerMemory({ leagueId, attempts, discards: discardedTrades[leagueId] ?? NO_BLOCKS, k: engine?.k ?? 1.45, now }),
@@ -89,9 +96,11 @@ export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades,
       shift: stanceShift(playerStances, mine, now),
       // The day prices are read on: the coming price moves count on the user's side of every read (price timing).
       at: now,
+      // League dues paid ahead for picks more than a year out (the user's rule of 2026-12-02).
+      dues,
       skip: memory.skip, avoid: memory.avoid, avoidGive: memory.avoidGive, priced: memory.priced,
     };
-  }, [engine, selectedLeague, myRosterId, myRoster, rosters, players, allPicks, ownerFacts, playerStances, now, memory]);
+  }, [engine, selectedLeague, myRosterId, myRoster, rosters, players, allPicks, ownerFacts, playerStances, now, memory, dues]);
 
-  return { engine, input, memory, partners, ignored, leagueId, myRosterId, now };
+  return { engine, input, memory, partners, ignored, leagueId, myRosterId, now, dues };
 }

@@ -11,6 +11,8 @@ import { useValues } from "../../lib/ValuesContext";
 import { buildTradeFingerprint } from "./shared";
 import { computePosTotals, computeLeagueRank } from "./calculatorUtils";
 import { OfferFromToggle } from "./OfferVerdict";
+import { AskedTap } from "./AskedTap";
+import type { ReceivedVerdict } from "../../lib/helpers/generator/offerLoop";
 import type { OfferFrom } from "../../lib/helpers/generator/offerCheck";
 import { CHART_CHROME, CHART_DIVERGING } from "../../lib/chartTheme";
 import { Card } from "../ui/Card";
@@ -45,6 +47,16 @@ interface CalculatorResultProps {
   onMarkAttempted: (attempt: Omit<TradeAttempt, "id" | "user_id" | "attempted_at" | "resolved_at">) => Promise<void>;
   sessionMarked: Set<string>;
   onSessionMark: (fingerprint: string) => void;
+  /** What the received-offer checker says of the trade on screen: kept with the row when it is logged as an offer
+   *  the user got (stage 28a). */
+  receivedVerdict?: () => ReceivedVerdict | null;
+  /** His counter being entered (opened from Attempted Trades): what to do, in a line. */
+  counterNote?: string | null;
+  /** Called once the trade on screen is logged or cleared. */
+  onDone?: () => void;
+  /** "He asked about him" on the user's pieces (absent: no tap). */
+  asked?: (ref: string) => boolean;
+  onToggleAsked?: (ref: string) => void;
 }
 
 export interface CalcTotals {
@@ -151,6 +163,7 @@ function CalculatorResult({
   calcVal, getPickValue, pickKey, pickLabel,
   totals, calcFrom, setCalcFrom, verdict, afterSummary,
   onMarkAttempted, sessionMarked, onSessionMark,
+  receivedVerdict, counterNote, onDone, asked, onToggleAsked,
 }: CalculatorResultProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
@@ -178,13 +191,19 @@ function CalculatorResult({
   };
 
   // `playerId` adds the player's contract chips (contracts plan stage 7); picks pass none.
-  const tradeRow = (rowKey: string, label: string, value: number, onRemove: () => void, playerId?: string) => (
+  const opponentName = opponentRoster ? (users[opponentRoster.owner_id] || `Team ${opponentRoster.roster_id}`) : "the other owner";
+  /** The "He asked?" tap on a piece of the user's, once an owner is chosen. */
+  const askedTap = (ref: string, name: string) => (opponentRoster && asked && onToggleAsked
+    ? <AskedTap asked={asked(ref)} onToggle={() => onToggleAsked(ref)} name={name} oppName={opponentName} />
+    : null);
+  const tradeRow = (rowKey: string, label: string, value: number, onRemove: () => void, playerId?: string, extra?: React.ReactNode) => (
     <div key={rowKey} className="flex items-center justify-between px-3 py-1.5 bg-slate-800 rounded-lg">
       <span className="flex items-center gap-1 min-w-0">
         <span className="text-sm truncate">{label}</span>
         {playerId && <span className="hidden sm:inline-flex items-center gap-1"><ContractChips sleeperId={playerId} compact /></span>}
       </span>
       <div className="flex items-center gap-2 shrink-0 ml-2">
+        {extra}
         <span className="text-xs text-blue-300 font-mono">{value > 0 ? value.toLocaleString() : "—"}</span>
         <button onClick={onRemove} className="text-slate-600 hover:text-red-400 text-xs">✕</button>
       </div>
@@ -211,13 +230,14 @@ function CalculatorResult({
                   calcVal(id),
                   () => setCalcGive((prev) => prev.filter((x) => x !== id)),
                   id,
+                  askedTap(id, p?.full_name ?? id),
                 );
               })}
               {calcGivePicks.map((k: string) => {
                 const pick = allPicks.find((p) => pickKey(p) === k);
                 const label = pick ? pickLabel(pick) : k;
                 return tradeRow(k, label, getPickValue(k),
-                  () => setCalcGivePicks((prev) => prev.filter((x) => x !== k)));
+                  () => setCalcGivePicks((prev) => prev.filter((x) => x !== k)), undefined, askedTap(label, label));
               })}
             </div>
             <PackageTotal value={totals.give} sum={totals.sumGive} weighted={totals.weighted} tone="text-red-400" />
@@ -257,6 +277,9 @@ function CalculatorResult({
         {(calcGive.length > 0 || calcGivePicks.length > 0 || calcReceive.length > 0 || calcReceivePicks.length > 0) && (
           <div className="mt-4 pt-4 border-t border-slate-700 space-y-3">
             <OfferFromToggle from={calcFrom} onChange={setCalcFrom} />
+            {counterNote && (
+              <p className="rounded-lg border border-orange-800 bg-orange-950/20 px-3 py-2 text-xs text-orange-200">{counterNote}</p>
+            )}
             {verdict}
           <div className="flex items-center justify-between flex-wrap gap-4">
             {/* Wraps on a phone: the bars and the gauge side by side are wider than the card there. */}
@@ -300,6 +323,9 @@ function CalculatorResult({
                     initiated_by: direction,
                     status: "PENDING" as const,
                     counter_details: null,
+                    // An offer the user got keeps what the checker said of it (one he sends gets its chance of a yes
+                    // from the Trade Hub's wrapper).
+                    ...(direction === "THEM" ? { prediction: receivedVerdict?.() ?? null } : {}),
                   };
                 };
                 if (alreadyMarked) {
@@ -311,6 +337,7 @@ function CalculatorResult({
                     onClick={async () => {
                       await onMarkAttempted(buildCalcPayload("ME"));
                       onSessionMark(calcFp);
+                      onDone?.();
                     }}
                     className="text-xs font-semibold px-3 py-1 rounded-lg border border-orange-700 text-orange-400 hover:border-orange-500 hover:text-orange-300 transition"
                   >
@@ -323,6 +350,7 @@ function CalculatorResult({
                     onClick={async () => {
                       await onMarkAttempted(buildCalcPayload("THEM"));
                       onSessionMark(calcFp);
+                      onDone?.();
                     }}
                     className="text-xs font-semibold px-3 py-1 rounded-lg border border-indigo-700 text-indigo-400 hover:border-indigo-500 hover:text-indigo-300 transition"
                   >
@@ -333,7 +361,7 @@ function CalculatorResult({
                 return <div className="flex gap-2">{calcFrom === "them" ? [got, sent] : [sent, got]}</div>;
               })()}
               <button
-                onClick={() => { setCalcGive([]); setCalcReceive([]); setCalcGivePicks([]); setCalcReceivePicks([]); }}
+                onClick={() => { setCalcGive([]); setCalcReceive([]); setCalcGivePicks([]); setCalcReceivePicks([]); onDone?.(); }}
                 className="text-xs text-slate-600 hover:text-slate-300 transition"
               >
                 Clear trade

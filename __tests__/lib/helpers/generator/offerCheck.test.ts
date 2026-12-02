@@ -189,7 +189,8 @@ describe("target mode and who pays most", () => {
     expect(wide.pool).toEqual([]);
   });
 
-  it("lists each owner's best offer for one piece of the user's, the one worth most to the user first", () => {
+  it("lists each owner's biggest return for one piece of the user's, the one who hands over most first", () => {
+    // Since stage 28a this is the market's question (stage28a.test.ts has the model it is run with).
     const board = buildTradeBoard({ ...base(), model: wideModel(LOOSE), partners: [1, 2, 4, 5, 6], mustGive: ["WR3g"] });
     const rows = whoPaysMost(board);
     expect(rows.length).toBeGreaterThan(1);
@@ -197,9 +198,9 @@ describe("target mode and who pays most", () => {
     for (const t of rows) {
       expect(t.give.some((a) => a.kind === "player" && a.id === "WR3g")).toBe(true);
       const sameOwner = [...board.trades, ...board.pool].filter((x) => x.partnerRosterId === t.partnerRosterId);
-      expect(Math.max(...sameOwner.map((x) => x.gain.total))).toBe(t.gain.total);
+      expect(Math.max(...sameOwner.map((x) => x.read.a.market.gets))).toBe(t.read.a.market.gets);
     }
-    for (let i = 1; i < rows.length; i++) expect(rows[i - 1].gain.total).toBeGreaterThanOrEqual(rows[i].gain.total);
+    for (let i = 1; i < rows.length; i++) expect(rows[i - 1].read.a.market.gets).toBeGreaterThanOrEqual(rows[i].read.a.market.gets);
   });
 
   it("says up front why no offer can ask for a player", () => {

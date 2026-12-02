@@ -22,6 +22,13 @@
   "minGainShare": 0.03,
   "theirFloorShare": 0.03,
   "lateVetRule": true,
+  "cornerstonePremium": 0.25,
+  "dues": {
+    "perDollar": 60,
+    "amount": 25,
+    "fromYearsOut": 2,
+    "otherShare": 0.5
+  },
   "perPartner": 40,
   "perAsk": 3,
   "pairPool": {

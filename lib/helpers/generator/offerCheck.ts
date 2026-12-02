@@ -28,13 +28,14 @@ import { ACCEPT_MODEL } from "../acceptance/acceptanceModel";
 import { pickKeyOf, type EngineAsset, type TradeInput, type TradeSideInput } from "../valueEngine/engine";
 import type { DirectionPick } from "../direction/pickSlots";
 import {
-  buildTradeBoard, isLateVet, offerContext, pieceKey, readOffer, tradeFingerprint, tradeLook, GENERATOR_MODEL, PRICED_STEP,
-  type BoardInput, type BoardTrade, type GeneratorModel, type OfferRead, type RejectReason, type TradeBoard,
+  buildTradeBoard, lateVetWhy, offerContext, pieceKey, readOffer, tradeFingerprint, tradeLook, GENERATOR_MODEL, PRICED_STEP, LATE_AGE,
+  type BoardInput, type BoardTrade, type GeneratorModel, type LateVetWhy, type OfferRead, type RejectReason, type TradeBoard,
 } from "./tradeBoard";
+import { isCornerstone } from "./tradeGain";
 
 /** What the Calculator, the Finder and the target searches share: every generator input but the owners and the
  *  pieces every offer has to carry. */
-export type BoardBaseInput = Omit<BoardInput, "partners" | "mustGive" | "mustGet" | "probe" | "limit">;
+export type BoardBaseInput = Omit<BoardInput, "partners" | "mustGive" | "mustGet" | "exactGive" | "probe" | "limit">;
 
 /** Who made the offer: the user (would he say yes, would the Finder show it) or the other owner (should the user). */
 export type OfferFrom = "me" | "them";
@@ -71,7 +72,7 @@ export const CUT_TEXT: Readonly<Record<RejectReason, string>> = {
   gain: "weren't worth an offer to your team",
   theirGain: "weren't worth an offer to his team",
   senseless: "made no sense for his direction",
-  lateVet: "brought back an aging starter your team isn't built for",
+  lateVet: "brought back an aging player your team isn't built for",
   longShot: "were long shots without a big enough gain",
   skipped: "are already out, were answered lately, or were discarded",
   unread: "passed the first look but weren't among the best for that owner",
@@ -96,7 +97,7 @@ const SEND_HEADLINE: Partial<Record<RejectReason, string>> = {
   lowball: "Reads as a lowball",
   userBehind: "You'd overpay",
   gain: "Not worth it to your team",
-  lateVet: "An aging starter your team isn't built for",
+  lateVet: "An aging player your team isn't built for",
   priced: "Not better than the offer he turned down",
   small: "Too small to matter",
   chance: "Long shot",
@@ -104,10 +105,29 @@ const SEND_HEADLINE: Partial<Record<RejectReason, string>> = {
 /** The cuts that matter when the other owner made the offer: what it does for the user's team. */
 const RECEIVED_CUTS: readonly RejectReason[] = ["gain", "userBehind", "lateVet"];
 
-function lateNames(o: OfferRead, engine: BoardBaseInput["engine"]): string[] {
-  const dir = o.read.a.direction;
-  return o.read.a.gets.filter((a) => isLateVet(engine, a, dir)).map((a) => (a.kind === "player" ? a.name : ""));
+const POSITION_WORD: Readonly<Record<string, string>> = { QB: "quarterback", RB: "running back", WR: "receiver", TE: "tight end" };
+
+/** Why one player is an aging veteran to a team built for `target`, in a sentence that starts with his name. */
+export function lateVetText(name: string, why: LateVetWhy, target: number | string, pos?: string): string {
+  switch (why) {
+    case "age": return `${name} is a ${POSITION_WORD[pos ?? ""] ?? "player"} aged ${LATE_AGE[pos ?? ""] ?? "past his position's line"} or older: out for a team built for a later season, whether he starts or not`;
+    case "starter": return `${name} is unlikely to still start in ${target}`;
+    case "backup": return `${name} isn't a starter today, and even a starter of his age is unlikely to be one in ${target}`;
+  }
 }
+
+function lateLines(o: OfferRead, engine: BoardBaseInput["engine"]): string[] {
+  const dir = o.read.a.direction;
+  const out: string[] = [];
+  for (const a of o.read.a.gets) {
+    const why = lateVetWhy(engine, a, dir);
+    if (why && a.kind === "player") out.push(lateVetText(a.name, why, dir?.targetYear ?? "the season your team is built for", a.pos));
+  }
+  return out;
+}
+
+/** The cornerstones the user would give, by name (the gain already counts them: tradeGain.ts isCornerstone). */
+const cornerstonesGiven = (o: OfferRead): string[] => o.read.a.gives.filter(isCornerstone).map((a) => a.name);
 
 /** One cut in plain words, with the numbers behind it. */
 export function whyText(code: RejectReason, o: OfferRead, base: BoardBaseInput): string {
@@ -120,8 +140,13 @@ export function whyText(code: RejectReason, o: OfferRead, base: BoardBaseInput):
       return `You would come out ${pct(o.read.a.market.edge)} behind on the market; your line is ${pct(bars.allowedBehind)}${bars.pushing ? " (it widens as a trade adds title odds)" : ""}.`;
     case "chance":
       return `A ${chancePct(o.chance)} chance of a yes is under half of a typical offer of yours (${chancePct(accept.base.rate)}).`;
-    case "gain":
-      return `Worth ${signed(o.gain.total)} to your team by its direction; an offer needs ${num(bars.gain)}.`;
+    case "gain": {
+      const kept = o.gain.cornerstone < -1 ? cornerstonesGiven(o) : [];
+      const note = kept.length > 0
+        ? ` That counts ${kept.join(" and ")} as a young cornerstone (a first-round pick in his first two seasons): read at least as a pick is${!bars.pushing && model.cornerstonePremium > 0 ? `, and a quarterback goes only for ${Math.round(model.cornerstonePremium * 100)}% over that` : ""} (${signed(o.gain.cornerstone)}).`
+        : "";
+      return `Worth ${signed(o.gain.total)} to your team by its direction; an offer needs ${num(bars.gain)}.${note}`;
+    }
     case "small":
       return `The bigger side is worth ${num(bars.big)} on the market: under ${num(model.minPackage)} it is a waiver-wire swap.`;
     case "theirGain":
@@ -129,10 +154,10 @@ export function whyText(code: RejectReason, o: OfferRead, base: BoardBaseInput):
     case "senseless":
       return `Makes no sense for his team: ${o.read.b.senseless ?? "it works against his direction"}.`;
     case "lateVet": {
-      const names = lateNames(o, base.engine).filter(Boolean);
+      const lines = lateLines(o, base.engine);
       const target = o.read.a.direction?.targetYear;
-      const who = names.length === 0 ? "The main piece you get is" : names.length === 1 ? `${names[0]} is` : `${names.join(" and ")} are`;
-      return `${who} unlikely to still start in ${target ?? "the season your team is built for"}, and your team isn't pushing for this season.`;
+      if (lines.length === 0) return `The main piece you get is unlikely to still start in ${target ?? "the season your team is built for"}, and your team isn't pushing for this season.`;
+      return `${lines.join(". ")}. Your team isn't pushing for this season.`;
     }
     case "priced":
       return `He said no to these pieces of his over the price lately: only an offer at least ${Math.round(PRICED_STEP * 100)}% better than that one goes back.`;
@@ -173,6 +198,7 @@ export function checkOffer(base: BoardBaseInput, trade: TradeInput, from: OfferF
     return { offer, from, kind: "accept", headline: "Accept", summary: `Worth ${signed(offer.gain.total)} to your team by its direction, and you aren't further behind on the market than your line.`, why, caution, held };
   }
   if (offer.gain.total <= 0 || why.some((w) => w.code === "lateVet")) {
+    // An aging player is a no whatever else comes with him; a cost to the team is a no as it stands.
     const summary = offer.gain.total <= 0 ? `It costs your team ${num(-offer.gain.total)} by its direction.` : "It brings back what your team isn't built for.";
     return { offer, from, kind: "decline", headline: "Decline", summary, why, caution, held };
   }
@@ -320,9 +346,8 @@ export function targetBlock(base: BoardBaseInput, partnerRosterId: number, playe
   if (asset.market < model.minPiece) return `He is worth ${num(asset.market)} on the market: under ${num(model.minPiece)} a piece is never asked for.`;
   if (base.avoid?.(partnerRosterId, playerId)) return `${asset.name}'s owner said he won't sell him, on an offer you marked declined: the board leaves him alone while that timer runs.`;
   const me = base.engine.team(base.myRosterId);
-  if (model.lateVetRule && me?.direction?.lane !== "push" && isLateVet(base.engine, asset, me?.direction ?? null)) {
-    return `${asset.name} is unlikely to still start in ${me?.direction?.targetYear}, and your team isn't pushing for this season: no offer for him is built.`;
-  }
+  const late = model.lateVetRule && me?.direction?.lane !== "push" ? lateVetWhy(base.engine, asset, me?.direction ?? null) : null;
+  if (late) return `${lateVetText(asset.name, late, me?.direction?.targetYear ?? "the season your team is built for", asset.pos)}, and your team isn't pushing for this season: no offer for him is built.`;
   return null;
 }
 
@@ -346,13 +371,31 @@ export function targetPair(board: TradeBoard): { fair: BoardTrade | null; strong
   return { fair, strong, count: all.length };
 }
 
-/** From a board built for one piece of the user's (`mustGive`): each owner's best offer by what it is worth to the
- *  user's team, the owner who pays most first. */
+/**
+ * The generator for "who pays most" (the user's 12/01 call was left to the app: the market's question). Every bar
+ * that is about the user is taken off: the chance of a yes, the long-shot rule and the gain to the user's own team.
+ * What stays is what makes a price one he could pay: he comes out no further behind on the market than the lowball
+ * line, the trade is worth an offer to his team by his direction, it isn't senseless for him, and the user is never
+ * handed an aging player his team isn't built for. Every offer for the one piece is read in full.
+ */
+export const payModel = (model: GeneratorModel = GENERATOR_MODEL): GeneratorModel => ({
+  ...wideModel(model), minChanceShare: 0, topGainShare: 1, minGain: -1e9, minGainShare: -1e9, perPartner: 150, perAsk: 150,
+});
+
+/** From a board built for one piece of the user's and nothing else (`mustGive` + `exactGive`, `payModel`): each
+ *  owner's biggest return for it on the market, best piece weighted, the owner who hands over most first. */
 export function whoPaysMost(board: TradeBoard): BoardTrade[] {
   const best = new Map<number, BoardTrade>();
+  const pays = (t: BoardTrade): number => t.read.a.market.gets;
   for (const t of [...board.trades, ...board.pool]) {
     const held = best.get(t.partnerRosterId);
-    if (!held || t.gain.total > held.gain.total || (t.gain.total === held.gain.total && t.score > held.score)) best.set(t.partnerRosterId, t);
+    if (!held || pays(t) > pays(held) || (pays(t) === pays(held) && t.chance > held.chance)) best.set(t.partnerRosterId, t);
   }
-  return [...best.values()].sort((a, b) => b.gain.total - a.gain.total || a.key.localeCompare(b.key));
+  return [...best.values()].sort((a, b) => pays(b) - pays(a) || a.key.localeCompare(b.key));
+}
+
+/** Would the Finder's own board show this offer (every bar on, the user's included)? The mark on a who-pays-most row. */
+export function passesBoard(base: BoardBaseInput, trade: BoardTrade): boolean {
+  const offer = readOffer(base, trade.input);
+  return !!offer && offer.trips.length === 0;
 }

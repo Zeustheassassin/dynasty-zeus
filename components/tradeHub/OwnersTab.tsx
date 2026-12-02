@@ -24,6 +24,9 @@ import type { LeagueOverviewEntry, SleeperPlayer, TradeAttempt } from "../../lib
 interface OwnersTabProps {
   leagueOverviewData: Record<string, LeagueOverviewEntry>;
   allTradeAttempts: TradeAttempt[];
+  /** The hand-noted asks, when the Trade Hub holds them (so a tap on a Finder card shows here at once). Absent:
+   *  the tab reads and saves them itself. */
+  asks?: ReturnType<typeof useOwnerAsks>;
 }
 
 const DAY = 86_400_000;
@@ -242,7 +245,7 @@ function OwnerCard({ team, book, direction, players, values, myPlayers, hisPlaye
   );
 }
 
-export function OwnersTab({ leagueOverviewData, allTradeAttempts }: OwnersTabProps) {
+export function OwnersTab({ leagueOverviewData, allTradeAttempts, asks }: OwnersTabProps) {
   const { supabaseUser } = useAuth();
   const { selectedLeague, rosters } = useLeague();
   const { myRoster } = useMyRoster();
@@ -251,7 +254,8 @@ export function OwnersTab({ leagueOverviewData, allTradeAttempts }: OwnersTabPro
   const values = Object.keys(rawFcValues).length ? rawFcValues : leagueAdjustedFcValues;
   const leagueId = selectedLeague?.league_id ? String(selectedLeague.league_id) : null;
   const uid = supabaseUser?.id ?? null;
-  const { notes, addAsk, removeAsk } = useOwnerAsks(uid);
+  const ownAsks = useOwnerAsks(asks ? null : uid);
+  const { notes, addAsk, removeAsk } = asks ?? ownAsks;
   const odds = useCallback((lid: string, rid: number) => (
     lid === leagueId ? selectedLeagueDirections?.teams.get(rid)?.playoffOdds ?? null : null
   ), [leagueId, selectedLeagueDirections]);

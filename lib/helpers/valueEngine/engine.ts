@@ -84,6 +84,8 @@ export interface PlayerAsset {
   age: number | null;
   /** Sleeper's years_exp (0 = a rookie), when the directory has it. */
   yearsExp?: number | null;
+  /** His overall pick in the NFL draft, when the caller knows it (null / absent: undrafted, or not known). */
+  draftPick?: number | null;
   market: number;
   /** The model's dynasty and redraft value on the market's scale (null = no model line). */
   model: number | null;
@@ -184,7 +186,7 @@ export interface EngineInput {
     /** A pick's price at a place in its round (null = the round's average). */
     pickAt: (pick: DirectionPick, place: number | null) => number;
   };
-  info: (id: string) => { name?: string | null; position?: string | null; age?: number | null; yearsExp?: number | null } | undefined;
+  info: (id: string) => { name?: string | null; position?: string | null; age?: number | null; yearsExp?: number | null; draftPick?: number | null } | undefined;
   /** The league's own pick curve (./slotCurve.ts leagueSlotCurve). */
   curve: readonly SlotCurvePoint[];
   /** The market's 30-day change in a player's value (FantasyCalc's trend). */
@@ -207,8 +209,9 @@ export interface ValueEngine {
   player: (id: string) => PlayerAsset | null;
   pick: (pick: DirectionPick) => PickAsset;
   team: (rosterId: number) => { lineup: LineupRead; direction: TeamDirection | null; players: readonly string[] } | null;
-  /** The chance a player is a starter in a season (null with no tier). */
-  startChanceIn: (id: string, season: number) => number | null;
+  /** The chance a player is a starter in a season (null with no tier). `as`: read him as if he were this tier today
+   *  (a backup read as kindly as a starter of his age: the aging-veteran rule for players who don't start). */
+  startChanceIn: (id: string, season: number, as?: StartTier) => number | null;
   readTrade: (trade: TradeInput) => TradeRead | null;
   /** The model's values behind the assets (null on the stand-in). */
   values: ModelValueResult | null;
@@ -307,9 +310,10 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
     const age = seasonsById.get(id)?.age ?? null;
     return age != null ? age - 1 : input.info(id)?.age ?? null;
   };
-  const startChanceIn = (id: string, target: number): number | null => {
-    const tier = tierById.get(id), p = seasonsById.get(id);
-    if (tier == null || !p) return null;
+  const startChanceIn = (id: string, target: number, as?: StartTier): number | null => {
+    const own = tierById.get(id), p = seasonsById.get(id);
+    if (own == null || !p) return null;
+    const tier = as ?? own;
     return startChance(model, p.pos, tier, baseAge(id), target - (nextSeason - 1));
   };
 
@@ -398,7 +402,7 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
     }
     if (row?.status && CONTRACT_NOTE[row.status]) flags.push({ code: "contract", text: CONTRACT_NOTE[row.status] });
     const asset: PlayerAsset = {
-      kind: "player", id, name, pos, age: info?.age ?? (p?.age != null ? Math.floor(p.age - 1) : null), yearsExp: info?.yearsExp ?? null, market,
+      kind: "player", id, name, pos, age: info?.age ?? (p?.age != null ? Math.floor(p.age - 1) : null), yearsExp: info?.yearsExp ?? null, draftPick: info?.draftPick ?? null, market,
       model: modelValue, modelRedraft: mv && values && values.redraftScale > 0 ? mv.redraft : null,
       perWeek: [yearOf(id, 0), yearOf(id, 1), yearOf(id, 2)],
       tier, seasonsLeft: tier != null && p ? seasonsLeft(model, p.pos, tier, baseAge(id)) : null,

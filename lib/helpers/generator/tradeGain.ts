@@ -22,6 +22,13 @@
 //            point of the year (../priceTiming/priceTiming.ts), what comes
 //            in less what goes out, counted at the share the user's lane
 //            allows. The other owner isn't read as timing the market.
+//   cornerstone  a first-round NFL pick in his first two seasons is read at
+//            least as a pick is (isCornerstone, stage 28a): the top-up for
+//            the ones a team gets, less the ones it gives; and what letting
+//            a cornerstone quarterback go costs a user's team that isn't
+//            pushing.
+//   dues     the league dues a team would have to pay ahead to give a pick
+//            more than a year out (stage 28a, ./leagueDues.ts): a cost.
 //   floor    a player the team's best lineup leaves out in a season still
 //            counts for FLOOR_SHARE of what that season of his is worth: he
 //            is depth, and he can be traded on. Without it a pick counts at
@@ -70,6 +77,20 @@ export const FLOOR_SHARE = 0.65;
 export const STAND_IN_SCALE = 7.4;
 /** With no model line and no peer to read from: the share of a player's value past the three seasons. */
 const DEFAULT_LATER_SHARE = 0.3;
+/**
+ * A young cornerstone (stage 28a; the user on Fernando Mendoza, 2026-12-01: "a long term cornerstone for a rebuilding
+ * team given his age and insulation being the 1.01"): a player in his first or second NFL season who was taken in
+ * the first round. The user named a first-overall quarterback; the first round and every position are this file's
+ * reading of "age and insulation". A team reads him at least as kindly as a pick: his whole value at the rate it
+ * counts value past the three seasons, which is where nearly all of a pick's value sits. Without it a seller's
+ * weights (10 / 30 / 60) count a pick at about 1.7 times its price and a rookie quarterback at about 1.1 times
+ * his, and every rebuilding board sells the rookie for picks.
+ */
+export const CORNERSTONE_YEARS = 1;
+export const CORNERSTONE_PICK = 32;
+export const isCornerstone = (asset: EngineAsset): asset is PlayerAsset =>
+  asset.kind === "player" && asset.draftPick != null && asset.draftPick >= 1 && asset.draftPick <= CORNERSTONE_PICK
+  && asset.yearsExp != null && asset.yearsExp <= CORNERSTONE_YEARS;
 
 export interface TimeProfile {
   /** How much each of the three seasons counts, as fractions that add up to 1. */
@@ -126,6 +147,13 @@ export interface GainRead {
   /** Price timing: the coming two months' price moves of what the user gets, less the same for what he gives, at
    *  the share his lane allows. 0 for the other owner, and when no date was given. */
   timing: number;
+  /** Young cornerstones (isCornerstone) read at least as a pick is: the top-up for the ones the team gets, less
+   *  the same for the ones it gives; and, on the user's side, what letting a cornerstone quarterback go costs a team
+   *  that isn't pushing (GeneratorModel.cornerstonePremium). 0 when no cornerstone moves. */
+  cornerstone: number;
+  /** League dues the team would have to pay ahead to give the picks it gives (tradeBoard.ts duesSeasons), as value.
+   *  A cost: taken off the total. 0 with no picks far enough out, and when no rule was read. */
+  dues: number;
 }
 
 export interface GainContext {
@@ -230,7 +258,7 @@ export function gainContext(engine: ValueEngine, opts: { young?: (id: string) =>
 }
 
 /** What the trade is worth to one side, read at `profile`. */
-export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext, opts: { dropCost?: number; resaleShare?: number; fit?: number; stance?: number; timing?: number } = {}): GainRead {
+export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext, opts: { dropCost?: number; resaleShare?: number; fit?: number; stance?: number; timing?: number; cornerstone?: number; dues?: number } = {}): GainRead {
   const d = [side.now, side.lineup.years[1], side.lineup.years[2]];
   const neutral0 = NEUTRAL_WEIGHTS[0];
   const rate = (y: 0 | 1 | 2) => ctx.pointValue * (NEUTRAL_WEIGHTS[y] / neutral0) * profile.season[y];
@@ -245,8 +273,19 @@ export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext,
   for (const a of side.gives) laterOut += ctx.laterOf(a);
   const later = profile.later * (laterIn - laterOut);
   const resale = (opts.resaleShare ?? RESALE_SHARE) * (side.market.gets - side.market.gives);
-  const dropCost = opts.dropCost ?? 0, fit = opts.fit ?? 0, stance = opts.stance ?? 0, timing = opts.timing ?? 0;
-  return { total: lineup + later + resale + fit + stance + timing - dropCost, seasons, lineup, later, resale, fit, dropCost, stance, timing };
+  const dropCost = opts.dropCost ?? 0, fit = opts.fit ?? 0, stance = opts.stance ?? 0, timing = opts.timing ?? 0, cornerstone = opts.cornerstone ?? 0, dues = opts.dues ?? 0;
+  return { total: lineup + later + resale + fit + stance + timing + cornerstone - dropCost - dues, seasons, lineup, later, resale, fit, dropCost, stance, timing, cornerstone, dues };
+}
+
+/**
+ * How much more a cornerstone counts to a team than his own read says. `own`: what moving him by himself reads as to
+ * the team (lineup points, value past them and depth), as the size of the move: what getting him adds, or what
+ * giving him costs. The top-up takes that to his whole value at the team's rate for later seasons, and is 0 when
+ * the team already reads him that high (a team pushing for this season, for which he starts).
+ */
+export function cornerstoneTopUp(asset: EngineAsset, own: number, profile: TimeProfile, ctx: GainContext): number {
+  if (!isCornerstone(asset)) return 0;
+  return Math.max(0, ctx.worthOf(asset) * profile.later - own);
 }
 
 /**

@@ -6,16 +6,19 @@
 //   one player of his, nothing of yours   a fair and a strong offer for him
 //                                         (9.5: no lowball; both pass every
 //                                         cut the board uses)
-//   one piece of yours, nothing of his    each owner's best offer for it, the
-//                                         one worth most to your team first
-//                                         (9.6)
+//   one piece of yours, nothing of his    each owner's biggest return for it
+//                                         alone on the market, the owner who
+//                                         hands over most first, with the
+//                                         chance and a mark where the Finder's
+//                                         own board would show it (9.6; the
+//                                         market's question since stage 28a)
 //
 // Built on a tap by the trade generator, owner by owner (hooks/useTradeBoard),
 // with no caps on the board so every offer that passes is read.
 // ============================================================
 import { useMemo, useState } from "react";
 import { useTradeBoard } from "../../hooks/useTradeBoard";
-import { targetBlock, targetPair, topCuts, whoPaysMost, wideModel, FAIR_BAND, type BoardBaseInput } from "../../lib/helpers/generator/offerCheck";
+import { passesBoard, payModel, targetBlock, targetPair, topCuts, whoPaysMost, wideModel, FAIR_BAND, type BoardBaseInput } from "../../lib/helpers/generator/offerCheck";
 import type { BoardInput, BoardTrade } from "../../lib/helpers/generator/tradeBoard";
 import type { EngineAsset, TradeInput } from "../../lib/helpers/valueEngine/engine";
 import { OfferLine } from "./NearbyOffers";
@@ -49,18 +52,19 @@ export default function TargetSearch({ base, partners, target, leagueId, ownerNa
 
   const input = useMemo<BoardInput | null>(() => {
     if (!base || armed !== signature || block) return null;
-    const model = wideModel(base.model);
     return target.kind === "get"
-      ? { ...base, model, partners: [target.partner], mustGet: [target.playerId] }
-      : { ...base, model, partners: [...partners], mustGive: [target.key] };
+      ? { ...base, model: wideModel(base.model), partners: [target.partner], mustGet: [target.playerId] }
+      // Who pays most: the one piece and nothing else, with the bars that are about the user taken off.
+      : { ...base, model: payModel(base.model), partners: [...partners], mustGive: [target.key], exactGive: true };
   }, [base, armed, signature, block, target, partners]);
   const { board, progress } = useTradeBoard(input, `${leagueId}|${signature}`);
   const ready = armed === signature && board && !progress ? board : null;
 
-  const line = (t: BoardTrade, label: string) => (
+  const line = (t: BoardTrade, label: string, note?: string) => (
     <OfferLine
       key={t.key}
       label={label}
+      note={note}
       give={t.give} get={t.get}
       chance={t.chance} gain={t.gain.total} edge={t.read.a.market.edge}
       names={(assets, mine) => names(assets, mine ? myRosterId : t.partnerRosterId)}
@@ -82,7 +86,7 @@ export default function TargetSearch({ base, partners, target, leagueId, ownerNa
   const title = target.kind === "get" ? `Offers for ${target.name}` : `Who pays most for ${target.name}`;
   const blurb = target.kind === "get"
     ? `A fair offer (about even on the market, within ${Math.round(FAIR_BAND * 100)}%) and a strong one (the likeliest yes), built for ${ownerName(target.partner)}. Neither is a lowball: both pass every cut the Finder uses.`
-    : "Each owner’s best offer for him, the one worth most to your team first. Every offer passes every cut the Finder uses.";
+    : "The most each owner could hand over for him alone and still have a reason to say yes: not a lowball to him, and worth an offer to his team by his direction. The owner who hands over most on the market is first, with the chance he says yes. ✓ marks an offer the Finder’s own board would show.";
 
   let body: React.ReactNode = null;
   if (block) {
@@ -115,9 +119,10 @@ export default function TargetSearch({ base, partners, target, leagueId, ownerNa
     );
   } else if (ready && target.kind === "give") {
     const rows = whoPaysMost(ready);
+    const mark = (t: BoardTrade) => (base && passesBoard(base, t) ? "✓ The Finder would show this one" : "Not on the Finder’s board: check the chance and what it is worth to your team");
     body = rows.length > 0 ? (
       <>
-        <ul className="mt-2 space-y-2">{(all ? rows : rows.slice(0, FIRST_ROWS)).map((t) => line(t, ownerName(t.partnerRosterId)))}</ul>
+        <ul className="mt-2 space-y-2">{(all ? rows : rows.slice(0, FIRST_ROWS)).map((t) => line(t, `${ownerName(t.partnerRosterId)} hands over ${Math.round(t.read.a.market.gets).toLocaleString("en-US")}`, mark(t)))}</ul>
         {rows.length < 3 && cutsNote}
         {rows.length > FIRST_ROWS && (
           <button type="button" onClick={() => setAll((v) => !v)} className="mt-2 text-xs text-slate-400 transition hover:text-white">
@@ -127,7 +132,7 @@ export default function TargetSearch({ base, partners, target, leagueId, ownerNa
       </>
     ) : (
       <>
-        <p className="mt-2 text-xs text-slate-400">No owner has an offer for {target.name} that passes every cut.</p>
+        <p className="mt-2 text-xs text-slate-400">No owner has a return for {target.name} alone that isn’t a lowball to him and is worth an offer to his team.</p>
         {cutsNote}
       </>
     );

@@ -14,6 +14,7 @@ import { useValues } from "../lib/ValuesContext";
 import { appValueEngine } from "../lib/helpers/valueEngine/appEngine";
 import type { ValueEngine } from "../lib/helpers/valueEngine/engine";
 import type { AugmentedPick, FcTrendEntry } from "../lib/types";
+import { useDraftCapital } from "./useDraftCapital";
 import { useDirectionOutlook } from "./useLeagueDirections";
 
 export function useValueEngine(allPicks: readonly AugmentedPick[], trend?: readonly FcTrendEntry[] | null): ValueEngine | null {
@@ -21,6 +22,8 @@ export function useValueEngine(allPicks: readonly AugmentedPick[], trend?: reado
   const { selectedLeague, rosters } = useLeague();
   const { leagueAdjustedFcValues, leagueAdjustedRedraftValues, pickFcValues, selectedLeagueDirections, directionClock } = useValues();
   const { outlook, ready } = useDirectionOutlook(directionClock.week);
+  // Where the last classes were drafted: what makes a young player a cornerstone to the trade generator.
+  const { picks: draftPicks, ready: capitalReady } = useDraftCapital(directionClock.season);
   const trend30 = useMemo(() => {
     if (!trend || trend.length === 0) return null;
     const out: Record<string, number> = {};
@@ -28,7 +31,7 @@ export function useValueEngine(allPicks: readonly AugmentedPick[], trend?: reado
     return out;
   }, [trend]);
   return useMemo(() => {
-    if (!selectedLeague || !selectedLeagueDirections || !ready || rosters.length < 2) return null;
+    if (!selectedLeague || !selectedLeagueDirections || !ready || !capitalReady || rosters.length < 2) return null;
     // Direction is for the league on screen: a league switch shows the old rosters for a moment.
     const ids = new Set(rosters.map((r) => Number(r.roster_id)));
     if (selectedLeagueDirections.teams.size !== ids.size || [...selectedLeagueDirections.teams.keys()].some((id) => !ids.has(id))) return null;
@@ -38,6 +41,7 @@ export function useValueEngine(allPicks: readonly AugmentedPick[], trend?: reado
       dynastyValue: (id: string) => leagueAdjustedFcValues[id] ?? players[id]?.value ?? 0,
       redraftValues: leagueAdjustedRedraftValues, pickValues: pickFcValues, trend30,
       playoffWeekStart: selectedLeague.settings?.playoff_week_start,
+      draftPicks,
     });
-  }, [selectedLeague, rosters, allPicks, players, outlook, ready, directionClock, selectedLeagueDirections, leagueAdjustedFcValues, leagueAdjustedRedraftValues, pickFcValues, trend30]);
+  }, [selectedLeague, rosters, allPicks, players, outlook, ready, capitalReady, draftPicks, directionClock, selectedLeagueDirections, leagueAdjustedFcValues, leagueAdjustedRedraftValues, pickFcValues, trend30]);
 }

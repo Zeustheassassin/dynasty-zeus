@@ -1,11 +1,11 @@
 "use client";
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import type {
   TradeAttempt, TradeAttemptStatus,
   SleeperLeague, SleeperUser,
   AugmentedPick,
   FcTrendEntry, LeagueOverviewEntry,
-  LeagueExpiringBlocks,
+  LeagueExpiringBlocks, LeagueMgmtData,
 } from "../lib/types";
 import type { AnnotatedTrade } from "../hooks/useUserTrades";
 import type { PlayerStances, Stance } from "../lib/helpers/generator/stances";
@@ -17,7 +17,10 @@ import { ACCENT_CLASSES } from "../lib/uiTheme";
 import TradeCalculator from "./tradeHub/TradeCalculator";
 import TradeFinder from "./tradeHub/TradeFinder";
 import TradeLog from "./tradeHub/TradeLog";
-import TradeAttempts from "./tradeHub/TradeAttempts";
+import TradeAttempts, { type OpenAttemptAs } from "./tradeHub/TradeAttempts";
+import type { AskedTaps } from "./tradeHub/AskedTap";
+import { useAuth } from "../lib/AuthContext";
+import { useOwnerAsks } from "../hooks/useOwnerBook";
 import { OwnersTab } from "./tradeHub/OwnersTab";
 import { useAcceptance } from "../hooks/useAcceptance";
 import type { MainTab } from "../lib/hubs";
@@ -70,6 +73,8 @@ interface TradeHubProps {
   leagueOverviewData?: Record<string, LeagueOverviewEntry>;
   /** The user's whole offer log, every league. */
   allTradeAttempts?: TradeAttempt[];
+  /** The Management Hub's rows (dues, paid years, the rule on dues for traded picks). Absent: no dues are read. */
+  leagueMgmtData?: LeagueMgmtData;
 }
 
 function TradeHub({
@@ -88,7 +93,7 @@ function TradeHub({
   ignoredOwnerIds, toggleIgnoredOwner,
   nflState,
   fcTrendData,
-  leagueOverviewData, allTradeAttempts,
+  leagueOverviewData, allTradeAttempts, leagueMgmtData,
 }: TradeHubProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
@@ -139,6 +144,49 @@ function TradeHub({
   // What the Finder's board reads to know what is out and what came back: the whole log when it has loaded (it
   // is kept in step with every mark and answer), else the league's own rows.
   const finderAttempts = allTradeAttempts && allTradeAttempts.length > 0 ? allTradeAttempts : tradeAttempts;
+
+  const leagueId = selectedLeague?.league_id ? String(selectedLeague.league_id) : "";
+  // The league's dues as the Management Hub has them (null: no row, the rule is assumed; undefined: not handed in).
+  const mgmt = leagueMgmtData && leagueId ? leagueMgmtData[leagueId] ?? null : undefined;
+
+  // "He asked about him": the Owners tab's hand-noted asks, held here so a tap on a Finder card or in the Calculator
+  // shows on the Owners tab at once.
+  const { supabaseUser } = useAuth();
+  const ownerAsks = useOwnerAsks(supabaseUser?.id ?? null);
+  const { notes: askNotes, addAsk, removeAsk } = ownerAsks;
+  const asks = useMemo<AskedTaps>(() => {
+    const has = (rosterId: number, ref: string) =>
+      askNotes.some((n) => n.leagueId === leagueId && n.rosterId === rosterId && n.kind === "asked" && n.ref === ref);
+    return {
+      asked: has,
+      toggle: (rosterId, ref) => { if (!leagueId) return; if (has(rosterId, ref)) removeAsk(leagueId, rosterId, "asked", ref); else addAsk(leagueId, rosterId, "asked", ref); },
+    };
+  }, [askNotes, leagueId, addAsk, removeAsk]);
+
+  // A logged offer into the Calculator (stage 28a). `counter`: his answer to an offer of the user's, entered as an
+  // offer the user got, starting from the offer's own pieces. `check`: the offer as it is, read from its maker's side.
+  const [calcCounterNote, setCalcCounterNote] = useState<string | null>(null);
+  const openAttempt = useCallback((attempt: TradeAttempt, as: OpenAttemptAs) => {
+    setCalcOpponentRosterId(Number(attempt.partner_roster_id));
+    setCalcGive(attempt.give_players.map((p) => String(p.player_id)));
+    setCalcReceive(attempt.receive_players.map((p) => String(p.player_id)));
+    setCalcGivePicks(attempt.give_picks.map((p) => String(p.key)));
+    setCalcReceivePicks(attempt.receive_picks.map((p) => String(p.key)));
+    setCalcSearchA("");
+    setCalcSearchB("");
+    setCalcFrom(as === "counter" || attempt.initiated_by === "THEM" ? "them" : "me");
+    setCalcCounterNote(as === "counter"
+      ? `${attempt.partner_name}’s counter to your offer of ${new Date(attempt.attempted_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}. These are that offer’s pieces: change them to what he sent back. The verdict reads it as an offer you got. Then tap They Sent This to log it, or Find a counter to answer it.`
+      : null);
+    setTradeHubSection("CALCULATOR");
+  }, [setCalcOpponentRosterId, setTradeHubSection]);
+  const logReceived = useCallback(() => {
+    setCalcGive([]); setCalcReceive([]); setCalcGivePicks([]); setCalcReceivePicks([]);
+    setCalcFrom("them");
+    setCalcCounterNote(null);
+    setTradeHubSection("CALCULATOR");
+  }, [setTradeHubSection]);
+  const clearCounterNote = useCallback(() => setCalcCounterNote(null), []);
 
   return (
     <>
@@ -263,6 +311,10 @@ function TradeHub({
             ownerFacts={acceptance.owner}
             calcFrom={calcFrom}
             setCalcFrom={setCalcFrom}
+            mgmt={mgmt}
+            counterNote={calcCounterNote}
+            onClearCounterNote={clearCounterNote}
+            asks={asks}
           />
         )}
 
@@ -300,12 +352,17 @@ function TradeHub({
             setCalcReceivePicks={setCalcReceivePicks}
             setCalcSearchA={setCalcSearchA}
             setCalcSearchB={setCalcSearchB}
+            mgmt={mgmt}
+            asks={asks}
+            onUpdateAttemptStatus={onUpdateAttemptStatus}
+            onOpenAttempt={(attempt) => openAttempt(attempt, "check")}
+            onLogReceived={logReceived}
           />
         )}
 
         {/* ── Owners (Finder rework stage 22) ── */}
         {tradeHubSection === "OWNERS" && (
-          <OwnersTab leagueOverviewData={leagueOverviewData ?? NO_OVERVIEW} allTradeAttempts={allTradeAttempts ?? NO_ATTEMPTS} />
+          <OwnersTab leagueOverviewData={leagueOverviewData ?? NO_OVERVIEW} allTradeAttempts={allTradeAttempts ?? NO_ATTEMPTS} asks={ownerAsks} />
         )}
 
         {/* ── Attempted Trades ── */}
@@ -318,9 +375,7 @@ function TradeHub({
             onUpdateAttemptStatus={onUpdateAttemptStatus}
             onDeleteAttempt={onDeleteAttempt}
             onLoadTradeAttempts={onLoadTradeAttempts}
-            onMarkAttempted={markAttempted}
-            allPicks={allPicks}
-            user={user}
+            onOpenInCalculator={openAttempt}
           />
         )}
 

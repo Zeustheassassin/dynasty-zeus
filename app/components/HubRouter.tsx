@@ -766,6 +766,7 @@ export function HubRouter({
     fcTrendData={fcTrendData}
     leagueOverviewData={leagueOverviewData}
     allTradeAttempts={allTradeAttempts}
+    leagueMgmtData={leagueMgmtData}
   />
   </ErrorBoundary>
 )}

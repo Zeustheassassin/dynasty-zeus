@@ -21,6 +21,10 @@ import { StancePicker } from "../shared/StancePicker";
 import { ContractChips, TradeContractNote } from "../contracts/ContractSituation";
 import { Card } from "../ui/Card";
 import { TimingChip, TimingNotes } from "./PriceTiming";
+import { AskedTap } from "./AskedTap";
+import { duesSeasons, ownPicksTradedThrough, GENERATOR_MODEL, type LeagueDues } from "../../lib/helpers/generator/tradeBoard";
+import { seasonList } from "../../lib/helpers/generator/leagueDues";
+import type { DirectionPick } from "../../lib/helpers/direction/pickSlots";
 
 const num = (x: number): string => Math.round(x).toLocaleString("en-US");
 const signedNum = (x: number): string => `${x > 0 ? "+" : x < 0 ? "−" : ""}${num(Math.abs(x))}`;
@@ -58,17 +62,27 @@ export interface BoardCardProps {
   at: number;
   teams: number;
   previewTradeSimulation: (myRosterId: number, opponentRosterId: number, giveIds: string[], receiveIds: string[]) => LeagueSimulation | null;
+  /** "He asked about him" on the user's pieces: has this owner asked, and the tap that notes it (absent: no tap). */
+  asked?: (ref: string) => boolean;
+  onToggleAsked?: (ref: string) => void;
+  /** The league's dues for traded picks and its owned picks: the card names the seasons a pick makes the user pay. */
+  dues?: LeagueDues | null;
+  picks?: readonly DirectionPick[];
 }
 
 function PieceRow({
-  asset, holderRosterId, mine, pickLabel, stances, onSetStance, onOpenPlayer, at, teams,
+  asset, holderRosterId, mine, pickLabel, stances, onSetStance, onOpenPlayer, at, teams, asked, onToggleAsked, oppName,
 }: {
   asset: EngineAsset; holderRosterId: number; mine: boolean;
   pickLabel: BoardCardProps["pickLabel"]; stances: PlayerStances;
   onSetStance: BoardCardProps["onSetStance"]; onOpenPlayer: BoardCardProps["onOpenPlayer"];
   at: number; teams: number;
+  asked?: BoardCardProps["asked"]; onToggleAsked?: BoardCardProps["onToggleAsked"]; oppName: string;
 }) {
   const players = usePlayers();
+  const askedTap = (ref: string, name: string) => (mine && asked && onToggleAsked
+    ? <AskedTap asked={asked(ref)} onToggle={() => onToggleAsked(ref)} name={name} oppName={oppName} />
+    : null);
   const timing = <TimingChip asset={asset} side={mine ? "give" : "get"} at={at} teams={teams} />;
   if (asset.kind === "pick") {
     const slot = asset.slot;
@@ -84,6 +98,7 @@ function PieceRow({
           </span>
           <span className="shrink-0 font-mono text-xs text-slate-400">{num(asset.market)}</span>
         </div>
+        {mine && asked && <div className="mt-1 flex">{askedTap(pickLabel(asset, holderRosterId), pickLabel(asset, holderRosterId))}</div>}
       </div>
     );
   }
@@ -107,6 +122,7 @@ function PieceRow({
           onChange={(stance) => onSetStance(asset.id, stance)}
           playerName={asset.name}
         />
+        {askedTap(asset.id, asset.name)}
         {gap != null && Math.abs(gap) >= 100 && (
           <span
             className={`shrink-0 text-[10px] tabular-nums ${gap > 0 ? "text-emerald-400" : "text-red-400"}`}
@@ -120,13 +136,15 @@ function PieceRow({
   );
 }
 
-const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "timing" | "dropCost"; label: string; title: string }[] = [
+const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "timing" | "cornerstone" | "dropCost" | "dues"; label: string; title: string }[] = [
   { key: "later", label: "Value past those seasons", title: "What the pieces are worth after the three seasons, in less out, at the rate this team counts later seasons." },
   { key: "resale", label: "Market edge, at half", title: "The two packages at the market's price, best piece weighted: what the pieces could be turned back into. Counted at half." },
   { key: "fit", label: "Depth that can be traded on", title: "A player the best lineup leaves out still counts for most of his worth. This is the change in that for the whole roster." },
   { key: "stance", label: "Your stance on the players", title: "Want, Avoid, Selling and Keep move what a player is worth to you. They never change the other owner's side." },
   { key: "timing", label: "Price timing", title: "Which way the market's price of each piece moved over the next two months from this point of the year, in one season of prices: what you get less what you give, counted at half (and at half again for a team pushing for this season). An early read." },
+  { key: "cornerstone", label: "A young cornerstone, read as a pick is", title: "A first-round NFL pick in his first two seasons counts to a team at least as a pick of his price does: his whole value at the rate the team counts later seasons. Plus for the ones the team gets, minus for the ones it gives; and a team that isn't pushing lets a cornerstone quarterback go only for a quarter more." },
   { key: "dropCost", label: "A cut to make room", title: "The roster has no room for the extra players: the cheapest player it would have to cut." },
+  { key: "dues", label: "League dues paid ahead", title: "Giving a pick more than a year out means paying that season's dues now, and every season before it. Counted once a season; the other owner's counts at half." },
 ];
 
 function GainBreakdown({ title, gain, seasons, tank }: { title: string; gain: GainRead; seasons: readonly [number, number, number]; tank: boolean }) {
@@ -141,7 +159,7 @@ function GainBreakdown({ title, gain, seasons, tank }: { title: string; gain: Ga
           </li>
         ))}
         {GAIN_PARTS.map(({ key, label, title: hint }) => {
-          const v = key === "dropCost" ? -gain.dropCost : gain[key];
+          const v = key === "dropCost" || key === "dues" ? -gain[key] : gain[key];
           if (Math.abs(v) < 1) return null;
           return (
             <li key={key} className="flex justify-between gap-2" title={hint}>
@@ -174,7 +192,7 @@ function LineupRow({ label, side }: { label: string; side: SideRead }) {
 
 export default function BoardCard({
   trade, engine, oppName, myRosterId, pickLabel, stances, onSetStance, onOpenPlayer, onOpenRoster,
-  onOpenInCalculator, onSent, onDiscard, sent, at, teams, previewTradeSimulation,
+  onOpenInCalculator, onSent, onDiscard, sent, at, teams, previewTradeSimulation, asked, onToggleAsked, dues, picks,
 }: BoardCardProps) {
   const { read, accept } = trade;
   const his = read.b.direction, mine = read.a.direction;
@@ -194,8 +212,14 @@ export default function BoardCard({
     setSimPreview(before && after ? { before, after } : null);
   };
 
+  // The seasons of dues the user would pay ahead for the picks he gives (the gain already counts them).
+  const duesYears = dues && trade.gain.dues > 0
+    ? duesSeasons(trade.give.flatMap((a) => (a.kind === "pick" ? [a.season] : [])), engine.season + GENERATOR_MODEL.dues.fromYearsOut, ownPicksTradedThrough(picks ?? [], myRosterId), dues.paid)
+    : [];
+
   // What the numbers alone would hide: the engine's notes on the user's side, and on the players coming back.
   const notes: string[] = [
+    ...(duesYears.length > 0 ? [`Giving a pick that far out means paying your ${seasonList(duesYears)} dues now: counted as −${num(trade.gain.dues)}`] : []),
     ...read.a.flags.map((f) => f.text),
     ...trade.get.flatMap((a) => (a.kind === "player" ? a.flags.map((f) => `${a.name}: ${f.text}`) : [])),
   ].slice(0, 4);
@@ -253,7 +277,7 @@ export default function BoardCard({
           <div className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-red-400">You give</div>
           <div className="space-y-1">
             {trade.give.map((a) => (
-              <PieceRow key={a.kind === "pick" ? `pick:${a.key}` : a.id} asset={a} holderRosterId={myRosterId} mine pickLabel={pickLabel} stances={stances} onSetStance={onSetStance} onOpenPlayer={onOpenPlayer} at={at} teams={teams} />
+              <PieceRow key={a.kind === "pick" ? `pick:${a.key}` : a.id} asset={a} holderRosterId={myRosterId} mine pickLabel={pickLabel} stances={stances} onSetStance={onSetStance} onOpenPlayer={onOpenPlayer} at={at} teams={teams} asked={asked} onToggleAsked={onToggleAsked} oppName={oppName} />
             ))}
           </div>
         </div>
@@ -261,7 +285,7 @@ export default function BoardCard({
           <div className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-emerald-400">You get</div>
           <div className="space-y-1">
             {trade.get.map((a) => (
-              <PieceRow key={a.kind === "pick" ? `pick:${a.key}` : a.id} asset={a} holderRosterId={trade.partnerRosterId} mine={false} pickLabel={pickLabel} stances={stances} onSetStance={onSetStance} onOpenPlayer={onOpenPlayer} at={at} teams={teams} />
+              <PieceRow key={a.kind === "pick" ? `pick:${a.key}` : a.id} asset={a} holderRosterId={trade.partnerRosterId} mine={false} pickLabel={pickLabel} stances={stances} onSetStance={onSetStance} onOpenPlayer={onOpenPlayer} at={at} teams={teams} oppName={oppName} />
             ))}
           </div>
         </div>

@@ -28,11 +28,13 @@ export interface OfferLineProps {
   names: (assets: readonly EngineAsset[], mine: boolean) => string;
   /** A short label over the line ("Fair", "Ask for X too"). */
   label?: string;
+  /** A line under the numbers (who pays most: would the Finder's board show it). */
+  note?: string;
   onLoad: () => void;
 }
 
 /** One offer in a line: both sides, the chance, what it is worth to the user, the market edge, and Load. */
-export function OfferLine({ give, get, chance, gain, edge, names, label, onLoad }: OfferLineProps) {
+export function OfferLine({ give, get, chance, gain, edge, names, label, note, onLoad }: OfferLineProps) {
   return (
     <li className="rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-2">
       {label && <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">{label}</div>}
@@ -53,6 +55,7 @@ export function OfferLine({ give, get, chance, gain, edge, names, label, onLoad 
           Load into Calculator
         </button>
       </div>
+      {note && <div className={`mt-1 text-[11px] ${note.startsWith("✓") ? "text-emerald-400" : "text-slate-500"}`}>{note}</div>}
     </li>
   );
 }

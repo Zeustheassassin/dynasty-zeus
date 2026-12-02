@@ -447,11 +447,13 @@ describe("the aging-veteran rule, any piece (stage 25)", () => {
     expect(isLateVet(engine, engine.player("QB1a")!, null)).toBe(false);
     expect(isLateVet(engine, engine.player("QB1a")!, { ...me.direction!, targetYear: engine.season })).toBe(false);
     // A starter today with a low chance of starting in the target season is.
-    const aging = { ...engine.player("QB1a")!, tier: 1 as const };
+    const aging = { ...engine.player("QB1a")!, tier: 1 as const, age: 26 };
     const fake = { ...engine, startChanceIn: () => 0.13 } as typeof engine;
     expect(isLateVet(fake, aging, { ...me.direction!, targetYear: engine.season + 2 })).toBe(true);
     expect(isLateVet({ ...engine, startChanceIn: () => 0.6 } as typeof engine, aging, { ...me.direction!, targetYear: engine.season + 2 })).toBe(false);
-    expect(isLateVet(fake, { ...aging, tier: 0 as const }, { ...me.direction!, targetYear: engine.season + 2 })).toBe(false);
+    // A player who doesn't start is read as kindly as a starter of his age (stage 28a: stage28a.test.ts has the lines).
+    expect(isLateVet(fake, { ...aging, tier: 0 as const }, { ...me.direction!, targetYear: engine.season + 2 })).toBe(true);
+    expect(isLateVet({ ...engine, startChanceIn: () => 0.6 } as typeof engine, { ...aging, tier: 0 as const }, { ...me.direction!, targetYear: engine.season + 2 })).toBe(false);
   });
 });
 

@@ -7,6 +7,7 @@
 // ============================================================
 
 import type { AcceptPrediction } from "./helpers/acceptance/acceptanceModel";
+import type { ReceivedVerdict } from "./helpers/generator/offerLoop";
 import type { RoleFit } from "./scouting/roleFit";
 import type { RouteVariant } from "./scouting/routeVariants";
 import type { LandingSaved } from "./scouting/teamLanding";
@@ -1119,9 +1120,10 @@ export interface TradeAttempt {
   counter_details: string | null;
   attempted_at: string;
   resolved_at: string | null;
-  /** The acceptance model's chance of a yes when the offer was marked as sent, with the inputs behind it
-   *  (migration 122; absent on rows from before it and on offers the user received). */
-  prediction?: AcceptPrediction | null;
+  /** What the app said when the offer was logged (migration 122; absent on rows from before it). An offer the user
+   *  sent: the acceptance model's chance of a yes, with the inputs behind it. An offer the user got (stage 28a): the
+   *  received-offer checker's verdict (`r: 1`; lib/helpers/generator/offerLoop.ts). */
+  prediction?: AcceptPrediction | ReceivedVerdict | null;
 }
 
 // ── Scouting Hub ──────────────────────────────────────────────

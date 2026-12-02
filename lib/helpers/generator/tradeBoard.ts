@@ -58,8 +58,22 @@
 //     offers like one first-round pick for two: the acceptance model was
 //     fitted on offers the user thought worth sending, and says little
 //     about ones nobody would send
-//   • a team not pushing for this season would get a starter unlikely to
-//     still be one in the season it is built for (any piece, since stage 25)
+//   • a team built for a later season would get an aging player (any piece;
+//     lateVetWhy below, the user's 12/01 answer: an older running back is out
+//     whether he starts or not, a quarterback of Stafford's or Geno Smith's
+//     age too, one of Hurts' age is fine; a receiver or tight end from 29;
+//     anyone younger by the fitted chance he still starts in the team's
+//     season, a backup read as kindly as a starter of his age)
+//   • a young cornerstone is read at least as a pick is, by both teams, and a
+//     team that isn't pushing lets a cornerstone quarterback go only for a
+//     clear overpay (stage 28a, tradeGain.ts isCornerstone). A price, not a
+//     cut: it lowers what the trade is worth, and the gain bar does the rest
+//   • league dues paid ahead (stage 28a, the user 2026-12-02: "we generally
+//     have to pay for years that picks are traded from … which just isn't
+//     worth it to me"): a pick more than a year out costs the owner who
+//     gives it the dues of every season he would have to pay ahead, once a
+//     season. A price too; the other owner's counts at a share ("it deters
+//     some owners, not all")
 //   • a piece too small next to its side's best piece to be more than padding,
 //     or a whole trade too small to be more than a waiver-wire swap
 //   • what the offer log says of this owner (stage 25, ./offerMemory.ts): a
@@ -77,7 +91,8 @@ import { assetTiming } from "../priceTiming/priceTiming";
 import { TARGET_START_CHANCE, type EngineAsset, type SideRead, type TradeInput, type TradeRead, type ValueEngine } from "../valueEngine/engine";
 import generatorJson from "./models/generator.json";
 import {
-  gainContext, otherProfile, ownProfile, sideGain, stanceValue, FLOOR_SHARE, RESALE_SHARE, type GainContext, type GainRead, type TimeProfile,
+  cornerstoneTopUp, gainContext, isCornerstone, otherProfile, ownProfile, sideGain, stanceValue, FLOOR_SHARE, RESALE_SHARE,
+  type GainContext, type GainRead, type TimeProfile,
 } from "./tradeGain";
 
 export interface GeneratorModel {
@@ -111,11 +126,20 @@ export interface GeneratorModel {
    *  season trades for points first and a resale second; every other lane counts it in full (the user's answer on
    *  V4: flips on rebuilds, sometimes on contenders). */
   timingShare: { push: number; other: number };
-  /** A team not pushing for this season never gets a starter unlikely to still be one in the season it is built
-   *  for, as the best piece or as any other (the user's standing rule: a team that isn't contending never acquires
-   *  an aging veteran; off when other owners' trades are read). Stage 24 checked the best piece only, and the
-   *  first live board of stage 25 handed a rebuilding team a 28-year-old running back as the second piece. */
+  /** A team not pushing for this season never gets an aging player (lateVetWhy), as the best piece or as any other
+   *  (the user's standing rule: a team that isn't contending never acquires an aging veteran; off when other
+   *  owners' trades are read). Stage 24 checked the best piece only, and the first live board of stage 25 handed a
+   *  rebuilding team a 28-year-old running back as the second piece. */
   lateVetRule: boolean;
+  /** What letting a young cornerstone quarterback go costs the user's team when it isn't pushing, as a share of
+   *  his read, on top of reading him as a pick is (the user's 12/01 answer on Fernando Mendoza: a rebuild's
+   *  cornerstone, not for sale for picks). 0 = none (other owners' trades). A stance the user set on him takes its
+   *  place. */
+  cornerstonePremium: number;
+  /** League dues paid ahead: what a season of dues counts for in value (`perDollar` × the league's dues, `amount`
+   *  when the league's aren't known), from how many seasons out a traded pick makes an owner pay (`fromYearsOut`: 2 =
+   *  the season after next), and the share of it counted on the other owner's side. Calls, not fits. */
+  dues: { perDollar: number; amount: number; fromYearsOut: number; otherShare: number };
   /** Offers read in full per owner, and how many of them may ask for the same pieces. */
   perPartner: number;
   perAsk: number;
@@ -168,6 +192,8 @@ export interface BoardInput {
   /** Every offer gives / asks for these pieces (the Calculator's target mode). */
   mustGive?: readonly string[];
   mustGet?: readonly string[];
+  /** Every offer gives the `mustGive` pieces and nothing else (who pays most for one piece). */
+  exactGive?: boolean;
   /** Open roster spots (null = not known: no drop is counted). */
   openSpots?: (rosterId: number) => number | null;
   /** One offer to follow through the first pass (tradeFingerprint): `TradeBoard.probe` says where it went (the
@@ -176,12 +202,40 @@ export interface BoardInput {
   /** How the user's team counts the seasons, when it isn't Direction's own read of it (the offline check reads other
    *  owners' trades the way owners in their spot trade). */
   profile?: TimeProfile;
+  /** The league's rule on dues for traded picks (leagueDues; hooks/useBoardBase.ts reads the Management Hub's row).
+   *  `perSeason`: what one season of dues paid ahead counts for, in value. `paid`: a season the user has already paid.
+   *  Null = the league has no such rule; absent = no dues read at all (the offline checks, tests that pin a board). */
+  dues?: LeagueDues | null;
   /** The day prices are read on (UTC ms): with it, the coming two months' price moves count on the user's side
    *  (GainRead.timing). Absent = no timing read (the offline checks, and tests that pin a board). */
   at?: number;
   limit?: number;
   model?: GeneratorModel;
   acceptModel?: AcceptModel;
+}
+
+export interface LeagueDues {
+  perSeason: number;
+  paid?: (season: number) => boolean;
+}
+
+/**
+ * The seasons of dues an owner would have to pay ahead to give these picks: every season from `first` (the first one
+ * a traded pick makes him pay for: the season after next) to the latest pick's, less the ones he has paid and the
+ * ones he must have paid already because a pick of his own from that season or a later one is on another roster.
+ */
+export function duesSeasons(pickSeasons: readonly number[], first: number, tradedThrough: number, paid?: (season: number) => boolean): number[] {
+  const last = pickSeasons.reduce((m, s) => Math.max(m, s), 0);
+  const out: number[] = [];
+  for (let y = first; y <= last; y++) if (y > tradedThrough && !paid?.(y)) out.push(y);
+  return out;
+}
+
+/** The latest season one of this roster's own picks sits on another roster (0: none). */
+export function ownPicksTradedThrough(picks: readonly DirectionPick[], rosterId: number): number {
+  let out = 0;
+  for (const p of picks) if (Number(p.roster_id) === rosterId && Number(p.owner_id) !== rosterId) out = Math.max(out, Number(p.season));
+  return out;
 }
 
 export type TradePurpose = "now" | "next" | "later" | "value" | "tank";
@@ -338,14 +392,59 @@ function dropCostOf(engine: ValueEngine, rosterId: number, gives: readonly strin
   return values.slice(0, over).reduce((s, v) => s + v, 0);
 }
 
-/** A starter today with under TARGET_START_CHANCE of still being one in the season the team is built for. */
-export function isLateVet(engine: ValueEngine, asset: EngineAsset, direction: SideRead["direction"]): boolean {
-  if (asset.kind !== "player" || !direction || !(direction.targetYear > engine.season) || (asset.tier ?? 0) < 1) return false;
-  const chance = engine.startChanceIn(asset.id, direction.targetYear);
-  return chance != null && chance < TARGET_START_CHANCE;
+/**
+ * From these ages a player is out for a team built for a later season, starter or not. The user's words
+ * (2026-12-01): "an older QB like Jalen Hurts is fine but older running backs I'm pretty much ruling out. I don't
+ * want a QB like Stafford or Geno that's too old." Hurts was 28, Geno Smith 36 and Stafford 38, Josh Jacobs 28 and
+ * David Montgomery 29. The user's first example of the rule (2026-06-05) was George Kittle at 32 ("if Kittle were
+ * 25, fine"). The four numbers are this file's reading of those, not the user's: the fitted table alone still
+ * handed a rebuilding team Travis Kelce at 37, because it is nearly flat by age for a top tight end.
+ */
+export const LATE_AGE: Readonly<Record<string, number>> = { QB: 33, RB: 27, WR: 29, TE: 29 };
+
+/** Why a player is an aging veteran to a team built for a later season. */
+export type LateVetWhy = "age" | "starter" | "backup";
+
+/**
+ * The aging-veteran rule for a team built for a later season (its target year is after the season in play):
+ *
+ *   age       at or past his position's age in LATE_AGE, starter or not
+ *   starter   a starter today with under TARGET_START_CHANCE of still being one in the team's season (the fitted
+ *             table, ../valueEngine/seasonsLeft.ts)
+ *   backup    not a starter today, and even a starter of his age and position would be under that chance. A young
+ *             backup's own chance of becoming a starter is low too, so reading his own would cut every stash:
+ *             he is read as kindly as a starter of his age instead
+ *
+ * Null: he is fine for the team, or the engine can't say (no line for him).
+ */
+export function lateVetWhy(engine: ValueEngine, asset: EngineAsset, direction: SideRead["direction"]): LateVetWhy | null {
+  if (asset.kind !== "player" || !direction || !(direction.targetYear > engine.season)) return null;
+  if (asset.age != null && asset.age >= (LATE_AGE[asset.pos] ?? Infinity)) return "age";
+  if (asset.tier == null) return null;
+  const starter = asset.tier >= 1;
+  const chance = engine.startChanceIn(asset.id, direction.targetYear, starter ? undefined : 1);
+  if (chance == null || chance >= TARGET_START_CHANCE) return null;
+  return starter ? "starter" : "backup";
 }
 
+export const isLateVet = (engine: ValueEngine, asset: EngineAsset, direction: SideRead["direction"]): boolean =>
+  lateVetWhy(engine, asset, direction) != null;
+
 // ── The resale floor, and each piece by itself ───────────────
+
+/**
+ * What letting cornerstone quarterbacks go costs the user's team, as value: `share` of each one's read. A stance
+ * the user set on a player (Keep, Selling, Want, Avoid) is his own word on him and takes this rule's place.
+ */
+export function cornerstonePremium(assets: readonly EngineAsset[], ctx: GainContext, share: number, shift?: (asset: EngineAsset) => number): number {
+  let out = 0;
+  for (const a of assets) {
+    if (!isCornerstone(a) || a.pos !== "QB") continue;
+    if (shift && shift(a) !== 1) continue;
+    out += share * ctx.worthOf(a);
+  }
+  return out;
+}
 
 type PieceMove = { players: string[]; picks: DirectionPick[] };
 const NO_MOVE: PieceMove = { players: [], picks: [] };
@@ -409,6 +508,31 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     return hit;
   };
   const pushing = me?.direction?.lane === "push";
+  // Letting a cornerstone quarterback go: what it costs a team that isn't pushing, by side (0 with none in it).
+  const premiums = new Map<Side, number>();
+  const premiumOf = (side: Side): number => {
+    if (pushing || !(model.cornerstonePremium > 0)) return 0;
+    let hit = premiums.get(side);
+    if (hit == null) { hit = cornerstonePremium(side.pieces.map((p) => p.asset), ctx, model.cornerstonePremium, input.shift); premiums.set(side, hit); }
+    return hit;
+  };
+  // League dues paid ahead: what giving a side's picks costs its owner, in value (0 with no rule read).
+  const duesFirst = engine.season + model.dues.fromYearsOut;
+  const tradedThrough = new Map<number, number>();
+  const duesCache = new Map<Side, number>();
+  const duesOf = (side: Side, rosterId: number): number => {
+    if (!input.dues || !(input.dues.perSeason > 0)) return 0;
+    let hit = duesCache.get(side);
+    if (hit == null) {
+      const seasons = side.pieces.flatMap((p) => (p.asset.kind === "pick" ? [p.asset.season] : []));
+      let through = tradedThrough.get(rosterId);
+      if (through == null) { through = ownPicksTradedThrough(input.picks, rosterId); tradedThrough.set(rosterId, through); }
+      const mine = rosterId === myRosterId;
+      hit = duesSeasons(seasons, duesFirst, through, mine ? input.dues.paid : undefined).length * input.dues.perSeason * (mine ? 1 : model.dues.otherShare);
+      duesCache.set(side, hit);
+    }
+    return hit;
+  };
   // Price timing: what each piece's price is expected to do over the next two months, as value, at the lane's share.
   const teams = input.rosters.length;
   const timingShare = input.at == null ? 0 : pushing ? model.timingShare.push : model.timingShare.other;
@@ -447,7 +571,9 @@ export function startTradeBoard(input: BoardInput): BoardRun {
   });
 
   const mine = me ? piecesOf(myRosterId).filter((p) => !input.keep?.has(p.key)) : [];
-  const giveSides = sidesOf(mine, 3, model.pairPool.give, model.triplePool, k, acceptModel.k, model.padShare, input.mustGive ?? []);
+  const mustGive = input.mustGive ?? [];
+  const giveSides = sidesOf(mine, 3, model.pairPool.give, model.triplePool, k, acceptModel.k, model.padShare, mustGive)
+    .filter((side) => !input.exactGive || side.keys.length === mustGive.length);
   const scored: Scored[] = [];
   let probe: string | undefined = input.probe ? "not built" : undefined;
 
@@ -481,19 +607,30 @@ export function startTradeBoard(input: BoardInput): BoardRun {
       const move = sideInput(0, [p]);
       return pieceWorth(engine, ctx, myRosterId, partnerId, myProfile, hisProfile, { players: move.players, picks: move.picks }, fromMe, model.floorShare);
     };
-    const worth = new Map<string, { a: number; b: number }>();
-    for (const p of new Set(offerSides.flatMap((side) => side.pieces))) worth.set(p.key, single(p, true));
-    for (const p of his) worth.set(p.key, single(p, false));
+    // `ka` / `kb`: a young cornerstone's top-up to the user's read of him and to this owner's (0 for anyone else).
+    type Worth = { a: number; b: number; ka: number; kb: number };
+    const worth = new Map<string, Worth>();
+    const withKeep = (p: Piece, w: { a: number; b: number }, fromMe: boolean): Worth => ({
+      ...w,
+      ka: cornerstoneTopUp(p.asset, fromMe ? -w.a : w.a, myProfile, ctx),
+      kb: cornerstoneTopUp(p.asset, fromMe ? w.b : -w.b, hisProfile, ctx),
+    });
+    for (const p of new Set(offerSides.flatMap((side) => side.pieces))) worth.set(p.key, withKeep(p, single(p, true), true));
+    for (const p of his) worth.set(p.key, withKeep(p, single(p, false), false));
     // A side added up from its pieces, one at a time: what moving it is worth to each team.
-    const sums = new Map<Side, { a: number; b: number }>();
-    const sumOf = (side: Side): { a: number; b: number } => {
+    const sums = new Map<Side, Worth>();
+    const sumOf = (side: Side): Worth => {
       let hit = sums.get(side);
       if (hit) return hit;
-      hit = { a: 0, b: 0 };
-      for (const p of side.pieces) { const w = worth.get(p.key); if (w) { hit.a += w.a; hit.b += w.b; } }
+      hit = { a: 0, b: 0, ka: 0, kb: 0 };
+      for (const p of side.pieces) { const w = worth.get(p.key); if (w) { hit.a += w.a; hit.b += w.b; hit.ka += w.ka; hit.kb += w.kb; } }
       sums.set(side, hit);
       return hit;
     };
+    // The cornerstones in a trade, on each team's side: the top-up for the ones it gets less the ones it gives, and
+    // for the user what letting a cornerstone quarterback go costs.
+    const keepMine = (give: Side, ask: Side): number => sumOf(ask).ka - sumOf(give).ka - premiumOf(give);
+    const keepHis = (give: Side, ask: Side): number => sumOf(give).kb - sumOf(ask).kb;
 
     // Pass 1.
     const loose = Math.max(model.userBehind.base, pushing ? model.userBehind.cap : 0);
@@ -515,10 +652,10 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         if (chance < minChance) { out("chance"); continue; }
         if (turnedDown != null && give.even < turnedDown * (1 + PRICED_STEP)) { out("priced"); continue; }
         const resale = RESALE_SHARE * (ask.even - give.even);
-        const gain = asked.a + given.a + resale + stanceOf(ask) - stanceOf(give) + timingShare * (ask.timing - give.timing);
+        const gain = asked.a + given.a + resale + stanceOf(ask) - stanceOf(give) + timingShare * (ask.timing - give.timing) + keepMine(give, ask) - duesOf(give, myRosterId);
         if (gain < Math.max(model.minGain, model.minGainShare * big) * 0.5) { out("gain"); continue; }
         // The one-piece-at-a-time numbers are rough for his side too: only a clear loss for him is cut here.
-        if (asked.b + given.b - resale < (model.theirFloorShare - FIRST_PASS_SLACK) * big) { out("theirGain"); continue; }
+        if (asked.b + given.b - resale + keepHis(give, ask) - duesOf(ask, partnerId) < (model.theirFloorShare - FIRST_PASS_SLACK) * big) { out("theirGain"); continue; }
         if (input.skip?.has(key)) { out("skipped"); continue; }
         if (input.probe && key === input.probe) probe = "unread";
         found.push({ give, ask, chance, score: scoreOf(chance, gain), key: key || tradeFingerprint(partnerId, give.keys, ask.keys) });
@@ -552,10 +689,14 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         dropCost: dropCostOf(engine, myRosterId, tradeIn.a.players, tradeIn.b.players, input.openSpots?.(myRosterId)),
         stance: stanceOf(c.ask) - stanceOf(c.give),
         timing: timingShare * (c.ask.timing - c.give.timing),
+        cornerstone: keepMine(c.give, c.ask),
+        dues: duesOf(c.give, myRosterId),
       });
       const theirs = sideGain(read.b, hisProfile, ctx, {
         fit: fit.b,
         dropCost: dropCostOf(engine, partnerId, tradeIn.b.players, tradeIn.a.players, input.openSpots?.(partnerId)),
+        cornerstone: keepHis(c.give, c.ask),
+        dues: duesOf(c.ask, partnerId),
       });
       if (gain.total < Math.max(model.minGain, model.minGainShare * big)) { reject("gain"); continue; }
       if (theirs.total < model.theirFloorShare * big) { reject("theirGain"); continue; }
@@ -644,7 +785,7 @@ export type OfferRead = {
   read: TradeRead; chance: number; gain: GainRead; theirs: GainRead; score: number; trips: RejectReason[]; bars: OfferBars;
 };
 
-export type OfferInput = Pick<BoardInput, "engine" | "owner" | "young" | "shift" | "openSpots" | "profile" | "model" | "acceptModel" | "priced" | "at"> & { rosters?: BoardInput["rosters"] };
+export type OfferInput = Pick<BoardInput, "engine" | "owner" | "young" | "shift" | "openSpots" | "profile" | "model" | "acceptModel" | "priced" | "at" | "dues"> & { rosters?: BoardInput["rosters"]; picks?: BoardInput["picks"] };
 
 /** The gain context `readOffer` builds, made once for many reads of one engine (the Calculator's nearby offers). */
 export const offerContext = (input: Pick<BoardInput, "engine" | "young">): GainContext => gainContext(input.engine, { young: input.young });
@@ -668,12 +809,39 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   const pushing = me?.direction?.lane === "push";
   const timingShare = input.at == null ? 0 : pushing ? model.timingShare.push : model.timingShare.other;
   const timingSum = (assets: readonly EngineAsset[]): number => assets.reduce((s, a) => s + a.market * assetTiming(a, input.at!, input.rosters?.length ?? null).change, 0);
+  // Young cornerstones: each one moved by himself gives both teams' own read of him, and the top-up from there.
+  let keepMine = 0, keepHis = 0;
+  const keepOf = (assets: readonly EngineAsset[], fromMe: boolean) => {
+    for (const a of assets) {
+      if (!isCornerstone(a)) continue;
+      const w = pieceWorth(engine, ctx, trade.a.rosterId, trade.b.rosterId, myProfile, hisProfile, { players: [a.id], picks: [] }, fromMe, model.floorShare);
+      const ka = cornerstoneTopUp(a, fromMe ? -w.a : w.a, myProfile, ctx), kb = cornerstoneTopUp(a, fromMe ? w.b : -w.b, hisProfile, ctx);
+      keepMine += fromMe ? -ka : ka;
+      keepHis += fromMe ? kb : -kb;
+    }
+  };
+  keepOf(read.a.gives, true);
+  keepOf(read.a.gets, false);
+  if (!pushing && model.cornerstonePremium > 0) keepMine -= cornerstonePremium(read.a.gives, ctx, model.cornerstonePremium, input.shift);
+  // League dues paid ahead for the picks each side gives.
+  const duesFor = (assets: readonly EngineAsset[], rosterId: number, mine: boolean): number => {
+    if (!input.dues || !(input.dues.perSeason > 0)) return 0;
+    const seasons = assets.flatMap((a) => (a.kind === "pick" ? [a.season] : []));
+    const through = ownPicksTradedThrough(input.picks ?? [], rosterId);
+    return duesSeasons(seasons, engine.season + model.dues.fromYearsOut, through, mine ? input.dues.paid : undefined).length * input.dues.perSeason * (mine ? 1 : model.dues.otherShare);
+  };
   const gain = sideGain(read.a, myProfile, ctx, {
     fit: fit.a, dropCost: dropCostOf(engine, trade.a.rosterId, trade.a.players, trade.b.players, input.openSpots?.(trade.a.rosterId)),
     stance: stanceValue(read.a.gets, ctx, input.shift) - stanceValue(read.a.gives, ctx, input.shift),
     timing: timingShare === 0 ? 0 : timingShare * (timingSum(read.a.gets) - timingSum(read.a.gives)),
+    cornerstone: keepMine,
+    dues: duesFor(read.a.gives, trade.a.rosterId, true),
   });
-  const theirs = sideGain(read.b, hisProfile, ctx, { fit: fit.b, dropCost: dropCostOf(engine, trade.b.rosterId, trade.b.players, trade.a.players, input.openSpots?.(trade.b.rosterId)) });
+  const theirs = sideGain(read.b, hisProfile, ctx, {
+    fit: fit.b, dropCost: dropCostOf(engine, trade.b.rosterId, trade.b.players, trade.a.players, input.openSpots?.(trade.b.rosterId)),
+    cornerstone: keepHis,
+    dues: duesFor(read.b.gives, trade.b.rosterId, false),
+  });
   const big = Math.max(read.a.market.gives, read.a.market.gets);
   const titleGain = read.a.title ? read.a.title.after - read.a.title.before : 0;
   const allowed = pushing ? Math.min(model.userBehind.cap, model.userBehind.base + model.userBehind.perTitlePoint * Math.max(0, titleGain)) : model.userBehind.base;

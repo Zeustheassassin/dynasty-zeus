@@ -33,8 +33,8 @@ import {
   buildTradeBoard, pieceKey, readOffer, tradeFingerprint, tradeLook, GENERATOR_MODEL, PURPOSE_LABEL,
   type BoardInput, type BoardOwner, type BoardTrade, type GeneratorModel,
 } from "../../lib/helpers/generator/tradeBoard";
-import { gainContext, otherProfile, sideGain, timeProfile, NEUTRAL_WEIGHTS, type TimeProfile } from "../../lib/helpers/generator/tradeGain";
-import { tradeFit } from "../../lib/helpers/generator/tradeBoard";
+import { gainContext, isCornerstone, otherProfile, sideGain, timeProfile, NEUTRAL_WEIGHTS, type TimeProfile } from "../../lib/helpers/generator/tradeGain";
+import { lateVetWhy, tradeFit, LATE_AGE } from "../../lib/helpers/generator/tradeBoard";
 import type { EngineAsset, SideRead, TradeInput, ValueEngine } from "../../lib/helpers/valueEngine/engine";
 import { VALUE_ENGINE_MODEL } from "../../lib/helpers/valueEngine/model";
 import { buildAcceptanceData } from "./acceptanceData";
@@ -218,7 +218,7 @@ if (!BOARDS_ONLY) {
   // these are other owners' trades.
   const wide: GeneratorModel = {
     ...model, perPartner: 800, perAsk: 800, caps: { partner: 9999, asked: 9999, given: 9999, sameAsk: 9999 }, limit: 9999, pool: 0, topGainShare: 1,
-    userBehind: { base: model.maxBehind, perTitlePoint: 0, cap: model.maxBehind }, lateVetRule: false,
+    userBehind: { base: model.maxBehind, perTitlePoint: 0, cap: model.maxBehind }, lateVetRule: false, cornerstonePremium: 0,
     // Every piece of both rosters in the pools and no padding rule: real trades carry throw-ins the board never offers.
     pairPool: { give: 40, ask: 40 }, triplePool: 14, padShare: 0,
   };
@@ -279,6 +279,10 @@ if (!BOARDS_ONLY) {
 
 // ── 4. The user's leagues today ──────────────────────────────
 
+// League dues paid ahead (stage 28a): the Management Hub's rows aren't saved offline, so every league is read at the
+// model's own dues with no season marked paid. The app reads each league's amount, paid years and rule.
+const userDues = { perSeason: model.dues.perDollar * model.dues.amount };
+
 {
   const rows: Array<Array<string | number>> = [];
   const boards: string[] = [];
@@ -292,7 +296,7 @@ if (!BOARDS_ONLY) {
     const b = data.buildAt(lg, now);
     if (!b) continue;
     const t0 = performance.now();
-    const board = buildTradeBoard(boardInput(b, rid, { model }));
+    const board = buildTradeBoard(boardInput(b, rid, { model, dues: userDues }));
     const ms = performance.now() - t0;
     times.push(ms);
     all.push(...board.trades);
@@ -307,7 +311,7 @@ if (!BOARDS_ONLY) {
       boards.push(`${i + 1}. **To ${lg.ownerName(t.partnerRosterId)}** (${od ? `${od.label}, likely ${od.tanking ? "seller" : od.likely}` : "?"}) · ${t.shape} · ${PURPOSE_LABEL[t.purpose]} · chance ${pct(t.chance, 1)}${t.longShot ? " (long shot)" : ""}`,
         `   - You give: ${t.give.map(name).join(" + ")}`,
         `   - You get: ${t.get.map(name).join(" + ")}`,
-        `   - Worth to you ${signed(t.gain.total)} (lineup ${signed(t.gain.seasons[0])} / ${signed(t.gain.seasons[1])} / ${signed(t.gain.seasons[2])}, later ${signed(t.gain.later)}, floor ${signed(t.gain.fit)}, market ${signed(t.gain.resale)}); to him ${signed(t.theirs.total)} (lineup ${signed(t.theirs.lineup)}, later ${signed(t.theirs.later)}, floor ${signed(t.theirs.fit)}, market ${signed(t.theirs.resale)}). Market: you ${pct(t.read.a.market.edge, 1)}. Lineup points a week: you ${num(t.read.a.now)} now, ${num(t.read.a.lineup.years[1])} next, ${num(t.read.a.lineup.years[2])} after; him ${num(t.read.b.now)} / ${num(t.read.b.lineup.years[1])} / ${num(t.read.b.lineup.years[2])}.`,
+        `   - Worth to you ${signed(t.gain.total)} (lineup ${signed(t.gain.seasons[0])} / ${signed(t.gain.seasons[1])} / ${signed(t.gain.seasons[2])}, later ${signed(t.gain.later)}, floor ${signed(t.gain.fit)}, market ${signed(t.gain.resale)}${Math.abs(t.gain.cornerstone) >= 1 ? `, cornerstone ${signed(t.gain.cornerstone)}` : ""}); to him ${signed(t.theirs.total)} (lineup ${signed(t.theirs.lineup)}, later ${signed(t.theirs.later)}, floor ${signed(t.theirs.fit)}, market ${signed(t.theirs.resale)}${Math.abs(t.theirs.cornerstone) >= 1 ? `, cornerstone ${signed(t.theirs.cornerstone)}` : ""}). Market: you ${pct(t.read.a.market.edge, 1)}. Lineup points a week: you ${num(t.read.a.now)} now, ${num(t.read.a.lineup.years[1])} next, ${num(t.read.a.lineup.years[2])} after; him ${num(t.read.b.now)} / ${num(t.read.b.lineup.years[1])} / ${num(t.read.b.lineup.years[2])}.`,
         `   - Why he might: ${t.accept.reasons.slice(0, 3).map((r) => `${r.text} (×${r.factor.toFixed(2)})`).join("; ") || "nothing stands out"}`);
     });
     boards.push("");
@@ -328,14 +332,14 @@ if (!BOARDS_ONLY) {
   const picksOut = (list: readonly BoardTrade[]) => list.filter((t) => t.give.some((a) => a.kind === "pick")).length;
   const plain: BoardTrade[][] = [];
   const builds = mine.map(({ lg, rid }) => ({ rid, b: data.buildAt(lg, now) })).filter((x): x is { rid: number; b: Built } => !!x.b);
-  for (const { rid, b } of builds) plain.push(buildTradeBoard(boardInput(b, rid, { model })).trades);
+  for (const { rid, b } of builds) plain.push(buildTradeBoard(boardInput(b, rid, { model, dues: userDues })).trades);
   const flat = plain.flat();
   timingRows.push(["No date (no timing)", flat.length, "–", "–", "–", picksIn(flat), picksOut(flat)]);
   for (const [label, at] of dates) {
     const dated: BoardTrade[] = [];
     let same = 0;
     builds.forEach(({ rid, b }, i) => {
-      const trades = buildTradeBoard(boardInput(b, rid, { model, at })).trades;
+      const trades = buildTradeBoard(boardInput(b, rid, { model, at, dues: userDues })).trades;
       const keys = new Set(plain[i].map((t) => t.key));
       same += trades.filter((t) => keys.has(t.key)).length;
       dated.push(...trades);
@@ -345,6 +349,85 @@ if (!BOARDS_ONLY) {
       `${int(quantile(dated.map((t) => t.gain.timing), 0.1))} to ${int(quantile(dated.map((t) => t.gain.timing), 0.9))}; ${pct(dated.filter((_, i) => share[i] >= 0.1).length / Math.max(1, dated.length))} of offers`,
       picksIn(dated), picksOut(dated)]);
   }
+  // Stage 28a: the aging-veteran lines and the young cornerstones, on the same boards.
+  {
+    const laterBuilt = builds.filter(({ rid, b }) => { const d = b.engine.team(rid)?.direction; return !!d && d.lane !== "push" && d.targetYear > b.engine.season; });
+    // Who the lines keep off a team built for a later season: every other roster's players worth a piece, by reason.
+    const out28 = new Map<string, { why: string; pos: string; age: number | null; leagues: number; market: number }>();
+    for (const { rid, b } of laterBuilt) {
+      const d = b.engine.team(rid)!.direction;
+      for (const r of b.rosters) {
+        if (r.roster_id === rid) continue;
+        for (const id of r.players) {
+          const a = b.engine.player(id);
+          if (!a || a.market < model.minPiece) continue;
+          const why = lateVetWhy(b.engine, a, d);
+          if (!why) continue;
+          const hit = out28.get(a.name) ?? { why, pos: a.pos, age: a.age, leagues: 0, market: a.market };
+          hit.leagues++;
+          out28.set(a.name, hit);
+        }
+      }
+    }
+    const byWhy = (why: string) => [...out28].filter(([, v]) => v.why === why).sort((x, y) => y[1].market - x[1].market);
+    const names = (list: Array<[string, { pos: string; age: number | null; market: number }]>, n = 14) =>
+      list.slice(0, n).map(([nm, v]) => `${nm} (${v.pos} ${v.age ?? "?"}, ${int(v.market)})`).join(", ") + (list.length > n ? `, and ${list.length - n} more` : "");
+    const got = laterBuilt.flatMap((x) => plain[builds.indexOf(x)] ?? []);
+    const gotPlayers = got.flatMap((t) => t.get.filter((a): a is Extract<EngineAsset, { kind: "player" }> => a.kind === "player"));
+    const oldest = (pos: string) => gotPlayers.filter((a) => a.pos === pos).reduce((m, a) => Math.max(m, a.age ?? 0), 0);
+    // Cornerstones: who they are, where the user holds them, and the offers that move one.
+    const stones = new Map<string, { pos: string; pick: number; mine: number; market: number }>();
+    for (const { rid, b } of builds) {
+      for (const r of b.rosters) for (const id of r.players) {
+        const a = b.engine.player(id);
+        if (!a || !isCornerstone(a)) continue;
+        const hit = stones.get(a.name) ?? { pos: a.pos, pick: a.draftPick ?? 0, mine: 0, market: a.market };
+        if (r.roster_id === rid) hit.mine++;
+        stones.set(a.name, hit);
+      }
+    }
+    const giving = flat.filter((t) => t.give.some(isCornerstone)), getting = flat.filter((t) => t.get.some(isCornerstone));
+    const givingQb = giving.filter((t) => t.give.some((a) => isCornerstone(a) && a.pos === "QB"));
+    const lineOf = (t: BoardTrade) => `${t.give.map(name).join(" + ")} → ${t.get.map(name).join(" + ")} · worth ${signed(t.gain.total)} (cornerstone ${signed(t.gain.cornerstone)}), market ${pct(t.read.a.market.edge, 1)}, chance ${pct(t.chance, 1)}`;
+    say("## 7. Older players and young cornerstones (stage 28a)", "",
+      `**Older players.** ${laterBuilt.length} of the user's ${builds.length} teams are built for a later season. For them a player at or past his position's age line is out, starter or not (QB ${LATE_AGE.QB}, RB ${LATE_AGE.RB}, WR ${LATE_AGE.WR}, TE ${LATE_AGE.TE}); a younger starter is out under a ${pct(0.4)} chance of still starting in the team's season; a player who doesn't start is out when even a starter of his age would be under it. Players worth a piece on the other rosters of those leagues that the rule keeps out:`, "",
+      ...table(["Why", "Players", "Who (most valuable first)"], [
+        ...["QB", "RB", "WR", "TE"].map((pos) => { const list = byWhy("age").filter(([, v]) => v.pos === pos); return [`${pos} aged ${LATE_AGE[pos]}+`, list.length, names(list)]; }),
+        ["A starter unlikely to still start", byWhy("starter").length, names(byWhy("starter"))],
+        ["Not a starter, and too old to become one", byWhy("backup").length, names(byWhy("backup"))],
+      ]), "",
+      `On those teams' boards (${got.length} offers) the oldest player coming back is: QB ${oldest("QB")}, RB ${oldest("RB")}, WR ${oldest("WR")}, TE ${oldest("TE")}.`, "",
+      `**Young cornerstones** (first or second NFL season, taken in the first round): ${stones.size} players in the user's leagues.`, "",
+      ...table(["Player", "Pos", "NFL pick", "Market", "On the user's roster in"], [...stones].sort((x, y) => y[1].market - x[1].market).map(([nm, v]) => [nm, v.pos, v.pick, int(v.market), v.mine || "–"])), "",
+      `Offers on the boards that give one: ${giving.length} of ${flat.length} (a quarterback in ${givingQb.length}); that bring one back: ${getting.length}.`, "",
+      ...giving.slice(0, 40).map((t) => `- ${lineOf(t)}`), "");
+
+    // League dues paid ahead: the same boards with no dues read, next to the boards above.
+    const far = (season: number, b: Built) => season >= b.engine.season + model.dues.fromYearsOut;
+    const count = (boards: BoardTrade[][]) => {
+      let giveFar = 0, askFar = 0, n = 0;
+      boards.forEach((trades, i) => {
+        const b = builds[i].b;
+        for (const t of trades) {
+          n++;
+          if (t.give.some((a) => a.kind === "pick" && far(a.season, b))) giveFar++;
+          if (t.get.some((a) => a.kind === "pick" && far(a.season, b))) askFar++;
+        }
+      });
+      return { n, giveFar, askFar };
+    };
+    const noDues = builds.map(({ rid, b }) => buildTradeBoard(boardInput(b, rid, { model })).trades);
+    const before = count(noDues), after = count(plain);
+    let same = 0;
+    plain.forEach((trades, i) => { const keys = new Set(noDues[i].map((t) => t.key)); same += trades.filter((t) => keys.has(t.key)).length; });
+    say(`**League dues paid ahead.** A pick ${model.dues.fromYearsOut} or more seasons out costs the owner who gives it the dues of every season he would pay ahead, once a season: ${int(userDues.perSeason)} of value a season here ($${model.dues.amount} at ${model.dues.perDollar} a dollar; the app reads each league's own dues, paid years and rule from the Management Hub), the other owner's at ${pct(model.dues.otherShare)}.`, "",
+      ...table(["Boards", "Offers", "Give a pick that far out", "Ask for one"], [
+        ["No dues read", before.n, before.giveFar, before.askFar],
+        ["Dues read", after.n, after.giveFar, after.askFar],
+      ]), "",
+      `${same} of the ${after.n} offers are on both.`, "");
+  }
+
   say("## 6. Price timing on the boards (stage 27)", "",
     "The same leagues with the date given to the generator: the coming two months' price moves of what the user gets, less what he gives, counted at half the measured move (and at half again for a team pushing for this season).", "",
     ...table(["Board read on", "Offers", "Also on the board with no date", "Middle timing part", "Timing part, 10th to 90th; offers where it is 10%+ of the gain", "Offers that bring a pick in", "Offers that send a pick out"], timingRows), "");

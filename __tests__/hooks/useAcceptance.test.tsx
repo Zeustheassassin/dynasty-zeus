@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, renderHook, screen, cleanup, waitFor } from "@testing-library/react";
 import type { LeagueOverviewEntry, SleeperPlayer } from "@/lib/types";
+import type { AcceptPrediction } from "@/lib/helpers/acceptance/acceptanceModel";
 
 const NOW = Date.now();
 const DAY = 86_400_000;
@@ -107,8 +108,9 @@ describe("useAcceptance", () => {
     };
     const sent = result.current.withPrediction(base);
     expect(sent.prediction).toBeTruthy();
-    expect(sent.prediction!.deals).toBe(1);
-    expect(sent.prediction!.p).toBeCloseTo(result.current.read(3, base)!.read.chance, 3);
+    const saved = sent.prediction as AcceptPrediction;
+    expect(saved.deals).toBe(1);
+    expect(saved.p).toBeCloseTo(result.current.read(3, base)!.read.chance, 3);
     // An offer he sent, a completed trade from the Trade Log, another league's offer: no prediction.
     expect(result.current.withPrediction({ ...base, initiated_by: "THEM" }).prediction).toBeUndefined();
     expect(result.current.withPrediction({ ...base, source: "TRADE_LOG", status: "ACCEPTED" }).prediction).toBeUndefined();
@@ -122,7 +124,7 @@ describe("useAcceptance", () => {
       source: "FINDER", initiated_by: "ME", status: "PENDING", counter_details: null,
     };
     // First render, before the read resolves.
-    expect(result.current.withPrediction(base).prediction!.deals).toBe(-1);
+    expect((result.current.withPrediction(base).prediction as AcceptPrediction).deals).toBe(-1);
   });
 });
 

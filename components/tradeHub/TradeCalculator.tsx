@@ -13,7 +13,7 @@
 import React, { useCallback, useMemo } from "react";
 import { getStoredPickValue } from "../../lib/helpers";
 import type {
-  TradeAttempt, SleeperPlayer, AugmentedPick, SleeperUser, FcTrendEntry, LeagueExpiringBlocks,
+  TradeAttempt, SleeperPlayer, AugmentedPick, SleeperUser, FcTrendEntry, LeagueExpiringBlocks, LeagueMgmtRow,
 } from "../../lib/types";
 import { useBoardBase } from "../../hooks/useBoardBase";
 import TradeRead from "./TradeRead";
@@ -25,6 +25,8 @@ import { useValues } from "../../lib/ValuesContext";
 import { appPicks } from "../../lib/helpers/direction/appDirections";
 import { pickKeyOf, type EngineAsset, type TradeInput } from "../../lib/helpers/valueEngine/engine";
 import { checkOffer, type OfferFrom } from "../../lib/helpers/generator/offerCheck";
+import { receivedVerdict } from "../../lib/helpers/generator/offerLoop";
+import type { AskedTaps } from "./AskedTap";
 import type { PlayerStances } from "../../lib/helpers/generator/stances";
 import CalculatorResult, { type CalcTotals } from "./CalculatorResult";
 import OfferVerdict from "./OfferVerdict";
@@ -80,6 +82,13 @@ interface TradeCalculatorProps {
   /** Who made the offer on screen: the user, or the other owner (the received-offer checker). */
   calcFrom: OfferFrom;
   setCalcFrom: (from: OfferFrom) => void;
+  /** The Management Hub's row for the league (dues for traded picks). Undefined: not read. */
+  mgmt?: LeagueMgmtRow | null;
+  /** His counter being entered (opened from Attempted Trades), and how the note is cleared. */
+  counterNote?: string | null;
+  onClearCounterNote?: () => void;
+  /** "He asked about him" taps on the user's pieces. */
+  asks?: AskedTaps;
 }
 
 function TradeCalculator({
@@ -93,6 +102,7 @@ function TradeCalculator({
   setPlayerProfileId, loadUserExposure, loadUserTrades,
   ignoredOwnerIds, toggleIgnoredOwner, fcTrendData, readAcceptance,
   attempts, discardedTrades, playerStances, ownerFacts, calcFrom, setCalcFrom,
+  mgmt, counterNote, onClearCounterNote, asks,
 }: TradeCalculatorProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
@@ -100,7 +110,7 @@ function TradeCalculator({
   // The Finder's engine and generator input: one read of a trade on every screen.
   const { engine: valueEngine, input: boardBase, partners: boardPartners, leagueId } = useBoardBase({
     allPicks, fcTrendData, attempts: attempts ?? NO_ATTEMPTS, discardedTrades: discardedTrades ?? NO_DISCARDS,
-    playerStances: playerStances ?? NO_STANCES, ownerFacts: ownerFacts ?? NO_OWNER, ignoredOwnerIds,
+    playerStances: playerStances ?? NO_STANCES, ownerFacts: ownerFacts ?? NO_OWNER, ignoredOwnerIds, mgmt,
   });
   const pickByKey = useMemo(() => new Map(allPicks.map((p) => [calcPickKey(p), p])), [allPicks]);
 
@@ -578,6 +588,11 @@ function TradeCalculator({
         onMarkAttempted={onMarkAttempted}
         sessionMarked={sessionMarked}
         onSessionMark={onSessionMark}
+        receivedVerdict={() => receivedVerdict(boardBase && trade ? checkOffer(boardBase, trade, "them") : null)}
+        counterNote={counterNote}
+        onDone={onClearCounterNote}
+        asked={asks && calcOpponentRosterId != null ? (ref) => asks.asked(Number(calcOpponentRosterId), ref) : undefined}
+        onToggleAsked={asks && calcOpponentRosterId != null ? (ref) => asks.toggle(Number(calcOpponentRosterId), ref) : undefined}
       />
 
       {/* The same values the "I Sent This" button saves with the offer, so the number shown is the number kept. An

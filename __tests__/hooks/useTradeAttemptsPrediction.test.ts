@@ -50,7 +50,7 @@ describe("useTradeAttempts — an offer with its prediction", () => {
     expect(db.inserts[0].prediction).toEqual(attempt.prediction);
     expect(db.inserts[0].user_id).toBe("auth-user-1");
     expect(result.current.allTradeAttempts).toHaveLength(1);
-    expect(result.current.allTradeAttempts[0].prediction?.p).toBe(0.05);
+    expect((result.current.allTradeAttempts[0].prediction as { p?: number } | null)?.p).toBe(0.05);
   });
 
   it("logs the offer without it when the column isn't there yet", async () => {
