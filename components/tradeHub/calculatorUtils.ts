@@ -61,63 +61,6 @@ export function computeStarDiscounts(
   return { onReceive, onGive };
 }
 
-// Adapter so the Trade Finder's sort key (FinderResults) and the card's
-// displayed net (TradeCard) derive star discounts from the SAME canonical
-// computeStarDiscounts call. They previously used divergent inline copies and
-// disagreed — the list sorted by a different net than each card displayed.
-export function computeFinderStarDiscounts(
-  give: { value: number }[],
-  receive: { value: number }[],
-  givePicks: { value: number }[],
-  receivePicks: { value: number }[],
-): { onReceive: number; onGive: number } {
-  const allGiveVals = [...give.map((p) => p.value), ...givePicks.map((p) => p.value)];
-  const allRecvVals = [...receive.map((p) => p.value), ...receivePicks.map((p) => p.value)];
-  return computeStarDiscounts(allGiveVals, allRecvVals);
-}
-
-// SINGLE source of truth for the Trade Finder's adjusted net, from the USER's perspective.
-// Both the FinderResults sort key and the TradeCard displayed badge call this, so the list
-// ordering and each card's net can never drift. Returns the full breakdown (drop costs and
-// star discounts) so the card can render the adjustment lines from the same numbers.
-// net > 0 favors the user; net < 0 means the user is paying up.
-export function computeFinderAdjustedNet(
-  trade: {
-    give: { value: number; player_id?: string }[]; receive: { value: number }[];
-    givePicks: { round: number | string; value: number }[];
-    receivePicks: { round: number | string; value: number }[];
-    oppRosterId: number;
-    sweetenerPlayerId?: string;
-  },
-  calcDropCost: (rosterId: number, netPlayerGain: number) => number,
-  myRosterId: number,
-): {
-  giveTotal: number; receiveTotal: number;
-  myDropCost: number; oppDropCost: number;
-  starOnGive: number; starOnReceive: number;
-  giveTotalAdj: number; receiveTotalAdj: number; net: number;
-} {
-  // A sweetener piece is value-neutral: drop it from every value computation so the user's
-  // net is the base trade's net. It still appears on the card (tagged) as a goodwill add.
-  const give = trade.sweetenerPlayerId
-    ? trade.give.filter((p) => p.player_id !== trade.sweetenerPlayerId)
-    : trade.give;
-  const giveTotal = [...give, ...trade.givePicks].reduce((s, p) => s + p.value, 0);
-  const receiveTotal = [...trade.receive, ...trade.receivePicks].reduce((s, p) => s + p.value, 0);
-  const netPlayerGain = trade.receive.length - give.length;
-  const myDropCost  = netPlayerGain > 0 ? calcDropCost(myRosterId, netPlayerGain) : 0;
-  const oppDropCost = netPlayerGain < 0 ? calcDropCost(trade.oppRosterId, -netPlayerGain) : 0;
-  const { onReceive: starOnReceive, onGive: starOnGive } = computeFinderStarDiscounts(
-    give, trade.receive, trade.givePicks, trade.receivePicks,
-  );
-  const giveTotalAdj    = Math.max(0, giveTotal + myDropCost + starOnGive);
-  const receiveTotalAdj = Math.max(0, receiveTotal + oppDropCost + starOnReceive);
-  return {
-    giveTotal, receiveTotal, myDropCost, oppDropCost, starOnGive, starOnReceive,
-    giveTotalAdj, receiveTotalAdj, net: receiveTotalAdj - giveTotalAdj,
-  };
-}
-
 export function computePosTotals(
   playerIds: string[],
   players: Record<string, SleeperPlayer>,

@@ -48,7 +48,17 @@ export interface AcceptanceResult {
 
 export type NewAttempt = Omit<TradeAttempt, "id" | "user_id" | "attempted_at" | "resolved_at">;
 
+export interface OwnerFacts {
+  deals: number;
+  capableQbs: number | null;
+  /** False while the league trades are still being read. */
+  dealsKnown: boolean;
+}
+
 export interface UseAcceptance {
+  /** The two things the model knows of an owner in the league on screen: what `read` uses, and what the trade board
+   *  is handed (lib/helpers/generator/tradeBoard.ts `owner`), so a card's chance and its saved prediction agree. */
+  owner: (partnerRosterId: number) => OwnerFacts;
   /** The chance the owner of `partnerRosterId` says yes to an offer of the user's (null with nothing on a side). */
   read: (partnerRosterId: number | null | undefined, offer: OfferShape) => AcceptanceResult | null;
   /** The offer with the model's chance attached, when it is one the user is sending now. */
@@ -69,18 +79,23 @@ export function useAcceptance(leagueOverviewData: Record<string, LeagueOverviewE
   });
   const qbCut = useMemo(() => capableQbCut(players, leagueAdjustedFcValues), [players, leagueAdjustedFcValues]);
 
-  const read = useCallback<UseAcceptance["read"]>((partnerRosterId, offer) => {
-    if (partnerRosterId == null || !leagueId) return null;
-    const giving = offer.give_players.length + offer.give_picks.length, asking = offer.receive_players.length + offer.receive_picks.length;
-    if (giving === 0 || asking === 0) return null;
+  const owner = useCallback<UseAcceptance["owner"]>((partnerRosterId) => {
     const roster = rosters.find((r) => Number(r.roster_id) === Number(partnerRosterId));
     const capableQbs = roster && Number.isFinite(qbCut)
       ? (roster.players ?? []).filter((id) => players[id]?.position === "QB" && (leagueAdjustedFcValues[id] ?? 0) >= qbCut).length
       : null;
-    const team = book?.team(leagueId, Number(partnerRosterId)) ?? null;
-    const facts = factsFromOffer(offer, { deals: team?.deals.anywhere ?? 0, capableQbs });
-    return { read: acceptChance(facts), facts, dealsKnown: !!team };
+    const team = leagueId ? book?.team(leagueId, Number(partnerRosterId)) ?? null : null;
+    return { deals: team?.deals.anywhere ?? 0, capableQbs, dealsKnown: !!team };
   }, [leagueId, rosters, players, leagueAdjustedFcValues, qbCut, book]);
+
+  const read = useCallback<UseAcceptance["read"]>((partnerRosterId, offer) => {
+    if (partnerRosterId == null || !leagueId) return null;
+    const giving = offer.give_players.length + offer.give_picks.length, asking = offer.receive_players.length + offer.receive_picks.length;
+    if (giving === 0 || asking === 0) return null;
+    const { deals, capableQbs, dealsKnown } = owner(Number(partnerRosterId));
+    const facts = factsFromOffer(offer, { deals, capableQbs });
+    return { read: acceptChance(facts), facts, dealsKnown };
+  }, [leagueId, owner]);
 
   const withPrediction = useCallback<UseAcceptance["withPrediction"]>((attempt) => {
     if (!isPredictableOffer(attempt) || String(attempt.league_id) !== leagueId) return attempt;
@@ -90,5 +105,5 @@ export function useAcceptance(leagueOverviewData: Record<string, LeagueOverviewE
     return { ...attempt, prediction: result.dealsKnown ? prediction : { ...prediction, deals: -1 } };
   }, [leagueId, read]);
 
-  return { read, withPrediction };
+  return { owner, read, withPrediction };
 }

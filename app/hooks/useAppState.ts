@@ -4,6 +4,8 @@ import { LEAGUE_HUB_GROUPS } from "../../lib/leagueHubGroups";
 import { supabase } from "../../lib/supabaseclient";
 import { logger } from "../../lib/logger";
 
+/** A league with no Roster Crunch list yet (one stable empty list, so readers don't re-render). */
+const NO_DANGER_IDS: readonly string[] = [];
 const log = logger("app/page");
 import { useAuthState, LAST_LOGIN_EMAIL_KEY } from "./useAuthState";
 import { useHubRouting } from "./useHubRouting";
@@ -14,10 +16,10 @@ import {
   CURRENT_YEAR,
   getStoredPickValue, buildLeaguePickPool, sortOwnerPicks,
   applyPickValueOverrides, cleanPickValueOverrides, userSlotCurveRounds,
-  getBucketColor, getAdjustedDirectionBucket, classifyOppDirection,
+  getBucketColor, getAdjustedDirectionBucket,
   sum,
   buildGamedayMatchups,
-  getRosterDirectionProfile, getProfilePosBuckets,
+  getRosterDirectionProfile,
   getLeagueMateMotivation, getTradePartnerFitLabel, getTradePartnerFit,
   getCrossLeaguePreferenceFit, getCrossLeagueTradeBehaviorFit,
   fetchFantasyCalcValues,
@@ -60,7 +62,6 @@ import { draftBoardRookies, unionRookies, sameRookie, isDraftedRookie } from "..
 import { useAlerts } from "../../hooks/useAlerts";
 import { useUserExposure } from "../../hooks/useUserExposure";
 import { useUserTrades } from "../../hooks/useUserTrades";
-import { useCrossLeagueMateIntel } from "../../hooks/useCrossLeagueMateIntel";
 import { useTradeAttempts } from "../../hooks/useTradeAttempts";
 import { useCalcValues } from "../../hooks/useCalcValues";
 import { useLeagueMateIntel } from "../../hooks/useLeagueMateIntel";
@@ -87,15 +88,14 @@ import { useActivityState } from "./useActivityState";
 import { usePlayerAnnotations } from "./usePlayerAnnotations";
 import { usePersonalRankings } from "./usePersonalRankings";
 import { usePickValueOverrides, PICK_VALUE_OVERRIDES_KEY } from "./usePickValueOverrides";
-import { buildConsensusOrder, buildPersonalDispositions, buildPersonalSignals, buildPersonalRankGaps } from "../../lib/helpers/personalRankings";
-import { MY_DISPOSITIONS, pickDispositionKey, normalizeDisposition, activeDirectionLane } from "../../lib/helpers/dispositions";
+import { activeDirectionLane } from "../../lib/helpers/dispositions";
+import { stanceOfKind, type PlayerStances } from "../../lib/helpers/generator/stances";
 import { appLeagueDirections, newestSim, oddsFromSaved, oddsFromSimulation } from "../../lib/helpers/direction/appDirections";
 import { slotKey, slotOddsFromRead } from "../../lib/helpers/direction/pickSlots";
 import type { LeagueDirections } from "../../lib/helpers/direction/leagueDirection";
 import { applyLaneOverride, legacyBucket, type DirectionLane } from "../../lib/helpers/direction/teamDirection";
 import { useDirectionOutlook, useSharedOdds } from "../../hooks/useLeagueDirections";
-import { getDangerIdsByLeague, withDangerTags } from "../../lib/helpers/rosterCrunch";
-import type { PersonalSignal } from "../../lib/helpers/personalRankings";
+import { getDangerIdsByLeague } from "../../lib/helpers/rosterCrunch";
 import { useSimulatorState } from "./useSimulatorState";
 import { useTodoDone } from "./useTodoDone";
 import { useLeagueStepper } from "./useLeagueStepper";
@@ -117,7 +117,7 @@ import type {
   HistoricalSnapshot, LeagueMateView, SimulationTeamRow,
   RosterDirectionProfile, DynamicPickValue, FcTrendEntry,
   StandingRow,
-  AssetDisposition, LeagueAssetDispositions, LeagueExpiringBlocks,
+  LeagueExpiringBlocks,
   LeagueLineupStatus, LineupAvailabilityOverride, LineupAvailabilityOverrides,
 } from "../../lib/types";
 
@@ -166,24 +166,18 @@ export function useAppState() {
     leagueNotes, setLeagueNotes,
     playerProfileId, setPlayerProfileId,
     playerNotes, setPlayerNotes,
-    leaguePlayerTags, setLeaguePlayerTags,
     ignoredOwnerIds,
     toggleIgnoredOwner,
-    noInterestPlayers, setNoInterestPlayers, setNoInterest,
     discardedTrades, setDiscardedTrades, discardFinderTrade,
     directionLanes, setDirectionLanes, setDirectionLane,
+    playerStances, setPlayerStances, setPlayerStance,
     lineupAvailabilityOverrides, setLineupAvailabilityOverrides, setLineupAvailabilityOverride,
     saveLeagueNote,
     savePlayerNote,
-    handleSetAssetDisposition,
   } = usePlayerAnnotations(supabaseUser);
   const { personalOrdering, setPersonalOrdering, savePersonalOrdering } = usePersonalRankings(supabaseUser);
   const { pickValueOverrides, setPickValueOverrides, savePickValueOverrides } = usePickValueOverrides(supabaseUser);
 
-  // Ref so loadRoster's useCallback (deps: [user, ...]) always reads the latest tags
-  // without needing leaguePlayerTags in its own deps — mirrors supabaseUserRef in usePlayerAnnotations.ts
-  const leaguePlayerTagsRef = useRef(leaguePlayerTags);
-  useEffect(() => { leaguePlayerTagsRef.current = leaguePlayerTags; }, [leaguePlayerTags]);
 
   // -------------------------
   // HUB ROUTING STATE
@@ -231,7 +225,6 @@ const {
   clearDraftScout,
 } = useDraftScout(players);
 const [loadingDraftRefresh, setLoadingDraftRefresh] = useState(false);
-const [selectedLeagueDraftHasOccurred, setSelectedLeagueDraftHasOccurred] = useState(false);
 const {
   tradeHubUserId, setTradeHubUserId,
   tradeHubData, setTradeHubData,
@@ -418,17 +411,15 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
   }, [user, leagues, leagueOverviewData, leagueOverviewLoaded]);
   const loadingAllLeagueData = loadingLeagueOverview && !leagueOverviewLoaded;
 
-  // What every tag reader sees: the stored tags with Danger over players on a league's Roster Crunch
-  // list. The overview is re-polled every couple of minutes, so the lists are compared as a string
-  // and the map only changes when someone actually moves on or off one. Otherwise each poll would
-  // hand Trade Finder a new map and re-run it.
+  // Each league's Roster Crunch list (players who have to be cut or traded). The overview is re-polled every couple
+  // of minutes, so the lists are compared as a string and only change when someone moves on or off one.
   const dangerIdsKey = useMemo(
     () => JSON.stringify(getDangerIdsByLeague(leagueOverviewData, user?.user_id, players)),
     [leagueOverviewData, user?.user_id, players]
   );
-  const leaguePlayerTagsWithDanger = useMemo(
-    () => withDangerTags(leaguePlayerTags, JSON.parse(dangerIdsKey) as Record<string, string[]>),
-    [leaguePlayerTags, dangerIdsKey]
+  const selectedLeagueDangerIds = useMemo<readonly string[]>(
+    () => (JSON.parse(dangerIdsKey) as Record<string, string[]>)[selectedLeague?.league_id ?? ""] ?? NO_DANGER_IDS,
+    [dangerIdsKey, selectedLeague?.league_id]
   );
   const [shareSearch, setShareSearch] = useState("");
   const [sharePosition, setSharePosition] = useState("ALL");
@@ -465,14 +456,6 @@ const {
   alertStorageKey,
   dismissedAlertStorageKey,
 } = useAlerts({ supabaseUser, players });
-const { crossLeagueMateIntel } = useCrossLeagueMateIntel({
-  leagueId: selectedLeague?.league_id,
-  rosters,
-  userId: user?.user_id,
-  players,
-  mainTab,
-  tradeHubSection,
-});
 const [leagueTransactions, setLeagueTransactions] = useState<AnnotatedTransaction[]>([]);
 const [loadingTransactions, setLoadingTransactions] = useState(false);
 
@@ -574,34 +557,10 @@ useEffect(() => {
         });
       }
     });
-  // 8. Per-league asset dispositions (Core/Pricey/Shopping/Offload for own assets,
-  // SELL_NO/SELL_OK for opponent assets; WANT_TO_TRADE is a legacy value read as SHOPPING)
-  supabase
-    .from("league_player_tags")
-    .select("league_id, player_id, tag")
-    .eq("user_id", supabaseUser.id)
-    .then(({ data, error }) => {
-      if (cancelled) return;
-      if (error) { log.error("league_player_tags load failed", { err: error.message }); return; }
-      if (data && data.length > 0) {
-        const map: LeagueAssetDispositions = {};
-        data.forEach((row: { league_id: string; player_id: string; tag: string }) => {
-          const lid = String(row.league_id);
-          if (!map[lid]) map[lid] = {};
-          map[lid][String(row.player_id)] = row.tag as AssetDisposition;
-        });
-        setLeaguePlayerTags((prev) => {
-          const merged: LeagueAssetDispositions = {};
-          for (const lid of new Set([...Object.keys(prev), ...Object.keys(map)])) {
-            merged[lid] = { ...(prev[lid] ?? {}), ...(map[lid] ?? {}) };
-          }
-          setLocalStorageItem("leaguePlayerTags_v1", merged);
-          return merged;
-        });
-      }
-    });
-  // 9. Time-boxed Trade Finder suppressions (finder_temp_blocks, kind-discriminated:
-  // PLAYER_NO_INTEREST -> noInterestPlayers, TRADE_DISCARD -> discardedTrades)
+  // 8. finder_temp_blocks, by kind: the user's stances on players (STANCE_*), offers discarded on the Finder's
+  // board (TRADE_DISCARD) and the lane chosen by hand (DIRECTION_LANE). The old Finder's per-league tags
+  // (league_player_tags) and No Interest blocks (PLAYER_NO_INTEREST) are no longer read: the stage-25 rebuild
+  // started clean, and their rows are left in place.
   supabase
     .from("finder_temp_blocks")
     .select("league_id, kind, block_key, expires_at")
@@ -609,25 +568,27 @@ useEffect(() => {
     .then(({ data, error }) => {
       if (cancelled) return;
       if (error) { log.error("finder_temp_blocks load failed", { err: error.message }); return; }
+      // The user's stances on players (every league): what is saved replaces this device's copy, so a stance taken
+      // off on another device comes off here too.
+      {
+        const stances: PlayerStances = {};
+        for (const row of (data ?? []) as { kind: string; block_key: string; expires_at: string }[]) {
+          const stance = stanceOfKind(String(row.kind));
+          if (stance) stances[String(row.block_key)] = { stance, until: row.expires_at };
+        }
+        setPlayerStances(stances);
+        setLocalStorageItem("playerStances_v1", stances);
+      }
       if (data && data.length > 0) {
-        const playerMap: LeagueExpiringBlocks = {};
         const tradeMap: LeagueExpiringBlocks = {};
         const laneMap: LeagueExpiringBlocks = {};
         data.forEach((row: { league_id: string; kind: string; block_key: string; expires_at: string }) => {
-          // Owner asks (the Trade Hub's Owners tab) are read by useOwnerAsks, not here.
-          if (row.kind === "OWNER_ASK") return;
+          // Owner asks (the Trade Hub's Owners tab) are read by useOwnerBook, stances above; nothing else is read.
+          if (row.kind !== "TRADE_DISCARD" && row.kind !== "DIRECTION_LANE") return;
           const lid = String(row.league_id);
-          const target = row.kind === "TRADE_DISCARD" ? tradeMap : row.kind === "DIRECTION_LANE" ? laneMap : playerMap;
+          const target = row.kind === "TRADE_DISCARD" ? tradeMap : laneMap;
           if (!target[lid]) target[lid] = {};
           target[lid][String(row.block_key)] = row.expires_at;
-        });
-        setNoInterestPlayers((prev) => {
-          const merged: LeagueExpiringBlocks = {};
-          for (const lid of new Set([...Object.keys(prev), ...Object.keys(playerMap)])) {
-            merged[lid] = { ...(prev[lid] ?? {}), ...(playerMap[lid] ?? {}) };
-          }
-          setLocalStorageItem("noInterestPlayers_v1", merged);
-          return merged;
         });
         setDiscardedTrades((prev) => {
           const merged: LeagueExpiringBlocks = {};
@@ -699,7 +660,7 @@ useEffect(() => {
       setLocalStorageItem("lineupAvailability_v1", map);
     });
   return () => { cancelled = true; };
-}, [supabaseUser, loadNotes, setSupabaseMessage, setLeagueNotes, setLeaguePlayerTags, setPlayerNotes, setPersonalOrdering, setPickValueOverrides, setNoInterestPlayers, setDiscardedTrades, setDirectionLanes, setLineupAvailabilityOverrides]);
+}, [supabaseUser, loadNotes, setSupabaseMessage, setLeagueNotes, setPlayerNotes, setPersonalOrdering, setPickValueOverrides, setPlayerStances, setDiscardedTrades, setDirectionLanes, setLineupAvailabilityOverrides]);
 
 // Load network consensus draft data for the current draft year. Drives
 // predictedDraftPicks once draftCount >= CONSENSUS_MIN_DRAFTS; until then
@@ -781,8 +742,7 @@ const signOut = async () => {
   // state ({...prev, ...map}), and if the new user has zero rows for a given
   // table the merge is skipped entirely, leaving this user's data on screen.
   setPlayerNotes({});
-  setLeaguePlayerTags({});
-  setNoInterestPlayers({});
+  setPlayerStances({});
   setDiscardedTrades({});
   setDirectionLanes({});
   setLineupAvailabilityOverrides({});
@@ -803,6 +763,7 @@ const signOut = async () => {
   removeLocalStorageItem("leaguePlayerTags_v1");
   removeLocalStorageItem("noInterestPlayers_v1");
   removeLocalStorageItem("discardedFinderTrades_v1");
+  removeLocalStorageItem("playerStances_v1");
   removeLocalStorageItem("lineupAvailability_v1");
   removeLocalStorageItem("ignoredOwnerIds");
   removeLocalStorageItem("personalRankings_v1");
@@ -1009,7 +970,6 @@ const refreshDraftBoard = useCallback(async () => {
     setDraftId(currentDraft.draft_id);
     setDraftOrder(currentDraft.draft_order || currentDraft.slot_to_roster_id || {});
     setDraftSettings(currentDraft); // full object — consistent with useLeagues.ts
-    setSelectedLeagueDraftHasOccurred(currentDraft.status !== "pre_draft");
     const picks = await sleeperApi.getDraftPicks(currentDraft.draft_id, true);
     setDraftPicks(picks);
   } catch (err) {
@@ -1405,31 +1365,11 @@ const loadRoster = useCallback(async (league: SleeperLeague) => {
   // Shared with useSpyState/useLeagueOverview via buildLeaguePickPool — see
   // __tests__/hooks/pickWindowCopies.test.ts for the pinned per-caller behavior.
   const tempPicks = buildLeaguePickPool(allRosters, tradedPicksData, draftsData, "perLeague");
-  const currentDraft = draftsData.find((d) => d.season === CURRENT_YEAR);
 
   // ── Step 5: My picks (after trades applied and rounds trimmed) ───────────
   const myPicks = sortOwnerPicks(tempPicks, myRoster.roster_id);
 
-  // ── Reconcile stale own-roster dispositions ───────────────────────────
-  // A Core/Pricey/Shopping/Offload tag is only meaningful while the asset is still mine.
-  // If it was traded away since the tag was set, clear it here so it can't silently
-  // resurface if the same player/pick is ever reacquired. Opponent-side tags (SELL_NO/
-  // SELL_OK) don't need this: they're keyed per-roster (opponentAssetKey) and self-correct
-  // on any trade without reconciliation.
-  {
-    const currentAssetIds = new Set<string>([
-      ...(myRoster.players ?? []),
-      ...myPicks.map((p) => pickDispositionKey(p)),
-    ]);
-    const myTagsForLeague = leaguePlayerTagsRef.current[league.league_id] ?? {};
-    for (const [assetId, rawTag] of Object.entries(myTagsForLeague)) {
-      const tag = normalizeDisposition(rawTag);
-      if (!tag || !MY_DISPOSITIONS.some((d) => d.value === tag)) continue;
-      if (!currentAssetIds.has(assetId)) handleSetAssetDisposition(league.league_id, assetId, null);
-    }
-  }
 
-  setSelectedLeagueDraftHasOccurred(currentDraft?.status !== "pre_draft");
 
   setAllPicks(tempPicks);
   setPicks(myPicks);
@@ -1620,35 +1560,6 @@ const saveSnapshotNow = async () => {
     return applyScoringMultipliers(calcFcValues, computeScoringMultipliers(scoring), players);
   }, [selectedLeague?.scoring_settings, calcFcValues, players]);
 
-  // ── Personal-ranking buy/sell signal → Trade Finder (Phase 2 swap) ───────
-  // Derives the Finder's opinion input from the user's personal board vs. the
-  // market consensus (same league-adjusted dynasty universe the DataHub Personal
-  // view shows, via the shared buildConsensusOrder). Both maps below are sparse —
-  // only non-neutral players appear; the Finder defaults the rest to NEUTRAL.
-  // This replaces the manual playerDispositions dropdowns as the Finder's opinion
-  // source — the dropdowns still render until Phase 3 strips them.
-  const consensusOrderForFinder = useMemo(
-    () => buildConsensusOrder(players, (id) => leagueAdjustedFcValues[id] ?? 0),
-    [players, leagueAdjustedFcValues]
-  );
-  // finderSignals = the raw PersonalSignal map the Finder's block predicates read
-  // directly (STRONG_SELL ⇒ never acquire). finderDispositions = the same map
-  // adapted to the legacy sell/buy strings the tuned scoring still keys off of.
-  const finderSignals = useMemo<Record<string, PersonalSignal>>(
-    () => buildPersonalSignals(personalOrdering, consensusOrderForFinder),
-    [personalOrdering, consensusOrderForFinder]
-  );
-  // finderRankGaps = the raw vsMkt rank delta per player (same "+4 / -3" the
-  // DataHub Personal view shows), for the Trade Finder cards to display
-  // alongside each player instead of just the derived buy/sell signal.
-  const finderRankGaps = useMemo<Record<string, number>>(
-    () => buildPersonalRankGaps(personalOrdering, consensusOrderForFinder),
-    [personalOrdering, consensusOrderForFinder]
-  );
-  const finderDispositions = useMemo(
-    () => buildPersonalDispositions(personalOrdering, consensusOrderForFinder),
-    [personalOrdering, consensusOrderForFinder]
-  );
 
   // ── League-adjusted redraft values ───────────────────────────────────────
   // Applies the same per-position scoring multipliers to raw redraft values
@@ -2537,7 +2448,10 @@ const saveSnapshotNow = async () => {
           oppProfile: directionProfile,
           tradeCount30d: tradeIntel.tradeCount30d,
         });
-        const ownerCrossLeagueIntel = crossLeagueMateIntel[String(r.owner_id)] || null;
+        // Each owner's habits in his other leagues were fetched live from Sleeper for the old Trade Finder only
+        // (hundreds of calls each time it opened). The stage-25 Finder doesn't read them, so the fetch is gone and
+        // these fields keep their empty defaults.
+        const ownerCrossLeagueIntel = null as import("../../lib/types").CrossLeagueIntel | null;
         const crossLeaguePreferenceFit = getCrossLeaguePreferenceFit({
           myProfile,
           crossLeagueIntel: ownerCrossLeagueIntel,
@@ -2593,7 +2507,7 @@ const saveSnapshotNow = async () => {
         if (b.tradeCount30d !== a.tradeCount30d) return b.tradeCount30d - a.tradeCount30d;
         return a.ownerName.localeCompare(b.ownerName);
       }) as LeagueMateView[];
-  }, [selectedLeague, rosters, user?.user_id, allPicks, players, pickFcValues, directionRedraftValues, leagueAdjustedFcValues, leagueMateTradeIntel, users, crossLeagueMateIntel, selectedLeagueDirections]);
+  }, [selectedLeague, rosters, user?.user_id, allPicks, players, pickFcValues, directionRedraftValues, leagueAdjustedFcValues, leagueMateTradeIntel, users, selectedLeagueDirections]);
   const selectedLeagueMateProfilesView = useMemo(
     () =>
       selectedLeagueMateProfiles.length > 0
@@ -2605,127 +2519,7 @@ const saveSnapshotNow = async () => {
     () => LEAGUE_HUB_GROUPS.find((group) => group.tabs.some((tab) => tab.id === leagueHubTab)) || LEAGUE_HUB_GROUPS[0],
     [leagueHubTab]
   );
-  const leagueMateProfileByRosterId = useMemo(
-    () => new Map(selectedLeagueMateProfilesView.map((profile) => [Number(profile.rosterId), profile])),
-    [selectedLeagueMateProfilesView]
-  );
-  // ── Buy Low player IDs (shared with Trade Finder) ─────────────────────────
-  // Same formula as DataHub Buy Low tab. Top 30 IDs ordered by score descending,
-  // only players with real projection data (not redraft fallback).
-  const buyLowPlayerIds = useMemo<string[]>(() => {
-    if (!players || Object.keys(leagueAdjustedFcValues).length === 0) return [];
-    const projById = new Map<string, number>(
-      projectionData.map((r) => [String(r.sleeperId), Number(r.fpts || 0)])
-    );
-    const MIN_DYN_VAL: Record<string, number> = { QB: 500, RB: 350, WR: 350, TE: 350 };
-    const getAgeMult = (age: number, pos: string): number => {
-      if (!age) return 0.8;
-      if (pos === "QB") return age <= 25 ? 1.5 : age <= 28 ? 1.2 : age <= 31 ? 0.85 : 0.5;
-      if (pos === "RB") return age <= 22 ? 1.6 : age <= 24 ? 1.3 : age <= 26 ? 0.9 : 0.4;
-      if (pos === "WR") return age <= 24 ? 1.5 : age <= 27 ? 1.2 : age <= 30 ? 0.85 : 0.5;
-      return age <= 25 ? 1.5 : age <= 27 ? 1.2 : age <= 30 ? 0.85 : 0.5;
-    };
-    const rows: { player_id: string; score: number }[] = [];
-    for (const pos of ["QB", "RB", "WR", "TE"] as const) {
-      const minVal = MIN_DYN_VAL[pos];
-      const pool = Object.values(players)
-        .filter((p) => p.position === pos && (leagueAdjustedFcValues[p.player_id] ?? 0) >= minVal && projById.has(p.player_id))
-        .map((p) => ({ player_id: p.player_id, age: Number(p.age || 0), dynVal: leagueAdjustedFcValues[p.player_id] ?? 0, projFpts: projById.get(p.player_id)! }));
-      if (pool.length < 2) continue;
-      const dynSorted  = [...pool].sort((a, b) => b.dynVal - a.dynVal);
-      const projSorted = [...pool].sort((a, b) => b.projFpts - a.projFpts);
-      const dynRankMap  = new Map(dynSorted.map((p, i) => [p.player_id, i + 1]));
-      const projRankMap = new Map(projSorted.map((p, i) => [p.player_id, i + 1]));
-      const n = pool.length;
-      for (const p of pool) {
-        const dynRank = dynRankMap.get(p.player_id)!;
-        const projRank = projRankMap.get(p.player_id)!;
-        const gap = dynRank - projRank;
-        if (gap <= 0) continue;
-        const projPctile = (n - projRank) / Math.max(n - 1, 1);
-        rows.push({ player_id: p.player_id, score: (gap / n) * getAgeMult(p.age, pos) * (0.55 + 0.45 * projPctile) });
-      }
-    }
-    const maxRaw = Math.max(...rows.map(r => r.score), 0.001);
-    return rows
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 30)
-      .filter(r => r.score / maxRaw >= 0.15) // only meaningful buy lows (≥15% of top score)
-      .map(r => r.player_id);
-  }, [players, leagueAdjustedFcValues, projectionData]);
 
-  const tradePartnerRankings = useMemo(() => {
-    if (!selectedLeague || !rosters.length || !user?.user_id || !selectedLeagueSimulation || !selectedLeagueDirection) return [];
-
-    const myRoster = rosters.find((entry) => entry.owner_id === user.user_id);
-    if (!myRoster) return [];
-
-    const mySimRow = selectedLeagueSimulation.rowByRosterId.get(Number(myRoster.roster_id));
-    // Use the fully adjusted profile (dynasty + redraft + sim + age) as the source of truth
-    const myEffectiveProfile = selectedLeagueDirectionAdjusted ?? selectedLeagueDirection;
-    const myBuckets = getProfilePosBuckets(myEffectiveProfile);
-    const strongPos = myBuckets.strong[0] || myEffectiveProfile.positionRanks?.sort((a, b) => a.rank - b.rank)?.[0]?.pos || "WR";
-    const weakPos = myBuckets.weak[0] || myEffectiveProfile.positionRanks?.sort((a, b) => b.rank - a.rank)?.[0]?.pos || "RB";
-
-    return selectedLeagueMateProfilesView
-      .map((partner) => {
-        const simRow = selectedLeagueSimulation.rowByRosterId.get(Number(partner.rosterId));
-        // Missing sim → neutral 50 (NOT 0); a 0 default would wrongly read every sim-less
-        // partner as a desperate seller and disagree with the finder's pipeline gates.
-        const partnerPlayoffOdds = simRow?.playoffOdds ?? 50;
-        // Apply the same three-factor adjustment to each partner's bucket
-        const partnerAdjustedBucket = getAdjustedDirectionBucket(
-          partner.directionProfile?.bucket,
-          partner.directionProfile,
-          partnerPlayoffOdds,
-          !!simRow
-        );
-        const partnerAdjustedProfile = { ...partner.directionProfile, bucket: partnerAdjustedBucket };
-        const partnerBuckets = getProfilePosBuckets(partnerAdjustedProfile);
-        // Canonical seller/buyer classification — same resolver the trade finder uses.
-        const { isSeller, isBuyer } = classifyOppDirection(partnerAdjustedBucket, partnerPlayoffOdds);
-        const bestApproach =
-          isSeller ? `Buy ${weakPos}` :
-          isBuyer && partnerBuckets.weak.includes(strongPos) ? `Sell ${strongPos}` :
-          partnerBuckets.strong.includes(weakPos) ? `Tier up at ${weakPos}` :
-          `Explore 2-for-1`;
-        const rankScore = Math.round(
-          partner.fitScore +
-          (isSeller ? 8 : 0) +
-          (isBuyer ? 6 : 0) +
-          (partnerBuckets.weak.includes(strongPos) ? 6 : 0) +
-          (partnerBuckets.strong.includes(weakPos) ? 5 : 0) +
-          Math.max(0, 12 - Math.abs((mySimRow?.playoffOdds ?? 50) - (simRow?.playoffOdds ?? 50)) / 6)
-        );
-        const negotiationNotes = [
-          partner.motivation,
-          partner.recentBuyLabel,
-          partner.tradeCount30d >= 2 ? "Lead with a direct, actionable first offer." : "You may need a cleaner first offer and a clearer why-now pitch.",
-        ].filter(Boolean).slice(0, 3);
-
-        return {
-          ...partner,
-          // Override directionProfile with the adjusted version so downstream consumers
-          // (recommendation cards, guardrails, etc.) all see the same bucket
-          directionProfile: { ...partnerAdjustedProfile, bucketColor: getBucketColor(partnerAdjustedBucket) },
-          // Neutral 50 default so the pipeline reads this partner the same way as the gates.
-          playoffOdds: simRow?.playoffOdds ?? 50,
-          titleOdds: simRow?.titleOdds ?? 0,
-          finishRange: simRow?.finishRange || "-",
-          oneOhOneOdds: simRow?.oneOhOneOdds ?? 0,
-          bestApproach,
-          rankScore,
-          negotiationNotes,
-          isSeller,
-          isBuyer,
-        };
-      })
-      .sort((a, b) => {
-        if (b.rankScore !== a.rankScore) return b.rankScore - a.rankScore;
-        if (b.fitScore !== a.fitScore) return b.fitScore - a.fitScore;
-        return a.ownerName.localeCompare(b.ownerName);
-      });
-  }, [selectedLeague, rosters, user?.user_id, selectedLeagueSimulation, selectedLeagueDirection, selectedLeagueDirectionAdjusted, selectedLeagueMateProfilesView]);
 
   useEffect(() => {
     if (!supabaseUser || !selectedLeague?.league_id || selectedLeagueMateProfiles.length === 0) return;
@@ -3831,9 +3625,6 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     loadingAllLeagueData,
     shareSearch, setShareSearch,
     sharePosition, setSharePosition,
-    finderDispositions,
-    finderSignals,
-    finderRankGaps,
     personalOrdering,
     savePersonalOrdering,
     loadingRedraft,
@@ -3872,15 +3663,11 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     onOpenLiveDraft,
     tradeHubSection,
     calcOpponentRosterId,
-    selectedLeagueDraftHasOccurred,
-    leaguePlayerTags: leaguePlayerTagsWithDanger,
-    handleSetAssetDisposition,
-    noInterestPlayers,
-    setNoInterest,
+    selectedLeagueDangerIds,
     discardedTrades,
     discardFinderTrade,
-    leagueMateProfileByRosterId,
-    tradePartnerRankings,
+    playerStances,
+    setPlayerStance,
     tradeHubData,
     loadingTradeHub,
     tradeHubError,
@@ -3896,7 +3683,6 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     loadTradeAttempts,
     onRefreshDirection,
     leagueUpdating,
-    buyLowPlayerIds,
     playerStats,
     fcTrendData,
     mgmtHubTab, setMgmtHubTab,

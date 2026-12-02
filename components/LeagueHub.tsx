@@ -13,14 +13,12 @@ import type {
   LeagueMateView,
   SimulationTeamRow,
   SleeperPlayer,
-  AssetDisposition,
-  LeagueAssetDispositions,
-  LeagueExpiringBlocks,
   LeagueMgmtData,
   TeamGameState,
   LeagueLineupStatus,
   SimRunProgress,
 } from "../lib/types";
+import type { PlayerStances, Stance } from "../lib/helpers/generator/stances";
 import type { LineupAvailability } from "../lib/helpers/lineupAvailability";
 import type { LineupProjections } from "../app/hooks/useLineupProjections";
 import type { LeagueStepSession } from "../lib/helpers/actionQueue";
@@ -117,14 +115,12 @@ interface LeagueHubProps {
   handleRunAllSims: () => void;
   setPlayerProfileId: (id: string | null) => void;
 
-  // Manual player/pick dispositions (Core/Pricey/Shopping/Offload for my own
-  // roster, Not Willing/Open to Sell for opponent rosters)
-  leaguePlayerTags: LeagueAssetDispositions;
-  onSetAssetDisposition: (leagueId: string, assetId: string, disposition: AssetDisposition | null) => void;
-  // Personal, time-boxed "No Interest" block on an opposing player (separate from the
-  // opponent's own SELL_NO/SELL_OK willingness tag above)
-  noInterestPlayers: LeagueExpiringBlocks;
-  onSetNoInterest: (leagueId: string, playerId: string, days: number | null) => void;
+  // The user's stance on players, every league (Want / Avoid / Selling / Keep): set on the roster tabs' rows and
+  // on the Trade Finder's cards, read by the Finder's board.
+  playerStances: PlayerStances;
+  onSetPlayerStance: (playerId: string, stance: Stance | null) => void;
+  /** The selected league's Roster Crunch list (players who have to be cut or traded). */
+  dangerIds: readonly string[];
 
   // Stepping through the leagues needing attention (To-Do Stage 3) — the bar shows during a run.
   selectedLeagueId: string | null;
@@ -155,8 +151,7 @@ function LeagueHub({
   loadRoster, loadLeagueOverview, loadRedraftValues,
   saveLeagueNote, onSaveSim, handleRunAllSims,
   setPlayerProfileId,
-  leaguePlayerTags, onSetAssetDisposition,
-  noInterestPlayers, onSetNoInterest,
+  playerStances, onSetPlayerStance, dangerIds,
   selectedLeagueId, stepSession, onStepLeague, onEndStepping, onBackToTodo,
 }: LeagueHubProps) {
   const {
@@ -267,8 +262,9 @@ function LeagueHub({
             personalOrdering={personalOrdering}
             setSelectedLeague={setSelectedLeague}
             loadRoster={loadRoster}
-            leaguePlayerTags={leaguePlayerTags}
-            onSetAssetDisposition={onSetAssetDisposition}
+            playerStances={playerStances}
+            onSetPlayerStance={onSetPlayerStance}
+            dangerIds={dangerIds}
           />
         )}
 
@@ -312,10 +308,8 @@ function LeagueHub({
             allPicks={allPicks}
             oppRosterOwnerId={oppRosterOwnerId}
             setOppRosterOwnerId={setOppRosterOwnerId}
-            leaguePlayerTags={leaguePlayerTags}
-            onSetAssetDisposition={onSetAssetDisposition}
-            noInterestPlayers={noInterestPlayers}
-            onSetNoInterest={onSetNoInterest}
+            playerStances={playerStances}
+            onSetPlayerStance={onSetPlayerStance}
           />
         )}
 

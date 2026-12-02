@@ -21,14 +21,12 @@
 // number the Rosters tab shows: a TE premium or 6-point passing TDs can reorder a list. Being on
 // it overrides Core and Pricey elsewhere: see withDangerTags.
 // ============================================================
-import { normalizeDisposition } from "./dispositions";
 import { ownedPicksByRound, pickSeasonWindow, rookieDraftRoundCount } from "./picks";
 import { isSkillPosition } from "./playerPosition";
 import { getRosterSlotSummary, type SlotFill } from "./rosterSlots";
 import { computeScoringMultipliers } from "./scoring";
 import { CURRENT_YEAR } from "./season";
 import type {
-  LeagueAssetDispositions,
   LeagueOverviewEntry,
   SleeperDraft,
   SleeperLeague,
@@ -167,24 +165,3 @@ export function getDangerIdsByLeague(
   return out;
 }
 
-/** The tag map with DANGER over every danger-listed player who is untagged, Core or Pricey, which
- *  puts him back in the Trade Finder's pool at no penalty. Shopping and Offload stay: they already
- *  say to sell him, and Offload scores higher. Derived on every read, never stored, so the
- *  player's real tag is back as soon as his value lifts him off the list (user, 11/03). Returns
- *  `tags` itself when nothing changes. */
-export function withDangerTags(
-  tags: LeagueAssetDispositions,
-  dangerIdsByLeague: Record<string, string[]>
-): LeagueAssetDispositions {
-  let out: LeagueAssetDispositions | null = null;
-  for (const [leagueId, ids] of Object.entries(dangerIdsByLeague)) {
-    for (const id of ids) {
-      const tag = normalizeDisposition(tags[leagueId]?.[id]);
-      if (tag === "SHOPPING" || tag === "OFFLOAD") continue;
-      out ??= { ...tags };
-      if (out[leagueId] === tags[leagueId]) out[leagueId] = { ...tags[leagueId] };
-      out[leagueId][id] = "DANGER";
-    }
-  }
-  return out ?? tags;
-}

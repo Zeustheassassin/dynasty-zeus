@@ -7,9 +7,8 @@ import { getLocalStorageItem, setLocalStorageItem } from "@/lib/hooks/useLocalSt
 import { useDebouncedKeyedEffect } from "@/lib/hooks/useDebouncedKeyedEffect";
 import { addDays, DIRECTION_LANE_DAYS, TRADE_DISCARD_DAYS } from "@/lib/helpers/dispositions";
 import { lineupWeekKey } from "@/lib/helpers/lineupAvailability";
+import { STANCE_KIND_PREFIX, STANCE_LEAGUE, stanceKind, stanceUntil, type PlayerStances, type Stance } from "@/lib/helpers/generator/stances";
 import type {
-  AssetDisposition,
-  LeagueAssetDispositions,
   LeagueExpiringBlocks,
   LineupAvailabilityOverride,
   LineupAvailabilityOverrides,
@@ -25,19 +24,18 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
   const [playerNotes, setPlayerNotes] = useState<Record<string, string>>(() =>
     getLocalStorageItem<Record<string, string>>("playerNotes_v1", {})
   );
-  const [leaguePlayerTags, setLeaguePlayerTags] = useState<LeagueAssetDispositions>(() =>
-    getLocalStorageItem<LeagueAssetDispositions>("leaguePlayerTags_v1", {})
-  );
   const [ignoredOwnerIds, setIgnoredOwnerIds] = useState<string[]>(() =>
     getLocalStorageItem<string[]>("ignoredOwnerIds", [])
   );
-  // Time-boxed Trade Finder suppressions (finder_temp_blocks table, kind-discriminated).
-  // See LeagueExpiringBlocks in lib/types.ts: leagueId -> block key -> ISO expires_at.
-  const [noInterestPlayers, setNoInterestPlayers] = useState<LeagueExpiringBlocks>(() =>
-    getLocalStorageItem<LeagueExpiringBlocks>("noInterestPlayers_v1", {})
-  );
+  // Offers discarded on the Trade Finder's board (finder_temp_blocks, kind TRADE_DISCARD): leagueId -> the offer's
+  // key (tradeBoard.ts tradeFingerprint) -> ISO expires_at.
   const [discardedTrades, setDiscardedTrades] = useState<LeagueExpiringBlocks>(() =>
     getLocalStorageItem<LeagueExpiringBlocks>("discardedFinderTrades_v1", {})
+  );
+  // The user's stance on a player, the same in every league (Want / Avoid / Selling / Keep; finder_temp_blocks
+  // league_id "ALL", kind STANCE_<stance>): player id -> stance + when it stops applying. See stances.ts.
+  const [playerStances, setPlayerStances] = useState<PlayerStances>(() =>
+    getLocalStorageItem<PlayerStances>("playerStances_v1", {})
   );
   // The user's own call on a league's direction (kind DIRECTION_LANE): leagueId -> lane -> ISO expires_at.
   const [directionLanes, setDirectionLanes] = useState<LeagueExpiringBlocks>(() =>
@@ -106,44 +104,10 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
     }
   }, [scheduleWrite]);
 
-  // Sets (or clears, when disposition is null) a per-league disposition for a player_id
-  // or pick key (finderPickKey format). Clicking the already-active option in a picker
-  // clears it back to Neutral — callers pass null in that case rather than relying on
-  // any cycling behavior.
-  const handleSetAssetDisposition = useCallback((
-    leagueId: string,
-    assetId: string,
-    disposition: AssetDisposition | null
-  ) => {
-    const sbUser = supabaseUserRef.current;
-    setLeaguePlayerTags((prev) => {
-      const leagueTags = prev[leagueId] ?? {};
-      const updatedLeague = { ...leagueTags };
-      if (disposition === null) delete updatedLeague[assetId];
-      else updatedLeague[assetId] = disposition;
-      const updated = { ...prev, [leagueId]: updatedLeague };
-      setLocalStorageItem("leaguePlayerTags_v1", updated);
-      if (sbUser) {
-        if (disposition === null) {
-          supabase.from("league_player_tags").delete()
-            .eq("user_id", sbUser.id).eq("league_id", leagueId).eq("player_id", assetId)
-            .then(() => {}, (err: unknown) => log.error("league_player_tags delete failed", { err: String(err) }));
-        } else {
-          supabase.from("league_player_tags")
-            .upsert({ user_id: sbUser.id, league_id: leagueId, player_id: assetId, tag: disposition },
-                    { onConflict: "user_id,league_id,player_id" })
-            .then(() => {}, (err: unknown) => log.error("league_player_tags upsert failed", { err: String(err) }));
-        }
-      }
-      return updated;
-    });
-  }, []);
-
-  // Shared write path for both finder_temp_blocks kinds: updates the given local-state
-  // map (+ its localStorage mirror) and fires the matching Supabase upsert/delete.
-  // expiresAt === null clears the block entirely.
+  // Write path for a league-keyed finder_temp_blocks kind: updates the local-state map (+ its localStorage
+  // mirror) and fires the matching Supabase upsert/delete. expiresAt === null clears the block entirely.
   const setFinderTempBlock = useCallback((
-    kind: "PLAYER_NO_INTEREST" | "TRADE_DISCARD",
+    kind: "TRADE_DISCARD",
     storageKey: string,
     setMap: Dispatch<SetStateAction<LeagueExpiringBlocks>>,
     leagueId: string,
@@ -174,16 +138,6 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
     });
   }, []);
 
-  // Marks (or clears, when days is null) an opposing player as personally uninteresting —
-  // independent of the opponent's own SELL_NO/SELL_OK willingness tag. Not roster-scoped:
-  // the block follows the player_id even if he later changes teams.
-  const setNoInterest = useCallback((leagueId: string, playerId: string, days: number | null) => {
-    setFinderTempBlock(
-      "PLAYER_NO_INTEREST", "noInterestPlayers_v1", setNoInterestPlayers,
-      leagueId, playerId, days === null ? null : addDays(days),
-    );
-  }, [setFinderTempBlock]);
-
   // Dismisses one specific Finder-suggested trade (exact give/receive/opponent
   // combination, keyed by its fingerprint) for a fixed window — not user-configurable.
   const discardFinderTrade = useCallback((leagueId: string, fingerprint: string) => {
@@ -192,6 +146,32 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
       leagueId, fingerprint, addDays(TRADE_DISCARD_DAYS),
     );
   }, [setFinderTempBlock]);
+
+  // Sets (or clears, when stance is null) the user's stance on a player for every league. One stance per player:
+  // his earlier rows are removed first, then the new one saved.
+  const setPlayerStance = useCallback((playerId: string, stance: Stance | null) => {
+    const sbUser = supabaseUserRef.current;
+    const until = stance ? stanceUntil(stance) : null;
+    setPlayerStances((prev) => {
+      const updated = { ...prev };
+      if (stance && until) updated[playerId] = { stance, until };
+      else delete updated[playerId];
+      setLocalStorageItem("playerStances_v1", updated);
+      return updated;
+    });
+    if (!sbUser) return;
+    supabase.from("finder_temp_blocks").delete()
+      .eq("user_id", sbUser.id).eq("league_id", STANCE_LEAGUE).like("kind", `${STANCE_KIND_PREFIX}%`).eq("block_key", playerId)
+      .then(({ error }) => {
+        if (error) { log.error("player stance clear failed", { err: error.message }); return; }
+        if (!stance || !until) return;
+        return supabase.from("finder_temp_blocks")
+          .upsert({ user_id: sbUser.id, league_id: STANCE_LEAGUE, kind: stanceKind(stance), block_key: playerId, expires_at: until },
+                  { onConflict: "user_id,league_id,kind,block_key" })
+          .then(({ error: saveError }) => { if (saveError) log.error("player stance save failed", { err: saveError.message }); });
+      })
+      .then(() => {}, (err: unknown) => log.error("player stance save failed", { err: String(err) }));
+  }, []);
 
   // Sets the lane the user wants for a league for DIRECTION_LANE_DAYS (null: back to the app's own read). One lane
   // per league: the league's earlier choice is removed first, then the new one saved.
@@ -264,24 +244,21 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
     setPlayerProfileId,
     playerNotes,
     setPlayerNotes,
-    leaguePlayerTags,
-    setLeaguePlayerTags,
     ignoredOwnerIds,
     toggleIgnoredOwner,
-    noInterestPlayers,
-    setNoInterestPlayers,
-    setNoInterest,
     discardedTrades,
     setDiscardedTrades,
     discardFinderTrade,
     directionLanes,
     setDirectionLanes,
     setDirectionLane,
+    playerStances,
+    setPlayerStances,
+    setPlayerStance,
     lineupAvailabilityOverrides,
     setLineupAvailabilityOverrides,
     setLineupAvailabilityOverride,
     saveLeagueNote,
     savePlayerNote,
-    handleSetAssetDisposition,
   };
 }

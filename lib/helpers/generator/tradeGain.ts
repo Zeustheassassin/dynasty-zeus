@@ -115,6 +115,9 @@ export interface GainRead {
   fit: number;
   /** What a dropped player costs when the trade brings more players than the roster has room for. */
   dropCost: number;
+  /** The user's own stance on the pieces (Want / Avoid / Selling / Keep): what he gets counted at his price for
+   *  them, less the same for what he gives. 0 for the other owner, and with no stance set. */
+  stance: number;
 }
 
 export interface GainContext {
@@ -134,8 +137,9 @@ export interface GainContext {
 
 /**
  * The pieces every gain is built from, once per engine. `young`: a first- or second-year player (the model's value
- * never pulls him under the market's). `shift`: the user's own stance on a player or pick as a price multiplier
- * (1 = none; the rework's stage 25 sets it from the Want / Avoid / Selling / Keep taps).
+ * never pulls him under the market's). `shift`: a price multiplier on every read of a piece, both teams' (1 = none).
+ * The board doesn't pass it: the user's Want / Avoid / Selling / Keep stances count on his own side only, through
+ * `stanceValue` below.
  */
 export function gainContext(engine: ValueEngine, opts: { young?: (id: string) => boolean; shift?: (asset: EngineAsset) => number; modelShare?: number } = {}): GainContext {
   const modelShare = opts.modelShare ?? MODEL_SHARE;
@@ -218,7 +222,7 @@ export function gainContext(engine: ValueEngine, opts: { young?: (id: string) =>
 }
 
 /** What the trade is worth to one side, read at `profile`. */
-export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext, opts: { dropCost?: number; resaleShare?: number; fit?: number } = {}): GainRead {
+export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext, opts: { dropCost?: number; resaleShare?: number; fit?: number; stance?: number } = {}): GainRead {
   const d = [side.now, side.lineup.years[1], side.lineup.years[2]];
   const neutral0 = NEUTRAL_WEIGHTS[0];
   const rate = (y: 0 | 1 | 2) => ctx.pointValue * (NEUTRAL_WEIGHTS[y] / neutral0) * profile.season[y];
@@ -233,6 +237,21 @@ export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext,
   for (const a of side.gives) laterOut += ctx.laterOf(a);
   const later = profile.later * (laterIn - laterOut);
   const resale = (opts.resaleShare ?? RESALE_SHARE) * (side.market.gets - side.market.gives);
-  const dropCost = opts.dropCost ?? 0, fit = opts.fit ?? 0;
-  return { total: lineup + later + resale + fit - dropCost, seasons, lineup, later, resale, fit, dropCost };
+  const dropCost = opts.dropCost ?? 0, fit = opts.fit ?? 0, stance = opts.stance ?? 0;
+  return { total: lineup + later + resale + fit + stance - dropCost, seasons, lineup, later, resale, fit, dropCost, stance };
+}
+
+/**
+ * The user's stance on a list of pieces, as value: (his multiplier − 1) × what each is read at. A piece he wants at
+ * 1.25× is worth a quarter more to him than the read says; one he is selling at 0.8× a fifth less. Added for what he
+ * gets, taken off for what he gives, and only on his own side of a trade: the other owner never sees it.
+ */
+export function stanceValue(assets: readonly EngineAsset[], ctx: GainContext, shift: ((asset: EngineAsset) => number) | undefined): number {
+  if (!shift) return 0;
+  let out = 0;
+  for (const a of assets) {
+    const m = shift(a);
+    if (m !== 1 && Number.isFinite(m)) out += (m - 1) * ctx.worthOf(a);
+  }
+  return out;
 }

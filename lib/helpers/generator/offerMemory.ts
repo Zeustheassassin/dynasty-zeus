@@ -1,0 +1,168 @@
+// ============================================================
+// What the offer log tells the board to leave alone (stage 25 of the
+// 2026-11-30 Trade Finder rework plan). Pure: the league's logged offers and
+// the offers the user discarded in; the generator's `skip`, `avoid`,
+// `avoidGive` and `priced` inputs out (./tradeBoard.ts).
+// ============================================================
+// The timers, by the reason the user tapped when an offer came back with a
+// no (the 11/30 call on 12.4; the old Finder's decline memory, "Never Accept"
+// tags and 28-day window are gone):
+//
+//   he won't sell him        that piece of his isn't asked for, 60 days
+//   he doesn't want my guy   that piece of the user's isn't offered to him,
+//                            60 days
+//   the price                the same pieces of his only come back in a
+//                            better offer (PRICED_STEP in tradeBoard.ts), 60
+//                            days
+//   no reason, no answer,    the same offer isn't shown again for 30 days
+//   or a counter
+//   discarded on the board   the same offer isn't shown again for 14 days
+//                            (TRADE_DISCARD_DAYS, the store's own timer)
+//   still out                never shown while it is pending
+//
+// The reasons live on the offer's own row, as JSON in `counter_details` (a
+// text column that only ever held the old Never Accept tags on rows the
+// Finder made up): no migration.
+// ============================================================
+
+import type { TradeAttempt } from "../../types";
+import { packageAt } from "../acceptance/acceptanceModel";
+import { tradeFingerprint } from "./tradeBoard";
+
+const DAY = 24 * 60 * 60 * 1000;
+export const WONT_SELL_DAYS = 60;
+export const DONT_WANT_DAYS = 60;
+export const PRICE_DAYS = 60;
+export const NO_REASON_DAYS = 30;
+
+/** Why an offer came back with a no, a tap per piece (the user's 2.5 / 12.4 answers). */
+export interface DeclineReasons {
+  v: 1;
+  /** His pieces he said he won't sell (piece keys: a player's id, `pick:<season>-<round>-<roster>`). */
+  wontSell: string[];
+  /** The user's pieces he said he doesn't want. */
+  dontWant: string[];
+  /** The price was the reason. */
+  price: boolean;
+}
+
+export const NO_REASONS: DeclineReasons = { v: 1, wontSell: [], dontWant: [], price: false };
+
+export const hasReasons = (r: DeclineReasons): boolean => r.price || r.wontSell.length > 0 || r.dontWant.length > 0;
+
+export const encodeDeclineReasons = (r: DeclineReasons): string =>
+  JSON.stringify({ v: 1, wontSell: [...r.wontSell].sort(), dontWant: [...r.dontWant].sort(), price: !!r.price });
+
+/** The reasons saved on a row (null: none, or the column holds something else: old Never Accept tags, free text). */
+export function parseDeclineReasons(raw: string | null | undefined): DeclineReasons | null {
+  if (!raw || raw[0] !== "{") return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<DeclineReasons> | null;
+    if (!parsed || parsed.v !== 1 || !Array.isArray(parsed.wontSell) || !Array.isArray(parsed.dontWant)) return null;
+    return { v: 1, wontSell: parsed.wontSell.map(String), dontWant: parsed.dontWant.map(String), price: !!parsed.price };
+  } catch {
+    return null;
+  }
+}
+
+type AttemptPieces = Pick<TradeAttempt, "give_players" | "give_picks" | "receive_players" | "receive_picks">;
+
+/** A logged pick's key as the generator names the piece. */
+export const pickPieceKey = (key: string): string => `pick:${key}`;
+
+/** A logged offer's pieces as the generator names them: what the user gives, what the user gets. */
+export function attemptPieceKeys(a: AttemptPieces): { give: string[]; get: string[] } {
+  return {
+    give: [...(a.give_players ?? []).map((p) => String(p.player_id)), ...(a.give_picks ?? []).map((p) => pickPieceKey(p.key))],
+    get: [...(a.receive_players ?? []).map((p) => String(p.player_id)), ...(a.receive_picks ?? []).map((p) => pickPieceKey(p.key))],
+  };
+}
+
+/** The same offer's key on the board (tradeBoard.ts tradeFingerprint). */
+export function attemptFingerprint(a: AttemptPieces & Pick<TradeAttempt, "partner_roster_id">): string {
+  const { give, get } = attemptPieceKeys(a);
+  return tradeFingerprint(Number(a.partner_roster_id), give, get);
+}
+
+const askSetKey = (partner: number, keys: readonly string[]): string => `${partner}|${[...keys].sort().join(",")}`;
+
+export interface OfferMemory {
+  /** Offers not shown again for now: still out, lately answered, or discarded (tradeFingerprint). */
+  skip: Set<string>;
+  /** His piece he said he won't sell. */
+  avoid: (partnerRosterId: number, key: string) => boolean;
+  /** The user's piece he said he doesn't want. */
+  avoidGive: (partnerRosterId: number, key: string) => boolean;
+  /** The package he turned down for exactly these pieces of his, over the price (null: none on its timer). */
+  priced: (partnerRosterId: number, askKeys: readonly string[]) => number | null;
+  /** What is held back right now, for the screen's note. */
+  counts: { out: number; quiet: number; discarded: number; wontSell: number; dontWant: number; priced: number };
+}
+
+export interface OfferMemoryInput {
+  leagueId: string;
+  /** The offer log (any league's rows may be in it; only this league's are read). */
+  attempts: readonly TradeAttempt[];
+  /** The league's discarded offers: tradeFingerprint → the time it stops applying (ISO). */
+  discards?: Readonly<Record<string, string>> | null;
+  /** The even exponent the packages are priced at (the engine's `k`). */
+  k: number;
+  now?: number;
+}
+
+export function offerMemory(input: OfferMemoryInput): OfferMemory {
+  const now = input.now ?? Date.now();
+  const skip = new Set<string>();
+  const wontSell = new Set<string>(), dontWant = new Set<string>();
+  const priced = new Map<string, number>();
+  const counts = { out: 0, quiet: 0, discarded: 0, wontSell: 0, dontWant: 0, priced: 0 };
+  const within = (iso: string | null | undefined, days: number): boolean => {
+    const t = iso ? Date.parse(iso) : NaN;
+    return Number.isFinite(t) && now - t < days * DAY;
+  };
+
+  for (const a of input.attempts) {
+    if (String(a.league_id) !== input.leagueId) continue;
+    // The old Finder's Never Accept rows were never sent: they are not offers.
+    if (a.source === "PREDICTED_DECLINE") continue;
+    const partner = Number(a.partner_roster_id);
+    if (a.status === "PENDING") {
+      // Out, whoever sent it: an offer of his waiting on the user isn't proposed back to him.
+      skip.add(attemptFingerprint(a));
+      if (a.initiated_by === "ME") counts.out++;
+      continue;
+    }
+    if (a.status === "ACCEPTED" || a.initiated_by !== "ME") continue;
+    const answered = a.resolved_at ?? a.attempted_at;
+    const reasons = a.status === "DECLINED" ? parseDeclineReasons(a.counter_details) : null;
+    if (reasons && hasReasons(reasons)) {
+      if (within(answered, WONT_SELL_DAYS)) for (const key of reasons.wontSell) wontSell.add(`${partner}|${key}`);
+      if (within(answered, DONT_WANT_DAYS)) for (const key of reasons.dontWant) dontWant.add(`${partner}|${key}`);
+      if (reasons.price && within(answered, PRICE_DAYS)) {
+        const { get } = attemptPieceKeys(a);
+        const gave = packageAt([...a.give_players, ...a.give_picks].map((p) => Number(p.value) || 0), input.k);
+        const key = askSetKey(partner, get);
+        priced.set(key, Math.max(priced.get(key) ?? 0, gave));
+        // The same offer is by definition not a better one.
+        skip.add(attemptFingerprint(a));
+      }
+      // A reason about a piece already keeps the offer off the board (one of its pieces is held back).
+      continue;
+    }
+    if (within(answered, NO_REASON_DAYS)) { skip.add(attemptFingerprint(a)); counts.quiet++; }
+  }
+  for (const [fingerprint, until] of Object.entries(input.discards ?? {})) {
+    if (Date.parse(until) > now) { skip.add(fingerprint); counts.discarded++; }
+  }
+  counts.wontSell = wontSell.size;
+  counts.dontWant = dontWant.size;
+  counts.priced = priced.size;
+
+  return {
+    skip,
+    avoid: (partner, key) => wontSell.has(`${partner}|${key}`),
+    avoidGive: (partner, key) => dontWant.has(`${partner}|${key}`),
+    priced: (partner, askKeys) => priced.get(askSetKey(partner, askKeys)) ?? null,
+    counts,
+  };
+}

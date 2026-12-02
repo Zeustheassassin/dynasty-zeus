@@ -1,0 +1,381 @@
+"use client";
+// ============================================================
+// One offer on the Trade Finder's board (stage 25 of the 2026-11-30 Trade
+// Finder rework plan), phone first. What the user asked a card to carry
+// (13.3): the chance the other owner says yes, the market on both sides, the
+// lineup points both teams gain or give up, the direction number, and the
+// model's value next to the market's. Every number comes from the generator's
+// own read (lib/helpers/generator/tradeBoard.ts BoardTrade): the card works
+// nothing out except the Simulator preview, which runs on a tap.
+// ============================================================
+import { useState } from "react";
+import { usePlayers } from "../../lib/PlayersContext";
+import { oneIn } from "../../lib/helpers/acceptance/acceptanceModel";
+import { PURPOSE_LABEL, type BoardTrade } from "../../lib/helpers/generator/tradeBoard";
+import type { GainRead } from "../../lib/helpers/generator/tradeGain";
+import { activeStance, MY_STANCES, THEIR_STANCES, type PlayerStances, type Stance } from "../../lib/helpers/generator/stances";
+import type { EngineAsset, PickAsset, SideRead, ValueEngine } from "../../lib/helpers/valueEngine/engine";
+import type { LeagueSimulation } from "../../lib/types";
+import { DirectionBadge } from "../shared/DirectionCard";
+import { StancePicker } from "../shared/StancePicker";
+import { ContractChips, TradeContractNote } from "../contracts/ContractSituation";
+import { Card } from "../ui/Card";
+
+const num = (x: number): string => Math.round(x).toLocaleString("en-US");
+const signedNum = (x: number): string => `${x > 0 ? "+" : x < 0 ? "−" : ""}${num(Math.abs(x))}`;
+const signed = (x: number, digits = 1): string => `${x > 0.049 ? "+" : x < -0.049 ? "−" : ""}${Math.abs(x).toFixed(digits)}`;
+const tone = (x: number, floor = 0.05): string => (x > floor ? "text-emerald-400" : x < -floor ? "text-red-400" : "text-slate-300");
+export const chancePct = (x: number): string => (x < 0.095 ? `${(x * 100).toFixed(1).replace(/\.0$/, "")}%` : `${Math.round(x * 100)}%`);
+const oddsPct = (x: number): string => (x >= 10 || x === 0 ? `${Math.round(x)}%` : `${x.toFixed(1)}%`);
+const times = (x: number): string => `×${x >= 10 ? x.toFixed(0) : x.toFixed(x >= 2 ? 1 : 2).replace(/\.?0+$/, "")}`;
+
+/** Next to a typical offer of the user's: clearly better, clearly worse, or about the same. */
+function chanceTone(chance: number, base: number): string {
+  if (chance >= base * 1.4) return "text-emerald-400";
+  if (chance <= base / 1.6) return "text-red-400";
+  return "text-slate-100";
+}
+
+export interface BoardCardProps {
+  trade: BoardTrade;
+  engine: ValueEngine;
+  oppName: string;
+  myRosterId: number;
+  /** A pick as the league names it ("2027 1.04", "2028 Rd 2 (via Sam)"). */
+  pickLabel: (asset: PickAsset, holderRosterId: number) => string;
+  stances: PlayerStances;
+  onSetStance: (playerId: string, stance: Stance | null) => void;
+  onOpenPlayer: (playerId: string) => void;
+  onOpenRoster: (rosterId: number) => void;
+  onOpenInCalculator: (trade: BoardTrade) => void;
+  /** Logs the offer as sent (one tap). */
+  onSent: (trade: BoardTrade) => Promise<void>;
+  onDiscard: (trade: BoardTrade) => void;
+  /** Already logged as sent from this screen. */
+  sent: boolean;
+  previewTradeSimulation: (myRosterId: number, opponentRosterId: number, giveIds: string[], receiveIds: string[]) => LeagueSimulation | null;
+}
+
+function PieceRow({
+  asset, holderRosterId, mine, pickLabel, stances, onSetStance, onOpenPlayer,
+}: {
+  asset: EngineAsset; holderRosterId: number; mine: boolean;
+  pickLabel: BoardCardProps["pickLabel"]; stances: PlayerStances;
+  onSetStance: BoardCardProps["onSetStance"]; onOpenPlayer: BoardCardProps["onOpenPlayer"];
+}) {
+  const players = usePlayers();
+  if (asset.kind === "pick") {
+    const slot = asset.slot;
+    return (
+      <div className="min-w-0 rounded-lg bg-slate-800 px-2 py-1.5">
+        <div className="truncate text-xs font-semibold text-white">{pickLabel(asset, holderRosterId)}</div>
+        <div className="mt-0.5 flex items-center justify-between gap-1.5">
+          <span className="truncate text-[10px] text-slate-500">
+            PICK{slot && slot.source !== "set" ? ` · slot ${Math.round(slot.slot)} (${slot.lo}–${slot.hi})` : ""}
+          </span>
+          <span className="shrink-0 font-mono text-xs text-slate-400">{num(asset.market)}</span>
+        </div>
+      </div>
+    );
+  }
+  const team = players[asset.id]?.team;
+  const gap = asset.model != null ? asset.model - asset.market : null;
+  return (
+    <div className="min-w-0 rounded-lg bg-slate-800 px-2 py-1.5">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <button onClick={() => onOpenPlayer(asset.id)} className="truncate text-left text-xs font-semibold text-white transition hover:text-blue-400">{asset.name}</button>
+        <span className="hidden items-center gap-1 sm:inline-flex"><ContractChips sleeperId={asset.id} /></span>
+      </div>
+      <div className="mt-0.5 flex items-center justify-between gap-1.5">
+        <span className="truncate text-[10px] text-slate-500">{asset.pos}{team ? ` · ${team}` : ""}{asset.age != null ? ` · ${Math.round(asset.age)}` : ""}</span>
+        <span className="shrink-0 font-mono text-xs text-slate-400">{num(asset.market)}</span>
+      </div>
+      <div className="mt-1 flex items-center justify-between gap-1.5">
+        <StancePicker
+          entry={activeStance(stances, asset.id)}
+          options={mine ? MY_STANCES : THEIR_STANCES}
+          onChange={(stance) => onSetStance(asset.id, stance)}
+          playerName={asset.name}
+        />
+        {gap != null && Math.abs(gap) >= 100 && (
+          <span
+            className={`shrink-0 text-[10px] tabular-nums ${gap > 0 ? "text-emerald-400" : "text-red-400"}`}
+            title={`The projection model's value of him: ${num(asset.model ?? 0)}, against the market's ${num(asset.market)}.`}
+          >
+            model {signedNum(gap)}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "dropCost"; label: string; title: string }[] = [
+  { key: "later", label: "Value past those seasons", title: "What the pieces are worth after the three seasons, in less out, at the rate this team counts later seasons." },
+  { key: "resale", label: "Market edge, at half", title: "The two packages at the market's price, best piece weighted: what the pieces could be turned back into. Counted at half." },
+  { key: "fit", label: "Depth that can be traded on", title: "A player the best lineup leaves out still counts for most of his worth. This is the change in that for the whole roster." },
+  { key: "stance", label: "Your stance on the players", title: "Want, Avoid, Selling and Keep move what a player is worth to you. They never change the other owner's side." },
+  { key: "dropCost", label: "A cut to make room", title: "The roster has no room for the extra players: the cheapest player it would have to cut." },
+];
+
+function GainBreakdown({ title, gain, seasons, tank }: { title: string; gain: GainRead; seasons: readonly [number, number, number]; tank: boolean }) {
+  return (
+    <div className="min-w-0">
+      <div className="mb-1 text-[10px] font-bold uppercase tracking-widest text-slate-500">{title}</div>
+      <ul className="space-y-0.5 text-[11px]">
+        {gain.seasons.map((v, i) => (
+          <li key={seasons[i]} className="flex justify-between gap-2" title={i === 0 && tank ? "This team is better off scoring fewer points this season, so points now count against it." : "The change in lineup points a week that season, turned into value at the rate this team counts the season."}>
+            <span className="text-slate-400">Lineup points, {seasons[i]}</span>
+            <span className={`tabular-nums ${tone(v, 20)}`}>{signedNum(v)}</span>
+          </li>
+        ))}
+        {GAIN_PARTS.map(({ key, label, title: hint }) => {
+          const v = key === "dropCost" ? -gain.dropCost : gain[key];
+          if (Math.abs(v) < 1) return null;
+          return (
+            <li key={key} className="flex justify-between gap-2" title={hint}>
+              <span className="text-slate-400">{label}</span>
+              <span className={`tabular-nums ${tone(v, 20)}`}>{signedNum(v)}</span>
+            </li>
+          );
+        })}
+        <li className="flex justify-between gap-2 border-t border-slate-700 pt-0.5 font-semibold">
+          <span className="text-slate-300">Worth</span>
+          <span className={`tabular-nums ${tone(gain.total, 20)}`}>{signedNum(gain.total)}</span>
+        </li>
+      </ul>
+    </div>
+  );
+}
+
+function LineupRow({ label, side }: { label: string; side: SideRead }) {
+  const tank = !!side.direction?.tank;
+  return (
+    <tr>
+      <th scope="row" className="max-w-[7rem] truncate py-0.5 pr-2 text-left font-normal text-slate-400">{label}</th>
+      {side.lineup.years.map((v, i) => (
+        // For a team better off scoring less this season, more points now is the bad direction.
+        <td key={i} className={`py-0.5 text-right tabular-nums ${tone(i === 0 && tank ? -v : v)}`}>{signed(v)}</td>
+      ))}
+    </tr>
+  );
+}
+
+export default function BoardCard({
+  trade, engine, oppName, myRosterId, pickLabel, stances, onSetStance, onOpenPlayer, onOpenRoster,
+  onOpenInCalculator, onSent, onDiscard, sent, previewTradeSimulation,
+}: BoardCardProps) {
+  const { read, accept } = trade;
+  const his = read.b.direction, mine = read.a.direction;
+  const [s0, s1, s2] = engine.seasons;
+  const inSeason = read.a.lineup.ros != null;
+  const market = read.a.market;
+  const [sending, setSending] = useState(false);
+  const [simPreview, setSimPreview] = useState<{ before: LeagueSimulation; after: LeagueSimulation } | null>(null);
+  const givePlayerIds = trade.give.filter((a) => a.kind === "player").map((a) => (a as { id: string }).id);
+  const getPlayerIds = trade.get.filter((a) => a.kind === "player").map((a) => (a as { id: string }).id);
+  const hasPlayers = givePlayerIds.length + getPlayerIds.length > 0;
+
+  const runPreview = () => {
+    // Against its own no-trade run with the same dice, so the change is only the trade.
+    const before = previewTradeSimulation(myRosterId, trade.partnerRosterId, [], []);
+    const after = previewTradeSimulation(myRosterId, trade.partnerRosterId, givePlayerIds, getPlayerIds);
+    setSimPreview(before && after ? { before, after } : null);
+  };
+
+  // What the numbers alone would hide: the engine's notes on the user's side, and on the players coming back.
+  const notes: string[] = [
+    ...read.a.flags.map((f) => f.text),
+    ...trade.get.flatMap((a) => (a.kind === "player" ? a.flags.map((f) => `${a.name}: ${f.text}`) : [])),
+  ].slice(0, 4);
+
+  const title = read.a.title;
+  const showTitle = !!title && (mine?.lane === "push" || title.before >= 10 || title.after >= 10);
+  const targetIndex = mine ? engine.seasons.indexOf(mine.targetYear) : -1;
+
+  const simLine = (label: string, before?: number, after?: number) => {
+    if (before == null || after == null) return null;
+    const delta = Math.round((after - before) * 10) / 10;
+    return (
+      <span className="text-[11px] text-slate-400">
+        {label}: <span className="font-mono text-slate-200">{before}%→{after}%</span>{" "}
+        <span className={tone(delta, 0.05)}>({delta > 0 ? "+" : ""}{delta})</span>
+      </span>
+    );
+  };
+
+  return (
+    <Card>
+      {/* Who, and the chance he says yes */}
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <button
+              onClick={() => onOpenRoster(trade.partnerRosterId)}
+              className="truncate text-sm font-semibold text-blue-300 transition hover:text-blue-200 hover:underline"
+            >
+              {oppName}
+            </button>
+            {his && <DirectionBadge direction={his} />}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            <span className="rounded-full border border-violet-800 bg-violet-950/30 px-2 py-0.5 text-[10px] font-semibold text-violet-300" title="The biggest part of what this trade is worth to your team.">
+              {PURPOSE_LABEL[trade.purpose]}
+            </span>
+            <span className="rounded-full border border-slate-700 bg-slate-800/40 px-2 py-0.5 text-[10px] font-semibold text-slate-400">{trade.shape}</span>
+            {trade.longShot && (
+              <span className="rounded-full border border-amber-800 bg-amber-950/30 px-2 py-0.5 text-[10px] font-semibold text-amber-300" title="Under a typical offer's chance; shown because the gain is among the biggest on the board.">
+                Long shot, big gain
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="shrink-0 text-right" title={`The acceptance model's chance he says yes (range ${chancePct(accept.lo)}–${chancePct(accept.hi)}). A typical offer of yours: ${chancePct(accept.base)}.`}>
+          <div className={`text-2xl font-bold leading-none tabular-nums ${chanceTone(accept.chance, accept.base)}`}>{chancePct(accept.chance)}</div>
+          <div className="mt-1 text-[10px] text-slate-400 tabular-nums">says yes · {oneIn(accept.chance)}</div>
+        </div>
+      </div>
+
+      {/* The pieces */}
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <div className="min-w-0">
+          <div className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-red-400">You give</div>
+          <div className="space-y-1">
+            {trade.give.map((a) => (
+              <PieceRow key={a.kind === "pick" ? `pick:${a.key}` : a.id} asset={a} holderRosterId={myRosterId} mine pickLabel={pickLabel} stances={stances} onSetStance={onSetStance} onOpenPlayer={onOpenPlayer} />
+            ))}
+          </div>
+        </div>
+        <div className="min-w-0">
+          <div className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-emerald-400">You get</div>
+          <div className="space-y-1">
+            {trade.get.map((a) => (
+              <PieceRow key={a.kind === "pick" ? `pick:${a.key}` : a.id} asset={a} holderRosterId={trade.partnerRosterId} mine={false} pickLabel={pickLabel} stances={stances} onSetStance={onSetStance} onOpenPlayer={onOpenPlayer} />
+            ))}
+          </div>
+        </div>
+      </div>
+      <TradeContractNote give={givePlayerIds} receive={getPlayerIds} />
+
+      {/* The reads */}
+      <div className="mt-3 space-y-2 rounded-lg bg-slate-800/50 px-3 py-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[11px]" title={`A package is worth less than its pieces added up: the best piece counts in full, each smaller one for less. Added up plainly: you give ${num(market.sumGives)}, you get ${num(market.sumGets)}.`}>
+          <span className="text-slate-400">Market, best piece weighted</span>
+          <span className="tabular-nums text-slate-200">
+            give {num(market.gives)} · get {num(market.gets)}{" "}
+            <span className={tone(market.edge, 0.005)}>({market.edge > 0 ? "you" : market.edge < 0 ? "him" : "even"}{market.edge !== 0 ? ` +${Math.abs(Math.round(market.edge * 100))}%` : ""})</span>
+          </span>
+        </div>
+        <table className="w-full text-[11px]">
+          <thead>
+            <tr className="text-slate-500">
+              <th scope="col" className="pb-0.5 text-left font-normal">Lineup points a week</th>
+              <th scope="col" className="pb-0.5 text-right font-normal">{inSeason ? "Rest of season" : s0}</th>
+              <th scope="col" className="pb-0.5 text-right font-normal">{s1}</th>
+              <th scope="col" className="pb-0.5 text-right font-normal">{s2}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <LineupRow label="You" side={read.a} />
+            <LineupRow label={oppName} side={read.b} />
+          </tbody>
+        </table>
+        <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[11px]">
+          {showTitle && title && (
+            <span className="text-slate-400" title="Your title odds moved by the change in lineup points. A guide: the Simulator preview is the full answer.">
+              Title odds <span className="tabular-nums text-slate-200">{oddsPct(title.before)} → </span>
+              <span className={`tabular-nums ${tone(title.after - title.before, 0.2)}`}>{oddsPct(title.after)}</span>
+            </span>
+          )}
+          {!showTitle && mine && targetIndex >= 0 && (
+            <span className="text-slate-400" title="The season your team is built for, by Direction.">
+              Built for {mine.targetYear}{mine.targetOpen ? " or later" : ""}:{" "}
+              <span className={`tabular-nums ${tone(read.a.lineup.years[targetIndex])}`}>{signed(read.a.lineup.years[targetIndex])}</span> a week that season
+            </span>
+          )}
+          <span className="text-slate-400" title="Everything the trade is worth to each team on the market's scale: lineup points over three seasons at the team's own weights, value past them, half the market edge, and depth. Open “Why” for the parts.">
+            Worth to you <span className={`tabular-nums font-semibold ${tone(trade.gain.total, 20)}`}>{signedNum(trade.gain.total)}</span>
+            {" · "}to {oppName} <span className={`tabular-nums font-semibold ${tone(trade.theirs.total, 20)}`}>{signedNum(trade.theirs.total)}</span>
+          </span>
+          {read.a.model.covered && Math.abs(read.a.model.edge) >= 100 && (
+            <span className="text-slate-400" title={`The players at the projection model's own value: you give ${num(read.a.model.gives)}, you get ${num(read.a.model.gets)}. Picks at the market's price.`}>
+              Model’s value <span className={`tabular-nums ${tone(read.a.model.edge, 50)}`}>{signedNum(read.a.model.edge)}</span>
+            </span>
+          )}
+        </div>
+        {notes.length > 0 && (
+          <ul className="space-y-0.5">
+            {notes.map((text) => <li key={text} className="text-[11px] text-amber-300/90">{text}</li>)}
+          </ul>
+        )}
+      </div>
+
+      {/* Why */}
+      <details className="group mt-2">
+        <summary className="flex cursor-pointer select-none list-none items-center gap-1 text-[11px] text-slate-500 transition hover:text-slate-300">
+          <span className="inline-block transition-transform group-open:rotate-90">&#9656;</span>
+          Why {chancePct(accept.chance)}, and what it is worth
+        </summary>
+        <div className="mt-2 space-y-3">
+          {accept.reasons.length > 0 && (
+            <ul className="space-y-1">
+              {accept.reasons.map((r) => (
+                <li key={r.feature} className="flex items-baseline justify-between gap-3 text-[11px]">
+                  <span className="text-slate-300">{r.text}</span>
+                  <span className={`shrink-0 font-semibold tabular-nums ${r.factor >= 1 ? "text-emerald-400" : "text-red-400"}`} title="How many times this multiplies the odds of a yes next to a typical offer.">{times(r.factor)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <GainBreakdown title="To you" gain={trade.gain} seasons={[s0, s1, s2]} tank={!!mine?.tank} />
+            <GainBreakdown title={`To ${oppName}`} gain={trade.theirs} seasons={[s0, s1, s2]} tank={!!his && (his.tank || his.tanking)} />
+          </div>
+        </div>
+      </details>
+
+      {simPreview && (
+        <div className="mt-3 flex flex-col gap-1 rounded-lg bg-slate-800/50 px-3 py-2">
+          <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Simulator preview</div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            {simLine("Your title odds", simPreview.before.rowByRosterId.get(myRosterId)?.titleOdds, simPreview.after.rowByRosterId.get(myRosterId)?.titleOdds)}
+            {simLine("Your playoff odds", simPreview.before.rowByRosterId.get(myRosterId)?.playoffOdds, simPreview.after.rowByRosterId.get(myRosterId)?.playoffOdds)}
+            {simLine("His playoff odds", simPreview.before.rowByRosterId.get(trade.partnerRosterId)?.playoffOdds, simPreview.after.rowByRosterId.get(trade.partnerRosterId)?.playoffOdds)}
+          </div>
+        </div>
+      )}
+
+      {/* Actions */}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button
+          disabled={sent || sending}
+          onClick={async () => { setSending(true); try { await onSent(trade); } finally { setSending(false); } }}
+          className={`flex-1 rounded-lg border px-3 py-2 text-xs font-semibold transition ${sent ? "cursor-default border-emerald-700 text-emerald-400" : "border-orange-700 text-orange-300 hover:border-orange-500"}`}
+        >
+          {sent ? "✓ Logged as sent" : sending ? "Saving…" : "I sent this"}
+        </button>
+        <button
+          onClick={() => onDiscard(trade)}
+          title="Hide this offer for two weeks"
+          className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-400 transition hover:border-red-500 hover:text-red-400"
+        >
+          Discard
+        </button>
+        <button
+          onClick={() => onOpenInCalculator(trade)}
+          className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-400 transition hover:border-blue-500 hover:text-blue-400"
+        >
+          Calculator
+        </button>
+        {hasPlayers && (
+          <button
+            onClick={runPreview}
+            className="rounded-lg border border-blue-800 px-3 py-2 text-xs font-semibold text-blue-400 transition hover:border-blue-500 hover:text-blue-300"
+          >
+            {simPreview ? "Re-run Simulator" : "Simulator"}
+          </button>
+        )}
+      </div>
+    </Card>
+  );
+}

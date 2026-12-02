@@ -4,12 +4,10 @@ import {
   getDangerIdsByLeague,
   getRosterCrunch,
   playersHaveValues,
-  withDangerTags,
 } from "../../../lib/helpers/rosterCrunch";
 import { ownedPicksByRound } from "../../../lib/helpers/picks";
 import { CURRENT_YEAR } from "../../../lib/helpers/season";
 import type {
-  LeagueAssetDispositions,
   LeagueOverviewEntry,
   SleeperDraft,
   SleeperLeague,
@@ -359,46 +357,5 @@ describe("getDangerIdsByLeague", () => {
   it("skips a league the user has no roster in, or missing its pick data", () => {
     expect(getDangerIdsByLeague({ L1: entry() }, "someone-else", players)).toEqual({});
     expect(getDangerIdsByLeague({ L1: entry({ tradedPicks: undefined }) }, "me", players)).toEqual({});
-  });
-});
-
-describe("withDangerTags", () => {
-  const tags: LeagueAssetDispositions = {
-    L1: { core: "CORE", pricey: "PRICEY", shop: "SHOPPING", legacy: "WANT_TO_TRADE", off: "OFFLOAD", safe: "CORE", "x::2": "SELL_NO" },
-    L2: { core: "CORE" },
-  };
-
-  it("lays Danger over Core, Pricey and untagged players", () => {
-    const out = withDangerTags(tags, { L1: ["core", "pricey", "plain"] });
-    expect(out.L1.core).toBe("DANGER");
-    expect(out.L1.pricey).toBe("DANGER");
-    expect(out.L1.plain).toBe("DANGER");
-  });
-
-  it("leaves Shopping and Offload alone, they already say sell", () => {
-    const out = withDangerTags(tags, { L1: ["shop", "legacy", "off"] });
-    expect(out).toBe(tags);
-  });
-
-  it("only touches the listed league and players", () => {
-    const out = withDangerTags(tags, { L1: ["core"] });
-    expect(out.L1.safe).toBe("CORE");
-    expect(out.L1["x::2"]).toBe("SELL_NO");
-    expect(out.L2).toBe(tags.L2);
-  });
-
-  it("never changes the stored map, so a real tag is back once a player is off the list", () => {
-    const stored = JSON.parse(JSON.stringify(tags));
-    withDangerTags(tags, { L1: ["core", "plain"] });
-    expect(tags).toEqual(stored);
-    expect(withDangerTags(tags, { L1: [] }).L1.core).toBe("CORE");
-  });
-
-  it("returns the same map when nothing is listed", () => {
-    expect(withDangerTags(tags, {})).toBe(tags);
-  });
-
-  it("adds a league that has no tags yet", () => {
-    expect(withDangerTags(tags, { L3: ["plain"] }).L3).toEqual({ plain: "DANGER" });
   });
 });

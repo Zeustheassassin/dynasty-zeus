@@ -10,6 +10,9 @@ export function useTradeAttempts(supabaseUser: SupabaseUser | null) {
   const [loadingTradeAttempts, setLoadingTradeAttempts] = useState(false);
   const [tradeAttemptsError, setTradeAttemptsError] = useState<string | null>(null);
   const [allTradeAttempts, setAllTradeAttempts] = useState<TradeAttempt[]>([]);
+  // The rows as they stand, for callbacks that must not be rebuilt on every change.
+  const rowsRef = useRef<TradeAttempt[]>([]);
+  useEffect(() => { rowsRef.current = allTradeAttempts.length > 0 ? allTradeAttempts : tradeAttempts; }, [allTradeAttempts, tradeAttempts]);
 
   // Stable ref so useCallback functions can read current user without declaring it as a dep
   const userRef = useRef(supabaseUser);
@@ -82,10 +85,12 @@ export function useTradeAttempts(supabaseUser: SupabaseUser | null) {
   ) => {
     const user = userRef.current;
     if (!user) return;
-    const update: Record<string, unknown> = {
-      status,
-      resolved_at: status !== "PENDING" ? new Date().toISOString() : null,
-    };
+    // An answer already given keeps its date when only its details change (the taps on why he said no): the
+    // Finder's timers run from when the answer came, not from the last tap.
+    const existing = rowsRef.current.find((a) => a.id === id);
+    const resolvedAt = status === "PENDING" ? null
+      : existing && existing.status === status && existing.resolved_at ? existing.resolved_at : new Date().toISOString();
+    const update: Record<string, unknown> = { status, resolved_at: resolvedAt };
     if (counterDetails !== undefined) update.counter_details = counterDetails;
     const { error } = await supabase
       .from("trade_attempts")

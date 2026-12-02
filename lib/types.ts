@@ -69,6 +69,8 @@ export interface SleeperLeagueSettings {
   reserve_allow_cov?: number;
   /** Rounds in each season's rookie draft (dynasty) — what Sleeper builds future picks from. */
   draft_rounds?: number;
+  /** The last week trades go through (99 = no deadline). */
+  trade_deadline?: number;
 }
 
 export interface SleeperRoster {
@@ -956,19 +958,6 @@ export interface LeagueMateView {
   crossLeagueTradeCount30d: number;
 }
 
-/** LeagueMateView extended with simulation-based ranking fields. */
-export interface TradePartnerRanking extends LeagueMateView {
-  playoffOdds: number;
-  titleOdds: number;
-  finishRange: string;
-  oneOhOneOdds: number;
-  bestApproach: string;
-  rankScore: number;
-  negotiationNotes: string[];
-  isSeller: boolean;
-  isBuyer: boolean;
-}
-
 // ── Draft hub — predicted pick shape ─────────────────────────
 
 /** A predicted pick entry used by the draft board grid (page.tsx → DraftHub). */
@@ -1073,19 +1062,6 @@ export type LeagueSafeLinks = Record<
 
 export type ProjSourceId = "fantasypros" | "numberfire" | "sleeper";
 
-// ── Asset dispositions ────────────────────────────────────────
-// Per-league, per-asset (player or draft pick) manual disposition, keyed by
-// player_id or a pick key (finderPickKey format: `${season}-${round}-${roster_id}`).
-// CORE/PRICEY/SHOPPING/OFFLOAD apply to assets on the user's own roster;
-// SELL_NO/SELL_OK apply to assets on any other roster in the league. No stored
-// value means Neutral — Neutral is never persisted. "WANT_TO_TRADE" is a legacy
-// value from before this type was widened; treat it as equivalent to SHOPPING
-// wherever a disposition is read. "DANGER" is never stored: withDangerTags
-// (lib/helpers/rosterCrunch.ts) lays it over the stored tags for players on a
-// league's Roster Crunch list.
-export type AssetDisposition = "CORE" | "PRICEY" | "SHOPPING" | "OFFLOAD" | "SELL_NO" | "SELL_OK" | "WANT_TO_TRADE" | "DANGER";
-export type LeagueAssetDispositions = Record<string, Record<string, AssetDisposition>>;
-
 // Time-boxed Trade Finder suppressions (finder_temp_blocks): per-league map of
 // block key -> ISO expires_at. Used for both a per-player "No Interest" block
 // (key = player_id) and a per-trade "Discard" block (key = a trade fingerprint,
@@ -1109,6 +1085,8 @@ export type LineupAvailabilityOverrides = Record<string, Record<string, LineupAv
 export type TradeAttemptStatus = "PENDING" | "ACCEPTED" | "DECLINED" | "COUNTERED" | "NO_RESPONSE";
 /** TRADE_LOG: a completed trade logged afterwards from the Trade Log (not an offer the app saw go out). Rows that
  *  button wrote before 2026-12-01 carry FINDER: lib/helpers/acceptance/offerLog.ts isTradeLogRow tells them apart. */
+/** PREDICTED_DECLINE: the old Finder's "Never Accept" rows (offers it made up and the user threw out, never sent).
+ *  Nothing writes them since the stage-25 rebuild, and nothing reads them. */
 export type TradeAttemptSource = "FINDER" | "CALCULATOR" | "PREDICTED_DECLINE" | "TRADE_LOG";
 export type TradeAttemptDirection = "ME" | "THEM";
 
@@ -1145,37 +1123,6 @@ export interface TradeAttempt {
    *  (migration 122; absent on rows from before it and on offers the user received). */
   prediction?: AcceptPrediction | null;
 }
-
-// ── "Never Accept" structured reason (TradeCard.tsx) ────────────
-// Stored as JSON.stringify({ reason, tags }) in a PREDICTED_DECLINE row's
-// counter_details — the free-text reason is for the user's own reference only
-// (never parsed); the tags are what finderPipeline.ts's aversionPenalty reads.
-export type NeverAcceptScope = "this_opponent" | "any_opponent";
-
-export interface NeverAcceptTags {
-  scope: NeverAcceptScope;
-  wontGivePositions: string[];
-  wontTakePositions: string[];
-  wontGivePicks: boolean;
-  wontTakePicks: boolean;
-  valueConcentrationFlagged: boolean;
-}
-
-export interface NeverAcceptCounterDetails {
-  reason: string;
-  tags: NeverAcceptTags;
-}
-
-// Merged/keyed aversion signal built (in TradeFinder.tsx) from NeverAcceptTags across a
-// league's PREDICTED_DECLINE attempts, and consumed by finderPipeline.ts's aversionPenalty.
-export interface AversionTags {
-  wontGivePositions: Set<string>;
-  wontTakePositions: Set<string>;
-  wontGivePicks: boolean;
-  wontTakePicks: boolean;
-  valueConcentrationFlagged: boolean;
-}
-
 
 // ── Scouting Hub ──────────────────────────────────────────────
 

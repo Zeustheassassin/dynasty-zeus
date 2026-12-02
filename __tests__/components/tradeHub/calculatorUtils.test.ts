@@ -3,8 +3,6 @@ import type { SleeperRoster, SleeperPlayer } from "@/lib/types";
 import {
   computeRosterDropCost,
   computeStarDiscounts,
-  computeFinderStarDiscounts,
-  computeFinderAdjustedNet,
   computePosTotals,
   computeLeagueRank,
 } from "@/components/tradeHub/calculatorUtils";
@@ -91,80 +89,6 @@ describe("computeStarDiscounts", () => {
     const { onReceive, onGive } = computeStarDiscounts([3000], [2500]);
     expect(onReceive).toBe(0);
     expect(onGive).toBe(0);
-  });
-});
-
-// ── computeFinderStarDiscounts ───────────────────────────────────────
-// The finder adapter must delegate to computeStarDiscounts with non-colliding,
-// side-prefixed keys so the sort net always matches the displayed card net.
-
-describe("computeFinderStarDiscounts", () => {
-  it("matches the canonical no-pick result (delegates correctly)", () => {
-    expect(
-      computeFinderStarDiscounts([{ value: 4000 }], [{ value: 1000 }], [], []),
-    ).toEqual({ onReceive: -480, onGive: 0 });
-  });
-
-  it("a pick offsetting the star discounts identically to a player of the same value", () => {
-    // Same shape as the no-pick case above (4000 star vs 1000 back), but the
-    // 1000 comes from a pick instead of a player — value is value, so the
-    // discount must be unchanged (-480), not slashed because the piece is a pick.
-    const asPlayer = computeFinderStarDiscounts([{ value: 4000 }], [{ value: 1000 }], [], []);
-    const asPick = computeFinderStarDiscounts([{ value: 4000 }], [], [], [{ value: 1000 }]);
-    expect(asPick).toEqual(asPlayer);
-    expect(asPick).toEqual({ onReceive: -480, onGive: 0 });
-  });
-
-  it("a low-value 1st-round pick no longer collapses the discount cap", () => {
-    // Previously a non-near-top 1st-round pick dropped maxPct from 0.12 to
-    // 0.0125 (a ~10x smaller cap) purely because it was a pick. That special
-    // case is gone: give star 6000 vs a 1000-value 1st-round pick still uses
-    // the standard 0.12 cap → discount = 1 * 6000 * 0.12 = 720.
-    const { onReceive, onGive } = computeFinderStarDiscounts(
-      [{ value: 6000 }],
-      [],
-      [],
-      [{ value: 1000 }],
-    );
-    expect(onReceive).toBe(-720);
-    expect(onGive).toBe(0);
-  });
-});
-
-// ── computeFinderAdjustedNet ─────────────────────────────────────────
-
-describe("computeFinderAdjustedNet", () => {
-  const noDrop = () => 0;
-
-  it("computes signed net from the user's perspective (positive = user gains)", () => {
-    const trade = {
-      give: [{ value: 2000, player_id: "g1" }],
-      receive: [{ value: 2500 }],
-      givePicks: [], receivePicks: [], oppRosterId: 2,
-    };
-    const { net, giveTotalAdj, receiveTotalAdj } = computeFinderAdjustedNet(trade, noDrop, 1);
-    expect(giveTotalAdj).toBe(2000);
-    expect(receiveTotalAdj).toBe(2500);
-    expect(net).toBe(500);
-  });
-
-  it("excludes a sweetener piece from all value math (value-neutral)", () => {
-    const base = {
-      give: [{ value: 3000, player_id: "star" }],
-      receive: [{ value: 3000 }],
-      givePicks: [], receivePicks: [], oppRosterId: 2,
-    };
-    const withSweetener = {
-      give: [{ value: 3000, player_id: "star" }, { value: 400, player_id: "sweet" }],
-      receive: [{ value: 3000 }],
-      givePicks: [], receivePicks: [], oppRosterId: 2,
-      sweetenerPlayerId: "sweet",
-    };
-    const baseNet = computeFinderAdjustedNet(base, noDrop, 1).net;
-    const sweet = computeFinderAdjustedNet(withSweetener, noDrop, 1);
-    // The 400-value sweetener does not move the net or the give total.
-    expect(sweet.net).toBe(baseNet);
-    expect(sweet.giveTotalAdj).toBe(3000);
   });
 });
 

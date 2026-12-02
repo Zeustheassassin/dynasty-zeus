@@ -19,7 +19,8 @@ import {
 import { STARTING_SPOTS } from "../../lib/contractRooms";
 import { NFL_TEAMS } from "../../lib/nflDraft";
 import { ROOM_POSITIONS, type RoomPos } from "../../lib/nflRooms";
-import { LOW_VALUE_FLOOR } from "../tradeHub/FinderScoring";
+/** Under this market value a player is a throw-in: left off the contract lists (the old Trade Finder's floor, kept here). */
+const LOW_VALUE_FLOOR = 700;
 import { STATUS_CLASSES, ACCENT_CLASSES } from "../../lib/uiTheme";
 import type { ShareEntry } from "./dataHubTypes";
 import EmptyState from "../ui/EmptyState";

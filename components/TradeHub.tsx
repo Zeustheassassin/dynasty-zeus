@@ -4,12 +4,11 @@ import type {
   TradeAttempt, TradeAttemptStatus,
   SleeperLeague, SleeperUser,
   AugmentedPick,
-  LeagueMateView, TradePartnerRanking, HistoricalSnapshot,
   FcTrendEntry, LeagueOverviewEntry,
-  AssetDisposition, LeagueAssetDispositions, LeagueExpiringBlocks,
+  LeagueExpiringBlocks,
 } from "../lib/types";
 import type { AnnotatedTrade } from "../hooks/useUserTrades";
-import type { PersonalSignal } from "../lib/helpers/personalRankings";
+import type { PlayerStances, Stance } from "../lib/helpers/generator/stances";
 import { usePlayers } from "../lib/PlayersContext";
 import { useLeague } from "../lib/LeagueContext";
 import { useValues } from "../lib/ValuesContext";
@@ -20,7 +19,6 @@ import TradeLog from "./tradeHub/TradeLog";
 import TradeAttempts from "./tradeHub/TradeAttempts";
 import { OwnersTab } from "./tradeHub/OwnersTab";
 import { useAcceptance } from "../hooks/useAcceptance";
-import type { FinderStrategyOverride, FinderTierMode } from "./tradeHub/finderTypes";
 import type { MainTab } from "../lib/hubs";
 
 // Stable empty defaults (spy views and tests don't pass the Owners tab's inputs).
@@ -39,24 +37,16 @@ interface TradeHubProps {
   allPicks: AugmentedPick[];
   calcOpponentRosterId: number | null;
   setCalcOpponentRosterId: (id: number | null) => void;
-  selectedLeagueDraftHasOccurred: boolean;
   loadingCalcValues: boolean;
-  playerDispositions: Record<string, { sell: string; buy: string }>;
-  finderSignals: Record<string, PersonalSignal>;
-  finderRankGaps: Record<string, number>;
-  leaguePlayerTags: LeagueAssetDispositions;
-  onSetAssetDisposition: (leagueId: string, assetId: string, disposition: AssetDisposition | null) => void;
-  noInterestPlayers: LeagueExpiringBlocks;
-  onSetNoInterest: (leagueId: string, playerId: string, days: number | null) => void;
+  /** Offers discarded on the Finder's board: leagueId → the offer's key → when it stops applying. */
   discardedTrades: LeagueExpiringBlocks;
   discardFinderTrade: (leagueId: string, fingerprint: string) => void;
-  leagueMateProfileByRosterId: Map<number, LeagueMateView>;
-  selectedLeagueMateProfilesView: LeagueMateView[];
-  tradePartnerRankings: TradePartnerRanking[];
+  /** The user's stance on players (Want / Avoid / Selling / Keep), every league. */
+  playerStances: PlayerStances;
+  onSetPlayerStance: (playerId: string, stance: Stance | null) => void;
   setPlayerProfileId: (id: string | null) => void;
   loadUserExposure: (ownerId: string) => void;
   loadUserTrades: (ownerId: string, bypass?: boolean) => void;
-  historicalSnapshot: HistoricalSnapshot | null;
   tradeHubData: AnnotatedTrade[] | null;
   loadingTradeHub: boolean;
   tradeHubError: string | null;
@@ -71,14 +61,10 @@ interface TradeHubProps {
   onLoadTradeAttempts: (leagueId: string) => Promise<void>;
   onRefreshDirection: () => void;
   leagueUpdating: boolean;
-  buyLowPlayerIds: string[];
   ignoredOwnerIds: string[];
   toggleIgnoredOwner: (ownerId: string) => void;
   fcTrendData: FcTrendEntry[];
   nflState?: { week: number; season_type: string; season: string; display_week?: number } | null;
-  playerStats?: Record<string, { avgTargets: number; avgCarries: number; snapPct: number; gamesPlayed: number; recentTargets?: number; recentCarries?: number; recentSnapPct?: number; targetTrend?: number; carryTrend?: number; snapTrend?: number }> | null;
-  projectionData?: { sleeperId: string; fpts: number }[] | null;
-  crossLeagueExposure?: Record<string, { count: number }> | null;
   /** Every league's rosters (the Owners tab reads owners across them). */
   leagueOverviewData?: Record<string, LeagueOverviewEntry>;
   /** The user's whole offer log, every league. */
@@ -90,24 +76,16 @@ function TradeHub({
   setMainTab, setDataHubTab,
   user, allPicks,
   calcOpponentRosterId, setCalcOpponentRosterId,
-  selectedLeagueDraftHasOccurred,
   loadingCalcValues,
-  playerDispositions, finderSignals, finderRankGaps, leaguePlayerTags, onSetAssetDisposition, projectionData,
-  noInterestPlayers, onSetNoInterest, discardedTrades, discardFinderTrade,
-  leagueMateProfileByRosterId, selectedLeagueMateProfilesView,
-  tradePartnerRankings,
+  discardedTrades, discardFinderTrade, playerStances, onSetPlayerStance,
   setPlayerProfileId, loadUserExposure, loadUserTrades,
-  historicalSnapshot,
   tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId,
   tradeAttempts, loadingTradeAttempts, tradeAttemptsError, tradeAttemptsLeagueId,
   onMarkAttempted, onUpdateAttemptStatus, onDeleteAttempt, onLoadTradeAttempts,
   onRefreshDirection,
   leagueUpdating,
-  buyLowPlayerIds,
   ignoredOwnerIds, toggleIgnoredOwner,
   nflState,
-  playerStats,
-  crossLeagueExposure,
   fcTrendData,
   leagueOverviewData, allTradeAttempts,
 }: TradeHubProps) {
@@ -121,12 +99,10 @@ function TradeHub({
   const [calcSearchA, setCalcSearchA] = useState("");
   const [calcSearchB, setCalcSearchB] = useState("");
   const [calcShowAllPlayers, setCalcShowAllPlayers] = useState(false);
-  const [finderSeed, setFinderSeed] = useState(() => Math.random());
+  // The Finder's three filters live here so they hold while the user looks at another Trade Hub tab.
   const [finderPinnedPlayerId, setFinderPinnedPlayerId] = useState<string | null>(null);
   const [finderTargetOppRosterId, setFinderTargetOppRosterId] = useState<number | null>(null);
   const [finderTargetPlayerId, setFinderTargetPlayerId] = useState<string | null>(null);
-  const [finderStrategyOverride, setFinderStrategyOverride] = useState<FinderStrategyOverride>("AUTO");
-  const [finderTierMode, setFinderTierMode] = useState<FinderTierMode>("ANY");
 
   const [sessionMarked, setSessionMarked] = useState<Set<string>>(new Set());
   const autoMarkedRef = useRef<Set<string>>(new Set());
@@ -157,6 +133,9 @@ function TradeHub({
   const { withPrediction } = acceptance;
   const markAttempted = useCallback<TradeHubProps["onMarkAttempted"]>(
     (attempt) => onMarkAttempted(withPrediction(attempt)), [onMarkAttempted, withPrediction]);
+  // What the Finder's board reads to know what is out and what came back: the whole log when it has loaded (it
+  // is kept in step with every mark and answer), else the league's own rows.
+  const finderAttempts = allTradeAttempts && allTradeAttempts.length > 0 ? allTradeAttempts : tradeAttempts;
 
   return (
     <>
@@ -281,48 +260,27 @@ function TradeHub({
         {/* ── Trade Finder ── */}
         {tradeHubSection === "FINDER" && (
           <TradeFinder
-            finderSeed={finderSeed}
-            setFinderSeed={setFinderSeed}
             finderPinnedPlayerId={finderPinnedPlayerId}
             setFinderPinnedPlayerId={setFinderPinnedPlayerId}
             finderTargetOppRosterId={finderTargetOppRosterId}
             setFinderTargetOppRosterId={setFinderTargetOppRosterId}
             finderTargetPlayerId={finderTargetPlayerId}
             setFinderTargetPlayerId={setFinderTargetPlayerId}
-            finderStrategyOverride={finderStrategyOverride}
-            setFinderStrategyOverride={setFinderStrategyOverride}
-            finderTierMode={finderTierMode}
-            setFinderTierMode={setFinderTierMode}
             allPicks={allPicks}
             user={user}
-            selectedLeagueDraftHasOccurred={selectedLeagueDraftHasOccurred}
             loadingCalcValues={loadingCalcValues}
-            playerDispositions={playerDispositions}
-            finderSignals={finderSignals}
-            finderRankGaps={finderRankGaps}
-            leaguePlayerTags={leaguePlayerTags}
-            onSetAssetDisposition={onSetAssetDisposition}
-            noInterestPlayers={noInterestPlayers}
-            onSetNoInterest={onSetNoInterest}
+            attempts={finderAttempts}
             discardedTrades={discardedTrades}
             discardFinderTrade={discardFinderTrade}
-            leagueMateProfileByRosterId={leagueMateProfileByRosterId}
-            selectedLeagueMateProfilesView={selectedLeagueMateProfilesView}
-            tradePartnerRankings={tradePartnerRankings}
+            playerStances={playerStances}
+            onSetPlayerStance={onSetPlayerStance}
+            ownerFacts={acceptance.owner}
             onRefreshDirection={onRefreshDirection}
             leagueUpdating={leagueUpdating}
-            buyLowPlayerIds={buyLowPlayerIds}
             ignoredOwnerIds={ignoredOwnerIds}
             nflState={nflState}
-            playerStats={playerStats}
-            crossLeagueExposure={crossLeagueExposure}
-            historicalSnapshot={historicalSnapshot}
-            projectionData={projectionData}
             setPlayerProfileId={setPlayerProfileId}
-            tradeAttempts={tradeAttempts}
             onMarkAttempted={markAttempted}
-            sessionMarked={sessionMarked}
-            onSessionMark={handleSessionMark}
             setViewRosterRosterId={setViewRosterRosterId}
             fcTrendData={fcTrendData}
             setTradeHubSection={setTradeHubSection}

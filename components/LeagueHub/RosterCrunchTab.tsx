@@ -116,7 +116,7 @@ function RosterCrunchTab({
           <div className="mt-0.5 text-xs text-slate-200">
             Who has to go once IR players come back and your next rookie class arrives, lowest value first.{" "}
             <span className="text-red-400 font-semibold">Red</span> must be cut or traded;{" "}
-            <span className="text-orange-400 font-semibold">orange</span> are the {DANGER_CUSHION} extra names. Everyone listed is tagged Danger, which puts them back in the Trade Finder pool until their value lifts them off the list.
+            <span className="text-orange-400 font-semibold">orange</span> are the {DANGER_CUSHION} extra names. Everyone listed shows a Danger mark on Rosters &amp; Rules until their value lifts them off the list.
           </div>
         </div>
         <button

@@ -3,11 +3,11 @@ import { memo, useMemo } from "react";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { CURRENT_YEAR, rankAgainstLeague } from "../../lib/helpers";
-import { OPPONENT_DISPOSITIONS, pickDispositionKey, opponentAssetKey } from "../../lib/helpers/dispositions";
-import { DispositionPicker } from "../shared/DispositionPicker";
-import { NoInterestPicker } from "../shared/NoInterestPicker";
+import { pickDispositionKey } from "../../lib/helpers/dispositions";
+import { activeStance, THEIR_STANCES, type PlayerStances, type Stance } from "../../lib/helpers/generator/stances";
+import { StancePicker } from "../shared/StancePicker";
 import { ContractChips } from "../contracts/ContractSituation";
-import type { SleeperUser, SleeperTradedPick, SleeperPlayer, AssetDisposition, LeagueAssetDispositions, LeagueExpiringBlocks } from "../../lib/types";
+import type { SleeperUser, SleeperTradedPick, SleeperPlayer } from "../../lib/types";
 
 const ROLE_PRIORITY: Record<string, number> = { starter: 0, bench: 1, taxi: 2 };
 const ROLE_LABEL: Record<string, string> = { starter: "Starter", bench: "Bench", taxi: "Taxi" };
@@ -19,10 +19,9 @@ interface OppRostersTabProps {
   allPicks: SleeperTradedPick[];
   oppRosterOwnerId: string;
   setOppRosterOwnerId: (id: string) => void;
-  leaguePlayerTags: LeagueAssetDispositions;
-  onSetAssetDisposition: (leagueId: string, assetId: string, disposition: AssetDisposition | null) => void;
-  noInterestPlayers: LeagueExpiringBlocks;
-  onSetNoInterest: (leagueId: string, playerId: string, days: number | null) => void;
+  /** The user's stance on players, every league (lib/helpers/generator/stances.ts). Left out on a read-only view. */
+  playerStances?: PlayerStances;
+  onSetPlayerStance?: (playerId: string, stance: Stance | null) => void;
 }
 
 function OppRostersTab({
@@ -30,23 +29,11 @@ function OppRostersTab({
   allPicks,
   oppRosterOwnerId,
   setOppRosterOwnerId,
-  leaguePlayerTags,
-  onSetAssetDisposition,
-  noInterestPlayers,
-  onSetNoInterest,
+  playerStances,
+  onSetPlayerStance,
 }: OppRostersTabProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
-  const leagueTags = leaguePlayerTags[selectedLeague?.league_id ?? ""] ?? {};
-  const leagueNoInterest = noInterestPlayers[selectedLeague?.league_id ?? ""] ?? {};
-  const setDisposition = (assetId: string, disposition: AssetDisposition | null) => {
-    if (!selectedLeague) return;
-    onSetAssetDisposition(selectedLeague.league_id, assetId, disposition);
-  };
-  const setNoInterest = (playerId: string, days: number | null) => {
-    if (!selectedLeague) return;
-    onSetNoInterest(selectedLeague.league_id, playerId, days);
-  };
 
   const oppRoster = useMemo(
     () => rosters.find((r) => r.owner_id === oppRosterOwnerId),
@@ -181,17 +168,14 @@ function OppRostersTab({
                             {ROLE_LABEL[p.role] ?? ""}
                             <ContractChips sleeperId={p.player_id} compact />
                           </span>
-                          <div className="flex items-center gap-1">
-                            <NoInterestPicker
-                              expiresAt={leagueNoInterest[p.player_id]}
-                              onChange={(days) => setNoInterest(p.player_id, days)}
+                          {onSetPlayerStance && (
+                            <StancePicker
+                              entry={activeStance(playerStances, p.player_id)}
+                              options={THEIR_STANCES}
+                              onChange={(stance) => onSetPlayerStance(p.player_id, stance)}
+                              playerName={p.full_name}
                             />
-                            <DispositionPicker
-                              value={leagueTags[opponentAssetKey(p.player_id, oppRoster.roster_id)]}
-                              options={OPPONENT_DISPOSITIONS}
-                              onChange={(next) => setDisposition(opponentAssetKey(p.player_id, oppRoster.roster_id), next)}
-                            />
-                          </div>
+                          )}
                         </div>
                       </div>
                     ))
@@ -218,7 +202,7 @@ function OppRostersTab({
                           ? pick.slot
                           : `${pick.round}${["th", "st", "nd", "rd"][pick.round] || "th"}`;
                         const showVia = originalOwner && pick.roster_id !== oppRoster.roster_id;
-                        const assetId = opponentAssetKey(pickDispositionKey(pick), oppRoster.roster_id);
+                        const assetId = pickDispositionKey(pick);
                         return (
                           <div key={assetId} className="text-xs py-0.5">
                             <div className="flex items-center justify-between gap-2">
@@ -226,13 +210,6 @@ function OppRostersTab({
                               {showVia && (
                                 <span className="text-[10px] text-slate-500 truncate">via {originalOwner}</span>
                               )}
-                            </div>
-                            <div className="mt-0.5 flex justify-end">
-                              <DispositionPicker
-                                value={leagueTags[assetId]}
-                                options={OPPONENT_DISPOSITIONS}
-                                onChange={(next) => setDisposition(assetId, next)}
-                              />
                             </div>
                           </div>
                         );

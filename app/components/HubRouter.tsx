@@ -28,8 +28,8 @@ import type {
   GamedayMatchup, GamedayDashboardEntry, WatchlistEntry,
   TradeAttempt, TradeAttemptStatus, FcTrendEntry, PredictedPick, DraftPoolRanks,
   LeagueHubTab, ProjectionRow, SimulationTeamRow, SimRunProgress,
-  LeagueMgmtData, CommPaymentsData, LeagueSafeLinks, TradePartnerRanking,
-  AssetDisposition, LeagueAssetDispositions, LeagueExpiringBlocks,
+  LeagueMgmtData, CommPaymentsData, LeagueSafeLinks,
+  LeagueExpiringBlocks,
   TeamGameState, LeagueLineupStatus,
 } from "../../lib/types";
 import type { LineupAvailability } from "../../lib/helpers/lineupAvailability";
@@ -47,7 +47,7 @@ import type { DraftBoardProspect } from "../../lib/helpers/draftBoard";
 import type { MgmtHubTab } from "../../hooks/useManagementState";
 import type { StandingRow, AnnotatedTransaction } from "../../components/LeagueHub/leagueHubTypes";
 import type { ShareEntry } from "../../components/DataHub/dataHubTypes";
-import type { PersonalSignal } from "../../lib/helpers/personalRankings";
+import type { PlayerStances, Stance } from "../../lib/helpers/generator/stances";
 
 // ── Hub loading skeleton ───────────────────────────────────────────────────
 function HubSkeleton() {
@@ -224,12 +224,6 @@ interface HubRouterProps {
 
   // Data Hub
   setDataHubTab: (tab: DataHubTabId) => void;
-  /** Personal-ranking-derived disposition map; feeds the Trade Finder's tuned scoring (Phase 2 swap). */
-  finderDispositions: Record<string, { sell: string; buy: string }>;
-  /** Personal-ranking-derived raw signal map; the Finder's block predicates read it directly (Stage 6). */
-  finderSignals: Record<string, PersonalSignal>;
-  /** Raw personal-vs-consensus rank delta per player (vsMkt); shown on the Finder cards. */
-  finderRankGaps: Record<string, number>;
   personalOrdering: string[];
   savePersonalOrdering: (next: string[]) => void;
   loadingRedraft: boolean;
@@ -282,18 +276,14 @@ interface HubRouterProps {
   // Trade Hub
   tradeHubSection: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS";
   calcOpponentRosterId: number | null;
-  selectedLeagueDraftHasOccurred: boolean;
-  leaguePlayerTags: LeagueAssetDispositions;
-  handleSetAssetDisposition: (leagueId: string, assetId: string, disposition: AssetDisposition | null) => void;
-  // Personal, time-boxed Trade Finder suppressions: a player the user doesn't want to see
-  // suggested (independent of the opponent's own SELL_NO/SELL_OK tag above), and a discarded
-  // suggested-trade fingerprint that shouldn't resurface for a fixed window.
-  noInterestPlayers: LeagueExpiringBlocks;
-  setNoInterest: (leagueId: string, playerId: string, days: number | null) => void;
+  /** The selected league's Roster Crunch list (players who have to be cut or traded). */
+  selectedLeagueDangerIds: readonly string[];
+  // Offers discarded on the Trade Finder's board (the offer's key, for a fixed window).
   discardedTrades: LeagueExpiringBlocks;
   discardFinderTrade: (leagueId: string, fingerprint: string) => void;
-  leagueMateProfileByRosterId: Map<number, LeagueMateView>;
-  tradePartnerRankings: TradePartnerRanking[];
+  /** The user's stance on players (Want / Avoid / Selling / Keep), every league. */
+  playerStances: PlayerStances;
+  setPlayerStance: (playerId: string, stance: Stance | null) => void;
   tradeHubData: AnnotatedTrade[] | null;
   loadingTradeHub: boolean;
   tradeHubError: string | null;
@@ -311,7 +301,6 @@ interface HubRouterProps {
   onRefreshDirection: () => void;
   /** Trade Finder "Update league" in progress (fresh rosters + this league's sim). */
   leagueUpdating: boolean;
-  buyLowPlayerIds: string[];
   playerStats: Record<string, { avgTargets: number; avgCarries: number; snapPct: number; gamesPlayed: number; recentTargets?: number; recentCarries?: number; recentSnapPct?: number; targetTrend?: number; carryTrend?: number; snapTrend?: number }> | null;
   fcTrendData: FcTrendEntry[];
 
@@ -390,7 +379,7 @@ export function HubRouter({
   setProjectionWeek, setProjectionLoaded, loadProjections,
   shares, totalLeagues, loadingAllLeagueData, shareSearch, setShareSearch, sharePosition, setSharePosition,
   setDataHubTab,
-  finderDispositions, finderSignals, finderRankGaps, personalOrdering, savePersonalOrdering, loadingRedraft, redraftError,
+  personalOrdering, savePersonalOrdering, loadingRedraft, redraftError,
   projectionData, setProjectionData, projectionPosFilter, setProjectionPosFilter, scheduleByTeam,
   projectionWeek, projectionSeasonYear, projectionSourceStatus, loadingProjections, projectionUsesSeasonFallback,
   enabledExtraSources, toggleExtraSource,
@@ -400,15 +389,12 @@ export function HubRouter({
   draftSettings, draftPicks, draftOrder, predictedDraftPicks, draftPoolRanks,
   topAvailableRookies, boardRookies, myPickList, liveDraftOrderView, draftPredictionView, draftBoardProspects, onOpenLiveDraft,
   tradeHubSection, calcOpponentRosterId,
-  selectedLeagueDraftHasOccurred,
-  leaguePlayerTags, handleSetAssetDisposition,
-  noInterestPlayers, setNoInterest, discardedTrades, discardFinderTrade,
-  leagueMateProfileByRosterId,
-  tradePartnerRankings,
+  selectedLeagueDangerIds,
+  discardedTrades, discardFinderTrade, playerStances, setPlayerStance,
   tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId, setTradeHubUserId, setTradeHubData,
   tradeAttempts, loadingTradeAttempts, tradeAttemptsError, tradeAttemptsLeagueId,
   markTradeAttempted, updateAttemptStatus, deleteAttempt, loadTradeAttempts,
-  onRefreshDirection, leagueUpdating, buyLowPlayerIds,
+  onRefreshDirection, leagueUpdating,
   playerStats, fcTrendData,
   mgmtHubTab, setMgmtHubTab, leagueMgmtData, setLeagueMgmtData,
   commPaymentsData, setCommPaymentsData, commToolsLeagueId, setCommToolsLeagueId,
@@ -588,10 +574,9 @@ export function HubRouter({
             onSaveSim={saveSimulationToSupabase}
             handleRunAllSims={handleRunAllSims}
             setPlayerProfileId={setPlayerProfileId}
-            leaguePlayerTags={leaguePlayerTags}
-            onSetAssetDisposition={handleSetAssetDisposition}
-            noInterestPlayers={noInterestPlayers}
-            onSetNoInterest={setNoInterest}
+            playerStances={playerStances}
+            onSetPlayerStance={setPlayerStance}
+            dangerIds={selectedLeagueDangerIds}
             selectedLeagueId={selectedLeague?.league_id ?? null}
             stepSession={leagueStepSession}
             onStepLeague={stepLeague}
@@ -743,10 +728,6 @@ export function HubRouter({
 {/* ── TRADE HUB TAB ────────────────────────────────────────────────── */}
 {mainTab === "TRADE_HUB" && (
   <ErrorBoundary label="Trade Hub">
-  {/* Phase 2: the Finder's buy/sell opinion comes from the personal-ranking signal
-      map (finderDispositions for the tuned scoring, finderSignals for the block
-      predicates), not the manual dropdowns — those still render in DataHub until
-      Phase 3 removes them. */}
   <TradeHub
     tradeHubSection={tradeHubSection}
     setTradeHubSection={setTradeHubSection}
@@ -757,24 +738,14 @@ export function HubRouter({
     allPicks={allPicks}
     calcOpponentRosterId={calcOpponentRosterId}
     setCalcOpponentRosterId={setCalcOpponentRosterId}
-    selectedLeagueDraftHasOccurred={selectedLeagueDraftHasOccurred}
     loadingCalcValues={loadingCalcValues}
-    playerDispositions={finderDispositions}
-    finderSignals={finderSignals}
-    finderRankGaps={finderRankGaps}
-    leaguePlayerTags={leaguePlayerTags}
-    onSetAssetDisposition={handleSetAssetDisposition}
-    noInterestPlayers={noInterestPlayers}
-    onSetNoInterest={setNoInterest}
     discardedTrades={discardedTrades}
     discardFinderTrade={discardFinderTrade}
-    leagueMateProfileByRosterId={leagueMateProfileByRosterId}
-    selectedLeagueMateProfilesView={selectedLeagueMateProfilesView}
-    tradePartnerRankings={tradePartnerRankings}
+    playerStances={playerStances}
+    onSetPlayerStance={setPlayerStance}
     setPlayerProfileId={setPlayerProfileId}
     loadUserExposure={loadUserExposure}
     loadUserTrades={loadUserTrades}
-    historicalSnapshot={historicalSnapshot}
     tradeHubData={tradeHubData}
     loadingTradeHub={loadingTradeHub}
     tradeHubError={tradeHubError}
@@ -789,12 +760,9 @@ export function HubRouter({
     onLoadTradeAttempts={loadTradeAttempts}
     onRefreshDirection={onRefreshDirection}
     leagueUpdating={leagueUpdating}
-    buyLowPlayerIds={buyLowPlayerIds}
     ignoredOwnerIds={ignoredOwnerIds}
     toggleIgnoredOwner={toggleIgnoredOwner}
     nflState={nflState}
-    playerStats={playerStats}
-    crossLeagueExposure={shares}
     fcTrendData={fcTrendData}
     leagueOverviewData={leagueOverviewData}
     allTradeAttempts={allTradeAttempts}

@@ -58,10 +58,14 @@
 //     offers like one first-round pick for two: the acceptance model was
 //     fitted on offers the user thought worth sending, and says little
 //     about ones nobody would send
-//   • a team not pushing for this season would get, as its best piece, a
-//     starter unlikely to still be one in the season it is built for
+//   • a team not pushing for this season would get a starter unlikely to
+//     still be one in the season it is built for (any piece, since stage 25)
 //   • a piece too small next to its side's best piece to be more than padding,
 //     or a whole trade too small to be more than a waiver-wire swap
+//   • what the offer log says of this owner (stage 25, ./offerMemory.ts): a
+//     piece he said he won't sell, a piece of the user's he said he doesn't
+//     want, and, after a no over the price, anything for the same pieces
+//     that isn't a better offer
 // ============================================================
 
 import {
@@ -69,10 +73,10 @@ import {
   type AcceptFacts, type AcceptModel, type AcceptPiece, type AcceptRead, type AcceptSide,
 } from "../acceptance/acceptanceModel";
 import type { DirectionPick } from "../direction/pickSlots";
-import type { EngineAsset, TradeInput, TradeRead, ValueEngine } from "../valueEngine/engine";
+import { TARGET_START_CHANCE, type EngineAsset, type SideRead, type TradeInput, type TradeRead, type ValueEngine } from "../valueEngine/engine";
 import generatorJson from "./models/generator.json";
 import {
-  gainContext, otherProfile, ownProfile, sideGain, FLOOR_SHARE, RESALE_SHARE, type GainContext, type GainRead, type TimeProfile,
+  gainContext, otherProfile, ownProfile, sideGain, stanceValue, FLOOR_SHARE, RESALE_SHARE, type GainContext, type GainRead, type TimeProfile,
 } from "./tradeGain";
 
 export interface GeneratorModel {
@@ -102,8 +106,10 @@ export interface GeneratorModel {
   /** The trade has to be worth at least this share of the bigger package to HIS team, read the way owners in his
    *  spot trade. */
   theirFloorShare: number;
-  /** A team not pushing for this season never gets, as its best piece, a starter unlikely to still be one in the
-   *  season it is built for (the user's standing rule; off when other owners' trades are read). */
+  /** A team not pushing for this season never gets a starter unlikely to still be one in the season it is built
+   *  for, as the best piece or as any other (the user's standing rule: a team that isn't contending never acquires
+   *  an aging veteran; off when other owners' trades are read). Stage 24 checked the best piece only, and the
+   *  first live board of stage 25 handed a rebuilding team a 28-year-old running back as the second piece. */
   lateVetRule: boolean;
   /** Offers read in full per owner, and how many of them may ask for the same pieces. */
   perPartner: number;
@@ -137,12 +143,19 @@ export interface BoardInput {
   owner: (rosterId: number) => BoardOwner;
   /** A first- or second-year player: the model's value never pulls him under the market's. */
   young?: (id: string) => boolean;
-  /** The user's stance on a piece as a price multiplier (1 = none). */
+  /** The user's stance on a piece as a price multiplier (1 = none). It counts on the user's side only: a piece got
+   *  is worth that much more or less to him, a piece given costs him that much more or less (tradeGain.ts
+   *  stanceValue). */
   shift?: (asset: EngineAsset) => number;
   /** The user's pieces that are never offered, by key (pieceKey). */
   keep?: ReadonlySet<string>;
-  /** His pieces that are not asked for now (a decline still on its timer, a player the user avoids). */
+  /** His pieces that are not asked for now (he said he won't sell: a decline still on its timer). */
   avoid?: (partnerRosterId: number, key: string) => boolean;
+  /** The user's pieces that are not offered to this owner now (he said he doesn't want them). */
+  avoidGive?: (partnerRosterId: number, key: string) => boolean;
+  /** The package (at the even exponent) this owner already turned down for exactly these pieces of his, when he said
+   *  the price was the reason: only a better offer for them is shown (PRICED_STEP over it). Null = none. */
+  priced?: (partnerRosterId: number, askKeys: readonly string[]) => number | null;
   /** Offers already out or lately sent (tradeFingerprint). */
   skip?: ReadonlySet<string>;
   /** Only these owners. */
@@ -198,7 +211,10 @@ export interface BoardTrade {
 }
 
 export type RejectReason =
-  | "lowball" | "userBehind" | "chance" | "gain" | "theirGain" | "senseless" | "lateVet" | "longShot" | "skipped" | "unread" | "small";
+  | "lowball" | "userBehind" | "chance" | "gain" | "theirGain" | "senseless" | "lateVet" | "longShot" | "skipped" | "unread" | "small" | "priced";
+
+/** After a decline over the price, the next offer for the same pieces has to be worth this much more to him. */
+export const PRICED_STEP = 0.05;
 
 export interface TradeBoard {
   /** The board, best first, at most `limit`. */
@@ -309,6 +325,13 @@ function dropCostOf(engine: ValueEngine, rosterId: number, gives: readonly strin
   return values.slice(0, over).reduce((s, v) => s + v, 0);
 }
 
+/** A starter today with under TARGET_START_CHANCE of still being one in the season the team is built for. */
+export function isLateVet(engine: ValueEngine, asset: EngineAsset, direction: SideRead["direction"]): boolean {
+  if (asset.kind !== "player" || !direction || !(direction.targetYear > engine.season) || (asset.tier ?? 0) < 1) return false;
+  const chance = engine.startChanceIn(asset.id, direction.targetYear);
+  return chance != null && chance < TARGET_START_CHANCE;
+}
+
 // ── The resale floor, and each piece by itself ───────────────
 
 type PieceMove = { players: string[]; picks: DirectionPick[] };
@@ -361,9 +384,17 @@ export function startTradeBoard(input: BoardInput): BoardRun {
   const model = input.model ?? GENERATOR_MODEL;
   const acceptModel = input.acceptModel ?? ACCEPT_MODEL;
   const { engine, myRosterId } = input;
-  const ctx: GainContext = gainContext(engine, { young: input.young, shift: input.shift });
+  const ctx: GainContext = gainContext(engine, { young: input.young });
   const me = engine.team(myRosterId);
   const myProfile = input.profile ?? ownProfile(me?.direction ?? null);
+  // The user's stance on a side's pieces, as value (0 with none set).
+  const stances = new Map<Side, number>();
+  const stanceOf = (side: Side): number => {
+    if (!input.shift) return 0;
+    let hit = stances.get(side);
+    if (hit == null) { hit = stanceValue(side.pieces.map((p) => p.asset), ctx, input.shift); stances.set(side, hit); }
+    return hit;
+  };
   const pushing = me?.direction?.lane === "push";
   const k = engine.k;
   const base = acceptModel.base.rate;
@@ -410,9 +441,19 @@ export function startTradeBoard(input: BoardInput): BoardRun {
   const runPartner = (partnerId: number): void => {
     const him = engine.team(partnerId);
     if (!me || !him || giveSides.length === 0) return;
+    // What this owner said he doesn't want is not offered to him again while the timer runs.
+    const unwanted = input.avoidGive ? new Set(mine.filter((p) => input.avoidGive!(partnerId, p.key)).map((p) => p.key)) : null;
+    const offerSides = unwanted && unwanted.size > 0 ? giveSides.filter((side) => !side.keys.some((key) => unwanted.has(key))) : giveSides;
+    if (offerSides.length === 0) return;
     stats.partners++;
     const hisProfile: TimeProfile = otherProfile(him.direction);
-    const his = piecesOf(partnerId).filter((p) => !input.avoid?.(partnerId, p.key));
+    const lateRule = model.lateVetRule && !pushing;
+    const his = piecesOf(partnerId).filter((p) => {
+      if (input.avoid?.(partnerId, p.key)) return false;
+      // A team that isn't pushing never asks for an aging starter, as the main piece or beside one.
+      if (lateRule && isLateVet(engine, p.asset, me.direction)) return false;
+      return true;
+    });
     const askSides = sidesOf(his, 2, model.pairPool.ask, 0, k, acceptModel.k, model.padShare, input.mustGet ?? []);
     if (askSides.length === 0) return;
     const owner = input.owner(partnerId);
@@ -424,7 +465,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
       return pieceWorth(engine, ctx, myRosterId, partnerId, myProfile, hisProfile, { players: move.players, picks: move.picks }, fromMe, model.floorShare);
     };
     const worth = new Map<string, { a: number; b: number }>();
-    for (const p of new Set(giveSides.flatMap((side) => side.pieces))) worth.set(p.key, single(p, true));
+    for (const p of new Set(offerSides.flatMap((side) => side.pieces))) worth.set(p.key, single(p, true));
     for (const p of his) worth.set(p.key, single(p, false));
     // A side added up from its pieces, one at a time: what moving it is worth to each team.
     const sums = new Map<Side, { a: number; b: number }>();
@@ -442,7 +483,8 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     const found: Candidate[] = [];
     for (const ask of askSides) {
       const asked = sumOf(ask);
-      for (const give of giveSides) {
+      const turnedDown = input.priced?.(partnerId, ask.keys) ?? null;
+      for (const give of offerSides) {
         const given = sumOf(give);
         stats.considered++;
         const big = Math.max(give.even, ask.even);
@@ -454,8 +496,9 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         if (userEdge < -loose) { out("userBehind"); continue; }
         const chance = chanceOf(featuresFromSides(give.accept, ask.accept, owner.deals, owner.capableQbs), acceptModel);
         if (chance < minChance) { out("chance"); continue; }
+        if (turnedDown != null && give.even < turnedDown * (1 + PRICED_STEP)) { out("priced"); continue; }
         const resale = RESALE_SHARE * (ask.even - give.even);
-        const gain = asked.a + given.a + resale;
+        const gain = asked.a + given.a + resale + stanceOf(ask) - stanceOf(give);
         if (gain < Math.max(model.minGain, model.minGainShare * big) * 0.5) { out("gain"); continue; }
         // The one-piece-at-a-time numbers are rough for his side too: only a clear loss for him is cut here.
         if (asked.b + given.b - resale < (model.theirFloorShare - FIRST_PASS_SLACK) * big) { out("theirGain"); continue; }
@@ -490,6 +533,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
       const gain = sideGain(read.a, myProfile, ctx, {
         fit: fit.a,
         dropCost: dropCostOf(engine, myRosterId, tradeIn.a.players, tradeIn.b.players, input.openSpots?.(myRosterId)),
+        stance: stanceOf(c.ask) - stanceOf(c.give),
       });
       const theirs = sideGain(read.b, hisProfile, ctx, {
         fit: fit.b,
@@ -569,21 +613,24 @@ export function buildTradeBoard(input: BoardInput): TradeBoard {
  * One offer read the generator's way, whoever built it (the Calculator, a received offer, a real trade in the
  * offline check): the chance, what it is worth to both teams, and which of the board's cuts it would trip.
  */
-export function readOffer(input: Pick<BoardInput, "engine" | "owner" | "young" | "shift" | "openSpots" | "profile" | "model" | "acceptModel">, trade: TradeInput): {
+export function readOffer(input: Pick<BoardInput, "engine" | "owner" | "young" | "shift" | "openSpots" | "profile" | "model" | "acceptModel" | "priced">, trade: TradeInput): {
   read: TradeRead; chance: number; gain: GainRead; theirs: GainRead; score: number; trips: RejectReason[];
 } | null {
   const model = input.model ?? GENERATOR_MODEL, acceptModel = input.acceptModel ?? ACCEPT_MODEL;
   const { engine } = input;
   const read = engine.readTrade(trade);
   if (!read) return null;
-  const ctx = gainContext(engine, { young: input.young, shift: input.shift });
+  const ctx = gainContext(engine, { young: input.young });
   const me = engine.team(trade.a.rosterId), him = engine.team(trade.b.rosterId);
   const myProfile = input.profile ?? ownProfile(me?.direction ?? null), hisProfile = otherProfile(him?.direction ?? null);
   const pieces = (assets: readonly EngineAsset[]): AcceptPiece[] => assets.map((a) => ({ value: a.market, pick: a.kind === "pick", position: a.kind === "player" ? a.pos : null }));
   const owner = input.owner(trade.b.rosterId);
   const chance = chanceOf(featuresFromSides(acceptSide(pieces(read.a.gives), acceptModel.k), acceptSide(pieces(read.b.gives), acceptModel.k), owner.deals, owner.capableQbs), acceptModel);
   const fit = tradeFit(engine, ctx, trade, myProfile, hisProfile, model.floorShare);
-  const gain = sideGain(read.a, myProfile, ctx, { fit: fit.a, dropCost: dropCostOf(engine, trade.a.rosterId, trade.a.players, trade.b.players, input.openSpots?.(trade.a.rosterId)) });
+  const gain = sideGain(read.a, myProfile, ctx, {
+    fit: fit.a, dropCost: dropCostOf(engine, trade.a.rosterId, trade.a.players, trade.b.players, input.openSpots?.(trade.a.rosterId)),
+    stance: stanceValue(read.a.gets, ctx, input.shift) - stanceValue(read.a.gives, ctx, input.shift),
+  });
   const theirs = sideGain(read.b, hisProfile, ctx, { fit: fit.b, dropCost: dropCostOf(engine, trade.b.rosterId, trade.b.players, trade.a.players, input.openSpots?.(trade.b.rosterId)) });
   const big = Math.max(read.a.market.gives, read.a.market.gets);
   const pushing = me?.direction?.lane === "push";
@@ -597,6 +644,8 @@ export function readOffer(input: Pick<BoardInput, "engine" | "owner" | "young" |
   if (big < model.minPackage) trips.push("small");
   if (theirs.total < model.theirFloorShare * big) trips.push("theirGain");
   if (read.b.senseless) trips.push("senseless");
-  if (model.lateVetRule && !pushing && read.a.flags.some((f) => f.code === "mainLate")) trips.push("lateVet");
+  if (model.lateVetRule && !pushing && (read.a.flags.some((f) => f.code === "mainLate") || read.a.gets.some((a) => isLateVet(engine, a, me?.direction ?? null)))) trips.push("lateVet");
+  const turnedDown = input.priced?.(trade.b.rosterId, read.b.gives.map(pieceKey)) ?? null;
+  if (turnedDown != null && read.a.market.gives < turnedDown * (1 + PRICED_STEP)) trips.push("priced");
   return { read, chance, gain, theirs, score: Math.pow(chance, model.chancePower) * gain.total, trips };
 }

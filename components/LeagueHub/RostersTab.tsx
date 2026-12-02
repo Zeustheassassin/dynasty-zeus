@@ -13,14 +13,15 @@ import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { useValues } from "../../lib/ValuesContext";
 import { useMyRoster } from "../../lib/RosterContext";
-import { MY_DISPOSITIONS, pickDispositionKey } from "../../lib/helpers/dispositions";
-import { DispositionPicker } from "../shared/DispositionPicker";
+import { pickDispositionKey } from "../../lib/helpers/dispositions";
+import { activeStance, MY_STANCES, type PlayerStances, type Stance } from "../../lib/helpers/generator/stances";
+import { StancePicker } from "../shared/StancePicker";
 import { ContractChips } from "../contracts/ContractSituation";
 import { ShareLinkButton } from "../shared/ShareLinkButton";
 import { DirectionBadge } from "../shared/DirectionCard";
 import { directionShort } from "../../lib/helpers/direction/teamDirection";
 import { buildConsensusOrder, reconcilePersonalOrdering } from "../../lib/helpers/personalRankings";
-import type { SleeperLeague, SleeperUser, SleeperTradedPick, SleeperPlayer, AssetDisposition, LeagueAssetDispositions } from "../../lib/types";
+import type { SleeperLeague, SleeperUser, SleeperTradedPick, SleeperPlayer } from "../../lib/types";
 
 const ROLE_PRIORITY: Record<string, number> = { starter: 0, bench: 1, taxi: 2 };
 const ROLE_LABEL: Record<string, string> = { starter: "Starter", bench: "Bench", taxi: "Taxi" };
@@ -37,8 +38,11 @@ interface RostersTabProps {
   personalOrdering?: string[];
   setSelectedLeague: (league: SleeperLeague | null) => void;
   loadRoster: (league: SleeperLeague) => void;
-  leaguePlayerTags: LeagueAssetDispositions;
-  onSetAssetDisposition: (leagueId: string, assetId: string, disposition: AssetDisposition | null) => void;
+  /** The user's stance on players, every league (lib/helpers/generator/stances.ts). Left out on a read-only view. */
+  playerStances?: PlayerStances;
+  onSetPlayerStance?: (playerId: string, stance: Stance | null) => void;
+  /** Players on this league's Roster Crunch list: they have to be cut or traded before next season. */
+  dangerIds?: readonly string[];
 }
 
 function RostersTab({
@@ -51,19 +55,15 @@ function RostersTab({
   personalOrdering = [],
   setSelectedLeague,
   loadRoster,
-  leaguePlayerTags,
-  onSetAssetDisposition,
+  playerStances,
+  onSetPlayerStance,
+  dangerIds,
 }: RostersTabProps) {
   const players = usePlayers();
   const { selectedLeague, users } = useLeague();
   const { myRoster: roster } = useMyRoster();
   const { selectedLeagueDirection, selectedLeagueDirectionAdjusted, leagueAdjustedFcValues } = useValues();
   const dir = selectedLeagueDirectionAdjusted ?? selectedLeagueDirection ?? null;
-  const leagueTags = leaguePlayerTags[selectedLeague?.league_id ?? ""] ?? {};
-  const setDisposition = (assetId: string, disposition: AssetDisposition | null) => {
-    if (!selectedLeague) return;
-    onSetAssetDisposition(selectedLeague.league_id, assetId, disposition);
-  };
 
   // League-adjusted value where available (matches what actually drives sort/rank
   // everywhere else in this component, e.g. personalRankByPlayerId below) — falling
@@ -283,11 +283,19 @@ function RostersTab({
                               {ROLE_LABEL[p.role] ?? ""}
                               <ContractChips sleeperId={p.player_id} compact />
                             </span>
-                            <DispositionPicker
-                              value={leagueTags[p.player_id]}
-                              options={MY_DISPOSITIONS}
-                              onChange={(next) => setDisposition(p.player_id, next)}
-                            />
+                            <span className="flex shrink-0 items-center gap-1">
+                              {dangerIds?.includes(p.player_id) && (
+                                <span title="On this league's Roster Crunch list: has to be cut or traded before next season" className="rounded border border-red-800 px-1 py-0.5 text-[9px] font-semibold text-red-300">Danger</span>
+                              )}
+                              {onSetPlayerStance && (
+                                <StancePicker
+                                  entry={activeStance(playerStances, p.player_id)}
+                                  options={MY_STANCES}
+                                  onChange={(stance) => onSetPlayerStance(p.player_id, stance)}
+                                  playerName={p.full_name}
+                                />
+                              )}
+                            </span>
                           </div>
                         </div>
                       ))
@@ -319,13 +327,6 @@ function RostersTab({
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-slate-200 font-medium whitespace-nowrap">{label}</span>
                                 <span className="text-[10px] text-slate-500 truncate">via {ownerName}</span>
-                              </div>
-                              <div className="mt-0.5 flex justify-end">
-                                <DispositionPicker
-                                  value={leagueTags[assetId]}
-                                  options={MY_DISPOSITIONS}
-                                  onChange={(next) => setDisposition(assetId, next)}
-                                />
                               </div>
                             </div>
                           );

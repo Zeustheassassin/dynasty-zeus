@@ -10,7 +10,7 @@ import { oneIn, ACCEPT_MODEL } from "../../lib/helpers/acceptance/acceptanceMode
 import type { AcceptanceResult } from "../../hooks/useAcceptance";
 
 const pct = (x: number): string => (x < 0.095 ? `${(x * 100).toFixed(1).replace(/\.0$/, "")}%` : `${Math.round(x * 100)}%`);
-const times = (x: number): string => `×${x >= 10 ? x.toFixed(0) : x.toFixed(x >= 2 ? 1 : 2).replace(/0$/, "")}`;
+const times = (x: number): string => `×${x >= 10 ? x.toFixed(0) : x.toFixed(x >= 2 ? 1 : 2).replace(/\.?0+$/, "")}`;
 
 /** Next to a typical offer: clearly better, clearly worse, or about the same. */
 function standing(chance: number, base: number): { text: string; tone: string } {

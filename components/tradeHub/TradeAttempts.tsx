@@ -3,29 +3,14 @@ import React, { useState } from "react";
 import { getStoredPickValue } from "../../lib/helpers";
 import type {
   TradeAttempt, TradeAttemptStatus, TradeAttemptAsset, TradeAttemptPick,
-  SleeperRoster, SleeperPlayer, SleeperUser, AugmentedPick, NeverAcceptCounterDetails,
+  SleeperRoster, SleeperPlayer, SleeperUser, AugmentedPick,
 } from "../../lib/types";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { useValues } from "../../lib/ValuesContext";
 import { Card } from "../ui/Card";
 import ErrorBanner from "../ErrorBanner";
-
-// Parses a PREDICTED_DECLINE row's counter_details JSON (written by TradeCard.tsx's
-// "Never Accept" panel). Falls back to treating the raw string as the reason if it isn't
-// valid JSON — defensive only, since this feature is the sole writer of these rows.
-function parseNeverAcceptDetails(raw: string | null): { reason: string; tags: NeverAcceptCounterDetails["tags"] | null } | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as NeverAcceptCounterDetails;
-    if (parsed && typeof parsed === "object" && "tags" in parsed) {
-      return { reason: parsed.reason ?? "", tags: parsed.tags ?? null };
-    }
-    return { reason: raw, tags: null };
-  } catch {
-    return { reason: raw, tags: null };
-  }
-}
+import DeclineReasonTaps from "./DeclineReasonTaps";
 
 interface CounterDraft {
   givePlayers: TradeAttemptAsset[];
@@ -99,7 +84,7 @@ function TradeAttempts({
       <Card>
         <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Attempted Trades</div>
         <div className="mt-1 text-sm text-slate-200">
-          Track trades you&apos;ve offered in <strong className="text-slate-100">{selectedLeague.name}</strong>. Mark outcomes to suppress duplicate suggestions and build owner profiles.
+          Track trades you&apos;ve offered in <strong className="text-slate-100">{selectedLeague.name}</strong>. Mark the answers: the Finder leaves an offer that is out alone, and a tap on why he said no keeps the next board from asking again.
         </div>
         <div className="mt-3">
           <input
@@ -129,7 +114,7 @@ function TradeAttempts({
       )}
 
       {!loadingTradeAttempts && !tradeAttemptsError && tradeAttemptsLeagueId === selectedLeague.league_id && leagueAttempts.length === 0 && (
-        <p className="text-sm text-slate-400">No attempted trades recorded for {selectedLeague.name} yet. Use &quot;Mark Attempted&quot; on any trade card in the Finder or Calculator.</p>
+        <p className="text-sm text-slate-400">No attempted trades recorded for {selectedLeague.name} yet. Tap &quot;I sent this&quot; on a Finder card or in the Calculator.</p>
       )}
 
       {!loadingTradeAttempts && leagueAttempts.map((attempt) => {
@@ -142,7 +127,7 @@ function TradeAttempts({
             <div className="flex flex-wrap items-center gap-2 mb-3">
               <span className="text-sm font-semibold text-blue-300">{attempt.partner_name}</span>
               <span className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-400 uppercase">
-                {attempt.source === "TRADE_LOG" ? "Trade Log" : attempt.source}
+                {attempt.source === "TRADE_LOG" ? "Trade Log" : attempt.source === "PREDICTED_DECLINE" ? "Old Never Accept" : attempt.source}
               </span>
               {attempt.initiated_by === "THEM" ? (
                 <span className="rounded-full border border-indigo-700 bg-indigo-950/30 px-2 py-0.5 text-[10px] font-semibold text-indigo-300">
@@ -172,36 +157,10 @@ function TradeAttempts({
               </div>
             </div>
 
-            {/* Never Accept reason + structured tags (PREDICTED_DECLINE rows only) */}
-            {attempt.source === "PREDICTED_DECLINE" && attempt.counter_details && (() => {
-              const parsed = parseNeverAcceptDetails(attempt.counter_details);
-              if (!parsed) return null;
-              const { reason, tags } = parsed;
-              const tagChips: string[] = [];
-              if (tags) {
-                tagChips.push(tags.scope === "any_opponent" ? "Any opponent" : "This opponent");
-                tags.wontGivePositions.forEach((p) => tagChips.push(`Won't give ${p}`));
-                tags.wontTakePositions.forEach((p) => tagChips.push(`Won't take ${p}`));
-                if (tags.wontGivePicks) tagChips.push("Won't give picks");
-                if (tags.wontTakePicks) tagChips.push("Won't take picks");
-                if (tags.valueConcentrationFlagged) tagChips.push("Value mismatch");
-              }
-              if (!reason && tagChips.length === 0) return null;
-              return (
-                <div className="mb-3 rounded-lg border border-red-900/50 bg-red-950/10 px-3 py-2 space-y-1.5">
-                  {reason && <p className="text-xs text-slate-300">{reason}</p>}
-                  {tagChips.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {tagChips.map((t) => (
-                        <span key={t} className="rounded-full border border-red-800 bg-red-950/30 px-2 py-0.5 text-[9px] font-semibold text-red-300">
-                          {t}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
+            {/* Why he said no: a tap per piece, read by the Finder's next board */}
+            {attempt.status === "DECLINED" && attempt.initiated_by === "ME" && attempt.source !== "PREDICTED_DECLINE" && (
+              <DeclineReasonTaps attempt={attempt} onSave={(encoded) => onUpdateAttemptStatus(attempt.id, "DECLINED", encoded)} />
+            )}
 
             {/* Trade columns */}
             <div className="grid grid-cols-2 gap-3 mb-3">

@@ -6,7 +6,7 @@ import { acceptChance, acceptFeatures, acceptSide, chanceOf, featuresFromSides, 
 import { appLeagueDirections, type AppDirectionInput } from "@/lib/helpers/direction/appDirections";
 import { applyLaneOverride, type TeamDirection } from "@/lib/helpers/direction/teamDirection";
 import {
-  buildTradeBoard, pieceKey, readOffer, startTradeBoard, tradeFingerprint, tradeFit, tradeLook, GENERATOR_MODEL,
+  buildTradeBoard, isLateVet, pieceKey, readOffer, startTradeBoard, tradeFingerprint, tradeFit, tradeLook, GENERATOR_MODEL,
   type BoardInput, type GeneratorModel,
 } from "@/lib/helpers/generator/tradeBoard";
 import {
@@ -367,5 +367,89 @@ describe("any offer read the generator's way", () => {
     expect(pieceKey(a)).not.toBe(pieceKey(twin));
     expect(tradeLook(2, [a], [])).toBe(tradeLook(2, [twin], []));
     expect(tradeFingerprint(2, ["b", "a"], ["d", "c"])).toBe(tradeFingerprint(2, ["a", "b"], ["c", "d"]));
+  });
+});
+
+// Stage 25: what the screen hands the generator from the offer log and from the user's stances on players.
+describe("the offer log's memory and the user's stances", () => {
+  const { engine, L } = build();
+  const base = buildTradeBoard(boardInput(engine, L, 3));
+  const first = base.trades[0];
+
+  it("doesn't offer an owner a piece he said he doesn't want, and still offers it to the others", () => {
+    const unwanted = pieceKey(first.give[0]);
+    const board = buildTradeBoard(boardInput(engine, L, 3, { avoidGive: (partner, key) => partner === first.partnerRosterId && key === unwanted }));
+    expect(board.trades.some((t) => t.partnerRosterId === first.partnerRosterId && t.give.some((a) => pieceKey(a) === unwanted))).toBe(false);
+    const everyone = buildTradeBoard(boardInput(engine, L, 3, { avoidGive: (_partner, key) => key === unwanted }));
+    expect(everyone.trades.some((t) => t.give.some((a) => pieceKey(a) === unwanted))).toBe(false);
+    expect(base.trades.some((t) => t.give.some((a) => pieceKey(a) === unwanted))).toBe(true);
+  });
+
+  it("after a no over the price, only comes back for the same pieces with a better offer", () => {
+    const askKeys = first.get.map(pieceKey).sort();
+    const sameAsk = (t: { partnerRosterId: number; get: typeof first.get }) =>
+      t.partnerRosterId === first.partnerRosterId && t.get.map(pieceKey).sort().join(",") === askKeys.join(",");
+    const turnedDown = first.read.a.market.gives;
+    const board = buildTradeBoard(boardInput(engine, L, 3, {
+      priced: (partner, keys) => (partner === first.partnerRosterId && [...keys].sort().join(",") === askKeys.join(",") ? turnedDown : null),
+    }));
+    expect(board.trades.some((t) => t.key === first.key)).toBe(false);
+    for (const t of board.trades.filter(sameAsk)) expect(t.read.a.market.gives).toBeGreaterThanOrEqual(turnedDown * 1.05 - 1e-6);
+    expect(board.stats.rejected.priced ?? 0).toBeGreaterThan(0);
+    // The why-not read names it too.
+    const input = { engine, owner: () => ({ deals: 0, capableQbs: 2 }), model: LOOSE, priced: () => turnedDown };
+    expect(readOffer(input, first.input)!.trips).toContain("priced");
+    expect(readOffer({ ...input, priced: () => null }, first.input)!.trips).not.toContain("priced");
+  });
+
+  it("counts a stance on the user's side only: a piece he wants is worth more to get, one he keeps costs more to give", () => {
+    const wanted = first.get.find((a) => a.kind === "player") ?? null;
+    const kept = first.give.find((a) => a.kind === "player") ?? null;
+    const input = { engine, owner: () => ({ deals: 0, capableQbs: 2 }), model: LOOSE };
+    const plain = readOffer(input, first.input)!;
+    expect(plain.gain.stance).toBe(0);
+    if (wanted && wanted.kind === "player") {
+      const read = readOffer({ ...input, shift: (a) => (a.kind === "player" && a.id === wanted.id ? 1.25 : 1) }, first.input)!;
+      expect(read.gain.stance).toBeGreaterThan(0);
+      expect(read.gain.total).toBeCloseTo(plain.gain.total + read.gain.stance, 6);
+      // The other owner's side never sees it.
+      expect(read.theirs.total).toBeCloseTo(plain.theirs.total, 6);
+      expect(read.theirs.stance).toBe(0);
+    }
+    if (kept && kept.kind === "player") {
+      const read = readOffer({ ...input, shift: (a) => (a.kind === "player" && a.id === kept.id ? 1.4 : 1) }, first.input)!;
+      expect(read.gain.stance).toBeLessThan(0);
+      expect(read.gain.total).toBeLessThan(plain.gain.total);
+      // On the board: with a real bar on the gain, fewer offers give the kept player.
+      const strict = { ...LOOSE, minGain: 150, minGainShare: 0.03 };
+      const gives = (b: ReturnType<typeof buildTradeBoard>) => [...b.trades, ...b.pool].filter((t) => t.give.some((a) => a.kind === "player" && a.id === kept.id)).length;
+      const before = buildTradeBoard(boardInput(engine, L, 3, { model: strict }));
+      const after = buildTradeBoard(boardInput(engine, L, 3, { model: strict, shift: (a) => (a.kind === "player" && a.id === kept.id ? 3 : 1) }));
+      expect(gives(after)).toBeLessThanOrEqual(gives(before));
+      for (const t of after.trades) expect(t.theirs.stance).toBe(0);
+    }
+  });
+});
+
+describe("the aging-veteran rule, any piece (stage 25)", () => {
+  it("never asks a team that isn't pushing for a starter unlikely to still be one in the season it is built for", () => {
+    const { engine, L } = build();
+    const me = engine.team(5)!;
+    expect(me.direction?.lane).not.toBe("push");
+    // The rule reads the engine's own chance of still starting; with no model lines (the stand-in) nobody has a
+    // tier, so a stand-in engine can't trip it: the check is that the rule's own test and the board agree.
+    const late = (id: string) => isLateVet(engine, engine.player(id)!, me.direction);
+    const strict = buildTradeBoard(boardInput(engine, L, 5, { model: { ...LOOSE, lateVetRule: true, limit: 999, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 } } }));
+    for (const t of [...strict.trades, ...strict.pool]) for (const a of t.get) if (a.kind === "player") expect(late(a.id)).toBe(false);
+    // A pick, a team with no direction, and a team built for the season in play are never read as late.
+    expect(isLateVet(engine, engine.pick(L.picks[0]), me.direction)).toBe(false);
+    expect(isLateVet(engine, engine.player("QB1a")!, null)).toBe(false);
+    expect(isLateVet(engine, engine.player("QB1a")!, { ...me.direction!, targetYear: engine.season })).toBe(false);
+    // A starter today with a low chance of starting in the target season is.
+    const aging = { ...engine.player("QB1a")!, tier: 1 as const };
+    const fake = { ...engine, startChanceIn: () => 0.13 } as typeof engine;
+    expect(isLateVet(fake, aging, { ...me.direction!, targetYear: engine.season + 2 })).toBe(true);
+    expect(isLateVet({ ...engine, startChanceIn: () => 0.6 } as typeof engine, aging, { ...me.direction!, targetYear: engine.season + 2 })).toBe(false);
+    expect(isLateVet(fake, { ...aging, tier: 0 as const }, { ...me.direction!, targetYear: engine.season + 2 })).toBe(false);
   });
 });
