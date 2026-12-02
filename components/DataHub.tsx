@@ -1,32 +1,22 @@
 "use client";
 import Tabs from "./ui/Tabs";
-import React, { useState } from "react";
-import type {
-  SleeperLeague, SleeperUser, ProjectionRow, LeagueMateStatEntry, HistoricalSnapshot,
-} from "../lib/types";
-import type { ShareEntry, ExposureData } from "./DataHub/dataHubTypes";
-import RankingsTab from "./DataHub/RankingsTab";
-import ValueTrendsTab from "./DataHub/ValueTrendsTab";
+import React from "react";
+import type { ShareEntry } from "./DataHub/dataHubTypes";
+import type { DataHubTab } from "../app/hooks/useHubRouting";
 import ModelMarketTab from "./DataHub/ModelMarketTab";
-import ProjectionsTab from "./DataHub/ProjectionsTab";
-import StatProjectionsTab from "./DataHub/StatProjectionsTab";
-import LeaguematesTab from "./DataHub/LeaguematesTab";
-import DepthChartsTab from "./DataHub/DepthChartsTab";
 import ContractsTab from "./DataHub/ContractsTab";
 import MySharesTab from "./DataHub/MySharesTab";
 import RosterOwnershipTab from "./DataHub/RosterOwnershipTab";
-import CompareTab from "./DataHub/CompareTab";
 import ErrorBanner from "./ErrorBanner";
 
-// ── Local types ─────────────────────────────────────────────────────────────
-// BUY_LOW is no longer a top-level tab — it's a view inside VALUE_TRENDS now
-// (same treatment MARKET_PULSE already got), to cut down top-level sub-tabs.
-type DataHubTabId = "RANKINGS" | "MODEL_MARKET" | "VALUE_TRENDS" | "PROJECTIONS" | "STAT_PROJECTIONS" | "LEAGUEMATES" | "DEPTH_CHARTS" | "CONTRACTS" | "MY_SHARES" | "ROSTER_CHECK" | "COMPARE";
+// The site revamp's R3 (2026-12-02) retired Rankings, Value Trends (its trade suggestions and Save snapshot; the
+// daily value history keeps collecting), Projections, Stat Detail (with its Export CSV), Depth Charts, League Mates
+// and Compare. R10 rebuilds the four left as the Players screen.
 
 interface DataHubProps {
   // Navigation
-  dataHubTab: DataHubTabId;
-  setDataHubTab: (tab: DataHubTabId) => void;
+  dataHubTab: DataHubTab;
+  setDataHubTab: (tab: DataHubTab) => void;
 
   shares: Record<string, ShareEntry>;
   totalLeagues: number;
@@ -38,41 +28,9 @@ interface DataHubProps {
   sharePosition: string;
   setSharePosition: (pos: string) => void;
 
-  // Dynasty/Redraft rankings
-  loadingCalcValues: boolean;
   calcValuesError: string | null;
-  setPlayerProfileId: (id: string | null) => void;
-  loadingRedraft: boolean;
+  openPlayer: (id: string) => void;
   redraftError: string | null;
-
-  // Projections tab
-  projectionData: ProjectionRow[];
-  setProjectionData: React.Dispatch<React.SetStateAction<ProjectionRow[]>>;
-  projectionPosFilter: string;
-  setProjectionPosFilter: (pos: string) => void;
-  projectionWeek: number;
-  setProjectionWeek: (week: number) => void;
-  setProjectionLoaded: (loaded: boolean) => void;
-  loadProjections: (week: number | "season", extraSources?: string[]) => void;
-  projectionSeasonYear: number | null;
-  projectionSourceStatus: Record<string, boolean>;
-  loadingProjections: boolean;
-  projectionUsesSeasonFallback: boolean;
-  enabledExtraSources: string[];
-  toggleExtraSource: (id: string) => void;
-
-  // League mate stats tab
-  leagues: SleeperLeague[];
-  user: SleeperUser | null;
-  // League mate exposure drill-down
-  loadUserExposure: (userId: string) => void;
-  selectedUserId: string | null;
-  externalShares: ExposureData | null;
-  loadingShares: boolean;
-
-  // Value trends
-  historicalSnapshot: HistoricalSnapshot | null;
-  onSaveSnapshot: () => Promise<void>;
 
   // Model vs Market: 0 outside the regular season
   currentNflWeek: number;
@@ -83,24 +41,9 @@ function DataHub({
   dataHubTab, setDataHubTab,
   shares, totalLeagues,
   loadingAllLeagueData, shareSearch, setShareSearch, sharePosition, setSharePosition,
-  loadingCalcValues, calcValuesError,
-  setPlayerProfileId,
-  loadingRedraft, redraftError,
-  projectionData, setProjectionData, projectionPosFilter, setProjectionPosFilter,
-  projectionWeek, setProjectionWeek, setProjectionLoaded, loadProjections,
-  projectionSeasonYear, projectionSourceStatus, loadingProjections, projectionUsesSeasonFallback,
-  enabledExtraSources, toggleExtraSource,
-  leagues, user,
-  loadUserExposure, selectedUserId, externalShares, loadingShares,
-  historicalSnapshot, onSaveSnapshot,
+  calcValuesError, openPlayer, redraftError,
   currentNflWeek,
 }: DataHubProps) {
-  const [dynastyRankPos, setDynastyRankPos] = useState("ALL");
-  const [leagueMateStats, setLeagueMateStats] = useState<LeagueMateStatEntry[]>([]);
-  const [leagueMateStatsLoaded, setLeagueMateStatsLoaded] = useState(false);
-  const [loadingLeagueMateStats, setLoadingLeagueMateStats] = useState(false);
-  const [leagueMateSearch, setLeagueMateSearch] = useState("");
-  const [leagueMateSort, setLeagueMateSort] = useState<"name" | "total" | "bestball" | "shared">("total");
   return (
     <>
       {/* Sub-tabs: the one tab style (site revamp R2) */}
@@ -110,10 +53,8 @@ function DataHub({
         active={dataHubTab}
         onSelect={setDataHubTab}
         tabs={([
-          ["MY_SHARES", "My Shares"], ["ROSTER_CHECK", "Roster Check"], ["RANKINGS", "Rankings"],
-          ["MODEL_MARKET", "Model vs Market"], ["VALUE_TRENDS", "Value Trends"], ["PROJECTIONS", "Projections"],
-          ["STAT_PROJECTIONS", "Stat Detail"], ["DEPTH_CHARTS", "Depth Charts"], ["CONTRACTS", "Contracts"],
-          ["LEAGUEMATES", "League Mates"], ["COMPARE", "Compare"],
+          ["MY_SHARES", "My Shares"], ["ROSTER_CHECK", "Roster Check"],
+          ["MODEL_MARKET", "Model vs Market"], ["CONTRACTS", "Contracts"],
         ] as const).map(([id, label]) => ({ id, label }))}
       />
 
@@ -124,84 +65,11 @@ function DataHub({
         </div>
       )}
 
-      {dataHubTab === "RANKINGS" && (
-        <RankingsTab
-          dynastyRankPos={dynastyRankPos}
-          setDynastyRankPos={setDynastyRankPos}
-          loadingCalcValues={loadingCalcValues}
-          loadingRedraft={loadingRedraft}
-          setPlayerProfileId={setPlayerProfileId}
-          shares={shares}
-          historicalSnapshot={historicalSnapshot}
-        />
-      )}
-
-      {dataHubTab === "VALUE_TRENDS" && (
-        <ValueTrendsTab
-          historicalSnapshot={historicalSnapshot}
-          onSaveSnapshot={onSaveSnapshot}
-          shares={shares}
-          user={user}
-        />
-      )}
-
       {dataHubTab === "MODEL_MARKET" && (
-        <ModelMarketTab shares={shares} totalLeagues={totalLeagues} currentNflWeek={currentNflWeek} setPlayerProfileId={setPlayerProfileId} />
+        <ModelMarketTab shares={shares} totalLeagues={totalLeagues} currentNflWeek={currentNflWeek} openPlayer={openPlayer} />
       )}
 
-      {dataHubTab === "PROJECTIONS" && (
-        <ProjectionsTab
-          projectionData={projectionData}
-          setProjectionData={setProjectionData}
-          projectionPosFilter={projectionPosFilter}
-          setProjectionPosFilter={setProjectionPosFilter}
-          projectionWeek={projectionWeek}
-          setProjectionWeek={setProjectionWeek}
-          setProjectionLoaded={setProjectionLoaded}
-          loadProjections={loadProjections}
-          projectionSeasonYear={projectionSeasonYear}
-          projectionSourceStatus={projectionSourceStatus}
-          loadingProjections={loadingProjections}
-          projectionUsesSeasonFallback={projectionUsesSeasonFallback}
-          enabledExtraSources={enabledExtraSources}
-          toggleExtraSource={toggleExtraSource}
-          user={user}
-        />
-      )}
-
-      {dataHubTab === "STAT_PROJECTIONS" && (
-        <StatProjectionsTab
-          projectionData={projectionData}
-          projectionSeasonYear={projectionSeasonYear}
-          projectionWeek={projectionWeek}
-          loadingProjections={loadingProjections}
-        />
-      )}
-
-      {dataHubTab === "LEAGUEMATES" && (
-        <LeaguematesTab
-          leagueMateStats={leagueMateStats}
-          setLeagueMateStats={setLeagueMateStats}
-          leagueMateStatsLoaded={leagueMateStatsLoaded}
-          setLeagueMateStatsLoaded={setLeagueMateStatsLoaded}
-          loadingLeagueMateStats={loadingLeagueMateStats}
-          setLoadingLeagueMateStats={setLoadingLeagueMateStats}
-          leagueMateSearch={leagueMateSearch}
-          setLeagueMateSearch={setLeagueMateSearch}
-          leagueMateSort={leagueMateSort}
-          setLeagueMateSort={setLeagueMateSort}
-          loadUserExposure={loadUserExposure}
-          selectedUserId={selectedUserId}
-          externalShares={externalShares}
-          loadingShares={loadingShares}
-          leagues={leagues}
-          user={user}
-        />
-      )}
-
-      {dataHubTab === "DEPTH_CHARTS" && <DepthChartsTab />}
-
-      {dataHubTab === "CONTRACTS" && <ContractsTab shares={shares} setPlayerProfileId={setPlayerProfileId} />}
+      {dataHubTab === "CONTRACTS" && <ContractsTab shares={shares} openPlayer={openPlayer} />}
 
       {dataHubTab === "MY_SHARES" && <MySharesTab shares={shares} totalLeagues={totalLeagues} />}
 
@@ -215,8 +83,6 @@ function DataHub({
           setPosition={setSharePosition}
         />
       )}
-
-      {dataHubTab === "COMPARE" && <CompareTab setPlayerProfileId={setPlayerProfileId} />}
     </>
   );
 }

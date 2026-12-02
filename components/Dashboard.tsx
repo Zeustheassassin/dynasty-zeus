@@ -30,7 +30,6 @@ type DashboardProps = {
   onOpenCrossLeaguePlayers: () => void;
   onOpenAllTrades: () => void;
   onOpenInjuryReport: () => void;
-  onOpenValueTrends: () => void;
 };
 
 // Phase J — Dashboard rebuild (A7 cross-league team summary + R7 value
@@ -60,7 +59,6 @@ export default function Dashboard({
   onOpenCrossLeaguePlayers,
   onOpenAllTrades,
   onOpenInjuryReport,
-  onOpenValueTrends,
 }: DashboardProps) {
   const isConnected = !!username;
 
@@ -100,7 +98,7 @@ export default function Dashboard({
           />
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <ValueMoversPanel historicalSnapshot={historicalSnapshot} onViewAll={onOpenValueTrends} />
+            <ValueMoversPanel historicalSnapshot={historicalSnapshot} />
             <RecentAlertsPanel
               alerts={actionableDashboardAlerts.length > 0 ? actionableDashboardAlerts : visibleDashboardAlerts}
               onDismiss={onDismissAlert}

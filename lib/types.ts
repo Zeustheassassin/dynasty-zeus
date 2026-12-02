@@ -349,9 +349,11 @@ export interface FcTrendEntry {
   tradeFrequency: number; // fraction of trades this player appears in
 }
 
-// ── Alert / watchlist shapes ─────────────────────────────────
+// ── Alert shapes ─────────────────────────────────────────────
 
-/** "model": a jump in the projection model's weekly line (stage 17 of the prediction-model plan). */
+/** "model": a jump in the projection model's weekly line (stage 17 of the prediction-model plan). "watchlist" is the
+ *  name the alerts table stores the free-agent alert (a top-250 player dropped) under, and the source of rows saved
+ *  while the watchlist existed (retired in the site revamp's R3, 2026-12-02). */
 export type AlertsCenterCategory = "market" | "status" | "league" | "watchlist" | "model";
 export type AlertsCenterSource = "internal" | "watchlist" | "external";
 export type AlertsCenterSeverity = "high" | "medium" | "low";
@@ -373,15 +375,6 @@ export interface AlertsCenterItem {
   dismissed?: boolean;
 }
 
-export interface WatchlistEntry {
-  player_id: string;
-  label: string;
-  threshold_up: number;
-  threshold_down: number;
-  league_id?: string | null;
-  created_at?: string;
-  updated_at?: string;
-}
 
 // ── Roster direction / analysis shapes ──────────────────────
 
@@ -500,11 +493,9 @@ export type LeagueHubTab =
   | "OPP_ROSTERS"
   | "STANDINGS"
   | "STARTERS"
-  | "ROSTER_TOOLS"
-  | "NOTES"
+  /** User Scout only since the site revamp's R3 (2026-12-02): the League hub's own tab retired (L-13). */
   | "POWER_RANKINGS"
-  | "ACTIVITY"
-  | "RECAP";
+  | "ACTIVITY";
 
 // ── Simulator shapes ─────────────────────────────────────────
 
@@ -802,16 +793,6 @@ export interface TeamGameState {
   opponent?: string;
   /** This team currently has the ball. */
   hasPossession?: boolean;
-}
-
-// ── Data hub ─────────────────────────────────────────────────
-
-export interface LeagueMateStatEntry {
-  userId: string;
-  displayName: string;
-  totalLeagues: number;
-  bestBallLeagues: number;
-  sharedLeagues: number;
 }
 
 // ── Trade hub ────────────────────────────────────────────────

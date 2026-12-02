@@ -181,7 +181,7 @@ describe("loadRoster", () => {
     await waitFor(() => expect(result.current.mainLayoutProps.user?.user_id).toBe(ME));
     await act(async () => { await result.current.mainLayoutProps.loadRoster(LEAGUE); });
 
-    expect(result.current.hubRouterProps.users).toMatchObject({ [ME]: "Me", u2: "Rival", 1: "Me", 2: "Rival" });
+    expect(result.current.providerProps.users).toMatchObject({ [ME]: "Me", u2: "Rival", 1: "Me", 2: "Rival" });
     expect(api.impl.getUserById).not.toHaveBeenCalled();
   });
 

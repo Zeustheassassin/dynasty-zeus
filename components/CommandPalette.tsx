@@ -4,14 +4,13 @@ import type { SleeperPlayer, LeagueHubTab, SleeperLeague } from "../lib/types";
 import { HUBS, type MainTab } from "../lib/hubs";
 import { LEAGUE_HUB_GROUPS } from "../lib/leagueHubGroups";
 import { useModalBehavior } from "../lib/hooks/useModalBehavior";
-import type { TodoView } from "../app/hooks/useHubRouting";
+import type { DataHubTab, TodoView } from "../app/hooks/useHubRouting";
 import type { LeagueStepTarget } from "../app/hooks/useLeagueStepper";
 
-// Local copies of the sub-tab unions — every other hub/tab consumer (HubRouter,
-// DataHub, DraftHub, useHubRouting) keeps its own copy rather than a shared type.
-// TodoView is the exception: useHubRouting exports it and the To-Do hub imports it too.
+// Local copies of the sub-tab unions — the other hub/tab consumers (HubRouter, DraftHub,
+// useHubRouting) keep their own copy rather than a shared type. TodoView and DataHubTab are
+// the exceptions: useHubRouting exports them.
 type TradeHubSection = "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS";
-type DataHubTab = "RANKINGS" | "MODEL_MARKET" | "VALUE_TRENDS" | "PROJECTIONS" | "STAT_PROJECTIONS" | "LEAGUEMATES" | "DEPTH_CHARTS" | "CONTRACTS" | "MY_SHARES" | "COMPARE";
 type DraftHubSection = "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS";
 
 export interface CommandPaletteProps {
@@ -21,7 +20,7 @@ export interface CommandPaletteProps {
   setLeagueHubTab: (t: LeagueHubTab) => void;
   setDataHubTab: (t: DataHubTab) => void;
   setDraftHubSection: (s: DraftHubSection) => void;
-  setPlayerProfileId: (id: string | null) => void;
+  openPlayer: (id: string) => void;
   setTodoView: (view: TodoView) => void;
   /** League names for the stepping entries. */
   leagues: SleeperLeague[];
@@ -40,16 +39,10 @@ const TRADE_HUB_LABELS: Record<TradeHubSection, string> = {
   OWNERS: "Owners",
 };
 const DATA_HUB_LABELS: Record<DataHubTab, string> = {
-  RANKINGS: "Rankings",
-  MODEL_MARKET: "Model vs Market (buy / sell)",
-  VALUE_TRENDS: "Value Trends",
-  PROJECTIONS: "Projections",
-  STAT_PROJECTIONS: "Stat Detail",
-  LEAGUEMATES: "League Mates",
-  DEPTH_CHARTS: "Depth Charts",
-  CONTRACTS: "NFL Contracts",
   MY_SHARES: "My Shares",
-  COMPARE: "Compare Players",
+  ROSTER_CHECK: "Roster Check",
+  MODEL_MARKET: "Model vs Market (buy / sell)",
+  CONTRACTS: "NFL Contracts",
 };
 const TODO_VIEW_LABELS: Record<TodoView, string> = {
   BY_LEAGUE: "By league",
@@ -128,7 +121,7 @@ interface ResultItem {
 }
 
 export function CommandPalette(props: CommandPaletteProps) {
-  const { players, setPlayerProfileId, leagues, stepLeague, peekLeagueStep, onClose } = props;
+  const { players, openPlayer, leagues, stepLeague, peekLeagueStep, onClose } = props;
   useModalBehavior(onClose);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -192,9 +185,9 @@ export function CommandPalette(props: CommandPaletteProps) {
     ...playerMatches.map((p) => ({
       key: `player:${p.player_id}`,
       label: `${p.full_name}${p.team ? ` — ${p.team}` : ""}${p.position ? ` (${p.position})` : ""}`,
-      run: () => setPlayerProfileId(p.player_id),
+      run: () => openPlayer(p.player_id),
     })),
-  ], [stepMatches, navMatches, playerMatches, props, setPlayerProfileId]);
+  ], [stepMatches, navMatches, playerMatches, props, openPlayer]);
 
   useEffect(() => {
     listRef.current?.children[selectedIndex]?.scrollIntoView({ block: "nearest" });

@@ -33,7 +33,7 @@ import Tabs from "./ui/Tabs";
 // Data: hooks/useProjectionsHub.ts (migrations 111–113, written by the
 // projection-snapshots and projection-model crons).
 // ============================================================
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { DEFAULT_SCORING } from "../lib/helpers/scoring";
 import type { SleeperLeague, SleeperPlayer } from "../lib/types";
@@ -72,7 +72,10 @@ interface ProjectionsHubProps {
   leagues: SleeperLeague[];
   allLeagueData: DashboardLeagueEntry[];
   players: Record<string, SleeperPlayer>;
-  onOpenPlayer: (id: string) => void;
+  /** A player's name tapped elsewhere in the app opens his page here (useAppState's openPlayer; site revamp R3). */
+  pageRequest?: { id: string } | null;
+  /** Told once a request is open, so coming back to the hub later doesn't reopen it. */
+  onPageRequestTaken?: () => void;
   /** Stage 12: the lineup tools' projections (the same toggle as the Lineup Coach and Gameday). */
   lineupProjections?: LineupProjections;
 }
@@ -80,7 +83,7 @@ interface ProjectionsHubProps {
 const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "–");
 const KIND_LABEL: Record<string, string> = { routine: "morning save", pre_kickoff: "pre-kickoff save", retro: "retro" };
 
-export default function ProjectionsHub({ leagues, allLeagueData, players, onOpenPlayer, lineupProjections }: ProjectionsHubProps) {
+export default function ProjectionsHub({ leagues, allLeagueData, players, pageRequest = null, onPageRequestTaken, lineupProjections }: ProjectionsHubProps) {
   const season = useMemo(() => hubSeason(), []);
   const names = useMemo(() => new Map(Object.entries(players).map(([id, p]) => [id, p.full_name || `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim()])), [players]);
   const { index, indexError, week, setWeek, weekData, loadingWeek, weekError, loadReasons, reload } = useProjectionsHub(season, names);
@@ -94,7 +97,17 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
   const nextSeason = useNextSeason(season, opened.has("NEXT"));
   const [scoringId, setScoringId] = useState("default");
   const [showOut, setShowOut] = useState(false);
-  const [pageFor, setPageFor] = useState<string | null>(null);
+  const [pageFor, setPageFor] = useState<string | null>(pageRequest?.id ?? null);
+  // A request that arrives while the hub is open (search, say) opens that page too.
+  const [takenRequest, setTakenRequest] = useState(pageRequest);
+  if (pageRequest && pageRequest !== takenRequest) {
+    setTakenRequest(pageRequest);
+    setTab("PLAYERS");
+    setPageFor(pageRequest.id);
+  }
+  useEffect(() => { if (pageRequest) onPageRequestTaken?.(); }, [pageRequest, onPageRequestTaken]);
+  // Every name in the hub opens the player's page (the old profile panel retired in the site revamp's R3).
+  const openPage = useCallback((id: string) => { setTab("PLAYERS"); setPageFor(id); }, []);
   const [rulesOpen, setRulesOpen] = useState(false);
   const playerCalls = useProjectionCalls(season, week);
 
@@ -195,7 +208,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
           calls={pageGsis && weekData?.mode === "ahead" && pagePlayer ? {
             api: playerCalls, gsis: pageGsis, teammates: pageTeammates, latestSaveAt: run?.taken_at ?? null, roster: rosterOf(pagePlayer.team, pagePlayer.pos, pagePlayer.sleeperId),
           } : undefined}
-          onBack={() => setPageFor(null)} onOpenProfile={onOpenPlayer} />
+          onBack={() => setPageFor(null)} />
       )}
 
       {tab === "PLAYERS" && !pageFor && (
@@ -221,7 +234,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
           {loadingWeek && !weekData && <div className="h-64 rounded-2xl bg-slate-800/30 animate-pulse" />}
           {weekData && (
             <div className={loadingWeek ? "opacity-60 transition-opacity" : ""}>
-              <PlayersTable data={weekData} scoring={scoring} myPlayers={myPlayers} onOpenPlayer={onOpenPlayer} loadReasons={loadReasons} shadows={shadows}
+              <PlayersTable data={weekData} scoring={scoring} myPlayers={myPlayers} onOpenPlayer={openPage} loadReasons={loadReasons} shadows={shadows}
                 calls={callsCtx} onOpenPage={setPageFor} ranges={ranges} />
             </div>
           )}
@@ -241,9 +254,9 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
         </>
       )}
 
-      {tab === "ROS" && <RestOfSeasonPanel data={restOfSeason} scoring={scoring} scoringLabel={scoringLabel} myPlayers={myPlayers} onOpenPlayer={onOpenPlayer} />}
-      {tab === "NEXT" && <NextSeasonPanel data={nextSeason} season={season} scoring={scoring} scoringLabel={scoringLabel} myPlayers={myPlayers} onOpenPlayer={onOpenPlayer} />}
-      {tab === "RP" && <ReceptionPerceptionPanel season={season} players={players} onOpenPlayer={onOpenPlayer} />}
+      {tab === "ROS" && <RestOfSeasonPanel data={restOfSeason} scoring={scoring} scoringLabel={scoringLabel} myPlayers={myPlayers} onOpenPlayer={openPage} />}
+      {tab === "NEXT" && <NextSeasonPanel data={nextSeason} season={season} scoring={scoring} scoringLabel={scoringLabel} myPlayers={myPlayers} onOpenPlayer={openPage} />}
+      {tab === "RP" && <ReceptionPerceptionPanel season={season} players={players} onOpenPlayer={openPage} />}
       {tab === "ACCURACY" && index && <AccuracyPanel season={season} grades={index.grades} week={week} />}
       {tab === "CALLERS" && <PlayCallersPanel season={season} week={week} />}
       {rulesOpen && <ModelRulesDialog onClose={() => setRulesOpen(false)} />}

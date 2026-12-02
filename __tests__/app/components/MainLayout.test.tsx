@@ -44,7 +44,7 @@ function renderLayout(mainTab: MainTab, children: React.ReactNode = null, extra:
       setLeagueHubTab={vi.fn()}
       setDataHubTab={vi.fn()}
       setDraftHubSection={vi.fn()}
-      setPlayerProfileId={vi.fn()}
+      openPlayer={vi.fn()}
       setTodoView={vi.fn()}
       stepLeague={stepLeague}
       peekLeagueStep={() => null}

@@ -98,7 +98,7 @@ interface LeagueMatchupsTabProps {
   updatedAt: number | null;
   live: boolean;
 
-  setPlayerProfileId: (id: string | null) => void;
+  openPlayer: (id: string) => void;
 }
 
 function LeagueMatchupsTab({
@@ -112,7 +112,7 @@ function LeagueMatchupsTab({
   onRefreshSnapshot,
   updatedAt,
   live,
-  setPlayerProfileId,
+  openPlayer,
 }: LeagueMatchupsTabProps) {
   const { selectedLeague } = useLeague();
   // The top bar's refresh (site revamp R2).
@@ -145,7 +145,7 @@ function LeagueMatchupsTab({
     return (
       <div className={`min-w-0 ${side === "right" ? "text-right" : ""}`}>
         <button
-          onClick={() => setPlayerProfileId(row.player!.player_id)}
+          onClick={() => openPlayer(row.player!.player_id)}
           className="block w-full truncate text-sm font-medium text-white hover:text-blue-400 transition"
         >
           {row.player.full_name}
@@ -376,11 +376,11 @@ function LeagueMatchupsTab({
                         )}
                         <ReserveGroup
                           label="Bench" rows={team.benchRows} keyPrefix={`${team.rosterId}-bench`}
-                          emptyText="No bench players loaded." onSelectPlayer={setPlayerProfileId}
+                          emptyText="No bench players loaded." onSelectPlayer={openPlayer}
                         />
                         <ReserveGroup
                           label="Taxi" rows={team.taxiRows} keyPrefix={`${team.rosterId}-taxi`}
-                          emptyText="No taxi players loaded." onSelectPlayer={setPlayerProfileId}
+                          emptyText="No taxi players loaded." onSelectPlayer={openPlayer}
                         />
                       </div>
                     ))}

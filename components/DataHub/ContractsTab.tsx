@@ -63,10 +63,10 @@ const pill = (on: boolean) => `px-2.5 py-1 text-xs font-semibold rounded-lg tran
 
 interface Props {
   shares: Record<string, ShareEntry>;
-  setPlayerProfileId: (id: string | null) => void;
+  openPlayer: (id: string) => void;
 }
 
-function ContractsTab({ shares, setPlayerProfileId }: Props) {
+function ContractsTab({ shares, openPlayer }: Props) {
   const { situation, overrides, loading, error, setOverride, retry } = useContractSituation();
   // A cross-league list: FantasyCalc's raw values, which don't change with the selected league (league-adjusted
   // values are empty until a league is picked); the league's when raw ones aren't there (spy mode).
@@ -157,7 +157,7 @@ function ContractsTab({ shares, setPlayerProfileId }: Props) {
               {list.length === 0 ? (
                 <p className="px-3 py-2 text-xs text-slate-600">None with these filters.</p>
               ) : (
-                <PlayerTable rows={list} season={season} onProfile={setPlayerProfileId} onCall={setOverride} />
+                <PlayerTable rows={list} season={season} onProfile={openPlayer} onCall={setOverride} />
               )}
             </section>
           );
@@ -175,7 +175,7 @@ interface Row { p: PlayerSituation; value: number; mine: number; call: OverrideC
 function PlayerTable({ rows, season, onProfile, onCall }: {
   rows: readonly Row[];
   season: number;
-  onProfile: (id: string | null) => void;
+  onProfile: (id: string) => void;
   onCall: (otcId: number, call: OverrideCall | null) => void;
 }) {
   return (
@@ -201,7 +201,7 @@ function PlayerTable({ rows, season, onProfile, onCall }: {
               <tr key={p.otcId} className={mine ? "bg-blue-950/20" : ""}>
                 <td className="px-3 py-1.5 whitespace-nowrap">
                   {p.sleeperId
-                    ? <button onClick={() => onProfile(p.sleeperId)} className="font-medium text-white hover:text-blue-400 text-left">{p.name}</button>
+                    ? <button onClick={() => { if (p.sleeperId) onProfile(p.sleeperId); }} className="font-medium text-white hover:text-blue-400 text-left">{p.name}</button>
                     : <span className="font-medium text-slate-300">{p.name}</span>}
                   <span className="ml-1.5 text-[12px] text-slate-500">{p.pos}</span>
                 </td>

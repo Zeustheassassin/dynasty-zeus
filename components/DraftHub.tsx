@@ -83,7 +83,6 @@ interface DraftHubProps {
   draftPredictionView: DraftPredictionView;
 
   refreshDraftBoard: () => void;
-  loadDraftScout: (userId: string) => void;
   loadingDraftRefresh: boolean;
 
   leagues: SleeperLeague[];
@@ -109,7 +108,7 @@ function DraftHub({
   draftSettings, draftPicks, draftOrder, allPicks,
   boardRookies, myPickList,
   draftedPlayerIds, predictedDraftPicks, draftPoolRanks, topAvailableRookies, liveDraftOrderView, draftPredictionView,
-  refreshDraftBoard, loadDraftScout,
+  refreshDraftBoard,
   loadingDraftRefresh,
   leagues,
   nflState, onOpenScouting,
@@ -169,7 +168,6 @@ function DraftHub({
           orderView={liveDraftOrderView}
           predictionView={draftPredictionView}
           refreshDraftBoard={refreshDraftBoard}
-          loadDraftScout={loadDraftScout}
           loadingDraftRefresh={loadingDraftRefresh}
           dormant={isDraftBoardDormant(nflState)}
         />

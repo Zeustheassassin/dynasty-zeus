@@ -37,7 +37,6 @@ interface Props {
   shadows?: ShadowCallsApi;
   calls?: { api: ProjectionCallsApi; gsis: string; teammates: Teammate[]; latestSaveAt: string | null; roster?: Array<{ sleeperId: string; name: string }> };
   onBack: () => void;
-  onOpenProfile: (id: string) => void;
 }
 
 const fmt = (x: number | null | undefined, d = 1) => (x == null || !Number.isFinite(x) ? "–" : x.toFixed(d));
@@ -47,7 +46,7 @@ const MODEL_COLOR = CHART_CATEGORICAL[0];
 const CONSENSUS_COLOR = CHART_CATEGORICAL[1];
 const ACTUAL_COLOR = CHART_CHROME.textMuted;
 
-export default function PlayerPage({ season, sleeperId, directory, scoring, scoringLabel, weekData, range, loadReasons, shadows, calls, onBack, onOpenProfile }: Props) {
+export default function PlayerPage({ season, sleeperId, directory, scoring, scoringLabel, weekData, range, loadReasons, shadows, calls, onBack }: Props) {
   const current: HubPlayer | null = weekData?.players.find((p) => p.sleeperId === sleeperId) ?? null;
   const gsis = current?.gsis ?? calls?.gsis ?? null;
   const { data, error, loading } = usePlayerSeason(season, sleeperId, gsis);
@@ -74,7 +73,6 @@ export default function PlayerPage({ season, sleeperId, directory, scoring, scor
         {pos && <span className={`text-[12px] font-bold px-1.5 py-0.5 rounded ${POS_BADGE[pos] ?? ""}`}>{pos}</span>}
         <h3 className="text-base font-semibold text-white">{name}</h3>
         <span className="text-xs text-slate-400">{current?.team ?? directory.team ?? "FA"}</span>
-        <button onClick={() => onOpenProfile(sleeperId)} className="text-xs text-slate-400 hover:text-white underline">Sleeper profile</button>
         <span className="text-xs text-slate-500 ml-auto">Points: {scoringLabel}</span>
       </div>
 

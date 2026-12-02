@@ -124,7 +124,6 @@ describe("useProjections — weekly-data-first fallback", () => {
       await result.current.loadProjections(1);
     });
 
-    expect(result.current.projectionUsesSeasonFallback).toBe(false);
     expect(result.current.projectionData).toHaveLength(1);
     expect(result.current.projectionData[0].fpts).toBeCloseTo(10, 1); // 100 rush_yd * 0.1
   });
@@ -154,7 +153,6 @@ describe("useProjections — weekly-data-first fallback", () => {
       await result.current.loadProjections(1);
     });
 
-    expect(result.current.projectionUsesSeasonFallback).toBe(true);
     expect(result.current.projectionData).toHaveLength(1);
     expect(result.current.projectionData[0].fpts).toBeCloseTo(10, 1); // 1700 * 0.1 / 17
   });
@@ -194,8 +192,6 @@ describe("useProjections — weekly-data-first fallback", () => {
       await result.current.loadProjections(1, ["fantasypros"]);
     });
 
-    expect(result.current.projectionSourceStatus.fantasypros).toBeUndefined();
-    expect(result.current.projectionUsesSeasonFallback).toBe(true);
     expect(result.current.projectionData).toHaveLength(1);
     expect(result.current.projectionData[0].fpts).toBeCloseTo(10, 1); // season÷17, not FantasyPros' 999
   });

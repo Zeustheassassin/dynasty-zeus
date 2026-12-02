@@ -4,7 +4,6 @@ import type { User as SupabaseUser } from "@supabase/auth-js";
 import { supabase } from "../../lib/supabaseclient";
 import { logger } from "../../lib/logger";
 import { getLocalStorageItem, setLocalStorageItem } from "@/lib/hooks/useLocalStorage";
-import { useDebouncedKeyedEffect } from "@/lib/hooks/useDebouncedKeyedEffect";
 import { addDays, DIRECTION_LANE_DAYS, TRADE_DISCARD_DAYS } from "@/lib/helpers/dispositions";
 import { lineupWeekKey } from "@/lib/helpers/lineupAvailability";
 import { STANCE_KIND_PREFIX, STANCE_LEAGUE, stanceKind, stanceUntil, type PlayerStances, type Stance } from "@/lib/helpers/generator/stances";
@@ -16,14 +15,9 @@ import type {
 
 const log = logger("app/hooks/usePlayerAnnotations");
 
+// League notes, player notes and the player profile panel retired with the site revamp's R3 (2026-12-02); their
+// tables (league_notes, player_notes) are left for R18's drops.
 export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
-  const [leagueNotes, setLeagueNotes] = useState<Record<string, string>>(
-    () => getLocalStorageItem<Record<string, string> | null>("leagueNotes", null) ?? {}
-  );
-  const [playerProfileId, setPlayerProfileId] = useState<string | null>(null);
-  const [playerNotes, setPlayerNotes] = useState<Record<string, string>>(() =>
-    getLocalStorageItem<Record<string, string>>("playerNotes_v1", {})
-  );
   const [ignoredOwnerIds, setIgnoredOwnerIds] = useState<string[]>(() =>
     getLocalStorageItem<string[]>("ignoredOwnerIds", [])
   );
@@ -51,10 +45,6 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
   const supabaseUserRef = useRef<SupabaseUser | null>(null);
   useEffect(() => { supabaseUserRef.current = supabaseUser; }, [supabaseUser]);
 
-  // Debounces the Supabase write for text fields that save on every keystroke
-  // (league notes, player notes) so only the latest value per key is ever sent.
-  const scheduleWrite = useDebouncedKeyedEffect();
-
   const toggleIgnoredOwner = useCallback((ownerId: string) => {
     setIgnoredOwnerIds(prev => {
       const next = prev.includes(ownerId) ? prev.filter(id => id !== ownerId) : [...prev, ownerId];
@@ -62,47 +52,6 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
       return next;
     });
   }, []);
-
-  const saveLeagueNote = useCallback((leagueId: string, text: string) => {
-    setLeagueNotes(prev => {
-      const updated = { ...prev, [leagueId]: text };
-      setLocalStorageItem("leagueNotes", updated);
-      return updated;
-    });
-    const sbUser = supabaseUserRef.current;
-    if (sbUser) {
-      // Debounced by (user, league) so rapid typing collapses to one write of
-      // the final text instead of one upsert per keystroke racing on the network.
-      scheduleWrite(`league_notes:${sbUser.id}:${leagueId}`, () => {
-        supabase.from("league_notes").upsert(
-          { user_id: sbUser.id, league_id: leagueId, content: text, updated_at: new Date().toISOString() },
-          { onConflict: "user_id,league_id" }
-        ).then(({ error }) => {
-          if (error) log.error("league_notes upsert failed", { err: error.message });
-        });
-      });
-    }
-  }, [scheduleWrite]);
-
-  const savePlayerNote = useCallback((playerId: string, note: string) => {
-    setPlayerNotes((prev) => {
-      const updated = { ...prev, [playerId]: note };
-      setLocalStorageItem("playerNotes_v1", updated);
-      return updated;
-    });
-    const sbUser = supabaseUserRef.current;
-    if (sbUser) {
-      // Debounced by (user, player) — same rationale as saveLeagueNote above.
-      scheduleWrite(`player_notes:${sbUser.id}:${playerId}`, () => {
-        supabase.from("player_notes").upsert(
-          { user_id: sbUser.id, player_id: playerId, note, updated_at: new Date().toISOString() },
-          { onConflict: "user_id,player_id" }
-        ).then(({ error }) => {
-          if (error) log.error("player_notes upsert failed", { err: error.message });
-        });
-      });
-    }
-  }, [scheduleWrite]);
 
   // Write path for a league-keyed finder_temp_blocks kind: updates the local-state map (+ its localStorage
   // mirror) and fires the matching Supabase upsert/delete. expiresAt === null clears the block entirely.
@@ -238,12 +187,6 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
   }, []);
 
   return {
-    leagueNotes,
-    setLeagueNotes,
-    playerProfileId,
-    setPlayerProfileId,
-    playerNotes,
-    setPlayerNotes,
     ignoredOwnerIds,
     toggleIgnoredOwner,
     discardedTrades,
@@ -258,7 +201,5 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
     lineupAvailabilityOverrides,
     setLineupAvailabilityOverrides,
     setLineupAvailabilityOverride,
-    saveLeagueNote,
-    savePlayerNote,
   };
 }

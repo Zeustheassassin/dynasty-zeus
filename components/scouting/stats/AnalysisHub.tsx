@@ -79,7 +79,7 @@ export default function AnalysisHub({
   const contextExtras = useMemo(() => contextExtrasFor(prospects, games, gradingData.context), [prospects, games, gradingData.context]);
 
   // Trigger lazy fetch when a non-WR tab is activated. The fetch lives on
-  // ScoutingHub now so its results are shared with GamesLog. Idempotent —
+  // ScoutingHub (one fetch per parent reload). Idempotent —
   // calling for a position whose plays already loaded is a no-op.
   useEffect(() => {
     if (posTab === "RB" || posTab === "QB" || posTab === "TE") {

@@ -1,10 +1,9 @@
 "use client";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { supabase } from "../../lib/supabaseclient";
 import type { User as SupabaseUser } from "@supabase/auth-js";
 import { getLocalStorageItem, setLocalStorageItem } from "@/lib/hooks/useLocalStorage";
 
-export interface Note { id: string; user_id: string; title: string; body: string; updated_at: string; }
 export const LAST_LOGIN_EMAIL_KEY = "lastLoginEmail";
 
 /**
@@ -22,7 +21,6 @@ export function useAuthState() {
   const [supabaseUser, setSupabaseUser] = useState<SupabaseUser | null>(null);
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
-  const [, setNotes] = useState<Note[]>([]);
   const [supabaseError, setSupabaseError] = useState("");
   const [supabaseMessage, setSupabaseMessage] = useState("");
   const [loginLoading, setLoginLoading] = useState(false);
@@ -37,27 +35,14 @@ export function useAuthState() {
   useEffect(() => {
     supabase.auth.getUser().then(({ data }) => {
       setSupabaseUser((prev) => (sameAuthUser(prev, data.user) ? prev : data.user));
-      if (!data.user) setNotes([]);
     });
     const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
       // Use session directly — avoids a second async getUser() call that races with signOut state
       const next = session?.user ?? null;
       setSupabaseUser((prev) => (sameAuthUser(prev, next) ? prev : next));
-      if (!session?.user) setNotes([]);
     });
     return () => subscription?.subscription?.unsubscribe?.();
   }, []);
-
-  const loadNotes = useCallback(async () => {
-    if (!supabaseUser) { setNotes([]); return; }
-    const { data, error } = await supabase
-      .from("notes")
-      .select("*")
-      .eq("user_id", supabaseUser.id)
-      .order("updated_at", { ascending: false });
-    if (error) setSupabaseError(error.message);
-    else setNotes(data ?? []);
-  }, [supabaseUser]);
 
   // Invite-only: Supabase's public sign-up is off, so accounts are made by /api/signup, which checks
   // the owner's invite code server-side. The account comes back already confirmed (the project never
@@ -166,13 +151,11 @@ export function useAuthState() {
     setSupabaseUser,
     loginEmail, setLoginEmail,
     loginPassword, setLoginPassword,
-    setNotes,
     supabaseError, setSupabaseError,
     supabaseMessage, setSupabaseMessage,
     loginLoading, setLoginLoading,
     resetLoading, setResetLoading,
     showLoginPassword, setShowLoginPassword,
-    loadNotes,
     signUp, signIn, resetPassword,
   };
 }

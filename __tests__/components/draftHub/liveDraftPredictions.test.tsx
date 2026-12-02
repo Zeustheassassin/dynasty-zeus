@@ -48,7 +48,7 @@ function renderBoard(view?: DraftPredictionView) {
       predictedDraftPicks={PREDICTED} draftPoolRanks={{ byPlayerId: {}, byName: {} }} topAvailableRookies={[]}
       orderView={OVR_VIEW}
       predictionView={view}
-      refreshDraftBoard={vi.fn()} loadDraftScout={vi.fn()} loadingDraftRefresh={false}
+      refreshDraftBoard={vi.fn()} loadingDraftRefresh={false}
       dormant={false}
     />,
   );

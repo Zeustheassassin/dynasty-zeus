@@ -34,10 +34,6 @@ import RosterOverviewTab from "./LeagueHub/RosterOverviewTab";
 import RosterCrunchTab from "./LeagueHub/RosterCrunchTab";
 import OppRostersTab from "./LeagueHub/OppRostersTab";
 import StartersTab from "./LeagueHub/StartersTab";
-import RosterToolsTab from "./LeagueHub/RosterToolsTab";
-import NotesTab from "./LeagueHub/NotesTab";
-import RecapTab from "./LeagueHub/RecapTab";
-import PowerRankingsTab from "./LeagueHub/PowerRankingsTab";
 import ActivityTab from "./LeagueHub/ActivityTab";
 import LeagueStepperBar from "./LeagueHub/LeagueStepperBar";
 import ErrorBanner from "./ErrorBanner";
@@ -70,8 +66,7 @@ interface LeagueHubProps {
   loadingActivity: boolean;
   loadingLeagueWeeklyMatchups: boolean;
 
-  // Notes / activity
-  leagueNotes: Record<string, string>;
+  // Activity
   activityTransactions: AnnotatedTransaction[];
 
   // League overview
@@ -93,26 +88,20 @@ interface LeagueHubProps {
   // Computed
   selectedLeagueMateProfilesView: LeagueMateView[];
 
-  // Cross-hub shared state (stays in page.tsx)
-  ignoredOwnerIds: string[];
-  toggleIgnoredOwner: (ownerId: string) => void;
-
   // Projections / season state (used by Starters tab)
   nflState: SleeperNFLState | null;
   scheduleByTeam: Record<string, TeamGameState>;
 
   // Additional state
   freeAgents: SleeperPlayer[];
-  loadingCalcValues: boolean;
 
   // Functions
   loadRoster: (league: SleeperLeague) => void;
   loadLeagueOverview: () => Promise<void>;
   loadRedraftValues: () => void;
-  saveLeagueNote: (leagueId: string, text: string) => void;
   onSaveSim: (leagueId: string, rows: SimulationTeamRow[]) => void;
   handleRunAllSims: () => void;
-  setPlayerProfileId: (id: string | null) => void;
+  openPlayer: (id: string) => void;
 
   // The user's stance on players, every league (Want / Avoid / Selling / Keep): set on the roster tabs' rows and
   // on the Trade Finder's cards, read by the Finder's board.
@@ -136,7 +125,7 @@ function LeagueHub({
   picks, allPicks,
   committedSimsByLeague, leagueSimCache, simQueue, simProgress, simRunWait,
   loadingActivity, loadingLeagueWeeklyMatchups,
-  leagueNotes, activityTransactions,
+  activityTransactions,
   leagueOverviewData, loadingLeagueOverview, leagueOverviewLoaded, leagueOverviewError,
   leagueOverviewUpdatedAt, refreshRosterOverview, refreshingRosterOverview,
   leagueLineupStatus,
@@ -144,22 +133,17 @@ function LeagueHub({
   lineupProjections,
   lineupProjectionData,
   selectedLeagueMateProfilesView,
-  ignoredOwnerIds, toggleIgnoredOwner,
   nflState, scheduleByTeam,
-  freeAgents, loadingCalcValues,
+  freeAgents,
   loadRoster, loadLeagueOverview, loadRedraftValues,
-  saveLeagueNote, onSaveSim, handleRunAllSims,
-  setPlayerProfileId,
+  onSaveSim, handleRunAllSims,
+  openPlayer,
   playerStances, onSetPlayerStance, dangerIds,
   selectedLeagueId, stepSession, onStepLeague, onEndStepping, onBackToTodo,
 }: LeagueHubProps) {
   const {
     leagueSearch, setLeagueSearch,
     oppRosterOwnerId, setOppRosterOwnerId,
-    prSortKey, setPrSortKey,
-    prSortAsc, setPrSortAsc,
-    prPopup, setPrPopup,
-    prMode, setPrMode,
   } = useLeagueTabState();
 
   return (
@@ -281,7 +265,7 @@ function LeagueHub({
             refreshing={refreshingRosterOverview}
             loadRoster={loadRoster}
             setLeagueHubTab={setLeagueHubTab}
-            setPlayerProfileId={setPlayerProfileId}
+            openPlayer={openPlayer}
           />
         )}
 
@@ -303,13 +287,6 @@ function LeagueHub({
           />
         )}
 
-        {leagueHubTab === "RECAP" && (
-          <RecapTab
-            standings={standings}
-            activityTransactions={activityTransactions}
-          />
-        )}
-
         {leagueHubTab === "STARTERS" && (
           <StartersTab
             projectionData={lineupProjectionData}
@@ -320,44 +297,11 @@ function LeagueHub({
           />
         )}
 
-        {leagueHubTab === "ROSTER_TOOLS" && (
-          <RosterToolsTab allPicks={allPicks} />
-        )}
-
-        {leagueHubTab === "NOTES" && (
-          <NotesTab
-            leagues={leagues}
-            leagueNotes={leagueNotes}
-            saveLeagueNote={saveLeagueNote}
-            setSelectedLeague={setSelectedLeague}
-          />
-        )}
-
-        {leagueHubTab === "POWER_RANKINGS" && (
-          <PowerRankingsTab
-            nflState={nflState}
-            user={user}
-            allPicks={allPicks}
-            loadingCalcValues={loadingCalcValues}
-            prSortKey={prSortKey}
-            setPrSortKey={setPrSortKey}
-            prSortAsc={prSortAsc}
-            setPrSortAsc={setPrSortAsc}
-            prPopup={prPopup}
-            setPrPopup={setPrPopup}
-            prMode={prMode}
-            setPrMode={setPrMode}
-            ignoredOwnerIds={ignoredOwnerIds}
-            toggleIgnoredOwner={toggleIgnoredOwner}
-            setPlayerProfileId={setPlayerProfileId}
-          />
-        )}
-
         {leagueHubTab === "ACTIVITY" && (
           <ActivityTab
             activityTransactions={activityTransactions}
             loadingActivity={loadingActivity}
-            setPlayerProfileId={setPlayerProfileId}
+            openPlayer={openPlayer}
           />
         )}
       </>

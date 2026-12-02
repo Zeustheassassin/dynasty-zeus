@@ -16,7 +16,7 @@ afterEach(() => {
 const player = (p: Partial<SleeperPlayer>): SleeperPlayer =>
   ({ player_id: "p1", full_name: "Jordyn Tyson", position: "WR", team: "NO", status: "Inactive", bye_week: 0, ...p }) as SleeperPlayer;
 const entry = (p: SleeperPlayer): InjuryReportPlayer => ({
-  player: p, playerId: p.player_id, leagues: [], startingLeagues: [], irLeagues: [], irEligibleLeagues: [], isWatchlisted: true,
+  player: p, playerId: p.player_id, leagues: [], startingLeagues: [], irLeagues: [], irEligibleLeagues: [],
 });
 const renderExpanded = (p: SleeperPlayer) =>
   render(<InjuryTab injuryReportPlayers={[entry(p)]} currentNFLWeek={4} expandedInjuryId={p.player_id} setExpandedInjuryId={vi.fn()} />);

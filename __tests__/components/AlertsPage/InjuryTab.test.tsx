@@ -37,7 +37,6 @@ describe("InjuryTab — league membership compared by id, not name", () => {
       startingLeagues: [{ id: "leagueA", name: "Dynasty League" }],
       irLeagues: [],
       irEligibleLeagues: [],
-      isWatchlisted: false,
     };
 
     render(
@@ -75,7 +74,6 @@ describe("InjuryTab — league membership compared by id, not name", () => {
       ],
       irLeagues: [],
       irEligibleLeagues: [],
-      isWatchlisted: false,
     };
 
     render(
@@ -98,7 +96,6 @@ describe("InjuryTab — league membership compared by id, not name", () => {
       startingLeagues: [],
       irLeagues: [],
       irEligibleLeagues: [],
-      isWatchlisted: false,
     };
     const setExpandedInjuryId = vi.fn();
 
@@ -135,7 +132,6 @@ describe("InjuryTab — IR-eligibility badge and chip outline", () => {
         { id: "leagueA", name: "Deep Ball Dimes" },
         { id: "leagueB", name: "SF Dynasty 1" },
       ],
-      isWatchlisted: false,
     };
 
     render(
@@ -158,7 +154,6 @@ describe("InjuryTab — IR-eligibility badge and chip outline", () => {
       startingLeagues: [{ id: "leagueA", name: "League A" }],
       irLeagues: [],
       irEligibleLeagues: [],
-      isWatchlisted: false,
     };
 
     render(
@@ -187,7 +182,6 @@ describe("InjuryTab — IR-eligibility badge and chip outline", () => {
       ],
       irLeagues: [],
       irEligibleLeagues: [{ id: "leagueA", name: "Deep Ball Dimes" }],
-      isWatchlisted: false,
     };
 
     render(
@@ -212,7 +206,6 @@ describe("InjuryTab — See moves (To-Do hub)", () => {
     startingLeagues: [{ id: "leagueA", name: "Alpha" }],
     irLeagues: [],
     irEligibleLeagues: [],
-    isWatchlisted: false,
   };
   const renderTab = (todoPlayerIds: Set<string>, onSeeTodoMoves = vi.fn(), setExpandedInjuryId = vi.fn()) =>
     render(

@@ -268,7 +268,7 @@ export default function UserScoutHub({
                       setPrMode={tabState.setPrMode}
                       ignoredOwnerIds={[]}
                       toggleIgnoredOwner={() => {}}
-                      setPlayerProfileId={() => {}}
+                      openPlayer={() => {}}
                     />
                   )}
                   {leagueHubTab === "STANDINGS" && (

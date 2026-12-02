@@ -97,9 +97,7 @@ const PLAYERS = {
 } as unknown as Record<string, SleeperPlayer>;
 
 function renderHub() {
-  const onOpenPlayer = vi.fn();
-  render(<ProjectionsHub leagues={LEAGUES} allLeagueData={[{ leagueId: "L1", roster: { players: ["1"] } as never }]} players={PLAYERS} onOpenPlayer={onOpenPlayer} />);
-  return { onOpenPlayer };
+  render(<ProjectionsHub leagues={LEAGUES} allLeagueData={[{ leagueId: "L1", roster: { players: ["1"] } as never }]} players={PLAYERS} />);
 }
 
 describe("ProjectionsHub", () => {

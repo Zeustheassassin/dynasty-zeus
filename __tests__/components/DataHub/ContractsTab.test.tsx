@@ -40,7 +40,7 @@ const situation = {
 } as unknown as ContractSituationResponse;
 
 const shares = { s2: { count: 2, leagues: ["a", "b"], starters: [] } };
-const renderTab = () => render(<ContractsTab shares={shares} setPlayerProfileId={vi.fn()} />);
+const renderTab = () => render(<ContractsTab shares={shares} openPlayer={vi.fn()} />);
 afterEach(cleanup);
 
 beforeEach(() => {

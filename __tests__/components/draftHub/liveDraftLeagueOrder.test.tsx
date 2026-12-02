@@ -185,7 +185,7 @@ function renderBoard(view: LiveDraftOrderView, top: RookieBoardPlayer[], withDra
       boardRookies={top} myPickList={top} draftedPlayerIds={new Set()}
       predictedDraftPicks={{}} draftPoolRanks={{ byPlayerId: {}, byName: {} }} topAvailableRookies={top}
       orderView={view}
-      refreshDraftBoard={vi.fn()} loadDraftScout={vi.fn()} loadingDraftRefresh={false}
+      refreshDraftBoard={vi.fn()} loadingDraftRefresh={false}
       dormant={false}
     />,
   );

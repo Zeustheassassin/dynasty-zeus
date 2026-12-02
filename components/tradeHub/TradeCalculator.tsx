@@ -64,9 +64,7 @@ interface TradeCalculatorProps {
   onMarkAttempted: (attempt: Omit<TradeAttempt, "id" | "user_id" | "attempted_at" | "resolved_at">) => Promise<void>;
   sessionMarked: Set<string>;
   onSessionMark: (fingerprint: string) => void;
-  setPlayerProfileId: (id: string | null) => void;
-  loadUserExposure: (ownerId: string) => void;
-  loadUserTrades: (ownerId: string, bypass?: boolean) => void;
+  openPlayer: (id: string) => void;
   ignoredOwnerIds: string[];
   toggleIgnoredOwner: (ownerId: string) => void;
   /** FantasyCalc's trend rows: the engine's read flags a market spike the model hasn't followed. */
@@ -99,7 +97,7 @@ function TradeCalculator({
   calcShowAllPlayers, setCalcShowAllPlayers,
   loadingCalcValues, allPicks, user,
   onMarkAttempted, sessionMarked, onSessionMark,
-  setPlayerProfileId, loadUserExposure, loadUserTrades,
+  openPlayer,
   ignoredOwnerIds, toggleIgnoredOwner, fcTrendData, readAcceptance,
   attempts, discardedTrades, playerStances, ownerFacts, calcFrom, setCalcFrom,
   mgmt, counterNote, onClearCounterNote, asks,
@@ -274,7 +272,7 @@ function TradeCalculator({
         <span className="text-xs text-blue-300 font-mono">{value > 0 ? value.toLocaleString() : "—"}</span>
         {playerId && (
           <button
-            onClick={(e) => { e.stopPropagation(); setPlayerProfileId(playerId); }}
+            onClick={(e) => { e.stopPropagation(); openPlayer(playerId); }}
             className="text-slate-600 hover:text-blue-400 text-xs transition"
             title="View profile"
           >ⓘ</button>
@@ -323,20 +321,6 @@ function TradeCalculator({
 
           {opponentRoster && (
             <>
-              <button
-                onClick={() => loadUserExposure(opponentRoster.owner_id)}
-                className="bg-slate-800 border border-slate-700 hover:border-blue-500 text-white rounded-xl px-3 py-2 text-sm font-medium transition whitespace-nowrap"
-              >
-                Most Owned Players
-              </button>
-
-              <button
-                onClick={() => loadUserTrades(opponentRoster.owner_id)}
-                className="bg-slate-800 border border-slate-700 hover:border-blue-500 text-white rounded-xl px-3 py-2 text-sm font-medium transition whitespace-nowrap"
-              >
-                Recent Trades
-              </button>
-
               <button
                 onClick={() => toggleIgnoredOwner(opponentRoster.owner_id)}
                 className={`rounded-xl px-3 py-2 text-sm font-medium border transition whitespace-nowrap ${

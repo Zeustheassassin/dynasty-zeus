@@ -9,7 +9,6 @@ import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { useValues } from "../../lib/ValuesContext";
 import { buildTradeFingerprint } from "./shared";
-import { computePosTotals, computeLeagueRank } from "./calculatorUtils";
 import { OfferFromToggle } from "./OfferVerdict";
 import { AskedTap } from "./AskedTap";
 import type { ReceivedVerdict } from "../../lib/helpers/generator/offerLoop";
@@ -373,44 +372,6 @@ function CalculatorResult({
       </Card>
 
       {afterSummary}
-
-      {/* Position Health Panel */}
-      {(calcGive.length > 0 || calcReceive.length > 0) && (() => {
-        const allTeamsCalcPos = rosters.map((r) => computePosTotals(r.players || [], players, calcVal));
-        const preT = computePosTotals(myRoster?.players || [], players, calcVal);
-        const postT = { ...preT };
-        calcGive.forEach((id) => {
-          const p = players[id];
-          if (p && postT[p.position] !== undefined) postT[p.position] = Math.max(0, postT[p.position] - calcVal(id));
-        });
-        calcReceive.forEach((id) => {
-          const p = players[id];
-          if (p && postT[p.position] !== undefined) postT[p.position] = (postT[p.position] || 0) + calcVal(id);
-        });
-        const positions = ["QB", "RB", "WR", "TE"] as const;
-        return (
-          <Card className="mt-4">
-            <h3 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-3">Position Health</h3>
-            <div className="grid grid-cols-4 gap-2">
-              {positions.map((pos) => {
-                const preRank = computeLeagueRank(allTeamsCalcPos, pos, preT[pos], rosters.length);
-                const postRank = computeLeagueRank(allTeamsCalcPos, pos, postT[pos], rosters.length);
-                const delta = preRank - postRank;
-                const color = delta > 0 ? "text-emerald-400" : delta < 0 ? "text-red-400" : "text-slate-500";
-                return (
-                  <div key={pos} className="bg-slate-800 rounded-xl p-3 text-center">
-                    <div className="text-[12px] font-bold uppercase tracking-widest text-slate-500 mb-1">{pos}</div>
-                    <div className="text-sm font-bold text-white">#{postRank}</div>
-                    <div className={`text-[12px] mt-0.5 ${color}`}>
-                      {delta > 0 ? `▲${delta}` : delta < 0 ? `▼${Math.abs(delta)}` : "—"} from #{preRank}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </Card>
-        );
-      })()}
 
       {/* Simulator Preview */}
       {calcOpponentRosterId != null && hasPlayerMovement && (

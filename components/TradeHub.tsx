@@ -27,7 +27,6 @@ import { useAllLeagueBoards, type PlayerSearch } from "../hooks/useAllLeagueBoar
 import { offerAttempt, type AllLeagueOffer } from "../lib/helpers/generator/allLeagues";
 import AllLeaguesBoard from "./tradeHub/AllLeaguesBoard";
 import FinderReportCardPanel from "./tradeHub/FinderReportCardPanel";
-import type { MainTab } from "../lib/hubs";
 import { useLeagueDraftNight } from "../lib/DraftNightContext";
 import { pickIsUsed } from "../lib/helpers/draftNight/draftNight";
 
@@ -41,9 +40,6 @@ const NO_SIM_CACHE: Record<string, Record<number, CachedSimRow>> = {};
 interface TradeHubProps {
   tradeHubSection: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS";
   setTradeHubSection: (section: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS") => void;
-  // Cross-link to Data Hub's Value Trends tab, where Market Trends moved (Phase B4/R2)
-  setMainTab: (tab: MainTab) => void;
-  setDataHubTab: (tab: "RANKINGS" | "VALUE_TRENDS" | "PROJECTIONS" | "STAT_PROJECTIONS" | "LEAGUEMATES" | "DEPTH_CHARTS" | "CONTRACTS" | "MY_SHARES" | "COMPARE") => void;
   leagues: SleeperLeague[];
   user: SleeperUser | null;
   allPicks: AugmentedPick[];
@@ -56,8 +52,7 @@ interface TradeHubProps {
   /** The user's stance on players (Want / Avoid / Selling / Keep), every league. */
   playerStances: PlayerStances;
   onSetPlayerStance: (playerId: string, stance: Stance | null) => void;
-  setPlayerProfileId: (id: string | null) => void;
-  loadUserExposure: (ownerId: string) => void;
+  openPlayer: (id: string) => void;
   loadUserTrades: (ownerId: string, bypass?: boolean) => void;
   tradeHubData: AnnotatedTrade[] | null;
   loadingTradeHub: boolean;
@@ -92,12 +87,11 @@ interface TradeHubProps {
 
 function TradeHub({
   tradeHubSection, setTradeHubSection,
-  setMainTab, setDataHubTab,
   user, allPicks: leaguePicks,
   calcOpponentRosterId, setCalcOpponentRosterId,
   loadingCalcValues,
   discardedTrades, discardFinderTrade, playerStances, onSetPlayerStance,
-  setPlayerProfileId, loadUserExposure, loadUserTrades,
+  openPlayer, loadUserTrades,
   tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId,
   tradeAttempts, loadingTradeAttempts, tradeAttemptsError, tradeAttemptsLeagueId,
   onMarkAttempted, onUpdateAttemptStatus, onDeleteAttempt, onLoadTradeAttempts,
@@ -279,16 +273,6 @@ function TradeHub({
           ]}
         />
 
-        {/* Market Trends moved into Data Hub's Value Trends tab (Phase B4/R2) */}
-        <div className="flex justify-end mb-4">
-          <button
-            onClick={() => { setMainTab("DATA_HUB"); setDataHubTab("VALUE_TRENDS"); }}
-            className="text-[12px] text-slate-500 hover:text-emerald-400 transition"
-          >
-            Market Trends moved to Data Hub →
-          </button>
-        </div>
-
         {/* ── Trade Calculator ── */}
         {tradeHubSection === "CALCULATOR" && (
           <TradeCalculator
@@ -315,9 +299,7 @@ function TradeHub({
             onMarkAttempted={markAttempted}
             sessionMarked={sessionMarked}
             onSessionMark={handleSessionMark}
-            setPlayerProfileId={setPlayerProfileId}
-            loadUserExposure={loadUserExposure}
-            loadUserTrades={loadUserTrades}
+            openPlayer={openPlayer}
             ignoredOwnerIds={ignoredOwnerIds}
             toggleIgnoredOwner={toggleIgnoredOwner}
             readAcceptance={acceptance.read}
@@ -385,7 +367,7 @@ function TradeHub({
             leagueUpdating={leagueUpdating}
             ignoredOwnerIds={ignoredOwnerIds}
             nflState={nflState}
-            setPlayerProfileId={setPlayerProfileId}
+            openPlayer={openPlayer}
             onMarkAttempted={markAttempted}
             setViewRosterRosterId={setViewRosterRosterId}
             fcTrendData={fcTrendData}
@@ -486,7 +468,7 @@ function TradeHub({
                   <div key={pid} className="flex items-center justify-between rounded-lg bg-slate-800 px-3 py-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <button
-                        onClick={() => setPlayerProfileId(pid)}
+                        onClick={() => openPlayer(pid)}
                         className="text-sm text-white hover:text-blue-400 transition truncate text-left"
                       >
                         {p?.full_name ?? pid}

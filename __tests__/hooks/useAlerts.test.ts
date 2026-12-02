@@ -14,14 +14,14 @@ function deferred<T>() {
 
 type QueryResult = { data: unknown[] | null; error: null };
 
-// One deferred pair (watchlists, alerts) per login, keyed by user id so the
-// mock can resolve a specific account's queries independently.
-const deferredsByUser = new Map<string, { watchlists: ReturnType<typeof deferred<QueryResult>>; alerts: ReturnType<typeof deferred<QueryResult>> }>();
+// One deferred alerts query per login, keyed by user id so the mock can resolve a specific account's
+// query independently. (The watchlist query that ran beside it retired with the site revamp's R3.)
+const deferredsByUser = new Map<string, ReturnType<typeof deferred<QueryResult>>>();
 
-function deferredsFor(userId: string) {
+function deferredFor(userId: string) {
   let d = deferredsByUser.get(userId);
   if (!d) {
-    d = { watchlists: deferred<QueryResult>(), alerts: deferred<QueryResult>() };
+    d = deferred<QueryResult>();
     deferredsByUser.set(userId, d);
   }
   return d;
@@ -29,24 +29,26 @@ function deferredsFor(userId: string) {
 
 vi.mock("@/lib/supabaseclient", () => ({
   supabase: {
-    from: (table: "watchlists" | "alerts") => ({
+    from: () => ({
       select: () => ({
-        eq: (_col: string, userId: string) => {
-          if (table === "watchlists") return deferredsFor(userId).watchlists.promise;
-          // alerts chain has extra .not/.order/.limit before resolving
-          return {
-            not: () => ({
-              order: () => ({
-                limit: () => deferredsFor(userId).alerts.promise,
-              }),
+        // the alerts chain has .not/.order/.limit before resolving
+        eq: (_col: string, userId: string) => ({
+          not: () => ({
+            order: () => ({
+              limit: () => deferredFor(userId).promise,
             }),
-          };
-        },
+          }),
+        }),
       }),
       upsert: () => Promise.resolve({ error: null }),
     }),
   },
 }));
+
+const row = (alertId: string) => ({
+  alert_id: alertId, category: "market", source: "internal", severity: "low", title: alertId, detail: "",
+  actionable: true, dismissed: false, player_id: null, league_id: null, payload: {}, updated_at: "2026-12-01T00:00:00Z",
+});
 
 beforeEach(() => {
   localStorage.clear();
@@ -54,11 +56,10 @@ beforeEach(() => {
 });
 
 describe("useAlerts — login-sync race guard", () => {
-  it("a slow account's stale watchlist data never lands after signing in as a different account", async () => {
-    const players = {};
+  it("a slow account's stale alerts never land after signing in as a different account", async () => {
     type Props = { user: { id: string } | null };
     const { result, rerender } = renderHook(
-      ({ user }: Props) => useAlerts({ supabaseUser: user, players }),
+      ({ user }: Props) => useAlerts({ supabaseUser: user }),
       { initialProps: { user: { id: "user-A" } } as Props }
     );
 
@@ -67,24 +68,18 @@ describe("useAlerts — login-sync race guard", () => {
     act(() => { rerender({ user: null }); });
     act(() => { rerender({ user: { id: "user-B" } }); });
 
-    // user-B's watchlist resolves quickly.
-    act(() => {
-      deferredsFor("user-B").watchlists.resolve({ data: [{ player_id: "b1", label: "B's pick" }], error: null });
-      deferredsFor("user-B").alerts.resolve({ data: [], error: null });
-    });
+    // user-B's alerts resolve quickly.
+    act(() => { deferredFor("user-B").resolve({ data: [row("b-alert")], error: null }); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
-    expect(result.current.watchlistEntries).toEqual([{ player_id: "b1", label: "B's pick" }]);
+    expect(result.current.dashboardAlerts.map((a) => a.id)).toEqual(["b-alert"]);
 
-    // user-A's stale fetch finally resolves — pre-fix this would silently
-    // overwrite user-B's watchlist with user-A's data.
-    act(() => {
-      deferredsFor("user-A").watchlists.resolve({ data: [{ player_id: "a1", label: "A's pick" }], error: null });
-      deferredsFor("user-A").alerts.resolve({ data: [], error: null });
-    });
+    // user-A's stale fetch finally resolves — without the guard it would silently
+    // overwrite user-B's alerts with user-A's.
+    act(() => { deferredFor("user-A").resolve({ data: [row("a-alert")], error: null }); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
-    expect(result.current.watchlistEntries).toEqual([{ player_id: "b1", label: "B's pick" }]);
+    expect(result.current.dashboardAlerts.map((a) => a.id)).toEqual(["b-alert"]);
   });
 });
 
@@ -107,7 +102,7 @@ describe("useAlerts — mergeDashboardAlerts dedupes market-move alerts by playe
   });
 
   it("collapses legacy market-up ids for the same player, keeping the newer alert", () => {
-    const { result } = renderHook(() => useAlerts({ supabaseUser: null, players: {} }));
+    const { result } = renderHook(() => useAlerts({ supabaseUser: null }));
 
     act(() => {
       result.current.mergeDashboardAlerts([
@@ -125,7 +120,7 @@ describe("useAlerts — mergeDashboardAlerts dedupes market-move alerts by playe
   });
 
   it("collapses a legacy market-up id and the new market-move id for the same player into one row", () => {
-    const { result } = renderHook(() => useAlerts({ supabaseUser: null, players: {} }));
+    const { result } = renderHook(() => useAlerts({ supabaseUser: null }));
 
     act(() => {
       result.current.mergeDashboardAlerts([
@@ -143,7 +138,7 @@ describe("useAlerts — mergeDashboardAlerts dedupes market-move alerts by playe
   });
 
   it("does not collapse different players' market-move alerts", () => {
-    const { result } = renderHook(() => useAlerts({ supabaseUser: null, players: {} }));
+    const { result } = renderHook(() => useAlerts({ supabaseUser: null }));
 
     act(() => {
       result.current.mergeDashboardAlerts([
@@ -156,7 +151,7 @@ describe("useAlerts — mergeDashboardAlerts dedupes market-move alerts by playe
   });
 
   it("keeps a dismissed alert dismissed even when a stale duplicate row (dismissed:false) merges in", () => {
-    const { result } = renderHook(() => useAlerts({ supabaseUser: null, players: {} }));
+    const { result } = renderHook(() => useAlerts({ supabaseUser: null }));
 
     act(() => {
       result.current.mergeDashboardAlerts([

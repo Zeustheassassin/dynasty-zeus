@@ -10,13 +10,8 @@ import ManagementHub from "../../components/ManagementHub";
 import GamedayHub from "../../components/GamedayHub";
 import TodoHub from "../../components/TodoHub";
 import ErrorBoundary from "../../components/ErrorBoundary";
-import { ExposureModal } from "./modals/ExposureModal";
-import { DraftScoutModal } from "./modals/DraftScoutModal";
-import type { DraftScoutPatterns } from "./modals/DraftScoutModal";
-import { TradeHubOpponentModal } from "./modals/TradeHubOpponentModal";
-import { PlayerProfilePanel } from "./modals/PlayerProfilePanel";
 import { AllOpenTradesPanel } from "./modals/AllOpenTradesPanel";
-import type { AlertsFeedTab, GamedayHubTab, TodoView } from "../hooks/useHubRouting";
+import type { AlertsFeedTab, DataHubTab, GamedayHubTab, TodoView } from "../hooks/useHubRouting";
 import type { TodoDoneMark } from "../hooks/useTodoDone";
 import type { ActionAppTab, ActionItem, DoneRecord, LeagueStepSession } from "../../lib/helpers/actionQueue";
 import type { SimRunWait } from "../../lib/helpers/simRunReadiness";
@@ -25,7 +20,7 @@ import type {
   SleeperNFLState, SleeperUser, SleeperDraft, SleeperDraftPick,
   AugmentedPick, LeagueOverviewEntry, HistoricalSnapshot,
   LeagueMateView, CommittedSimsByLeague, CachedSimRow, RookieBoardPlayer,
-  GamedayMatchup, GamedayDashboardEntry, WatchlistEntry,
+  GamedayMatchup, GamedayDashboardEntry,
   TradeAttempt, TradeAttemptStatus, FcTrendEntry, PredictedPick, DraftPoolRanks,
   LeagueHubTab, ProjectionRow, SimulationTeamRow, SimRunProgress,
   LeagueMgmtData, CommPaymentsData, LeagueSafeLinks,
@@ -38,8 +33,6 @@ import type { SimModel } from "../../lib/projections/simModel";
 import type { AnnotatedTrade } from "../../hooks/useUserTrades";
 import type { PlayerUsage } from "../../hooks/usePlayerStats";
 import type { DashboardAlert, LeagueTransaction, InjuryReportPlayer } from "../../components/AlertsPage/alertsPageHelpers";
-import type { ExposureData } from "../../hooks/useUserExposure";
-import type { DraftScoutLeague } from "../../hooks/useDraftScout";
 import type { LoadLeagueOverviewOpts } from "../../hooks/useLeagueOverview";
 import type { LiveDraftOrderView } from "../../hooks/useLiveDraftLeagueOrder";
 import type { DraftPredictionView } from "../../lib/helpers/draftPrediction";
@@ -68,14 +61,11 @@ const ScoutingHub = dynamic(() => import("../../components/ScoutingHub"), { ssr:
 const UserScoutHub = dynamic(() => import("../../components/UserScoutHub"), { ssr: false, loading: HubSkeleton });
 const ProjectionsHub = dynamic(() => import("../../components/ProjectionsHub"), { ssr: false, loading: HubSkeleton });
 
-// ── Local types ──────────────────────────────────────────────────────────────
-type DataHubTabId = "RANKINGS" | "MODEL_MARKET" | "VALUE_TRENDS" | "PROJECTIONS" | "STAT_PROJECTIONS" | "LEAGUEMATES" | "DEPTH_CHARTS" | "CONTRACTS" | "MY_SHARES" | "ROSTER_CHECK" | "COMPARE";
-
 // ── Props ────────────────────────────────────────────────────────────────────
 interface HubRouterProps {
   // Navigation
   mainTab: MainTab;
-  dataHubTab: DataHubTabId;
+  dataHubTab: DataHubTab;
   setMainTab: (tab: MainTab) => void;
 
   // User / league
@@ -86,8 +76,6 @@ interface HubRouterProps {
   players: Record<string, SleeperPlayer>;
   allPicks: AugmentedPick[];
   picks: AugmentedPick[];
-  users: Record<string, string>;
-  rosters: SleeperRoster[];
   nflState: SleeperNFLState | null;
   selectedLeague: SleeperLeague | null;
   setSelectedLeague: (league: SleeperLeague | null) => void;
@@ -101,7 +89,6 @@ interface HubRouterProps {
   // Alerts Hub
   visibleDashboardAlerts: DashboardAlert[];
   actionableDashboardAlerts: DashboardAlert[];
-  watchlistEntries: WatchlistEntry[];
   dismissDashboardAlert: (alertId: string) => void;
   leagueTransactions: LeagueTransaction[];
   loadingTransactions: boolean;
@@ -123,7 +110,6 @@ interface HubRouterProps {
   onOpenCrossLeaguePlayers: () => void;
   onOpenInjuryReport: () => void;
   onOpenAllTrades: () => void;
-  onOpenValueTrends: () => void;
   showAllOpenTrades: boolean;
   setShowAllOpenTrades: (show: boolean) => void;
   alertsFeedTab: AlertsFeedTab;
@@ -162,7 +148,6 @@ interface HubRouterProps {
   simRunWait: SimRunWait | null;
   loadingActivity: boolean;
   loadingLeagueWeeklyMatchups: boolean;
-  leagueNotes: Record<string, string>;
   activityTransactions: AnnotatedTransaction[];
   leagueOverviewData: Record<string, LeagueOverviewEntry>;
   leagueOverviewLoaded: boolean;
@@ -188,13 +173,13 @@ interface HubRouterProps {
   loadRoster: (league: SleeperLeague) => void;
   loadRedraftValues: () => void;
   loadUserTrades: (ownerId: string, bypass?: boolean) => void;
-  loadUserExposure: (ownerId: string) => void;
-  loadDraftScout: (userId: string) => void;
-  saveLeagueNote: (leagueId: string, text: string) => void;
   saveSimulationToSupabase: (leagueId: string, rows: SimulationTeamRow[]) => void;
   handleRunAllSims: () => void;
   refreshDraftBoard: () => Promise<void>;
-  setPlayerProfileId: (id: string | null) => void;
+  openPlayer: (id: string) => void;
+  /** The player whose Projections Hub page a tap on his name asked for (openPlayer), until the hub opens it. */
+  playerPageRequest: { id: string } | null;
+  onPlayerPageTaken: () => void;
   setCalcOpponentRosterId: (id: number | null) => void;
   setTradeHubSection: (section: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS") => void;
 
@@ -213,9 +198,6 @@ interface HubRouterProps {
   gamedayDashboardEntries: GamedayDashboardEntry[];
   loadingGamedayDashboard: boolean;
   onRefreshGamedayDashboard: () => void;
-  setProjectionWeek: (week: number) => void;
-  setProjectionLoaded: (loaded: boolean) => void;
-  loadProjections: (week: number | "season", extraSources?: string[]) => void;
   shares: Record<string, ShareEntry>;
   totalLeagues: number;
   loadingAllLeagueData: boolean;
@@ -225,28 +207,13 @@ interface HubRouterProps {
   setSharePosition: (pos: string) => void;
 
   // Data Hub
-  setDataHubTab: (tab: DataHubTabId) => void;
-  loadingRedraft: boolean;
+  setDataHubTab: (tab: DataHubTab) => void;
   redraftError: string | null;
   projectionData: ProjectionRow[];
-  setProjectionData: React.Dispatch<React.SetStateAction<ProjectionRow[]>>;
   scheduleByTeam: Record<string, TeamGameState>;
-  projectionPosFilter: string;
-  setProjectionPosFilter: (pos: string) => void;
   projectionWeek: number;
-  projectionSeasonYear: number | null;
-  projectionSourceStatus: Record<string, boolean>;
-  loadingProjections: boolean;
-  projectionUsesSeasonFallback: boolean;
-  enabledExtraSources: string[];
-  toggleExtraSource: (id: string) => void;
-  selectedUserId: string | null;
-  setSelectedUserId: (id: string | null) => void;
-  externalShares: ExposureData | null;
-  loadingShares: boolean;
-  exposureError: string | null;
+  /** The daily value baseline (the Dashboard's value movers). */
   historicalSnapshot: HistoricalSnapshot | null;
-  saveSnapshotNow: () => Promise<void>;
 
   // Draft Hub
   draftHubSection: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS";
@@ -288,8 +255,6 @@ interface HubRouterProps {
   loadingTradeHub: boolean;
   tradeHubError: string | null;
   tradeHubUserId: string | null;
-  setTradeHubUserId: React.Dispatch<React.SetStateAction<string | null>>;
-  setTradeHubData: React.Dispatch<React.SetStateAction<AnnotatedTrade[] | null>>;
   tradeAttempts: TradeAttempt[];
   loadingTradeAttempts: boolean;
   tradeAttemptsError: string | null;
@@ -323,37 +288,20 @@ interface HubRouterProps {
   setCommToolsUsers: (users: Record<string, SleeperUser>) => void;
   loadingCommToolsRosters: boolean;
   setLoadingCommToolsRosters: (loading: boolean) => void;
-
-  // Draft Scout Modal
-  draftScoutUserId: string | null;
-  clearDraftScout: () => void;
-  loadingDraftScout: boolean;
-  draftScoutData: DraftScoutLeague[] | null;
-  draftScoutPatterns: DraftScoutPatterns | null;
-
-  // Player Profile Panel
-  playerProfileId: string | null;
-  calcFcValues: Record<string, number>;
-  leagueAdjustedRedraftValues: Record<string, number>;
-  playerNotes: Record<string, string>;
-  savePlayerNote: (playerId: string, text: string) => void;
-
-  // Exposure Modal
-  myPlayerSet: Set<string>;
 }
 
 // ── Component ────────────────────────────────────────────────────────────────
 export function HubRouter({
   mainTab, dataHubTab, setMainTab,
-  user, username, setUsername, leagues, players, allPicks, picks, users, rosters,
+  user, username, setUsername, leagues, players, allPicks, picks,
   nflState, selectedLeague, setSelectedLeague,
   connectLoading, connectError, connectSuccess, connectSleeper,
-  visibleDashboardAlerts, actionableDashboardAlerts, watchlistEntries,
+  visibleDashboardAlerts, actionableDashboardAlerts,
   dismissDashboardAlert, leagueTransactions, loadingTransactions, refreshTransactions,
   injuryReportPlayers, refreshInjuryReport, refreshingInjuryReport, allTradeAttempts, allLeagueData,
   loadLeagueOverview, loadingLeagueOverview, refreshRosterOverview, refreshingRosterOverview,
   onNavigateToAttempts, onNavigateToLeague, onSwitchLeague,
-  onOpenRosterOverview, onOpenCrossLeaguePlayers, onOpenInjuryReport, onOpenAllTrades, onOpenValueTrends,
+  onOpenRosterOverview, onOpenCrossLeaguePlayers, onOpenInjuryReport, onOpenAllTrades,
   showAllOpenTrades, setShowAllOpenTrades, alertsFeedTab, setAlertsFeedTab,
   todoItems, todoDone, markTodoDone, undoTodoDone, todoView, setTodoView, todoFocusPlayerId, todoPlayerIds,
   onSeeTodoMoves, onOpenTodoLeague, refreshTodo, refreshingTodo,
@@ -361,7 +309,7 @@ export function HubRouter({
   leagueHubTab, setLeagueHubTab, activeLeagueHubGroup, standings,
   committedSimsByLeague, leagueSimCache, simQueue, simProgress, simRunWait,
   loadingActivity, loadingLeagueWeeklyMatchups,
-  leagueNotes, activityTransactions, leagueOverviewData, leagueOverviewLoaded, leagueOverviewError,
+  activityTransactions, leagueOverviewData, leagueOverviewLoaded, leagueOverviewError,
   leagueOverviewUpdatedAt,
   leagueLineupStatus,
   lineupAvailability,
@@ -370,20 +318,16 @@ export function HubRouter({
   simModel,
   selectedLeagueMateProfilesView, ignoredOwnerIds, toggleIgnoredOwner,
   freeAgents, loadingCalcValues, calcValuesError, loadingDraftRefresh, rookies, draftedPlayerIds,
-  loadRoster, loadRedraftValues, loadUserTrades, loadUserExposure, loadDraftScout,
-  saveLeagueNote, saveSimulationToSupabase, handleRunAllSims, refreshDraftBoard,
-  setPlayerProfileId, setCalcOpponentRosterId, setTradeHubSection,
+  loadRoster, loadRedraftValues, loadUserTrades,
+  saveSimulationToSupabase, handleRunAllSims, refreshDraftBoard,
+  openPlayer, playerPageRequest, onPlayerPageTaken, setCalcOpponentRosterId, setTradeHubSection,
   gamedayWeek, gamedayMatchupCards, loadingGamedayMatchups, selectedGamedayMatchup,
   setSelectedGamedayMatchupId, onRefreshGamedaySnapshot, gamedayMatchupsUpdatedAt, gamedayDashboardUpdatedAt, gamedayLive,
   gamedayHubTab, setGamedayHubTab, gamedayDashboardEntries, loadingGamedayDashboard, onRefreshGamedayDashboard,
-  setProjectionWeek, setProjectionLoaded, loadProjections,
   shares, totalLeagues, loadingAllLeagueData, shareSearch, setShareSearch, sharePosition, setSharePosition,
   setDataHubTab,
-  loadingRedraft, redraftError,
-  projectionData, setProjectionData, projectionPosFilter, setProjectionPosFilter, scheduleByTeam,
-  projectionWeek, projectionSeasonYear, projectionSourceStatus, loadingProjections, projectionUsesSeasonFallback,
-  enabledExtraSources, toggleExtraSource,
-  selectedUserId, setSelectedUserId, externalShares, loadingShares, exposureError, historicalSnapshot, saveSnapshotNow,
+  redraftError,
+  projectionData, scheduleByTeam, projectionWeek, historicalSnapshot,
   draftHubSection, setDraftHubSection, myDraftSlotPicks, setMyDraftSlotPicks,
   draftSlotEditing, setDraftSlotEditing, draftSlotSearchQuery, setDraftSlotSearchQuery,
   draftSettings, draftPicks, draftOrder, predictedDraftPicks, draftPoolRanks,
@@ -391,7 +335,7 @@ export function HubRouter({
   tradeHubSection, calcOpponentRosterId,
   selectedLeagueDangerIds,
   discardedTrades, discardFinderTrade, playerStances, setPlayerStance,
-  tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId, setTradeHubUserId, setTradeHubData,
+  tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId,
   tradeAttempts, loadingTradeAttempts, tradeAttemptsError, tradeAttemptsLeagueId,
   markTradeAttempted, updateAttemptStatus, deleteAttempt, loadTradeAttempts,
   onRefreshDirection, leagueUpdating,
@@ -402,9 +346,6 @@ export function HubRouter({
   loadingCommToolsRosters, setLoadingCommToolsRosters,
   leagueBylaws, saveLeagueBylaws,
   leagueSafeLinks, saveLeagueSafeLink,
-  draftScoutUserId, clearDraftScout, loadingDraftScout, draftScoutData, draftScoutPatterns,
-  playerProfileId, calcFcValues, leagueAdjustedRedraftValues, playerNotes, savePlayerNote,
-  myPlayerSet,
 }: HubRouterProps) {
   // Stable, so the memoized Draft Hub doesn't re-render on every router render.
   const openScoutingHub = React.useCallback(() => setMainTab("SCOUTING_HUB"), [setMainTab]);
@@ -465,7 +406,6 @@ export function HubRouter({
     onOpenCrossLeaguePlayers={onOpenCrossLeaguePlayers}
     onOpenAllTrades={onOpenAllTrades}
     onOpenInjuryReport={onOpenInjuryReport}
-    onOpenValueTrends={onOpenValueTrends}
   />
 </>
   </>
@@ -475,7 +415,6 @@ export function HubRouter({
           <AlertsPage
             alerts={visibleDashboardAlerts}
             actionableAlerts={actionableDashboardAlerts}
-            watchlistEntries={watchlistEntries}
             onDismissAlert={dismissDashboardAlert}
             leagueTransactions={leagueTransactions}
             loadingTransactions={loadingTransactions}
@@ -543,7 +482,6 @@ export function HubRouter({
             simRunWait={simRunWait}
             loadingActivity={loadingActivity}
             loadingLeagueWeeklyMatchups={loadingLeagueWeeklyMatchups}
-            leagueNotes={leagueNotes}
             activityTransactions={activityTransactions}
             leagueOverviewData={leagueOverviewData}
             loadingLeagueOverview={loadingLeagueOverview}
@@ -557,19 +495,15 @@ export function HubRouter({
             lineupProjections={lineupProjections}
             lineupProjectionData={lineupProjectionData}
             selectedLeagueMateProfilesView={selectedLeagueMateProfilesView}
-            ignoredOwnerIds={ignoredOwnerIds}
-            toggleIgnoredOwner={toggleIgnoredOwner}
             nflState={nflState}
             scheduleByTeam={scheduleByTeam}
             freeAgents={freeAgents}
-            loadingCalcValues={loadingCalcValues}
             loadRoster={loadRoster}
             loadLeagueOverview={loadLeagueOverview}
             loadRedraftValues={loadRedraftValues}
-            saveLeagueNote={saveLeagueNote}
             onSaveSim={saveSimulationToSupabase}
             handleRunAllSims={handleRunAllSims}
-            setPlayerProfileId={setPlayerProfileId}
+            openPlayer={openPlayer}
             playerStances={playerStances}
             onSetPlayerStance={setPlayerStance}
             dangerIds={selectedLeagueDangerIds}
@@ -603,7 +537,8 @@ export function HubRouter({
             leagues={leagues}
             allLeagueData={allLeagueData}
             players={players}
-            onOpenPlayer={setPlayerProfileId}
+            pageRequest={playerPageRequest}
+            onPageRequestTaken={onPlayerPageTaken}
             lineupProjections={lineupProjections}
           />
           </ErrorBoundary>
@@ -625,7 +560,7 @@ export function HubRouter({
             gamedayMatchupsUpdatedAt={gamedayMatchupsUpdatedAt}
             gamedayDashboardUpdatedAt={gamedayDashboardUpdatedAt}
             gamedayLive={gamedayLive}
-            setPlayerProfileId={setPlayerProfileId}
+            openPlayer={openPlayer}
             gamedayDashboardEntries={gamedayDashboardEntries}
             loadingGamedayDashboard={loadingGamedayDashboard}
             onRefreshGamedayDashboard={onRefreshGamedayDashboard}
@@ -650,33 +585,9 @@ export function HubRouter({
             setShareSearch={setShareSearch}
             sharePosition={sharePosition}
             setSharePosition={setSharePosition}
-            loadingCalcValues={loadingCalcValues}
             calcValuesError={calcValuesError}
-            setPlayerProfileId={setPlayerProfileId}
-            loadingRedraft={loadingRedraft}
+            openPlayer={openPlayer}
             redraftError={redraftError}
-            projectionData={projectionData}
-            setProjectionData={setProjectionData}
-            projectionPosFilter={projectionPosFilter}
-            setProjectionPosFilter={setProjectionPosFilter}
-            projectionWeek={projectionWeek}
-            setProjectionWeek={setProjectionWeek}
-            setProjectionLoaded={setProjectionLoaded}
-            loadProjections={loadProjections}
-            projectionSeasonYear={projectionSeasonYear}
-            projectionSourceStatus={projectionSourceStatus}
-            loadingProjections={loadingProjections}
-            projectionUsesSeasonFallback={projectionUsesSeasonFallback}
-            enabledExtraSources={enabledExtraSources}
-            toggleExtraSource={toggleExtraSource}
-            leagues={leagues}
-            user={user}
-            loadUserExposure={loadUserExposure}
-            selectedUserId={selectedUserId}
-            externalShares={externalShares}
-            loadingShares={loadingShares}
-            historicalSnapshot={historicalSnapshot}
-            onSaveSnapshot={saveSnapshotNow}
             currentNflWeek={getCurrentNflWeek(nflState)}
           />
           </ErrorBoundary>
@@ -706,7 +617,6 @@ export function HubRouter({
     liveDraftOrderView={liveDraftOrderView}
     draftPredictionView={draftPredictionView}
     refreshDraftBoard={refreshDraftBoard}
-    loadDraftScout={loadDraftScout}
     loadingDraftRefresh={loadingDraftRefresh}
     leagues={leagues}
     nflState={nflState}
@@ -725,8 +635,6 @@ export function HubRouter({
   <TradeHub
     tradeHubSection={tradeHubSection}
     setTradeHubSection={setTradeHubSection}
-    setMainTab={setMainTab}
-    setDataHubTab={setDataHubTab}
     leagues={leagues}
     user={user}
     allPicks={allPicks}
@@ -737,8 +645,7 @@ export function HubRouter({
     discardFinderTrade={discardFinderTrade}
     playerStances={playerStances}
     onSetPlayerStance={setPlayerStance}
-    setPlayerProfileId={setPlayerProfileId}
-    loadUserExposure={loadUserExposure}
+    openPlayer={openPlayer}
     loadUserTrades={loadUserTrades}
     tradeHubData={tradeHubData}
     loadingTradeHub={loadingTradeHub}
@@ -767,19 +674,6 @@ export function HubRouter({
   />
   </ErrorBoundary>
 )}
-
-      {selectedUserId && (
-        <ExposureModal
-          selectedUserId={selectedUserId}
-          users={users}
-          loadingShares={loadingShares}
-          exposureError={exposureError}
-          externalShares={externalShares}
-          players={players}
-          myPlayerSet={myPlayerSet}
-          onClose={() => setSelectedUserId(null)}
-        />
-      )}
 
 {/* ── MANAGEMENT HUB TAB ──────────────────────────────────────────── */}
 {mainTab === "MANAGEMENT_HUB" && (
@@ -815,31 +709,6 @@ export function HubRouter({
   </ErrorBoundary>
 )}
 
-{/* DRAFT SCOUT MODAL */}
-{draftScoutUserId && (
-  <DraftScoutModal
-    draftScoutUserId={draftScoutUserId}
-    users={users}
-    loadingDraftScout={loadingDraftScout}
-    draftScoutData={draftScoutData}
-    draftScoutPatterns={draftScoutPatterns}
-    onClose={clearDraftScout}
-  />
-)}
-
-{/* TRADE HUB MODAL — opponent trades only; own trades shown inline in Trade Log tab */}
-{tradeHubUserId && user && tradeHubUserId !== user.user_id && (
-  <TradeHubOpponentModal
-    tradeHubUserId={tradeHubUserId}
-    users={users}
-    loadingTradeHub={loadingTradeHub}
-    tradeHubError={tradeHubError}
-    tradeHubData={tradeHubData}
-    players={players}
-    allPicks={allPicks}
-    onClose={() => { setTradeHubUserId(null); setTradeHubData(null); }}
-  />
-)}
       {/* ── All Open Trades Panel (Dashboard's Open Trades stat tile) ── */}
       {showAllOpenTrades && (
         <AllOpenTradesPanel
@@ -849,23 +718,6 @@ export function HubRouter({
           onDeleteAttempt={deleteAttempt}
           onNavigateToAttempts={onNavigateToAttempts}
           onClose={() => setShowAllOpenTrades(false)}
-        />
-      )}
-      {/* ── Global Player Profile Panel ── */}
-      {playerProfileId && (
-        <PlayerProfilePanel
-          playerProfileId={playerProfileId}
-          players={players}
-          calcFcValues={calcFcValues}
-          leagueAdjustedRedraftValues={leagueAdjustedRedraftValues}
-          playerNotes={playerNotes}
-          rosters={rosters}
-          users={users}
-          selectedLeague={selectedLeague}
-          leagueOverviewData={leagueOverviewData}
-          leagues={leagues}
-          savePlayerNote={savePlayerNote}
-          onClose={() => setPlayerProfileId(null)}
         />
       )}
     </>

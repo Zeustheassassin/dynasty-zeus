@@ -20,7 +20,6 @@ afterEach(cleanup);
 
 function renderBoard(dormant: boolean) {
   const refreshDraftBoard = vi.fn();
-  const loadDraftScout = vi.fn();
   render(
     <WithRefreshSpot>
     <LiveDraftBoard
@@ -32,23 +31,22 @@ function renderBoard(dormant: boolean) {
       boardRookies={[]} myPickList={[]} draftedPlayerIds={new Set()}
       predictedDraftPicks={{}} draftPoolRanks={{} as never} topAvailableRookies={[]}
       orderView={{ format: null, value: null, curve: null, scoreName: "Dynasty", rate: null, seasons: [], error: null, retry: vi.fn(), places: new Map() }}
-      refreshDraftBoard={refreshDraftBoard} loadDraftScout={loadDraftScout} loadingDraftRefresh={false}
+      refreshDraftBoard={refreshDraftBoard} loadingDraftRefresh={false}
       dormant={dormant}
     />
     </WithRefreshSpot>,
   );
-  return { refreshDraftBoard, loadDraftScout };
+  return { refreshDraftBoard };
 }
 
 describe("LiveDraftBoard in season", () => {
   it("shows only the off-season note — no Refresh, nothing that calls Sleeper", () => {
-    const { refreshDraftBoard, loadDraftScout } = renderBoard(true);
+    const { refreshDraftBoard } = renderBoard(true);
     expect(screen.getByRole("status").textContent).toContain("Rookie drafts are done for the season");
     expect(screen.getByRole("status").textContent).toContain("Week 17");
     expect(screen.queryByRole("button", { name: REFRESH_BUTTON })).toBeNull();
     expect(screen.queryByText("No draft data available")).toBeNull();
     expect(refreshDraftBoard).not.toHaveBeenCalled();
-    expect(loadDraftScout).not.toHaveBeenCalled();
   });
 
   it("is the normal board the rest of the year", () => {

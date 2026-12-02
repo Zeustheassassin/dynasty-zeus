@@ -42,14 +42,14 @@ interface ModelMarketTabProps {
   totalLeagues: number;
   /** 0 outside the regular season: next season is the redraft horizon. */
   currentNflWeek: number;
-  setPlayerProfileId: (id: string | null) => void;
+  openPlayer: (id: string) => void;
 }
 
 const fmt = (v: number) => Math.round(v).toLocaleString();
 const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(Math.round(v)).toLocaleString()}`;
 const rankLabel = (overall: number | null, pos: number | null, p: string) => (overall == null ? "—" : `${overall}`) + (pos == null ? "" : ` · ${p}${pos}`);
 
-export default function ModelMarketTab({ shares, totalLeagues, currentNflWeek, setPlayerProfileId }: ModelMarketTabProps) {
+export default function ModelMarketTab({ shares, totalLeagues, currentNflWeek, openPlayer }: ModelMarketTabProps) {
   const players = usePlayers();
   const { selectedLeague, rosters } = useLeague();
   const { leagueAdjustedFcValues, leagueAdjustedRedraftValues } = useValues();
@@ -215,7 +215,7 @@ export default function ModelMarketTab({ shares, totalLeagues, currentNflWeek, s
                     <td className="px-2 py-1.5">
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                         <span className={`text-[12px] font-bold ${POS_COLOR[r.pos] ?? "text-slate-400"}`}>{r.pos}</span>
-                        <button onClick={() => setPlayerProfileId(r.id)} className="truncate text-left text-slate-100 hover:text-blue-400">{name}</button>
+                        <button onClick={() => openPlayer(r.id)} className="truncate text-left text-slate-100 hover:text-blue-400">{name}</button>
                         <span className="text-[12px] text-slate-500">{p?.team || s?.team || "FA"}{s?.age != null ? ` · ${Math.floor(s.age)}` : ""}</span>
                         {s?.rookie && <span className={`rounded border px-1 text-[12px] font-semibold ${STATUS_CLASSES.good}`}>Rookie</span>}
                         {short && (

@@ -8,13 +8,13 @@ import { Card } from "../ui/Card";
 interface ActivityTabProps {
   activityTransactions: AnnotatedTransaction[];
   loadingActivity: boolean;
-  setPlayerProfileId: (id: string | null) => void;
+  openPlayer: (id: string) => void;
 }
 
 function ActivityTab({
   activityTransactions,
   loadingActivity,
-  setPlayerProfileId,
+  openPlayer,
 }: ActivityTabProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
@@ -98,7 +98,7 @@ function ActivityTab({
                           {got.map(pid => {
                             const p = players[pid];
                             return p ? (
-                              <button key={pid} onClick={() => setPlayerProfileId(pid)} className="block text-xs text-white hover:text-blue-400 transition text-left">
+                              <button key={pid} onClick={() => openPlayer(pid)} className="block text-xs text-white hover:text-blue-400 transition text-left">
                                 {p.full_name} <span className="text-slate-500">{p.position}</span>
                               </button>
                             ) : null;
@@ -114,7 +114,7 @@ function ActivityTab({
                           {gave.map(pid => {
                             const p = players[pid];
                             return p ? (
-                              <button key={pid} onClick={() => setPlayerProfileId(pid)} className="block text-xs text-slate-400 hover:text-blue-400 transition text-left line-through">
+                              <button key={pid} onClick={() => openPlayer(pid)} className="block text-xs text-slate-400 hover:text-blue-400 transition text-left line-through">
                                 {p.full_name} <span className="text-slate-600">{p.position}</span>
                               </button>
                             ) : null;
@@ -141,7 +141,7 @@ function ActivityTab({
                 return p ? (
                   <div key={pid} className="flex items-center gap-1.5 text-xs">
                     <span className="text-emerald-400 font-bold">+</span>
-                    <button onClick={() => setPlayerProfileId(pid)} className="text-white hover:text-blue-400 transition font-medium">
+                    <button onClick={() => openPlayer(pid)} className="text-white hover:text-blue-400 transition font-medium">
                       {p.full_name}
                     </button>
                     <span className="text-slate-500">{p.position} · {p.team}</span>
@@ -154,7 +154,7 @@ function ActivityTab({
                 return p ? (
                   <div key={pid} className="flex items-center gap-1.5 text-xs">
                     <span className="text-red-400 font-bold">−</span>
-                    <button onClick={() => setPlayerProfileId(pid)} className="text-slate-400 hover:text-blue-400 transition line-through">
+                    <button onClick={() => openPlayer(pid)} className="text-slate-400 hover:text-blue-400 transition line-through">
                       {p.full_name}
                     </button>
                     <span className="text-slate-600">{p.position} · {p.team} dropped by {ownerName(rid)}</span>

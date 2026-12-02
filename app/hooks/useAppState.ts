@@ -49,7 +49,7 @@ import { consensusPlaceholder } from "../../lib/helpers/simRookies";
 import { rookieMarketValue } from "../../lib/helpers/rookiePool";
 import { buildStandingRows } from "../../lib/helpers/standings";
 import { useLatestRequest } from "../../hooks/useLatestRequest";
-import { useProjections } from "../../hooks/useProjections";
+import { useProjections, EVERY_EXTRA_SOURCE } from "../../hooks/useProjections";
 import { useWeeklyProjections, weeklyProjectionsKey } from "../../hooks/useWeeklyProjections";
 import { getRegularSeasonWeeks, remainingRegularSeasonWeeks, scoreWeeklyProjections } from "../../lib/helpers/weeklyProjections";
 import { useSleeperUser } from "../../hooks/useSleeperUser";
@@ -66,12 +66,10 @@ import { useOwnerRookiePicks } from "../../hooks/useOwnerRookiePicks";
 import { marketOrder, marketPlaces, ownerPickSignal, pickNameIds, predictDraftPicks, type DraftPredictionView, type OwnerPickSignal } from "../../lib/helpers/draftPrediction";
 import { draftBoardRookies, unionRookies, sameRookie, isDraftedRookie } from "../../lib/helpers/draftBoard";
 import { useAlerts } from "../../hooks/useAlerts";
-import { useUserExposure } from "../../hooks/useUserExposure";
 import { useUserTrades } from "../../hooks/useUserTrades";
 import { useTradeAttempts } from "../../hooks/useTradeAttempts";
 import { useCalcValues } from "../../hooks/useCalcValues";
 import { useLeagueMateIntel } from "../../hooks/useLeagueMateIntel";
-import { useDraftScout } from "../../hooks/useDraftScout";
 import { useLeagueOverview } from "../../hooks/useLeagueOverview";
 import { fetchCachedLeagueTransactions } from "../../hooks/leagueTransactionsFetch";
 import { useNflState } from "./useNflState";
@@ -148,6 +146,8 @@ const playersMapIsStale = () =>
 interface OwnedPlayerEntry { player_id: string; player?: SleeperPlayer; leagues: LeagueRef[]; shareCount: number; }
 interface AllLeagueDataEntry { leagueId?: string; leagueName?: string; roster: import("../../lib/types").SleeperRoster | null; settings?: SleeperLeagueSettings | null; }
 interface PlayerSnapshot { full_name: string; status: string; team: string; value: number; active: boolean; shareCount: number; }
+/** A day's value move on one of the user's players that makes a climbing / falling alert. */
+const VALUE_MOVE_ALERT = 250;
 
 export function useAppState() {
 
@@ -158,28 +158,21 @@ export function useAppState() {
     supabaseUser, setSupabaseUser,
     loginEmail, setLoginEmail,
     loginPassword, setLoginPassword,
-    setNotes,
     supabaseError, setSupabaseError,
     supabaseMessage, setSupabaseMessage,
     loginLoading, setLoginLoading,
     resetLoading, setResetLoading,
     showLoginPassword, setShowLoginPassword,
-    loadNotes,
     signUp, signIn, resetPassword,
   } = useAuthState();
 
   const {
-    leagueNotes, setLeagueNotes,
-    playerProfileId, setPlayerProfileId,
-    playerNotes, setPlayerNotes,
     ignoredOwnerIds,
     toggleIgnoredOwner,
     discardedTrades, setDiscardedTrades, discardFinderTrade,
     directionLanes, setDirectionLanes, setDirectionLane,
     playerStances, setPlayerStances, setPlayerStance,
     lineupAvailabilityOverrides, setLineupAvailabilityOverrides, setLineupAvailabilityOverride,
-    saveLeagueNote,
-    savePlayerNote,
   } = usePlayerAnnotations(supabaseUser);
   const { pickValueOverrides, setPickValueOverrides, savePickValueOverrides } = usePickValueOverrides(supabaseUser);
 
@@ -209,6 +202,15 @@ export function useAppState() {
     ALERTS: alertsFeedTab, GAMEDAY_HUB: gamedayHubTab, TODO: todoView,
   } as Partial<Record<MainTab, string>>)[mainTab] ?? null);
   const [showAllOpenTrades, setShowAllOpenTrades] = useState(false);
+  // A player's name anywhere opens his page in the Projections Hub: the one player page left after the old profile
+  // panel retired (site revamp R3, 2026-12-02), until R10's player card. A new request each tap, so tapping the same
+  // name again reopens his page. Cleared once the hub has opened it, so coming back later doesn't reopen it.
+  const [playerPageRequest, setPlayerPageRequest] = useState<{ id: string } | null>(null);
+  const openPlayer = useCallback((id: string) => {
+    setPlayerPageRequest({ id });
+    setMainTab("PROJECTIONS");
+  }, [setMainTab]);
+  const onPlayerPageTaken = useCallback(() => setPlayerPageRequest(null), []);
 
   // -------------------------
   // CORE STATE
@@ -231,18 +233,10 @@ const [draftSettings, setDraftSettings] = useState<SleeperDraft | null>(null);
 // loads only with the Live Draft Board, so on other tabs it can be empty or another league's). The
 // Simulator's offseason mock rookie draft reads it: rounds, snake or linear, the order, done or not.
 const [selectedLeagueRookieDraft, setSelectedLeagueRookieDraft] = useState<SleeperDraft | null>(null);
-const {
-  draftScoutUserId,
-  draftScoutData,
-  loadingDraftScout,
-  draftScoutPatterns,
-  loadDraftScout,
-  clearDraftScout,
-} = useDraftScout(players);
 const [loadingDraftRefresh, setLoadingDraftRefresh] = useState(false);
 const {
-  tradeHubUserId, setTradeHubUserId,
-  tradeHubData, setTradeHubData,
+  tradeHubUserId,
+  tradeHubData,
   loadingTradeHub,
   tradeHubError,
   loadUserTrades,
@@ -273,19 +267,16 @@ const {
   loadRedraftValues,
 } = useCalcValues();
 const {
-  projectionData, setProjectionData,
+  projectionData,
   projectionLoadedFor,
   loadingProjections,
   projectionWeek, setProjectionWeek,
-  projectionSeasonYear,
-  projectionPosFilter, setProjectionPosFilter,
-  projectionSourceStatus,
   projectionLoaded, setProjectionLoaded,
-  projectionUsesSeasonFallback,
   loadProjections,
-  enabledExtraSources,
-  toggleExtraSource,
 } = useProjections(players, selectedLeague?.scoring_settings ?? null);
+// Every projection load asks for all four sources: the consensus the Projections Hub grades. The Data Hub's switch
+// for the extra sources retired with its Projections tab (site revamp R3, 2026-12-02).
+const projectionSources = EVERY_EXTRA_SOURCE;
 
 // Rolling snap% / target / carry stats from the last 4 weeks of Sleeper actuals.
 // Returns null during the off-season — TradeHub degrades gracefully when null.
@@ -451,26 +442,17 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
       .sort((a, b) => (b.value || 0) - (a.value || 0))
       .slice(0, 20);
   }, [rosters, players]);
-const {
-  selectedUserId, setSelectedUserId,
-  externalShares,
-  loadingShares,
-  exposureError,
-  loadUserExposure,
-} = useUserExposure();
-// ── ALERTS / WATCHLIST ─────────────────────────────────────────
+// ── ALERTS ─────────────────────────────────────────────────────
 const {
   dashboardAlerts, setDashboardAlerts,
   dismissedAlertIds, setDismissedAlertIds,
-  watchlistEntries, setWatchlistEntries,
   mergeDashboardAlerts,
   dismissAlert: dismissDashboardAlert,
   persistedAlertIdsRef,
   alertStoreScope,
-  watchlistStorageKey,
   alertStorageKey,
   dismissedAlertStorageKey,
-} = useAlerts({ supabaseUser, players });
+} = useAlerts({ supabaseUser });
 const [leagueTransactions, setLeagueTransactions] = useState<AnnotatedTransaction[]>([]);
 const [loadingTransactions, setLoadingTransactions] = useState(false);
 
@@ -519,26 +501,9 @@ useEffect(() => {
   try {
     if (supabaseUser.email) setLocalStorageItem(LAST_LOGIN_EMAIL_KEY, supabaseUser.email);
   } catch {}
-  // 1. Title/body note cards
-  loadNotes();
-  // 2. League notes (per-league textarea)
-  supabase
-    .from("league_notes")
-    .select("league_id, content")
-    .eq("user_id", supabaseUser.id)
-    .then(({ data, error }) => {
-      if (cancelled) return;
-      if (error) { log.error("league_notes load failed", { err: error.message }); return; }
-      if (data && data.length > 0) {
-        const map: Record<string, string> = {};
-        data.forEach((row: { league_id: string; content: string }) => { map[row.league_id] = row.content; });
-        setLeagueNotes(map);
-        setLocalStorageItem("leagueNotes", map);
-      }
-    });
   // Rookie board is handled by the loadRookieBoard effect (depends on supabaseUser)
   // 3. League management + commissioner payments are loaded by useManagementState hook
-  // 4. Watchlists + alerts are loaded by the useAlerts hook (depends on supabaseUser)
+  // 4. Alerts are loaded by the useAlerts hook (depends on supabaseUser)
   // 7. Daily player value snapshot — stable baseline for climbing/falling alerts
   supabase
     .from("player_value_snapshots")
@@ -552,24 +517,6 @@ useEffect(() => {
         const snap = { players: data.snapshot, recorded_at: data.recorded_at };
         historicalSnapshotRef.current = snap;
         setHistoricalSnapshot(snap);
-      }
-    });
-  // 8. Player notes (Supabase overrides localStorage)
-  supabase
-    .from("player_notes")
-    .select("player_id, note")
-    .eq("user_id", supabaseUser.id)
-    .then(({ data, error }) => {
-      if (cancelled) return;
-      if (error) { log.error("player_notes load failed", { err: error.message }); return; }
-      if (data && data.length > 0) {
-        const map: Record<string, string> = {};
-        data.forEach((row: { player_id: string; note: string }) => { map[String(row.player_id)] = row.note; });
-        setPlayerNotes((prev) => {
-          const merged = { ...prev, ...map };
-          setLocalStorageItem("playerNotes_v1", merged);
-          return merged;
-        });
       }
     });
   // 8. finder_temp_blocks, by kind: the user's stances on players (STANCE_*), offers discarded on the Finder's
@@ -659,7 +606,7 @@ useEffect(() => {
       setLocalStorageItem("lineupAvailability_v1", map);
     });
   return () => { cancelled = true; };
-}, [supabaseUser, loadNotes, setSupabaseMessage, setLeagueNotes, setPlayerNotes, setPickValueOverrides, setPlayerStances, setDiscardedTrades, setDirectionLanes, setLineupAvailabilityOverrides]);
+}, [supabaseUser, setSupabaseMessage, setPickValueOverrides, setPlayerStances, setDiscardedTrades, setDirectionLanes, setLineupAvailabilityOverrides]);
 
 // Load network consensus draft data for the current draft year. Drives
 // predictedDraftPicks once draftCount >= CONSENSUS_MIN_DRAFTS; until then
@@ -719,11 +666,8 @@ const signOut = async () => {
   // onAuthStateChange will fire and set supabaseUser to null, but also set it
   // explicitly here so the UI updates immediately without waiting for the event
   setSupabaseUser(null);
-  setNotes([]);
-  setLeagueNotes({});
   setLeagueMgmtData({});
   setCommPaymentsData({});
-  setWatchlistEntries([]);
   setDashboardAlerts([]);
   setDismissedAlertIds([]);
   setCommToolsLeagueId("");
@@ -740,7 +684,6 @@ const signOut = async () => {
   // Supabase load effect merges the new user's rows onto this user's leftover
   // state ({...prev, ...map}), and if the new user has zero rows for a given
   // table the merge is skipped entirely, leaving this user's data on screen.
-  setPlayerNotes({});
   setPlayerStances({});
   setDiscardedTrades({});
   setDirectionLanes({});
@@ -749,15 +692,17 @@ const signOut = async () => {
   // Clear localStorage user-specific data so next user starts fresh (shared-
   // computer sign-out/sign-in must not leak the previous user's tags, notes,
   // rankings, or committed sim state to whoever logs in next).
-  removeLocalStorageItem("leagueNotes");
   removeLocalStorageItem(`rookieBoard_${ROOKIE_BOARD_VERSION}`);
   removeLocalStorageItem(ROOKIE_BOARD_RESET_KEY);
-  removeLocalStorageItem(`rookieBoardOverrides_${ROOKIE_BOARD_VERSION}`);
-  removeLocalStorageItem(watchlistStorageKey);
   removeLocalStorageItem(alertStorageKey);
   removeLocalStorageItem(alertSnapshotStorageKey);
   removeLocalStorageItem(dismissedAlertStorageKey);
+  // Copies kept by features retired in the site revamp's R3 (league notes, player notes, the watchlist, the rookie
+  // board overrides): cleared so an old device forgets them.
+  removeLocalStorageItem("leagueNotes");
   removeLocalStorageItem("playerNotes_v1");
+  removeLocalStorageItem(`watchlists_v1_${alertStoreScope}`);
+  removeLocalStorageItem(`rookieBoardOverrides_${ROOKIE_BOARD_VERSION}`);
   removeLocalStorageItem("leaguePlayerTags_v1");
   removeLocalStorageItem("noInterestPlayers_v1");
   removeLocalStorageItem("discardedFinderTrades_v1");
@@ -1035,15 +980,9 @@ useEffect(() => {
   }
 }, [tradeHubSection, selectedLeague?.league_id, selectedLeague, supabaseUser, tradeAttemptsLeagueId, loadCalcValues, loadTradeAttempts]);
 
-useEffect(() => {
-  if (mainTab === "DATA_HUB" && dataHubTab === "RANKINGS" && selectedLeague?.league_id) {
-    loadCalcValues(getLeagueNumQbs(selectedLeague));
-  }
-}, [mainTab, dataHubTab, selectedLeague?.league_id, selectedLeague, loadCalcValues]);
-
 // Draft Hub needs FantasyCalc values too — Draft History's FC Value column reads
 // them for every board. This trigger was simply missing, so opening the Draft Hub
-// without having visited Trade Hub / Data Hub Rankings / League Hub first left
+// without having visited Trade Hub / League Hub first left
 // calcFcValues empty and every value cell rendering an em dash.
 //
 // Deliberately NOT gated on selectedLeague?.league_id, unlike the league-scoped
@@ -1058,20 +997,14 @@ useEffect(() => {
   }
 }, [mainTab, selectedLeague, loadCalcValues]);
 
-// Data Hub → Contracts filters and sorts every NFL player by FantasyCalc value, and Depth Charts shows it
-// beside each name; neither had a trigger, so both read empty values unless another hub had loaded them.
-// League-independent like the Draft Hub's (getLeagueNumQbs defaults to superflex without a league).
+// Data Hub → Contracts filters and sorts every NFL player by FantasyCalc value; it had no trigger, so it read
+// empty values unless another hub had loaded them. League-independent like the Draft Hub's (getLeagueNumQbs
+// defaults to superflex without a league).
 useEffect(() => {
-  if (mainTab === "DATA_HUB" && (dataHubTab === "CONTRACTS" || dataHubTab === "DEPTH_CHARTS")) {
+  if (mainTab === "DATA_HUB" && dataHubTab === "CONTRACTS") {
     loadCalcValues(getLeagueNumQbs(selectedLeague));
   }
 }, [mainTab, dataHubTab, selectedLeague, loadCalcValues]);
-
-useEffect(() => {
-  if (mainTab === "DATA_HUB" && dataHubTab === "RANKINGS") {
-    loadRedraftValues();
-  }
-}, [mainTab, dataHubTab, loadRedraftValues]);
 
 useEffect(() => {
   if (mainTab === "LEAGUES" && leagueHubTab === "OVERVIEW" && !leagueOverviewLoaded) {
@@ -1146,9 +1079,9 @@ useEffect(() => {
     if (projectionWeek !== startersProjectionWeek) {
       setProjectionWeek(startersProjectionWeek);
       setProjectionLoaded(false);
-      loadProjections(startersProjectionWeek === 0 ? "season" : startersProjectionWeek, enabledExtraSources);
+      loadProjections(startersProjectionWeek === 0 ? "season" : startersProjectionWeek, projectionSources);
     } else if (!projectionLoaded) {
-      loadProjections(startersProjectionWeek === 0 ? "season" : startersProjectionWeek, enabledExtraSources);
+      loadProjections(startersProjectionWeek === 0 ? "season" : startersProjectionWeek, projectionSources);
     }
     // Real per-team game state (Live/Final vs Upcoming) for the Lineup Coach's
     // lock-out rule — projection sources don't reliably populate per-player
@@ -1158,14 +1091,7 @@ useEffect(() => {
     loadSchedule(startersProjectionWeek);
   }
   // projectionWeek/projectionLoaded are in deps and set inside this effect; the conditional guards prevent loops
-}, [mainTab, leagueHubTab, selectedLeague?.league_id, selectedLeague, currentNflWeek, projectionWeek, projectionLoaded, enabledExtraSources, loadCalcValues, loadNflState, loadProjections, loadSchedule, setProjectionLoaded, setProjectionWeek]);
-
-useEffect(() => {
-  if (mainTab === "LEAGUES" && leagueHubTab === "POWER_RANKINGS" && selectedLeague?.league_id) {
-    loadCalcValues(getLeagueNumQbs(selectedLeague));
-    loadRedraftValues();
-  }
-}, [mainTab, leagueHubTab, selectedLeague?.league_id, selectedLeague, loadCalcValues, loadRedraftValues]);
+}, [mainTab, leagueHubTab, selectedLeague?.league_id, selectedLeague, currentNflWeek, projectionWeek, projectionLoaded, projectionSources, loadCalcValues, loadNflState, loadProjections, loadSchedule, setProjectionLoaded, setProjectionWeek]);
 
 // The Rosters and Opp Rosters tabs show league-adjusted values and per-position ranks, both read
 // from calcFcValues — but nothing loaded it here, so opening either tab first showed raw superflex
@@ -1183,13 +1109,6 @@ useEffect(() => {
     loadActivity(selectedLeague.league_id);
   }
 }, [mainTab, leagueHubTab, selectedLeague?.league_id, loadActivity, setActivityTransactions]);
-
-// Auto-load data needed by the player profile panel whenever it opens
-useEffect(() => {
-  if (!playerProfileId) return;
-  if (Object.keys(redraftValues).length === 0) loadRedraftValues();
-  if (!leagueOverviewLoaded && leagues.length > 0 && user) loadLeagueOverview();
-}, [playerProfileId, leagues.length, user, leagueOverviewLoaded, redraftValues, loadRedraftValues, loadLeagueOverview]);
 
 // The Simulator/Overview projections effect and the Season Simulator's weekly-matchups effect
 // sit below the useSimulatorState call: a Run All Sims pass needs both for every league it steps
@@ -1217,15 +1136,15 @@ useEffect(() => {
   if (projectionWeek !== currentWeek) {
     setProjectionWeek(currentWeek);
     setProjectionLoaded(false);
-    loadProjections(currentWeek, enabledExtraSources);
+    loadProjections(currentWeek, projectionSources);
   } else if (!projectionLoaded) {
-    loadProjections(currentWeek, enabledExtraSources);
+    loadProjections(currentWeek, projectionSources);
   }
   loadSchedule(currentWeek);
 
   // Only the single-league Matchups tab needs a league's own matchup rows.
   if (selectedLeague?.league_id) loadGamedayMatchups(selectedLeague.league_id, currentWeek);
-}, [mainTab, selectedLeague?.league_id, currentNflWeek, projectionWeek, projectionLoaded, enabledExtraSources, loadProjections, loadGamedayMatchups, loadSchedule, setProjectionLoaded, setProjectionWeek, setGamedayMatchups, setSelectedGamedayMatchupId]);
+}, [mainTab, selectedLeague?.league_id, currentNflWeek, projectionWeek, projectionLoaded, projectionSources, loadProjections, loadGamedayMatchups, loadSchedule, setProjectionLoaded, setProjectionWeek, setGamedayMatchups, setSelectedGamedayMatchupId]);
 
 useEffect(() => {
   if (mainTab !== "GAMEDAY_HUB" || gamedayHubTab !== "DASHBOARD") return;
@@ -1254,12 +1173,6 @@ useEffect(() => {
 
 
 
-
-useEffect(() => {
-  if (mainTab === "DATA_HUB" && (dataHubTab === "PROJECTIONS" || dataHubTab === "STAT_PROJECTIONS") && !projectionLoaded) {
-    loadProjections(projectionWeek === 0 ? 'season' : projectionWeek, enabledExtraSources);
-  }
-}, [mainTab, dataHubTab, projectionLoaded, projectionWeek, enabledExtraSources, loadProjections]);
 
 // Rookie board save + load effects live in useRookieBoardState (extracted hook).
 
@@ -1395,34 +1308,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   setLocalStorageItem("selectedLeague", league);
 };
 
-// Manual snapshot save — callable from the Data Hub button.
-// Uses generic FC values (players[id].value) rather than league-adjusted calcFcValues so that
-// scoring rule changes don't create artificial trend movement.
-const saveSnapshotNow = async () => {
-  if (!supabaseUser) return;
-  const snap: Record<string, { full_name: string; value: number; team: string; status: string; active: boolean; shareCount: number }> = {};
-  Object.entries(players).forEach(([playerId, p]) => {
-    if (!p || !["QB", "RB", "WR", "TE"].includes(p.position)) return;
-    const value = p.value ?? 0;
-    if (value <= 0) return;
-    snap[playerId] = { full_name: p.full_name, value, team: p.team || "", status: p.status, active: p.active, shareCount: 0 };
-  });
-  if (Object.keys(snap).length === 0) return; // values not loaded yet
-  const recordedAt = new Date().toISOString();
-  try {
-    await supabase
-      .from("player_value_snapshots")
-      .upsert(
-        { user_id: supabaseUser.id, snapshot: snap, recorded_at: recordedAt },
-        { onConflict: "user_id" }
-      );
-  } catch (err: unknown) {
-    log.error("player_value_snapshots upsert failed", { err: String(err) });
-  }
-  const newSnap = { players: snap, recorded_at: recordedAt };
-  historicalSnapshotRef.current = newSnap;
-  setHistoricalSnapshot(newSnap);
-};
+
 
 
 
@@ -1470,8 +1356,8 @@ const saveSnapshotNow = async () => {
     if (!gamedayWeek) return;
     if (selectedLeague?.league_id) loadGamedayMatchups(selectedLeague.league_id, gamedayWeek, { bypass: true });
     loadSchedule(gamedayWeek, { bypass: true });
-    loadProjections(gamedayWeek, enabledExtraSources, { fresh: true });
-  }, [gamedayWeek, selectedLeague?.league_id, loadGamedayMatchups, loadSchedule, loadProjections, enabledExtraSources]);
+    loadProjections(gamedayWeek, projectionSources, { fresh: true });
+  }, [gamedayWeek, selectedLeague?.league_id, loadGamedayMatchups, loadSchedule, loadProjections, projectionSources]);
 
   // ── Live polling ──────────────────────────────────────────
   // Matchup points only move while a game is Live, so only the (cheap, 30s
@@ -1563,8 +1449,8 @@ const saveSnapshotNow = async () => {
     if (!gamedayHubActive || !gamedayPollPlan.refreshProjections || !projectionLoaded) return;
     if (Date.now() - lastFreshProjectionAtRef.current < PROJECTION_REFRESH_MS) return;
     lastFreshProjectionAtRef.current = Date.now();
-    loadProjections(gamedayWeek, enabledExtraSources, { fresh: true });
-  }, [gamedayHubActive, gamedayPollPlan, projectionLoaded, gamedayWeek, enabledExtraSources, loadProjections]);
+    loadProjections(gamedayWeek, projectionSources, { fresh: true });
+  }, [gamedayHubActive, gamedayPollPlan, projectionLoaded, gamedayWeek, projectionSources, loadProjections]);
   // ── League-adjusted FC dynasty values (Tier 3 scoring) ──────────────────
   // Scales raw FantasyCalc values by per-position multipliers derived from the
   // selected league's scoring settings vs. the FC baseline (full PPR, 4pt TDs,
@@ -1829,16 +1715,16 @@ const saveSnapshotNow = async () => {
       if (projectionWeek !== simulatorProjectionWeek) {
         setProjectionWeek(simulatorProjectionWeek);
         setProjectionLoaded(false);
-        loadProjections(simulatorProjectionWeek === 0 ? "season" : simulatorProjectionWeek, enabledExtraSources);
+        loadProjections(simulatorProjectionWeek === 0 ? "season" : simulatorProjectionWeek, projectionSources);
       } else if (!projectionLoaded) {
-        loadProjections(simulatorProjectionWeek === 0 ? "season" : simulatorProjectionWeek, enabledExtraSources);
+        loadProjections(simulatorProjectionWeek === 0 ? "season" : simulatorProjectionWeek, projectionSources);
       }
       // OVERVIEW's League Overview lineup-status dot (and the To-Do hub's lineup items) need real
       // per-team game state for the same lock-out reason as the Starters effect above.
       loadSchedule(simulatorProjectionWeek);
     }
     // projectionWeek/projectionLoaded are in deps and set inside this effect; the conditional guards prevent loops
-  }, [mainTab, leagueHubTab, simRunActive, selectedLeague, currentNflWeek, projectionWeek, projectionLoaded, enabledExtraSources, loadRedraftValues, loadProjections, loadNflState, loadSchedule, setProjectionLoaded, setProjectionWeek]);
+  }, [mainTab, leagueHubTab, simRunActive, selectedLeague, currentNflWeek, projectionWeek, projectionLoaded, projectionSources, loadRedraftValues, loadProjections, loadNflState, loadSchedule, setProjectionLoaded, setProjectionWeek]);
 
   // Weekly matchups (the real schedule + played-week scores) for the Season Simulator tab, and for
   // every league a Run All Sims pass selects. Without them simulateLeague falls back to a generated
@@ -2748,7 +2634,7 @@ const saveSnapshotNow = async () => {
   }, [allLeagueData, players]);
 
 
-  // Injury report: all owned + watchlisted players, sorted worst status first
+  // Injury report: all owned players, sorted worst status first
   const injuryReportPlayers = useMemo(() => {
     // Build starting lineup map: playerId -> leagues (id+name) where they're a starter.
     // Deduped by league id — two distinct leagues can share a display name, and
@@ -2804,7 +2690,7 @@ const saveSnapshotNow = async () => {
     });
 
     const seen = new Set<string>();
-    const result: Array<{ player: SleeperPlayer; playerId: string; leagues: LeagueRef[]; startingLeagues: LeagueRef[]; irLeagues: LeagueRef[]; irEligibleLeagues: LeagueRef[]; isWatchlisted: boolean }> = [];
+    const result: Array<{ player: SleeperPlayer; playerId: string; leagues: LeagueRef[]; startingLeagues: LeagueRef[]; irLeagues: LeagueRef[]; irEligibleLeagues: LeagueRef[] }> = [];
 
     dashboardOwnedPlayers.forEach((entry) => {
       if (seen.has(entry.player_id)) return;
@@ -2818,23 +2704,6 @@ const saveSnapshotNow = async () => {
         startingLeagues: startingMap.get(entry.player_id) || [],
         irLeagues: irMap.get(entry.player_id) || [],
         irEligibleLeagues: irEligibleMap.get(entry.player_id) || [],
-        isWatchlisted: watchlistEntries.some((w) => w.player_id === entry.player_id),
-      });
-    });
-
-    watchlistEntries.forEach((entry) => {
-      if (seen.has(entry.player_id)) return;
-      const player = players[entry.player_id];
-      if (!player?.full_name) return;
-      seen.add(entry.player_id);
-      result.push({
-        player,
-        playerId: entry.player_id,
-        leagues: [],
-        startingLeagues: startingMap.get(entry.player_id) || [],
-        irLeagues: irMap.get(entry.player_id) || [],
-        irEligibleLeagues: irEligibleMap.get(entry.player_id) || [],
-        isWatchlisted: true,
       });
     });
 
@@ -2848,7 +2717,7 @@ const saveSnapshotNow = async () => {
     };
 
     return result.sort((a, b) => severityOrder(a.player) - severityOrder(b.player));
-  }, [allLeagueData, dashboardOwnedPlayers, watchlistEntries, players, scheduleByTeam]);
+  }, [allLeagueData, dashboardOwnedPlayers, players, scheduleByTeam]);
 
   // ── League transactions feed ──────────────────────────────────────────────
   // Reads pre-annotated rows from league_transactions_cache. Rows are
@@ -2926,24 +2795,12 @@ const saveSnapshotNow = async () => {
 
   useEffect(() => {
     let cancelled = false;
-    const trackedPlayers = [
-      ...dashboardOwnedPlayers.map((entry) => ({
-        playerId: String(entry.player_id),
-        player: players[entry.player_id],
-        watch: watchlistEntries.find((watch) => watch.player_id === String(entry.player_id)) || null,
-        shareCount: entry.shareCount || 0,
-        leagues: entry.leagues || [],
-      })),
-      ...watchlistEntries
-        .filter((entry) => !dashboardOwnedPlayers.some((owned) => owned.player_id === entry.player_id))
-        .map((entry) => ({
-          playerId: entry.player_id,
-          player: players[entry.player_id],
-          watch: entry,
-          shareCount: 0,
-          leagues: [],
-        })),
-    ].filter((entry) => entry.player?.full_name);
+    const trackedPlayers = dashboardOwnedPlayers.map((entry) => ({
+      playerId: String(entry.player_id),
+      player: players[entry.player_id],
+      shareCount: entry.shareCount || 0,
+      leagues: entry.leagues || [],
+    })).filter((entry) => entry.player?.full_name);
 
     if (!trackedPlayers.length) return;
 
@@ -2979,15 +2836,12 @@ const saveSnapshotNow = async () => {
         const historical = historicalBase?.players[playerId];
         if (historical && historical.value > 0) {
           const delta = Number(snapshot.value || 0) - Number(historical.value || 0);
-          const watch = watchlistEntries.find((entry) => entry.player_id === playerId);
-          const upThreshold = Number(watch?.threshold_up || 250);
-          const downThreshold = Number(watch?.threshold_down || 250);
-          if (delta >= upThreshold) {
+          if (delta >= VALUE_MOVE_ALERT) {
             incomingAlerts.push({
               id: `market-move-${playerId}`,
-              category: watch ? "watchlist" : "market",
-              source: watch ? "watchlist" : "internal",
-              severity: delta >= upThreshold * 1.8 ? "high" : "medium",
+              category: "market",
+              source: "internal",
+              severity: delta >= VALUE_MOVE_ALERT * 1.8 ? "high" : "medium",
               title: `${snapshot.full_name} is climbing`,
               detail: `${snapshot.full_name} gained ${delta.toLocaleString()} in value${snapshot.shareCount ? ` across ${snapshot.shareCount} roster${snapshot.shareCount === 1 ? "" : "s"}` : ""}.`,
               actionable: true,
@@ -2996,12 +2850,12 @@ const saveSnapshotNow = async () => {
               teamLabel: snapshot.team || null,
               payload: { delta, direction: "up" },
             });
-          } else if (delta <= -downThreshold) {
+          } else if (delta <= -VALUE_MOVE_ALERT) {
             incomingAlerts.push({
               id: `market-move-${playerId}`,
-              category: watch ? "watchlist" : "market",
-              source: watch ? "watchlist" : "internal",
-              severity: delta <= -downThreshold * 1.8 ? "high" : "medium",
+              category: "market",
+              source: "internal",
+              severity: delta <= -VALUE_MOVE_ALERT * 1.8 ? "high" : "medium",
               title: `${snapshot.full_name} is falling`,
               detail: `${snapshot.full_name} dropped ${Math.abs(delta).toLocaleString()} in value${snapshot.shareCount ? ` across ${snapshot.shareCount} roster${snapshot.shareCount === 1 ? "" : "s"}` : ""}.`,
               actionable: true,
@@ -3180,7 +3034,6 @@ const saveSnapshotNow = async () => {
     return () => { cancelled = true; };
   }, [
     dashboardOwnedPlayers,
-    watchlistEntries,
     players,
     calcFcValues,
     selectedLeague?.league_id,
@@ -3196,12 +3049,12 @@ const saveSnapshotNow = async () => {
     // as two sequential early returns.
     if (!currentNflWeek) return;
     const currentWeek = currentNflWeek;
-    if (!dashboardOwnedPlayers.length && !watchlistEntries.length) return;
+    if (!dashboardOwnedPlayers.length) return;
 
     const seen = new Set<string>();
     const alerts: AlertsCenterItem[] = [];
 
-    [...dashboardOwnedPlayers.map((e) => String(e.player_id)), ...watchlistEntries.map((e) => e.player_id)]
+    dashboardOwnedPlayers.map((e) => String(e.player_id))
       .forEach((playerId) => {
         if (seen.has(playerId)) return;
         seen.add(playerId);
@@ -3229,45 +3082,10 @@ const saveSnapshotNow = async () => {
       });
 
     if (alerts.length) mergeDashboardAlerts(alerts);
-  }, [currentNflWeek, nflState?.season, dashboardOwnedPlayers, watchlistEntries, players, mergeDashboardAlerts]);
-
-  // ── Available player alerts (watchlist player recently dropped) ──────────
-  useEffect(() => {
-    if (!watchlistEntries.length || !leagueTransactions.length) return;
-    const watchlistSet = new Set(watchlistEntries.map((e) => e.player_id));
-    const alerts: AlertsCenterItem[] = [];
-    const seen = new Set<string>();
-
-    leagueTransactions
-      .filter((tx) => tx.type === "free_agent" || tx.type === "waiver")
-      .forEach((tx) => {
-        Object.keys(tx.drops || {}).forEach((pid) => {
-          const key = `${pid}-${tx.leagueId}`;
-          if (!watchlistSet.has(pid) || seen.has(key)) return;
-          seen.add(key);
-          const player = players[pid];
-          alerts.push({
-            id: `available-${pid}-${tx.leagueId}-${tx.transaction_id}`,
-            category: "watchlist",
-            source: "watchlist",
-            severity: "high",
-            title: `${player?.full_name || pid} is available`,
-            detail: `A player on your watchlist was recently dropped in ${tx.leagueName}. They may be free to add.`,
-            actionable: true,
-            timestamp: tx.created || Date.now(),
-            playerId: pid,
-            leagueId: tx.leagueId,
-            teamLabel: player?.team || null,
-            payload: { transactionId: tx.transaction_id, leagueName: tx.leagueName },
-          });
-        });
-      });
-
-    if (alerts.length) mergeDashboardAlerts(alerts);
-  }, [leagueTransactions, watchlistEntries, players, mergeDashboardAlerts]);
+  }, [currentNflWeek, nflState?.season, dashboardOwnedPlayers, players, mergeDashboardAlerts]);
 
   // ── Model-jump alerts (stage 17 of the prediction-model plan) ────────────
-  // A player on the user's rosters or watchlist whose weekly line from the model moved 3+ points and 30%
+  // A player on the user's rosters whose weekly line from the model moved 3+ points and 30%
   // in a few weeks (lib/projections/modelJumps.ts). One alert per player per week; stamped with the
   // save's time so a re-merge doesn't move it.
   useEffect(() => {
@@ -3275,21 +3093,19 @@ const saveSnapshotNow = async () => {
     const season = nflState?.season;
     if (!data || !season || data.jumps.length === 0) return;
     const owned = new Map(dashboardOwnedPlayers.map((e) => [String(e.player_id), e]));
-    const watched = new Set(watchlistEntries.map((e) => e.player_id));
     const alerts: AlertsCenterItem[] = [];
     for (const j of data.jumps) {
       const own = owned.get(j.sleeperId);
-      const watch = watched.has(j.sleeperId);
-      if (!own && !watch) continue;
+      if (!own) continue;
       const nm = players[j.sleeperId]?.full_name ?? j.name ?? j.sleeperId;
       const up = j.direction === "up";
       alerts.push({
         id: `model-jump-${j.sleeperId}-${season}-w${j.week}`,
         category: "model",
-        source: watch ? "watchlist" : "internal",
+        source: "internal",
         severity: Math.abs(j.delta) >= 6 ? "high" : "medium",
         title: `${nm}: the model's line ${up ? "jumped" : "fell"}`,
-        detail: `${j.from.toFixed(1)} → ${j.to.toFixed(1)} a game (default scoring) from ${baseWeeksLabel(j.baseWeeks)} to week ${j.week}${own ? ` · on ${own.shareCount} of your roster${own.shareCount === 1 ? "" : "s"}` : " · on your watchlist"}.`,
+        detail: `${j.from.toFixed(1)} → ${j.to.toFixed(1)} a game (default scoring) from ${baseWeeksLabel(j.baseWeeks)} to week ${j.week} · on ${own.shareCount} of your roster${own.shareCount === 1 ? "" : "s"}.`,
         actionable: true,
         timestamp: data.takenAt || Date.now(),
         playerId: j.sleeperId,
@@ -3298,7 +3114,7 @@ const saveSnapshotNow = async () => {
       });
     }
     if (alerts.length) mergeDashboardAlerts(alerts);
-  }, [modelJumps.data, nflState?.season, dashboardOwnedPlayers, watchlistEntries, players, mergeDashboardAlerts]);
+  }, [modelJumps.data, nflState?.season, dashboardOwnedPlayers, players, mergeDashboardAlerts]);
 
   // ── Price-window alerts (Finder rework stage 28) ────────────────────────
   // A kind of pick in a buy window today, and a player of the user's (priced 1,000+) in a buy or sell window
@@ -3313,9 +3129,8 @@ const saveSnapshotNow = async () => {
   }, [dashboardOwnedPlayers, calcFcValues, players, mergeDashboardAlerts]);
 
   // ── Top-250 drop alerts (any top-250-by-FC-value player dropped in any league) ──
-  // Surfaces potential pickups even if the player isn't on the watchlist. Skips
-  // watchlist players — they're already handled by the effect above, and we don't
-  // want two alerts for the same drop event.
+  // The free-agent alert: surfaces potential pickups. Its category is still "watchlist", the name the alerts table
+  // has always stored it under (the watchlist itself retired with the site revamp's R3).
   useEffect(() => {
     if (!leagueTransactions.length) return;
     const ranked = Object.entries(players)
@@ -3323,8 +3138,6 @@ const saveSnapshotNow = async () => {
       .sort(([, a], [, b]) => (b.value ?? 0) - (a.value ?? 0));
     if (ranked.length < 1) return;
     const top250 = new Set(ranked.slice(0, 250).map(([id]) => id));
-    const watchlistSet = new Set(watchlistEntries.map((e) => e.player_id));
-
     const alerts: AlertsCenterItem[] = [];
     const seen = new Set<string>();
 
@@ -3332,7 +3145,7 @@ const saveSnapshotNow = async () => {
       .filter((tx) => tx.type === "free_agent" || tx.type === "waiver")
       .forEach((tx) => {
         Object.keys(tx.drops || {}).forEach((pid) => {
-          if (!top250.has(pid) || watchlistSet.has(pid)) return;
+          if (!top250.has(pid)) return;
           const key = `${pid}-${tx.leagueId}-${tx.transaction_id}`;
           if (seen.has(key)) return;
           seen.add(key);
@@ -3355,7 +3168,7 @@ const saveSnapshotNow = async () => {
       });
 
     if (alerts.length) mergeDashboardAlerts(alerts);
-  }, [leagueTransactions, players, watchlistEntries, mergeDashboardAlerts]);
+  }, [leagueTransactions, players, mergeDashboardAlerts]);
 
   const visibleDashboardAlerts = useMemo(
     () =>
@@ -3435,10 +3248,6 @@ const onOpenCrossLeaguePlayers = useCallback(() => {
   setMainTab("DATA_HUB");
 }, [setDataHubTab, setMainTab]);
 
-const onOpenValueTrends = useCallback(() => {
-  setDataHubTab("VALUE_TRENDS");
-  setMainTab("DATA_HUB");
-}, [setDataHubTab, setMainTab]);
 
 const onOpenInjuryReport = useCallback(() => {
   setAlertsFeedTab("injury");
@@ -3494,7 +3303,7 @@ const refreshTodo = useCallback(async () => {
     if (week > 0) {
       reloads.push(loadSchedule(week, { bypass: true }));
       if (week === projectionWeek && !simRunActive) {
-        reloads.push(loadProjections(week, enabledExtraSources, { fresh: true }));
+        reloads.push(loadProjections(week, projectionSources, { fresh: true }));
       }
     }
     const league = selectedLeagueRef.current;
@@ -3505,7 +3314,7 @@ const refreshTodo = useCallback(async () => {
   } finally {
     setRefreshingTodo(false);
   }
-}, [refreshNflState, refreshRosterOverview, loadInjuries, currentNflWeek, projectionWeek, simRunActive, loadSchedule, loadProjections, enabledExtraSources, loadRoster]);
+}, [refreshNflState, refreshRosterOverview, loadInjuries, currentNflWeek, projectionWeek, simRunActive, loadSchedule, loadProjections, projectionSources, loadRoster]);
 
 const onOpenAllTrades = useCallback(() => {
   setShowAllOpenTrades(true);
@@ -3533,11 +3342,6 @@ const onRefreshDirection = useCallback(async () => {
 }, [loadRedraftValues, loadRoster, runSimForLeague]);
 const leagueUpdating = updatingLeagueRosters
   || (!!selectedLeague && simQueue.includes(selectedLeague.league_id));
-
-// -------------------------
-// MY CURRENT LEAGUE PLAYER SET
-// -------------------------
-const myPlayerSet = new Set<string>(roster?.players || []);
 
   // ── Grouped props for render components ──────────────────────────────────
   const draftBannerProps = { onOpenDraft: onOpenDraftBoard, onOpenTrades: onOpenDraftTrades, onOpenAllDrafts };
@@ -3602,7 +3406,7 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     setLeagueHubTab,
     setDataHubTab,
     setDraftHubSection,
-    setPlayerProfileId,
+    openPlayer,
     setTodoView,
     stepLeague: leagueStepper.step,
     peekLeagueStep: leagueStepper.peek,
@@ -3618,15 +3422,12 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     players,
     allPicks,
     picks,
-    users,
-    rosters,
     nflState,
     selectedLeague,
     setSelectedLeague,
     connectLoading, connectError, connectSuccess, connectSleeper,
     visibleDashboardAlerts,
     actionableDashboardAlerts,
-    watchlistEntries,
     dismissDashboardAlert,
     leagueTransactions,
     loadingTransactions,
@@ -3636,7 +3437,6 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     refreshingInjuryReport,
     allTradeAttempts,
     allLeagueData,
-    redraftValues,
     loadLeagueOverview,
     loadingLeagueOverview,
     refreshRosterOverview,
@@ -3648,7 +3448,6 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     onOpenCrossLeaguePlayers,
     onOpenInjuryReport,
     onOpenAllTrades,
-    onOpenValueTrends,
     todoItems,
     todoDone,
     markTodoDone,
@@ -3677,7 +3476,6 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     simRunWait,
     loadingActivity,
     loadingLeagueWeeklyMatchups,
-    leagueNotes,
     activityTransactions,
     leagueOverviewData,
     leagueOverviewLoaded,
@@ -3700,13 +3498,10 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     loadRoster,
     loadRedraftValues,
     loadUserTrades,
-    loadUserExposure,
-    loadDraftScout,
-    saveLeagueNote,
     saveSimulationToSupabase,
     handleRunAllSims,
     refreshDraftBoard,
-    setPlayerProfileId,
+    openPlayer,
     setCalcOpponentRosterId,
     setTradeHubSection,
     gamedayWeek,
@@ -3717,32 +3512,16 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     gamedayHubTab, setGamedayHubTab,
     gamedayDashboardEntries, loadingGamedayDashboard, onRefreshGamedayDashboard,
     onRefreshGamedaySnapshot, gamedayMatchupsUpdatedAt, gamedayDashboardUpdatedAt, gamedayLive,
-    setProjectionWeek,
-    setProjectionLoaded,
-    loadProjections,
     shares,
     totalLeagues,
     loadingAllLeagueData,
     shareSearch, setShareSearch,
     sharePosition, setSharePosition,
-    loadingRedraft,
     redraftError,
-    projectionData, setProjectionData,
+    projectionData,
     scheduleByTeam,
-    projectionPosFilter, setProjectionPosFilter,
     projectionWeek,
-    projectionSeasonYear,
-    projectionSourceStatus,
-    loadingProjections,
-    projectionUsesSeasonFallback,
-    enabledExtraSources,
-    toggleExtraSource,
-    selectedUserId, setSelectedUserId,
-    externalShares,
-    loadingShares,
-    exposureError,
     historicalSnapshot,
-    saveSnapshotNow,
     draftHubSection, setDraftHubSection,
     myDraftSlotPicks, setMyDraftSlotPicks,
     draftSlotEditing, setDraftSlotEditing,
@@ -3769,8 +3548,7 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     tradeHubData,
     loadingTradeHub,
     tradeHubError,
-    tradeHubUserId, setTradeHubUserId,
-    setTradeHubData,
+    tradeHubUserId,
     tradeAttempts,
     loadingTradeAttempts,
     tradeAttemptsError,
@@ -3792,17 +3570,8 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     loadingCommToolsRosters, setLoadingCommToolsRosters,
     leagueBylaws, saveLeagueBylaws,
     leagueSafeLinks, saveLeagueSafeLink,
-    draftScoutUserId,
-    clearDraftScout,
-    loadingDraftScout,
-    draftScoutData,
-    draftScoutPatterns,
-    playerProfileId,
-    calcFcValues,
-    leagueAdjustedRedraftValues,
-    playerNotes,
-    savePlayerNote,
-    myPlayerSet,
+    playerPageRequest,
+    onPlayerPageTaken,
   };
   return { providerProps, authSectionProps, mainLayoutProps, hubRouterProps, draftBannerProps };
 }

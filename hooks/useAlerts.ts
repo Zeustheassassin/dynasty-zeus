@@ -2,7 +2,7 @@
 import { useState, useEffect, useRef, useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { supabase } from "../lib/supabaseclient";
 import { logger } from "../lib/logger";
-import type { AlertsCenterItem, WatchlistEntry } from "../lib/types";
+import type { AlertsCenterItem } from "../lib/types";
 import { getLocalStorageItem, setLocalStorageItem } from "@/lib/hooks/useLocalStorage";
 
 const log = logger("hooks/useAlerts");
@@ -46,12 +46,12 @@ function dedupeAlerts(alerts: AlertsCenterItem[]): AlertsCenterItem[] {
 /**
  * useAlerts
  *
- * Manages dashboard alerts, watchlist entries, and dismissed alert IDs.
+ * Manages dashboard alerts and dismissed alert IDs (the watchlist retired with the site revamp's R3,
+ * 2026-12-02; its table is left for R18's drops).
  * Persists to localStorage (scoped by user ID) and syncs with Supabase
  * when the user is logged in.
  *
  * Supabase tables used (must match supabase/schema.sql):
- *   - watchlists:  player_id, label, threshold_up, threshold_down, league_id
  *   - alerts:      alert_id, category, source, severity, title, detail,
  *                  actionable, dismissed, player_id, league_id, payload, updated_at
  *
@@ -59,14 +59,12 @@ function dedupeAlerts(alerts: AlertsCenterItem[]): AlertsCenterItem[] {
  *   const {
  *     dashboardAlerts, setDashboardAlerts,
  *     dismissedAlertIds, setDismissedAlertIds,
- *     watchlistEntries, setWatchlistEntries,
- *     dismissAlert, addWatchlistEntry, removeWatchlistEntry,
+ *     dismissAlert,
  *     mergeDashboardAlerts,
- *   } = useAlerts({ supabaseUser, players });
+ *   } = useAlerts({ supabaseUser });
  */
 interface UseAlertsOptions {
   supabaseUser: { id: string } | null;
-  players: Record<string, { player_id: string; full_name?: string; position?: string; team?: string | null }>;
 }
 
 export interface UseAlertsReturn {
@@ -74,12 +72,8 @@ export interface UseAlertsReturn {
   setDashboardAlerts: Dispatch<SetStateAction<AlertsCenterItem[]>>;
   dismissedAlertIds: string[];
   setDismissedAlertIds: Dispatch<SetStateAction<string[]>>;
-  watchlistEntries: WatchlistEntry[];
-  setWatchlistEntries: Dispatch<SetStateAction<WatchlistEntry[]>>;
   mergeDashboardAlerts: (incoming: AlertsCenterItem[]) => void;
   dismissAlert: (alertId: string) => void;
-  addWatchlistEntry: (playerId: string) => Promise<void>;
-  removeWatchlistEntry: (playerId: string) => Promise<void>;
   /**
    * IDs of alerts already persisted in Supabase (seeded from the localStorage
    * and DB hydration paths, extended on each successful upsert). The bulk-persist
@@ -89,20 +83,17 @@ export interface UseAlertsReturn {
    */
   persistedAlertIdsRef: MutableRefObject<Set<string>>;
   alertStoreScope: string;
-  watchlistStorageKey: string;
   alertStorageKey: string;
   dismissedAlertStorageKey: string;
 }
 
-export function useAlerts({ supabaseUser, players }: UseAlertsOptions): UseAlertsReturn {
+export function useAlerts({ supabaseUser }: UseAlertsOptions): UseAlertsReturn {
   const alertStoreScope = supabaseUser?.id || "guest";
-  const watchlistStorageKey = `watchlists_v1_${alertStoreScope}`;
   const alertStorageKey = `alerts_v1_${alertStoreScope}`;
   const dismissedAlertStorageKey = `dismissedAlerts_v1_${alertStoreScope}`;
 
   const [dashboardAlerts, setDashboardAlerts] = useState<AlertsCenterItem[]>([]);
   const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>([]);
-  const [watchlistEntries, setWatchlistEntries] = useState<WatchlistEntry[]>([]);
 
   const latestDismissedRef = useRef<string[]>([]);
   useEffect(() => { latestDismissedRef.current = dismissedAlertIds; }, [dismissedAlertIds]);
@@ -127,8 +118,6 @@ export function useAlerts({ supabaseUser, players }: UseAlertsOptions): UseAlert
     // Scope changed (login/logout) — drop the previous user's persisted-id set
     // so we never carry one account's alert IDs into another's.
     persistedAlertIdsRef.current = new Set();
-    const watchlist = getLocalStorageItem<WatchlistEntry[] | null>(watchlistStorageKey, null);
-    if (watchlist) setWatchlistEntries(watchlist);
     const alerts = getLocalStorageItem<AlertsCenterItem[] | null>(alertStorageKey, null);
     if (alerts) {
       setDashboardAlerts(dedupeAlerts(alerts));
@@ -140,27 +129,13 @@ export function useAlerts({ supabaseUser, players }: UseAlertsOptions): UseAlert
     }
     const dismissed = getLocalStorageItem<string[] | null>(dismissedAlertStorageKey, null);
     if (dismissed) setDismissedAlertIds(dismissed);
-  }, [watchlistStorageKey, alertStorageKey, dismissedAlertStorageKey]);
+  }, [alertStorageKey, dismissedAlertStorageKey]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // Sync from Supabase when user logs in
   useEffect(() => {
     const seq = ++authSyncSeq.current;
     if (!supabaseUser?.id) return;
-
-    // Watchlists — shape matches WatchlistEntry interface
-    supabase
-      .from("watchlists")
-      .select("player_id, label, threshold_up, threshold_down, league_id, updated_at")
-      .eq("user_id", supabaseUser.id)
-      .then(({ data, error }: { data: WatchlistEntry[] | null; error: { message: string } | null }) => {
-        if (seq !== authSyncSeq.current) return; // a newer login (or sign-out) happened — discard
-        if (error) { log.error("watchlists load failed", { err: error.message }); return; }
-        if (data && data.length > 0) {
-          setWatchlistEntries(data);
-          setLocalStorageItem(watchlistStorageKey, data);
-        }
-      });
 
     // Alerts — shape matches AlertsCenterItem; use alert_id as id, updated_at as timestamp.
     // Excludes legacy `trade-*` rows: the leaguemate-alerts cron that wrote them was
@@ -218,7 +193,7 @@ export function useAlerts({ supabaseUser, players }: UseAlertsOptions): UseAlert
           setLocalStorageItem(dismissedAlertStorageKey, dismissed);
         }
       });
-  }, [supabaseUser?.id, watchlistStorageKey, alertStorageKey, dismissedAlertStorageKey]);
+  }, [supabaseUser?.id, alertStorageKey, dismissedAlertStorageKey]);
 
   const mergeDashboardAlerts = useCallback((incoming: AlertsCenterItem[]) => {
     if (!incoming.length) return;
@@ -250,71 +225,15 @@ export function useAlerts({ supabaseUser, players }: UseAlertsOptions): UseAlert
     }
   };
 
-  const removeWatchlistEntry = async (playerId: string) => {
-    const nextEntries = watchlistEntries.filter((e) => e.player_id !== playerId);
-    setWatchlistEntries(nextEntries);
-    setLocalStorageItem(watchlistStorageKey, nextEntries);
-    if (supabaseUser) {
-      try {
-        await supabase
-          .from("watchlists")
-          .delete()
-          .eq("user_id", supabaseUser.id)
-          .eq("player_id", playerId);
-      } catch (err: unknown) {
-        log.error("watchlist delete failed", { err: String(err) });
-      }
-    }
-  };
-
-  const addWatchlistEntry = async (playerId: string) => {
-    const player = players[playerId];
-    if (!player) return;
-    if (watchlistEntries.some((e) => e.player_id === playerId)) return;
-
-    const entry: WatchlistEntry = {
-      player_id: playerId,
-      label: player.full_name ?? playerId,
-      threshold_up: 250,
-      threshold_down: 250,
-    };
-    const nextEntries = [...watchlistEntries, entry];
-    setWatchlistEntries(nextEntries);
-    setLocalStorageItem(watchlistStorageKey, nextEntries);
-    if (supabaseUser) {
-      try {
-        await supabase
-          .from("watchlists")
-          .upsert(
-            {
-              user_id: supabaseUser.id,
-              player_id: playerId,
-              label: entry.label,
-              threshold_up: entry.threshold_up,
-              threshold_down: entry.threshold_down,
-            },
-            { onConflict: "user_id,player_id" }
-          );
-      } catch (err: unknown) {
-        log.error("watchlist upsert failed", { err: String(err) });
-      }
-    }
-  };
-
   return {
     dashboardAlerts,
     setDashboardAlerts,
     dismissedAlertIds,
     setDismissedAlertIds,
-    watchlistEntries,
-    setWatchlistEntries,
     mergeDashboardAlerts,
     dismissAlert,
-    addWatchlistEntry,
-    removeWatchlistEntry,
     persistedAlertIdsRef,
     alertStoreScope,
-    watchlistStorageKey,
     alertStorageKey,
     dismissedAlertStorageKey,
   };

@@ -91,7 +91,7 @@ interface TradeFinderProps {
   /** A player every offer asks for. */
   finderTargetPlayerId: string | null;
   setFinderTargetPlayerId: (id: string | null) => void;
-  setPlayerProfileId: (id: string | null) => void;
+  openPlayer: (id: string) => void;
   setViewRosterRosterId: (id: number | null) => void;
   setTradeHubSection: (section: TradeHubSection) => void;
   setCalcOpponentRosterId: (id: number | null) => void;
@@ -118,7 +118,7 @@ function TradeFinder({
   onMarkAttempted, onRefreshDirection, leagueUpdating,
   finderTargetOppRosterId, setFinderTargetOppRosterId, finderPinnedPlayerId, setFinderPinnedPlayerId,
   finderTargetPlayerId, setFinderTargetPlayerId,
-  setPlayerProfileId, setViewRosterRosterId, setTradeHubSection,
+  openPlayer, setViewRosterRosterId, setTradeHubSection,
   setCalcOpponentRosterId, setCalcGive, setCalcReceive, setCalcGivePicks, setCalcReceivePicks, setCalcSearchA, setCalcSearchB,
   mgmt, asks, onUpdateAttemptStatus, onOpenAttempt, onLogReceived,
 }: TradeFinderProps) {
@@ -447,7 +447,7 @@ function TradeFinder({
               pickLabel={pickLabel}
               stances={playerStances}
               onSetStance={onSetPlayerStance}
-              onOpenPlayer={setPlayerProfileId}
+              onOpenPlayer={openPlayer}
               onOpenRoster={setViewRosterRosterId}
               onOpenInCalculator={openInCalculator}
               sent={sentKeys.has(trade.key)}

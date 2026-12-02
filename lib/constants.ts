@@ -255,17 +255,12 @@ export const GAMEDAY_DASHBOARD_CONCURRENCY = 3;
 export const OVERVIEW_REFRESH_ROSTERS_CONCURRENCY = 3;
 
 /**
- * Shared cap for the three "look up one target user" fan-outs — Trade Hub (useUserTrades, 4
- * Sleeper calls/league: rosters, recent trades, drafts, users), Shares/Exposure
- * (useUserExposure, 1 call/league: rosters), and Draft Scout (useDraftScout, 1-2 calls/league:
- * drafts, then draft picks if a rookie draft is found) — each previously fanned out across
- * every league the TARGET user (not the viewer) is in, uncapped. Since these scale with a
- * looked-up leaguemate's or opponent's league count rather than the viewer's own, even a
- * small-league viewer can trip this by looking up a whale (Sept 22 code-review 50-league-
- * scalability finding, Tier 1 #4). One shared constant since all three are single-shot,
- * user-triggered lookups (never run concurrently with each other) rather than a repeating
- * background fan-out; 3 keeps the worst case (useUserTrades, this number x 4) well short of the
- * burst sizes already proven safe elsewhere in this file.
+ * Cap on the Trade Log's lookup (useUserTrades, 4 Sleeper calls/league: rosters, recent trades,
+ * drafts, users), which fans out across every league the looked-up user is in (Sept 22 code-review
+ * 50-league-scalability finding, Tier 1 #4). It once also capped looking up another owner's trades,
+ * Shares/Exposure and Draft Scout, all retired with the site revamp's R3 (2026-12-02); only the
+ * user's own Completed Trades call it now. 3 keeps the worst case (this number x 4) well short of
+ * the burst sizes already proven safe elsewhere in this file.
  */
 export const TARGET_USER_LEAGUE_CONCURRENCY = 3;
 
@@ -409,15 +404,6 @@ export const SLEEPER_BUDGET_FALLBACK_COOLDOWN_MS = 30_000;
  * kills the function at maxDuration and drops every user's rows with it.
  */
 export const SLEEPER_BUDGET_JOB_GRACE_MS = 10_000;
-
-/**
- * Leaguemates tab (components/DataHub/leaguemateStats.ts): leagues whose rosters + users load at
- * once, then owners whose league lists load at once (one call each — ~450 owners at 50 leagues, all
- * fired together before 10/10). Small enough that the queue never holds more than a few of them, so
- * the overview poll or a Refresh doesn't wait behind the whole list.
- */
-export const LEAGUEMATES_LEAGUE_CONCURRENCY = 3;
-export const LEAGUEMATES_OWNER_CONCURRENCY = 4;
 
 /**
  * Draft History (app/api/draft-history): leagues one request walks at once, and completed drafts'

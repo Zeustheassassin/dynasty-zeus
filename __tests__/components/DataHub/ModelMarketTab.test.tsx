@@ -42,7 +42,7 @@ const READY: ModelOutlook = {
 
 function renderTab() {
   const open = vi.fn();
-  render(<ModelMarketTab shares={{ a: { count: 3, leagues: [], starters: [] } }} totalLeagues={5} currentNflWeek={0} setPlayerProfileId={open} />);
+  render(<ModelMarketTab shares={{ a: { count: 3, leagues: [], starters: [] } }} totalLeagues={5} currentNflWeek={0} openPlayer={open} />);
   return { open };
 }
 

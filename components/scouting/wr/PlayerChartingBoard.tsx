@@ -5,8 +5,6 @@ import { logger } from "../../../lib/logger";
 
 const log = logger("scouting/PlayerChartingBoard");
 import PlayerNotesList from "../PlayerNotesList";
-import BulkGameImport from "../BulkGameImport";
-import SummaryGameImport from "../SummaryGameImport";
 import PlayerCharts from "./PlayerCharts";
 import type {
   Prospect,
@@ -14,7 +12,6 @@ import type {
   RoutePlay,
   RouteType,
   Alignment,
-  CoverageType,
 } from "../../../lib/types";
 import { ROUTE_TYPES } from "../shared/chartingConstants";
 import ChartingBoard, { type ChartingBoardConfig } from "../shared/ChartingBoard";
@@ -70,9 +67,6 @@ interface Props {
 export default function PlayerChartingBoard({ prospect, initialGameId, onBack, onDataChanged, overviewData, allProspects, wrModel }: Props) {
   const [plays, setPlays] = useState<RoutePlay[]>([]);
 
-  // Import panel state
-  const [showBulkImport, setShowBulkImport]       = useState(false);
-  const [showSummaryImport, setShowSummaryImport] = useState(false);
 
   // Play form state. Every play starts as No Route Run (the user, 10/23); Route Run
   // opens on Curl.
@@ -343,40 +337,6 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
       cs.markDataDirty();
     }
     setSavingPlay(false);
-  }
-
-  // The two paste imports enter whole games and write no tag columns, so their
-  // plays stay untagged (judged like the 2026-04-30 import).
-  async function handleBulkImport(parsedPlays: { route_type: RouteType; alignment: Alignment; on_line: boolean; coverage: CoverageType; was_open: boolean; targeted: boolean; success: boolean | null; play_notes: string; no_route_run?: boolean }[]) {
-    if (!selectedGameId) return;
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    const rows = parsedPlays.map((pl) => ({ ...pl, game_id: selectedGameId, user_id: user.id }));
-    const { data, error } = await supabase.from("route_plays").insert(rows).select();
-    if (!error && data) { setPlays((prev) => [...prev, ...(data as RoutePlay[])]); cs.markDataDirty(); }
-    setShowBulkImport(false);
-  }
-
-  async function handleSummaryImport(
-    reconstructedPlays: { route_type: RouteType; alignment: Alignment; on_line: boolean; coverage: string; targeted: boolean; success: boolean | null; contested: boolean; play_notes: string; no_route_run: boolean }[],
-    totals: import("../SummaryGameImport").SummaryTotals,
-  ) {
-    if (!selectedGameId) return;
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    const rows = reconstructedPlays.map((pl) => ({ ...pl, game_id: selectedGameId, user_id: user.id }));
-    const [{ data, error }, { error: gErr }] = await Promise.all([
-      supabase.from("route_plays").insert(rows).select(),
-      supabase.from("scouting_games").update({
-        summary_targets: totals.targets, summary_catches: totals.catches,
-        summary_drops: totals.drops, summary_contested: totals.contested,
-        summary_contested_catches: totals.contestedCatches,
-      }).eq("id", selectedGameId),
-    ]);
-    if (!error && data) { setPlays((prev) => [...prev, ...(data as RoutePlay[])]); }
-    if (gErr) log.error("summary totals save", { err: gErr.message });
-    cs.markDataDirty();
-    setShowSummaryImport(false);
   }
 
   function resetForm() {
@@ -741,35 +701,11 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
       renderPlayLogger={(sg) => (
         !sg ? (
           <div className="text-slate-500 text-sm text-center py-12">Select or add a game to start logging routes.</div>
-        ) : showSummaryImport ? (
-          <SummaryGameImport
-            gameLabel={`${sg.season_year} vs ${sg.opponent}`}
-            onImport={handleSummaryImport}
-            onCancel={() => setShowSummaryImport(false)}
-          />
-        ) : showBulkImport ? (
-          <BulkGameImport
-            gameLabel={`${sg.season_year} vs ${sg.opponent}`}
-            onImport={handleBulkImport}
-            onCancel={() => setShowBulkImport(false)}
-          />
         ) : (
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="text-sm font-medium text-slate-300">
-                Logging: <span className="text-white">{sg.season_year} vs {sg.opponent}</span>
-                <span className="ml-2 text-slate-400 text-xs">{gamePlays.length} snaps · {gamePlays.filter((p) => !p.no_route_run).length} routes</span>
-              </div>
-              <div className="flex gap-2">
-                <button onClick={() => setShowSummaryImport(true)}
-                  className="px-3 py-1.5 bg-purple-700 hover:bg-purple-600 text-white text-xs rounded font-medium transition">
-                  Paste Summary
-                </button>
-                <button onClick={() => setShowBulkImport(true)}
-                  className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-white text-xs rounded font-medium transition">
-                  Paste Play-by-Play
-                </button>
-              </div>
+            <div className="text-sm font-medium text-slate-300">
+              Logging: <span className="text-white">{sg.season_year} vs {sg.opponent}</span>
+              <span className="ml-2 text-slate-400 text-xs">{gamePlays.length} snaps · {gamePlays.filter((p) => !p.no_route_run).length} routes</span>
             </div>
 
             {/* The user's charting order (2026-10-23): situation, alignment, play type, the route, then what happened. */}

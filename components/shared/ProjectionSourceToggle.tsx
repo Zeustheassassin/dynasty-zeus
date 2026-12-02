@@ -64,7 +64,7 @@ export default function ProjectionSourceToggle({ lp, compact = false }: Props) {
         <p className="text-[12px] text-slate-500">
           {status ?? (lp.active === "model"
             ? `Model + your calls, saved ${savedAt ?? "–"}; expected points = his line × his chance to play. `
-            : "The app's consensus (RotoWire + your extra sources). ")}
+            : "The app's consensus (RotoWire, FantasyPros, numberFire and ESPN, weighted). ")}
           {verdictText(lp.verdict)}
         </p>
       )}

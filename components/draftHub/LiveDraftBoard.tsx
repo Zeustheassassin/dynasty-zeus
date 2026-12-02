@@ -55,7 +55,6 @@ interface LiveDraftBoardProps {
   /** Where the predictions stand: how many of the other managers’ drafts this year are read. */
   predictionView?: DraftPredictionView;
   refreshDraftBoard: () => void;
-  loadDraftScout: (userId: string) => void;
   loadingDraftRefresh: boolean;
   /** Weeks 1–17 (isDraftBoardDormant): the board is blank and nothing on it calls Sleeper. */
   dormant: boolean;
@@ -158,7 +157,7 @@ export default function LiveDraftBoard({
   boardRookies, myPickList, draftedPlayerIds, predictedDraftPicks, draftPoolRanks, topAvailableRookies,
   orderView,
   predictionView,
-  refreshDraftBoard, loadDraftScout, loadingDraftRefresh,
+  refreshDraftBoard, loadingDraftRefresh,
   dormant,
 }: LiveDraftBoardProps) {
   const confirm = useConfirm();
@@ -279,7 +278,7 @@ export default function LiveDraftBoard({
     });
   }, [draftPicks, draftedPlayerIds, rosters, myDraftSlotPicks, setMyDraftSlotPicks]);
 
-  // In season there's no draft to follow, so no board, no Refresh and no Draft Scout — useAppState
+  // In season there's no draft to follow, so no board and no Refresh — useAppState
   // doesn't load the board then either (user 10/10).
   if (dormant) {
     return (
@@ -454,7 +453,7 @@ export default function LiveDraftBoard({
             className="grid w-full gap-y-2 gap-x-1"
             style={{ gridTemplateColumns: `repeat(${rosters.length}, minmax(4rem, 1fr))` }}
           >
-            {/* Team headers */}
+            {/* Team headers (a name opened the Draft Scout modal until the site revamp's R3 retired it) */}
             {Array.from({ length: rosters.length }, (_, i) => i + 1).map((slot) => {
               const userId = Object.keys(draftOrder).find((uid) => draftOrder[uid] === slot);
               const teamName = (userId && users[userId]) || `Team ${slot}`;
@@ -462,14 +461,12 @@ export default function LiveDraftBoard({
               const r1pick = allPicks.find((p) => p.slot === r1slot);
               const isMe = r1pick && String(r1pick.owner_id) === String(myRosterId);
               return (
-                <button
+                <div
                   key={slot}
-                  onClick={() => userId && loadDraftScout(userId)}
-                  className={`min-w-0 min-h-[2.75rem] px-2 text-center text-xs cursor-pointer whitespace-normal break-words leading-tight ${isMe ? "text-blue-300 font-bold" : "text-blue-400 hover:text-blue-300"}`}
-                  title={`View ${teamName}'s ${ROOKIE_YEAR} draft picks`}
+                  className={`min-w-0 min-h-[2.75rem] px-2 flex items-center justify-center text-center text-xs whitespace-normal break-words leading-tight ${isMe ? "text-blue-300 font-bold" : "text-slate-300"}`}
                 >
                   {teamName}{isMe ? " ★" : ""}
-                </button>
+                </div>
               );
             })}
 

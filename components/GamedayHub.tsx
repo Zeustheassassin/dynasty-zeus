@@ -28,7 +28,7 @@ interface GamedayHubProps {
   gamedayMatchupsUpdatedAt: number | null;
   /** A game is in progress right now (drives the live indicator). */
   gamedayLive: boolean;
-  setPlayerProfileId: (id: string | null) => void;
+  openPlayer: (id: string) => void;
 
   // Gameday Dashboard tab
   gamedayDashboardEntries: GamedayDashboardEntry[];
@@ -60,7 +60,7 @@ function GamedayHub({
   onRefreshGamedaySnapshot,
   gamedayMatchupsUpdatedAt,
   gamedayLive,
-  setPlayerProfileId,
+  openPlayer,
   gamedayDashboardEntries,
   loadingGamedayDashboard,
   gamedayDashboardUpdatedAt,
@@ -90,7 +90,7 @@ function GamedayHub({
           onRefreshSnapshot={onRefreshGamedaySnapshot}
           updatedAt={gamedayMatchupsUpdatedAt}
           live={gamedayLive}
-          setPlayerProfileId={setPlayerProfileId}
+          openPlayer={openPlayer}
         />
       )}
 

@@ -30,14 +30,8 @@ export const injuryBadge = (status: string | null | undefined) => {
   return <span className={`ml-1 rounded px-1 py-0.5 text-[12px] font-bold ${cls}`}>{label}</span>;
 };
 
-export const ageColor = (age: number | undefined, pos: string) => {
-  if (!age) return "text-slate-600";
-  if (pos === "RB") return age <= 23 ? "text-emerald-400" : age <= 26 ? "text-amber-400" : "text-red-400";
-  return age <= 24 ? "text-emerald-400" : age <= 27 ? "text-amber-400" : "text-red-400";
-};
-
-// Injury risk score (Phase I, I2): position+age risk (same thresholds as
-// ageColor) plus current injury-status severity. Sleeper mixes abbreviations
+// Injury risk score (Phase I, I2): position+age risk (RBs young through 23 and
+// mid through 26, everyone else through 24 and 27) plus current injury-status severity. Sleeper mixes abbreviations
 // and full words for injury_status (see RosterOverviewTab's isIREligible) —
 // classify by regex rather than exact match so both "Q" and "Questionable"
 // land in the same tier. Anything not Active/Probable/Questionable/Doubtful/

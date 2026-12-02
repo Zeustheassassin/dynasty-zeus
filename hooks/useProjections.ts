@@ -3,12 +3,17 @@ import { useState, useRef, useEffect, useMemo, useCallback, type Dispatch, type 
 import { normalizeProjName, getProjectionKickoffAt } from "../lib/helpers";
 import { SLEEPER_PROJECTIONS_BASE } from "../lib/constants";
 import { computeLeagueFpts, DEFAULT_SCORING, projectionScoringKey } from "../lib/helpers/scoring";
-import { useLocalStorage } from "../lib/hooks/useLocalStorage";
+import { removeLocalStorageItem } from "../lib/hooks/useLocalStorage";
 import type { SleeperPlayer, ProjectionRow } from "../lib/types";
 import { fantasySkillPosition } from "../lib/helpers/playerPosition";
 import { PROJ_SOURCES, pickStatCategories } from "../lib/projections/blend";
 
-const ENABLED_EXTRA_SOURCES_KEY = "dz.projections.enabledExtraSources";
+// The Data Hub's Projections tab kept the user's choice of extra sources here; it retired with the site revamp's R3
+// (2026-12-02), and the app now always asks for every source (EVERY_EXTRA_SOURCE), so an old device forgets it.
+const RETIRED_EXTRA_SOURCES_KEY = "dz.projections.enabledExtraSources";
+
+/** Every source past Sleeper: the consensus the Projections Hub grades (lib/projections/blend.ts) blends all four. */
+export const EVERY_EXTRA_SOURCE: readonly string[] = PROJ_SOURCES.filter((s) => s.id !== "sleeper").map((s) => s.id);
 
 /** Raw item shape returned by Sleeper's projections API endpoints. */
 interface SleeperRawProjectionItem {
@@ -35,8 +40,7 @@ export interface LoadProjectionsOpts {
 }
 
 /** The week (0 = full season) and scoring (projectionScoringKey) the current projectionData was
- *  built for. Null until a load finishes, and again once a scoring change or source toggle
- *  clears the data. */
+ *  built for. Null until a load finishes, and again once a scoring change clears the data. */
 export interface ProjectionLoadedFor {
   week: number;
   scoringKey: string;
@@ -44,21 +48,13 @@ export interface ProjectionLoadedFor {
 
 export interface UseProjectionsReturn {
   projectionData: ProjectionRow[];
-  setProjectionData: Dispatch<SetStateAction<ProjectionRow[]>>;
   projectionLoadedFor: ProjectionLoadedFor | null;
   loadingProjections: boolean;
   projectionWeek: number;
   setProjectionWeek: Dispatch<SetStateAction<number>>;
-  projectionSeasonYear: number | null;
-  projectionPosFilter: string;
-  setProjectionPosFilter: Dispatch<SetStateAction<string>>;
-  projectionSourceStatus: Record<string, boolean>;
   projectionLoaded: boolean;
   setProjectionLoaded: Dispatch<SetStateAction<boolean>>;
-  projectionUsesSeasonFallback: boolean;
-  loadProjections: (week: number | "season", extraSources?: string[], opts?: LoadProjectionsOpts) => Promise<void>;
-  enabledExtraSources: string[];
-  toggleExtraSource: (id: string) => void;
+  loadProjections: (week: number | "season", extraSources?: readonly string[], opts?: LoadProjectionsOpts) => Promise<void>;
 }
 
 /**
@@ -78,33 +74,9 @@ export function useProjections(
   const [projectionLoadedFor, setProjectionLoadedFor] = useState<ProjectionLoadedFor | null>(null);
   const [loadingProjections, setLoadingProjections] = useState(false);
   const [projectionWeek, setProjectionWeek] = useState(1);
-  const [projectionSeasonYear, setProjectionSeasonYear] = useState<number | null>(null);
-  const [projectionPosFilter, setProjectionPosFilter] = useState("ALL");
-  const [projectionSourceStatus, setProjectionSourceStatus] = useState<Record<string, boolean>>({});
   const [projectionLoaded, setProjectionLoaded] = useState(false);
-  const [projectionUsesSeasonFallback, setProjectionUsesSeasonFallback] = useState(false);
 
-  // Persisted across sessions so the user's chosen extra sources (FantasyPros,
-  // numberFire) survive page navigation and reloads. Sleeper is always on and
-  // never lives in this set.
-  const [enabledExtraSources, setEnabledExtraSources] = useLocalStorage<string[]>(
-    ENABLED_EXTRA_SOURCES_KEY,
-    []
-  );
-  const toggleExtraSource = useCallback(
-    (id: string) => {
-      const set = new Set(enabledExtraSources);
-      if (set.has(id)) set.delete(id);
-      else set.add(id);
-      setEnabledExtraSources([...set]);
-      // Force the auto-load effect to re-run with the new source set; clear
-      // current rows so users see a loading state instead of stale data.
-      setProjectionData([]);
-      setProjectionLoadedFor(null);
-      setProjectionLoaded(false);
-    },
-    [enabledExtraSources, setEnabledExtraSources]
-  );
+  useEffect(() => { removeLocalStorageItem(RETIRED_EXTRA_SOURCES_KEY); }, []);
 
   // Monotonic counter: if a newer call starts before the previous one finishes,
   // the older result is discarded so it can never overwrite fresher data.
@@ -127,15 +99,12 @@ export function useProjections(
     }
   }, [scoringKey]);
 
-  const loadProjections = useCallback(async (week: number | "season", extraSources: string[] = [], opts?: LoadProjectionsOpts) => {
+  const loadProjections = useCallback(async (week: number | "season", extraSources: readonly string[] = [], opts?: LoadProjectionsOpts) => {
     const freshParam = opts?.fresh ? "&bypass=1" : "";
     const requestId = ++requestIdRef.current;
     setLoadingProjections(true);
-    const statusMap: Record<string, boolean> = {};
     const now = new Date();
     const currentNflYear = now.getFullYear();
-    let resolvedProjectionYear = currentNflYear;
-    setProjectionSeasonYear(currentNflYear);
 
     // Use the selected league's scoring settings, or fall back to DEFAULT_SCORING.
     // Always use raw stat fields — never pts_ppr — so the formula is fully controlled.
@@ -255,7 +224,6 @@ export function useProjections(
       // blind "Jan-Aug = offseason" cutoff was skipping sources that already
       // had good data. Only fall back to Sleeper's full-season ÷ 17 estimate
       // below if every active source truly comes back empty for this week.
-      let usingSeasonFallback = false;
       const posParams = "position[]=QB&position[]=RB&position[]=WR&position[]=TE";
 
       // Source 1: Sleeper/RotoWire
@@ -270,7 +238,6 @@ export function useProjections(
           if (!Array.isArray(data) || data.length === 0) {
             const prevUrl = `${SLEEPER_PROJECTIONS_BASE}/${currentNflYear - 1}?season_type=regular&${posParams}`;
             data = await fetch(prevUrl).then((r) => r.json());
-            if (Array.isArray(data) && data.length > 0) resolvedProjectionYear = currentNflYear - 1;
           }
           sleeperData = Array.isArray(data) ? data : [];
         } else {
@@ -291,8 +258,7 @@ export function useProjections(
           if (defaultFpts > 0) addRatio(String(item.player_id), leagueFpts / defaultFpts, sleeperWeight);
           addStats(String(item.player_id), item.stats as Record<string, number> | undefined ?? {}, sleeperWeight);
         });
-        statusMap["sleeper"] = true;
-      } catch { statusMap["sleeper"] = false; }
+      } catch { /* a source that fails is left out of the blend */ }
 
       // FantasyPros/numberFire's weekly endpoints carry no season/year of their
       // own the way Sleeper's does (year baked straight into the URL path) — before
@@ -326,8 +292,7 @@ export function useProjections(
             if (defaultFpts > 0) addRatio(sleeperId, leagueFpts / defaultFpts, src.weight);
             addStats(sleeperId, item.stats, src.weight);
           });
-          statusMap["espn"] = true;
-        } catch { statusMap["espn"] = false; }
+        } catch { /* a source that fails is left out of the blend */ }
       }
 
       // Finalize the blended scaling ratio (weighted average across every
@@ -357,8 +322,7 @@ export function useProjections(
             addRow(sleeperId, item.fpts * ratio, src.id, src.weight);
             addRawFpts(sleeperId, src.id, item.fpts);
           });
-          statusMap["fantasypros"] = true;
-        } catch { statusMap["fantasypros"] = false; }
+        } catch { /* a source that fails is left out of the blend */ }
       }
 
       // Source 4: numberFire — opt-in only for the same reason; YEARLY returns prior-season
@@ -379,8 +343,7 @@ export function useProjections(
             addRow(sleeperId, item.fpts * ratio, src.id, src.weight);
             addRawFpts(sleeperId, src.id, item.fpts);
           });
-          statusMap["numberfire"] = true;
-        } catch { statusMap["numberfire"] = false; }
+        } catch { /* a source that fails is left out of the blend */ }
       }
 
       // Fall back to Sleeper's full-season projections ÷ 17 only for a specific
@@ -415,12 +378,9 @@ export function useProjections(
               }
               addStats(String(item.player_id), weeklyStats, 1.0);
             });
-            statusMap["sleeper"] = true;
-            usingSeasonFallback = true;
           }
         } catch { /* silently ignore */ }
       }
-      setProjectionUsesSeasonFallback(usingSeasonFallback);
 
       // Build final consensus list
       const rows: ProjectionRow[] = [];
@@ -464,8 +424,6 @@ export function useProjections(
       const loadedScoringKey = projectionScoringKey(activeScoring);
       setProjectionData(rows);
       setProjectionLoadedFor({ week: week === "season" ? 0 : week, scoringKey: loadedScoringKey });
-      setProjectionSeasonYear(resolvedProjectionYear);
-      setProjectionSourceStatus(statusMap);
       setProjectionLoaded(true);
       loadedScoringKeyRef.current = loadedScoringKey;
     } finally {
@@ -475,20 +433,12 @@ export function useProjections(
 
   return {
     projectionData,
-    setProjectionData,
     projectionLoadedFor,
     loadingProjections,
     projectionWeek,
     setProjectionWeek,
-    projectionSeasonYear,
-    projectionPosFilter,
-    setProjectionPosFilter,
-    projectionSourceStatus,
     projectionLoaded,
     setProjectionLoaded,
-    projectionUsesSeasonFallback,
     loadProjections,
-    enabledExtraSources,
-    toggleExtraSource,
   };
 }

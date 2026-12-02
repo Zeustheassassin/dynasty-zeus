@@ -4,11 +4,9 @@ import { usePlayers } from "../../lib/PlayersContext";
 import { computeValueTrends, splitValueMovers } from "../../lib/helpers/valueTrends";
 import type { HistoricalSnapshot } from "../../lib/types";
 import { Card } from "../ui/Card";
-import Button from "../ui/Button";
 
 interface ValueMoversPanelProps {
   historicalSnapshot: HistoricalSnapshot | null;
-  onViewAll: () => void;
 }
 
 const TOP_N = 5;
@@ -17,7 +15,7 @@ const TOP_N = 5;
 // Trends" view uses (lib/helpers/valueTrends.ts), so the two surfaces always
 // agree; capped to the top 5 per side for a glanceable dashboard card instead
 // of the full feed.
-export default function ValueMoversPanel({ historicalSnapshot, onViewAll }: ValueMoversPanelProps) {
+export default function ValueMoversPanel({ historicalSnapshot }: ValueMoversPanelProps) {
   const players = usePlayers();
   const { gainers, fallers } = useMemo(
     () => splitValueMovers(computeValueTrends(historicalSnapshot, players)),
@@ -26,12 +24,7 @@ export default function ValueMoversPanel({ historicalSnapshot, onViewAll }: Valu
 
   return (
     <Card padding="lg" elevated>
-      <div className="flex items-center justify-between">
-        <div className="text-[12px] font-semibold uppercase tracking-[0.24em] text-slate-500">Value Movers</div>
-        <Button variant="link" size="none" className="text-xs" onClick={onViewAll}>
-          View all →
-        </Button>
-      </div>
+      <div className="text-[12px] font-semibold uppercase tracking-[0.24em] text-slate-500">Value Movers</div>
 
       {gainers.length === 0 && fallers.length === 0 ? (
         <p className="mt-3 text-sm text-slate-400">No significant value movement detected yet.</p>

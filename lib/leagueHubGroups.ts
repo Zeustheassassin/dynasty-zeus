@@ -11,9 +11,7 @@ export const LEAGUE_HUB_GROUPS: Array<{
     tabs: [
       { id: "OVERVIEW", label: "League Overview" },
       { id: "SIMULATOR", label: "Season Simulator" },
-      { id: "POWER_RANKINGS", label: "Power Rankings" },
       { id: "STANDINGS", label: "Standings" },
-      { id: "RECAP", label: "Season Recap" },
     ],
   },
   {
@@ -25,14 +23,12 @@ export const LEAGUE_HUB_GROUPS: Array<{
       { id: "ROSTER_CRUNCH", label: "Roster Crunch" },
       { id: "OPP_ROSTERS", label: "Opponent Rosters" },
       { id: "STARTERS", label: "Suggested Starters" },
-      { id: "ROSTER_TOOLS", label: "Team Tools" },
     ],
   },
   {
-    id: "NOTES",
-    label: "Notes",
+    id: "ACTIVITY",
+    label: "Activity",
     tabs: [
-      { id: "NOTES", label: "League Notes" },
       { id: "ACTIVITY", label: "Activity Feed" },
     ],
   },

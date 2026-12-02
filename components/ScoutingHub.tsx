@@ -146,8 +146,8 @@ const fillBlockStats = (raw: Partial<Record<TEBlockKey, TEBlockStat>> | null | u
 
 // Paginate a *_plays table by game_id IN (...) until exhausted. Used by
 // the lazy-fetch hook below — these are the same fetches that previously
-// ran inside AnalysisHub. Lifting them up so GamesLog can also share the
-// loaded data without each tab paying its own round-trip.
+// ran inside AnalysisHub (lifted up when the retired Games Charted log
+// shared them; kept here, one fetch per parent reload).
 async function fetchPlaysByGame<T>(
   table: "rb_plays" | "qb_plays" | "te_plays",
   gameIds: string[],
@@ -258,7 +258,6 @@ const RBHub = dynamic(() => import("./scouting/rb/RBHub"), { ssr: false });
 const QBHub = dynamic(() => import("./scouting/qb/QBHub"), { ssr: false });
 const TEHub = dynamic(() => import("./scouting/te/TEHub"), { ssr: false });
 const BigBoard = dynamic(() => import("./scouting/BigBoard"), { ssr: false });
-const GamesLog = dynamic(() => import("./scouting/GamesLog"), { ssr: false });
 const AnalysisHub = dynamic(() => import("./scouting/stats/AnalysisHub"), { ssr: false });
 const CompareProspectsTab = dynamic(() => import("./scouting/stats/CompareProspectsTab"), { ssr: false });
 const RecruitsTab = dynamic(() => import("./scouting/RecruitsTab"), { ssr: false });
@@ -268,7 +267,7 @@ const UnwatchedTab = dynamic(() => import("./scouting/UnwatchedTab"), { ssr: fal
 const SleeperLinksTab = dynamic(() => import("./scouting/sleeper/SleeperLinksTab"), { ssr: false });
 const ChartNextTab = dynamic(() => import("./scouting/ChartNextTab"), { ssr: false });
 
-type HubTab = "prospects" | "big_board" | "chart_next" | "games_log" | "analysis" | "compare" | "recruits" | "recruit_stats" | "pff_links" | "sleeper_links" | "unwatched";
+type HubTab = "prospects" | "big_board" | "chart_next" | "analysis" | "compare" | "recruits" | "recruit_stats" | "pff_links" | "sleeper_links" | "unwatched";
 type PositionTab = "WR" | "RB" | "QB" | "TE";
 
 const POSITIONS: PositionTab[] = ["QB", "RB", "WR", "TE"];
@@ -347,8 +346,8 @@ export default function ScoutingHub() {
   // "Today" for the dated checks, fixed for the visit.
   const [dueNow] = useState(() => new Date());
 
-  // Lazy-loaded raw plays for RB/QB/TE. Triggered by AnalysisHub or
-  // GamesLog when they need the data — fetched at most once per parent
+  // Lazy-loaded raw plays for RB/QB/TE. Triggered by AnalysisHub when it
+  // needs the data — fetched at most once per parent
   // reload (cache key = joined game ids string).
   const [rbPlays, setRbPlays] = useState<RBPlay[]>([]);
   const [qbPlays, setQbPlays] = useState<QBPlay[]>([]);
@@ -485,7 +484,7 @@ export default function ScoutingHub() {
       }
 
       // Reset lazy-fetch cache so a parent reload re-fetches plays the
-      // next time AnalysisHub or GamesLog needs them.
+      // next time AnalysisHub needs them.
       fetchedPlaysRef.current = { RB: null, QB: null, TE: null };
       setPlaysLoaded({ RB: false, QB: false, TE: false });
       setRbPlays([]);
@@ -955,8 +954,6 @@ export default function ScoutingHub() {
     { key: "prospects", label: "Prospects" },
     { key: "big_board", label: "Big Board" },
     { key: "chart_next", label: "Chart Next" },
-    // "games_log" (Games Charted) intentionally hidden from the tab bar — data/rendering
-    // kept intact below (tab === "games_log"), just not user-reachable via nav.
     { key: "analysis",  label: "Analysis" },
     { key: "compare",   label: "Compare" },
     { key: "recruits",  label: "Recruits" },
@@ -1274,20 +1271,6 @@ export default function ScoutingHub() {
             onOpenProspect={openProspect}
             onOpenGame={openGame}
             slowTapeShown={slowTapeShown}
-          />
-        )}
-
-        {tab === "games_log" && (
-          <GamesLog
-            games={games}
-            gameSnapStats={gameSnapStatsRows}
-            prospects={prospectsWithStats}
-            rbPlays={rbPlays}
-            qbPlays={qbPlays}
-            tePlays={tePlays}
-            loadPositionPlays={loadPositionPlays}
-            loading={loading}
-            onSelectProspect={(p) => { setPositionTab(p.position as PositionTab); setTab("prospects"); }}
           />
         )}
 

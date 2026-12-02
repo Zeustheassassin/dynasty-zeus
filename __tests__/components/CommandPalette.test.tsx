@@ -26,7 +26,7 @@ function renderPalette(peek: (dir: 1 | -1) => LeagueStepTarget | null) {
     setLeagueHubTab: vi.fn(),
     setDataHubTab: vi.fn(),
     setDraftHubSection: vi.fn(),
-    setPlayerProfileId: vi.fn(),
+    openPlayer: vi.fn(),
     setTodoView: vi.fn(),
     stepLeague: vi.fn(() => true),
     peekLeagueStep: vi.fn(peek),
@@ -63,7 +63,7 @@ describe("CommandPalette — leagues needing attention", () => {
     renderPalette((dir) => (dir > 0 ? target("B", 0) : null));
     search("next");
     expect(options()[0]).toBe("Next league needing attention: Bravo (1 of 9)");
-    search("rankings");
+    search("contracts");
     expect(options().some((o) => o?.includes("needing attention"))).toBe(false);
   });
 });

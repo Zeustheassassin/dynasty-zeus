@@ -12,8 +12,10 @@ import {
 // falls back to the default instead of selecting a dead tab.
 const TRADE_HUB_SECTIONS = ["CALCULATOR", "FINDER", "TRADE_LOG", "ATTEMPTS", "OWNERS"] as const;
 type TradeHubSection = typeof TRADE_HUB_SECTIONS[number];
-const DATA_HUB_TABS = ["RANKINGS", "MODEL_MARKET", "VALUE_TRENDS", "PROJECTIONS", "STAT_PROJECTIONS", "LEAGUEMATES", "DEPTH_CHARTS", "CONTRACTS", "MY_SHARES", "ROSTER_CHECK", "COMPARE"] as const;
-type DataHubTab = typeof DATA_HUB_TABS[number];
+// Rankings, Value Trends, Projections, Stat Detail, Depth Charts, League Mates and Compare retired in the site
+// revamp's R3 (2026-12-02); a link to one opens My Shares.
+const DATA_HUB_TABS = ["MY_SHARES", "ROSTER_CHECK", "MODEL_MARKET", "CONTRACTS"] as const;
+export type DataHubTab = typeof DATA_HUB_TABS[number];
 // HISTORICAL_BOARDS + HISTORICAL_LEAGUE_DRAFTS merged into HISTORICAL in Phase B4/R4.
 // FORMATS: the league format survey (stage 9 of the 2026-11-26 scouting plan).
 // ALL_DRAFTS: every rookie draft at once (stage 5 of the 2026-11-27 positional value plan).
@@ -33,7 +35,7 @@ const MAIN_TABS = HUBS.map((h) => h.id) as MainTab[];
 const TAB_SPECS: Partial<Record<MainTab, { allowed: readonly string[]; fallback: string }>> = {
   TRADE_HUB: { allowed: TRADE_HUB_SECTIONS, fallback: "CALCULATOR" },
   LEAGUES: { allowed: LEAGUE_HUB_TABS, fallback: "OVERVIEW" },
-  DATA_HUB: { allowed: DATA_HUB_TABS, fallback: "RANKINGS" },
+  DATA_HUB: { allowed: DATA_HUB_TABS, fallback: "MY_SHARES" },
   DRAFT: { allowed: DRAFT_HUB_SECTIONS, fallback: "BOARD" },
   ALERTS: { allowed: ALERTS_FEED_TABS, fallback: "transactions" },
   GAMEDAY_HUB: { allowed: GAMEDAY_HUB_TABS, fallback: "DASHBOARD" },
@@ -111,7 +113,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   const [mainTab, setMainTabState] = useState<MainTab>("DASHBOARD");
   const [tradeHubSection, setTradeHubSection] = useState<TradeHubSection>("CALCULATOR");
   const [leagueHubTab, setLeagueHubTab] = useState<LeagueHubTab>("OVERVIEW");
-  const [dataHubTab, setDataHubTab] = useState<DataHubTab>("RANKINGS");
+  const [dataHubTab, setDataHubTab] = useState<DataHubTab>("MY_SHARES");
   const [draftHubSection, setDraftHubSection] = useState<DraftHubSection>("BOARD");
   const [alertsFeedTab, setAlertsFeedTab] = useState<AlertsFeedTab>("transactions");
   const [gamedayHubTab, setGamedayHubTab] = useState<GamedayHubTab>("DASHBOARD");
@@ -133,7 +135,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
       const tabs = restoredRef.current ?? {
         trade: initialTab(boot, "TRADE_HUB", TRADE_HUB_SECTIONS, "CALCULATOR"),
         league: initialTab<LeagueHubTab>(boot, "LEAGUES", LEAGUE_HUB_TABS, "OVERVIEW"),
-        data: initialTab(boot, "DATA_HUB", DATA_HUB_TABS, "RANKINGS"),
+        data: initialTab(boot, "DATA_HUB", DATA_HUB_TABS, "MY_SHARES"),
         draft: initialTab(boot, "DRAFT", DRAFT_HUB_SECTIONS, "BOARD"),
         alerts: initialTab(boot, "ALERTS", ALERTS_FEED_TABS, "transactions"),
         gameday: initialTab(boot, "GAMEDAY_HUB", GAMEDAY_HUB_TABS, "DASHBOARD"),

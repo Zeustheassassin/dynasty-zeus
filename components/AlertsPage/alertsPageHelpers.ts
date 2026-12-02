@@ -27,7 +27,6 @@ export type InjuryReportPlayer = {
   // that league's IR isn't already full). Taxi-squad leagues are never
   // included — a taxi slot isn't an IR slot.
   irEligibleLeagues: LeagueRef[];
-  isWatchlisted: boolean;
 };
 
 // Sleeper only lets a league gate the "soft" statuses below behind a

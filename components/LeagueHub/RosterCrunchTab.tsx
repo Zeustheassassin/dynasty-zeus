@@ -24,7 +24,7 @@ interface RosterCrunchTabProps {
   refreshing: boolean;
   loadRoster: (league: SleeperLeague) => void;
   setLeagueHubTab: (tab: LeagueHubTab) => void;
-  setPlayerProfileId: (id: string | null) => void;
+  openPlayer: (id: string) => void;
 }
 
 interface Row {
@@ -72,7 +72,7 @@ function RosterCrunchTab({
   refreshing,
   loadRoster,
   setLeagueHubTab,
-  setPlayerProfileId,
+  openPlayer,
 }: RosterCrunchTabProps) {
   const players = usePlayers();
   const hasValues = useMemo(() => playersHaveValues(players ?? {}), [players]);
@@ -218,7 +218,7 @@ function RosterCrunchTab({
                         {entry && (
                           <>
                             <button
-                              onClick={() => setPlayerProfileId(entry.playerId)}
+                              onClick={() => openPlayer(entry.playerId)}
                               className={`block font-semibold hover:underline ${entry.cushion ? "text-orange-400" : "text-red-400"}`}
                             >
                               {players?.[entry.playerId]?.full_name ?? entry.playerId}

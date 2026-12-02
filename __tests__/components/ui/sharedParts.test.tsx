@@ -100,8 +100,10 @@ describe("ConfirmProvider", () => {
 });
 
 describe("The one refresh spot", () => {
+  // Read once, outside render: a component may not call Date.now() while rendering (react-hooks/purity).
+  const twoMinutesAgo = Date.now() - 120_000;
   function Screen({ id, onRefresh }: { id: string; onRefresh: () => void }) {
-    useRefreshSpot({ id, label: `Re-read ${id}`, updatedAt: Date.now() - 120_000, busy: false, onRefresh });
+    useRefreshSpot({ id, label: `Re-read ${id}`, updatedAt: twoMinutesAgo, busy: false, onRefresh });
     return null;
   }
 

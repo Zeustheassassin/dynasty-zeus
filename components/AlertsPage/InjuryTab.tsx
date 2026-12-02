@@ -22,10 +22,10 @@ function InjuryTab({
   return (
     <div>
       {injuryReportPlayers.length === 0 ? (
-        <EmptyState>Add players to your watchlist or load your leagues to see injury statuses here.</EmptyState>
+        <EmptyState>Load your leagues to see injury statuses here.</EmptyState>
       ) : (
         <div className="space-y-1.5">
-          {injuryReportPlayers.map(({ player, playerId, leagues, startingLeagues, irLeagues, irEligibleLeagues, isWatchlisted }) => {
+          {injuryReportPlayers.map(({ player, playerId, leagues, startingLeagues, irLeagues, irEligibleLeagues }) => {
             const { cls: statusCls, label: statusLabel, title: statusTitle } = injuryStatusStyle(player);
             const byeWeek = Number(player.bye_week || 0);
             const byeWeeksOut = currentNFLWeek && byeWeek ? byeWeek - currentNFLWeek : null;
@@ -60,9 +60,6 @@ function InjuryTab({
                           <span className="text-[12px] text-emerald-500">
                             Starting in {startingLeagues.length} {startingLeagues.length === 1 ? "league" : "leagues"}
                           </span>
-                        )}
-                        {isWatchlisted && leagues.length === 0 && (
-                          <span className="text-[12px] text-amber-500">Watchlist only</span>
                         )}
                       </div>
                     </div>
@@ -109,7 +106,7 @@ function InjuryTab({
                   <div className="border-t border-slate-800 bg-slate-900/60 px-4 py-3 space-y-2.5">
                     <InjurySummaryPanel player={player} />
                     {leagues.length === 0 ? (
-                      <p className="text-xs text-slate-500">Not on any of your rosters — watchlist only.</p>
+                      <p className="text-xs text-slate-500">Not on any of your rosters.</p>
                     ) : (
                       <>
                         {startingLeagues.length > 0 && (

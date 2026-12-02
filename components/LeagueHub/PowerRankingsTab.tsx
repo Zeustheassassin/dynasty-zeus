@@ -231,7 +231,7 @@ interface PowerRankingsTabProps {
   setPrMode: (mode: "full" | "starters" | "bench") => void;
   ignoredOwnerIds: string[];
   toggleIgnoredOwner: (ownerId: string) => void;
-  setPlayerProfileId: (id: string | null) => void;
+  openPlayer: (id: string) => void;
   /** Sleeper's NFL state: in the regular season the model columns are the rest of the season, otherwise next season. */
   nflState?: { season_type?: string | null; week?: number | null } | null;
 }
@@ -250,7 +250,7 @@ function PowerRankingsTab({
   setPrMode,
   ignoredOwnerIds,
   toggleIgnoredOwner,
-  setPlayerProfileId,
+  openPlayer,
   nflState = null,
 }: PowerRankingsTabProps) {
   const players = usePlayers();
@@ -397,7 +397,7 @@ function PowerRankingsTab({
               {popPlayers.map((p) => (
                 <div key={p.player_id} className="flex items-center justify-between bg-slate-800 rounded-lg px-2 py-1.5">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <button onClick={() => { setPrPopup(null); setPlayerProfileId(p.player_id); }} className="text-xs text-white hover:text-blue-400 transition truncate text-left">{p.full_name}</button>
+                    <button onClick={() => { setPrPopup(null); openPlayer(p.player_id); }} className="text-xs text-white hover:text-blue-400 transition truncate text-left">{p.full_name}</button>
                     <span className="text-[12px] text-slate-500 shrink-0">{p.position}</span>
                   </div>
                   <span className="text-xs text-slate-400 font-mono shrink-0 ml-2">

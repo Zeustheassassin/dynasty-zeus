@@ -1,7 +1,7 @@
 "use client";
 import { useRefreshSpot } from "../lib/RefreshSpotContext";
 import Tabs from "./ui/Tabs";
-import type { WatchlistEntry, SleeperPlayer, TradeAttempt } from "../lib/types";
+import type { SleeperPlayer, TradeAttempt } from "../lib/types";
 import { RECENT_TRADE_WINDOW_DAYS } from "../lib/constants";
 import type { AlertsFeedTab } from "../app/hooks/useHubRouting";
 import type { DashboardAlert, LeagueTransaction, InjuryReportPlayer } from "./AlertsPage/alertsPageHelpers";
@@ -17,7 +17,6 @@ import EmptyState from "./ui/EmptyState";
 type AlertsPageProps = {
   alerts: DashboardAlert[];
   actionableAlerts: DashboardAlert[];
-  watchlistEntries: WatchlistEntry[];
   onDismissAlert: (alertId: string) => void;
   leagueTransactions: LeagueTransaction[];
   loadingTransactions: boolean;
@@ -98,7 +97,7 @@ export default function AlertsPage({
             </div>
             <h1 className="mt-2 text-3xl font-semibold text-white">Actionable today</h1>
             <p className="mt-1 text-sm text-slate-400">
-              Internal changes, watchlist triggers, and league activity in one place.
+              Internal changes, free-agent drops, and league activity in one place.
             </p>
           </div>
           <div className="flex gap-3 flex-wrap">

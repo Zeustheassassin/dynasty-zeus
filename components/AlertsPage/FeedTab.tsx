@@ -72,7 +72,7 @@ function FeedTab({ alerts, actionableAlerts, onDismissAlert }: FeedTabProps) {
       ))}
 
       {alerts.length === 0 && (
-        <EmptyState>Once values move, statuses change, or watchlist/news triggers hit, alerts will land here.</EmptyState>
+        <EmptyState>Once values move, statuses change, or a top player is dropped, alerts will land here.</EmptyState>
       )}
     </div>
   );

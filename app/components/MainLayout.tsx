@@ -18,7 +18,7 @@ import type {
 import type { MainTab } from "../../lib/hubs";
 import { setLocalStorageItem } from "@/lib/hooks/useLocalStorage";
 import { CommandPalette } from "../../components/CommandPalette";
-import type { TodoView } from "../hooks/useHubRouting";
+import type { DataHubTab, TodoView } from "../hooks/useHubRouting";
 import type { LeagueStepTarget } from "../hooks/useLeagueStepper";
 import type { ActionItem, DoneRecord } from "../../lib/helpers/actionQueue";
 import { SECTIONS, getSitePhase, menuFor, phoneBarFor, sectionOf, type SectionId } from "../../lib/siteNav";
@@ -56,9 +56,9 @@ interface MainLayoutProps {
   players: Record<string, SleeperPlayer>;
   setTradeHubSection: (s: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS") => void;
   setLeagueHubTab: (t: LeagueHubTab) => void;
-  setDataHubTab: (t: "RANKINGS" | "MODEL_MARKET" | "VALUE_TRENDS" | "PROJECTIONS" | "STAT_PROJECTIONS" | "LEAGUEMATES" | "DEPTH_CHARTS" | "CONTRACTS" | "MY_SHARES" | "COMPARE") => void;
+  setDataHubTab: (t: DataHubTab) => void;
   setDraftHubSection: (s: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS") => void;
-  setPlayerProfileId: (id: string | null) => void;
+  openPlayer: (id: string) => void;
   setTodoView: (view: TodoView) => void;
   // Stepping through the leagues needing attention (To-Do Stage 3): [ / ] and the palette
   stepLeague: (dir: 1 | -1) => boolean;
@@ -121,7 +121,7 @@ export function MainLayout({
   setLeagueHubTab,
   setDataHubTab,
   setDraftHubSection,
-  setPlayerProfileId,
+  openPlayer,
   setTodoView,
   stepLeague,
   peekLeagueStep,
@@ -409,7 +409,7 @@ export function MainLayout({
           setLeagueHubTab={setLeagueHubTab}
           setDataHubTab={setDataHubTab}
           setDraftHubSection={setDraftHubSection}
-          setPlayerProfileId={setPlayerProfileId}
+          openPlayer={openPlayer}
           setTodoView={setTodoView}
           leagues={leagues}
           stepLeague={stepLeague}
