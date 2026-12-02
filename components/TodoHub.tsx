@@ -264,7 +264,7 @@ function TodoHub({
 
   if (!user || leagues.length === 0) {
     return (
-      <div className="max-w-4xl mx-auto px-4 py-6">
+      <div className="w-full px-4 py-6 sm:px-6 lg:px-8">
         <EmptyState>Connect a Sleeper account with leagues to see your To-Do list.</EmptyState>
       </div>
     );
@@ -276,7 +276,7 @@ function TodoHub({
   );
 
   return (
-    <div className="max-w-4xl mx-auto px-4 py-6 space-y-4">
+    <div className="w-full px-4 py-6 sm:px-6 lg:px-8 space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-lg font-semibold text-white">To-Do</h2>

@@ -10,7 +10,7 @@ import type { SleeperLeague } from "../types";
 /** Each league's position in the user's Sleeper order: `display_order` first, then where it sits
  *  in the list (a league without one keeps its list position, after those that have one). */
 export function getSleeperLeagueOrder(
-  leagues: Pick<SleeperLeague, "league_id" | "display_order">[]
+  leagues: readonly Pick<SleeperLeague, "league_id" | "display_order">[]
 ): Map<string, number> {
   const sorted = leagues
     .map((league, index) => ({ id: league.league_id, order: league.display_order ?? Number.POSITIVE_INFINITY, index }))

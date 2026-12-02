@@ -9,6 +9,8 @@ const NO_DANGER_IDS: readonly string[] = [];
 const log = logger("app/page");
 import { useAuthState, LAST_LOGIN_EMAIL_KEY } from "./useAuthState";
 import { useHubRouting } from "./useHubRouting";
+import { useScreenVisits } from "./useScreenVisits";
+import type { MainTab } from "../../lib/hubs";
 import { normalizeRookieName } from "../../components/draftHub/shared";
 import { refreshAllLeagueRosters } from "../../components/LeagueHub/overviewTabHelpers";
 import { nextManUp } from "../../lib/helpers/depthChart";
@@ -185,6 +187,11 @@ export function useAppState() {
   // -------------------------
   // HUB ROUTING STATE
   // -------------------------
+  // The selected league rides in the address bar (stage R1): Back / Forward to another league's
+  // entry selects it again (the handler is filled in once loadRoster exists, below).
+  const [selectedLeague, setSelectedLeague] = useState<SleeperLeague | null>(null);
+  const leagueFromHistoryRef = useRef<(leagueId: string) => void>(() => {});
+  const onLeagueFromHistory = useCallback((leagueId: string) => leagueFromHistoryRef.current(leagueId), []);
   const {
     mainTab, setMainTab,
     tradeHubSection, setTradeHubSection,
@@ -194,13 +201,18 @@ export function useAppState() {
     alertsFeedTab, setAlertsFeedTab,
     gamedayHubTab, setGamedayHubTab,
     todoView, setTodoView,
-  } = useHubRouting();
+    getBootLeagueId,
+  } = useHubRouting({ leagueId: selectedLeague?.league_id ?? null, onLeagueFromHistory });
+  // How often each screen is opened (R1; migration 124), for the Settings & Upkeep page later.
+  useScreenVisits(supabaseUser?.id, mainTab, ({
+    TRADE_HUB: tradeHubSection, LEAGUES: leagueHubTab, DATA_HUB: dataHubTab, DRAFT: draftHubSection,
+    ALERTS: alertsFeedTab, GAMEDAY_HUB: gamedayHubTab, TODO: todoView,
+  } as Partial<Record<MainTab, string>>)[mainTab] ?? null);
   const [showAllOpenTrades, setShowAllOpenTrades] = useState(false);
 
   // -------------------------
   // CORE STATE
   // -------------------------
-  const [selectedLeague, setSelectedLeague] = useState<SleeperLeague | null>(null);
   const [roster, setRoster] = useState<SleeperRoster | null>(null);
   // Earliest moment in Sleeper `roster` can reflect (load time less the roster caches' max age) —
   // the selected league's LeagueLineupStatus.asOf, so a To-Do Done mark isn't re-checked against it
@@ -1265,12 +1277,13 @@ useEffect(() => {
   useEffect(() => {
     if (!user || !leagues.length) return;
     loadLeagueOverview();
+    // The league in the address (a reload, or a link) first, then the last one selected.
     const savedLeague = getLocalStorageItem<{ league_id: string } | null>("selectedLeague", null);
-    if (savedLeague) {
-      const match = leagues.find((l) => l.league_id === savedLeague.league_id);
-      if (match) loadRosterRef.current?.(match);
-    }
-  }, [user, leagues, loadLeagueOverview]);
+    const bootLeagueId = getBootLeagueId();
+    const match = (bootLeagueId ? leagues.find((l) => l.league_id === bootLeagueId) : undefined)
+      ?? (savedLeague ? leagues.find((l) => l.league_id === savedLeague.league_id) : undefined);
+    if (match) loadRosterRef.current?.(match);
+  }, [user, leagues, loadLeagueOverview, getBootLeagueId]);
 
   // loadRoster's 2h leagueData_* roster copy was retired 10/10 — sleeperApi's own cache is the only
   // browser layer now. Clear what older builds left so it stops holding localStorage quota.
@@ -1372,6 +1385,15 @@ const loadRoster = useCallback(async (league: SleeperLeague, opts?: { fresh?: bo
   // eslint-disable-next-line react-hooks/exhaustive-deps -- setReadyLeagueId is a stable setter; TDZ prevents adding to deps (useSimulatorState is called after this callback)
 }, [user, beginLoadRoster, isLoadRosterCurrent]);
 loadRosterRef.current = loadRoster;
+// Back / Forward to an entry for another league selects it (and saves it as the last one, as the
+// league picker does).
+leagueFromHistoryRef.current = (leagueId: string) => {
+  if (selectedLeague?.league_id === leagueId) return;
+  const league = leaguesRef2.current.find((l) => l.league_id === leagueId);
+  if (!league) return;
+  void loadRoster(league);
+  setLocalStorageItem("selectedLeague", league);
+};
 
 // Manual snapshot save — callable from the Data Hub button.
 // Uses generic FC values (players[id].value) rather than league-adjusted calcFcValues so that
@@ -3569,6 +3591,12 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     loadRoster,
     mainTab, setMainTab,
     nflState,
+    leagueHubTab,
+    leagueOverviewData,
+    leagueMgmtData,
+    todoItems,
+    todoDone,
+    alertCount: actionableDashboardAlerts.length,
     players,
     setTradeHubSection,
     setLeagueHubTab,

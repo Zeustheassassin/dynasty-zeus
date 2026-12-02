@@ -163,7 +163,7 @@ function LeagueHub({
   } = useLeagueTabState();
 
   return (
-    <div className={`mx-auto px-4 py-6 ${leagueHubTab === "ROSTERS" || leagueHubTab === "OPP_ROSTERS" || leagueHubTab === "ROSTER_TOOLS" ? "max-w-7xl" : leagueHubTab === "OVERVIEW" || leagueHubTab === "ROSTER_CRUNCH" ? "max-w-none" : "max-w-5xl"}`}>
+    <div className="w-full px-4 py-6 sm:px-6 lg:px-8">
       <>
         {stepSession && (
           <LeagueStepperBar

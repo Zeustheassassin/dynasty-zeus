@@ -69,7 +69,7 @@ function GamedayHub({
   lineupProjections,
 }: GamedayHubProps) {
   return (
-    <div className="max-w-6xl mx-auto px-4 py-6 space-y-5">
+    <div className="w-full px-4 py-6 sm:px-6 lg:px-8 space-y-5">
       {lineupProjections.enabled && (
         <div className="rounded-xl border border-gray-800 bg-gray-900/60 px-3 py-2">
           <ProjectionSourceToggle lp={lineupProjections} />

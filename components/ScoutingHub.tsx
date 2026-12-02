@@ -1119,7 +1119,7 @@ export default function ScoutingHub() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white">
+    <div className="text-white">
       {/* Hub header */}
       <div className="border-b border-slate-800 bg-slate-950">
         <div className="px-4 py-4">

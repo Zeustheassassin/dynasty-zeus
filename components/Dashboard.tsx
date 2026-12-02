@@ -78,7 +78,7 @@ export default function Dashboard({
   const injuredCount = useMemo(() => getInjuredCount(injuryReportPlayers), [injuryReportPlayers]);
 
   return (
-    <div className="min-h-screen bg-slate-950 p-6 text-white">
+    <div className="w-full px-4 py-6 sm:px-6 lg:px-8 text-white">
       <div className="mb-8">
         <h1 className="text-4xl font-bold">Welcome back, {username || "builder"}</h1>
         <p className="mt-2 text-slate-400">

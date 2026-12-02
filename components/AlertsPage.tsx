@@ -77,7 +77,7 @@ export default function AlertsPage({
   });
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
+    <div className="w-full px-4 py-6 sm:px-6 lg:px-8 space-y-6">
       <Card padding="lg" elevated>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>

@@ -58,7 +58,7 @@ export const CHART_CHROME = {
  *  `alignmentBaseline`) are incompatible with Recharts' narrower SVG-text
  *  tick prop types once spread, so this stays a plain literal type. */
 export const CHART_FONT_STYLE: { fontFamily: string; fontVariantNumeric: string; fontSize: number } = {
-  fontFamily: "var(--font-geist-sans), system-ui, sans-serif",
+  fontFamily: "var(--font-inter), system-ui, sans-serif",
   fontVariantNumeric: "tabular-nums",
   fontSize: 11,
 };

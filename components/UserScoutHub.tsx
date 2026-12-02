@@ -172,7 +172,7 @@ export default function UserScoutHub({
   );
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-6 space-y-5">
+    <div className="w-full px-4 py-6 sm:px-6 lg:px-8 space-y-5">
       <div>
         <h2 className="text-lg font-bold mb-1">User Scout</h2>
         <p className="text-xs text-slate-500 mb-3">

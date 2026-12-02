@@ -133,7 +133,7 @@ function DraftHub({
   ];
 
   return (
-    <div className="p-4">
+    <div className="w-full px-4 py-6 sm:px-6 lg:px-8">
       {/* ── Tab nav ── */}
       <div className="flex justify-center border-b border-slate-700 mb-6 overflow-x-auto">
         <div className="flex gap-6 text-center">

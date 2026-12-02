@@ -138,7 +138,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
   const pageDirectory = pageFor ? players[pageFor] : undefined;
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-6 space-y-4">
+    <div className="w-full px-4 py-6 sm:px-6 lg:px-8 space-y-4">
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-3">
         <div className="flex items-center gap-3">
           <h2 className="text-lg font-semibold text-white">Projections Hub</h2>

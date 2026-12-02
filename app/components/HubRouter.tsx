@@ -1,7 +1,7 @@
 "use client";
 import React from "react";
 import dynamic from "next/dynamic";
-import { isWideHub, type MainTab } from "../../lib/hubs";
+import type { MainTab } from "../../lib/hubs";
 import { getCurrentNflWeek } from "../../lib/helpers/season";
 import Dashboard from "../../components/Dashboard";
 import type { DashboardLeagueEntry } from "../../components/Dashboard/TeamSummaryGrid";
@@ -411,18 +411,15 @@ export function HubRouter({
 
   return (
     <>
-      <div className={
-        isWideHub(mainTab)
-          ? ""
-          : (mainTab === "DATA_HUB" && (dataHubTab === "DEPTH_CHARTS" || dataHubTab === "CONTRACTS"))
-            ? "w-full px-6 py-6"
-            : "max-w-3xl mx-auto p-6"
-      }>
+      {/* One width rule (site revamp R1): every screen fills the space beside the league
+          sidebar, with the same padding; the screens set it on their own outer box, and the
+          Data Hub (which has none) gets it here. */}
+      <div className={mainTab === "DATA_HUB" ? "w-full px-4 py-6 sm:px-6 lg:px-8" : ""}>
 {mainTab === "DASHBOARD" && (
   <>
     <>
   {!user && (
-    <div className="mb-6">
+    <div className="px-4 pt-6 sm:px-6 lg:px-8">
       <div className="flex gap-2">
         <input
           className="p-2 rounded bg-gray-800 w-full"

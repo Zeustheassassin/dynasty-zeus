@@ -3,13 +3,13 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import type { LeagueHubTab } from "../../lib/types";
 import { HUBS, type MainTab } from "../../lib/hubs";
 import { LEAGUE_HUB_GROUPS } from "../../lib/leagueHubGroups";
-import { getLocalStorageItem, setLocalStorageItem } from "../../lib/hooks/useLocalStorage";
+import { removeLocalStorageItem } from "../../lib/hooks/useLocalStorage";
+import {
+  buildRouteSearch, continuesVisit, parseRoute, rememberTab, rememberedTab, startVisit, tabFromSlug, touchVisit,
+} from "../../lib/siteNav";
 
-// Allowed values for each tab, so a stored value that no longer exists (hub
-// renamed/removed) falls back to the default instead of selecting a dead tab.
-// MARKET was dropped in Phase B4/R2 — Trade Hub's Market Trends moved into Data
-// Hub's Value Trends tab; a stale "MARKET" in localStorage now falls back to
-// CALCULATOR via `restore()` below.
+// Allowed values for each screen's tab, so a stored or linked value that no longer exists
+// falls back to the default instead of selecting a dead tab.
 const TRADE_HUB_SECTIONS = ["CALCULATOR", "FINDER", "TRADE_LOG", "ATTEMPTS", "OWNERS"] as const;
 type TradeHubSection = typeof TRADE_HUB_SECTIONS[number];
 const DATA_HUB_TABS = ["RANKINGS", "MODEL_MARKET", "VALUE_TRENDS", "PROJECTIONS", "STAT_PROJECTIONS", "LEAGUEMATES", "DEPTH_CHARTS", "CONTRACTS", "MY_SHARES", "ROSTER_CHECK", "COMPARE"] as const;
@@ -26,181 +26,208 @@ export type GamedayHubTab = typeof GAMEDAY_HUB_TABS[number];
 const TODO_VIEWS = ["BY_LEAGUE", "BY_PLAYER", "WAIVER_WATCH"] as const;
 export type TodoView = typeof TODO_VIEWS[number];
 
-const MAIN_TABS = HUBS.map((h) => h.id) as MainTab[];
 const LEAGUE_HUB_TABS = LEAGUE_HUB_GROUPS.flatMap((g) => g.tabs.map((t) => t.id)) as LeagueHubTab[];
+const MAIN_TABS = HUBS.map((h) => h.id) as MainTab[];
 
-// Read a persisted tab, keeping it only if it is still a valid option.
-function restore<T>(key: string, allowed: readonly T[], fallback: T): T {
-  const stored = getLocalStorageItem<T | null>(key, null);
-  return stored !== null && allowed.includes(stored) ? stored : fallback;
+/** Each screen's tab list and default, for the screens that have tabs. */
+const TAB_SPECS: Partial<Record<MainTab, { allowed: readonly string[]; fallback: string }>> = {
+  TRADE_HUB: { allowed: TRADE_HUB_SECTIONS, fallback: "CALCULATOR" },
+  LEAGUES: { allowed: LEAGUE_HUB_TABS, fallback: "OVERVIEW" },
+  DATA_HUB: { allowed: DATA_HUB_TABS, fallback: "RANKINGS" },
+  DRAFT: { allowed: DRAFT_HUB_SECTIONS, fallback: "BOARD" },
+  ALERTS: { allowed: ALERTS_FEED_TABS, fallback: "transactions" },
+  GAMEDAY_HUB: { allowed: GAMEDAY_HUB_TABS, fallback: "DASHBOARD" },
+  TODO: { allowed: TODO_VIEWS, fallback: "BY_LEAGUE" },
+};
+
+// The tab memory before R1 lived in localStorage for good; R1 keeps it for the visit only.
+const RETIRED_TAB_KEYS = ["tradeHubSection", "leagueHubTab", "dataHubTab", "draftHubSection", "alertsFeedTab", "gamedayHubTab", "todoView"];
+
+/** A change made this soon after Back / Forward or the first load replaces the history entry
+ *  instead of adding one, so a screen that adjusts itself to what was restored can't trap Back. */
+const SETTLE_MS = 800;
+
+// ── The address bar (stage R1 of the 2026-12-02 site revamp plan) ──────────────────
+// The app is a single route ("/"); the screen, its tab and the selected league live in the
+// query string (`/?page=trade&tab=finder&league=123`, lib/siteNav.ts) through the raw History
+// API, not next/navigation (whose search-param hooks need a Suspense boundary this all-client
+// page doesn't have). Every move a person makes adds a history entry, so Back and Forward walk
+// screens, tabs and leagues alike (the user, W-5: "very easy to move around the new site
+// Forwards and Backwards"). Old `?hub=&tab=` links are read and rewritten to the new form.
+//
+// Opening: a new visit always opens on Home, whatever the address says (the user, N-10); a reload
+// within the visit (lib/siteNav.ts: same browser tab, used in the last 30 minutes) comes back
+// to the screen and tab in the address. Tabs are remembered for the visit only (N-13).
+
+interface Boot {
+  restored: boolean;
+  hub: MainTab;
+  /** The tab the address names, for the screen it names. */
+  urlTab: string | null;
+  urlHub: MainTab | null;
+  league: string | null;
 }
 
-// ── URL query-string sync (Phase B1 — deep-linkable URLs) ───────────────────
-// The app is a single route ("/"), so the whole hub/tab shell is driven by
-// in-memory state, not the file router. We reflect that state into the query
-// string (`?hub=<MainTab>&tab=<sub-tab>`) using the raw History API rather
-// than next/navigation's useSearchParams/useRouter — those hooks require a
-// Suspense boundary around anything that reads them (see the Next docs' "Missing
-// Suspense boundary" note), which this all-client page.tsx doesn't have and
-// doesn't need for what is otherwise a same-route, same-render URL cosmetic.
-// A hub switch pushes a history entry (so back/forward moves between hubs); a
-// sub-tab change within the current hub replaces it (too fine-grained for the
-// back stack).
-function subTabForHub(
-  hub: MainTab,
-  state: { tradeHubSection: TradeHubSection; leagueHubTab: LeagueHubTab; dataHubTab: DataHubTab; draftHubSection: DraftHubSection; alertsFeedTab: AlertsFeedTab; gamedayHubTab: GamedayHubTab; todoView: TodoView }
-): string | null {
-  switch (hub) {
-    case "TRADE_HUB": return state.tradeHubSection;
-    case "LEAGUES": return state.leagueHubTab;
-    case "DATA_HUB": return state.dataHubTab;
-    case "DRAFT": return state.draftHubSection;
-    case "ALERTS": return state.alertsFeedTab;
-    case "GAMEDAY_HUB": return state.gamedayHubTab;
-    case "TODO": return state.todoView;
-    default: return null;
+function readBoot(): Boot {
+  if (typeof window === "undefined") return { restored: false, hub: "DASHBOARD", urlTab: null, urlHub: null, league: null };
+  const restored = continuesVisit();
+  const route = parseRoute(window.location.search);
+  return {
+    restored,
+    hub: restored && route.hub ? route.hub : "DASHBOARD",
+    urlTab: route.tab,
+    urlHub: route.hub,
+    league: route.league,
+  };
+}
+
+function initialTab<T extends string>(boot: Boot, hub: MainTab, allowed: readonly T[], fallback: T): T {
+  if (boot.restored) {
+    if (boot.urlHub === hub) {
+      const fromUrl = tabFromSlug(boot.urlTab, allowed);
+      if (fromUrl) return fromUrl;
+    }
+    const remembered = rememberedTab(hub, allowed);
+    if (remembered) return remembered;
   }
+  return fallback;
 }
 
-function readUrlHub(): MainTab | null {
-  if (typeof window === "undefined") return null;
-  const hub = new URLSearchParams(window.location.search).get("hub");
-  return hub && (MAIN_TABS as string[]).includes(hub) ? (hub as MainTab) : null;
+export interface UseHubRoutingOptions {
+  /** The selected league; it rides in the address so Back / Forward return to it. */
+  leagueId?: string | null;
+  /** Back / Forward reached an entry for another league: select it. */
+  onLeagueFromHistory?: (leagueId: string) => void;
 }
 
-function readUrlTab(): string | null {
-  if (typeof window === "undefined") return null;
-  return new URLSearchParams(window.location.search).get("tab");
-}
+export function useHubRouting(options: UseHubRoutingOptions = {}) {
+  const leagueId = options.leagueId ?? null;
+  const onLeagueRef = useRef(options.onLeagueFromHistory);
+  useEffect(() => { onLeagueRef.current = options.onLeagueFromHistory; });
 
-function buildUrl(hub: MainTab, tab: string | null): string {
-  const params = new URLSearchParams();
-  params.set("hub", hub);
-  if (tab) params.set("tab", tab);
-  return `${window.location.pathname}?${params.toString()}`;
-}
-
-export function useHubRouting() {
-  // mainTab always starts on DASHBOARD, full stop — no restoring from a
-  // deep-linking URL or from localStorage. This is deliberate: users kept
-  // landing back on whatever hub they'd last been on (Trade Hub, Data Hub,
-  // etc.) instead of the Dashboard, both because the URL bar itself still
-  // carries the last-visited `?hub=` (this hook rewrites it on every hub
-  // change) and because of the localStorage fallback below. The URL-sync
-  // effect further down still rewrites the address bar to `?hub=DASHBOARD`
-  // on first mount, so even an old bookmarked/restored URL gets corrected.
-  // Sub-tab state (tradeHubSection, dataHubTab, etc.) is unaffected — those
-  // still restore normally once the user actually navigates into a hub.
+  // The first render matches the server's (Home, every tab at its default); a visit that is
+  // continuing is restored right after mount. The address is read once per mount, into a ref
+  // that StrictMode's second effect pass keeps, before anything below rewrites it.
   const [mainTab, setMainTabState] = useState<MainTab>("DASHBOARD");
-  const [tradeHubSection, setTradeHubSection] = useState<TradeHubSection>(() => {
-    const hub = readUrlHub();
-    const tab = readUrlTab();
-    return hub === "TRADE_HUB" && tab && (TRADE_HUB_SECTIONS as readonly string[]).includes(tab)
-      ? (tab as TradeHubSection)
-      : restore("tradeHubSection", TRADE_HUB_SECTIONS, "CALCULATOR");
-  });
-  const [leagueHubTab, setLeagueHubTab] = useState<LeagueHubTab>(() => {
-    const hub = readUrlHub();
-    const tab = readUrlTab();
-    return hub === "LEAGUES" && tab && (LEAGUE_HUB_TABS as readonly string[]).includes(tab)
-      ? (tab as LeagueHubTab)
-      : restore("leagueHubTab", LEAGUE_HUB_TABS, "OVERVIEW");
-  });
-  const [dataHubTab, setDataHubTab] = useState<DataHubTab>(() => {
-    const hub = readUrlHub();
-    const tab = readUrlTab();
-    return hub === "DATA_HUB" && tab && (DATA_HUB_TABS as readonly string[]).includes(tab)
-      ? (tab as DataHubTab)
-      : restore("dataHubTab", DATA_HUB_TABS, "RANKINGS");
-  });
-  const [draftHubSection, setDraftHubSection] = useState<DraftHubSection>(() => {
-    const hub = readUrlHub();
-    const tab = readUrlTab();
-    return hub === "DRAFT" && tab && (DRAFT_HUB_SECTIONS as readonly string[]).includes(tab)
-      ? (tab as DraftHubSection)
-      : restore("draftHubSection", DRAFT_HUB_SECTIONS, "BOARD");
-  });
-  const [alertsFeedTab, setAlertsFeedTab] = useState<AlertsFeedTab>(() => {
-    const hub = readUrlHub();
-    const tab = readUrlTab();
-    return hub === "ALERTS" && tab && (ALERTS_FEED_TABS as readonly string[]).includes(tab)
-      ? (tab as AlertsFeedTab)
-      : restore("alertsFeedTab", ALERTS_FEED_TABS, "transactions");
-  });
-  const [gamedayHubTab, setGamedayHubTab] = useState<GamedayHubTab>(() => {
-    const hub = readUrlHub();
-    const tab = readUrlTab();
-    return hub === "GAMEDAY_HUB" && tab && (GAMEDAY_HUB_TABS as readonly string[]).includes(tab)
-      ? (tab as GamedayHubTab)
-      : restore("gamedayHubTab", GAMEDAY_HUB_TABS, "DASHBOARD");
-  });
-  const [todoView, setTodoView] = useState<TodoView>(() => {
-    const hub = readUrlHub();
-    const tab = readUrlTab();
-    return hub === "TODO" && tab && (TODO_VIEWS as readonly string[]).includes(tab)
-      ? (tab as TodoView)
-      : restore("todoView", TODO_VIEWS, "BY_LEAGUE");
-  });
+  const [tradeHubSection, setTradeHubSection] = useState<TradeHubSection>("CALCULATOR");
+  const [leagueHubTab, setLeagueHubTab] = useState<LeagueHubTab>("OVERVIEW");
+  const [dataHubTab, setDataHubTab] = useState<DataHubTab>("RANKINGS");
+  const [draftHubSection, setDraftHubSection] = useState<DraftHubSection>("BOARD");
+  const [alertsFeedTab, setAlertsFeedTab] = useState<AlertsFeedTab>("transactions");
+  const [gamedayHubTab, setGamedayHubTab] = useState<GamedayHubTab>("DASHBOARD");
+  const [todoView, setTodoView] = useState<TodoView>("BY_LEAGUE");
+  const bootRef = useRef<Boot | null>(null);
 
-  // Persist each sub-tab selection (writing to localStorage is an
-  // external-system sync, the intended use of effects — not a React state
-  // update). mainTab itself is deliberately NOT persisted — see above.
-  useEffect(() => { setLocalStorageItem("tradeHubSection", tradeHubSection); }, [tradeHubSection]);
-  useEffect(() => { setLocalStorageItem("leagueHubTab", leagueHubTab); }, [leagueHubTab]);
-  useEffect(() => { setLocalStorageItem("dataHubTab", dataHubTab); }, [dataHubTab]);
-  useEffect(() => { setLocalStorageItem("draftHubSection", draftHubSection); }, [draftHubSection]);
-  useEffect(() => { setLocalStorageItem("alertsFeedTab", alertsFeedTab); }, [alertsFeedTab]);
-  useEffect(() => { setLocalStorageItem("gamedayHubTab", gamedayHubTab); }, [gamedayHubTab]);
-  useEffect(() => { setLocalStorageItem("todoView", todoView); }, [todoView]);
+  // Declared before the effects that remember tabs and write the address, so it reads both first.
+  const restoredRef = useRef<{
+    trade: TradeHubSection; league: LeagueHubTab; data: DataHubTab; draft: DraftHubSection;
+    alerts: AlertsFeedTab; gameday: GamedayHubTab; todo: TodoView;
+  } | null>(null);
+  useEffect(() => {
+    const first = bootRef.current === null;
+    const boot = bootRef.current ?? readBoot();
+    bootRef.current = boot;
+    if (boot.restored) {
+      touchVisit();
+      // Worked out once: a second pass would read back the defaults the tab memory just wrote.
+      const tabs = restoredRef.current ?? {
+        trade: initialTab(boot, "TRADE_HUB", TRADE_HUB_SECTIONS, "CALCULATOR"),
+        league: initialTab<LeagueHubTab>(boot, "LEAGUES", LEAGUE_HUB_TABS, "OVERVIEW"),
+        data: initialTab(boot, "DATA_HUB", DATA_HUB_TABS, "RANKINGS"),
+        draft: initialTab(boot, "DRAFT", DRAFT_HUB_SECTIONS, "BOARD"),
+        alerts: initialTab(boot, "ALERTS", ALERTS_FEED_TABS, "transactions"),
+        gameday: initialTab(boot, "GAMEDAY_HUB", GAMEDAY_HUB_TABS, "DASHBOARD"),
+        todo: initialTab(boot, "TODO", TODO_VIEWS, "BY_LEAGUE"),
+      };
+      restoredRef.current = tabs;
+      /* eslint-disable react-hooks/set-state-in-effect -- restoring the visit after hydration: the
+         server renders Home, so the address can only be applied once mounted */
+      setMainTabState(boot.hub);
+      setTradeHubSection(tabs.trade);
+      setLeagueHubTab(tabs.league);
+      setDataHubTab(tabs.data);
+      setDraftHubSection(tabs.draft);
+      setAlertsFeedTab(tabs.alerts);
+      setGamedayHubTab(tabs.gameday);
+      setTodoView(tabs.todo);
+      /* eslint-enable react-hooks/set-state-in-effect */
+    } else if (first) {
+      // A new visit forgets the last visit's tabs.
+      startVisit();
+    }
+    // The tab memory before R1 lived in localStorage for good; R1 keeps it for the visit only.
+    for (const key of RETIRED_TAB_KEYS) removeLocalStorageItem(key);
+  }, []);
+
+  /** The league the address named when the page loaded (preferred over the last one stored). */
+  const getBootLeagueId = useCallback((): string | null => bootRef.current?.league ?? null, []);
 
   const setMainTab = useCallback((tab: MainTab) => { setMainTabState(tab); }, []);
 
-  const currentSubTab = subTabForHub(mainTab, { tradeHubSection, leagueHubTab, dataHubTab, draftHubSection, alertsFeedTab, gamedayHubTab, todoView });
+  const subTabs: Partial<Record<MainTab, string>> = {
+    TRADE_HUB: tradeHubSection, LEAGUES: leagueHubTab, DATA_HUB: dataHubTab, DRAFT: draftHubSection,
+    ALERTS: alertsFeedTab, GAMEDAY_HUB: gamedayHubTab, TODO: todoView,
+  };
+  const currentSubTab = subTabs[mainTab] ?? null;
 
-  // Sync state -> URL. `prevRef`/`isFirstRunRef` live only inside this effect's
-  // closure trail (read and written here alone), so there's no stale-closure
-  // risk from the popstate listener below being registered with `[]` deps.
-  const prevRef = useRef<{ mainTab: MainTab; subTab: string | null }>({ mainTab, subTab: currentSubTab });
-  const isFirstRunRef = useRef(true);
-  const isPoppingRef = useRef(false);
+  // Remember each screen's tab for the visit.
+  useEffect(() => { rememberTab("TRADE_HUB", tradeHubSection); }, [tradeHubSection]);
+  useEffect(() => { rememberTab("LEAGUES", leagueHubTab); }, [leagueHubTab]);
+  useEffect(() => { rememberTab("DATA_HUB", dataHubTab); }, [dataHubTab]);
+  useEffect(() => { rememberTab("DRAFT", draftHubSection); }, [draftHubSection]);
+  useEffect(() => { rememberTab("ALERTS", alertsFeedTab); }, [alertsFeedTab]);
+  useEffect(() => { rememberTab("GAMEDAY_HUB", gamedayHubTab); }, [gamedayHubTab]);
+  useEffect(() => { rememberTab("TODO", todoView); }, [todoView]);
+
+  // State -> address bar. After Back / Forward the state matches the address already, so
+  // nothing is written; anything that differs within the settle window (the popped entry
+  // lacked the league, or a screen adjusted itself) rewrites that entry in place.
+  // The league arriving for the first time (restored once the league list loads) fills in the
+  // current entry rather than adding one.
+  const startedRef = useRef(false);
+  const settleUntilRef = useRef(0);
+  const prevRef = useRef<{ screen: string; league: string | null }>({ screen: "", league: null });
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (isPoppingRef.current) {
-      // State just came from a popstate — the URL already reflects it, so
-      // just resync bookkeeping without writing to history again.
-      isPoppingRef.current = false;
-      prevRef.current = { mainTab, subTab: currentSubTab };
+    const search = buildRouteSearch(mainTab, currentSubTab, leagueId);
+    const url = `${window.location.pathname}${search}`;
+    const state = { page: mainTab, tab: currentSubTab, league: leagueId };
+    const screen = `${mainTab}|${currentSubTab ?? ""}`;
+    const leagueArrived = prevRef.current.league === null && leagueId !== null && prevRef.current.screen === screen;
+    prevRef.current = { screen, league: leagueId };
+    touchVisit();
+    if (!startedRef.current) {
+      startedRef.current = true;
+      settleUntilRef.current = Date.now() + SETTLE_MS;
+      window.history.replaceState(state, "", url);
       return;
     }
-    const url = buildUrl(mainTab, currentSubTab);
-    if (isFirstRunRef.current) {
-      isFirstRunRef.current = false;
-      window.history.replaceState({ hub: mainTab, tab: currentSubTab }, "", url);
-    } else if (prevRef.current.mainTab !== mainTab) {
-      window.history.pushState({ hub: mainTab, tab: currentSubTab }, "", url);
-    } else if (prevRef.current.subTab !== currentSubTab) {
-      window.history.replaceState({ hub: mainTab, tab: currentSubTab }, "", url);
-    }
-    prevRef.current = { mainTab, subTab: currentSubTab };
-  }, [mainTab, currentSubTab]);
+    if (search === window.location.search) return;
+    if (leagueArrived || Date.now() < settleUntilRef.current) window.history.replaceState(state, "", url);
+    else window.history.pushState(state, "", url);
+  }, [mainTab, currentSubTab, leagueId]);
 
-  // Sync URL -> state on browser back/forward.
+  // Address bar -> state on Back / Forward.
   useEffect(() => {
     function onPopState() {
-      const hub = readUrlHub();
-      if (!hub) return;
-      const tab = readUrlTab();
-      isPoppingRef.current = true;
-      setMainTabState(hub);
+      const route = parseRoute(window.location.search);
+      if (!route.hub || !MAIN_TABS.includes(route.hub)) return;
+      settleUntilRef.current = Date.now() + SETTLE_MS;
+      setMainTabState(route.hub);
+      const spec = TAB_SPECS[route.hub];
+      const tab = spec ? tabFromSlug(route.tab, spec.allowed) : null;
       if (tab) {
-        if (hub === "TRADE_HUB" && (TRADE_HUB_SECTIONS as readonly string[]).includes(tab)) setTradeHubSection(tab as TradeHubSection);
-        else if (hub === "LEAGUES" && (LEAGUE_HUB_TABS as readonly string[]).includes(tab as LeagueHubTab)) setLeagueHubTab(tab as LeagueHubTab);
-        else if (hub === "DATA_HUB" && (DATA_HUB_TABS as readonly string[]).includes(tab)) setDataHubTab(tab as DataHubTab);
-        else if (hub === "DRAFT" && (DRAFT_HUB_SECTIONS as readonly string[]).includes(tab)) setDraftHubSection(tab as DraftHubSection);
-        else if (hub === "ALERTS" && (ALERTS_FEED_TABS as readonly string[]).includes(tab)) setAlertsFeedTab(tab as AlertsFeedTab);
-        else if (hub === "GAMEDAY_HUB" && (GAMEDAY_HUB_TABS as readonly string[]).includes(tab)) setGamedayHubTab(tab as GamedayHubTab);
-        else if (hub === "TODO" && (TODO_VIEWS as readonly string[]).includes(tab)) setTodoView(tab as TodoView);
+        switch (route.hub) {
+          case "TRADE_HUB": setTradeHubSection(tab as TradeHubSection); break;
+          case "LEAGUES": setLeagueHubTab(tab as LeagueHubTab); break;
+          case "DATA_HUB": setDataHubTab(tab as DataHubTab); break;
+          case "DRAFT": setDraftHubSection(tab as DraftHubSection); break;
+          case "ALERTS": setAlertsFeedTab(tab as AlertsFeedTab); break;
+          case "GAMEDAY_HUB": setGamedayHubTab(tab as GamedayHubTab); break;
+          case "TODO": setTodoView(tab as TodoView); break;
+        }
       }
+      if (route.league) onLeagueRef.current?.(route.league);
     }
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -215,5 +242,6 @@ export function useHubRouting() {
     alertsFeedTab, setAlertsFeedTab,
     gamedayHubTab, setGamedayHubTab,
     todoView, setTodoView,
+    getBootLeagueId,
   };
 }

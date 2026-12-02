@@ -284,7 +284,7 @@ function ManagementHub({
   const leagueSafeYearRange = `${PAYMENT_YEARS[0]}–${PAYMENT_YEARS[PAYMENT_YEARS.length - 1]}`;
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-6 space-y-5">
+    <div className="w-full px-4 py-6 sm:px-6 lg:px-8 space-y-5">
 
       {/* Header card */}
       <Card>

@@ -1,15 +1,35 @@
 "use client";
-import { useEffect, useState } from "react";
+// ============================================================
+// The shell (stage R1 of the 2026-12-02 site revamp plan, built to the R0 mock-ups).
+// ============================================================
+// Computer (lg and up): a 264px league sidebar (logo, All leagues, every league in Sleeper
+// order with its grade, a crown where the user is commissioner, a gold dot when something needs
+// doing; it scrolls on its own) beside a 56px top bar: the menu on the left in this season's
+// order (lib/siteNav.ts), on the right search, the alerts bell and the account menu.
+// Tablet (sm to lg): the same bar without the sidebar, a league picker in its place.
+// Phone: a slim top bar (league picker, search, bell) and a five-slot bar at the bottom.
+// Screens' insides are unchanged; Home and Players get a tab row for the screens they hold.
+// ============================================================
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { User as SupabaseUser } from "@supabase/auth-js";
-import type { SleeperUser, SleeperLeague, SleeperPlayer, LeagueHubTab, SleeperNFLState } from "../../lib/types";
-import { HUBS, type MainTab } from "../../lib/hubs";
+import type {
+  SleeperUser, SleeperLeague, SleeperPlayer, LeagueHubTab, SleeperNFLState, LeagueOverviewEntry, LeagueMgmtData,
+} from "../../lib/types";
+import type { MainTab } from "../../lib/hubs";
 import { setLocalStorageItem } from "@/lib/hooks/useLocalStorage";
 import { CommandPalette } from "../../components/CommandPalette";
 import type { TodoView } from "../hooks/useHubRouting";
 import type { LeagueStepTarget } from "../hooks/useLeagueStepper";
-import { useModalBehavior } from "../../lib/hooks/useModalBehavior";
-import { ACCENT_CLASSES } from "../../lib/uiTheme";
-import Button from "../../components/ui/Button";
+import type { ActionItem, DoneRecord } from "../../lib/helpers/actionQueue";
+import { SECTIONS, getSitePhase, menuFor, phoneBarFor, sectionOf, type SectionId } from "../../lib/siteNav";
+import { useDraftNightState } from "../../lib/DraftNightContext";
+import { useShellLeagues } from "../../components/shell/useShellLeagues";
+import LeagueList from "../../components/shell/LeagueList";
+import TopNav, { type MoreEntry } from "../../components/shell/TopNav";
+import AccountMenu, { AccountItems, DisconnectConfirm } from "../../components/shell/AccountMenu";
+import { PhoneBar, PhoneSheet } from "../../components/shell/PhoneChrome";
+import SectionTabs from "../../components/shell/SectionTabs";
+import { BellIcon, BoltIcon, ChevronDownIcon, SearchIcon } from "../../components/shell/icons";
 
 interface MainLayoutProps {
   supabaseUser: SupabaseUser | null;
@@ -22,6 +42,14 @@ interface MainLayoutProps {
   mainTab: MainTab;
   setMainTab: (tab: MainTab) => void;
   nflState: SleeperNFLState | null;
+  // The league sidebar: grades, commissioner crowns, what needs doing
+  leagueHubTab: LeagueHubTab;
+  leagueOverviewData: Record<string, LeagueOverviewEntry>;
+  leagueMgmtData: LeagueMgmtData;
+  todoItems: ActionItem[];
+  todoDone: Record<string, DoneRecord>;
+  /** The bell's count (the Alert Hub's alerts that ask for something). */
+  alertCount: number;
   // Command palette (Cmd+K)
   players: Record<string, SleeperPlayer>;
   setTradeHubSection: (s: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS") => void;
@@ -36,52 +64,33 @@ interface MainLayoutProps {
   children: React.ReactNode;
 }
 
+/** The League Hub tabs that show every league at once ("All leagues" is lit on them). */
+const ALL_LEAGUE_TABS: readonly LeagueHubTab[] = ["OVERVIEW", "ROSTER_OVERVIEW", "ROSTER_CRUNCH"];
+/** Where a league opens from an all-leagues view or from Home. */
+const ONE_LEAGUE_TAB: LeagueHubTab = "STANDINGS";
+
 /** Typing into a field — the [ / ] shortcuts stay out of the way. */
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
 }
 
-// Seasonal primary hub set for the mobile bottom nav (R3) — mirrors the
-// isRegularSeason check used everywhere else in the app (see
-// lib/helpers/rookieProjection.ts's `isOffseason`). In season To-Do takes
-// Trade Hub's spot (user, 10/14); Trade Hub moves to More.
-const IN_SEASON_MOBILE_HUBS: MainTab[] = ["TODO", "LEAGUES", "GAMEDAY_HUB", "ALERTS"];
-const OFFSEASON_MOBILE_HUBS: MainTab[] = ["TRADE_HUB", "LEAGUES", "DATA_HUB", "ALERTS"];
-
-function MobileOverflowSheet({
-  hubs, mainTab, setMainTab, disabled, onClose,
-}: {
-  hubs: typeof HUBS[number][];
-  mainTab: MainTab;
-  setMainTab: (tab: MainTab) => void;
-  disabled: boolean;
-  onClose: () => void;
-}) {
-  useModalBehavior(onClose);
+function Bell({ count, active, onClick }: { count: number; active: boolean; onClick: () => void }) {
   return (
-    <div className="fixed inset-0 bg-black/60 z-[90] sm:hidden" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="More hubs"
-        className="absolute bottom-[calc(4rem_+_env(safe-area-inset-bottom))] inset-x-0 bg-slate-900 border-t border-slate-800 rounded-t-lg overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {hubs.map((h) => (
-          <button
-            key={h.id}
-            disabled={disabled && h.id !== "DASHBOARD"}
-            onClick={() => { setMainTab(h.id); onClose(); }}
-            className={`w-full text-left px-4 py-3 text-sm border-b border-slate-800 last:border-0 ${
-              mainTab === h.id ? `${ACCENT_CLASSES.text} font-semibold` : "text-slate-300"
-            } ${disabled && h.id !== "DASHBOARD" ? "opacity-40 cursor-not-allowed" : ""}`}
-          >
-            {h.label}
-          </button>
-        ))}
-      </div>
-    </div>
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={count > 0 ? `Alerts, ${count} new` : "Alerts"}
+      aria-current={active ? "page" : undefined}
+      className={`relative grid size-11 place-items-center rounded-[9px] hover:bg-raised hover:text-white lg:size-9 ${active ? "text-white" : "text-ink-2"}`}
+    >
+      <BellIcon size={19} className={active ? "text-gold" : undefined} />
+      {count > 0 && (
+        <span className="absolute right-0.5 top-1 h-4 min-w-4 rounded-full bg-gold px-1 text-center font-display text-[12px] font-bold leading-4 text-ground">
+          {count > 99 ? "99+" : count}
+        </span>
+      )}
+    </button>
   );
 }
 
@@ -96,6 +105,12 @@ export function MainLayout({
   mainTab,
   setMainTab,
   nflState,
+  leagueHubTab,
+  leagueOverviewData,
+  leagueMgmtData,
+  todoItems,
+  todoDone,
+  alertCount,
   players,
   setTradeHubSection,
   setLeagueHubTab,
@@ -108,7 +123,9 @@ export function MainLayout({
   children,
 }: MainLayoutProps) {
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [overflowOpen, setOverflowOpen] = useState(false);
+  const [sheet, setSheet] = useState<"more" | "leagues" | null>(null);
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
+  const locked = !user;
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -123,7 +140,7 @@ export function MainLayout({
 
   // [ / ] — previous / next league needing attention, on the League Hub and To-Do only. Skipped
   // while typing, with a modifier held, on key repeat (holding ] would load league after league)
-  // and while a dialog is open (the palette, the More sheet, a player profile).
+  // and while a dialog is open (the palette, a sheet, a player profile).
   useEffect(() => {
     if (mainTab !== "LEAGUES" && mainTab !== "TODO") return;
     function onKeyDown(e: KeyboardEvent) {
@@ -137,164 +154,235 @@ export function MainLayout({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [mainTab, stepLeague]);
 
-  const isInSeason = nflState?.season_type === "regular" && (nflState?.week ?? 0) > 0;
-  const primaryMobileHubIds = isInSeason ? IN_SEASON_MOBILE_HUBS : OFFSEASON_MOBILE_HUBS;
-  const primaryMobileHubs = primaryMobileHubIds
-    .map((id) => HUBS.find((h) => h.id === id))
-    .filter((h): h is typeof HUBS[number] => h !== undefined);
-  const overflowMobileHubs = HUBS.filter((h) => !primaryMobileHubIds.includes(h.id));
+  // ── The menu, in this season's order ─────────────────────────
+  const { live } = useDraftNightState();
+  const phase = getSitePhase(nflState, live);
+  const menu = menuFor(phase);
+  const activeSection = sectionOf(mainTab);
+
+  // The screen last open in each section, so the menu returns to it (Players -> Projections).
+  // Choosing the section that is already open goes to its first screen.
+  const lastInSection = useRef<Partial<Record<SectionId, MainTab>>>({});
+  useEffect(() => {
+    const s = sectionOf(mainTab);
+    if (s) lastInSection.current[s] = mainTab;
+  }, [mainTab]);
+  const goSection = useCallback((id: SectionId) => {
+    const hubs = SECTIONS[id].hubs;
+    const last = lastInSection.current[id];
+    setMainTab(activeSection === id || !last ? hubs[0] : last);
+  }, [activeSection, setMainTab]);
+
+  const moreEntries: MoreEntry[] = [
+    ...menu.more.map((id) => ({
+      key: id,
+      label: SECTIONS[id].label,
+      note: id === "gameday" ? "In season" : undefined,
+      active: activeSection === id,
+      onSelect: () => goSection(id),
+    })),
+    { key: "user-scout", label: "User Scout", active: mainTab === "USER_SCOUT", onSelect: () => setMainTab("USER_SCOUT") },
+  ];
+
+  // ── Leagues ───────────────────────────────────────────────────
+  const shellLeagues = useShellLeagues({
+    uid: supabaseUser?.id ?? null, leagues, leagueOverviewData, leagueMgmtData, todoItems, todoDone,
+  });
+  const onAllLeagues = mainTab === "LEAGUES" && ALL_LEAGUE_TABS.includes(leagueHubTab);
+  const selectLeague = useCallback((leagueId: string) => {
+    const league = leagues.find((l) => l.league_id === leagueId);
+    if (!league) return;
+    // Like Sleeper: the league becomes the one every screen works on. From Home or an
+    // all-leagues view it opens on its own page; elsewhere the screen stays where it is.
+    if (league.league_id !== selectedLeague?.league_id) {
+      loadRoster(league);
+      setLocalStorageItem("selectedLeague", league);
+    }
+    const s = sectionOf(mainTab);
+    if (s === "home" || s === null || mainTab === "LEAGUES") {
+      if (ALL_LEAGUE_TABS.includes(leagueHubTab)) setLeagueHubTab(ONE_LEAGUE_TAB);
+      setMainTab("LEAGUES");
+    }
+  }, [leagues, selectedLeague?.league_id, loadRoster, mainTab, leagueHubTab, setLeagueHubTab, setMainTab]);
+  const selectAllLeagues = useCallback(() => {
+    if (!ALL_LEAGUE_TABS.includes(leagueHubTab)) setLeagueHubTab("OVERVIEW");
+    setMainTab("LEAGUES");
+  }, [leagueHubTab, setLeagueHubTab, setMainTab]);
+
+  const leaguePillLabel = onAllLeagues || !selectedLeague ? "All leagues" : selectedLeague.name;
+
+  // ── Phone ─────────────────────────────────────────────────────
+  const phoneSlots = phoneBarFor(phase);
+  const phoneMore = [...menu.main, ...menu.more].filter((id) => !phoneSlots.includes(id));
+  const phoneMoreActive = mainTab === "USER_SCOUT" || (activeSection !== null && phoneMore.includes(activeSection));
+  const sheetItem = "flex min-h-11 w-full items-center gap-3 border-t border-line px-4 text-left text-[14px] text-ink-2 first:border-t-0";
+
+  const sectionHubs = activeSection ? SECTIONS[activeSection].hubs : [];
+
+  const logo = (
+    <span className="flex items-center gap-2 font-display text-[23px] font-bold leading-none tracking-[.07em]">
+      <BoltIcon className="text-gold" />
+      <span>DYNASTY<span className="text-gold">ZEUS</span></span>
+    </span>
+  );
+
   return (
     <>
-      <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[99999] focus:px-4 focus:py-2 focus:bg-blue-600 focus:text-white focus:rounded focus:text-sm">Skip to main content</a>
-      {/* Side safe-area padding keeps content clear of the notch in landscape
-          (viewportFit "cover", app/layout.tsx); it is 0 in portrait. */}
-      <main id="main-content" className="min-h-screen bg-slate-950 text-white pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
-        {/* App content — always rendered but non-interactive when not signed in */}
+      <a href="#page-content" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-[99999] focus:rounded focus:bg-gold focus:px-4 focus:py-2 focus:text-sm focus:text-ground">Skip to main content</a>
+      {/* Side safe-area padding keeps content clear of the notch in landscape (viewportFit
+          "cover", app/layout.tsx); it is 0 in portrait. Signed out, the app shows dimmed and
+          inert behind the sign-in box. */}
+      <div className="min-h-screen bg-ground pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-ink">
         <div className={!supabaseUser ? "pointer-events-none select-none opacity-40" : ""}>
-          <>
-            {/* HEADER */}
-            {/* z-30 keeps the nav above sticky table cells (Big Board uses z-10/z-20 on
-                sticky left columns + headers); without this, those cells paint over the
-                nav as the page scrolls vertically. */}
-            <div className="sticky top-0 z-30 bg-slate-900 border-b border-slate-800">
-              {/* Top bar */}
-              <div className="flex overflow-x-auto scrollbar-none md:justify-center">
-                <div className="flex items-center px-3 py-2 gap-4 shrink-0">
-                  <h1 className="text-base font-bold shrink-0">DynastyZeus</h1>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setPaletteOpen(true)}
-                    title="Search (Ctrl+K)"
-                    className="shrink-0 hover:text-white"
-                  >
-                    <span aria-hidden="true">🔍</span>
-                    <span className="hidden sm:inline">Search</span>
-                    <kbd className="hidden sm:inline text-[10px] text-slate-500 border border-slate-700 rounded px-1">Ctrl K</kbd>
-                  </Button>
-                  <div className="flex items-center gap-2 min-w-0">
-                    {/* Unified auth status — shows both Supabase account and Sleeper connection */}
-                    <div className="hidden sm:flex items-center gap-1.5 text-xs">
-                      {/* DynastyZeus account */}
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${supabaseUser ? "bg-emerald-400" : "bg-red-500"}`}
-                        title={supabaseUser ? `Signed in as ${supabaseUser.email}` : "Not signed in"}
-                      />
-                      {/* Sleeper connection */}
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${user ? "bg-blue-400" : "bg-slate-600"}`}
-                        title={user ? `Sleeper: ${user.display_name}` : "Sleeper not connected"}
-                      />
-                      {user && (
-                        <span className="text-slate-400 truncate max-w-[80px]">{user.display_name}</span>
-                      )}
-                    </div>
-                    {user && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        className="shrink-0"
-                        onClick={() => {
-                          if (window.confirm("Disconnect Sleeper? This clears your synced leagues from this browser. You can reconnect anytime by entering your username.")) {
-                            disconnectSleeper();
-                          }
-                        }}
-                      >
-                        Disconnect
-                      </Button>
-                    )}
-                    {leagues.length > 0 && (
-                      <select
-                        value={selectedLeague?.league_id || ""}
-                        onChange={(e) => {
-                          const league = leagues.find((l) => l.league_id === e.target.value);
-                          if (league) {
-                            loadRoster(league);
-                            if (mainTab === "DASHBOARD") setMainTab("LEAGUES");
-                            setLocalStorageItem("selectedLeague", league);
-                          }
-                        }}
-                        className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs max-w-[120px] truncate"
-                      >
-                        <option value="">Select League</option>
-                        {leagues.map((l) => (
-                          <option key={l.league_id} value={l.league_id}>{l.name}</option>
-                        ))}
-                      </select>
-                    )}
-                    {supabaseUser && (
-                      <Button variant="danger" size="sm" className="shrink-0" onClick={signOut}>
-                        Log Out
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </div>
-              {/* NAV — desktop only; mobile gets the fixed bottom nav below (R3) */}
-              <nav aria-label="Main" className="hidden sm:block border-t border-slate-800">
-                <div className="mx-auto max-w-7xl overflow-x-auto scrollbar-none">
-                  <div className="flex min-w-max justify-start px-2 md:justify-center">
-                    {HUBS.map((tab) => (
-                      <button
-                        key={tab.id}
-                        onClick={() => setMainTab(tab.id)}
-                        disabled={!user && tab.id !== "DASHBOARD"}
-                        className={`px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition md:px-5 ${
-                          mainTab === tab.id
-                            ? `border-blue-500 ${ACCENT_CLASSES.text}`
-                            : "border-transparent text-slate-400 hover:text-white"
-                        } ${!user && tab.id !== "DASHBOARD" ? "opacity-40 cursor-not-allowed" : ""}`}
-                      >
-                        {tab.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </nav>
-            </div>
-
-            {/* Bottom padding so the fixed mobile nav doesn't cover page content */}
-            <div className="pb-[calc(4rem_+_env(safe-area-inset-bottom))] sm:pb-0">{children}</div>
-
-            {/* MOBILE BOTTOM NAV (R3) — seasonal primary hub set + overflow sheet for
-                the rest. Nested inside the dimmed wrapper so it goes inert along with
-                the rest of the app when signed out, same as the desktop nav above.
-                The bottom safe-area inset lifts the buttons above the iPhone home
-                indicator and out of the rounded corners, where the end buttons
-                (Trade Hub, More) were hard to hit; buttons are 44px, Apple's
-                minimum touch target. */}
-            <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-900 border-t border-slate-800 flex pb-[env(safe-area-inset-bottom)] pl-[max(env(safe-area-inset-left),0.5rem)] pr-[max(env(safe-area-inset-right),0.5rem)]">
-              {primaryMobileHubs.map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setMainTab(tab.id)}
-                  disabled={!user && tab.id !== "DASHBOARD"}
-                  className={`flex-1 min-h-11 py-2 text-[11px] font-medium leading-tight transition ${
-                    mainTab === tab.id ? ACCENT_CLASSES.text : "text-slate-400"
-                  } ${!user && tab.id !== "DASHBOARD" ? "opacity-40 cursor-not-allowed" : ""}`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-              <button
-                onClick={() => setOverflowOpen(true)}
-                className={`flex-1 min-h-11 py-2 text-[11px] font-medium leading-tight transition ${
-                  overflowMobileHubs.some((h) => h.id === mainTab) ? ACCENT_CLASSES.text : "text-slate-400"
-                }`}
-              >
-                More
+          <div className="lg:flex">
+            {/* LEAGUE SIDEBAR — computer only; it scrolls on its own. */}
+            <aside aria-label="Your leagues" className="sticky top-0 hidden h-screen w-[264px] shrink-0 flex-col border-r border-line bg-card lg:flex">
+              <button type="button" onClick={() => setMainTab("DASHBOARD")} className="flex h-14 shrink-0 items-center border-b border-line px-[18px] text-left" aria-label="DynastyZeus, Home">
+                {logo}
               </button>
+              <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-4 pt-2.5">
+                {leagues.length > 0 ? (
+                  <LeagueList
+                    leagues={shellLeagues}
+                    selectedId={selectedLeague?.league_id ?? null}
+                    allSelected={onAllLeagues}
+                    disabled={locked}
+                    onSelectAll={selectAllLeagues}
+                    onSelect={selectLeague}
+                  />
+                ) : (
+                  <p className="px-2.5 py-3 text-[13px] text-ink-3">{user ? "Loading your leagues…" : "Connect Sleeper on Home to see your leagues here."}</p>
+                )}
+              </div>
+            </aside>
+
+            <div className="min-w-0 flex-1">
+              {/* TOP BAR. z-30 keeps it above sticky table cells (the Big Board's sticky columns
+                  and headers use z-10/z-20). */}
+              <header className="sticky top-0 z-30 border-b border-line bg-ground/95 backdrop-blur supports-[backdrop-filter]:bg-ground/85">
+                {/* Computer: menu left, tools right. */}
+                <div className="hidden h-14 items-stretch justify-between gap-4 pl-5 pr-6 lg:flex">
+                  <TopNav sections={menu.main} activeSection={activeSection} more={moreEntries} disabled={locked} onSection={goSection} />
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPaletteOpen(true)}
+                      className="mr-2 flex h-[34px] w-56 items-center gap-2 rounded-[9px] border border-line bg-raised px-3 text-[13px] text-ink-3 hover:border-line-strong xl:w-72"
+                    >
+                      <SearchIcon size={15} />
+                      <span className="flex-1 text-left">Search players, leagues</span>
+                      <kbd className="rounded border border-line-strong px-1 text-[12px] text-ink-3">Ctrl K</kbd>
+                    </button>
+                    <Bell count={alertCount} active={mainTab === "ALERTS"} onClick={() => setMainTab("ALERTS")} />
+                    <AccountMenu supabaseUser={supabaseUser} user={user} disconnectSleeper={disconnectSleeper} signOut={signOut} />
+                  </div>
+                </div>
+
+                {/* Phone and tablet: league picker, search, bell (and the account on a tablet). */}
+                <div className="flex h-[60px] items-center gap-2 pl-3.5 pr-2.5 lg:hidden">
+                  <span className="hidden sm:block">{logo}</span>
+                  <BoltIcon size={20} className="shrink-0 text-gold sm:hidden" />
+                  <button
+                    type="button"
+                    onClick={() => setSheet("leagues")}
+                    disabled={locked || leagues.length === 0}
+                    aria-label={`League: ${leaguePillLabel}. Pick a league`}
+                    className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-raised px-3 font-semibold disabled:opacity-40 sm:ml-3 sm:max-w-xs"
+                  >
+                    <span className="min-w-0 flex-1 truncate text-left">{leaguePillLabel}</span>
+                    {onAllLeagues || !selectedLeague ? <span className="text-[12px] font-normal text-ink-3">{leagues.length}</span> : null}
+                    <ChevronDownIcon size={16} className="shrink-0 text-ink-3" />
+                  </button>
+                  <span className="hidden flex-1 sm:block" />
+                  <button type="button" onClick={() => setPaletteOpen(true)} aria-label="Search" className="grid size-11 place-items-center rounded-[9px] text-ink-2 hover:bg-raised">
+                    <SearchIcon size={18} />
+                  </button>
+                  <Bell count={alertCount} active={mainTab === "ALERTS"} onClick={() => setMainTab("ALERTS")} />
+                  <span className="hidden sm:block">
+                    <AccountMenu supabaseUser={supabaseUser} user={user} disconnectSleeper={disconnectSleeper} signOut={signOut} />
+                  </span>
+                </div>
+
+                {/* Tablet: the menu under the bar (the phone has its bottom bar instead). */}
+                <div className="hidden h-11 border-t border-line px-2 sm:flex lg:hidden">
+                  <TopNav sections={menu.main} activeSection={activeSection} more={moreEntries} disabled={locked} onSection={goSection} />
+                </div>
+              </header>
+
+              {activeSection && sectionHubs.length > 1 && (
+                <SectionTabs hubs={sectionHubs} active={mainTab} onSelect={setMainTab} label={SECTIONS[activeSection].label} />
+              )}
+
+              {/* Bottom padding so the phone bar doesn't cover the page. */}
+              <main id="page-content" className="pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] sm:pb-0">{children}</main>
             </div>
-          </>
+          </div>
+
+          <PhoneBar
+            slots={phoneSlots}
+            activeSection={activeSection}
+            moreActive={phoneMoreActive}
+            disabled={locked}
+            onSection={goSection}
+            onMore={() => setSheet("more")}
+          />
         </div>
-      </main>
-      {overflowOpen && (
-        <MobileOverflowSheet
-          hubs={overflowMobileHubs}
-          mainTab={mainTab}
-          setMainTab={setMainTab}
-          disabled={!user}
-          onClose={() => setOverflowOpen(false)}
+      </div>
+
+      {sheet === "leagues" && (
+        <PhoneSheet label="Leagues" onClose={() => setSheet(null)}>
+          <div className="px-2 py-2">
+            <LeagueList
+              leagues={shellLeagues}
+              selectedId={selectedLeague?.league_id ?? null}
+              allSelected={onAllLeagues}
+              disabled={locked}
+              onSelectAll={() => { setSheet(null); selectAllLeagues(); }}
+              onSelect={(id) => { setSheet(null); selectLeague(id); }}
+              rowHeight="min-h-11"
+            />
+          </div>
+        </PhoneSheet>
+      )}
+      {sheet === "more" && (
+        <PhoneSheet label="More" onClose={() => setSheet(null)}>
+          <nav aria-label="More screens">
+            {phoneMore.map((id) => (
+              <button
+                key={id}
+                type="button"
+                disabled={locked}
+                onClick={() => { setSheet(null); goSection(id); }}
+                className={`${sheetItem} ${activeSection === id ? "font-semibold text-white" : ""} disabled:opacity-40`}
+              >
+                {SECTIONS[id].label}
+                {id === "gameday" && phase !== "season" && <span className="text-[12px] text-ink-3">In season</span>}
+              </button>
+            ))}
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => { setSheet(null); setMainTab("USER_SCOUT"); }}
+              className={`${sheetItem} ${mainTab === "USER_SCOUT" ? "font-semibold text-white" : ""} disabled:opacity-40`}
+            >
+              User Scout
+            </button>
+          </nav>
+          <div className="mt-2 border-t border-line">
+            <AccountItems
+              supabaseUser={supabaseUser}
+              user={user}
+              onDisconnect={() => { setSheet(null); setConfirmingDisconnect(true); }}
+              onSignOut={() => { setSheet(null); signOut(); }}
+              itemClass={sheetItem}
+            />
+          </div>
+        </PhoneSheet>
+      )}
+      {confirmingDisconnect && (
+        <DisconnectConfirm
+          onConfirm={() => { setConfirmingDisconnect(false); disconnectSleeper(); }}
+          onCancel={() => setConfirmingDisconnect(false)}
         />
       )}
       {paletteOpen && (
