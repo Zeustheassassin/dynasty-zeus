@@ -25,6 +25,8 @@ import { leagueBoardRows, pickValueCurve } from "../../lib/helpers/leagueBoard";
 import { useLeaguePositionalValues } from "../../hooks/useLeaguePositionalValues";
 import { MY_DRAFTS_POLL_MS, useMyDrafts } from "../../hooks/useMyDrafts";
 import { posColor } from "./shared";
+import { useLeagueDraftNight } from "../../lib/DraftNightContext";
+import { shareText } from "../../lib/helpers/draftNight/draftNight";
 
 interface Props {
   user: SleeperUser | null;
@@ -114,6 +116,8 @@ function DraftRow({
 }) {
   const clock = clockLine(row, now);
   const mine = myPicksLine(row);
+  // Draft night (Finder rework stage 29): what the user's next pick is worth to them next to its price.
+  const nextRead = useLeagueDraftNight(row.leagueId)?.next ?? null;
   // Shown in every unfinished draft, a pick of the user's or not: with none left it says whether a
   // pick is worth trading for (the user, 2026-11-28).
   const showBest = row.group !== "done";
@@ -147,6 +151,14 @@ function DraftRow({
           <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 md:hidden">Your picks</div>
           <div className={`text-sm ${row.myNextIn === 0 && row.status === "drafting" ? "text-emerald-300 font-semibold" : "text-slate-200"}`}>{mine.main}</div>
           {mine.rest && <div className="text-xs text-slate-500">{mine.rest}</div>}
+          {row.group !== "done" && nextRead && nextRead.share !== 0 && (
+            <div
+              className={`text-xs ${nextRead.share > 0 ? "text-emerald-300" : "text-amber-300"}`}
+              title="By your board against the market's order: who should still be there when the pick comes up. The Trade Finder counts it on offers for or of this pick."
+            >
+              {row.mine[0]?.slot}: {shareText(nextRead.share)}
+            </div>
+          )}
         </div>
         <div className="min-w-0">
           <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 md:hidden">

@@ -21,6 +21,7 @@ import { StancePicker } from "../shared/StancePicker";
 import { ContractChips, TradeContractNote } from "../contracts/ContractSituation";
 import { Card } from "../ui/Card";
 import { TimingChip, TimingNotes } from "./PriceTiming";
+import { SlotChip, SlotNotes } from "./DraftNight";
 import { AskedTap } from "./AskedTap";
 import { duesSeasons, ownPicksTradedThrough, GENERATOR_MODEL, type LeagueDues } from "../../lib/helpers/generator/tradeBoard";
 import { seasonList } from "../../lib/helpers/generator/leagueDues";
@@ -92,6 +93,7 @@ function PieceRow({
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-xs font-semibold text-white">{pickLabel(asset, holderRosterId)}</span>
           {timing}
+          <SlotChip asset={asset} side={mine ? "give" : "get"} />
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-1.5">
           <span className="truncate text-[10px] text-slate-500">
@@ -137,7 +139,7 @@ function PieceRow({
   );
 }
 
-const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "timing" | "cornerstone" | "dropCost" | "dues"; label: string; title: string }[] = [
+const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "timing" | "slot" | "cornerstone" | "dropCost" | "dues"; label: string; title: string }[] = [
   { key: "later", label: "Value past those seasons", title: "What the pieces are worth after the three seasons, in less out, at the rate this team counts later seasons." },
   { key: "resale", label: "Market edge, at half", title: "The two packages at the market's price, best piece weighted: what the pieces could be turned back into. Counted at half." },
   { key: "fit", label: "Depth that can be traded on", title: "A player the best lineup leaves out still counts for most of his worth. This is the change in that for the whole roster." },
@@ -145,6 +147,7 @@ const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "timin
   { key: "timing", label: "Price timing", title: PRICE_TIMING.seasons.length < 2
     ? "Which way the market's price of each piece moved over the next two months from this point of the year, in one season of prices: what you get less what you give, counted at half (and at half again for a team pushing for this season). An early read."
     : `Which way the market's price of each piece moved over the next two months from this point of the year, on average over ${PRICE_TIMING.seasons.length} seasons of prices: what you get less what you give, counted at the share of an average move that came back in a season left out of the fit (and at half again for a team pushing for this season).` },
+  { key: "slot", label: "Your board at the pick", title: "A pick of the class being drafted is worth the player it brings. By your Rookie Big Board against the market's order: who should still be there when the pick comes up, and what your board says he is worth next to what the market's own pick there is. At most 50% over the pick's price and 25% under, what you get less what you give, on your side only." },
   { key: "cornerstone", label: "A young cornerstone, read as a pick is", title: "A first-round NFL pick in his first two seasons counts to a team at least as a pick of his price does: his whole value at the rate the team counts later seasons. Plus for the ones the team gets, minus for the ones it gives; and a team that isn't pushing lets a cornerstone quarterback go only for a quarter more." },
   { key: "dropCost", label: "A cut to make room", title: "The roster has no room for the extra players: the cheapest player it would have to cut." },
   { key: "dues", label: "League dues paid ahead", title: "Giving a pick more than a year out means paying that season's dues now, and every season before it. Counted once a season, on your side only: asked for a pick that far out, other owners have said yes as often as to any other offer." },
@@ -348,6 +351,10 @@ export default function BoardCard({
         )}
         <TimingNotes
           gives={trade.give} gets={trade.get} at={at} teams={teams}
+          nameOf={(a, side) => (a.kind === "player" ? a.name : pickLabel(a, side === "give" ? myRosterId : trade.partnerRosterId))}
+        />
+        <SlotNotes
+          gives={trade.give} gets={trade.get}
           nameOf={(a, side) => (a.kind === "player" ? a.name : pickLabel(a, side === "give" ? myRosterId : trade.partnerRosterId))}
         />
       </div>

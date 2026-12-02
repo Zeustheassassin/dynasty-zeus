@@ -78,6 +78,12 @@
 //     of 59 that asked for a pick that far out, 13.5% after the logging
 //     correction against 7.5% for all offers; held out by owner the input
 //     adds nothing either way), so `dues.otherShare` is 0
+//   • the slot premium (stage 29, ../draftNight/slotWorth.ts; the user's 7.2
+//     and V7): a pick of the class being drafted counts on the user's side
+//     at up to 50% over the market's price when a player their board has
+//     far above the market should still be there at it, and at up to 25%
+//     under when the players the market likes there are low on their board.
+//     A price, on the user's side only
 //   • a piece too small next to its side's best piece to be more than padding,
 //     or a whole trade too small to be more than a waiver-wire swap
 //   • what the offer log says of this owner (stage 25, ./offerMemory.ts): a
@@ -152,7 +158,10 @@ export interface GeneratorModel {
   pairPool: { give: number; ask: number };
   triplePool: number;
   /** On the board: offers to one owner, offers asking him for the same piece, offers giving the same piece, offers
-   *  asking him for exactly the same pieces. */
+   *  asking him for exactly the same pieces. A cap never counts against what the user asked the board for (the
+   *  user, 2026-12-02): with one owner chosen there is no cap on offers to him or on how often a piece of his is
+   *  asked for (each set of pieces asked still shows once, with its best offer); a piece every offer has to ask for
+   *  or give isn't capped, and neither are offers asking for exactly the same pieces once one is named. */
   caps: { partner: number; asked: number; given: number; sameAsk: number };
   limit: number;
   /** Ranked offers kept behind the board (the next ones up when the user discards). */
@@ -211,6 +220,13 @@ export interface BoardInput {
    *  `perSeason`: what one season of dues paid ahead counts for, in value. `paid`: a season the user has already paid.
    *  Null = the league has no such rule; absent = no dues read at all (the offline checks, tests that pin a board). */
   dues?: LeagueDues | null;
+  /** The slot premium: what a pick is worth to the user over (or under) the market's price, as a share of that price
+   *  (0 = none; hooks/useBoardBase.ts reads the draft in the league, lib/helpers/draftNight). Players read 0. It
+   *  counts on the user's side only. Absent = no draft read. */
+  slot?: (asset: EngineAsset) => number;
+  /** Every offer moves at least one of these pieces, either way (draft night: only trades for or of this class's
+   *  picks). Absent = any offer. */
+  moves?: (asset: EngineAsset) => boolean;
   /** The day prices are read on (UTC ms): with it, the coming two months' price moves count on the user's side
    *  (GainRead.timing). Absent = no timing read (the offline checks, and tests that pin a board). */
   at?: number;
@@ -319,6 +335,10 @@ interface Piece {
   market: number;
   /** Price × the move expected over the next two months (0 with no date given). */
   timing: number;
+  /** Price × the slot premium (0 for a player, and with no draft read). */
+  slot: number;
+  /** One of the pieces an offer has to move (BoardInput.moves). */
+  moves: boolean;
   accept: AcceptPiece;
   playerId: string | null;
   pick: DirectionPick | null;
@@ -333,6 +353,9 @@ interface Side {
   players: number;
   /** The pieces' coming price moves added up, as value. */
   timing: number;
+  /** The pieces' slot premiums added up, as value. */
+  slot: number;
+  moves: boolean;
 }
 
 function sidesOf(pieces: readonly Piece[], max: 1 | 2 | 3, pairPool: number, triplePool: number, k: number, acceptK: number, padShare: number, must: readonly string[]): Side[] {
@@ -349,6 +372,8 @@ function sidesOf(pieces: readonly Piece[], max: 1 | 2 | 3, pairPool: number, tri
       accept: acceptSide(list.map((p) => p.accept), acceptK),
       players: list.filter((p) => p.playerId != null).length,
       timing: list.reduce((s, p) => s + p.timing, 0),
+      slot: list.reduce((s, p) => s + p.slot, 0),
+      moves: list.some((p) => p.moves),
     });
   };
   for (const p of ordered) push([p]);
@@ -380,7 +405,7 @@ const quantile = (sorted: readonly number[], q: number): number =>
 
 function purposeOf(gain: GainRead, tank: boolean): TradePurpose {
   const parts: Array<[TradePurpose, number]> = [
-    [tank ? "tank" : "now", gain.seasons[0]], ["next", gain.seasons[1]], ["later", gain.seasons[2] + gain.later], ["value", gain.resale + gain.timing],
+    [tank ? "tank" : "now", gain.seasons[0]], ["next", gain.seasons[1]], ["later", gain.seasons[2] + gain.later], ["value", gain.resale + gain.timing + gain.slot],
   ];
   parts.sort((a, b) => b[1] - a[1]);
   return parts[0][0];
@@ -542,6 +567,9 @@ export function startTradeBoard(input: BoardInput): BoardRun {
   const teams = input.rosters.length;
   const timingShare = input.at == null ? 0 : pushing ? model.timingShare.push : model.timingShare.other;
   const timingOf = (asset: EngineAsset): number => (timingShare === 0 ? 0 : asset.market * assetTiming(asset, input.at!, teams).change);
+  // The slot premium: what a pick is worth to the user over the market's price, as value (0 with no draft read).
+  const slotOf = (asset: EngineAsset): number => (input.slot ? asset.market * (input.slot(asset) || 0) : 0);
+  const movesOf = (asset: EngineAsset): boolean => !!input.moves?.(asset);
   const k = engine.k;
   const base = acceptModel.base.rate;
   const minChance = model.minChanceShare * base;
@@ -560,12 +588,12 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     for (const id of engine.team(rosterId)?.players ?? []) {
       const asset = engine.player(id);
       if (!asset || asset.market < model.minPiece) continue;
-      out.push({ key: asset.id, asset, market: asset.market, timing: timingOf(asset), accept: { value: asset.market, pick: false, position: asset.pos }, playerId: id, pick: null });
+      out.push({ key: asset.id, asset, market: asset.market, timing: timingOf(asset), slot: 0, moves: movesOf(asset), accept: { value: asset.market, pick: false, position: asset.pos }, playerId: id, pick: null });
     }
     for (const p of owned.get(rosterId) ?? []) {
       const asset = engine.pick(p);
       if (asset.market < model.minPiece) continue;
-      out.push({ key: pieceKey(asset), asset, market: asset.market, timing: timingOf(asset), accept: { value: asset.market, pick: true, position: null }, playerId: null, pick: p });
+      out.push({ key: pieceKey(asset), asset, market: asset.market, timing: timingOf(asset), slot: slotOf(asset), moves: movesOf(asset), accept: { value: asset.market, pick: true, position: null }, playerId: null, pick: p });
     }
     return out;
   };
@@ -645,6 +673,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
       const turnedDown = input.priced?.(partnerId, ask.keys) ?? null;
       for (const give of offerSides) {
         const given = sumOf(give);
+        if (input.moves && !give.moves && !ask.moves) continue;
         stats.considered++;
         const big = Math.max(give.even, ask.even);
         if (!(big >= model.minPackage) || !(big > 0)) continue;
@@ -657,7 +686,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         if (chance < minChance) { out("chance"); continue; }
         if (turnedDown != null && give.even < turnedDown * (1 + PRICED_STEP)) { out("priced"); continue; }
         const resale = RESALE_SHARE * (ask.even - give.even);
-        const gain = asked.a + given.a + resale + stanceOf(ask) - stanceOf(give) + timingShare * (ask.timing - give.timing) + keepMine(give, ask) - duesOf(give, myRosterId);
+        const gain = asked.a + given.a + resale + stanceOf(ask) - stanceOf(give) + timingShare * (ask.timing - give.timing) + (ask.slot - give.slot) + keepMine(give, ask) - duesOf(give, myRosterId);
         if (gain < Math.max(model.minGain, model.minGainShare * big) * 0.5) { out("gain"); continue; }
         // The one-piece-at-a-time numbers are rough for his side too: only a clear loss for him is cut here.
         if (asked.b + given.b - resale + keepHis(give, ask) - duesOf(ask, partnerId) < (model.theirFloorShare - FIRST_PASS_SLACK) * big) { out("theirGain"); continue; }
@@ -696,6 +725,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         timing: timingShare * (c.ask.timing - c.give.timing),
         cornerstone: keepMine(c.give, c.ask),
         dues: duesOf(c.give, myRosterId),
+        slot: c.ask.slot - c.give.slot,
       });
       const theirs = sideGain(read.b, hisProfile, ctx, {
         fit: fit.b,
@@ -727,6 +757,12 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     stats.passed = ranked.length;
 
     const limit = input.limit ?? model.limit;
+    // The caps spread a board over owners and pieces. They don't apply to what the user asked for.
+    const mustGet = new Set(input.mustGet ?? []), mustGive = new Set(input.mustGive ?? []);
+    const oneOwner = input.partners?.length === 1;
+    const partnerCap = oneOwner ? Infinity : model.caps.partner;
+    const askedCap = oneOwner ? Infinity : model.caps.asked;
+    const sameAskCap = mustGet.size > 0 ? Infinity : model.caps.sameAsk;
     const perPartner = new Map<number, number>(), asked = new Map<string, number>(), given = new Map<string, number>(), askSets = new Map<string, number>(), looks = new Set<string>();
     const shown: Scored[] = [], behind: Scored[] = [];
     for (const s of ranked) {
@@ -735,10 +771,10 @@ export function startTradeBoard(input: BoardInput): BoardRun {
       // The same offer to the eye (a pick swapped for its twin) is dropped, not kept behind the board.
       if (looks.has(look)) continue;
       const fits = shown.length < limit
-        && (perPartner.get(s.partnerRosterId) ?? 0) < model.caps.partner
-        && (askSets.get(askSet) ?? 0) < model.caps.sameAsk
-        && s.ask.keys.every((key) => (asked.get(`${s.partnerRosterId}|${key}`) ?? 0) < model.caps.asked)
-        && s.give.keys.every((key) => (given.get(key) ?? 0) < model.caps.given);
+        && (perPartner.get(s.partnerRosterId) ?? 0) < partnerCap
+        && (askSets.get(askSet) ?? 0) < sameAskCap
+        && s.ask.keys.every((key) => mustGet.has(key) || (asked.get(`${s.partnerRosterId}|${key}`) ?? 0) < askedCap)
+        && s.give.keys.every((key) => mustGive.has(key) || (given.get(key) ?? 0) < model.caps.given);
       if (!fits) { if (behind.length < model.pool) behind.push(s); continue; }
       shown.push(s);
       askSets.set(askSet, (askSets.get(askSet) ?? 0) + 1);
@@ -790,7 +826,7 @@ export type OfferRead = {
   read: TradeRead; chance: number; gain: GainRead; theirs: GainRead; score: number; trips: RejectReason[]; bars: OfferBars;
 };
 
-export type OfferInput = Pick<BoardInput, "engine" | "owner" | "young" | "shift" | "openSpots" | "profile" | "model" | "acceptModel" | "priced" | "at" | "dues"> & { rosters?: BoardInput["rosters"]; picks?: BoardInput["picks"] };
+export type OfferInput = Pick<BoardInput, "engine" | "owner" | "young" | "shift" | "openSpots" | "profile" | "model" | "acceptModel" | "priced" | "at" | "dues" | "slot"> & { rosters?: BoardInput["rosters"]; picks?: BoardInput["picks"] };
 
 /** The gain context `readOffer` builds, made once for many reads of one engine (the Calculator's nearby offers). */
 export const offerContext = (input: Pick<BoardInput, "engine" | "young">): GainContext => gainContext(input.engine, { young: input.young });
@@ -814,6 +850,7 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   const pushing = me?.direction?.lane === "push";
   const timingShare = input.at == null ? 0 : pushing ? model.timingShare.push : model.timingShare.other;
   const timingSum = (assets: readonly EngineAsset[]): number => assets.reduce((s, a) => s + a.market * assetTiming(a, input.at!, input.rosters?.length ?? null).change, 0);
+  const slotSum = (assets: readonly EngineAsset[]): number => assets.reduce((s, a) => s + a.market * (input.slot?.(a) || 0), 0);
   // Young cornerstones: each one moved by himself gives both teams' own read of him, and the top-up from there.
   let keepMine = 0, keepHis = 0;
   const keepOf = (assets: readonly EngineAsset[], fromMe: boolean) => {
@@ -841,6 +878,7 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
     timing: timingShare === 0 ? 0 : timingShare * (timingSum(read.a.gets) - timingSum(read.a.gives)),
     cornerstone: keepMine,
     dues: duesFor(read.a.gives, trade.a.rosterId, true),
+    slot: input.slot ? slotSum(read.a.gets) - slotSum(read.a.gives) : 0,
   });
   const theirs = sideGain(read.b, hisProfile, ctx, {
     fit: fit.b, dropCost: dropCostOf(engine, trade.b.rosterId, trade.b.players, trade.a.players, input.openSpots?.(trade.b.rosterId)),

@@ -15,7 +15,7 @@ export const PICK_VALUE_OVERRIDES_KEY = "pickValueOverrides_v1";
  * ("2027-1.01", "2028-1"). FantasyCalc fills every key not set here; the merge itself is the
  * pure applyPickValueOverrides in lib/helpers/picks.ts, applied in useAppState.
  *
- * Persistence only, mirroring usePersonalRankings: localStorage is written synchronously for
+ * Persistence only: localStorage is written synchronously for
  * instant reload; the Supabase `pick_value_overrides` table (one jsonb row per user, migration
  * 083) is the cross-device source of truth, hydrated by useAppState on login via
  * setPickValueOverrides.

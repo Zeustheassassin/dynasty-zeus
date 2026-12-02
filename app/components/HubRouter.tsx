@@ -226,8 +226,6 @@ interface HubRouterProps {
 
   // Data Hub
   setDataHubTab: (tab: DataHubTabId) => void;
-  personalOrdering: string[];
-  savePersonalOrdering: (next: string[]) => void;
   loadingRedraft: boolean;
   redraftError: string | null;
   projectionData: ProjectionRow[];
@@ -381,7 +379,7 @@ export function HubRouter({
   setProjectionWeek, setProjectionLoaded, loadProjections,
   shares, totalLeagues, loadingAllLeagueData, shareSearch, setShareSearch, sharePosition, setSharePosition,
   setDataHubTab,
-  personalOrdering, savePersonalOrdering, loadingRedraft, redraftError,
+  loadingRedraft, redraftError,
   projectionData, setProjectionData, projectionPosFilter, setProjectionPosFilter, scheduleByTeam,
   projectionWeek, projectionSeasonYear, projectionSourceStatus, loadingProjections, projectionUsesSeasonFallback,
   enabledExtraSources, toggleExtraSource,
@@ -567,7 +565,6 @@ export function HubRouter({
             nflState={nflState}
             scheduleByTeam={scheduleByTeam}
             freeAgents={freeAgents}
-            personalOrdering={personalOrdering}
             loadingCalcValues={loadingCalcValues}
             loadRoster={loadRoster}
             loadLeagueOverview={loadLeagueOverview}
@@ -658,8 +655,6 @@ export function HubRouter({
             setSharePosition={setSharePosition}
             loadingCalcValues={loadingCalcValues}
             calcValuesError={calcValuesError}
-            personalOrdering={personalOrdering}
-            savePersonalOrdering={savePersonalOrdering}
             setPlayerProfileId={setPlayerProfileId}
             loadingRedraft={loadingRedraft}
             redraftError={redraftError}

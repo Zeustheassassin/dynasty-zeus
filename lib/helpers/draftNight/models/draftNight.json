@@ -1,0 +1,16 @@
+{
+  "fitted": "2026-12-02",
+  "note": "scripts/model/fit-draft-night.ts: `there` is measured on the newest class's completed rookie drafts; the rest are calls (the cap is the user's V7 answer)",
+  "classYear": 2026,
+  "drafts": 112,
+  "there": {
+    "intercept": -0.645,
+    "lnPlace": 2.821,
+    "lnAhead": -2.447,
+    "slide": 1.494
+  },
+  "cap": 0.5,
+  "floor": 0.25,
+  "minShare": 0.05,
+  "shown": 4
+}

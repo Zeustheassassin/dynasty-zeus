@@ -1,18 +1,5 @@
 export { POS_COLOR } from "../../lib/uiTheme";
 
-// Personal-vs-market buy/sell signal chip styling (Personal rankings view).
-// STRONG_* are the hard-block tiers the Trade Finder enforces; SELL/BUY are soft.
-export const PERSONAL_SIGNAL_META: Record<
-  "STRONG_SELL" | "SELL" | "NEUTRAL" | "BUY" | "STRONG_BUY",
-  { label: string; cls: string }
-> = {
-  STRONG_SELL: { label: "Super Sell", cls: "bg-red-900/60 text-red-300 border border-red-700/50 font-bold" },
-  SELL:        { label: "Sell",       cls: "bg-red-900/30 text-red-400" },
-  NEUTRAL:     { label: "Hold",       cls: "text-slate-600" },
-  BUY:         { label: "Buy",        cls: "bg-emerald-900/30 text-emerald-400" },
-  STRONG_BUY:  { label: "Super Buy",  cls: "bg-emerald-900/60 text-emerald-300 border border-emerald-700/50 font-bold" },
-};
-
 // Sleeper's injury_status is null/empty for healthy players and mixes
 // abbreviations with full words for hurt ones (IR, O, Out, D, Doubtful, Q,
 // Questionable, PUP, Sus, NA, DNR, Cov, NFI, "IR-Designated", etc. — see

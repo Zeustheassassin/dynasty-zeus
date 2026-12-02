@@ -26,6 +26,8 @@ import WaiverWatchTab from "./TodoHub/WaiverWatchTab";
 import { useMyLeagueDirections } from "../hooks/useLeagueDirections";
 import { useValues } from "../lib/ValuesContext";
 import { sellWindowActions } from "../lib/helpers/priceTiming/windowNotices";
+import { useDraftNightState } from "../lib/DraftNightContext";
+import { draftClockActions } from "../lib/helpers/draftNight/draftNight";
 
 // ============================================================
 // To-Do hub: every move the user's leagues need made in Sleeper, in one list
@@ -83,6 +85,7 @@ const KIND_TAG: Record<ActionKind, { label: string; cls: string }> = {
   irEligible: { label: "IR", cls: STATUS_CLASSES.serious },
   pickup: { label: "Pickup", cls: STATUS_CLASSES.good },
   sellWindow: { label: "Sell window", cls: STATUS_CLASSES.warning },
+  draftClock: { label: "On the clock", cls: STATUS_CLASSES.good },
 };
 
 const DAY_LETTER = { Wed: "W", Thu: "T", Fri: "F", Sat: "S" } as const;
@@ -212,6 +215,9 @@ function TodoHub({
   const { rawFcValues } = useValues();
   // Read once a day is plenty: a window moves in half-month steps.
   const windowDay = Math.floor(now / 86_400_000);
+  // Draft night (stage 29): a rookie draft the user is on the clock in is a move to make, ahead of the league's others.
+  const { clock: draftClock, watch: draftWatch } = useDraftNightState();
+  const draftCheckedAt = draftWatch.check?.checkedAt ?? 0;
   const allItems = useMemo(() => {
     if (!user) return items;
     const lanes: Record<string, string> = {};
@@ -220,8 +226,9 @@ function TodoHub({
       leagues, leagueOverviewData, userId: user.user_id, players, lanes,
       value: (id) => rawFcValues[id] ?? players[id]?.value ?? 0, at: windowDay * 86_400_000,
     });
-    return windows.length ? [...items, ...windows].sort(compareActionItems) : items;
-  }, [user, items, directions, leagues, leagueOverviewData, players, rawFcValues, windowDay]);
+    const drafts = draftClockActions(draftClock, draftCheckedAt);
+    return windows.length || drafts.length ? [...items, ...windows, ...drafts].sort(compareActionItems) : items;
+  }, [user, items, directions, leagues, leagueOverviewData, players, rawFcValues, windowDay, draftClock, draftCheckedAt]);
 
   // Same split the League Hub's stepping bar orders its leagues by (getAttentionLeagues).
   const { visible, hidden } = useMemo(() => splitActionsByState(allItems, done, now), [allItems, done, now]);

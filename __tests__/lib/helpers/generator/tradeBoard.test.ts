@@ -255,6 +255,27 @@ describe("the board", () => {
     expect(Math.max(...given.values())).toBeLessThanOrEqual(LOOSE.caps.given);
     expect(new Set(board.trades.map((t) => tradeLook(t.partnerRosterId, t.give, t.get))).size).toBe(board.trades.length);
   });
+  it("doesn't hold its caps against what the user asked for: one owner, a piece to get, a piece to give", () => {
+    const wideOpen = boardInput(engine, L, 3, { model: { ...LOOSE, limit: 999 } });
+    // One owner chosen: more offers to him than the cap on offers to one owner.
+    const one = buildTradeBoard({ ...wideOpen, partners: [board.trades[0].partnerRosterId] });
+    expect(one.trades.length).toBeGreaterThan(LOOSE.caps.partner);
+    // A piece every offer asks for: more than one offer asks him for it, and still only one for any other piece.
+    const target = pieceKey(board.trades[0].get[0]);
+    const targeted = buildTradeBoard({ ...wideOpen, mustGet: [target] });
+    const perOwner = new Map<number, number>(), others = new Map<string, number>();
+    for (const t of targeted.trades) {
+      perOwner.set(t.partnerRosterId, (perOwner.get(t.partnerRosterId) ?? 0) + 1);
+      for (const a of t.get) if (pieceKey(a) !== target) others.set(`${t.partnerRosterId}|${pieceKey(a)}`, (others.get(`${t.partnerRosterId}|${pieceKey(a)}`) ?? 0) + 1);
+    }
+    expect(Math.max(...perOwner.values())).toBeGreaterThan(LOOSE.caps.asked);
+    expect(Math.max(0, ...others.values())).toBeLessThanOrEqual(LOOSE.caps.asked);
+    // A piece every offer gives: more offers give it than the cap on offers giving one piece.
+    const mine = pieceKey(board.trades[0].give[0]);
+    const giving = buildTradeBoard({ ...wideOpen, mustGive: [mine] });
+    expect(giving.trades.length).toBeGreaterThan(LOOSE.caps.given);
+    expect(giving.trades.every((t) => t.give.some((a) => pieceKey(a) === mine))).toBe(true);
+  });
   it("never offers padding: every piece of a side is worth a fair share of the side's best", () => {
     for (const t of [...board.trades, ...board.pool]) {
       for (const side of [t.give, t.get]) {
@@ -510,5 +531,50 @@ describe("price timing on the user's side (stage 27)", () => {
     expect(offer.gain.timing).toBeCloseTo(t.gain.timing, 6);
     expect(offer.gain.total).toBeCloseTo(t.gain.total, 6);
     expect(readOffer({ ...input, at: undefined }, t.input)!.gain.timing).toBe(0);
+  });
+});
+
+describe("the slot premium on the user's side (stage 29)", () => {
+  const { engine, L } = build();
+  const wide = { ...LOOSE, limit: 999, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 } };
+  // Every 2027 first-round pick reads 30% over its price for the user; every 2027 second 20% under.
+  const slot = (a: EngineAsset): number => (a.kind === "pick" && a.season === 2027 ? (a.round === 1 ? 0.3 : -0.2) : 0);
+  const slotOfSide = (assets: readonly EngineAsset[]) => assets.reduce((s, a) => s + a.market * slot(a), 0);
+  const all = (board: ReturnType<typeof buildTradeBoard>) => [...board.trades, ...board.pool];
+
+  it("reads none without a draft, and never for the other owner", () => {
+    for (const t of all(buildTradeBoard(boardInput(engine, L, 5, { model: wide })))) { expect(t.gain.slot).toBe(0); expect(t.theirs.slot).toBe(0); }
+    for (const t of all(buildTradeBoard(boardInput(engine, L, 5, { model: wide, slot })))) expect(t.theirs.slot).toBe(0);
+  });
+
+  it("counts what the picks the user gets are worth to them over their price, less the same for the picks given", () => {
+    const board = buildTradeBoard(boardInput(engine, L, 5, { model: wide, slot }));
+    const moved = all(board).filter((t) => [...t.give, ...t.get].some((a) => slot(a) !== 0));
+    expect(moved.length).toBeGreaterThan(0);
+    for (const t of moved) {
+      expect(t.gain.slot).toBeCloseTo(slotOfSide(t.get) - slotOfSide(t.give), 6);
+      const g = t.gain;
+      expect(g.total).toBeCloseTo(g.lineup + g.later + g.resale + g.fit + g.stance + g.timing + g.cornerstone + g.slot - g.dropCost - g.dues, 6);
+    }
+    expect(moved.some((t) => t.gain.slot > 0)).toBe(true);
+    expect(moved.some((t) => t.gain.slot < 0)).toBe(true);
+  });
+
+  it("reads one offer the same way the board does", () => {
+    const input = boardInput(engine, L, 5, { model: wide, slot });
+    const t = all(buildTradeBoard(input)).find((x) => x.gain.slot !== 0)!;
+    const offer = readOffer(input, t.input)!;
+    expect(offer.gain.slot).toBeCloseTo(t.gain.slot, 6);
+    expect(offer.gain.total).toBeCloseTo(t.gain.total, 6);
+    expect(readOffer({ ...input, slot: undefined }, t.input)!.gain.slot).toBe(0);
+  });
+
+  it("keeps the board to offers that move one of the named pieces when told to", () => {
+    const moves = (a: EngineAsset): boolean => a.kind === "pick" && a.season === 2027;
+    const board = buildTradeBoard(boardInput(engine, L, 5, { model: wide, moves }));
+    expect(all(board).length).toBeGreaterThan(0);
+    for (const t of all(board)) expect([...t.give, ...t.get].some(moves)).toBe(true);
+    const open = buildTradeBoard(boardInput(engine, L, 5, { model: wide }));
+    expect(all(open).some((t) => ![...t.give, ...t.get].some(moves))).toBe(true);
   });
 });

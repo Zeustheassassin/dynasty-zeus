@@ -29,7 +29,7 @@ import { oddsFromSaved, newestSim } from "../lib/helpers/direction/appDirections
 import { startTradeBoard } from "../lib/helpers/generator/tradeBoard";
 import { offerMemory } from "../lib/helpers/generator/offerMemory";
 import {
-  ALL_LEAGUES_FRESH_MS, ALL_LEAGUES_KEEP, boardIsFresh, leagueBoardSetup, offerOf,
+  ALL_LEAGUES_FRESH_MS, ALL_LEAGUES_KEEP, boardIsFresh, draftStamp, leagueBoardSetup, offerOf,
   type AllLeagueContext, type AllLeagueOffer, type LeagueBoardSummary, type LeagueSource,
 } from "../lib/helpers/generator/allLeagues";
 import type { PlayerStances } from "../lib/helpers/generator/stances";
@@ -38,6 +38,7 @@ import type {
 } from "../lib/types";
 import { useDirectionOutlook, useSharedOdds } from "./useLeagueDirections";
 import { useDraftCapital } from "./useDraftCapital";
+import { useDraftNightState } from "../lib/DraftNightContext";
 
 const STORE_PREFIX = "allLeagueBoards_v1:";
 /** How many offers a player search keeps per league. */
@@ -107,6 +108,10 @@ export function useAllLeagueBoards(args: AllLeagueBoardsArgs): AllLeagueBoards {
   const shared = useSharedOdds(enabled ? leagueIds : [], season, week);
   const { picks: draftPicks, ready: capitalReady } = useDraftCapital(enabled ? season : null);
 
+  // Draft night: each league's rookie draft, and where the ones under way stand (a new pick rebuilds that league).
+  const { byLeague: nights } = useDraftNightState();
+  const draftStamps = useMemo(() => [...nights.values()].map(draftStamp).filter(Boolean).sort().join(","), [nights]);
+
   const storeKey = userId ? `${STORE_PREFIX}${userId}` : null;
   const signature = useMemo(() => signatureOf(args.stances, directionLanes, args.ignoredOwnerIds), [args.stances, directionLanes, args.ignoredOwnerIds]);
   // The kept boards: read from the device when the view first opens (and for another Sleeper user), then each
@@ -153,7 +158,8 @@ export function useAllLeagueBoards(args: AllLeagueBoardsArgs): AllLeagueBoards {
     trend30, draftPicks, deals: args.deals,
     stances: args.stances, attempts: args.attempts, discards: args.discards, ignoredOwnerIds: args.ignoredOwnerIds,
     mgmt: args.mgmt, nflState: args.nflState, now: 0,
-  }), [waiting, players, rawFcValues, rawRedraftValues, pickFcValues, outlook, week, season, args.leagueSimCache, args.committedSimsByLeague, shared,
+    night: (leagueId) => nights.get(leagueId) ?? null,
+  }), [nights, waiting, players, rawFcValues, rawRedraftValues, pickFcValues, outlook, week, season, args.leagueSimCache, args.committedSimsByLeague, shared,
     directionLanes, trend30, draftPicks, args.deals, args.stances, args.attempts, args.discards, args.ignoredOwnerIds, args.mgmt, args.nflState]);
   const ctxRef = useRef<AllLeagueContext | null>(ctx);
   const sourcesRef = useRef(sources);
@@ -191,6 +197,7 @@ export function useAllLeagueBoards(args: AllLeagueBoardsArgs): AllLeagueBoards {
     const d = setup.engine.team(src.myRosterId)?.direction ?? null;
     return {
       ...base,
+      stamp: draftStamp(ctx.night?.(leagueId)),
       direction: d ? { label: d.label, lane: d.lane, targetYear: d.targetYear } : null,
       typicalChance: Math.round(board.typicalChance * 10_000) / 10_000,
       offers: board.trades.map((t) => offerOf(t, { leagueId, leagueName: src.league.name, myRosterId: src.myRosterId, ownerName: setup.ownerName, dealsKnown: setup.dealsKnown })),
@@ -213,7 +220,8 @@ export function useAllLeagueBoards(args: AllLeagueBoardsArgs): AllLeagueBoards {
       const boards: Record<string, LeagueBoardSummary> = { ...(keptNow?.boards ?? {}) };
       const todo = sourcesRef.current.filter((s) => {
         const b = boards[String(s.league.league_id)];
-        return redoAll || !b || !boardIsFresh(b, now);
+        // A pick made in the league's rookie draft since the board was built makes it stale at once.
+        return redoAll || !b || !boardIsFresh(b, now) || (b.stamp ?? null) !== draftStamp(ctxRef.current?.night?.(String(s.league.league_id)));
       });
       if (todo.length === 0) { setProgress(null); setForceAll(false); return; }
       for (let i = 0; i < todo.length; i++) {
@@ -234,7 +242,7 @@ export function useAllLeagueBoards(args: AllLeagueBoardsArgs): AllLeagueBoards {
       if (live()) { setProgress(null); setForceAll(false); }
     })();
     return () => { cancelled = true; setProgress(null); };
-  }, [ready, search, storeKey, signature, rebuildToken, forceAll, buildOne]);
+  }, [ready, search, storeKey, signature, rebuildToken, forceAll, buildOne, draftStamps]);
 
   // A player search: just the leagues he is in, the board with every offer asking for him (buy) or giving him (sell).
   const searchKey = search ? `${search.mode}:${search.playerId}` : null;

@@ -41,8 +41,6 @@ interface DataHubProps {
   // Dynasty/Redraft rankings
   loadingCalcValues: boolean;
   calcValuesError: string | null;
-  personalOrdering: string[];
-  savePersonalOrdering: (next: string[]) => void;
   setPlayerProfileId: (id: string | null) => void;
   loadingRedraft: boolean;
   redraftError: string | null;
@@ -86,7 +84,7 @@ function DataHub({
   shares, totalLeagues,
   loadingAllLeagueData, shareSearch, setShareSearch, sharePosition, setSharePosition,
   loadingCalcValues, calcValuesError,
-  personalOrdering, savePersonalOrdering, setPlayerProfileId,
+  setPlayerProfileId,
   loadingRedraft, redraftError,
   projectionData, setProjectionData, projectionPosFilter, setProjectionPosFilter,
   projectionWeek, setProjectionWeek, setProjectionLoaded, loadProjections,
@@ -147,8 +145,6 @@ function DataHub({
           setDynastyRankPos={setDynastyRankPos}
           loadingCalcValues={loadingCalcValues}
           loadingRedraft={loadingRedraft}
-          personalOrdering={personalOrdering}
-          savePersonalOrdering={savePersonalOrdering}
           setPlayerProfileId={setPlayerProfileId}
           shares={shares}
           historicalSnapshot={historicalSnapshot}

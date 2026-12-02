@@ -28,6 +28,8 @@ import { offerAttempt, type AllLeagueOffer } from "../lib/helpers/generator/allL
 import AllLeaguesBoard from "./tradeHub/AllLeaguesBoard";
 import FinderReportCardPanel from "./tradeHub/FinderReportCardPanel";
 import type { MainTab } from "../lib/hubs";
+import { useLeagueDraftNight } from "../lib/DraftNightContext";
+import { pickIsUsed } from "../lib/helpers/draftNight/draftNight";
 
 // Stable empty defaults (spy views and tests don't pass the Owners tab's inputs).
 const NO_OVERVIEW: Record<string, LeagueOverviewEntry> = {};
@@ -91,7 +93,7 @@ interface TradeHubProps {
 function TradeHub({
   tradeHubSection, setTradeHubSection,
   setMainTab, setDataHubTab,
-  user, allPicks,
+  user, allPicks: leaguePicks,
   calcOpponentRosterId, setCalcOpponentRosterId,
   loadingCalcValues,
   discardedTrades, discardFinderTrade, playerStances, onSetPlayerStance,
@@ -110,6 +112,13 @@ function TradeHub({
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
   const { leagueAdjustedFcValues: calcFcValues } = useValues();
+  // Draft night (stage 29): a pick already made in the league's rookie draft can't be traded any more. The app's pick
+  // pool keeps it until the draft is done, so the Calculator and the Finder read the pool without it.
+  const draftNight = useLeagueDraftNight(selectedLeague?.league_id);
+  const allPicks = useMemo(
+    () => (draftNight ? leaguePicks.filter((p) => !pickIsUsed(draftNight, { season: Number(p.season), round: Number(p.round), rosterId: Number(p.roster_id) })) : leaguePicks),
+    [leaguePicks, draftNight]
+  );
   const [calcGive, setCalcGive] = useState<string[]>([]);
   const [calcReceive, setCalcReceive] = useState<string[]>([]);
   const [calcGivePicks, setCalcGivePicks] = useState<string[]>([]);

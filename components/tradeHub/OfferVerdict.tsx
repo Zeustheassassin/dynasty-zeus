@@ -14,6 +14,7 @@
 // ============================================================
 import { chancePct } from "./BoardCard";
 import { TimingNotes } from "./PriceTiming";
+import { SlotNotes } from "./DraftNight";
 import type { OfferCheck, OfferFrom, VerdictKind } from "../../lib/helpers/generator/offerCheck";
 import type { EngineAsset } from "../../lib/helpers/valueEngine/engine";
 
@@ -80,6 +81,7 @@ export default function OfferVerdict({
       )}
       {check.caution && <p className="text-xs text-amber-300">{check.caution}</p>}
       {timing && <TimingNotes gives={offer.read.a.gives} gets={offer.read.a.gets} at={timing.at} teams={timing.teams} nameOf={timing.nameOf} />}
+      {timing && <SlotNotes gives={offer.read.a.gives} gets={offer.read.a.gets} nameOf={timing.nameOf} />}
       {check.held && from === "me" && (
         <p className="text-xs text-slate-400">This exact offer is already out, was answered lately, or was discarded on the board.</p>
       )}
@@ -92,7 +94,7 @@ export default function OfferVerdict({
         </div>
         <div>
           <dt className="text-slate-500">Worth to your team</dt>
-          <dd className={`tabular-nums font-semibold ${tone(offer.gain.total)}`} title="Lineup points over three seasons at your team's Direction weights, value past them, half the market edge, what spare players count for, price timing, a young cornerstone read as a pick is, and league dues you would pay ahead for a pick more than a year out.">
+          <dd className={`tabular-nums font-semibold ${tone(offer.gain.total)}`} title="Lineup points over three seasons at your team's Direction weights, value past them, half the market edge, what spare players count for, price timing, your board at a pick of the class being drafted, a young cornerstone read as a pick is, and league dues you would pay ahead for a pick more than a year out.">
             {signedNum(offer.gain.total)}
           </dd>
         </div>

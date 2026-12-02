@@ -33,6 +33,7 @@ import { offerMemory, type OfferMemory } from "./offerMemory";
 import { stanceShift, type PlayerStances } from "./stances";
 import { tradeWindow } from "./tradeWindow";
 import type { BoardInput, BoardTrade, TradePurpose } from "./tradeBoard";
+import { pickIsUsed, pickShare, type LeagueDraftNight } from "../draftNight/draftNight";
 
 /** At most this many offers from one league on the merged list, so one league can't fill it. */
 export const ALL_LEAGUES_PER_LEAGUE = 3;
@@ -66,6 +67,9 @@ export interface AllLeagueContext {
   /** The Management Hub's rows by league (undefined: not read, no dues counted). */
   mgmt?: Readonly<Record<string, LeagueMgmtRow>> | null;
   nflState?: { week: number; season_type: string; season: string } | null;
+  /** A league's rookie draft, read for the user (draft night, stage 29): the slot premium on its picks, and the picks
+   *  already made. Absent: no draft is read. */
+  night?: (leagueId: string) => LeagueDraftNight | null;
   now: number;
 }
 
@@ -146,8 +150,12 @@ export function leagueBoardSetup(src: LeagueSource, ctx: AllLeagueContext): Leag
     const roster = rosters.find((r) => Number(r.roster_id) === Number(rosterId));
     return (roster && src.userMap[roster.owner_id]) || `Team ${rosterId}`;
   };
+  const night = ctx.night?.(leagueId) ?? null;
   const input: BoardInput = {
-    engine, myRosterId, rosters, picks: appPicks(src.picks), owner,
+    engine, myRosterId, rosters, owner,
+    // A pick already made in the league's rookie draft can't be traded any more.
+    picks: appPicks(src.picks).filter((p) => !pickIsUsed(night, { season: Number(p.season), round: Number(p.round), rosterId: Number(p.roster_id) })),
+    slot: night && night.reads.size > 0 ? (asset) => (asset.kind === "pick" ? pickShare(night, asset) : 0) : undefined,
     young: (id) => (ctx.players[id]?.years_exp ?? 99) <= YOUNG_YEARS,
     openSpots: (rosterId) => open.get(rosterId) ?? null,
     shift: stanceShift(ctx.stances, myPlayers, ctx.now),
@@ -203,6 +211,8 @@ export interface LeagueBoardSummary {
   offers: AllLeagueOffer[];
   /** A typical offer's chance on this board. */
   typicalChance: number;
+  /** Where the league's rookie draft stood when the board was built (draftStamp; absent: no draft under way). */
+  stamp?: string | null;
   /** Trading is closed for the deadline (its week), or the league couldn't be read. */
   closed?: number | null;
   unread?: boolean;
@@ -268,6 +278,15 @@ export function offerAttempt(o: AllLeagueOffer): Omit<TradeAttempt, "id" | "user
     give_players: players(o.give), give_picks: picks(o.give), receive_players: players(o.get), receive_picks: picks(o.get),
     source: "FINDER", initiated_by: "ME", status: "PENDING", counter_details: null, prediction: o.prediction,
   };
+}
+
+/**
+ * Where a league's rookie draft stands, for a kept board: null with no draft under way, else its picks made. A board
+ * built at another stamp is rebuilt (the user's F7: during a draft a board a few hours old is too old).
+ */
+export function draftStamp(night: LeagueDraftNight | null | undefined): string | null {
+  if (!night || (night.row.group !== "clock" && night.row.group !== "drafting")) return null;
+  return `${night.row.draftId}:${night.row.made}`;
 }
 
 /** A kept board is rebuilt when older than ALL_LEAGUES_FRESH_MS, or built before a change it reads (`since`). */

@@ -20,7 +20,6 @@ import { ContractChips } from "../contracts/ContractSituation";
 import { ShareLinkButton } from "../shared/ShareLinkButton";
 import { DirectionBadge } from "../shared/DirectionCard";
 import { directionShort } from "../../lib/helpers/direction/teamDirection";
-import { buildConsensusOrder, reconcilePersonalOrdering } from "../../lib/helpers/personalRankings";
 import type { SleeperLeague, SleeperUser, SleeperTradedPick, SleeperPlayer } from "../../lib/types";
 
 const ROLE_PRIORITY: Record<string, number> = { starter: 0, bench: 1, taxi: 2 };
@@ -35,7 +34,6 @@ interface RostersTabProps {
   leagueSearch: string;
   setLeagueSearch: (s: string) => void;
   freeAgents: SleeperPlayer[];
-  personalOrdering?: string[];
   setSelectedLeague: (league: SleeperLeague | null) => void;
   loadRoster: (league: SleeperLeague) => void;
   /** The user's stance on players, every league (lib/helpers/generator/stances.ts). Left out on a read-only view. */
@@ -52,7 +50,6 @@ function RostersTab({
   leagueSearch,
   setLeagueSearch,
   freeAgents,
-  personalOrdering = [],
   setSelectedLeague,
   loadRoster,
   playerStances,
@@ -66,7 +63,7 @@ function RostersTab({
   const dir = selectedLeagueDirectionAdjusted ?? selectedLeagueDirection ?? null;
 
   // League-adjusted value where available (matches what actually drives sort/rank
-  // everywhere else in this component, e.g. personalRankByPlayerId below) — falling
+  // everywhere else in this component, e.g. the Free Agents order below) — falling
   // back to the player's raw global value so unadjusted players don't show as 0.
   // useCallback (not a plain closure) so its identity only changes with
   // leagueAdjustedFcValues, keeping the useMemo below's deps array accurate.
@@ -106,22 +103,13 @@ function RostersTab({
     return map;
   }, [dir]);
 
-  const personalRankByPlayerId = useMemo(() => {
-    if (!players) return new Map<string, number>();
-    const consensusOrder = buildConsensusOrder(players, (id) => leagueAdjustedFcValues[id] ?? 0);
-    const order = reconcilePersonalOrdering(personalOrdering, consensusOrder);
-    const map = new Map<string, number>();
-    order.forEach((id, i) => map.set(id, i + 1));
-    return map;
-  }, [players, leagueAdjustedFcValues, personalOrdering]);
-
+  // Free agents in the market's order for this league (its scoring-adjusted values, best first; a player the market
+  // doesn't price last). Until stage 29 of the Finder rework this was the user's Personal rankings order, which was
+  // retired (the user's F5).
   const sortedFreeAgents = useMemo(() => {
-    return [...freeAgents].sort((a, b) => {
-      const ra = personalRankByPlayerId.get(a.player_id) ?? Number.MAX_SAFE_INTEGER;
-      const rb = personalRankByPlayerId.get(b.player_id) ?? Number.MAX_SAFE_INTEGER;
-      return ra - rb;
-    });
-  }, [freeAgents, personalRankByPlayerId]);
+    const value = (id: string) => leagueAdjustedFcValues[id] ?? 0;
+    return [...freeAgents].sort((a, b) => value(b.player_id) - value(a.player_id));
+  }, [freeAgents, leagueAdjustedFcValues]);
 
   const picksByYear = useMemo(() => {
     const years = Array.from(new Set(picks.map((p) => String(p.season)))).sort();

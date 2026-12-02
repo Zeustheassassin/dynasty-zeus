@@ -1,7 +1,6 @@
 "use client";
 import React, { useEffect, useMemo } from "react";
 import { usePlayers } from "../../lib/PlayersContext";
-import { buildConsensusOrder, reconcilePersonalOrdering } from "../../lib/helpers/personalRankings";
 import { getRosterSlotSummary } from "../../lib/helpers/rosterSlots";
 import type {
   SleeperLeague,
@@ -25,7 +24,6 @@ interface RosterOverviewTabProps {
   refreshing: boolean;
   loadRoster: (league: SleeperLeague) => void;
   setLeagueHubTab: (tab: LeagueHubTab) => void;
-  personalOrdering: string[];
   /** This week's NFL scoreboard — IR-Eligible leaves out players whose game has kicked off
    *  (Sleeper locks them until the week turns over). */
   scheduleByTeam: Record<string, TeamGameState>;
@@ -70,7 +68,6 @@ function RosterOverviewTab({
   refreshing,
   loadRoster,
   setLeagueHubTab,
-  personalOrdering,
   scheduleByTeam,
 }: RosterOverviewTabProps) {
   const players = usePlayers();
@@ -93,15 +90,16 @@ function RosterOverviewTab({
     return `Updated ${hours}h ago`;
   }, [leagueOverviewUpdatedAt, nowTick]);
 
-  // Global personal board (best-to-worst), reconciled against the raw
-  // (non-league-adjusted) player values — mirrors how the single-league Free
-  // Agents panel builds its consensus universe, just without a per-league
-  // scoring adjustment since this view spans many leagues at once.
-  const personalOrder = useMemo(() => {
+  // The market's order (best first) on the raw, non-league-adjusted player values: this view spans many leagues at
+  // once, so no one league's scoring is applied. Until stage 29 of the Finder rework this was the user's Personal
+  // rankings order, which was retired (the user's F5).
+  const marketOrder = useMemo(() => {
     if (!players) return [];
-    const consensusOrder = buildConsensusOrder(players, (id) => players[id]?.value ?? 0);
-    return reconcilePersonalOrdering(personalOrdering, consensusOrder);
-  }, [players, personalOrdering]);
+    return Object.values(players)
+      .filter((p) => ["QB", "RB", "WR", "TE"].includes(p.position) && (p.value ?? 0) > 0)
+      .sort((a, b) => (b.value ?? 0) - (a.value ?? 0))
+      .map((p) => p.player_id);
+  }, [players]);
 
   useEffect(() => {
     if (
@@ -137,7 +135,7 @@ function RosterOverviewTab({
 
       const leagueRosteredIds = new Set<string>();
       entry.rosters.forEach((r) => (r.players ?? []).forEach((pid) => leagueRosteredIds.add(pid)));
-      const topFreeAgents = personalOrder.filter((id) => !leagueRosteredIds.has(id)).slice(0, 2);
+      const topFreeAgents = marketOrder.filter((id) => !leagueRosteredIds.has(id)).slice(0, 2);
 
       result.push({
         leagueId: league.league_id,
@@ -154,7 +152,7 @@ function RosterOverviewTab({
     }
     result.sort((a, b) => a.leagueName.localeCompare(b.leagueName));
     return result;
-  }, [user, leagues, leagueOverviewData, players, personalOrder, scheduleByTeam]);
+  }, [user, leagues, leagueOverviewData, players, marketOrder, scheduleByTeam]);
 
   if (!user || leagues.length === 0) {
     return (
@@ -208,7 +206,7 @@ function RosterOverviewTab({
                 <span className="text-right">Taxi</span>
                 <span className="text-right" title="IR-eligible players still on the active roster (could be moved to IR). Leaves out players whose game this week has already kicked off — Sleeper locks them until the week turns over.">IR-Eligible</span>
                 <span className="text-right" title="Players in your IR slots whose current status no longer qualifies them for IR. &quot;Locked&quot; = his game this week has kicked off, so Sleeper won't let you move him until the week turns over.">IR Stale</span>
-                <span title="Top 2 unrostered players in this league, ranked by your personal board">Top FAs</span>
+                <span title="Top 2 unrostered players in this league, by market value">Top FAs</span>
               </div>
               <div className="space-y-0.5">
                 {rows.map((row) => {

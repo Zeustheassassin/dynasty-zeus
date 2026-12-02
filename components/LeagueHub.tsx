@@ -103,7 +103,6 @@ interface LeagueHubProps {
 
   // Additional state
   freeAgents: SleeperPlayer[];
-  personalOrdering: string[];
   loadingCalcValues: boolean;
 
   // Functions
@@ -147,7 +146,7 @@ function LeagueHub({
   selectedLeagueMateProfilesView,
   ignoredOwnerIds, toggleIgnoredOwner,
   nflState, scheduleByTeam,
-  freeAgents, personalOrdering, loadingCalcValues,
+  freeAgents, loadingCalcValues,
   loadRoster, loadLeagueOverview, loadRedraftValues,
   saveLeagueNote, onSaveSim, handleRunAllSims,
   setPlayerProfileId,
@@ -259,7 +258,6 @@ function LeagueHub({
             leagueSearch={leagueSearch}
             setLeagueSearch={setLeagueSearch}
             freeAgents={freeAgents}
-            personalOrdering={personalOrdering}
             setSelectedLeague={setSelectedLeague}
             loadRoster={loadRoster}
             playerStances={playerStances}
@@ -281,7 +279,6 @@ function LeagueHub({
             refreshing={refreshingRosterOverview}
             loadRoster={loadRoster}
             setLeagueHubTab={setLeagueHubTab}
-            personalOrdering={personalOrdering}
             scheduleByTeam={scheduleByTeam}
           />
         )}

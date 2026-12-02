@@ -56,6 +56,10 @@ import { useManagementState } from "../../hooks/useManagementState";
 import { useRookieBoardState, ROOKIE_BOARD_VERSION, ROOKIE_BOARD_RESET_KEY } from "../../hooks/useRookieBoardState";
 import { useDraftBoardProspects } from "../../hooks/useDraftBoardProspects";
 import { useLiveDraftLeagueOrder } from "../../hooks/useLiveDraftLeagueOrder";
+import { MY_DRAFTS_IDLE_MS, useMyDrafts } from "../../hooks/useMyDrafts";
+import { useDraftNight } from "../../hooks/useDraftNight";
+import { draftStage } from "../../lib/helpers/myDrafts";
+import { draftNightAlerts } from "../../lib/helpers/draftNight/draftNight";
 import { useOwnerRookiePicks } from "../../hooks/useOwnerRookiePicks";
 import { marketOrder, marketPlaces, ownerPickSignal, pickNameIds, predictDraftPicks, type DraftPredictionView, type OwnerPickSignal } from "../../lib/helpers/draftPrediction";
 import { draftBoardRookies, unionRookies, sameRookie, isDraftedRookie } from "../../lib/helpers/draftBoard";
@@ -87,7 +91,6 @@ import { expectedProjectionFpts } from "../../lib/projections/lineupChance";
 import { getMyPlayoffOddsByLeague, type GamedayModelInputs } from "../../lib/helpers/gameday";
 import { useActivityState } from "./useActivityState";
 import { usePlayerAnnotations } from "./usePlayerAnnotations";
-import { usePersonalRankings } from "./usePersonalRankings";
 import { usePickValueOverrides, PICK_VALUE_OVERRIDES_KEY } from "./usePickValueOverrides";
 import { activeDirectionLane } from "../../lib/helpers/dispositions";
 import { stanceOfKind, type PlayerStances } from "../../lib/helpers/generator/stances";
@@ -176,7 +179,6 @@ export function useAppState() {
     saveLeagueNote,
     savePlayerNote,
   } = usePlayerAnnotations(supabaseUser);
-  const { personalOrdering, setPersonalOrdering, savePersonalOrdering } = usePersonalRankings(supabaseUser);
   const { pickValueOverrides, setPickValueOverrides, savePickValueOverrides } = usePickValueOverrides(supabaseUser);
 
 
@@ -495,7 +497,7 @@ const leagueMateWriteSigRef = useRef<Record<string, string>>({});
 const historicalSnapshotRef = useRef<HistoricalSnapshot | null>(null);
 const [historicalSnapshot, setHistoricalSnapshot] = useState<HistoricalSnapshot | null>(null);
 // Refs for useCallback functions defined later in the file — avoids TDZ in dep arrays.
-const loadRosterRef = useRef<((league: SleeperLeague) => Promise<void>) | null>(null);
+const loadRosterRef = useRef<((league: SleeperLeague, opts?: { fresh?: boolean }) => Promise<void>) | null>(null);
 
 // Load all Supabase-persisted user data whenever the logged-in user changes
 useEffect(() => {
@@ -607,22 +609,6 @@ useEffect(() => {
         });
       }
     });
-  // 10. Personal rankings (the user's own ordered board — one jsonb row per user)
-  supabase
-    .from("personal_rankings")
-    .select("ordering")
-    .eq("user_id", supabaseUser.id)
-    .maybeSingle()
-    .then(({ data, error }) => {
-      if (cancelled) return;
-      if (error) { log.error("personal_rankings load failed", { err: error.message }); return; }
-      const ordering = (data as { ordering?: unknown } | null)?.ordering;
-      if (Array.isArray(ordering) && ordering.length > 0) {
-        const ids = ordering.map((id) => String(id));
-        setPersonalOrdering(ids);
-        setLocalStorageItem("personalRankings_v1", ids);
-      }
-    });
   // 10b. The user's own rookie pick values (one jsonb row per user, migration 083). Server wins
   // once it answers, so a value cleared on another device clears here too; if the load fails
   // (e.g. 083 not applied yet) the localStorage copy stays in charge.
@@ -661,7 +647,7 @@ useEffect(() => {
       setLocalStorageItem("lineupAvailability_v1", map);
     });
   return () => { cancelled = true; };
-}, [supabaseUser, loadNotes, setSupabaseMessage, setLeagueNotes, setPlayerNotes, setPersonalOrdering, setPickValueOverrides, setPlayerStances, setDiscardedTrades, setDirectionLanes, setLineupAvailabilityOverrides]);
+}, [supabaseUser, loadNotes, setSupabaseMessage, setLeagueNotes, setPlayerNotes, setPickValueOverrides, setPlayerStances, setDiscardedTrades, setDirectionLanes, setLineupAvailabilityOverrides]);
 
 // Load network consensus draft data for the current draft year. Drives
 // predictedDraftPicks once draftCount >= CONSENSUS_MIN_DRAFTS; until then
@@ -747,7 +733,6 @@ const signOut = async () => {
   setDiscardedTrades({});
   setDirectionLanes({});
   setLineupAvailabilityOverrides({});
-  setPersonalOrdering([]);
   setPickValueOverrides({});
   // Clear localStorage user-specific data so next user starts fresh (shared-
   // computer sign-out/sign-in must not leak the previous user's tags, notes,
@@ -767,6 +752,7 @@ const signOut = async () => {
   removeLocalStorageItem("playerStances_v1");
   removeLocalStorageItem("lineupAvailability_v1");
   removeLocalStorageItem("ignoredOwnerIds");
+  // The retired Personal rankings view's copy (stage 29 of the Finder rework): cleared so an old device forgets it.
   removeLocalStorageItem("personalRankings_v1");
   removeLocalStorageItem(PICK_VALUE_OVERRIDES_KEY);
   removeLocalStorageItem("committedSimRows_v2");
@@ -1314,7 +1300,9 @@ useEffect(() => {
 // LOAD LEAGUE 
 // -------------------------
 const { begin: beginLoadRoster, isCurrent: isLoadRosterCurrent } = useLatestRequest();
-const loadRoster = useCallback(async (league: SleeperLeague) => {
+const loadRoster = useCallback(async (league: SleeperLeague, opts?: { fresh?: boolean }) => {
+  // `fresh`: past sleeperApi's browser caches (a pick was just made in this league's rookie draft: draft night).
+  const fresh = opts?.fresh === true;
   // Sequence guard: rapid league switches overlap, and a slower earlier call must not commit
   // its rosters/picks/users over the league the user actually ended up on.
   const seq = beginLoadRoster();
@@ -1336,9 +1324,9 @@ const loadRoster = useCallback(async (league: SleeperLeague) => {
   // waiver or IR move. Owner names come from the one league-users call rather than a
   // /user/{id} lookup per roster.
   const [allRosters, tradedPicksData, draftsData, leagueUsers] = await Promise.all([
-    sleeperApi.getLeagueRosters(league.league_id),
-    sleeperApi.getLeagueTradedPicks(league.league_id),
-    sleeperApi.getLeagueDrafts(league.league_id),
+    sleeperApi.getLeagueRosters(league.league_id, fresh),
+    sleeperApi.getLeagueTradedPicks(league.league_id, fresh),
+    sleeperApi.getLeagueDrafts(league.league_id, fresh),
     sleeperApi.getLeagueUsers(league.league_id),
   ]);
   if (isStale()) return;
@@ -1607,8 +1595,15 @@ const saveSnapshotNow = async () => {
   // pool's ADP / FC by their linked Sleeper id (by name until linked). It drives the user's own predicted
   // slots, Top Available and the position counts; the pool (`rookies`) drives
   // everyone else's predictions and REACH/VALUE.
+  // ── Draft night: one watch on every rookie draft the user is in (Finder rework stage 29) ──
+  // hooks/useMyDrafts.ts, outside Weeks 1–17: a check every 2 minutes while a draft is under way, every 15 while
+  // none is. The board loads on any tab once one of the drafts isn't finished.
+  const draftWatch = useMyDrafts(
+    user?.user_id ?? null, leagues.find((l) => l.season)?.season ?? CURRENT_YEAR, leagues, draftBoardLoads && !!user, MY_DRAFTS_IDLE_MS,
+  );
+  const anyDraftOpen = !!draftWatch.check?.drafts.some((d) => draftStage(d.status) !== "done");
   const { rows: draftBoardProspects, settled: draftBoardSettled } =
-    useDraftBoardProspects(supabaseUser?.id ?? null, nflState, mainTab === "DRAFT" || simMockDraftRuns);
+    useDraftBoardProspects(supabaseUser?.id ?? null, nflState, mainTab === "DRAFT" || simMockDraftRuns || anyDraftOpen);
   // In the drafting league's order (positional value stage 3): OVR place × the
   // league's multiplier on the user's Pick Values, as the Rookie Big Board's
   // "Order for" shows it; OVR until the NFL seasons load (on the Live Draft Board, and on any tab
@@ -2620,6 +2615,36 @@ const saveSnapshotNow = async () => {
     });
   }, [marketPool, leagueAdjustedFcValues, consensusCurrentYear]);
 
+  // Draft night: every draft's row, and every pick left read for the user against the market (hooks/useDraftNight.ts).
+  const draftNight = useDraftNight({
+    watch: draftWatch, userId: user?.user_id ?? null, leagues, leagueOverviewData,
+    prospects: draftBoardProspects, market: draftMarket, pickValues: pickFcValues, players,
+  });
+  // Alerts: on the clock, and a pick of the user's coming up that reads well over or under its price.
+  useEffect(() => {
+    if (!draftNight.live) return;
+    const alerts = draftNightAlerts([...draftNight.byLeague.values()], Date.now());
+    if (alerts.length) mergeDashboardAlerts(alerts);
+  }, [draftNight, mergeDashboardAlerts]);
+  // The user's F7: during a draft a board a few hours old is too old (the player may be gone). A new pick in the
+  // selected league's draft, seen by the watch within two minutes, re-reads the league past the caches: rosters
+  // (the rookie is on a team now), traded picks, the draft and its picks.
+  const selectedDraftRow = selectedLeague ? draftNight.byLeague.get(selectedLeague.league_id)?.row : undefined;
+  const selectedDraftStamp = selectedLeague && selectedDraftRow && (selectedDraftRow.group === "clock" || selectedDraftRow.group === "drafting")
+    ? `${selectedLeague.league_id}|${selectedDraftRow.made}` : null;
+  const lastDraftStampRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = lastDraftStampRef.current;
+    lastDraftStampRef.current = selectedDraftStamp;
+    if (!selectedDraftStamp || !prev || prev === selectedDraftStamp) return;
+    // Another league's stamp: a league switch, which loads the league itself.
+    if (prev.split("|")[0] !== selectedDraftStamp.split("|")[0]) return;
+    const league = selectedLeagueRef.current;
+    if (!league) return;
+    void loadRosterRef.current?.(league, { fresh: true });
+    void refreshDraftBoard();
+  }, [selectedDraftStamp, refreshDraftBoard]);
+
   const draftOwnerSignals = useMemo(() => {
     const drafts = ownerRookiePicks.check?.drafts ?? [];
     const signals = new Map<number, OwnerPickSignal>();
@@ -3359,6 +3384,23 @@ const onOpenLiveDraft = useCallback((leagueId: string) => {
   setDraftHubSection("BOARD");
 }, [loadRoster, setDraftHubSection]);
 
+// Draft night's banner: a draft's Live Draft Board, the Trade Finder in its league, or All My Drafts.
+const onOpenDraftBoard = useCallback((leagueId: string) => {
+  onOpenLiveDraft(leagueId);
+  setMainTab("DRAFT");
+}, [onOpenLiveDraft, setMainTab]);
+const onOpenDraftTrades = useCallback((leagueId: string) => {
+  const league = leaguesRef2.current.find((l) => l.league_id === leagueId);
+  if (!league) return;
+  loadRoster(league);
+  setTradeHubSection("FINDER");
+  setMainTab("TRADE_HUB");
+}, [loadRoster, setTradeHubSection, setMainTab]);
+const onOpenAllDrafts = useCallback(() => {
+  setDraftHubSection("ALL_DRAFTS");
+  setMainTab("DRAFT");
+}, [setDraftHubSection, setMainTab]);
+
 // Dashboard stat-tile navigation — each jumps into an existing hub/tab
 // rather than introducing a new nav destination.
 const onOpenRosterOverview = useCallback(() => {
@@ -3476,7 +3518,9 @@ const leagueUpdating = updatingLeagueRosters
 const myPlayerSet = new Set<string>(roster?.players || []);
 
   // ── Grouped props for render components ──────────────────────────────────
+  const draftBannerProps = { onOpenDraft: onOpenDraftBoard, onOpenTrades: onOpenDraftTrades, onOpenAllDrafts };
   const providerProps = {
+    draftNight,
     supabaseUser,
     players,
     selectedLeague,
@@ -3652,8 +3696,6 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     loadingAllLeagueData,
     shareSearch, setShareSearch,
     sharePosition, setSharePosition,
-    personalOrdering,
-    savePersonalOrdering,
     loadingRedraft,
     redraftError,
     projectionData, setProjectionData,
@@ -3733,5 +3775,5 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     savePlayerNote,
     myPlayerSet,
   };
-  return { providerProps, authSectionProps, mainLayoutProps, hubRouterProps };
+  return { providerProps, authSectionProps, mainLayoutProps, hubRouterProps, draftBannerProps };
 }

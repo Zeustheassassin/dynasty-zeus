@@ -1,0 +1,111 @@
+"use client";
+// ============================================================
+// useDraftNight — every rookie draft the user is in, read for draft night
+// (stage 29 of the 2026-11-30 Trade Finder rework plan). One watch for the
+// whole app: the banner on every screen, the To-Do items, the Alerts, the
+// Finder's draft strip and its slot premium, and All My Drafts all read it.
+//
+// Sleeper: hooks/useMyDrafts.ts (the watch itself is run by the caller, so
+// the user's board can load as soon as a draft is open): one call every 2
+// minutes while a draft is under way plus each draft with a new pick, one
+// every 15 minutes while none is, nothing in Weeks 1–17.
+//
+// The user's board in each league's order is the Rookie Big Board's "Order
+// for" order (lib/helpers/leagueBoard.ts), OVR until that can be read. The
+// market's order is one list for every league (the selected league's, as the
+// Live Draft Board builds it).
+// ============================================================
+import { useMemo } from "react";
+import type { LeagueOverviewEntry, RookieBoardPlayer, SleeperLeague, SleeperPlayer } from "../lib/types";
+import { tierScore, type DraftBoardProspect } from "../lib/helpers/draftBoard";
+import { nflDraftOver } from "../lib/helpers/draftClass";
+import { leagueDraftNight, type LeagueDraftNight } from "../lib/helpers/draftNight/draftNight";
+import { curveValueAt, leagueBoardRows, pickValueCurve } from "../lib/helpers/leagueBoard";
+import { draftStage, myDraftRow, sortMyDrafts, type MyDraftRow } from "../lib/helpers/myDrafts";
+import { useLeaguePositionalValues } from "./useLeaguePositionalValues";
+import type { UseMyDraftsReturn } from "./useMyDrafts";
+
+export interface DraftNightState {
+  /** The watch behind it (All My Drafts shows its check time, errors and Refresh). */
+  watch: UseMyDraftsReturn;
+  /** Every draft's row, in the list's order (on the clock first). */
+  rows: MyDraftRow[];
+  /** Each league's read. */
+  byLeague: ReadonlyMap<string, LeagueDraftNight>;
+  /** The drafts the user is on the clock in, longest wait first. */
+  clock: LeagueDraftNight[];
+  /** Drafts under way (drafting or paused). */
+  live: number;
+  /** Each league's order of the board could be read (false: OVR order). */
+  inLeagueOrder: (leagueId: string) => boolean;
+}
+
+const NO_WATCH: UseMyDraftsReturn = { check: null, error: null, refreshing: false, refresh: () => {} };
+export const NO_DRAFT_NIGHT: DraftNightState = {
+  watch: NO_WATCH, rows: [], byLeague: new Map(), clock: [], live: 0, inLeagueOrder: () => false,
+};
+
+export interface DraftNightArgs {
+  watch: UseMyDraftsReturn;
+  userId: string | null;
+  leagues: readonly SleeperLeague[];
+  leagueOverviewData: Readonly<Record<string, LeagueOverviewEntry>>;
+  /** The user's draft board (Scouting prospects in OVR order). */
+  prospects: readonly DraftBoardProspect[];
+  /** The market's order of the class. */
+  market: readonly RookieBoardPlayer[];
+  /** The pick value map (the user's Pick Values over FantasyCalc's). */
+  pickValues: Record<string, number>;
+  /** The player map (a drafted player's name, for prospects the board holds by name). */
+  players: Readonly<Record<string, SleeperPlayer>>;
+}
+
+export function useDraftNight({ watch, userId, leagues, leagueOverviewData, prospects, market, pickValues, players }: DraftNightArgs): DraftNightState {
+  const check = watch.check;
+  const open = !!check?.drafts.some((d) => draftStage(d.status) !== "done");
+  const pv = useLeaguePositionalValues(leagues as SleeperLeague[], open && prospects.length > 0);
+
+  const classYear = prospects.length ? prospects[0].draft_class_year : null;
+  const curve = useMemo(() => (classYear != null ? pickValueCurve(pickValues, classYear) : null), [pickValues, classYear]);
+  const plus = useMemo(() => classYear != null && nflDraftOver(classYear, new Date()), [classYear]);
+
+  return useMemo<DraftNightState>(() => {
+    if (!check || !userId) return { ...NO_DRAFT_NIGHT, watch };
+    const index = new Map(leagues.map((l, i) => [l.league_id, i]));
+    const valueAt = curve ? (place: number) => curveValueAt(curve, place) : null;
+    const byLeague = new Map<string, LeagueDraftNight>();
+    const ordered = new Set<string>();
+    const rows: MyDraftRow[] = [];
+    for (const d of check.drafts) {
+      const ov = leagueOverviewData[d.league_id];
+      const entry = check.entries.get(d.draft_id);
+      const rosters = ov?.rosters ?? [];
+      const tradedPicks = entry?.tradedPicks ?? ov?.tradedPicks ?? [];
+      const picks = entry?.picks ?? [];
+      const row = myDraftRow({
+        draft: d,
+        leagueName: leagues.find((l) => l.league_id === d.league_id)?.name ?? ov?.league.name ?? "League",
+        userId, rosters, userMap: ov?.userMap ?? {}, tradedPicks, picks,
+        fullNameOf: (id) => players[id]?.full_name,
+      });
+      rows.push(row);
+      const value = pv.values?.byLeague.get(String(d.league_id));
+      const lb = row.group !== "done" && value && curve ? leagueBoardRows(prospects, (p) => tierScore(p, plus), value.mult, curve) : null;
+      if (lb) ordered.add(row.leagueId);
+      const night = leagueDraftNight({
+        draft: d, row, rosters, tradedPicks, picks,
+        board: lb ? lb.rows : prospects, classYear, market, valueAt,
+      });
+      // A league with two drafts in a season (a rookie draft and a devy or supplemental one): the one not done wins.
+      const prev = byLeague.get(row.leagueId);
+      if (!prev || prev.row.group === "done") byLeague.set(row.leagueId, night);
+    }
+    const sorted = sortMyDrafts(rows, (id) => index.get(id) ?? Number.MAX_SAFE_INTEGER);
+    const clock = sorted.filter((r) => r.group === "clock").map((r) => byLeague.get(r.leagueId)).filter((n): n is LeagueDraftNight => !!n && n.row.group === "clock");
+    return {
+      watch, rows: sorted, byLeague, clock,
+      live: sorted.filter((r) => r.group === "clock" || r.group === "drafting").length,
+      inLeagueOrder: (leagueId) => ordered.has(leagueId),
+    };
+  }, [watch, check, userId, leagues, leagueOverviewData, players, pv.values, curve, prospects, plus, classYear, market]);
+}

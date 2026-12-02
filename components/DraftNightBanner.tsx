@@ -1,0 +1,80 @@
+"use client";
+// ============================================================
+// Draft night's banner (stage 29 of the 2026-11-30 Trade Finder rework
+// plan): on every screen while the user is on the clock in a rookie draft
+// (the user's F6: every draft here is a slow draft, and the flag matters
+// most on the clock). One line a draft: the pick, how long the clock has
+// run, the top of the user's board there and what the pick is worth to them
+// next to its price, with the draft's board and the Trade Finder one tap
+// away. Reads the app's one watch (lib/DraftNightContext.tsx); nothing in
+// Weeks 1–17, and nothing when the user isn't on the clock anywhere.
+// ============================================================
+import { useDraftNightState } from "../lib/DraftNightContext";
+import { shareText } from "../lib/helpers/draftNight/draftNight";
+import { clockText } from "../lib/helpers/myDrafts";
+
+/** Drafts listed before the rest fold into "and N more". */
+const SHOWN = 3;
+
+export default function DraftNightBanner({
+  onOpenDraft, onOpenTrades, onOpenAllDrafts,
+}: {
+  onOpenDraft: (leagueId: string) => void;
+  onOpenTrades: (leagueId: string) => void;
+  onOpenAllDrafts: () => void;
+}) {
+  const { clock, live, watch } = useDraftNightState();
+  if (clock.length === 0) return null;
+  const now = watch.check?.checkedAt ?? 0;
+  const others = live - clock.length;
+  return (
+    <section role="status" aria-label="Rookie drafts you are on the clock in" className="mx-auto max-w-4xl px-4 pt-3">
+      <div className="rounded-xl border border-emerald-600/70 bg-emerald-950/30 px-3 py-2">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+            On the clock{clock.length > 1 ? ` in ${clock.length} drafts` : ""}
+          </h2>
+          <button onClick={onOpenAllDrafts} className="shrink-0 text-[11px] text-slate-400 transition hover:text-white">
+            All my drafts{others > 0 ? ` (${others} more under way)` : ""} →
+          </button>
+        </div>
+        <ul className="mt-1 space-y-1.5">
+          {clock.slice(0, SHOWN).map((night) => {
+            const { row } = night;
+            const read = row.current ? night.reads.get(row.current.pickNo) ?? null : null;
+            const waited = row.onClockSince ? ` · ${clockText(now - row.onClockSince)}` : "";
+            return (
+              <li key={row.draftId} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <div className="min-w-0 text-xs text-slate-200">
+                  <span className="font-semibold text-white">{row.leagueName}</span>
+                  {row.current ? ` · pick ${row.current.slot}` : ""}{waited}
+                  {read && read.targets.length > 0 && (
+                    <span className="text-slate-400"> · top of your board: {read.targets.slice(0, 3).map((t) => t.name).join(", ")}</span>
+                  )}
+                  {read && read.share !== 0 && (
+                    <span className={read.share > 0 ? "text-emerald-300" : "text-amber-300"}> · {shareText(read.share)}</span>
+                  )}
+                </div>
+                <div className="flex shrink-0 gap-1.5">
+                  <button
+                    onClick={() => onOpenDraft(row.leagueId)}
+                    className="rounded-full border border-emerald-700 px-2 py-0.5 text-[11px] font-semibold text-emerald-200 transition hover:border-emerald-400 hover:text-white"
+                  >
+                    Draft board
+                  </button>
+                  <button
+                    onClick={() => onOpenTrades(row.leagueId)}
+                    className="rounded-full border border-slate-600 px-2 py-0.5 text-[11px] font-semibold text-slate-200 transition hover:border-slate-400 hover:text-white"
+                  >
+                    Trades
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        {clock.length > SHOWN && <p className="mt-1 text-[11px] text-slate-400">And {clock.length - SHOWN} more: All my drafts lists them.</p>}
+      </div>
+    </section>
+  );
+}

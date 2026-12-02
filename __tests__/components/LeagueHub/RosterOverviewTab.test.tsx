@@ -128,7 +128,6 @@ function renderTab(
         refreshing={props.refreshing ?? false}
         loadRoster={vi.fn()}
         setLeagueHubTab={vi.fn()}
-        personalOrdering={[]}
         scheduleByTeam={props.scheduleByTeam ?? {}}
       />
     </PlayersProvider>

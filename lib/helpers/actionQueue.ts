@@ -32,7 +32,7 @@ import type {
   TeamGameState,
 } from "../types";
 
-export type ActionKind = "lineup" | "pivotRisk" | "emptySlot" | "overLimit" | "irStale" | "irEligible" | "pickup" | "sellWindow";
+export type ActionKind = "lineup" | "pivotRisk" | "emptySlot" | "overLimit" | "irStale" | "irEligible" | "pickup" | "sellWindow" | "draftClock";
 
 /** A pickup item only where the user's playoff odds are at least this (%), or never simulated (the user's D8: under
  *  5% any week is a tank lane). */
@@ -97,6 +97,8 @@ export const LINEUP_KINDS: readonly ActionKind[] = ["lineup", "pivotRisk", "empt
 
 const KIND_ORDER: Record<ActionKind, number> = {
   lineup: 0, pivotRisk: 1, emptySlot: 2, overLimit: 3, irStale: 4, irEligible: 5, pickup: 6, sellWindow: 7,
+  // On the clock in a rookie draft (draft night, Finder rework stage 29): ahead of everything in its league.
+  draftClock: -1,
 };
 
 /** A league in Sleeper — opens the league on the web and in the phone app (user-verified 10/14).

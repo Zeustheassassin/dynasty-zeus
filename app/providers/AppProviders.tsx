@@ -5,6 +5,8 @@ import { PlayersProvider } from "../../lib/PlayersContext";
 import { LeagueProvider } from "../../lib/LeagueContext";
 import { ValuesProvider } from "../../lib/ValuesContext";
 import { RosterProvider } from "../../lib/RosterContext";
+import { DraftNightProvider } from "../../lib/DraftNightContext";
+import type { DraftNightState } from "../../hooks/useDraftNight";
 import type { User as SupabaseUser } from "@supabase/auth-js";
 import type {
   SleeperPlayer, SleeperLeague, SleeperRoster,
@@ -45,6 +47,9 @@ interface AppProvidersProps {
   /** The NFL week (0 outside the regular season) and season Direction is read for. */
   directionClock: { week: number; season: number };
   myRoster: SleeperRoster | null;
+  /** Every rookie draft the user is in, read for draft night (hooks/useDraftNight.ts). Optional: read-only spy mode
+   *  has none. */
+  draftNight?: DraftNightState;
   /** On-demand "what if" trade preview — re-runs the simulator with a hypothetical roster
    * swap applied. Optional so read-only views (e.g. UserScoutHub's spy mode, which never
    * mounts Trade Hub) don't need to supply it. */
@@ -86,6 +91,7 @@ export function AppProviders({
   setDirectionLane = noop,
   directionClock,
   myRoster,
+  draftNight,
   previewTradeSimulation = () => null,
   children,
 }: AppProvidersProps) {
@@ -113,7 +119,9 @@ export function AppProviders({
       previewTradeSimulation={previewTradeSimulation}
     >
     <RosterProvider myRoster={myRoster}>
+    <DraftNightProvider value={draftNight}>
       {children}
+    </DraftNightProvider>
     </RosterProvider>
     </ValuesProvider>
     </LeagueProvider>

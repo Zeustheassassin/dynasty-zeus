@@ -51,6 +51,8 @@ import { Card } from "../ui/Card";
 import BoardCard, { chancePct } from "./BoardCard";
 import { FinderSearchInput } from "./FinderSearch";
 import PriceWindows from "./PriceTiming";
+import DraftNightStrip from "./DraftNight";
+import { useLeagueDraftNight } from "../../lib/DraftNightContext";
 import WaitingOffers from "./WaitingOffers";
 import type { AskedTaps } from "./AskedTap";
 import { enginePickLabel, type PlayerWithValue } from "./shared";
@@ -127,6 +129,11 @@ function TradeFinder({
   const { engine, input: baseInput, memory, partners: allPartners, ignored: ignoredInLeague, leagueId, myRosterId, now, dues } = useBoardBase({
     allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerFacts, ignoredOwnerIds, mgmt,
   });
+  // Draft night (stage 29): the league's rookie draft, and the switch that keeps the board to offers moving one of
+  // this class's picks.
+  const draftNight = useLeagueDraftNight(leagueId);
+  const [onlyDraftPicks, setOnlyDraftPicks] = useState(false);
+  const draftSeason = draftNight && draftNight.row.group !== "done" ? draftNight.season : null;
   // Offers other owners sent that still wait on an answer.
   const waiting = useMemo(() => waitingOffers(attempts, leagueId), [attempts, leagueId]);
   // Offers logged from this screen since it opened, with their league: the strip shows this league's.
@@ -146,8 +153,9 @@ function TradeFinder({
       partners: allPartners.filter((id) => finderTargetOppRosterId == null || id === finderTargetOppRosterId),
       mustGive: finderPinnedPlayerId && mine.has(finderPinnedPlayerId) ? [finderPinnedPlayerId] : undefined,
       mustGet: finderTargetPlayerId && !mine.has(finderTargetPlayerId) ? [finderTargetPlayerId] : undefined,
+      moves: onlyDraftPicks && draftSeason != null ? (asset) => asset.kind === "pick" && asset.season === draftSeason : undefined,
     };
-  }, [baseInput, tradeWin.open, myRoster, allPartners, finderTargetOppRosterId, finderPinnedPlayerId, finderTargetPlayerId]);
+  }, [baseInput, tradeWin.open, myRoster, allPartners, finderTargetOppRosterId, finderPinnedPlayerId, finderTargetPlayerId, onlyDraftPicks, draftSeason]);
 
   const { board, progress, ms } = useTradeBoard(input, leagueId);
 
@@ -292,6 +300,9 @@ function TradeFinder({
 
         {/* When picks have been cheap and dear through the year, and the user's own players in a window today */}
         <PriceWindows at={now} engine={engine} myPlayerIds={myRoster?.players ?? NO_PLAYERS} teams={rosters.length} />
+
+        {/* The league's rookie draft: the user's picks left, who should be there, what each is worth to them */}
+        <DraftNightStrip onlyPicks={onlyDraftPicks} setOnlyPicks={setOnlyDraftPicks} />
 
         {/* The user's stances, every league */}
         {stanceList.length > 0 && (
@@ -468,7 +479,7 @@ function TradeFinder({
               </summary>
               <p className="mt-2 text-[11px] text-slate-400">
                 {board.stats.considered.toLocaleString()} pairings with {board.stats.partners} owner{board.stats.partners === 1 ? "" : "s"}, {board.stats.read.toLocaleString()} read in full,{" "}
-                {board.stats.passed.toLocaleString()} passed every cut. At most {GENERATOR_MODEL.caps.partner} offers to one owner, {GENERATOR_MODEL.caps.asked} asking him for the same piece, {GENERATOR_MODEL.caps.given} giving the same piece of yours.
+                {board.stats.passed.toLocaleString()} passed every cut. At most {GENERATOR_MODEL.caps.partner} offers to one owner, {GENERATOR_MODEL.caps.asked} asking him for the same piece, {GENERATOR_MODEL.caps.given} giving the same piece of yours; none of those limits counts against the owner or the player you picked above.
               </p>
               {cuts.length > 0 && (
                 <ul className="mt-1 space-y-0.5 text-[11px] text-slate-500">

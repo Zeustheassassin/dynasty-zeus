@@ -21,6 +21,8 @@ import { stanceShift, type PlayerStances } from "../lib/helpers/generator/stance
 import type { BoardBaseInput } from "../lib/helpers/generator/offerCheck";
 import type { UseAcceptance } from "./useAcceptance";
 import { useValueEngine } from "./useValueEngine";
+import { useLeagueDraftNight } from "../lib/DraftNightContext";
+import { pickShare } from "../lib/helpers/draftNight/draftNight";
 
 const NO_BLOCKS: Record<string, string> = {};
 
@@ -65,6 +67,8 @@ export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades,
   const myRosterId = myRoster ? Number(myRoster.roster_id) : null;
   const [now] = useState(() => Date.now());
   const dues = useMemo(() => (mgmt === undefined ? null : leagueDues(mgmt)), [mgmt]);
+  // The league's rookie draft, read for the user (draft night, stage 29): the slot premium on this class's picks.
+  const night = useLeagueDraftNight(leagueId);
 
   const memory = useMemo(
     () => offerMemory({ leagueId, attempts, discards: discardedTrades[leagueId] ?? NO_BLOCKS, k: engine?.k ?? 1.45, now }),
@@ -98,9 +102,11 @@ export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades,
       at: now,
       // League dues paid ahead for picks more than a year out (the user's rule of 2026-12-02).
       dues,
+      // What a pick of the class being drafted is worth to the user next to its price (0 with no draft read).
+      slot: night && night.reads.size > 0 ? (asset) => (asset.kind === "pick" ? pickShare(night, asset) : 0) : undefined,
       skip: memory.skip, avoid: memory.avoid, avoidGive: memory.avoidGive, priced: memory.priced,
     };
-  }, [engine, selectedLeague, myRosterId, myRoster, rosters, players, allPicks, ownerFacts, playerStances, now, memory, dues]);
+  }, [engine, selectedLeague, myRosterId, myRoster, rosters, players, allPicks, ownerFacts, playerStances, now, memory, dues, night]);
 
   return { engine, input, memory, partners, ignored, leagueId, myRosterId, now, dues };
 }

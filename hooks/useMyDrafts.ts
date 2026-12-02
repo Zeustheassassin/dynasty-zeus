@@ -15,6 +15,10 @@ export const MY_DRAFTS_POLL_MS = 120_000;
 /** A draft that hasn't started has no picks to watch; its league's traded picks are read again
  *  (through the browser's 10-minute copy) this often, for a pick traded before the draft. */
 export const MY_DRAFTS_PRE_RECHECK_MS = 10 * 60_000;
+/** With no draft under way the app-wide watch (draft night, Finder rework stage 29) checks only this often: a
+ *  draft that starts shows up within a quarter of an hour, and from January to the first draft the app spends four
+ *  Sleeper calls an hour on it instead of thirty. */
+export const MY_DRAFTS_IDLE_MS = 15 * 60_000;
 const FETCH_CONCURRENCY = 4;
 
 /** What's held for one draft: its picks and its league's traded picks, as of `key`. */
@@ -118,18 +122,25 @@ export interface UseMyDraftsReturn {
  * user is in, once when `enabled` turns on and then every MY_DRAFTS_POLL_MS while the browser tab
  * is visible. A check costs 1 Sleeper call plus up to 2 for each draft with a new pick, so 36 slow
  * drafts cost a couple of calls a minute (the list every 2 min, the rest picks); the Live Draft Board's way
- * (drafts + picks every 30s for one league) would be ~290 a minute across 36. `enabled` = the tab
- * open outside Weeks 1–17.
+ * (drafts + picks every 30s for one league) would be ~290 a minute across 36. `enabled` = outside
+ * Weeks 1–17: the All My Drafts tab while it is open, and since stage 29 of the Finder rework one
+ * watch for the whole app (draft night); the two share what they have read (`held`). `idleMs`:
+ * while no draft is under way, a timed check is skipped until this long after the last one (0 =
+ * every poll, the tab's own pace).
  */
 export function useMyDrafts(
   userId: string | null,
   season: string,
   leagues: readonly Pick<SleeperLeague, "league_id">[],
   enabled: boolean,
+  idleMs = 0,
 ): UseMyDraftsReturn {
   const [state, setState] = useState<{ key: string; check: MyDraftsCheck | null; error: string | null }>({ key: "", check: null, error: null });
   const [refreshing, setRefreshing] = useState(false);
   const runRef = useRef<((fresh: boolean) => void) | null>(null);
+  // Read by the timer, so a change of pace doesn't start the watch over.
+  const idleRef = useRef(idleMs);
+  useEffect(() => { idleRef.current = idleMs; }, [idleMs]);
   const leagueKey = leagues.map((l) => l.league_id).sort().join(",");
   // What the held check is for: another user, season or league list starts over.
   const key = `${userId ?? ""}|${season}|${leagueKey}`;
@@ -141,6 +152,9 @@ export function useMyDrafts(
     let running = false;
     let pendingFresh: boolean | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
+    // The last check: when it ran, and whether a draft was under way in it.
+    let lastAt = 0, lastLive = true;
+    const due = () => lastLive || !(idleRef.current > 0) || Date.now() - lastAt >= idleRef.current;
 
     const run = async (fresh: boolean): Promise<void> => {
       if (running) {
@@ -151,6 +165,8 @@ export function useMyDrafts(
       running = true;
       try {
         const check = await checkMyDrafts(userId, season, leagueIds, { fresh });
+        lastAt = Date.now();
+        lastLive = check.drafts.some((d) => draftStage(d.status) === "live");
         if (!cancelled) setState({ key, check, error: null });
       } catch (err) {
         log.warn("drafts check failed", { err: String(err) });
@@ -165,10 +181,10 @@ export function useMyDrafts(
     };
     runRef.current = (fresh) => { void run(fresh); };
 
-    const start = () => { if (timer === null) timer = setInterval(() => { void run(false); }, MY_DRAFTS_POLL_MS); };
+    const start = () => { if (timer === null) timer = setInterval(() => { if (due()) void run(false); }, MY_DRAFTS_POLL_MS); };
     const stop = () => { if (timer !== null) { clearInterval(timer); timer = null; } };
     const onVisibility = () => {
-      if (document.visibilityState === "visible") { void run(false); start(); } else stop();
+      if (document.visibilityState === "visible") { if (due()) void run(false); start(); } else stop();
     };
     if (document.visibilityState === "visible") { void run(false); start(); }
     document.addEventListener("visibilitychange", onVisibility);

@@ -27,6 +27,12 @@
 //            the ones a team gets, less the ones it gives; and what letting
 //            a cornerstone quarterback go costs a user's team that isn't
 //            pushing.
+//   slot     the user's side only (stage 29, ../draftNight/slotWorth.ts): a
+//            pick of the class being drafted is worth more to the user than
+//            its price when a player their board has far above the market
+//            should still be there, and less when the players the market
+//            likes there are low on their board. What comes in less what
+//            goes out. The other owner is read at the market's price.
 //   dues     the league dues a team would have to pay ahead to give a pick
 //            more than a year out (stage 28a, ./leagueDues.ts): a cost.
 //   floor    a player the team's best lineup leaves out in a season still
@@ -151,6 +157,10 @@ export interface GainRead {
    *  the same for the ones it gives; and, on the user's side, what letting a cornerstone quarterback go costs a team
    *  that isn't pushing (GeneratorModel.cornerstonePremium). 0 when no cornerstone moves. */
   cornerstone: number;
+  /** The slot premium: what the picks the user gets are worth to them over (or under) the market's price, by who on
+   *  their board should still be there, less the same for the picks they give. 0 for the other owner, and when no
+   *  draft is read. */
+  slot: number;
   /** League dues the team would have to pay ahead to give the picks it gives (tradeBoard.ts duesSeasons), as value.
    *  A cost: taken off the total. 0 with no picks far enough out, and when no rule was read. */
   dues: number;
@@ -258,7 +268,7 @@ export function gainContext(engine: ValueEngine, opts: { young?: (id: string) =>
 }
 
 /** What the trade is worth to one side, read at `profile`. */
-export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext, opts: { dropCost?: number; resaleShare?: number; fit?: number; stance?: number; timing?: number; cornerstone?: number; dues?: number } = {}): GainRead {
+export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext, opts: { dropCost?: number; resaleShare?: number; fit?: number; stance?: number; timing?: number; cornerstone?: number; dues?: number; slot?: number } = {}): GainRead {
   const d = [side.now, side.lineup.years[1], side.lineup.years[2]];
   const neutral0 = NEUTRAL_WEIGHTS[0];
   const rate = (y: 0 | 1 | 2) => ctx.pointValue * (NEUTRAL_WEIGHTS[y] / neutral0) * profile.season[y];
@@ -273,8 +283,8 @@ export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext,
   for (const a of side.gives) laterOut += ctx.laterOf(a);
   const later = profile.later * (laterIn - laterOut);
   const resale = (opts.resaleShare ?? RESALE_SHARE) * (side.market.gets - side.market.gives);
-  const dropCost = opts.dropCost ?? 0, fit = opts.fit ?? 0, stance = opts.stance ?? 0, timing = opts.timing ?? 0, cornerstone = opts.cornerstone ?? 0, dues = opts.dues ?? 0;
-  return { total: lineup + later + resale + fit + stance + timing + cornerstone - dropCost - dues, seasons, lineup, later, resale, fit, dropCost, stance, timing, cornerstone, dues };
+  const dropCost = opts.dropCost ?? 0, fit = opts.fit ?? 0, stance = opts.stance ?? 0, timing = opts.timing ?? 0, cornerstone = opts.cornerstone ?? 0, dues = opts.dues ?? 0, slot = opts.slot ?? 0;
+  return { total: lineup + later + resale + fit + stance + timing + cornerstone + slot - dropCost - dues, seasons, lineup, later, resale, fit, dropCost, stance, timing, cornerstone, slot, dues };
 }
 
 /**
