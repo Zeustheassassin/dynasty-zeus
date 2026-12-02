@@ -1,4 +1,5 @@
 "use client";
+import Tabs from "./ui/Tabs";
 import React from "react";
 import type {
   LeagueHubTab,
@@ -41,7 +42,6 @@ import ActivityTab from "./LeagueHub/ActivityTab";
 import LeagueStepperBar from "./LeagueHub/LeagueStepperBar";
 import ErrorBanner from "./ErrorBanner";
 import type { StandingRow, AnnotatedTransaction } from "./LeagueHub/leagueHubTypes";
-import { Card } from "./ui/Card";
 
 // ── Props ──────────────────────────────────────────────────────────────────
 interface LeagueHubProps {
@@ -180,48 +180,33 @@ function LeagueHub({
             <ErrorBanner message={leagueOverviewError} onRetry={loadLeagueOverview} />
           </div>
         )}
-        {/* Sub-tab nav */}
-        <Card className="mb-6">
-          <div className="flex flex-wrap justify-center gap-2">
-            {LEAGUE_HUB_GROUPS.map((group) => {
-              const isActive = activeLeagueHubGroup.id === group.id;
-              return (
-                <button
-                  key={group.id}
-                  onClick={() => setLeagueHubTab(group.tabs[0].id)}
-                  className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
-                    isActive
-                      ? "bg-blue-600 text-white"
-                      : "bg-slate-800 text-slate-400 hover:text-white"
-                  }`}
-                >
-                  {group.label}
-                </button>
-              );
-            })}
-          </div>
+        {/* Sub-tabs: the one tab style (site revamp R2); a group with more than one screen
+            shows them in a second, smaller row. */}
+        <div className="mb-6">
+          <Tabs
+            label="League groups"
+            active={activeLeagueHubGroup.id}
+            onSelect={(id) => {
+              const group = LEAGUE_HUB_GROUPS.find((g) => g.id === id);
+              if (group) setLeagueHubTab(group.tabs[0].id);
+            }}
+            tabs={LEAGUE_HUB_GROUPS.map((group) => ({ id: group.id, label: group.label }))}
+          />
           {activeLeagueHubGroup.tabs.length > 1 && (
-            <div className="mt-3 flex flex-wrap justify-center gap-1.5">
-              {activeLeagueHubGroup.tabs.map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setLeagueHubTab(tab.id)}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold transition border ${
-                    leagueHubTab === tab.id
-                      ? "bg-blue-700/50 text-blue-200 border-blue-600"
-                      : "bg-slate-800 text-slate-500 border-transparent hover:text-slate-300"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            <Tabs
+              small
+              label={activeLeagueHubGroup.label}
+              active={leagueHubTab}
+              onSelect={setLeagueHubTab}
+              tabs={activeLeagueHubGroup.tabs}
+            />
           )}
-        </Card>
+        </div>
 
         {leagueHubTab === "OVERVIEW" && (
           <OverviewTab
             leagues={leagues}
+            updatedAt={leagueOverviewUpdatedAt}
             user={user}
             leagueMgmtData={leagueMgmtData}
             leagueOverviewData={leagueOverviewData}
@@ -291,6 +276,7 @@ function LeagueHub({
             loadingLeagueOverview={loadingLeagueOverview}
             leagueOverviewLoaded={leagueOverviewLoaded}
             loadLeagueOverview={loadLeagueOverview}
+            updatedAt={leagueOverviewUpdatedAt}
             onRefresh={refreshRosterOverview}
             refreshing={refreshingRosterOverview}
             loadRoster={loadRoster}

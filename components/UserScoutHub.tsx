@@ -1,4 +1,5 @@
 "use client";
+import Tabs from "./ui/Tabs";
 // ============================================================
 // UserScoutHub — read-only "User Scout" view
 // ============================================================
@@ -229,22 +230,7 @@ export default function UserScoutHub({
               >
                 <div className="space-y-4">
                   <div className="text-sm font-semibold text-slate-200">{spyLeagueBundle.league.name}</div>
-                  {/* Sub-tab nav */}
-                  <div className="flex flex-wrap gap-1.5">
-                    {SPY_TABS.map((t) => (
-                      <button
-                        key={t.id}
-                        onClick={() => setLeagueHubTab(t.id)}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-full border transition ${
-                          leagueHubTab === t.id
-                            ? "border-blue-500 text-blue-400 bg-blue-900/30"
-                            : "border-slate-700 text-slate-400 hover:text-slate-200"
-                        }`}
-                      >
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
+                  <Tabs label="League view" active={leagueHubTab} onSelect={setLeagueHubTab} tabs={SPY_TABS} />
 
                   {leagueHubTab === "ROSTERS" && (
                     <RostersTab
@@ -304,7 +290,7 @@ export default function UserScoutHub({
                 <button
                   onClick={runAllSpySims}
                   disabled={simRunning || !targetLeagues.length}
-                  className="text-[11px] font-semibold px-3 py-1 rounded-full border border-blue-600 text-blue-400 hover:bg-blue-900/40 transition disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                  className="text-[12px] font-semibold px-3 py-1 rounded-full border border-blue-600 text-blue-400 hover:bg-blue-900/40 transition disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                 >
                   {simRunning ? "Simulating…" : "Run All Sims"}
                 </button>
@@ -316,7 +302,7 @@ export default function UserScoutHub({
                         style={{ width: `${(simProgress.done / simProgress.total) * 100}%` }}
                       />
                     </div>
-                    <span className="text-[10px] text-slate-400 whitespace-nowrap">
+                    <span className="text-[12px] text-slate-400 whitespace-nowrap">
                       {simProgress.done === simProgress.total
                         ? `Done — ${simProgress.total} leagues updated`
                         : `${simProgress.done} / ${simProgress.total}`}
@@ -332,7 +318,7 @@ export default function UserScoutHub({
               ) : (
                 <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 overflow-x-auto">
                   <div className="min-w-[740px]">
-                    <div className={`${GRID} text-[10px] uppercase tracking-wide text-slate-500 mb-1 pb-2 border-b border-slate-800`}>
+                    <div className={`${GRID} text-[12px] uppercase tracking-wide text-slate-500 mb-1 pb-2 border-b border-slate-800`}>
                       <span>League</span>
                       <span>Direction</span>
                       <span className="text-center" title="Rank by lineup strength this season">Now</span>
@@ -355,10 +341,10 @@ export default function UserScoutHub({
                             {row.direction ? (
                               <>
                                 <DirectionBadge direction={row.direction} />
-                                <div className="mt-0.5 text-[10px] text-slate-500 truncate" title={row.direction.why.join("\n")}>{directionShort(row.direction)}</div>
+                                <div className="mt-0.5 text-[12px] text-slate-500 truncate" title={row.direction.why.join("\n")}>{directionShort(row.direction)}</div>
                               </>
                             ) : (
-                              <span className="text-[10px] text-slate-600">…</span>
+                              <span className="text-[12px] text-slate-600">…</span>
                             )}
                           </div>
                           {[0, 1, 2].map((k) => (
@@ -375,7 +361,7 @@ export default function UserScoutHub({
                               </div>
                             ) : (
                               <button
-                                className="text-[10px] text-blue-500 hover:text-blue-400 transition"
+                                className="text-[12px] text-blue-500 hover:text-blue-400 transition"
                                 onClick={() => selectSpyLeague(row.league)}
                               >
                                 view →

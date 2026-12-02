@@ -49,7 +49,7 @@ function InjuryTab({
                     aria-expanded={isExpanded}
                     className="min-w-0 flex-1 text-left px-3 py-2.5 flex items-center gap-3 hover:bg-slate-800/40 transition"
                   >
-                    <span className={`text-[10px] font-bold shrink-0 ${POS_COLOR[player.position] ?? "text-slate-400"}`}>
+                    <span className={`text-[12px] font-bold shrink-0 ${POS_COLOR[player.position] ?? "text-slate-400"}`}>
                       {player.position}
                     </span>
                     <div className="min-w-0 flex-1">
@@ -57,23 +57,23 @@ function InjuryTab({
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs text-slate-400">{player.team || "FA"}</span>
                         {startingLeagues.length > 0 && (
-                          <span className="text-[10px] text-emerald-500">
+                          <span className="text-[12px] text-emerald-500">
                             Starting in {startingLeagues.length} {startingLeagues.length === 1 ? "league" : "leagues"}
                           </span>
                         )}
                         {isWatchlisted && leagues.length === 0 && (
-                          <span className="text-[10px] text-amber-500">Watchlist only</span>
+                          <span className="text-[12px] text-amber-500">Watchlist only</span>
                         )}
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       {showBye && (
-                        <span className="text-[10px] font-semibold border border-purple-700 bg-purple-900/30 text-purple-300 px-2 py-0.5 rounded-lg">
+                        <span className="text-[12px] font-semibold border border-purple-700 bg-purple-900/30 text-purple-300 px-2 py-0.5 rounded-lg">
                           Bye Wk {byeWeek}
                         </span>
                       )}
                       {leagues.length > 0 && (
-                        <span className="text-[10px] font-semibold border border-slate-600 bg-slate-800/60 text-slate-300 px-2 py-0.5 rounded-lg whitespace-nowrap">
+                        <span className="text-[12px] font-semibold border border-slate-600 bg-slate-800/60 text-slate-300 px-2 py-0.5 rounded-lg whitespace-nowrap">
                           {startingLeagues.length > 0
                             ? `Starting ${startingLeagues.length}/${leagues.length}`
                             : `Owned ${leagues.length}`}
@@ -81,13 +81,13 @@ function InjuryTab({
                       )}
                       {irEligibleLeagues.length > 0 && (
                         <span
-                          className="text-[10px] font-semibold border border-red-800 bg-red-950/40 text-red-300 px-2 py-0.5 rounded-lg whitespace-nowrap"
+                          className="text-[12px] font-semibold border border-red-800 bg-red-950/40 text-red-300 px-2 py-0.5 rounded-lg whitespace-nowrap"
                           title="Leagues on IR / leagues where this player is currently IR-eligible (excludes taxi squads, leagues whose settings don't allow their current status on IR, leagues whose IR is already full, and every league once his game this week has kicked off — Sleeper locks him until the week turns over)"
                         >
                           IR {irLeagues.length}/{irEligibleLeagues.length}
                         </span>
                       )}
-                      <span className={`text-[10px] font-semibold border px-2 py-0.5 rounded-lg ${statusCls}`} title={statusTitle}>
+                      <span className={`text-[12px] font-semibold border px-2 py-0.5 rounded-lg ${statusCls}`} title={statusTitle}>
                         {statusLabel}
                       </span>
                       <span className={`inline-block transition-transform duration-150 text-slate-600 text-xs ${isExpanded ? "rotate-180" : ""}`}>▼</span>
@@ -98,7 +98,7 @@ function InjuryTab({
                       type="button"
                       onClick={() => onSeeTodoMoves?.(playerId)}
                       aria-label={`See moves for ${player.full_name} in To-Do`}
-                      className="shrink-0 border-l border-slate-800 px-2.5 text-[10px] font-semibold text-blue-400 hover:bg-slate-800/40 hover:text-blue-300 transition whitespace-nowrap"
+                      className="shrink-0 border-l border-slate-800 px-2.5 text-[12px] font-semibold text-blue-400 hover:bg-slate-800/40 hover:text-blue-300 transition whitespace-nowrap"
                     >
                       See moves
                     </button>
@@ -114,7 +114,7 @@ function InjuryTab({
                       <>
                         {startingLeagues.length > 0 && (
                           <div>
-                            <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-emerald-500 mb-1.5">
+                            <div className="text-[12px] font-semibold uppercase tracking-[0.18em] text-emerald-500 mb-1.5">
                               In starting lineup
                             </div>
                             <div className="flex flex-wrap gap-1.5">
@@ -134,7 +134,7 @@ function InjuryTab({
                         )}
                         {benchLeagues.length > 0 && (
                           <div>
-                            <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500 mb-1.5">
+                            <div className="text-[12px] font-semibold uppercase tracking-[0.18em] text-slate-500 mb-1.5">
                               On bench
                             </div>
                             <div className="flex flex-wrap gap-1.5">
@@ -154,7 +154,7 @@ function InjuryTab({
                         )}
                         {irLeagues.length > 0 && (
                           <div>
-                            <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-red-500 mb-1.5">
+                            <div className="text-[12px] font-semibold uppercase tracking-[0.18em] text-red-500 mb-1.5">
                               On IR
                             </div>
                             <div className="flex flex-wrap gap-1.5">

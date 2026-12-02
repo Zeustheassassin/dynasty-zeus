@@ -172,16 +172,16 @@ function RostersTab({
             <div className="mb-3 bg-slate-900 border border-slate-800 rounded-xl p-3">
               <div className="border-b border-slate-800 pb-2 mb-2 flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-[11px] uppercase tracking-wide text-slate-500">Roster Direction</div>
+                  <div className="text-[12px] uppercase tracking-wide text-slate-500">Roster Direction</div>
                   <div className="mt-0.5 text-xs text-slate-200">{dir.direction?.headline ?? dir.summary}</div>
                 </div>
                 {dir.direction ? (
                   <div className="flex shrink-0 flex-col items-end gap-0.5">
                     <DirectionBadge direction={dir.direction} />
-                    <span className="text-[11px] text-slate-400 whitespace-nowrap">{directionShort(dir.direction)}</span>
+                    <span className="text-[12px] text-slate-400 whitespace-nowrap">{directionShort(dir.direction)}</span>
                   </div>
                 ) : (
-                  <div className="text-[11px] text-slate-400 whitespace-nowrap">
+                  <div className="text-[12px] text-slate-400 whitespace-nowrap">
                     <span className="font-semibold text-emerald-400">{dir.bucket}</span>
                   </div>
                 )}
@@ -198,7 +198,7 @@ function RostersTab({
                   { label: "1sts", value: dir.firstRounders },
                 ].map((tile) => (
                   <div key={tile.label} className="text-xs">
-                    <div className="text-[10px] uppercase tracking-wide text-slate-500">{tile.label}</div>
+                    <div className="text-[12px] uppercase tracking-wide text-slate-500">{tile.label}</div>
                     <div className="text-slate-200 font-medium">{tile.value}</div>
                   </div>
                 ))}
@@ -213,12 +213,12 @@ function RostersTab({
             return (
               <div className="mb-3 bg-slate-900 border border-slate-800 rounded-xl p-3">
                 <div className="border-b border-slate-800 pb-2 mb-2">
-                  <div className="text-[11px] uppercase tracking-wide text-slate-500">Scoring Rules</div>
+                  <div className="text-[12px] uppercase tracking-wide text-slate-500">Scoring Rules</div>
                 </div>
                 <div className="space-y-2">
                   {sections.map(([section, items]) => (
                     <div key={section}>
-                      <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">{section}</div>
+                      <div className="text-[12px] uppercase tracking-wide text-slate-500 mb-1">{section}</div>
                       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-1.5">
                         {items.map((rule) => {
                           const rounded = roundScoringValue(rule.value);
@@ -249,7 +249,7 @@ function RostersTab({
                     <div className="text-xs text-slate-400">
                       {pos} Rank: <span className="font-semibold text-emerald-400">{rank ?? "—"}</span>
                     </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
+                    <div className="text-[12px] text-slate-500 mt-0.5">
                       Value: <span className="text-slate-200 font-medium">{totalValue.toLocaleString()}</span>
                       {avgAge != null && (
                         <> {" | "}Age: <span className="text-slate-200 font-medium">{avgAge.toFixed(1)}</span></>
@@ -258,7 +258,7 @@ function RostersTab({
                   </div>
                   <div className="space-y-0.5">
                     {list.length === 0 ? (
-                      <div className="text-[11px] text-slate-600 italic">No players</div>
+                      <div className="text-[12px] text-slate-600 italic">No players</div>
                     ) : (
                       list.map((p) => (
                         <div key={p.player_id} className="text-xs py-0.5">
@@ -267,13 +267,13 @@ function RostersTab({
                             <span className="text-emerald-400 font-medium whitespace-nowrap">{adjVal(p).toLocaleString()}</span>
                           </div>
                           <div className="mt-0.5 flex items-center justify-between gap-2">
-                            <span className="text-[10px] text-slate-500 flex flex-wrap items-center gap-1 min-w-0">
+                            <span className="text-[12px] text-slate-500 flex flex-wrap items-center gap-1 min-w-0">
                               {ROLE_LABEL[p.role] ?? ""}
                               <ContractChips sleeperId={p.player_id} compact />
                             </span>
                             <span className="flex shrink-0 items-center gap-1">
                               {dangerIds?.includes(p.player_id) && (
-                                <span title="On this league's Roster Crunch list: has to be cut or traded before next season" className="rounded border border-red-800 px-1 py-0.5 text-[9px] font-semibold text-red-300">Danger</span>
+                                <span title="On this league's Roster Crunch list: has to be cut or traded before next season" className="rounded border border-red-800 px-1 py-0.5 text-[12px] font-semibold text-red-300">Danger</span>
                               )}
                               {onSetPlayerStance && (
                                 <StancePicker
@@ -298,11 +298,11 @@ function RostersTab({
               </div>
               <div className="space-y-2">
                 {picksByYear.length === 0 ? (
-                  <div className="text-[11px] text-slate-600 italic">No picks</div>
+                  <div className="text-[12px] text-slate-600 italic">No picks</div>
                 ) : (
                   picksByYear.map(({ year, list }) => (
                     <div key={year}>
-                      <div className="text-[11px] uppercase tracking-wide text-slate-500 mb-1">{year}</div>
+                      <div className="text-[12px] uppercase tracking-wide text-slate-500 mb-1">{year}</div>
                       <div className="space-y-0.5">
                         {list.map((pick) => {
                           const ownerName = users[pick.roster_id] || users[pick.owner_id] || "Unknown";
@@ -314,7 +314,7 @@ function RostersTab({
                             <div key={assetId} className="text-xs py-0.5">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-slate-200 font-medium whitespace-nowrap">{label}</span>
-                                <span className="text-[10px] text-slate-500 truncate">via {ownerName}</span>
+                                <span className="text-[12px] text-slate-500 truncate">via {ownerName}</span>
                               </div>
                             </div>
                           );
@@ -331,12 +331,12 @@ function RostersTab({
               </div>
               <div className="space-y-0.5">
                 {sortedFreeAgents.length === 0 ? (
-                  <div className="text-[11px] text-slate-600 italic">None</div>
+                  <div className="text-[12px] text-slate-600 italic">None</div>
                 ) : (
                   sortedFreeAgents.map((p) => (
                     <div key={p.player_id} className="flex items-center justify-between gap-2 text-xs py-0.5">
                       <div className="flex-1 min-w-0 flex items-center gap-1">
-                        <span className="text-[10px] text-slate-500 uppercase">{p.position}</span>
+                        <span className="text-[12px] text-slate-500 uppercase">{p.position}</span>
                         <span className="truncate text-slate-200">{p.full_name}</span>
                         <ContractChips sleeperId={p.player_id} compact />
                       </div>

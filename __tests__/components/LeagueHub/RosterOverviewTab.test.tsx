@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import RosterOverviewTab from "@/components/LeagueHub/RosterOverviewTab";
 import { PlayersProvider } from "@/lib/PlayersContext";
+import { WithRefreshSpot, REFRESH_BUTTON } from "../../fixtures/withRefreshSpot";
 import type {
   LeagueOverviewEntry,
   SleeperLeague,
@@ -115,6 +116,7 @@ function renderTab(
   } = {}
 ) {
   return render(
+    <WithRefreshSpot>
     <PlayersProvider players={players}>
       <RosterOverviewTab
         leagues={[A, B, C, D, E]}
@@ -131,6 +133,7 @@ function renderTab(
         scheduleByTeam={props.scheduleByTeam ?? {}}
       />
     </PlayersProvider>
+    </WithRefreshSpot>
   );
 }
 
@@ -231,14 +234,16 @@ describe("RosterOverviewTab — Refresh", () => {
     const onRefresh = vi.fn(async () => {});
     const loadLeagueOverview = vi.fn(async () => {});
     renderTab(PLAYERS, { onRefresh, loadLeagueOverview });
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    // Site revamp R2: the refresh sits in the top bar.
+    fireEvent.click(screen.getByRole("button", { name: REFRESH_BUTTON }));
     expect(onRefresh).toHaveBeenCalledTimes(1);
     expect(loadLeagueOverview).not.toHaveBeenCalled();
   });
 
   it("is disabled and labelled while a refresh runs", () => {
     renderTab(PLAYERS, { refreshing: true });
-    const button = screen.getByRole("button", { name: "Refreshing…" }) as HTMLButtonElement;
+    const button = screen.getByRole("button", { name: REFRESH_BUTTON }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
+    expect(screen.getByText("Refreshing…")).toBeTruthy();
   });
 });

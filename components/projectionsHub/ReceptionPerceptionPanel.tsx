@@ -205,8 +205,8 @@ export default function ReceptionPerceptionPanel({ season, players, onOpenPlayer
                     <td className="px-3 py-1.5">
                       <button className="text-white hover:underline text-left disabled:no-underline" disabled={!r.sleeper_id}
                         onClick={() => { if (r.sleeper_id) onOpenPlayer(r.sleeper_id); }}>{r.player_name}</button>
-                      {r.partial && <span className="ml-1 text-[10px] text-amber-400" title="A partial season in the files (few charted snaps)">partial</span>}
-                      {Object.keys(r.copied ?? {}).length > 0 && <span className="ml-1 text-[10px] text-slate-500" title="Some of this season's tables repeat an earlier season of his exactly; those are left out of percentiles">copied tables</span>}
+                      {r.partial && <span className="ml-1 text-[12px] text-amber-400" title="A partial season in the files (few charted snaps)">partial</span>}
+                      {Object.keys(r.copied ?? {}).length > 0 && <span className="ml-1 text-[12px] text-slate-500" title="Some of this season's tables repeat an earlier season of his exactly; those are left out of percentiles">copied tables</span>}
                     </td>
                     <td className="px-2 py-1.5 text-sky-300 whitespace-nowrap">{rpRoleLabel(role)}</td>
                     <td className="text-right px-2 py-1.5 tabular-nums text-slate-400">{r.data.alignment?.snaps ?? "–"}</td>

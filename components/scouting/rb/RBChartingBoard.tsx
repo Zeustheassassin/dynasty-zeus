@@ -584,7 +584,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
         return (
           <div className="flex items-center gap-3">
             {hasStats && (
-              <div className="hidden md:flex items-center gap-3 text-[10px] whitespace-nowrap">
+              <div className="hidden md:flex items-center gap-3 text-[12px] whitespace-nowrap">
                 {RUN_TYPE_LABELS.map(({ key, label }) => {
                   const s = rs![key];
                   return (
@@ -600,7 +600,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                 })}
               </div>
             )}
-            <div className={`text-[10px] font-semibold whitespace-nowrap flex-shrink-0 ${srae == null ? "text-slate-600" : srae >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+            <div className={`text-[12px] font-semibold whitespace-nowrap flex-shrink-0 ${srae == null ? "text-slate-600" : srae >= 0 ? "text-emerald-400" : "text-red-400"}`}>
               SRAE {srae == null ? "—" : `${srae >= 0 ? "+" : ""}${srae.toFixed(1)}`}
             </div>
             <div className="text-xs text-green-400 flex-shrink-0">{gamePlayCounts[g.id] ?? 0}pl</div>
@@ -704,7 +704,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                       <StatRow label="Run Block"       s={stats.runTypes.runBlock} />
                     </tbody>
                   </table>
-                  <div className="mt-2 flex gap-4 text-[10px] text-slate-600">
+                  <div className="mt-2 flex gap-4 text-[12px] text-slate-600">
                     <span><span className="text-teal-600">LB</span> = Loaded Box</span>
                     <span><span className="text-orange-700">UB</span> = Unblocked Defender</span>
                     <span>Suc% = success / attempts</span>
@@ -853,7 +853,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                   <div className="text-xs text-green-500/80 font-medium uppercase tracking-wider">Run Play</div>
                   <div className="flex flex-wrap gap-2">
                     <div className="flex-1 min-w-[10rem]">
-                      <div className="text-[10px] text-slate-600 mb-1 font-medium uppercase tracking-wider">Man Gap</div>
+                      <div className="text-[12px] text-slate-600 mb-1 font-medium uppercase tracking-wider">Man Gap</div>
                       <div className="flex gap-2">
                         {(["outside_man_gap", "inside_man_gap"] as RBRunType[]).map((rt) => (
                           <button key={rt} onClick={() => pickRunType(rt)}
@@ -864,7 +864,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                       </div>
                     </div>
                     <div className="flex-1 min-w-[10rem]">
-                      <div className="text-[10px] text-slate-600 mb-1 font-medium uppercase tracking-wider">Zone</div>
+                      <div className="text-[12px] text-slate-600 mb-1 font-medium uppercase tracking-wider">Zone</div>
                       <div className="flex gap-2">
                         {(["outside_zone", "inside_zone"] as RBRunType[]).map((rt) => (
                           <button key={rt} onClick={() => pickRunType(rt)}
@@ -919,7 +919,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                   </div>
                   <RouteVariantPicker route={routeDetail} variant={variant} board="RB" accent="green" />
                   {!routeDetail && rbRouteType && (
-                    <div className="mt-2 text-[10px] text-slate-500">
+                    <div className="mt-2 text-[12px] text-slate-500">
                       Charted before the route tree as {ROUTE_TYPES.find((r) => r.key === rbRouteType)?.label}. Pick a route to replace it, or leave it.
                     </div>
                   )}
@@ -1107,7 +1107,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                                 <RouteVariantMark route={pl.route_detail} variant={pl.route_variant} />
                               </>
                             ) : pl.route_type && (
-                              <span className="text-blue-300 text-[10px]">
+                              <span className="text-blue-300 text-[12px]">
                                 {ROUTE_TYPES.find((r) => r.key === pl.route_type)?.short}
                               </span>
                             )}

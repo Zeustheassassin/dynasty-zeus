@@ -48,3 +48,8 @@ const SECTION_PATHS: Record<SectionId, string> = {
 export function SectionIcon({ section, ...p }: IconProps & { section: SectionId }) {
   return <Stroke {...p} d={SECTION_PATHS[section]} />;
 }
+
+/** The refresh arrow (R0 rules board, the one refresh spot). */
+export function RefreshIcon({ size = 16, className }: IconProps) {
+  return <Stroke size={size} className={className} width={2} d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />;
+}

@@ -30,7 +30,7 @@ function LiveStamp({ updatedAt, live }: LiveStampProps) {
   const ageSeconds = updatedAt == null ? null : Math.max(Math.floor((now - updatedAt) / 1000), 0);
 
   return (
-    <span className="inline-flex items-center gap-2 text-[11px] text-gray-500">
+    <span className="inline-flex items-center gap-2 text-[12px] text-gray-500">
       {live && (
         <span className="inline-flex items-center gap-1 text-green-400" title="A game is in progress — scores refresh automatically while this tab is open">
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-green-400" aria-hidden />

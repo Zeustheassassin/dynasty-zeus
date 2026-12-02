@@ -75,13 +75,13 @@ describe("Post-Draft → Surprise picks", () => {
     expect(within(sec).getByText(/Thin samples show once every play has loaded/)).toBeTruthy();
   });
 
-  it("reads the class's undrafted signings from the contracts table and adds them", async () => {
+  it("reads the class's undrafted signings from the contracts table on its own and adds them", async () => {
     QUERY.rows = [
       { otc_id: 1, player: "Tight Udfa", position: "TE", team: "Bills", is_active: true, contract_type: "UDFA", draft_year: 2027, draft_round: null },
       { otc_id: 2, player: "New Guy", position: "RB", team: "Rams", is_active: false, contract_type: "UDFA", draft_year: 2027, draft_round: null },
     ];
+    // Site revamp R2: no Load button; the signings are read when the class shows.
     const sec = renderTab();
-    fireEvent.click(within(sec).getByRole("button", { name: "Load UDFA signings" }));
     expect(await within(sec).findByRole("heading", { name: "Surprise picks (4)" })).toBeTruthy();
     expect(QUERY.calls).toEqual([
       "from nfl_contracts", "select otc_id,player,position,team,is_active,contract_type,draft_year,draft_round",
@@ -94,7 +94,6 @@ describe("Post-Draft → Surprise picks", () => {
     expect(off[1]).toContain("Rams · UDFA (released)");
     expect(off[1]).toContain("New Guy");
     expect(within(sec).getByRole("heading", { name: /^Drafted or signed, not on your 2027 board \(2\)$/ })).toBeTruthy();
-    expect(within(sec).getByRole("button", { name: "Reload UDFA signings" })).toBeTruthy();
   });
 
   it("says to load the draft first when nothing is stored", () => {
@@ -173,9 +172,7 @@ describe("Post-Draft → Surprise picks: both sides", () => {
   it("marks a player whose name matches a signing undrafted at that team", async () => {
     QUERY.rows = [{ otc_id: 9, player: "Signed Guy", position: "WR", team: "Bills", is_active: true, contract_type: "UDFA", draft_year: 2027, draft_round: null }];
     const sec = renderBoth();
-    fireEvent.click(within(sec).getByRole("button", { name: "Load UDFA signings" }));
-    await within(sec).findByRole("button", { name: "Reload UDFA signings" });
-    expect(items(sec, "On your 2027 board, not drafted")[1]).toContain("signed: Bills (UDFA)");
+    await vi.waitFor(() => expect(items(sec, "On your 2027 board, not drafted")[1]).toContain("signed: Bills (UDFA)"));
     fireEvent.click(within(sec).getByRole("button", { name: "Mark the rest undrafted (2)" }));
     await vi.waitFor(() => expect(applied).toHaveBeenCalledTimes(1));
     expect(applied).toHaveBeenCalledWith([

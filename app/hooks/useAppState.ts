@@ -3606,6 +3606,7 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     setTodoView,
     stepLeague: leagueStepper.step,
     peekLeagueStep: leagueStepper.peek,
+    baseRefresh: { onRefresh: () => { void refreshRosterOverview(); }, busy: refreshingRosterOverview || loadingLeagueOverview, updatedAt: leagueOverviewUpdatedAt },
   };
   const hubRouterProps = {
     mainTab,

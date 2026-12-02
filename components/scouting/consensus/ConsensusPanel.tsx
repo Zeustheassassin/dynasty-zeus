@@ -15,7 +15,7 @@ import {
 import { scoutingClassYear } from "../../../lib/scouting/chartNext";
 import { STATUS_CLASSES } from "../../../lib/uiTheme";
 
-const btn = "rounded border border-slate-700 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
+const btn = "rounded border border-slate-700 px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
 const go = "rounded bg-sky-700 px-3 py-1 text-xs font-semibold text-white hover:bg-sky-600 disabled:opacity-50";
 const signed = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
 
@@ -115,7 +115,7 @@ export default function ConsensusPanel({ prospects, years, defaultYear, dynasty,
 
   const table = (list: readonly ConsensusMatch[]) => (
     <div className="max-h-96 overflow-y-auto rounded border border-slate-800 bg-slate-950/60">
-      <table className="w-full border-collapse text-[11px]">
+      <table className="w-full border-collapse text-[12px]">
         <thead className="sticky top-0 bg-slate-900 text-slate-500">
           <tr>
             <th className="px-1.5 py-1 text-left font-medium"><span className="sr-only">Save</span></th>
@@ -150,8 +150,8 @@ export default function ConsensusPanel({ prospects, years, defaultYear, dynasty,
                 )}
                 <td className="px-1.5 py-0.5">
                   <span className={on ? "text-white" : ""}>{m.name}</span>
-                  {m.note && <span className={`ml-1.5 rounded border px-1 text-[10px] font-semibold ${STATUS_CLASSES.warning}`}>{m.note}</span>}
-                  {m.drafted && <span className="ml-1.5 text-[10px] text-slate-500">(round set: Dynasty+ keeps his pick)</span>}
+                  {m.note && <span className={`ml-1.5 rounded border px-1 text-[12px] font-semibold ${STATUS_CLASSES.warning}`}>{m.note}</span>}
+                  {m.drafted && <span className="ml-1.5 text-[12px] text-slate-500">(round set: Dynasty+ keeps his pick)</span>}
                 </td>
                 <td className="px-1.5 py-0.5 text-slate-400">{m.position}</td>
                 <td className="px-1.5 py-0.5 text-slate-400">{m.school || "—"}</td>
@@ -196,7 +196,7 @@ export default function ConsensusPanel({ prospects, years, defaultYear, dynasty,
           CSV
           <input type="file" accept=".csv,text/csv" aria-label="Consensus big board CSV"
             onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }}
-            className="text-[11px] text-slate-300 file:mr-2 file:rounded file:border-0 file:bg-slate-700 file:px-2 file:py-0.5 file:text-slate-200" />
+            className="text-[12px] text-slate-300 file:mr-2 file:rounded file:border-0 file:bg-slate-700 file:px-2 file:py-0.5 file:text-slate-200" />
         </label>
         {file && <span className="text-slate-500">{file.name}</span>}
       </div>

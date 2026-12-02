@@ -159,11 +159,11 @@ export function PlayerProfilePanel({
         <div className="p-5 space-y-5 flex-1">
           <div className="grid grid-cols-2 gap-3">
             <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
-              <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-1">Dynasty Value</p>
+              <p className="text-[12px] text-gray-500 uppercase tracking-wider mb-1">Dynasty Value</p>
               <p className="text-xl font-bold text-white">{dynVal > 0 ? dynVal.toLocaleString() : "—"}</p>
             </div>
             <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
-              <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-1">Redraft Value</p>
+              <p className="text-[12px] text-gray-500 uppercase tracking-wider mb-1">Redraft Value</p>
               <p className="text-xl font-bold text-white">{redVal > 0 ? redVal.toLocaleString() : "—"}</p>
             </div>
           </div>
@@ -188,7 +188,7 @@ export function PlayerProfilePanel({
           )}
 
           <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
-            <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-2">Status</p>
+            <p className="text-[12px] text-gray-500 uppercase tracking-wider mb-2">Status</p>
             <span className={`inline-block text-xs font-semibold px-2 py-0.5 rounded-full border ${injuryColor}`}>
               {injuryStatus || "Active"}
             </span>
@@ -201,7 +201,7 @@ export function PlayerProfilePanel({
 
           {depthGroup.length > 0 && (
             <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
-              <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-2">
+              <p className="text-[12px] text-gray-500 uppercase tracking-wider mb-2">
                 {p.team} {p.position} Depth Chart
               </p>
               <div className="divide-y divide-gray-800/40">
@@ -214,7 +214,7 @@ export function PlayerProfilePanel({
                       key={dp.player_id}
                       className={`flex items-center gap-2 px-1 py-1.5 ${isCurrent ? "bg-blue-950/40 rounded" : ""}`}
                     >
-                      <span className={`text-[10px] font-bold w-4 shrink-0 ${idx === 0 ? "text-white" : "text-gray-600"}`}>
+                      <span className={`text-[12px] font-bold w-4 shrink-0 ${idx === 0 ? "text-white" : "text-gray-600"}`}>
                         {idx + 1}
                       </span>
                       <div className="flex-1 min-w-0 flex items-center gap-1 flex-wrap">
@@ -225,15 +225,15 @@ export function PlayerProfilePanel({
                         </span>
                         {injuryBadge(dp.injury_status)}
                         {injuryRiskBadge(dp.age, dp.position, dp.injury_status)}
-                        {idx === 0 && <span className="text-[9px] font-bold px-1 rounded bg-gray-700 text-gray-200 shrink-0">Starter</span>}
+                        {idx === 0 && <span className="text-[12px] font-bold px-1 rounded bg-gray-700 text-gray-200 shrink-0">Starter</span>}
                         <ContractChips sleeperId={dp.player_id} />
-                        {isOwned && <span className="text-[9px] font-bold text-blue-400 shrink-0" title="On a roster you own">●</span>}
+                        {isOwned && <span className="text-[12px] font-bold text-blue-400 shrink-0" title="On a roster you own">●</span>}
                       </div>
-                      <span className={`text-[10px] shrink-0 ${ageColor(dp.age ?? undefined, dp.position)}`}>
+                      <span className={`text-[12px] shrink-0 ${ageColor(dp.age ?? undefined, dp.position)}`}>
                         {dp.age ?? "—"}
                       </span>
                       {val > 0 && (
-                        <span className="text-[10px] font-mono text-gray-400 shrink-0 w-12 text-right">
+                        <span className="text-[12px] font-mono text-gray-400 shrink-0 w-12 text-right">
                           {val.toLocaleString()}
                         </span>
                       )}
@@ -246,7 +246,7 @@ export function PlayerProfilePanel({
 
           {ownersInSelectedLeague.length > 0 && (
             <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
-              <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-2">
+              <p className="text-[12px] text-gray-500 uppercase tracking-wider mb-2">
                 Owned in {selectedLeague?.name || "Selected League"}
               </p>
               {ownersInSelectedLeague.map((name) => (
@@ -257,7 +257,7 @@ export function PlayerProfilePanel({
 
           {crossLeagueOwners.length > 0 && (
             <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
-              <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-2">Cross-League Ownership</p>
+              <p className="text-[12px] text-gray-500 uppercase tracking-wider mb-2">Cross-League Ownership</p>
               <div className="space-y-1">
                 {crossLeagueOwners.map((entry) => (
                   <div key={`${entry.owner}-${entry.leagueName}`} className="flex items-baseline justify-between text-xs">
@@ -271,13 +271,13 @@ export function PlayerProfilePanel({
 
           {ownersInSelectedLeague.length === 0 && crossLeagueOwners.length === 0 && (
             <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
-              <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-1">Ownership</p>
+              <p className="text-[12px] text-gray-500 uppercase tracking-wider mb-1">Ownership</p>
               <p className="text-xs text-gray-600">Not on any loaded roster.</p>
             </div>
           )}
 
           <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
-            <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-2">Your Notes</p>
+            <p className="text-[12px] text-gray-500 uppercase tracking-wider mb-2">Your Notes</p>
             <textarea
               value={noteVal}
               onChange={(e) => savePlayerNote(playerProfileId, e.target.value)}

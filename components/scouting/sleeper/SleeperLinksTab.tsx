@@ -25,8 +25,8 @@ const STATE_BADGE: Record<LinkState, { label: string; cls: string; hint: string 
 };
 
 const ATTENTION = new Set<LinkState>(["broken", "pick", "maybe"]);
-const btn = "rounded border border-slate-700 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
-const pickBtn = "rounded bg-blue-600/80 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-blue-500 disabled:opacity-40";
+const btn = "rounded border border-slate-700 px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
+const pickBtn = "rounded bg-blue-600/80 px-2 py-0.5 text-[12px] font-semibold text-white hover:bg-blue-500 disabled:opacity-40";
 
 function ago(iso: string, now: number): string {
   const m = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
@@ -148,7 +148,7 @@ export default function SleeperLinksTab({ s, defaultYear }: Props) {
           <div className="flex flex-wrap items-center gap-2">
             {(["attention", "all"] as const).map((f) => (
               <button key={f} onClick={() => setFilter(f)}
-                className={`rounded px-2 py-0.5 text-[11px] font-semibold ${filter === f ? "bg-blue-600/80 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}>
+                className={`rounded px-2 py-0.5 text-[12px] font-semibold ${filter === f ? "bg-blue-600/80 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}>
                 {f === "attention" ? "Needs a look" : "All"}
               </button>
             ))}
@@ -181,7 +181,7 @@ export default function SleeperLinksTab({ s, defaultYear }: Props) {
                     <span className="font-semibold text-slate-100">{p.name}</span>
                     <span className={POS_COLOR[p.position] ?? "text-slate-400"}>{p.position}</span>
                     <span className="text-slate-500">{p.school}</span>
-                    <span title={badge.hint} className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${r.state === "linked" && r.by === "user" ? BLUE : badge.cls}`}>
+                    <span title={badge.hint} className={`rounded border px-1.5 py-0.5 text-[12px] font-semibold ${r.state === "linked" && r.by === "user" ? BLUE : badge.cls}`}>
                       {r.state === "linked" && r.by === "user" ? "Yours" : badge.label}
                     </span>
                     <span className="ml-auto flex gap-1.5">

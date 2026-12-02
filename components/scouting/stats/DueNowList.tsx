@@ -38,7 +38,7 @@ const STATE_STYLE: Record<DueState, string> = {
   done: "border-slate-800 bg-slate-900/30",
 };
 
-const btn = "rounded px-2 py-0.5 text-[11px] font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed";
+const btn = "rounded px-2 py-0.5 text-[12px] font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed";
 
 function doneText(i: DueItem): string {
   if (!i.done) return "";
@@ -107,8 +107,8 @@ export default function DueNowList({ items, dataReady, marksState, onMark, onUnm
       <li key={id} className={`rounded border px-3 py-2 ${STATE_STYLE[i.state]}`}>
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <span className="font-semibold text-slate-100">{i.title}</span>
-          <span className={`text-[11px] ${i.state === "due" ? "text-amber-300" : "text-slate-400"}`}>{i.when}</span>
-          {i.state === "done" && <span className="text-[11px] text-emerald-400">{doneText(i)}</span>}
+          <span className={`text-[12px] ${i.state === "due" ? "text-amber-300" : "text-slate-400"}`}>{i.when}</span>
+          {i.state === "done" && <span className="text-[12px] text-emerald-400">{doneText(i)}</span>}
           <span className="ml-auto flex flex-wrap gap-1.5">{actions(i)}</span>
         </div>
         <p className="mt-0.5 text-slate-400">{i.detail}</p>

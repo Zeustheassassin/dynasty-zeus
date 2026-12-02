@@ -71,7 +71,7 @@ export default function PlayerPage({ season, sleeperId, directory, scoring, scor
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <button onClick={onBack} className="text-xs text-blue-400 hover:text-blue-300">← Back to players</button>
-        {pos && <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${POS_BADGE[pos] ?? ""}`}>{pos}</span>}
+        {pos && <span className={`text-[12px] font-bold px-1.5 py-0.5 rounded ${POS_BADGE[pos] ?? ""}`}>{pos}</span>}
         <h3 className="text-base font-semibold text-white">{name}</h3>
         <span className="text-xs text-slate-400">{current?.team ?? directory.team ?? "FA"}</span>
         <button onClick={() => onOpenProfile(sleeperId)} className="text-xs text-slate-400 hover:text-white underline">Sleeper profile</button>
@@ -137,7 +137,7 @@ export default function PlayerPage({ season, sleeperId, directory, scoring, scor
                         <td className="px-3 py-1.5 text-slate-300">{r.week}{r.team ? <span className="text-slate-600 text-xs"> {r.team}</span> : null}</td>
                         <td className="text-right px-2 py-1.5 tabular-nums text-white font-semibold">{r.played ? fmt(r.points.actual) : <span className="text-slate-500 font-normal text-xs">didn&apos;t play</span>}</td>
                         <td className={`text-right px-2 py-1.5 tabular-nums ${closer === "model" ? "text-sky-300 font-semibold" : "text-sky-300/80"}`}>
-                          {fmt(r.model)}{r.model != null && !r.live ? <span className="text-slate-500 text-[10px]"> r</span> : null}
+                          {fmt(r.model)}{r.model != null && !r.live ? <span className="text-slate-500 text-[12px]"> r</span> : null}
                         </td>
                         {showYours && <td className="text-right px-2 py-1.5 tabular-nums text-violet-300">{r.points.model_calls != null && r.points.model_calls !== r.points.model ? fmt(r.points.model_calls) : ""}</td>}
                         <td className={`text-right px-2 py-1.5 tabular-nums ${closer === "consensus" ? "text-slate-100 font-semibold" : "text-slate-400"}`}>{fmt(r.points.blend)}</td>
@@ -202,7 +202,7 @@ export default function PlayerPage({ season, sleeperId, directory, scoring, scor
               </tbody>
             </table>
           </div>
-          <p className="text-[11px] text-slate-500">
+          <p className="text-[12px] text-slate-500">
             The model&apos;s row = his share of what it gives the players it lists for his team this week (× his chance to play); the reasons above say how it got there.
             Routes come from PFF once it has read the game.
           </p>

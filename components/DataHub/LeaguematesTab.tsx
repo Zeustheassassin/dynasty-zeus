@@ -73,7 +73,7 @@ function LeaguematesTab({
       className={`flex items-center gap-1 whitespace-nowrap ${leagueMateSort === col ? "text-blue-400" : "text-slate-500 hover:text-slate-300"}`}
     >
       {label}
-      <span className="text-[10px]">{leagueMateSort === col ? "▼" : "↕"}</span>
+      <span className="text-[12px]">{leagueMateSort === col ? "▼" : "↕"}</span>
     </button>
   );
 
@@ -149,7 +149,7 @@ function LeaguematesTab({
                           }}
                         >
                           <td className="py-2 px-3 text-white font-medium flex items-center gap-1">
-                            <span className="text-slate-500 text-[10px] mr-1">{isExpanded ? "▼" : "▶"}</span>
+                            <span className="text-slate-500 text-[12px] mr-1">{isExpanded ? "▼" : "▶"}</span>
                             {owner.displayName}
                           </td>
                           <td className="py-2 px-3 text-center text-slate-300">{owner.totalLeagues}</td>
@@ -165,7 +165,7 @@ function LeaguematesTab({
                                 <p className="text-xs text-blue-400 py-2">Loading exposure…</p>
                               ) : ownerExposure !== null && ownerExposure.players.length > 0 ? (
                                 <div>
-                                  <p className="text-[10px] text-slate-500 uppercase tracking-wider mb-2">
+                                  <p className="text-[12px] text-slate-500 uppercase tracking-wider mb-2">
                                     Top Owned Players · {ownerExposure.leagueCount} league{ownerExposure.leagueCount !== 1 ? "s" : ""}
                                   </p>
                                   <div className="grid grid-cols-2 md:grid-cols-3 gap-1.5">
@@ -174,9 +174,9 @@ function LeaguematesTab({
                                       if (!p) return null;
                                       return (
                                         <div key={entry.playerId} className="flex items-center gap-1.5 rounded-lg bg-slate-800/60 px-2 py-1">
-                                          <span className={`text-[9px] font-bold shrink-0 ${POS_COLOR[p.position] ?? "text-slate-400"}`}>{p.position}</span>
+                                          <span className={`text-[12px] font-bold shrink-0 ${POS_COLOR[p.position] ?? "text-slate-400"}`}>{p.position}</span>
                                           <span className="text-xs text-white truncate flex-1">{p.full_name}</span>
-                                          <span className="text-[10px] text-blue-400 font-mono shrink-0">{entry.percent}%</span>
+                                          <span className="text-[12px] text-blue-400 font-mono shrink-0">{entry.percent}%</span>
                                         </div>
                                       );
                                     })}

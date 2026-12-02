@@ -69,7 +69,7 @@ export default function MyPicksTab({
           {myPicksList.length} unique players · {filteredDrafts.length} total draft{filteredDrafts.length !== 1 ? "s" : ""} {selectedHistoryYear === "ALL" ? "across all years" : `in ${selectedHistoryYear}`}
         </div>
       </div>
-      <div className="px-4 py-2 border-b border-slate-800/60 grid grid-cols-[3rem_1fr_4.5rem_5rem_6rem] gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+      <div className="px-4 py-2 border-b border-slate-800/60 grid grid-cols-[3rem_1fr_4.5rem_5rem_6rem] gap-2 text-[12px] font-bold uppercase tracking-wider text-slate-500">
         <span>Pos</span>
         <span>Player</span>
         <button onClick={() => toggleSort("times")} className="text-left hover:text-white transition">Times{arrow("times")}</button>
@@ -81,7 +81,7 @@ export default function MyPicksTab({
           const value = fcValue(p.player_id);
           return (
             <div key={p.player_id} className="grid grid-cols-[3rem_1fr_4.5rem_5rem_6rem] gap-2 items-center px-4 py-1.5">
-              <span className={`text-[10px] font-bold ${posColor[p.position] || "text-slate-400"}`}>{p.position}</span>
+              <span className={`text-[12px] font-bold ${posColor[p.position] || "text-slate-400"}`}>{p.position}</span>
               <span className="text-sm font-medium text-white truncate">{p.name}</span>
               <span className="text-sm font-semibold text-blue-400">{p.timesDrafted}×</span>
               <span className="text-xs text-white">{toPickSlot(p.avgPickNo)}</span>

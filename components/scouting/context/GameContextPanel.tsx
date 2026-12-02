@@ -43,7 +43,7 @@ function unitsCell(c: GameContext | undefined, position: string) {
   return <span className={thin ? "text-slate-600" : "text-slate-300"} title={title}>{parts.join(" · ")}</span>;
 }
 
-const btn = "rounded border border-slate-700 px-1.5 py-0.5 text-[11px] text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
+const btn = "rounded border border-slate-700 px-1.5 py-0.5 text-[12px] text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
 
 function defenseCell(c: GameContext | undefined) {
   if (!c) return <span className="text-slate-600">—</span>;
@@ -134,7 +134,7 @@ export default function GameContextPanel({ position, games, log }: {
           onClick={() => void log.refresh()}
           disabled={log.refreshing}
           title="Fill in or refresh this player's opponent defense, weather and supporting cast"
-          className="rounded border border-slate-700 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40"
+          className="rounded border border-slate-700 px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40"
         >
           {log.refreshing ? "Refreshing…" : "Refresh context"}
         </button>

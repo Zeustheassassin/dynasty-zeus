@@ -35,7 +35,7 @@ function MySharesTab({ shares, totalLeagues }: MySharesTabProps) {
     <div className="max-w-5xl mx-auto px-4">
       <Card>
         <div className="mb-4">
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">My Shares</div>
+          <div className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">My Shares</div>
           <div className="mt-1 text-xs text-slate-400">
             All players you own across every connected league, grouped by position.
             Each row shows how many of your {totalLeagues} leagues you own them in, then that share as a %.
@@ -48,7 +48,7 @@ function MySharesTab({ shares, totalLeagues }: MySharesTabProps) {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {POSITIONS.map((pos) => (
               <div key={pos}>
-                <div className={`text-[11px] font-bold uppercase tracking-wide mb-1.5 ${POS_COLOR[pos]}`}>
+                <div className={`text-[12px] font-bold uppercase tracking-wide mb-1.5 ${POS_COLOR[pos]}`}>
                   {pos}
                   <span className="ml-1.5 text-slate-500 font-normal">({grouped[pos].length})</span>
                 </div>
@@ -64,7 +64,7 @@ function MySharesTab({ shares, totalLeagues }: MySharesTabProps) {
                         <span className="text-slate-200 truncate pr-2">{p.name}</span>
                         <span className="font-mono shrink-0 flex items-baseline gap-1.5">
                           <span className="text-slate-300">{p.count}</span>
-                          <span className="text-slate-500 text-[10px]">
+                          <span className="text-slate-500 text-[12px]">
                             {totalLeagues > 0 ? Math.round((p.count / totalLeagues) * 100) : 0}%
                           </span>
                         </span>

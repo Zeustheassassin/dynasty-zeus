@@ -27,7 +27,7 @@ export default function ValueMoversPanel({ historicalSnapshot, onViewAll }: Valu
   return (
     <Card padding="lg" elevated>
       <div className="flex items-center justify-between">
-        <div className="text-[11px] font-semibold uppercase tracking-[0.24em] text-slate-500">Value Movers</div>
+        <div className="text-[12px] font-semibold uppercase tracking-[0.24em] text-slate-500">Value Movers</div>
         <Button variant="link" size="none" className="text-xs" onClick={onViewAll}>
           View all →
         </Button>
@@ -38,7 +38,7 @@ export default function ValueMoversPanel({ historicalSnapshot, onViewAll }: Valu
       ) : (
         <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <div className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-400">Gaining</div>
+            <div className="mb-1.5 text-[12px] font-bold uppercase tracking-[0.2em] text-emerald-400">Gaining</div>
             <div className="space-y-1.5">
               {gainers.slice(0, TOP_N).map((row) => (
                 <div key={row.playerId} className="flex items-center justify-between gap-2 text-sm">
@@ -50,7 +50,7 @@ export default function ValueMoversPanel({ historicalSnapshot, onViewAll }: Valu
             </div>
           </div>
           <div>
-            <div className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-red-400">Falling</div>
+            <div className="mb-1.5 text-[12px] font-bold uppercase tracking-[0.2em] text-red-400">Falling</div>
             <div className="space-y-1.5">
               {fallers.slice(0, TOP_N).map((row) => (
                 <div key={row.playerId} className="flex items-center justify-between gap-2 text-sm">

@@ -433,7 +433,7 @@ export default function StatsTableShell({
                       ].join(" ")}
                     >
                       {display}
-                      {label && <span className="ml-0.5 text-blue-400/40 text-[10px]">Σ</span>}
+                      {label && <span className="ml-0.5 text-blue-400/40 text-[12px]">Σ</span>}
                     </td>
                   );
                 })}

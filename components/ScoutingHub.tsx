@@ -1,4 +1,5 @@
 "use client";
+import Tabs from "./ui/Tabs";
 import { Fragment, useState, useEffect, useMemo, useCallback, useRef } from "react";
 import dynamic from "next/dynamic";
 import { supabase } from "../lib/supabaseclient";
@@ -1130,7 +1131,7 @@ export default function ScoutingHub() {
                   Wider than a phone: it scrolls sideways there (as the tab bar
                   does) instead of widening the page. */}
               {headerBreakdown.length > 0 && (<>
-                <div className="mt-1.5 mb-1 flex flex-wrap justify-center gap-x-1.5 text-[11px] font-medium">
+                <div className="mt-1.5 mb-1 flex flex-wrap justify-center gap-x-1.5 text-[12px] font-medium">
                   {HEADER_KEY.map((k, i) => (
                     <span key={k.label} title={k.hint}>
                       {i > 0 && <span className="text-slate-600 mr-1.5">·</span>}
@@ -1178,51 +1179,23 @@ export default function ScoutingHub() {
             </div>
           </div>
 
-          {/* Main tab bar. The tabs are wider than a phone: the bar scrolls
-              sideways there and centres only when it fits. (justify-center on an
-              overflowing flex row pushed "Prospects" off the left edge, out of
-              reach, and widened the whole page on the right.) */}
-          <div className="mt-4 border-b border-slate-800 -mb-px overflow-x-auto">
-            <div className="flex gap-1 w-max mx-auto">
-              {hubTabs.map((t) => (
-                <button
-                  key={t.key}
-                  onClick={() => setTab(t.key)}
-                  className={`px-5 py-2 text-sm font-medium border-b-2 transition whitespace-nowrap ${
-                    tab === t.key
-                      ? "border-blue-500 text-blue-400"
-                      : "border-transparent text-slate-400 hover:text-white"
-                  }`}
-                >
-                  {t.label}
-                  {t.key === "analysis" && dueCount > 0 && (
-                    <span
-                      className="ml-1.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300"
-                      title={`${dueCount} ${dueCount === 1 ? "check is" : "checks are"} due (Analysis → Grading checks → Due now)`}
-                    >
-                      {dueCount}
-                    </span>
-                  )}
-                  {t.key === "sleeper_links" && sleeperToPick > 0 && (
-                    <span
-                      className="ml-1.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300"
-                      title={`${sleeperToPick} ${sleeperToPick === 1 ? "prospect" : "prospects"} to link by hand (Sleeper lists someone like him, not for sure)`}
-                    >
-                      {sleeperToPick}
-                    </span>
-                  )}
-                  {t.key === "unwatched" && unwatchedCount > 0 && (
-                    <span
-                      className="ml-1.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300"
-                      title={`${unwatchedCount} logged ${unwatchedCount === 1 ? "game has" : "games have"} no charted plays`}
-                    >
-                      {unwatchedCount}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-          </div>
+          {/* Main tabs: the one tab style (site revamp R2); scrolls sideways on a phone. */}
+          <Tabs
+            label="Scouting"
+            className="mt-4 -mb-px"
+            active={tab}
+            onSelect={setTab}
+            tabs={hubTabs.map((t) => ({
+              id: t.key,
+              label: t.label,
+              count: t.key === "analysis" ? dueCount : t.key === "sleeper_links" ? sleeperToPick : t.key === "unwatched" ? unwatchedCount : undefined,
+              countNote:
+                t.key === "analysis" ? `${dueCount} ${dueCount === 1 ? "check is" : "checks are"} due (Analysis → Grading checks → Due now)`
+                : t.key === "sleeper_links" ? `${sleeperToPick} ${sleeperToPick === 1 ? "prospect" : "prospects"} to link by hand (Sleeper lists someone like him, not for sure)`
+                : t.key === "unwatched" ? `${unwatchedCount} logged ${unwatchedCount === 1 ? "game has" : "games have"} no charted plays`
+                : undefined,
+            }))}
+          />
         </div>
       </div>
 
@@ -1231,22 +1204,14 @@ export default function ScoutingHub() {
         {tab === "prospects" && (
           <>
             {/* Position sub-tabs */}
-            <div className="flex gap-1 mb-5 border-b border-slate-800">
-              {positionTabs.map((pos) => (
-                <button
-                  key={pos}
-                  onClick={() => setPositionTab(pos)}
-                  className={`px-5 py-2 text-sm font-medium border-b-2 transition whitespace-nowrap ${
-                    positionTab === pos
-                      ? "border-blue-500 text-blue-400"
-                      : "border-transparent text-slate-400 hover:text-white"
-                  }`}
-                >
-                  <span className="hidden sm:inline">{POSITION_LABELS[pos]}</span>
-                  <span className="sm:hidden">{pos}</span>
-                </button>
-              ))}
-            </div>
+            <Tabs
+              small
+              label="Positions"
+              className="mb-5"
+              active={positionTab}
+              onSelect={setPositionTab}
+              tabs={positionTabs.map((pos) => ({ id: pos, label: POSITION_LABELS[pos], short: pos }))}
+            />
 
             {positionTab === "WR" && <WRHub {...hubProps} wrModel={wrModel} />}
             {positionTab === "RB" && <RBHub {...hubProps} />}

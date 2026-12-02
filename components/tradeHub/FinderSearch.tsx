@@ -34,7 +34,7 @@ export function FinderSearchInput({
             >
               <div className="flex items-center gap-2">
                 <span className="text-sm text-white">{p.full_name}</span>
-                <span className="text-[10px] text-slate-500 uppercase">{p.position}</span>
+                <span className="text-[12px] text-slate-500 uppercase">{p.position}</span>
               </div>
               <span className="text-xs text-slate-400 font-mono">{p.value.toLocaleString()}</span>
             </button>

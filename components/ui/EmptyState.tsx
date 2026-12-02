@@ -9,7 +9,7 @@ interface EmptyStateProps {
  *  hand-written "No ... found" blocks scattered across hub tabs. */
 export default function EmptyState({ children, className = "" }: EmptyStateProps) {
   return (
-    <div className={`rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-6 text-sm text-slate-400 ${className}`}>
+    <div className={`rounded-[14px] border border-dashed border-line-strong p-6 text-sm text-ink-3 ${className}`}>
       {children}
     </div>
   );

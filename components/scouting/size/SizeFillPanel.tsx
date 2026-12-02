@@ -10,7 +10,7 @@ import type { SizeSource } from "../../../lib/types";
 import { STATUS_CLASSES } from "../../../lib/uiTheme";
 import type { SizeFillSummary, UseSizeFillReturn } from "./useSizeFill";
 
-const btn = "rounded border border-slate-700 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
+const btn = "rounded border border-slate-700 px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
 const go = "rounded bg-violet-700 px-3 py-1 text-xs font-semibold text-white hover:bg-violet-600 disabled:opacity-50";
 
 /** Today as YYYY-MM-DD, in the user's own time zone. */
@@ -32,9 +32,9 @@ function ChangeRow({ c, on, onToggle }: { c: SizeChange; on: boolean; onToggle: 
           <span className="text-slate-500" aria-hidden="true"> → </span>
           <span className="sr-only"> to </span>
           <span className="text-white">{c.to}</span>
-          <span className={`ml-1.5 rounded border px-1 text-[10px] font-semibold ${STATUS_CLASSES.good}`}>{info?.label ?? c.source}</span>
+          <span className={`ml-1.5 rounded border px-1 text-[12px] font-semibold ${STATUS_CLASSES.good}`}>{info?.label ?? c.source}</span>
           {c.note && (
-            <span className={`ml-1.5 rounded border px-1 text-[10px] font-semibold ${STATUS_CLASSES.warning}`} title="Check before saving">
+            <span className={`ml-1.5 rounded border px-1 text-[12px] font-semibold ${STATUS_CLASSES.warning}`} title="Check before saving">
               {c.note}
             </span>
           )}
@@ -49,7 +49,7 @@ function Lines({ label, lines }: { label: string; lines: readonly string[] }) {
   return (
     <details>
       <summary className="cursor-pointer text-slate-300">{label} ({lines.length})</summary>
-      <ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto pl-3 font-mono text-[11px]">
+      <ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto pl-3 font-mono text-[12px]">
         {lines.map((l, i) => <li key={i}>{l}</li>)}
       </ul>
     </details>
@@ -154,7 +154,7 @@ export default function SizeFillPanel({ fill, pool, classes }: {
             </div>
             <textarea value={text} onChange={(e) => setText(e.target.value)} rows={5} aria-label="Pasted measurements"
               placeholder={"One player per line: name, height, weight (any order, extra columns are fine)\nJordan Doe  RB  Florida  6003  228\nC.J. Roe, WR, Georgia, 5'11 1/4\", 197 lbs"}
-              className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-white placeholder-slate-600 focus:border-violet-500 focus:outline-none" />
+              className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[12px] text-white placeholder-slate-600 focus:border-violet-500 focus:outline-none" />
             <p className="text-slate-500">Heights as 6003, 6&apos;0 3/8&quot;, 6-0 3/8 or 72.375; matched by name across every position in the {classes} class{classes.includes("–") ? "es" : ""}.</p>
             <button onClick={() => fill.readPaste(pool, text, source, measuredOn)} disabled={!text.trim() || !measuredOn || pool.length === 0} className={go}>
               Read the list

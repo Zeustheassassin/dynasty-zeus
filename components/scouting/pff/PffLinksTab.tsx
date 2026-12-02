@@ -41,13 +41,13 @@ const ATTENTION_GAME = new Set(["", "review", "not_charted", "no_match"]);
 
 function StatusBadge({ badge }: { badge: Badge }) {
   return (
-    <span title={badge.hint} className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-semibold ${badge.cls}`}>
+    <span title={badge.hint} className={`shrink-0 rounded border px-1.5 py-0.5 text-[12px] font-semibold ${badge.cls}`}>
       {badge.label}
     </span>
   );
 }
 
-const btn = "rounded border border-slate-700 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
+const btn = "rounded border border-slate-700 px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
 
 /** `onStatsChanged`: reload the hub's PFF columns after an import. */
 export default function PffLinksTab({ onStatsChanged }: { onStatsChanged?: () => void }) {
@@ -223,7 +223,7 @@ export default function PffLinksTab({ onStatsChanged }: { onStatsChanged?: () =>
             <button onClick={ctx.cancel} className={btn}>Stop</button>
           </>
         )}
-        {ctx.cfdRemaining != null && <span className="text-[11px] text-slate-500" title="CollegeFootballData's free tier is ~1,000 calls a month, shared with the Recruits tab">CFD calls left this month: {ctx.cfdRemaining}</span>}
+        {ctx.cfdRemaining != null && <span className="text-[12px] text-slate-500" title="CollegeFootballData's free tier is ~1,000 calls a month, shared with the Recruits tab">CFD calls left this month: {ctx.cfdRemaining}</span>}
         {running && (
           <>
             <span className="text-xs text-slate-300" aria-live="polite">
@@ -252,7 +252,7 @@ export default function PffLinksTab({ onStatsChanged }: { onStatsChanged?: () =>
             key={f}
             onClick={() => setFilter(f)}
             aria-pressed={filter === f}
-            className={`rounded border px-2.5 py-1 text-[11px] font-bold transition ${filter === f ? "border-blue-500 bg-blue-500/20 text-blue-300" : "border-slate-700 text-slate-400 hover:text-white"}`}
+            className={`rounded border px-2.5 py-1 text-[12px] font-bold transition ${filter === f ? "border-blue-500 bg-blue-500/20 text-blue-300" : "border-slate-700 text-slate-400 hover:text-white"}`}
           >
             {f === "attention" ? "Needs a look" : "All"}
           </button>
@@ -327,7 +327,7 @@ function ProspectRow({ p, games, open, onToggle, disabled, links }: {
         </button>
         <div className="flex flex-wrap items-center gap-1.5">
           <StatusBadge badge={PLAYER_BADGE[status] ?? PLAYER_BADGE[""]} />
-          {flagged > 0 && <span className="text-[11px] text-amber-300">{flagged} game{flagged === 1 ? "" : "s"} to check</span>}
+          {flagged > 0 && <span className="text-[12px] text-amber-300">{flagged} game{flagged === 1 ? "" : "s"} to check</span>}
           {linked && totals && totals.linked > 0 && <StatsBadge t={totals} />}
           {linked && totals && totals.linked > 0 && (
             <button disabled={disabled || links.statsError != null} onClick={() => links.runImport([p.id])} className={btn} title="Re-read his charted games from PFF">
@@ -376,7 +376,7 @@ function StatsBadge({ t }: { t: PffTotals }) {
     ? "A game link changed since the import: grades and splits are blank until a refresh"
     : `PFF stats imported for ${t.games} of his ${t.linked} linked charted games`;
   return (
-    <span title={hint} className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-semibold ${cls}`}>
+    <span title={hint} className={`shrink-0 rounded border px-1.5 py-0.5 text-[12px] font-semibold ${cls}`}>
       Stats {t.games}/{t.linked}{stale ? " · out of date" : ""}
     </span>
   );

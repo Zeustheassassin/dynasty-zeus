@@ -68,10 +68,10 @@ export function DraftScoutModal({ draftScoutUserId, users, loadingDraftScout, dr
                 )}
 
                 <div className="mb-3">
-                  <div className="text-[10px] text-gray-500 uppercase tracking-wide mb-1.5">Overall Position Mix</div>
+                  <div className="text-[12px] text-gray-500 uppercase tracking-wide mb-1.5">Overall Position Mix</div>
                   <div className="flex flex-wrap gap-1.5">
                     {draftScoutPatterns.sortedPos.map(([pos, count]) => (
-                      <span key={pos} className={`text-[11px] px-2 py-0.5 rounded font-semibold ${posColor(pos)}`}>
+                      <span key={pos} className={`text-[12px] px-2 py-0.5 rounded font-semibold ${posColor(pos)}`}>
                         {pos} {count} ({Math.round(count / draftScoutPatterns.total * 100)}%)
                       </span>
                     ))}
@@ -79,13 +79,13 @@ export function DraftScoutModal({ draftScoutUserId, users, loadingDraftScout, dr
                 </div>
 
                 <div>
-                  <div className="text-[10px] text-gray-500 uppercase tracking-wide mb-1.5">Round-by-Round</div>
+                  <div className="text-[12px] text-gray-500 uppercase tracking-wide mb-1.5">Round-by-Round</div>
                   <div className="space-y-1.5">
                     {Object.entries(draftScoutPatterns.roundBreakdown)
                       .sort(([a], [b]) => Number(a) - Number(b))
                       .map(([round, counts]) => (
                         <div key={round} className="flex items-center gap-2">
-                          <span className={`text-[10px] w-10 text-center px-1.5 py-0.5 rounded font-semibold shrink-0 ${
+                          <span className={`text-[12px] w-10 text-center px-1.5 py-0.5 rounded font-semibold shrink-0 ${
                             round === "1" ? "bg-yellow-900/50 text-yellow-300" :
                             round === "2" ? "bg-green-900/50 text-green-300" :
                             round === "3" ? "bg-blue-900/50 text-blue-300" :
@@ -95,7 +95,7 @@ export function DraftScoutModal({ draftScoutUserId, users, loadingDraftScout, dr
                             {Object.entries(counts)
                               .sort(([, a], [, b]) => (b as number) - (a as number))
                               .map(([pos, cnt]) => (
-                                <span key={pos} className={`text-[10px] px-1.5 py-0.5 rounded ${posColor(pos)}`}>
+                                <span key={pos} className={`text-[12px] px-1.5 py-0.5 rounded ${posColor(pos)}`}>
                                   {pos} ×{cnt as number}
                                 </span>
                               ))}
@@ -124,7 +124,7 @@ export function DraftScoutModal({ draftScoutUserId, users, loadingDraftScout, dr
                         className="flex items-center justify-between bg-gray-800 rounded px-3 py-1.5 mb-1 text-sm"
                       >
                         <div className="flex items-center gap-2">
-                          <span className={`text-[10px] px-2 py-0.5 rounded font-semibold ${
+                          <span className={`text-[12px] px-2 py-0.5 rounded font-semibold ${
                             pick.round === 1 ? "bg-yellow-900/50 text-yellow-300" :
                             pick.round === 2 ? "bg-green-900/50 text-green-300" :
                             pick.round === 3 ? "bg-blue-900/50 text-blue-300" :

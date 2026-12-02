@@ -210,7 +210,7 @@ function RankPill({ r, rosterId, col, teamCount, setPrPopup, title }: {
     <button
       onClick={() => setPrPopup({ rosterId, col })}
       title={title}
-      className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full border transition hover:opacity-80 cursor-pointer ${color}`}
+      className={`inline-block text-[12px] font-bold px-2 py-0.5 rounded-full border transition hover:opacity-80 cursor-pointer ${color}`}
     >
       {ordinal(r)}
     </button>
@@ -398,7 +398,7 @@ function PowerRankingsTab({
                 <div key={p.player_id} className="flex items-center justify-between bg-slate-800 rounded-lg px-2 py-1.5">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <button onClick={() => { setPrPopup(null); setPlayerProfileId(p.player_id); }} className="text-xs text-white hover:text-blue-400 transition truncate text-left">{p.full_name}</button>
-                    <span className="text-[10px] text-slate-500 shrink-0">{p.position}</span>
+                    <span className="text-[12px] text-slate-500 shrink-0">{p.position}</span>
                   </div>
                   <span className="text-xs text-slate-400 font-mono shrink-0 ml-2">
                     {col === "ros" || col === "po" ? modelPts(p).toFixed(1) : col === "red" ? (p.redVal || 0).toLocaleString() : (p.dynVal || 0).toLocaleString()}
@@ -407,7 +407,7 @@ function PowerRankingsTab({
               ))}
               {(col === "dyn") && allPicks.filter((p) => p.owner_id === prPopup.rosterId).length > 0 && (
                 <>
-                  <p className="text-[10px] text-slate-600 uppercase tracking-wider pt-1 pb-0.5 pl-1">Picks</p>
+                  <p className="text-[12px] text-slate-600 uppercase tracking-wider pt-1 pb-0.5 pl-1">Picks</p>
                   {allPicks.filter((p) => p.owner_id === prPopup.rosterId).map((p) => {
                     const via = p.roster_id !== p.owner_id ? ` (via ${prRosterToName[p.roster_id] || `Team ${p.roster_id}`})` : "";
                     const label = p.slot && String(p.slot).includes(".") ? `${p.season} ${p.slot}` : `${p.season} Rd ${p.round}`;
@@ -469,7 +469,7 @@ function PowerRankingsTab({
         <div className="overflow-x-auto pb-1">
           <table className="min-w-full text-sm border-separate border-spacing-y-1">
             <thead>
-              <tr className="text-[10px] font-bold uppercase tracking-widest text-slate-600">
+              <tr className="text-[12px] font-bold uppercase tracking-widest text-slate-600">
                 <th className="text-left pl-3 pb-2 pr-2">Owner</th>
                 <SortTh col="dynTotal" label="Dynasty" prSortKey={prSortKey} prSortAsc={prSortAsc} setPrSortKey={setPrSortKey} setPrSortAsc={setPrSortAsc} />
                 <SortTh col="redTotal" label="Redraft" prSortKey={prSortKey} prSortAsc={prSortAsc} setPrSortKey={setPrSortKey} setPrSortAsc={setPrSortAsc} />
@@ -491,13 +491,13 @@ function PowerRankingsTab({
                     <td className={`pl-3 pr-2 py-2.5 rounded-l-xl text-sm font-medium ${isMe ? "text-blue-300" : isIgnored ? "text-red-400/70" : "text-white"}`}>
                       <div className="flex items-center gap-2">
                         <span>{row.ownerName}</span>
-                        {isMe && <span className="text-[10px] text-blue-500">(you)</span>}
-                        {isIgnored && <span className="text-[10px] text-red-500 font-normal">ignored</span>}
+                        {isMe && <span className="text-[12px] text-blue-500">(you)</span>}
+                        {isIgnored && <span className="text-[12px] text-red-500 font-normal">ignored</span>}
                         {!isMe && (
                           <button
                             onClick={() => toggleIgnoredOwner(row.ownerId)}
                             title={isIgnored ? "Remove from ignore list" : "Ignore this owner"}
-                            className={`text-[11px] leading-none transition ${isIgnored ? "opacity-100 text-red-500 hover:text-red-300" : "opacity-0 group-hover:opacity-100 text-slate-600 hover:text-red-400"}`}
+                            className={`text-[12px] leading-none transition ${isIgnored ? "opacity-100 text-red-500 hover:text-red-300" : "opacity-0 group-hover:opacity-100 text-slate-600 hover:text-red-400"}`}
                           >
                             🚫
                           </button>

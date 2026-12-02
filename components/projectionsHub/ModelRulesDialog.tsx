@@ -81,7 +81,7 @@ export default function ModelRulesDialog({ onClose }: { onClose: () => void }) {
         <div className="mb-3 flex items-baseline gap-3">
           <h2 id="model-rules-title" className="text-sm font-semibold text-white">Projection model rules</h2>
           <span className="text-slate-500">every number the model runs on, read from the shipped model files</span>
-          <button autoFocus onClick={onClose} className="ml-auto rounded border border-slate-700 px-2 py-0.5 text-[11px] text-slate-300 hover:border-slate-500 hover:text-white">Close</button>
+          <button autoFocus onClick={onClose} className="ml-auto rounded border border-slate-700 px-2 py-0.5 text-[12px] text-slate-300 hover:border-slate-500 hover:text-white">Close</button>
         </div>
         <div className="mb-3 flex flex-wrap gap-1" role="tablist">
           {sections.map((s) => (

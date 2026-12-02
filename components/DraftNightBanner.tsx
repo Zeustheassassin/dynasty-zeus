@@ -31,10 +31,10 @@ export default function DraftNightBanner({
     <section role="status" aria-label="Rookie drafts you are on the clock in" className="mx-auto max-w-4xl px-4 pt-3">
       <div className="rounded-xl border border-emerald-600/70 bg-emerald-950/30 px-3 py-2">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+          <h2 className="text-[12px] font-bold uppercase tracking-wider text-emerald-300">
             On the clock{clock.length > 1 ? ` in ${clock.length} drafts` : ""}
           </h2>
-          <button onClick={onOpenAllDrafts} className="shrink-0 text-[11px] text-slate-400 transition hover:text-white">
+          <button onClick={onOpenAllDrafts} className="shrink-0 text-[12px] text-slate-400 transition hover:text-white">
             All my drafts{others > 0 ? ` (${others} more under way)` : ""} →
           </button>
         </div>
@@ -58,13 +58,13 @@ export default function DraftNightBanner({
                 <div className="flex shrink-0 gap-1.5">
                   <button
                     onClick={() => onOpenDraft(row.leagueId)}
-                    className="rounded-full border border-emerald-700 px-2 py-0.5 text-[11px] font-semibold text-emerald-200 transition hover:border-emerald-400 hover:text-white"
+                    className="rounded-full border border-emerald-700 px-2 py-0.5 text-[12px] font-semibold text-emerald-200 transition hover:border-emerald-400 hover:text-white"
                   >
                     Draft board
                   </button>
                   <button
                     onClick={() => onOpenTrades(row.leagueId)}
-                    className="rounded-full border border-slate-600 px-2 py-0.5 text-[11px] font-semibold text-slate-200 transition hover:border-slate-400 hover:text-white"
+                    className="rounded-full border border-slate-600 px-2 py-0.5 text-[12px] font-semibold text-slate-200 transition hover:border-slate-400 hover:text-white"
                   >
                     Trades
                   </button>
@@ -73,7 +73,7 @@ export default function DraftNightBanner({
             );
           })}
         </ul>
-        {clock.length > SHOWN && <p className="mt-1 text-[11px] text-slate-400">And {clock.length - SHOWN} more: All my drafts lists them.</p>}
+        {clock.length > SHOWN && <p className="mt-1 text-[12px] text-slate-400">And {clock.length - SHOWN} more: All my drafts lists them.</p>}
       </div>
     </section>
   );

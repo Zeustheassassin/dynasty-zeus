@@ -180,7 +180,7 @@ export default function RecruitsTab() {
         <div className="flex flex-wrap gap-1.5">
           <button
             onClick={() => setPositionFilter(null)}
-            className={`text-[11px] font-bold px-2.5 py-1 rounded border transition ${
+            className={`text-[12px] font-bold px-2.5 py-1 rounded border transition ${
               positionFilter === null
                 ? "bg-slate-700 border-slate-500 text-white"
                 : "border-slate-700 text-slate-500 hover:text-white"
@@ -192,7 +192,7 @@ export default function RecruitsTab() {
             <button
               key={pos}
               onClick={() => setPositionFilter(positionFilter === pos ? null : pos)}
-              className={`text-[11px] font-bold px-2.5 py-1 rounded border transition ${
+              className={`text-[12px] font-bold px-2.5 py-1 rounded border transition ${
                 positionFilter === pos
                   ? `${POS_COLOR[pos] || "text-slate-300"} border-current`
                   : "border-slate-700 text-slate-500 hover:text-white"
@@ -241,7 +241,7 @@ export default function RecruitsTab() {
             )}
             {filtered.map((r, i) => (
               <tr key={r.id} className={i % 2 === 0 ? "bg-slate-950" : "bg-slate-900/40"}>
-                <td className="px-2 py-1.5 text-blue-400 font-mono text-[11px]">
+                <td className="px-2 py-1.5 text-blue-400 font-mono text-[12px]">
                   {r.ranking ? `#${r.ranking}` : "—"}
                 </td>
                 <td className="px-2 py-1.5 text-white font-medium">{r.name}</td>
@@ -261,7 +261,7 @@ export default function RecruitsTab() {
                 <td className="px-2 py-1.5 text-slate-500 truncate max-w-[160px]">
                   {[r.city, r.state_province].filter(Boolean).join(", ") || "—"}
                 </td>
-                <td className="px-2 py-1.5 text-slate-500 font-mono text-[11px] whitespace-nowrap">
+                <td className="px-2 py-1.5 text-slate-500 font-mono text-[12px] whitespace-nowrap">
                   {formatHt(r.height)} / {r.weight ?? "—"}
                 </td>
               </tr>

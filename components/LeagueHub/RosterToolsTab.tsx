@@ -133,7 +133,7 @@ function PositionalStrengthRadar({ radarData }: { radarData: Array<{ pos: string
       <RadarChart data={radarData} outerRadius="70%">
         <PolarGrid stroke={CHART_CHROME.gridline} />
         <PolarAngleAxis dataKey="pos" tick={chartTickStyle} stroke={CHART_CHROME.axis} />
-        <PolarRadiusAxis angle={30} tick={{ ...chartTickStyle, fontSize: 10 }} stroke={CHART_CHROME.axis} />
+        <PolarRadiusAxis angle={30} tick={{ ...chartTickStyle, fontSize: 12 }} stroke={CHART_CHROME.axis} />
         <Radar name="League Avg" dataKey="avg" stroke={LEAGUE_AVG_COLOR} fill={LEAGUE_AVG_COLOR} fillOpacity={0.08} strokeDasharray="4 3" />
         <Radar name="This Roster" dataKey="pct" stroke={CHART_CATEGORICAL[0]} fill={CHART_CATEGORICAL[0]} fillOpacity={0.35} />
         <Tooltip content={ChartTooltip} />
@@ -147,16 +147,16 @@ function TeamNeedsCard({ profile }: { profile: ReturnType<typeof getRosterDirect
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
       <div className="flex items-center gap-2 mb-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Needs by position</span>
+        <span className="text-[12px] font-semibold uppercase tracking-wide text-slate-400">Needs by position</span>
         <span className="text-xs text-slate-500">
           Market value {profile.dynRank}/{profile.n}
         </span>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
-          <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">Strengths</div>
+          <div className="text-[12px] uppercase tracking-wide text-slate-500 mb-1">Strengths</div>
           {profile.strengths.length === 0 ? (
-            <div className="text-[11px] text-slate-600 italic">None stand out</div>
+            <div className="text-[12px] text-slate-600 italic">None stand out</div>
           ) : (
             <ul className="space-y-0.5">
               {profile.strengths.map((s) => (
@@ -166,9 +166,9 @@ function TeamNeedsCard({ profile }: { profile: ReturnType<typeof getRosterDirect
           )}
         </div>
         <div>
-          <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">Concerns</div>
+          <div className="text-[12px] uppercase tracking-wide text-slate-500 mb-1">Concerns</div>
           {profile.concerns.length === 0 ? (
-            <div className="text-[11px] text-slate-600 italic">None stand out</div>
+            <div className="text-[12px] text-slate-600 italic">None stand out</div>
           ) : (
             <ul className="space-y-0.5">
               {profile.concerns.map((c) => (

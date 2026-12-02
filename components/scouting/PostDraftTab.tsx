@@ -13,7 +13,7 @@
 // Classes from LANDING_FIRST_CLASS only: the 2026 class is left out (the
 // user's call).
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { UNDRAFTED_ROUND, draftRoundLabel, nflDraftSlotLabel } from "../../lib/draftRound";
 import { logger } from "../../lib/logger";
 import {
@@ -163,6 +163,14 @@ export default function PostDraftTab({
   );
   const boardPicks = yearPicks.filter((pk) => draftSkillPosition(pk.position) != null).length;
   const udfaRows = udfas && udfas.year === shown ? udfas.rows : null;
+  const udfaAskedRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (shown == null || shown > new Date().getFullYear() || udfaAskedRef.current === shown) return;
+    udfaAskedRef.current = shown;
+    void loadUdfas();
+    // loadUdfas reads `shown` from this render; once per class shown.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown]);
   const surprises = useMemo(
     () => (shown == null ? null : surprisePicks(shown, yearPicks, udfaRows ?? [], prospects, samples ?? new Map(), samplesReady)),
     [shown, yearPicks, udfaRows, prospects, samples, samplesReady],
@@ -230,10 +238,11 @@ export default function PostDraftTab({
 
   // The class's undrafted free agents: skill players of that draft year with no
   // round in the contracts table (OverTheCap via nflverse, refreshed daily
-  // March–May). Read on click: the signings come in over the days after the draft.
+  // March–May). Read on their own each time a class's surprise picks show (site revamp R2: no
+  // Load buttons), so signings announced since the last visit come in.
   async function loadUdfas() {
     if (shown == null) return;
-    setBusy(true); setError(null); setStatus(null);
+    setError(null);
     try {
       const { supabase } = await import("../../lib/supabaseclient");
       const { data, error: err } = await supabase.from("nfl_contracts").select(UDFA_COLUMNS)
@@ -241,7 +250,6 @@ export default function PostDraftTab({
       if (err) throw new Error(err.message);
       const rows = (data ?? []) as unknown as UdfaRow[];
       setUdfas({ year: shown, rows });
-      setStatus(rows.length ? `${rows.length} undrafted QB / RB / WR / TE signings read.` : `No ${shown} undrafted signings in the contracts data yet.`);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       log.error("load UDFA signings", { msg });
@@ -392,16 +400,11 @@ export default function PostDraftTab({
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
               <h3 id="pd-surprises" className="font-semibold text-slate-200">Surprise picks ({check.unmatched.length + thin.length})</h3>
-              <button onClick={() => { void loadUdfas(); }} disabled={busy}
-                title="Undrafted free agents of this draft year at QB / RB / WR / TE from the NFL contracts data (OverTheCap, refreshed daily March–May)"
-                className="px-3 py-1 rounded text-xs font-medium bg-slate-700 text-white hover:bg-slate-600 disabled:opacity-40">
-                {udfaRows ? "Reload UDFA signings" : "Load UDFA signings"}
-              </button>
             </div>
             <p className="text-xs text-slate-500">
               Drafted{udfaRows ? " and undrafted" : ""} QB / RB / WR / TE your board can&apos;t speak for yet (not on it for {shown}, or under a
               quarter sample), beside your {shown} players no pick went to, so a name that just didn&apos;t match shows up.
-              {" "}{surprises.drafted} drafted{udfaRows ? `, ${surprises.udfa} undrafted signings` : " (load the UDFA signings once they're announced)"}.
+              {" "}{surprises.drafted} drafted{udfaRows ? `, ${surprises.udfa} undrafted signings` : " (reading the undrafted signings…)"}.
               {!surprises.samplesChecked && " Thin samples show once every play has loaded."}
             </p>
           </div>
@@ -412,7 +415,7 @@ export default function PostDraftTab({
               {pairs.length > 0 && (
                 <div>
                   <h4 className="text-xs font-semibold text-amber-300">Likely the same player ({pairs.length})</h4>
-                  <p className="text-[11px] text-slate-500 mb-1">
+                  <p className="text-[12px] text-slate-500 mb-1">
                     A drafted or signed name beside an unmatched one on your board. Same player saves the pick on him (round, pick, team;
                     for a signing, undrafted at that team), and he holds it from then on. Not him sets the pair aside until you leave the tab.
                   </p>
@@ -621,7 +624,7 @@ export default function PostDraftTab({
                           ariaLabel={`Will Play (Post) for ${p.name}`}
                           className="bg-slate-900 border border-slate-700 rounded text-slate-200 text-xs px-1 py-0.5 focus:outline-none focus:border-teal-500 disabled:opacity-50" />
                         {!p.will_play_post?.trim() && fit && (
-                          <span className="block text-[10px] text-slate-500">best: {roleInfo(fit.best).label}</span>
+                          <span className="block text-[12px] text-slate-500">best: {roleInfo(fit.best).label}</span>
                         )}
                       </td>
                       <td className="px-2 py-1 text-slate-300 whitespace-nowrap"

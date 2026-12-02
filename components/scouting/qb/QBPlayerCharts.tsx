@@ -100,7 +100,7 @@ export default function QBPlayerCharts({ prospect, allProspects, allGames, leagu
       </div>
 
       <RadarTierLegend noDataLabel={`< ${MIN_THROWS_FOR_TIER} throws`} />
-      <p className="text-center text-[11px] text-slate-600">
+      <p className="text-center text-[12px] text-slate-600">
         Percentiles vs {chartedCount} charted QB prospects · all years
       </p>
     </div>

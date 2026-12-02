@@ -1,4 +1,5 @@
 "use client";
+import Tabs from "./ui/Tabs";
 import React from "react";
 import type { SleeperLeague, GamedayMatchup, GamedayDashboardEntry, CommittedSimsByLeague, CachedSimRow } from "../lib/types";
 import type { GamedayHubTab } from "../app/hooks/useHubRouting";
@@ -75,21 +76,7 @@ function GamedayHub({
           <ProjectionSourceToggle lp={lineupProjections} />
         </div>
       )}
-      <div className="flex gap-1 border-b border-gray-800">
-        {TABS.map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setGamedayHubTab(tab.id)}
-            className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition ${
-              gamedayHubTab === tab.id
-                ? "border-blue-500 text-blue-400"
-                : "border-transparent text-gray-500 hover:text-gray-300"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      <Tabs label="Gameday" active={gamedayHubTab} onSelect={setGamedayHubTab} tabs={TABS.map((tab) => ({ id: tab.id, label: tab.label }))} />
 
       {gamedayHubTab === "MATCHUPS" && (
         <LeagueMatchupsTab

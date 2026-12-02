@@ -2,6 +2,9 @@ import type { Metadata, Viewport } from "next";
 import { Barlow_Condensed, Geist_Mono, Inter } from "next/font/google";
 import "./globals.css";
 import ErrorBoundary from "../components/ErrorBoundary";
+import { ConfirmProvider } from "../lib/ConfirmContext";
+import { RefreshSpotProvider } from "../lib/RefreshSpotContext";
+import TitleNotes from "../components/shell/TitleNotes";
 
 // The look from the site revamp's R0 mock-ups: Inter for reading, Barlow Condensed for page
 // titles and the numbers that matter (font-display). Both are self-hosted by next/font.
@@ -46,7 +49,14 @@ export default function RootLayout({
       className={`${inter.variable} ${barlowCondensed.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <ErrorBoundary label="App">{children}</ErrorBoundary>
+        <ErrorBoundary label="App">
+          {/* In-app confirms and notices, and the one refresh spot, for every page (site revamp R2) */}
+          <ConfirmProvider>
+            <RefreshSpotProvider>{children}</RefreshSpotProvider>
+          </ConfirmProvider>
+          {/* Hover notes open on a tap and in the app's style (site revamp R2) */}
+          <TitleNotes />
+        </ErrorBoundary>
       </body>
     </html>
   );

@@ -23,7 +23,7 @@ export default function FinderReportCardPanel({ attempts }: { attempts: readonly
 
   return (
     <details className="group mb-4 rounded-lg border border-slate-700/60 bg-slate-800/40 px-3 py-2">
-      <summary className="flex cursor-pointer select-none list-none items-center gap-1 text-[11px] font-semibold text-slate-300">
+      <summary className="flex cursor-pointer select-none list-none items-center gap-1 text-[12px] font-semibold text-slate-300">
         <span className="inline-block transition-transform group-open:rotate-90">&#9656;</span>
         How the app’s calls have done
         <span className="ml-1 font-normal text-slate-500">
@@ -31,9 +31,9 @@ export default function FinderReportCardPanel({ attempts }: { attempts: readonly
         </span>
       </summary>
 
-      <div className="mt-2 space-y-3 text-[11px] text-slate-400">
+      <div className="mt-2 space-y-3 text-[12px] text-slate-400">
         <section>
-          <h4 className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Offers you sent</h4>
+          <h4 className="text-[12px] font-bold uppercase tracking-widest text-slate-500">Offers you sent</h4>
           <p className="mt-1">
             Every offer marked sent from the Finder or the Calculator keeps the chance it was shown with. You log about {pct(logRate)} of the offers that come back no (your estimate) and every yes is on file, so on this log a yes should come a little more often than the chance says. That is what it’s graded against. No answer counts as {pct(SILENT_WEIGHT)} of a no.
           </p>
@@ -56,7 +56,7 @@ export default function FinderReportCardPanel({ attempts }: { attempts: readonly
           {sent.graded.length > 0 && (
             <table className="mt-2 w-full max-w-md text-left tabular-nums">
               <thead>
-                <tr className="text-[10px] uppercase tracking-wide text-slate-500">
+                <tr className="text-[12px] uppercase tracking-wide text-slate-500">
                   <th className="py-0.5 font-semibold">Chance shown</th>
                   <th className="py-0.5 text-right font-semibold">Answered</th>
                   <th className="py-0.5 text-right font-semibold">Yes</th>
@@ -86,7 +86,7 @@ export default function FinderReportCardPanel({ attempts }: { attempts: readonly
         </section>
 
         <section>
-          <h4 className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Offers you got</h4>
+          <h4 className="text-[12px] font-bold uppercase tracking-widest text-slate-500">Offers you got</h4>
           {received.graded + received.pending === 0 ? (
             <p className="mt-1 text-slate-500">
               None logged with the app’s call yet. Log an offer you got from the Calculator (They Sent This) and its call is kept here next to your answer.

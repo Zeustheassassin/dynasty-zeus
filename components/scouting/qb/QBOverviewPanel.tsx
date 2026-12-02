@@ -414,7 +414,7 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
                   })}
                 </tbody>
               </table>
-              <p className="text-[10px] text-slate-600 mt-1.5">Percentages are within each depth tier — e.g., 30% high in &quot;Mid&quot; means 30% of mid-depth throws were high.</p>
+              <p className="text-[12px] text-slate-600 mt-1.5">Percentages are within each depth tier — e.g., 30% high in &quot;Mid&quot; means 30% of mid-depth throws were high.</p>
             </div>
           )}
 
@@ -448,7 +448,7 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
                         <div className="text-xs text-slate-500 mb-0.5">{label}</div>
                         <div className="text-sm font-bold text-orange-300">{n || "—"}</div>
                         {key === "tipped" && stats.intReceiverFault > 0 && (
-                          <div className="text-[10px] text-emerald-400/80">{stats.intReceiverFault} receiver&apos;s fault</div>
+                          <div className="text-[12px] text-emerald-400/80">{stats.intReceiverFault} receiver&apos;s fault</div>
                         )}
                       </div>
                     );
@@ -468,7 +468,7 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
               Platform <span className="text-slate-700">({stats.platformCharted} of {stats.graded} graded throws charted)</span>
             </span>
             {stats.platformMissing > 0 && (
-              <span className="text-amber-500/70 text-[10px]">{stats.platformMissing} missing platform data</span>
+              <span className="text-amber-500/70 text-[12px]">{stats.platformMissing} missing platform data</span>
             )}
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -486,7 +486,7 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
               );
             })}
           </div>
-          <p className="text-[10px] text-slate-600 mt-3">
+          <p className="text-[12px] text-slate-600 mt-3">
             Share % uses all {stats.graded} graded throws as the denominator, so the four buckets may sum to less than 100% when older plays lack platform data. On-target % is within each bucket.
           </p>
         </div>
@@ -500,7 +500,7 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
               Pressure <span className="text-slate-700">({stats.pressureCharted} of {stats.passRpo} pass/RPO plays charted)</span>
             </span>
             {stats.pressureMissing > 0 && (
-              <span className="text-amber-500/70 text-[10px]">{stats.pressureMissing} missing pressure data</span>
+              <span className="text-amber-500/70 text-[12px]">{stats.pressureMissing} missing pressure data</span>
             )}
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -516,9 +516,9 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
                   <div className="text-xs text-slate-600 mt-0.5 text-center">{fmtPct(sharePct)} of pass/RPO</div>
                   <div className={`text-xs font-semibold mt-2 text-center ${onTargetColor(otPct)}`}>
                     {fmtPct(otPct)} on target
-                    <span className="block text-slate-600 font-normal text-[10px]">({b.gradedThrows} graded)</span>
+                    <span className="block text-slate-600 font-normal text-[12px]">({b.gradedThrows} graded)</span>
                   </div>
-                  <div className="mt-2 pt-2 border-t border-slate-700/40 grid grid-cols-3 gap-1 text-[10px] text-center">
+                  <div className="mt-2 pt-2 border-t border-slate-700/40 grid grid-cols-3 gap-1 text-[12px] text-center">
                     <div>
                       <div className="text-slate-500">Sacks</div>
                       <div className="text-red-400 font-semibold">{b.sacks}</div>
@@ -536,7 +536,7 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
               );
             })}
           </div>
-          <p className="text-[10px] text-slate-600 mt-3">
+          <p className="text-[12px] text-slate-600 mt-3">
             Share % uses all {stats.passRpo} pass/RPO plays as the denominator. On-target % is within each pressure bucket, computed from graded throws only (sacks, throw-aways, scrambles, and tipped balls excluded).
           </p>
         </div>
@@ -550,7 +550,7 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
               Pressure Handling <span className="text-slate-700">({stats.handlingCharted} of {stats.pressuredPlaysCount} pressured plays charted)</span>
             </span>
             {stats.handlingMissing > 0 && (
-              <span className="text-amber-500/70 text-[10px]">{stats.handlingMissing} missing handling data</span>
+              <span className="text-amber-500/70 text-[12px]">{stats.handlingMissing} missing handling data</span>
             )}
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -565,13 +565,13 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
                   <div className="text-xs text-slate-600 mt-0.5">{fmtPct(sharePct)} of handled</div>
                   <div className={`text-xs font-semibold mt-1 ${onTargetColor(otPct)}`}>
                     {fmtPct(otPct)} on target
-                    <span className="block text-slate-600 font-normal text-[10px]">({b.gradedThrows} graded)</span>
+                    <span className="block text-slate-600 font-normal text-[12px]">({b.gradedThrows} graded)</span>
                   </div>
                 </div>
               );
             })}
           </div>
-          <p className="text-[10px] text-slate-600 mt-3">
+          <p className="text-[12px] text-slate-600 mt-3">
             Only pressured plays are included (Clean Pocket excluded). Share % is within charted-handling plays so the buckets sum to 100%. On-target % is within each bucket, graded throws only.
           </p>
         </div>
@@ -606,7 +606,7 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
                     <span className={`text-sm font-bold ${color}`}>
                       {aae === null ? "—" : `${aae > 0 ? "+" : ""}${aae.toFixed(1)} pp`}
                     </span>
-                    <span className={`text-[10px] ${isLowN ? "text-amber-500/70" : "text-slate-600"}`} title={isLowN ? "Low sample — interpret cautiously" : undefined}>
+                    <span className={`text-[12px] ${isLowN ? "text-amber-500/70" : "text-slate-600"}`} title={isLowN ? "Low sample — interpret cautiously" : undefined}>
                       {n}p
                     </span>
                   </div>
@@ -614,7 +614,7 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
               );
             })}
           </div>
-          <p className="text-[10px] text-slate-600 mt-3">
+          <p className="text-[12px] text-slate-600 mt-3">
             Each dimension compares this QB&apos;s on-target% to the league baseline weighted by his mix in that dimension. Null (&quot;—&quot;) means no plays had that dimension filled, or no league plays exist yet for those buckets. The overall AAE up top judges each throw against throws like it: a league model stacks every tag on the play (including Pressure Handling, which has no row of its own), so a deep ball thrown cross-body under pressure is expected to be harder than any one of those alone. It isn&apos;t simply the mean of these rows.
           </p>
         </div>
@@ -710,7 +710,7 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
                         <tr key={`${rt}-${sub.key}`} className="hover:bg-slate-800/40 text-slate-400">
                           <td className="py-1 pr-3 pl-5 whitespace-nowrap">
                             <span className="text-slate-600 mr-1" aria-hidden="true">↳</span>{sub.label}
-                            {sub.yards && <span className="ml-1 text-[10px] text-slate-600">{sub.yards}</span>}
+                            {sub.yards && <span className="ml-1 text-[12px] text-slate-600">{sub.yards}</span>}
                           </td>
                           <td className="py-1 px-2 text-right">{sub.total}</td>
                           <td className="py-1 px-2 text-right">{fmtPct(pct(sub.onTarget, sub.total))}</td>
@@ -725,7 +725,7 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
                   })}
               </tbody>
             </table>
-            <div className="mt-2 flex gap-4 text-[10px] text-slate-600">
+            <div className="mt-2 flex gap-4 text-[12px] text-slate-600">
               <span><span className="text-purple-500">M</span> = Man coverage</span>
               <span><span className="text-teal-500">Z</span> = Zone coverage</span>
               <span>OT% = on-target percentage</span>

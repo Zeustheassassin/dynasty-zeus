@@ -390,7 +390,7 @@ function TapeInHand({ r, known, onOpenGame }: { r: ChartNextRow; known: boolean;
       className="group inline-flex items-baseline gap-1.5 rounded border border-amber-800/60 bg-amber-950/20 px-1.5 py-0.5 text-amber-200 transition hover:border-amber-500 hover:text-white"
     >
       {n} {n === 1 ? "game" : "games"}
-      <span className="rounded bg-blue-600/80 px-1 text-[10px] font-semibold text-white group-hover:bg-blue-500">Chart →</span>
+      <span className="rounded bg-blue-600/80 px-1 text-[12px] font-semibold text-white group-hover:bg-blue-500">Chart →</span>
     </button>
   );
 }
@@ -404,7 +404,7 @@ function GamesNeeded({ r, known }: { r: ChartNextRow; known: boolean }) {
     <span title={`About ${r.gamesNeeded} more ${r.gamesNeeded === 1 ? "game" : "games"} at ${rate}`}>
       <span className="tabular-nums text-slate-300">≈{r.gamesNeeded}</span>
       {short > 0 && (
-        <span className="ml-1.5 text-[11px] text-rose-400" title={`Tape in hand covers ${r.unwatched.length}: about ${short} more ${short === 1 ? "game" : "games"} to find and log`}>
+        <span className="ml-1.5 text-[12px] text-rose-400" title={`Tape in hand covers ${r.unwatched.length}: about ${short} more ${short === 1 ? "game" : "games"} to find and log`}>
           find {short}
         </span>
       )}

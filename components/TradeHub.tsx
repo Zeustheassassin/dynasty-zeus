@@ -13,7 +13,7 @@ import type { OfferFrom } from "../lib/helpers/generator/offerCheck";
 import { usePlayers } from "../lib/PlayersContext";
 import { useLeague } from "../lib/LeagueContext";
 import { useValues } from "../lib/ValuesContext";
-import { ACCENT_CLASSES } from "../lib/uiTheme";
+import Tabs from "./ui/Tabs";
 import TradeCalculator from "./tradeHub/TradeCalculator";
 import TradeFinder from "./tradeHub/TradeFinder";
 import TradeLog from "./tradeHub/TradeLog";
@@ -251,82 +251,39 @@ function TradeHub({
     <>
       <div className="w-full px-4 py-6 sm:px-6 lg:px-8">
 
-        {/* Sub-tab nav */}
-        <nav aria-label="Trade Hub" className="flex justify-center border-b border-slate-700 mb-6 overflow-x-auto">
-          <div className="flex justify-center gap-6 text-center">
-            <button
-              onClick={() => setTradeHubSection("CALCULATOR")}
-              className={`pb-2 px-1 text-sm font-semibold transition ${
-                tradeHubSection === "CALCULATOR"
-                  ? `border-b-2 border-blue-400 ${ACCENT_CLASSES.text}`
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              Trade Calculator
-            </button>
-            <button
-              onClick={() => setTradeHubSection("FINDER")}
-              className={`pb-2 px-1 text-sm font-semibold transition ${
-                tradeHubSection === "FINDER"
-                  ? `border-b-2 border-blue-400 ${ACCENT_CLASSES.text}`
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              Trade Finder
-            </button>
-            <button
-              onClick={() => {
-                if (selectedLeague?.league_id && tradeAttemptsLeagueId !== selectedLeague.league_id) {
-                  onLoadTradeAttempts(selectedLeague.league_id);
-                }
-                setTradeHubSection("ATTEMPTS");
-              }}
-              className={`pb-2 px-1 text-sm font-semibold transition whitespace-nowrap ${
-                tradeHubSection === "ATTEMPTS"
-                  ? "border-b-2 border-orange-400 text-orange-400"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              Attempted Trades
-              {tradeAttempts.filter(a => a.league_id === selectedLeague?.league_id && a.status === "PENDING").length > 0 && (
-                <span className="ml-1.5 inline-flex items-center justify-center w-4 h-4 rounded-full bg-orange-500 text-white text-[9px] font-bold">
-                  {tradeAttempts.filter(a => a.league_id === selectedLeague?.league_id && a.status === "PENDING").length}
-                </span>
-              )}
-            </button>
-            <button
-              onClick={() => {
-                if (user?.user_id && tradeHubUserId !== user.user_id) {
-                  loadUserTrades(user.user_id);
-                }
-                setTradeHubSection("TRADE_LOG");
-              }}
-              className={`pb-2 px-1 text-sm font-semibold transition whitespace-nowrap ${
-                tradeHubSection === "TRADE_LOG"
-                  ? `border-b-2 border-blue-400 ${ACCENT_CLASSES.text}`
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              Completed Trades
-            </button>
-            <button
-              onClick={() => setTradeHubSection("OWNERS")}
-              className={`pb-2 px-1 text-sm font-semibold transition whitespace-nowrap ${
-                tradeHubSection === "OWNERS"
-                  ? `border-b-2 border-blue-400 ${ACCENT_CLASSES.text}`
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              Owners
-            </button>
-          </div>
-        </nav>
+        {/* Sub-tabs: the one tab style (site revamp R2) */}
+        <Tabs
+          label="Trade"
+          className="mb-6"
+          active={tradeHubSection}
+          onSelect={(id) => {
+            if (id === "ATTEMPTS" && selectedLeague?.league_id && tradeAttemptsLeagueId !== selectedLeague.league_id) {
+              onLoadTradeAttempts(selectedLeague.league_id);
+            }
+            if (id === "TRADE_LOG" && user?.user_id && tradeHubUserId !== user.user_id) {
+              loadUserTrades(user.user_id);
+            }
+            setTradeHubSection(id);
+          }}
+          tabs={[
+            { id: "CALCULATOR", label: "Trade Calculator" },
+            { id: "FINDER", label: "Trade Finder" },
+            {
+              id: "ATTEMPTS",
+              label: "Attempted Trades",
+              count: tradeAttempts.filter((a) => a.league_id === selectedLeague?.league_id && a.status === "PENDING").length,
+              countNote: "Offers still waiting for an answer in this league",
+            },
+            { id: "TRADE_LOG", label: "Completed Trades" },
+            { id: "OWNERS", label: "Owners" },
+          ]}
+        />
 
         {/* Market Trends moved into Data Hub's Value Trends tab (Phase B4/R2) */}
         <div className="flex justify-end mb-4">
           <button
             onClick={() => { setMainTab("DATA_HUB"); setDataHubTab("VALUE_TRENDS"); }}
-            className="text-[11px] text-slate-500 hover:text-emerald-400 transition"
+            className="text-[12px] text-slate-500 hover:text-emerald-400 transition"
           >
             Market Trends moved to Data Hub →
           </button>
@@ -380,7 +337,7 @@ function TradeHub({
         {/* ── Trade Finder: this league, or every league ── */}
         {tradeHubSection === "FINDER" && (
           <div role="group" aria-label="Which leagues" className="mb-3 flex justify-center">
-            <div className="inline-flex rounded-full border border-slate-700 bg-slate-900/60 p-0.5 text-[11px] font-semibold">
+            <div className="inline-flex rounded-full border border-slate-700 bg-slate-900/60 p-0.5 text-[12px] font-semibold">
               {(["LEAGUE", "ALL"] as const).map((scope) => (
                 <button
                   key={scope}
@@ -535,11 +492,11 @@ function TradeHub({
                         {p?.full_name ?? pid}
                       </button>
                       {p && (
-                        <span className="text-[11px] text-slate-500 shrink-0">
+                        <span className="text-[12px] text-slate-500 shrink-0">
                           {p.position}{p.team ? ` · ${p.team}` : ""}
                         </span>
                       )}
-                      {p?.age && <span className="text-[11px] text-slate-600 shrink-0">Age {p.age}</span>}
+                      {p?.age && <span className="text-[12px] text-slate-600 shrink-0">Age {p.age}</span>}
                     </div>
                     <span className="text-xs text-slate-400 font-mono shrink-0 ml-2">
                       {val > 0 ? val.toLocaleString() : "—"}

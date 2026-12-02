@@ -18,7 +18,7 @@ const RUNNING: Partial<Record<BioFillPhase, string>> = {
   saving: "Saving",
 };
 
-const btn = "rounded border border-slate-700 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
+const btn = "rounded border border-slate-700 px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
 
 function show(field: BioField, v: string | number | null): string {
   if (v == null || v === "") return "blank";
@@ -39,11 +39,11 @@ function ChangeRow({ c, on, onToggle }: { c: BioChange; on: boolean; onToggle: (
           <span className="sr-only"> to </span>
           <span className="text-white">{show(c.field, c.to)}</span>
           {c.kind === "fill" && (
-            <span className={`ml-1.5 rounded border px-1 text-[10px] font-semibold ${STATUS_CLASSES.good}`}>new</span>
+            <span className={`ml-1.5 rounded border px-1 text-[12px] font-semibold ${STATUS_CLASSES.good}`}>new</span>
           )}
           {c.kind === "differs" && (
             <span
-              className={`ml-1.5 rounded border px-1 text-[10px] font-semibold ${STATUS_CLASSES.warning}`}
+              className={`ml-1.5 rounded border px-1 text-[12px] font-semibold ${STATUS_CLASSES.warning}`}
               title="PFF's birthday disagrees with yours. Yours stays unless you tick it."
             >
               PFF differs

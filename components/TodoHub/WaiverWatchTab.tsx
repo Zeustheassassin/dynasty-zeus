@@ -41,7 +41,7 @@ const jumpTitle = (jump: ModelJump) =>
 
 function BreakoutBadge({ jump }: { jump: ModelJump }) {
   return (
-    <span className={`shrink-0 text-[10px] font-semibold border rounded px-1.5 py-px ${STATUS_CLASSES.good}`} title={jumpTitle(jump)}>
+    <span className={`shrink-0 text-[12px] font-semibold border rounded px-1.5 py-px ${STATUS_CLASSES.good}`} title={jumpTitle(jump)}>
       Breakout
     </span>
   );
@@ -55,9 +55,9 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 function PlayerLabel({ player, id }: { player: SleeperPlayer | undefined; id: string }) {
   return (
     <span className="flex min-w-0 items-baseline gap-1.5">
-      {player && <span className={`text-[10px] font-bold ${POS_COLOR[player.position] ?? "text-slate-400"}`}>{player.position}</span>}
+      {player && <span className={`text-[12px] font-bold ${POS_COLOR[player.position] ?? "text-slate-400"}`}>{player.position}</span>}
       <span className="truncate text-sm text-slate-100">{player?.full_name ?? id}</span>
-      <span className="shrink-0 text-[11px] text-slate-500">{player?.team || "FA"}</span>
+      <span className="shrink-0 text-[12px] text-slate-500">{player?.team || "FA"}</span>
     </span>
   );
 }
@@ -71,12 +71,12 @@ function RiserRow({ riser, player, lowestName }: { riser: WaiverRiser; player: S
           {riser.breakout && <BreakoutBadge jump={riser.breakout} />}
         </span>
         {riser.beatsLowest && lowestName && (
-          <div className="text-[11px] font-semibold text-emerald-300">Worth more than {lowestName}</div>
+          <div className="text-[12px] font-semibold text-emerald-300">Worth more than {lowestName}</div>
         )}
       </div>
       <div className="shrink-0 text-right">
         <div className="font-mono text-xs text-slate-200">{riser.value.toLocaleString()}</div>
-        <div className="font-mono text-[11px] font-semibold text-emerald-400" title={`${riser.from.toLocaleString()} → ${riser.to.toLocaleString()}`}>
+        <div className="font-mono text-[12px] font-semibold text-emerald-400" title={`${riser.from.toLocaleString()} → ${riser.to.toLocaleString()}`}>
           +{riser.gain.toLocaleString()}
         </div>
       </div>
@@ -96,7 +96,7 @@ function BreakoutRow({ breakout, player }: { breakout: WaiverBreakout; player: S
         <div className="font-mono text-xs text-slate-200" title={breakout.value > 0 ? undefined : "Not on FantasyCalc's list"}>
           {breakout.value > 0 ? breakout.value.toLocaleString() : "—"}
         </div>
-        <div className="font-mono text-[11px] font-semibold text-emerald-400" title={jumpTitle(jump)}>
+        <div className="font-mono text-[12px] font-semibold text-emerald-400" title={jumpTitle(jump)}>
           {jump.from.toFixed(1)} → {jump.to.toFixed(1)}
         </div>
       </div>
@@ -111,7 +111,7 @@ function LowestRow({ candidate, player }: { candidate: DropCandidate; player: Sl
         <PlayerLabel player={player} id={candidate.playerId} />
         {candidate.onIr && (
           <span
-            className={`shrink-0 text-[10px] font-semibold border rounded px-1.5 py-px ${STATUS_CLASSES.serious}`}
+            className={`shrink-0 text-[12px] font-semibold border rounded px-1.5 py-px ${STATUS_CLASSES.serious}`}
             title="On IR, but you have more IR-eligible players than IR slots"
           >
             IR
@@ -156,7 +156,7 @@ export default function WaiverWatchTab({
               : "No rising free agent is worth more than your lowest player right now."}
           </p>
         )}
-        <p className="text-[11px] text-slate-500">
+        <p className="text-[12px] text-slate-500">
           {data
             ? `Rising: biggest FantasyCalc value gain ${shortDate(data.baseDate)} → ${shortDate(data.latestDate)} among players no one in the league rosters. `
             : ""}
@@ -168,7 +168,7 @@ export default function WaiverWatchTab({
         </p>
       </div>
 
-      {loading && <p className="text-[11px] text-blue-400">Loading this week&apos;s value changes…</p>}
+      {loading && <p className="text-[12px] text-blue-400">Loading this week&apos;s value changes…</p>}
       {error && (
         <div className={`flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs ${STATUS_CLASSES.warning}`}>
           <span>Couldn&apos;t load this week&apos;s value changes — rising free agents are missing.</span>
@@ -176,7 +176,7 @@ export default function WaiverWatchTab({
         </div>
       )}
       {!loading && !error && !data && (
-        <p className="text-[11px] text-slate-500">Rising free agents need a week of value history — check back once it has built up.</p>
+        <p className="text-[12px] text-slate-500">Rising free agents need a week of value history — check back once it has built up.</p>
       )}
 
       {rows.length === 0 ? (
@@ -198,7 +198,7 @@ export default function WaiverWatchTab({
                 <div className="mr-auto flex items-center gap-1.5 sm:mr-0">
                   {id in playoffOdds && <PlayoffOddsBadge odds={playoffOdds[id]} />}
                   {row.upgrade != null && (
-                    <span className={`text-[10px] font-semibold border rounded px-1.5 py-px ${STATUS_CLASSES.good}`}>
+                    <span className={`text-[12px] font-semibold border rounded px-1.5 py-px ${STATUS_CLASSES.good}`}>
                       Upgrade +{row.upgrade.toLocaleString()}
                     </span>
                   )}
@@ -210,7 +210,7 @@ export default function WaiverWatchTab({
               </div>
               <div className="grid divide-y divide-slate-800 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
                 <div className="px-1.5 py-2">
-                  <h4 className="px-2 pb-1 text-[10px] uppercase tracking-wide text-slate-500">Rising free agents</h4>
+                  <h4 className="px-2 pb-1 text-[12px] uppercase tracking-wide text-slate-500">Rising free agents</h4>
                   {row.risers.length === 0 ? (
                     <p className="px-2 py-1.5 text-xs text-slate-500">{data ? "None rising this week" : "—"}</p>
                   ) : (
@@ -222,7 +222,7 @@ export default function WaiverWatchTab({
                   )}
                   {row.breakouts.length > 0 && (
                     <>
-                      <h4 className="px-2 pb-1 pt-2 text-[10px] uppercase tracking-wide text-slate-500">Breaking out (model)</h4>
+                      <h4 className="px-2 pb-1 pt-2 text-[12px] uppercase tracking-wide text-slate-500">Breaking out (model)</h4>
                       <ul className="space-y-1">
                         {row.breakouts.map((b) => <BreakoutRow key={b.playerId} breakout={b} player={players[b.playerId]} />)}
                       </ul>
@@ -230,7 +230,7 @@ export default function WaiverWatchTab({
                   )}
                 </div>
                 <div className="px-1.5 py-2">
-                  <h4 className="px-2 pb-1 text-[10px] uppercase tracking-wide text-slate-500">Your lowest</h4>
+                  <h4 className="px-2 pb-1 text-[12px] uppercase tracking-wide text-slate-500">Your lowest</h4>
                   {row.lowest.length === 0 ? (
                     <p className="px-2 py-1.5 text-xs text-slate-500">No one to drop</p>
                   ) : (

@@ -38,7 +38,7 @@ export function StancePicker({ entry, options, onChange, playerName }: StancePic
       onChange={(e) => onChange(e.target.value ? (e.target.value as Stance) : null)}
       aria-label={playerName ? `Your stance on ${playerName}` : "Your stance on this player"}
       title={current ? `${STANCE_HINT[current]}${days != null ? ` ${days} days left.` : ""}` : "Your stance on this player, in every league"}
-      className={`shrink-0 max-w-full bg-slate-900 border rounded px-1 py-0.5 text-[10px] font-semibold focus:outline-none focus:border-blue-500 ${current ? STANCE_TONE[current] : "border-slate-700 text-slate-500"}`}
+      className={`shrink-0 max-w-full bg-slate-900 border rounded px-1 py-0.5 text-[12px] font-semibold focus:outline-none focus:border-blue-500 ${current ? STANCE_TONE[current] : "border-slate-700 text-slate-500"}`}
     >
       <option value="" className="text-slate-400">{current ? "No stance" : "Stance…"}</option>
       {shown.map((s) => (

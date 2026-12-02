@@ -123,7 +123,7 @@ function AddAsk({ team, myPlayers, hisPlayers, players, values, onAdd }: AddAskP
       >
         Save ask
       </button>
-      <span className="text-[11px] text-slate-500">
+      <span className="text-[12px] text-slate-500">
         Kept {kind === "move" ? OWNER_MODEL.asks.moveDays : OWNER_MODEL.asks.positionDays} days, or until it’s settled.
       </span>
     </div>
@@ -159,7 +159,7 @@ function OwnerCard({ team, book, direction, players, values, myPlayers, hisPlaye
           {direction && <DirectionBadge direction={direction} />}
           <GradeChip grade={team.grade} title={team.tradesYear != null ? `${oneDec(team.tradesYear)} trades a year at this season's pace` : undefined} />
           <span className="text-xs text-slate-300">{oneDec(team.appetite)}× a typical owner</span>
-          <span className="ml-auto text-[11px] text-slate-500">{open ? "Less" : "More"}</span>
+          <span className="ml-auto text-[12px] text-slate-500">{open ? "Less" : "More"}</span>
         </div>
         <div className="text-xs text-slate-400 mt-1">
           ~{oneDec(team.expected60)} trades expected in the next 60 days
@@ -183,7 +183,7 @@ function OwnerCard({ team, book, direction, players, values, myPlayers, hisPlaye
       {team.asks.length > 0 && (
         <ul className="mt-2 flex flex-wrap gap-1.5">
           {team.asks.map((a) => (
-            <li key={`${a.kind}|${a.ref}`} className="inline-flex items-center gap-1 rounded-full border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 text-[11px] text-violet-200">
+            <li key={`${a.kind}|${a.ref}`} className="inline-flex items-center gap-1 rounded-full border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 text-[12px] text-violet-200">
               {askText(a, players)}
               <span className="text-violet-300/70">· {a.source === "offer" ? "his offer" : "your note"} · {daysLeft(a.until)}d</span>
               {a.source === "note" && (
@@ -292,7 +292,7 @@ export function OwnersTab({ leagueOverviewData, allTradeAttempts, asks }: Owners
           onRemoveAsk={(kind, ref) => removeAsk(leagueId, t.rosterId, kind, ref)}
         />
       ))}
-      <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
+      <p className="mt-3 text-[12px] leading-relaxed text-slate-500">
         Read from the league’s completed trades{book.dataFrom ? ` since ${new Date(book.dataFrom).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}, your offer log and your notes.
         {" "}Appetite: how often he trades next to a typical owner in his leagues, from his trades here, in his other leagues and the league’s pace.
         {" "}Hard to pry: his most valuable players with well under the chance of being traded that a player of the same value has

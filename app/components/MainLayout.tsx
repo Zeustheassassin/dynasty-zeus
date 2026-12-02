@@ -30,6 +30,8 @@ import AccountMenu, { AccountItems, DisconnectConfirm } from "../../components/s
 import { PhoneBar, PhoneSheet } from "../../components/shell/PhoneChrome";
 import SectionTabs from "../../components/shell/SectionTabs";
 import { BellIcon, BoltIcon, ChevronDownIcon, SearchIcon } from "../../components/shell/icons";
+import RefreshSpot from "../../components/shell/RefreshSpot";
+import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 
 interface MainLayoutProps {
   supabaseUser: SupabaseUser | null;
@@ -61,6 +63,9 @@ interface MainLayoutProps {
   // Stepping through the leagues needing attention (To-Do Stage 3): [ / ] and the palette
   stepLeague: (dir: 1 | -1) => boolean;
   peekLeagueStep: (dir: 1 | -1) => LeagueStepTarget | null;
+  /** The base refresh in the top bar (site revamp R2): every league's rosters and Sleeper's
+   *  player map. A screen that reads something else puts its own there while it is open. */
+  baseRefresh: { onRefresh: () => void; busy: boolean; updatedAt: number | null };
   children: React.ReactNode;
 }
 
@@ -120,9 +125,18 @@ export function MainLayout({
   setTodoView,
   stepLeague,
   peekLeagueStep,
+  baseRefresh,
   children,
 }: MainLayoutProps) {
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // The top bar's refresh when the screen on show has none of its own (site revamp R2).
+  useRefreshSpot(user ? {
+    id: "base",
+    label: "Re-read every league's rosters and Sleeper's injury designations",
+    updatedAt: baseRefresh.updatedAt,
+    busy: baseRefresh.busy,
+    onRefresh: baseRefresh.onRefresh,
+  } : null);
   const [sheet, setSheet] = useState<"more" | "leagues" | null>(null);
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const locked = !user;
@@ -273,6 +287,7 @@ export function MainLayout({
                       <span className="flex-1 text-left">Search players, leagues</span>
                       <kbd className="rounded border border-line-strong px-1 text-[12px] text-ink-3">Ctrl K</kbd>
                     </button>
+                    <RefreshSpot />
                     <Bell count={alertCount} active={mainTab === "ALERTS"} onClick={() => setMainTab("ALERTS")} />
                     <AccountMenu supabaseUser={supabaseUser} user={user} disconnectSleeper={disconnectSleeper} signOut={signOut} />
                   </div>
@@ -297,6 +312,7 @@ export function MainLayout({
                   <button type="button" onClick={() => setPaletteOpen(true)} aria-label="Search" className="grid size-11 place-items-center rounded-[9px] text-ink-2 hover:bg-raised">
                     <SearchIcon size={18} />
                   </button>
+                  <RefreshSpot showText={false} />
                   <Bell count={alertCount} active={mainTab === "ALERTS"} onClick={() => setMainTab("ALERTS")} />
                   <span className="hidden sm:block">
                     <AccountMenu supabaseUser={supabaseUser} user={user} disconnectSleeper={disconnectSleeper} signOut={signOut} />

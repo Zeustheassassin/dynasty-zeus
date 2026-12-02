@@ -40,13 +40,13 @@ export default function RouteVariantPicker({ route, variant, board, accent, tall
             title={spec.yards ? `${spec.label}: ${spec.yards} yards (PFF depth)` : spec.label}
             className={`flex-1 whitespace-nowrap px-3 ${height} rounded text-xs font-medium transition ${on ? ACTIVE[accent] : IDLE} ${unpicked ? "ring-1 ring-amber-500/70" : ""}`}>
             {spec.label}
-            {spec.yards && <span className={`ml-1 text-[10px] ${on ? "text-blue-100/80" : "text-slate-500"}`}>{spec.yards}</span>}
+            {spec.yards && <span className={`ml-1 text-[12px] ${on ? "text-blue-100/80" : "text-slate-500"}`}>{spec.yards}</span>}
           </button>
         );
       })}
-      {unpicked && <span className="text-[10px] text-amber-400">pick one to log</span>}
+      {unpicked && <span className="text-[12px] text-amber-400">pick one to log</span>}
       {variant.legacy && variant.value === null && (
-        <span className="text-[10px] text-slate-500">charted before sub-routes · optional</span>
+        <span className="text-[12px] text-slate-500">charted before sub-routes · optional</span>
       )}
     </div>
   );

@@ -1,4 +1,5 @@
 "use client";
+import Tabs from "./ui/Tabs";
 import React, { useState } from "react";
 import { useLeague } from "../lib/LeagueContext";
 import { useValues } from "../lib/ValuesContext";
@@ -134,24 +135,14 @@ function DraftHub({
 
   return (
     <div className="w-full px-4 py-6 sm:px-6 lg:px-8">
-      {/* ── Tab nav ── */}
-      <div className="flex justify-center border-b border-slate-700 mb-6 overflow-x-auto">
-        <div className="flex gap-6 text-center">
-          {TABS.map((tab) => (
-            <button
-              key={tab.key}
-              onClick={() => setDraftHubSection(tab.key)}
-              className={`pb-2 px-1 text-sm font-semibold whitespace-nowrap transition ${
-                draftHubSection === tab.key
-                  ? "border-b-2 border-blue-400 text-blue-400"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      {/* Tabs: the one tab style (site revamp R2) */}
+      <Tabs
+        label="Draft"
+        className="mb-6"
+        active={draftHubSection}
+        onSelect={setDraftHubSection}
+        tabs={TABS.map((tab) => ({ id: tab.key, label: tab.label }))}
+      />
 
       {/* ══════════════════════════════════════════════════════
           LIVE DRAFT BOARD

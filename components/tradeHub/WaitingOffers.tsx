@@ -81,7 +81,7 @@ export default function WaitingOffers({ offers, base, myRosterId, now, onAnswer,
             <li key={a.id} className="rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-2">
               <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                 <span className="text-sm font-semibold text-blue-300">{a.partner_name}</span>
-                <span className="text-[11px] text-slate-500">received {daysAgo(a.attempted_at, now)}</span>
+                <span className="text-[12px] text-slate-500">received {daysAgo(a.attempted_at, now)}</span>
               </div>
               <div className="mt-0.5 text-sm text-slate-100">
                 <span className="text-emerald-300">You get</span> {names(a.receive_players, a.receive_picks)}{" "}
@@ -95,13 +95,13 @@ export default function WaitingOffers({ offers, base, myRosterId, now, onAnswer,
                   </div>
                   {check.why.length > 0 && (
                     <ul className="mt-0.5 space-y-0.5">
-                      {check.why.map((w) => <li key={w.code} className="text-[11px] leading-relaxed text-slate-400">• {w.text}</li>)}
+                      {check.why.map((w) => <li key={w.code} className="text-[12px] leading-relaxed text-slate-400">• {w.text}</li>)}
                     </ul>
                   )}
-                  {check.caution && <p className="mt-0.5 text-[11px] text-amber-300">{check.caution}</p>}
+                  {check.caution && <p className="mt-0.5 text-[12px] text-amber-300">{check.caution}</p>}
                 </div>
               ) : (
-                <p className="mt-1 text-[11px] text-slate-500">
+                <p className="mt-1 text-[12px] text-slate-500">
                   {!base ? "Reading the league for the verdict…" : entry?.stale ? "A piece of this offer has moved since it was logged, so it can’t be read as it stands." : "The engine can’t read this offer."}
                 </p>
               )}

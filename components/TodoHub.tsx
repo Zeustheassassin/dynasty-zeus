@@ -1,4 +1,6 @@
 "use client";
+import { useRefreshSpot } from "../lib/RefreshSpotContext";
+import Tabs from "./ui/Tabs";
 import React, { memo, useEffect, useMemo, useState } from "react";
 import type { CachedSimRow, CommittedSimsByLeague, LeagueOverviewEntry, SleeperLeague, SleeperPlayer, SleeperUser } from "../lib/types";
 import type { TodoView } from "../app/hooks/useHubRouting";
@@ -97,7 +99,7 @@ function DeadlineChip({ item, now }: { item: ActionItem; now: number }) {
   if (item.deadline == null) return null;
   // A late-game risk past its last earlier-game swap still matters until inactives.
   const label = now < item.deadline ? `${item.deadlineLabel} ${formatDayTime(item.deadline)}` : `Inactives ${formatDayTime(item.expiresAt)}`;
-  return <span className="text-[10px] font-semibold text-slate-300 whitespace-nowrap">{label}</span>;
+  return <span className="text-[12px] font-semibold text-slate-300 whitespace-nowrap">{label}</span>;
 }
 
 function ActionRow({
@@ -119,8 +121,8 @@ function ActionRow({
       <div className="min-w-0 flex-1 space-y-1">
         {leagueLabel && (
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-[11px] font-semibold text-slate-400">{leagueLabel}</span>
-            {leagueOdds !== undefined && <PlayoffOddsBadge odds={leagueOdds} className="px-1.5 py-px text-[10px]" />}
+            <span className="truncate text-[12px] font-semibold text-slate-400">{leagueLabel}</span>
+            {leagueOdds !== undefined && <PlayoffOddsBadge odds={leagueOdds} className="px-1.5 py-px text-[12px]" />}
           </div>
         )}
         <div className="flex flex-wrap items-center gap-1.5">
@@ -129,16 +131,16 @@ function ActionRow({
               role="img"
               aria-label={`${DAY_NAME[item.earlyLockDay]} game: make this move before kickoff`}
               title={`${DAY_NAME[item.earlyLockDay]} game: make this move before kickoff`}
-              className="text-[10px] font-bold leading-none text-sky-400"
+              className="text-[12px] font-bold leading-none text-sky-400"
             >
               {DAY_LETTER[item.earlyLockDay]}
             </span>
           )}
-          <span className={`text-[10px] font-semibold border rounded px-1.5 py-px ${tag.cls}`}>{tag.label}</span>
+          <span className={`text-[12px] font-semibold border rounded px-1.5 py-px ${tag.cls}`}>{tag.label}</span>
           <span className="text-sm text-slate-100">{item.title}</span>
           {item.locked && (
             <span
-              className="text-[10px] font-semibold border rounded px-1.5 py-px border-slate-600 bg-slate-800/60 text-slate-300 whitespace-nowrap"
+              className="text-[12px] font-semibold border rounded px-1.5 py-px border-slate-600 bg-slate-800/60 text-slate-300 whitespace-nowrap"
               title="His game this week has kicked off, so Sleeper won't let you move him until the week turns over. Until he's off IR, Sleeper blocks your adds and trades in this league."
             >
               Locked until next week
@@ -146,11 +148,11 @@ function ActionRow({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="text-[11px] text-slate-400">{item.detail}</span>
+          <span className="text-[12px] text-slate-400">{item.detail}</span>
           <DeadlineChip item={item} now={now} />
         </div>
         {stillShowing && (
-          <div className="text-[11px] font-semibold text-amber-300">
+          <div className="text-[12px] font-semibold text-amber-300">
             Still showing in Sleeper — Refresh to re-check, or mark it done again to hide it this week.
           </div>
         )}
@@ -254,13 +256,14 @@ function TodoHub({
     document.getElementById(`todo-player-${focusPlayerId}`)?.scrollIntoView?.({ block: "start", behavior: "smooth" });
   }, [view, focusPlayerId]);
 
-  const updatedLabel = useMemo(() => {
-    if (!updatedAt) return null;
-    const minutes = Math.max(0, Math.round((now - updatedAt) / 60_000));
-    if (minutes < 1) return "Updated just now";
-    if (minutes < 60) return `Updated ${minutes}m ago`;
-    return `Updated ${Math.round(minutes / 60)}h ago`;
-  }, [updatedAt, now]);
+  // The top bar's refresh (site revamp R2) re-reads everything the list reads.
+  useRefreshSpot({
+    id: "todo",
+    label: "Re-read everything the list reads: this NFL week, every league's rosters, injury designations and news, the game schedule and projections",
+    updatedAt,
+    busy: refreshing || loadingOverview,
+    onRefresh,
+  });
 
   if (!user || leagues.length === 0) {
     return (
@@ -290,41 +293,15 @@ function TodoHub({
                   : `${plural(visible.length, "move")} in ${plural(leagueGroups.length, "league")}. Make each one in Sleeper, then mark it done.`}
           </p>
         </div>
-        <div className="flex flex-col items-end gap-1 shrink-0">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={onRefresh}
-            disabled={refreshing || loadingOverview}
-            title="Re-pull everything the list reads: this NFL week, every league's rosters, injury designations and news, the game schedule and projections"
-          >
-            {refreshing || loadingOverview ? "Refreshing…" : "Refresh"}
-          </Button>
-          {updatedLabel && <span className="text-[10px] text-slate-500 whitespace-nowrap">{updatedLabel}</span>}
-        </div>
       </div>
 
-      <div role="tablist" aria-label="To-Do view" className="flex gap-1 overflow-x-auto border-b border-slate-800">
-        {VIEWS.map((tab) => (
-          <button
-            key={tab.id}
-            role="tab"
-            aria-selected={view === tab.id}
-            onClick={() => setView(tab.id)}
-            className={`shrink-0 whitespace-nowrap px-3 sm:px-4 py-2 text-sm font-medium border-b-2 -mb-px transition ${
-              view === tab.id ? "border-blue-500 text-blue-400" : "border-transparent text-slate-500 hover:text-slate-300"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      <Tabs label="To-Do view" active={view} onSelect={setView} tabs={VIEWS.map((tab) => ({ id: tab.id, label: tab.label }))} />
 
       {!waiverWatch && !isInSeason && (
-        <p className="text-[11px] text-slate-500">Offseason — roster and IR moves only. Lineup moves start in Week 1.</p>
+        <p className="text-[12px] text-slate-500">Offseason — roster and IR moves only. Lineup moves start in Week 1.</p>
       )}
       {!waiverWatch && isInSeason && overviewLoaded && !lineupReady && (
-        <p className="text-[11px] text-slate-500">Loading this week&apos;s projections — lineup moves will appear shortly.</p>
+        <p className="text-[12px] text-slate-500">Loading this week&apos;s projections — lineup moves will appear shortly.</p>
       )}
 
       {waiverWatch ? (
@@ -359,7 +336,7 @@ function TodoHub({
                   </h3>
                   <div className="mr-auto flex items-center gap-1.5 sm:mr-0">
                     {id in playoffOdds && <PlayoffOddsBadge odds={playoffOdds[id]} />}
-                    <span className="text-[10px] text-slate-500">{plural(groupItems.length, "move")}</span>
+                    <span className="text-[12px] text-slate-500">{plural(groupItems.length, "move")}</span>
                   </div>
                   <SleeperLink leagueId={id} />
                   <Button variant="ghost" size="sm" onClick={() => onOpenInApp(id, group.appTab)}>
@@ -398,18 +375,18 @@ function TodoHub({
               >
                 <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 px-3 py-2">
                   {player && (
-                    <span className={`text-[10px] font-bold ${POS_COLOR[player.position] ?? "text-slate-400"}`}>{player.position}</span>
+                    <span className={`text-[12px] font-bold ${POS_COLOR[player.position] ?? "text-slate-400"}`}>{player.position}</span>
                   )}
                   <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-100">
                     {group.playerId ? player?.full_name ?? group.playerId : "League-wide"}
                     {player && <span className="ml-1.5 text-xs font-normal text-slate-500">{player.team || "FA"}</span>}
                   </h3>
                   {status && status.label !== "Active" && (
-                    <span className={`text-[10px] font-semibold border px-2 py-0.5 rounded-lg ${status.cls}`} title={status.title}>
+                    <span className={`text-[12px] font-semibold border px-2 py-0.5 rounded-lg ${status.cls}`} title={status.title}>
                       {status.label}
                     </span>
                   )}
-                  <span className="text-[10px] text-slate-500">{plural(group.items.length, "move")}</span>
+                  <span className="text-[12px] text-slate-500">{plural(group.items.length, "move")}</span>
                 </div>
                 <ul>
                   {group.items.map((item) => {
@@ -451,7 +428,7 @@ function TodoHub({
               {hidden.map((item) => (
                 <li key={item.key} className="flex items-center gap-2 px-3 py-2 border-b border-slate-800/70 last:border-0">
                   <div className="min-w-0 flex-1">
-                    <div className="text-[11px] text-slate-500 truncate">{leagueName.get(item.leagueId) ?? item.leagueName}</div>
+                    <div className="text-[12px] text-slate-500 truncate">{leagueName.get(item.leagueId) ?? item.leagueName}</div>
                     <div className="text-xs text-slate-300">{item.title}</div>
                   </div>
                   <Button variant="link" size="none" className="text-xs" onClick={() => onUndoDone(item.key)}>

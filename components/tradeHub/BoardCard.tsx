@@ -96,7 +96,7 @@ function PieceRow({
           <SlotChip asset={asset} side={mine ? "give" : "get"} />
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-1.5">
-          <span className="truncate text-[10px] text-slate-500">
+          <span className="truncate text-[12px] text-slate-500">
             PICK{slot && slot.source !== "set" ? ` · slot ${Math.round(slot.slot)} (${slot.lo}–${slot.hi})` : ""}
           </span>
           <span className="shrink-0 font-mono text-xs text-slate-400">{num(asset.market)}</span>
@@ -115,7 +115,7 @@ function PieceRow({
         <span className="hidden items-center gap-1 sm:inline-flex"><ContractChips sleeperId={asset.id} /></span>
       </div>
       <div className="mt-0.5 flex items-center justify-between gap-1.5">
-        <span className="truncate text-[10px] text-slate-500">{asset.pos}{team ? ` · ${team}` : ""}{asset.age != null ? ` · ${Math.round(asset.age)}` : ""}</span>
+        <span className="truncate text-[12px] text-slate-500">{asset.pos}{team ? ` · ${team}` : ""}{asset.age != null ? ` · ${Math.round(asset.age)}` : ""}</span>
         <span className="shrink-0 font-mono text-xs text-slate-400">{num(asset.market)}</span>
       </div>
       <div className="mt-1 flex items-center justify-between gap-1.5">
@@ -128,7 +128,7 @@ function PieceRow({
         {askedTap(asset.id, asset.name)}
         {gap != null && Math.abs(gap) >= 100 && (
           <span
-            className={`shrink-0 text-[10px] tabular-nums ${gap > 0 ? "text-emerald-400" : "text-red-400"}`}
+            className={`shrink-0 text-[12px] tabular-nums ${gap > 0 ? "text-emerald-400" : "text-red-400"}`}
             title={`The projection model's value of him: ${num(asset.model ?? 0)}, against the market's ${num(asset.market)}.`}
           >
             model {signedNum(gap)}
@@ -156,8 +156,8 @@ const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "timin
 function GainBreakdown({ title, gain, seasons, tank }: { title: string; gain: GainRead; seasons: readonly [number, number, number]; tank: boolean }) {
   return (
     <div className="min-w-0">
-      <div className="mb-1 text-[10px] font-bold uppercase tracking-widest text-slate-500">{title}</div>
-      <ul className="space-y-0.5 text-[11px]">
+      <div className="mb-1 text-[12px] font-bold uppercase tracking-widest text-slate-500">{title}</div>
+      <ul className="space-y-0.5 text-[12px]">
         {gain.seasons.map((v, i) => (
           <li key={seasons[i]} className="flex justify-between gap-2" title={i === 0 && tank ? "This team is better off scoring fewer points this season, so points now count against it." : "The change in lineup points a week that season, turned into value at the rate this team counts the season."}>
             <span className="text-slate-400">Lineup points, {seasons[i]}</span>
@@ -238,7 +238,7 @@ export default function BoardCard({
     if (before == null || after == null) return null;
     const delta = Math.round((after - before) * 10) / 10;
     return (
-      <span className="text-[11px] text-slate-400">
+      <span className="text-[12px] text-slate-400">
         {label}: <span className="font-mono text-slate-200">{before}%→{after}%</span>{" "}
         <span className={tone(delta, 0.05)}>({delta > 0 ? "+" : ""}{delta})</span>
       </span>
@@ -260,12 +260,12 @@ export default function BoardCard({
             {his && <DirectionBadge direction={his} />}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            <span className="rounded-full border border-violet-800 bg-violet-950/30 px-2 py-0.5 text-[10px] font-semibold text-violet-300" title="The biggest part of what this trade is worth to your team.">
+            <span className="rounded-full border border-violet-800 bg-violet-950/30 px-2 py-0.5 text-[12px] font-semibold text-violet-300" title="The biggest part of what this trade is worth to your team.">
               {PURPOSE_LABEL[trade.purpose]}
             </span>
-            <span className="rounded-full border border-slate-700 bg-slate-800/40 px-2 py-0.5 text-[10px] font-semibold text-slate-400">{trade.shape}</span>
+            <span className="rounded-full border border-slate-700 bg-slate-800/40 px-2 py-0.5 text-[12px] font-semibold text-slate-400">{trade.shape}</span>
             {trade.longShot && (
-              <span className="rounded-full border border-amber-800 bg-amber-950/30 px-2 py-0.5 text-[10px] font-semibold text-amber-300" title="Under a typical offer's chance; shown because the gain is among the biggest on the board.">
+              <span className="rounded-full border border-amber-800 bg-amber-950/30 px-2 py-0.5 text-[12px] font-semibold text-amber-300" title="Under a typical offer's chance; shown because the gain is among the biggest on the board.">
                 Long shot, big gain
               </span>
             )}
@@ -273,14 +273,14 @@ export default function BoardCard({
         </div>
         <div className="shrink-0 text-right" title={`The acceptance model's chance he says yes (range ${chancePct(accept.lo)}–${chancePct(accept.hi)}). A typical offer of yours: ${chancePct(accept.base)}.`}>
           <div className={`text-2xl font-bold leading-none tabular-nums ${chanceTone(accept.chance, accept.base)}`}>{chancePct(accept.chance)}</div>
-          <div className="mt-1 text-[10px] text-slate-400 tabular-nums">says yes · {oneIn(accept.chance)}</div>
+          <div className="mt-1 text-[12px] text-slate-400 tabular-nums">says yes · {oneIn(accept.chance)}</div>
         </div>
       </div>
 
       {/* The pieces */}
       <div className="mt-3 grid grid-cols-2 gap-2">
         <div className="min-w-0">
-          <div className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-red-400">You give</div>
+          <div className="mb-1.5 text-[12px] font-bold uppercase tracking-widest text-red-400">You give</div>
           <div className="space-y-1">
             {trade.give.map((a) => (
               <PieceRow key={a.kind === "pick" ? `pick:${a.key}` : a.id} asset={a} holderRosterId={myRosterId} mine pickLabel={pickLabel} stances={stances} onSetStance={onSetStance} onOpenPlayer={onOpenPlayer} at={at} teams={teams} asked={asked} onToggleAsked={onToggleAsked} oppName={oppName} />
@@ -288,7 +288,7 @@ export default function BoardCard({
           </div>
         </div>
         <div className="min-w-0">
-          <div className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-emerald-400">You get</div>
+          <div className="mb-1.5 text-[12px] font-bold uppercase tracking-widest text-emerald-400">You get</div>
           <div className="space-y-1">
             {trade.get.map((a) => (
               <PieceRow key={a.kind === "pick" ? `pick:${a.key}` : a.id} asset={a} holderRosterId={trade.partnerRosterId} mine={false} pickLabel={pickLabel} stances={stances} onSetStance={onSetStance} onOpenPlayer={onOpenPlayer} at={at} teams={teams} oppName={oppName} />
@@ -300,14 +300,14 @@ export default function BoardCard({
 
       {/* The reads */}
       <div className="mt-3 space-y-2 rounded-lg bg-slate-800/50 px-3 py-2">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[11px]" title={`A package is worth less than its pieces added up: the best piece counts in full, each smaller one for less. Added up plainly: you give ${num(market.sumGives)}, you get ${num(market.sumGets)}.`}>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[12px]" title={`A package is worth less than its pieces added up: the best piece counts in full, each smaller one for less. Added up plainly: you give ${num(market.sumGives)}, you get ${num(market.sumGets)}.`}>
           <span className="text-slate-400">Market, best piece weighted</span>
           <span className="tabular-nums text-slate-200">
             give {num(market.gives)} · get {num(market.gets)}{" "}
             <span className={tone(market.edge, 0.005)}>({market.edge > 0 ? "you" : market.edge < 0 ? "him" : "even"}{market.edge !== 0 ? ` +${Math.abs(Math.round(market.edge * 100))}%` : ""})</span>
           </span>
         </div>
-        <table className="w-full text-[11px]">
+        <table className="w-full text-[12px]">
           <thead>
             <tr className="text-slate-500">
               <th scope="col" className="pb-0.5 text-left font-normal">Lineup points a week</th>
@@ -321,7 +321,7 @@ export default function BoardCard({
             <LineupRow label={oppName} side={read.b} />
           </tbody>
         </table>
-        <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[11px]">
+        <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[12px]">
           {showTitle && title && (
             <span className="text-slate-400" title="Your title odds moved by the change in lineup points. A guide: the Simulator preview is the full answer.">
               Title odds <span className="tabular-nums text-slate-200">{oddsPct(title.before)} → </span>
@@ -346,7 +346,7 @@ export default function BoardCard({
         </div>
         {notes.length > 0 && (
           <ul className="space-y-0.5">
-            {notes.map((text) => <li key={text} className="text-[11px] text-amber-300/90">{text}</li>)}
+            {notes.map((text) => <li key={text} className="text-[12px] text-amber-300/90">{text}</li>)}
           </ul>
         )}
         <TimingNotes
@@ -361,7 +361,7 @@ export default function BoardCard({
 
       {/* Why */}
       <details className="group mt-2">
-        <summary className="flex cursor-pointer select-none list-none items-center gap-1 text-[11px] text-slate-500 transition hover:text-slate-300">
+        <summary className="flex cursor-pointer select-none list-none items-center gap-1 text-[12px] text-slate-500 transition hover:text-slate-300">
           <span className="inline-block transition-transform group-open:rotate-90">&#9656;</span>
           Why {chancePct(accept.chance)}, and what it is worth
         </summary>
@@ -369,7 +369,7 @@ export default function BoardCard({
           {accept.reasons.length > 0 && (
             <ul className="space-y-1">
               {accept.reasons.map((r) => (
-                <li key={r.feature} className="flex items-baseline justify-between gap-3 text-[11px]">
+                <li key={r.feature} className="flex items-baseline justify-between gap-3 text-[12px]">
                   <span className="text-slate-300">{r.text}</span>
                   <span className={`shrink-0 font-semibold tabular-nums ${r.factor >= 1 ? "text-emerald-400" : "text-red-400"}`} title="How many times this multiplies the odds of a yes next to a typical offer.">{times(r.factor)}</span>
                 </li>
@@ -385,7 +385,7 @@ export default function BoardCard({
 
       {simPreview && (
         <div className="mt-3 flex flex-col gap-1 rounded-lg bg-slate-800/50 px-3 py-2">
-          <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Simulator preview</div>
+          <div className="text-[12px] font-bold uppercase tracking-widest text-slate-500">Simulator preview</div>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             {simLine("Your title odds", simPreview.before.rowByRosterId.get(myRosterId)?.titleOdds, simPreview.after.rowByRosterId.get(myRosterId)?.titleOdds)}
             {simLine("Your playoff odds", simPreview.before.rowByRosterId.get(myRosterId)?.playoffOdds, simPreview.after.rowByRosterId.get(myRosterId)?.playoffOdds)}

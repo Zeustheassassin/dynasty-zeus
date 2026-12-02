@@ -201,7 +201,7 @@ export default function RecruitStatsTab() {
         </table>
       </div>
 
-      <p className="text-[10px] text-slate-600">
+      <p className="text-[12px] text-slate-600">
         Hover a year header to see the total cached recruits for that class. Years missing here haven&apos;t been refreshed yet.
       </p>
     </div>

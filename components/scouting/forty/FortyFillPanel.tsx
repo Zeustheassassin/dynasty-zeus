@@ -8,7 +8,7 @@ import { PROJECTED_FROM } from "../../../lib/scouting/fortyFill";
 import { STATUS_CLASSES } from "../../../lib/uiTheme";
 import type { FortyFillSummary, UseFortyFillReturn } from "./useFortyFill";
 
-const btn = "rounded border border-slate-700 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
+const btn = "rounded border border-slate-700 px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
 
 function ChangeRow({ c, on, onToggle }: { c: FortyChange; on: boolean; onToggle: () => void }) {
   const to = c.kind === "combine"
@@ -24,11 +24,11 @@ function ChangeRow({ c, on, onToggle }: { c: FortyChange; on: boolean; onToggle:
           <span className="text-slate-500" aria-hidden="true"> → </span>
           <span className="sr-only"> to </span>
           <span className={c.kind === "combine" ? "text-white" : "text-slate-300"}>{to}</span>
-          <span className={`ml-1.5 rounded border px-1 text-[10px] font-semibold ${c.kind === "combine" ? STATUS_CLASSES.good : "border-slate-700 bg-slate-800/60 text-slate-400"}`}>
+          <span className={`ml-1.5 rounded border px-1 text-[12px] font-semibold ${c.kind === "combine" ? STATUS_CLASSES.good : "border-slate-700 bg-slate-800/60 text-slate-400"}`}>
             {c.kind === "combine" ? "official" : PROJECTED_FROM}
           </span>
           {c.note && (
-            <span className={`ml-1.5 rounded border px-1 text-[10px] font-semibold ${STATUS_CLASSES.warning}`} title="Unticked: check before saving">
+            <span className={`ml-1.5 rounded border px-1 text-[12px] font-semibold ${STATUS_CLASSES.warning}`} title="Unticked: check before saving">
               {c.note}
             </span>
           )}

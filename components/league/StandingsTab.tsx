@@ -79,7 +79,7 @@ export default function StandingsTab({ standings, selectedLeagueMateProfilesView
         {selectedLeague.name} — Standings
       </h3>
       {profileByRosterId.size > 0 && (
-        <div className="flex flex-wrap gap-3 mb-3 text-[10px] text-slate-500">
+        <div className="flex flex-wrap gap-3 mb-3 text-[12px] text-slate-500">
           {(Object.keys(TIER_LABEL) as DynastyTier[]).map((tier) => (
             <span key={tier} className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full inline-block" style={{ background: TIER_COLOR[tier] }} />
@@ -112,7 +112,7 @@ export default function StandingsTab({ standings, selectedLeagueMateProfilesView
                   <DirectionBadge direction={direction} className="shrink-0" />
                 ) : profile && (
                   <span
-                    className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border shrink-0 ${profile.bucketColor}`}
+                    className={`text-[12px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border shrink-0 ${profile.bucketColor}`}
                     title={profile.summary}
                   >
                     {profile.bucket}
@@ -145,7 +145,7 @@ export default function StandingsTab({ standings, selectedLeagueMateProfilesView
               <div className="border-t border-amber-500 my-2 text-center">
                 <div className="text-xs text-amber-400">Playoff Cut Line</div>
                 {hasEliminated && (
-                  <div className="text-[10px] text-slate-500 mt-0.5">
+                  <div className="text-[12px] text-slate-500 mt-0.5">
                     Below this line: ranked by Max PF, not record
                   </div>
                 )}

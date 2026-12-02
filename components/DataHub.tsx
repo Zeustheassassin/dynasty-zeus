@@ -1,4 +1,5 @@
 "use client";
+import Tabs from "./ui/Tabs";
 import React, { useState } from "react";
 import type {
   SleeperLeague, SleeperUser, ProjectionRow, LeagueMateStatEntry, HistoricalSnapshot,
@@ -16,7 +17,6 @@ import MySharesTab from "./DataHub/MySharesTab";
 import RosterOwnershipTab from "./DataHub/RosterOwnershipTab";
 import CompareTab from "./DataHub/CompareTab";
 import ErrorBanner from "./ErrorBanner";
-import { ACCENT_CLASSES } from "../lib/uiTheme";
 
 // ── Local types ─────────────────────────────────────────────────────────────
 // BUY_LOW is no longer a top-level tab — it's a view inside VALUE_TRENDS now
@@ -103,34 +103,19 @@ function DataHub({
   const [leagueMateSort, setLeagueMateSort] = useState<"name" | "total" | "bestball" | "shared">("total");
   return (
     <>
-      {/* Sub-tab nav */}
-      <nav aria-label="Data Hub" className="flex justify-center border-b border-slate-800 mb-6">
-        <div className="flex justify-center gap-1 sm:gap-3 lg:gap-5 text-center flex-wrap">
-          {(["MY_SHARES", "ROSTER_CHECK", "RANKINGS", "MODEL_MARKET", "VALUE_TRENDS", "PROJECTIONS", "STAT_PROJECTIONS", "DEPTH_CHARTS", "CONTRACTS", "LEAGUEMATES", "COMPARE"] as const).map((tab) => (
-            <button
-              key={tab}
-              onClick={() => setDataHubTab(tab)}
-              className={`pb-2 px-1 text-xs sm:text-sm font-semibold transition whitespace-nowrap ${
-                dataHubTab === tab
-                  ? `border-b-2 border-blue-400 ${ACCENT_CLASSES.text}`
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              {tab === "RANKINGS" ? "Rankings" :
-               tab === "MODEL_MARKET" ? "Model vs Market" :
-               tab === "VALUE_TRENDS" ? "Value Trends" :
-               tab === "PROJECTIONS" ? "Projections" :
-               tab === "STAT_PROJECTIONS" ? "Stat Detail" :
-               tab === "LEAGUEMATES" ? "League Mates" :
-               tab === "DEPTH_CHARTS" ? "Depth Charts" :
-               tab === "CONTRACTS" ? "Contracts" :
-               tab === "MY_SHARES" ? "My Shares" :
-               tab === "ROSTER_CHECK" ? "Roster Check" :
-               "Compare"}
-            </button>
-          ))}
-        </div>
-      </nav>
+      {/* Sub-tabs: the one tab style (site revamp R2) */}
+      <Tabs
+        label="Player data"
+        className="mb-6"
+        active={dataHubTab}
+        onSelect={setDataHubTab}
+        tabs={([
+          ["MY_SHARES", "My Shares"], ["ROSTER_CHECK", "Roster Check"], ["RANKINGS", "Rankings"],
+          ["MODEL_MARKET", "Model vs Market"], ["VALUE_TRENDS", "Value Trends"], ["PROJECTIONS", "Projections"],
+          ["STAT_PROJECTIONS", "Stat Detail"], ["DEPTH_CHARTS", "Depth Charts"], ["CONTRACTS", "Contracts"],
+          ["LEAGUEMATES", "League Mates"], ["COMPARE", "Compare"],
+        ] as const).map(([id, label]) => ({ id, label }))}
+      />
 
       {(calcValuesError || redraftError) && (
         <div className="mb-4 space-y-2">

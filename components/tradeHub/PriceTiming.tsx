@@ -30,7 +30,7 @@ export function TimingChip({ asset, side, at, teams, model = PRICE_TIMING }: { a
   const good = helps(read.window, side);
   return (
     <span
-      className={`shrink-0 rounded-full border px-1.5 py-px text-[9px] font-semibold ${good ? "border-emerald-800 text-emerald-300" : "border-amber-800 text-amber-300"}`}
+      className={`shrink-0 rounded-full border px-1.5 py-px text-[12px] font-semibold ${good ? "border-emerald-800 text-emerald-300" : "border-amber-800 text-amber-300"}`}
       title={`${read.text}.${earlyRead(model) ? " An early read from one season of prices." : ""}`}
     >
       {WINDOW_LABEL[read.window]}
@@ -73,7 +73,7 @@ export function TimingNotes({
   return (
     <ul className="space-y-0.5">
       {lines.map((l) => (
-        <li key={l.key} className="text-[11px] leading-relaxed text-slate-400">
+        <li key={l.key} className="text-[12px] leading-relaxed text-slate-400">
           <span className={l.good ? "font-semibold text-emerald-300" : "font-semibold text-amber-300"}>{l.lead}</span> {l.text}
         </li>
       ))}
@@ -110,12 +110,12 @@ export default function PriceWindows({ at, engine, myPlayerIds, teams, model = P
   const playerShare = model.players.shrink ?? model.shrink;
   return (
     <details className="group rounded-lg border border-slate-700/60 bg-slate-800/40 px-3 py-2">
-      <summary className="flex cursor-pointer select-none list-none items-center gap-1 text-[11px] font-semibold text-slate-300">
+      <summary className="flex cursor-pointer select-none list-none items-center gap-1 text-[12px] font-semibold text-slate-300">
         <span className="inline-block transition-transform group-open:rotate-90">&#9656;</span>
         Price windows{open > 0 ? ` (${open} open now)` : " (none open today)"}
-        <span className="ml-1 rounded-full border border-slate-600 px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide text-slate-400">{early ? "Early read" : `${seasons.length} seasons`}</span>
+        <span className="ml-1 rounded-full border border-slate-600 px-1.5 py-px text-[12px] font-semibold uppercase tracking-wide text-slate-400">{early ? "Early read" : `${seasons.length} seasons`}</span>
       </summary>
-      <p className="mt-2 text-[11px] text-slate-500">
+      <p className="mt-2 text-[12px] text-slate-500">
         When a kind of pick has been cheap or dear against the rest of the market, from daily prices in {early ? seasons.join(", ") : `${seasons[0]}–${seasons[seasons.length - 1]}`}:
         a buy window where the price went on to rise {percent(model.window.rise)} or more within about two months{early ? "" : " on average"}, a sell window where it fell {percent(model.window.fall)} or more{early ? "." : ", and only where it went that way in at least two of every three seasons."}
         {` A pick’s window also has to beat what that kind of pick usually does over the same days by ${percent(WINDOW_OVER_PACE)}: later-round picks rise against the market most of the year, which is no reason to buy them now.`}
@@ -126,7 +126,7 @@ export default function PriceWindows({ at, engine, myPlayerIds, teams, model = P
       {calendar.length > 0 && (
         <ul className="mt-2 space-y-1">
           {calendar.slice(0, 12).map((r) => (
-            <li key={`${r.label}|${r.from}`} className="flex flex-wrap items-baseline gap-x-2 text-[11px]">
+            <li key={`${r.label}|${r.from}`} className="flex flex-wrap items-baseline gap-x-2 text-[12px]">
               <span className={`shrink-0 font-semibold ${r.window === "buy" ? "text-emerald-300" : "text-amber-300"}`}>{r.window === "buy" ? "Buy" : "Sell"}</span>
               <span className="text-slate-200">{r.label}</span>
               <span className="text-slate-400">{r.open ? `open now, through ${partOfMonth(r.to)}` : span(r)}</span>
@@ -137,10 +137,10 @@ export default function PriceWindows({ at, engine, myPlayerIds, teams, model = P
       )}
       {mine.length > 0 && (
         <>
-          <div className="mt-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">On your roster today</div>
+          <div className="mt-2 text-[12px] font-bold uppercase tracking-widest text-slate-500">On your roster today</div>
           <ul className="mt-1 space-y-1">
             {mine.map((m) => (
-              <li key={m.id} className="text-[11px] text-slate-400">
+              <li key={m.id} className="text-[12px] text-slate-400">
                 <span className={`font-semibold ${m.read.window === "buy" ? "text-emerald-300" : "text-amber-300"}`}>{m.read.window === "buy" ? "Hold or buy" : "Sell window"}</span>{" "}
                 <span className="text-slate-200">{m.name}</span>: {m.read.text}.
               </li>

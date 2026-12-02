@@ -127,14 +127,14 @@ export default function GameContextChecks(props: Props) {
           <button
             onClick={() => void runChance()}
             disabled={running != null}
-            className="rounded border border-slate-700 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40"
+            className="rounded border border-slate-700 px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40"
           >
             {running ? "Running…" : "Run the chance checks"}
           </button>
           {running && (
             <>
               <span className="text-slate-400" aria-live="polite">Testing {running}…</span>
-              <button onClick={() => { cancel.current = true; }} className="rounded border border-slate-700 px-2 py-0.5 text-[11px] text-slate-300">Stop</button>
+              <button onClick={() => { cancel.current = true; }} className="rounded border border-slate-700 px-2 py-0.5 text-[12px] text-slate-300">Stop</button>
             </>
           )}
           <span className="text-slate-600">Takes a few seconds.</span>

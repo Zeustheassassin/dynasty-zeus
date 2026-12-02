@@ -33,7 +33,7 @@ export function Chip({ pct }: { pct: number }) {
   const t = useReportTheme();
   const cls = pct >= 67 ? t.chip.good : pct <= 33 ? t.chip.low : t.chip.mid;
   return (
-    <span className={`px-1.5 py-0.5 rounded-full border text-[11px] font-semibold ${cls}`} title={`${ordinal(pct)} percentile`}>
+    <span className={`px-1.5 py-0.5 rounded-full border text-[12px] font-semibold ${cls}`} title={`${ordinal(pct)} percentile`}>
       {ordinal(pct)}
     </span>
   );
@@ -59,7 +59,7 @@ function Tile({ s, pct, size }: { s: OverviewStat; pct: number | undefined; size
   const empty = s.value == null && s.fmt !== "text";
   return (
     <div className="min-w-0 flex flex-col gap-1.5" title={s.tooltip}>
-      <div className={`text-[11px] font-semibold tracking-wider uppercase ${t.label}`}>
+      <div className={`text-[12px] font-semibold tracking-wider uppercase ${t.label}`}>
         {s.label}{s.note && <span className="ml-1 normal-case tracking-normal font-normal">{s.note}</span>}
       </div>
       <div className="flex items-baseline gap-2.5 flex-wrap">
@@ -122,7 +122,7 @@ export function ScoreTile({ label, value, tone, lines, title, primary }: {
   const valueCls = tone === "pos" ? t.pos : tone === "neg" ? t.neg : tone === "dim" ? t.dim : t.strong;
   return (
     <div className={`p-4 rounded-lg border flex flex-col gap-1 ${primary ? t.tilePrimary : t.tile}`} title={title}>
-      <div className={`text-[11px] font-semibold tracking-wider ${primary ? t.tilePrimaryLabel : t.label}`}>{label}</div>
+      <div className={`text-[12px] font-semibold tracking-wider ${primary ? t.tilePrimaryLabel : t.label}`}>{label}</div>
       <div className={`${primary ? t.layout.valuePrimary : t.layout.valueScore} font-bold leading-none tabular-nums ${valueCls}`}>{value}</div>
       {lines.map((l, i) => (
         <div key={i} className={`text-xs ${i === 0 && primary ? t.body : t.muted}`}>{l}</div>

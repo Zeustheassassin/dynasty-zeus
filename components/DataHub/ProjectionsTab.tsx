@@ -81,7 +81,7 @@ function ProjectionsTab({
         </div>
 
         {projectionSeasonYear && (
-          <span className="rounded-full border border-slate-700 bg-slate-900/70 px-3 py-1 text-[11px] font-medium text-slate-300">
+          <span className="rounded-full border border-slate-700 bg-slate-900/70 px-3 py-1 text-[12px] font-medium text-slate-300">
             {projectionWeek === 0 ? `${projectionSeasonYear} season projections` : `${projectionSeasonYear} projections`}
           </span>
         )}
@@ -142,7 +142,7 @@ function ProjectionsTab({
             <div key={src.id} className="flex items-center gap-1">
               {isSleeper ? (
                 <span
-                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${ok === true ? "bg-emerald-900 text-emerald-300" : ok === "empty" ? "bg-amber-900 text-amber-300" : ok === false ? "bg-red-900 text-red-400" : "bg-slate-800 text-slate-400"}`}
+                  className={`text-[12px] font-semibold px-2 py-0.5 rounded-full ${ok === true ? "bg-emerald-900 text-emerald-300" : ok === "empty" ? "bg-amber-900 text-amber-300" : ok === false ? "bg-red-900 text-red-400" : "bg-slate-800 text-slate-400"}`}
                   title={ok === "empty" ? "Fetched OK but matched 0 players for this week" : undefined}
                 >
                   {src.label} {ok === "empty" ? "0 matched" : "✓"}
@@ -151,7 +151,7 @@ function ProjectionsTab({
                 <button
                   type="button"
                   onClick={() => toggleExtraSource(src.id)}
-                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border transition ${
+                  className={`text-[12px] font-semibold px-2 py-0.5 rounded-full border transition ${
                     isEnabled
                       ? ok === true
                         ? "bg-emerald-900 border-emerald-700 text-emerald-300"
@@ -179,21 +179,21 @@ function ProjectionsTab({
                 target="_blank"
                 rel="noopener noreferrer"
                 title={`Open ${src.label} source — verify it shows ${projectionSeasonYear ?? new Date().getFullYear()} data before enabling`}
-                className="text-[10px] text-slate-600 hover:text-blue-400 transition"
+                className="text-[12px] text-slate-600 hover:text-blue-400 transition"
               >
                 ↗
               </a>
             </div>
           );
         })}
-        {loadingProjections && <span className="text-[10px] text-blue-400 ml-1">Loading…</span>}
+        {loadingProjections && <span className="text-[12px] text-blue-400 ml-1">Loading…</span>}
       </div>
-      <p className="text-[10px] text-slate-600 mb-4">
+      <p className="text-[12px] text-slate-600 mb-4">
         Sleeper is always on and year-verified. Click <span className="text-slate-400">↗</span> on FantasyPros, numberFire, or ESPN to check the data year before enabling them — their full-season endpoints don&apos;t publish {new Date().getFullYear()} numbers until closer to training camp.
       </p>
 
       {projectionUsesSeasonFallback && projectionWeek !== 0 && (
-        <div className="mb-4 rounded-lg border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-[11px] text-amber-300">
+        <div className="mb-4 rounded-lg border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-[12px] text-amber-300">
           Weekly projections not yet available — showing Sleeper full-season projections ÷ 17 as a placeholder. Rankings will automatically switch to the full multi-source consensus once week-by-week projections are published closer to the season.
         </div>
       )}
@@ -204,7 +204,7 @@ function ProjectionsTab({
         <p className="text-sm text-slate-500">No projection data. Hit Refresh or check your connection.</p>
       ) : (
         <>
-          <div className="flex items-center gap-3 px-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-slate-600">
+          <div className="flex items-center gap-3 px-3 pb-1 text-[12px] font-bold uppercase tracking-widest text-slate-600">
             <span className="w-6 text-right shrink-0">#</span>
             <span className="w-7 shrink-0">Pos</span>
             <span className="flex-1">Player</span>
@@ -218,14 +218,14 @@ function ProjectionsTab({
               return (
                 <div key={p.sleeperId} className="flex items-center gap-3 bg-slate-800 rounded-lg px-3 py-2">
                   <span className="text-xs text-slate-500 w-6 text-right shrink-0">{idx + 1}</span>
-                  <span className={`text-[10px] font-bold w-7 shrink-0 ${POS_COLOR[p.position] ?? "text-slate-400"}`}>{p.position}</span>
+                  <span className={`text-[12px] font-bold w-7 shrink-0 ${POS_COLOR[p.position] ?? "text-slate-400"}`}>{p.position}</span>
                   <span className="text-sm text-white flex-1 truncate">{p.full_name}</span>
-                  {p.team && <span className="text-[10px] text-slate-500 shrink-0">{p.team}</span>}
+                  {p.team && <span className="text-[12px] text-slate-500 shrink-0">{p.team}</span>}
                   <span className="text-xs text-slate-300 font-mono w-10 text-right shrink-0">{p.fpts.toFixed(1)}</span>
-                  <span className={`hidden sm:block text-[10px] font-mono w-14 text-right shrink-0 ${dynVal > 0 ? "text-slate-400" : "text-slate-700"}`}>
+                  <span className={`hidden sm:block text-[12px] font-mono w-14 text-right shrink-0 ${dynVal > 0 ? "text-slate-400" : "text-slate-700"}`}>
                     {dynVal > 0 ? dynVal.toLocaleString() : "—"}
                   </span>
-                  <span className="text-[10px] text-slate-600 w-10 text-right shrink-0 pr-1" title={p.sources.join(", ")}>
+                  <span className="text-[12px] text-slate-600 w-10 text-right shrink-0 pr-1" title={p.sources.join(", ")}>
                     {p.sources.length}/{matchedSourceCount || PROJ_SOURCES.length}
                   </span>
                 </div>

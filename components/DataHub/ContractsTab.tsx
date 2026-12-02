@@ -55,7 +55,7 @@ const TONE: Record<CallTone, string> = {
   good: STATUS_CLASSES.good, warn: STATUS_CLASSES.warning, bad: STATUS_CLASSES.critical,
   neutral: "border-slate-700 bg-slate-800/60 text-slate-300",
 };
-const CHIP = "text-[10px] font-semibold px-1.5 rounded border whitespace-nowrap";
+const CHIP = "text-[12px] font-semibold px-1.5 rounded border whitespace-nowrap";
 const abbr = (teamId: number) => NFL_TEAMS[teamId]?.abbr[0] ?? "—";
 const money = (v: number | null) => (v == null ? "—" : `$${v.toFixed(1)}M`);
 const pct = (v: number | null) => (v == null ? "—" : `${Math.round(v * 100)}%`);
@@ -152,7 +152,7 @@ function ContractsTab({ shares, setPlayerProfileId }: Props) {
             <section key={group} aria-label={title} className="rounded-2xl border border-slate-800 bg-slate-900/60 overflow-hidden">
               <div className="px-3 py-2 border-b border-slate-800 flex flex-wrap items-baseline gap-2">
                 <h3 className="text-sm font-bold text-white">{title} <span className="text-slate-500 font-normal">({list.length})</span></h3>
-                {blurb && <span className="text-[11px] text-slate-500">{blurb}</span>}
+                {blurb && <span className="text-[12px] text-slate-500">{blurb}</span>}
               </div>
               {list.length === 0 ? (
                 <p className="px-3 py-2 text-xs text-slate-600">None with these filters.</p>
@@ -181,7 +181,7 @@ function PlayerTable({ rows, season, onProfile, onCall }: {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-xs">
-        <thead className="text-[10px] uppercase tracking-wider text-slate-500">
+        <thead className="text-[12px] uppercase tracking-wider text-slate-500">
           <tr>
             <th scope="col" className="text-left px-3 py-1.5">Player</th>
             <th scope="col" className="text-left px-2 py-1.5">Team</th>
@@ -203,7 +203,7 @@ function PlayerTable({ rows, season, onProfile, onCall }: {
                   {p.sleeperId
                     ? <button onClick={() => onProfile(p.sleeperId)} className="font-medium text-white hover:text-blue-400 text-left">{p.name}</button>
                     : <span className="font-medium text-slate-300">{p.name}</span>}
-                  <span className="ml-1.5 text-[10px] text-slate-500">{p.pos}</span>
+                  <span className="ml-1.5 text-[12px] text-slate-500">{p.pos}</span>
                 </td>
                 <td className="px-2 py-1.5 text-slate-400">{abbr(p.teamId)}</td>
                 <td className="px-2 py-1.5 text-right text-slate-400">{p.age != null ? Math.floor(p.age) : "—"}</td>
@@ -216,7 +216,7 @@ function PlayerTable({ rows, season, onProfile, onCall }: {
                     </span>
                   )}
                   {p.cut?.savings != null && !call && (
-                    <span className="ml-1.5 text-[10px] text-slate-500" title="What a release before the season saves, and the dead money it leaves">
+                    <span className="ml-1.5 text-[12px] text-slate-500" title="What a release before the season saves, and the dead money it leaves">
                       saves {money(p.cut.savings)} / {money(p.cut.deadMoney)} dead
                     </span>
                   )}
@@ -254,13 +254,13 @@ function RoomsTable({ pos }: { pos: RoomPos | "ALL" }) {
   const season = situation.season;
   return (
     <section aria-label="Rooms" className="rounded-2xl border border-slate-800 bg-slate-900/60 overflow-hidden">
-      <div className="px-3 py-2 border-b border-slate-800 text-[11px] text-slate-500">
+      <div className="px-3 py-2 border-b border-slate-800 text-[12px] text-slate-500">
         Each team&apos;s room at a position for {season}, most likely to add competition first. Odds measured on the 2016–2026 drafts
         from rooms like these (open spots on contracts, the team&apos;s picks, where its 1st is likely to land).
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
-          <thead className="text-[10px] uppercase tracking-wider text-slate-500">
+          <thead className="text-[12px] uppercase tracking-wider text-slate-500">
             <tr>
               <th scope="col" className="text-left px-3 py-1.5">Team</th>
               <th scope="col" className="text-right px-2 py-1.5" title="Players signed for the season">Signed</th>

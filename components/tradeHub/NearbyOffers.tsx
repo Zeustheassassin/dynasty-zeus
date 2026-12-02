@@ -37,7 +37,7 @@ export interface OfferLineProps {
 export function OfferLine({ give, get, chance, gain, edge, names, label, note, onLoad }: OfferLineProps) {
   return (
     <li className="rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-2">
-      {label && <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">{label}</div>}
+      {label && <div className="mb-0.5 text-[12px] font-semibold uppercase tracking-wide text-slate-400">{label}</div>}
       <div className="text-sm text-slate-100">
         <span className="text-red-300">You give</span> {names(give, true)} <span className="text-emerald-300">· you get</span> {names(get, false)}
       </div>
@@ -55,7 +55,7 @@ export function OfferLine({ give, get, chance, gain, edge, names, label, note, o
           Load into Calculator
         </button>
       </div>
-      {note && <div className={`mt-1 text-[11px] ${note.startsWith("✓") ? "text-emerald-400" : "text-slate-500"}`}>{note}</div>}
+      {note && <div className={`mt-1 text-[12px] ${note.startsWith("✓") ? "text-emerald-400" : "text-slate-500"}`}>{note}</div>}
     </li>
   );
 }

@@ -163,11 +163,11 @@ export default function RestOfSeasonPanel({ data, scoring, scoringLabel, myPlaye
                     onClick={() => setOpen(isOpen ? null : row.gsis)} aria-expanded={isOpen}>
                     <td className="px-3 py-1.5">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${POS_BADGE[row.pos] ?? ""}`} title={`${row.pos}${posRank} by points still to come`}>{row.pos}{posRank}</span>
+                        <span className={`text-[12px] font-bold px-1.5 py-0.5 rounded ${POS_BADGE[row.pos] ?? ""}`} title={`${row.pos}${posRank} by points still to come`}>{row.pos}{posRank}</span>
                         <button className="text-white hover:underline truncate text-left disabled:no-underline" disabled={!row.sleeperId}
                           onClick={(e) => { e.stopPropagation(); if (row.sleeperId) onOpenPlayer(row.sleeperId); }}>{row.name ?? row.gsis}</button>
                         <span className="text-xs text-slate-500">{row.team ?? "–"}</span>
-                        {mine && <span className="text-[10px] text-emerald-400" title="On your roster">●</span>}
+                        {mine && <span className="text-[12px] text-emerald-400" title="On your roster">●</span>}
                       </div>
                     </td>
                     <td className="text-right px-2 py-1.5 tabular-nums text-slate-300">{s.games.toFixed(1)}</td>

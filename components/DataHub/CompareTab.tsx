@@ -31,7 +31,7 @@ function PlayerPicker({
     return (
       <div className="bg-slate-900 rounded-xl border border-slate-800 p-3 flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[10px] text-slate-500 uppercase tracking-wider">{label}</p>
+          <p className="text-[12px] text-slate-500 uppercase tracking-wider">{label}</p>
           <p className="text-sm font-semibold text-white truncate">{player.full_name}</p>
         </div>
         <button
@@ -46,7 +46,7 @@ function PlayerPicker({
 
   return (
     <div className="bg-slate-900 rounded-xl border border-slate-800 p-3">
-      <p className="text-[10px] text-slate-500 uppercase tracking-wider mb-1.5">{label}</p>
+      <p className="text-[12px] text-slate-500 uppercase tracking-wider mb-1.5">{label}</p>
       <input
         type="text"
         value={query}
@@ -113,7 +113,7 @@ export default function CompareTab({ setPlayerProfileId }: Props) {
       label: "Injury Risk",
       render: (p) => {
         const tier = injuryRiskTier(p.age, p.position, p.injury_status);
-        return <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${tier.cls}`}>{tier.label}</span>;
+        return <span className={`rounded px-1.5 py-0.5 text-[12px] font-bold ${tier.cls}`}>{tier.label}</span>;
       },
       betterId: (a, b) => {
         const ta = injuryRiskTier(a.age, a.position, a.injury_status).score;
@@ -170,7 +170,7 @@ export default function CompareTab({ setPlayerProfileId }: Props) {
                   <div className={`text-left ${better === playerA.player_id ? "font-bold text-emerald-400" : "text-slate-200"}`}>
                     {row.render(playerA)}
                   </div>
-                  <div className="text-[10px] text-slate-600 uppercase tracking-wider px-3 text-center">{row.label}</div>
+                  <div className="text-[12px] text-slate-600 uppercase tracking-wider px-3 text-center">{row.label}</div>
                   <div className={`text-right ${better === playerB.player_id ? "font-bold text-emerald-400" : "text-slate-200"}`}>
                     {row.render(playerB)}
                   </div>

@@ -41,8 +41,8 @@ export default function InjurySummaryPanel({ player }: { player: SleeperPlayer }
   return (
     <section aria-label={`Injury report for ${player.full_name}`} className="rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-2.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Injury report</span>
-        <span className="text-[10px] text-slate-500">
+        <span className="text-[12px] font-semibold uppercase tracking-[0.18em] text-slate-500">Injury report</span>
+        <span className="text-[12px] text-slate-500">
           {loading
             ? "Checking ESPN…"
             : summary.source === "ESPN"
@@ -59,7 +59,7 @@ export default function InjurySummaryPanel({ player }: { player: SleeperPlayer }
             type="button"
             onClick={() => setShowMore((v) => !v)}
             aria-expanded={showMore}
-            className="mt-1 text-[11px] font-medium text-blue-400 hover:text-blue-300"
+            className="mt-1 text-[12px] font-medium text-blue-400 hover:text-blue-300"
           >
             {showMore ? "Less" : "More"}
           </button>

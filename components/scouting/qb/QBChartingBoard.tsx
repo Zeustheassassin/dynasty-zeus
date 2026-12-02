@@ -496,7 +496,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
         return (
           <div className="flex items-center gap-3">
             {hasStats && (
-              <div className="hidden md:flex items-center gap-3 text-[10px] whitespace-nowrap">
+              <div className="hidden md:flex items-center gap-3 text-[12px] whitespace-nowrap">
                 {(["short", "mid", "deep"] as const).map((zone) => {
                   const s = zs![zone];
                   return (
@@ -512,7 +512,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                 })}
               </div>
             )}
-            <div className={`text-[10px] font-semibold whitespace-nowrap flex-shrink-0 ${aae == null ? "text-slate-600" : aae >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+            <div className={`text-[12px] font-semibold whitespace-nowrap flex-shrink-0 ${aae == null ? "text-slate-600" : aae >= 0 ? "text-emerald-400" : "text-red-400"}`}>
               AAE {aae == null ? "—" : `${aae >= 0 ? "+" : ""}${aae.toFixed(1)}`}
             </div>
             <div className="text-xs text-blue-400 flex-shrink-0">{gamePlayCounts[g.id] ?? 0}pl</div>

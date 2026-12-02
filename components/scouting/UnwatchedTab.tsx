@@ -165,9 +165,9 @@ function GameButton({ game, onClick }: { game: ScoutingGame; onClick: () => void
     >
       <span className="text-amber-400/80">{game.season_year}</span>
       <span className="font-medium">{game.opponent || "Unknown opponent"}</span>
-      {type && <span className="text-[11px] text-amber-400/80">{type}</span>}
-      {logged && <span className="text-[11px] text-slate-500">logged {logged}</span>}
-      <span className="ml-1 rounded bg-blue-600/80 px-1.5 text-[11px] font-semibold text-white group-hover:bg-blue-500">Chart →</span>
+      {type && <span className="text-[12px] text-amber-400/80">{type}</span>}
+      {logged && <span className="text-[12px] text-slate-500">logged {logged}</span>}
+      <span className="ml-1 rounded bg-blue-600/80 px-1.5 text-[12px] font-semibold text-white group-hover:bg-blue-500">Chart →</span>
     </button>
   );
 }
@@ -219,7 +219,7 @@ function TapeField({ game, value, listId, onSave }: {
           Open ↗
         </a>
       )}
-      <span aria-live="polite" className="text-[11px]">
+      <span aria-live="polite" className="text-[12px]">
         {state.kind === "saving" && <span className="text-slate-400">Saving…</span>}
         {state.kind === "saved" && <span className="text-emerald-400">Saved</span>}
         {state.kind === "error" && <span className="text-red-400">{state.message}</span>}

@@ -5,25 +5,7 @@
 import type { ShellLeague } from "./useShellLeagues";
 import GradeBadge from "../ui/GradeBadge";
 import { CrownIcon } from "./icons";
-
-const leagueAvatarUrl = (avatar: string) => `https://sleepercdn.com/avatars/thumbs/${encodeURIComponent(avatar)}`;
-
-function initials(name: string): string {
-  const words = name.replace(/[^\p{L}\p{N} ]/gu, " ").split(/\s+/).filter(Boolean);
-  return ((words[0]?.[0] ?? "") + (words[1]?.[0] ?? "")).toUpperCase() || "?";
-}
-
-function Avatar({ league, on }: { league: ShellLeague; on: boolean }) {
-  if (league.avatar) {
-    // eslint-disable-next-line @next/next/no-img-element -- the app renders every image with a plain <img> (next.config.ts images.unoptimized)
-    return <img src={leagueAvatarUrl(league.avatar)} alt="" width={26} height={26} loading="lazy" className="size-[26px] shrink-0 rounded-lg object-cover" />;
-  }
-  return (
-    <span className={`grid size-[26px] shrink-0 place-items-center rounded-lg text-[12px] font-semibold text-ink-2 ${on ? "bg-line-strong" : "bg-selected"}`} aria-hidden="true">
-      {initials(league.name)}
-    </span>
-  );
-}
+import { Avatar } from "../ui/Media";
 
 const ROW = "flex w-full items-center gap-2.5 rounded-[9px] px-2.5 text-left text-[13px] transition-colors";
 
@@ -66,7 +48,7 @@ export default function LeagueList({
               aria-current={on ? "page" : undefined}
               className={`${ROW} ${rowHeight} ${on ? "bg-selected font-semibold text-white" : "text-ink-2 hover:bg-raised"} disabled:cursor-not-allowed disabled:opacity-40`}
             >
-              <Avatar league={league} on={on} />
+              <Avatar avatar={league.avatar} name={league.name} size={26} />
               <span className="min-w-0 flex-1 truncate" title={league.name}>{league.name}</span>
               {league.commissioner && (
                 <span className="shrink-0 text-gold" title="You are commissioner" aria-label="You are commissioner" role="img"><CrownIcon /></span>

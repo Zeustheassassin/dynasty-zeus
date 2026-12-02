@@ -134,7 +134,7 @@ export default function TEPlayerCharts({ prospect, allProspects, allGames, leagu
       </div>
 
       <RadarTierLegend noDataLabel={`< ${MIN_ROUTES_FOR_TIER} routes`} />
-      <p className="text-center text-[11px] text-slate-600">
+      <p className="text-center text-[12px] text-slate-600">
         Percentiles vs {chartedCount} charted TE prospects · all years
       </p>
     </div>

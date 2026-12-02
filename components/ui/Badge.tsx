@@ -3,7 +3,8 @@ import { STATUS_CLASSES } from "../../lib/uiTheme";
 
 type Tone = keyof typeof STATUS_CLASSES | "neutral";
 
-const NEUTRAL = "border-slate-700 bg-slate-800/70 text-slate-300";
+// The R0 outline chip (directions, plain tags).
+const NEUTRAL = "border-line-strong text-ink-2";
 
 interface BadgeProps {
   children: ReactNode;
@@ -20,7 +21,7 @@ export default function Badge({ children, tone, className = "" }: BadgeProps) {
   const toneClass = tone ? (tone === "neutral" ? NEUTRAL : STATUS_CLASSES[tone]) : "";
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${toneClass} ${className}`}
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-[12px] font-medium ${toneClass} ${className}`}
     >
       {children}
     </span>

@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "../../lib/ConfirmContext";
 import { useState, useEffect, useMemo } from "react";
 import { supabase } from "../../lib/supabaseclient";
 import { useAuth } from "../../lib/AuthContext";
@@ -10,6 +11,7 @@ import { posColor } from "./shared";
 const log = logger("HistoricalLeagueDrafts");
 
 export default function HistoricalLeagueDrafts() {
+  const confirm = useConfirm();
   const { supabaseUser } = useAuth();
   const { selectedLeague } = useLeague();
   const [snapshots, setSnapshots] = useState<LeagueDraftSnapshot[]>([]);
@@ -45,7 +47,7 @@ export default function HistoricalLeagueDrafts() {
 
   async function deleteSnapshot(id: string) {
     const snap = snapshots.find((s) => s.id === id);
-    if (!window.confirm(`Delete "${snap?.name ?? "this snapshot"}"? This cannot be undone.`)) return;
+    if (!(await confirm({ title: `Delete "${snap?.name ?? "this snapshot"}"?`, body: "This cannot be undone.", confirmLabel: "Delete", danger: true }))) return;
     setDeleting(id);
     await supabase.from("league_draft_snapshots").delete().eq("id", id);
     setSnapshots((prev) => prev.filter((s) => s.id !== id));
@@ -121,12 +123,12 @@ function SnapshotGrid({ snapshot }: { snapshot: LeagueDraftSnapshot }) {
       <div className="flex items-center justify-between mb-3">
         <div>
           <h3 className="text-white font-semibold text-sm">{snapshot.name}</h3>
-          <span className="text-[11px] text-slate-500">
+          <span className="text-[12px] text-slate-500">
             {data.leagueName ? `${data.leagueName} · ` : ""}
             {data.season} Rookie Draft · Saved {new Date(snapshot.saved_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
           </span>
         </div>
-        <div className="flex items-center gap-4 text-[10px] text-slate-500 flex-wrap">
+        <div className="flex items-center gap-4 text-[12px] text-slate-500 flex-wrap">
           <span className="text-orange-400 font-bold">REACH</span><span>&gt;7 ahead of pool rank</span>
           <span className="text-emerald-400 font-bold">VALUE</span><span>&gt;4 after pool rank</span>
         </div>
@@ -161,20 +163,20 @@ function SnapshotGrid({ snapshot }: { snapshot: LeagueDraftSnapshot }) {
                 >
                   {pick ? (
                     <>
-                      {isReach && <span className="absolute top-0.5 left-1 text-[8px] font-bold text-orange-400">REACH</span>}
-                      {isValue && <span className="absolute top-0.5 left-1 text-[8px] font-bold text-emerald-400">VALUE</span>}
-                      <div className="text-center w-full text-white font-medium whitespace-normal break-words leading-tight text-[10px]">{pick.name}</div>
-                      <div className={`text-[9px] ${posColor[pick.position] || "text-slate-400"}`}>
+                      {isReach && <span className="absolute top-0.5 left-1 text-[12px] font-bold text-orange-400">REACH</span>}
+                      {isValue && <span className="absolute top-0.5 left-1 text-[12px] font-bold text-emerald-400">VALUE</span>}
+                      <div className="text-center w-full text-white font-medium whitespace-normal break-words leading-tight text-[12px]">{pick.name}</div>
+                      <div className={`text-[12px] ${posColor[pick.position] || "text-slate-400"}`}>
                         {pick.position}{pick.team ? ` · ${pick.team}` : ""}
                       </div>
-                      <div className="text-[9px] text-slate-400 truncate w-full text-center">
+                      <div className="text-[12px] text-slate-400 truncate w-full text-center">
                         {pick.drafterName || pick.slot}
                       </div>
                     </>
                   ) : (
                     <>
-                      <div className="text-slate-600 font-semibold text-[10px]">{`${round}.${String(slotInRound).padStart(2, "0")}`}</div>
-                      <div className="text-[9px] text-slate-600">—</div>
+                      <div className="text-slate-600 font-semibold text-[12px]">{`${round}.${String(slotInRound).padStart(2, "0")}`}</div>
+                      <div className="text-[12px] text-slate-600">—</div>
                     </>
                   )}
                 </div>

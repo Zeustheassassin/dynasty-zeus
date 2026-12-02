@@ -241,7 +241,7 @@ export default function GamesLog({
                     <td className={`px-3 py-2 font-medium ${aeFmt.color}`}>
                       {aeFmt.text}
                       {ae != null && (
-                        <span className="ml-1 text-[10px] text-slate-500 font-normal">{aboveExpectedLabel(p?.position)}</span>
+                        <span className="ml-1 text-[12px] text-slate-500 font-normal">{aboveExpectedLabel(p?.position)}</span>
                       )}
                     </td>
                   </tr>

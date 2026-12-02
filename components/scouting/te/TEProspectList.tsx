@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "../../../lib/ConfirmContext";
 import { useState, useMemo } from "react";
 import { supabase } from "../../../lib/supabaseclient";
 import type { Prospect, ProspectWithStats, ChartingDecision, CoverageStat, TEBlockStat } from "../../../lib/types";
@@ -85,6 +86,7 @@ export default function TEProspectList({
   draftYearFilter,
   setDraftYearFilter,
 }: Props) {
+  const confirm = useConfirm();
   const { matchProspect } = useRecruitIndex();
   const [showAdd, setShowAdd] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -132,7 +134,7 @@ export default function TEProspectList({
     const dup = prospects.find((p) => p.name.trim().toLowerCase() === trimmedName.toLowerCase());
     if (dup) {
       const detail = `${dup.school || "no school"}, class of ${dup.draft_class_year}`;
-      if (!window.confirm(`A TE prospect named "${dup.name}" already exists (${detail}). Add anyway?`)) return;
+      if (!(await confirm({ title: `A TE prospect named "${dup.name}" already exists`, body: `${detail}. Add another?`, confirmLabel: "Add anyway" }))) return;
     }
     setSaving(true);
     await onAddProspect({
@@ -250,7 +252,7 @@ export default function TEProspectList({
                     <RecruitStarBadge recruit={matchProspect({ name: p.name, position: p.position, draft_class_year: p.draft_class_year })} />
                   </span>
                   {(hasCovStats || hasBlkStats) && (
-                    <div className="hidden md:flex items-center gap-3 text-[10px] whitespace-nowrap">
+                    <div className="hidden md:flex items-center gap-3 text-[12px] whitespace-nowrap">
                       {hasCovStats && (["man", "press", "zone"] as const).map((cov) => {
                         const s = covStats![cov];
                         return (

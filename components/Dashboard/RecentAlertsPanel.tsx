@@ -22,7 +22,7 @@ export default function RecentAlertsPanel({ alerts, onDismiss, onViewAll }: Rece
   return (
     <Card padding="lg" elevated>
       <div className="flex items-center justify-between">
-        <div className="text-[11px] font-semibold uppercase tracking-[0.24em] text-slate-500">Recent Alerts</div>
+        <div className="text-[12px] font-semibold uppercase tracking-[0.24em] text-slate-500">Recent Alerts</div>
         <Button variant="link" size="none" className="text-xs" onClick={onViewAll}>
           View all →
         </Button>

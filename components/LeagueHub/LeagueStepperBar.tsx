@@ -19,7 +19,7 @@ interface LeagueStepperBarProps {
   onClose: () => void;
 }
 
-const KEY_HINT = "hidden sm:inline rounded border border-slate-600 px-1 text-[10px] font-normal leading-none text-slate-400";
+const KEY_HINT = "hidden sm:inline rounded border border-slate-600 px-1 text-[12px] font-normal leading-none text-slate-400";
 
 function LeagueStepperBar({ session, leagues, selectedLeagueId, onStep, onBackToTodo, onClose }: LeagueStepperBarProps) {
   const total = session.stops.length;
@@ -42,7 +42,7 @@ function LeagueStepperBar({ session, leagues, selectedLeagueId, onStep, onBackTo
         title="The list as of when you opened this league from To-Do — Back to To-Do shows the current one."
       >
         <div className="truncate text-xs font-semibold text-slate-100">{label}</div>
-        {leagueName && <div className="truncate text-[11px] text-slate-400">{leagueName}</div>}
+        {leagueName && <div className="truncate text-[12px] text-slate-400">{leagueName}</div>}
       </div>
       <Button
         variant="secondary"

@@ -237,7 +237,7 @@ function Board({ token, classYear, rows, updatedAt }: { token: string; classYear
         </div>
       )}
 
-      <footer className="mt-6 text-[11px] text-slate-500">
+      <footer className="mt-6 text-[12px] text-slate-500">
         Ranks, grades and charting from the owner&apos;s own film study.
         <span className="text-slate-600"> · DynastyZeus</span>
       </footer>

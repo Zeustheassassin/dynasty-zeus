@@ -38,7 +38,7 @@ export default function ScoreRulesDialog({ pos, weights, onClose }: Props) {
             <span className={POS_COLOR[pos] ?? ""}>{pos}</span> score rules
           </h2>
           <span className="text-slate-500">{on} of {counts.length} pieces on · sizes before the sliders · from the code&apos;s constants</span>
-          <button autoFocus onClick={onClose} className="ml-auto rounded border border-slate-700 px-2 py-0.5 text-[11px] text-slate-300 hover:border-slate-500 hover:text-white">
+          <button autoFocus onClick={onClose} className="ml-auto rounded border border-slate-700 px-2 py-0.5 text-[12px] text-slate-300 hover:border-slate-500 hover:text-white">
             Close
           </button>
         </div>
@@ -55,11 +55,11 @@ export default function ScoreRulesDialog({ pos, weights, onClose }: Props) {
                   <tr key={r.key} className={`border-t border-slate-800 align-top ${r.on ? "" : "opacity-60"}`}>
                     <td className="w-56 py-1 pr-3">
                       <div className="font-medium text-slate-100">{r.label}</div>
-                      <div className="text-[11px] text-slate-500">{r.detail}</div>
+                      <div className="text-[12px] text-slate-500">{r.detail}</div>
                     </td>
                     <td className="w-64 py-1 pr-3 tabular-nums text-slate-300">{r.size}</td>
                     <td className="py-1">
-                      <span className={`mr-1.5 rounded border px-1 text-[10px] font-semibold ${r.on ? "border-emerald-700 text-emerald-400" : "border-slate-700 text-slate-500"}`}>
+                      <span className={`mr-1.5 rounded border px-1 text-[12px] font-semibold ${r.on ? "border-emerald-700 text-emerald-400" : "border-slate-700 text-slate-500"}`}>
                         {r.on ? "On" : "Off"}
                       </span>
                       {r.state && <span className="text-slate-400">{r.state}</span>}

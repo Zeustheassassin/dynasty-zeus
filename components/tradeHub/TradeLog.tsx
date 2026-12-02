@@ -1,5 +1,6 @@
 "use client";
-import React, { useState } from "react";
+import { useRefreshSpot } from "../../lib/RefreshSpotContext";
+import React, { useEffect, useRef, useState } from "react";
 import { getStoredPickValue, formatRelativeDate } from "../../lib/helpers";
 import type { TradeAttempt, SleeperUser, SleeperTradedPick } from "../../lib/types";
 import type { AnnotatedTrade } from "../../hooks/useUserTrades";
@@ -30,29 +31,35 @@ function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId
   const showInitialLoad = loadingTradeHub && !isMyData;
   const showRefreshIndicator = loadingTradeHub && isMyData;
 
+  // Loads on its own (site revamp R2: no Load buttons), once per visit for this account.
+  const askedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    const me = user?.user_id;
+    if (!me || isMyData || loadingTradeHub || askedForRef.current === me) return;
+    askedForRef.current = me;
+    loadUserTrades(me);
+  }, [user?.user_id, isMyData, loadingTradeHub, loadUserTrades]);
+
+  // The top bar's refresh (site revamp R2).
+  useRefreshSpot({
+    id: "trade-log",
+    label: "Bypass the caches and re-read your trades from Sleeper",
+    updatedAt: null,
+    busy: loadingTradeHub,
+    disabled: !user?.user_id,
+    onRefresh: () => { if (user?.user_id) loadUserTrades(user.user_id, true); },
+  });
+
   return (
     <div className="space-y-4">
       <Card>
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Your Trade Log</div>
+            <div className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">Your Trade Log</div>
             <div className="mt-1 text-sm text-slate-200">
               Your trades from the past 30 days across all dynasty leagues.
             </div>
           </div>
-          {isMyData && (
-            <button
-              onClick={() => { if (user?.user_id) loadUserTrades(user.user_id, true); }}
-              disabled={loadingTradeHub}
-              title="Bypass caches and re-fetch trades from Sleeper"
-              className="flex items-center gap-1 text-[11px] font-semibold px-3 py-1 rounded-full border border-slate-600 text-slate-400 hover:border-slate-400 hover:text-slate-200 transition disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className={`w-3 h-3 ${loadingTradeHub ? "animate-spin" : ""}`}>
-                <path fillRule="evenodd" d="M13.836 2.477a.75.75 0 0 1 .75.75v3.182a.75.75 0 0 1-.75.75h-3.182a.75.75 0 0 1 0-1.5h1.37l-.84-.841a4.5 4.5 0 0 0-7.08 1.196.75.75 0 1 1-1.31-.734 6 6 0 0 1 9.44-1.595l.842.841V3.227a.75.75 0 0 1 .75-.75Zm-.911 7.5A.75.75 0 0 1 13.199 11a6 6 0 0 1-9.44 1.595l-.842-.841v1.017a.75.75 0 0 1-1.5 0V9.591a.75.75 0 0 1 .75-.75H5.35a.75.75 0 0 1 0 1.5H3.98l.84.841a4.5 4.5 0 0 0 7.08-1.196.75.75 0 0 1 1.025-.009Z" clipRule="evenodd" />
-              </svg>
-              {loadingTradeHub ? "Refreshing…" : "Refresh"}
-            </button>
-          )}
         </div>
       </Card>
 
@@ -75,14 +82,6 @@ function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId
         <p className="text-sm text-slate-400">No trades found in the past 30 days.</p>
       )}
 
-      {!loadingTradeHub && (!tradeHubData || tradeHubUserId !== user?.user_id) && (
-        <button
-          onClick={() => { if (user?.user_id) loadUserTrades(user.user_id); }}
-          className="w-full rounded-xl border border-blue-700 bg-blue-950/30 py-3 text-sm font-medium text-blue-300 hover:border-blue-500 transition"
-        >
-          Load My Trades
-        </button>
-      )}
 
       {tradeHubUserId === user?.user_id && (tradeHubData ?? []).map((trade, i) => {
         const myRosterId = trade.myRosterId;
@@ -152,30 +151,30 @@ function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-widest text-red-400 mb-1.5">You Gave</div>
+                <div className="text-[12px] font-bold uppercase tracking-widest text-red-400 mb-1.5">You Gave</div>
                 <div className="space-y-1">
                   {allGiven.map((item, idx) => (
                     <div key={`${item.name}-${idx}`} className="flex items-center justify-between rounded-lg bg-slate-800 px-2 py-1.5">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="text-xs text-white truncate">{item.name}</span>
-                        <span className="text-[10px] text-slate-500 shrink-0 uppercase">{item.pos}</span>
+                        <span className="text-[12px] text-slate-500 shrink-0 uppercase">{item.pos}</span>
                       </div>
-                      {item.val > 0 && <span className="text-[10px] font-mono text-slate-400 shrink-0 ml-1">{item.val.toLocaleString()}</span>}
+                      {item.val > 0 && <span className="text-[12px] font-mono text-slate-400 shrink-0 ml-1">{item.val.toLocaleString()}</span>}
                     </div>
                   ))}
                   {allGiven.length === 0 && <p className="text-xs text-slate-600">—</p>}
                 </div>
               </div>
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-400 mb-1.5">You Received</div>
+                <div className="text-[12px] font-bold uppercase tracking-widest text-emerald-400 mb-1.5">You Received</div>
                 <div className="space-y-1">
                   {allReceived.map((item, idx) => (
                     <div key={`${item.name}-${idx}`} className="flex items-center justify-between rounded-lg bg-slate-800 px-2 py-1.5">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="text-xs text-white truncate">{item.name}</span>
-                        <span className="text-[10px] text-slate-500 shrink-0 uppercase">{item.pos}</span>
+                        <span className="text-[12px] text-slate-500 shrink-0 uppercase">{item.pos}</span>
                       </div>
-                      {item.val > 0 && <span className="text-[10px] font-mono text-slate-400 shrink-0 ml-1">{item.val.toLocaleString()}</span>}
+                      {item.val > 0 && <span className="text-[12px] font-mono text-slate-400 shrink-0 ml-1">{item.val.toLocaleString()}</span>}
                     </div>
                   ))}
                   {allReceived.length === 0 && <p className="text-xs text-slate-600">—</p>}

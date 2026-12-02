@@ -19,7 +19,7 @@ export function DirectionBadge({ direction, className = "" }: { direction: Pick<
   return (
     <span
       title={direction.headline}
-      className={`inline-flex max-w-full truncate rounded-full border px-2 py-0.5 text-[10px] font-semibold ${directionColor(direction.label)} ${className}`}
+      className={`inline-flex max-w-full truncate rounded-full border px-2 py-0.5 text-[12px] font-semibold ${directionColor(direction.label)} ${className}`}
     >
       {directionText(direction)}
     </span>
@@ -41,25 +41,25 @@ export function DirectionCard({ direction: d, source, onChooseLane, title = "Dir
     <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{title}</div>
+          <div className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">{title}</div>
           <div className="mt-1 text-sm text-slate-200">{d.headline}</div>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
           <DirectionBadge direction={d} className="py-1" />
-          <span className="text-[11px] font-semibold text-slate-300">{directionShort(d)}</span>
+          <span className="text-[12px] font-semibold text-slate-300">{directionShort(d)}</span>
         </div>
       </div>
-      <p className="mt-1 text-[11px] text-slate-400">{LANE_NOTE[d.lane]}</p>
+      <p className="mt-1 text-[12px] text-slate-400">{LANE_NOTE[d.lane]}</p>
 
       <div className="mt-3 grid grid-cols-3 gap-2">
         {d.years.map((y, k) => (
           <div key={y.season} className={`rounded-lg border px-2 py-1.5 ${y.season === d.targetYear ? "border-blue-700 bg-blue-950/30" : "border-slate-800 bg-slate-900/50"}`}>
             <div className="flex items-baseline justify-between gap-1">
-              <span className="text-[11px] font-semibold text-slate-200">{y.season}</span>
-              <span className="text-[10px] text-slate-500" title="How much this season counts when a trade is judged for this team">counts {d.weights[k]}%</span>
+              <span className="text-[12px] font-semibold text-slate-200">{y.season}</span>
+              <span className="text-[12px] text-slate-500" title="How much this season counts when a trade is judged for this team">counts {d.weights[k]}%</span>
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-300">{ordinal(y.rank)} of {d.n}</div>
-            <div className="text-[10px] text-slate-500" title={y.titleSource === "sim" ? "The Simulator's title odds" : "The title share this lineup strength projects to"}>
+            <div className="mt-0.5 text-[12px] text-slate-300">{ordinal(y.rank)} of {d.n}</div>
+            <div className="text-[12px] text-slate-500" title={y.titleSource === "sim" ? "The Simulator's title odds" : "The title share this lineup strength projects to"}>
               {pctText(y.title)} {y.titleSource === "sim" ? "title odds" : "title share"}
             </div>
           </div>
@@ -68,13 +68,13 @@ export function DirectionCard({ direction: d, source, onChooseLane, title = "Dir
 
       <div className="mt-3 flex flex-wrap gap-2">
         {d.actions.map((action) => (
-          <span key={action} className="rounded-full border border-blue-800 bg-blue-950/40 px-3 py-1 text-[11px] text-blue-200">{action}</span>
+          <span key={action} className="rounded-full border border-blue-800 bg-blue-950/40 px-3 py-1 text-[12px] text-blue-200">{action}</span>
         ))}
       </div>
 
       <div className="mt-3">
-        <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Why</div>
-        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-slate-400">
+        <div className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">Why</div>
+        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[12px] text-slate-400">
           {d.why.map((line) => <li key={line}>{line}</li>)}
           {source === "market" && <li>The model&apos;s saves couldn&apos;t be read, so lineup strength here comes from market values.</li>}
         </ul>
@@ -83,7 +83,7 @@ export function DirectionCard({ direction: d, source, onChooseLane, title = "Dir
       {onChooseLane && (
         <div className="mt-3 border-t border-slate-800 pt-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            <div className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">
               {d.override ? "Your call" : "Disagree? Pick the lane"}
             </div>
             <div className="flex gap-1.5">
@@ -94,7 +94,7 @@ export function DirectionCard({ direction: d, source, onChooseLane, title = "Dir
                   aria-pressed={d.lane === lane}
                   title={LANE_NOTE[lane]}
                   onClick={() => { if (lane !== d.lane) onChooseLane(d.override && lane === d.override.autoLane ? null : lane); }}
-                  className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                  className={`rounded-full border px-2.5 py-1 text-[12px] font-medium transition ${
                     d.lane === lane
                       ? "border-blue-500 bg-blue-950/50 text-blue-200"
                       : "border-slate-700 bg-slate-900/40 text-slate-400 hover:border-slate-500 hover:text-slate-300"
@@ -105,7 +105,7 @@ export function DirectionCard({ direction: d, source, onChooseLane, title = "Dir
               ))}
             </div>
           </div>
-          <p className="mt-1 text-[11px] text-slate-500">
+          <p className="mt-1 text-[12px] text-slate-500">
             {d.override
               ? <>Holds until {until ?? "you change it"}. The app reads {LANE_LABEL[d.override.autoLane]}.{" "}
                   <button type="button" onClick={() => onChooseLane(null)} className="text-blue-400 underline-offset-2 hover:underline">Use the app&apos;s read</button></>

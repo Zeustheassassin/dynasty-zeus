@@ -27,7 +27,7 @@ export default function AcceptanceCard({ result, oppName }: { result: Acceptance
     <Card className="mt-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-base font-semibold text-slate-100">Chance {oppName} says yes</h3>
-        <span className="text-[11px] text-slate-400">Fitted on your offers and Sleeper’s record of what went through.</span>
+        <span className="text-[12px] text-slate-400">Fitted on your offers and Sleeper’s record of what went through.</span>
       </div>
       <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className={`text-2xl font-bold tabular-nums ${where.tone}`}>{pct(read.chance)}</span>
@@ -49,7 +49,7 @@ export default function AcceptanceCard({ result, oppName }: { result: Acceptance
           ))}
         </ul>
       )}
-      <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
+      <p className="mt-3 text-[12px] leading-relaxed text-slate-500">
         What the fit found on your offers ({ACCEPT_MODEL.fitted}): the best single piece and the shape of the offer decide it; the value added up plainly says nothing,
         and neither does how often he trades. The level rests on how many declined offers reach your log, so read it against the typical {pct(read.base)}.
         {!dealsKnown && " Still reading the league’s trades: a past deal with him isn’t counted yet."}

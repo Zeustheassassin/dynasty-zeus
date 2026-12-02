@@ -1,4 +1,5 @@
 "use client";
+import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import React, { useEffect, useMemo } from "react";
 import { usePlayers } from "../../lib/PlayersContext";
 import { getRosterSlotSummary } from "../../lib/helpers/rosterSlots";
@@ -71,24 +72,15 @@ function RosterOverviewTab({
   scheduleByTeam,
 }: RosterOverviewTabProps) {
   const players = usePlayers();
+  // The top bar's refresh (site revamp R2).
+  useRefreshSpot({
+    id: "roster-overview",
+    label: "Re-read every league's rosters and Sleeper's current injury designations",
+    updatedAt: leagueOverviewUpdatedAt,
+    busy: loadingLeagueOverview || refreshing,
+    onRefresh: () => { void onRefresh(); },
+  });
 
-  // Ticks once a minute so the "Updated Xm ago" label stays live without
-  // needing a refresh to re-render.
-  const [nowTick, setNowTick] = React.useState(() => Date.now());
-  useEffect(() => {
-    const interval = setInterval(() => setNowTick(Date.now()), 60_000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const updatedLabel = useMemo(() => {
-    if (!leagueOverviewUpdatedAt) return null;
-    const seconds = Math.max(0, Math.round((nowTick - leagueOverviewUpdatedAt) / 1000));
-    if (seconds < 60) return "Updated just now";
-    const minutes = Math.round(seconds / 60);
-    if (minutes < 60) return `Updated ${minutes}m ago`;
-    const hours = Math.round(minutes / 60);
-    return `Updated ${hours}h ago`;
-  }, [leagueOverviewUpdatedAt, nowTick]);
 
   // The market's order (best first) on the raw, non-league-adjusted player values: this view spans many leagues at
   // once, so no one league's scoring is applied. Until stage 29 of the Finder rework this was the user's Personal
@@ -171,35 +163,22 @@ function RosterOverviewTab({
     <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
       <div className="border-b border-slate-800 pb-2 mb-2 flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-[11px] uppercase tracking-wide text-slate-500">Roster Overview</div>
+          <div className="text-[12px] uppercase tracking-wide text-slate-500">Roster Overview</div>
           <div className="mt-0.5 text-xs text-slate-200">
             Active / IR / Taxi utilization across all your leagues, plus flags for IR-eligible players still on your active roster and IR slot players who&apos;ve lost eligibility.
           </div>
         </div>
-        <div className="flex flex-col items-end gap-1 shrink-0">
-          <button
-            onClick={() => onRefresh()}
-            disabled={loadingLeagueOverview || refreshing}
-            title="Re-pull every league's rosters and Sleeper's current injury designations"
-            className="text-[10px] font-semibold border rounded-lg px-2.5 py-1 transition disabled:opacity-50 border-slate-700 text-slate-400 hover:text-white hover:border-slate-500 whitespace-nowrap"
-          >
-            {loadingLeagueOverview || refreshing ? "Refreshing…" : "Refresh"}
-          </button>
-          {updatedLabel && (
-            <span className="text-[10px] text-slate-600 whitespace-nowrap">{updatedLabel}</span>
-          )}
-        </div>
       </div>
 
       {!leagueOverviewLoaded && loadingLeagueOverview && rows.length === 0 ? (
-        <div className="text-[11px] text-slate-600 italic py-2">Loading rosters…</div>
+        <div className="text-[12px] text-slate-600 italic py-2">Loading rosters…</div>
       ) : rows.length === 0 ? (
-        <div className="text-[11px] text-slate-600 italic py-2">No rosters loaded yet.</div>
+        <div className="text-[12px] text-slate-600 italic py-2">No rosters loaded yet.</div>
       ) : (
         <>
           <div className="overflow-x-auto">
             <div className="min-w-max">
-              <div className={`${GRID} text-[10px] uppercase tracking-wide text-slate-500 mb-1`}>
+              <div className={`${GRID} text-[12px] uppercase tracking-wide text-slate-500 mb-1`}>
                 <span>League</span>
                 <span className="text-right">Active</span>
                 <span className="text-right">IR</span>
@@ -240,7 +219,7 @@ function RosterOverviewTab({
                       >
                         {row.staleIR > 0 ? row.staleIR : "—"}
                         {row.staleIRLocked > 0 && (
-                          <span className="font-sans font-normal text-[10px] text-slate-400"> · {row.staleIRLocked} locked</span>
+                          <span className="font-sans font-normal text-[12px] text-slate-400"> · {row.staleIRLocked} locked</span>
                         )}
                       </span>
                       <span className="text-slate-400 truncate">
@@ -256,7 +235,7 @@ function RosterOverviewTab({
               </div>
             </div>
           </div>
-          <p className="text-[10px] text-slate-600 mt-2">Click any row to open that league&apos;s roster.</p>
+          <p className="text-[12px] text-slate-600 mt-2">Click any row to open that league&apos;s roster.</p>
         </>
       )}
     </div>

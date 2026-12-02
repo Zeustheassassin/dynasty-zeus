@@ -194,7 +194,7 @@ export default function TeamSummaryGrid({ entries, loading, onSelectLeague, leag
                     <ActivityGradeChip prefix="Trades" grade={activity[entry.leagueId].grade} title={leagueActivityTitle(activity[entry.leagueId])} />
                   )}
                   {paidBadge && (
-                    <span className={`shrink-0 text-[9px] font-semibold px-1.5 py-0.5 rounded-full border ${paidBadge.colorClass}`}>
+                    <span className={`shrink-0 text-[12px] font-semibold px-1.5 py-0.5 rounded-full border ${paidBadge.colorClass}`}>
                       {paidBadge.label}
                     </span>
                   )}

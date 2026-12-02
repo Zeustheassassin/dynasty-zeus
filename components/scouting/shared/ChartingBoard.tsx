@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "../../../lib/ConfirmContext";
 import { useState } from "react";
 import type { Prospect, ScoutingGame, ChartingDecision, FortySource } from "../../../lib/types";
 import { FORTY_MAX, FORTY_MIN, FORTY_SOURCE_LABEL, FORTY_WEIGHT_MAX, FORTY_WEIGHT_MIN, PRO_DAY_ADJUST, parseFortyTime } from "../../../lib/scouting/speedFloor";
@@ -192,6 +193,7 @@ export default function ChartingBoard({
   renderGameBadge, renderHeaderStats, renderBreakdown, renderCharts, renderPlayLogger, renderGamesTable,
   sampleSwitch, onSetCountInSample, sampleError,
 }: ChartingBoardProps) {
+  const confirm = useConfirm();
   const a = ACCENT[config.accentColor];
   const sampleReady = countInSampleReady(games) !== false;
   const selectedGame = games.find((g) => g.id === selectedGameId) ?? null;
@@ -543,14 +545,14 @@ export default function ChartingBoard({
                         className="text-slate-600 hover:text-blue-400 text-xs px-1 flex-shrink-0" title="Edit game">✎</button>
                     )}
                     <button
-                      onClick={(e) => {
+                      onClick={async (e) => {
                         e.stopPropagation();
                         const count = gamePlayCounts[g.id] ?? 0;
                         const label = `${g.season_year} ${g.opponent}`.trim();
                         const playClause = count
                           ? ` and its ${count} logged play${count === 1 ? "" : "s"}`
                           : "";
-                        if (window.confirm(`Delete "${label}"${playClause}? This cannot be undone.`)) {
+                        if (await confirm({ title: `Delete "${label}"${playClause}?`, body: "This cannot be undone.", confirmLabel: "Delete", danger: true })) {
                           onDeleteGame(g.id);
                         }
                       }}

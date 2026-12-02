@@ -1,4 +1,5 @@
 "use client";
+import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 // Draft Hub → All My Drafts (stage 5 of the 2026-11-27 positional value plan).
 // The user (H-2, 11/27): about 36 rookie drafts, all slow, many at once; one
 // list for draft week. Each of the user's rookie drafts in the leagues the app
@@ -138,17 +139,17 @@ function DraftRow({
             href={sleeperDraftUrl(row.draftId)}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[11px] text-slate-500 hover:text-slate-300"
+            className="text-[12px] text-slate-500 hover:text-slate-300"
           >
             Open in Sleeper ↗
           </a>
         </div>
         <div className="min-w-0">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 md:hidden">On the clock</div>
+          <div className="text-[12px] font-bold uppercase tracking-wider text-slate-500 md:hidden">On the clock</div>
           <div className={`text-sm ${clock.tone}`}>{clock.text}</div>
         </div>
         <div className="min-w-0">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 md:hidden">Your picks</div>
+          <div className="text-[12px] font-bold uppercase tracking-wider text-slate-500 md:hidden">Your picks</div>
           <div className={`text-sm ${row.myNextIn === 0 && row.status === "drafting" ? "text-emerald-300 font-semibold" : "text-slate-200"}`}>{mine.main}</div>
           {mine.rest && <div className="text-xs text-slate-500">{mine.rest}</div>}
           {row.group !== "done" && nextRead && nextRead.share !== 0 && (
@@ -161,7 +162,7 @@ function DraftRow({
           )}
         </div>
         <div className="min-w-0">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 md:hidden">
+          <div className="text-[12px] font-bold uppercase tracking-wider text-slate-500 md:hidden">
             Best on your board here{bestInLeague ? "" : " (OVR)"}
           </div>
           {!showBest ? (
@@ -172,9 +173,9 @@ function DraftRow({
             <ol className="space-y-0.5">
               {best.map((p, i) => (
                 <li key={p.id} className="flex items-baseline gap-1.5 text-sm">
-                  <span className="w-3 shrink-0 text-right text-[10px] tabular-nums text-slate-500">{i + 1}</span>
+                  <span className="w-3 shrink-0 text-right text-[12px] tabular-nums text-slate-500">{i + 1}</span>
                   <span className="truncate text-white">{p.name}</span>
-                  <span className={`shrink-0 text-[10px] ${posColor[p.position] || "text-slate-400"}`}>{p.position}</span>
+                  <span className={`shrink-0 text-[12px] ${posColor[p.position] || "text-slate-400"}`}>{p.position}</span>
                 </li>
               ))}
             </ol>
@@ -194,6 +195,16 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
   const season = leagues.find((l) => l.season)?.season ?? CURRENT_YEAR;
   const { check, error, refreshing, refresh } = useMyDrafts(user?.user_id ?? null, season, leagues, enabled);
   const drafts = check?.drafts;
+  // The top bar's refresh (site revamp R2).
+  useRefreshSpot({
+    id: "all-drafts",
+    label: "Read every unfinished draft again, straight from Sleeper (picks traded since the last pick show up then)",
+    updatedAt: check?.checkedAt ?? null,
+    busy: refreshing,
+    disabled: !check,
+    disabledNote: "Still reading your drafts",
+    onRefresh: refresh,
+  });
   const pv = useLeaguePositionalValues(leagues, enabled && !!drafts?.length);
 
   const rows = useMemo(() => {
@@ -267,14 +278,6 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
             league&apos;s order (Rookie Big Board → Order for){anyOvr ? "; OVR where that can't be read yet" : ""}.
           </p>
         </div>
-        <button
-          onClick={refresh}
-          disabled={refreshing || !check}
-          className="shrink-0 rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50"
-          title="Read every unfinished draft again, straight from Sleeper (picks traded since the last pick show up then)"
-        >
-          {refreshing ? "Refreshing…" : "↻ Refresh"}
-        </button>
       </div>
 
       {error && (
@@ -330,7 +333,7 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
                 <h3 className={`mb-2 text-xs font-bold uppercase tracking-wider ${key === "clock" ? "text-emerald-300" : "text-slate-500"}`}>
                   {title} ({group.length})
                 </h3>
-                <div className="mb-1 hidden grid-cols-[minmax(11rem,1.3fr)_minmax(9rem,1fr)_minmax(9rem,1fr)_minmax(12rem,1.4fr)] gap-4 px-4 text-[10px] font-bold uppercase tracking-wider text-slate-600 md:grid">
+                <div className="mb-1 hidden grid-cols-[minmax(11rem,1.3fr)_minmax(9rem,1fr)_minmax(9rem,1fr)_minmax(12rem,1.4fr)] gap-4 px-4 text-[12px] font-bold uppercase tracking-wider text-slate-600 md:grid">
                   <span>League</span><span>On the clock</span><span>Your picks</span><span>Best on your board here</span>
                 </div>
                 {list}

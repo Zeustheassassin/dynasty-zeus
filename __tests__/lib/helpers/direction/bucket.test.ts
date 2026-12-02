@@ -88,8 +88,8 @@ describe("getBucketColor", () => {
     }
   });
 
-  it("returns fallback gray for unknown bucket", () => {
-    expect(getBucketColor("Unknown")).toBe("text-gray-300 bg-gray-800 border-gray-600");
+  it("returns the neutral chip for an unknown bucket (directions have no colour of their own, site revamp R2)", () => {
+    expect(getBucketColor("Unknown")).toBe("text-ink-2 bg-transparent border-line-strong");
   });
 
   it("color for each bucket matches the one returned by getLeagueDirectionBucket", () => {

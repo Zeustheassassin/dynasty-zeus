@@ -21,7 +21,7 @@ function RosterOwnershipTab({ shares, loading, search, setSearch, position, setP
     <div className="max-w-5xl mx-auto px-4">
       <Card>
         <div className="mb-3">
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Roster Ownership Check</div>
+          <div className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">Roster Ownership Check</div>
           <div className="mt-1 text-xs text-slate-400">Your starters across all leagues — injury-flagged starts appear first.</div>
         </div>
 
@@ -96,12 +96,12 @@ function RosterOwnershipTab({ shares, loading, search, setSearch, position, setP
                     }`}
                   >
                     <div className="flex items-center gap-2">
-                      <span className={`text-[10px] font-bold shrink-0 ${POS_COLOR[p.position] ?? "text-slate-400"}`}>{p.position}</span>
+                      <span className={`text-[12px] font-bold shrink-0 ${POS_COLOR[p.position] ?? "text-slate-400"}`}>{p.position}</span>
                       <span className="text-sm font-medium text-white flex-1 truncate min-w-0 flex items-center gap-1">
                         {p.full_name}{injuryBadge(p.injury_status)}{injuryRiskBadge(p.age, p.position, p.injury_status)}
                       </span>
-                      {p.team && <span className="text-[10px] text-slate-500 shrink-0">{p.team}</span>}
-                      <span className={`text-[10px] font-semibold shrink-0 ${isStarting ? "text-green-400" : "text-slate-500"}`}>
+                      {p.team && <span className="text-[12px] text-slate-500 shrink-0">{p.team}</span>}
+                      <span className={`text-[12px] font-semibold shrink-0 ${isStarting ? "text-green-400" : "text-slate-500"}`}>
                         {isStarting
                           ? `Starting ${data.starters.length}/${data.leagues.length}`
                           : `Owned ${data.count}`}
@@ -110,10 +110,10 @@ function RosterOwnershipTab({ shares, loading, search, setSearch, position, setP
                     {(isStarting || data.leagues.length > 0) && (
                       <div className="mt-1.5 flex flex-wrap gap-1">
                         {data.starters.map((l: string, i: number) => (
-                          <span key={`s-${i}`} className="text-[9px] font-medium text-green-400 bg-green-900/20 border border-green-800/30 rounded px-1.5 py-0.5">▶ {l}</span>
+                          <span key={`s-${i}`} className="text-[12px] font-medium text-green-400 bg-green-900/20 border border-green-800/30 rounded px-1.5 py-0.5">▶ {l}</span>
                         ))}
                         {data.leagues.filter((l: string) => !data.starters.includes(l)).map((l: string, i: number) => (
-                          <span key={`b-${i}`} className="text-[9px] text-slate-500 bg-slate-800/50 border border-slate-700/30 rounded px-1.5 py-0.5">{l}</span>
+                          <span key={`b-${i}`} className="text-[12px] text-slate-500 bg-slate-800/50 border border-slate-700/30 rounded px-1.5 py-0.5">{l}</span>
                         ))}
                       </div>
                     )}

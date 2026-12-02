@@ -37,7 +37,7 @@ function GamedayTeamRow({ team, resultStatus, winProbability }: GamedayTeamRowPr
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="truncate text-sm font-semibold text-white">{team.ownerName}</div>
-          <div className="mt-1 text-[11px] text-gray-500">
+          <div className="mt-1 text-[12px] text-gray-500">
             {[
               team.finishedStarters > 0 && `${team.finishedStarters} final`,
               team.liveStarters > 0 && `${team.liveStarters} live`,
@@ -48,7 +48,7 @@ function GamedayTeamRow({ team, resultStatus, winProbability }: GamedayTeamRowPr
         </div>
         <div className="text-right">
           <div className="text-lg font-semibold text-white">{team.actualPoints.toFixed(1)}</div>
-          <div className="text-[11px] text-gray-500">+{team.remainingProjection.toFixed(1)} left</div>
+          <div className="text-[12px] text-gray-500">+{team.remainingProjection.toFixed(1)} left</div>
         </div>
       </div>
       <div className="mt-2 flex items-center justify-between gap-3 text-xs text-gray-400">
@@ -69,7 +69,7 @@ function GamedayTeamRow({ team, resultStatus, winProbability }: GamedayTeamRowPr
         )}
       </div>
       {resultStatus && !resultStatus.final && winPct != null && resultStatus.pointsNeeded != null && resultStatus.pointsNeeded > 0 && (
-        <div className="mt-1 text-[11px] text-gray-500">
+        <div className="mt-1 text-[12px] text-gray-500">
           Needs {resultStatus.pointsNeeded.toFixed(1)} from remaining starters (projected {team.remainingProjection.toFixed(1)})
         </div>
       )}

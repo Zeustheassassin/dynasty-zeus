@@ -21,7 +21,7 @@ const TrendScroll = ({ children }: { children: React.ReactNode }) => (
 );
 
 const TrendHeader = () => (
-  <div className={`${TREND_GRID} text-[10px] uppercase tracking-wide text-slate-500 mb-1`}>
+  <div className={`${TREND_GRID} text-[12px] uppercase tracking-wide text-slate-500 mb-1`}>
     <span></span>
     <span>Player</span>
     <span className="text-center">Age</span>
@@ -241,19 +241,19 @@ function ValueTrendsTab({
 
   const TrendRow = ({ row, direction }: { row: TrendRow; direction: "up" | "down" }) => (
     <div className={`${TREND_GRID} text-xs py-0.5`}>
-      <span className="text-[10px] uppercase text-slate-500">{row.position}</span>
+      <span className="text-[12px] uppercase text-slate-500">{row.position}</span>
       <span className="text-slate-200 min-w-0 truncate flex items-center gap-1">
         {row.full_name}{injuryBadge(row.injury_status)}{injuryRiskBadge(row.age, row.position, row.injury_status)}
       </span>
-      <span className={`text-[10px] font-mono text-center ${ageColor(row.age ?? undefined, row.position)}`}>{row.age || "—"}</span>
-      <span className="text-[10px] text-slate-500 text-center truncate">{row.team || ""}</span>
-      <span className="text-[11px] text-slate-200 font-mono text-right">{row.currentVal.toLocaleString()}</span>
-      <span className="text-[11px] text-slate-500 font-mono text-right">{row.snapVal.toLocaleString()}</span>
+      <span className={`text-[12px] font-mono text-center ${ageColor(row.age ?? undefined, row.position)}`}>{row.age || "—"}</span>
+      <span className="text-[12px] text-slate-500 text-center truncate">{row.team || ""}</span>
+      <span className="text-[12px] text-slate-200 font-mono text-right">{row.currentVal.toLocaleString()}</span>
+      <span className="text-[12px] text-slate-500 font-mono text-right">{row.snapVal.toLocaleString()}</span>
       <MiniSparkline from={row.snapVal} to={row.currentVal} />
       <span className={`text-xs font-semibold font-mono text-right ${direction === "down" ? "text-red-400" : "text-emerald-400"}`}>
         {direction === "up" ? "+" : ""}{row.pct.toFixed(1)}%
       </span>
-      <span className="text-[10px] text-slate-500 text-right">{row.owned > 0 ? `${row.owned}×` : ""}</span>
+      <span className="text-[12px] text-slate-500 text-right">{row.owned > 0 ? `${row.owned}×` : ""}</span>
     </div>
   );
 
@@ -268,39 +268,39 @@ function ValueTrendsTab({
           <span className={`text-xs font-semibold ${isSell ? "text-red-400" : "text-emerald-400"}`}>
             {isSell ? "Sell Window" : "Buy Window"}
           </span>
-          <span className="text-[11px] text-slate-500">w/ {t.partnerName}</span>
+          <span className="text-[12px] text-slate-500">w/ {t.partnerName}</span>
         </div>
         <div className="grid grid-cols-2 gap-2">
           <div className="rounded-lg border border-slate-800 px-2 py-1.5">
-            <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-0.5">You Give</div>
+            <div className="text-[12px] uppercase tracking-wide text-slate-500 mb-0.5">You Give</div>
             <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-[10px] uppercase text-slate-500 shrink-0">{t.givePos}</span>
+              <span className="text-[12px] uppercase text-slate-500 shrink-0">{t.givePos}</span>
               <span className="text-xs text-slate-200 truncate">{giveP?.full_name}</span>
             </div>
-            <div className="text-[10px] text-slate-500 mt-0.5">{t.giveTeam || "—"} · Age {t.giveAge || "—"}</div>
+            <div className="text-[12px] text-slate-500 mt-0.5">{t.giveTeam || "—"} · Age {t.giveAge || "—"}</div>
             <div className="flex items-center gap-2 mt-1">
-              <span className="text-[11px] text-slate-300 font-mono">{t.giveVal.toLocaleString()}</span>
-              <span className={`text-[11px] font-semibold font-mono ${t.givePct < 0 ? "text-red-400" : "text-emerald-400"}`}>
+              <span className="text-[12px] text-slate-300 font-mono">{t.giveVal.toLocaleString()}</span>
+              <span className={`text-[12px] font-semibold font-mono ${t.givePct < 0 ? "text-red-400" : "text-emerald-400"}`}>
                 {t.givePct > 0 ? "+" : ""}{t.givePct.toFixed(1)}%
               </span>
             </div>
           </div>
           <div className="rounded-lg border border-slate-800 px-2 py-1.5">
-            <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-0.5">You Receive</div>
+            <div className="text-[12px] uppercase tracking-wide text-slate-500 mb-0.5">You Receive</div>
             <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-[10px] uppercase text-slate-500 shrink-0">{t.receivePos}</span>
+              <span className="text-[12px] uppercase text-slate-500 shrink-0">{t.receivePos}</span>
               <span className="text-xs text-slate-200 truncate">{receiveP?.full_name}</span>
             </div>
-            <div className="text-[10px] text-slate-500 mt-0.5">{t.receiveTeam || "—"} · Age {t.receiveAge || "—"}</div>
+            <div className="text-[12px] text-slate-500 mt-0.5">{t.receiveTeam || "—"} · Age {t.receiveAge || "—"}</div>
             <div className="flex items-center gap-2 mt-1">
-              <span className="text-[11px] text-slate-300 font-mono">{t.receiveVal.toLocaleString()}</span>
-              <span className={`text-[11px] font-semibold font-mono ${t.receivePct >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+              <span className="text-[12px] text-slate-300 font-mono">{t.receiveVal.toLocaleString()}</span>
+              <span className={`text-[12px] font-semibold font-mono ${t.receivePct >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                 {t.receivePct > 0 ? "+" : ""}{t.receivePct.toFixed(1)}%
               </span>
             </div>
           </div>
         </div>
-        <div className="mt-2 text-[11px] text-slate-500 leading-relaxed">
+        <div className="mt-2 text-[12px] text-slate-500 leading-relaxed">
           {isSell
             ? `Sell ${lastName(giveP?.full_name)} while the market is down ${Math.abs(t.givePct).toFixed(0)}% and get fair value back in ${lastName(receiveP?.full_name)}${t.receivePct >= 5 ? ` (up ${t.receivePct.toFixed(0)}%)` : ""} before your asset drops further.`
             : `${lastName(receiveP?.full_name)} is up ${t.receivePct.toFixed(0)}% — buy in now using ${lastName(giveP?.full_name)}${t.givePct >= 10 ? ` (up ${t.givePct.toFixed(0)}%, sell high)` : ""} before the market catches on.`
@@ -326,13 +326,13 @@ function ValueTrendsTab({
           ))}
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-[11px] text-slate-500 shrink-0">Threshold</span>
+          <span className="text-[12px] text-slate-500 shrink-0">Threshold</span>
           <div className="flex bg-slate-800 rounded-lg p-0.5 gap-0.5">
             {[5, 10, 15, 20].map((pct) => (
               <button
                 key={pct}
                 onClick={() => setTrendThreshold(pct)}
-                className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition ${trendThreshold === pct ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"}`}
+                className={`px-2.5 py-1 text-[12px] font-semibold rounded-md transition ${trendThreshold === pct ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"}`}
               >
                 {pct}%
               </button>
@@ -343,11 +343,11 @@ function ValueTrendsTab({
 
       {/* Snapshot age banner */}
       <div className={`flex flex-wrap items-center gap-2 mb-3 rounded-xl border px-3 py-2 ${isStaleSnapshot ? "border-amber-700/50 bg-amber-950/20" : "border-slate-800 bg-slate-900"}`}>
-        <span className={`text-[11px] ${isStaleSnapshot ? "text-amber-400" : "text-slate-500"}`}>Comparing current values against snapshot from</span>
-        <span className={`text-[11px] font-semibold ${isStaleSnapshot ? "text-amber-300" : "text-slate-200"}`}>{ageLabel}</span>
-        <span className="text-[11px] text-slate-500">({snapshotDate?.toLocaleDateString()})</span>
-        {isStaleSnapshot && <span className="text-[10px] text-amber-500 font-semibold">· snapshot may be stale</span>}
-        <span className="text-[10px] text-slate-500">{Object.keys(snap.players).length} players tracked</span>
+        <span className={`text-[12px] ${isStaleSnapshot ? "text-amber-400" : "text-slate-500"}`}>Comparing current values against snapshot from</span>
+        <span className={`text-[12px] font-semibold ${isStaleSnapshot ? "text-amber-300" : "text-slate-200"}`}>{ageLabel}</span>
+        <span className="text-[12px] text-slate-500">({snapshotDate?.toLocaleDateString()})</span>
+        {isStaleSnapshot && <span className="text-[12px] text-amber-500 font-semibold">· snapshot may be stale</span>}
+        <span className="text-[12px] text-slate-500">{Object.keys(snap.players).length} players tracked</span>
         <button
           type="button"
           disabled={savingSnapshot}
@@ -357,7 +357,7 @@ function ValueTrendsTab({
             setSavingSnapshot(false);
             setSnapshotSavedAt(Date.now());
           }}
-          className="ml-auto text-[10px] font-semibold border rounded-lg px-2.5 py-1 transition disabled:opacity-50 border-slate-700 text-slate-400 hover:text-white hover:border-slate-500"
+          className="ml-auto text-[12px] font-semibold border rounded-lg px-2.5 py-1 transition disabled:opacity-50 border-slate-700 text-slate-400 hover:text-white hover:border-slate-500"
         >
           {savingSnapshot ? "Saving…" : snapshotSavedAt ? "✓ Snapshot Saved" : "Take Snapshot Now"}
         </button>
@@ -368,10 +368,10 @@ function ValueTrendsTab({
         <div className="border-b border-slate-800 pb-2 mb-2 flex items-center gap-2 flex-wrap">
           <span className="text-xs font-semibold text-red-400">Sell Window Open</span>
           <span className="text-xs text-slate-200 font-medium">{falling.length}</span>
-          <span className="text-[11px] text-slate-500">Value fell {trendThreshold}%+ — sell before it drops further</span>
+          <span className="text-[12px] text-slate-500">Value fell {trendThreshold}%+ — sell before it drops further</span>
         </div>
         {falling.length === 0 ? (
-          <div className="text-[11px] text-slate-600 italic">No players down {trendThreshold}%+ from the snapshot.</div>
+          <div className="text-[12px] text-slate-600 italic">No players down {trendThreshold}%+ from the snapshot.</div>
         ) : (
           <TrendScroll>
             <TrendHeader />
@@ -387,10 +387,10 @@ function ValueTrendsTab({
         <div className="border-b border-slate-800 pb-2 mb-2 flex items-center gap-2 flex-wrap">
           <span className="text-xs font-semibold text-emerald-400">Buy Window Closing</span>
           <span className="text-xs text-slate-200 font-medium">{rising.length}</span>
-          <span className="text-[11px] text-slate-500">Value up {trendThreshold}%+ — buy now or sell at peak</span>
+          <span className="text-[12px] text-slate-500">Value up {trendThreshold}%+ — buy now or sell at peak</span>
         </div>
         {rising.length === 0 ? (
-          <div className="text-[11px] text-slate-600 italic">No players up {trendThreshold}%+ from the snapshot.</div>
+          <div className="text-[12px] text-slate-600 italic">No players up {trendThreshold}%+ from the snapshot.</div>
         ) : (
           <TrendScroll>
             <TrendHeader />
@@ -404,7 +404,7 @@ function ValueTrendsTab({
       {/* ── Trade suggestions ── */}
       <div className="mt-6 mb-2">
         <h3 className="text-sm font-semibold text-slate-200">Trend-Based Trade Suggestions</h3>
-        <p className="text-[11px] text-slate-500 mt-0.5">
+        <p className="text-[12px] text-slate-500 mt-0.5">
           {!user || !rosters.length
             ? "Load a league to see trade suggestions based on your roster."
             : `Up to 5 suggestions per window · fixed thresholds: sell at −5%, buy at +5%, peak at +20%`}
@@ -412,7 +412,7 @@ function ValueTrendsTab({
       </div>
 
       {(!user || !rosters.length) ? (
-        <div className="text-[11px] text-slate-600 italic">No league loaded. Select a league from the League Hub first.</div>
+        <div className="text-[12px] text-slate-600 italic">No league loaded. Select a league from the League Hub first.</div>
       ) : (
         <>
           {/* Sell Window Trades */}
@@ -420,10 +420,10 @@ function ValueTrendsTab({
             <div className="border-b border-slate-800 pb-2 mb-2 flex items-center gap-2 flex-wrap">
               <span className="text-xs font-semibold text-red-400">Sell Window Trades</span>
               <span className="text-xs text-slate-200 font-medium">{sellWindowTrades.length}</span>
-              <span className="text-[11px] text-slate-500">Give your −5%+ fallers · receive fair-value assets from league mates</span>
+              <span className="text-[12px] text-slate-500">Give your −5%+ fallers · receive fair-value assets from league mates</span>
             </div>
             {sellWindowTrades.length === 0 ? (
-              <div className="text-[11px] text-slate-600 italic">
+              <div className="text-[12px] text-slate-600 italic">
                 No matches found — either no roster players are down 5%+, no league mates hold players up 20%+, or value gaps are too wide.
               </div>
             ) : (
@@ -438,10 +438,10 @@ function ValueTrendsTab({
             <div className="border-b border-slate-800 pb-2 mb-2 flex items-center gap-2 flex-wrap">
               <span className="text-xs font-semibold text-emerald-400">Buy Window Trades</span>
               <span className="text-xs text-slate-200 font-medium">{buyWindowTrades.length}</span>
-              <span className="text-[11px] text-slate-500">Target partners&apos; +5%+ early risers · give your closest fair-value asset in return</span>
+              <span className="text-[12px] text-slate-500">Target partners&apos; +5%+ early risers · give your closest fair-value asset in return</span>
             </div>
             {buyWindowTrades.length === 0 ? (
-              <div className="text-[11px] text-slate-600 italic">
+              <div className="text-[12px] text-slate-600 italic">
                 No matches found — either no roster players are up 20%+, no league mates hold early-rising players, or value gaps are too wide.
               </div>
             ) : (

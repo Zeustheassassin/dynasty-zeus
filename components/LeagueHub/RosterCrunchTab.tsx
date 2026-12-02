@@ -1,4 +1,5 @@
 "use client";
+import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import React, { useEffect, useMemo } from "react";
 import { usePlayers } from "../../lib/PlayersContext";
 import { getSleeperLeagueOrder } from "../../lib/helpers/leagueOrder";
@@ -17,6 +18,8 @@ interface RosterCrunchTabProps {
   loadingLeagueOverview: boolean;
   leagueOverviewLoaded: boolean;
   loadLeagueOverview: () => Promise<void>;
+  /** When the rosters were last read (the top bar's "Updated X ago"). */
+  updatedAt?: number | null;
   onRefresh: () => Promise<void>;
   refreshing: boolean;
   loadRoster: (league: SleeperLeague) => void;
@@ -64,6 +67,7 @@ function RosterCrunchTab({
   loadingLeagueOverview,
   leagueOverviewLoaded,
   loadLeagueOverview,
+  updatedAt = null,
   onRefresh,
   refreshing,
   loadRoster,
@@ -72,6 +76,14 @@ function RosterCrunchTab({
 }: RosterCrunchTabProps) {
   const players = usePlayers();
   const hasValues = useMemo(() => playersHaveValues(players ?? {}), [players]);
+  // The top bar's refresh (site revamp R2).
+  useRefreshSpot({
+    id: "roster-crunch",
+    label: "Re-read every league's rosters and picks",
+    updatedAt,
+    busy: loadingLeagueOverview || refreshing,
+    onRefresh: () => { void onRefresh(); },
+  });
 
   useEffect(() => {
     if (!leagueOverviewLoaded && !loadingLeagueOverview && leagues.length > 0 && user) {
@@ -112,31 +124,23 @@ function RosterCrunchTab({
     <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
       <div className="border-b border-slate-800 pb-2 mb-2 flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-[11px] uppercase tracking-wide text-slate-500">Roster Crunch</div>
+          <div className="text-[12px] uppercase tracking-wide text-slate-500">Roster Crunch</div>
           <div className="mt-0.5 text-xs text-slate-200">
             Who has to go once IR players come back and your next rookie class arrives, lowest value first.{" "}
             <span className="text-red-400 font-semibold">Red</span> must be cut or traded;{" "}
             <span className="text-orange-400 font-semibold">orange</span> are the {DANGER_CUSHION} extra names. Everyone listed shows a Danger mark on Rosters &amp; Rules until their value lifts them off the list.
           </div>
         </div>
-        <button
-          onClick={() => onRefresh()}
-          disabled={loadingLeagueOverview || refreshing}
-          title="Re-pull every league's rosters and picks"
-          className="shrink-0 text-[10px] font-semibold border rounded-lg px-2.5 py-1 transition disabled:opacity-50 border-slate-700 text-slate-400 hover:text-white hover:border-slate-500 whitespace-nowrap"
-        >
-          {loadingLeagueOverview || refreshing ? "Refreshing…" : "Refresh"}
-        </button>
       </div>
 
       {rows.length === 0 ? (
-        <div className="text-[11px] text-slate-600 italic py-2">
+        <div className="text-[12px] text-slate-600 italic py-2">
           {loadingLeagueOverview || !hasValues ? "Loading rosters and values…" : "No rosters loaded yet."}
         </div>
       ) : (
         <div className="overflow-x-auto">
           <table className="min-w-max border-collapse text-xs">
-            <thead className="text-[10px] uppercase tracking-wide text-slate-500">
+            <thead className="text-[12px] uppercase tracking-wide text-slate-500">
               <tr>
                 <th className={`${LEAGUE_CELL} font-semibold`} rowSpan={2}>League</th>
                 <th className="px-2 pb-1 font-semibold" colSpan={roundColumns}>{picksHeading}</th>
@@ -176,7 +180,7 @@ function RosterCrunchTab({
                   {Array.from({ length: roundColumns }, (_, i) => {
                     const count = crunch.picksByRound[i];
                     return (
-                      <td key={i} className={`px-1.5 text-center font-mono ${count === undefined ? "text-[10px] text-slate-600" : count === 0 ? "text-slate-600" : "text-slate-200"}`}>
+                      <td key={i} className={`px-1.5 text-center font-mono ${count === undefined ? "text-[12px] text-slate-600" : count === 0 ? "text-slate-600" : "text-slate-200"}`}>
                         {count === undefined ? "N/A" : count}
                       </td>
                     );
@@ -189,10 +193,10 @@ function RosterCrunchTab({
                   >
                     {crunch.taxi.cap}
                     {crunch.taxiShort > 0 && (
-                      <span className="ml-1 font-sans text-[10px] font-semibold text-amber-300">{crunch.taxiShort} short</span>
+                      <span className="ml-1 font-sans text-[12px] font-semibold text-amber-300">{crunch.taxiShort} short</span>
                     )}
                     {crunch.taxiAgingOff.length > 0 && (
-                      <span className="ml-1 font-sans text-[10px] text-slate-500">{crunch.taxiAgingOff.length} aging off</span>
+                      <span className="ml-1 font-sans text-[12px] text-slate-500">{crunch.taxiAgingOff.length} aging off</span>
                     )}
                   </td>
                   <td className={`px-1.5 text-center ${crunch.rookiesOnly ? "font-semibold text-amber-300" : "text-slate-500"}`}>
@@ -219,7 +223,7 @@ function RosterCrunchTab({
                             >
                               {players?.[entry.playerId]?.full_name ?? entry.playerId}
                             </button>
-                            <span className="block text-[10px] text-slate-500">
+                            <span className="block text-[12px] text-slate-500">
                               {players?.[entry.playerId]?.position} · {entry.value.toLocaleString()}{WHERE_LABEL[entry.where]}
                             </span>
                           </>

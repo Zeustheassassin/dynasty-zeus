@@ -104,7 +104,7 @@ function RankingsTab({
             <button
               key={v.id}
               onClick={() => setRankView(v.id)}
-              className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition ${rankView === v.id ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"}`}
+              className={`px-2.5 py-1 text-[12px] font-semibold rounded-md transition ${rankView === v.id ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"}`}
             >
               {v.label}
             </button>
@@ -137,16 +137,16 @@ function RankingsTab({
           <div className="flex items-center gap-2 px-2 mb-1 py-1 sticky top-0 z-10 bg-slate-950" style={{ width: rowMinWidth }}>
             <span className="w-5 shrink-0" />
             <span className="w-6 shrink-0" />
-            <span className="w-40 shrink-0 text-[10px] text-slate-600 uppercase tracking-wider">Player</span>
-            <span className="w-7 text-center text-[10px] text-slate-600 uppercase tracking-wider shrink-0">Age</span>
+            <span className="w-40 shrink-0 text-[12px] text-slate-600 uppercase tracking-wider">Player</span>
+            <span className="w-7 text-center text-[12px] text-slate-600 uppercase tracking-wider shrink-0">Age</span>
             {rankView === "COMPARE" ? (
               <>
-                <span className="w-14 text-right text-[10px] text-slate-600 uppercase tracking-wider shrink-0">Dyn</span>
-                <span className="w-14 text-right text-[10px] text-slate-600 uppercase tracking-wider shrink-0">Rdft</span>
-                <span className="w-12 text-right text-[10px] text-slate-600 uppercase tracking-wider shrink-0">Gap</span>
+                <span className="w-14 text-right text-[12px] text-slate-600 uppercase tracking-wider shrink-0">Dyn</span>
+                <span className="w-14 text-right text-[12px] text-slate-600 uppercase tracking-wider shrink-0">Rdft</span>
+                <span className="w-12 text-right text-[12px] text-slate-600 uppercase tracking-wider shrink-0">Gap</span>
               </>
             ) : (
-              <span className="w-14 text-right text-[10px] text-slate-600 uppercase tracking-wider shrink-0">Value</span>
+              <span className="w-14 text-right text-[12px] text-slate-600 uppercase tracking-wider shrink-0">Value</span>
             )}
             <span className="w-4 shrink-0" />
           </div>
@@ -175,20 +175,20 @@ function RankingsTab({
                 }}
                 className="flex items-center gap-2 bg-slate-800/70 hover:bg-slate-800 rounded-lg px-2 py-1.5 transition"
               >
-                <span className="text-[10px] text-slate-600 w-5 text-right shrink-0">{idx + 1}</span>
-                <span className={`text-[10px] font-bold w-6 shrink-0 ${POS_COLOR[p.position] ?? "text-slate-400"}`}>{p.position}</span>
+                <span className="text-[12px] text-slate-600 w-5 text-right shrink-0">{idx + 1}</span>
+                <span className={`text-[12px] font-bold w-6 shrink-0 ${POS_COLOR[p.position] ?? "text-slate-400"}`}>{p.position}</span>
                 <span className="text-xs w-40 shrink-0 truncate flex items-center gap-1">
                   {isOwned && <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" title="On your roster" />}
                   <span className={isOwned ? "text-blue-200" : "text-white"}>{p.full_name}</span>
                   {injuryBadge(p.injury_status)}
                   {injuryRiskBadge(p.age, p.position, p.injury_status)}
                 </span>
-                <span className={`text-[10px] font-mono w-7 text-center shrink-0 ${ageColor(p.age ?? undefined, p.position)}`}>{p.age || "—"}</span>
+                <span className={`text-[12px] font-mono w-7 text-center shrink-0 ${ageColor(p.age ?? undefined, p.position)}`}>{p.age || "—"}</span>
                 {rankView === "COMPARE" ? (
                   <>
-                    <span className="text-[10px] text-slate-300 font-mono w-14 text-right shrink-0">{dyn.toLocaleString()}</span>
-                    <span className="text-[10px] text-slate-500 font-mono w-14 text-right shrink-0">{red > 0 ? red.toLocaleString() : "—"}</span>
-                    <span className={`text-[10px] font-mono w-12 text-right shrink-0 ${gapPct > 15 ? "text-emerald-400" : gapPct < -10 ? "text-red-400" : "text-slate-500"}`}>
+                    <span className="text-[12px] text-slate-300 font-mono w-14 text-right shrink-0">{dyn.toLocaleString()}</span>
+                    <span className="text-[12px] text-slate-500 font-mono w-14 text-right shrink-0">{red > 0 ? red.toLocaleString() : "—"}</span>
+                    <span className={`text-[12px] font-mono w-12 text-right shrink-0 ${gapPct > 15 ? "text-emerald-400" : gapPct < -10 ? "text-red-400" : "text-slate-500"}`}>
                       {red > 0 ? `${gap > 0 ? "+" : ""}${gap.toLocaleString()}` : "—"}
                     </span>
                   </>
@@ -196,9 +196,9 @@ function RankingsTab({
                   <span className="flex items-center gap-1 shrink-0">
                     {trendPct !== null && <MiniSparkline from={snapDynVal} to={rawVal} />}
                     <span className="flex flex-col items-end w-14 shrink-0">
-                      <span className="text-[10px] text-slate-400 font-mono">{displayVal.toLocaleString()}</span>
+                      <span className="text-[12px] text-slate-400 font-mono">{displayVal.toLocaleString()}</span>
                       {trendPct !== null && (
-                        <span className={`text-[8px] font-semibold leading-none ${trendPct > 0 ? "text-emerald-500" : "text-red-500"}`}>
+                        <span className={`text-[12px] font-semibold leading-none ${trendPct > 0 ? "text-emerald-500" : "text-red-500"}`}>
                           {trendPct > 0 ? "+" : ""}{trendPct.toFixed(1)}%
                         </span>
                       )}

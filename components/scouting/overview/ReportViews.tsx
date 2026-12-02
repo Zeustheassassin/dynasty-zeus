@@ -56,7 +56,7 @@ function ReportHeader({ kicker, p, facts, actions, report }: {
   return (
     <div className="px-6 pt-6 pb-5 flex flex-wrap justify-between gap-4">
       <div className="min-w-0 flex flex-col gap-1.5">
-        <div className={`text-[11px] font-semibold tracking-[0.12em] ${t.label}`}>{kicker}</div>
+        <div className={`text-[12px] font-semibold tracking-[0.12em] ${t.label}`}>{kicker}</div>
         <h2 className={`text-4xl font-bold leading-tight tracking-tight ${t.title}`}>{p.name}</h2>
         <div className={`text-sm ${t.muted}`}>{facts.join(" · ")}</div>
       </div>
@@ -291,8 +291,8 @@ function FieldUsage({ full }: { full: QBFullSeasons }) {
                   return (
                     <td key={zone} className={`rounded px-2 py-2 text-center border ${t.divider}`} style={{ background: shareTint(z.share, college) }}
                       title={`${c.label}, ${r.label.toLowerCase()}: ${z.attempts} of ${attempts} attempts (${z.share.toFixed(1)}%; college QBs ${college}%). Accuracy ${z.accuracy == null ? "—" : `${z.accuracy.toFixed(1)}%`} on ${z.aimed} aimed (college QBs ${collegeAcc}%).`}>
-                      <div className={`font-bold tabular-nums ${t.strong}`}>{z.share.toFixed(1)}%<span className={`ml-1 text-[11px] font-normal ${t.muted}`}>({college})</span></div>
-                      <div className={`text-[11px] tabular-nums ${t.muted}`}>acc {z.accuracy == null ? "—" : `${Math.round(z.accuracy)}%`} ({Math.round(collegeAcc)})</div>
+                      <div className={`font-bold tabular-nums ${t.strong}`}>{z.share.toFixed(1)}%<span className={`ml-1 text-[12px] font-normal ${t.muted}`}>({college})</span></div>
+                      <div className={`text-[12px] tabular-nums ${t.muted}`}>acc {z.accuracy == null ? "—" : `${Math.round(z.accuracy)}%`} ({Math.round(collegeAcc)})</div>
                     </td>
                   );
                 })}

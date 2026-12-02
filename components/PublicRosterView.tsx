@@ -125,7 +125,7 @@ function Roster({ view, leagueId, rosterId }: { view: RosterView; leagueId: stri
                 {col.pos} Rank: <span className="font-semibold text-emerald-400">{col.rank || "—"}</span>
                 {col.rank > 0 && <span className="text-slate-500"> of {view.teamCount}</span>}
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">
+              <div className="text-[12px] text-slate-500 mt-0.5">
                 Value: <span className="text-slate-200 font-medium">{col.totalValue.toLocaleString()}</span>
                 {col.avgAge != null && (
                   <> {" | "}Age: <span className="text-slate-200 font-medium">{col.avgAge.toFixed(1)}</span></>
@@ -133,7 +133,7 @@ function Roster({ view, leagueId, rosterId }: { view: RosterView; leagueId: stri
               </div>
             </div>
             {col.players.length === 0 ? (
-              <div className="text-[11px] text-slate-600 italic">No players</div>
+              <div className="text-[12px] text-slate-600 italic">No players</div>
             ) : (
               <ol className="space-y-1">
                 {col.players.map((p) => (
@@ -142,7 +142,7 @@ function Roster({ view, leagueId, rosterId }: { view: RosterView; leagueId: stri
                       <span className="flex-1 min-w-0 truncate text-slate-200">{p.name}</span>
                       <span className="text-emerald-400 font-medium whitespace-nowrap">{p.value.toLocaleString()}</span>
                     </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">{p.role}</div>
+                    <div className="text-[12px] text-slate-500 mt-0.5">{p.role}</div>
                   </li>
                 ))}
               </ol>
@@ -157,17 +157,17 @@ function Roster({ view, leagueId, rosterId }: { view: RosterView; leagueId: stri
             </div>
           </div>
           {view.picksByYear.length === 0 ? (
-            <div className="text-[11px] text-slate-600 italic">No picks</div>
+            <div className="text-[12px] text-slate-600 italic">No picks</div>
           ) : (
             <div className="space-y-2">
               {view.picksByYear.map(({ year, picks }) => (
                 <div key={year}>
-                  <div className="text-[11px] uppercase tracking-wide text-slate-500 mb-1">{year}</div>
+                  <div className="text-[12px] uppercase tracking-wide text-slate-500 mb-1">{year}</div>
                   <ul className="space-y-0.5">
                     {picks.map((pick) => (
                       <li key={pick.key} className="flex items-center justify-between gap-2 text-xs py-0.5">
                         <span className="text-slate-200 font-medium whitespace-nowrap">{pick.label}</span>
-                        <span className="text-[10px] text-slate-500 truncate">
+                        <span className="text-[12px] text-slate-500 truncate">
                           {pick.fromName ? `via ${pick.fromName}` : "Own"}
                         </span>
                       </li>
@@ -180,7 +180,7 @@ function Roster({ view, leagueId, rosterId }: { view: RosterView; leagueId: stri
         </section>
       </div>
 
-      <footer className="mt-6 text-[11px] text-slate-500">
+      <footer className="mt-6 text-[12px] text-slate-500">
         Roster live from Sleeper. Values are FantasyCalc dynasty values adjusted for this league&apos;s scoring.
         <span className="text-slate-600"> · DynastyZeus</span>
       </footer>

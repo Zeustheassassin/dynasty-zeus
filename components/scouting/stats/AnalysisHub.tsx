@@ -119,7 +119,7 @@ export default function AnalysisHub({
               <span className="sm:hidden">{pos === "Grading" ? "Checks" : pos === "Report" ? "NFL" : pos}</span>
               {pos === "Grading" && dueCount > 0 && (
                 <span
-                  className="ml-1.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300"
+                  className="ml-1.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[12px] font-semibold text-amber-300"
                   title={`${dueCount} ${dueCount === 1 ? "check is" : "checks are"} due (Due now)`}
                 >
                   {dueCount}

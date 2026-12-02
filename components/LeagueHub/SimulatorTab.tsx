@@ -95,7 +95,7 @@ function SimulatorTab({
       <Card>
         <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
           <div>
-            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Season Simulator</div>
+            <div className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">Season Simulator</div>
             <div className="mt-1 text-sm text-slate-200">
               {selectedLeagueSimulation.simulationMode === "offseason"
                 ? "Offseason mode uses season-long player projections to build optimal lineups, simulate standings, and estimate projected max PF before real schedules exist."
@@ -105,13 +105,13 @@ function SimulatorTab({
               <div className="mt-2"><ProjectionSourceToggle lp={lineupProjections} compact /></div>
             )}
             {simSourceText(selectedLeagueSimulation.projectionSource, selectedLeagueSimulation.modelFallbackStarters) && (
-              <p className="mt-1 text-[11px] text-slate-500">
+              <p className="mt-1 text-[12px] text-slate-500">
                 {simSourceText(selectedLeagueSimulation.projectionSource, selectedLeagueSimulation.modelFallbackStarters)}
               </p>
             )}
           </div>
           <div className="flex flex-col items-end gap-1.5">
-            <div className="text-[11px] text-slate-500">
+            <div className="text-[12px] text-slate-500">
               {selectedLeagueSimulation.simulationMode === "offseason"
                 ? `${selectedLeagueSimulation.simCount} sims - ${selectedLeagueSimulation.regularSeasonWeeks}-week baseline`
                 : loadingLeagueWeeklyMatchups
@@ -124,7 +124,7 @@ function SimulatorTab({
                 onSaveSim(selectedLeague.league_id, selectedLeagueSimulation.rows);
                 setSimSavedAt(Date.now());
               }}
-              className="text-[11px] font-semibold px-3 py-1 rounded-full border border-blue-600 text-blue-400 hover:bg-blue-900/40 transition whitespace-nowrap"
+              className="text-[12px] font-semibold px-3 py-1 rounded-full border border-blue-600 text-blue-400 hover:bg-blue-900/40 transition whitespace-nowrap"
             >
               {simSavedAt ? "✓ Saved" : "Save Sim"}
             </button>
@@ -134,7 +134,7 @@ function SimulatorTab({
 
       <div className="overflow-x-auto pb-1">
         <div className="min-w-[1250px] space-y-2">
-          <div className="grid grid-cols-[minmax(180px,1.45fr)_78px_108px_88px_92px_92px_88px_82px_96px_92px_110px] gap-2 px-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-slate-600">
+          <div className="grid grid-cols-[minmax(180px,1.45fr)_78px_108px_88px_92px_92px_88px_82px_96px_92px_110px] gap-2 px-3 pb-1 text-[12px] font-bold uppercase tracking-widest text-slate-600">
             <span>Team</span>
             <span className="text-center">Power</span>
             <span className="text-center" title="Max PF so far plus the sims' average for the rest of the regular season. The 1.01 goes to the non-playoff team that ends lowest on this.">Proj Max PF</span>
@@ -153,11 +153,11 @@ function SimulatorTab({
               <div key={row.rosterId} className={`grid grid-cols-[minmax(180px,1.45fr)_78px_108px_88px_92px_92px_88px_82px_96px_92px_110px] gap-2 items-center rounded-xl border px-3 py-3 ${isMe ? "border-blue-700 bg-blue-950/20" : "border-slate-800 bg-slate-900"}`}>
                 <div className="min-w-0">
                   <div className={`truncate text-sm font-semibold ${isMe ? "text-blue-300" : "text-white"}`}>{row.ownerName}</div>
-                  <div className="text-[11px] text-slate-500">
+                  <div className="text-[12px] text-slate-500">
                     {row.actualWins}-{row.actualLosses} actual • likely finish {ordinal(row.projectedFinish)}
                   </div>
                   {selectedLeagueSimulation.simulationMode !== "offseason" && (
-                    <div className="text-[10px] text-slate-600">
+                    <div className="text-[12px] text-slate-600">
                       All-play {row.allPlayWins}-{row.allPlayLosses} • luck {row.luckScore > 0 ? "+" : ""}{row.luckScore.toFixed(1)}
                     </div>
                   )}
@@ -184,7 +184,7 @@ function SimulatorTab({
         <Card>
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Schedule Preview</div>
+              <div className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">Schedule Preview</div>
               <div className="mt-1 text-sm text-slate-200">
                 {selectedLeagueSimulation.simulationMode === "offseason"
                   ? "Generated weekly matchups used for offseason sims."
@@ -197,7 +197,7 @@ function SimulatorTab({
               <div key={week.week} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
                 <div className="flex items-center justify-between">
                   <div className="text-xs font-semibold text-white">Week {week.week}</div>
-                  <div className="text-[10px] uppercase tracking-wide text-slate-500">{week.source}</div>
+                  <div className="text-[12px] uppercase tracking-wide text-slate-500">{week.source}</div>
                 </div>
                 <div className="mt-2 space-y-1.5">
                   {week.matchups?.slice(0, 6).map((matchup, idx) => (
@@ -222,7 +222,7 @@ function SimulatorTab({
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
-            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Team Trends</div>
+            <div className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">Team Trends</div>
             <div className="mt-1 text-sm text-slate-200">Weekly odds history and this season&apos;s simulated outcome range.</div>
           </div>
           <RosterSelect value={historyRosterId} onChange={setPickedHistoryRosterId} />

@@ -27,7 +27,7 @@ export const injuryBadge = (status: string | null | undefined) => {
   // full words (e.g. "Questionable") collapse to their first letter to stay
   // badge-sized, matching the abbreviation the short-code path already shows.
   const label = s.length <= 3 ? s.toUpperCase() : s[0]!.toUpperCase();
-  return <span className={`ml-1 rounded px-1 py-0.5 text-[9px] font-bold ${cls}`}>{label}</span>;
+  return <span className={`ml-1 rounded px-1 py-0.5 text-[12px] font-bold ${cls}`}>{label}</span>;
 };
 
 export const ageColor = (age: number | undefined, pos: string) => {
@@ -98,7 +98,7 @@ export const injuryRiskBadge = (
   if (tier.score === 0) return null;
   return (
     <span
-      className={`ml-1 rounded px-1 py-0.5 text-[9px] font-bold ${tier.cls}`}
+      className={`ml-1 rounded px-1 py-0.5 text-[12px] font-bold ${tier.cls}`}
       title={`Injury risk: ${tier.label} (position + age + current status)`}
     >
       {tier.short}

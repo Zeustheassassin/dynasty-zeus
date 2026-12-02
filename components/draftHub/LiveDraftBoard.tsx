@@ -1,4 +1,6 @@
 "use client";
+import { useRefreshSpot } from "../../lib/RefreshSpotContext";
+import { useConfirm } from "../../lib/ConfirmContext";
 import { useEffect, useState, type ReactNode } from "react";
 import { supabase } from "../../lib/supabaseclient";
 import { usePlayers } from "../../lib/PlayersContext";
@@ -62,11 +64,11 @@ interface LiveDraftBoardProps {
 /** Under the legend: what the predictions read, or why they’re the market’s order alone. */
 function PredictionNote({ view }: { view: DraftPredictionView }) {
   if (view.loading) {
-    return <div className="mb-3 text-[11px] text-slate-500">Reading the other managers’ rookie drafts this year… (predictions follow the market until they’re in)</div>;
+    return <div className="mb-3 text-[12px] text-slate-500">Reading the other managers’ rookie drafts this year… (predictions follow the market until they’re in)</div>;
   }
   if (view.error) {
     return (
-      <div className="mb-3 text-[11px] text-amber-300">
+      <div className="mb-3 text-[12px] text-amber-300">
         {view.error} Predictions follow the market’s order alone.{" "}
         <button type="button" onClick={view.retry} className="underline hover:text-amber-200">Retry</button>
       </div>
@@ -74,10 +76,10 @@ function PredictionNote({ view }: { view: DraftPredictionView }) {
   }
   if (!view.managers) return null;
   if (!view.managersWithDrafts) {
-    return <div className="mb-3 text-[11px] text-slate-500">None of the other managers has picked in another rookie draft this year yet, so predictions follow the market’s order.</div>;
+    return <div className="mb-3 text-[12px] text-slate-500">None of the other managers has picked in another rookie draft this year yet, so predictions follow the market’s order.</div>;
   }
   return (
-    <div className="mb-3 text-[11px] text-slate-500">
+    <div className="mb-3 text-[12px] text-slate-500">
       Predictions: the market’s order, then each manager’s picks in his other rookie drafts this year ({view.managersWithDrafts} of {view.managers} managers, {view.draftsRead} draft{view.draftsRead === 1 ? "" : "s"} read). A manager who took a player elsewhere is likelier to take him again (less so in round 1). Roster need isn’t used: it didn’t predict the 2026 drafts.
     </div>
   );
@@ -141,7 +143,7 @@ function OvrMove({ lp, pos, view }: { lp: LeaguePlace; pos: string; view: LiveDr
   const label = d > 0 ? `Up ${d} from OVR ${lp.ovr}` : d < 0 ? `Down ${-d} from OVR ${lp.ovr}` : `Same as OVR ${lp.ovr}`;
   const title = view.format ? leaguePlaceTitle(lp, pos, view.scoreName, view.format.name) : label;
   return (
-    <span title={title} aria-label={label} className={`ml-2 text-[10px] font-semibold tabular-nums ${tone}`}>
+    <span title={title} aria-label={label} className={`ml-2 text-[12px] font-semibold tabular-nums ${tone}`}>
       OVR {lp.ovr}{mark}
     </span>
   );
@@ -159,6 +161,15 @@ export default function LiveDraftBoard({
   refreshDraftBoard, loadDraftScout, loadingDraftRefresh,
   dormant,
 }: LiveDraftBoardProps) {
+  const confirm = useConfirm();
+  // The top bar's refresh (site revamp R2); none in season, when the board reads nothing.
+  useRefreshSpot(dormant ? null : {
+    id: "live-draft-board",
+    label: "Re-read this league's draft and its picks from Sleeper",
+    updatedAt: null,
+    busy: loadingDraftRefresh,
+    onRefresh: refreshDraftBoard,
+  });
   const players = usePlayers();
   const { supabaseUser } = useAuth();
   const { selectedLeague, rosters, users } = useLeague();
@@ -348,8 +359,8 @@ export default function LiveDraftBoard({
         )}
         {Object.keys(myDraftSlotPicks).length > 0 && (
           <button
-            onClick={() => {
-              if (!window.confirm("Reset all your manually-set draft picks for this league? This cannot be undone.")) return;
+            onClick={async () => {
+              if (!(await confirm({ title: "Reset your picks for this league?", body: "Every pick you set by hand is cleared. This cannot be undone.", confirmLabel: "Reset picks", danger: true }))) return;
               setMyDraftSlotPicks({});
               if (selectedLeague?.league_id) {
                 removeLocalStorageItem(`draftPicks_${selectedLeague.league_id}_${ROOKIE_YEAR}`);
@@ -369,20 +380,13 @@ export default function LiveDraftBoard({
         )}
         {(draftSettings?.status === "drafting" || draftSettings?.status === "paused") && (
           <span
-            className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 bg-emerald-900/30 border border-emerald-700/40 rounded-lg"
+            className="flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-semibold text-emerald-300 bg-emerald-900/30 border border-emerald-700/40 rounded-lg"
             title="The board auto-refreshes every 30s while the draft is live (pauses when this tab is in the background)."
           >
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             Live · auto-refreshing
           </span>
         )}
-        <button
-          onClick={refreshDraftBoard}
-          disabled={loadingDraftRefresh}
-          className="flex items-center gap-2 px-4 py-1.5 text-xs font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg transition"
-        >
-          {loadingDraftRefresh ? "Refreshing…" : "↻ Refresh Board"}
-        </button>
       </div>
 
       {!draftSettings && (
@@ -399,7 +403,7 @@ export default function LiveDraftBoard({
           return (
           <>
           {/* Legend */}
-          <div className="flex items-center gap-4 mb-3 text-[10px] text-slate-500 flex-wrap">
+          <div className="flex items-center gap-4 mb-3 text-[12px] text-slate-500 flex-wrap">
             <span className="flex items-center gap-1">
               <span className="inline-block w-2 h-2 rounded-sm bg-blue-900 border border-blue-600" />
               My Slots (click to set)
@@ -418,7 +422,7 @@ export default function LiveDraftBoard({
           {/* ── Positional Scarcity Tracker ── */}
           {draftPicks.length > 0 && (
             <div className="mb-4 p-3 bg-slate-800/50 rounded-xl">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+              <div className="text-[12px] font-bold uppercase tracking-wider text-slate-500 mb-2">
                 Positions Drafted — {draftPicks.length} of {(rosters.length || 12) * activeRounds.length} picks made
               </div>
               <div className="flex flex-wrap gap-2">
@@ -431,7 +435,7 @@ export default function LiveDraftBoard({
                     <div key={pos} className="flex-1 min-w-[90px] rounded-lg border border-slate-700 bg-slate-900 px-3 py-2">
                       <div className="flex items-center justify-between mb-1.5">
                         <span className={`text-xs font-bold ${posColor[pos]}`}>{pos}</span>
-                        <span className="text-[10px] text-slate-500">{avail} left</span>
+                        <span className="text-[12px] text-slate-500">{avail} left</span>
                       </div>
                       <div className="h-1 rounded-full bg-slate-700 mb-1.5">
                         <div className={`h-1 rounded-full ${barColors[pos]}`} style={{ width: `${Math.min(100, pctTaken)}%` }} />
@@ -526,11 +530,11 @@ export default function LiveDraftBoard({
                   >
                     {actualPlayer ? (
                       <>
-                        {actualReach && <span className="absolute top-0.5 left-1 text-[8px] font-bold text-orange-400">REACH</span>}
-                        {actualValue && <span className="absolute top-0.5 left-1 text-[8px] font-bold text-emerald-400">VALUE</span>}
-                        <div className="text-center w-full text-white font-medium whitespace-normal break-words leading-tight text-[10px]">{actualPlayer.full_name}</div>
-                        <div className={`text-[9px] ${posColor[actualPlayer.position] || "text-slate-400"}`}>{actualPlayer.position} · {actualPlayer.team}</div>
-                        <div className="text-[9px] text-slate-400 truncate w-full text-center">{
+                        {actualReach && <span className="absolute top-0.5 left-1 text-[12px] font-bold text-orange-400">REACH</span>}
+                        {actualValue && <span className="absolute top-0.5 left-1 text-[12px] font-bold text-emerald-400">VALUE</span>}
+                        <div className="text-center w-full text-white font-medium whitespace-normal break-words leading-tight text-[12px]">{actualPlayer.full_name}</div>
+                        <div className={`text-[12px] ${posColor[actualPlayer.position] || "text-slate-400"}`}>{actualPlayer.position} · {actualPlayer.team}</div>
+                        <div className="text-[12px] text-slate-400 truncate w-full text-center">{
                           /* Prefer original drafter from draftPicks (historical, survives pick window rollover); */
                           /* fall back to current slot owner, then slot label as last resort. */
                           (playerPick?.picked_by && users[playerPick.picked_by])
@@ -540,13 +544,13 @@ export default function LiveDraftBoard({
                       </>
                     ) : userOverride ? (
                       <>
-                        {isReach && <span className="absolute top-0.5 right-1 text-[8px] font-bold text-orange-400">REACH</span>}
-                        {isValue && <span className="absolute top-0.5 right-1 text-[8px] font-bold text-emerald-400">VALUE</span>}
-                        <div className="text-center w-full text-white font-semibold whitespace-normal break-words leading-tight text-[10px]">{userOverride.name}</div>
-                        <div className={`text-[9px] ${posColor[userOverride.position] || "text-slate-400"}`}>{userOverride.position}</div>
-                        <div className="text-[9px] text-blue-300 truncate w-full text-center">{rosterToName[Number(pick.owner_id)] || "You"}</div>
+                        {isReach && <span className="absolute top-0.5 right-1 text-[12px] font-bold text-orange-400">REACH</span>}
+                        {isValue && <span className="absolute top-0.5 right-1 text-[12px] font-bold text-emerald-400">VALUE</span>}
+                        <div className="text-center w-full text-white font-semibold whitespace-normal break-words leading-tight text-[12px]">{userOverride.name}</div>
+                        <div className={`text-[12px] ${posColor[userOverride.position] || "text-slate-400"}`}>{userOverride.position}</div>
+                        <div className="text-[12px] text-blue-300 truncate w-full text-center">{rosterToName[Number(pick.owner_id)] || "You"}</div>
                         <button
-                          className="absolute bottom-0.5 right-1 text-[8px] text-slate-500 hover:text-red-400"
+                          className="absolute bottom-0.5 right-1 text-[12px] text-slate-500 hover:text-red-400"
                           onClick={(e) => {
                             e.stopPropagation();
                             const n = { ...myDraftSlotPicks };
@@ -557,21 +561,21 @@ export default function LiveDraftBoard({
                       </>
                     ) : prediction ? (
                       <>
-                        {predReach && <span className="absolute top-0.5 left-1 text-[8px] font-bold text-orange-400">REACH</span>}
-                        {predValue && <span className="absolute top-0.5 left-1 text-[8px] font-bold text-emerald-400">VALUE</span>}
+                        {predReach && <span className="absolute top-0.5 left-1 text-[12px] font-bold text-orange-400">REACH</span>}
+                        {predValue && <span className="absolute top-0.5 left-1 text-[12px] font-bold text-emerald-400">VALUE</span>}
                         {prediction.basis === "manager" && prediction.ownerTook && (
-                          <span className="absolute top-0.5 right-1 text-[8px] font-bold text-amber-400" aria-hidden="true">{prediction.ownerTook.took}/{prediction.ownerTook.of}</span>
+                          <span className="absolute top-0.5 right-1 text-[12px] font-bold text-amber-400" aria-hidden="true">{prediction.ownerTook.took}/{prediction.ownerTook.of}</span>
                         )}
-                        <div className="text-center w-full text-slate-400 italic whitespace-normal break-words leading-tight text-[10px]" title={predictionWhy(prediction)}>{prediction.name}</div>
-                        <div className={`text-[9px] ${posColor[prediction.position] || "text-slate-500"} opacity-70`}>{prediction.position}</div>
-                        <div className="text-[9px] text-slate-500 italic truncate w-full text-center">{rosterToName[Number(pick.owner_id)] || slotStr}</div>
-                        {isMySlot && <div className="text-[8px] text-blue-500">click to set</div>}
+                        <div className="text-center w-full text-slate-400 italic whitespace-normal break-words leading-tight text-[12px]" title={predictionWhy(prediction)}>{prediction.name}</div>
+                        <div className={`text-[12px] ${posColor[prediction.position] || "text-slate-500"} opacity-70`}>{prediction.position}</div>
+                        <div className="text-[12px] text-slate-500 italic truncate w-full text-center">{rosterToName[Number(pick.owner_id)] || slotStr}</div>
+                        {isMySlot && <div className="text-[12px] text-blue-500">click to set</div>}
                       </>
                     ) : (
                       <>
-                        <div className="text-slate-600 font-semibold text-[10px]">{pick.slot}</div>
-                        <div className="text-[9px] text-slate-600 truncate w-full text-center">{rosterToName[Number(pick.owner_id)] || ""}</div>
-                        {isMySlot && <div className="text-[8px] text-blue-500">click to set</div>}
+                        <div className="text-slate-600 font-semibold text-[12px]">{pick.slot}</div>
+                        <div className="text-[12px] text-slate-600 truncate w-full text-center">{rosterToName[Number(pick.owner_id)] || ""}</div>
+                        {isMySlot && <div className="text-[12px] text-blue-500">click to set</div>}
                       </>
                     )}
 
@@ -613,18 +617,18 @@ export default function LiveDraftBoard({
                                     setDraftSlotSearchQuery("");
                                   }}
                                 >
-                                  <span className="text-white text-[10px] truncate">{r.boardRank ? `#${r.boardRank} ` : ""}{r.name}</span>
+                                  <span className="text-white text-[12px] truncate">{r.boardRank ? `#${r.boardRank} ` : ""}{r.name}</span>
                                   <span className="flex items-center gap-1 shrink-0">
-                                    <span className={`text-[9px] ${posColor[r.position] || "text-slate-400"}`}>{r.position}</span>
-                                    {reachAmt !== null && reachAmt < -8 && <span className="text-[8px] text-orange-400 font-bold">REACH</span>}
-                                    {reachAmt !== null && reachAmt > 5 && <span className="text-[8px] text-emerald-400">VALUE</span>}
+                                    <span className={`text-[12px] ${posColor[r.position] || "text-slate-400"}`}>{r.position}</span>
+                                    {reachAmt !== null && reachAmt < -8 && <span className="text-[12px] text-orange-400 font-bold">REACH</span>}
+                                    {reachAmt !== null && reachAmt > 5 && <span className="text-[12px] text-emerald-400">VALUE</span>}
                                   </span>
                                 </button>
                               );
                             })}
                         </div>
                         <button
-                          className="mt-1 w-full text-[9px] text-slate-600 hover:text-slate-400"
+                          className="mt-1 w-full text-[12px] text-slate-600 hover:text-slate-400"
                           onClick={() => { setDraftSlotEditing(null); setDraftSlotSearchQuery(""); }}
                         >
                           cancel

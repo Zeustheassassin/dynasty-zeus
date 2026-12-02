@@ -1,4 +1,5 @@
 "use client";
+import Tabs from "./ui/Tabs";
 import React, { useState, useRef, useEffect } from "react";
 import { supabase } from "../lib/supabaseclient";
 import { logger } from "../lib/logger";
@@ -290,7 +291,7 @@ function ManagementHub({
       <Card>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Management Hub</div>
+            <div className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">Management Hub</div>
             <div className="mt-1 text-sm text-slate-200">
               Track dues, commissioner roles, and advance payments across all your leagues.
             </div>
@@ -306,22 +307,8 @@ function ManagementHub({
       {/* Save error banner */}
       <ErrorBanner message={saveError} className="text-xs" />
 
-      {/* Sub-tab nav — wraps so all four tabs fit at phone width */}
-      <div className="flex flex-wrap gap-1 bg-slate-800/60 rounded-xl p-1">
-        {MGMT_HUB_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setMgmtHubTab(tab.id)}
-            className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition ${
-              mgmtHubTab === tab.id
-                ? "bg-slate-700 text-white"
-                : "text-slate-400 hover:text-white"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      {/* Sub-tabs: the one tab style (site revamp R2); scrolls sideways on a phone */}
+      <Tabs label="Management" active={mgmtHubTab} onSelect={setMgmtHubTab} tabs={MGMT_HUB_TABS.map((tab) => ({ id: tab.id, label: tab.label }))} />
 
       {/* ── LEAGUE MANAGEMENT ── */}
       {mgmtHubTab === "LEAGUE_MGMT" && (
@@ -529,13 +516,13 @@ function ManagementHub({
                               return (
                                 <th key={col.key} className="text-center text-blue-400 font-medium py-2 px-3 border-b border-slate-700">
                                   <div>{col.label}</div>
-                                  <div className="text-[10px] text-slate-500 font-normal mt-0.5">
+                                  <div className="text-[12px] text-slate-500 font-normal mt-0.5">
                                     {paidCount}/{totalOwners} paid
                                   </div>
                                   <button
                                     type="button"
                                     onClick={() => toggleAllCommPayments(commToolsLeagueId, col.key, !allPaid)}
-                                    className="mt-1 text-[10px] text-blue-400 hover:text-blue-300 transition font-normal"
+                                    className="mt-1 text-[12px] text-blue-400 hover:text-blue-300 transition font-normal"
                                   >
                                     {allPaid ? "Clear all" : "Mark all"}
                                   </button>
@@ -603,7 +590,7 @@ function ManagementHub({
                 value={leagueBylaws[bylawsLeague.league_id] ?? ""}
                 onChange={(e) => { saveLeagueBylaws(bylawsLeague.league_id, e.target.value); setLastBylawsSavedAt(Date.now()); }}
               />
-              <p className="text-[10px] text-slate-600">
+              <p className="text-[12px] text-slate-600">
                 {lastBylawsSavedAt
                   ? <span className="text-emerald-500">✓ Saved just now{supabaseUser ? " · syncing across devices" : ""}</span>
                   : supabaseUser ? "Bylaws sync across your devices." : "Log in with a DynastyZeus account to save your bylaws."}

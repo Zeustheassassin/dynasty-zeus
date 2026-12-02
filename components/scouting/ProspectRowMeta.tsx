@@ -30,7 +30,7 @@ export function EligibleThruChip({ year }: { year?: number | null }) {
   if (year == null) return null;
   return (
     <span
-      className="hidden sm:inline-flex flex-shrink-0 items-center rounded border border-violet-800 bg-violet-950/40 px-1.5 py-px text-[10px] font-medium leading-4 text-violet-300 whitespace-nowrap"
+      className="hidden sm:inline-flex flex-shrink-0 items-center rounded border border-violet-800 bg-violet-950/40 px-1.5 py-px text-[12px] font-medium leading-4 text-violet-300 whitespace-nowrap"
       title={`Eligible thru ${year}: his college eligibility runs out, so the ${year} draft is the last he can enter`}
     >
       <span className="sr-only">Eligible thru </span>

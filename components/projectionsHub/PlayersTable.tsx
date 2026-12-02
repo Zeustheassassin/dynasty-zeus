@@ -209,28 +209,28 @@ export default function PlayersTable({ data, scoring, myPlayers, onOpenPlayer, l
                     onClick={() => setOpen(isOpen ? null : r.p.sleeperId)} aria-expanded={isOpen}>
                     <td className="px-3 py-1.5">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${POS_BADGE[r.p.pos] ?? ""}`}>{r.p.pos}</span>
+                        <span className={`text-[12px] font-bold px-1.5 py-0.5 rounded ${POS_BADGE[r.p.pos] ?? ""}`}>{r.p.pos}</span>
                         <button className="text-white hover:underline truncate text-left" onClick={(e) => { e.stopPropagation(); onOpenPlayer(r.p.sleeperId); }}>
                           {r.p.name}
                         </button>
-                        {myPlayers.has(r.p.sleeperId) && <span className="text-[10px] text-emerald-400" title="On your roster">●</span>}
+                        {myPlayers.has(r.p.sleeperId) && <span className="text-[12px] text-emerald-400" title="On your roster">●</span>}
                         {(() => {
                           const row = callBySleeper.get(r.p.sleeperId);
                           const call = row ? callFromRow(row) : null;
                           if (call) {
                             return (
-                              <span className="text-[10px] font-semibold rounded border border-violet-700 px-1 text-violet-200 whitespace-nowrap"
+                              <span className="text-[12px] font-semibold rounded border border-violet-700 px-1 text-violet-200 whitespace-nowrap"
                                 title={`Your call: ${callBadge(call)}${row?.note ? ` (${row.note})` : ""}`}>{callBadge(call)}</span>
                             );
                           }
                           return !finished && r.p.calls?.teammates?.length
-                            ? <span className="text-[10px] text-violet-300" title={`His line moves with your calls on ${r.p.calls.teammates.join(", ")} (Yours)`}>◆</span>
+                            ? <span className="text-[12px] text-violet-300" title={`His line moves with your calls on ${r.p.calls.teammates.join(", ")} (Yours)`}>◆</span>
                             : null;
                         })()}
-                        {!finished && r.p.vegas === false && <span className="text-[10px] text-slate-500" title="No Vegas line posted yet: the model alone">no line</span>}
-                        {!finished && r.p.pffBehind && <span className="text-[10px] text-amber-400" title="PFF hasn't read enough of his offense's recent games: targets split without routes run">PFF</span>}
+                        {!finished && r.p.vegas === false && <span className="text-[12px] text-slate-500" title="No Vegas line posted yet: the model alone">no line</span>}
+                        {!finished && r.p.pffBehind && <span className="text-[12px] text-amber-400" title="PFF hasn't read enough of his offense's recent games: targets split without routes run">PFF</span>}
                         {!finished && r.p.pPlay != null && r.p.pPlay < 0.97 && (
-                          <span className={`text-[10px] tabular-nums ${r.p.pPlay < 0.5 ? "text-rose-400" : r.p.pPlay < 0.8 ? "text-amber-400" : "text-slate-400"}`}
+                          <span className={`text-[12px] tabular-nums ${r.p.pPlay < 0.5 ? "text-rose-400" : r.p.pPlay < 0.8 ? "text-amber-400" : "text-slate-400"}`}
                             title={`Plays ${Math.round(r.p.pPlay * 100)}% of the time like this (the model's availability: injury report, last practice, injury type, games just missed; after the inactives, the list). His model line is given he plays; expected points = line × chance.`}>
                             {Math.round(r.p.pPlay * 100)}%
                           </span>

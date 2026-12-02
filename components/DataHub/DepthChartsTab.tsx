@@ -125,7 +125,7 @@ function DepthChartsTab() {
           Owned Players Only
         </button>
         {/* Legend */}
-        <div className="flex items-center gap-3 ml-auto text-[10px] text-slate-500 flex-wrap">
+        <div className="flex items-center gap-3 ml-auto text-[12px] text-slate-500 flex-wrap">
           <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-500 inline-block"/> Owned</span>
           <span className="flex items-center gap-1"><span className="rounded px-1 bg-slate-700 text-slate-200 font-bold">Starter</span> Depth #1</span>
           <span className="flex items-center gap-1"><span className="rounded px-1 bg-amber-900/60 text-amber-300 font-bold">HC</span> Depth #2 handcuff</span>
@@ -150,7 +150,7 @@ function DepthChartsTab() {
                 hasOwned ? "border-blue-800/40 bg-blue-950/20" : "border-slate-800"
               }`}>
                 <span className="text-sm font-bold text-white">{team}</span>
-                {hasOwned && <span className="text-[9px] font-bold text-blue-400 uppercase tracking-wide">You own</span>}
+                {hasOwned && <span className="text-[12px] font-bold text-blue-400 uppercase tracking-wide">You own</span>}
               </div>
               <RoomLine teamAbbr={team} pos={depthPos} />
               {/* Player rows */}
@@ -167,7 +167,7 @@ function DepthChartsTab() {
                       }`}
                     >
                       {/* Depth number */}
-                      <span className={`text-[10px] font-bold w-4 shrink-0 ${
+                      <span className={`text-[12px] font-bold w-4 shrink-0 ${
                         rowIdx === 0 ? "text-white" : "text-slate-600"
                       }`}>{rowIdx + 1}</span>
                       {/* Name + role badge + injury */}
@@ -177,17 +177,17 @@ function DepthChartsTab() {
                         </span>
                         {injuryBadge(p.injury_status)}
                         {injuryRiskBadge(p.age, p.position, p.injury_status)}
-                        {role === "STARTER"  && <span className="text-[9px] font-bold px-1 rounded bg-slate-700 text-slate-200 shrink-0">Starter</span>}
-                        {role === "HANDCUFF" && <span className="text-[9px] font-bold px-1 rounded bg-amber-900/60 text-amber-300 shrink-0">HC</span>}
+                        {role === "STARTER"  && <span className="text-[12px] font-bold px-1 rounded bg-slate-700 text-slate-200 shrink-0">Starter</span>}
+                        {role === "HANDCUFF" && <span className="text-[12px] font-bold px-1 rounded bg-amber-900/60 text-amber-300 shrink-0">HC</span>}
                         <ContractChips sleeperId={p.player_id} />
                       </div>
                       {/* Age */}
-                      <span className={`text-[10px] shrink-0 ${ageColor(p.age ?? undefined, p.position)}`}>
+                      <span className={`text-[12px] shrink-0 ${ageColor(p.age ?? undefined, p.position)}`}>
                         {p.age ?? "—"}
                       </span>
                       {/* Value */}
                       {val > 0 && (
-                        <span className="text-[10px] font-mono text-slate-400 shrink-0 w-12 text-right">
+                        <span className="text-[12px] font-mono text-slate-400 shrink-0 w-12 text-right">
                           {val.toLocaleString()}
                         </span>
                       )}

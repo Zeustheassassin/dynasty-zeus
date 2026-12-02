@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "../../../lib/ConfirmContext";
 import { useState, useMemo } from "react";
 import { supabase } from "../../../lib/supabaseclient";
 import type { Prospect, ProspectWithStats, ChartingDecision } from "../../../lib/types";
@@ -72,6 +73,7 @@ export default function ProspectList({
   draftYearFilter,
   setDraftYearFilter,
 }: Props) {
+  const confirm = useConfirm();
   const { matchProspect } = useRecruitIndex();
   const [showAdd, setShowAdd] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -129,7 +131,7 @@ export default function ProspectList({
     const dup = prospects.find((p) => p.name.trim().toLowerCase() === trimmedName.toLowerCase());
     if (dup) {
       const detail = `${dup.school || "no school"}, class of ${dup.draft_class_year}`;
-      if (!window.confirm(`A WR prospect named "${dup.name}" already exists (${detail}). Add anyway?`)) return;
+      if (!(await confirm({ title: `A WR prospect named "${dup.name}" already exists`, body: `${detail}. Add another?`, confirmLabel: "Add anyway" }))) return;
     }
     setSaving(true);
     await onAddProspect({
@@ -304,7 +306,7 @@ export default function ProspectList({
                   <RecruitStarBadge recruit={matchProspect({ name: p.name, position: p.position, draft_class_year: p.draft_class_year })} />
                 </span>
                 {p.total_routes > 0 && (
-                  <div className="hidden md:flex items-center gap-3 text-[10px] whitespace-nowrap">
+                  <div className="hidden md:flex items-center gap-3 text-[12px] whitespace-nowrap">
                     {(["man", "press", "zone"] as const).map((cov) => {
                       const c = p.coverage_stats[cov];
                       return (

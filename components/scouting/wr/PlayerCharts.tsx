@@ -51,15 +51,15 @@ function CardHeader({ title, prospect }: { title: string; prospect: ProspectWith
         }}
       />
       <div className="relative z-10">
-        <div className="text-[9px] font-bold tracking-[0.18em] text-blue-400 uppercase mb-1">{title}</div>
+        <div className="text-[12px] font-bold tracking-[0.18em] text-blue-400 uppercase mb-1">{title}</div>
         <div className="text-base font-black text-white leading-tight">
           {first} <span className="text-yellow-400">{last}</span>
         </div>
-        <div className="text-[9px] text-slate-400 tracking-[0.1em] uppercase mt-0.5">
+        <div className="text-[12px] text-slate-400 tracking-[0.1em] uppercase mt-0.5">
           {prospect.school} · {prospect.draft_class_year}
         </div>
       </div>
-      <div className="absolute top-3 right-4 text-[8px] font-bold tracking-widest text-slate-600 uppercase">
+      <div className="absolute top-3 right-4 text-[12px] font-bold tracking-widest text-slate-600 uppercase">
         Draft Prospect
       </div>
     </div>
@@ -215,7 +215,7 @@ export default function PlayerCharts({ prospect, allProspects }: Props) {
       </div>
 
       <RadarTierLegend noDataLabel={`< ${MIN_ROUTES_FOR_TIER} routes`} />
-      <p className="text-center text-[11px] text-slate-600">
+      <p className="text-center text-[12px] text-slate-600">
         Percentiles vs {chartedCount} charted prospects · all years
       </p>
     </div>

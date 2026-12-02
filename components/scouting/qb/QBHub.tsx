@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "../../../lib/ConfirmContext";
 import { useState, useMemo, useEffect, startTransition } from "react";
 import dynamic from "next/dynamic";
 import type { OverviewData } from "../overview/ProspectOverview";
@@ -73,6 +74,7 @@ export default function QBHub({
   chartedGames,
   readyGrades,
 }: QBHubProps) {
+  const confirm = useConfirm();
   const { matchProspect } = useRecruitIndex();
   const [selectedProspect, setSelectedProspect] = useState<Prospect | null>(null);
   // The game his board opens on (Unwatched tab); null = the board's usual start.
@@ -143,7 +145,7 @@ export default function QBHub({
     const dup = qbProspects.find((p) => p.name.trim().toLowerCase() === trimmedName.toLowerCase());
     if (dup) {
       const detail = `${dup.school || "no school"}, class of ${dup.draft_class_year}`;
-      if (!window.confirm(`A QB prospect named "${dup.name}" already exists (${detail}). Add anyway?`)) return;
+      if (!(await confirm({ title: `A QB prospect named "${dup.name}" already exists`, body: `${detail}. Add another?`, confirmLabel: "Add anyway" }))) return;
     }
     setAddError(null);
     await onAddProspect({
@@ -316,7 +318,7 @@ export default function QBHub({
                       <RecruitStarBadge recruit={matchProspect({ name: p.name, position: p.position, draft_class_year: p.draft_class_year })} />
                     </span>
                     {hasZoneStats && (
-                      <div className="hidden md:flex items-center gap-3 text-[10px] whitespace-nowrap">
+                      <div className="hidden md:flex items-center gap-3 text-[12px] whitespace-nowrap">
                         {ZONE_COLS.map(({ key, label }) => {
                           const s = zoneStats![key];
                           return (

@@ -1,4 +1,5 @@
 "use client";
+import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 // ============================================================
 // The Trade Finder (stage 25 of the 2026-11-30 Trade Finder rework plan):
 // the screen on the trade generator (lib/helpers/generator/tradeBoard.ts).
@@ -121,6 +122,14 @@ function TradeFinder({
   setCalcOpponentRosterId, setCalcGive, setCalcReceive, setCalcGivePicks, setCalcReceivePicks, setCalcSearchA, setCalcSearchB,
   mgmt, asks, onUpdateAttemptStatus, onOpenAttempt, onLogReceived,
 }: TradeFinderProps) {
+  // The top bar's refresh (site revamp R2): the old "Update league" button.
+  useRefreshSpot({
+    id: "trade-finder",
+    label: "Pull this league's rosters fresh from Sleeper, re-run its season sim, and rebuild the board",
+    updatedAt: null,
+    busy: leagueUpdating,
+    onRefresh: onRefreshDirection,
+  });
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
   const { myRoster } = useMyRoster();
@@ -234,16 +243,7 @@ function TradeFinder({
       <Card padding="lg" className="space-y-3">
         {/* Direction: what the board is built for */}
         <div className="flex items-center justify-between gap-2">
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">What the board is built for</div>
-          <button
-            type="button"
-            onClick={onRefreshDirection}
-            disabled={leagueUpdating}
-            title="Pull this league's rosters fresh from Sleeper, re-run its season sim, and rebuild the board"
-            className="rounded-full border border-slate-600 px-2 py-0.5 text-[10px] font-semibold text-slate-300 transition hover:border-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {leagueUpdating ? "Updating…" : "Update league"}
-          </button>
+          <div className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">What the board is built for</div>
         </div>
         {myDirection ? (
           <DirectionCard
@@ -273,7 +273,7 @@ function TradeFinder({
         {pinnedGive ? (
           <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-800 px-3 py-2">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="shrink-0 text-[10px] uppercase tracking-wider text-slate-500">Every offer gives</span>
+              <span className="shrink-0 text-[12px] uppercase tracking-wider text-slate-500">Every offer gives</span>
               <span className="truncate text-sm font-medium text-white">{pinnedGive.full_name}</span>
             </div>
             <button onClick={() => setFinderPinnedPlayerId(null)} className="shrink-0 text-xs text-slate-500 transition hover:text-red-400">✕ Clear</button>
@@ -284,7 +284,7 @@ function TradeFinder({
         {pinnedGet ? (
           <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-800 px-3 py-2">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="shrink-0 text-[10px] uppercase tracking-wider text-slate-500">Every offer asks for</span>
+              <span className="shrink-0 text-[12px] uppercase tracking-wider text-slate-500">Every offer asks for</span>
               <span className="truncate text-sm font-medium text-white">{pinnedGet.full_name}</span>
             </div>
             <button onClick={() => setFinderTargetPlayerId(null)} className="shrink-0 text-xs text-slate-500 transition hover:text-red-400">✕ Clear</button>
@@ -307,11 +307,11 @@ function TradeFinder({
         {/* The user's stances, every league */}
         {stanceList.length > 0 && (
           <details className="group rounded-lg border border-slate-700/60 bg-slate-800/40 px-3 py-2">
-            <summary className="flex cursor-pointer select-none list-none items-center gap-1 text-[11px] font-semibold text-slate-300">
+            <summary className="flex cursor-pointer select-none list-none items-center gap-1 text-[12px] font-semibold text-slate-300">
               <span className="inline-block transition-transform group-open:rotate-90">&#9656;</span>
               Your stances on players ({stanceList.length}), every league
             </summary>
-            <p className="mt-2 text-[11px] text-slate-500">
+            <p className="mt-2 text-[12px] text-slate-500">
               A stance moves what a player is worth to you on the board; it never hides him. Set one on any card or roster row. Avoid runs out by itself.
             </p>
             <ul className="mt-2 flex flex-wrap gap-1.5">
@@ -320,7 +320,7 @@ function TradeFinder({
                   <button
                     onClick={() => onSetPlayerStance(s.id, null)}
                     title="Take this stance off"
-                    className="flex items-center gap-1 rounded-full border border-slate-600 bg-slate-900/60 px-2 py-0.5 text-[11px] text-slate-200 transition hover:border-red-600 hover:text-red-300"
+                    className="flex items-center gap-1 rounded-full border border-slate-600 bg-slate-900/60 px-2 py-0.5 text-[12px] text-slate-200 transition hover:border-red-600 hover:text-red-300"
                   >
                     <span className="font-semibold">{STANCE_LABEL[s.stance]}</span> {s.name}{s.days != null ? ` · ${s.days}d` : ""} <span aria-hidden="true">✕</span>
                   </button>
@@ -385,7 +385,7 @@ function TradeFinder({
                 {board && ms != null && !progress && <span className="text-slate-600"> · built in {(ms / 1000).toFixed(1)} s</span>}
               </span>
               {memory.counts.out > 0 && (
-                <button onClick={() => setTradeHubSection("ATTEMPTS")} className="rounded-full border border-orange-800 px-2 py-0.5 text-[11px] font-semibold text-orange-300 transition hover:border-orange-500">
+                <button onClick={() => setTradeHubSection("ATTEMPTS")} className="rounded-full border border-orange-800 px-2 py-0.5 text-[12px] font-semibold text-orange-300 transition hover:border-orange-500">
                   {memory.counts.out} offer{memory.counts.out === 1 ? "" : "s"} out · mark the answers
                 </button>
               )}
@@ -395,11 +395,11 @@ function TradeFinder({
                 <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
                   <div className="h-full rounded-full bg-blue-500 transition-all duration-200" style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} />
                 </div>
-                <span className="whitespace-nowrap text-[10px] text-slate-400">Reading owners… {progress.done}/{progress.total}</span>
+                <span className="whitespace-nowrap text-[12px] text-slate-400">Reading owners… {progress.done}/{progress.total}</span>
               </div>
             )}
             {board && (
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[12px] text-slate-500">
                 Each offer is one the model reads as good for both teams at a fair price, with the chance he says yes (a typical offer of yours: {chancePct(board.typicalChance)}). It is not a list of the trades most likely to happen.
                 {held + memory.counts.quiet + memory.counts.discarded > 0 && (
                   <> Held back by your log: {[
@@ -417,7 +417,7 @@ function TradeFinder({
           {sentHere.length > 0 && (
             <ul className="space-y-1 rounded-lg border border-emerald-900 bg-emerald-950/20 px-3 py-2">
               {sentHere.map((s) => <li key={s.key} className="text-xs text-emerald-200">✓ {s.text}</li>)}
-              <li className="text-[11px] text-slate-400">
+              <li className="text-[12px] text-slate-400">
                 Logged with the model’s chance. Mark the answer in{" "}
                 <button onClick={() => setTradeHubSection("ATTEMPTS")} className="font-semibold text-orange-300 underline-offset-2 hover:underline">Attempted Trades</button>
                 {" "}when it comes: a tap on why he said no keeps the next board from asking again.
@@ -473,25 +473,25 @@ function TradeFinder({
 
           {board && (
             <details className="group rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-2">
-              <summary className="flex cursor-pointer select-none list-none items-center gap-1 text-[11px] text-slate-500 transition hover:text-slate-300">
+              <summary className="flex cursor-pointer select-none list-none items-center gap-1 text-[12px] text-slate-500 transition hover:text-slate-300">
                 <span className="inline-block transition-transform group-open:rotate-90">&#9656;</span>
                 What was looked at
               </summary>
-              <p className="mt-2 text-[11px] text-slate-400">
+              <p className="mt-2 text-[12px] text-slate-400">
                 {board.stats.considered.toLocaleString()} pairings with {board.stats.partners} owner{board.stats.partners === 1 ? "" : "s"}, {board.stats.read.toLocaleString()} read in full,{" "}
                 {board.stats.passed.toLocaleString()} passed every cut. At most {GENERATOR_MODEL.caps.partner} offers to one owner, {GENERATOR_MODEL.caps.asked} asking him for the same piece, {GENERATOR_MODEL.caps.given} giving the same piece of yours; none of those limits counts against the owner or the player you picked above.
               </p>
               {cuts.length > 0 && (
-                <ul className="mt-1 space-y-0.5 text-[11px] text-slate-500">
+                <ul className="mt-1 space-y-0.5 text-[12px] text-slate-500">
                   {cuts.map(([why, n]) => <li key={why}><span className="tabular-nums text-slate-400">{n.toLocaleString()}</span> {CUT_TEXT[why]}</li>)}
                 </ul>
               )}
-              <p className="mt-1 text-[11px] text-slate-600">
+              <p className="mt-1 text-[12px] text-slate-600">
                 A piece under {GENERATOR_MODEL.minPiece.toLocaleString()} in value is never offered or asked for, and a trade whose bigger side is under {GENERATOR_MODEL.minPackage.toLocaleString()} is left out.
                 {myDirection && myDirection.lane !== "push" && myDirection.targetYear > engine.season && ` Your team is built for ${myDirection.targetYear}, so an aging player is never asked for: a quarterback from ${LATE_AGE.QB}, a running back from ${LATE_AGE.RB}, a receiver or tight end from ${LATE_AGE.WR}, and anyone younger who is unlikely to still start that season.`}
                 {" "}A first-round NFL pick in his first two seasons is read as a pick is{myDirection && myDirection.lane !== "push" ? `, and a quarterback among them leaves your team only for ${Math.round(GENERATOR_MODEL.cornerstonePremium * 100)}% over that` : ""}.
               </p>
-              <p className="mt-1 text-[11px] text-slate-600">
+              <p className="mt-1 text-[12px] text-slate-600">
                 {dues
                   ? `League dues: giving a pick from ${engine.season + GENERATOR_MODEL.dues.fromYearsOut} or later costs you the dues you would pay ahead, once a season ($${dues.amount}${dues.known ? "" : ", assumed"} a season here, counted as ${dues.perSeason.toLocaleString("en-US")}). A season you have marked paid in the Management Hub costs nothing. ${GENERATOR_MODEL.dues.otherShare > 0 ? `Another owner’s dues count at ${Math.round(GENERATOR_MODEL.dues.otherShare * 100)}% when he is asked for one.` : "Nothing is counted for the other owner: asked for a pick that far out, owners have said yes as often as to any other offer."}`
                   : mgmt !== undefined ? "League dues: the Management Hub has no rule on dues for traded picks in this league (Picks Traded is unticked), so far-out picks cost nothing extra." : ""}

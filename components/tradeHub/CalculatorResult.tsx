@@ -88,7 +88,7 @@ function TradeValueBars({ totalGiveAdj, totalReceiveAdj }: { totalGiveAdj: numbe
         <LabelList
           dataKey="value"
           position="right"
-          style={{ ...CHART_CHROME, fill: CHART_CHROME.textSecondary, fontSize: 10 }}
+          style={{ ...CHART_CHROME, fill: CHART_CHROME.textSecondary, fontSize: 12 }}
           formatter={(v) => (typeof v === "number" ? v.toLocaleString() : String(v ?? ""))}
         />
         {data.map((d) => (
@@ -117,7 +117,7 @@ function TradeMarginGauge({ net, totalGiveAdj, totalReceiveAdj }: { net: number;
           }}
         />
       </div>
-      <div className="text-[10px] text-slate-600 mt-1 text-center">Margin</div>
+      <div className="text-[12px] text-slate-600 mt-1 text-center">Margin</div>
     </div>
   );
 }
@@ -131,7 +131,7 @@ function PackageTotal({ value, sum, weighted, tone }: { value: number; sum: numb
         <span className={`text-base font-bold ${tone}`}>{Math.round(value).toLocaleString()}</span>
       </div>
       {weighted && Math.round(sum) !== Math.round(value) && (
-        <div className="flex justify-between items-center text-[11px] text-slate-500">
+        <div className="flex justify-between items-center text-[12px] text-slate-500">
           <span>added up plainly</span>
           <span className="font-mono">{Math.round(sum).toLocaleString()}</span>
         </div>
@@ -399,9 +399,9 @@ function CalculatorResult({
                 const color = delta > 0 ? "text-emerald-400" : delta < 0 ? "text-red-400" : "text-slate-500";
                 return (
                   <div key={pos} className="bg-slate-800 rounded-xl p-3 text-center">
-                    <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">{pos}</div>
+                    <div className="text-[12px] font-bold uppercase tracking-widest text-slate-500 mb-1">{pos}</div>
                     <div className="text-sm font-bold text-white">#{postRank}</div>
-                    <div className={`text-[10px] mt-0.5 ${color}`}>
+                    <div className={`text-[12px] mt-0.5 ${color}`}>
                       {delta > 0 ? `▲${delta}` : delta < 0 ? `▼${Math.abs(delta)}` : "—"} from #{preRank}
                     </div>
                   </div>
@@ -438,13 +438,13 @@ function CalculatorResult({
             return (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">You</div>
+                  <div className="text-[12px] font-bold uppercase tracking-widest text-slate-500 mb-1">You</div>
                   <SimPreviewStatLine label="Playoff Odds" before={myBeforeRow?.playoffOdds} after={myAfterRow?.playoffOdds} suffix="%" />
                   <SimPreviewStatLine label="Title Odds" before={myBeforeRow?.titleOdds} after={myAfterRow?.titleOdds} suffix="%" />
                   <SimPreviewStatLine label="Expected Wins" before={myBeforeRow?.expectedWins} after={myAfterRow?.expectedWins} suffix="" />
                 </div>
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1 truncate">{oppName}</div>
+                  <div className="text-[12px] font-bold uppercase tracking-widest text-slate-500 mb-1 truncate">{oppName}</div>
                   <SimPreviewStatLine label="Playoff Odds" before={oppBeforeRow?.playoffOdds} after={oppAfterRow?.playoffOdds} suffix="%" />
                   <SimPreviewStatLine label="Title Odds" before={oppBeforeRow?.titleOdds} after={oppAfterRow?.titleOdds} suffix="%" />
                   <SimPreviewStatLine label="Expected Wins" before={oppBeforeRow?.expectedWins} after={oppAfterRow?.expectedWins} suffix="" />
@@ -453,12 +453,12 @@ function CalculatorResult({
             );
           })()}
           {simPreviewStale && (
-            <p className="mt-2 text-[10px] text-amber-500">Trade changed since last preview — click Re-run Preview to refresh.</p>
+            <p className="mt-2 text-[12px] text-amber-500">Trade changed since last preview — click Re-run Preview to refresh.</p>
           )}
         </Card>
       )}
 
-      <p className="text-[10px] text-slate-700 mt-3">
+      <p className="text-[12px] text-slate-700 mt-3">
         Values are FantasyCalc&apos;s for this league; a pick is priced on the league&apos;s own curve at its projected slot. A package counts its best piece in full and each smaller one for less (the formula at which completed trades come out even); the plain sum is under it. The verdict is the Trade Finder&apos;s own read: what the trade is worth to each team by its direction, a player one of them would have to cut included.
       </p>
     </>

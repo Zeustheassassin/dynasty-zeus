@@ -1,4 +1,6 @@
 "use client";
+import { useRefreshSpot } from "../lib/RefreshSpotContext";
+import Tabs from "./ui/Tabs";
 import type { WatchlistEntry, SleeperPlayer, TradeAttempt } from "../lib/types";
 import { RECENT_TRADE_WINDOW_DAYS } from "../lib/constants";
 import type { AlertsFeedTab } from "../app/hooks/useHubRouting";
@@ -76,12 +78,22 @@ export default function AlertsPage({
     alerts,
   });
 
+  // The top bar's refresh (site revamp R2): the trades and waiver moves, or the injury report.
+  const txFeed = feedTab === "transactions" || feedTab === "waivers";
+  useRefreshSpot(
+    txFeed
+      ? { id: "alerts-transactions", label: "Re-read trades and waiver moves across your leagues", updatedAt: null, busy: loadingTransactions, onRefresh: () => { void refreshTransactions(); } }
+      : feedTab === "injury"
+        ? { id: "alerts-injury", label: "Re-read the injury report", updatedAt: null, busy: refreshingInjuryReport, onRefresh: () => { void refreshInjuryReport(); } }
+        : null,
+  );
+
   return (
     <div className="w-full px-4 py-6 sm:px-6 lg:px-8 space-y-6">
       <Card padding="lg" elevated>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.24em] text-slate-500">
+            <div className="text-[12px] font-semibold uppercase tracking-[0.24em] text-slate-500">
               Alerts Center
             </div>
             <h1 className="mt-2 text-3xl font-semibold text-white">Actionable today</h1>
@@ -91,12 +103,12 @@ export default function AlertsPage({
           </div>
           <div className="flex gap-3 flex-wrap">
             <div className="rounded-2xl border border-blue-800/60 bg-blue-950/40 px-3 py-2 text-right">
-              <div className="text-[11px] uppercase tracking-[0.18em] text-blue-300">Alerts</div>
+              <div className="text-[12px] uppercase tracking-[0.18em] text-blue-300">Alerts</div>
               <div className="mt-1 text-lg font-semibold text-white">{alerts.length}</div>
               <div className="text-xs text-slate-400">{actionableAlerts.length} actionable now</div>
             </div>
             <div className="rounded-2xl border border-slate-700 bg-slate-900/60 px-3 py-2 text-right">
-              <div className="text-[11px] uppercase tracking-[0.18em] text-slate-400">Trades</div>
+              <div className="text-[12px] uppercase tracking-[0.18em] text-slate-400">Trades</div>
               <div className="mt-1 text-lg font-semibold text-white">{tradeActivity.length}</div>
               <div className="text-xs text-slate-500">
                 {loadingTransactions ? "Loading…" : `${waiverActivity.length} waiver moves`}
@@ -104,7 +116,7 @@ export default function AlertsPage({
             </div>
             {injuredCount > 0 && (
               <div className="rounded-2xl border border-red-800/60 bg-red-950/30 px-3 py-2 text-right">
-                <div className="text-[11px] uppercase tracking-[0.18em] text-red-400">Injured</div>
+                <div className="text-[12px] uppercase tracking-[0.18em] text-red-400">Injured</div>
                 <div className="mt-1 text-lg font-semibold text-white">{injuredCount}</div>
                 <div className="text-xs text-slate-500">tracked players</div>
               </div>
@@ -127,7 +139,7 @@ export default function AlertsPage({
         if (openByLeague.length === 0) return null;
         return (
           <Card padding="lg" elevated>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.24em] text-slate-500">Open Trades</div>
+            <div className="text-[12px] font-semibold uppercase tracking-[0.24em] text-slate-500">Open Trades</div>
             <h2 className="mt-1 text-lg font-semibold text-white">Pending across all leagues</h2>
             <div className="mt-3 divide-y divide-slate-800">
               {openByLeague.map((entry) => (
@@ -149,39 +161,7 @@ export default function AlertsPage({
 
       <Card padding="lg" elevated>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <div className="flex flex-wrap gap-1 bg-slate-800/60 rounded-xl p-1">
-            {TABS.map((tab) => (
-              <button
-                key={tab.key}
-                onClick={() => setFeedTab(tab.key)}
-                className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition ${
-                  feedTab === tab.key
-                    ? "bg-slate-700 text-white"
-                    : "text-slate-400 hover:text-white"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-          {(feedTab === "transactions" || feedTab === "waivers") && (
-            <button
-              onClick={refreshTransactions}
-              disabled={loadingTransactions}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-400 hover:text-white border border-slate-700 hover:border-slate-500 disabled:opacity-50 rounded-lg transition shrink-0"
-            >
-              {loadingTransactions ? "Refreshing…" : "↻ Refresh"}
-            </button>
-          )}
-          {feedTab === "injury" && (
-            <button
-              onClick={refreshInjuryReport}
-              disabled={refreshingInjuryReport}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-400 hover:text-white border border-slate-700 hover:border-slate-500 disabled:opacity-50 rounded-lg transition shrink-0"
-            >
-              {refreshingInjuryReport ? "Refreshing…" : "↻ Refresh"}
-            </button>
-          )}
+          <Tabs label="Alerts" className="min-w-0 flex-1" active={feedTab} onSelect={setFeedTab} tabs={TABS.map((tab) => ({ id: tab.key, label: tab.label }))} />
         </div>
 
         {feedTab === "alerts" && (
@@ -253,18 +233,18 @@ export default function AlertsPage({
                   return (
                     <div key={week} className={`rounded-2xl border p-4 ${urgency.split(" ").slice(0, 2).join(" ")}`}>
                       <div className="flex items-center gap-3 mb-3">
-                        <span className={`text-[10px] font-bold uppercase tracking-[0.2em] ${urgency.split(" ")[2]}`}>
+                        <span className={`text-[12px] font-bold uppercase tracking-[0.2em] ${urgency.split(" ")[2]}`}>
                           {label}
                         </span>
                         <span className="text-sm font-semibold text-white">Week {week} Bye</span>
-                        <span className="ml-auto text-[11px] text-slate-500">{weekPlayers.length} player{weekPlayers.length !== 1 ? "s" : ""}</span>
+                        <span className="ml-auto text-[12px] text-slate-500">{weekPlayers.length} player{weekPlayers.length !== 1 ? "s" : ""}</span>
                       </div>
                       <div className="space-y-2">
                         {(["QB", "RB", "WR", "TE"] as const)
                           .filter((pos) => byPos[pos]?.length > 0)
                           .map((pos) => (
                             <div key={pos} className="flex items-start gap-2">
-                              <span className={`text-[10px] font-bold w-7 shrink-0 pt-0.5 ${POS_COLOR[pos] ?? "text-slate-400"}`}>{pos}</span>
+                              <span className={`text-[12px] font-bold w-7 shrink-0 pt-0.5 ${POS_COLOR[pos] ?? "text-slate-400"}`}>{pos}</span>
                               <div className="flex flex-wrap gap-1.5">
                                 {byPos[pos].map(({ player, playerId, leagues, startingLeagues }) => (
                                   <span
@@ -278,7 +258,7 @@ export default function AlertsPage({
                                   >
                                     {player.full_name}
                                     {startingLeagues.length > 0 && (
-                                      <span className="ml-1 text-[9px] text-emerald-400">★{startingLeagues.length}</span>
+                                      <span className="ml-1 text-[12px] text-emerald-400">★{startingLeagues.length}</span>
                                     )}
                                   </span>
                                 ))}
@@ -289,7 +269,7 @@ export default function AlertsPage({
                     </div>
                   );
                 })}
-                <p className="text-[11px] text-slate-600 text-center">
+                <p className="text-[12px] text-slate-600 text-center">
                   Green highlight = currently in a starting lineup · ★ = number of leagues starting
                 </p>
               </div>
@@ -305,7 +285,7 @@ export default function AlertsPage({
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-400 mb-2">
+                  <div className="text-[12px] font-bold uppercase tracking-[0.2em] text-emerald-400 mb-2">
                     Gaining Value ({gainers.length})
                   </div>
                   <div className="space-y-2">
@@ -321,16 +301,16 @@ export default function AlertsPage({
                             <div className="min-w-0">
                               <div className="text-sm font-semibold text-white truncate">{alert.title.replace(" is climbing", "")}</div>
                               {alert.teamLabel && (
-                                <div className="text-[10px] text-slate-500">{alert.teamLabel}</div>
+                                <div className="text-[12px] text-slate-500">{alert.teamLabel}</div>
                               )}
                             </div>
                             <div className="shrink-0 text-right">
                               <div className="text-sm font-bold text-emerald-400">+{delta.toLocaleString()}</div>
-                              <div className="text-[10px] text-slate-500">dynasty pts</div>
+                              <div className="text-[12px] text-slate-500">dynasty pts</div>
                             </div>
                           </div>
                           {alert.severity === "high" && (
-                            <div className="mt-1.5 text-[10px] font-semibold text-emerald-300 uppercase tracking-wider">Major spike</div>
+                            <div className="mt-1.5 text-[12px] font-semibold text-emerald-300 uppercase tracking-wider">Major spike</div>
                           )}
                         </div>
                       );
@@ -339,7 +319,7 @@ export default function AlertsPage({
                 </div>
 
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-red-400 mb-2">
+                  <div className="text-[12px] font-bold uppercase tracking-[0.2em] text-red-400 mb-2">
                     Losing Value ({fallers.length})
                   </div>
                   <div className="space-y-2">
@@ -355,16 +335,16 @@ export default function AlertsPage({
                             <div className="min-w-0">
                               <div className="text-sm font-semibold text-white truncate">{alert.title.replace(" is falling", "")}</div>
                               {alert.teamLabel && (
-                                <div className="text-[10px] text-slate-500">{alert.teamLabel}</div>
+                                <div className="text-[12px] text-slate-500">{alert.teamLabel}</div>
                               )}
                             </div>
                             <div className="shrink-0 text-right">
                               <div className="text-sm font-bold text-red-400">-{delta.toLocaleString()}</div>
-                              <div className="text-[10px] text-slate-500">dynasty pts</div>
+                              <div className="text-[12px] text-slate-500">dynasty pts</div>
                             </div>
                           </div>
                           {alert.severity === "high" && (
-                            <div className="mt-1.5 text-[10px] font-semibold text-red-300 uppercase tracking-wider">Major drop</div>
+                            <div className="mt-1.5 text-[12px] font-semibold text-red-300 uppercase tracking-wider">Major drop</div>
                           )}
                         </div>
                       );

@@ -224,7 +224,7 @@ export default function ConsensusTab({
               <Badge tone="good" className="shrink-0">Network Data</Badge>
             )}
           </div>
-          <div className="px-4 py-2 border-b border-slate-800/60 grid grid-cols-[2rem_3rem_1fr_5rem_4rem_6rem] gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+          <div className="px-4 py-2 border-b border-slate-800/60 grid grid-cols-[2rem_3rem_1fr_5rem_4rem_6rem] gap-2 text-[12px] font-bold uppercase tracking-wider text-slate-500">
             <span>#</span><span>Pos</span><span>Player</span><span>Avg Pick</span><span>Drafts</span><span className="text-right">FC Value</span>
           </div>
           <div className="divide-y divide-slate-800/40">
@@ -237,10 +237,10 @@ export default function ConsensusTab({
               return (
                 <div key={p.player_id} className={`group grid grid-cols-[2rem_3rem_1fr_5rem_4rem_6rem] gap-2 items-center px-4 py-1.5 ${rowBg}`}>
                   <span className="text-xs text-slate-500">{i + 1}</span>
-                  <span className={`text-[10px] font-bold ${posColor[p.position] || "text-slate-400"}`}>{p.position}</span>
+                  <span className={`text-[12px] font-bold ${posColor[p.position] || "text-slate-400"}`}>{p.position}</span>
                   <div className="min-w-0 flex items-center gap-1.5">
                     <span className="text-sm font-medium text-white truncate">{p.name}</span>
-                    {p.team && <span className="text-[10px] text-slate-500 shrink-0">{p.team}</span>}
+                    {p.team && <span className="text-[12px] text-slate-500 shrink-0">{p.team}</span>}
                     <MultiPointSparkline
                       values={(consensusHistory[selectedHistoryYear]?.[p.player_id] ?? []).map((pt) => pt.avg_pick_no)}
                     />
@@ -248,7 +248,7 @@ export default function ConsensusTab({
                       <button
                         title="Remove from compiled data"
                         onClick={(e) => { e.stopPropagation(); removeCompiledPlayer(selectedHistoryYear, p.player_id); }}
-                        className="opacity-0 group-hover:opacity-100 text-[9px] text-slate-600 hover:text-red-400 transition shrink-0 leading-none"
+                        className="opacity-0 group-hover:opacity-100 text-[12px] text-slate-600 hover:text-red-400 transition shrink-0 leading-none"
                       >
                         ✕
                       </button>
@@ -267,7 +267,7 @@ export default function ConsensusTab({
                             aria-label={`Grade ${p.name} as ${meta.label}`}
                             aria-pressed={active}
                             onClick={(e) => { e.stopPropagation(); setTier(selectedHistoryYear, p.player_id, t); }}
-                            className={`w-4 text-[9px] font-bold leading-none px-0 py-0.5 rounded border transition ${
+                            className={`min-w-5 text-[12px] font-bold leading-none px-0.5 py-0.5 rounded border transition ${
                               active
                                 ? meta.activeBtn
                                 : "border-slate-800 text-slate-700 hover:border-slate-600 hover:text-slate-500 bg-transparent"

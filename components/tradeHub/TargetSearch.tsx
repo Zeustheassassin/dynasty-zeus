@@ -77,7 +77,7 @@ export default function TargetSearch({ base, partners, target, leagueId, ownerNa
     const cuts = topCuts(ready);
     if (cuts.length === 0) return null;
     return (
-      <p className="mt-1 text-[11px] text-slate-500">
+      <p className="mt-1 text-[12px] text-slate-500">
         Of {ready.stats.considered.toLocaleString()} looked at, the most were left out because they {cuts.map((c) => `${c.text} (${c.count.toLocaleString()})`).join("; ")}.
       </p>
     );
@@ -105,7 +105,7 @@ export default function TargetSearch({ base, partners, target, leagueId, ownerNa
           {line(fair, Math.abs(fair.read.a.market.edge) <= FAIR_BAND ? "Fair: about even on the market" : "Fair: the best offer that passes")}
           {strong && line(strong, "Strong: the likeliest yes")}
         </ul>
-        <p className="mt-1 text-[11px] text-slate-500">
+        <p className="mt-1 text-[12px] text-slate-500">
           {count.toLocaleString()} offer{count === 1 ? "" : "s"} for him passed every cut.{!strong && " No offer with a better chance passes: a bigger one would cost your team more than he is worth to it."}
         </p>
       </>

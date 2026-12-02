@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "../../lib/ConfirmContext";
 import { useState, useEffect } from "react";
 import { supabase } from "../../lib/supabaseclient";
 import { useAuth } from "../../lib/AuthContext";
@@ -40,6 +41,7 @@ type Snapshot = {
 };
 
 export default function HistoricalBigBoards() {
+  const confirm = useConfirm();
   const { supabaseUser } = useAuth();
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [loading, setLoading] = useState(true);
@@ -64,7 +66,7 @@ export default function HistoricalBigBoards() {
 
   async function deleteSnapshot(id: string) {
     const snap = snapshots.find((s) => s.id === id);
-    if (!window.confirm(`Delete "${snap?.name ?? "this snapshot"}"? This cannot be undone.`)) return;
+    if (!(await confirm({ title: `Delete "${snap?.name ?? "this snapshot"}"?`, body: "This cannot be undone.", confirmLabel: "Delete", danger: true }))) return;
     setDeleting(id);
     await supabase.from("big_board_snapshots").delete().eq("id", id);
     const remaining = snapshots.filter((s) => s.id !== id);
@@ -134,7 +136,7 @@ export default function HistoricalBigBoards() {
           <div className="flex items-center justify-between mb-3">
             <div>
               <h3 className="text-white font-semibold text-sm">{selected.name}</h3>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-[12px] text-slate-500">
                 Saved {new Date(selected.saved_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
                 {" · "}{selected.snapshot_data.length} players
               </span>
@@ -145,7 +147,7 @@ export default function HistoricalBigBoards() {
                 <button
                   key={pos}
                   onClick={() => setPosFilter((prev) => prev === pos ? null : pos)}
-                  className={`text-[11px] font-bold px-2 py-0.5 rounded border transition ${
+                  className={`text-[12px] font-bold px-2 py-0.5 rounded border transition ${
                     posFilter === pos
                       ? posBadge[pos] + " border-transparent"
                       : "border-slate-700 text-slate-500 hover:text-white"
@@ -170,36 +172,36 @@ export default function HistoricalBigBoards() {
                 >
                   <span className="w-7 text-center text-slate-500 text-xs font-mono shrink-0">{p.rank}</span>
                   <span className="font-medium text-white truncate flex-1 min-w-0">{p.name}</span>
-                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold shrink-0 ${posBadge[p.position] || "bg-slate-700 text-slate-400"}`}>
+                  <span className={`text-[12px] px-2 py-0.5 rounded-full font-semibold shrink-0 ${posBadge[p.position] || "bg-slate-700 text-slate-400"}`}>
                     {p.position}
                   </span>
-                  {where && <span className="text-[10px] text-slate-500 shrink-0 truncate max-w-[8rem]">{where}</span>}
+                  {where && <span className="text-[12px] text-slate-500 shrink-0 truncate max-w-[8rem]">{where}</span>}
                   {p.tier != null && (
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-900/40 border border-blue-800/60 text-blue-300 shrink-0">
+                    <span className="text-[12px] font-bold px-1.5 py-0.5 rounded bg-blue-900/40 border border-blue-800/60 text-blue-300 shrink-0">
                       T{p.tier}
                     </span>
                   )}
                   {nflLabel && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-900/50 text-indigo-300 font-medium border border-indigo-700/50 shrink-0">
+                    <span className="text-[12px] px-1.5 py-0.5 rounded bg-indigo-900/50 text-indigo-300 font-medium border border-indigo-700/50 shrink-0">
                       {nflLabel}
                     </span>
                   )}
                   {p.dynasty != null && (
-                    <span className="text-[10px] shrink-0 text-slate-500" title="Dynasty Score when saved">
+                    <span className="text-[12px] shrink-0 text-slate-500" title="Dynasty Score when saved">
                       Dyn <span className={`font-semibold ${p.dynasty >= 0 ? "text-emerald-400" : "text-red-400"}`}>{signed(p.dynasty)}</span>
                     </span>
                   )}
                   {p.plus != null && (
-                    <span className="text-[10px] shrink-0 text-slate-500"
+                    <span className="text-[12px] shrink-0 text-slate-500"
                       title={p.plus_projected && p.plus_nc ? "Dynasty Score Plus when saved, projected undrafted: not on the consensus big board (no round set yet)"
                         : p.plus_projected ? "Dynasty Score Plus when saved, projected from his consensus big board rank (no round set yet)" : "Dynasty Score Plus when saved"}>
                       Dyn+ <span className={`font-semibold ${p.plus >= 0 ? "text-emerald-400" : "text-red-400"}`}>{signed(p.plus)}</span>
-                      {p.plus_projected && !p.plus_nc && <sup className="ml-0.5 text-[8px] font-semibold text-sky-400" aria-label="projected">P</sup>}
-                      {p.plus_projected && p.plus_nc && <sup className="ml-0.5 text-[8px] font-semibold text-slate-400" aria-label="projected undrafted, not on the consensus board">NC</sup>}
+                      {p.plus_projected && !p.plus_nc && <sup className="ml-0.5 text-[12px] font-semibold text-sky-400" aria-label="projected">P</sup>}
+                      {p.plus_projected && p.plus_nc && <sup className="ml-0.5 text-[12px] font-semibold text-slate-400" aria-label="projected undrafted, not on the consensus board">NC</sup>}
                     </span>
                   )}
                   {p.fc_value > 0 && (
-                    <span className="text-[10px] text-slate-500 font-mono shrink-0">{p.fc_value.toLocaleString()}</span>
+                    <span className="text-[12px] text-slate-500 font-mono shrink-0">{p.fc_value.toLocaleString()}</span>
                   )}
                 </div>
               );

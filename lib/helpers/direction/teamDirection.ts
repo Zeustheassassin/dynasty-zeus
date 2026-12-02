@@ -414,14 +414,16 @@ export const DIRECTION_ORDER: Readonly<Record<DirectionLabel, number>> = {
   Dynasty: 0, Contender: 1, "Last Run": 2, Rising: 3, Fringe: 4, Rebuilding: 5, Stuck: 6,
 };
 
+/** Directions are neutral outline chips (site revamp R0 / R2): no colour of their own. */
+const DIRECTION_CHIP = "text-ink-2 bg-transparent border-line-strong";
 const LABEL_COLOR: Readonly<Record<DirectionLabel, string>> = {
-  Dynasty: "text-yellow-300 bg-yellow-900/40 border-yellow-600",
-  Contender: "text-green-300 bg-green-900/40 border-green-600",
-  "Last Run": "text-amber-300 bg-amber-900/40 border-amber-600",
-  Rising: "text-cyan-300 bg-cyan-900/40 border-cyan-600",
-  Fringe: "text-orange-300 bg-orange-900/40 border-orange-600",
-  Rebuilding: "text-indigo-300 bg-indigo-900/40 border-indigo-600",
-  Stuck: "text-red-300 bg-red-900/40 border-red-600",
+  Dynasty: DIRECTION_CHIP,
+  Contender: DIRECTION_CHIP,
+  "Last Run": DIRECTION_CHIP,
+  Rising: DIRECTION_CHIP,
+  Fringe: DIRECTION_CHIP,
+  Rebuilding: DIRECTION_CHIP,
+  Stuck: DIRECTION_CHIP,
 };
 export const directionColor = (label: DirectionLabel): string => LABEL_COLOR[label];
 

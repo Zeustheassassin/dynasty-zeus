@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "../../lib/ConfirmContext";
 import { useState, useMemo, useRef, useEffect } from "react";
 import type { ProspectWithStats, Prospect, RouteType, ScoutingGame, RBPlay, QBPlay, TEPlay, AEScoreLock, BoardScores } from "../../lib/types";
 import { getLocalStorageItem, setLocalStorageItem } from "@/lib/hooks/useLocalStorage";
@@ -356,6 +357,7 @@ export default function BigBoard({
   onSetShareRedacted,
   onSaveConsensus,
 }: Props) {
+  const confirm = useConfirm();
   // Trigger lazy load of all three position plays the first time the
   // board renders. ScoutingHub no-ops if a position is already loaded
   // for the current games key, so this is safe to call repeatedly.
@@ -713,9 +715,7 @@ export default function BigBoard({
       return;
     }
     const n = plan.updates.size;
-    const message = [
-      `Realign ${realignWhat} by ${label}?`,
-      "",
+    const body = [
       realignScope.position
         ? "Position rank only: OVR stays as it is."
         : `OVR and every position's rank${realignScope.classes.length > 1 ? ", each class on its own" : ""}.`,
@@ -723,7 +723,7 @@ export default function BigBoard({
         (plan.unscoredRanked ? `; the ${plan.unscoredRanked} ranked without one follow in their current order.` : "."),
       `${n} prospect${n === 1 ? " gets a new rank" : "s get new ranks"}. You can undo it right after.`,
     ].join("\n");
-    if (!window.confirm(message)) return;
+    if (!(await confirm({ title: `Realign ${realignWhat} by ${label}?`, body, confirmLabel: "Realign" }))) return;
     setRealigning(true);
     const ok = await onSetRanks(plan.updates);
     setRealigning(false);
@@ -899,7 +899,7 @@ export default function BigBoard({
     return (
       <td className={`${cls} ${color} font-semibold`} title={title}>
         {signed(sc.score, 2)}
-        {sc.lockedAt && <span className="ml-0.5 text-[9px] opacity-70" aria-label="locked">🔒</span>}
+        {sc.lockedAt && <span className="ml-0.5 text-[12px] opacity-70" aria-label="locked">🔒</span>}
       </td>
     );
   }
@@ -932,7 +932,7 @@ export default function BigBoard({
       if (cs && cs.kind !== "ranked") {
         return (
           <td className={`${cls} text-slate-600`} title={notOnConsensusTitle(cs, p.draft_class_year)}>
-            <span className="rounded border border-slate-700 px-1 text-[9px] font-semibold text-slate-500">{cs.kind === "off" ? "NC" : "NC?"}</span>
+            <span className="rounded border border-slate-700 px-1 text-[12px] font-semibold text-slate-500">{cs.kind === "off" ? "NC" : "NC?"}</span>
             <span className="sr-only">{cs.kind === "off" ? " not on the consensus board" : " not checked against the consensus board"}</span>
           </td>
         );
@@ -987,8 +987,8 @@ export default function BigBoard({
         {flagged && <span className="text-red-500 mr-1" aria-hidden="true">⚑</span>}
         {flagged && <span className="sr-only">Red flag: light inside runner. </span>}
         {signed(v, 2)}
-        {plus && d.projected && <sup className="ml-0.5 text-[9px] font-semibold text-sky-400" aria-label="projected">P</sup>}
-        {plus && d.projectedUndrafted && <sup className="ml-0.5 text-[9px] font-semibold text-slate-400" aria-label="projected undrafted, not on the consensus board">NC</sup>}
+        {plus && d.projected && <sup className="ml-0.5 text-[12px] font-semibold text-sky-400" aria-label="projected">P</sup>}
+        {plus && d.projectedUndrafted && <sup className="ml-0.5 text-[12px] font-semibold text-slate-400" aria-label="projected undrafted, not on the consensus board">NC</sup>}
       </td>
     );
   }
@@ -1007,7 +1007,7 @@ export default function BigBoard({
     return (
       <td className={`${cls} font-medium ${weak ? "text-slate-500" : "text-slate-200"}`} title={roleFitTooltip(fit)}>
         {roleLabel(fit)}
-        {fit.versatile && <span className="ml-1 px-1 rounded bg-teal-900/60 text-teal-300 text-[9px] font-semibold">V</span>}
+        {fit.versatile && <span className="ml-1 px-1 rounded bg-teal-900/60 text-teal-300 text-[12px] font-semibold">V</span>}
       </td>
     );
   }
@@ -1537,7 +1537,7 @@ export default function BigBoard({
                 <td className={`${tdBase} text-slate-400`} title={measuredTitle(p) ?? undefined}>
                   {p.weight ?? "—"}
                   {/* Measured size (migration 108): the source as a chip, the listed size in the tooltip. */}
-                  {measuredShort(p) && <sup className="ml-0.5 text-[9px] font-semibold text-violet-400">{measuredShort(p)}</sup>}
+                  {measuredShort(p) && <sup className="ml-0.5 text-[12px] font-semibold text-violet-400">{measuredShort(p)}</sup>}
                 </td>
                 {fortyCell(p)}
                 {scoreCell(p)}

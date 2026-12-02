@@ -166,11 +166,11 @@ export default function PickValuesTab({
                   dataKey="pick"
                   {...chartAxisProps}
                   tick={chartTickStyle}
-                  label={{ value: "Overall Pick", position: "insideBottom", offset: -2, fill: chartTickStyle.fill, fontSize: 11 }}
+                  label={{ value: "Overall Pick", position: "insideBottom", offset: -2, fill: chartTickStyle.fill, fontSize: 12 }}
                 />
                 <YAxis {...chartAxisProps} tick={chartTickStyle} />
                 <Tooltip content={ChartTooltip} labelFormatter={(_, p) => p?.[0]?.payload?.label ?? ""} />
-                {hasClassEdits && <Legend wrapperStyle={{ fontSize: 11 }} />}
+                {hasClassEdits && <Legend wrapperStyle={{ fontSize: 12 }} />}
                 <Line type="monotone" dataKey="fantasyCalc" name="FantasyCalc" stroke={CHART_CATEGORICAL[0]} strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
                 {hasClassEdits && (
                   <Line type="monotone" dataKey="yours" name="Yours" stroke={CHART_CATEGORICAL[1]} strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
@@ -204,14 +204,14 @@ export default function PickValuesTab({
                     >
                       <div className="flex items-center justify-between gap-1">
                         <span className={`text-xs font-bold ${isMyPick ? "text-blue-300" : "text-gray-300"}`}>{slotStr}</span>
-                        {isMyPick && <span className="text-[9px] text-blue-400 font-bold">YOURS</span>}
+                        {isMyPick && <span className="text-[12px] text-blue-400 font-bold">YOURS</span>}
                         {edited && (
                           <button
                             type="button"
                             aria-label={`Reset ${slotStr} to FantasyCalc`}
                             title="Back to FantasyCalc"
                             onClick={() => setValue(key, null)}
-                            className="text-[11px] leading-none text-amber-400 hover:text-white"
+                            className="text-[12px] leading-none text-amber-400 hover:text-white"
                           >
                             ×
                           </button>
@@ -223,7 +223,7 @@ export default function PickValuesTab({
                         marketValue={marketValue}
                         onCommit={(next) => setValue(key, next)}
                       />
-                      <div className="text-[10px] text-gray-500">
+                      <div className="text-[12px] text-gray-500">
                         {edited ? `FC ${marketValue > 0 ? marketValue.toLocaleString() : "—"}` : `Pick ${(round - 1) * slots + slot}`}
                       </div>
                     </div>
@@ -239,7 +239,7 @@ export default function PickValuesTab({
             <div className="overflow-x-auto">
               <table className="text-sm">
                 <thead>
-                  <tr className="text-[10px] uppercase tracking-wide text-gray-500">
+                  <tr className="text-[12px] uppercase tracking-wide text-gray-500">
                     <th className="text-left pr-4 pb-1 font-semibold">Class</th>
                     {ROUNDS.map((round) => (
                       <th key={round} className="text-left px-2 pb-1 font-semibold">{ORDINAL[round - 1]}</th>
@@ -270,13 +270,13 @@ export default function PickValuesTab({
                                     aria-label={`Reset ${year} ${ORDINAL[round - 1]} to FantasyCalc`}
                                     title="Back to FantasyCalc"
                                     onClick={() => setValue(key, null)}
-                                    className="text-[11px] leading-none text-amber-400 hover:text-white"
+                                    className="text-[12px] leading-none text-amber-400 hover:text-white"
                                   >
                                     ×
                                   </button>
                                 )}
                               </div>
-                              {edited && <div className="text-[10px] text-gray-500">FC {marketValue > 0 ? marketValue.toLocaleString() : "—"}</div>}
+                              {edited && <div className="text-[12px] text-gray-500">FC {marketValue > 0 ? marketValue.toLocaleString() : "—"}</div>}
                             </div>
                           </td>
                         );

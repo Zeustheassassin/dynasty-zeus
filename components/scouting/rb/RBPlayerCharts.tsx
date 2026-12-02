@@ -104,7 +104,7 @@ export default function RBPlayerCharts({ prospect, allProspects, allGames, leagu
       </div>
 
       <RadarTierLegend noDataLabel={`< ${MIN_ATTEMPTS_FOR_TIER} attempts`} />
-      <p className="text-center text-[11px] text-slate-600">
+      <p className="text-center text-[12px] text-slate-600">
         Percentiles vs {chartedCount} charted RB prospects · all years
       </p>
     </div>

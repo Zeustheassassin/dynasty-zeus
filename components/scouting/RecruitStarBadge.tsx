@@ -29,7 +29,7 @@ export default function RecruitStarBadge({ recruit }: { recruit: RecruitRow | nu
   return (
     <span
       title={tooltip}
-      className={`text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0 whitespace-nowrap ${STAR_TEXT[stars] ?? "text-slate-400"} ${STAR_BG[stars] ?? "border-slate-700"}`}
+      className={`text-[12px] font-bold px-1.5 py-0.5 rounded border shrink-0 whitespace-nowrap ${STAR_TEXT[stars] ?? "text-slate-400"} ${STAR_BG[stars] ?? "border-slate-700"}`}
     >
       {stars}★{recruit.ranking ? <> <span className="text-slate-400 font-normal">#{recruit.ranking}</span></> : null}
     </span>

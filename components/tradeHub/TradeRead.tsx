@@ -77,7 +77,7 @@ function Side({ title, side, engine }: { title: string; side: SideRead; engine: 
       <div className="flex flex-wrap items-center gap-2 mb-2">
         <span className="text-sm font-semibold text-slate-100">{title}</span>
         {d && <DirectionBadge direction={d} />}
-        {d && <span className="text-[11px] text-slate-400">{directionShort(d)}</span>}
+        {d && <span className="text-[12px] text-slate-400">{directionShort(d)}</span>}
       </div>
       <Row label="Market, best piece weighted" title={`A package is worth less than its pieces added up: the best piece counts in full, each smaller one for less (the formula at which completed trades come out even). Added up plainly: gives ${num(m.sumGives)}, gets ${num(m.sumGets)}.`}>
         gives {num(m.gives)} · gets {num(m.gets)} <span className={tone(m.edge, 0.005)}>({signed(m.edge * 100, 0)}%)</span>
@@ -108,7 +108,7 @@ function Side({ title, side, engine }: { title: string; side: SideRead; engine: 
           {side.flags.map((f) => <li key={f.code} className="text-xs text-amber-300/90">{f.text}</li>)}
         </ul>
       )}
-      <div className="mt-2 text-[11px] uppercase tracking-wide text-slate-500">Gets</div>
+      <div className="mt-2 text-[12px] uppercase tracking-wide text-slate-500">Gets</div>
       <ul className="space-y-1">{side.gets.map((a) => <AssetLine key={a.kind === "player" ? a.id : a.key} asset={a} side={side} engine={engine} />)}</ul>
     </div>
   );
@@ -127,7 +127,7 @@ export default function TradeRead({ engine, myRosterId, oppRosterId, give, recei
     <Card className="mt-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
         <h3 className="text-base font-semibold text-slate-100">Trade read</h3>
-        <span className="text-[11px] text-slate-400">
+        <span className="text-[12px] text-slate-400">
           The new value engine. {engine.source === "market" ? "The model's saves couldn't be read: market stand-in lines." : "The projection model's lines, the market's prices."}
         </span>
       </div>

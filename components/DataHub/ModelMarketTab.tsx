@@ -134,7 +134,7 @@ export default function ModelMarketTab({ shares, totalLeagues, currentNflWeek, s
           {mode === "dynasty" ? `: ${horizonText === "the rest of this season" ? "the rest of this season, then " : ""}next season and the 3 after it, each later one × ${VALUE_DECAY}` : ` over ${horizonText}`},
           on the market&apos;s scale (the same total, shared out by the model).
         </p>
-        <details className="text-[11px] text-slate-500">
+        <details className="text-[12px] text-slate-500">
           <summary className="cursor-pointer text-slate-400">How the model value works</summary>
           <ul className="mt-1 list-disc space-y-0.5 pl-5">
             <li>Each season&apos;s expected points come from the model&apos;s saves{savedAt ? ` (${new Date(savedAt).toLocaleDateString()})` : ""}: the rest-of-season lines with each week&apos;s chance to play, then next season&apos;s points a game × expected games.</li>
@@ -168,7 +168,7 @@ export default function ModelMarketTab({ shares, totalLeagues, currentNflWeek, s
       </div>
 
       {view !== "RANKINGS" && (
-        <p className="text-[11px] text-slate-500">
+        <p className="text-[12px] text-slate-500">
           {view === "BUY"
             ? "The model values these players well above the market: worth asking about. Yours = how many of your leagues you already have him in."
             : "The market values these players well above the model: worth shopping. Yours = how many of your leagues you have him in."}
@@ -180,7 +180,7 @@ export default function ModelMarketTab({ shares, totalLeagues, currentNflWeek, s
       ) : (
         <div className="overflow-x-auto rounded-xl border border-slate-800">
           <table className="min-w-full text-xs">
-            <thead className="bg-slate-900/80 text-[10px] uppercase tracking-wide text-slate-500">
+            <thead className="bg-slate-900/80 text-[12px] uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-2 py-2 text-left">
                   {view === "RANKINGS" ? <SortButton label="Model" k="model" sortKey={sortKey} setSortKey={setSortKey} /> : "Model"}
@@ -214,12 +214,12 @@ export default function ModelMarketTab({ shares, totalLeagues, currentNflWeek, s
                     <td className="whitespace-nowrap px-2 py-1.5 font-mono text-slate-400">{rankLabel(r.marketRank, r.marketPosRank, r.pos)}</td>
                     <td className="px-2 py-1.5">
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span className={`text-[10px] font-bold ${POS_COLOR[r.pos] ?? "text-slate-400"}`}>{r.pos}</span>
+                        <span className={`text-[12px] font-bold ${POS_COLOR[r.pos] ?? "text-slate-400"}`}>{r.pos}</span>
                         <button onClick={() => setPlayerProfileId(r.id)} className="truncate text-left text-slate-100 hover:text-blue-400">{name}</button>
-                        <span className="text-[10px] text-slate-500">{p?.team || s?.team || "FA"}{s?.age != null ? ` · ${Math.floor(s.age)}` : ""}</span>
-                        {s?.rookie && <span className={`rounded border px-1 text-[10px] font-semibold ${STATUS_CLASSES.good}`}>Rookie</span>}
+                        <span className="text-[12px] text-slate-500">{p?.team || s?.team || "FA"}{s?.age != null ? ` · ${Math.floor(s.age)}` : ""}</span>
+                        {s?.rookie && <span className={`rounded border px-1 text-[12px] font-semibold ${STATUS_CLASSES.good}`}>Rookie</span>}
                         {short && (
-                          <span className={`rounded border px-1 text-[10px] font-semibold ${STATUS_CLASSES.warning}`}
+                          <span className={`rounded border px-1 text-[12px] font-semibold ${STATUS_CLASSES.warning}`}
                             title={`${s?.baseGames} games this season; next season ${s?.nextGames?.toFixed(1)} expected games`}>
                             Short season
                           </span>

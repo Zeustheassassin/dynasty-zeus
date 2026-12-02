@@ -1,4 +1,5 @@
 "use client";
+import { useNotice } from "../../lib/ConfirmContext";
 import { useEffect, useRef, useState } from "react";
 
 interface ShareLinkButtonProps {
@@ -14,6 +15,7 @@ interface ShareLinkButtonProps {
  *  etc.); on a desktop it copies the link, since there the system share dialog is more in the way
  *  than helpful. If the clipboard is blocked it falls back to a prompt showing the link to copy. */
 export function ShareLinkButton({ path, title, label = "Share", className = "" }: ShareLinkButtonProps) {
+  const notice = useNotice();
   const [copied, setCopied] = useState(false);
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (resetTimer.current) clearTimeout(resetTimer.current); }, []);
@@ -36,7 +38,7 @@ export function ShareLinkButton({ path, title, label = "Share", className = "" }
       if (resetTimer.current) clearTimeout(resetTimer.current);
       resetTimer.current = setTimeout(() => setCopied(false), 2000);
     } catch {
-      window.prompt("Copy this link:", url);
+      void notice({ title: "Copy this link", copyText: url, okLabel: "Done" });
     }
   };
 

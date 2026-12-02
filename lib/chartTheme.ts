@@ -31,24 +31,26 @@ export const CHART_DIVERGING = {
 } as const;
 
 /** Fixed, reserved status scale — never used for plain series identity. */
+// Site revamp R2: the R0 colours (good / gold / bad); serious and critical are both "bad".
 export const CHART_STATUS = {
-  good: "#0ca30c",
-  warning: "#fab219",
-  serious: "#ec835a",
-  critical: "#d03b3b",
+  good: "#45d49a",
+  warning: "#f4c44e",
+  serious: "#ff7a7a",
+  critical: "#ff7a7a",
 } as const;
 
 /** Chart chrome/ink, tuned to the app's actual card surface (gray-900/800/700). */
 export const CHART_CHROME = {
-  surface: "#111827",       // gray-900 — matches bg-gray-900 card pattern used app-wide
-  border: "#1f2937",        // gray-800 — matches border-gray-800 card pattern
-  gridline: "#1f2937",      // gray-800
-  axis: "#374151",          // gray-700
-  textPrimary: "#f9fafb",   // gray-50
-  textSecondary: "#9ca3af", // gray-400 — matches the app's usual secondary-text shade
-  textMuted: "#6b7280",     // gray-500
-  tooltipBg: "#030712",     // gray-950 — matches bg-gray-950 card pattern
-  tooltipBorder: "#374151", // gray-700
+  // The R0 neutrals (site revamp R2): card, line, strong line, text, second text, labels.
+  surface: "#11151e",
+  border: "#222a39",
+  gridline: "#222a39",
+  axis: "#343f54",
+  textPrimary: "#f1f4f9",
+  textSecondary: "#b6c0d0",
+  textMuted: "#8693a8",
+  tooltipBg: "#181e2a",
+  tooltipBorder: "#343f54",
 } as const;
 
 /** Recharts inherits nothing from the DOM by default; every text-bearing
@@ -60,5 +62,5 @@ export const CHART_CHROME = {
 export const CHART_FONT_STYLE: { fontFamily: string; fontVariantNumeric: string; fontSize: number } = {
   fontFamily: "var(--font-inter), system-ui, sans-serif",
   fontVariantNumeric: "tabular-nums",
-  fontSize: 11,
+  fontSize: 12,
 };

@@ -7,6 +7,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     include: ["**/__tests__/**/*.{ts,tsx}", "**/*.{test,spec}.{ts,tsx}"],
-    exclude: ["node_modules", ".next"],
+    // __tests__/fixtures holds shared test data and helpers, not tests.
+    exclude: ["node_modules", ".next", "**/__tests__/fixtures/**"],
   },
 });

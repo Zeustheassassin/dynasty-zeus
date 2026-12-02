@@ -6,20 +6,11 @@ import { useEffect, useRef, useState } from "react";
 import type { User as SupabaseUser } from "@supabase/auth-js";
 import type { SleeperUser } from "../../lib/types";
 import ConfirmDialog from "../ui/ConfirmDialog";
+import { Avatar } from "../ui/Media";
 
-export const sleeperAvatarUrl = (avatar: string) => `https://sleepercdn.com/avatars/thumbs/${encodeURIComponent(avatar)}`;
-
+/** The signed-in Sleeper account's picture (round), or its first letters. */
 export function UserAvatar({ user, size = 26 }: { user: SleeperUser | null; size?: number }) {
-  if (user?.avatar) {
-    // eslint-disable-next-line @next/next/no-img-element -- the app renders every image with a plain <img> (next.config.ts images.unoptimized)
-    return <img src={sleeperAvatarUrl(user.avatar)} alt="" width={size} height={size} className="shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />;
-  }
-  const letter = (user?.display_name ?? "Me").slice(0, 2);
-  return (
-    <span className="grid shrink-0 place-items-center rounded-full bg-selected text-[12px] font-semibold text-ink-2" style={{ width: size, height: size }} aria-hidden="true">
-      {letter}
-    </span>
-  );
+  return <Avatar avatar={user?.avatar} name={user?.display_name ?? "Me"} size={size} round />;
 }
 
 /** The account's lines and actions, shared by the computer's pop-over and the phone's More sheet. */

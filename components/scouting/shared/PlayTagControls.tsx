@@ -103,7 +103,7 @@ function TagPicker({ spec, tags, accent, height }: { spec: PlayTagSpec; tags: Pl
           </button>
         );
       })}
-      {unpicked && <span className="text-[10px] text-amber-400">pick one to log</span>}
+      {unpicked && <span className="text-[12px] text-amber-400">pick one to log</span>}
     </div>
   );
 }

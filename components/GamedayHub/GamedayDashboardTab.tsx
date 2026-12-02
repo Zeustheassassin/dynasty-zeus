@@ -1,4 +1,5 @@
 "use client";
+import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import React, { useMemo } from "react";
 import type { SleeperLeague, GamedayDashboardEntry, CommittedSimsByLeague, CachedSimRow } from "../../lib/types";
 import { getGamedayResultStatus, getGamedayPlayoffOdds, sortGamedayDashboardEntries } from "../../lib/helpers/gameday";
@@ -27,6 +28,16 @@ function GamedayDashboardTab({
     () => getGamedayPlayoffOdds(entries, committedSimsByLeague, leagueSimCache),
     [entries, committedSimsByLeague, leagueSimCache]
   );
+  // The top bar's refresh (site revamp R2).
+  useRefreshSpot({
+    id: "gameday-dashboard",
+    label: "Re-read your matchup in every league",
+    updatedAt,
+    busy: loading,
+    disabled: !week,
+    disabledNote: "No NFL week to read yet",
+    onRefresh,
+  });
   const sortedEntries = useMemo(
     () => sortGamedayDashboardEntries(entries, playoffOddsByLeague),
     [entries, playoffOddsByLeague]
@@ -37,22 +48,11 @@ function GamedayDashboardTab({
       <div className="rounded-2xl border border-gray-800 bg-gray-900/70 p-4">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <div className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">Gameday Dashboard</div>
+            <div className="text-[12px] font-semibold uppercase tracking-wide text-gray-500">Gameday Dashboard</div>
             <div className="mt-1 text-sm text-gray-200">
               Your matchup in every league, side by side. Click a card to open that league&apos;s full slot-by-slot breakdown.
             </div>
           </div>
-          <button
-            onClick={onRefresh}
-            disabled={!week}
-            className={`rounded-xl border px-3 py-2 text-sm transition ${
-              week
-                ? "border-blue-700 text-blue-300 hover:bg-blue-500/10"
-                : "border-gray-800 text-gray-600 cursor-not-allowed"
-            }`}
-          >
-            {loading ? "Refreshing..." : "Refresh"}
-          </button>
         </div>
       </div>
 

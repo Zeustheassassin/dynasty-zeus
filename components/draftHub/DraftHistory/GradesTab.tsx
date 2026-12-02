@@ -36,9 +36,9 @@ export default function GradesTab({ tierReport }: GradesTabProps) {
             <table className="w-full text-xs border-collapse min-w-max lg:min-w-0">
               <thead>
                 <tr className="border-b border-slate-800">
-                  <th className="px-3 py-2 text-left text-[10px] font-semibold uppercase tracking-wider text-slate-500 w-28 sticky left-0 bg-slate-900/60"></th>
+                  <th className="px-3 py-2 text-left text-[12px] font-semibold uppercase tracking-wider text-slate-500 w-28 sticky left-0 bg-slate-900/60"></th>
                   {summaryGroups.map((g) => (
-                    <th key={g.label} className="px-2 py-2 text-center text-[10px] font-semibold uppercase tracking-wide text-slate-400 whitespace-nowrap">
+                    <th key={g.label} className="px-2 py-2 text-center text-[12px] font-semibold uppercase tracking-wide text-slate-400 whitespace-nowrap">
                       {g.label}
                     </th>
                   ))}
@@ -49,7 +49,7 @@ export default function GradesTab({ tierReport }: GradesTabProps) {
                   const meta = TIER_META[tier];
                   return (
                     <tr key={tier} className="border-b border-slate-800/50 last:border-0">
-                      <td className={`px-3 py-2 font-bold text-[11px] whitespace-nowrap sticky left-0 bg-slate-900/60 ${meta.text}`}>
+                      <td className={`px-3 py-2 font-bold text-[12px] whitespace-nowrap sticky left-0 bg-slate-900/60 ${meta.text}`}>
                         <span className="mr-1.5">{meta.glyph}</span>{meta.label}
                       </td>
                       {summaryGroups.map((g) => {
@@ -69,9 +69,9 @@ export default function GradesTab({ tierReport }: GradesTabProps) {
                   );
                 })}
                 <tr className="border-t border-slate-800">
-                  <td className="px-3 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500 sticky left-0 bg-slate-900/60">Graded</td>
+                  <td className="px-3 py-2 text-[12px] font-semibold uppercase tracking-wider text-slate-500 sticky left-0 bg-slate-900/60">Graded</td>
                   {summaryGroups.map((g) => (
-                    <td key={g.label} className="px-2 py-2 text-center text-[11px] text-slate-500">{g.total}</td>
+                    <td key={g.label} className="px-2 py-2 text-center text-[12px] text-slate-500">{g.total}</td>
                   ))}
                 </tr>
               </tbody>
@@ -81,7 +81,7 @@ export default function GradesTab({ tierReport }: GradesTabProps) {
       )}
 
       <div className="space-y-1">
-        <div className="grid grid-cols-[4rem_1fr_4rem] gap-2 px-3 pb-1 text-[10px] font-semibold uppercase tracking-widest text-slate-500">
+        <div className="grid grid-cols-[4rem_1fr_4rem] gap-2 px-3 pb-1 text-[12px] font-semibold uppercase tracking-widest text-slate-500">
           <span>Slot</span>
           <span>Outcome mix</span>
           <span className="text-right">Players</span>
@@ -103,7 +103,7 @@ export default function GradesTab({ tierReport }: GradesTabProps) {
                     )
                   ))}
                 </div>
-                <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px]">
+                <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[12px]">
                   {PLAYER_TIERS.map((tier) => (
                     row.counts[tier] > 0 && (
                       <span key={tier} className={`font-semibold ${TIER_META[tier].text}`}>
@@ -120,7 +120,7 @@ export default function GradesTab({ tierReport }: GradesTabProps) {
                 const meta = TIER_META[p.tier];
                 return (
                   <div key={`${p.year}-${p.name}`} className="flex items-center gap-3 px-3 py-2">
-                    <span className={`text-[10px] font-bold w-7 ${POS_COLOR[p.position] ?? "text-slate-400"}`}>{p.position}</span>
+                    <span className={`text-[12px] font-bold w-7 ${POS_COLOR[p.position] ?? "text-slate-400"}`}>{p.position}</span>
                     <span className="text-sm text-white flex-1 truncate">{p.name}</span>
                     <span className="text-xs text-slate-500">{p.year}</span>
                     <span className={`text-xs font-semibold whitespace-nowrap ${meta.text}`}>

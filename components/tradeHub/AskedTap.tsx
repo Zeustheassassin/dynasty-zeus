@@ -21,7 +21,7 @@ export function AskedTap({ asked, onToggle, name, oppName }: { asked: boolean; o
       onClick={(e) => { e.stopPropagation(); onToggle(); }}
       aria-pressed={asked}
       title={asked ? `Noted: ${oppName} asked about ${name}. Tap to take the note off.` : `Note that ${oppName} asked about ${name} (kept 45 days on the Owners tab)`}
-      className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold transition ${asked
+      className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[12px] font-semibold transition ${asked
         ? "border-violet-500/60 bg-violet-500/15 text-violet-200"
         : "border-slate-700 text-slate-500 hover:border-violet-500/60 hover:text-violet-300"}`}
     >

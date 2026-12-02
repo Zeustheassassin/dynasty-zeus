@@ -29,7 +29,7 @@ export default function LeagueTab({
               <div className="text-base font-semibold text-white mt-0.5">{currentLeagueDraft.leagueName}</div>
             </div>
             <div className="flex items-center gap-4 text-right">
-              <span className="text-[10px] text-blue-400 font-semibold">■ Your pick</span>
+              <span className="text-[12px] text-blue-400 font-semibold">■ Your pick</span>
               <span className="text-xs text-slate-500">{currentLeagueDraft.picks.length} picks</span>
             </div>
           </div>
@@ -41,20 +41,20 @@ export default function LeagueTab({
               const equivColor = pickEquivColor(equivPickNo, pick.pickNo);
               return (
                 <div key={pick.slot} className={`flex items-center gap-2 px-4 py-1.5 ${isMine ? "bg-blue-950/20" : ""}`}>
-                  <span className="text-[11px] font-bold text-slate-500 w-8 shrink-0">{pick.slot}</span>
-                  <span className={`text-[10px] font-bold w-6 shrink-0 ${posColor[pick.position] || "text-slate-400"}`}>{pick.position}</span>
+                  <span className="text-[12px] font-bold text-slate-500 w-8 shrink-0">{pick.slot}</span>
+                  <span className={`text-[12px] font-bold w-6 shrink-0 ${posColor[pick.position] || "text-slate-400"}`}>{pick.position}</span>
                   <div className="flex-1 min-w-0 flex items-center gap-2">
                     <span className={`text-sm font-medium truncate ${isMine ? "text-blue-200" : "text-white"}`}>{pick.name}</span>
-                    {pick.team && <span className="text-[10px] text-slate-500 shrink-0">{pick.team}</span>}
-                    {isMine && <span className="text-[9px] font-bold text-blue-400 shrink-0 border border-blue-800 px-1 rounded">YOUR PICK</span>}
+                    {pick.team && <span className="text-[12px] text-slate-500 shrink-0">{pick.team}</span>}
+                    {isMine && <span className="text-[12px] font-bold text-blue-400 shrink-0 border border-blue-800 px-1 rounded">YOUR PICK</span>}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className={`text-xs font-semibold ${isMine ? "text-blue-200" : "text-white"}`}>
                       {pick.value > 0 ? pick.value.toLocaleString() : "—"}
                     </span>
-                    <span className={`text-[9px] font-semibold border px-1.5 py-0.5 rounded ${cls}`}>{label}</span>
+                    <span className={`text-[12px] font-semibold border px-1.5 py-0.5 rounded ${cls}`}>{label}</span>
                     {equivLabel !== "—" && (
-                      <span className={`text-[9px] font-semibold ${equivColor}`}>≈{equivLabel}</span>
+                      <span className={`text-[12px] font-semibold ${equivColor}`}>≈{equivLabel}</span>
                     )}
                   </div>
                 </div>

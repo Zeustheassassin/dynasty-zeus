@@ -112,7 +112,7 @@ export default function RecapTab({ standings, activityTransactions }: Props) {
 
       {/* Standings */}
       <Card>
-        <p className="text-[10px] text-slate-500 uppercase tracking-wider mb-2">Standings</p>
+        <p className="text-[12px] text-slate-500 uppercase tracking-wider mb-2">Standings</p>
         <div className="space-y-1">
           {rankedStandings.map((row) => (
             <div
@@ -138,7 +138,7 @@ export default function RecapTab({ standings, activityTransactions }: Props) {
 
       {/* Trade activity */}
       <Card>
-        <p className="text-[10px] text-slate-500 uppercase tracking-wider mb-2">Trade Activity</p>
+        <p className="text-[12px] text-slate-500 uppercase tracking-wider mb-2">Trade Activity</p>
         <p className="text-sm text-slate-200">{tradeStats.count} completed trade{tradeStats.count === 1 ? "" : "s"} this season.</p>
         {mostActiveTrader && (
           <p className="text-xs text-slate-500 mt-1">
@@ -149,7 +149,7 @@ export default function RecapTab({ standings, activityTransactions }: Props) {
 
       {/* Playoff odds trend */}
       <Card>
-        <p className="text-[10px] text-slate-500 uppercase tracking-wider mb-2">Your Playoff Odds Trend</p>
+        <p className="text-[12px] text-slate-500 uppercase tracking-wider mb-2">Your Playoff Odds Trend</p>
         {loadingHistory ? (
           <p className="text-xs text-slate-500">Loading...</p>
         ) : oddsLatest ? (
@@ -174,7 +174,7 @@ export default function RecapTab({ standings, activityTransactions }: Props) {
 
       {/* Roster age curve */}
       <Card>
-        <p className="text-[10px] text-slate-500 uppercase tracking-wider mb-2">Your Roster Age</p>
+        <p className="text-[12px] text-slate-500 uppercase tracking-wider mb-2">Your Roster Age</p>
         {avgAge != null ? (
           <div className="text-xs text-slate-300 space-y-1">
             <p>Average starter-eligible age: <span className="font-semibold text-white">{avgAge.toFixed(1)}</span></p>
@@ -187,7 +187,7 @@ export default function RecapTab({ standings, activityTransactions }: Props) {
       </Card>
 
       {myStanding && (
-        <p className="text-[10px] text-slate-600 text-center">
+        <p className="text-[12px] text-slate-600 text-center">
           You&apos;re ranked #{myStanding.rank} of {rankedStandings.length} in {selectedLeague.name}.
         </p>
       )}

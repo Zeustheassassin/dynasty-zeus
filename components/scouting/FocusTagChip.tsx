@@ -6,7 +6,7 @@ export default function FocusTagChip({ tag, className = "" }: { tag: string | nu
   if (!def) return null;
   return (
     <span
-      className={`flex-shrink-0 items-center rounded border px-1.5 py-px text-[10px] font-medium leading-4 whitespace-nowrap ${def.classes} ${className}`}
+      className={`flex-shrink-0 items-center rounded border px-1.5 py-px text-[12px] font-medium leading-4 whitespace-nowrap ${def.classes} ${className}`}
       title={`Focus Tag: ${def.label}`}
     >
       {def.chip}

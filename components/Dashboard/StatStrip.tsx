@@ -18,7 +18,7 @@ function Tile({ label, value, accent, onClick }: { label: string; value: number;
       onClick={onClick}
       className={`text-left rounded-2xl border bg-slate-900/60 px-4 py-3 transition hover:border-slate-600 hover:bg-slate-800/60 ${accent}`}
     >
-      <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">{label}</div>
+      <div className="text-[12px] font-semibold uppercase tracking-[0.18em] text-slate-400">{label}</div>
       <div className="mt-1 text-2xl font-bold text-white">{value}</div>
     </button>
   );

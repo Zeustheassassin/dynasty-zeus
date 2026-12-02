@@ -173,20 +173,20 @@ export default function NextSeasonPanel({ data, season, scoring, scoringLabel, m
                     onClick={() => setOpen(isOpen ? null : row.gsis)} aria-expanded={isOpen}>
                     <td className="px-3 py-1.5">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${POS_BADGE[row.pos] ?? ""}`} title={`${row.pos}${posRank} by projected total`}>{row.pos}{posRank}</span>
+                        <span className={`text-[12px] font-bold px-1.5 py-0.5 rounded ${POS_BADGE[row.pos] ?? ""}`} title={`${row.pos}${posRank} by projected total`}>{row.pos}{posRank}</span>
                         <button className="text-white hover:underline truncate text-left disabled:no-underline" disabled={!row.sleeperId}
                           onClick={(e) => { e.stopPropagation(); if (row.sleeperId) onOpenPlayer(row.sleeperId); }}>{row.name ?? row.gsis}</button>
                         <span className="text-xs text-slate-500">{row.team ?? "FA"}</span>
                         {row.status && ROSTER_TAG[row.status] && (
-                          <span className={`text-[10px] px-1.5 py-0.5 rounded border ${ROSTER_TAG[row.status]!.cls}`} title={ROSTER_TAG[row.status]!.title(row.from ?? null)}>{ROSTER_TAG[row.status]!.label}</span>
+                          <span className={`text-[12px] px-1.5 py-0.5 rounded border ${ROSTER_TAG[row.status]!.cls}`} title={ROSTER_TAG[row.status]!.title(row.from ?? null)}>{ROSTER_TAG[row.status]!.label}</span>
                         )}
                         {row.rookie && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded border border-violet-700 text-violet-300 whitespace-nowrap"
+                          <span className="text-[12px] px-1.5 py-0.5 rounded border border-violet-700 text-violet-300 whitespace-nowrap"
                             title={`${row.rookie.classYear} rookie: ${row.rookie.pick == null ? "undrafted" : `${row.rookie.projected ? "projected " : ""}pick ${row.rookie.pick}`}. Hit chance ${(100 * row.rookie.hit).toFixed(0)}% (a top-${row.rookie.hitCut} ${row.pos} season within three years).`}>
                             Rookie · {row.rookie.pick == null ? "UDFA" : `${row.rookie.projected ? "proj " : ""}#${row.rookie.pick}`}
                           </span>
                         )}
-                        {row.sleeperId != null && myPlayers.has(row.sleeperId) && <span className="text-[10px] text-emerald-400" title="On your roster">●</span>}
+                        {row.sleeperId != null && myPlayers.has(row.sleeperId) && <span className="text-[12px] text-emerald-400" title="On your roster">●</span>}
                       </div>
                     </td>
                     <td className="text-right px-2 py-1.5 tabular-nums text-slate-400">{row.age == null ? "–" : Math.round(row.age)}</td>

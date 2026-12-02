@@ -43,9 +43,9 @@ export default function TxCard({ tx, players }: { tx: LeagueTransaction; players
     if (!p) return <span className="text-xs text-slate-400">{playerId}</span>;
     return (
       <span className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5">
-        <span className={`text-[10px] font-bold ${POS_COLOR[p.position] ?? "text-slate-400"}`}>{p.position}</span>
+        <span className={`text-[12px] font-bold ${POS_COLOR[p.position] ?? "text-slate-400"}`}>{p.position}</span>
         <span className="text-xs text-white">{p.full_name}</span>
-        {p.team && <span className="text-[10px] text-slate-500">{p.team}</span>}
+        {p.team && <span className="text-[12px] text-slate-500">{p.team}</span>}
       </span>
     );
   };
@@ -59,9 +59,9 @@ export default function TxCard({ tx, players }: { tx: LeagueTransaction; players
       : null;
     return (
       <span className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5">
-        <span className="text-[10px] font-bold text-amber-400">PICK</span>
+        <span className="text-[12px] font-bold text-amber-400">PICK</span>
         <span className="text-xs text-white">{slotLabel}</span>
-        {viaName && <span className="text-[10px] text-slate-500">via {viaName}</span>}
+        {viaName && <span className="text-[12px] text-slate-500">via {viaName}</span>}
       </span>
     );
   };
@@ -81,9 +81,9 @@ export default function TxCard({ tx, players }: { tx: LeagueTransaction; players
     return (
       <div className={`rounded-2xl border p-4 ${cardCls}`}>
         <div className="flex items-center gap-2 mb-3">
-          <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${typeLabelCls}`}>{typeLabel}</span>
+          <span className={`text-[12px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${typeLabelCls}`}>{typeLabel}</span>
           <span className="text-xs font-semibold text-slate-300">{tx.leagueName}</span>
-          <span className="ml-auto text-[11px] text-slate-500 shrink-0">{relTime(tx.created)}</span>
+          <span className="ml-auto text-[12px] text-slate-500 shrink-0">{relTime(tx.created)}</span>
         </div>
         <div className="space-y-2">
           {Object.entries(sides).map(([rosterIdStr, side]) => {
@@ -91,7 +91,7 @@ export default function TxCard({ tx, players }: { tx: LeagueTransaction; players
             const ownerName = rosterOwnerMap[rosterId] ?? `Team ${rosterId}`;
             return (
               <div key={rosterId}>
-                <div className="text-[10px] font-semibold text-slate-400 mb-1">{ownerName} receives</div>
+                <div className="text-[12px] font-semibold text-slate-400 mb-1">{ownerName} receives</div>
                 <div className="flex flex-wrap gap-1.5">
                   {side.players.map((pid) => <PlayerPill key={pid} playerId={pid} />)}
                   {side.picks.map((pick) => <PickPill key={`${pick.season}-${pick.round}-${pick.roster_id}-${pick.owner_id}`} pick={pick} />)}
@@ -117,14 +117,14 @@ export default function TxCard({ tx, players }: { tx: LeagueTransaction; players
   return (
     <div className={`rounded-2xl border p-4 ${cardCls}`}>
       <div className="flex items-center gap-2 mb-2.5">
-        <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${typeLabelCls}`}>{typeLabel}</span>
+        <span className={`text-[12px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${typeLabelCls}`}>{typeLabel}</span>
         <span className="text-xs font-semibold text-slate-300">{tx.leagueName}</span>
-        <span className="ml-auto text-[11px] text-slate-500 shrink-0">{relTime(tx.created)}</span>
+        <span className="ml-auto text-[12px] text-slate-500 shrink-0">{relTime(tx.created)}</span>
       </div>
       <div className="text-xs font-semibold text-slate-400 mb-2">{ownerName}</div>
       {hasAdds && (
         <div className="mb-1.5">
-          <span className="text-[10px] uppercase tracking-wide text-emerald-400 font-semibold mr-2">Added</span>
+          <span className="text-[12px] uppercase tracking-wide text-emerald-400 font-semibold mr-2">Added</span>
           <span className="inline-flex flex-wrap gap-1.5">
             {Object.keys(adds).map((pid) => <PlayerPill key={pid} playerId={pid} />)}
           </span>
@@ -132,7 +132,7 @@ export default function TxCard({ tx, players }: { tx: LeagueTransaction; players
       )}
       {hasDrops && (
         <div>
-          <span className="text-[10px] uppercase tracking-wide text-red-400 font-semibold mr-2">Dropped</span>
+          <span className="text-[12px] uppercase tracking-wide text-red-400 font-semibold mr-2">Dropped</span>
           <span className="inline-flex flex-wrap gap-1.5">
             {Object.keys(drops).map((pid) => <PlayerPill key={pid} playerId={pid} />)}
           </span>

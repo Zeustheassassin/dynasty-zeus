@@ -1,4 +1,5 @@
 "use client";
+import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import React from "react";
 import type { SleeperLeague, GamedayMatchup, GamedayTeamView, GamedayLineupRow, GamedayReserveRow } from "../../lib/types";
 import { getKickoffStateClasses, getMatchupWinProbability } from "../../lib/helpers/gameday";
@@ -72,7 +73,7 @@ function ReserveGroup({
               {injuryBadge(row.player?.injury_status)}
               {injuryRiskBadge(row.player?.age, row.player?.position ?? "", row.player?.injury_status)}
             </div>
-            <div className="shrink-0 text-right text-[11px] text-gray-500">
+            <div className="shrink-0 text-right text-[12px] text-gray-500">
               {row.actualPoints.toFixed(1)} now • {row.remainingProjection.toFixed(1)} left • {row.projectedFinal.toFixed(1)} proj
             </div>
           </div>
@@ -114,6 +115,16 @@ function LeagueMatchupsTab({
   setPlayerProfileId,
 }: LeagueMatchupsTabProps) {
   const { selectedLeague } = useLeague();
+  // The top bar's refresh (site revamp R2).
+  useRefreshSpot({
+    id: "gameday-league",
+    label: "Re-read this league's matchups",
+    updatedAt,
+    busy: loadingGamedayMatchups,
+    disabled: !selectedLeague?.league_id || !gamedayWeek,
+    disabledNote: "Pick a league in an NFL week first",
+    onRefresh: onRefreshSnapshot,
+  });
 
   const starterSlots = (selectedLeague?.roster_positions || []).filter(
     (slot: string) => !["BN", "IR", "TAXI"].includes(slot)
@@ -139,7 +150,7 @@ function LeagueMatchupsTab({
         >
           {row.player.full_name}
         </button>
-        <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-gray-500">
+        <div className="mt-1 flex flex-wrap items-center gap-1 text-[12px] text-gray-500">
           <span className={`${POS_COLOR[row.player.position] ?? "text-gray-500"} ${side === "right" ? "ml-auto" : ""}`}>
             {row.player.position} • {row.player.team || "-"}
           </span>
@@ -163,11 +174,11 @@ function LeagueMatchupsTab({
       <div className="rounded-2xl border border-gray-800 bg-gray-900/70 p-4">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <div className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">Gameday Hub</div>
+            <div className="text-[12px] font-semibold uppercase tracking-wide text-gray-500">Gameday Hub</div>
             <div className="mt-1 text-sm text-gray-200">
               Official Sleeper matchup totals for the current week, with projected remaining points for each lineup slot.
             </div>
-            <div className="mt-2 text-[11px] text-gray-500">
+            <div className="mt-2 text-[12px] text-gray-500">
               Live games show the clock and score; projected remaining points scale with time left and how each player is pacing
               from his pre-game projection{gamedayMatchupCards.some((c) => c.teams.some((t) => t.remainingDraws)) ? " (the model's, with win chances from its simulated games)" : ""}.
             </div>
@@ -188,17 +199,6 @@ function LeagueMatchupsTab({
                 </option>
               ))}
             </select>
-            <button
-              onClick={onRefreshSnapshot}
-              disabled={!selectedLeague?.league_id || !gamedayWeek}
-              className={`rounded-xl border px-3 py-2 text-sm transition ${
-                selectedLeague?.league_id && gamedayWeek
-                  ? "border-blue-700 text-blue-300 hover:bg-blue-500/10"
-                  : "border-gray-800 text-gray-600 cursor-not-allowed"
-              }`}
-            >
-              Refresh Snapshot
-            </button>
           </div>
         </div>
       </div>
@@ -255,7 +255,7 @@ function LeagueMatchupsTab({
                       <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">
                         Matchup {card.matchupId}
                       </div>
-                      <div className="text-[11px] text-gray-600">
+                      <div className="text-[12px] text-gray-600">
                         {card.teams.reduce((total: number, team: GamedayTeamView) => total + team.liveStarters, 0) > 0
                           ? "Games in progress"
                           : "No live games"}
@@ -286,7 +286,7 @@ function LeagueMatchupsTab({
                 <div className="rounded-2xl border border-gray-800 bg-gray-900/70 p-4">
                   <div className="flex flex-col gap-3 border-b border-gray-800 pb-4 lg:flex-row lg:items-start lg:justify-between">
                     <div>
-                      <div className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">Detailed Matchup View</div>
+                      <div className="text-[12px] font-semibold uppercase tracking-wide text-gray-500">Detailed Matchup View</div>
                       <div className="mt-1 text-lg font-semibold text-white">
                         {teamA.ownerName} vs {teamB.ownerName}
                       </div>
@@ -301,11 +301,11 @@ function LeagueMatchupsTab({
                           <div key={team.rosterId} className="rounded-xl border border-gray-800 bg-gray-950/60 px-3 py-2">
                             <div className="text-xs text-gray-500">{team.ownerName}</div>
                             <div className="mt-1 text-xl font-semibold text-white">{team.actualPoints.toFixed(1)}</div>
-                            <div className="text-[11px] text-gray-500">
+                            <div className="text-[12px] text-gray-500">
                               {team.remainingProjection.toFixed(1)} left • {team.projectedFinal.toFixed(1)} final
                             </div>
                             {winProb != null && (
-                              <div className="mt-0.5 text-[11px] text-gray-400">
+                              <div className="mt-0.5 text-[12px] text-gray-400">
                                 Win <span className="font-semibold text-gray-200">{Math.round(winProb * 100)}%</span>
                               </div>
                             )}
@@ -317,7 +317,7 @@ function LeagueMatchupsTab({
 
                   {/* Slot-by-slot comparison */}
                   <div className="mt-4 space-y-2">
-                    <div className="grid grid-cols-[minmax(0,1fr)_88px_minmax(0,1fr)_78px] gap-3 px-2 text-[10px] font-semibold uppercase tracking-wide text-gray-600">
+                    <div className="grid grid-cols-[minmax(0,1fr)_88px_minmax(0,1fr)_78px] gap-3 px-2 text-[12px] font-semibold uppercase tracking-wide text-gray-600">
                       <span>{teamA.ownerName}</span>
                       <span className="text-center">Slot</span>
                       <span className="text-right">{teamB.ownerName}</span>
@@ -335,8 +335,8 @@ function LeagueMatchupsTab({
                         >
                           {renderPlayerCell(leftRow, "left")}
                           <div className="text-center">
-                            <div className="text-[11px] font-semibold text-gray-300">{lineupSlotLabel(slot)}</div>
-                            <div className="mt-1 text-[10px] text-gray-600">
+                            <div className="text-[12px] font-semibold text-gray-300">{lineupSlotLabel(slot)}</div>
+                            <div className="mt-1 text-[12px] text-gray-600">
                               {(leftRow?.actualPoints || 0).toFixed(1)} - {(rightRow?.actualPoints || 0).toFixed(1)}
                             </div>
                           </div>
@@ -362,7 +362,7 @@ function LeagueMatchupsTab({
                       >
                         <div className="text-sm font-semibold text-white">{team.ownerName} — Bench & Taxi</div>
                         {team.benchRegret.points >= 0.5 && (
-                          <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-[11px] text-amber-200">
+                          <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-[12px] text-amber-200">
                             <div className="font-semibold">
                               Bench regret so far: {team.benchRegret.points.toFixed(1)} pts
                               <span className="font-normal text-amber-300/70"> (best lineup {team.benchRegret.optimalPoints.toFixed(1)})</span>

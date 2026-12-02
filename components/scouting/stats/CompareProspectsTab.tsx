@@ -65,9 +65,9 @@ function ProspectPicker({
     return (
       <div className="bg-slate-900 rounded-xl border border-slate-800 p-3 flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[10px] text-slate-500 uppercase tracking-wider">{label}</p>
+          <p className="text-[12px] text-slate-500 uppercase tracking-wider">{label}</p>
           <p className="text-sm font-semibold text-white truncate">{prospect.name}</p>
-          <p className="text-[11px] text-slate-500">{prospect.school} · {prospect.draft_class_year}</p>
+          <p className="text-[12px] text-slate-500">{prospect.school} · {prospect.draft_class_year}</p>
         </div>
         <button onClick={() => onSelect(null)} className="text-xs text-slate-500 hover:text-white shrink-0">Change</button>
       </div>
@@ -76,7 +76,7 @@ function ProspectPicker({
 
   return (
     <div className="bg-slate-900 rounded-xl border border-slate-800 p-3">
-      <p className="text-[10px] text-slate-500 uppercase tracking-wider mb-1.5">{label}</p>
+      <p className="text-[12px] text-slate-500 uppercase tracking-wider mb-1.5">{label}</p>
       <input
         type="text"
         value={query}
@@ -190,7 +190,7 @@ export default function CompareProspectsTab({
           <div className="max-h-[60vh] overflow-y-auto divide-y divide-slate-800/60">
             {groups.map(([group, groupCols]) => (
               <div key={group}>
-                <div className="px-3 py-1 bg-slate-900/60 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                <div className="px-3 py-1 bg-slate-900/60 text-[12px] font-semibold uppercase tracking-wide text-slate-500">
                   {group}
                 </div>
                 {groupCols.map((c) => {
@@ -212,16 +212,16 @@ export default function CompareProspectsTab({
                         title={c.titleKey && typeof rowA[c.titleKey] === "string" ? (rowA[c.titleKey] as string) : undefined}
                       >
                         {fmtVal(va, c.fmt)}
-                        {ca && <span className="ml-1.5 text-[11px] font-normal tabular-nums text-slate-500">{ca}</span>}
+                        {ca && <span className="ml-1.5 text-[12px] font-normal tabular-nums text-slate-500">{ca}</span>}
                       </div>
-                      <div className="text-[10px] text-slate-600 px-3 text-center whitespace-nowrap" title={c.tooltip ?? c.label}>
+                      <div className="text-[12px] text-slate-600 px-3 text-center whitespace-nowrap" title={c.tooltip ?? c.label}>
                         {c.label}
                       </div>
                       <div
                         className={`text-right ${betterSide === "b" ? "font-bold text-emerald-400" : "text-slate-300"}`}
                         title={c.titleKey && typeof rowB[c.titleKey] === "string" ? (rowB[c.titleKey] as string) : undefined}
                       >
-                        {cb && <span className="mr-1.5 text-[11px] font-normal tabular-nums text-slate-500">{cb}</span>}
+                        {cb && <span className="mr-1.5 text-[12px] font-normal tabular-nums text-slate-500">{cb}</span>}
                         {fmtVal(vb, c.fmt)}
                       </div>
                     </div>

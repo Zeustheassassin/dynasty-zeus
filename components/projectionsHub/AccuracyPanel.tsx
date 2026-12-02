@@ -275,7 +275,7 @@ export default function AccuracyPanel({ season, grades, week }: AccuracyPanelPro
           <section className="space-y-1" aria-label="Ranges">
             <div className="text-xs font-semibold text-slate-400">Ranges: did 1 game in 5 land under the bust line and 1 in 5 over the boom line?</div>
             <RangeTable card={main.card} pool={pool} />
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[12px] text-slate-500">
               Graded from the range saved with each line (default scoring, given he plays; who played only). Amber = more than 4 points off the target share.
               A spike = 1.5× his projection and 15+ points; a dud = under half of it (rated when projected 8+).
             </p>
@@ -291,7 +291,7 @@ export default function AccuracyPanel({ season, grades, week }: AccuracyPanelPro
                 {calls.plays.right + calls.plays.wrong > 0 ? ` "Plays" calls: ${calls.plays.right} played, ${calls.plays.wrong} didn't.` : ""}
                 {calls.sits.right + calls.sits.wrong > 0 ? ` "Sits" calls: ${calls.sits.right} sat, ${calls.sits.wrong} played.` : ""}
               </p>
-              <p className="text-[11px] text-slate-500">Teammates a call moved count too (their lines changed). The model&apos;s own line never takes your calls: this is the grade of the calls.</p>
+              <p className="text-[12px] text-slate-500">Teammates a call moved count too (their lines changed). The model&apos;s own line never takes your calls: this is the grade of the calls.</p>
             </section>
           )}
 
@@ -304,13 +304,13 @@ export default function AccuracyPanel({ season, grades, week }: AccuracyPanelPro
               </div>
             </div>
             <SliceTable card={main.card} split={split} />
-            <p className="text-[11px] text-slate-500">A deep tier&apos;s misses are smaller in points because its players score less: compare sources within a row, not rows.</p>
+            <p className="text-[12px] text-slate-500">A deep tier&apos;s misses are smaller in points because its players score less: compare sources within a row, not rows.</p>
           </section>
 
           <section className="space-y-1" aria-label="Calibration">
             <div className="text-xs font-semibold text-slate-400">Calibration: for players projected this much, what did they score?</div>
             <CalibrationTable card={main.card} pool={pool} />
-            <p className="text-[11px] text-slate-500">Green = they scored more than projected (too passive there), red = less (too aggressive), past 1 point.</p>
+            <p className="text-[12px] text-slate-500">Green = they scored more than projected (too passive there), red = less (too aggressive), past 1 point.</p>
           </section>
 
           {weekly.length > 1 && (

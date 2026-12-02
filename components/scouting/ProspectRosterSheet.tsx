@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm, useNotice } from "../../lib/ConfirmContext";
 import { useMemo, useState } from "react";
 import { supabase } from "../../lib/supabaseclient";
 import { lookupConference } from "../../lib/scouting/schoolConferences";
@@ -91,6 +92,8 @@ interface RosterRowProps {
 }
 
 function RosterRow({ p, fit, fitsReady, sizes, rank, onRankCommit, onDataChanged }: RosterRowProps) {
+  const confirm = useConfirm();
+  const notice = useNotice();
   const [local, setLocal] = useState<RowState>(() => rowState(p));
   // A hub reload (after Fill from PFF or Auto-fill Conferences) brings new
   // props: take the fields it changed, keep the rest as typed. Render-phase
@@ -124,7 +127,7 @@ function RosterRow({ p, fit, fitsReady, sizes, rank, onRankCommit, onDataChanged
   async function backToListed() {
     const patch = backToListedPatch(p);
     const listed = `${patch.height || "no height"} ${patch.weight ?? "no weight"}`;
-    if (!window.confirm(`${measuredNote}\n\nPut ${p.name}'s listed size back (${listed})? The measurement is dropped; import it again to bring it back.`)) return;
+    if (!(await confirm({ title: `Put ${p.name}'s listed size back (${listed})?`, body: `${measuredNote}\n\nThe measurement is dropped; import it again to bring it back.`, confirmLabel: "Put it back" }))) return;
     setSaving(true);
     const { error } = await supabase.from("prospects")
       .update({ ...patch, updated_at: new Date().toISOString() })
@@ -132,7 +135,7 @@ function RosterRow({ p, fit, fitsReady, sizes, rank, onRankCommit, onDataChanged
     setSaving(false);
     if (error) {
       log.error("back to listed size failed", { prospectId: p.id, err: error.message, code: error.code });
-      window.alert(`Couldn't put the listed size back: ${error.message}`);
+      void notice({ title: "Couldn't put the listed size back", body: error.message });
       return;
     }
     setLocal((l) => ({ ...l, height: patch.height, weight: patch.weight }));
@@ -189,7 +192,7 @@ function RosterRow({ p, fit, fitsReady, sizes, rank, onRankCommit, onDataChanged
           <button type="button" onClick={backToListed}
             title={`${measuredNote} Click to put the listed size back.`}
             aria-label={`${measuredNote} Put the listed size back`}
-            className="ml-0.5 rounded border border-violet-800 bg-violet-950/60 px-1 text-[10px] font-semibold text-violet-300 hover:border-violet-500">
+            className="ml-0.5 rounded border border-violet-800 bg-violet-950/60 px-1 text-[12px] font-semibold text-violet-300 hover:border-violet-500">
             {measured}
           </button>
         )}
@@ -305,6 +308,8 @@ const thShrink = "text-left py-2 px-2 font-medium whitespace-nowrap";
 const shrinkStyle = { width: "1px" } as const;
 
 export default function ProspectRosterSheet({ prospects, rolePos, overviewData, onDataChanged }: Props) {
+  const confirm = useConfirm();
+  const notice = useNotice();
   const { fits, ready: fitsReady } = usePositionRoleFits(rolePos, overviewData);
   const [sortKey, setSortKey] = useState<SortKey>("personal_rank");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
@@ -395,12 +400,14 @@ export default function ProspectRosterSheet({ prospects, rolePos, overviewData, 
         u.conf !== null && u.conf !== u.current
       );
     if (updates.length === 0) {
-      alert("Nothing to update — all recognized schools already have the right conference.");
+      void notice({ title: "Nothing to update", body: "All recognized schools already have the right conference." });
       return;
     }
-    if (!window.confirm(
-      `Overwrite the Conference field for ${updates.length} prospect(s) using the school→conference map? Manual entries that don't match will be replaced.`
-    )) return;
+    if (!(await confirm({
+      title: `Overwrite the conference for ${updates.length} prospect${updates.length === 1 ? "" : "s"}?`,
+      body: "Uses the school → conference map. Entries typed by hand that don't match are replaced.",
+      confirmLabel: "Overwrite",
+    }))) return;
     setBulkSaving(true);
     try {
       for (const u of updates) {

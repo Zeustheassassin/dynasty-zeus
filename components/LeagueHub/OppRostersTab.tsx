@@ -146,7 +146,7 @@ function OppRostersTab({
                   <div className="text-xs text-slate-400">
                     {pos} Rank: <span className="font-semibold text-emerald-400">{rank ?? "—"}</span>
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
+                  <div className="text-[12px] text-slate-500 mt-0.5">
                     Value: <span className="text-slate-200 font-medium">{totalValue.toLocaleString()}</span>
                     {avgAge != null && (
                       <> {" | "}Age: <span className="text-slate-200 font-medium">{avgAge.toFixed(1)}</span></>
@@ -155,7 +155,7 @@ function OppRostersTab({
                 </div>
                 <div className="space-y-0.5">
                   {list.length === 0 ? (
-                    <div className="text-[11px] text-slate-600 italic">No players</div>
+                    <div className="text-[12px] text-slate-600 italic">No players</div>
                   ) : (
                     list.map((p) => (
                       <div key={p.player_id} className="text-xs py-0.5">
@@ -164,7 +164,7 @@ function OppRostersTab({
                           <span className="text-emerald-400 font-medium whitespace-nowrap">{(p.value || 0).toLocaleString()}</span>
                         </div>
                         <div className="mt-0.5 flex items-center justify-between gap-2">
-                          <span className="text-[10px] text-slate-500 flex flex-wrap items-center gap-1 min-w-0">
+                          <span className="text-[12px] text-slate-500 flex flex-wrap items-center gap-1 min-w-0">
                             {ROLE_LABEL[p.role] ?? ""}
                             <ContractChips sleeperId={p.player_id} compact />
                           </span>
@@ -190,11 +190,11 @@ function OppRostersTab({
             </div>
             <div className="space-y-2">
               {oppPicksByYear.length === 0 ? (
-                <div className="text-[11px] text-slate-600 italic">No picks</div>
+                <div className="text-[12px] text-slate-600 italic">No picks</div>
               ) : (
                 oppPicksByYear.map(({ year, list }) => (
                   <div key={year}>
-                    <div className="text-[11px] uppercase tracking-wide text-slate-500 mb-1">{year}</div>
+                    <div className="text-[12px] uppercase tracking-wide text-slate-500 mb-1">{year}</div>
                     <div className="space-y-0.5">
                       {list.map((pick) => {
                         const originalOwner = users[pick.roster_id] || "";
@@ -208,7 +208,7 @@ function OppRostersTab({
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-slate-200 font-medium whitespace-nowrap">{label}</span>
                               {showVia && (
-                                <span className="text-[10px] text-slate-500 truncate">via {originalOwner}</span>
+                                <span className="text-[12px] text-slate-500 truncate">via {originalOwner}</span>
                               )}
                             </div>
                           </div>

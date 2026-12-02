@@ -109,7 +109,7 @@ export default function Dashboard({
           </div>
 
           <div>
-            <h2 className="mb-3 text-[11px] font-semibold uppercase tracking-[0.24em] text-slate-500">
+            <h2 className="mb-3 text-[12px] font-semibold uppercase tracking-[0.24em] text-slate-500">
               Your Teams
             </h2>
             <TeamSummaryGrid

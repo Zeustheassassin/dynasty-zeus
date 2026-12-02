@@ -418,9 +418,9 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
 
   const renderStatusBadge = (status: string | null | undefined) => {
     const s = status ? String(status).toLowerCase() : "";
-    if (/out|inactive|suspended|covid|nfi|pup|\bir\b/.test(s)) return <span className="text-[10px] font-semibold text-red-400 shrink-0">OUT</span>;
-    if (s === "doubtful") return <span className="text-[10px] font-semibold text-orange-400 shrink-0">D</span>;
-    if (s === "questionable") return <span className="text-[10px] font-semibold text-amber-400 shrink-0">Q</span>;
+    if (/out|inactive|suspended|covid|nfi|pup|\bir\b/.test(s)) return <span className="text-[12px] font-semibold text-red-400 shrink-0">OUT</span>;
+    if (s === "doubtful") return <span className="text-[12px] font-semibold text-orange-400 shrink-0">D</span>;
+    if (s === "questionable") return <span className="text-[12px] font-semibold text-amber-400 shrink-0">Q</span>;
     return null;
   };
 
@@ -436,7 +436,7 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
     return (
       <span
         title={`${v.sourceCount}-source range: ${v.floor.toFixed(1)}–${v.ceiling.toFixed(1)}`}
-        className={`text-[9px] font-semibold px-1 rounded shrink-0 ${
+        className={`text-[12px] font-semibold px-1 rounded shrink-0 ${
           isVolatile ? "text-amber-400 bg-amber-500/10" : "text-sky-400 bg-sky-500/10"
         }`}
       >
@@ -454,7 +454,7 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
       const why = lp.modelWeek?.ruledOut.get(id);
       return (
         <span title={why ? `The model has him out: ${why}` : "Not on the model's list this week, so it counts him as 0"}
-          className="text-[9px] font-semibold px-1 rounded border border-slate-700 text-slate-400 shrink-0">
+          className="text-[12px] font-semibold px-1 rounded border border-slate-700 text-slate-400 shrink-0">
           {why ? "OUT (model)" : "no line"}
         </span>
       );
@@ -464,19 +464,19 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
     return (
       <>
         {proj.model?.call && (
-          <span title={`Your call in the Projections Hub: ${proj.model.call}`} className="text-[9px] font-semibold px-1 rounded border border-violet-800 text-violet-300 shrink-0">
+          <span title={`Your call in the Projections Hub: ${proj.model.call}`} className="text-[12px] font-semibold px-1 rounded border border-violet-800 text-violet-300 shrink-0">
             CALL
           </span>
         )}
         {c < 0.97 && (
           <span title={`Plays ${pct(c)} of the time (the model's chance to play); ${proj.fpts.toFixed(1)} if he plays, shown as ${(proj.fpts * c).toFixed(1)} expected`}
-            className={`text-[9px] font-semibold tabular-nums shrink-0 ${c < 0.5 ? "text-rose-400" : c < 0.8 ? "text-amber-400" : "text-slate-400"}`}>
+            className={`text-[12px] font-semibold tabular-nums shrink-0 ${c < 0.5 ? "text-rose-400" : c < 0.8 ? "text-amber-400" : "text-slate-400"}`}>
             {pct(c)}
           </span>
         )}
         {r && (
           <span title={`If he plays: bust ${r.p20.toFixed(1)} · median ${r.p50.toFixed(1)} · boom ${r.p80.toFixed(1)} (20th / 50th / 80th percentile of the simulated games)`}
-            className="text-[10px] tabular-nums text-slate-500 shrink-0">
+            className="text-[12px] tabular-nums text-slate-500 shrink-0">
             {Math.round(r.p20)}–{Math.round(r.p80)}
           </span>
         )}
@@ -491,7 +491,7 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
     return (
       <span
         title={`${NEWS_LEAN_LABEL[flag.lean]}: ${flag.comment}`}
-        className={`text-[9px] font-semibold px-1 rounded border shrink-0 ${NEWS_LEAN_CLASSES[flag.lean]}`}
+        className={`text-[12px] font-semibold px-1 rounded border shrink-0 ${NEWS_LEAN_CLASSES[flag.lean]}`}
       >
         NEWS
       </span>
@@ -505,7 +505,7 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
     if (!isInSeason || playerIsLocked(player.player_id)) return null;
     // Nothing to mark out: he has no game. The tag explains the "—" score.
     if (playerIsOnBye(player.player_id)) {
-      return <span className="text-[9px] font-semibold px-1 rounded border border-slate-700 text-slate-400 shrink-0">BYE</span>;
+      return <span className="text-[12px] font-semibold px-1 rounded border border-slate-700 text-slate-400 shrink-0">BYE</span>;
     }
     const isOut = overrides[player.player_id] === "OUT";
     return (
@@ -517,7 +517,7 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
           : `Mark ${player.full_name} out for week ${week} in every league`}
         title={isOut ? "Marked out this week in every league — click to undo" : "Mark out this week in every league"}
         onClick={() => setOverride(player.player_id, isOut ? null : "OUT")}
-        className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border shrink-0 transition ${
+        className={`text-[12px] font-semibold px-1.5 py-0.5 rounded border shrink-0 transition ${
           isOut ? "bg-red-900/60 border-red-700 text-red-300" : "border-slate-700 text-slate-500 hover:text-slate-300"
         }`}
       >
@@ -540,7 +540,7 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
           <div className="flex items-start justify-between gap-3 flex-wrap">
             <div className="min-w-0">
-              <div className="text-[11px] uppercase tracking-wide text-slate-500">Matchup</div>
+              <div className="text-[12px] uppercase tracking-wide text-slate-500">Matchup</div>
               <div className="mt-0.5 text-xs text-slate-200">
                 {oppProjectedScore != null && oppName ? (
                   <>
@@ -559,18 +559,18 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
                 )}
               </div>
               {suggestedRange && (
-                <div className="mt-1 text-[11px] text-slate-500">
+                <div className="mt-1 text-[12px] text-slate-500">
                   Suggested lineup range: <span className="text-slate-300">{suggestedRange.floor.toFixed(1)}–{suggestedRange.ceiling.toFixed(1)}</span>
                 </div>
               )}
               {lineupRange && (
-                <div className="mt-1 text-[11px] text-slate-500" title="20th / 50th / 80th percentile of the suggested lineup's total over the model's simulated games (teammates and opponents moving together)">
+                <div className="mt-1 text-[12px] text-slate-500" title="20th / 50th / 80th percentile of the suggested lineup's total over the model's simulated games (teammates and opponents moving together)">
                   Suggested lineup: <span className="text-slate-300">{lineupRange.mean.toFixed(1)}</span> expected final · bust{" "}
                   <span className="text-slate-300">{lineupRange.p20.toFixed(1)}</span> · boom <span className="text-slate-300">{lineupRange.p80.toFixed(1)}</span>
                 </div>
               )}
               {winNow != null && (
-                <div className="mt-1 text-[11px] text-slate-500">
+                <div className="mt-1 text-[12px] text-slate-500">
                   Win chance: <span className={`font-semibold ${winNow >= 0.5 ? "text-emerald-400" : "text-amber-400"}`}>{pct(winNow)}</span> with the suggested lineup
                   {winCurrent != null && Math.abs(winCurrent - winNow) >= 0.005 && <> ({pct(winCurrent)} as you&apos;re set now)</>}
                   {modelOn && winSearch && winSet && !winMode && (
@@ -579,17 +579,17 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
                 </div>
               )}
               {!modelOn && matchupAdvice && (
-                <div className="mt-1 text-[11px] text-slate-500">{matchupAdvice}</div>
+                <div className="mt-1 text-[12px] text-slate-500">{matchupAdvice}</div>
               )}
               {modelOn && oppMatchup && !winSet && winNow != null && (
-                <div className="mt-1 text-[11px] text-slate-500">The most-points lineup is also your best chance to win this week.</div>
+                <div className="mt-1 text-[12px] text-slate-500">The most-points lineup is also your best chance to win this week.</div>
               )}
             </div>
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => setLeanVolatile(false)}
-                className={`text-[10px] font-semibold px-2 py-1 rounded-full border transition ${
+                className={`text-[12px] font-semibold px-2 py-1 rounded-full border transition ${
                   !leanVolatile || (modelOn && !winSet) ? "bg-sky-900 border-sky-700 text-sky-300" : "bg-slate-800 border-slate-700 text-slate-500 hover:text-slate-300"
                 }`}
               >
@@ -602,7 +602,7 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
                 title={modelOn
                   ? winSet ? "The lineup with the best chance to beat this opponent on the simulated games" : "No lineup beats the most-points one's win chance by a point or more"
                   : undefined}
-                className={`text-[10px] font-semibold px-2 py-1 rounded-full border transition disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`text-[12px] font-semibold px-2 py-1 rounded-full border transition disabled:opacity-40 disabled:cursor-not-allowed ${
                   winMode || (!modelOn && leanVolatile) ? "bg-amber-900 border-amber-700 text-amber-300" : "bg-slate-800 border-slate-700 text-slate-500 hover:text-slate-300"
                 }`}
               >
@@ -615,8 +615,8 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
       {(pivotRisks.length > 0 || availabilityIds.length > 0) && (
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
           <div className="border-b border-slate-800 pb-2 mb-2">
-            <div className="text-[11px] uppercase tracking-wide text-slate-500">Availability</div>
-            <div className="mt-0.5 text-[11px] text-slate-500">
+            <div className="text-[12px] uppercase tracking-wide text-slate-500">Availability</div>
+            <div className="mt-0.5 text-[12px] text-slate-500">
               ESPN injury news and your own calls for week {week}. A call applies in every league until the week ends.
             </div>
           </div>
@@ -630,17 +630,17 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
                   className={`text-xs rounded-lg border p-2 ${noPivot ? "border-amber-800 bg-amber-500/5" : "border-slate-800"}`}
                 >
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className={`text-[10px] font-semibold uppercase tracking-wide ${noPivot ? "text-amber-400" : "text-slate-500"}`}>
+                    <span className={`text-[12px] font-semibold uppercase tracking-wide ${noPivot ? "text-amber-400" : "text-slate-500"}`}>
                       {noPivot ? "Late-game risk" : "Late-game backup"}
                     </span>
                     <span className="text-slate-200 font-medium">{risk.player.full_name}</span>
                     {renderStatusBadge(risk.player.injury_status || risk.player.status)}
-                    <span className="text-[10px] text-slate-500">
+                    <span className="text-[12px] text-slate-500">
                       {lineupSlotLabel(risk.slot)} · kicks off {formatDayTime(risk.kickoffAt)}
                     </span>
                     {noPivot && <span className="ml-auto">{renderOutToggle(risk.player)}</span>}
                   </div>
-                  <div className="mt-1 text-[11px] text-slate-400">
+                  <div className="mt-1 text-[12px] text-slate-400">
                     {noPivot ? (
                       <>
                         Inactives come out around {formatDayTime(risk.decisionAt)}. None of your bench {slotPositions}s
@@ -668,24 +668,24 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
                     <span className="text-slate-200 font-medium">{player.full_name}</span>
                     {renderStatusBadge(player.injury_status || player.status)}
                     {override === "OUT" && (
-                      <span className="text-[9px] font-semibold px-1 rounded border text-red-300 bg-red-500/10 border-red-800">MARKED OUT</span>
+                      <span className="text-[12px] font-semibold px-1 rounded border text-red-300 bg-red-500/10 border-red-800">MARKED OUT</span>
                     )}
                     {override === "IN" && (
-                      <span className="text-[9px] font-semibold px-1 rounded border text-emerald-300 bg-emerald-500/10 border-emerald-800">STARTING ANYWAY</span>
+                      <span className="text-[12px] font-semibold px-1 rounded border text-emerald-300 bg-emerald-500/10 border-emerald-800">STARTING ANYWAY</span>
                     )}
                     {!override && flag && (
-                      <span className={`text-[9px] font-semibold px-1 rounded border ${NEWS_LEAN_CLASSES[flag.lean]}`}>
+                      <span className={`text-[12px] font-semibold px-1 rounded border ${NEWS_LEAN_CLASSES[flag.lean]}`}>
                         {NEWS_LEAN_LABEL[flag.lean].toUpperCase()}
                       </span>
                     )}
-                    <span className="text-[10px] text-slate-500">{player.team}</span>
+                    <span className="text-[12px] text-slate-500">{player.team}</span>
                     <span className="ml-auto">
                       {override ? (
                         <button
                           type="button"
                           onClick={() => setOverride(id, null)}
                           aria-label={`Undo your call on ${player.full_name} for week ${week}`}
-                          className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-slate-700 text-slate-400 hover:text-slate-200 transition"
+                          className="text-[12px] font-semibold px-2 py-0.5 rounded-full border border-slate-700 text-slate-400 hover:text-slate-200 transition"
                         >
                           Undo
                         </button>
@@ -694,7 +694,7 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
                           type="button"
                           onClick={() => setOverride(id, "IN")}
                           aria-label={`Start ${player.full_name} anyway this week`}
-                          className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-slate-700 text-slate-400 hover:text-slate-200 transition"
+                          className="text-[12px] font-semibold px-2 py-0.5 rounded-full border border-slate-700 text-slate-400 hover:text-slate-200 transition"
                         >
                           Start anyway
                         </button>
@@ -704,7 +704,7 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
                     </span>
                   </div>
                   {flag && (
-                    <div className="mt-0.5 text-[11px] text-slate-400">
+                    <div className="mt-0.5 text-[12px] text-slate-400">
                       &ldquo;{flag.comment}&rdquo; <span className="text-slate-600">ESPN, {formatDayTime(postedAt)}</span>
                       {!override && flag.lean === "likely-out" && (
                         <span className="text-slate-500"> — the coach is treating him as out.</span>
@@ -720,7 +720,7 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
         <div className="border-b border-slate-800 pb-2 mb-2 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-[11px] uppercase tracking-wide text-slate-500">Lineup Coach</div>
+            <div className="text-[12px] uppercase tracking-wide text-slate-500">Lineup Coach</div>
             <div className="mt-0.5 text-xs text-slate-200">
               {lineupCoachNotes.length === 0 && flexMoves.length === 0
                 ? "Your current lineup already matches the coach recommendation."
@@ -736,11 +736,11 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
           </div>
           <div className="grid grid-cols-2 gap-x-4 text-right whitespace-nowrap">
             <div>
-              <div className="text-[10px] uppercase tracking-wide text-slate-500">Current</div>
+              <div className="text-[12px] uppercase tracking-wide text-slate-500">Current</div>
               <div className="text-slate-200 font-medium text-xs">{currentLineupScore.toFixed(1)}</div>
             </div>
             <div>
-              <div className="text-[10px] uppercase tracking-wide text-slate-500">Suggested</div>
+              <div className="text-[12px] uppercase tracking-wide text-slate-500">Suggested</div>
               <div className={`font-medium text-xs ${lineupDelta > 0 ? "text-emerald-400" : "text-slate-200"}`}>
                 {suggestedLineupScore.toFixed(1)}
               </div>
@@ -755,13 +755,13 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
               return (
                 <div key={`flex-${move.player.player_id}`} className="text-xs">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[10px] uppercase tracking-wide text-slate-500 w-16 shrink-0">{from}</span>
+                    <span className="text-[12px] uppercase tracking-wide text-slate-500 w-16 shrink-0">{from}</span>
                     <span className="text-slate-200 font-medium">{move.player.full_name}</span>
                     <span className="text-slate-600">→</span>
                     <span className="text-slate-200 font-medium">{lineupSlotLabel(move.toSlot)}</span>
-                    {day && <span className="text-[10px] font-bold text-sky-400">{DAY_LETTER[day]}</span>}
+                    {day && <span className="text-[12px] font-bold text-sky-400">{DAY_LETTER[day]}</span>}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-500 pl-[4.5rem]">
+                  <div className="mt-0.5 text-[12px] text-slate-500 pl-[4.5rem]">
                     Plays {formatDayTime(scheduledKickoff(move.player.player_id))}, and Sleeper locks the {from} with him in it
                     {move.swapWith
                       ? ` • swap him with ${move.swapWith.full_name} so the ${from} holds a later game`
@@ -773,7 +773,7 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
             {lineupCoachNotes.map((note) => (
               <div key={`${note.slot}-${note.suggested.player_id}-${note.current?.player_id || "empty"}`} className="text-xs">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[10px] uppercase tracking-wide text-slate-500 w-16 shrink-0">{lineupSlotLabel(note.slot)}</span>
+                  <span className="text-[12px] uppercase tracking-wide text-slate-500 w-16 shrink-0">{lineupSlotLabel(note.slot)}</span>
                   <span className="text-slate-200">{note.current?.full_name || "Empty slot"}</span>
                   <span className="text-slate-600">→</span>
                   <span className="text-slate-200 font-medium">{note.suggested.full_name}</span>
@@ -781,7 +781,7 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
                     {note.delta > 0 ? "+" : ""}{note.delta.toFixed(1)}
                   </span>
                 </div>
-                <div className="mt-0.5 text-[11px] text-slate-500 pl-[4.5rem]">{note.reason}</div>
+                <div className="mt-0.5 text-[12px] text-slate-500 pl-[4.5rem]">{note.reason}</div>
               </div>
             ))}
           </div>
@@ -789,19 +789,19 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
       </div>
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
         <div className="border-b border-slate-800 pb-2 mb-2">
-          <div className="text-[11px] uppercase tracking-wide text-slate-500">Suggested Lineup</div>
+          <div className="text-[12px] uppercase tracking-wide text-slate-500">Suggested Lineup</div>
         </div>
         <div className="space-y-0.5">
           {lineup.map(({ slot, player, score }, index) => (
             <div key={`${slot}-${index}`} className="flex items-center gap-2 text-xs py-0.5">
-              <span className="text-[10px] uppercase tracking-wide text-slate-500 w-16 shrink-0">{lineupSlotLabel(slot)}</span>
+              <span className="text-[12px] uppercase tracking-wide text-slate-500 w-16 shrink-0">{lineupSlotLabel(slot)}</span>
               {player ? (
                 <>
                   <span className="text-slate-200 flex-1 truncate">{player.full_name}</span>
                   {renderStatusBadge(player.injury_status || player.status)}
                   {renderNewsBadge(player.player_id)}
                   {renderVolatilityBadge(player.player_id)}
-                  <span className="text-[10px] text-slate-500 shrink-0">{player.team}</span>
+                  <span className="text-[12px] text-slate-500 shrink-0">{player.team}</span>
                   <span className="text-emerald-400 font-medium shrink-0 w-12 text-right">{score > 0 ? score.toFixed(1) : "—"}</span>
                   {renderOutToggle(player)}
                 </>
@@ -819,18 +819,18 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
           </div>
           <div className="space-y-0.5">
             {benchPlayers.length === 0 ? (
-              <div className="text-[11px] text-slate-600 italic">No bench players</div>
+              <div className="text-[12px] text-slate-600 italic">No bench players</div>
             ) : (
               benchPlayers.map((player) => {
                 const score = playerScore(player.player_id);
                 return (
                   <div key={player.player_id} className="flex items-center gap-2 text-xs py-0.5">
-                    <span className="text-[10px] uppercase text-slate-500 w-7 shrink-0">{player.position}</span>
+                    <span className="text-[12px] uppercase text-slate-500 w-7 shrink-0">{player.position}</span>
                     <span className="text-slate-200 flex-1 truncate">{player.full_name}</span>
                     {renderStatusBadge(player.injury_status || player.status)}
                     {renderNewsBadge(player.player_id)}
                     {renderVolatilityBadge(player.player_id)}
-                    <span className="text-[10px] text-slate-500 shrink-0">{player.team}</span>
+                    <span className="text-[12px] text-slate-500 shrink-0">{player.team}</span>
                     <span className="text-emerald-400 font-medium shrink-0 w-12 text-right">{score > 0 ? score.toFixed(1) : "—"}</span>
                     {renderOutToggle(player)}
                   </div>
@@ -845,16 +845,16 @@ function StartersTab({ projectionData, nflState, scheduleByTeam, availability, l
           </div>
           <div className="space-y-0.5">
             {taxiPlayers.length === 0 ? (
-              <div className="text-[11px] text-slate-600 italic">No taxi players</div>
+              <div className="text-[12px] text-slate-600 italic">No taxi players</div>
             ) : (
               taxiPlayers.map((player) => {
                 const score = playerScore(player.player_id);
                 return (
                   <div key={player.player_id} className="flex items-center gap-2 text-xs py-0.5">
-                    <span className="text-[10px] uppercase text-slate-500 w-7 shrink-0">{player.position}</span>
+                    <span className="text-[12px] uppercase text-slate-500 w-7 shrink-0">{player.position}</span>
                     <span className="text-slate-200 flex-1 truncate">{player.full_name}</span>
                     {renderVolatilityBadge(player.player_id)}
-                    <span className="text-[10px] text-slate-500 shrink-0">{player.team}</span>
+                    <span className="text-[12px] text-slate-500 shrink-0">{player.team}</span>
                     <span className="text-emerald-400 font-medium shrink-0 w-12 text-right">{score > 0 ? score.toFixed(1) : "—"}</span>
                   </div>
                 );

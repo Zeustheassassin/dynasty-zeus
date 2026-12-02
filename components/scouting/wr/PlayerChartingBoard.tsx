@@ -455,7 +455,7 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
           <div className="flex items-center gap-3">
             {/* Man/Press/Zone success rate — desktop only; sidebar row has no room on small screens */}
             {gs.routes > 0 && (
-              <div className="hidden md:flex items-center gap-3 text-[10px] whitespace-nowrap">
+              <div className="hidden md:flex items-center gap-3 text-[12px] whitespace-nowrap">
                 {cvgCols.map((c) => (
                   <div key={c.label} className="flex flex-col items-center">
                     <span className="text-slate-500">
@@ -469,11 +469,11 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
               </div>
             )}
             <div className="hidden sm:flex flex-col items-end whitespace-nowrap flex-shrink-0" title="Core-Route SAE — excludes Go & Screen routes">
-              <span className={`text-[10px] font-semibold ${coreSae == null ? "text-slate-600" : coreSae >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+              <span className={`text-[12px] font-semibold ${coreSae == null ? "text-slate-600" : coreSae >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                 cSAE {coreSae == null ? "—" : `${coreSae >= 0 ? "+" : ""}${coreSae.toFixed(1)}`}
               </span>
             </div>
-            <div className={`text-[10px] font-semibold whitespace-nowrap flex-shrink-0 ${sae == null ? "text-slate-600" : sae >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+            <div className={`text-[12px] font-semibold whitespace-nowrap flex-shrink-0 ${sae == null ? "text-slate-600" : sae >= 0 ? "text-emerald-400" : "text-red-400"}`}>
               SAE {sae == null ? "—" : `${sae >= 0 ? "+" : ""}${sae.toFixed(1)}`}
             </div>
             <div className="text-right">
@@ -592,7 +592,7 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
                               <tr key={`${rt}-${key}`} className="hover:bg-slate-800/40 text-slate-400">
                                 <td className="py-1 pr-3 pl-4 whitespace-nowrap">
                                   <span className="text-slate-600 mr-1" aria-hidden="true">↳</span>{label}
-                                  {yards && <span className="ml-1 text-[10px] text-slate-600">{yards}</span>}
+                                  {yards && <span className="ml-1 text-[12px] text-slate-600">{yards}</span>}
                                 </td>
                                 <td className="py-1 px-2 text-right">{row.count}</td>
                                 <td className="py-1 px-2 text-right">{row.open || "—"}</td>

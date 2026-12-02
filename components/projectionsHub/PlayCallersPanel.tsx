@@ -93,7 +93,7 @@ export default function PlayCallersPanel({ season, week }: { season: number; wee
                         {shown.caller === "?" ? <em className="text-amber-300">unknown</em> : shown.caller}
                         <span className="text-slate-500 text-xs"> · {shown.role}{shown.fromWeek > 1 ? ` · from week ${shown.fromWeek}` : ""}{shown.mentor ? ` · under ${shown.mentor}` : ""}</span>
                       </span>
-                      <span className={`text-[11px] px-1.5 py-0.5 rounded ${status.cls}`}>{status.text}</span>
+                      <span className={`text-[12px] px-1.5 py-0.5 rounded ${status.cls}`}>{status.text}</span>
                       {!missing && (
                         <span className="ml-auto flex gap-2">
                           {!shown.saved && shown.caller !== "?" && (

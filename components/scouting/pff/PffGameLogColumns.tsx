@@ -93,7 +93,7 @@ export function PffLogBar({ log, gameCount }: { log: PffGameLog; gameCount: numb
         onClick={() => void log.refresh()}
         disabled={log.refreshing || log.linked === 0}
         title="Re-read this player's charted games from PFF"
-        className="rounded border border-slate-700 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40"
+        className="rounded border border-slate-700 px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40"
       >
         {log.refreshing ? "Refreshing…" : "Refresh PFF"}
       </button>

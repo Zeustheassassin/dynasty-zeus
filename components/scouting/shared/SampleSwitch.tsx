@@ -86,7 +86,7 @@ export function GameSampleToggle({ game, sw, ready, onSet }: ToggleProps) {
   if (!showsSampleSwitch(game, sw)) {
     return (
       <span title={`Imported before May 1, 2026 (old press definition), ${plays(n, sw)}. Count in sample opens at ${sw.half} ${SAMPLE_UNIT[sw.pos]} in the app (he has ${sw.inAppPlays}).`}
-        className="px-1.5 py-0.5 rounded border border-slate-700 text-[10px] text-slate-500 flex-shrink-0">
+        className="px-1.5 py-0.5 rounded border border-slate-700 text-[12px] text-slate-500 flex-shrink-0">
         Imported
       </span>
     );
@@ -99,7 +99,7 @@ export function GameSampleToggle({ game, sw, ready, onSet }: ToggleProps) {
         ? `Imported game, ${plays(n, sw)}, counting in his sample. Click to set it aside (the league models keep it).`
         : `Imported game, ${plays(n, sw)}, set aside: not in his sample. Click to count it again.`}
       aria-label={`${on ? "Set aside" : "Count"} imported game ${label}`}
-      className={`px-1.5 py-0.5 rounded border text-[10px] flex-shrink-0 transition disabled:opacity-50 ${
+      className={`px-1.5 py-0.5 rounded border text-[12px] flex-shrink-0 transition disabled:opacity-50 ${
         on ? "border-emerald-700 text-emerald-300 hover:bg-emerald-950" : "border-amber-700 text-amber-300 hover:bg-amber-950"
       }`}>
       {on ? "In sample" : "Set aside"}
@@ -124,7 +124,7 @@ export function SetAsideMark({ game }: { game: ScoutingGame }) {
   if (countsInSample(game)) return null;
   return (
     <span title="Imported game set aside: not in his sample (Chart Game switches it back on)."
-      className="ml-1.5 px-1 py-0.5 rounded border border-amber-800 text-[10px] font-normal text-amber-300">
+      className="ml-1.5 px-1 py-0.5 rounded border border-amber-800 text-[12px] font-normal text-amber-300">
       set aside
     </span>
   );

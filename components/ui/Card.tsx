@@ -10,7 +10,8 @@ const PADDING: Record<Padding, string> = {
   lg: "p-5",
 };
 
-const BASE = "rounded-2xl border border-slate-800 bg-slate-900/80";
+// R0 card: 14px radius, a 1px line, no shadow.
+const BASE = "rounded-[14px] border border-line bg-card";
 
 interface CardProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
@@ -40,7 +41,7 @@ export function CardButton({ children, padding = "md", className = "", type = "b
   return (
     <button
       type={type}
-      className={`${BASE} ${PADDING[padding]} text-left transition hover:border-slate-600 hover:bg-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${className}`}
+      className={`${BASE} ${PADDING[padding]} text-left transition hover:border-line-strong hover:bg-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold ${className}`}
       {...rest}
     >
       {children}

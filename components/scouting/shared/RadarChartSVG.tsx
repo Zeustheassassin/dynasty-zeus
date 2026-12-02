@@ -117,15 +117,15 @@ export function RadarCardHeader({ title, name, school, draftYear }: {
         }}
       />
       <div className="relative z-10">
-        <div className="text-[9px] font-bold tracking-[0.18em] text-blue-400 uppercase mb-1">{title}</div>
+        <div className="text-[12px] font-bold tracking-[0.18em] text-blue-400 uppercase mb-1">{title}</div>
         <div className="text-base font-black text-white leading-tight">
           {first} <span className="text-yellow-400">{last}</span>
         </div>
-        <div className="text-[9px] text-slate-400 tracking-[0.1em] uppercase mt-0.5">
+        <div className="text-[12px] text-slate-400 tracking-[0.1em] uppercase mt-0.5">
           {school} · {draftYear}
         </div>
       </div>
-      <div className="absolute top-3 right-4 text-[8px] font-bold tracking-widest text-slate-600 uppercase">
+      <div className="absolute top-3 right-4 text-[12px] font-bold tracking-widest text-slate-600 uppercase">
         Draft Prospect
       </div>
     </div>

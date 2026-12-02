@@ -48,6 +48,7 @@ function renderLayout(mainTab: MainTab, children: React.ReactNode = null, extra:
       setTodoView={vi.fn()}
       stepLeague={stepLeague}
       peekLeagueStep={() => null}
+      baseRefresh={{ onRefresh: vi.fn(), busy: false, updatedAt: null }}
       {...extra}
     >
       {children}

@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, afterEach, afterAll } from "vitest";
 import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
 import TodoHub from "@/components/TodoHub";
+import { WithRefreshSpot, REFRESH_BUTTON } from "../fixtures/withRefreshSpot";
 import type { ActionItem, DoneRecord } from "@/lib/helpers/actionQueue";
 import type { LeagueOverviewEntry, SleeperLeague, SleeperPlayer, SleeperRoster, SleeperUser } from "@/lib/types";
 import type { WeeklyValueRisers } from "@/hooks/useWeeklyValueRisers";
@@ -63,6 +64,7 @@ const IR_MOVE = item({ key: "irEligible:A:p2", leagueId: "A", playerIds: ["p2"],
 function renderHub(props: Partial<React.ComponentProps<typeof TodoHub>> = {}) {
   const handlers = { onMarkDone: vi.fn(), onUndoDone: vi.fn(), setView: vi.fn(), onRefresh: vi.fn(), onOpenInApp: vi.fn() };
   render(
+    <WithRefreshSpot>
     <TodoHub
       user={{ user_id: "me" } as SleeperUser}
       leagues={LEAGUES}
@@ -83,6 +85,7 @@ function renderHub(props: Partial<React.ComponentProps<typeof TodoHub>> = {}) {
       {...handlers}
       {...props}
     />
+    </WithRefreshSpot>
   );
   return handlers;
 }
@@ -186,9 +189,9 @@ describe("TodoHub — states", () => {
     expect(screen.getByText("Lineups and rosters look set in every league.")).toBeTruthy();
   });
 
-  it("refreshes", () => {
+  it("refreshes from the top bar", () => {
     const { onRefresh } = renderHub();
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: REFRESH_BUTTON }));
     expect(onRefresh).toHaveBeenCalled();
   });
 });
@@ -329,8 +332,9 @@ describe("TodoHub — playoff odds on every league (10/14)", () => {
     renderHub(props);
     const bravo = within(screen.getByRole("region", { name: "Bravo" }));
     const alpha = within(screen.getByRole("region", { name: "Alpha" }));
-    expect(bravo.getByText("62% playoff").className).toContain("emerald");
-    expect(alpha.getByText("8% playoff").className).toContain("red");
+    // Site revamp R2: good for you = text-good, bad for you = text-bad.
+    expect(bravo.getByText("62% playoff").className).toContain("text-good");
+    expect(alpha.getByText("8% playoff").className).toContain("text-bad");
   });
 
   it("says No sim for a league that has never been simulated", () => {

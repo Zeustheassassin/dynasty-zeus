@@ -41,7 +41,7 @@ export default function LeagueSafeTable({ leagues, years, links, commissionerIds
                 <td className="py-2 px-3 text-white font-medium whitespace-nowrap border-r border-slate-800">
                   {league.name}
                   {isCommissioner && (
-                    <span className="ml-2 rounded border border-purple-800 bg-purple-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-purple-300">
+                    <span className="ml-2 rounded border border-purple-800 bg-purple-950/40 px-1.5 py-0.5 text-[12px] font-semibold text-purple-300">
                       Commish
                     </span>
                   )}
@@ -129,7 +129,7 @@ function LeagueSafeCell({ url, label, flagMissing, canEdit, onSave }: LeagueSafe
             invalid ? "border-red-700 focus:border-red-500" : "border-slate-600 focus:border-blue-500"
           }`}
         />
-        <span className={`text-[10px] ${invalid ? "text-red-400" : "text-slate-500"}`}>
+        <span className={`text-[12px] ${invalid ? "text-red-400" : "text-slate-500"}`}>
           {invalid ? "Not a web link" : "Enter to save · Esc to cancel · empty clears"}
         </span>
       </div>

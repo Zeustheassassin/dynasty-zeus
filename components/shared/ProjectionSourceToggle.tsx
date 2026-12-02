@@ -42,18 +42,18 @@ export default function ProjectionSourceToggle({ lp, compact = false }: Props) {
   return (
     <div className="space-y-0.5">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[11px] uppercase tracking-wide text-slate-500">Projections</span>
+        <span className="text-[12px] uppercase tracking-wide text-slate-500">Projections</span>
         <div className="flex rounded-full overflow-hidden border border-slate-700" role="radiogroup" aria-label="Projections the lineup tools use">
           {(["consensus", "model"] as const).map((s) => (
             <button key={s} type="button" role="radio" aria-checked={lp.wanted === s} onClick={() => pick(s)}
-              className={`text-[11px] font-semibold px-2.5 py-0.5 transition ${lp.wanted === s
+              className={`text-[12px] font-semibold px-2.5 py-0.5 transition ${lp.wanted === s
                 ? s === "model" ? "bg-sky-900 text-sky-200" : "bg-slate-700 text-white"
                 : "bg-slate-900 text-slate-500 hover:text-slate-300"}`}>
               {s === "model" ? "Model" : "Consensus"}
             </button>
           ))}
         </div>
-        <span className="text-[10px] text-slate-500">
+        <span className="text-[12px] text-slate-500">
           {lp.choice == null ? "default (switch rule)" : "your pick"}
           {lp.choice != null && (
             <button type="button" onClick={() => lp.setChoice(null)} className="ml-1 underline hover:text-slate-300">use the rule</button>
@@ -61,7 +61,7 @@ export default function ProjectionSourceToggle({ lp, compact = false }: Props) {
         </span>
       </div>
       {!compact && (
-        <p className="text-[11px] text-slate-500">
+        <p className="text-[12px] text-slate-500">
           {status ?? (lp.active === "model"
             ? `Model + your calls, saved ${savedAt ?? "–"}; expected points = his line × his chance to play. `
             : "The app's consensus (RotoWire + your extra sources). ")}

@@ -36,7 +36,7 @@ export function SlotChip({ asset, side }: { asset: EngineAsset; side: "give" | "
   const good = helps(read.share, side);
   return (
     <span
-      className={`shrink-0 rounded-full border px-1.5 py-px text-[9px] font-semibold ${good ? "border-emerald-800 text-emerald-300" : "border-amber-800 text-amber-300"}`}
+      className={`shrink-0 rounded-full border px-1.5 py-px text-[12px] font-semibold ${good ? "border-emerald-800 text-emerald-300" : "border-amber-800 text-amber-300"}`}
       title={readTitle(read)}
     >
       {pct(read.share)} to you
@@ -71,7 +71,7 @@ export function SlotNotes({
   return (
     <ul className="space-y-0.5">
       {lines.map((l) => (
-        <li key={l.key} className={`text-[11px] ${l.good ? "text-emerald-300/90" : "text-amber-300/90"}`}>{l.text}</li>
+        <li key={l.key} className={`text-[12px] ${l.good ? "text-emerald-300/90" : "text-amber-300/90"}`}>{l.text}</li>
       ))}
     </ul>
   );
@@ -119,11 +119,11 @@ export default function DraftNightStrip({
       className={`rounded-lg border px-3 py-2 ${row.group === "clock" ? "border-emerald-600/70 bg-emerald-950/20" : "border-slate-700/60 bg-slate-800/40"}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 text-[11px] font-semibold text-slate-200">
+        <div className="min-w-0 text-[12px] font-semibold text-slate-200">
           <span className={row.group === "clock" ? "text-emerald-300" : "text-slate-400"}>{live ? "Draft night" : `${night.season} rookie draft`}</span>
           {" · "}{standing(night, now)}
         </div>
-        <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
+        <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[12px] text-slate-300">
           <input type="checkbox" checked={onlyPicks} onChange={(e) => setOnlyPicks(e.target.checked)} className="accent-blue-500" />
           Only offers that move a {night.season} pick
         </label>
@@ -131,7 +131,7 @@ export default function DraftNightStrip({
       {mine.length > 0 && night.reads.size > 0 && (
         <ul className="mt-2 space-y-1">
           {mine.map(({ pick, read }) => (
-            <li key={pick.pickNo} className="text-[11px] text-slate-300">
+            <li key={pick.pickNo} className="text-[12px] text-slate-300">
               <span className="font-semibold text-white">{pick.slot}</span>
               {read ? (
                 <>
@@ -144,7 +144,7 @@ export default function DraftNightStrip({
           ))}
         </ul>
       )}
-      <p className="mt-2 text-[10px] text-slate-500">
+      <p className="mt-2 text-[12px] text-slate-500">
         {night.reads.size > 0
           ? "Each pick is read by who on your Rookie Big Board (in this league’s order) should still be there, against who the market’s order would bring: at most 50% over its price and 25% under, on your side of a trade only. The chances are from last year’s rookie drafts."
           : "No read of the picks yet: it needs the draft order set, this class on your Rookie Big Board with at least 12 ranked, and the market’s rookie list."}

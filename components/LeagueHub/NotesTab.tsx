@@ -45,7 +45,7 @@ function NotesTab({
         value={leagueNotes[noteLeague.league_id] ?? ""}
         onChange={(e) => { saveLeagueNote(noteLeague.league_id, e.target.value); setLastNoteSavedAt(Date.now()); }}
       />
-      <p className="text-[10px] text-slate-600">
+      <p className="text-[12px] text-slate-600">
         {lastNoteSavedAt ? <span className="text-emerald-600">✓ Saved just now{supabaseUser ? " · syncing across devices" : ""}</span> : supabaseUser ? "Notes sync across your devices." : "Notes save to this browser only."}
       </p>
     </div>

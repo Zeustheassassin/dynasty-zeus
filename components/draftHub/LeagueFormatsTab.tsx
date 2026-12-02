@@ -191,9 +191,9 @@ export default function LeagueFormatsTab({ leagues }: Props) {
                 <tr key={f.leagueId} className="border-t border-slate-800">
                   <td className="px-2 py-1 text-slate-200">
                     {f.name}
-                    {f.bestBall && <span className="ml-1.5 rounded border border-slate-700 px-1 text-[10px] text-slate-400">Best ball</span>}
+                    {f.bestBall && <span className="ml-1.5 rounded border border-slate-700 px-1 text-[12px] text-slate-400">Best ball</span>}
                     {uncounted.length > 0 && (
-                      <span className="ml-1.5 rounded border border-amber-800 px-1 text-[10px] text-amber-300"
+                      <span className="ml-1.5 rounded border border-amber-800 px-1 text-[12px] text-amber-300"
                         title={`Not in the value numbers (the NFL stats can't rebuild them): ${uncounted.map((k) => `${formatRule(k)} ${f.scoring[k]}`).join(", ")}`}>
                         {uncounted.length} rule{uncounted.length === 1 ? "" : "s"} not counted
                       </span>

@@ -43,7 +43,7 @@ export default function ShadowCallControl({ player, shadows }: ShadowCallControl
 
   if (!player.gsis || !defense || player.pos !== "WR") return null;
   if (missing) {
-    return <p className="text-[11px] text-slate-500">CB shadow calls need migration 114 (supabase/migrations/114_projection_shadow_calls.sql).</p>;
+    return <p className="text-[12px] text-slate-500">CB shadow calls need migration 114 (supabase/migrations/114_projection_shadow_calls.sql).</p>;
   }
 
   const onSave = async () => {
@@ -86,11 +86,11 @@ export default function ShadowCallControl({ player, shadows }: ShadowCallControl
           <button onClick={onSave} disabled={!choice || busy} className="px-2 py-1 rounded bg-blue-600 text-xs text-white hover:bg-blue-500 disabled:opacity-50">Save call</button>
         </div>
       )}
-      <p className="text-[11px] text-slate-500">
+      <p className="text-[12px] text-slate-500">
         The corner&apos;s coverage numbers (targets, yards and catches allowed, pulled toward an average outside corner) replace {defense}&apos;s outside and slot tilts for him.
         Kept apart from the model&apos;s own line, which the report card grades.
       </p>
-      {message && <p className="text-[11px] text-slate-400" role="status">{message}</p>}
+      {message && <p className="text-[12px] text-slate-400" role="status">{message}</p>}
     </div>
   );
 }

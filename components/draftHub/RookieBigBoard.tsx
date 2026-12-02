@@ -166,7 +166,7 @@ function LeagueViewNote({
       </>
     );
   }
-  return <p className="text-[10px] text-slate-500 mb-2 px-0.5">{body}</p>;
+  return <p className="text-[12px] text-slate-500 mb-2 px-0.5">{body}</p>;
 }
 
 /** A row's place in the league's order and its move from OVR: two cells from sm up, one on a phone (the move under the place). */
@@ -187,9 +187,9 @@ function LeaguePlaceCells({ lp, title }: { lp: LeaguePlace | undefined; title: s
     <>
       <span className="text-center text-xs font-mono text-slate-400 leading-tight">
         {lp.place}
-        <span title={title} aria-label={label} className={`sm:hidden block text-[9px] font-semibold font-sans ${tone}`}>{mark}</span>
+        <span title={title} aria-label={label} className={`sm:hidden block text-[12px] font-semibold font-sans ${tone}`}>{mark}</span>
       </span>
-      <span title={title} aria-label={label} className={`hidden sm:block text-center text-[10px] font-semibold tabular-nums ${tone}`}>
+      <span title={title} aria-label={label} className={`hidden sm:block text-center text-[12px] font-semibold tabular-nums ${tone}`}>
         {mark}
       </span>
     </>
@@ -217,8 +217,8 @@ function scoreCell(v: number | null | undefined, title: string, projected: "P" |
     <span className={`text-right text-xs font-semibold tabular-nums ${v >= 0 ? "text-emerald-400" : "text-red-400"}`} title={title}>
       {signed(v)}
       {/* Projected from the consensus big board (Scouting Big Board → Consensus board): his rank (P), or undrafted, left off it (NC). */}
-      {projected === "P" && <sup className="ml-0.5 text-[8px] text-sky-400" aria-label="projected">P</sup>}
-      {projected === "NC" && <sup className="ml-0.5 text-[8px] text-slate-400" aria-label="projected undrafted, not on the consensus board">NC</sup>}
+      {projected === "P" && <sup className="ml-0.5 text-[12px] text-sky-400" aria-label="projected">P</sup>}
+      {projected === "NC" && <sup className="ml-0.5 text-[12px] text-slate-400" aria-label="projected undrafted, not on the consensus board">NC</sup>}
     </span>
   );
 }
@@ -563,7 +563,7 @@ export default function RookieBigBoard({
       <div className="flex items-start justify-between gap-3 mb-3">
         <div className="min-w-0">
           <h2 className="text-white font-semibold text-sm">{board.year} Rookie Class</h2>
-          <p className="text-[11px] text-slate-500">
+          <p className="text-[12px] text-slate-500">
             {ranked} ranked · {board.rows.length - ranked} unranked · {leagueView && viewFormat
               ? `${viewFormat.name}'s order: ${scoreName} + positional value`
               : "order from Scouting → Big Board (OVR)"}
@@ -579,7 +579,7 @@ export default function RookieBigBoard({
 
       {/* The league picker: OVR (the usual format), or one league's order. */}
       <div className="flex flex-wrap items-center gap-2 mb-2">
-        <label htmlFor="rookie-board-league" className="text-[11px] text-slate-400 shrink-0">Order for</label>
+        <label htmlFor="rookie-board-league" className="text-[12px] text-slate-400 shrink-0">Order for</label>
         <select
           id="rookie-board-league"
           value={viewFormat ? viewFormat.leagueId : ""}
@@ -617,7 +617,7 @@ export default function RookieBigBoard({
           className="flex-1 min-w-0 p-2 rounded bg-slate-800 text-sm"
         />
         {searching && (
-          <span className="text-[11px] text-slate-500">Tier dividers hidden while searching</span>
+          <span className="text-[12px] text-slate-500">Tier dividers hidden while searching</span>
         )}
       </div>
 
@@ -628,7 +628,7 @@ export default function RookieBigBoard({
             key={pos}
             onClick={() => setPosFilter((prev) => prev === pos ? null : pos)}
             aria-pressed={posFilter === pos}
-            className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition ${
+            className={`text-[12px] font-bold px-2.5 py-1 rounded-lg border transition ${
               posFilter === pos
                 ? posBadge[pos] + " border-transparent"
                 : "border-slate-700 text-slate-500 hover:text-white"
@@ -640,7 +640,7 @@ export default function RookieBigBoard({
         {posFilter && (
           <button
             onClick={() => setPosFilter(null)}
-            className="text-[10px] text-slate-500 hover:text-white transition ml-1"
+            className="text-[12px] text-slate-500 hover:text-white transition ml-1"
           >
             Clear
           </button>
@@ -648,7 +648,7 @@ export default function RookieBigBoard({
       </div>
 
       {/* Legend: the sample dots, and how fresh the scores are */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500 mb-1 px-0.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-slate-500 mb-1 px-0.5">
         <ul aria-label="Sample charted" className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <li>Sample:</li>
           {SAMPLE_TIERS.map((t) => (
@@ -659,7 +659,7 @@ export default function RookieBigBoard({
           ))}
         </ul>
       </div>
-      <p className="text-[10px] text-slate-600 mb-3 px-0.5">
+      <p className="text-[12px] text-slate-600 mb-3 px-0.5">
         {savedAt
           ? `Scores from your last Big Board visit, ${new Date(savedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.`
           : "No saved scores yet."}
@@ -674,7 +674,7 @@ export default function RookieBigBoard({
       )}
 
       {/* Column headers */}
-      <div className={`${grid} px-2 sm:px-3 mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}>
+      <div className={`${grid} px-2 sm:px-3 mb-1 text-[12px] font-semibold uppercase tracking-wide text-slate-500`}>
         {leagueView && viewFormat ? (
           <>
             <span className="text-center" title={`Place in ${viewFormat.name}'s order: OVR re-sorted by your pick values × positional value.`}>#</span>
@@ -730,7 +730,7 @@ export default function RookieBigBoard({
             {unrankedStart && (
               <div className="flex items-center gap-3 my-2 px-1">
                 <div className="flex-1 h-px bg-slate-700/60" />
-                <span className="text-[10px] font-bold tracking-widest text-slate-500 uppercase">Unranked · by Dynasty Score</span>
+                <span className="text-[12px] font-bold tracking-widest text-slate-500 uppercase">Unranked · by Dynasty Score</span>
                 <div className="flex-1 h-px bg-slate-700/60" />
               </div>
             )}
@@ -738,7 +738,7 @@ export default function RookieBigBoard({
               <div className="flex items-center gap-3 my-2 px-1">
                 <div className="flex-1 h-px bg-slate-600/50" />
                 {myTier && (
-                  <span className="text-[10px] font-bold tracking-widest text-slate-500 uppercase">
+                  <span className="text-[12px] font-bold tracking-widest text-slate-500 uppercase">
                     Tier {myTier.tier} <span className="font-semibold tracking-normal normal-case tabular-nums">· {tierRangeLabel(myTier)}</span>
                   </span>
                 )}
@@ -758,11 +758,11 @@ export default function RookieBigBoard({
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span className="font-medium truncate">{p.name}</span>
-                  <span className={`hidden sm:inline text-[10px] px-1.5 py-0.5 rounded-full font-semibold shrink-0 ${badge}`}>
+                  <span className={`hidden sm:inline text-[12px] px-1.5 py-0.5 rounded-full font-semibold shrink-0 ${badge}`}>
                     {p.position}
                   </span>
                 </div>
-                <div className="text-[10px] truncate">
+                <div className="text-[12px] truncate">
                   <span className={`sm:hidden mr-1 px-1 rounded font-semibold ${badge}`}>{p.position}</span>
                   {nfl
                     ? <span className="text-indigo-300">{nfl}</span>
@@ -773,10 +773,10 @@ export default function RookieBigBoard({
               </div>
               {scoreCell(s?.dynasty, dynTitle)}
               {scoreCell(s?.plus, plusTitle, s?.plus_projected ? (s.plus_nc ? "NC" : "P") : null)}
-              <span className="text-right text-[10px] font-mono text-slate-400 tabular-nums" title={FC_TOOLTIP}>
+              <span className="text-right text-[12px] font-mono text-slate-400 tabular-nums" title={FC_TOOLTIP}>
                 {fc > 0 ? fc.toLocaleString() : "—"}
               </span>
-              <span className="hidden sm:block text-right text-[10px] font-mono text-sky-300 tabular-nums" title={projHover}>
+              <span className="hidden sm:block text-right text-[12px] font-mono text-sky-300 tabular-nums" title={projHover}>
                 {projTotal != null ? projTotal.toFixed(0) : "—"}
               </span>
               <span
@@ -784,7 +784,7 @@ export default function RookieBigBoard({
                   ? `Tier ${myTier.tier}: ${scoreName} ${tierRangeLabel(myTier)}`
                   : plus ? "No tier: Dynasty+ shows once his NFL draft round is set on the Scouting Big Board"
                   : "No tier: no Dynasty Score yet"}
-                className={`w-full text-center text-[10px] font-bold rounded px-0.5 py-0.5 border ${
+                className={`w-full text-center text-[12px] font-bold rounded px-0.5 py-0.5 border ${
                   myTier
                     ? "bg-blue-900/40 border-blue-800/60 text-blue-300"
                     : "border-transparent text-slate-600"

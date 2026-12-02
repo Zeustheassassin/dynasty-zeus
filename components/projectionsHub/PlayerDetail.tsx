@@ -88,7 +88,7 @@ export default function PlayerDetail({ player, week, scoring, loadReasons, shado
               ))}
             </tbody>
           </table>
-          <p className="text-[11px] text-slate-500 mt-1">Consensus stat line = RotoWire and ESPN weighted the way the app blends them.</p>
+          <p className="text-[12px] text-slate-500 mt-1">Consensus stat line = RotoWire and ESPN weighted the way the app blends them.</p>
         </div>
       ) : (
         <p className="text-xs text-slate-500">No stat lines saved for him this week.</p>
@@ -103,7 +103,7 @@ export default function PlayerDetail({ player, week, scoring, loadReasons, shado
           {range.dud != null && range.dudLine != null
             ? <>dud (under {range.dudLine.toFixed(1)}) <span className="tabular-nums">{Math.round(range.dud * 100)}%</span></>
             : <span className="text-slate-500">dud not rated (projected under {DUD_MIN_PROJECTION})</span>}
-          <p className="text-[11px] text-slate-500 mt-0.5">
+          <p className="text-[12px] text-slate-500 mt-0.5">
             From 1,000 simulated games in this scoring: 1 game in 5 lands under the bust line and 1 in 5 over the boom line. A spike is 1.5× his projection or more (at least 15 points); a dud is under half of it. Teammates and opponents move together (a shootout lifts both pass games), and who else might sit is drawn too.
           </p>
         </div>
@@ -124,7 +124,7 @@ export default function PlayerDetail({ player, week, scoring, loadReasons, shado
             <ul className="text-xs text-slate-300 space-y-0.5 list-disc pl-4">
               {reasons.reasons.map((r, i) => <li key={i}>{r}</li>)}
             </ul>
-            <p className="text-[11px] text-slate-500 mt-1">From the model&apos;s save of {new Date(reasons.takenAt).toLocaleString()}.</p>
+            <p className="text-[12px] text-slate-500 mt-1">From the model&apos;s save of {new Date(reasons.takenAt).toLocaleString()}.</p>
           </>
         ) : (
           <p className="text-xs text-slate-500">

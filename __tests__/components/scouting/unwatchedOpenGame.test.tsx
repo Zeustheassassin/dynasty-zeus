@@ -100,7 +100,7 @@ async function openUnwatched() {
   seed();
   const { default: ScoutingHub } = await import("@/components/ScoutingHub");
   render(<ScoutingHub />);
-  fireEvent.click(await screen.findByRole("button", { name: /^Unwatched/ }));
+  fireEvent.click(await screen.findByRole("tab", { name: /^Unwatched/ }));
   await screen.findByText("6 games across 3 prospects", {}, { timeout: 5000 });
 }
 

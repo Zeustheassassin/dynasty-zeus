@@ -57,7 +57,7 @@ export default function PlayerCallControl(props: Props) {
   }, [wanted]);
 
   if (api.missing) {
-    return <p className="text-[11px] text-amber-400">Calls need migration 118 (supabase/migrations/118_projection_player_calls.sql in the Supabase SQL editor).</p>;
+    return <p className="text-[12px] text-amber-400">Calls need migration 118 (supabase/migrations/118_projection_player_calls.sql in the Supabase SQL editor).</p>;
   }
   const listed = new Set(teammates.map((t) => t.gsis));
   const all = [...teammates, ...more.filter((t) => t.gsis !== gsis && !listed.has(t.gsis))];
@@ -115,14 +115,14 @@ function CallForm({ player, gsis, week, teammates, api, latestSaveAt }: Props) {
         <span className="font-semibold text-violet-300">Your call, week {week}</span>
         {savedCall ? (
           <>
-            <span className="rounded border border-violet-700 px-1.5 text-[10px] font-semibold text-violet-200">{callBadge(savedCall)}</span>
-            {lastWeek > week && <span className="text-[11px] text-slate-400">through week {lastWeek}</span>}
-            <span className={`text-[11px] ${pending ? "text-amber-400" : "text-emerald-400"}`}>
+            <span className="rounded border border-violet-700 px-1.5 text-[12px] font-semibold text-violet-200">{callBadge(savedCall)}</span>
+            {lastWeek > week && <span className="text-[12px] text-slate-400">through week {lastWeek}</span>}
+            <span className={`text-[12px] ${pending ? "text-amber-400" : "text-emerald-400"}`}>
               {pending ? "waiting for the next save" : "in the latest save"}
             </span>
           </>
         ) : (
-          <span className="text-[11px] text-slate-500">none: the model&apos;s own line</span>
+          <span className="text-[12px] text-slate-500">none: the model&apos;s own line</span>
         )}
       </div>
 
@@ -168,9 +168,9 @@ function CallForm({ player, gsis, week, teammates, api, latestSaveAt }: Props) {
         {row && lastWeek > week && (
           <button onClick={() => onClear(true)} disabled={busy} className="rounded border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:text-white disabled:opacity-50">Clear through week {lastWeek}</button>
         )}
-        {msg && <span className="text-[11px] text-slate-400">{msg}</span>}
+        {msg && <span className="text-[12px] text-slate-400">{msg}</span>}
       </div>
-      <p className="text-[11px] text-slate-500">
+      <p className="text-[12px] text-slate-500">
         Plays / sits count this week only; a role or more / less work can run through a later week. The model&apos;s own line never moves:
         the line with your calls is saved beside it and graded on its own (Accuracy → Model + your calls). A role = his teammate&apos;s share of
         the targets and carries, snaps, routes and alignment at the teammate&apos;s depth, his own catch rate and yards a touch.

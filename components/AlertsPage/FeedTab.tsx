@@ -41,7 +41,7 @@ function FeedTab({ alerts, actionableAlerts, onDismissAlert }: FeedTabProps) {
                 <Badge className="border-white/10 bg-black/20 uppercase tracking-[0.16em]">
                   {alert.category}
                 </Badge>
-                <span className="text-[11px] uppercase tracking-[0.16em] text-slate-300/80">
+                <span className="text-[12px] uppercase tracking-[0.16em] text-slate-300/80">
                   {alert.source}
                 </span>
               </div>

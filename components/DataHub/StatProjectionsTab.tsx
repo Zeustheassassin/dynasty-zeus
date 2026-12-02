@@ -104,7 +104,7 @@ function StatProjectionsTab({
         </button>
       </div>
 
-      <p className="text-[10px] text-slate-600 mb-4">
+      <p className="text-[12px] text-slate-600 mb-4">
         Stat lines are a weighted-average consensus from whichever active sources report real per-category stats (Sleeper, ESPN) — FantasyPros and numberFire only ever report one blended point total, so they don&apos;t contribute a stat line here. Enable ESPN on the Projections tab to populate more rows.
       </p>
 
@@ -116,7 +116,7 @@ function StatProjectionsTab({
         <div className="overflow-x-auto">
           <table className="w-full text-xs border-collapse">
             <thead>
-              <tr className="text-[10px] font-bold uppercase tracking-widest text-slate-600 border-b border-slate-800">
+              <tr className="text-[12px] font-bold uppercase tracking-widest text-slate-600 border-b border-slate-800">
                 <th className="text-left py-2 pr-2">Pos</th>
                 <th className="text-left py-2 pr-2">Player</th>
                 <th className="text-left py-2 pr-2">Team</th>

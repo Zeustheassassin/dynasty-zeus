@@ -1,4 +1,5 @@
 "use client";
+import Tabs from "./ui/Tabs";
 // ============================================================
 // Projections Hub — v0 (stage 6 of the 2026-11-29 prediction-model plan):
 // the model's shadow run next to the consensus and, after the games, the
@@ -165,6 +166,12 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
         </div>
       )}
 
+      <Tabs
+        label="Projections"
+        active={tab}
+        onSelect={(id) => { setTab(id); setPageFor(null); setOpened((s) => (s.has(id) ? s : new Set([...s, id]))); }}
+        tabs={TABS.map(([id, text]) => ({ id, label: text }))}
+      />
       <div className="flex flex-wrap items-center gap-2">
         {WEEK_TABS.includes(tab) && (
           <select value={week ?? ""} onChange={(e) => setWeek(Number(e.target.value))} aria-label="Week"
@@ -179,13 +186,6 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, onOpen
             {leagues.map((l) => <option key={l.league_id} value={l.league_id}>{l.name}</option>)}
           </select>
         )}
-        <div className="flex flex-wrap rounded-lg overflow-hidden border border-slate-700 ml-auto" role="tablist">
-          {TABS.map(([id, text]) => (
-            <button key={id} role="tab" aria-selected={tab === id}
-              onClick={() => { setTab(id); setPageFor(null); setOpened((s) => (s.has(id) ? s : new Set([...s, id]))); }}
-              className={`px-3 py-1 text-sm ${tab === id ? "bg-slate-700 text-white" : "bg-slate-900 text-slate-400 hover:text-white"}`}>{text}</button>
-          ))}
-        </div>
       </div>
 
       {tab === "PLAYERS" && pageFor && (

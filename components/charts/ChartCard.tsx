@@ -112,7 +112,7 @@ interface ChartLegendProps {
  *  is never color-alone). Not used for single-series charts (the title names it). */
 export function ChartLegend({ items }: ChartLegendProps) {
   return (
-    <div className="flex flex-wrap gap-3 mt-2 text-[11px]" style={{ color: CHART_CHROME.textSecondary }}>
+    <div className="flex flex-wrap gap-3 mt-2 text-[12px]" style={{ color: CHART_CHROME.textSecondary }}>
       {items.map(({ label, color }) => (
         <span key={label} className="flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-full inline-block shrink-0" style={{ background: color }} />

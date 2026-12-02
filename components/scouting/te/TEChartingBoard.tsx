@@ -468,7 +468,7 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
         return (
           <div className="flex items-center gap-3">
             {(hasCov || hasBlk) && (
-              <div className="hidden md:flex items-center gap-3 text-[10px] whitespace-nowrap">
+              <div className="hidden md:flex items-center gap-3 text-[12px] whitespace-nowrap">
                 {hasCov && (["man", "press", "zone"] as const).map((k) => {
                   const s = cov![k];
                   return (
@@ -497,7 +497,7 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
                 })}
               </div>
             )}
-            <div className="hidden sm:flex items-center gap-1.5 text-[10px] font-semibold whitespace-nowrap flex-shrink-0">
+            <div className="hidden sm:flex items-center gap-1.5 text-[12px] font-semibold whitespace-nowrap flex-shrink-0">
               <span className={saer == null ? "text-slate-600" : saer >= 0 ? "text-emerald-400" : "text-red-400"}>
                 TE-SAER {saer == null ? "—" : `${saer >= 0 ? "+" : ""}${saer.toFixed(1)}`}
               </span>
@@ -649,7 +649,7 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
                             <tr key={`${r.route}-${sub.key}`} className="hover:bg-slate-800/30 text-xs text-slate-400">
                               <td className="py-1 pr-3 pl-5 whitespace-nowrap">
                                 <span className="text-slate-600 mr-1" aria-hidden="true">↳</span>{sub.label}
-                                {sub.yards && <span className="ml-1 text-[10px] text-slate-600">{sub.yards}</span>}
+                                {sub.yards && <span className="ml-1 text-[12px] text-slate-600">{sub.yards}</span>}
                               </td>
                               <td className="py-1 px-2 text-right">{sub.attempts}</td>
                               <td className="py-1 px-2 text-right">{fmtPct(sub.openPct)}</td>

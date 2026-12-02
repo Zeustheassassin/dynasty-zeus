@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "../../../lib/ConfirmContext";
 import type { Dispatch, SetStateAction } from "react";
 
 type ConsensusMeta = Record<string, {
@@ -40,6 +41,7 @@ export default function ConsensusCompiler({
   clearYear,
   setYearLocked,
 }: ConsensusCompilerProps) {
+  const confirm = useConfirm();
   const hasMeta          = !!consensusMeta[selectedHistoryYear];
   const meta             = consensusMeta[selectedHistoryYear];
   // Calendar-year range (NOT NFL season-year): historical drafts are filed by the
@@ -134,7 +136,7 @@ export default function ConsensusCompiler({
                   {locked && <span aria-hidden="true">🔒</span>}
                   {yr}
                   {yrMeta && !locked && (
-                    <span className="text-[9px] text-emerald-400 font-semibold">✓{yrMeta.draftCount}d</span>
+                    <span className="text-[12px] text-emerald-400 font-semibold">✓{yrMeta.draftCount}d</span>
                   )}
                 </button>
               );
@@ -175,18 +177,18 @@ export default function ConsensusCompiler({
                     <span
                       key={yr}
                       title={`${yr} is locked \u2014 unlock it before deleting.`}
-                      className="text-[10px] px-2 py-0.5 rounded border border-amber-900/60 bg-amber-950/20 text-amber-700/80 cursor-not-allowed"
+                      className="text-[12px] px-2 py-0.5 rounded border border-amber-900/60 bg-amber-950/20 text-amber-700/80 cursor-not-allowed"
                     >
                       🔒 {yr}
                     </span>
                   ) : (
                     <button
                       key={yr}
-                      onClick={() => {
-                        if (!window.confirm(`Delete all compiled ${yr} consensus data? This cannot be undone.`)) return;
+                      onClick={async () => {
+                        if (!(await confirm({ title: `Delete all compiled ${yr} consensus data?`, body: "This cannot be undone.", confirmLabel: "Delete", danger: true }))) return;
                         clearYear(yr);
                       }}
-                      className="text-[10px] px-2 py-0.5 rounded border border-red-900/60 bg-red-950/30 text-red-400 hover:bg-red-900/50 transition"
+                      className="text-[12px] px-2 py-0.5 rounded border border-red-900/60 bg-red-950/30 text-red-400 hover:bg-red-900/50 transition"
                     >
                       Delete {yr}
                     </button>
@@ -207,7 +209,7 @@ export default function ConsensusCompiler({
               style={{ width: `${compileProgress}%` }}
             />
           </div>
-          <div className="text-[11px] text-slate-400 truncate">{compileLog}</div>
+          <div className="text-[12px] text-slate-400 truncate">{compileLog}</div>
         </div>
       )}
     </div>
