@@ -24,6 +24,8 @@ interface AppProvidersProps {
    *  same reason as previewTradeSimulation below — read-only spy mode never mounts the
    *  Draft Hub, the only consumer, and has no un-adjusted value map of its own. */
   rawFcValues?: Record<string, number>;
+  /** Raw FantasyCalc redraft values (no league scoring): the all-leagues trade board. Optional, as rawFcValues. */
+  rawRedraftValues?: Record<string, number>;
   leagueAdjustedRedraftValues: Record<string, number>;
   pickFcValues: Record<string, number>;
   /** FantasyCalc's pick values and the user's own (Draft Hub → Pick Values). Optional for the
@@ -59,6 +61,7 @@ interface AppProvidersProps {
 const NO_OVERRIDES: Record<string, number> = {};
 const NO_LANES: DirectionLaneChoices = {};
 const noop = () => {};
+const NO_VALUES: Record<string, number> = {};
 
 export function AppProviders({
   supabaseUser,
@@ -68,6 +71,7 @@ export function AppProviders({
   users,
   leagueAdjustedFcValues,
   rawFcValues = {},
+  rawRedraftValues = NO_VALUES,
   leagueAdjustedRedraftValues,
   pickFcValues,
   marketPickFcValues = pickFcValues,
@@ -92,6 +96,7 @@ export function AppProviders({
     <ValuesProvider
       leagueAdjustedFcValues={leagueAdjustedFcValues}
       rawFcValues={rawFcValues}
+      rawRedraftValues={rawRedraftValues}
       leagueAdjustedRedraftValues={leagueAdjustedRedraftValues}
       pickFcValues={pickFcValues}
       marketPickFcValues={marketPickFcValues}

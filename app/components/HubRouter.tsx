@@ -117,6 +117,8 @@ interface HubRouterProps {
   refreshingRosterOverview: boolean;
   onNavigateToAttempts: (leagueId: string) => void;
   onNavigateToLeague: (leagueId: string) => void;
+  /** Make another league the selected one without leaving the screen (the Finder's All leagues board). */
+  onSwitchLeague: (leagueId: string) => void;
   onOpenRosterOverview: () => void;
   onOpenCrossLeaguePlayers: () => void;
   onOpenInjuryReport: () => void;
@@ -352,7 +354,7 @@ export function HubRouter({
   dismissDashboardAlert, leagueTransactions, loadingTransactions, refreshTransactions,
   injuryReportPlayers, refreshInjuryReport, refreshingInjuryReport, allTradeAttempts, allLeagueData,
   loadLeagueOverview, loadingLeagueOverview, refreshRosterOverview, refreshingRosterOverview,
-  onNavigateToAttempts, onNavigateToLeague,
+  onNavigateToAttempts, onNavigateToLeague, onSwitchLeague,
   onOpenRosterOverview, onOpenCrossLeaguePlayers, onOpenInjuryReport, onOpenAllTrades, onOpenValueTrends,
   showAllOpenTrades, setShowAllOpenTrades, alertsFeedTab, setAlertsFeedTab,
   todoItems, todoDone, markTodoDone, undoTodoDone, todoView, setTodoView, todoFocusPlayerId, todoPlayerIds,
@@ -767,6 +769,9 @@ export function HubRouter({
     leagueOverviewData={leagueOverviewData}
     allTradeAttempts={allTradeAttempts}
     leagueMgmtData={leagueMgmtData}
+    committedSimsByLeague={committedSimsByLeague}
+    leagueSimCache={leagueSimCache}
+    onSwitchLeague={onSwitchLeague}
   />
   </ErrorBoundary>
 )}

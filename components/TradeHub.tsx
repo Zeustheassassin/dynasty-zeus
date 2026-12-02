@@ -5,7 +5,7 @@ import type {
   SleeperLeague, SleeperUser,
   AugmentedPick,
   FcTrendEntry, LeagueOverviewEntry,
-  LeagueExpiringBlocks, LeagueMgmtData,
+  LeagueExpiringBlocks, LeagueMgmtData, CommittedSimsByLeague, CachedSimRow,
 } from "../lib/types";
 import type { AnnotatedTrade } from "../hooks/useUserTrades";
 import type { PlayerStances, Stance } from "../lib/helpers/generator/stances";
@@ -23,11 +23,17 @@ import { useAuth } from "../lib/AuthContext";
 import { useOwnerAsks } from "../hooks/useOwnerBook";
 import { OwnersTab } from "./tradeHub/OwnersTab";
 import { useAcceptance } from "../hooks/useAcceptance";
+import { useAllLeagueBoards, type PlayerSearch } from "../hooks/useAllLeagueBoards";
+import { offerAttempt, type AllLeagueOffer } from "../lib/helpers/generator/allLeagues";
+import AllLeaguesBoard from "./tradeHub/AllLeaguesBoard";
+import FinderReportCardPanel from "./tradeHub/FinderReportCardPanel";
 import type { MainTab } from "../lib/hubs";
 
 // Stable empty defaults (spy views and tests don't pass the Owners tab's inputs).
 const NO_OVERVIEW: Record<string, LeagueOverviewEntry> = {};
 const NO_ATTEMPTS: TradeAttempt[] = [];
+const NO_SIMS: CommittedSimsByLeague = {};
+const NO_SIM_CACHE: Record<string, Record<number, CachedSimRow>> = {};
 
 // ── Props ──────────────────────────────────────────────────────────────────
 interface TradeHubProps {
@@ -75,6 +81,11 @@ interface TradeHubProps {
   allTradeAttempts?: TradeAttempt[];
   /** The Management Hub's rows (dues, paid years, the rule on dues for traded picks). Absent: no dues are read. */
   leagueMgmtData?: LeagueMgmtData;
+  /** Every league's saved odds (the Finder's All leagues board reads each league's Direction from them). */
+  committedSimsByLeague?: CommittedSimsByLeague;
+  leagueSimCache?: Record<string, Record<number, CachedSimRow>>;
+  /** Make another league the selected one without leaving the Trade Hub. */
+  onSwitchLeague?: (leagueId: string) => void;
 }
 
 function TradeHub({
@@ -94,6 +105,7 @@ function TradeHub({
   nflState,
   fcTrendData,
   leagueOverviewData, allTradeAttempts, leagueMgmtData,
+  leagues, committedSimsByLeague, leagueSimCache, onSwitchLeague,
 }: TradeHubProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
@@ -187,6 +199,44 @@ function TradeHub({
     setTradeHubSection("CALCULATOR");
   }, [setTradeHubSection]);
   const clearCounterNote = useCallback(() => setCalcCounterNote(null), []);
+
+  // The Finder in this league, or every league's board in one list (stage 28). The all-leagues run lives here so a
+  // build under way carries on while the user looks at another Trade Hub tab; it starts when the view first opens.
+  const [finderScope, setFinderScope] = useState<"LEAGUE" | "ALL">("LEAGUE");
+  const [allOpened, setAllOpened] = useState(false);
+  const [allSearch, setAllSearch] = useState<PlayerSearch | null>(null);
+  const allLeagues = useAllLeagueBoards({
+    enabled: allOpened,
+    leagues,
+    leagueOverviewData: leagueOverviewData ?? NO_OVERVIEW,
+    userId: user?.user_id ?? null,
+    committedSimsByLeague: committedSimsByLeague ?? NO_SIMS,
+    leagueSimCache: leagueSimCache ?? NO_SIM_CACHE,
+    attempts: finderAttempts,
+    discards: discardedTrades,
+    stances: playerStances,
+    ignoredOwnerIds,
+    mgmt: leagueMgmtData,
+    nflState,
+    fcTrendData,
+    deals: acceptance.dealsIn,
+    search: allSearch,
+  });
+  const showScope = (scope: "LEAGUE" | "ALL") => {
+    setFinderScope(scope);
+    if (scope === "ALL") setAllOpened(true);
+  };
+  const openLeague = useCallback((id: string, focus?: AllLeagueOffer) => {
+    if (id !== leagueId) onSwitchLeague?.(id);
+    setFinderPinnedPlayerId(null);
+    setFinderTargetOppRosterId(focus ? focus.partnerRosterId : null);
+    const firstPlayer = focus?.get.find((p) => p.kind === "player");
+    setFinderTargetPlayerId(firstPlayer && firstPlayer.kind === "player" ? firstPlayer.id : null);
+    setFinderScope("LEAGUE");
+    setTradeHubSection("FINDER");
+  }, [leagueId, onSwitchLeague, setTradeHubSection]);
+  const sendFromAll = useCallback((o: AllLeagueOffer) => markAttempted(offerAttempt(o)), [markAttempted]);
+  const discardFromAll = useCallback((o: AllLeagueOffer) => discardFinderTrade(o.leagueId, o.key), [discardFinderTrade]);
 
   return (
     <>
@@ -318,8 +368,37 @@ function TradeHub({
           />
         )}
 
-        {/* ── Trade Finder ── */}
+        {/* ── Trade Finder: this league, or every league ── */}
         {tradeHubSection === "FINDER" && (
+          <div role="group" aria-label="Which leagues" className="mb-3 flex justify-center">
+            <div className="inline-flex rounded-full border border-slate-700 bg-slate-900/60 p-0.5 text-[11px] font-semibold">
+              {(["LEAGUE", "ALL"] as const).map((scope) => (
+                <button
+                  key={scope}
+                  onClick={() => showScope(scope)}
+                  aria-pressed={finderScope === scope}
+                  className={`rounded-full px-3 py-1 transition ${finderScope === scope ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"}`}
+                >
+                  {scope === "LEAGUE" ? (selectedLeague?.name ?? "This league") : "All leagues"}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {tradeHubSection === "FINDER" && finderScope === "ALL" && (
+          <AllLeaguesBoard
+            state={allLeagues}
+            search={allSearch}
+            setSearch={setAllSearch}
+            leagueOverviewData={leagueOverviewData ?? NO_OVERVIEW}
+            userId={user?.user_id ?? null}
+            onSent={sendFromAll}
+            onDiscard={discardFromAll}
+            onOpen={(o) => openLeague(o.leagueId, o)}
+            onOpenLeague={(id) => openLeague(id)}
+          />
+        )}
+        {tradeHubSection === "FINDER" && finderScope === "LEAGUE" && (
           <TradeFinder
             finderPinnedPlayerId={finderPinnedPlayerId}
             setFinderPinnedPlayerId={setFinderPinnedPlayerId}
@@ -366,6 +445,7 @@ function TradeHub({
         )}
 
         {/* ── Attempted Trades ── */}
+        {tradeHubSection === "ATTEMPTS" && <FinderReportCardPanel attempts={allTradeAttempts && allTradeAttempts.length > 0 ? allTradeAttempts : tradeAttempts} />}
         {tradeHubSection === "ATTEMPTS" && (
           <TradeAttempts
             tradeAttempts={tradeAttempts}

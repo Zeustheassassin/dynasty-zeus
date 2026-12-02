@@ -245,7 +245,8 @@ export function leagueGrade(tradesPerTeamYear: number | null): ActivityGrade | n
   if (tradesPerTeamYear >= g.leagueA) return "A";
   if (tradesPerTeamYear >= g.leagueB) return "B";
   if (tradesPerTeamYear >= g.leagueC) return "C";
-  return tradesPerTeamYear > 0 ? "D" : "F";
+  // The user's cutlines (2026-12-02): A 10+ trades a team a year, B 7.5, C 5, D 2.5, F under.
+  return tradesPerTeamYear >= (g.leagueD ?? 0) && tradesPerTeamYear > 0 ? "D" : "F";
 }
 
 const median = (xs: number[]): number | null => {

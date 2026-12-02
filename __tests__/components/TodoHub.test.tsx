@@ -20,6 +20,8 @@ const jumps = vi.hoisted(() => ({
   state: { data: null, loading: false, error: null } as { data: ModelJumpsData | null; loading: boolean; error: string | null },
 }));
 vi.mock("@/hooks/useModelJumps", () => ({ useModelJumps: () => jumps.state }));
+// The sell-window items read each league's Direction (stage 28): no leagues read here, so none show.
+vi.mock("@/hooks/useLeagueDirections", () => ({ useMyLeagueDirections: () => ({ byLeague: {}, ready: true }) }));
 
 // This project doesn't set `test.globals: true`, so testing-library's auto-cleanup never registers.
 afterEach(cleanup);

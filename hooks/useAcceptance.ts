@@ -59,6 +59,9 @@ export interface UseAcceptance {
   /** The two things the model knows of an owner in the league on screen: what `read` uses, and what the trade board
    *  is handed (lib/helpers/generator/tradeBoard.ts `owner`), so a card's chance and its saved prediction agree. */
   owner: (partnerRosterId: number) => OwnerFacts;
+  /** Completed trades between the user and an owner, every league the two share, read for any league (the Finder's
+   *  All leagues board). Null while the league trades are still being read. */
+  dealsIn: (leagueId: string, rosterId: number) => number | null;
   /** The chance the owner of `partnerRosterId` says yes to an offer of the user's (null with nothing on a side). */
   read: (partnerRosterId: number | null | undefined, offer: OfferShape) => AcceptanceResult | null;
   /** The offer with the model's chance attached, when it is one the user is sending now. */
@@ -88,6 +91,11 @@ export function useAcceptance(leagueOverviewData: Record<string, LeagueOverviewE
     return { deals: team?.deals.anywhere ?? 0, capableQbs, dealsKnown: !!team };
   }, [leagueId, rosters, players, leagueAdjustedFcValues, qbCut, book]);
 
+  const dealsIn = useCallback<UseAcceptance["dealsIn"]>((lid, rosterId) => {
+    const team = book?.team(lid, Number(rosterId)) ?? null;
+    return book ? team?.deals.anywhere ?? 0 : null;
+  }, [book]);
+
   const read = useCallback<UseAcceptance["read"]>((partnerRosterId, offer) => {
     if (partnerRosterId == null || !leagueId) return null;
     const giving = offer.give_players.length + offer.give_picks.length, asking = offer.receive_players.length + offer.receive_picks.length;
@@ -105,5 +113,5 @@ export function useAcceptance(leagueOverviewData: Record<string, LeagueOverviewE
     return { ...attempt, prediction: result.dealsKnown ? prediction : { ...prediction, deals: -1 } };
   }, [leagueId, read]);
 
-  return { owner, read, withPrediction };
+  return { owner, dealsIn, read, withPrediction };
 }

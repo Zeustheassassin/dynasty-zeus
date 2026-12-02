@@ -4,6 +4,7 @@ import type { CachedSimRow, CommittedSimsByLeague, LeagueOverviewEntry, SleeperL
 import type { TodoView } from "../app/hooks/useHubRouting";
 import type { TodoDoneMark } from "../app/hooks/useTodoDone";
 import {
+  compareActionItems,
   groupActionsByLeague,
   groupActionsByPlayer,
   splitActionsByState,
@@ -22,6 +23,9 @@ import EmptyState from "./ui/EmptyState";
 import PlayoffOddsBadge from "./ui/PlayoffOddsBadge";
 import SleeperLink from "./TodoHub/SleeperLink";
 import WaiverWatchTab from "./TodoHub/WaiverWatchTab";
+import { useMyLeagueDirections } from "../hooks/useLeagueDirections";
+import { useValues } from "../lib/ValuesContext";
+import { sellWindowActions } from "../lib/helpers/priceTiming/windowNotices";
 
 // ============================================================
 // To-Do hub: every move the user's leagues need made in Sleeper, in one list
@@ -78,6 +82,7 @@ const KIND_TAG: Record<ActionKind, { label: string; cls: string }> = {
   irStale: { label: "IR", cls: STATUS_CLASSES.critical },
   irEligible: { label: "IR", cls: STATUS_CLASSES.serious },
   pickup: { label: "Pickup", cls: STATUS_CLASSES.good },
+  sellWindow: { label: "Sell window", cls: STATUS_CLASSES.warning },
 };
 
 const DAY_LETTER = { Wed: "W", Thu: "T", Fri: "F", Sat: "S" } as const;
@@ -192,8 +197,34 @@ function TodoHub({
   }, []);
   const [showDone, setShowDone] = useState(false);
 
+  // Price windows (Finder rework stage 28): a player of the user's in a sell window, where his team isn't pushing.
+  // Built here, where each league's Direction can be read; not part of the stepping bar's leagues needing attention.
+  const myRosterIdByLeague = useMemo(() => {
+    const map: Record<string, number> = {};
+    if (!user) return map;
+    for (const [leagueId, entry] of Object.entries(leagueOverviewData)) {
+      const mine = entry.rosters?.find((r) => r.owner_id === user.user_id || (r.co_owners ?? []).includes(user.user_id));
+      if (mine) map[leagueId] = Number(mine.roster_id);
+    }
+    return map;
+  }, [user, leagueOverviewData]);
+  const { byLeague: directions } = useMyLeagueDirections({ leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache });
+  const { rawFcValues } = useValues();
+  // Read once a day is plenty: a window moves in half-month steps.
+  const windowDay = Math.floor(now / 86_400_000);
+  const allItems = useMemo(() => {
+    if (!user) return items;
+    const lanes: Record<string, string> = {};
+    for (const [leagueId, d] of Object.entries(directions)) lanes[leagueId] = d.lane;
+    const windows = sellWindowActions({
+      leagues, leagueOverviewData, userId: user.user_id, players, lanes,
+      value: (id) => rawFcValues[id] ?? players[id]?.value ?? 0, at: windowDay * 86_400_000,
+    });
+    return windows.length ? [...items, ...windows].sort(compareActionItems) : items;
+  }, [user, items, directions, leagues, leagueOverviewData, players, rawFcValues, windowDay]);
+
   // Same split the League Hub's stepping bar orders its leagues by (getAttentionLeagues).
-  const { visible, hidden } = useMemo(() => splitActionsByState(items, done, now), [items, done, now]);
+  const { visible, hidden } = useMemo(() => splitActionsByState(allItems, done, now), [allItems, done, now]);
 
   const stateByKey = useMemo(() => new Map(visible.map((v) => [v.item.key, v])), [visible]);
   const leagueGroups = useMemo(

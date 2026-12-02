@@ -691,10 +691,11 @@ const gradeCuts: Record<string, number> = {};
   gradeCuts.ownerA = Number(quantile(paces, 0.9).toFixed(1));
   gradeCuts.ownerB = Number(quantile(paces, 0.75).toFixed(1));
   gradeCuts.ownerC = Number(quantile(paces, 0.6).toFixed(1));
-  gradeCuts.leagueA = Number(quantile(leaguePaces, 0.8).toFixed(2));
-  gradeCuts.leagueB = Number(quantile(leaguePaces, 0.55).toFixed(2));
-  gradeCuts.leagueC = Number(quantile(leaguePaces, 0.3).toFixed(2));
-  gradeCuts.leagueD = Number(quantile(leaguePaces, 0.1).toFixed(2));
+  // Leagues: the user's cutlines (2026-12-02: the fitted ones gave 21 of his 36 leagues an A), not fitted.
+  gradeCuts.leagueA = 10;
+  gradeCuts.leagueB = 7.5;
+  gradeCuts.leagueC = 5;
+  gradeCuts.leagueD = 2.5;
   say(`Cuts: owners A ${gradeCuts.ownerA}+, B ${gradeCuts.ownerB}+, C ${gradeCuts.ownerC}+, D above 0, F none; leagues A ${gradeCuts.leagueA}+, B ${gradeCuts.leagueB}+, C ${gradeCuts.leagueC}+, D ${gradeCuts.leagueD}+, F below.`, "");
 }
 

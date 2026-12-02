@@ -18,6 +18,9 @@ interface ValuesContextValue {
    * picks across every league at once. Empty in read-only spy mode.
    */
   rawFcValues: Record<string, number>;
+  /** Raw FantasyCalc redraft values, no league's scoring applied (the all-leagues board puts each league's on its own
+   *  scoring). Empty until the redraft values load, and in read-only spy mode. */
+  rawRedraftValues: Record<string, number>;
   leagueAdjustedRedraftValues: Record<string, number>;
   /** Pick values every consumer should use: FantasyCalc with the user's own values laid over it. */
   pickFcValues: Record<string, number>;
@@ -52,6 +55,7 @@ interface ValuesContextValue {
 const ValuesContext = createContext<ValuesContextValue>({
   leagueAdjustedFcValues: {},
   rawFcValues: {},
+  rawRedraftValues: {},
   leagueAdjustedRedraftValues: {},
   pickFcValues: {},
   marketPickFcValues: {},
@@ -72,6 +76,7 @@ export function ValuesProvider({
   children,
   leagueAdjustedFcValues,
   rawFcValues,
+  rawRedraftValues,
   leagueAdjustedRedraftValues,
   pickFcValues,
   marketPickFcValues,
@@ -94,6 +99,7 @@ export function ValuesProvider({
     () => ({
       leagueAdjustedFcValues,
       rawFcValues,
+      rawRedraftValues,
       leagueAdjustedRedraftValues,
       pickFcValues,
       marketPickFcValues,
@@ -112,6 +118,7 @@ export function ValuesProvider({
     [
       leagueAdjustedFcValues,
       rawFcValues,
+      rawRedraftValues,
       leagueAdjustedRedraftValues,
       pickFcValues,
       marketPickFcValues,

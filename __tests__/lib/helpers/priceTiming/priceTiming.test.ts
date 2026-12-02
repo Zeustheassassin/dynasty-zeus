@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assetTiming, KNOTS, NO_TIMING, partOfMonth, phaseIndex, pickClassIn, pickGroupOf, pickTiming, pickWindowCalendar,
-  playerGroupOf, playerTiming, PRICE_TIMING, stepOf, tierIndex, timingValue, yearDay, YEAR_DAYS,
+  playerGroupOf, playerTiming, PRICE_TIMING, stepOf, tierIndex, timingValue, usualPace, yearDay, YEAR_DAYS,
   type PickGroup, type PriceTimingModel,
 } from "../../../../lib/helpers/priceTiming/priceTiming";
 
@@ -383,5 +383,33 @@ describe("the shipped model", () => {
       const b = pickTiming({ season: 2027, round: 1 }, on(2026, 1, 1) + (d + 1) * DAY, m).raw;
       expect(Math.abs(a - b)).toBeLessThan(0.02);
     }
+  });
+});
+
+describe("a window has to beat the pick's own pace (stage 28)", () => {
+  // Next year's 3rds rising about 60% a year, the same every half-month: no time is better than another to buy.
+  const steady = Math.log(1.6) / 24;
+
+  it("gives no window to a kind of pick that rises all year, and still counts the move", () => {
+    const m = model();
+    m.picks.next.r3 = new Array(24).fill(steady);
+    expect(usualPace("next", "r3", m)).toBeCloseTo((24 * steady) / YEAR_DAYS, 9);
+    for (const [mo, d] of [[1, 10], [3, 1], [8, 1], [11, 20]] as const) {
+      const read = pickTiming({ season: 2027, round: 3 }, on(2026, mo, d), m);
+      expect(read.window).toBeNull();
+      expect(read.raw).toBeGreaterThan(0.04);
+      expect(read.change).toBeCloseTo(m.shrink * read.raw, 9);
+    }
+    expect(pickWindowCalendar(on(2026, 1, 1), YEAR_DAYS, m).filter((r) => r.label.includes("3rds"))).toEqual([]);
+  });
+
+  it("keeps a seasonal rise on top of the pace, and says what a usual stretch brings", () => {
+    const m = model();
+    m.picks.next.r1 = new Array(24).fill(steady / 4).map((x, k) => (k >= 15 && k <= 17 ? x + 0.05 : x));
+    m.picks.next.r1top = m.picks.next.r1.slice();
+    const read = pickTiming({ season: 2027, round: 1 }, on(2026, 8, 1), m);
+    expect(read.window).toBe("buy");
+    expect(read.text).toMatch(/in a usual stretch that long\)$/);
+    expect(pickTiming({ season: 2027, round: 1 }, on(2026, 1, 15), m).window).toBeNull();
   });
 });

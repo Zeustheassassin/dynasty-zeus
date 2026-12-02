@@ -47,6 +47,8 @@ describe("seasonStart / grades", () => {
     expect(ownerGrade(null)).toBeNull();
     expect(leagueGrade(g.leagueA + 0.1)).toBe("A");
     expect(leagueGrade(0)).toBe("F");
+    // The user's league cutlines (2026-12-02).
+    expect([12, 10, 9.99, 7.5, 7.49, 5, 4.99, 2.5, 2.49].map(leagueGrade)).toEqual(["A", "A", "B", "B", "C", "C", "D", "D", "F"]);
   });
 });
 

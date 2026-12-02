@@ -194,27 +194,70 @@ function agreed(model: PriceTimingModel, count: SeasonCount | null): boolean {
   return count.same >= Math.ceil((model.window.agree ?? 0) * count.of - 1e-9);
 }
 
+/** A point of the look-ahead: the measured log move to that day, what the kind of pick usually moves over as many
+ *  days (its yearly pace), and the day. */
+interface LookPoint { cum: number; usual: number; day: number }
+
+/**
+ * How far a window's move has to beat what the same days usually bring for that kind of pick (its yearly pace spread
+ * evenly). Later-round picks rise about 8% every two months all year: with no margin they read as a buy window more
+ * than half the year, which says nothing about when to buy. 5% keeps the late-summer rise in 1sts and 2nds (6 of 6
+ * seasons) and leaves 3rds / 4ths one stretch a year (stage 28, at the user's word).
+ */
+export const WINDOW_OVER_PACE = 0.05;
+
 function finish(
-  model: PriceTimingModel, at: number, cum60: number, best: { cum: number; day: number } | null, worst: { cum: number; day: number } | null, subject: string,
+  model: PriceTimingModel, at: number, cum60: number, points: readonly LookPoint[], subject: string,
   /** How the seasons on file went by a day of the look-ahead (null: one season's fit). */
   countAt: (day: number, up: boolean) => SeasonCount | null = () => null,
 ): TimingRead {
   const raw = Math.exp(cum60) - 1;
+  // A window is the biggest move in the look-ahead that clears the bar and beats the pick's own pace by
+  // WINDOW_OVER_PACE: a kind of pick that rises all year has no time that is better than another to buy it.
+  let best: LookPoint | null = null, worst: LookPoint | null = null;
+  for (const p of points) {
+    if (Math.exp(p.cum - p.usual) - 1 >= WINDOW_OVER_PACE && (!best || p.cum > best.cum)) best = p;
+    if (Math.exp(p.cum - p.usual) - 1 <= -WINDOW_OVER_PACE && (!worst || p.cum < worst.cum)) worst = p;
+  }
   const up = best && Math.exp(best.cum) - 1 >= model.window.rise && agreed(model, countAt(best.day, true)) ? best : null;
   const down = worst && Math.exp(worst.cum) - 1 <= -model.window.fall && agreed(model, countAt(worst.day, false)) ? worst : null;
   const hit = up && down ? (Math.abs(up.cum) >= Math.abs(down.cum) ? up : down) : up ?? down;
   if (!hit) return { change: Math.abs(raw) < (model.minMove ?? 0) ? 0 : model.shrink * raw, raw, window: null, peak: null, text: null };
   const move = Math.exp(hit.cum) - 1;
+  const usual = Math.exp(hit.usual) - 1;
   const window: TimingWindow = move > 0 ? "buy" : "sell";
   const when = at + hit.day * DAY;
   const count = countAt(hit.day, move > 0);
+  const pace = Math.abs(usual) >= 0.01 ? ` (${usual > 0 ? "+" : "−"}${pctText(usual)} in a usual stretch that long)` : "";
   return {
     change: model.shrink * raw, raw, window, peak: { change: move, at: when },
     text: count && count.of > 1
-      ? `In ${count.same} of ${count.of} seasons (${count.from}–${count.to}), ${subject} ${move > 0 ? "rose" : "fell"} against the market from here, ${pctText(move)} on average by ${partOfMonth(when)}`
-      : `${count ? `In ${count.from}` : seasonsText(model)}, ${subject} ${move > 0 ? "rose" : "fell"} ${pctText(move)} against the market from here by ${partOfMonth(when)}`,
+      ? `In ${count.same} of ${count.of} seasons (${count.from}–${count.to}), ${subject} ${move > 0 ? "rose" : "fell"} against the market from here, ${pctText(move)} on average by ${partOfMonth(when)}${pace}`
+      : `${count ? `In ${count.from}` : seasonsText(model)}, ${subject} ${move > 0 ? "rose" : "fell"} ${pctText(move)} against the market from here by ${partOfMonth(when)}${pace}`,
     ...(count && count.of > 1 ? { seasons: count } : {}),
   };
+}
+
+const paceCache = new WeakMap<PriceTimingModel, Map<string, number>>();
+/**
+ * A kind of pick's usual log move per day: its whole year's path (this year's class up to its draft) spread evenly.
+ * What a window has to beat.
+ */
+export function usualPace(cls: PickClass, group: PickGroup, model: PriceTimingModel = PRICE_TIMING): number {
+  let cache = paceCache.get(model);
+  if (!cache) { cache = new Map(); paceCache.set(model, cache); }
+  const key = `${cls}|${group}`;
+  const hit = cache.get(key);
+  if (hit != null) return hit;
+  let total = 0, days = 0;
+  (model.picks[cls][group] ?? []).forEach((step, k) => {
+    if (cls === "this" && KNOTS[k] >= model.draftDay) return;
+    total += step;
+    days += (KNOTS[k + 1] ?? YEAR_DAYS) - KNOTS[k];
+  });
+  const out = days > 0 ? total / days : 0;
+  cache.set(key, out);
+  return out;
 }
 
 /** A pick's price path from a day on: which way it moved over the next two months in the saved seasons. */
@@ -222,8 +265,8 @@ export function pickTiming(pick: TimingPick, at: number, model: PriceTimingModel
   const start = yearDay(at);
   const first = pickClassIn(pick.season, start.year);
   if (!first || pick.round < 1 || (first === "this" && start.day >= model.draftDay)) return NO_TIMING;
-  let cum = 0, cum60 = 0;
-  let best: { cum: number; day: number } | null = null, worst: { cum: number; day: number } | null = null;
+  let cum = 0, cum60 = 0, usual = 0;
+  const points: LookPoint[] = [];
   // Each season's own path over the same days: a season that started the window in year Y reads year Y + 1's steps
   // once the window crosses January 1. A season with a step missing drops out from that day on.
   const bySeason = model.pickSeasons;
@@ -238,6 +281,7 @@ export function pickTiming(pick: TimingPick, at: number, model: PriceTimingModel
     const step = stepOf(then.day);
     const group = pickGroupOf(pick, cls);
     cum += (model.picks[cls][group]?.[step.index] ?? 0) / step.length;
+    usual += usualPace(cls, group, model);
     for (let j = 0; j < keys.length; j++) {
       const own = alive[j] ? bySeason![String(keys[j] + (then.year - start.year))]?.[cls]?.[group]?.[step.index] : null;
       if (own == null) alive[j] = false;
@@ -247,8 +291,7 @@ export function pickTiming(pick: TimingPick, at: number, model: PriceTimingModel
     // A pick drafted inside the window is read up to its draft.
     if (i < model.horizon) cum60 = cum;
     if (i + 1 >= model.window.lookMin) {
-      if (!best || cum > best.cum) best = { cum, day: i + 1 };
-      if (!worst || cum < worst.cum) worst = { cum, day: i + 1 };
+      points.push({ cum, usual, day: i + 1 });
     }
   }
   const countAt = (day: number, up: boolean): SeasonCount | null => {
@@ -264,7 +307,7 @@ export function pickTiming(pick: TimingPick, at: number, model: PriceTimingModel
     }
     return { same, of, from, to };
   };
-  return finish(model, at, cum60, best, worst, PICK_WORDS[first][pickGroupOf(pick, first)], countAt);
+  return finish(model, at, cum60, points, PICK_WORDS[first][pickGroupOf(pick, first)], countAt);
 }
 
 export interface TimingPlayer {

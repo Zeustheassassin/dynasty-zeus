@@ -9,7 +9,7 @@
 // ============================================================
 import { useMemo } from "react";
 import {
-  assetTiming, partOfMonth, pickWindowCalendar, PRICE_TIMING, type PriceTimingModel, type TimingRead, type TimingWindow, type WindowRun,
+  assetTiming, partOfMonth, pickWindowCalendar, PRICE_TIMING, WINDOW_OVER_PACE, type PriceTimingModel, type TimingRead, type TimingWindow, type WindowRun,
 } from "../../lib/helpers/priceTiming/priceTiming";
 import type { EngineAsset, ValueEngine } from "../../lib/helpers/valueEngine/engine";
 
@@ -118,6 +118,7 @@ export default function PriceWindows({ at, engine, myPlayerIds, teams, model = P
       <p className="mt-2 text-[11px] text-slate-500">
         When a kind of pick has been cheap or dear against the rest of the market, from daily prices in {early ? seasons.join(", ") : `${seasons[0]}–${seasons[seasons.length - 1]}`}:
         a buy window where the price went on to rise {percent(model.window.rise)} or more within about two months{early ? "" : " on average"}, a sell window where it fell {percent(model.window.fall)} or more{early ? "." : ", and only where it went that way in at least two of every three seasons."}
+        {` A pick’s window also has to beat what that kind of pick usually does over the same days by ${percent(WINDOW_OVER_PACE)}: later-round picks rise against the market most of the year, which is no reason to buy them now.`}
         {early
           ? ` One season of prices, so the board counts these moves at ${percent(model.shrink)}.`
           : ` The board counts a pick’s move at ${percent(model.shrink)} and a player’s at ${percent(playerShare)}: the share of an average move that came back in a season left out of the fit.`}

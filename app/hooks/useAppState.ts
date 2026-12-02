@@ -82,6 +82,7 @@ import { nextSeasonSummary, rookieStrength } from "../../lib/projections/outlook
 import { hubSeason } from "../../lib/projections/hubRows";
 import { useModelJumps } from "../../hooks/useModelJumps";
 import { baseWeeksLabel } from "../../lib/projections/modelJumps";
+import { priceWindowAlerts } from "../../lib/helpers/priceTiming/windowNotices";
 import { expectedProjectionFpts } from "../../lib/projections/lineupChance";
 import { getMyPlayoffOddsByLeague, type GamedayModelInputs } from "../../lib/helpers/gameday";
 import { useActivityState } from "./useActivityState";
@@ -1094,6 +1095,12 @@ useEffect(() => {
   }
   // leagueOverviewLoaded guards against duplicate calls; leagues.length triggers when leagues first load
 }, [mainTab, leagueHubTab, leagueOverviewLoaded, leagues.length, loadLeagueOverview, loadNflState, loadRedraftValues]);
+
+// The Trade Hub's value engine reads the market's redraft prices (the selected league's, and every league's on the
+// Finder's All leagues view): load them when the hub opens, as the Dashboard does.
+useEffect(() => {
+  if (mainTab === "TRADE_HUB" && Object.keys(redraftValues).length === 0) loadRedraftValues();
+}, [mainTab, redraftValues, loadRedraftValues]);
 
 // Keep leagueOverviewData (and the Overview status dots, Roster Overview's IR columns, and
 // allLeagueData's injury report / Dashboard grid derived from it) from sitting stale for the
@@ -3246,6 +3253,18 @@ const saveSnapshotNow = async () => {
     if (alerts.length) mergeDashboardAlerts(alerts);
   }, [modelJumps.data, nflState?.season, dashboardOwnedPlayers, watchlistEntries, players, mergeDashboardAlerts]);
 
+  // ── Price-window alerts (Finder rework stage 28) ────────────────────────
+  // A kind of pick in a buy window today, and a player of the user's (priced 1,000+) in a buy or sell window
+  // (lib/helpers/priceTiming/windowNotices.ts). Ids carry the window, so each one alerts once.
+  useEffect(() => {
+    if (!dashboardOwnedPlayers.length || Object.keys(calcFcValues).length === 0) return;
+    const alerts = priceWindowAlerts({
+      at: Date.now(), players,
+      owned: dashboardOwnedPlayers.map((e) => ({ id: String(e.player_id), shareCount: e.shareCount, value: calcFcValues[String(e.player_id)] ?? 0 })),
+    });
+    if (alerts.length) mergeDashboardAlerts(alerts);
+  }, [dashboardOwnedPlayers, calcFcValues, players, mergeDashboardAlerts]);
+
   // ── Top-250 drop alerts (any top-250-by-FC-value player dropped in any league) ──
   // Surfaces potential pickups even if the player isn't on the watchlist. Skips
   // watchlist players — they're already handled by the effect above, and we don't
@@ -3324,6 +3343,12 @@ const onNavigateToLeague = useCallback((leagueId: string) => {
     setMainTab("LEAGUES");
   }
 }, [loadRoster, setLeagueHubTab, setMainTab]);
+
+// The Finder's All leagues board: another league becomes the selected one, the screen stays where it is.
+const onSwitchLeague = useCallback((leagueId: string) => {
+  const league = leaguesRef2.current.find((l) => l.league_id === leagueId);
+  if (league) loadRoster(league);
+}, [loadRoster]);
 
 // All My Drafts (Draft Hub): a draft's league becomes the selected league and its draft opens on
 // the Live Draft Board, which follows the selected league's draft.
@@ -3462,6 +3487,7 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     // a league switch (Draft History). leagueAdjustedFcValues above is this map
     // scaled by the selected league's scoring multipliers.
     rawFcValues: calcFcValues,
+    rawRedraftValues: redraftValues,
     leagueAdjustedRedraftValues,
     pickFcValues,
     marketPickFcValues,
@@ -3544,6 +3570,7 @@ const myPlayerSet = new Set<string>(roster?.players || []);
     refreshingRosterOverview,
     onNavigateToAttempts,
     onNavigateToLeague,
+    onSwitchLeague,
     onOpenRosterOverview,
     onOpenCrossLeaguePlayers,
     onOpenInjuryReport,
