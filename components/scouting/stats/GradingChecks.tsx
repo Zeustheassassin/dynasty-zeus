@@ -2,24 +2,28 @@
 // Analysis → Grading: where every Stage 4 grading piece that waits on data
 // stands (lib/scouting/gradingChecks.ts). Read it after a few weeks of tagged
 // charting: a difficulty tag is switched on (tagCorrection.ts
-// ENABLED_TAG_CORRECTIONS) only once its held-out test improves, garbage-time
-// plays are down-weighted only if their test says so, and a tagged era that
-// drifts from the in-app one is re-centered (RECENTER_TAGGED).
+// ENABLED_TAG_CORRECTIONS) only once it clears the bar (better held out, in
+// most folds, and past the chance check this page runs in the background,
+// useChanceChecks.ts), garbage-time plays are down-weighted only if their test
+// says so, and a tagged era that drifts from the in-app one is re-centered
+// (RECENTER_TAGGED).
 import { useMemo, type ReactNode } from "react";
 import type { Prospect, QBPlay, RBPlay, ScoutingGame, TEPlay } from "../../../lib/types";
-import { buildGradingReport, type ComponentCheck, type ModelCheck } from "../../../lib/scouting/gradingChecks";
+import { buildGradingReport, chanceId, chanceJobs, type ChanceKind, type ComponentCheck, type ModelCheck } from "../../../lib/scouting/gradingChecks";
 import type { GradingData } from "../../../lib/scouting/aeComponents";
 import { COMPONENT_SPREAD_FLOOR, componentWeight } from "../../../lib/scouting/aeComponents";
 import { formatRate } from "../../../lib/scouting/countComponents";
 import {
-  GT_MIN_PROSPECTS, GT_MIN_GARBAGE_PLAYS, ERA_CHECK_MIN_TAGGED,
+  GT_MIN_PROSPECTS, GT_MIN_GARBAGE_PLAYS, ERA_CHECK_MIN_TAGGED, CHANCE_P_MAX, CHANCE_SHUFFLES,
   SUB_ROUTE_FULL_REPS, SUB_ROUTE_FULL_PROSPECTS, SUB_ROUTE_TEST_MIN_REPS, SUB_ROUTE_TEST_MIN_PROSPECTS,
+  clearsFolds, type TagTestResult,
 } from "../../../lib/scouting/tagCorrection";
 import { FIELD_TIME_MODIFIERS, MIN_POOL, type CompositePos } from "../../../lib/scouting/aeComposite";
 import type { ProspectGameRouteCellsRow } from "../../../lib/scouting/aggregateMerge";
 import GameContextChecks from "./GameContextChecks";
 import DueNowList, { type DueMarksState } from "./DueNowList";
-import { dataItems, type DueItem, type DueMarks } from "../../../lib/scouting/dueNow";
+import { chanceP, dataItems, type ChanceResults, type DueItem, type DueMarks } from "../../../lib/scouting/dueNow";
+import { useChanceChecks } from "./useChanceChecks";
 
 interface Props {
   prospects: Prospect[];
@@ -57,16 +61,43 @@ function Section({ title, note, children }: { title: string; note: string; child
   );
 }
 
-function TagRows({ m }: { m: ModelCheck }) {
+const CHANCE_LINE = String(CHANCE_P_MAX).replace(/^0/, "");
+
+/** The chance checks so far, and whether more are coming: the plays are still loading, or checks are still running. */
+interface ChanceView { results: ChanceResults; state: "loading" | "running" | "idle" }
+
+/** Where a tag or sub-route stands against the bar: its words and its colour. */
+function barStatus(
+  kind: ChanceKind, m: ModelCheck, column: string, enabled: boolean, short: string | null,
+  t: TagTestResult | undefined, chance: ChanceView,
+): { text: string; tone: string } {
+  if (enabled) return { text: "On", tone: "text-emerald-400" };
+  if (!t) return { text: `Off: needs ${short}`, tone: "text-slate-500" };
+  if (!t.improves) return { text: "Test: no gain, stays off", tone: "text-slate-500" };
+  if (!clearsFolds(t)) return { text: "Test: better in too few folds, stays off", tone: "text-slate-500" };
+  const r = chance.results.get(chanceId(kind, m.key, column));
+  if (!r) {
+    // Never read as clearing the bar without a result.
+    return chance.state === "loading" ? { text: "Chance check waits for the plays", tone: "text-slate-500" }
+      : chance.state === "running" ? { text: "Checking against chance…", tone: "text-slate-400" }
+      : { text: "Chance check didn't run: stays off", tone: "text-slate-500" };
+  }
+  return r.passes
+    ? { text: `Clears the bar (p ${chanceP(r)}): can be switched on`, tone: "text-amber-300" }
+    : { text: `Within chance (p ${chanceP(r)}): stays off`, tone: "text-slate-500" };
+}
+
+const lossText = (t: TagTestResult | undefined) =>
+  (t ? `${t.baseLoss.toFixed(4)} → ${t.withLoss.toFixed(4)} (${t.foldsBetter}/${t.foldsRun} folds)` : "—");
+
+function TagRows({ m, chance }: { m: ModelCheck; chance: ChanceView }) {
   const tests = new Map(m.tests.map((t) => [t.column, t]));
   return (
     <>
       {m.readiness.map((r) => {
         const t = tests.get(r.column);
         const on = Object.entries(r.onPlays).map(([b, n]) => (b === "on" ? `${n}` : `${b.toUpperCase()} ${n}`)).join(" · ");
-        const status = r.enabled ? "On"
-          : t ? (t.improves ? "Test passes: can be switched on" : "Test: no gain, stays off")
-          : `Off: needs ${r.short}`;
+        const status = barStatus("tag", m, r.column, r.enabled, r.short, t, chance);
         return (
           <tr key={`${m.key}-${r.column}`} className="border-t border-slate-800/60">
             <td className={td}>{m.label}</td>
@@ -74,9 +105,9 @@ function TagRows({ m }: { m: ModelCheck }) {
             <td className={`${td} text-right`}>{r.taggedPlays}</td>
             <td className={`${td} text-right`}>{on}</td>
             <td className={`${td} text-right`}>{r.prospects}</td>
-            <td className={`${td} text-right`}>{t ? `${t.baseLoss.toFixed(4)} → ${t.withLoss.toFixed(4)}` : "—"}</td>
+            <td className={`${td} text-right`}>{lossText(t)}</td>
             <td className={`${td} text-right`}>{t ? Object.entries(t.effects).map(([b, v]) => `${b === "on" ? "" : `${b} `}${signed(v)}`).join(" · ") : "—"}</td>
-            <td className={`${td} ${r.enabled ? "text-emerald-400" : t?.improves ? "text-amber-300" : "text-slate-500"}`}>{status}</td>
+            <td className={`${td} ${status.tone}`}>{status.text}</td>
           </tr>
         );
       })}
@@ -85,16 +116,14 @@ function TagRows({ m }: { m: ModelCheck }) {
 }
 
 // One row per sub-route charted on a route model, most-charted first.
-function SubRouteRows({ m }: { m: ModelCheck }) {
+function SubRouteRows({ m, chance }: { m: ModelCheck; chance: ChanceView }) {
   const tests = new Map(m.subRouteTests.map((t) => [t.column, t]));
   const rate = (wins: number, n: number) => (n > 0 ? `${Math.round((100 * wins) / n)}%` : "—");
   return (
     <>
       {m.subRoutes.map((r) => {
         const t = tests.get(r.id);
-        const status = r.enabled ? "On"
-          : t ? (t.improves ? "Test passes: can be switched on" : "Test: no gain, stays off")
-          : `Off: needs ${r.short}`;
+        const status = barStatus("sub_route", m, r.id, r.enabled, r.short, t, chance);
         const toFull = `${Math.min(100, Math.round((100 * r.reps) / SUB_ROUTE_FULL_REPS))}%`;
         return (
           <tr key={`${m.key}-${r.id}`} className="border-t border-slate-800/60">
@@ -109,8 +138,8 @@ function SubRouteRows({ m }: { m: ModelCheck }) {
               </span>
               {toFull}
             </td>
-            <td className={`${td} text-right`}>{t ? `${t.baseLoss.toFixed(4)} → ${t.withLoss.toFixed(4)} (${t.foldsBetter}/${t.foldsRun} folds)` : "—"}</td>
-            <td className={`${td} ${r.enabled ? "text-emerald-400" : t?.improves ? "text-amber-300" : "text-slate-500"}`}>{status}</td>
+            <td className={`${td} text-right`}>{lossText(t)}</td>
+            <td className={`${td} ${status.tone}`}>{status.text}</td>
           </tr>
         );
       })}
@@ -160,49 +189,60 @@ export default function GradingChecks({
     () => buildGradingReport({ prospects, games, qbPlays, rbPlays, tePlays, gameRouteCells, gradingData }),
     [prospects, games, qbPlays, rbPlays, tePlays, gameRouteCells, gradingData],
   );
+  // The chance check for every tag and sub-route that's off and better held
+  // out in most folds: the slow part of the bar, run in the background.
+  const jobs = useMemo(
+    () => (playsReady ? chanceJobs({ prospects, games, qbPlays, rbPlays, tePlays, gameRouteCells, gradingData }, report) : []),
+    [playsReady, prospects, games, qbPlays, rbPlays, tePlays, gameRouteCells, gradingData, report],
+  );
+  const chance = useChanceChecks(jobs);
+  const chanceView = useMemo<ChanceView>(
+    () => ({ results: chance.results, state: !playsReady ? "loading" : chance.pending > 0 ? "running" : "idle" }),
+    [chance.results, chance.pending, playsReady],
+  );
   // The data checks read the plays, so they wait for all three positions'.
   const dueItems = useMemo(
     () => [
       ...dueCalendar,
       ...(playsReady
-        ? dataItems({ report, games, qbPlays, rbPlays, tePlays, routeTagCells: gradingData.routeTagCells }, dueMarks ?? NO_MARKS)
+        ? dataItems({ report, games, qbPlays, rbPlays, tePlays, routeTagCells: gradingData.routeTagCells, chance: chance.results }, dueMarks ?? NO_MARKS)
         : []),
     ],
-    [dueCalendar, playsReady, report, games, qbPlays, rbPlays, tePlays, gradingData.routeTagCells, dueMarks],
+    [dueCalendar, playsReady, report, games, qbPlays, rbPlays, tePlays, gradingData.routeTagCells, dueMarks, chance.results],
   );
   if (loading) return <p className="text-sm text-slate-500">Loading…</p>;
   const POS: CompositePos[] = ["QB", "RB", "WR", "TE"];
   return (
     <div className="text-xs">
-      <DueNowList items={dueItems} dataReady={playsReady} marksState={dueMarksState} onMark={onMarkDue} onUnmark={onUnmarkDue} />
+      <DueNowList items={dueItems} dataReady={playsReady} marksState={dueMarksState} onMark={onMarkDue} onUnmark={onUnmarkDue} checking={chance.pending} />
 
       <Section
         title="Difficulty tags (tag correction)"
-        note="Each tag can only change how a TAGGED play is judged, on top of today's model; old plays are always judged as before. A tag stays off until there are enough tagged plays to test it held out by prospect, and is switched on only if the test shows lower held-out log loss with it."
+        note={`Each tag can only change how a TAGGED play is judged, on top of today's model; old plays are always judged as before. A tag stays off until there are enough tagged plays to test it held out by prospect, on top of everything already on. It's switched on only if it clears the bar: lower held-out log loss with it, in most of the folds, and a chance check (at most ${Math.round(CHANCE_P_MAX * 100)}% of ${CHANCE_SHUFFLES} runs with the tag shuffled across the tagged plays do as well, p ≤ ${CHANCE_LINE}). The chance check runs here in the background and is kept until the data changes.`}
       >
         <table className="min-w-full">
           <thead><tr>
             <th className={th}>Model</th><th className={th}>Tag</th><th className={`${th} text-right`}>Tagged plays</th>
             <th className={`${th} text-right`}>With tag</th><th className={`${th} text-right`}>Prospects</th>
-            <th className={`${th} text-right`}>Held-out loss (today → with tag)</th><th className={`${th} text-right`}>Effect (log-odds)</th><th className={th}>Status</th>
+            <th className={`${th} text-right`}>Held-out loss (without → with tag)</th><th className={`${th} text-right`}>Effect (log-odds)</th><th className={th}>Status</th>
           </tr></thead>
-          <tbody>{report.models.map((m) => <TagRows key={m.key} m={m} />)}</tbody>
+          <tbody>{report.models.map((m) => <TagRows key={m.key} m={m} chance={chanceView} />)}</tbody>
         </table>
       </Section>
 
       <Section
         title="Sub-routes"
-        note={`Each sub-route is graded as its route until it's switched on; then it's judged against its own expected rate, and the rest of its route family's split routes are re-balanced so the family's total doesn't move (older, unsplit routes never do). One at a time, each only after its held-out test improves. The test can run from ${SUB_ROUTE_TEST_MIN_REPS} routes by ${SUB_ROUTE_TEST_MIN_PROSPECTS} prospects (with ${SUB_ROUTE_TEST_MIN_REPS} of the family's other split routes to compare): a big gap passes early, a small one (~8 pts) needs about ${SUB_ROUTE_FULL_REPS} routes from ${SUB_ROUTE_FULL_PROSPECTS} prospects, the bar shown. WR routes need migration 089.`}
+        note={`Each sub-route is graded as its route until it's switched on; then it's judged against its own expected rate, and the rest of its route family's split routes are re-balanced so the family's total doesn't move (older, unsplit routes never do). One at a time, each once it clears the same bar as a tag (better held out, in most folds, and a chance check with its label shuffled across its family's split routes), or at 500 routes. The test can run from ${SUB_ROUTE_TEST_MIN_REPS} routes by ${SUB_ROUTE_TEST_MIN_PROSPECTS} prospects (with ${SUB_ROUTE_TEST_MIN_REPS} of the family's other split routes to compare): a big gap passes early, a small one (~8 pts) needs about ${SUB_ROUTE_FULL_REPS} routes from ${SUB_ROUTE_FULL_PROSPECTS} prospects, the bar shown. WR routes need migration 089.`}
       >
         <table className="min-w-full">
           <thead><tr>
             <th className={th}>Model</th><th className={th}>Sub-route</th><th className={`${th} text-right`}>Routes</th>
             <th className={`${th} text-right`}>Prospects</th><th className={`${th} text-right`}>Won vs rest of family</th>
             <th className={`${th} text-right`}>To {SUB_ROUTE_FULL_REPS}</th>
-            <th className={`${th} text-right`}>Held-out loss (today → with it)</th><th className={th}>Status</th>
+            <th className={`${th} text-right`}>Held-out loss (without → with it)</th><th className={th}>Status</th>
           </tr></thead>
           <tbody>
-            {report.models.map((m) => <SubRouteRows key={m.key} m={m} />)}
+            {report.models.map((m) => <SubRouteRows key={m.key} m={m} chance={chanceView} />)}
             {report.models.every((m) => m.subRoutes.length === 0) && (
               <tr><td className={`${td} text-slate-500`} colSpan={8}>No sub-routes on tagged routes yet.</td></tr>
             )}

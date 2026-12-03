@@ -4,12 +4,17 @@
 //
 //   - Tag corrections (tagCorrection.ts): per model, each difficulty tag's
 //     tagged and "on" plays, whether it's switched on, and — once there's
-//     enough to test — the held-out result (switch a tag on in
-//     ENABLED_TAG_CORRECTIONS only when it improves).
+//     enough to test — the held-out result on top of what's already on
+//     (switch a tag on in ENABLED_TAG_CORRECTIONS only when it clears the
+//     bar: better held out, in most folds, and past the chance check).
 //   - Sub-routes (WR SAE / cSAE and TE-SAER): every sub-route charted, its
 //     win rate against the rest of its route family's split routes, how far
 //     it is from a test and from the ~100-route mark, and its held-out test
-//     (switched on in ENABLED_SUB_ROUTES only when it improves).
+//     (switched on in ENABLED_SUB_ROUTES when it clears the same bar, or at
+//     500 routes).
+//   - The chance check (chanceJobs): the slow part of that bar, one job per
+//     tag or sub-route that's off and better held out in most folds. The page
+//     runs them a shuffle at a time and Due now lists only what clears.
 //   - Garbage time: the held-out-by-game weight test, per model.
 //   - Era scale: the mean residual of imported, in-app and tagged plays under
 //     each model, and whether the tagged era has drifted from the in-app one
@@ -23,10 +28,11 @@ import {
 } from "./aboveExpected";
 import { expectedFor, fitFromPlays, type FittedDifficulty } from "./difficultyModel";
 import {
-  CORRECTION_LABEL, GARBAGE_TIME_WEIGHT, RECENTER_TAGGED,
-  eraDrift, eraResiduals, garbageTimeTest, heldOutSubRouteTests, heldOutTagTest, subRouteReadiness, tagReadiness,
-  type CorrectionKey, type CorrectionInputs, type EraDrift, type EraResiduals, type GarbageTimeTest,
-  type SubRouteReadiness, type TagReadiness, type TagTestResult,
+  CHANCE_SHUFFLES, CORRECTION_LABEL, GARBAGE_TIME_WEIGHT, RECENTER_TAGGED,
+  chanceContext, clearsFolds, eraDrift, eraResiduals, garbageTimeTest, heldOutSubRouteTests, heldOutTagTest,
+  subRouteChanceRun, subRouteReadiness, tagChanceRun, tagReadiness,
+  type ChanceContext, type ChanceRun, type CorrectionKey, type CorrectionInputs, type EraDrift, type EraResiduals,
+  type GarbageTimeTest, type SubRouteReadiness, type TagReadiness, type TagTestResult,
 } from "./tagCorrection";
 import { isTaggedPlay, playEra, gameSource } from "./playEra";
 import {
@@ -82,17 +88,23 @@ export interface GradingInputs {
   gradingData: GradingData;
 }
 
-// One model's checks from its training rows (plays or WR cells).
-function modelCheck<T extends object>(
-  key: CorrectionKey,
-  rows: readonly T[],
-  inp: CorrectionInputs<T>,
-  fitted: FittedDifficulty<T>,
-  buildBase: (rows: readonly T[]) => FittedDifficulty<T>,
-  prospectOf: (row: T) => string | undefined,
-  gameOf: (row: T) => string,
-  eraOf: (row: T) => ReturnType<typeof playEra>,
-): ModelCheck {
+/** A model's training rows (plays or WR cells) and how its tests read them. */
+interface ModelSetup<T extends object> {
+  key: CorrectionKey;
+  rows: readonly T[];
+  inp: CorrectionInputs<T>;
+  /** Today's model without a fold's prospects, for a held-out test. */
+  buildBase: (rows: readonly T[]) => FittedDifficulty<T>;
+  prospectOf: (row: T) => string | undefined;
+  gameOf: (row: T) => string;
+  eraOf: (row: T) => ReturnType<typeof playEra>;
+  /** A row standing for several plays, as one row per play (the chance check shuffles play by play). */
+  unitsOf?: (row: T) => readonly T[];
+}
+
+// One model's checks, with the model as the metric uses it (any correction on).
+function modelCheck<T extends object>(setup: ModelSetup<T>, fitted: FittedDifficulty<T>): ModelCheck {
+  const { key, rows, inp, buildBase, prospectOf, gameOf, eraOf } = setup;
   const count = inp.countOf ?? (() => 1);
   const model = fitted.model;
   // Each row's summed residual (pts) and squared residual under the model as
@@ -106,14 +118,14 @@ function modelCheck<T extends object>(
   };
   const eras = model ? eraResiduals(rows, eraOf, resid, count, sq) : {};
   const routeModel = key === "wr_sae" || key === "te_saer";
-  const subRoutes = routeModel ? subRouteReadiness(key, { ...inp, rows }, prospectOf) : [];
+  const subRoutes = routeModel ? subRouteReadiness(key, inp, prospectOf) : [];
   return {
     key,
     label: CORRECTION_LABEL[key],
-    readiness: tagReadiness(key, { ...inp, rows }, prospectOf),
-    tests: heldOutTagTest(key, { ...inp, rows }, prospectOf, buildBase),
+    readiness: tagReadiness(key, inp, prospectOf),
+    tests: heldOutTagTest(key, inp, prospectOf, buildBase),
     subRoutes,
-    subRouteTests: routeModel ? heldOutSubRouteTests(key, { ...inp, rows }, prospectOf, buildBase, subRoutes) : [],
+    subRouteTests: routeModel ? heldOutSubRouteTests(key, inp, prospectOf, buildBase, subRoutes) : [],
     garbage: garbageTimeTest(rows, inp.tagged, prospectOf, gameOf, resid, count),
     garbageWeight: GARBAGE_TIME_WEIGHT[key],
     eras,
@@ -122,51 +134,127 @@ function modelCheck<T extends object>(
   };
 }
 
-function playModelCheck<T extends { game_id: string }>(
+function playSetup<T extends { game_id: string }>(
   spec: AEModelSpec<T>,
   plays: T[],
   gamesById: ReadonlyMap<string, ScoutingGame>,
-): ModelCheck {
+): ModelSetup<T> {
   const rows = spec.select(plays);
-  const tagged = (pl: T) => isTaggedPlay(pl, spec.pos);
-  return modelCheck(
-    spec.key,
+  return {
+    key: spec.key,
     rows,
-    { rows, outcome: spec.outcome, tagged },
-    fitSpec(spec, plays),
-    (train) => fitFromPlays([...train], spec.design, spec.outcome, spec.lambda),
-    (pl) => gamesById.get(pl.game_id)?.prospect_id,
-    (pl) => pl.game_id,
-    (pl) => playEra(pl, gamesById.get(pl.game_id), spec.pos),
-  );
+    inp: { rows, outcome: spec.outcome, tagged: (pl: T) => isTaggedPlay(pl, spec.pos) },
+    buildBase: (train) => fitFromPlays([...train], spec.design, spec.outcome, spec.lambda),
+    prospectOf: (pl) => gamesById.get(pl.game_id)?.prospect_id,
+    gameOf: (pl) => pl.game_id,
+    eraOf: (pl) => playEra(pl, gamesById.get(pl.game_id), spec.pos),
+  };
 }
 
-function wrModelCheck(inp: GradingInputs, gamesById: ReadonlyMap<string, ScoutingGame>): ModelCheck | null {
+function wrSetup(inp: GradingInputs, gamesById: ReadonlyMap<string, ScoutingGame>): ModelSetup<WRGradingCell> | null {
   if (!inp.gameRouteCells) return null;
   const cells = wrGradingCells(inp.gameRouteCells, inp.gradingData.routeTagCells, inp.games);
-  const fitted = buildWRModel([...inp.gameRouteCells], inp.games, inp.gradingData.routeTagCells);
-  return modelCheck<WRGradingCell>(
-    "wr_sae",
-    cells,
-    { rows: cells, outcome: (c) => c.open / c.n, tagged: (c) => c.tagged === true, countOf: (c) => c.n },
-    fitted,
-    (train) => fitWRGradingModel(train),
-    (c) => c.prospect_id,
-    (c) => c.game_id,
-    (c) => (c.tagged ? "tagged" : gameSource(gamesById.get(c.game_id))),
-  );
+  return {
+    key: "wr_sae",
+    rows: cells,
+    inp: { rows: cells, outcome: (c) => c.open / c.n, tagged: (c) => c.tagged === true, countOf: (c) => c.n },
+    buildBase: (train) => fitWRGradingModel(train),
+    prospectOf: (c) => c.prospect_id,
+    gameOf: (c) => c.game_id,
+    eraOf: (c) => (c.tagged ? "tagged" : gameSource(gamesById.get(c.game_id))),
+    // A cell of n routes with k open: k open routes, then n − k not.
+    unitsOf: (c) => (c.n > 1 ? Array.from({ length: c.n }, (_, i) => ({ ...c, n: 1, open: i < c.open ? 1 : 0 })) : [c]),
+  };
+}
+
+// ── The chance check's jobs ──────────────────────────────────────────────
+
+export type ChanceKind = "tag" | "sub_route";
+/** A chance result's key: the kind, the model and the tag column or sub-route id. */
+export const chanceId = (kind: ChanceKind, model: CorrectionKey, column: string) => `${kind}|${model}:${column}`;
+
+export interface ChanceJob {
+  id: string;
+  kind: ChanceKind;
+  model: CorrectionKey;
+  /** The tag's column, or the sub-route's id. */
+  column: string;
+  label: string;
+  /** Changes whenever the data or the test behind the job does: a saved result is good while it matches. */
+  signature: string;
+  /** Builds the run (the model's folds are fit on the first step, once per model). Null if it can't run. */
+  start(): ChanceRun | null;
+}
+
+const signatureOf = (kind: ChanceKind, t: TagTestResult, plays: number, onPlays: number) =>
+  [kind, CHANCE_SHUFFLES, Math.round(plays), Math.round(onPlays), t.baseLoss.toFixed(9), t.withLoss.toFixed(9), `${t.foldsBetter}/${t.foldsRun}`].join("|");
+
+// One model's jobs. Its rows and folds are built when its first job starts.
+function modelJobs<T extends object>(m: ModelCheck, setup: () => ModelSetup<T> | null): ChanceJob[] {
+  let ctx: ChanceContext<T> | null | undefined;
+  const context = () => {
+    if (ctx === undefined) {
+      const s = setup();
+      ctx = s ? chanceContext(s.inp, s.prospectOf, s.buildBase, s.unitsOf) : null;
+    }
+    return ctx;
+  };
+  const jobs: ChanceJob[] = [];
+  const tests = new Map(m.tests.map((t) => [t.column, t]));
+  for (const r of m.readiness) {
+    const t = tests.get(r.column);
+    if (r.enabled || !t || !clearsFolds(t)) continue;
+    const onPlays = Object.values(r.onPlays).reduce((a, b) => a + b, 0);
+    jobs.push({
+      id: chanceId("tag", m.key, r.column), kind: "tag", model: m.key, column: r.column, label: `${m.label}: ${r.label}`,
+      signature: signatureOf("tag", t, r.taggedPlays, onPlays),
+      start: () => { const c = context(); return c ? tagChanceRun(c, m.key, r.column) : null; },
+    });
+  }
+  const subTests = new Map(m.subRouteTests.map((t) => [t.column, t]));
+  for (const r of m.subRoutes) {
+    const t = subTests.get(r.id);
+    if (r.enabled || !t || !clearsFolds(t)) continue;
+    jobs.push({
+      id: chanceId("sub_route", m.key, r.id), kind: "sub_route", model: m.key, column: r.id, label: `${m.label}: ${r.label}`,
+      signature: signatureOf("sub_route", t, r.reps + r.restReps, r.reps),
+      start: () => { const c = context(); return c ? subRouteChanceRun(c, m.key, r.id) : null; },
+    });
+  }
+  return jobs;
+}
+
+/**
+ * One job per tag or sub-route that's off and better held out in most folds
+ * (the report's tests): the only ones the chance check can still pass. The
+ * rest of the bar is theirs already, or already lost.
+ */
+export function chanceJobs(inp: GradingInputs, report: GradingReport): ChanceJob[] {
+  const gamesById = new Map(inp.games.map((g) => [g.id, g]));
+  return report.models.flatMap((m) => {
+    switch (m.key) {
+      case "qb_aae": return modelJobs(m, () => playSetup(QB_MODEL_SPEC, inp.qbPlays, gamesById));
+      case "rb_srae": return modelJobs(m, () => playSetup(RB_MODEL_SPEC, inp.rbPlays, gamesById));
+      case "wr_sae": return modelJobs(m, () => wrSetup(inp, gamesById));
+      case "te_saer": return modelJobs(m, () => playSetup(TE_ROUTE_MODEL_SPEC, inp.tePlays, gamesById));
+      case "te_saeb": return modelJobs(m, () => playSetup(TE_BLOCK_MODEL_SPEC, inp.tePlays, gamesById));
+    }
+  });
 }
 
 const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : null);
 
 export function buildGradingReport(inp: GradingInputs): GradingReport {
   const gamesById = new Map(inp.games.map((g) => [g.id, g]));
+  const playCheck = <T extends { game_id: string }>(spec: AEModelSpec<T>, plays: T[]) =>
+    modelCheck(playSetup(spec, plays, gamesById), fitSpec(spec, plays));
+  const wr = wrSetup(inp, gamesById);
   const models: ModelCheck[] = [
-    playModelCheck(QB_MODEL_SPEC, inp.qbPlays, gamesById),
-    playModelCheck(RB_MODEL_SPEC, inp.rbPlays, gamesById),
-    ...[wrModelCheck(inp, gamesById)].filter((m): m is ModelCheck => m != null),
-    playModelCheck(TE_ROUTE_MODEL_SPEC, inp.tePlays, gamesById),
-    playModelCheck(TE_BLOCK_MODEL_SPEC, inp.tePlays, gamesById),
+    playCheck(QB_MODEL_SPEC, inp.qbPlays),
+    playCheck(RB_MODEL_SPEC, inp.rbPlays),
+    ...(wr && inp.gameRouteCells ? [modelCheck(wr, buildWRModel([...inp.gameRouteCells], inp.games, inp.gradingData.routeTagCells))] : []),
+    playCheck(TE_ROUTE_MODEL_SPEC, inp.tePlays),
+    playCheck(TE_BLOCK_MODEL_SPEC, inp.tePlays),
   ];
 
   // Every component, and its spread as the composite would see it (the core

@@ -9,6 +9,7 @@ import {
   TEST_MIN_ON_PLAYS, TEST_MIN_PROSPECTS, ERA_CHECK_MIN_TAGGED, GT_MIN_PROSPECTS,
   ENABLED_SUB_ROUTES, SUB_ROUTE_TEST_MIN_REPS, subRouteSpecs, subRouteOf, subRouteLabel, subRouteReadiness, heldOutSubRouteTests,
   OWN_LEVEL_FAMILIES, NEVER_WON_SUB_ROUTES,
+  CHANCE_P_MAX, chanceContext, clearsFolds, tagChanceRun, subRouteChanceRun, type ChanceRun,
 } from "@/lib/scouting/tagCorrection";
 
 // A tiny play: a situation bucket, the outcome, an optional tag set and owner.
@@ -94,11 +95,12 @@ describe("the tag correction", () => {
   });
 
   it("is off unless a tag is switched on", () => {
-    // What's on (2026-10-21): the tags that passed held out, plus every TE block tag and Double coverage by the user's call.
+    // What's on: the tags that cleared the bar (2026-10-21; WR red zone 2026-12-03), plus every TE block tag and
+    // Double coverage by the user's call.
     expect(ENABLED_TAG_CORRECTIONS).toEqual({
       qb_aae: ["play_action"],
       rb_srae: ["hit_behind_line", "short_yardage", "third_fourth_down"],
-      wr_sae: ["double_coverage"],
+      wr_sae: ["double_coverage", "red_zone"],
       te_saer: ["double_coverage"],
       te_saeb: ["blocked_defender", "red_zone", "third_fourth_down", "short_yardage"],
     });
@@ -172,6 +174,102 @@ describe("readiness and the held-out test", () => {
   });
 });
 
+describe("a tag is tested on top of what's already on (2026-12-03)", () => {
+  // In this league every tagged red-zone play is also hit behind the line, so
+  // the two tags carry one signal.
+  const plays = league({ taggedProspects: 10, perProspect: 120 });
+  const inp = { rows: plays, outcome, tagged: isTagged };
+  const rz = (enabled: readonly string[]) =>
+    heldOutTagTest("rb_srae", inp, (p) => p.pid, fitted, enabled).find((t) => t.column === "red_zone")!;
+
+  it("alone it passes; with the tag that already holds its signal on, it adds next to nothing", () => {
+    const alone = rz([]);
+    expect(alone.improves).toBe(true);
+    const onTop = rz(["hit_behind_line"]);
+    expect(Math.abs(onTop.baseLoss - onTop.withLoss)).toBeLessThan((alone.baseLoss - alone.withLoss) / 10);
+    // Its base is the model with the other tag on, already better than today's alone.
+    expect(onTop.baseLoss).toBeLessThan(alone.baseLoss);
+  });
+
+  it("a tag that's on is tested against the others without it", () => {
+    const hbl = heldOutTagTest("rb_srae", inp, (p) => p.pid, fitted, ["hit_behind_line"]).find((t) => t.column === "hit_behind_line")!;
+    expect(hbl.baseLoss).toBeCloseTo(rz([]).baseLoss, 12);
+    expect(hbl.improves).toBe(true);
+  });
+});
+
+describe("the chance check", () => {
+  const finish = (run: ChanceRun) => { let steps = 0; while (!run.step()) steps++; return { ...run.result(), steps }; };
+  const ctxOf = (plays: P[]) => chanceContext({ rows: plays, outcome, tagged: isTagged }, (p) => p.pid, fitted);
+
+  it("passes a tag that really changes difficulty: no shuffle of it does as well", () => {
+    const res = finish(tagChanceRun(ctxOf(league({ taggedProspects: 10, perProspect: 120 })), "rb_srae", "red_zone", { enabled: [], shuffles: 40 })!);
+    expect(res).toMatchObject({ shuffles: 40, atLeast: 0, stoppedEarly: false, passes: true });
+    expect(res.p).toBeCloseTo(1 / 41, 12);
+    expect(res.p).toBeLessThanOrEqual(CHANCE_P_MAX);
+  });
+
+  it("fails a tag that does nothing, and stops as soon as p can't come in under the line", () => {
+    // Seeds where the do-nothing tag still lowers the held-out loss in most folds: what the old test called a pass.
+    const lucky = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map((seed) => {
+      const plays = league({ taggedProspects: 10, perProspect: 120, rzEffect: 0, seed });
+      const t = heldOutTagTest("rb_srae", { rows: plays, outcome, tagged: isTagged }, (p) => p.pid, fitted, []).find((x) => x.column === "red_zone")!;
+      return { plays, t };
+    }).filter((x) => clearsFolds(x.t));
+    expect(lucky.length).toBeGreaterThan(0);
+    for (const { plays } of lucky) {
+      const res = finish(tagChanceRun(ctxOf(plays), "rb_srae", "red_zone", { enabled: [] })!);
+      expect(res.passes).toBe(false);
+      expect(res.stoppedEarly).toBe(true);
+      expect(res.shuffles).toBeLessThan(200);
+      expect(res.p).toBeGreaterThan(CHANCE_P_MAX);
+    }
+  });
+
+  it("with no held-out gain there's nothing to shuffle: it's over on the first step", () => {
+    // Red zone on top of the tag that already holds its signal.
+    const plays = league({ taggedProspects: 10, perProspect: 120, rzEffect: 0, seed: 11 });
+    const t = heldOutTagTest("rb_srae", { rows: plays, outcome, tagged: isTagged }, (p) => p.pid, fitted, []).find((x) => x.column === "red_zone")!;
+    if (clearsFolds(t)) return; // covered above
+    const res = finish(tagChanceRun(ctxOf(plays), "rb_srae", "red_zone", { enabled: [] })!);
+    expect(res).toMatchObject({ shuffles: 0, steps: 0, passes: false, stoppedEarly: true });
+  });
+
+  it("is seeded: the same data gives the same answer", () => {
+    const plays = league({ taggedProspects: 10, perProspect: 120, rzEffect: -0.05, seed: 5 });
+    const once = finish(tagChanceRun(ctxOf(plays), "rb_srae", "red_zone", { enabled: [], shuffles: 30 })!);
+    const again = finish(tagChanceRun(ctxOf(plays), "rb_srae", "red_zone", { enabled: [], shuffles: 30 })!);
+    expect(again).toEqual(once);
+  });
+
+  it("reads the same from rows that stand for several plays, split into one row per play", () => {
+    // The league as cells of (prospect, box, red zone): n plays, k successes.
+    interface Cell extends P { n: number; k: number }
+    const plays = league({ taggedProspects: 10, perProspect: 120 });
+    const cells = new Map<string, Cell>();
+    for (const p of plays) {
+      const key = `${p.pid}|${p.box}|${p.red_zone}`;
+      const c = cells.get(key) ?? { ...p, n: 0, k: 0 };
+      c.n++; c.k += p.y;
+      cells.set(key, c);
+    }
+    const rows = [...cells.values()];
+    const cellOutcome = (c: Cell) => c.k / c.n;
+    const cellFit = (train: readonly Cell[]) => fitFromPlays(train.flatMap((c) => Array.from({ length: c.n }, (_, i) => ({ ...c, y: i < c.k ? 1 : 0 }))), DESIGN as never, (c: Cell) => c.y, 3) as FittedDifficulty<Cell>;
+    const ctx = chanceContext<Cell>(
+      { rows, outcome: cellOutcome, tagged: isTagged, countOf: (c) => c.n }, (c) => c.pid, cellFit,
+      (c) => Array.from({ length: c.n }, (_, i) => ({ ...c, n: 1, k: i < c.k ? 1 : 0 })),
+    );
+    expect(ctx.get().units.length).toBe(plays.filter(isTagged).length);
+    const res = finish(tagChanceRun(ctx, "rb_srae", "red_zone", { enabled: [], shuffles: 40 })!);
+    expect(res).toMatchObject({ passes: true, atLeast: 0 });
+  });
+
+  it("an unknown tag has no run", () => {
+    expect(tagChanceRun(ctxOf(league()), "rb_srae", "no_such_tag")).toBeNull();
+  });
+});
+
 // ── Sub-routes ───────────────────────────────────────────────────────────
 // Routes in two families. Unsplit routes (charted before sub-routes) carry no
 // variant and aren't tagged; split ones are tagged. Nines: Love of the Game
@@ -211,10 +309,10 @@ describe("sub-routes", () => {
       te_saer: [LOTG, "flat:true_flat", "flat:quick_out"],
     });
     // One spec per family, in the order the families first appear.
-    expect(enabledSpecs("wr_sae").map((s) => s.column)).toEqual(["double_coverage", "sub_route:nine", "sub_route:curl", "sub_route:slant", "sub_route:flat", "sub_route:other"]);
+    expect(enabledSpecs("wr_sae").map((s) => s.column)).toEqual(["double_coverage", "red_zone", "sub_route:nine", "sub_route:curl", "sub_route:slant", "sub_route:flat", "sub_route:other"]);
     const nine = enabledSpecs("wr_sae").find((s) => s.column === "sub_route:nine")!;
     expect(nine.buckets).toEqual(["love_of_the_game", "nine", "back_shoulder_fade", "seam", "rest"]);
-    expect(enabledSpecs("wr_sae", undefined, []).map((s) => s.column)).toEqual(["double_coverage"]);
+    expect(enabledSpecs("wr_sae", undefined, []).map((s) => s.column)).toEqual(["double_coverage", "red_zone"]);
     expect(subRouteLabel(LOTG)).toBe("Nine: Love of the game");
     expect(subRouteOf({ route_type: "nine", route_variant: "seam" })).toBe("nine:seam");
     expect(subRouteOf({ route_type: "nine", route_variant: null })).toBeNull();
@@ -311,6 +409,27 @@ describe("sub-routes", () => {
     const onTop = nineOf([LOTG]);
     expect(Math.abs(onTop.baseLoss - onTop.withLoss)).toBeLessThan((alone.baseLoss - alone.withLoss) / 10);
     expect(onTop.effects).toHaveProperty("love_of_the_game");
+  });
+});
+
+describe("the chance check for a sub-route", () => {
+  const finish = (run: ChanceRun) => { while (!run.step()); return run.result(); };
+  const ctxOf = (rows: R[]) => chanceContext({ rows, outcome: rOutcome, tagged: rTagged }, (x) => x.pid, rFitted);
+
+  it("passes one that really plays differently", () => {
+    const res = finish(subRouteChanceRun(ctxOf(routes({ prospects: 20, perProspect: 90 })), "wr_sae", LOTG, { enabled: [], shuffles: 40 }));
+    expect(res).toMatchObject({ shuffles: 40, atLeast: 0, passes: true });
+  });
+
+  it("doesn't pass one that plays like the rest of its family", () => {
+    const res = finish(subRouteChanceRun(ctxOf(routes({ prospects: 20, perProspect: 90, lotgRate: 0.6 })), "wr_sae", LOTG, { enabled: [], shuffles: 40 }));
+    expect(res.passes).toBe(false);
+  });
+
+  it("shuffles only among the family's routes that aren't another switched-on sub-route", () => {
+    // Nine on top of Love of the Game: the real nines are the whole pool, so every shuffle is the real labelling.
+    const res = finish(subRouteChanceRun(ctxOf(routes({ prospects: 20, perProspect: 90 })), "wr_sae", "nine:nine", { enabled: [LOTG], shuffles: 40 }));
+    expect(res.passes).toBe(false);
   });
 });
 

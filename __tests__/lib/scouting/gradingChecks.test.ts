@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { buildGradingReport } from "@/lib/scouting/gradingChecks";
+import { buildGradingReport, chanceId, chanceJobs, type GradingInputs } from "@/lib/scouting/gradingChecks";
 import { EMPTY_GRADING_DATA } from "@/lib/scouting/aeComponents";
-import { CORRECTION_KEYS, DIFFICULTY_TAGS } from "@/lib/scouting/tagCorrection";
+import { CORRECTION_KEYS, DIFFICULTY_TAGS, clearsFolds } from "@/lib/scouting/tagCorrection";
 import type { Prospect, QBPlay, RBPlay, ScoutingGame, TEPlay } from "@/lib/types";
 
 const game = (id: string, prospect_id: string, created_at = "2026-06-01T00:00:00Z"): ScoutingGame =>
@@ -66,5 +66,50 @@ describe("buildGradingReport", () => {
     expect(report.components.QB.map((c) => c.result.def.key)).toContain("pff_btt");
     expect(report.components.RB.map((c) => c.result.def.key)).toEqual(expect.arrayContaining(["ch_rb_pb", "pff_rb_mtf"]));
     expect(report.components.WR.map((c) => c.result.def.key)).toContain("tag_wr_press");
+  });
+});
+
+describe("chanceJobs (the chance check behind Due now)", () => {
+  // Eight RBs, 90 tagged runs each. Red-zone runs succeed far less often; 3rd/4th down changes nothing.
+  const ids = Array.from({ length: 8 }, (_, k) => `r${k}`);
+  const prospects = ids.map((id) => ({ id, position: "RB" })) as Prospect[];
+  const games = ids.map((id) => game(`g-${id}`, id));
+  let seed = 7;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const rbPlays = ids.flatMap((id) => Array.from({ length: 90 }, (_, i) => {
+    const red_zone = i % 3 === 0;
+    return rb(`g-${id}`, rand() < (red_zone ? 0.2 : 0.6), { red_zone, third_fourth_down: i % 4 === 0, short_yardage: false, garbage_time: false, hit_behind_line: false });
+  }));
+  const inputs: GradingInputs = { prospects, games, qbPlays: [], rbPlays, tePlays: [], gameRouteCells: null, gradingData: EMPTY_GRADING_DATA };
+  const report = buildGradingReport(inputs);
+  const rbCheck = report.models.find((m) => m.key === "rb_srae")!;
+  const jobs = chanceJobs(inputs, report);
+
+  it("makes one job per tag that's off and better held out in most folds, and none for the rest", () => {
+    const rz = rbCheck.tests.find((t) => t.column === "red_zone")!;
+    expect(clearsFolds(rz)).toBe(true);
+    const expected = rbCheck.readiness
+      .filter((r) => !r.enabled && rbCheck.tests.some((t) => t.column === r.column && clearsFolds(t)))
+      .map((r) => chanceId("tag", "rb_srae", r.column));
+    expect(jobs.map((j) => j.id)).toEqual(expected);
+    expect(expected).toContain("tag|rb_srae:red_zone");
+    // 3rd/4th down is on for RBs: never a job, whatever its test says.
+    expect(jobs.find((j) => j.column === "third_fourth_down")).toBeUndefined();
+  });
+
+  it("a job's run clears the bar for a tag that really changes difficulty", () => {
+    const run = jobs.find((j) => j.id === "tag|rb_srae:red_zone")!.start()!;
+    while (!run.step());
+    expect(run.result()).toMatchObject({ shuffles: 200, atLeast: 0, passes: true });
+  });
+
+  it("a job's signature follows the data: the same plays give the same one, more plays a new one", () => {
+    const sig = (plays: RBPlay[]) => {
+      const inp = { ...inputs, rbPlays: plays };
+      return chanceJobs(inp, buildGradingReport(inp)).find((j) => j.id === "tag|rb_srae:red_zone")?.signature;
+    };
+    const mine = jobs.find((j) => j.id === "tag|rb_srae:red_zone")!.signature;
+    expect(sig([...rbPlays])).toBe(mine);
+    expect(sig([...rbPlays, rb("g-r0", false, { red_zone: true, third_fourth_down: false, short_yardage: false, garbage_time: false, hit_behind_line: false })])).not.toBe(mine);
   });
 });

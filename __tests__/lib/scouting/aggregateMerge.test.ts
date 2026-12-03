@@ -542,15 +542,31 @@ describe("tagged WR routes", () => {
     viaLeague.forEach((v, i) => expect(viaGrading[i]).toBeCloseTo(v, 6));
   });
 
-  it("with no doubled routes, the Double tag changes nothing: tagged routes are judged exactly as before", () => {
+  it("with no doubled and no red-zone routes, the tags change nothing: tagged routes are judged exactly as before", () => {
+    const plays = { A: repeat(40, (i) => routePlay("a1", i % 2 ? "curl" : "nine", "man", i % 5 < 3)) };
+    const rows = gameRowsFrom(plays);
+    const plain = buildWRModel(rows);
+    const tagRows = [{ ...TAG_ROWS[0], cells: { "curl|man|left|on|0|0|0|0|-|-": [3, 1], "slant|press|right|on|0|1|0|1|won|1": [2, 2] } as Record<string, [number, number]> }];
+    const withTags = buildWRModel(rows, [], tagRows);
+    expect([...withTags.model!]).toEqual([...plain.model!]);
+    for (const c of parseTagCells(tagRows[0].cells)) {
+      expect(expectedFor({ ...withTags, model: withTags.model! }, c)).toBeCloseTo(expectedFor({ ...plain, model: plain.model! }, c), 9);
+    }
+  });
+
+  it("judges a tagged red-zone route against red-zone difficulty (on since 2026-12-03), the tagged total where it was", () => {
     const plays = { A: repeat(40, (i) => routePlay("a1", i % 2 ? "curl" : "nine", "man", i % 5 < 3)) };
     const rows = gameRowsFrom(plays);
     const plain = buildWRModel(rows);
     const withTags = buildWRModel(rows, [], TAG_ROWS);
+    // Today's model itself doesn't move; only how the tagged routes are read.
     expect([...withTags.model!]).toEqual([...plain.model!]);
-    for (const c of parseTagCells(TAG_ROWS[0].cells)) {
-      expect(expectedFor({ ...withTags, model: withTags.model! }, c)).toBeCloseTo(expectedFor({ ...plain, model: plain.model! }, c), 9);
-    }
+    const [curl, slant] = parseTagCells(TAG_ROWS[0].cells);
+    const exp = (m: typeof plain, c: typeof curl) => expectedFor({ ...m, model: m.model! }, c);
+    // The red-zone curls were open 1 of 3: expected less of than before, and the other tagged routes more.
+    expect(exp(withTags, curl)).toBeLessThan(exp(plain, curl));
+    expect(exp(withTags, slant)).toBeGreaterThan(exp(plain, slant));
+    expect(curl.n * exp(withTags, curl) + slant.n * exp(withTags, slant)).toBeCloseTo(curl.n * exp(plain, curl) + slant.n * exp(plain, slant), 6);
   });
 
   it("reads the Double tag from 072's 11-part key; a 10-part key (before 072) is not doubled", () => {

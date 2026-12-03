@@ -32,6 +32,16 @@ describe("DueNowList", () => {
     expect(screen.getByText("Done (1)")).toBeTruthy();
   });
 
+  it("says how many tests are still being checked against chance, and nothing once they're done", () => {
+    const props = { items: [item("due", "due")], dataReady: true, marksState: "ok" as const, onMark: vi.fn(), onUnmark: vi.fn() };
+    const { rerender } = render(<DueNowList {...props} checking={3} />);
+    expect(screen.getByText(/Checking 3 tests against chance/)).toBeTruthy();
+    rerender(<DueNowList {...props} checking={1} />);
+    expect(screen.getByText(/Checking 1 test against chance/)).toBeTruthy();
+    rerender(<DueNowList {...props} checking={0} />);
+    expect(screen.queryByText(/against chance…/)).toBeNull();
+  });
+
   it("Mark done saves the check's cycle; a choice saves its value", async () => {
     const { onMark } = renderList([
       item("fill_40s", "due"),

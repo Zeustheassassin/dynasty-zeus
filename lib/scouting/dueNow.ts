@@ -11,8 +11,11 @@
 //                          parts, draft week; the consensus upload every 30
 //                          days or at a milestone; HANDOFF §23's dated items.
 //   Data (dataItems)       HANDOFF §23's re-checks that wait on a sample:
-//                          sub-routes at 500 routes, a passing tag test,
-//                          garbage time, era drift, TE field time, the TE
+//                          sub-routes at 500 routes, a tag or sub-route that
+//                          clears the full bar (its held-out test and the
+//                          chance check, since 2026-12-03: a held-out gain
+//                          alone had listed seven on gains of a hair), garbage
+//                          time, era drift, TE field time, the TE
 //                          spread, the RB level shift, the provisional role
 //                          scales, double coverage. Read off the Grading
 //                          report and the plays.
@@ -25,7 +28,8 @@
 // ============================================================
 
 import type { Prospect, QBPlay, RBPlay, TEPlay } from "../types";
-import type { GradingReport } from "./gradingChecks";
+import { chanceId, type GradingReport } from "./gradingChecks";
+import { CHANCE_P_MAX, CHANCE_SHUFFLES, clearsFolds, type ChanceResult } from "./tagCorrection";
 import type { ProspectGameRouteTagCellsRow } from "./aggregateMerge";
 import { releaseByProspect } from "./aggregateMerge";
 import { GRADE_TIERS } from "./prospectGrade";
@@ -380,8 +384,18 @@ export const ROLE_SCALE_PLAYERS = 10;
 /** Double coverage: re-read its tag readiness once this many doubled routes are charted. */
 export const DOUBLE_COVERAGE_ROUTES = 30;
 
+/** The chance checks finished so far, by chanceId (gradingChecks.ts). */
+export type ChanceResults = ReadonlyMap<string, ChanceResult>;
+
+/** A chance check's p as shown: ".005", or "> .05" when it stopped early (already past the line). */
+export function chanceP(r: ChanceResult): string {
+  return r.stoppedEarly ? `> ${String(CHANCE_P_MAX).replace(/^0/, "")}` : r.p.toFixed(3).replace(/^0/, "");
+}
+
 export interface DueDataInputs {
   report: GradingReport;
+  /** Without it (the checks haven't run), no tag or sub-route reads as clearing the bar. */
+  chance?: ChanceResults;
   games: readonly { id: string; prospect_id: string; count_in_sample?: boolean }[];
   qbPlays: readonly Pick<QBPlay, "game_id" | "run_success">[];
   rbPlays: readonly Pick<RBPlay, "created_at" | "run_type" | "success">[];
@@ -405,11 +419,20 @@ function threshold(
 
 /** HANDOFF §23's re-checks that wait on a sample, read off the Grading report and the plays. */
 export function dataItems(inp: DueDataInputs, marks: DueMarks): DueItem[] {
-  const { report, games, qbPlays, rbPlays, tePlays, routeTagCells } = inp;
+  const { report, games, qbPlays, rbPlays, tePlays, routeTagCells, chance } = inp;
   const out: DueItem[] = [];
   const marked = (key: string, cycle: string) => marks.get(markKey(key, cycle)) ?? null;
 
-  // Sub-routes at 500 routes, and a passing sub-route or tag test, per model.
+  // Sub-routes at 500 routes, and a sub-route or tag that clears the full bar,
+  // per model. The keys are sub_route_bar / tag_bar: a mark made on the older
+  // sub_route_test / tag_test rows (a held-out gain alone) doesn't hide one
+  // that now clears the bar.
+  const bar = (kind: "tag" | "sub_route", model: GradingReport["models"][number]["key"], column: string) => {
+    const r = chance?.get(chanceId(kind, model, column));
+    return r?.passes ? r : null;
+  };
+  const barText = (t: { baseLoss: number; withLoss: number; foldsBetter: number; foldsRun: number }, r: ChanceResult) =>
+    `Held-out loss ${t.baseLoss.toFixed(4)} → ${t.withLoss.toFixed(4)}, better in ${t.foldsBetter} of ${t.foldsRun} folds, and ${r.atLeast} of ${CHANCE_SHUFFLES} shuffles did as well (p ${chanceP(r)}).`;
   let closest: { label: string; reps: number } | null = null;
   for (const m of report.models) {
     const subTests = new Map(m.subRouteTests.map((t) => [t.column, t]));
@@ -427,13 +450,14 @@ export function dataItems(inp: DueDataInputs, marks: DueMarks): DueItem[] {
       } else {
         if (!closest || r.reps > closest.reps) closest = { label: `${m.label} ${r.label}`, reps: r.reps };
         const t = subTests.get(r.id);
-        if (t?.improves) {
+        const cleared = t && clearsFolds(t) ? bar("sub_route", m.key, r.id) : null;
+        if (t && cleared) {
           const cycle = `${m.key}:${r.id}`;
-          const done = marked("sub_route_test", cycle);
+          const done = marked("sub_route_bar", cycle);
           out.push({
-            key: "sub_route_test", cycle, title: `${m.label}: ${r.label} passes its test`,
-            detail: `Held-out loss ${t.baseLoss.toFixed(4)} → ${t.withLoss.toFixed(4)} (${t.foldsBetter}/${t.foldsRun} folds). It can go on before ${SUB_ROUTE_ON_AT} routes, with your OK. Mark it done to keep it off.`,
-            when: "when its test passes", state: done ? "done" : "due", at: null, mark: "done", done,
+            key: "sub_route_bar", cycle, title: `${m.label}: ${r.label} clears the bar`,
+            detail: `${barText(t, cleared)} It can go on before ${SUB_ROUTE_ON_AT} routes: ask Claude to switch it on, or mark it done to keep it off.`,
+            when: "when it clears the bar", state: done ? "done" : "due", at: null, mark: "done", done,
           });
         }
       }
@@ -441,13 +465,14 @@ export function dataItems(inp: DueDataInputs, marks: DueMarks): DueItem[] {
     const tests = new Map(m.tests.map((t) => [t.column, t]));
     for (const r of m.readiness) {
       const t = tests.get(r.column);
-      if (r.enabled || !t?.improves) continue;
+      const cleared = !r.enabled && t && clearsFolds(t) ? bar("tag", m.key, r.column) : null;
+      if (!t || !cleared) continue;
       const cycle = `${m.key}:${r.column}`;
-      const done = marked("tag_test", cycle);
+      const done = marked("tag_bar", cycle);
       out.push({
-        key: "tag_test", cycle, title: `${m.label}: the ${r.label} tag passes its test`,
-        detail: `Held-out loss ${t.baseLoss.toFixed(4)} → ${t.withLoss.toFixed(4)}. Switch it on (ENABLED_TAG_CORRECTIONS) with your OK; mark it done to keep it off.`,
-        when: "when its test passes", state: done ? "done" : "due", at: null, mark: "done", done,
+        key: "tag_bar", cycle, title: `${m.label}: the ${r.label} tag clears the bar`,
+        detail: `${barText(t, cleared)} Ask Claude to switch it on (ENABLED_TAG_CORRECTIONS), or mark it done to keep it off.`,
+        when: "when it clears the bar", state: done ? "done" : "due", at: null, mark: "done", done,
       });
     }
     if (m.garbage.best != null && m.garbage.best !== m.garbageWeight) {

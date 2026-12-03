@@ -26,12 +26,13 @@
 // The same anchoring keeps WR's coverage eras level (aggregateMerge.ts).
 //
 // Every tag starts switched OFF (ENABLED_TAG_CORRECTIONS). A tag is switched
-// on only after the held-out test (heldOutTagTest) shows it improves
-// predictions for prospects the fit never saw, the same bar every other
-// dimension had to clear (snap position failed it in 2026-10); TE-SAEB's tags
-// are the user's exception (2026-10-21, see ENABLED_TAG_CORRECTIONS). Until
-// there are enough tagged plays to run the test, tagReadiness says how far off
-// it is.
+// on only after it clears the full bar: the held-out test (heldOutTagTest)
+// shows it improves predictions for prospects the fit never saw, in most
+// folds, and the chance check (tagChanceRun) shows a tag shuffled across the
+// tagged plays rarely does as well. It's the bar every other dimension had to
+// clear (snap position failed it in 2026-10); TE-SAEB's tags are the user's
+// exception (2026-10-21, see ENABLED_TAG_CORRECTIONS). Until there are enough
+// tagged plays to run the test, tagReadiness says how far off it is.
 import {
   makeDesign, fitDifficultyModel, logitFromModel, baseLogitFor, levelOffset,
   type DifficultyCorrection, type DifficultyDesign, type FittedDifficulty,
@@ -130,10 +131,19 @@ export const DIFFICULTY_TAGS: Record<CorrectionKey, readonly DifficultyTagSpec[]
 // also the user's call (2026-10-21): it replaced the Double coverage button,
 // and elite WRs are doubled more than one coverage pick let him chart. 0
 // tagged doubles on that date, so it moves nothing until he charts some.
+//
+// WR SAE / cSAE red zone, on 2026-12-03 (the user's OK): the first tag to
+// clear the full bar since 2026-10-21. 248 tagged red-zone routes from 31
+// WRs, open 60.9% against 67.7% expected with everything else on. Held out on
+// top of Double coverage and the switched-on sub-routes: log loss per tagged
+// route .50612 → .50428 (0.36%), better in 4 of 5 folds, and none of 200
+// shuffles of the tag across the tagged routes did as well (p .005). Same
+// day, still off: QB 3rd/4th down (120 throws, 3/5 folds, p .23), RB red zone
+// (270 runs, 4/5, p .23), WR 3rd/4th down (206 routes, 3/5, p .24).
 export const ENABLED_TAG_CORRECTIONS: Record<CorrectionKey, readonly string[]> = {
   qb_aae: ["play_action"],
   rb_srae: ["hit_behind_line", "short_yardage", "third_fourth_down"],
-  wr_sae: ["double_coverage"],
+  wr_sae: ["double_coverage", "red_zone"],
   te_saer: ["double_coverage"],
   te_saeb: ["blocked_defender", "red_zone", "third_fourth_down", "short_yardage"],
 };
@@ -548,6 +558,32 @@ interface SpecTest {
   probe: DifficultyTagSpec;
 }
 
+interface Fold<T> { test: T[]; train: T[]; base: WithModel<T> }
+
+/** The folds of a held-out test: the prospects with tagged plays, dealt into
+ *  TEST_FOLDS by id, and today's model refit without each fold's prospects. */
+function heldOutFolds<T extends Row>(
+  inp: CorrectionInputs<T>,
+  prospectOf: (row: T) => string | undefined,
+  buildBase: (rows: readonly T[]) => FittedDifficulty<T>,
+): Fold<T>[] {
+  const ids = [...new Set(inp.rows.filter(inp.tagged).map(prospectOf).filter((x): x is string => !!x))].sort();
+  const foldOf = new Map(ids.map((id, i) => [id, i % TEST_FOLDS]));
+  const folds: Fold<T>[] = [];
+  for (let fold = 0; fold < TEST_FOLDS; fold++) {
+    const inFold = (row: T) => foldOf.get(prospectOf(row) ?? "") === fold;
+    const test = inp.rows.filter((row) => inp.tagged(row) && inFold(row));
+    if (!test.length) continue;
+    const train = inp.rows.filter((row) => !inFold(row));
+    const base = buildBase(train);
+    if (base.model) folds.push({ test, train, base: { ...base, model: base.model } });
+  }
+  return folds;
+}
+
+const logitWith = <T extends Row>(corr: DifficultyCorrection<T> | null, row: T, z: number) =>
+  (corr ? logitFromModel(corr.model, corr.design.cols(row), z) : z);
+
 /**
  * K-fold held out by prospect: for each fold, today's model is refit without
  * the fold's prospects (`buildBase`, once per fold for every test), both
@@ -563,21 +599,9 @@ function heldOutSpecTests<T extends Row>(
 ): TagTestResult[] {
   if (!tests.length) return [];
   const count = inp.countOf ?? (() => 1);
-  const ids = [...new Set(inp.rows.filter(inp.tagged).map(prospectOf).filter((x): x is string => !!x))].sort();
-  const foldOf = new Map(ids.map((id, i) => [id, i % TEST_FOLDS]));
-  const folds: { test: T[]; train: T[]; base: WithModel<T> }[] = [];
-  for (let fold = 0; fold < TEST_FOLDS; fold++) {
-    const inFold = (row: T) => foldOf.get(prospectOf(row) ?? "") === fold;
-    const test = inp.rows.filter((row) => inp.tagged(row) && inFold(row));
-    if (!test.length) continue;
-    const train = inp.rows.filter((row) => !inFold(row));
-    const base = buildBase(train);
-    if (base.model) folds.push({ test, train, base: { ...base, model: base.model } });
-  }
+  const folds = heldOutFolds(inp, prospectOf, buildBase);
   const full = buildBase(inp.rows);
   const out: TagTestResult[] = [];
-  const logitWith = (corr: DifficultyCorrection<T> | null, row: T, z: number) =>
-    (corr ? logitFromModel(corr.model, corr.design.cols(row), z) : z);
   for (const t of tests) {
     let baseLoss = 0, withLoss = 0, n = 0, foldsBetter = 0, foldsRun = 0;
     for (const { test, train, base } of folds) {
@@ -608,18 +632,38 @@ function heldOutSpecTests<T extends Row>(
   return out;
 }
 
-/** The held-out test for a model's testable tags (tagReadiness). */
+/** A tag's comparison: everything switched on without it against everything
+ *  switched on with it, so the test reads what switching it on (or, for one
+ *  that's on, off) changes. Until 2026-12-03 each tag was tested alone against
+ *  today's model, which let a tag pass on a signal another tag already held. */
+function tagSpecTest(key: CorrectionKey, spec: DifficultyTagSpec, enabled: readonly string[], subRoutes: readonly SubRouteId[]): SpecTest {
+  return {
+    column: spec.column, label: spec.label,
+    base: enabledSpecs(key, enabled.filter((c) => c !== spec.column), subRoutes),
+    with: enabledSpecs(key, enabled.includes(spec.column) ? enabled : [...enabled, spec.column], subRoutes),
+    probe: spec,
+  };
+}
+
+/** The held-out test for a model's testable tags (tagReadiness), each on top
+ *  of the tags and sub-routes already on (tagSpecTest). */
 export function heldOutTagTest<T extends Row>(
   key: CorrectionKey,
   inp: CorrectionInputs<T>,
   prospectOf: (row: T) => string | undefined,
   buildBase: (rows: readonly T[]) => FittedDifficulty<T>,
+  enabled: readonly string[] = ENABLED_TAG_CORRECTIONS[key],
+  subRoutes: readonly SubRouteId[] = ENABLED_SUB_ROUTES[key],
 ): TagTestResult[] {
   const ready = new Set(tagReadiness(key, inp, prospectOf).filter((r) => r.testable).map((r) => r.column));
-  const tests = DIFFICULTY_TAGS[key].filter((s) => ready.has(s.column))
-    .map((spec) => ({ column: spec.column, label: spec.label, base: [], with: [spec], probe: spec }));
+  const tests = DIFFICULTY_TAGS[key].filter((s) => ready.has(s.column)).map((spec) => tagSpecTest(key, spec, enabled, subRoutes));
   return heldOutSpecTests(tests, inp, prospectOf, buildBase);
 }
+
+/** Better held out, and in most of the folds it touches: the cheap part of the
+ *  bar, read off a test's result. The chance check (below) is the rest. */
+export const clearsFolds = (t: Pick<TagTestResult, "improves" | "foldsBetter" | "foldsRun">) =>
+  t.improves && t.foldsBetter > t.foldsRun / 2;
 
 // ── Sub-route readiness and test ─────────────────────────────────────────
 // Every sub-route charted on a model's tagged routes, how far it is from a
@@ -703,14 +747,229 @@ export function heldOutSubRouteTests<T extends Row>(
   ready: readonly SubRouteReadiness[] = subRouteReadiness(key, inp, prospectOf),
   enabled: readonly SubRouteId[] = ENABLED_SUB_ROUTES[key],
 ): TagTestResult[] {
-  const tests = ready.filter((r) => r.testable).map((r) => {
-    const family = r.id.split(":")[0];
-    const others = enabled.filter((id) => id !== r.id && id.split(":")[0] === family);
-    const withSpecs = subRouteSpecs([...others, r.id], OWN_LEVEL_FAMILIES[key]);
-    return { column: r.id, label: r.label, base: subRouteSpecs(others, OWN_LEVEL_FAMILIES[key]), with: withSpecs, probe: withSpecs[0] };
-  });
+  const tests = ready.filter((r) => r.testable).map((r) => subRouteSpecTest(key, r.id, r.label, enabled));
   return heldOutSpecTests(tests, inp, prospectOf, buildBase);
 }
+
+/** A sub-route's comparison: its family's other switched-on sub-routes, without and with it. */
+function subRouteSpecTest(key: CorrectionKey, id: SubRouteId, label: string, enabled: readonly SubRouteId[]): SpecTest {
+  const family = id.split(":")[0];
+  const others = enabled.filter((x) => x !== id && x.split(":")[0] === family);
+  const withSpecs = subRouteSpecs([...others, id], OWN_LEVEL_FAMILIES[key]);
+  return { column: id, label, base: subRouteSpecs(others, OWN_LEVEL_FAMILIES[key]), with: withSpecs, probe: withSpecs[0] };
+}
+
+// ── The chance check ─────────────────────────────────────────────────────
+// A lower held-out loss alone isn't the bar: a label that carries nothing
+// still "improves" by a hair about half the time (2026-12-03: seven tests on
+// the page read as passing on gains of .0000 to .0005, and one was real). So
+// a tag or sub-route also has to beat chance, the same check the game context
+// inputs clear (contextEffects.ts): its held-out gain must be matched by at
+// most 5% of runs with its label shuffled across the plays that could carry
+// it. For a tag that's every tagged play (the other tags stay put); for a
+// sub-route, its family's split routes that aren't another switched-on
+// sub-route. Seeded, so the same data always gives the same answer.
+//
+// It's slow (each shuffle refits the correction in every fold), so it's a run
+// stepped one shuffle at a time: the page spreads it over idle ticks, and it
+// stops as soon as enough shuffles have matched the real gain that p can no
+// longer come in under the line.
+export const CHANCE_SHUFFLES = 200;
+export const CHANCE_P_MAX = 0.05;
+
+export interface ChanceResult {
+  /** Shuffles run, and how many did at least as well as the real labels. */
+  shuffles: number;
+  atLeast: number;
+  /** (1 + atLeast) / (1 + CHANCE_SHUFFLES). Stopped early, it's the least p could have ended at. */
+  p: number;
+  /** Stopped before CHANCE_SHUFFLES: p was already past the line (or there was no gain to test). */
+  stoppedEarly: boolean;
+  /** Lower held-out loss, better in most folds, and p ≤ CHANCE_P_MAX. */
+  passes: boolean;
+}
+
+export interface ChanceRun {
+  /** Run one more shuffle (the first call also fits the real labels). True once finished. */
+  step(): boolean;
+  /** The result; final once step() has returned true. */
+  result(): ChanceResult;
+}
+
+interface ChanceFold<T> { base: WithModel<T>; testIdx: number[]; trainIdx: number[] }
+
+/** A model's tagged plays, one row per play, and its held-out folds: shared by
+ *  every chance run on the model, built on first use. */
+export interface ChanceContext<T> {
+  inp: CorrectionInputs<T>;
+  get(): { units: T[]; folds: ChanceFold<T>[] };
+}
+
+/**
+ * `unitsOf` splits a row that stands for several plays into one row per play
+ * (a WR cell of n routes), so a label can be shuffled play by play; rows that
+ * are single plays need none. The folds are heldOutSpecTests' own.
+ */
+export function chanceContext<T extends Row>(
+  inp: CorrectionInputs<T>,
+  prospectOf: (row: T) => string | undefined,
+  buildBase: (rows: readonly T[]) => FittedDifficulty<T>,
+  unitsOf: (row: T) => readonly T[] = (row) => [row],
+): ChanceContext<T> {
+  let built: { units: T[]; folds: ChanceFold<T>[] } | null = null;
+  return {
+    inp,
+    get() {
+      if (built) return built;
+      const units = inp.rows.filter(inp.tagged).flatMap((row) => [...unitsOf(row)]);
+      const ids = [...new Set(units.map(prospectOf).filter((x): x is string => !!x))].sort();
+      const foldOf = new Map(ids.map((id, i) => [id, i % TEST_FOLDS]));
+      const folds: ChanceFold<T>[] = [];
+      for (let fold = 0; fold < TEST_FOLDS; fold++) {
+        const inFold = (row: T) => foldOf.get(prospectOf(row) ?? "") === fold;
+        const testIdx = units.flatMap((u, i) => (inFold(u) ? [i] : []));
+        if (!testIdx.length) continue;
+        const base = buildBase(inp.rows.filter((row) => !inFold(row)));
+        if (!base.model) continue;
+        folds.push({ base: { ...base, model: base.model }, testIdx, trainIdx: units.flatMap((u, i) => (inFold(u) ? [] : [i])) });
+      }
+      built = { units, folds };
+      return built;
+    },
+  };
+}
+
+// xorshift32, as contextEffects.ts seeds its shuffles.
+function seededRandom(seed: number): () => number {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s ^= s << 13; s >>>= 0;
+    s ^= s >>> 17;
+    s ^= s << 5; s >>>= 0;
+    return s / 4294967296;
+  };
+}
+
+function shuffleInPlace<V>(xs: V[], rand: () => number): V[] {
+  for (let i = xs.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [xs[i], xs[j]] = [xs[j], xs[i]];
+  }
+  return xs;
+}
+
+/** One chance run: `relabel` returns the context's plays with the tested label shuffled. */
+function chanceRun<T extends Row>(
+  ctx: ChanceContext<T>,
+  t: SpecTest,
+  relabel: (units: readonly T[], rand: () => number) => T[],
+  { shuffles = CHANCE_SHUFFLES, seed = 20261203 }: { shuffles?: number; seed?: number } = {},
+): ChanceRun {
+  const count = ctx.inp.countOf ?? (() => 1);
+  const rand = seededRandom(seed);
+  // The most shuffles that may match the real gain with p still at the line.
+  const maxAtLeast = Math.floor(CHANCE_P_MAX * (1 + shuffles) - 1);
+  let real: { gain: number; mostFolds: boolean } | null = null;
+  let ran = 0, atLeast = 0, done = false;
+
+  // Each fold's held-out loss on `labelled` plays under `specs` (none = today's model alone).
+  const losses = (labelled: readonly T[], specs: readonly DifficultyTagSpec[]): number[] =>
+    ctx.get().folds.map(({ base, testIdx, trainIdx }) => {
+      const corr = specs.length
+        ? fitTagCorrection(base, { rows: trainIdx.map((i) => labelled[i]), outcome: ctx.inp.outcome, tagged: () => true, countOf: ctx.inp.countOf }, specs)
+        : null;
+      let loss = 0;
+      for (const i of testIdx) {
+        const row = labelled[i];
+        loss += count(row) * logLoss(ctx.inp.outcome(row), 1 / (1 + Math.exp(-logitWith(corr, row, baseLogitFor(base, row)))));
+      }
+      return loss;
+    });
+  const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
+  // The base side never reads the shuffled label, so its loss is the same for every shuffle.
+  let baseTotal = 0;
+
+  const result = (): ChanceResult => {
+    const p = (1 + atLeast) / (1 + shuffles);
+    return {
+      shuffles: ran, atLeast, p, stoppedEarly: ran < shuffles,
+      passes: done && ran === shuffles && real != null && real.gain > 0 && real.mostFolds && p <= CHANCE_P_MAX,
+    };
+  };
+  return {
+    step() {
+      if (done) return true;
+      const { units, folds } = ctx.get();
+      if (!real) {
+        const b = losses(units, t.base), w = losses(units, t.with);
+        let better = 0, touched = 0;
+        folds.forEach((f, k) => {
+          if (!f.testIdx.some((i) => tagBucket(t.probe, units[i]) != null)) return;
+          touched++;
+          if (w[k] < b[k]) better++;
+        });
+        baseTotal = sum(b);
+        real = { gain: baseTotal - sum(w), mostFolds: better > touched / 2 };
+        // Nothing to beat chance with: no shuffle would change the answer.
+        if (!(real.gain > 0) || !real.mostFolds) { atLeast = shuffles; done = true; }
+        return done;
+      }
+      const gain = baseTotal - sum(losses(relabel(units, rand), t.with));
+      ran++;
+      if (gain >= real.gain) atLeast++;
+      if (ran >= shuffles || atLeast > maxAtLeast) done = true;
+      return done;
+    },
+    result,
+  };
+}
+
+/** The chance run for a tag on top of what's on (tagSpecTest): its column's
+ *  values shuffled across the model's tagged plays. Null for an unknown tag. */
+export function tagChanceRun<T extends Row>(
+  ctx: ChanceContext<T>,
+  key: CorrectionKey,
+  column: string,
+  opts: { shuffles?: number; seed?: number; enabled?: readonly string[]; subRoutes?: readonly SubRouteId[] } = {},
+): ChanceRun | null {
+  const spec = DIFFICULTY_TAGS[key].find((s) => s.column === column);
+  if (!spec) return null;
+  const t = tagSpecTest(key, spec, opts.enabled ?? ENABLED_TAG_CORRECTIONS[key], opts.subRoutes ?? ENABLED_SUB_ROUTES[key]);
+  return chanceRun(ctx, t, (units, rand) => {
+    const vals = shuffleInPlace(units.map((u) => val(u, column)), rand);
+    return units.map((u, i) => (vals[i] === val(u, column) ? u : { ...u, [column]: vals[i] }));
+  }, opts);
+}
+
+// A stand-in sub-route for a shuffled route that isn't the tested one: it falls in its family's "rest".
+const SHUFFLED_OTHER = "shuffled_other";
+
+/** The chance run for a sub-route on top of its family's switched-on ones
+ *  (subRouteSpecTest): its label shuffled across the family's split routes
+ *  that aren't another switched-on sub-route. */
+export function subRouteChanceRun<T extends Row>(
+  ctx: ChanceContext<T>,
+  key: CorrectionKey,
+  id: SubRouteId,
+  opts: { shuffles?: number; seed?: number; enabled?: readonly SubRouteId[] } = {},
+): ChanceRun {
+  const [family, variant] = id.split(":");
+  const enabled = opts.enabled ?? ENABLED_SUB_ROUTES[key];
+  const others = enabled.filter((x) => x !== id && x.split(":")[0] === family).map((x) => x.split(":")[1]);
+  const t = subRouteSpecTest(key, id, subRouteLabel(id), enabled);
+  const variantOf = (u: T) => val(u, "route_variant");
+  return chanceRun(ctx, t, (units, rand) => {
+    const pool = units.flatMap((u, i) => {
+      const v = variantOf(u);
+      return val(u, "route_type") === family && typeof v === "string" && v && !others.includes(v) ? [i] : [];
+    });
+    const k = pool.filter((i) => variantOf(units[i]) === variant).length;
+    const chosen = new Set(shuffleInPlace([...pool], rand).slice(0, k));
+    const inPool = new Set(pool);
+    return units.map((u, i) => (inPool.has(i) ? { ...u, route_variant: chosen.has(i) ? variant : SHUFFLED_OTHER } : u));
+  }, opts);
+}
+
 
 // ── Garbage time ─────────────────────────────────────────────────────────
 

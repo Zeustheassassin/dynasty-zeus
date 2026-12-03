@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   calendarItems,
+  chanceP,
   consensusMilestones,
   dataItems,
   generationalByClass,
@@ -168,7 +169,10 @@ describe("dataItems", () => {
   ] as DueDataInputs["rbPlays"];
   const qbPlays = Array.from({ length: 10 }, () => ({ game_id: "qb1", run_success: true })) as DueDataInputs["qbPlays"];
   const routeTagCells = [{ prospect_id: "wrA", game_id: "g", cells: { "curl|press|left|on|0|0|0|0|won|-": [12, 9] } }] as DueDataInputs["routeTagCells"];
-  const inputs: DueDataInputs = { report, games, qbPlays, rbPlays, tePlays, routeTagCells };
+  // The chance checks: red zone and Post Deep clear the bar; nothing else has been checked.
+  const chanceOf = (passes: boolean) => ({ shuffles: passes ? 200 : 31, atLeast: passes ? 0 : 11, p: passes ? 1 / 201 : 12 / 201, stoppedEarly: !passes, passes });
+  const chance = new Map([["tag|wr_sae:red_zone", chanceOf(true)], ["sub_route|wr_sae:post:deep", chanceOf(true)]]);
+  const inputs: DueDataInputs = { report, games, qbPlays, rbPlays, tePlays, routeTagCells, chance };
   const items = dataItems(inputs, marks());
 
   it("a sub-route at 500 routes and not on is due; one already on isn't listed", () => {
@@ -180,10 +184,36 @@ describe("dataItems", () => {
     expect(find(items, "sub_route_next")!.progress).toEqual({ have: 310, need: 500, unit: "routes" });
   });
 
-  it("a passing test that's off is due (tag or sub-route); one that's on isn't", () => {
-    expect(find(items, "tag_test", "wr_sae:red_zone")!.state).toBe("due");
-    expect(find(items, "tag_test", "wr_sae:play_action")).toBeUndefined();
-    expect(find(items, "sub_route_test", "wr_sae:post:deep")!.state).toBe("due");
+  it("a tag or sub-route that's off and clears the full bar is due; one that's on isn't", () => {
+    const rz = find(items, "tag_bar", "wr_sae:red_zone")!;
+    expect(rz.state).toBe("due");
+    expect(rz.title).toBe("WR SAE: the red_zone tag clears the bar");
+    expect(rz.detail).toContain("better in 4 of 5 folds, and 0 of 200 shuffles did as well (p .005)");
+    expect(find(items, "tag_bar", "wr_sae:play_action")).toBeUndefined();
+    expect(find(items, "sub_route_bar", "wr_sae:post:deep")!.state).toBe("due");
+  });
+
+  it("a held-out gain alone lists nothing: not before the chance check has run, not when it's within chance, not in too few folds", () => {
+    const keys = (over: Partial<DueDataInputs>) => dataItems({ ...inputs, ...over }, marks()).map((i) => i.key);
+    expect(keys({ chance: undefined })).not.toContain("tag_bar");
+    expect(keys({ chance: new Map() })).not.toContain("sub_route_bar");
+    const within = keys({ chance: new Map([["tag|wr_sae:red_zone", chanceOf(false)], ["sub_route|wr_sae:post:deep", chanceOf(false)]]) });
+    expect(within).not.toContain("tag_bar");
+    expect(within).not.toContain("sub_route_bar");
+    // Better overall but in 2 of 5 folds: the chance result is never read.
+    const fewFolds = { ...report, models: [{ ...report.models[0], tests: [{ ...test("red_zone", true), foldsBetter: 2 }] }, report.models[1]] } as GradingReport;
+    expect(keys({ report: fewFolds })).not.toContain("tag_bar");
+  });
+
+  it("a mark on the old held-out-gain row doesn't hide one that now clears the bar; a mark on the new row keeps it off", () => {
+    const m = (key: string) => marks([[key, "wr_sae:red_zone", { doneAt: "2026-12-03T12:00:00Z", value: null }]]);
+    expect(find(dataItems(inputs, m("tag_test")), "tag_bar", "wr_sae:red_zone")!.state).toBe("due");
+    expect(find(dataItems(inputs, m("tag_bar")), "tag_bar", "wr_sae:red_zone")!.state).toBe("done");
+  });
+
+  it("shows a chance check's p: exact when every shuffle ran, past the line when it stopped early", () => {
+    expect(chanceP(chanceOf(true))).toBe(".005");
+    expect(chanceP(chanceOf(false))).toBe("> .05");
   });
 
   it("garbage-time weight and era drift", () => {

@@ -18,6 +18,8 @@ interface Props {
   onMark: (key: string, cycle: string, value: string | null) => Promise<string | null>;
   /** Removes a done mark; resolves to an error message, or null. */
   onUnmark: (key: string, cycle: string) => Promise<string | null>;
+  /** Tags and sub-routes still being checked against chance (Grading checks runs them in the background). */
+  checking?: number;
 }
 
 /** Re-checks HANDOFF §23 names with no trigger the app can read: shown so they stay on the list. */
@@ -48,7 +50,7 @@ function doneText(i: DueItem): string {
   return [when && `done ${when}`, choice].filter(Boolean).join(" · ");
 }
 
-export default function DueNowList({ items, dataReady, marksState, onMark, onUnmark }: Props) {
+export default function DueNowList({ items, dataReady, marksState, onMark, onUnmark, checking = 0 }: Props) {
   const [pending, setPending] = useState<string | null>(null);
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const sorted = sortDue(items);
@@ -124,7 +126,9 @@ export default function DueNowList({ items, dataReady, marksState, onMark, onUnm
       <h3 className="text-sm font-semibold text-slate-200 mb-1">Due now</h3>
       <p className="text-xs text-slate-500 mb-2 max-w-3xl">
         Every re-check that comes due on a date (the scouting plan&apos;s checkpoints for the class being scouted) or once the
-        data is there (HANDOFF §23). Due ones stay until marked done; data checks clear on their own when switched on.
+        data is there (HANDOFF §23). Due ones stay until marked done; data checks clear on their own when switched on. A
+        tag or sub-route is listed only once it clears the full bar (better held out, in most folds, and past the chance
+        check), so one here is worth switching on.
         {" "}<span className="text-slate-400">
           {due.length} due · {soon.length} coming up · {waiting.length} waiting on data
         </span>
@@ -140,6 +144,11 @@ export default function DueNowList({ items, dataReady, marksState, onMark, onUnm
         </p>
       )}
       {!dataReady && <p className="mb-2 text-slate-500">Loading the plays for the data checks…</p>}
+      {dataReady && checking > 0 && (
+        <p className="mb-2 text-slate-500" aria-live="polite">
+          Checking {checking} {checking === 1 ? "test" : "tests"} against chance… one that clears the bar will show here.
+        </p>
+      )}
 
       {due.length + soon.length > 0 && <ul className="space-y-1.5 mb-2">{[...due, ...soon].map(card)}</ul>}
       {due.length + soon.length === 0 && <p className="mb-2 text-slate-500">Nothing due or coming up in the next 30 days.</p>}
