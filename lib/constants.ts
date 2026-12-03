@@ -157,50 +157,16 @@ export const PAYMENT_YEARS_PAST = 0;
 export const PAYMENT_YEARS_FUTURE = 3;
 
 /**
- * Highest `paid_<year>` column currently provisioned in the database.
- * Migration 002 added paid_2030 – paid_2033 on top of paid_2026 – paid_2029
- * from migration 001/006; migration 036 added paid_2034 – paid_2037.
+ * The seasons the Management screen tracks dues for: this calendar year and the three after it (the user, M-4: "only
+ * 4 years ahead ever matter": Sleeper trades picks three seasons out). It advances by itself each January 1.
  *
- * CEILING REMINDER — when `currentYear + PAYMENT_YEARS_FUTURE` exceeds this
- * value, add a NEW migration (next free number after 036) adding
- * paid_<next>..paid_<next+3> on BOTH league_management and
- * commissioner_payments (mirror migration 036, bump the years) AND bump this
- * constant. The app logs a console.warn whenever the window touches or passes
- * the ceiling. Use `ADD COLUMN IF NOT EXISTS … BOOLEAN NOT NULL DEFAULT false`
- * so the migration is additive and idempotent.
- *
- * Current ceiling: 2037 → safe through calendar year 2034. Provision the next
- * batch before Jan 1 2035.
+ * Payments are rows of league_payments (migration 128, site revamp R11), one a season, so no season needs a column
+ * of its own: the paid_<year> columns this window used to write, and the yearly migration they needed, are gone.
  */
-export const MAX_PROVISIONED_PAYMENT_YEAR = 2037;
-
-let _paymentCeilingWarned = false;
-
-/**
- * Returns the full range of payment years shown in ManagementHub.
- * Rolling window: [currentYear - PAST, ..., currentYear + FUTURE]
- * This drives both the UI column generation and the DB upsert payload.
- */
-export function getPaymentYears(): number[] {
-  const current = new Date().getFullYear();
+export function getPaymentYears(now: Date = new Date()): number[] {
+  const current = now.getFullYear();
   const years: number[] = [];
-  for (let y = current - PAYMENT_YEARS_PAST; y <= current + PAYMENT_YEARS_FUTURE; y++) {
-    years.push(y);
-  }
-  const highestNeeded = current + PAYMENT_YEARS_FUTURE;
-  if (highestNeeded >= MAX_PROVISIONED_PAYMENT_YEAR && !_paymentCeilingWarned) {
-    _paymentCeilingWarned = true;
-    const overflow = highestNeeded > MAX_PROVISIONED_PAYMENT_YEAR;
-    console.warn(
-      `[dynastyzeus] Payment-year window reached the provisioned ceiling.\n` +
-      `  highest column the app will write to: paid_${highestNeeded}\n` +
-      `  highest column provisioned in DB:     paid_${MAX_PROVISIONED_PAYMENT_YEAR}\n` +
-      (overflow
-        ? `  STATUS: OVERFLOW — writes to paid_${highestNeeded} will fail. Add the next payment-year migration NOW.\n`
-        : `  STATUS: At ceiling — add a new migration before Jan 1 ${current + 1} to add paid_${MAX_PROVISIONED_PAYMENT_YEAR + 1}..paid_${MAX_PROVISIONED_PAYMENT_YEAR + 4}.\n`) +
-      `  See supabase/migrations/036_extend_payment_years_2034_2037.sql for the template (additive ADD COLUMN IF NOT EXISTS) and bump MAX_PROVISIONED_PAYMENT_YEAR in lib/constants.ts.`
-    );
-  }
+  for (let y = current - PAYMENT_YEARS_PAST; y <= current + PAYMENT_YEARS_FUTURE; y++) years.push(y);
   return years;
 }
 

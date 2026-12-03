@@ -15,14 +15,14 @@ import type { AlertsFeedTab, DataHubTab, GamedayHubTab, TodoView } from "../hook
 import type { TodoDoneMark } from "../hooks/useTodoDone";
 import type { ActionAppTab, ActionItem, DoneRecord, LeagueStepSession } from "../../lib/helpers/actionQueue";
 import type {
-  SleeperPlayer, SleeperLeague, SleeperRoster,
+  SleeperPlayer, SleeperLeague,
   SleeperNFLState, SleeperUser, SleeperDraft, SleeperDraftPick,
   AugmentedPick, LeagueOverviewEntry, HistoricalSnapshot,
   LeagueMateView, CommittedSimsByLeague, CachedSimRow, RookieBoardPlayer,
   GamedayMatchup, GamedayDashboardEntry,
   TradeAttempt, TradeAttemptStatus, FcTrendEntry, PredictedPick, DraftPoolRanks,
   LeagueHubTab, ProjectionRow, SimulationTeamRow, SimRunState,
-  LeagueMgmtData, CommPaymentsData, LeagueSafeLinks,
+  LeagueMgmtData, LeagueSafeLinks,
   LeagueExpiringBlocks,
   TeamGameState, LeagueLineupStatus,
 } from "../../lib/types";
@@ -36,7 +36,8 @@ import type { LoadLeagueOverviewOpts } from "../../hooks/useLeagueOverview";
 import type { LiveDraftOrderView } from "../../hooks/useLiveDraftLeagueOrder";
 import type { DraftPredictionView } from "../../lib/helpers/draftPrediction";
 import type { DraftBoardProspect } from "../../lib/helpers/draftBoard";
-import type { MgmtHubTab } from "../../hooks/useManagementState";
+import type { MgmtHubTab, PaymentsStatus, UseManagementStateReturn } from "../../hooks/useManagementState";
+import type { PaidBook } from "../../lib/helpers/money/dues";
 import type { SimOdds } from "../../lib/helpers/direction/appDirections";
 import type { StandingRow, AnnotatedTransaction } from "../../components/LeagueHub/leagueHubTypes";
 import type { ShareEntry } from "../../components/DataHub/dataHubTypes";
@@ -265,22 +266,27 @@ interface HubRouterProps {
   // Management Hub
   mgmtHubTab: MgmtHubTab;
   setMgmtHubTab: (tab: MgmtHubTab) => void;
+  /** The league opened on the Management screen (in the address as `open=`). */
+  mgmtOpen: string | null;
+  setMgmtOpen: (leagueId: string | null) => void;
+  openManagement: (tab: MgmtHubTab, leagueId?: string | null) => void;
   leagueBylaws: Record<string, string>;
   saveLeagueBylaws: (leagueId: string, text: string) => void;
   leagueSafeLinks: LeagueSafeLinks;
   saveLeagueSafeLink: (leagueId: string, season: number, url: string) => Promise<boolean>;
   leagueMgmtData: LeagueMgmtData;
-  setLeagueMgmtData: React.Dispatch<React.SetStateAction<LeagueMgmtData>>;
-  commPaymentsData: CommPaymentsData;
-  setCommPaymentsData: React.Dispatch<React.SetStateAction<CommPaymentsData>>;
-  commToolsLeagueId: string;
-  setCommToolsLeagueId: (id: string) => void;
-  commToolsRosters: SleeperRoster[];
-  setCommToolsRosters: (rosters: SleeperRoster[]) => void;
-  commToolsUsers: Record<string, SleeperUser>;
-  setCommToolsUsers: (users: Record<string, SleeperUser>) => void;
-  loadingCommToolsRosters: boolean;
-  setLoadingCommToolsRosters: (loading: boolean) => void;
+  // Dues paid, payout rules and winnings (site revamp R11, hooks/useManagementState.ts).
+  paidBook: PaidBook;
+  paymentsStatus: PaymentsStatus;
+  payoutRules: UseManagementStateReturn["payoutRules"];
+  seasonMoney: UseManagementStateReturn["seasonMoney"];
+  saveLeagueSettings: UseManagementStateReturn["saveLeagueSettings"];
+  setPaid: UseManagementStateReturn["setPaid"];
+  savePayoutRules: UseManagementStateReturn["savePayoutRules"];
+  saveWinnings: UseManagementStateReturn["saveWinnings"];
+  savePayoutMark: UseManagementStateReturn["savePayoutMark"];
+  /** Money and commissioner chores for the To-Do list (lib/helpers/money/moneyTodo.ts). */
+  moneyTodoItems: ActionItem[];
   // The one-league page (site revamp R5).
   leagueOpen: string[] | null;
   setLeagueOpen: (open: string[] | null) => void;
@@ -340,18 +346,15 @@ export function HubRouter({
   markTradeAttempted, updateAttemptStatus, deleteAttempt, loadTradeAttempts,
   onRefreshDirection, leagueUpdating,
   playerStats, fcTrendData,
-  mgmtHubTab, setMgmtHubTab, leagueMgmtData, setLeagueMgmtData,
-  commPaymentsData, setCommPaymentsData, commToolsLeagueId, setCommToolsLeagueId,
-  commToolsRosters, setCommToolsRosters, commToolsUsers, setCommToolsUsers,
-  loadingCommToolsRosters, setLoadingCommToolsRosters,
+  mgmtHubTab, setMgmtHubTab, mgmtOpen, setMgmtOpen, openManagement, leagueMgmtData,
+  paidBook, paymentsStatus, payoutRules, seasonMoney, saveLeagueSettings, setPaid, savePayoutRules, saveWinnings, savePayoutMark,
+  moneyTodoItems,
   leagueBylaws, saveLeagueBylaws,
   leagueSafeLinks, saveLeagueSafeLink,
   leagueOpen, setLeagueOpen, selectedLeagueOdds, userAvatars, finderOwnerRequest, openFinderForOwner,
 }: HubRouterProps) {
   // Stable, so the memoized Draft Hub doesn't re-render on every router render.
   const openScoutingHub = React.useCallback(() => setMainTab("SCOUTING_HUB"), [setMainTab]);
-  // The League page's Format part edits on the Management screen.
-  const openManagement = React.useCallback((tab: MgmtHubTab) => { setMgmtHubTab(tab); setMainTab("MANAGEMENT_HUB"); }, [setMgmtHubTab, setMainTab]);
 
   return (
     <>
@@ -447,6 +450,8 @@ export function HubRouter({
             committedSimsByLeague={committedSimsByLeague}
             leagueSimCache={leagueSimCache}
             items={todoItems}
+            moneyItems={moneyTodoItems}
+            onOpenManagement={openManagement}
             done={todoDone}
             onMarkDone={markTodoDone}
             onUndoDone={undoTodoDone}
@@ -473,7 +478,9 @@ export function HubRouter({
             selectedLeagueOdds={selectedLeagueOdds}
             userAvatars={userAvatars}
             allTradeAttempts={allTradeAttempts}
-            commPaymentsData={commPaymentsData}
+            paidBook={paidBook}
+            payoutRules={payoutRules}
+            seasonMoney={seasonMoney}
             leagueBylaws={leagueBylaws}
             leagueSafeLinks={leagueSafeLinks}
             openFinderForOwner={openFinderForOwner}
@@ -687,23 +694,26 @@ export function HubRouter({
   <ManagementHub
     mgmtHubTab={mgmtHubTab}
     setMgmtHubTab={setMgmtHubTab}
+    openLeagueId={mgmtOpen}
+    setOpenLeagueId={setMgmtOpen}
+    user={user}
+    leagues={leagues}
+    leagueOverviewData={leagueOverviewData}
+    leagueOverviewLoaded={leagueOverviewLoaded}
+    leagueMgmtData={leagueMgmtData}
+    paidBook={paidBook}
+    paymentsStatus={paymentsStatus}
+    payoutRules={payoutRules}
+    seasonMoney={seasonMoney}
+    saveLeagueSettings={saveLeagueSettings}
+    setPaid={setPaid}
+    savePayoutRules={savePayoutRules}
+    saveWinnings={saveWinnings}
+    savePayoutMark={savePayoutMark}
     leagueBylaws={leagueBylaws}
     saveLeagueBylaws={saveLeagueBylaws}
     leagueSafeLinks={leagueSafeLinks}
     saveLeagueSafeLink={saveLeagueSafeLink}
-    leagues={leagues}
-    leagueMgmtData={leagueMgmtData}
-    setLeagueMgmtData={setLeagueMgmtData}
-    commPaymentsData={commPaymentsData}
-    setCommPaymentsData={setCommPaymentsData}
-    commToolsLeagueId={commToolsLeagueId}
-    setCommToolsLeagueId={setCommToolsLeagueId}
-    commToolsRosters={commToolsRosters}
-    setCommToolsRosters={setCommToolsRosters}
-    commToolsUsers={commToolsUsers}
-    setCommToolsUsers={setCommToolsUsers}
-    loadingCommToolsRosters={loadingCommToolsRosters}
-    setLoadingCommToolsRosters={setLoadingCommToolsRosters}
   />
   </ErrorBoundary>
 )}

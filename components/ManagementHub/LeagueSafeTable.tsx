@@ -75,7 +75,7 @@ interface LeagueSafeCellProps {
   onSave: (url: string) => Promise<boolean>;
 }
 
-function LeagueSafeCell({ url, label, flagMissing, canEdit, onSave }: LeagueSafeCellProps) {
+export function LeagueSafeCell({ url, label, flagMissing, canEdit, onSave }: LeagueSafeCellProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [invalid, setInvalid] = useState(false);

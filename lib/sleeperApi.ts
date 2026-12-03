@@ -61,6 +61,8 @@ import type {
   SleeperTradedPick,
 } from "./types";
 
+import type { BracketMatch } from "./helpers/money/payouts";
+
 // Proxy base — all routes mounted under app/api/sleeper/**
 const PROXY_BASE = "/api/sleeper";
 
@@ -174,6 +176,17 @@ async function getLeagueUsers(leagueId: string, bypass?: boolean): Promise<Sleep
 async function getLeagueInfo(leagueId: string): Promise<SleeperLeague | null> {
   return cachedGetOrNull<SleeperLeague>(
     `${PROXY_BASE}/league/${encodeURIComponent(leagueId)}`,
+    TTL.leagueInfo,
+  );
+}
+
+/**
+ * Fetch a league's playoff bracket (each match's winner, loser and the final place it decided). Null on any error.
+ * Read for a finished season's final standings (lib/helpers/money/payouts.ts).
+ */
+async function getLeagueWinnersBracket(leagueId: string): Promise<BracketMatch[] | null> {
+  return cachedGetOrNull<BracketMatch[]>(
+    `${PROXY_BASE}/league/${encodeURIComponent(leagueId)}/winners-bracket`,
     TTL.leagueInfo,
   );
 }
@@ -349,6 +362,7 @@ export const sleeperApi = {
   getLeagueRosters,
   getLeagueUsers,
   getLeagueInfo,
+  getLeagueWinnersBracket,
   getLeagueMatchups,
   getLeagueTransactions,
   getLeagueTransactionsMultiWeek,

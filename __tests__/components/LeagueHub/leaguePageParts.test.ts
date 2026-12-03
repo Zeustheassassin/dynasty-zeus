@@ -55,3 +55,18 @@ describe("formatLines", () => {
     expect(lines[3]).toBe("Rookie draft: 4 rounds · 6 make the playoffs from Week 15 · $100 waiver budget · Trade deadline Week 11");
   });
 });
+
+// Site revamp R11: the money part's summary line.
+describe("the Format bar's money summary", () => {
+  it("writes the dues as dollars and says what the user owes", async () => {
+    const { duesText, formatSummary } = await import("@/components/LeagueHub/page/FormatSection");
+    expect(duesText("25")).toBe("$25");
+    expect(duesText("$12.50")).toBe("$12.50");
+    expect(duesText("25 / yr")).toBe("25 / yr");
+    expect(duesText("")).toBeNull();
+    expect(formatSummary({ amount: "25", paidThrough: 2026, owed: [2027, 2029], bylaws: true, runs: true, owing: 2 }))
+      .toBe("$25 a season · you owe 2027 and 2029 · 2 owe · bylaws on file");
+    expect(formatSummary({ amount: null, paidThrough: 2027, bylaws: false, runs: false, owing: 0 })).toBe("you're paid through 2027");
+    expect(formatSummary({ amount: "20", paidThrough: null, bylaws: false, runs: true, owing: 0 })).toBe("$20 a season · your dues aren't marked paid · nobody owes");
+  });
+});

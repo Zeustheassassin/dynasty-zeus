@@ -14,8 +14,8 @@ const leagues = [league("102", "101", "2027", "Renewed League"), league("201", n
 const base = {
   leagues,
   chain: buildLeagueChainIndex(leagues, { 101: { leagueId: "101", chainId: "101", season: "2026", previousLeagueId: null } }, true),
-  leagueMgmtData: { 102: { paid_2026: true, paid_2027: true, commissioner: true }, 999: { commissioner: false } } as never,
-  commPaymentsData: { 102: { o1: {}, o2: {} } } as never,
+  leagueMgmtData: { 102: { commissioner: true }, 999: { commissioner: false } } as never,
+  paidBook: { 102: { me: { 2026: true, 2027: true, 2028: false }, o1: {}, o2: {} } },
   leagueBylaws: { 102: "No tanking." },
   leagueSafeLinks: { 102: { 2027: "https://www.leaguesafe.com/league/1", 2028: "" } },
   now: FEB,

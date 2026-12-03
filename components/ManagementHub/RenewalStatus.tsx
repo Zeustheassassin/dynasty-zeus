@@ -20,7 +20,8 @@
 // ============================================================
 import { useMemo, useState } from "react";
 import { isAwaitingRenewal, UNRENEWED_LEAGUES_END_MONTH, type LeagueChainIndex } from "../../lib/leagueChain";
-import type { CommPaymentsData, LeagueMgmtData, LeagueSafeLinks, SleeperLeague } from "../../lib/types";
+import type { LeagueMgmtData, LeagueSafeLinks, SleeperLeague } from "../../lib/types";
+import { SELF_OWNER, type PaidBook } from "../../lib/helpers/money/dues";
 
 export interface RenewalRow {
   leagueId: string;
@@ -47,12 +48,16 @@ export function buildRenewalSummary(input: {
   leagues: readonly SleeperLeague[];
   chain: LeagueChainIndex;
   leagueMgmtData: LeagueMgmtData;
-  commPaymentsData: CommPaymentsData;
+  /** Who has paid what (league_payments, or the old columns before migration 128). */
+  paidBook: PaidBook;
   leagueBylaws: Record<string, string>;
   leagueSafeLinks: LeagueSafeLinks;
+  /** Payout rules and winnings (site revamp R11), by league. */
+  payoutRules?: Record<string, { rules: readonly unknown[]; notes: string }>;
+  seasonMoney?: Record<string, Record<number, { winnings: number | null }>>;
   now?: Date;
 }): RenewalSummary {
-  const { leagues, chain, leagueMgmtData, commPaymentsData, leagueBylaws, leagueSafeLinks } = input;
+  const { leagues, chain, leagueMgmtData, paidBook, leagueBylaws, leagueSafeLinks } = input;
   const now = input.now ?? new Date();
   const season = String(now.getFullYear());
   const renewalMonths = now.getMonth() < UNRENEWED_LEAGUES_END_MONTH;
@@ -68,30 +73,33 @@ export function buildRenewalSummary(input: {
     // changeover is over and the line has nothing to say.
     if (!renewalMonths || !entry || entry.members.length < 2 || String(league.season) !== season) continue;
     const carried: string[] = [];
-    const mgmt = leagueMgmtData[league.league_id];
-    if (mgmt) {
-      const paid = Object.keys(mgmt).filter((k) => k.startsWith("paid_") && mgmt[k as keyof typeof mgmt]).length;
-      carried.push(paid ? `settings and ${count(paid, "paid year")}` : "settings");
-    }
-    const owners = Object.keys(commPaymentsData[league.league_id] ?? {}).length;
+    const book = paidBook[league.league_id] ?? {};
+    const paid = Object.values(book[SELF_OWNER] ?? {}).filter(Boolean).length;
+    if (leagueMgmtData[league.league_id]) carried.push(paid ? `settings and ${count(paid, "paid year")}` : "settings");
+    else if (paid) carried.push(count(paid, "paid year"));
+    const owners = Object.keys(book).filter((key) => key !== SELF_OWNER).length;
     if (owners) carried.push(`payments for ${count(owners, "owner")}`);
+    if (input.payoutRules?.[league.league_id]?.rules.length) carried.push("payout rules");
+    const won = Object.values(input.seasonMoney?.[league.league_id] ?? {}).filter((s) => s.winnings != null).length;
+    if (won) carried.push(`winnings for ${count(won, "season")}`);
     if ((leagueBylaws[league.league_id] ?? "").trim()) carried.push("bylaws");
     const links = Object.values(leagueSafeLinks[league.league_id] ?? {}).filter(Boolean).length;
     if (links) carried.push(count(links, "LeagueSafe link"));
     renewed.push({ leagueId: league.league_id, name: league.name, seasons: entry.complete ? entry.members.length : null, carried });
   }
   const unattached = Array.from(new Set([
-    ...Object.keys(leagueMgmtData), ...Object.keys(commPaymentsData), ...Object.keys(leagueBylaws), ...Object.keys(leagueSafeLinks),
+    ...Object.keys(leagueMgmtData), ...Object.keys(paidBook), ...Object.keys(leagueBylaws), ...Object.keys(leagueSafeLinks),
+    ...Object.keys(input.payoutRules ?? {}), ...Object.keys(input.seasonMoney ?? {}),
   ])).filter((id) => !listed.has(id));
   return { season, renewed, awaiting, unconfirmed, unattached };
 }
 
 export default function RenewalStatus(props: Parameters<typeof buildRenewalSummary>[0]) {
   const [open, setOpen] = useState(false);
-  const { leagues, chain, leagueMgmtData, commPaymentsData, leagueBylaws, leagueSafeLinks, now } = props;
+  const { leagues, chain, leagueMgmtData, paidBook, leagueBylaws, leagueSafeLinks, payoutRules, seasonMoney, now } = props;
   const summary = useMemo(
-    () => buildRenewalSummary({ leagues, chain, leagueMgmtData, commPaymentsData, leagueBylaws, leagueSafeLinks, now }),
-    [leagues, chain, leagueMgmtData, commPaymentsData, leagueBylaws, leagueSafeLinks, now],
+    () => buildRenewalSummary({ leagues, chain, leagueMgmtData, paidBook, leagueBylaws, leagueSafeLinks, payoutRules, seasonMoney, now }),
+    [leagues, chain, leagueMgmtData, paidBook, leagueBylaws, leagueSafeLinks, payoutRules, seasonMoney, now],
   );
   const { season, renewed, awaiting, unconfirmed, unattached } = summary;
   const inWindow = renewed.length > 0 || awaiting.length > 0;
@@ -99,7 +107,7 @@ export default function RenewalStatus(props: Parameters<typeof buildRenewalSumma
 
   const total = renewed.length + awaiting.length;
   return (
-    <section aria-label="League renewals" className="rounded-xl border border-slate-800 bg-slate-900 px-4 py-3 text-[13px] text-slate-300">
+    <section aria-label="League renewals" className="rounded-[14px] border border-line bg-card px-4 py-3 text-[13px] text-ink-2">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <p>
           {inWindow ? (
@@ -123,7 +131,7 @@ export default function RenewalStatus(props: Parameters<typeof buildRenewalSumma
       {open && (
         <div className="mt-3 space-y-3 border-t border-slate-800 pt-3">
           <p className="text-slate-400">
-            Sleeper gives a renewed league a new id. Nothing is moved: paid years, payments, bylaws, LeagueSafe links, owner asks, discarded offers,
+            Sleeper gives a renewed league a new id. Nothing is moved: paid years, payments, payout rules, winnings, bylaws, LeagueSafe links, owner asks, discarded offers,
             direction calls, draft board picks and the trade history are read under the league as it is now. Only a trade block starts over.
           </p>
           {renewed.length > 0 && (

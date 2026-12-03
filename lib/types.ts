@@ -1023,10 +1023,10 @@ export interface LeagueDraftSnapshot {
 
 // ── Management hub ───────────────────────────────────────────
 //
-// Payment year columns (paid_2026, paid_2027, …) are stored as
-// individual boolean columns in Supabase. The column list grows
-// via migration 002 and beyond. To avoid updating this type each
-// year, LeagueMgmtRow uses an index signature for `paid_*` keys.
+// A league's saved row (league_management) as the screens read it. Since site revamp R11 dues paid are rows of
+// league_payments (lib/helpers/money/dues.ts PaidBook); hooks/useManagementState.ts still lays the account's own
+// seasons onto its league row as paid_<year> keys, which the Trade Finder's dues rule and the "Paid thru" badges
+// read. Nothing writes those keys to league_management any more.
 
 export type LeagueCommitmentStatus = "" | "staying" | "on_fence" | "leaving";
 
@@ -1044,13 +1044,6 @@ export interface LeagueMgmtRow {
 
 export type LeagueMgmtData = Record<string, LeagueMgmtRow>;
 
-export type CommPaymentsData = Record<
-  string, // league_id
-  Record<
-    string, // owner_id
-    Record<string, boolean> // { paid_2026: true, paid_2027: false, … }
-  >
->;
 
 /** LeagueSafe link per league per season (leaguesafe_links, migration 081).
  *  "" = the user cleared that season, which beats a link carried over from

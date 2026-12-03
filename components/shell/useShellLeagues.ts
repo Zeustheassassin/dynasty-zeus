@@ -1,7 +1,8 @@
 "use client";
 // The league list the shell shows (site revamp R1): every league in the user's Sleeper order,
 // each with its trade-activity grade, a crown where the user is commissioner, and how many
-// things need doing there (open To-Do items, plus being on the clock in its rookie draft).
+// things need doing there (open To-Do items, dues owed and commissioner chores, plus being on the clock in its
+// rookie draft).
 import { useMemo } from "react";
 import type { SleeperLeague, LeagueOverviewEntry, LeagueMgmtData } from "../../lib/types";
 import type { ActivityGrade } from "../../lib/helpers/owners/ownerBook";
@@ -25,20 +26,22 @@ export interface ShellLeague {
 }
 
 export function useShellLeagues({
-  uid, leagues, leagueOverviewData, leagueMgmtData, todoItems, todoDone,
+  uid, leagues, leagueOverviewData, leagueMgmtData, todoItems, moneyTodoItems, todoDone,
 }: {
   uid: string | null;
   leagues: readonly SleeperLeague[];
   leagueOverviewData: Record<string, LeagueOverviewEntry>;
   leagueMgmtData: LeagueMgmtData;
   todoItems: readonly ActionItem[];
+  /** Dues owed and commissioner chores (site revamp R11). */
+  moneyTodoItems?: readonly ActionItem[];
   todoDone: Record<string, DoneRecord>;
 }): ShellLeague[] {
   const activity = useLeagueActivity(uid, leagueOverviewData);
   const { clock } = useDraftNightState();
   return useMemo(() => {
     const open = new Map<string, number>();
-    for (const item of todoItems) {
+    for (const item of [...todoItems, ...(moneyTodoItems ?? [])]) {
       if (getActionState(item, todoDone[item.key]) === "done") continue;
       open.set(item.leagueId, (open.get(item.leagueId) ?? 0) + 1);
     }
@@ -59,5 +62,5 @@ export function useShellLeagues({
           awaitingRenewal: isAwaitingRenewal(l),
         };
       });
-  }, [leagues, activity, leagueMgmtData, todoItems, todoDone, clock]);
+  }, [leagues, activity, leagueMgmtData, todoItems, moneyTodoItems, todoDone, clock]);
 }

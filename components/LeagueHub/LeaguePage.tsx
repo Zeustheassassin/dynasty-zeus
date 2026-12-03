@@ -32,7 +32,7 @@ import { ShareLinkButton } from "../shared/ShareLinkButton";
 import { Label, Quiet, Section, SubRow } from "./page/Bars";
 import OutlookSection, { OddsRunLine, outlookRows, outlookSummary } from "./page/OutlookSection";
 import { simInSeason } from "../../lib/helpers/simSchedule";
-import OwnersSection, { ownersSummary, type DuesMark, type OwnerLine, type WantsApi } from "./page/OwnersSection";
+import OwnersSection, { ownersSummary, type OwnerLine, type WantsApi } from "./page/OwnersSection";
 import { useLeagueWants } from "../../hooks/useLeagueWants";
 import { blockUntil } from "../../lib/helpers/owners/ownerWants";
 import ActivitySection, { activityFeed, activitySummary } from "./page/ActivitySection";
@@ -46,9 +46,11 @@ import type { SimOdds } from "../../lib/helpers/direction/appDirections";
 import type { PlayerStances, Stance } from "../../lib/helpers/generator/stances";
 import type { LineupAvailability } from "../../lib/helpers/lineupAvailability";
 import type { LineupProjections } from "../../app/hooks/useLineupProjections";
-import type { MgmtHubTab } from "../../hooks/useManagementState";
+import { DEFAULT_LEAGUE_SETTINGS, type MgmtHubTab, type UseManagementStateReturn } from "../../hooks/useManagementState";
+import { duesSummary, pickDuesLines, type PaidBook } from "../../lib/helpers/money/dues";
+import { leagueMoneyViews } from "../../lib/helpers/money/view";
 import type {
-  CommPaymentsData, LeagueLineupStatus, LeagueMateView, LeagueMgmtData, LeagueOverviewEntry, LeagueSafeLinks,
+  LeagueLineupStatus, LeagueMateView, LeagueMgmtData, LeagueOverviewEntry, LeagueSafeLinks,
   ProjectionRow, SimRunState, SimulationTeamRow, SleeperLeague, SleeperNFLState, SleeperPlayer, SleeperTradedPick, SleeperUser,
   TeamGameState, TradeAttempt,
 } from "../../lib/types";
@@ -74,7 +76,10 @@ export interface LeaguePageProps {
   selectedLeagueMateProfilesView: LeagueMateView[];
   allTradeAttempts: TradeAttempt[];
   leagueMgmtData: LeagueMgmtData;
-  commPaymentsData: CommPaymentsData;
+  /** Dues paid, payout rules and winnings (site revamp R11). */
+  paidBook: PaidBook;
+  payoutRules: UseManagementStateReturn["payoutRules"];
+  seasonMoney: UseManagementStateReturn["seasonMoney"];
   leagueBylaws: Record<string, string>;
   leagueSafeLinks: LeagueSafeLinks;
   selectedLeagueOdds: SimOdds | null;
@@ -92,18 +97,10 @@ export interface LeaguePageProps {
   leagueOpen: string[] | null;
   setLeagueOpen: (open: string[] | null) => void;
   openFinderForOwner: (leagueId: string, rosterId: number) => void;
-  onOpenManagement?: (tab: MgmtHubTab) => void;
+  onOpenManagement?: (tab: MgmtHubTab, leagueId?: string | null) => void;
 }
 
 const NO_NAMES: Record<string, string> = {};
-
-/** An owner's dues mark in a league the user runs: the league's season unpaid = owes; else how far they're paid. */
-export function duesMark(paid: Record<string, boolean> | undefined, season: number, years: readonly number[]): DuesMark {
-  if (!paid?.[`paid_${season}`]) return { owes: true, text: `Owes ${season}` };
-  let through = season;
-  for (const y of years) if (y > through && paid[`paid_${y}`] && y === through + 1) through = y;
-  return { owes: false, text: through > season ? `Paid through ${through}` : `Paid ${season}` };
-}
 
 function Fact({ label, value, sub, note }: { label: string; value: ReactNode; sub?: ReactNode; note?: ReactNode }) {
   return (
@@ -122,7 +119,7 @@ export default function LeaguePage(props: LeaguePageProps) {
     user, standings, picks, allPicks, freeAgents, nflState, scheduleByTeam, lineupAvailability, lineupProjections,
     lineupProjectionData, leagueLineupStatus, loadingLeagueWeeklyMatchups, onSaveSim, activityTransactions,
     loadingActivity, leagueOverviewData, selectedLeagueMateProfilesView, allTradeAttempts, leagueMgmtData,
-    commPaymentsData, leagueBylaws, leagueSafeLinks, selectedLeagueOdds, simRun, runSimForLeague, userAvatars, playerStances, onSetPlayerStance,
+    paidBook, payoutRules, seasonMoney, leagueBylaws, leagueSafeLinks, selectedLeagueOdds, simRun, runSimForLeague, userAvatars, playerStances, onSetPlayerStance,
     dangerIds, loadRoster, setSelectedLeague, leagueOpen, setLeagueOpen, openFinderForOwner, onOpenManagement, leagues,
   } = props;
   const { supabaseUser } = useAuth();
@@ -158,6 +155,21 @@ export default function LeaguePage(props: LeaguePageProps) {
   const years = useMemo(() => getPaymentYears(), []);
   const mgmt = leagueId ? leagueMgmtData[leagueId] ?? null : null;
   const runs = !!mgmt?.commissioner;
+  // This league's money as the Management screen reads it (lib/helpers/money): what every owner has to have paid
+  // (the season in play, a year ahead where the league collects one, a season whose 1st or 2nd they traded) and
+  // what is still owed. Read from the selected league's own rosters, with the overview's traded picks.
+  const overviewEntry = leagueId ? leagueOverviewData[leagueId] : undefined;
+  const money = useMemo(() => {
+    if (!league || !leagueId) return null;
+    const entry: LeagueOverviewEntry = {
+      league, rosters, picks: overviewEntry?.picks ?? [], userMap: users ?? NO_NAMES, tradedPicks: overviewEntry?.tradedPicks,
+    };
+    return leagueMoneyViews({
+      leagues: [league], settings: leagueMgmtData, defaults: DEFAULT_LEAGUE_SETTINGS, paid: paidBook, winnings: seasonMoney,
+      leagueOverviewData: { [leagueId]: entry }, window: years, myUserId: user?.user_id ?? null,
+    })[0] ?? null;
+  }, [league, leagueId, rosters, overviewEntry, users, leagueMgmtData, paidBook, seasonMoney, years, user?.user_id]);
+  const duesByRoster = useMemo(() => new Map((money?.owners ?? []).map((o) => [o.rosterId, o])), [money]);
   const playoffTeams = Number(league?.settings?.playoff_teams) || Math.min(Math.ceil(rosters.length / 2), 6);
 
   // ── Outlook ──
@@ -179,7 +191,7 @@ export default function LeaguePage(props: LeaguePageProps) {
         avatar: userAvatars[r.owner_id] ?? null,
         record: recordOf.get(Number(r.roster_id)) ?? "–",
         direction: selectedLeagueDirections?.teams.get(Number(r.roster_id)) ?? null,
-        dues: runs && r.owner_id ? duesMark(commPaymentsData[leagueId]?.[r.owner_id], season, years) : null,
+        dues: runs && duesByRoster.has(Number(r.roster_id)) ? duesSummary(duesByRoster.get(Number(r.roster_id))!) : null,
         players: (r.players ?? []).map(String),
         ownerId: r.owner_id ?? null,
         picks: allPicks.filter((p) => Number(p.owner_id) === Number(r.roster_id))
@@ -194,7 +206,7 @@ export default function LeaguePage(props: LeaguePageProps) {
     // Standings order, so the rows read like the league table.
     const place = new Map(outlook.rows.map((r, i) => [r.rosterId, i]));
     return lines.sort((a, b) => (place.get(a.team.rosterId) ?? 99) - (place.get(b.team.rosterId) ?? 99));
-  }, [book, leagueId, rosters, userAvatars, recordOf, selectedLeagueDirections, runs, commPaymentsData, season, years, outlook.rows, allPicks, users, wantsRead]);
+  }, [book, leagueId, rosters, userAvatars, recordOf, selectedLeagueDirections, runs, duesByRoster, outlook.rows, allPicks, users, wantsRead]);
   const tradeDeadline = Number(league?.settings?.trade_deadline) || null;
   const wantsApi = useMemo<WantsApi>(() => ({
     setNeed: (rosterId, ownerId, need, on, text = "") => {
@@ -236,16 +248,21 @@ export default function LeaguePage(props: LeaguePageProps) {
 
   // ── Format and money ──
   const whoOwes = useMemo((): WhoOwes[] => {
-    if (!runs || !leagueId) return [];
-    return ownerLines.filter((l) => l.dues?.owes).map((l) => ({ name: l.team.name, seasons: [season] }));
-  }, [runs, leagueId, ownerLines, season]);
+    if (!runs) return [];
+    return (money?.owners ?? []).filter((o) => !o.mine && o.owed.length > 0)
+      .map((o) => ({ name: o.name, seasons: o.owed.map((d) => d.season), pickLines: pickDuesLines(o) }));
+  }, [runs, money]);
   const paidThrough = useMemo(() => {
     let through: number | null = null;
     for (const y of [...years].sort((a, b) => a - b)) {
-      if (mgmt?.[`paid_${y}`] === true && (through == null ? y <= season : y === through + 1)) through = y;
+      if (money?.paid[y] === true && (through == null ? y <= season : y === through + 1)) through = y;
     }
     return through;
-  }, [years, mgmt, season]);
+  }, [years, money, season]);
+  const myPickLines = useMemo(() => {
+    const mine = money?.owners?.find((o) => o.mine);
+    return mine ? pickDuesLines(mine) : [];
+  }, [money]);
   const leagueSafeRaw = leagueId ? leagueSafeLinks[leagueId]?.[season] ?? "" : "";
   const leagueSafe = /^https?:\/\//i.test(leagueSafeRaw) ? leagueSafeRaw : null;
 
@@ -470,7 +487,7 @@ export default function LeaguePage(props: LeaguePageProps) {
       <Section
         id="format"
         title="Format, bylaws and money"
-        summary={formatSummary({ amount: mgmt?.amount || null, paidThrough, bylaws: !!leagueBylaws[leagueId]?.trim(), runs, owing: whoOwes.length })}
+        summary={formatSummary({ amount: mgmt?.amount || null, paidThrough, owed: money?.owed.map((d) => d.season) ?? [], bylaws: !!leagueBylaws[leagueId]?.trim(), runs, owing: whoOwes.length })}
         open={open.has("format")}
         onToggle={() => toggle("format")}
       >
@@ -478,11 +495,17 @@ export default function LeaguePage(props: LeaguePageProps) {
           league={league}
           mgmt={mgmt}
           years={years}
+          due={money?.due ?? []}
+          paid={money?.paid ?? {}}
+          myPickLines={myPickLines}
           whoOwes={whoOwes}
           runs={runs}
           bylaws={leagueBylaws[leagueId] ?? ""}
           leagueSafe={leagueSafe}
-          onOpenManagement={onOpenManagement}
+          payoutRules={payoutRules[leagueId]?.rules ?? []}
+          moneyLines={money?.lines ?? []}
+          net={money?.net ?? 0}
+          onOpenManagement={onOpenManagement ? (tab) => onOpenManagement(tab, leagueId) : undefined}
         />
       </Section>
     </div>

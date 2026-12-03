@@ -19,7 +19,6 @@ import type {
   LeagueLineupStatus,
   SimRunState,
   TradeAttempt,
-  CommPaymentsData,
   LeagueSafeLinks,
 } from "../lib/types";
 import type { PlayerStances, Stance } from "../lib/helpers/generator/stances";
@@ -33,7 +32,8 @@ import RosterCrunchTab from "./LeagueHub/RosterCrunchTab";
 import LeaguePage from "./LeagueHub/LeaguePage";
 import LeagueStepperBar from "./LeagueHub/LeagueStepperBar";
 import type { SimOdds } from "../lib/helpers/direction/appDirections";
-import type { MgmtHubTab } from "../hooks/useManagementState";
+import type { MgmtHubTab, UseManagementStateReturn } from "../hooks/useManagementState";
+import type { PaidBook } from "../lib/helpers/money/dues";
 import ErrorBanner from "./ErrorBanner";
 import type { StandingRow, AnnotatedTransaction } from "./LeagueHub/leagueHubTypes";
 
@@ -124,11 +124,14 @@ interface LeagueHubProps {
   selectedLeagueOdds: SimOdds | null;
   userAvatars: Record<string, string | null>;
   allTradeAttempts: TradeAttempt[];
-  commPaymentsData: CommPaymentsData;
+  /** Dues paid, payout rules and winnings (site revamp R11, hooks/useManagementState.ts). */
+  paidBook: PaidBook;
+  payoutRules: UseManagementStateReturn["payoutRules"];
+  seasonMoney: UseManagementStateReturn["seasonMoney"];
   leagueBylaws: Record<string, string>;
   leagueSafeLinks: LeagueSafeLinks;
   openFinderForOwner: (leagueId: string, rosterId: number) => void;
-  onOpenManagement?: (tab: MgmtHubTab) => void;
+  onOpenManagement?: (tab: MgmtHubTab, leagueId?: string | null) => void;
 }
 
 // ── Component ──────────────────────────────────────────────────────────────
@@ -153,7 +156,7 @@ function LeagueHub({
   openPlayer,
   playerStances, onSetPlayerStance, dangerIds,
   selectedLeagueId, stepSession, onStepLeague, onEndStepping, onBackToTodo,
-  leagueOpen, setLeagueOpen, selectedLeagueOdds, userAvatars, allTradeAttempts, commPaymentsData, leagueBylaws,
+  leagueOpen, setLeagueOpen, selectedLeagueOdds, userAvatars, allTradeAttempts, paidBook, payoutRules, seasonMoney, leagueBylaws,
   leagueSafeLinks, openFinderForOwner, onOpenManagement,
 }: LeagueHubProps) {
   const onePage = leagueHubTab === "LEAGUE";
@@ -211,7 +214,9 @@ function LeagueHub({
             selectedLeagueMateProfilesView={selectedLeagueMateProfilesView}
             allTradeAttempts={allTradeAttempts}
             leagueMgmtData={leagueMgmtData}
-            commPaymentsData={commPaymentsData}
+            paidBook={paidBook}
+            payoutRules={payoutRules}
+            seasonMoney={seasonMoney}
             leagueBylaws={leagueBylaws}
             leagueSafeLinks={leagueSafeLinks}
             selectedLeagueOdds={selectedLeagueOdds}

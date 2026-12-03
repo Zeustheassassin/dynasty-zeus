@@ -56,7 +56,9 @@ import { useSleeperUser } from "../../hooks/useSleeperUser";
 import { useLeagueChain } from "../../hooks/useLeagueChain";
 import { buildLeagueChainIndex, chainLeagueIds, currentLeagueId, leaguesLeftBehind, rehomeLeagueRows } from "../../lib/leagueChain";
 import { usePlayerStats } from "../../hooks/usePlayerStats";
-import { useManagementState } from "../../hooks/useManagementState";
+import { useManagementState, type MgmtHubTab } from "../../hooks/useManagementState";
+import { useLineupWeeks } from "../../hooks/useOwnerBook";
+import { moneyActions } from "../../lib/helpers/money/moneyTodo";
 import { useRookieBoardState, ROOKIE_BOARD_VERSION, ROOKIE_BOARD_RESET_KEY } from "../../hooks/useRookieBoardState";
 import { useDraftBoardProspects } from "../../hooks/useDraftBoardProspects";
 import { useLiveDraftLeagueOrder } from "../../hooks/useLiveDraftLeagueOrder";
@@ -111,6 +113,7 @@ import { buildActionQueue, getActionState, type ActionAppTab, type ActionItem } 
 import { sleeperApi } from "../../lib/sleeperApi";
 import {
   PLAYERS_BACKGROUND_REFRESH_MS, ROSTER_OVERVIEW_FRESH_GAP_MS, ROSTER_DATA_MAX_AGE_MS, LIVE_WEEK_MATCHUPS_MAX_AGE_MS,
+  getPaymentYears,
 } from "../../lib/constants";
 import { getLocalStorageItem, setLocalStorageItem, removeLocalStorageItem, removeLocalStorageItemsByPrefix } from "@/lib/hooks/useLocalStorage";
 import type { LeagueRef } from "../../components/AlertsPage/alertsPageHelpers";
@@ -199,12 +202,14 @@ export function useAppState() {
     alertsFeedTab, setAlertsFeedTab,
     gamedayHubTab, setGamedayHubTab,
     todoView, setTodoView,
+    mgmtHubTab, setMgmtHubTab,
+    mgmtOpen, setMgmtOpen,
     getBootLeagueId,
   } = useHubRouting({ leagueId: selectedLeague?.league_id ?? null, onLeagueFromHistory });
   // How often each screen is opened (R1; migration 124), for the Settings & Upkeep page later.
   useScreenVisits(supabaseUser?.id, mainTab, ({
     TRADE_HUB: tradeHubSection, LEAGUES: leagueHubTab, DATA_HUB: dataHubTab, DRAFT: draftHubSection,
-    ALERTS: alertsFeedTab, GAMEDAY_HUB: gamedayHubTab, TODO: todoView,
+    ALERTS: alertsFeedTab, GAMEDAY_HUB: gamedayHubTab, TODO: todoView, MANAGEMENT_HUB: mgmtHubTab,
   } as Partial<Record<MainTab, string>>)[mainTab] ?? null);
   // A player's name anywhere opens his card (site revamp R10, components/players/PlayerCard.tsx, shown by the shell).
   // The card's "Projections page" opens his page in Players → Projections: a new request each tap, so asking for the
@@ -476,17 +481,14 @@ const [leagueTransactions, setLeagueTransactions] = useState<AnnotatedTransactio
 const [loadingTransactions, setLoadingTransactions] = useState(false);
 
 // ── MANAGEMENT HUB ────────────────────────────────────────────
+// Dues paid, payout rules and winnings (site revamp R11) come from the same hook; the account's own dues are
+// kept under "me", so the hook is told which Sleeper id is the account's.
 const {
-  mgmtHubTab, setMgmtHubTab,
-  leagueMgmtData, setLeagueMgmtData,
-  commPaymentsData, setCommPaymentsData,
-  commToolsLeagueId, setCommToolsLeagueId,
-  commToolsRosters, setCommToolsRosters,
-  commToolsUsers, setCommToolsUsers,
-  loadingCommToolsRosters, setLoadingCommToolsRosters,
+  leagueMgmtData, paidBook, paymentsStatus, payoutRules, seasonMoney,
+  saveLeagueSettings, setPaid, savePayoutRules, saveWinnings, savePayoutMark,
   leagueBylaws, saveLeagueBylaws,
   leagueSafeLinks, saveLeagueSafeLink,
-} = useManagementState(supabaseUser);
+} = useManagementState(supabaseUser, user?.user_id ?? null);
 
 // A league that never renewed and that the user marked Leaving leaves the list from March (lib/leagueChain.ts):
 // its rosters are last season's, and it would otherwise count in shares, the Finder and To-Do until September.
@@ -714,13 +716,9 @@ const signOut = async () => {
   // onAuthStateChange will fire and set supabaseUser to null, but also set it
   // explicitly here so the UI updates immediately without waiting for the event
   setSupabaseUser(null);
-  setLeagueMgmtData({});
-  setCommPaymentsData({});
+  // (The Management rows belong to the account: useManagementState shows none once it is signed out.)
   setDashboardAlerts([]);
   setDismissedAlertIds([]);
-  setCommToolsLeagueId("");
-  setCommToolsRosters([]);
-  setCommToolsUsers({});
   setLoginEmail(getLocalStorageItem(LAST_LOGIN_EMAIL_KEY, ""));
   setLoginPassword("");
   setLoginLoading(false);
@@ -1072,8 +1070,9 @@ useEffect(() => {
     loadNflState();
     loadRedraftValues();
   }
-  // The To-Do hub is built from the same overview rosters (plus the lineup status below).
-  if (mainTab === "TODO" && !leagueOverviewLoaded && leagues.length > 0) {
+  // The To-Do hub is built from the same overview rosters (plus the lineup status below). So is the Management
+  // screen's read of who owes: every league's rosters and traded picks (site revamp R11).
+  if ((mainTab === "TODO" || mainTab === "MANAGEMENT_HUB") && !leagueOverviewLoaded && leagues.length > 0) {
     loadLeagueOverview();
     loadNflState();
   }
@@ -2332,6 +2331,17 @@ leagueFromHistoryRef.current = (leagueId: string) => {
       pickups: modelJumps.data ? { jumps: modelJumps.data.byId, playoffOdds: myPlayoffOdds } : null,
     });
   }, [user?.user_id, leagueOverviewLoaded, leagues, leagueOverviewData, leagueLineupStatus, players, lineupAvailability.players, scheduleByTeam, modelJumps.data, myPlayoffOdds]);
+  // Money and commissioner chores (site revamp R11, lib/helpers/money/moneyTodo.ts): the user's own dues owed, and in
+  // a league the user runs the owners who owe and the owners who left a starter out last week. Shown on To-Do and
+  // counted in the sidebar's dot; not part of the stepping bar (nothing about them is done on the league page).
+  const moneyLineupWeeks = useLineupWeeks(supabaseUser?.id);
+  const moneyTodoItems = useMemo((): ActionItem[] => {
+    if (!user?.user_id || !leagueOverviewLoaded || paymentsStatus === "loading") return [];
+    return moneyActions({
+      leagues, leagueOverviewData, mgmt: leagueMgmtData, paid: paidBook, window: getPaymentYears(),
+      myUserId: user.user_id, lineupWeeks: moneyLineupWeeks, nflWeek: currentNflWeek,
+    });
+  }, [user?.user_id, leagueOverviewLoaded, paymentsStatus, leagues, leagueOverviewData, leagueMgmtData, paidBook, moneyLineupWeeks, currentNflWeek]);
   // Done marks: this device, per Supabase account and NFL week (useTodoDone).
   const todoWeekKey = nflState?.season ? lineupWeekKey(nflState.season, currentNflWeek) : null;
   const { done: todoDone, markDone: markTodoDone, undoDone: undoTodoDone } = useTodoDone(supabaseUser?.id ?? null, todoWeekKey);
@@ -3308,6 +3318,13 @@ const onOpenInjuryReport = useCallback(() => {
 
 // To-Do hub: "Open in app" lands on the tab the move is made from (lineup -> Starters, roster/IR ->
 // Rosters); the Injury Report's "See moves" opens By player on that player.
+/** Open the Management screen on a tab, with a league opened on it. */
+const openManagement = useCallback((tab: MgmtHubTab, leagueId?: string | null) => {
+  setMgmtHubTab(tab);
+  setMgmtOpen(leagueId ?? null);
+  setMainTab("MANAGEMENT_HUB");
+}, [setMgmtHubTab, setMgmtOpen, setMainTab]);
+
 const onOpenTodoLeague = useCallback((leagueId: string, tab: ActionAppTab) => {
   const league = leaguesRef2.current.find((l) => l.league_id === leagueId);
   if (!league) return;
@@ -3455,6 +3472,7 @@ const leagueUpdating = updatingLeagueRosters
     leagueOverviewData,
     leagueMgmtData,
     todoItems,
+    moneyTodoItems,
     todoDone,
     alertCount: actionableDashboardAlerts.length,
     players,
@@ -3509,6 +3527,7 @@ const leagueUpdating = updatingLeagueRosters
     onOpenInjuryReport,
     onOpenAllTrades,
     todoItems,
+    moneyTodoItems,
     todoDone,
     markTodoDone,
     undoTodoDone,
@@ -3619,12 +3638,11 @@ const leagueUpdating = updatingLeagueRosters
     playerStats,
     fcTrendData,
     mgmtHubTab, setMgmtHubTab,
-    leagueMgmtData, setLeagueMgmtData,
-    commPaymentsData, setCommPaymentsData,
-    commToolsLeagueId, setCommToolsLeagueId,
-    commToolsRosters, setCommToolsRosters,
-    commToolsUsers, setCommToolsUsers,
-    loadingCommToolsRosters, setLoadingCommToolsRosters,
+    mgmtOpen, setMgmtOpen,
+    openManagement,
+    leagueMgmtData,
+    paidBook, paymentsStatus, payoutRules, seasonMoney,
+    saveLeagueSettings, setPaid, savePayoutRules, saveWinnings, savePayoutMark,
     leagueBylaws, saveLeagueBylaws,
     leagueSafeLinks, saveLeagueSafeLink,
     playerPageRequest,

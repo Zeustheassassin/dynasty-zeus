@@ -60,6 +60,8 @@ interface MainLayoutProps {
   leagueOverviewData: Record<string, LeagueOverviewEntry>;
   leagueMgmtData: LeagueMgmtData;
   todoItems: ActionItem[];
+  /** Money and commissioner chores (R11): counted in a league's dot beside its To-Do moves. */
+  moneyTodoItems?: ActionItem[];
   todoDone: Record<string, DoneRecord>;
   /** The bell's count (the Alert Hub's alerts that ask for something). */
   alertCount: number;
@@ -125,6 +127,7 @@ export function MainLayout({
   leagueOverviewData,
   leagueMgmtData,
   todoItems,
+  moneyTodoItems,
   todoDone,
   alertCount,
   players,
@@ -212,7 +215,7 @@ export function MainLayout({
 
   // ── Leagues ───────────────────────────────────────────────────
   const shellLeagues = useShellLeagues({
-    uid: supabaseUser?.id ?? null, leagues, leagueOverviewData, leagueMgmtData, todoItems, todoDone,
+    uid: supabaseUser?.id ?? null, leagues, leagueOverviewData, leagueMgmtData, todoItems, moneyTodoItems, todoDone,
   });
   const onAllLeagues = mainTab === "LEAGUES" && ALL_LEAGUE_TABS.includes(leagueHubTab);
   const selectLeague = useCallback((leagueId: string) => {

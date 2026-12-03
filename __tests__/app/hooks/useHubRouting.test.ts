@@ -264,3 +264,48 @@ describe("useHubRouting — the one-league page", () => {
     expect(result.current.leagueOpen).toEqual(["rosters", "crunch"]);
   });
 });
+
+// Site revamp R11: the Management screen's tab and the league opened on it ride in the address.
+describe("useHubRouting — the Management screen", () => {
+  it("writes the tab and the opened league, a history entry each, and Back closes the league again", () => {
+    const { result } = renderHook(() => useHubRouting());
+    later();
+    act(() => result.current.setMainTab("MANAGEMENT_HUB"));
+    expect(params().get("page")).toBe("management");
+    expect(params().get("tab")).toBe("my-money");
+    expect(params().get("open")).toBeNull();
+    later();
+    const before = window.history.length;
+    act(() => result.current.setMgmtOpen("123456"));
+    expect(params().get("open")).toBe("123456");
+    expect(window.history.length).toBe(before + 1);
+    later();
+    act(() => result.current.setMgmtHubTab("COMMISSIONER"));
+    expect(params().get("tab")).toBe("commissioner");
+    act(() => { popTo("page=management&tab=my-money"); });
+    expect(result.current.mgmtHubTab).toBe("MY_MONEY");
+    expect(result.current.mgmtOpen).toBeNull();
+  });
+
+  it("restores the tab and the opened league on a reload within the visit", () => {
+    continuingVisit();
+    setUrl("page=management&tab=commissioner&open=987654321");
+    const { result } = renderHook(() => useHubRouting());
+    expect(result.current.mainTab).toBe("MANAGEMENT_HUB");
+    expect(result.current.mgmtHubTab).toBe("COMMISSIONER");
+    expect(result.current.mgmtOpen).toBe("987654321");
+  });
+
+  it("ignores an `open` that isn't a league id, and keeps a league page's `open` apart", () => {
+    continuingVisit();
+    setUrl("page=management&tab=my-money&open=owners.owner-5");
+    const { result } = renderHook(() => useHubRouting());
+    expect(result.current.mgmtOpen).toBeNull();
+    later();
+    act(() => result.current.setMgmtOpen("42"));
+    later();
+    act(() => result.current.setMainTab("LEAGUES"));
+    // The League page's own `open` (its defaults: none written) isn't the Management league.
+    expect(params().get("open")).toBeNull();
+  });
+});

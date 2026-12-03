@@ -54,6 +54,10 @@ interface TodoHubProps {
   committedSimsByLeague: CommittedSimsByLeague;
   leagueSimCache: Record<string, Record<number, CachedSimRow>>;
   items: ActionItem[];
+  /** Money and commissioner chores (site revamp R11): the user's dues owed, and in a league the user runs who owes
+   *  and who left a starter out last week. Listed with the moves; they open the Management screen. */
+  moneyItems?: ActionItem[];
+  onOpenManagement?: (tab: "MY_MONEY" | "COMMISSIONER", leagueId?: string | null) => void;
   done: Record<string, DoneRecord>;
   onMarkDone: (marks: TodoDoneMark[]) => void;
   onUndoDone: (key: string) => void;
@@ -88,6 +92,9 @@ const KIND_TAG: Record<ActionKind, { label: string; cls: string }> = {
   pickup: { label: "Pickup", cls: STATUS_CLASSES.good },
   sellWindow: { label: "Sell window", cls: STATUS_CLASSES.warning },
   draftClock: { label: "On the clock", cls: STATUS_CLASSES.good },
+  myDues: { label: "Dues", cls: STATUS_CLASSES.critical },
+  commDues: { label: "Commissioner", cls: STATUS_CLASSES.warning },
+  commLineup: { label: "Commissioner", cls: STATUS_CLASSES.warning },
 };
 
 const DAY_LETTER = { Wed: "W", Thu: "T", Fri: "F", Sat: "S" } as const;
@@ -179,6 +186,8 @@ function TodoHub({
   committedSimsByLeague,
   leagueSimCache,
   items,
+  moneyItems,
+  onOpenManagement,
   done,
   onMarkDone,
   onUndoDone,
@@ -229,8 +238,9 @@ function TodoHub({
       value: (id) => rawFcValues[id] ?? players[id]?.value ?? 0, at: windowDay * 86_400_000,
     });
     const drafts = draftClockActions(draftClock, draftCheckedAt);
-    return windows.length || drafts.length ? [...items, ...windows, ...drafts].sort(compareActionItems) : items;
-  }, [user, items, directions, leagues, leagueOverviewData, players, rawFcValues, windowDay, draftClock, draftCheckedAt]);
+    const money = moneyItems ?? [];
+    return windows.length || drafts.length || money.length ? [...items, ...windows, ...drafts, ...money].sort(compareActionItems) : items;
+  }, [user, items, moneyItems, directions, leagues, leagueOverviewData, players, rawFcValues, windowDay, draftClock, draftCheckedAt]);
 
   // Same split the League Hub's stepping bar orders its leagues by (getAttentionLeagues).
   const { visible, hidden } = useMemo(() => splitActionsByState(allItems, done, now), [allItems, done, now]);
@@ -274,6 +284,11 @@ function TodoHub({
   }
 
   const waiverWatch = view === "WAIVER_WATCH";
+  /** Open in app: a money or commissioner chore opens the Management screen on the league; a move opens the league page. */
+  const openItem = (item: ActionItem) => {
+    if (item.screen && onOpenManagement) onOpenManagement(item.screen, item.leagueId);
+    else onOpenInApp(item.leagueId, item.appTab);
+  };
   const row = (v: VisibleAction, opts: { leagueLabel?: string; leagueOdds?: number | null; actions?: React.ReactNode } = {}) => (
     <ActionRow key={v.item.key} entry={v} now={now} onMarkDone={onMarkDone} {...opts} />
   );
@@ -339,7 +354,7 @@ function TodoHub({
                     <span className="text-[12px] text-slate-500">{plural(groupItems.length, "move")}</span>
                   </div>
                   <SleeperLink leagueId={id} />
-                  <Button variant="ghost" size="sm" onClick={() => onOpenInApp(id, group.appTab)}>
+                  <Button variant="ghost" size="sm" onClick={() => (groupItems.length > 0 && groupItems.every((v) => v.item.screen) ? openItem(groupItems[0].item) : onOpenInApp(id, group.appTab))}>
                     Open in app
                   </Button>
                   {groupItems.length > 1 && (
@@ -398,7 +413,7 @@ function TodoHub({
                       actions: (
                         <>
                           <SleeperLink leagueId={item.leagueId} compact />
-                          <Button variant="ghost" size="sm" onClick={() => onOpenInApp(item.leagueId, item.appTab)}>
+                          <Button variant="ghost" size="sm" onClick={() => openItem(item)}>
                             Open in app
                           </Button>
                         </>

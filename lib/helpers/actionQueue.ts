@@ -32,7 +32,10 @@ import type {
   TeamGameState,
 } from "../types";
 
-export type ActionKind = "lineup" | "pivotRisk" | "emptySlot" | "overLimit" | "irStale" | "irEligible" | "pickup" | "sellWindow" | "draftClock";
+export type ActionKind =
+  | "lineup" | "pivotRisk" | "emptySlot" | "overLimit" | "irStale" | "irEligible" | "pickup" | "sellWindow" | "draftClock"
+  /** Money and commissioner chores (site revamp R11, lib/helpers/money/moneyTodo.ts). */
+  | "myDues" | "commDues" | "commLineup";
 
 /** A pickup item only where the user's playoff odds are at least this (%), or never simulated (the user's D8: under
  *  5% any week is a tank lane). */
@@ -68,6 +71,8 @@ export interface ActionItem {
    *  league's moves that can be made now. */
   locked?: true;
   appTab: ActionAppTab;
+  /** A money or commissioner chore opens the Management screen on this tab instead of the league page. */
+  screen?: "MY_MONEY" | "COMMISSIONER";
   /** Earliest moment in Sleeper the data behind the item can reflect; a Done mark is re-checked
    *  only against data newer than the click. */
   asOf: number | null;
@@ -99,6 +104,8 @@ const KIND_ORDER: Record<ActionKind, number> = {
   lineup: 0, pivotRisk: 1, emptySlot: 2, overLimit: 3, irStale: 4, irEligible: 5, pickup: 6, sellWindow: 7,
   // On the clock in a rookie draft (draft night, Finder rework stage 29): ahead of everything in its league.
   draftClock: -1,
+  // Money and commissioner chores: after everything made in Sleeper.
+  myDues: 8, commDues: 9, commLineup: 10,
 };
 
 /** A league in Sleeper — opens the league on the web and in the phone app (user-verified 10/14).

@@ -53,7 +53,7 @@ vi.mock("@/lib/ValuesContext", () => ({
   useValues: () => ({ rawFcValues: { q1: 8000, r1: 6000, w1: 3000, m1: 4000 }, leagueAdjustedFcValues: {}, selectedLeagueDirections: null, selectedLeagueDirection: null }),
 }));
 
-import LeaguePage, { duesMark, type LeaguePageProps } from "@/components/LeagueHub/LeaguePage";
+import LeaguePage, { type LeaguePageProps } from "@/components/LeagueHub/LeaguePage";
 import { clearOwnerTradesCache } from "@/hooks/useOwnerBook";
 
 const overview = {
@@ -88,7 +88,7 @@ function Page({ initial, extra }: { initial: string[] | null; extra?: Partial<Le
     loadingLeagueWeeklyMatchups: false, onSaveSim: () => {}, activityTransactions: [], loadingActivity: false,
     leagueOverviewData: overview, selectedLeagueMateProfilesView: [], allTradeAttempts: attempts,
     leagueMgmtData: { L1: { commissioner: true, year_in_advance: false, picks_traded: true, offseason_budget: false, amount: "$50", paid_2026: true } },
-    commPaymentsData: { L1: { o2: { paid_2026: true, paid_2027: true }, o3: {} } }, leagueBylaws: { L1: "Rule 1: be nice." }, leagueSafeLinks: {},
+    paidBook: { L1: { me: { 2026: true }, o2: { 2026: true, 2027: true }, o3: {} } }, payoutRules: {}, seasonMoney: {}, leagueBylaws: { L1: "Rule 1: be nice." }, leagueSafeLinks: {},
     selectedLeagueOdds: { odds: new Map([[1, { playoff: 64, title: 12 }], [2, { playoff: 99.8, title: 40 }], [3, { playoff: 0, title: 0 }]]) },
     userAvatars: {}, playerStances: {}, onSetPlayerStance: () => {}, dangerIds: [], loadRoster: () => {}, setSelectedLeague: () => {},
     leagueOpen: open, setLeagueOpen: (o: string[] | null) => { opened.push(o); setOpen(o); }, openFinderForOwner: finder,
@@ -212,10 +212,3 @@ describe("LeaguePage", () => {
   });
 });
 
-describe("duesMark", () => {
-  it("owes the league's season when it isn't marked; else says how far ahead they are paid", () => {
-    expect(duesMark(undefined, 2026, [2026, 2027, 2028, 2029])).toEqual({ owes: true, text: "Owes 2026" });
-    expect(duesMark({ paid_2026: true }, 2026, [2026, 2027])).toEqual({ owes: false, text: "Paid 2026" });
-    expect(duesMark({ paid_2026: true, paid_2027: true, paid_2029: true }, 2026, [2026, 2027, 2028, 2029])).toEqual({ owes: false, text: "Paid through 2027" });
-  });
-});

@@ -356,3 +356,35 @@ describe("TodoHub — playoff odds on every league (10/14)", () => {
     expect(within(screen.getByRole("region", { name: "Bravo" })).getByText("62% playoff")).toBeTruthy();
   });
 });
+
+// Site revamp R11: dues owed and commissioner chores sit on the list with the moves, and open the Management screen.
+describe("TodoHub — money and commissioner chores", () => {
+  const MY_DUES = item({ key: "myDues:A:2027", leagueId: "A", kind: "myDues", screen: "MY_MONEY", title: "You owe 2027 dues", asOf: null });
+  const COMM = item({ key: "commDues:B:2027:", leagueId: "B", kind: "commDues", screen: "COMMISSIONER", title: "2 owners owe dues", asOf: null });
+
+  it("lists them with the league's moves, after them", () => {
+    renderHub({ moneyItems: [MY_DUES, COMM] });
+    const bravo = screen.getByRole("region", { name: "Bravo" });
+    const titles = within(bravo).getAllByRole("listitem").map((li) => li.textContent ?? "");
+    expect(titles[0]).toContain("Start Ace Runner over Bo Catcher");
+    expect(titles[1]).toContain("2 owners owe dues");
+    expect(within(bravo).getByText("Commissioner")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Alpha" })).getByText("Dues")).toBeTruthy();
+  });
+
+  it("opens the Management screen on the league when a league has nothing else to do", () => {
+    const onOpenManagement = vi.fn();
+    const handlers = renderHub({ items: [SWAP], moneyItems: [MY_DUES], onOpenManagement });
+    fireEvent.click(within(screen.getByRole("region", { name: "Alpha" })).getByRole("button", { name: "Open in app" }));
+    expect(onOpenManagement).toHaveBeenCalledWith("MY_MONEY", "A");
+    // A league with a move still opens on the league page.
+    fireEvent.click(within(screen.getByRole("region", { name: "Bravo" })).getByRole("button", { name: "Open in app" }));
+    expect(handlers.onOpenInApp).toHaveBeenCalledWith("B", "STARTERS");
+  });
+
+  it("marks one done like any other item", () => {
+    const handlers = renderHub({ items: [], moneyItems: [COMM] });
+    fireEvent.click(screen.getByRole("button", { name: /Done: 2 owners owe dues/ }));
+    expect(handlers.onMarkDone).toHaveBeenCalledWith([{ key: "commDues:B:2027:", final: false }]);
+  });
+});

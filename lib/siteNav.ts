@@ -94,6 +94,10 @@ export function phoneBarFor(phase: SitePhase): SectionId[] {
   return ["home", "trade", third, "leagues"];
 }
 
+/** The Management screen's tabs (site revamp R11). League check joins them in R12. */
+export const MGMT_HUB_TABS = ["MY_MONEY", "COMMISSIONER"] as const;
+export type MgmtHubTab = typeof MGMT_HUB_TABS[number];
+
 // ── The address bar ──────────────────────────────────────────────
 
 const PAGE_SLUGS: Record<MainTab, string> = {
