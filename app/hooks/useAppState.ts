@@ -206,7 +206,6 @@ export function useAppState() {
     TRADE_HUB: tradeHubSection, LEAGUES: leagueHubTab, DATA_HUB: dataHubTab, DRAFT: draftHubSection,
     ALERTS: alertsFeedTab, GAMEDAY_HUB: gamedayHubTab, TODO: todoView,
   } as Partial<Record<MainTab, string>>)[mainTab] ?? null);
-  const [showAllOpenTrades, setShowAllOpenTrades] = useState(false);
   // A player's name anywhere opens his page in the Projections Hub: the one player page left after the old profile
   // panel retired (site revamp R3, 2026-12-02), until R10's player card. A new request each tap, so tapping the same
   // name again reopens his page. Cleared once the hub has opened it, so coming back later doesn't reopen it.
@@ -221,7 +220,7 @@ export function useAppState() {
   const [finderOwnerRequest, setFinderOwnerRequest] = useState<{ leagueId: string; rosterId: number; at: number } | null>(null);
   const openFinderForOwner = useCallback((leagueId: string, rosterId: number) => {
     setFinderOwnerRequest({ leagueId, rosterId, at: Date.now() });
-    setTradeHubSection("FINDER");
+    setTradeHubSection("FIND");
     setMainTab("TRADE_HUB");
   }, [setMainTab, setTradeHubSection]);
 
@@ -1007,8 +1006,10 @@ useEffect(() => {
 // Load league-specific FC values and redraft values as soon as Trade Hub is opened.
 // redraftValues powers the redraft-rank half of the direction bucket — if it's empty
 // when the direction memo fires it produces a garbage bucket (usually "Purgatory").
+// With "All leagues" chosen in the sidebar (no league selected) the Trade screen still opens on every league's board
+// (site revamp R9), so the values load at the Superflex default (getLeagueNumQbs' own default).
 useEffect(() => {
-  if (mainTab === "TRADE_HUB" && selectedLeague?.league_id) {
+  if (mainTab === "TRADE_HUB") {
     loadCalcValues(getLeagueNumQbs(selectedLeague));
     loadRedraftValues(getLeagueNumQbs(selectedLeague));
   }
@@ -1016,13 +1017,12 @@ useEffect(() => {
 
 // Also reload if the user switches sub-tabs within Trade Hub (redundant but keeps the guard intact)
 useEffect(() => {
-  if ((tradeHubSection === "CALCULATOR" || tradeHubSection === "FINDER") && selectedLeague?.league_id) {
+  if (tradeHubSection === "FIND" && selectedLeague?.league_id) {
     loadCalcValues(getLeagueNumQbs(selectedLeague));
   }
-  // Auto-load attempts when switching to ATTEMPTS or FINDER (the Finder's decline-memory
-  // scoring reads tradeAttempts too, and needs it populated even on a fresh-session visit
-  // that skips the Attempts tab entirely).
-  if ((tradeHubSection === "ATTEMPTS" || tradeHubSection === "FINDER") && selectedLeague?.league_id && supabaseUser && tradeAttemptsLeagueId !== selectedLeague.league_id) {
+  // Auto-load the league's offer log on the Trade screen's two tabs that read it (the Finder's memory of what is
+  // out, and History).
+  if ((tradeHubSection === "HISTORY" || tradeHubSection === "FIND") && selectedLeague?.league_id && supabaseUser && tradeAttemptsLeagueId !== selectedLeague.league_id) {
     loadTradeAttempts(selectedLeague.league_id);
   }
 }, [tradeHubSection, selectedLeague?.league_id, selectedLeague, supabaseUser, tradeAttemptsLeagueId, loadCalcValues, loadTradeAttempts]);
@@ -1783,7 +1783,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     if (!leagueId) return;
     // The Trade Finder and Calculator measure trades with this sim too. Without these scores it
     // runs on a generated schedule with no past results, not the league's real season.
-    const measuresTrades = mainTab === "TRADE_HUB" && (tradeHubSection === "FINDER" || tradeHubSection === "CALCULATOR");
+    const measuresTrades = mainTab === "TRADE_HUB" && tradeHubSection === "FIND";
     if (!(showsSim || measuresTrades)) return;
     const inFlight = weeklyMatchupsInFlightRef.current;
     if (inFlight.has(leagueId)) return;
@@ -3237,7 +3237,7 @@ const onNavigateToAttempts = useCallback((leagueId: string) => {
   const league = leaguesRef2.current.find((l) => l.league_id === leagueId);
   if (league) {
     loadRoster(league);
-    setTradeHubSection("ATTEMPTS");
+    setTradeHubSection("HISTORY");
     setMainTab("TRADE_HUB");
     loadTradeAttempts(leagueId);
   }
@@ -3276,7 +3276,7 @@ const onOpenDraftTrades = useCallback((leagueId: string) => {
   const league = leaguesRef2.current.find((l) => l.league_id === leagueId);
   if (!league) return;
   loadRoster(league);
-  setTradeHubSection("FINDER");
+  setTradeHubSection("FIND");
   setMainTab("TRADE_HUB");
 }, [loadRoster, setTradeHubSection, setMainTab]);
 const onOpenAllDrafts = useCallback(() => {
@@ -3364,9 +3364,12 @@ const refreshTodo = useCallback(async () => {
   }
 }, [refreshNflState, refreshRosterOverview, loadInjuries, currentNflWeek, projectionWeek, loadSchedule, loadProjections, projectionSources, loadRoster]);
 
+// Home's open-offers tile: the Trade screen's History, where every league's open offers are listed (site revamp R9;
+// it was a pop-up of its own).
 const onOpenAllTrades = useCallback(() => {
-  setShowAllOpenTrades(true);
-}, []);
+  setTradeHubSection("HISTORY");
+  setMainTab("TRADE_HUB");
+}, [setTradeHubSection, setMainTab]);
 
 // Trade Finder "Update league": pull this league's rosters, traded picks, drafts and users
 // straight from Sleeper past every cache (4 calls) and reload the roster from that refreshed cache,
@@ -3513,7 +3516,6 @@ const leagueUpdating = updatingLeagueRosters
     backToTodo,
     refreshTodo,
     refreshingTodo,
-    showAllOpenTrades, setShowAllOpenTrades,
     alertsFeedTab, setAlertsFeedTab,
     leagueHubTab, setLeagueHubTab,
     activeLeagueHubGroup,

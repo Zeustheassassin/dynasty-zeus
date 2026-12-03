@@ -30,13 +30,14 @@ import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import React, { useCallback, useMemo, useState } from "react";
 import type {
   AugmentedPick, FcTrendEntry, LeagueExpiringBlocks, LeagueMgmtRow, SleeperPlayer, SleeperUser, TradeAttempt, TradeAttemptAsset, TradeAttemptPick,
-  TradeAttemptStatus,
 } from "../../lib/types";
+import type { TradeHubSection } from "../../app/hooks/useHubRouting";
+import { partnerFacts, partnerLine } from "../../lib/helpers/generator/partnerFacts";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { useMyRoster } from "../../lib/RosterContext";
 import { useValues } from "../../lib/ValuesContext";
-import { useBoardBase } from "../../hooks/useBoardBase";
+import { useBoardBase, type BoardBaseArgs } from "../../hooks/useBoardBase";
 import { useTradeBoard } from "../../hooks/useTradeBoard";
 import type { UseAcceptance } from "../../hooks/useAcceptance";
 import type { PickAsset } from "../../lib/helpers/valueEngine/engine";
@@ -44,7 +45,6 @@ import {
   activeStance, stanceDaysLeft, STANCE_LABEL, type PlayerStances, type Stance,
 } from "../../lib/helpers/generator/stances";
 import { GENERATOR_MODEL, LATE_AGE, type BoardInput, type BoardTrade, type RejectReason } from "../../lib/helpers/generator/tradeBoard";
-import { waitingOffers } from "../../lib/helpers/generator/offerLoop";
 import { CUT_TEXT } from "../../lib/helpers/generator/offerCheck";
 import { tradeWindow } from "../../lib/helpers/generator/tradeWindow";
 import { DirectionCard } from "../shared/DirectionCard";
@@ -54,11 +54,9 @@ import { FinderSearchInput } from "./FinderSearch";
 import PriceWindows from "./PriceTiming";
 import DraftNightStrip from "./DraftNight";
 import { useLeagueDraftNight } from "../../lib/DraftNightContext";
-import WaitingOffers from "./WaitingOffers";
 import type { AskedTaps } from "./AskedTap";
 import { enginePickLabel, type PlayerWithValue } from "./shared";
 
-type TradeHubSection = "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS";
 const NO_PLAYERS: readonly string[] = [];
 
 interface TradeFinderProps {
@@ -105,10 +103,12 @@ interface TradeFinderProps {
   mgmt?: LeagueMgmtRow | null;
   /** "He asked about him" taps on the user's pieces. */
   asks?: AskedTaps;
-  /** Offers the user got: record the answer, open one in the Calculator, or start logging a new one there. */
-  onUpdateAttemptStatus?: (id: string, status: TradeAttemptStatus) => Promise<void>;
-  onOpenAttempt?: (attempt: TradeAttempt) => void;
-  onLogReceived?: () => void;
+  /** What an owner has said he wants or put up (the R8 notes), in a line for his card. */
+  wantsLine?: (rosterId: number) => string | null;
+  /** Brings the Calculator (beside the board since R9) into view. */
+  onShowCalculator?: () => void;
+  /** Every roster's Roster Crunch with its weight for the week (rosterCuts.ts leagueCrunch). */
+  crunch?: BoardBaseArgs["crunch"];
 }
 
 
@@ -120,7 +120,7 @@ function TradeFinder({
   finderTargetPlayerId, setFinderTargetPlayerId,
   openPlayer, setViewRosterRosterId, setTradeHubSection,
   setCalcOpponentRosterId, setCalcGive, setCalcReceive, setCalcGivePicks, setCalcReceivePicks, setCalcSearchA, setCalcSearchB,
-  mgmt, asks, onUpdateAttemptStatus, onOpenAttempt, onLogReceived,
+  mgmt, asks, wantsLine, onShowCalculator, crunch,
 }: TradeFinderProps) {
   // The top bar's refresh (site revamp R2): the old "Update league" button.
   useRefreshSpot({
@@ -136,15 +136,13 @@ function TradeFinder({
   const { selectedLeagueDirections, setDirectionLane, previewTradeSimulation } = useValues();
   // The engine, the user's roster, the owners, stances and the offer log's memory: the Calculator reads the same.
   const { engine, input: baseInput, memory, partners: allPartners, ignored: ignoredInLeague, leagueId, myRosterId, now, dues } = useBoardBase({
-    allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerFacts, ignoredOwnerIds, mgmt,
+    allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerFacts, ignoredOwnerIds, mgmt, crunch,
   });
   // Draft night (stage 29): the league's rookie draft, and the switch that keeps the board to offers moving one of
   // this class's picks.
   const draftNight = useLeagueDraftNight(leagueId);
   const [onlyDraftPicks, setOnlyDraftPicks] = useState(false);
   const draftSeason = draftNight && draftNight.row.group !== "done" ? draftNight.season : null;
-  // Offers other owners sent that still wait on an answer.
-  const waiting = useMemo(() => waitingOffers(attempts, leagueId), [attempts, leagueId]);
   // Offers logged from this screen since it opened, with their league: the strip shows this league's.
   const [sentLog, setSentLog] = useState<{ leagueId: string; key: string; text: string }[]>([]);
 
@@ -230,7 +228,7 @@ function TradeFinder({
     setCalcReceivePicks(trade.get.flatMap((a) => (a.kind === "pick" ? [a.key] : [])));
     setCalcSearchA("");
     setCalcSearchB("");
-    setTradeHubSection("CALCULATOR");
+    onShowCalculator?.();
   };
 
   const cuts = board
@@ -331,18 +329,6 @@ function TradeFinder({
         )}
       </Card>
 
-      {onUpdateAttemptStatus && onOpenAttempt && onLogReceived && (
-        <WaitingOffers
-          offers={waiting}
-          base={baseInput}
-          myRosterId={myRosterId}
-          now={now}
-          onAnswer={onUpdateAttemptStatus}
-          onOpen={onOpenAttempt}
-          onLogNew={onLogReceived}
-        />
-      )}
-
       {!tradeWin.open && (
         <Card>
           <p className="text-sm text-slate-200">
@@ -385,7 +371,7 @@ function TradeFinder({
                 {board && ms != null && !progress && <span className="text-slate-600"> · built in {(ms / 1000).toFixed(1)} s</span>}
               </span>
               {memory.counts.out > 0 && (
-                <button onClick={() => setTradeHubSection("ATTEMPTS")} className="rounded-full border border-orange-800 px-2 py-0.5 text-[12px] font-semibold text-orange-300 transition hover:border-orange-500">
+                <button onClick={() => setTradeHubSection("HISTORY")} className="rounded-full border border-orange-800 px-2 py-0.5 text-[12px] font-semibold text-orange-300 transition hover:border-orange-500">
                   {memory.counts.out} offer{memory.counts.out === 1 ? "" : "s"} out · mark the answers
                 </button>
               )}
@@ -419,7 +405,7 @@ function TradeFinder({
               {sentHere.map((s) => <li key={s.key} className="text-xs text-emerald-200">✓ {s.text}</li>)}
               <li className="text-[12px] text-slate-400">
                 Logged with the model’s chance. Mark the answer in{" "}
-                <button onClick={() => setTradeHubSection("ATTEMPTS")} className="font-semibold text-orange-300 underline-offset-2 hover:underline">Attempted Trades</button>
+                <button onClick={() => setTradeHubSection("HISTORY")} className="font-semibold text-orange-300 underline-offset-2 hover:underline">History</button>
                 {" "}when it comes: a tap on why he said no keeps the next board from asking again.
               </li>
             </ul>
@@ -443,6 +429,8 @@ function TradeFinder({
               trade={trade}
               engine={engine}
               oppName={ownerName(trade.partnerRosterId)}
+              standing={partnerLine(partnerFacts(rosters, trade.partnerRosterId, trade.read.b.direction))}
+              wants={wantsLine?.(trade.partnerRosterId) ?? null}
               myRosterId={myRosterId}
               pickLabel={pickLabel}
               stances={playerStances}

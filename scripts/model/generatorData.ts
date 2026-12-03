@@ -13,7 +13,7 @@ import type { LeagueDirections } from "../../lib/helpers/direction/leagueDirecti
 import type { DirectionPick } from "../../lib/helpers/direction/pickSlots";
 import { appValueEngine } from "../../lib/helpers/valueEngine/appEngine";
 import type { TradeInput, ValueEngine } from "../../lib/helpers/valueEngine/engine";
-import { nextRowFromDb, rosRowFromDb, type OutlookDbRow } from "../../lib/projections/outlook";
+import { nextRowsFromDb, rosRowFromDb, type OutlookDbRow } from "../../lib/projections/outlook";
 import { loadLeagues, loadOddsLookup, loadPlayers, loadTransactions, Market, SEASON, txTime, type LeagueHistory, type Tx } from "./finderData";
 import { MODEL_DATA } from "./history";
 
@@ -74,7 +74,7 @@ export function loadGeneratorData() {
     return JSON.parse(fs.readFileSync(file, "utf8")) as { season: number; week: number; rows: OutlookDbRow[] };
   };
   const rosSave = readSave("ros"), nextSave = readSave("next");
-  const outlook = { ros: rosSave.rows.map(rosRowFromDb), next: nextSave.rows.map(nextRowFromDb), nextFiledSeason: nextSave.season };
+  const outlook = { ros: rosSave.rows.map(rosRowFromDb), next: nextRowsFromDb(nextSave.rows), nextFiledSeason: nextSave.season };
   const players = Object.fromEntries(Object.values(directory).map((p) => [p.player_id, { position: p.position, age: p.age ?? undefined, full_name: p.full_name, years_exp: p.years_exp }])) as unknown as AppDirectionInput["players"];
   /** A first- or second-year player. */
   const young = (id: string) => (directory[id]?.years_exp ?? 9) <= 1;

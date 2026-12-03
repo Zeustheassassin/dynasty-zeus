@@ -1,13 +1,24 @@
 "use client";
+// ============================================================
+// Completed trades, every league (site revamp R9: the Trade screen's History
+// tab, the full record). The last 30 days come from Sleeper (pick slots
+// resolved); everything older comes from the trades the league-transactions
+// cron keeps (since April 2026). Values are today's.
+// ============================================================
 import { useRefreshSpot } from "../../lib/RefreshSpotContext";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { getStoredPickValue, formatRelativeDate } from "../../lib/helpers";
-import type { TradeAttempt, SleeperUser, SleeperTradedPick } from "../../lib/types";
+import type { TradeAttempt, SleeperUser, SleeperTradedPick, AnnotatedTransaction } from "../../lib/types";
 import type { AnnotatedTrade } from "../../hooks/useUserTrades";
+import { fetchCachedUserTrades } from "../../hooks/leagueTransactionsFetch";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useValues } from "../../lib/ValuesContext";
+import { logger } from "../../lib/logger";
 import { Card } from "../ui/Card";
 import ErrorBanner from "../ErrorBanner";
+
+const log = logger("components/tradeHub/TradeLog");
+const PAGE = 20;
 
 interface TradeLogProps {
   tradeHubData: AnnotatedTrade[] | null;
@@ -17,28 +28,60 @@ interface TradeLogProps {
   user: SleeperUser | null;
   loadUserTrades: (ownerId: string, bypass?: boolean) => void;
   onMarkAttempted: (attempt: Omit<TradeAttempt, "id" | "user_id" | "attempted_at" | "resolved_at">) => Promise<void>;
+  /** The signed-in account (the kept trades are per account). */
+  uid: string | null;
+  /** An owner's name in a league (the kept trades carry owner ids only). */
+  ownerNameOf: (leagueId: string, ownerId: string) => string | null;
+  /** The leagues to filter by, in Sleeper order. */
+  leagues: readonly { league_id: string; name: string }[];
 }
 
-function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId, user, loadUserTrades, onMarkAttempted }: TradeLogProps) {
+/** A kept trade in the shape of a fresh one. */
+function fromCache(t: AnnotatedTransaction, me: string, ownerNameOf: TradeLogProps["ownerNameOf"]): AnnotatedTrade | null {
+  const myRosterId = (t.roster_ids ?? []).find((rid) => t.rosterOwnerMap?.[rid] === me);
+  if (myRosterId == null) return null;
+  const rosterToOwner: Record<number, string> = {}, rosterToName: Record<number, string> = {};
+  for (const [rid, owner] of Object.entries(t.rosterOwnerMap ?? {})) {
+    rosterToOwner[Number(rid)] = owner;
+    const name = ownerNameOf(t.leagueId, owner);
+    if (name) rosterToName[Number(rid)] = name;
+  }
+  return {
+    ...t,
+    draft_picks: (t.draft_picks ?? []).map((p) => ({ ...p, resolvedSlot: `${p.season} Rd ${p.round}` })),
+    myRosterId, rosterToOwner, rosterToName,
+  };
+}
+
+function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId, user, loadUserTrades, onMarkAttempted, uid, ownerNameOf, leagues }: TradeLogProps) {
   const players = usePlayers();
   const { leagueAdjustedFcValues: calcFcValues, pickFcValues } = useValues();
+  const [logged, setLogged] = useState<Set<string>>(new Set());
+  const [kept, setKept] = useState<{ me: string; trades: AnnotatedTransaction[] } | null>(null);
+  const [keptError, setKeptError] = useState<string | null>(null);
+  const [league, setLeague] = useState("");
+  const [shown, setShown] = useState(PAGE);
 
-  const [tradeLogLogged, setTradeLogLogged] = useState<Set<string>>(new Set());
+  const me = user?.user_id ?? null;
+  const isMyData = tradeHubUserId === me && tradeHubData != null;
 
-  const logPickLabel = (p: SleeperTradedPick) => p.resolvedSlot ?? `${p.season} Rd ${p.round}`;
-
-  const isMyData = tradeHubUserId === user?.user_id && tradeHubData != null;
-  const showInitialLoad = loadingTradeHub && !isMyData;
-  const showRefreshIndicator = loadingTradeHub && isMyData;
-
-  // Loads on its own (site revamp R2: no Load buttons), once per visit for this account.
+  // The last 30 days from Sleeper: once per visit for this account (site revamp R2: no Load buttons).
   const askedForRef = useRef<string | null>(null);
   useEffect(() => {
-    const me = user?.user_id;
     if (!me || isMyData || loadingTradeHub || askedForRef.current === me) return;
     askedForRef.current = me;
     loadUserTrades(me);
-  }, [user?.user_id, isMyData, loadingTradeHub, loadUserTrades]);
+  }, [me, isMyData, loadingTradeHub, loadUserTrades]);
+
+  // Everything older, from the kept trades.
+  useEffect(() => {
+    if (!uid || !me) return;
+    let cancelled = false;
+    fetchCachedUserTrades(uid, me)
+      .then((trades) => { if (!cancelled) { setKept({ me, trades }); setKeptError(null); } })
+      .catch((err) => { if (!cancelled) { log.warn("trade history read failed", { err: String(err) }); setKeptError("Couldn’t read your older trades — try again in a minute."); } });
+    return () => { cancelled = true; };
+  }, [uid, me]);
 
   // The top bar's refresh (site revamp R2).
   useRefreshSpot({
@@ -46,183 +89,127 @@ function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId
     label: "Bypass the caches and re-read your trades from Sleeper",
     updatedAt: null,
     busy: loadingTradeHub,
-    disabled: !user?.user_id,
-    onRefresh: () => { if (user?.user_id) loadUserTrades(user.user_id, true); },
+    disabled: !me,
+    onRefresh: () => { if (me) loadUserTrades(me, true); },
   });
 
+  const trades = useMemo(() => {
+    const byId = new Map<string, AnnotatedTrade>();
+    for (const t of isMyData ? tradeHubData ?? [] : []) byId.set(String(t.transaction_id), t);
+    if (kept && kept.me === me && me) {
+      for (const t of kept.trades) {
+        if (byId.has(String(t.transaction_id))) continue;
+        const shaped = fromCache(t, me, ownerNameOf);
+        if (shaped) byId.set(String(t.transaction_id), shaped);
+      }
+    }
+    return [...byId.values()].filter((t) => !league || t.leagueId === league).sort((a, b) => Number(b.status_updated ?? b.created) - Number(a.status_updated ?? a.created));
+  }, [isMyData, tradeHubData, kept, me, ownerNameOf, league]);
+
+  const val = (pid: string) => (calcFcValues as Record<string, number>)[pid] ?? 0;
+  const pickVal = (p: SleeperTradedPick) => {
+    const slotPart = p.resolvedSlot?.match(/(\d+\.\d+)$/)?.[1];
+    return getStoredPickValue(pickFcValues, slotPart ? { ...p, slot: slotPart } : p);
+  };
+  const liveReading = !!me && (loadingTradeHub || !isMyData) && !tradeHubError;
+  const loading = liveReading || (!kept && !keptError);
+
   return (
-    <div className="space-y-4">
-      <Card>
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">Your Trade Log</div>
-            <div className="mt-1 text-sm text-slate-200">
-              Your trades from the past 30 days across all dynasty leagues.
-            </div>
-          </div>
-        </div>
-      </Card>
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-end gap-2">
+        <h2 className="mr-auto text-base font-semibold text-ink">Completed trades <span className="text-sm font-normal text-ink-3">· {trades.length}, values today’s</span></h2>
+        <select value={league} onChange={(e) => { setLeague(e.target.value); setShown(PAGE); }} aria-label="League" className="h-[34px] rounded-[9px] border border-line-strong bg-card px-2 text-[13px] text-ink">
+          <option value="">Every league</option>
+          {leagues.map((l) => <option key={l.league_id} value={l.league_id}>{l.name}</option>)}
+        </select>
+      </div>
+      {loading && <p className="text-sm text-ink-3">{trades.length > 0 ? "Reading the last 30 days from Sleeper…" : "Reading your trades…"}</p>}
+      {!loadingTradeHub && tradeHubUserId === me && <ErrorBanner message={tradeHubError} onRetry={() => { if (me) loadUserTrades(me, true); }} />}
+      {keptError && <ErrorBanner message={keptError} />}
+      {!loading && trades.length === 0 && <Card><p className="text-sm text-ink-3">No completed trades{league ? " in this league" : ""} on record.</p></Card>}
 
-      {showInitialLoad && (
-        <p className="text-sm text-slate-400">Loading your trades…</p>
-      )}
-
-      {showRefreshIndicator && (
-        <p className="text-xs text-slate-500">Refreshing from Sleeper…</p>
-      )}
-
-      {!loadingTradeHub && tradeHubUserId === user?.user_id && (
-        <ErrorBanner
-          message={tradeHubError}
-          onRetry={() => { if (user?.user_id) loadUserTrades(user.user_id, true); }}
-        />
-      )}
-
-      {!loadingTradeHub && !tradeHubError && tradeHubUserId === user?.user_id && tradeHubData && tradeHubData.length === 0 && (
-        <p className="text-sm text-slate-400">No trades found in the past 30 days.</p>
-      )}
-
-
-      {tradeHubUserId === user?.user_id && (tradeHubData ?? []).map((trade, i) => {
+      {trades.slice(0, shown).map((trade, i) => {
         const myRosterId = trade.myRosterId;
-
-        const received = Object.entries(trade.adds || {})
-          .filter(([, rid]) => rid === myRosterId)
-          .map(([pid]) => {
-            const p = players[pid];
-            return { player_id: pid, name: p?.full_name || "Unknown", pos: p?.position || "", val: (calcFcValues as Record<string, number>)[pid] ?? 0 };
-          });
-
-        const given = Object.entries(trade.adds || {})
-          .filter(([, rid]) => rid !== myRosterId)
-          .map(([pid]) => {
-            const p = players[pid];
-            return { player_id: pid, name: p?.full_name || "Unknown", pos: p?.position || "", val: (calcFcValues as Record<string, number>)[pid] ?? 0 };
-          });
-
-        const logPickVal = (p: SleeperTradedPick) => {
-          const slotPart = p.resolvedSlot?.match(/(\d+\.\d+)$/)?.[1];
-          return getStoredPickValue(pickFcValues, slotPart ? { ...p, slot: slotPart } : p);
-        };
-
-        const picksReceived = (trade.draft_picks || [])
-          .filter((p) => p.owner_id === myRosterId)
-          .map((p) => ({ name: logPickLabel(p), pos: "PICK", val: logPickVal(p) }));
-
-        const picksGiven = (trade.draft_picks || [])
-          .filter((p) => p.previous_owner_id === myRosterId)
-          .map((p) => ({ name: logPickLabel(p), pos: "PICK", val: logPickVal(p) }));
-
-        const allReceived = [...received, ...picksReceived];
-        const allGiven = [...given, ...picksGiven];
-
-        const giveTotal = allGiven.reduce((s, x) => s + x.val, 0);
-        const recvTotal = allReceived.reduce((s, x) => s + x.val, 0);
+        const row = (pid: string) => ({ player_id: pid, name: players[pid]?.full_name || "Unknown", pos: players[pid]?.position || "", val: val(pid) });
+        const received = Object.entries(trade.adds || {}).filter(([, rid]) => rid === myRosterId).map(([pid]) => row(pid));
+        const given = Object.entries(trade.adds || {}).filter(([pid, rid]) => rid !== myRosterId && (trade.drops ?? {})[pid] === myRosterId).map(([pid]) => row(pid));
+        const label = (p: SleeperTradedPick) => p.resolvedSlot ?? `${p.season} Rd ${p.round}`;
+        const picksReceived = (trade.draft_picks || []).filter((p) => p.owner_id === myRosterId).map((p) => ({ name: label(p), pos: "PICK", val: pickVal(p) }));
+        const picksGiven = (trade.draft_picks || []).filter((p) => p.previous_owner_id === myRosterId).map((p) => ({ name: label(p), pos: "PICK", val: pickVal(p) }));
+        const allReceived = [...received, ...picksReceived], allGiven = [...given, ...picksGiven];
+        const giveTotal = allGiven.reduce((s, x) => s + x.val, 0), recvTotal = allReceived.reduce((s, x) => s + x.val, 0);
         const net = recvTotal - giveTotal;
-
-        const partnerRosterIds = new Set<number>();
-        Object.values(trade.adds || {}).forEach((rid) => {
-          if (Number(rid) !== Number(myRosterId)) partnerRosterIds.add(Number(rid));
-        });
-        (trade.draft_picks || []).forEach((p) => {
-          if (p.previous_owner_id && Number(p.previous_owner_id) !== Number(myRosterId)) partnerRosterIds.add(Number(p.previous_owner_id));
-          if (p.owner_id && Number(p.owner_id) !== Number(myRosterId)) partnerRosterIds.add(Number(p.owner_id));
-        });
-        const partnerLabel = [...partnerRosterIds]
-          .map((rid) => (trade.rosterToName ?? {})[rid] ?? null)
-          .filter(Boolean)
-          .join(", ") || null;
-
+        const partners = new Set<number>();
+        for (const rid of trade.roster_ids ?? []) if (Number(rid) !== Number(myRosterId)) partners.add(Number(rid));
+        const partnerLabel = [...partners].map((rid) => trade.rosterToName?.[rid] ?? null).filter(Boolean).join(", ") || null;
+        const txKey = trade.transaction_id ? String(trade.transaction_id) : String(i);
+        const side = (title: string, items: { name: string; pos: string; val: number }[]) => (
+          <div className="min-w-0">
+            <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-ink-3">{title}</div>
+            <ul className="mt-1 space-y-1">
+              {items.map((item, idx) => (
+                <li key={`${item.name}-${idx}`} className="flex items-center justify-between gap-2 rounded-lg bg-raised px-2.5 py-1.5 text-[13px]">
+                  <span className="truncate text-ink">{item.name} <span className="text-ink-3">{item.pos}</span></span>
+                  {item.val > 0 && <span className="shrink-0 tabular-nums text-ink-3">{item.val.toLocaleString()}</span>}
+                </li>
+              ))}
+              {items.length === 0 && <li className="text-[13px] text-ink-3">—</li>}
+            </ul>
+          </div>
+        );
         return (
-          <Card key={trade.transaction_id}>
-            <div className="flex items-center justify-between mb-3">
-              <div>
-                <span className="text-xs font-semibold text-blue-400 uppercase tracking-wide">{trade.leagueName}</span>
-                {partnerLabel && <span className="text-xs text-slate-400 ml-2">with {partnerLabel}</span>}
-              </div>
-              <div className="flex items-center gap-2">
+          <Card key={txKey}>
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span className="text-sm font-semibold text-ink">{trade.leagueName}</span>
+              {partnerLabel && <span className="text-[12px] text-ink-3">with {partnerLabel}</span>}
+              <span className="ml-auto flex items-baseline gap-2">
                 {giveTotal > 0 && recvTotal > 0 && (
-                  <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${Math.abs(net) <= 300 ? "bg-amber-900 text-amber-300" : net > 0 ? "bg-emerald-900 text-emerald-300" : "bg-red-900 text-red-300"}`}>
-                    {Math.abs(net) <= 300 ? "EVEN" : net > 0 ? `+${net.toLocaleString()}` : `${net.toLocaleString()}`}
+                  <span className={`text-[12px] font-semibold tabular-nums ${Math.abs(net) <= 300 ? "text-ink-2" : net > 0 ? "text-good" : "text-bad"}`} title="Today's values, added up plainly">
+                    {Math.abs(net) <= 300 ? "About even today" : net > 0 ? `+${net.toLocaleString()} today` : `−${Math.abs(net).toLocaleString()} today`}
                   </span>
                 )}
-                <span className="text-xs text-slate-500">{formatRelativeDate(trade.created)}</span>
-              </div>
+                <span className="text-[12px] text-ink-3">{formatRelativeDate(Number(trade.status_updated ?? trade.created))}</span>
+              </span>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <div className="text-[12px] font-bold uppercase tracking-widest text-red-400 mb-1.5">You Gave</div>
-                <div className="space-y-1">
-                  {allGiven.map((item, idx) => (
-                    <div key={`${item.name}-${idx}`} className="flex items-center justify-between rounded-lg bg-slate-800 px-2 py-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-xs text-white truncate">{item.name}</span>
-                        <span className="text-[12px] text-slate-500 shrink-0 uppercase">{item.pos}</span>
-                      </div>
-                      {item.val > 0 && <span className="text-[12px] font-mono text-slate-400 shrink-0 ml-1">{item.val.toLocaleString()}</span>}
-                    </div>
-                  ))}
-                  {allGiven.length === 0 && <p className="text-xs text-slate-600">—</p>}
-                </div>
-              </div>
-              <div>
-                <div className="text-[12px] font-bold uppercase tracking-widest text-emerald-400 mb-1.5">You Received</div>
-                <div className="space-y-1">
-                  {allReceived.map((item, idx) => (
-                    <div key={`${item.name}-${idx}`} className="flex items-center justify-between rounded-lg bg-slate-800 px-2 py-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-xs text-white truncate">{item.name}</span>
-                        <span className="text-[12px] text-slate-500 shrink-0 uppercase">{item.pos}</span>
-                      </div>
-                      {item.val > 0 && <span className="text-[12px] font-mono text-slate-400 shrink-0 ml-1">{item.val.toLocaleString()}</span>}
-                    </div>
-                  ))}
-                  {allReceived.length === 0 && <p className="text-xs text-slate-600">—</p>}
-                </div>
-              </div>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              {side("You gave", allGiven)}
+              {side("You got", allReceived)}
             </div>
-            {/* ── Log as Accepted ── */}
-            {(() => {
-              const txKey = trade.transaction_id ? String(trade.transaction_id) : String(i);
-              const alreadyLogged = tradeLogLogged.has(txKey);
-              const firstPartnerRosterId = [...partnerRosterIds][0] ?? 0;
-              return (
-                <div className="mt-3 flex justify-end">
-                  <button
-                    type="button"
-                    disabled={alreadyLogged}
-                    onClick={async () => {
-                      await onMarkAttempted({
-                        league_id: trade.leagueId,
-                        partner_roster_id: firstPartnerRosterId,
-                        partner_name: partnerLabel || "Unknown",
-                        give_players: given.map((g) => ({ player_id: g.player_id, name: g.name, position: g.pos, value: g.val })),
-                        give_picks: picksGiven.map((p) => ({ key: p.name, label: p.name, value: p.val })),
-                        receive_players: received.map((r) => ({ player_id: r.player_id, name: r.name, position: r.pos, value: r.val })),
-                        receive_picks: picksReceived.map((p) => ({ key: p.name, label: p.name, value: p.val })),
-                        // A completed trade, not an offer the app saw go out; Sleeper says who proposed it.
-                        source: "TRADE_LOG",
-                        initiated_by: trade.creator && user?.user_id && trade.creator !== user.user_id ? "THEM" : "ME",
-                        status: "ACCEPTED",
-                        counter_details: null,
-                      });
-                      setTradeLogLogged((prev) => new Set([...prev, txKey]));
-                    }}
-                    className={`text-xs font-medium px-3 py-1.5 rounded-lg transition ${
-                      alreadyLogged
-                        ? "bg-emerald-900/40 text-emerald-400 border border-emerald-700 cursor-default"
-                        : "bg-slate-800 text-slate-300 border border-slate-600 hover:border-blue-500 hover:text-blue-300"
-                    }`}
-                  >
-                    {alreadyLogged ? "✓ Logged in Attempts" : "Log in Attempted Trades"}
-                  </button>
-                </div>
-              );
-            })()}
+            <div className="mt-3 flex justify-end">
+              <button
+                type="button"
+                disabled={logged.has(txKey)}
+                onClick={async () => {
+                  await onMarkAttempted({
+                    league_id: trade.leagueId,
+                    partner_roster_id: [...partners][0] ?? 0,
+                    partner_name: partnerLabel || "Unknown",
+                    give_players: given.map((g) => ({ player_id: g.player_id, name: g.name, position: g.pos, value: g.val })),
+                    give_picks: picksGiven.map((p) => ({ key: p.name, label: p.name, value: p.val })),
+                    receive_players: received.map((r) => ({ player_id: r.player_id, name: r.name, position: r.pos, value: r.val })),
+                    receive_picks: picksReceived.map((p) => ({ key: p.name, label: p.name, value: p.val })),
+                    // A completed trade, not an offer the app saw go out; Sleeper says who proposed it.
+                    source: "TRADE_LOG",
+                    initiated_by: trade.creator && me && trade.creator !== me ? "THEM" : "ME",
+                    status: "ACCEPTED",
+                    counter_details: null,
+                  });
+                  setLogged((prev) => new Set([...prev, txKey]));
+                }}
+                className={`text-[12px] font-semibold transition ${logged.has(txKey) ? "cursor-default text-good" : "text-ink-3 hover:text-ink"}`}
+              >
+                {logged.has(txKey) ? "✓ In your offer log" : "Add to your offer log"}
+              </button>
+            </div>
           </Card>
         );
       })}
-    </div>
+      {trades.length > shown && (
+        <button type="button" onClick={() => setShown((n) => n + PAGE)} className="h-[34px] w-full rounded-[9px] border border-line-strong text-[13px] font-semibold text-ink-2 transition hover:border-ink-3 hover:text-ink">
+          Show {Math.min(PAGE, trades.length - shown)} more of {trades.length - shown}
+        </button>
+      )}
+    </section>
   );
 }
 

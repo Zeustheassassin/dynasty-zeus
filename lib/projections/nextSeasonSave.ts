@@ -15,7 +15,7 @@
 // ============================================================
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { selectAll } from "../supabasePages";
-import { nextRowFromDb, nextSeasonSummary, rookieStrength, type NextSeasonRow, type OutlookDbRow } from "./outlook";
+import { nextRowsFromDb, nextSeasonSummary, rookieStrength, type NextSeasonRow, type OutlookDbRow } from "./outlook";
 
 export interface NextSeasonSave {
   season: number;
@@ -40,7 +40,7 @@ export async function readNextSeasonSave(db: SupabaseClient, season: number): Pr
     .select("gsis_id, sleeper_id, name, position, team, data")
     .eq("season", run.season).eq("week", run.week).eq("kind", "next").eq("taken_at", run.taken_at)
     .order("gsis_id").range(from, to));
-  return { season: Number(run.season), week: Number(run.week), takenAt: run.taken_at, rows: rows.map(nextRowFromDb) };
+  return { season: Number(run.season), week: Number(run.week), takenAt: run.taken_at, rows: nextRowsFromDb(rows) };
 }
 
 /** Each player's next-season points per game under a league's scoring, by Sleeper id. A rookie plays the games he's

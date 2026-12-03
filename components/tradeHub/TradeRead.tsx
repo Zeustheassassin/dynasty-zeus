@@ -131,7 +131,7 @@ export default function TradeRead({ engine, myRosterId, oppRosterId, give, recei
           The new value engine. {engine.source === "market" ? "The model's saves couldn't be read: market stand-in lines." : "The projection model's lines, the market's prices."}
         </span>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
         <Side title="You" side={read.a} engine={engine} />
         <Side title={oppName} side={read.b} engine={engine} />
       </div>

@@ -5,14 +5,16 @@ import { HUBS, type MainTab } from "../../lib/hubs";
 import { LEAGUE_SCREEN_TABS, legacyLeagueTab, parseOpen, serializeOpen } from "../../lib/leaguePage";
 import { removeLocalStorageItem } from "../../lib/hooks/useLocalStorage";
 import {
-  buildRouteSearch, continuesVisit, parseRoute, rememberTab, rememberedTab, startVisit, tabFromSlug, touchVisit,
+  buildRouteSearch, continuesVisit, parseRoute, rememberTab, rememberedTab, startVisit, tabFromSlug, tabSlug, touchVisit,
 } from "../../lib/siteNav";
 
 // Allowed values for each screen's tab, so a stored or linked value that no longer exists
 // falls back to the default instead of selecting a dead tab.
 // Owners moved to the League page in the site revamp's R5 (2026-12-02); an old link to it opens the page's Owners.
-const TRADE_HUB_SECTIONS = ["CALCULATOR", "FINDER", "TRADE_LOG", "ATTEMPTS"] as const;
-type TradeHubSection = typeof TRADE_HUB_SECTIONS[number];
+// R9 (2026-12-03): the Finder and the Calculator are one tab (Find and build), the Trade Log and Attempted Trades
+// one (History), and Pick Values moved in from Draft. Old links are read by LEGACY_TABS.
+const TRADE_HUB_SECTIONS = ["FIND", "HISTORY", "PICK_VALUES"] as const;
+export type TradeHubSection = typeof TRADE_HUB_SECTIONS[number];
 // Rankings, Value Trends, Projections, Stat Detail, Depth Charts, League Mates and Compare retired in the site
 // revamp's R3 (2026-12-02); a link to one opens My Shares.
 const DATA_HUB_TABS = ["MY_SHARES", "ROSTER_CHECK", "MODEL_MARKET", "CONTRACTS"] as const;
@@ -20,7 +22,8 @@ export type DataHubTab = typeof DATA_HUB_TABS[number];
 // HISTORICAL_BOARDS + HISTORICAL_LEAGUE_DRAFTS merged into HISTORICAL in Phase B4/R4.
 // FORMATS: the league format survey (stage 9 of the 2026-11-26 scouting plan).
 // ALL_DRAFTS: every rookie draft at once (stage 5 of the 2026-11-27 positional value plan).
-const DRAFT_HUB_SECTIONS = ["BOARD", "ALL_DRAFTS", "BIG_BOARD", "HISTORY", "PICK_VALUES", "HISTORICAL", "FORMATS"] as const;
+// PICK_VALUES moved to the Trade screen in R9 (an old link opens it there).
+const DRAFT_HUB_SECTIONS = ["BOARD", "ALL_DRAFTS", "BIG_BOARD", "HISTORY", "HISTORICAL", "FORMATS"] as const;
 type DraftHubSection = typeof DRAFT_HUB_SECTIONS[number];
 const ALERTS_FEED_TABS = ["transactions", "waivers", "injury", "alerts"] as const;
 export type AlertsFeedTab = typeof ALERTS_FEED_TABS[number];
@@ -34,7 +37,7 @@ const MAIN_TABS = HUBS.map((h) => h.id) as MainTab[];
 
 /** Each screen's tab list and default, for the screens that have tabs. */
 const TAB_SPECS: Partial<Record<MainTab, { allowed: readonly string[]; fallback: string }>> = {
-  TRADE_HUB: { allowed: TRADE_HUB_SECTIONS, fallback: "CALCULATOR" },
+  TRADE_HUB: { allowed: TRADE_HUB_SECTIONS, fallback: "FIND" },
   LEAGUES: { allowed: LEAGUE_HUB_TABS, fallback: "LEAGUE" },
   DATA_HUB: { allowed: DATA_HUB_TABS, fallback: "MY_SHARES" },
   DRAFT: { allowed: DRAFT_HUB_SECTIONS, fallback: "BOARD" },
@@ -78,12 +81,26 @@ interface Boot {
  * (`?page=leagues&tab=standings`) or the Trade screen's Owners (`?page=trade&tab=owners`) opens the page with
  * that part open (site revamp R5).
  */
-function redirectOld(hub: MainTab | null, tab: string | null): { hub: MainTab; tab: LeagueHubTab; open: readonly string[] } | null {
-  if (!tab || (hub !== "LEAGUES" && hub !== "TRADE_HUB")) return null;
+function redirectOld(hub: MainTab | null, tab: string | null): { hub: MainTab; tab: string; open: readonly string[] } | null {
+  if (!tab) return null;
+  const moved = hub ? LEGACY_TABS[hub]?.[tabSlug(tab)] : undefined;
+  if (moved) return { hub: moved.hub, tab: moved.tab, open: [] };
+  if (hub !== "LEAGUES" && hub !== "TRADE_HUB") return null;
   if (hub === "TRADE_HUB" && tab.toLowerCase() !== "owners") return null;
   const legacy = legacyLeagueTab(tab);
   return legacy ? { hub: "LEAGUES", tab: legacy.tab, open: legacy.open } : null;
 }
+
+/** Tabs that moved or merged (R9): the old slug → where it opens now. */
+const LEGACY_TABS: Partial<Record<MainTab, Record<string, { hub: MainTab; tab: string }>>> = {
+  TRADE_HUB: {
+    calculator: { hub: "TRADE_HUB", tab: "FIND" },
+    finder: { hub: "TRADE_HUB", tab: "FIND" },
+    "trade-log": { hub: "TRADE_HUB", tab: "HISTORY" },
+    attempts: { hub: "TRADE_HUB", tab: "HISTORY" },
+  },
+  DRAFT: { "pick-values": { hub: "TRADE_HUB", tab: "PICK_VALUES" } },
+};
 
 function readBoot(): Boot {
   if (typeof window === "undefined") return { restored: false, hub: "DASHBOARD", urlTab: null, urlHub: null, league: null, open: null };
@@ -129,7 +146,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   // continuing is restored right after mount. The address is read once per mount, into a ref
   // that StrictMode's second effect pass keeps, before anything below rewrites it.
   const [mainTab, setMainTabState] = useState<MainTab>("DASHBOARD");
-  const [tradeHubSection, setTradeHubSection] = useState<TradeHubSection>("CALCULATOR");
+  const [tradeHubSection, setTradeHubSection] = useState<TradeHubSection>("FIND");
   const [leagueHubTab, setLeagueHubTabState] = useState<LeagueHubTab>("LEAGUE");
   /** What is open on the one-league page; null = the defaults for the time of year (lib/leaguePage.ts). */
   const [leagueOpen, setLeagueOpen] = useState<string[] | null>(null);
@@ -167,7 +184,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
       touchVisit();
       // Worked out once: a second pass would read back the defaults the tab memory just wrote.
       const tabs = restoredRef.current ?? {
-        trade: initialTab(boot, "TRADE_HUB", TRADE_HUB_SECTIONS, "CALCULATOR"),
+        trade: initialTab(boot, "TRADE_HUB", TRADE_HUB_SECTIONS, "FIND"),
         league: initialTab<LeagueHubTab>(boot, "LEAGUES", LEAGUE_HUB_TABS, "LEAGUE"),
         data: initialTab(boot, "DATA_HUB", DATA_HUB_TABS, "MY_SHARES"),
         draft: initialTab(boot, "DRAFT", DRAFT_HUB_SECTIONS, "BOARD"),

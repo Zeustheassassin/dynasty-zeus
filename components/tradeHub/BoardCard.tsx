@@ -47,6 +47,10 @@ export interface BoardCardProps {
   trade: BoardTrade;
   engine: ValueEngine;
   oppName: string;
+  /** His place, record, playoff and title odds in a line ("5th at 7–5 · playoffs 72% · title 8%"; R9). */
+  standing?: string;
+  /** What he has said he wants or put up (the R8 notes), in a line. */
+  wants?: string | null;
   myRosterId: number;
   /** A pick as the league names it ("2027 1.04", "2028 Rd 2 (via Sam)"). */
   pickLabel: (asset: PickAsset, holderRosterId: number) => string;
@@ -149,7 +153,7 @@ const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "timin
     : `Which way the market's price of each piece moved over the next two months from this point of the year, on average over ${PRICE_TIMING.seasons.length} seasons of prices: what you get less what you give, counted at the share of an average move that came back in a season left out of the fit (and at half again for a team pushing for this season).` },
   { key: "slot", label: "Your board at the pick", title: "A pick of the class being drafted is worth the player it brings. By your Rookie Big Board against the market's order: who should still be there when the pick comes up, and what your board says he is worth next to what the market's own pick there is. At most 50% over the pick's price and 25% under, what you get less what you give, on your side only." },
   { key: "cornerstone", label: "A young cornerstone, read as a pick is", title: "A first-round NFL pick in his first two seasons counts to a team at least as a pick of his price does: his whole value at the rate the team counts later seasons. Plus for the ones the team gets, minus for the ones it gives; and a team that isn't pushing lets a cornerstone quarterback go only for a quarter more." },
-  { key: "dropCost", label: "A cut to make room", title: "The roster has no room for the extra players: the cheapest player it would have to cut." },
+  { key: "dropCost", label: "Roster cuts", title: "Room for the players: with no open spot today, the cheapest player it would cut. And the Roster Crunch (next season, IR back and the next draft's picks in): a player taken on makes the cut after the ones already due, one sent out saves the last of them. The crunch counts a quarter in week 1, rising to all of it at the trade deadline and after." },
   { key: "dues", label: "League dues paid ahead", title: "Giving a pick more than a year out means paying that season's dues now, and every season before it. Counted once a season, on your side only: asked for a pick that far out, other owners have said yes as often as to any other offer." },
 ];
 
@@ -197,7 +201,7 @@ function LineupRow({ label, side }: { label: string; side: SideRead }) {
 }
 
 export default function BoardCard({
-  trade, engine, oppName, myRosterId, pickLabel, stances, onSetStance, onOpenPlayer, onOpenRoster,
+  trade, engine, oppName, standing, wants, myRosterId, pickLabel, stances, onSetStance, onOpenPlayer, onOpenRoster,
   onOpenInCalculator, onSent, onDiscard, sent, at, teams, previewTradeSimulation, asked, onToggleAsked, dues, picks,
 }: BoardCardProps) {
   const { read, accept } = trade;
@@ -259,6 +263,8 @@ export default function BoardCard({
             </button>
             {his && <DirectionBadge direction={his} />}
           </div>
+          {standing && <div className="mt-1 text-[12px] text-ink-2 tabular-nums">{standing}</div>}
+          {wants && <div className="mt-0.5 text-[12px] text-ink-3">{wants}</div>}
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <span className="rounded-full border border-violet-800 bg-violet-950/30 px-2 py-0.5 text-[12px] font-semibold text-violet-300" title="The biggest part of what this trade is worth to your team.">
               {PURPOSE_LABEL[trade.purpose]}

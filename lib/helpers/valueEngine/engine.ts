@@ -96,6 +96,8 @@ export interface PlayerAsset {
   tier: StartTier | null;
   /** Expected seasons as a starter after this one (null with no tier). */
   seasonsLeft: number | null;
+  /** A quarterback who is a backup in the NFL next season (outlook.ts shareTeamQbGames). Absent: not one, or no read. */
+  backup?: boolean;
   /** A rookie's chance of a top season within three years. */
   hit: number | null;
   flags: AssetFlag[];
@@ -292,17 +294,21 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
   }
 
   // ── Who is a starter this season: the league's lineups filled from everyone's next-season points a game ──
+  // A quarterback who is a backup in the NFL (outlook.ts shareTeamQbGames: behind another on his team, or too little
+  // production over two seasons) is never seated: his points a game are what he scores when he plays, and he plays
+  // when the starter doesn't.
   const tierById = new Map<string, StartTier>();
   if (usingModel) {
     const pool = [...seasonsById.values()].filter((p) => (p.nextPpg ?? 0) > 0 && !p.rookie).sort((a, b) => (b.nextPpg ?? 0) - (a.nextPpg ?? 0));
+    const seatable = pool.filter((p) => !nextRowById.get(p.id)?.backup);
     const leagueSlots: string[] = [];
     for (let t = 0; t < Math.max(1, n); t++) leagueSlots.push(...slots);
-    const seated = new Set(pickLineupSlots(leagueSlots, pool, (p) => p.pos).filter((i) => i >= 0));
+    const seated = new Set(pickLineupSlots(leagueSlots, seatable, (p) => p.pos).filter((i) => i >= 0).map((i) => seatable[i].id));
     for (const pos of MODEL_POSITIONS) {
-      const at = pool.map((p, i) => ({ p, i })).filter((x) => x.p.pos === pos);
-      const starters = at.filter((x) => seated.has(x.i));
+      const at = pool.filter((p) => p.pos === pos);
+      const starters = at.filter((p) => seated.has(p.id));
       const top = Math.ceil(starters.length / 3);
-      at.forEach((x) => tierById.set(x.p.id, seated.has(x.i) ? (starters.indexOf(x) < top ? 2 : 1) : 0));
+      at.forEach((p) => tierById.set(p.id, seated.has(p.id) ? (starters.indexOf(p) < top ? 2 : 1) : 0));
     }
   }
   // His age on September 1 of the season before next: what the seasons-left table is read at.
@@ -383,10 +389,12 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
     if (usingModel && modelValue == null && market >= EMPTY_FLOOR / 2) {
       flags.push({ code: "noLine", text: horizons.standIn?.has(id) ? "No next-season line from the model (no season to project from): the market's value stands in" : "No model line: the market's value only" });
     }
-    // A price the model doesn't back, next to how it reads his position: not a short season (a known reason the
-    // line is low) and not a first- or second-year player (the market is pricing what he hasn't shown yet).
+    // A price the model doesn't back, next to how it reads his position: not a starter's short season (a known reason
+    // the line is low: he missed time) and not a first- or second-year player (the market is pricing what he hasn't
+    // shown yet). An NFL backup's short season is no such reason: he played little because he is a backup.
+    const backup = !!row?.backup;
     const ratioCut = EMPTY_RATIO * (positionRatio()[pos] ?? 1);
-    if (modelValue != null && market >= EMPTY_FLOOR && !short && !young && modelValue < ratioCut * market) {
+    if (modelValue != null && market >= EMPTY_FLOOR && !(short && !backup) && !young && modelValue < ratioCut * market) {
       flags.push({ code: "empty", text: `Priced at ${fmt(market)}; the model sees ${fmt(modelValue)} in him, far under how it reads other ${pos}s at that price` });
     }
     const trend = input.trend30?.(id) ?? 0;
@@ -405,7 +413,7 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
       kind: "player", id, name, pos, age: info?.age ?? (p?.age != null ? Math.floor(p.age - 1) : null), yearsExp: info?.yearsExp ?? null, draftPick: info?.draftPick ?? null, market,
       model: modelValue, modelRedraft: mv && values && values.redraftScale > 0 ? mv.redraft : null,
       perWeek: [yearOf(id, 0), yearOf(id, 1), yearOf(id, 2)],
-      tier, seasonsLeft: tier != null && p ? seasonsLeft(model, p.pos, tier, baseAge(id)) : null,
+      tier, seasonsLeft: tier != null && p ? seasonsLeft(model, p.pos, tier, baseAge(id)) : null, backup,
       hit: row?.rookie?.hit ?? null, flags,
     };
     playerCache.set(id, asset);

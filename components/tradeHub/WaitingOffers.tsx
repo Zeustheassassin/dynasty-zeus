@@ -7,6 +7,10 @@
 // Calculator's "An offer I got" gives): accept, counter or decline, with the
 // reasons, and one tap to record what the user did. "I countered" marks it
 // and opens it in the Calculator, where "Find a counter" builds one.
+//
+// Site revamp R9: every league's, at the top of the Trade screen. The
+// verdict is read for the selected league's offers (the engine is one
+// league's); another league's opens in the Calculator, which reads it there.
 // ============================================================
 import { useMemo } from "react";
 import type { TradeAttempt, TradeAttemptStatus } from "../../lib/types";
@@ -29,8 +33,11 @@ const daysAgo = (iso: string, now: number): string => {
 };
 
 interface WaitingOffersProps {
-  /** The offers other owners sent in this league that are still pending (offerLoop.ts waitingOffers). */
+  /** The offers other owners sent that are still pending (offerLoop.ts waitingOffers), any league. */
   offers: readonly TradeAttempt[];
+  /** The league `base` reads (its offers get the verdict), and every league's name. */
+  baseLeagueId: string;
+  leagueName: (leagueId: string) => string;
   /** The generator's input (null while the league is being read: the offers are listed without a verdict). */
   base: BoardBaseInput | null;
   myRosterId: number | null;
@@ -42,74 +49,71 @@ interface WaitingOffersProps {
   onLogNew: () => void;
 }
 
-export default function WaitingOffers({ offers, base, myRosterId, now, onAnswer, onOpen, onLogNew }: WaitingOffersProps) {
+export default function WaitingOffers({ offers, base, baseLeagueId, leagueName, myRosterId, now, onAnswer, onOpen, onLogNew }: WaitingOffersProps) {
   const checks = useMemo(() => {
     const out = new Map<string, { check: OfferCheck | null; stale: boolean }>();
     if (!base || myRosterId == null) return out;
     for (const a of offers) {
+      if (a.league_id !== baseLeagueId) continue;
       const trade = attemptTrade(a, myRosterId, base.picks);
       const stale = !trade || !tradeStillStands(trade, base.rosters);
       out.set(a.id, { check: trade && !stale ? checkOffer(base, trade, "them") : null, stale });
     }
     return out;
-  }, [offers, base, myRosterId]);
+  }, [offers, base, baseLeagueId, myRosterId]);
 
   return (
-    <Card className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-slate-200">
-          Offers you got{offers.length > 0 ? `: ${offers.length} waiting on you` : ""}
-        </h3>
-        <button
-          type="button"
-          onClick={onLogNew}
-          className="rounded-lg border border-indigo-700 px-2.5 py-1 text-xs font-semibold text-indigo-300 transition hover:border-indigo-500 hover:text-indigo-200"
-        >
+    <Card padding="sm" className="!px-0 !py-0" aria-label="Waiting on you">
+      <div className="flex h-14 items-center gap-2.5 px-5">
+        <h2 className="text-base font-semibold text-ink">Waiting on you</h2>
+        {offers.length > 0 && <span className="min-w-[22px] rounded-full bg-gold px-2 text-center font-display text-sm font-bold leading-[22px] text-ground">{offers.length}</span>}
+        <button type="button" onClick={onLogNew} className="ml-auto h-[34px] rounded-[9px] border border-line-strong px-3 text-[13px] font-semibold text-ink transition hover:border-ink-3">
           Log an offer you got
         </button>
       </div>
       {offers.length === 0 && (
-        <p className="text-xs text-slate-500">
-          None logged. When an owner sends one, log it: the Calculator says whether to accept, counter or decline, and builds the counter.
+        <p className="border-t border-line px-5 py-3 text-[13px] text-ink-3">
+          No offer sent to you is waiting. When one comes, log it: the Calculator says whether to accept, counter or decline, and builds the counter.
         </p>
       )}
-      <ul className="space-y-2">
+      <ul>
         {offers.map((a) => {
           const entry = checks.get(a.id);
           const check = entry?.check ?? null;
+          const here = a.league_id === baseLeagueId;
           return (
-            <li key={a.id} className="rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-2">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                <span className="text-sm font-semibold text-blue-300">{a.partner_name}</span>
-                <span className="text-[12px] text-slate-500">received {daysAgo(a.attempted_at, now)}</span>
-              </div>
-              <div className="mt-0.5 text-sm text-slate-100">
-                <span className="text-emerald-300">You get</span> {names(a.receive_players, a.receive_picks)}{" "}
-                <span className="text-red-300">· you give</span> {names(a.give_players, a.give_picks)}
+            <li key={a.id} className="border-t border-line px-5 py-3">
+              <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold text-ink">You get {names(a.receive_players, a.receive_picks)} for {names(a.give_players, a.give_picks)}</span>
+                  <span className="text-[12px] text-ink-3">{a.partner_name} · {leagueName(a.league_id)} · sent {daysAgo(a.attempted_at, now)}</span>
+                </span>
+                {check && (
+                  <span className={`inline-flex h-6 items-center rounded-full border border-line-strong px-2.5 text-[12px] font-semibold ${KIND_TONE[check.kind]}`}>
+                    The app says {check.headline.toLowerCase()}
+                  </span>
+                )}
               </div>
               {check ? (
                 <div className="mt-1">
-                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                    <span className={`text-base font-black ${KIND_TONE[check.kind]}`}>{check.headline}</span>
-                    <span className="text-xs text-slate-300">{check.summary}</span>
-                  </div>
+                  <p className="text-[13px] text-ink-2">{check.summary}</p>
                   {check.why.length > 0 && (
                     <ul className="mt-0.5 space-y-0.5">
-                      {check.why.map((w) => <li key={w.code} className="text-[12px] leading-relaxed text-slate-400">• {w.text}</li>)}
+                      {check.why.map((w) => <li key={w.code} className="text-[12px] leading-relaxed text-ink-3">• {w.text}</li>)}
                     </ul>
                   )}
-                  {check.caution && <p className="mt-0.5 text-[12px] text-amber-300">{check.caution}</p>}
+                  {check.caution && <p className="mt-0.5 text-[12px] text-gold">{check.caution}</p>}
                 </div>
               ) : (
-                <p className="mt-1 text-[12px] text-slate-500">
-                  {!base ? "Reading the league for the verdict…" : entry?.stale ? "A piece of this offer has moved since it was logged, so it can’t be read as it stands." : "The engine can’t read this offer."}
+                <p className="mt-1 text-[12px] text-ink-3">
+                  {!here ? "Open it to read it: the verdict is worked out in its own league." : !base ? "Reading the league for the verdict…" : entry?.stale ? "A piece of this offer has moved since it was logged, so it can’t be read as it stands." : "The engine can’t read this offer."}
                 </p>
               )}
-              <div className="mt-2 flex flex-wrap gap-2">
-                <button type="button" onClick={() => onAnswer(a.id, "ACCEPTED")} className="rounded-lg border border-emerald-800 px-2.5 py-1 text-xs font-semibold text-emerald-300 transition hover:border-emerald-500">I accepted</button>
-                <button type="button" onClick={async () => { await onAnswer(a.id, "COUNTERED"); onOpen(a); }} title="Marks it countered and opens it in the Calculator to build your counter" className="rounded-lg border border-amber-800 px-2.5 py-1 text-xs font-semibold text-amber-300 transition hover:border-amber-500">I countered →</button>
-                <button type="button" onClick={() => onAnswer(a.id, "DECLINED")} className="rounded-lg border border-red-800 px-2.5 py-1 text-xs font-semibold text-red-300 transition hover:border-red-500">I declined</button>
-                <button type="button" onClick={() => onOpen(a)} className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs font-semibold text-slate-400 transition hover:border-blue-500 hover:text-blue-400">Calculator</button>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <button type="button" onClick={() => onOpen(a)} className="h-8 rounded-full border border-gold bg-gold px-3 text-[12px] font-semibold text-ground transition hover:brightness-110">Open</button>
+                <button type="button" onClick={() => onAnswer(a.id, "ACCEPTED")} className="h-8 rounded-full border border-line-strong px-3 text-[12px] font-semibold text-ink-2 transition hover:border-ink-3 hover:text-ink">I accepted</button>
+                <button type="button" onClick={async () => { await onAnswer(a.id, "COUNTERED"); onOpen(a); }} title="Marks it countered and opens it in the Calculator to build your counter" className="h-8 rounded-full border border-line-strong px-3 text-[12px] font-semibold text-ink-2 transition hover:border-ink-3 hover:text-ink">I countered →</button>
+                <button type="button" onClick={() => onAnswer(a.id, "DECLINED")} className="h-8 rounded-full border border-line-strong px-3 text-[12px] font-semibold text-ink-2 transition hover:border-ink-3 hover:text-ink">I declined</button>
               </div>
             </li>
           );

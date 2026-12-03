@@ -143,7 +143,7 @@ export function useUserTrades(): UseUserTradesReturn {
 
       if (seq !== requestSeq.current) return; // a newer load started — discard stale result
       allTrades.sort((a, b) => b.created - a.created);
-      setTradeHubData(allTrades.slice(0, 15));
+      setTradeHubData(allTrades);
       if (failedLeagues > 0) {
         setTradeHubError(
           `Couldn't load trades from ${failedLeagues} of ${dynastyLeagues.length} leagues — Sleeper may be busy, try again in a minute.`

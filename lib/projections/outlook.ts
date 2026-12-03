@@ -21,7 +21,7 @@
 // backtest (scripts/model/ros-backtest.ts) on 2022–2025.
 // ============================================================
 
-import { computeLeagueFpts } from "../helpers/scoring";
+import { computeLeagueFpts, DEFAULT_SCORING } from "../helpers/scoring";
 import { makeRng } from "./gameSim";
 import type { RosterStatus } from "./offseason";
 import type { ModelPosition } from "./playerLayer";
@@ -312,6 +312,13 @@ export interface NextSeasonRow {
   from?: string | null;
   /** Stage 16: a first-year player's row (rookieModel.ts): `base` is empty and `baseGames` 0. */
   rookie?: RookieInfo;
+  /** A quarterback behind another on his team next season (shareTeamQbGames): that one's name. */
+  behind?: string | null;
+  /** A quarterback who is a backup in the NFL: behind another on his team, or under QB_STARTER_PPG over two seasons
+   *  (shareTeamQbGames). */
+  backup?: boolean;
+  /** Last season's points a game (default scoring) and games (absent on saves before 2026-12-03: read from `why`). */
+  prev?: { ppg: number; games: number } | null;
 }
 
 /** What a rookie's row carries beside his line. */
@@ -362,7 +369,89 @@ export const nextRowFromDb = (r: OutlookDbRow): NextSeasonRow => ({
   base: (r.data.base as Record<string, number> | undefined) ?? {}, baseGames: Number(r.data.baseGames) || 0, why: (r.data.why as string[] | undefined) ?? [],
   ...(typeof r.data.status === "string" ? { status: r.data.status as RosterStatus, from: (r.data.from as string | null | undefined) ?? null } : {}),
   ...(r.data.rookie && typeof r.data.rookie === "object" ? { rookie: r.data.rookie as RookieInfo } : {}),
+  ...(typeof r.data.behind === "string" ? { behind: r.data.behind } : {}),
+  ...(r.data.backup === true ? { backup: true } : {}),
+  ...(r.data.prev && typeof r.data.prev === "object" ? { prev: r.data.prev as { ppg: number; games: number } } : {}),
 });
+
+/** nextSeason.ts writes "Last season: 16.8 a game over 14 games" on every row with a season before. */
+const LAST_SEASON_WHY = /^Last season: (-?[\d.]+) a game over (\d+) games/;
+
+/**
+ * Who is a team's starter: points a game over his last two seasons, every game he played counted (a relief appearance
+ * scores little, so a career backup reads low). Projected points a game alone put a backup with four good starts
+ * ahead of the starter he filled in for (Drew Lock ahead of Sam Darnold, 2026); both orders measured the same on
+ * 2019–2025 season totals (69.0 points either way, every quarterback with 4+ games).
+ */
+export function twoSeasonPpg(r: NextSeasonRow): number {
+  const cur = computeLeagueFpts(r.base, DEFAULT_SCORING, "QB") * r.baseGames;
+  let prev = r.prev ?? null;
+  if (prev === undefined || prev === null) {
+    const m = r.why.map((w) => LAST_SEASON_WHY.exec(w)).find(Boolean);
+    prev = m ? { ppg: Number(m[1]), games: Number(m[2]) } : null;
+  }
+  const games = r.baseGames + (prev?.games ?? 0);
+  return games > 0 ? (cur + (prev ? prev.ppg * prev.games : 0)) / games : 0;
+}
+
+/**
+ * The quarterback games one NFL team's quarterbacks share in a season. Measured on 2019–2025 (each season projected
+ * from the one before, every quarterback with 4+ games): capping a team's projected quarterback games at this,
+ * best first, cut the season-total miss on the ones behind another by 8% (51.2 → 47.3 points) and their lean from
+ * +12.7 to +1.5; 18 leaned −2.2, 20 +4.7. A quarterback's games count relief appearances, so a team's add up to
+ * more than 17.
+ */
+export const TEAM_QB_GAMES = 19;
+
+/**
+ * Under this many points a game over his last two seasons (default scoring, every game he played) a quarterback is
+ * a backup in the NFL, whatever his team. Read off the 2026 list, not fitted: the career backups sit at 0–10 (Mason
+ * Rudolph 2.8, Tommy DeVito 6.0, Drew Lock 7.4, Tyler Huntley 9.7, Mac Jones 10.0), the starters at 12 and up
+ * (J.J. McCarthy 12.2, Michael Penix 13.5, Sam Darnold 14.2).
+ */
+export const QB_STARTER_PPG = 10.5;
+
+/**
+ * One team's quarterbacks share its season (the user, 2026-12-03: backups "thrown into starting roles due to injury"
+ * were read as starters). The next-season model projects each player alone, so a backup who started four games for
+ * an injured starter was given seven next season while the starter kept his fifteen. Each team's quarterbacks with
+ * a known team, best first by twoSeasonPpg, keep their expected games up to what is left of
+ * TEAM_QB_GAMES; every one after the first is marked `behind` him, and he and any quarterback under QB_STARTER_PPG
+ * is marked `backup`. Rookie rows keep their own (the rookie model reads
+ * the room he walks into). Runs where the rows are made and again where they are read, so a save from before it is
+ * read the same way; a second run changes nothing.
+ */
+export function shareTeamQbGames(rows: readonly NextSeasonRow[]): NextSeasonRow[] {
+  const out = rows.slice();
+  const byTeam = new Map<string, number[]>();
+  out.forEach((r, i) => {
+    if (r.pos !== "QB" || !r.team || r.rookie) return;
+    const list = byTeam.get(r.team) ?? [];
+    list.push(i);
+    byTeam.set(r.team, list);
+  });
+  for (const [team, list] of byTeam) {
+    const key = new Map(list.map((i) => [i, twoSeasonPpg(out[i])]));
+    list.sort((a, b) => key.get(b)! - key.get(a)! || out[b].games - out[a].games || out[a].gsis.localeCompare(out[b].gsis));
+    const first = out[list[0]];
+    let left = TEAM_QB_GAMES;
+    list.forEach((i, k) => {
+      const r = out[i];
+      const games = Math.round(Math.min(r.games, Math.max(0, left)) * 10) / 10;
+      left -= games;
+      if (k === 0) return;
+      const ahead = first.name ?? "another quarterback";
+      const why = games < r.games
+        ? [...r.why, `Behind ${ahead} at ${team}: ${games.toFixed(1)} of the team's games left to him, not ${r.games.toFixed(1)} (a team's quarterbacks play about ${TEAM_QB_GAMES} games between them)`]
+        : r.why;
+      out[i] = { ...r, games, why, behind: ahead };
+    });
+  }
+  return out.map((r) => (r.pos === "QB" && !r.rookie && (!!r.behind || twoSeasonPpg(r) < QB_STARTER_PPG) ? { ...r, backup: true } : r));
+}
+
+/** A save's next-season rows as the app reads them: each row, then each team's quarterbacks sharing its season. */
+export const nextRowsFromDb = (rows: readonly OutlookDbRow[]): NextSeasonRow[] => shareTeamQbGames(rows.map(nextRowFromDb));
 
 export function nextSeasonSummary(row: NextSeasonRow, scoring: Record<string, number>): NextSeasonSummary {
   const ppg = computeLeagueFpts(row.st, scoring, row.pos);

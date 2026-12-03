@@ -27,7 +27,7 @@ import { marketHorizons, modelHorizons, type Horizons } from "../../lib/helpers/
 import { buildLeagueDirections, type LeagueDirections } from "../../lib/helpers/direction/leagueDirection";
 import { DIRECTION_LABELS, directionText, type TeamDirection } from "../../lib/helpers/direction/teamDirection";
 import type { ModelValueModel } from "../../lib/projections/modelValue";
-import { nextRowFromDb, rosRowFromDb, type NextSeasonRow, type OutlookDbRow, type RosRow } from "../../lib/projections/outlook";
+import { nextRowsFromDb, rosRowFromDb, type NextSeasonRow, type OutlookDbRow, type RosRow } from "../../lib/projections/outlook";
 import { modelLineupSlots } from "../../lib/projections/teamOutlook";
 import modelValueJson from "../../lib/projections/models/modelValue.json";
 import {
@@ -61,7 +61,7 @@ const readSave = (kind: "ros" | "next") => {
 };
 const rosSave = readSave("ros"), nextSave = readSave("next");
 const ros: RosRow[] = rosSave.rows.map(rosRowFromDb);
-const next: NextSeasonRow[] = nextSave.rows.map(nextRowFromDb);
+const next: NextSeasonRow[] = nextRowsFromDb(nextSave.rows);
 
 /** A league's Direction on a date. `source`: the model's lines (today only) or the market stand-in. */
 function directionsAt(lg: LeagueHistory, at: number, source: "model" | "market", smooth = false): LeagueDirections | null {

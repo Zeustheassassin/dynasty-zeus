@@ -70,6 +70,8 @@ export interface RosterCrunch {
   waiverRoomCut: number;
   /** Roster + picks that have to be cut or traded. */
   mustCut: number;
+  /** Next season's open spots after the picks and the waiver-room cut (negative: -mustCut; positive: room left). */
+  room: number;
   /** Lowest value first: mustCut names, then the cushion. */
   danger: DangerPlayer[];
 }
@@ -137,7 +139,7 @@ export function getRosterCrunch(
     draftSeason, picksByRound, picks,
     active, ir, taxi,
     rookiesOnly, taxiYearsLimit, taxiAgingOff, taxiFillable, taxiShort, waiverRoomCut,
-    mustCut, danger,
+    mustCut, danger, room: -(over + (taxiShort > 0 ? 1 : 0)),
   };
 }
 

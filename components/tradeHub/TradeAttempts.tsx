@@ -1,260 +1,228 @@
 "use client";
 import { useConfirm } from "../../lib/ConfirmContext";
 // ============================================================
-// Attempted Trades: the offer log. Since stage 28a of the 2026-11-30 Trade
-// Finder rework plan a counter is no longer rebuilt by hand here: "Countered"
-// marks the offer and opens it in the Calculator as "An offer I got", where
-// the pieces are changed to what he sent back, the received-offer checker
-// reads it, and "They Sent This" logs it with the verdict. Any row opens in
-// the Calculator the same way.
+// The offer log, every league (site revamp R9: the Trade screen's History
+// tab; it was one league's Attempted Trades). Since stage 28a of the
+// 2026-11-30 Trade Finder rework plan a counter is no longer rebuilt by hand
+// here: "Countered" marks the offer and opens it in the Calculator as "An
+// offer I got", where the pieces are changed to what he sent back, the
+// received-offer checker reads it, and "They sent this" logs it with the
+// verdict. Any row opens in the Calculator the same way.
+//
+// Offers still waiting are listed first (OpenOffers): those sent to the user,
+// then the user's own with when each turns into No Response.
 // ============================================================
-import React, { useEffect, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import type { TradeAttempt, TradeAttemptStatus } from "../../lib/types";
-import { useLeague } from "../../lib/LeagueContext";
 import { isReceivedVerdict, VERDICT_LABEL } from "../../lib/helpers/generator/offerLoop";
+import { noResponseAt } from "../../lib/helpers/acceptance/offerLog";
 import { Card } from "../ui/Card";
-import ErrorBanner from "../ErrorBanner";
 import DeclineReasonTaps from "./DeclineReasonTaps";
 
 /** How a logged offer is opened in the Calculator: `counter` = his answer to an offer of the user's (the pieces are a
  *  starting point to change), `check` = the offer as it is. */
 export type OpenAttemptAs = "counter" | "check";
 
-interface TradeAttemptsProps {
-  tradeAttempts: TradeAttempt[];
-  loadingTradeAttempts: boolean;
-  tradeAttemptsError: string | null;
-  tradeAttemptsLeagueId: string | null;
+const STATUS: Record<TradeAttemptStatus, { label: string; tone: string }> = {
+  PENDING: { label: "Waiting", tone: "text-gold" },
+  ACCEPTED: { label: "Accepted", tone: "text-good" },
+  DECLINED: { label: "Declined", tone: "text-bad" },
+  COUNTERED: { label: "Countered", tone: "text-ink-2" },
+  NO_RESPONSE: { label: "No response", tone: "text-ink-3" },
+};
+const ANSWERS: readonly TradeAttemptStatus[] = ["ACCEPTED", "DECLINED", "COUNTERED", "NO_RESPONSE"];
+const PAGE = 25;
+
+const formatDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : null);
+const pieces = (players: readonly { name: string }[], picks: readonly { label: string }[]) => [...players.map((p) => p.name), ...picks.map((p) => p.label)].join(" + ") || "nothing";
+const ago = (iso: string, now: number) => {
+  const days = Math.floor((now - Date.parse(iso)) / 86_400_000);
+  if (days <= 0) { const h = Math.max(1, Math.round((now - Date.parse(iso)) / 3_600_000)); return `${h} hour${h === 1 ? "" : "s"} ago`; }
+  return days === 1 ? "yesterday" : `${days} days ago`;
+};
+const until = (at: number, now: number) => {
+  const h = Math.max(0, Math.round((at - now) / 3_600_000));
+  return h < 36 ? `in ${h} hour${h === 1 ? "" : "s"}` : `in ${Math.round(h / 24)} days`;
+};
+
+interface Common {
+  leagueName: (leagueId: string) => string;
   onUpdateAttemptStatus: (id: string, status: TradeAttemptStatus, counterDetails?: string) => Promise<void>;
-  onDeleteAttempt: (id: string) => Promise<void>;
-  onLoadTradeAttempts: (leagueId: string) => Promise<void>;
-  /** Opens the offer in the Calculator (absent in a read-only view: the buttons are left out). */
+  /** Opens the offer in the Calculator, its league made the selected one (absent in a read-only view). */
   onOpenInCalculator?: (attempt: TradeAttempt, as: OpenAttemptAs) => void;
 }
 
-function TradeAttempts({
-  tradeAttempts,
-  loadingTradeAttempts,
-  tradeAttemptsError,
-  tradeAttemptsLeagueId,
-  onUpdateAttemptStatus,
-  onDeleteAttempt,
-  onLoadTradeAttempts,
-  onOpenInCalculator,
-}: TradeAttemptsProps) {
-  const confirm = useConfirm();
-  const { selectedLeague } = useLeague();
-  // Loads on its own for the league on show (site revamp R2: no Load buttons), once per league per visit.
-  const askedForRef = useRef<string | null>(null);
-  const leagueId = selectedLeague?.league_id ?? null;
-  useEffect(() => {
-    if (!leagueId || loadingTradeAttempts || tradeAttemptsLeagueId === leagueId || askedForRef.current === leagueId) return;
-    askedForRef.current = leagueId;
-    onLoadTradeAttempts(leagueId);
-  }, [leagueId, loadingTradeAttempts, tradeAttemptsLeagueId, onLoadTradeAttempts]);
-  const [attemptsOwnerSearch, setAttemptsOwnerSearch] = useState("");
-
-  if (!selectedLeague) return (
-    <p className="text-slate-400 text-sm">Select a league from the dropdown above to view attempted trades.</p>
-  );
-
-  const statusConfig: Record<string, { label: string; color: string; border: string }> = {
-    PENDING:     { label: "Pending",     color: "text-amber-300", border: "border-amber-700 bg-amber-950/20" },
-    ACCEPTED:    { label: "Accepted",    color: "text-emerald-300",  border: "border-emerald-700 bg-emerald-950/20"  },
-    DECLINED:    { label: "Declined",    color: "text-red-300",    border: "border-red-700 bg-red-950/20"      },
-    COUNTERED:   { label: "Countered",   color: "text-orange-300", border: "border-orange-700 bg-orange-950/20"},
-    NO_RESPONSE: { label: "No Response", color: "text-slate-400",   border: "border-slate-600 bg-slate-800/40"   },
-  };
-
-  const leagueAttempts = tradeAttempts
-    .filter((a) => a.league_id === selectedLeague.league_id)
-    .filter((a) => !attemptsOwnerSearch.trim() || a.partner_name.toLowerCase().includes(attemptsOwnerSearch.toLowerCase()))
-    .sort((a, b) => {
-      const aPending = a.status === "PENDING" ? 0 : 1;
-      const bPending = b.status === "PENDING" ? 0 : 1;
-      if (aPending !== bPending) return aPending - bPending;
-      return new Date(b.attempted_at).getTime() - new Date(a.attempted_at).getTime();
-    });
-
-  const formatDate = (iso: string | null) => {
-    if (!iso) return null;
-    return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-  };
-
+/** One answer button. */
+function AnswerButton({ attempt, status, active, onUpdate, onOpen }: {
+  attempt: TradeAttempt; status: TradeAttemptStatus; active: boolean;
+  onUpdate: Common["onUpdateAttemptStatus"]; onOpen?: Common["onOpenInCalculator"];
+}) {
+  const theirs = attempt.initiated_by === "THEM";
+  const label = theirs
+    ? ({ ACCEPTED: "I accepted", DECLINED: "I declined", COUNTERED: "I countered →", NO_RESPONSE: "I didn’t answer", PENDING: "Waiting" } as const)[status]
+    : `${STATUS[status].label}${status === "COUNTERED" && onOpen ? " →" : ""}`;
   return (
-    <div className="space-y-4">
-      <Card>
-        <div className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">Attempted Trades</div>
-        <div className="mt-1 text-sm text-slate-200">
-          The offers you&apos;ve sent and the ones you got in <strong className="text-slate-100">{selectedLeague.name}</strong>. Mark the answers: the Finder leaves an offer that is out alone, and a tap on why he said no keeps the next board from asking again. When he counters, tap Countered: his counter opens in the Calculator, which says whether to take it.
+    <button
+      type="button"
+      title={status === "COUNTERED" && onOpen ? (theirs ? "Marks it countered and opens it in the Calculator to build your counter" : "Marks it countered and opens his counter in the Calculator") : undefined}
+      onClick={async () => {
+        await onUpdate(attempt.id, status);
+        // A counter is read where offers are read: his in the Calculator as an offer the user got, the user's own
+        // built there from the offer he is answering.
+        if (status === "COUNTERED") onOpen?.(attempt, theirs ? "check" : "counter");
+      }}
+      className={`h-8 rounded-full border px-3 text-[12px] font-semibold transition ${active ? `border-current ${STATUS[status].tone}` : "border-line-strong text-ink-3 hover:border-ink-3 hover:text-ink"}`}
+    >
+      {label}
+    </button>
+  );
+}
+
+/** Offers still waiting, every league: the ones sent to the user first, then the user's own. */
+export function OpenOffers({ attempts, noResponseDays, now, ...common }: Common & { attempts: readonly TradeAttempt[]; noResponseDays: number; now: number }) {
+  const open = attempts.filter((a) => a.status === "PENDING" && a.source !== "PREDICTED_DECLINE" && a.source !== "TRADE_LOG");
+  const theirs = open.filter((a) => a.initiated_by === "THEM").sort((a, b) => Date.parse(b.attempted_at) - Date.parse(a.attempted_at));
+  const mine = open.filter((a) => a.initiated_by === "ME").sort((a, b) => Date.parse(a.attempted_at) - Date.parse(b.attempted_at));
+  const row = (a: TradeAttempt) => {
+    const theirsRow = a.initiated_by === "THEM";
+    const lapse = noResponseAt(a, noResponseDays);
+    return (
+      <li key={a.id} className="border-t border-line px-5 py-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+          <span className="text-sm font-semibold text-ink">
+            {theirsRow ? <>You get {pieces(a.receive_players, a.receive_picks)} for {pieces(a.give_players, a.give_picks)}</> : <>You offered {pieces(a.give_players, a.give_picks)} for {pieces(a.receive_players, a.receive_picks)}</>}
+          </span>
+          <span className="text-[12px] text-ink-3">{ago(a.attempted_at, now)}</span>
         </div>
-        <div className="mt-3">
-          <input
-            type="text"
-            value={attemptsOwnerSearch}
-            onChange={(e) => setAttemptsOwnerSearch(e.target.value)}
-            placeholder="Search by owner…"
-            className="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500"
-          />
+        <div className="mt-0.5 text-[12px] text-ink-3">
+          {a.partner_name} · {common.leagueName(a.league_id)}
+          {lapse != null && <> · marked No response {until(lapse, now)} if not answered</>}
+          {isReceivedVerdict(a.prediction ?? null) && <> · the app said {VERDICT_LABEL[(a.prediction as { kind: keyof typeof VERDICT_LABEL }).kind].toLowerCase()}</>}
         </div>
-      </Card>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {ANSWERS.filter((s) => !(theirsRow && s === "NO_RESPONSE")).map((s) => (
+            <AnswerButton key={s} attempt={a} status={s} active={false} onUpdate={common.onUpdateAttemptStatus} onOpen={common.onOpenInCalculator} />
+          ))}
+          {common.onOpenInCalculator && (
+            <button type="button" onClick={() => common.onOpenInCalculator!(a, "check")} className="h-8 rounded-full border border-line-strong px-3 text-[12px] font-semibold text-ink-2 transition hover:border-ink-3 hover:text-ink">
+              {theirsRow ? "Check it in the Calculator" : "Calculator"}
+            </button>
+          )}
+        </div>
+      </li>
+    );
+  };
+  return (
+    <Card padding="sm" className="!px-0 !py-0">
+      <div className="flex h-14 items-center gap-2.5 px-5">
+        <h2 className="text-base font-semibold text-ink">Open offers</h2>
+        {theirs.length > 0 && <span className="min-w-[22px] rounded-full bg-gold px-2 text-center font-display text-sm font-bold leading-[22px] text-ground">{theirs.length}</span>}
+        <span className="ml-auto text-[12px] text-ink-3">Every league · yours turn to No response after {noResponseDays} days</span>
+      </div>
+      {open.length === 0 && <p className="border-t border-line px-5 py-4 text-sm text-ink-3">Nothing is waiting. Offers you mark as sent, and offers you log as sent to you, show here until they are answered.</p>}
+      {theirs.length > 0 && <div className="border-t border-line px-5 pt-3 text-[12px] font-semibold uppercase tracking-[0.08em] text-gold">Waiting on you</div>}
+      <ul>{theirs.map(row)}</ul>
+      {mine.length > 0 && <div className="border-t border-line px-5 pt-3 text-[12px] font-semibold uppercase tracking-[0.08em] text-ink-3">Waiting on them</div>}
+      <ul>{mine.map(row)}</ul>
+    </Card>
+  );
+}
 
-      <ErrorBanner
-        message={tradeAttemptsError}
-        onRetry={() => onLoadTradeAttempts(selectedLeague.league_id)}
-      />
+interface TradeAttemptsProps extends Common {
+  /** The whole offer log, every league. */
+  attempts: readonly TradeAttempt[];
+  /** The leagues to filter by, in Sleeper order. */
+  leagues: readonly { league_id: string; name: string }[];
+  onDeleteAttempt: (id: string) => Promise<void>;
+}
 
-      {loadingTradeAttempts && <p className="text-sm text-slate-400">Loading…</p>}
+/** Every answered offer, every league, newest first, with filters. */
+function TradeAttempts({ attempts, leagues, leagueName, onUpdateAttemptStatus, onDeleteAttempt, onOpenInCalculator }: TradeAttemptsProps) {
+  const confirm = useConfirm();
+  const [league, setLeague] = useState("");
+  const [owner, setOwner] = useState("");
+  const [status, setStatus] = useState<TradeAttemptStatus | "">("");
+  const [shown, setShown] = useState(PAGE);
 
+  const list = useMemo(() => attempts
+    .filter((a) => a.status !== "PENDING")
+    .filter((a) => !league || a.league_id === league)
+    .filter((a) => !owner.trim() || a.partner_name.toLowerCase().includes(owner.trim().toLowerCase()))
+    .filter((a) => !status || a.status === status)
+    .sort((a, b) => Date.parse(b.resolved_at ?? b.attempted_at) - Date.parse(a.resolved_at ?? a.attempted_at)), [attempts, league, owner, status]);
 
-      {!loadingTradeAttempts && !tradeAttemptsError && tradeAttemptsLeagueId === selectedLeague.league_id && leagueAttempts.length === 0 && (
-        <p className="text-sm text-slate-400">No attempted trades recorded for {selectedLeague.name} yet. Tap &quot;I sent this&quot; on a Finder card or in the Calculator.</p>
-      )}
-
-      {!loadingTradeAttempts && leagueAttempts.map((attempt) => {
-        const sc = statusConfig[attempt.status] ?? statusConfig.PENDING;
+  const select = "h-[34px] rounded-[9px] border border-line-strong bg-card px-2 text-[13px] text-ink";
+  return (
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-end gap-2">
+        <h2 className="mr-auto text-base font-semibold text-ink">Your offer log <span className="text-sm font-normal text-ink-3">· {list.length} answered</span></h2>
+        <select value={league} onChange={(e) => { setLeague(e.target.value); setShown(PAGE); }} aria-label="League" className={select}>
+          <option value="">Every league</option>
+          {leagues.map((l) => <option key={l.league_id} value={l.league_id}>{l.name}</option>)}
+        </select>
+        <select value={status} onChange={(e) => { setStatus(e.target.value as TradeAttemptStatus | ""); setShown(PAGE); }} aria-label="Answer" className={select}>
+          <option value="">Any answer</option>
+          {ANSWERS.map((s) => <option key={s} value={s}>{STATUS[s].label}</option>)}
+        </select>
+        <input value={owner} onChange={(e) => { setOwner(e.target.value); setShown(PAGE); }} placeholder="Owner" aria-label="Owner" className={`${select} w-36 placeholder:text-ink-3`} />
+      </div>
+      {list.length === 0 && <Card><p className="text-sm text-ink-3">No answered offer matches.</p></Card>}
+      {list.slice(0, shown).map((attempt) => {
         const theirs = attempt.initiated_by === "THEM";
         const saved = attempt.prediction ?? null;
-
+        const side = (label: string, players: TradeAttempt["give_players"], picks: TradeAttempt["give_picks"]) => (
+          <div className="min-w-0">
+            <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-ink-3">{label}</div>
+            <ul className="mt-1 space-y-1">
+              {players.map((p) => (
+                <li key={p.player_id} className="flex items-center justify-between gap-2 rounded-lg bg-raised px-2.5 py-1.5 text-[13px]">
+                  <span className="truncate text-ink">{p.name} <span className="text-ink-3">{p.position}</span></span>
+                  {p.value > 0 && <span className="shrink-0 tabular-nums text-ink-3">{p.value.toLocaleString()}</span>}
+                </li>
+              ))}
+              {picks.map((pk) => (
+                <li key={pk.key} className="flex items-center justify-between gap-2 rounded-lg bg-raised px-2.5 py-1.5 text-[13px]">
+                  <span className="truncate text-ink">{pk.label}</span>
+                  {pk.value > 0 && <span className="shrink-0 tabular-nums text-ink-3">{pk.value.toLocaleString()}</span>}
+                </li>
+              ))}
+              {players.length + picks.length === 0 && <li className="text-[13px] text-ink-3">—</li>}
+            </ul>
+          </div>
+        );
         return (
           <Card key={attempt.id}>
-            {/* Header */}
-            <div className="flex flex-wrap items-center gap-2 mb-3">
-              <span className="text-sm font-semibold text-blue-300">{attempt.partner_name}</span>
-              <span className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[12px] font-semibold text-slate-400 uppercase">
-                {attempt.source === "TRADE_LOG" ? "Trade Log" : attempt.source === "PREDICTED_DECLINE" ? "Old Never Accept" : attempt.source}
-              </span>
-              {attempt.initiated_by === "THEM" ? (
-                <span className="rounded-full border border-indigo-700 bg-indigo-950/30 px-2 py-0.5 text-[12px] font-semibold text-indigo-300">
-                  Sent by Them
-                </span>
-              ) : (
-                <span className="rounded-full border border-orange-800 bg-orange-950/20 px-2 py-0.5 text-[12px] font-semibold text-orange-400">
-                  Sent by Me
-                </span>
-              )}
-              <span className={`rounded-full border px-2 py-0.5 text-[12px] font-semibold ${sc.border} ${sc.color}`}>
-                {sc.label}
-              </span>
-              {saved && !isReceivedVerdict(saved) && typeof saved.p === "number" && (
-                <span
-                  className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[12px] font-semibold text-slate-300 tabular-nums"
-                  title={`The acceptance model's chance of a yes when this was marked as sent (fit of ${saved.v}), range ${Math.round(saved.lo * 100)}–${Math.round(saved.hi * 100)}%.`}
-                >
-                  Model said {saved.p < 0.095 ? (saved.p * 100).toFixed(1) : Math.round(saved.p * 100)}%
-                </span>
-              )}
-              {isReceivedVerdict(saved) && (
-                <span
-                  className={`rounded-full border px-2 py-0.5 text-[12px] font-semibold tabular-nums ${saved.kind === "accept" ? "border-emerald-800 bg-emerald-950/30 text-emerald-300" : saved.kind === "decline" ? "border-red-800 bg-red-950/30 text-red-300" : "border-amber-800 bg-amber-950/30 text-amber-300"}`}
-                  title={`What the received-offer checker said when this was logged: worth ${saved.gain >= 0 ? "+" : "−"}${Math.abs(saved.gain).toLocaleString("en-US")} to your team (an offer needs ${saved.bar.toLocaleString("en-US")}), and you would be ${Math.round(Math.abs(saved.edge) * 100)}% ${saved.edge >= 0 ? "ahead" : "behind"} on the market.`}
-                >
-                  App said {VERDICT_LABEL[saved.kind]}
-                </span>
-              )}
-              <div className="ml-auto flex flex-col items-end text-[12px] text-slate-500">
-                <span>{attempt.initiated_by === "THEM" ? "Received" : "Offered"} {formatDate(attempt.attempted_at)}</span>
-                {attempt.resolved_at && attempt.status !== "PENDING" && (
-                  <span className={sc.color}>{sc.label} {formatDate(attempt.resolved_at)}</span>
-                )}
-              </div>
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span className="text-sm font-semibold text-ink">{attempt.partner_name}</span>
+              <span className="text-[12px] text-ink-3">{leagueName(attempt.league_id)} · {theirs ? "sent to you" : "you sent"} {formatDate(attempt.attempted_at)}{attempt.source === "TRADE_LOG" ? " · a completed trade" : ""}</span>
+              <span className={`ml-auto text-[12px] font-semibold ${STATUS[attempt.status].tone}`}>{STATUS[attempt.status].label}{attempt.resolved_at ? ` ${formatDate(attempt.resolved_at)}` : ""}</span>
             </div>
-
+            {(saved && !isReceivedVerdict(saved) && typeof saved.p === "number") || isReceivedVerdict(saved) ? (
+              <div className="mt-1 text-[12px] text-ink-3">
+                {isReceivedVerdict(saved)
+                  ? <>The app said {VERDICT_LABEL[saved.kind].toLowerCase()} (worth {saved.gain >= 0 ? "+" : "−"}{Math.abs(saved.gain).toLocaleString("en-US")} to you)</>
+                  : <>The model gave it {saved!.p! < 0.095 ? (saved!.p! * 100).toFixed(1) : Math.round(saved!.p! * 100)}% to be accepted</>}
+              </div>
+            ) : null}
             {/* Why he said no: a tap per piece, read by the Finder's next board */}
-            {attempt.status === "DECLINED" && attempt.initiated_by === "ME" && attempt.source !== "PREDICTED_DECLINE" && (
-              <DeclineReasonTaps attempt={attempt} onSave={(encoded) => onUpdateAttemptStatus(attempt.id, "DECLINED", encoded)} />
+            {attempt.status === "DECLINED" && !theirs && attempt.source !== "PREDICTED_DECLINE" && (
+              <div className="mt-2"><DeclineReasonTaps attempt={attempt} onSave={(encoded) => onUpdateAttemptStatus(attempt.id, "DECLINED", encoded)} /></div>
             )}
-
-            {/* Trade columns */}
-            <div className="grid grid-cols-2 gap-3 mb-3">
-              <div>
-                <div className="text-[12px] font-bold uppercase tracking-widest text-red-400 mb-1.5">You Give</div>
-                <div className="space-y-1">
-                  {attempt.give_players.map((p) => (
-                    <div key={p.player_id} className="flex items-center justify-between rounded-lg bg-slate-800 px-2 py-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-xs text-white truncate">{p.name}</span>
-                        <span className="text-[12px] text-slate-500 shrink-0 uppercase">{p.position}</span>
-                      </div>
-                      {p.value > 0 && <span className="text-[12px] font-mono text-slate-400 shrink-0 ml-1">{p.value.toLocaleString()}</span>}
-                    </div>
-                  ))}
-                  {attempt.give_picks.map((pk) => (
-                    <div key={pk.key} className="flex items-center justify-between rounded-lg bg-slate-800 px-2 py-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-xs text-white truncate">{pk.label}</span>
-                        <span className="text-[12px] text-slate-500 shrink-0">PICK</span>
-                      </div>
-                      {pk.value > 0 && <span className="text-[12px] font-mono text-slate-400 shrink-0 ml-1">{pk.value.toLocaleString()}</span>}
-                    </div>
-                  ))}
-                  {attempt.give_players.length === 0 && attempt.give_picks.length === 0 && <p className="text-xs text-slate-600">—</p>}
-                </div>
-              </div>
-              <div>
-                <div className="text-[12px] font-bold uppercase tracking-widest text-emerald-400 mb-1.5">You Receive</div>
-                <div className="space-y-1">
-                  {attempt.receive_players.map((p) => (
-                    <div key={p.player_id} className="flex items-center justify-between rounded-lg bg-slate-800 px-2 py-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-xs text-white truncate">{p.name}</span>
-                        <span className="text-[12px] text-slate-500 shrink-0 uppercase">{p.position}</span>
-                      </div>
-                      {p.value > 0 && <span className="text-[12px] font-mono text-slate-400 shrink-0 ml-1">{p.value.toLocaleString()}</span>}
-                    </div>
-                  ))}
-                  {attempt.receive_picks.map((pk) => (
-                    <div key={pk.key} className="flex items-center justify-between rounded-lg bg-slate-800 px-2 py-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-xs text-white truncate">{pk.label}</span>
-                        <span className="text-[12px] text-slate-500 shrink-0">PICK</span>
-                      </div>
-                      {pk.value > 0 && <span className="text-[12px] font-mono text-slate-400 shrink-0 ml-1">{pk.value.toLocaleString()}</span>}
-                    </div>
-                  ))}
-                  {attempt.receive_players.length === 0 && attempt.receive_picks.length === 0 && <p className="text-xs text-slate-600">—</p>}
-                </div>
-              </div>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              {side("You give", attempt.give_players, attempt.give_picks)}
+              {side("You get", attempt.receive_players, attempt.receive_picks)}
             </div>
-
-            {/* Status buttons */}
-            <div className="flex flex-wrap gap-2 mt-1">
-              {(["ACCEPTED", "DECLINED", "COUNTERED", "NO_RESPONSE"] as TradeAttemptStatus[]).map((s) => {
-                const cfg = statusConfig[s];
-                const isActive = attempt.status === s;
-                return (
-                  <button
-                    key={s}
-                    title={s === "COUNTERED" && onOpenInCalculator
-                      ? (theirs ? "Marks it countered and opens it in the Calculator to build your counter" : "Marks it countered and opens his counter in the Calculator")
-                      : undefined}
-                    onClick={async () => {
-                      await onUpdateAttemptStatus(attempt.id, s);
-                      // A counter is read where offers are read: his in the Calculator as an offer the user got, the
-                      // user's own built there from the offer he is answering.
-                      if (s === "COUNTERED") onOpenInCalculator?.(attempt, theirs ? "check" : "counter");
-                    }}
-                    className={`text-[12px] font-semibold px-3 py-1 rounded-full border transition ${
-                      isActive
-                        ? `${cfg.border} ${cfg.color} ring-1 ring-current`
-                        : "border-slate-700 text-slate-500 hover:border-slate-500 hover:text-slate-300"
-                    }`}
-                  >
-                    {cfg.label}{s === "COUNTERED" && onOpenInCalculator ? " →" : ""}
-                  </button>
-                );
-              })}
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              {ANSWERS.map((s) => <AnswerButton key={s} attempt={attempt} status={s} active={attempt.status === s} onUpdate={onUpdateAttemptStatus} onOpen={onOpenInCalculator} />)}
               {onOpenInCalculator && (
-                <button
-                  onClick={() => onOpenInCalculator(attempt, attempt.status === "COUNTERED" && !theirs ? "counter" : "check")}
-                  className="text-[12px] font-semibold px-3 py-1 rounded-full border border-blue-800 text-blue-300 hover:border-blue-500 transition"
-                >
-                  {attempt.status === "COUNTERED" && !theirs ? "His counter in the Calculator" : theirs ? "Check it in the Calculator" : "Calculator"}
+                <button type="button" onClick={() => onOpenInCalculator(attempt, attempt.status === "COUNTERED" && !theirs ? "counter" : "check")} className="h-8 rounded-full border border-line-strong px-3 text-[12px] font-semibold text-ink-2 transition hover:border-ink-3 hover:text-ink">
+                  {attempt.status === "COUNTERED" && !theirs ? "His counter in the Calculator" : "Calculator"}
                 </button>
               )}
               <button
-                onClick={async () => { if (await confirm({ title: "Delete this trade attempt?", body: "This cannot be undone.", confirmLabel: "Delete", danger: true })) onDeleteAttempt(attempt.id); }}
-                className="ml-auto text-[12px] text-slate-600 hover:text-red-400 transition"
+                type="button"
+                onClick={async () => { if (await confirm({ title: "Delete this offer from the log?", body: "This cannot be undone.", confirmLabel: "Delete", danger: true })) onDeleteAttempt(attempt.id); }}
+                className="ml-auto text-[12px] text-ink-3 transition hover:text-bad"
               >
                 Delete
               </button>
@@ -262,7 +230,12 @@ function TradeAttempts({
           </Card>
         );
       })}
-    </div>
+      {list.length > shown && (
+        <button type="button" onClick={() => setShown((n) => n + PAGE)} className="h-[34px] w-full rounded-[9px] border border-line-strong text-[13px] font-semibold text-ink-2 transition hover:border-ink-3 hover:text-ink">
+          Show {Math.min(PAGE, list.length - shown)} more of {list.length - shown}
+        </button>
+      )}
+    </section>
   );
 }
 

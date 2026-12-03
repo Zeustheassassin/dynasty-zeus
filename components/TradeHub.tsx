@@ -1,8 +1,23 @@
 "use client";
+// ============================================================
+// The Trade screen (site revamp R9, 2026-12-03, built to the R0 Trade board).
+// Three tabs:
+//   Find and build  the Finder and the Calculator side by side (stacked on a
+//                   phone): offers sent to the user waiting on an answer, from
+//                   every league, then the best offers to send (every league
+//                   with trading open by default, or one league), and the
+//                   Calculator on the right
+//   History         every league's open offers (waiting on the user, waiting
+//                   on the other owner, with when each turns into No
+//                   response), the whole offer log, and every completed trade
+//   Pick Values     moved in from Draft (the user's own values kept)
+// Old links (?tab=finder, calculator, attempts, trade-log; Draft's
+// pick-values) open the tab that holds them now (app/hooks/useHubRouting.ts).
+// ============================================================
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import type {
   TradeAttempt, TradeAttemptStatus,
-  SleeperLeague, SleeperUser,
+  SleeperLeague, SleeperUser, SleeperPlayer,
   AugmentedPick,
   FcTrendEntry, LeagueOverviewEntry,
   LeagueExpiringBlocks, LeagueMgmtData, CommittedSimsByLeague, CachedSimRow,
@@ -10,6 +25,7 @@ import type {
 import type { AnnotatedTrade } from "../hooks/useUserTrades";
 import type { PlayerStances, Stance } from "../lib/helpers/generator/stances";
 import type { OfferFrom } from "../lib/helpers/generator/offerCheck";
+import type { TradeHubSection } from "../app/hooks/useHubRouting";
 import { usePlayers } from "../lib/PlayersContext";
 import { useLeague } from "../lib/LeagueContext";
 import { useValues } from "../lib/ValuesContext";
@@ -17,28 +33,36 @@ import Tabs from "./ui/Tabs";
 import TradeCalculator from "./tradeHub/TradeCalculator";
 import TradeFinder from "./tradeHub/TradeFinder";
 import TradeLog from "./tradeHub/TradeLog";
-import TradeAttempts, { type OpenAttemptAs } from "./tradeHub/TradeAttempts";
+import TradeAttempts, { OpenOffers, type OpenAttemptAs } from "./tradeHub/TradeAttempts";
+import WaitingOffers from "./tradeHub/WaitingOffers";
+import PickValuesTab from "./draft/PickValuesTab";
 import type { AskedTaps } from "./tradeHub/AskedTap";
 import { useAuth } from "../lib/AuthContext";
 import { useOwnerAsks } from "../hooks/useOwnerBook";
 import { useLeagueWants } from "../hooks/useLeagueWants";
 import { useAcceptance } from "../hooks/useAcceptance";
+import { useBoardBase } from "../hooks/useBoardBase";
 import { useAllLeagueBoards, type PlayerSearch } from "../hooks/useAllLeagueBoards";
 import { offerAttempt, type AllLeagueOffer } from "../lib/helpers/generator/allLeagues";
+import { NEED_LABEL } from "../lib/helpers/owners/ownerWants";
+import { noResponseAt, noResponseDays } from "../lib/helpers/acceptance/offerLog";
+import { getSleeperLeagueOrder } from "../lib/helpers/leagueOrder";
+import { leagueCrunch } from "../lib/helpers/generator/rosterCuts";
 import AllLeaguesBoard from "./tradeHub/AllLeaguesBoard";
 import FinderReportCardPanel from "./tradeHub/FinderReportCardPanel";
 import { useLeagueDraftNight } from "../lib/DraftNightContext";
 import { pickIsUsed } from "../lib/helpers/draftNight/draftNight";
 
-// Stable empty defaults (spy views and tests don't pass the Owners tab's inputs).
+// Stable empty defaults (spy views and tests don't pass these).
 const NO_OVERVIEW: Record<string, LeagueOverviewEntry> = {};
 const NO_SIMS: CommittedSimsByLeague = {};
 const NO_SIM_CACHE: Record<string, Record<number, CachedSimRow>> = {};
+const NO_ATTEMPTS: TradeAttempt[] = [];
 
 // ── Props ──────────────────────────────────────────────────────────────────
 interface TradeHubProps {
-  tradeHubSection: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS";
-  setTradeHubSection: (section: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS") => void;
+  tradeHubSection: TradeHubSection;
+  setTradeHubSection: (section: TradeHubSection) => void;
   leagues: SleeperLeague[];
   user: SleeperUser | null;
   allPicks: AugmentedPick[];
@@ -57,6 +81,7 @@ interface TradeHubProps {
   loadingTradeHub: boolean;
   tradeHubError: string | null;
   tradeHubUserId: string | null;
+  /** The selected league's offer log (the whole log is `allTradeAttempts`). */
   tradeAttempts: TradeAttempt[];
   loadingTradeAttempts: boolean;
   tradeAttemptsError: string | null;
@@ -71,16 +96,16 @@ interface TradeHubProps {
   toggleIgnoredOwner: (ownerId: string) => void;
   fcTrendData: FcTrendEntry[];
   nflState?: { week: number; season_type: string; season: string; display_week?: number } | null;
-  /** Every league's rosters (the Owners tab reads owners across them). */
+  /** Every league's rosters. */
   leagueOverviewData?: Record<string, LeagueOverviewEntry>;
   /** The user's whole offer log, every league. */
   allTradeAttempts?: TradeAttempt[];
   /** The Management Hub's rows (dues, paid years, the rule on dues for traded picks). Absent: no dues are read. */
   leagueMgmtData?: LeagueMgmtData;
-  /** Every league's saved odds (the Finder's All leagues board reads each league's Direction from them). */
+  /** Every league's saved odds (the all-leagues board reads each league's Direction from them). */
   committedSimsByLeague?: CommittedSimsByLeague;
   leagueSimCache?: Record<string, Record<number, CachedSimRow>>;
-  /** Make another league the selected one without leaving the Trade Hub. */
+  /** Make another league the selected one without leaving the Trade screen. */
   onSwitchLeague?: (leagueId: string) => void;
   /** "Find offers for them" on the League page's owner panel (site revamp R5): the Finder opens on that owner. */
   finderOwnerRequest?: { leagueId: string; rosterId: number; at: number } | null;
@@ -94,8 +119,8 @@ function TradeHub({
   discardedTrades, discardFinderTrade, playerStances, onSetPlayerStance,
   openPlayer, loadUserTrades,
   tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId,
-  tradeAttempts, loadingTradeAttempts, tradeAttemptsError, tradeAttemptsLeagueId,
-  onMarkAttempted, onUpdateAttemptStatus, onDeleteAttempt, onLoadTradeAttempts,
+  tradeAttempts,
+  onMarkAttempted, onUpdateAttemptStatus, onDeleteAttempt,
   onRefreshDirection,
   leagueUpdating,
   ignoredOwnerIds, toggleIgnoredOwner,
@@ -107,7 +132,7 @@ function TradeHub({
 }: TradeHubProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
-  const { leagueAdjustedFcValues: calcFcValues } = useValues();
+  const { leagueAdjustedFcValues: calcFcValues, pickFcValues, marketPickFcValues, pickValueOverrides, savePickValueOverrides } = useValues();
   // Draft night (stage 29): a pick already made in the league's rookie draft can't be traded any more. The app's pick
   // pool keeps it until the draft is done, so the Calculator and the Finder read the pool without it.
   const draftNight = useLeagueDraftNight(selectedLeague?.league_id);
@@ -124,7 +149,7 @@ function TradeHub({
   const [calcShowAllPlayers, setCalcShowAllPlayers] = useState(false);
   // Who made the offer in the Calculator: the user, or the other owner (the received-offer checker, stage 26).
   const [calcFrom, setCalcFrom] = useState<OfferFrom>("me");
-  // The Finder's three filters live here so they hold while the user looks at another Trade Hub tab.
+  // The Finder's three filters live here so they hold while the user looks at another tab.
   const [finderPinnedPlayerId, setFinderPinnedPlayerId] = useState<string | null>(null);
   const [finderTargetOppRosterId, setFinderTargetOppRosterId] = useState<number | null>(null);
   const [finderTargetPlayerId, setFinderTargetPlayerId] = useState<string | null>(null);
@@ -132,48 +157,59 @@ function TradeHub({
   const [sessionMarked, setSessionMarked] = useState<Set<string>>(new Set());
   const autoMarkedRef = useRef<Set<string>>(new Set());
   const [viewRosterRosterId, setViewRosterRosterId] = useState<number | null>(null);
+  const [now] = useState(() => Date.now());
 
-  // Auto-mark stale PENDING attempts (>2 days old, ME-initiated) as NO_RESPONSE
+  // The whole log when it has loaded (it is kept in step with every mark and answer), else the league's own rows.
+  const log = allTradeAttempts && allTradeAttempts.length > 0 ? allTradeAttempts : tradeAttempts ?? NO_ATTEMPTS;
+
+  // An offer of the user's with no answer turns into No Response after 2 days in season, 7 out of it (the user's
+  // T-12), every league.
+  const lapseDays = noResponseDays(nflState);
   useEffect(() => {
-    const TWO_DAYS = 2 * 24 * 60 * 60 * 1000;
-    const stale = tradeAttempts.filter(
-      (a) =>
-        a.status === "PENDING" &&
-        a.initiated_by === "ME" &&
-        Date.now() - new Date(a.attempted_at).getTime() > TWO_DAYS &&
-        !autoMarkedRef.current.has(a.id)
-    );
-    if (stale.length === 0) return;
+    const stale = log.filter((a) => {
+      const at = noResponseAt(a, lapseDays);
+      return at != null && Date.now() > at && !autoMarkedRef.current.has(a.id);
+    });
     stale.forEach((a) => {
       autoMarkedRef.current.add(a.id);
       onUpdateAttemptStatus(a.id, "NO_RESPONSE");
     });
-  }, [tradeAttempts, onUpdateAttemptStatus]);
+  }, [log, lapseDays, onUpdateAttemptStatus]);
 
-  const handleSessionMark = (fp: string) =>
-    setSessionMarked((prev) => new Set([...prev, fp]));
+  const handleSessionMark = (fp: string) => setSessionMarked((prev) => new Set([...prev, fp]));
 
   // What each owner here wants and has put up (site revamp R8: noted on the League page's owner panels), handed to
   // the acceptance read and, through it, to every board.
   const { supabaseUser } = useAuth();
   const ownerAsks = useOwnerAsks(supabaseUser?.id ?? null);
   const leagueWantsRead = useLeagueWants({ uid: supabaseUser?.id ?? null, needs: ownerAsks.needs, block: ownerAsks.block, asks: ownerAsks.notes, picks: allPicks });
+  /** "Wants WR2, Picks · 2 on the block" for an owner's card (R9). */
+  const wantsLine = useCallback((rosterId: number): string | null => {
+    const team = leagueWantsRead.of(rosterId)?.team;
+    if (!team) return null;
+    const wants = [
+      ...team.wants.needs.map((n) => NEED_LABEL[n]),
+      ...team.needs.flatMap((n) => (!n.need && n.text ? [`“${n.text}”`] : [])),
+    ];
+    const block = team.block.length;
+    if (wants.length === 0 && block === 0) return null;
+    return [wants.length > 0 ? `Wants ${wants.join(", ")}` : null, block > 0 ? `${block} on the block` : null].filter(Boolean).join(" · ");
+  }, [leagueWantsRead]);
 
   // Every offer marked as sent keeps the acceptance model's chance of a yes (Finder rework stage 23).
   const acceptance = useAcceptance(leagueOverviewData, leagueWantsRead.of);
   const { withPrediction } = acceptance;
   const markAttempted = useCallback<TradeHubProps["onMarkAttempted"]>(
     (attempt) => onMarkAttempted(withPrediction(attempt)), [onMarkAttempted, withPrediction]);
-  // What the Finder's board reads to know what is out and what came back: the whole log when it has loaded (it
-  // is kept in step with every mark and answer), else the league's own rows.
-  const finderAttempts = allTradeAttempts && allTradeAttempts.length > 0 ? allTradeAttempts : tradeAttempts;
 
   const leagueId = selectedLeague?.league_id ? String(selectedLeague.league_id) : "";
+  // Every roster's Roster Crunch, weighted up toward the deadline (the user, 12/03: consolidate before the offseason).
+  const crunch = useMemo(() => leagueCrunch(leagueOverviewData?.[leagueId], players as Record<string, SleeperPlayer>, nflState), [leagueOverviewData, leagueId, players, nflState]);
   // The league's dues as the Management Hub has them (null: no row, the rule is assumed; undefined: not handed in).
   const mgmt = leagueMgmtData && leagueId ? leagueMgmtData[leagueId] ?? null : undefined;
 
-  // "He asked about him": the hand-noted owner asks (the League page's Owners shows them too, since the site
-  // revamp's R5), held here so a tap on a Finder card or in the Calculator counts at once.
+  // "He asked about him": the hand-noted owner asks, held here so a tap on a Finder card or in the Calculator counts
+  // at once.
   const { notes: askNotes, addAsk, removeAsk } = ownerAsks;
   const asks = useMemo<AskedTaps>(() => {
     const has = (rosterId: number, ref: string) =>
@@ -184,10 +220,24 @@ function TradeHub({
     };
   }, [askNotes, leagueId, addAsk, removeAsk]);
 
-  // A logged offer into the Calculator (stage 28a). `counter`: his answer to an offer of the user's, entered as an
-  // offer the user got, starting from the offer's own pieces. `check`: the offer as it is, read from its maker's side.
+  const orderedLeagues = useMemo(() => {
+    const order = getSleeperLeagueOrder(leagues);
+    return [...leagues].sort((a, b) => (order.get(String(a.league_id)) ?? 0) - (order.get(String(b.league_id)) ?? 0));
+  }, [leagues]);
+  const leagueNames = useMemo(() => new Map(leagues.map((l) => [String(l.league_id), l.name])), [leagues]);
+  const leagueName = useCallback((id: string) => leagueNames.get(String(id)) ?? "A league you left", [leagueNames]);
+  const ownerNameOf = useCallback((id: string, ownerId: string) => leagueOverviewData?.[id]?.userMap?.[ownerId] ?? null, [leagueOverviewData]);
+
+  const showCalculator = useCallback(() => {
+    if (typeof document !== "undefined") document.getElementById("calculator")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  // A logged offer into the Calculator, its league made the selected one (stage 28a). `counter`: his answer to an
+  // offer of the user's, entered as an offer the user got, starting from the offer's own pieces. `check`: the offer
+  // as it is, read from its maker's side.
   const [calcCounterNote, setCalcCounterNote] = useState<string | null>(null);
   const openAttempt = useCallback((attempt: TradeAttempt, as: OpenAttemptAs) => {
+    if (String(attempt.league_id) !== leagueId) onSwitchLeague?.(String(attempt.league_id));
     setCalcOpponentRosterId(Number(attempt.partner_roster_id));
     setCalcGive(attempt.give_players.map((p) => String(p.player_id)));
     setCalcReceive(attempt.receive_players.map((p) => String(p.player_id)));
@@ -197,21 +247,23 @@ function TradeHub({
     setCalcSearchB("");
     setCalcFrom(as === "counter" || attempt.initiated_by === "THEM" ? "them" : "me");
     setCalcCounterNote(as === "counter"
-      ? `${attempt.partner_name}’s counter to your offer of ${new Date(attempt.attempted_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}. These are that offer’s pieces: change them to what he sent back. The verdict reads it as an offer you got. Then tap They Sent This to log it, or Find a counter to answer it.`
+      ? `${attempt.partner_name}’s counter to your offer of ${new Date(attempt.attempted_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}. These are that offer’s pieces: change them to what they sent back. The call reads it as an offer you got. Then tap They sent this to log it, or Find a counter to answer it.`
       : null);
-    setTradeHubSection("CALCULATOR");
-  }, [setCalcOpponentRosterId, setTradeHubSection]);
+    setTradeHubSection("FIND");
+    setTimeout(showCalculator, 50);
+  }, [leagueId, onSwitchLeague, setCalcOpponentRosterId, setTradeHubSection, showCalculator]);
   const logReceived = useCallback(() => {
     setCalcGive([]); setCalcReceive([]); setCalcGivePicks([]); setCalcReceivePicks([]);
     setCalcFrom("them");
     setCalcCounterNote(null);
-    setTradeHubSection("CALCULATOR");
-  }, [setTradeHubSection]);
+    setTradeHubSection("FIND");
+    setTimeout(showCalculator, 50);
+  }, [setTradeHubSection, showCalculator]);
   const clearCounterNote = useCallback(() => setCalcCounterNote(null), []);
 
-  // The Finder in this league, or every league's board in one list (stage 28). The all-leagues run lives here so a
-  // build under way carries on while the user looks at another Trade Hub tab; it starts when the view first opens.
-  const [finderScope, setFinderScope] = useState<"LEAGUE" | "ALL">("LEAGUE");
+  // The board: every league with trading open (the default, R9's T-6), or this league's. The all-leagues run lives
+  // here so a build under way carries on while the user looks at another tab.
+  const [finderScope, setFinderScope] = useState<"LEAGUE" | "ALL">("ALL");
   // An owner chosen on the League page: the Finder in that league, on that owner, once per request.
   const [takenOwnerRequest, setTakenOwnerRequest] = useState<number | null>(null);
   if (finderOwnerRequest && finderOwnerRequest.at !== takenOwnerRequest && finderOwnerRequest.leagueId === String(selectedLeague?.league_id ?? "")) {
@@ -221,16 +273,15 @@ function TradeHub({
     setFinderTargetPlayerId(null);
     setFinderTargetOppRosterId(finderOwnerRequest.rosterId);
   }
-  const [allOpened, setAllOpened] = useState(false);
   const [allSearch, setAllSearch] = useState<PlayerSearch | null>(null);
   const allLeagues = useAllLeagueBoards({
-    enabled: allOpened,
+    enabled: tradeHubSection === "FIND" && finderScope === "ALL",
     leagues,
     leagueOverviewData: leagueOverviewData ?? NO_OVERVIEW,
     userId: user?.user_id ?? null,
     committedSimsByLeague: committedSimsByLeague ?? NO_SIMS,
     leagueSimCache: leagueSimCache ?? NO_SIM_CACHE,
-    attempts: finderAttempts,
+    attempts: log,
     discards: discardedTrades,
     stances: playerStances,
     ignoredOwnerIds,
@@ -240,10 +291,6 @@ function TradeHub({
     deals: acceptance.dealsIn,
     search: allSearch,
   });
-  const showScope = (scope: "LEAGUE" | "ALL") => {
-    setFinderScope(scope);
-    if (scope === "ALL") setAllOpened(true);
-  };
   const openLeague = useCallback((id: string, focus?: AllLeagueOffer) => {
     if (id !== leagueId) onSwitchLeague?.(id);
     setFinderPinnedPlayerId(null);
@@ -251,187 +298,229 @@ function TradeHub({
     const firstPlayer = focus?.get.find((p) => p.kind === "player");
     setFinderTargetPlayerId(firstPlayer && firstPlayer.kind === "player" ? firstPlayer.id : null);
     setFinderScope("LEAGUE");
-    setTradeHubSection("FINDER");
-  }, [leagueId, onSwitchLeague, setTradeHubSection]);
+  }, [leagueId, onSwitchLeague]);
   const sendFromAll = useCallback((o: AllLeagueOffer) => markAttempted(offerAttempt(o)), [markAttempted]);
   const discardFromAll = useCallback((o: AllLeagueOffer) => discardFinderTrade(o.leagueId, o.key), [discardFinderTrade]);
+  const openLeagues = allLeagues.boards.length > 0 ? allLeagues.boards.filter((b) => b.closed == null).length : allLeagues.leagueCount;
+
+  // Offers sent to the user that still wait, every league; the selected league's are read by its engine.
+  const waiting = useMemo(() => log.filter((a) => a.initiated_by === "THEM" && a.status === "PENDING")
+    .sort((x, y) => Date.parse(y.attempted_at) - Date.parse(x.attempted_at)), [log]);
+  const { input: boardBase, myRosterId } = useBoardBase({
+    allPicks, fcTrendData, attempts: log, discardedTrades, playerStances, ownerFacts: acceptance.owner, ignoredOwnerIds, mgmt, crunch,
+  });
+
+  const myPickRosterId = rosters.find((r) => r.owner_id === user?.user_id)?.roster_id;
 
   return (
     <>
       <div className="w-full px-4 py-6 sm:px-6 lg:px-8">
-
-        {/* Sub-tabs: the one tab style (site revamp R2) */}
+        <h1 className="font-display text-[36px] font-bold uppercase leading-none tracking-[0.02em] text-ink">Trade</h1>
         <Tabs
           label="Trade"
-          className="mb-6"
+          className="mb-5 mt-3.5"
           active={tradeHubSection}
-          onSelect={(id) => {
-            if (id === "ATTEMPTS" && selectedLeague?.league_id && tradeAttemptsLeagueId !== selectedLeague.league_id) {
-              onLoadTradeAttempts(selectedLeague.league_id);
-            }
-            if (id === "TRADE_LOG" && user?.user_id && tradeHubUserId !== user.user_id) {
-              loadUserTrades(user.user_id);
-            }
-            setTradeHubSection(id);
-          }}
+          onSelect={setTradeHubSection}
           tabs={[
-            { id: "CALCULATOR", label: "Trade Calculator" },
-            { id: "FINDER", label: "Trade Finder" },
-            {
-              id: "ATTEMPTS",
-              label: "Attempted Trades",
-              count: tradeAttempts.filter((a) => a.league_id === selectedLeague?.league_id && a.status === "PENDING").length,
-              countNote: "Offers still waiting for an answer in this league",
-            },
-            { id: "TRADE_LOG", label: "Completed Trades" },
+            { id: "FIND", label: "Find and build" },
+            { id: "HISTORY", label: "History", count: waiting.length, countNote: "Offers sent to you waiting on an answer, every league" },
+            { id: "PICK_VALUES", label: "Pick Values" },
           ]}
         />
 
-        {/* ── Trade Calculator ── */}
-        {tradeHubSection === "CALCULATOR" && (
-          <TradeCalculator
-            fcTrendData={fcTrendData}
-            calcOpponentRosterId={calcOpponentRosterId}
-            setCalcOpponentRosterId={setCalcOpponentRosterId}
-            calcGive={calcGive}
-            setCalcGive={setCalcGive}
-            calcReceive={calcReceive}
-            setCalcReceive={setCalcReceive}
-            calcGivePicks={calcGivePicks}
-            setCalcGivePicks={setCalcGivePicks}
-            calcReceivePicks={calcReceivePicks}
-            setCalcReceivePicks={setCalcReceivePicks}
-            calcSearchA={calcSearchA}
-            setCalcSearchA={setCalcSearchA}
-            calcSearchB={calcSearchB}
-            setCalcSearchB={setCalcSearchB}
-            calcShowAllPlayers={calcShowAllPlayers}
-            setCalcShowAllPlayers={setCalcShowAllPlayers}
-            loadingCalcValues={loadingCalcValues}
-            allPicks={allPicks}
-            user={user}
-            onMarkAttempted={markAttempted}
-            sessionMarked={sessionMarked}
-            onSessionMark={handleSessionMark}
-            openPlayer={openPlayer}
-            ignoredOwnerIds={ignoredOwnerIds}
-            toggleIgnoredOwner={toggleIgnoredOwner}
-            readAcceptance={acceptance.read}
-            attempts={finderAttempts}
-            discardedTrades={discardedTrades}
-            playerStances={playerStances}
-            ownerFacts={acceptance.owner}
-            calcFrom={calcFrom}
-            setCalcFrom={setCalcFrom}
-            mgmt={mgmt}
-            counterNote={calcCounterNote}
-            onClearCounterNote={clearCounterNote}
-            asks={asks}
-          />
+        {tradeHubSection === "FIND" && (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <div role="group" aria-label="Which leagues" className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFinderScope("ALL")}
+                  aria-pressed={finderScope === "ALL"}
+                  className={`h-[34px] rounded-[9px] border px-3.5 text-[13px] font-semibold transition ${finderScope === "ALL" ? "border-ink-3 bg-selected text-ink" : "border-line-strong text-ink-2 hover:border-ink-3"}`}
+                >
+                  All leagues with trading open{openLeagues ? ` · ${openLeagues}` : ""}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFinderScope("LEAGUE")}
+                  aria-pressed={finderScope === "LEAGUE"}
+                  className={`h-[34px] max-w-[18rem] truncate rounded-[9px] border px-3.5 text-[13px] font-semibold transition ${finderScope === "LEAGUE" ? "border-ink-3 bg-selected text-ink" : "border-line-strong text-ink-2 hover:border-ink-3"}`}
+                >
+                  {selectedLeague?.name ?? "This league"}
+                </button>
+              </div>
+              <span className="flex-1" />
+              <span className="text-[12px] text-ink-3">
+                {finderScope === "ALL" ? "Best offers in every league, the most worth to you first" : "This league's board: pick an owner or a player below"}
+              </span>
+            </div>
+
+            <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(360px,1fr)] xl:items-start">
+              <div className="min-w-0 space-y-4">
+                <WaitingOffers
+                  offers={waiting}
+                  base={boardBase}
+                  baseLeagueId={leagueId}
+                  leagueName={leagueName}
+                  myRosterId={myRosterId}
+                  now={now}
+                  onAnswer={onUpdateAttemptStatus}
+                  onOpen={(a) => openAttempt(a, "check")}
+                  onLogNew={logReceived}
+                />
+                <div className="flex items-baseline gap-3 pt-2">
+                  <h2 className="text-base font-semibold text-ink">Best offers to send</h2>
+                  <span className="text-[12px] text-ink-3">Most worth to you first</span>
+                </div>
+                {finderScope === "ALL" ? (
+                  <AllLeaguesBoard
+                    state={allLeagues}
+                    search={allSearch}
+                    setSearch={setAllSearch}
+                    leagueOverviewData={leagueOverviewData ?? NO_OVERVIEW}
+                    userId={user?.user_id ?? null}
+                    onSent={sendFromAll}
+                    onDiscard={discardFromAll}
+                    onOpen={(o) => openLeague(o.leagueId, o)}
+                    onOpenLeague={(id) => openLeague(id)}
+                  />
+                ) : (
+                  <TradeFinder
+                    finderPinnedPlayerId={finderPinnedPlayerId}
+                    setFinderPinnedPlayerId={setFinderPinnedPlayerId}
+                    finderTargetOppRosterId={finderTargetOppRosterId}
+                    setFinderTargetOppRosterId={setFinderTargetOppRosterId}
+                    finderTargetPlayerId={finderTargetPlayerId}
+                    setFinderTargetPlayerId={setFinderTargetPlayerId}
+                    allPicks={allPicks}
+                    user={user}
+                    loadingCalcValues={loadingCalcValues}
+                    attempts={log}
+                    discardedTrades={discardedTrades}
+                    discardFinderTrade={discardFinderTrade}
+                    playerStances={playerStances}
+                    onSetPlayerStance={onSetPlayerStance}
+                    ownerFacts={acceptance.owner}
+                    onRefreshDirection={onRefreshDirection}
+                    leagueUpdating={leagueUpdating}
+                    ignoredOwnerIds={ignoredOwnerIds}
+                    nflState={nflState}
+                    openPlayer={openPlayer}
+                    onMarkAttempted={markAttempted}
+                    setViewRosterRosterId={setViewRosterRosterId}
+                    fcTrendData={fcTrendData}
+                    setTradeHubSection={setTradeHubSection}
+                    setCalcOpponentRosterId={setCalcOpponentRosterId}
+                    setCalcGive={setCalcGive}
+                    setCalcReceive={setCalcReceive}
+                    setCalcGivePicks={setCalcGivePicks}
+                    setCalcReceivePicks={setCalcReceivePicks}
+                    setCalcSearchA={setCalcSearchA}
+                    setCalcSearchB={setCalcSearchB}
+                    mgmt={mgmt}
+                    asks={asks}
+                    wantsLine={wantsLine}
+                    onShowCalculator={showCalculator}
+                    crunch={crunch}
+                  />
+                )}
+              </div>
+
+              <aside id="calculator" aria-label="Calculator" className="min-w-0 scroll-mt-4 xl:sticky xl:top-4">
+                <TradeCalculator
+                  fcTrendData={fcTrendData}
+                  calcOpponentRosterId={calcOpponentRosterId}
+                  setCalcOpponentRosterId={setCalcOpponentRosterId}
+                  calcGive={calcGive}
+                  setCalcGive={setCalcGive}
+                  calcReceive={calcReceive}
+                  setCalcReceive={setCalcReceive}
+                  calcGivePicks={calcGivePicks}
+                  setCalcGivePicks={setCalcGivePicks}
+                  calcReceivePicks={calcReceivePicks}
+                  setCalcReceivePicks={setCalcReceivePicks}
+                  calcSearchA={calcSearchA}
+                  setCalcSearchA={setCalcSearchA}
+                  calcSearchB={calcSearchB}
+                  setCalcSearchB={setCalcSearchB}
+                  calcShowAllPlayers={calcShowAllPlayers}
+                  setCalcShowAllPlayers={setCalcShowAllPlayers}
+                  loadingCalcValues={loadingCalcValues}
+                  allPicks={allPicks}
+                  user={user}
+                  onMarkAttempted={markAttempted}
+                  sessionMarked={sessionMarked}
+                  onSessionMark={handleSessionMark}
+                  openPlayer={openPlayer}
+                  ignoredOwnerIds={ignoredOwnerIds}
+                  toggleIgnoredOwner={toggleIgnoredOwner}
+                  readAcceptance={acceptance.read}
+                  attempts={log}
+                  discardedTrades={discardedTrades}
+                  playerStances={playerStances}
+                  ownerFacts={acceptance.owner}
+                  calcFrom={calcFrom}
+                  setCalcFrom={setCalcFrom}
+                  mgmt={mgmt}
+                  counterNote={calcCounterNote}
+                  onClearCounterNote={clearCounterNote}
+                  asks={asks}
+                  leagues={orderedLeagues}
+                  onSwitchLeague={onSwitchLeague}
+                  crunch={crunch}
+                />
+              </aside>
+            </div>
+          </>
         )}
 
-        {/* ── Trade Finder: this league, or every league ── */}
-        {tradeHubSection === "FINDER" && (
-          <div role="group" aria-label="Which leagues" className="mb-3 flex justify-center">
-            <div className="inline-flex rounded-full border border-slate-700 bg-slate-900/60 p-0.5 text-[12px] font-semibold">
-              {(["LEAGUE", "ALL"] as const).map((scope) => (
-                <button
-                  key={scope}
-                  onClick={() => showScope(scope)}
-                  aria-pressed={finderScope === scope}
-                  className={`rounded-full px-3 py-1 transition ${finderScope === scope ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"}`}
-                >
-                  {scope === "LEAGUE" ? (selectedLeague?.name ?? "This league") : "All leagues"}
-                </button>
-              ))}
-            </div>
+        {tradeHubSection === "HISTORY" && (
+          <div className="space-y-6">
+            <OpenOffers
+              attempts={log}
+              noResponseDays={lapseDays}
+              now={now}
+              leagueName={leagueName}
+              onUpdateAttemptStatus={onUpdateAttemptStatus}
+              onOpenInCalculator={openAttempt}
+            />
+            <FinderReportCardPanel attempts={log} />
+            <TradeAttempts
+              attempts={log}
+              leagues={orderedLeagues}
+              leagueName={leagueName}
+              onUpdateAttemptStatus={onUpdateAttemptStatus}
+              onDeleteAttempt={onDeleteAttempt}
+              onOpenInCalculator={openAttempt}
+            />
+            <TradeLog
+              tradeHubData={tradeHubData}
+              loadingTradeHub={loadingTradeHub}
+              tradeHubError={tradeHubError}
+              tradeHubUserId={tradeHubUserId}
+              user={user}
+              loadUserTrades={loadUserTrades}
+              onMarkAttempted={markAttempted}
+              uid={supabaseUser?.id ?? null}
+              ownerNameOf={ownerNameOf}
+              leagues={orderedLeagues}
+            />
           </div>
         )}
-        {tradeHubSection === "FINDER" && finderScope === "ALL" && (
-          <AllLeaguesBoard
-            state={allLeagues}
-            search={allSearch}
-            setSearch={setAllSearch}
-            leagueOverviewData={leagueOverviewData ?? NO_OVERVIEW}
-            userId={user?.user_id ?? null}
-            onSent={sendFromAll}
-            onDiscard={discardFromAll}
-            onOpen={(o) => openLeague(o.leagueId, o)}
-            onOpenLeague={(id) => openLeague(id)}
-          />
-        )}
-        {tradeHubSection === "FINDER" && finderScope === "LEAGUE" && (
-          <TradeFinder
-            finderPinnedPlayerId={finderPinnedPlayerId}
-            setFinderPinnedPlayerId={setFinderPinnedPlayerId}
-            finderTargetOppRosterId={finderTargetOppRosterId}
-            setFinderTargetOppRosterId={setFinderTargetOppRosterId}
-            finderTargetPlayerId={finderTargetPlayerId}
-            setFinderTargetPlayerId={setFinderTargetPlayerId}
-            allPicks={allPicks}
-            user={user}
-            loadingCalcValues={loadingCalcValues}
-            attempts={finderAttempts}
-            discardedTrades={discardedTrades}
-            discardFinderTrade={discardFinderTrade}
-            playerStances={playerStances}
-            onSetPlayerStance={onSetPlayerStance}
-            ownerFacts={acceptance.owner}
-            onRefreshDirection={onRefreshDirection}
-            leagueUpdating={leagueUpdating}
-            ignoredOwnerIds={ignoredOwnerIds}
-            nflState={nflState}
-            openPlayer={openPlayer}
-            onMarkAttempted={markAttempted}
-            setViewRosterRosterId={setViewRosterRosterId}
-            fcTrendData={fcTrendData}
-            setTradeHubSection={setTradeHubSection}
-            setCalcOpponentRosterId={setCalcOpponentRosterId}
-            setCalcGive={setCalcGive}
-            setCalcReceive={setCalcReceive}
-            setCalcGivePicks={setCalcGivePicks}
-            setCalcReceivePicks={setCalcReceivePicks}
-            setCalcSearchA={setCalcSearchA}
-            setCalcSearchB={setCalcSearchB}
-            mgmt={mgmt}
-            asks={asks}
-            onUpdateAttemptStatus={onUpdateAttemptStatus}
-            onOpenAttempt={(attempt) => openAttempt(attempt, "check")}
-            onLogReceived={logReceived}
-          />
-        )}
 
-        {/* ── Attempted Trades ── */}
-        {tradeHubSection === "ATTEMPTS" && <FinderReportCardPanel attempts={allTradeAttempts && allTradeAttempts.length > 0 ? allTradeAttempts : tradeAttempts} />}
-        {tradeHubSection === "ATTEMPTS" && (
-          <TradeAttempts
-            tradeAttempts={tradeAttempts}
-            loadingTradeAttempts={loadingTradeAttempts}
-            tradeAttemptsError={tradeAttemptsError}
-            tradeAttemptsLeagueId={tradeAttemptsLeagueId}
-            onUpdateAttemptStatus={onUpdateAttemptStatus}
-            onDeleteAttempt={onDeleteAttempt}
-            onLoadTradeAttempts={onLoadTradeAttempts}
-            onOpenInCalculator={openAttempt}
+        {tradeHubSection === "PICK_VALUES" && (
+          <PickValuesTab
+            marketPickFcValues={marketPickFcValues}
+            pickFcValues={pickFcValues}
+            pickValueOverrides={pickValueOverrides}
+            savePickValueOverrides={savePickValueOverrides}
+            allPicks={leaguePicks}
+            myRosterId={myPickRosterId}
           />
         )}
-
-        {/* ── Trade Log ── */}
-        {tradeHubSection === "TRADE_LOG" && (
-          <TradeLog
-            tradeHubData={tradeHubData}
-            loadingTradeHub={loadingTradeHub}
-            tradeHubError={tradeHubError}
-            tradeHubUserId={tradeHubUserId}
-            user={user}
-            loadUserTrades={loadUserTrades}
-            onMarkAttempted={markAttempted}
-          />
-        )}
-
       </div>
 
-      {/* Roster Preview Modal */}
+      {/* An owner's roster, from his name on a Finder card */}
       {viewRosterRosterId !== null && (() => {
         const roster = rosters.find((r) => r.roster_id === viewRosterRosterId);
         const ownerName = roster ? (users[roster.owner_id] || `Team ${roster.roster_id}`) : `Team ${viewRosterRosterId}`;
@@ -444,54 +533,25 @@ function TradeHub({
             return pa !== pb ? pa - pb : b.val - a.val;
           });
         return (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={`${ownerName}'s roster`}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4"
-            onClick={() => setViewRosterRosterId(null)}
-          >
+          <div role="dialog" aria-modal="true" aria-label={`${ownerName}'s roster`} className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={() => setViewRosterRosterId(null)}>
             <div className="absolute inset-0 bg-black/70" aria-hidden="true" />
-            <div
-              className="relative bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+            <div className="relative flex max-h-[80vh] w-full max-w-md flex-col rounded-[14px] border border-line bg-card shadow-2xl" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between border-b border-line px-5 py-4">
                 <div>
-                  <div className="text-base font-bold text-white">{ownerName}</div>
-                  <div className="text-xs text-slate-500 mt-0.5">{rosterPlayers.length} players</div>
+                  <div className="text-base font-semibold text-ink">{ownerName}</div>
+                  <div className="mt-0.5 text-[12px] text-ink-3">{rosterPlayers.length} players</div>
                 </div>
-                <button
-                  onClick={() => setViewRosterRosterId(null)}
-                  className="text-slate-500 hover:text-white transition text-lg leading-none"
-                  aria-label="Close roster"
-                >
-                  ✕
-                </button>
+                <button onClick={() => setViewRosterRosterId(null)} className="text-lg leading-none text-ink-3 transition hover:text-ink" aria-label="Close roster">✕</button>
               </div>
-              <div className="overflow-y-auto flex-1 px-4 py-3 space-y-1">
-                {rosterPlayers.length === 0 && (
-                  <p className="text-xs text-slate-500 text-center py-4">No players found</p>
-                )}
+              <div className="flex-1 space-y-1 overflow-y-auto px-4 py-3">
+                {rosterPlayers.length === 0 && <p className="py-4 text-center text-[13px] text-ink-3">No players found</p>}
                 {rosterPlayers.map(({ pid, p, val }) => (
-                  <div key={pid} className="flex items-center justify-between rounded-lg bg-slate-800 px-3 py-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <button
-                        onClick={() => openPlayer(pid)}
-                        className="text-sm text-white hover:text-blue-400 transition truncate text-left"
-                      >
-                        {p?.full_name ?? pid}
-                      </button>
-                      {p && (
-                        <span className="text-[12px] text-slate-500 shrink-0">
-                          {p.position}{p.team ? ` · ${p.team}` : ""}
-                        </span>
-                      )}
-                      {p?.age && <span className="text-[12px] text-slate-600 shrink-0">Age {p.age}</span>}
+                  <div key={pid} className="flex items-center justify-between rounded-lg bg-raised px-3 py-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <button onClick={() => openPlayer(pid)} className="truncate text-left text-sm text-ink transition hover:underline">{p?.full_name ?? pid}</button>
+                      {p && <span className="shrink-0 text-[12px] text-ink-3">{p.position}{p.team ? ` · ${p.team}` : ""}{p.age ? ` · ${p.age}` : ""}</span>}
                     </div>
-                    <span className="text-xs text-slate-400 font-mono shrink-0 ml-2">
-                      {val > 0 ? val.toLocaleString() : "—"}
-                    </span>
+                    <span className="ml-2 shrink-0 text-[12px] tabular-nums text-ink-2">{val > 0 ? val.toLocaleString() : "—"}</span>
                   </div>
                 ))}
               </div>

@@ -1,4 +1,5 @@
 "use client";
+import type { TradeHubSection } from "../hooks/useHubRouting";
 import React from "react";
 import dynamic from "next/dynamic";
 import type { MainTab } from "../../lib/hubs";
@@ -10,7 +11,6 @@ import ManagementHub from "../../components/ManagementHub";
 import GamedayHub from "../../components/GamedayHub";
 import TodoHub from "../../components/TodoHub";
 import ErrorBoundary from "../../components/ErrorBoundary";
-import { AllOpenTradesPanel } from "./modals/AllOpenTradesPanel";
 import type { AlertsFeedTab, DataHubTab, GamedayHubTab, TodoView } from "../hooks/useHubRouting";
 import type { TodoDoneMark } from "../hooks/useTodoDone";
 import type { ActionAppTab, ActionItem, DoneRecord, LeagueStepSession } from "../../lib/helpers/actionQueue";
@@ -110,8 +110,6 @@ interface HubRouterProps {
   onOpenCrossLeaguePlayers: () => void;
   onOpenInjuryReport: () => void;
   onOpenAllTrades: () => void;
-  showAllOpenTrades: boolean;
-  setShowAllOpenTrades: (show: boolean) => void;
   alertsFeedTab: AlertsFeedTab;
   setAlertsFeedTab: (tab: AlertsFeedTab) => void;
 
@@ -181,7 +179,7 @@ interface HubRouterProps {
   playerPageRequest: { id: string } | null;
   onPlayerPageTaken: () => void;
   setCalcOpponentRosterId: (id: number | null) => void;
-  setTradeHubSection: (section: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS") => void;
+  setTradeHubSection: (section: TradeHubSection) => void;
 
   // Gameday Hub
   gamedayWeek: number;
@@ -216,8 +214,8 @@ interface HubRouterProps {
   historicalSnapshot: HistoricalSnapshot | null;
 
   // Draft Hub
-  draftHubSection: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS";
-  setDraftHubSection: (s: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS") => void;
+  draftHubSection: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "HISTORICAL" | "FORMATS";
+  setDraftHubSection: (s: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "HISTORICAL" | "FORMATS") => void;
   myDraftSlotPicks: Record<string, string>;
   setMyDraftSlotPicks: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   draftSlotEditing: string | null;
@@ -241,7 +239,7 @@ interface HubRouterProps {
   draftPredictionView: DraftPredictionView;
 
   // Trade Hub
-  tradeHubSection: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS";
+  tradeHubSection: TradeHubSection;
   calcOpponentRosterId: number | null;
   /** The selected league's Roster Crunch list (players who have to be cut or traded). */
   selectedLeagueDangerIds: readonly string[];
@@ -309,7 +307,7 @@ export function HubRouter({
   loadLeagueOverview, loadingLeagueOverview, refreshRosterOverview, refreshingRosterOverview,
   onNavigateToAttempts, onNavigateToLeague, onSwitchLeague,
   onOpenRosterOverview, onOpenCrossLeaguePlayers, onOpenInjuryReport, onOpenAllTrades,
-  showAllOpenTrades, setShowAllOpenTrades, alertsFeedTab, setAlertsFeedTab,
+  alertsFeedTab, setAlertsFeedTab,
   todoItems, todoDone, markTodoDone, undoTodoDone, todoView, setTodoView, todoFocusPlayerId, todoPlayerIds,
   onSeeTodoMoves, onOpenTodoLeague, refreshTodo, refreshingTodo,
   leagueStepSession, stepLeague, endLeagueStepping, backToTodo,
@@ -730,17 +728,6 @@ export function HubRouter({
   </ErrorBoundary>
 )}
 
-      {/* ── All Open Trades Panel (Dashboard's Open Trades stat tile) ── */}
-      {showAllOpenTrades && (
-        <AllOpenTradesPanel
-          attempts={allTradeAttempts}
-          allLeagues={leagues}
-          onUpdateAttemptStatus={updateAttemptStatus}
-          onDeleteAttempt={deleteAttempt}
-          onNavigateToAttempts={onNavigateToAttempts}
-          onClose={() => setShowAllOpenTrades(false)}
-        />
-      )}
     </>
   );
 }

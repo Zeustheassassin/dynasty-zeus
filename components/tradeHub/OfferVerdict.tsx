@@ -85,7 +85,7 @@ export default function OfferVerdict({
       {check.held && from === "me" && (
         <p className="text-xs text-slate-400">This exact offer is already out, was answered lately, or was discarded on the board.</p>
       )}
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs @md:grid-cols-4">
         <div>
           <dt className="text-slate-500">On the market</dt>
           <dd className={`tabular-nums font-semibold ${tone(market.edge, 0.005)}`} title={`Best piece weighted. Added up plainly: you give ${num(market.sumGives)}, you get ${num(market.sumGets)}.`}>

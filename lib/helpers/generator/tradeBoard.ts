@@ -99,6 +99,9 @@ import {
 import type { DirectionPick } from "../direction/pickSlots";
 import { assetTiming } from "../priceTiming/priceTiming";
 import { TARGET_START_CHANCE, type EngineAsset, type SideRead, type TradeInput, type TradeRead, type ValueEngine } from "../valueEngine/engine";
+import { AGE_MID } from "../../projections/nextSeason";
+import { crunchBodies, cutLine, cutShift, rosterCutCost, CRUNCH_MIN_PACKAGE, type CutLine, type RosterCrunchRead } from "./rosterCuts";
+import type { ModelPosition } from "../../projections/playerLayer";
 import generatorJson from "./models/generator.json";
 import {
   cornerstoneTopUp, gainContext, isCornerstone, otherProfile, ownProfile, sideGain, stanceValue, FLOOR_SHARE, RESALE_SHARE,
@@ -225,6 +228,8 @@ export interface BoardInput {
   exactGive?: boolean;
   /** Open roster spots (null = not known: no drop is counted). */
   openSpots?: (rosterId: number) => number | null;
+  /** Each roster's Roster Crunch with its weight for the week (rosterCuts.ts; absent or null: today's spots only). */
+  crunch?: (rosterId: number) => (RosterCrunchRead & { weight: number }) | null;
   /** One offer to follow through the first pass (tradeFingerprint): `TradeBoard.probe` says where it went (the
    *  why-not tool and the offline check). */
   probe?: string;
@@ -429,15 +434,9 @@ function purposeOf(gain: GainRead, tank: boolean): TradePurpose {
   return parts[0][0];
 }
 
-/** The cheapest players a roster would have to cut to fit the trade: their market value added up. */
-function dropCostOf(engine: ValueEngine, rosterId: number, gives: readonly string[], gets: readonly string[], open: number | null | undefined): number {
-  if (open == null) return 0;
-  const over = gets.length - gives.length - Math.max(0, open);
-  if (over <= 0) return 0;
-  const out = new Set(gives);
-  const after = [...(engine.team(rosterId)?.players ?? []).filter((id) => !out.has(id)), ...gets];
-  const values = after.map((id) => engine.player(id)?.market ?? 0).sort((a, b) => a - b);
-  return values.slice(0, over).reduce((s, v) => s + v, 0);
+/** What the trade does to a roster's cuts, today and at the Roster Crunch (rosterCuts.ts). */
+function dropCostOf(engine: ValueEngine, input: Pick<BoardInput, "openSpots" | "crunch">, rosterId: number, side: SideRead): number {
+  return rosterCutCost(engine, rosterId, side.gives, side.gets, input.openSpots?.(rosterId), input.crunch?.(rosterId));
 }
 
 /**
@@ -459,9 +458,13 @@ export type LateVetWhy = "age" | "starter" | "backup";
  *   age       at or past his position's age in LATE_AGE, starter or not
  *   starter   a starter today with under TARGET_START_CHANCE of still being one in the team's season (the fitted
  *             table, ../valueEngine/seasonsLeft.ts)
- *   backup    not a starter today, and even a starter of his age and position would be under that chance. A young
- *             backup's own chance of becoming a starter is low too, so reading his own would cut every stash:
- *             he is read as kindly as a starter of his age instead
+ *   backup    not a starter today, and under that chance. A young backup's own chance of becoming a starter is
+ *             low too, so reading his own would cut every stash: he is read as kindly as a starter of his age
+ *             instead. Except a quarterback who is a backup in the NFL (PlayerAsset.backup) from his position's
+ *             middle age (AGE_MID): no stash, his own chance is read (the user, 2026-12-03, on Mason Rudolph and Drew
+ *             Lock, backups past 30 asked for by a team built for later: "straight up zero sense"). A starter the
+ *             fantasy cutoff leaves out for a thin line (Lamar Jackson, Jalen Hurts after missed games) is still
+ *             read as a starter of his age: the user's 12/01 "an older QB like Jalen Hurts is fine"
  *
  * Null: he is fine for the team, or the engine can't say (no line for him).
  */
@@ -470,7 +473,8 @@ export function lateVetWhy(engine: ValueEngine, asset: EngineAsset, direction: S
   if (asset.age != null && asset.age >= (LATE_AGE[asset.pos] ?? Infinity)) return "age";
   if (asset.tier == null) return null;
   const starter = asset.tier >= 1;
-  const chance = engine.startChanceIn(asset.id, direction.targetYear, starter ? undefined : 1);
+  const stash = !starter && !(asset.backup && asset.age != null && asset.age >= (AGE_MID[asset.pos as ModelPosition] ?? Infinity));
+  const chance = engine.startChanceIn(asset.id, direction.targetYear, stash ? 1 : undefined);
   if (chance == null || chance >= TARGET_START_CHANCE) return null;
   return starter ? "starter" : "backup";
 }
@@ -690,7 +694,9 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     const keepMine = (give: Side, ask: Side): number => sumOf(ask).ka - sumOf(give).ka - premiumOf(give);
     const keepHis = (give: Side, ask: Side): number => sumOf(give).kb - sumOf(ask).kb;
 
-    // Pass 1.
+    // Pass 1. The Roster Crunch read quickly (rosterCuts.ts cutShift): bodies in less bodies out against each cut line.
+    const myLine = cutLine(engine, myRosterId, input.crunch?.(myRosterId)), hisLine = cutLine(engine, partnerId, input.crunch?.(partnerId));
+    const bodiesOf = (side: Side, line: CutLine | null) => (line ? crunchBodies(side.pieces.map((p) => p.asset), line.draftSeason) : 0);
     const loose = Math.max(model.userBehind.base, pushing ? model.userBehind.cap : 0);
     const found: Candidate[] = [];
     for (const ask of askSides) {
@@ -701,7 +707,10 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         if (input.moves && !give.moves && !ask.moves) continue;
         stats.considered++;
         const big = Math.max(give.even, ask.even);
-        if (!(big >= model.minPackage) || !(big > 0)) continue;
+        const myBodies = myLine ? bodiesOf(ask, myLine) - bodiesOf(give, myLine) : 0;
+        // A small trade only when it takes bodies off a roster over its crunch: a cut-list player for a later pick.
+        const shedding = !!myLine && myLine.room < 0 && myBodies < 0;
+        if (!(big >= (shedding ? CRUNCH_MIN_PACKAGE : model.minPackage)) || !(big > 0)) continue;
         const key = input.probe || input.skip ? tradeFingerprint(partnerId, give.keys, ask.keys) : "";
         const out = (why: RejectReason) => { reject(why); if (input.probe && key === input.probe) probe = why; };
         const userEdge = (ask.even - give.even) / big;
@@ -711,10 +720,12 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         if (chance < minChance) { out("chance"); continue; }
         if (turnedDown != null && give.even < turnedDown * (1 + PRICED_STEP)) { out("priced"); continue; }
         const resale = RESALE_SHARE * (ask.even - give.even);
-        const gain = asked.a + given.a + resale + stanceOf(ask) - stanceOf(give) + timingShare * (ask.timing - give.timing) + (ask.slot - give.slot) + keepMine(give, ask) - duesOf(give, myRosterId);
+        const gain = asked.a + given.a + resale + stanceOf(ask) - stanceOf(give) + timingShare * (ask.timing - give.timing) + (ask.slot - give.slot) + keepMine(give, ask) - duesOf(give, myRosterId)
+          - cutShift(myLine, myBodies);
         if (gain < Math.max(model.minGain, model.minGainShare * big) * 0.5) { out("gain"); continue; }
         // The one-piece-at-a-time numbers are rough for his side too: only a clear loss for him is cut here.
-        if (asked.b + given.b - resale + keepHis(give, ask) - duesOf(ask, partnerId) < (model.theirFloorShare - FIRST_PASS_SLACK) * big) { out("theirGain"); continue; }
+        const hisCuts = hisLine ? cutShift(hisLine, bodiesOf(give, hisLine) - bodiesOf(ask, hisLine)) : 0;
+        if (asked.b + given.b - resale + keepHis(give, ask) - duesOf(ask, partnerId) - hisCuts < (model.theirFloorShare - FIRST_PASS_SLACK) * big) { out("theirGain"); continue; }
         if (input.skip?.has(key)) { out("skipped"); continue; }
         if (input.probe && key === input.probe) probe = "unread";
         found.push({ give, ask, chance, score: scoreOf(chance, gain), key: key || tradeFingerprint(partnerId, give.keys, ask.keys) });
@@ -745,7 +756,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
       const fit = tradeFit(engine, ctx, tradeIn, myProfile, hisProfile, model.floorShare);
       const gain = sideGain(read.a, myProfile, ctx, {
         fit: fit.a,
-        dropCost: dropCostOf(engine, myRosterId, tradeIn.a.players, tradeIn.b.players, input.openSpots?.(myRosterId)),
+        dropCost: dropCostOf(engine, input, myRosterId, read.a),
         stance: stanceOf(c.ask) - stanceOf(c.give),
         timing: timingShare * (c.ask.timing - c.give.timing),
         cornerstone: keepMine(c.give, c.ask),
@@ -754,7 +765,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
       });
       const theirs = sideGain(read.b, hisProfile, ctx, {
         fit: fit.b,
-        dropCost: dropCostOf(engine, partnerId, tradeIn.b.players, tradeIn.a.players, input.openSpots?.(partnerId)),
+        dropCost: dropCostOf(engine, input, partnerId, read.b),
         cornerstone: keepHis(c.give, c.ask),
         dues: duesOf(c.ask, partnerId),
       });
@@ -855,7 +866,7 @@ export type OfferRead = {
   wants: WantsLift | null;
 };
 
-export type OfferInput = Pick<BoardInput, "engine" | "owner" | "wants" | "young" | "shift" | "openSpots" | "profile" | "model" | "acceptModel" | "priced" | "at" | "dues" | "slot"> & { rosters?: BoardInput["rosters"]; picks?: BoardInput["picks"] };
+export type OfferInput = Pick<BoardInput, "engine" | "owner" | "wants" | "young" | "shift" | "openSpots" | "crunch" | "profile" | "model" | "acceptModel" | "priced" | "at" | "dues" | "slot"> & { rosters?: BoardInput["rosters"]; picks?: BoardInput["picks"] };
 
 /** The gain context `readOffer` builds, made once for many reads of one engine (the Calculator's nearby offers). */
 export const offerContext = (input: Pick<BoardInput, "engine" | "young">): GainContext => gainContext(input.engine, { young: input.young });
@@ -903,7 +914,7 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
     return duesSeasons(seasons, engine.season + model.dues.fromYearsOut, through, mine ? input.dues.paid : undefined).length * input.dues.perSeason * (mine ? 1 : model.dues.otherShare);
   };
   const gain = sideGain(read.a, myProfile, ctx, {
-    fit: fit.a, dropCost: dropCostOf(engine, trade.a.rosterId, trade.a.players, trade.b.players, input.openSpots?.(trade.a.rosterId)),
+    fit: fit.a, dropCost: dropCostOf(engine, input, trade.a.rosterId, read.a),
     stance: stanceValue(read.a.gets, ctx, input.shift) - stanceValue(read.a.gives, ctx, input.shift),
     timing: timingShare === 0 ? 0 : timingShare * (timingSum(read.a.gets) - timingSum(read.a.gives)),
     cornerstone: keepMine,
@@ -911,7 +922,7 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
     slot: input.slot ? slotSum(read.a.gets) - slotSum(read.a.gives) : 0,
   });
   const theirs = sideGain(read.b, hisProfile, ctx, {
-    fit: fit.b, dropCost: dropCostOf(engine, trade.b.rosterId, trade.b.players, trade.a.players, input.openSpots?.(trade.b.rosterId)),
+    fit: fit.b, dropCost: dropCostOf(engine, input, trade.b.rosterId, read.b),
     cornerstone: keepHis,
     dues: duesFor(read.b.gives, trade.b.rosterId, false),
   });
@@ -924,7 +935,9 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   if (read.a.market.edge < -allowed) trips.push("userBehind");
   if (chance < model.minChanceShare * acceptModel.base.rate) trips.push("chance");
   if (gain.total < bars.gain) trips.push("gain");
-  if (big < model.minPackage) trips.push("small");
+  const myLine = cutLine(engine, trade.a.rosterId, input.crunch?.(trade.a.rosterId));
+  const shedding = !!myLine && myLine.room < 0 && crunchBodies(read.a.gets, myLine.draftSeason) < crunchBodies(read.a.gives, myLine.draftSeason);
+  if (big < (shedding ? CRUNCH_MIN_PACKAGE : model.minPackage)) trips.push("small");
   if (theirs.total < bars.theirs) trips.push("theirGain");
   if (read.b.senseless) trips.push("senseless");
   if (model.lateVetRule && !pushing && (read.a.flags.some((f) => f.code === "mainLate") || read.a.gets.some((a) => isLateVet(engine, a, me?.direction ?? null)))) trips.push("lateVet");

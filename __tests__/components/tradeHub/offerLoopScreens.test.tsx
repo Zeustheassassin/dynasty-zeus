@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Finder rework stage 28a, the screens of the offer loop: Attempted Trades hands a counter to the Calculator (the
-// hand-built counter form is gone), the Finder's strip of offers waiting on the user, the "He asked?" tap, and the
+// Finder rework stage 28a, the screens of the offer loop (moved to the Trade screen's History in the site revamp's R9):
+// the offer log hands a counter to the Calculator (the hand-built counter form is gone), offers waiting on the user, the "He asked?" tap, and the
 // read of NFL draft picks behind the cornerstone rule.
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, renderHook, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
@@ -18,7 +18,7 @@ vi.mock("@/lib/supabaseclient", () => {
 });
 vi.mock("@/lib/LeagueContext", () => ({ useLeague: () => ({ selectedLeague: { league_id: "L1", name: "Home" }, rosters: [], users: {} }) }));
 
-import TradeAttempts from "@/components/tradeHub/TradeAttempts";
+import TradeAttempts, { OpenOffers } from "@/components/tradeHub/TradeAttempts";
 import WaitingOffers from "@/components/tradeHub/WaitingOffers";
 import { AskedTap } from "@/components/tradeHub/AskedTap";
 import { clearDraftCapitalCache, loadDraftCapital, useDraftCapital } from "@/hooks/useDraftCapital";
@@ -34,18 +34,18 @@ const attempt = (extra: Partial<TradeAttempt> = {}): TradeAttempt => ({
 beforeEach(() => { db.rows = []; db.error = null; db.calls = []; clearDraftCapitalCache(); });
 afterEach(cleanup);
 
-describe("Attempted Trades", () => {
+describe("the offer log (History)", () => {
   const renderRows = (rows: TradeAttempt[], handlers: { update?: ReturnType<typeof vi.fn>; open?: ReturnType<typeof vi.fn> } = {}) => render(
     <TradeAttempts
-      tradeAttempts={rows} loadingTradeAttempts={false} tradeAttemptsError={null} tradeAttemptsLeagueId="L1"
-      onUpdateAttemptStatus={(handlers.update ?? vi.fn(async () => {})) as never} onDeleteAttempt={vi.fn(async () => {})} onLoadTradeAttempts={vi.fn(async () => {})}
+      attempts={rows} leagues={[{ league_id: "L1", name: "Home" }]} leagueName={() => "Home"}
+      onUpdateAttemptStatus={(handlers.update ?? vi.fn(async () => {})) as never} onDeleteAttempt={vi.fn(async () => {})}
       onOpenInCalculator={handlers.open as never}
     />
   );
 
   it("marks an offer countered and opens his counter in the Calculator, with no form to build it by hand", async () => {
     const update = vi.fn(async () => {}), open = vi.fn();
-    renderRows([attempt()], { update, open });
+    renderRows([attempt({ status: "DECLINED", resolved_at: "2026-11-29T12:00:00Z" })], { update, open });
     expect(screen.queryByText(/Build the Trade/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Countered →" }));
     await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
@@ -57,35 +57,53 @@ describe("Attempted Trades", () => {
   it("opens an offer the user got as it is, and shows what the app said when it was logged", async () => {
     const open = vi.fn();
     renderRows([attempt({
-      initiated_by: "THEM", source: "CALCULATOR",
+      initiated_by: "THEM", source: "CALCULATOR", status: "DECLINED",
       prediction: { r: 1, v: "2026-12-01", kind: "counter", gain: 120, bar: 300, edge: -0.02, line: 0.05, theirs: 900, chance: 0.2, trips: ["gain"] },
     })], { open });
-    expect(screen.getByText("App said Counter")).toBeTruthy();
-    expect(screen.queryByText(/Model said/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Check it in the Calculator" }));
+    expect(screen.getByText(/The app said counter/)).toBeTruthy();
+    expect(screen.queryByText(/The model gave it/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Calculator" }));
     expect(open.mock.calls[0][1]).toBe("check");
     // His offer countered by the user opens the same way: the Calculator builds the counter from it.
-    fireEvent.click(screen.getByRole("button", { name: "Countered →" }));
+    fireEvent.click(screen.getByRole("button", { name: "I countered →" }));
     await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
     expect(open.mock.calls[1][1]).toBe("check");
   });
 
   it("keeps the chance of a yes on an offer the user sent, and leaves the Calculator buttons out of a read-only view", () => {
-    renderRows([attempt({ prediction: { v: "2026-12-01", p: 0.081, lo: 0.05, hi: 0.12, x: {} as never, deals: 0, qbs: 2 } })]);
-    expect(screen.getByText("Model said 8.1%")).toBeTruthy();
+    renderRows([attempt({ status: "ACCEPTED", prediction: { v: "2026-12-01", p: 0.081, lo: 0.05, hi: 0.12, x: {} as never, deals: 0, qbs: 2 } })]);
+    expect(screen.getByText(/The model gave it 8.1%/)).toBeTruthy();
     expect(screen.queryByText("Calculator")).toBeNull();
     expect(screen.getByRole("button", { name: "Countered" })).toBeTruthy();
   });
+
+  it("leaves offers still waiting to the open list", () => {
+    renderRows([attempt()]);
+    expect(screen.getByText(/0 answered/)).toBeTruthy();
+  });
 });
 
-describe("offers waiting on the user (the Finder's strip)", () => {
+describe("open offers (History)", () => {
+  it("lists the ones sent to the user first, and says when the user's own turn into No response", () => {
+    const now = Date.parse("2026-11-29T12:00:00Z");
+    render(<OpenOffers
+      attempts={[attempt(), attempt({ id: "t1", initiated_by: "THEM" })]} noResponseDays={2} now={now} leagueName={() => "Home"}
+      onUpdateAttemptStatus={vi.fn(async () => {})} onOpenInCalculator={vi.fn()}
+    />);
+    expect(screen.getByText("Waiting on you")).toBeTruthy();
+    expect(screen.getByText("Waiting on them")).toBeTruthy();
+    expect(screen.getByText(/marked No response in 24 hours if not answered/)).toBeTruthy();
+  });
+});
+
+describe("offers waiting on the user (top of Find and build)", () => {
   it("lists each one with the taps that answer it, before the league has been read", async () => {
     const answer = vi.fn(async () => {}), open = vi.fn(), logNew = vi.fn();
     const offers = [attempt({ id: "t1", initiated_by: "THEM" })];
-    render(<WaitingOffers offers={offers} base={null} myRosterId={1} now={Date.parse("2026-11-30T12:00:00Z")} onAnswer={answer} onOpen={open} onLogNew={logNew} />);
-    expect(screen.getByText("Offers you got: 1 waiting on you")).toBeTruthy();
+    render(<WaitingOffers offers={offers} base={null} baseLeagueId="L1" leagueName={() => "Home"} myRosterId={1} now={Date.parse("2026-11-30T12:00:00Z")} onAnswer={answer} onOpen={open} onLogNew={logNew} />);
+    expect(screen.getByText("Waiting on you")).toBeTruthy();
     expect(screen.getByText(/Wes Wideout \+ 2027 Rd 2/)).toBeTruthy();
-    expect(screen.getByText(/received 2 days ago/)).toBeTruthy();
+    expect(screen.getByText(/sent 2 days ago/)).toBeTruthy();
     expect(screen.getByText(/Reading the league for the verdict/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "I declined" }));
     expect(answer).toHaveBeenCalledWith("t1", "DECLINED");
@@ -96,10 +114,16 @@ describe("offers waiting on the user (the Finder's strip)", () => {
     expect(logNew).toHaveBeenCalledTimes(1);
   });
 
+  it("an offer in another league opens there for its verdict", () => {
+    render(<WaitingOffers offers={[attempt({ id: "t2", initiated_by: "THEM", league_id: "L2" })]} base={null} baseLeagueId="L1" leagueName={(id) => (id === "L2" ? "Away" : "Home")} myRosterId={1} now={Date.now()} onAnswer={vi.fn()} onOpen={vi.fn()} onLogNew={vi.fn()} />);
+    expect(screen.getByText(/Busy Bob · Away/)).toBeTruthy();
+    expect(screen.getByText(/worked out in its own league/)).toBeTruthy();
+  });
+
   it("says so when none is logged", () => {
-    render(<WaitingOffers offers={[]} base={null} myRosterId={1} now={Date.now()} onAnswer={vi.fn()} onOpen={vi.fn()} onLogNew={vi.fn()} />);
-    expect(screen.getByText("Offers you got")).toBeTruthy();
-    expect(screen.getByText(/None logged/)).toBeTruthy();
+    render(<WaitingOffers offers={[]} base={null} baseLeagueId="L1" leagueName={() => "Home"} myRosterId={1} now={Date.now()} onAnswer={vi.fn()} onOpen={vi.fn()} onLogNew={vi.fn()} />);
+    expect(screen.getByText("Waiting on you")).toBeTruthy();
+    expect(screen.getByText(/No offer sent to you is waiting/)).toBeTruthy();
   });
 });
 

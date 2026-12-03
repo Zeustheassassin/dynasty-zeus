@@ -1,10 +1,7 @@
 "use client";
 import Tabs from "./ui/Tabs";
 import React, { useState } from "react";
-import { useLeague } from "../lib/LeagueContext";
-import { useValues } from "../lib/ValuesContext";
 import { isDraftBoardDormant } from "../lib/helpers";
-import PickValuesTab from "./draft/PickValuesTab";
 import type {
   SleeperLeague, SleeperUser, SleeperDraft, SleeperDraftPick, SleeperNFLState,
   AugmentedPick, RookieBoardPlayer, PredictedPick, DraftPoolRanks, LeagueOverviewEntry,
@@ -49,7 +46,8 @@ function HistoricalSection() {
 // HISTORICAL_BOARDS + HISTORICAL_LEAGUE_DRAFTS were merged into one "HISTORICAL"
 // section with an in-page type toggle (Phase B4/R4) — HISTORY (this league's own
 // past drafts, DraftHistory.tsx) is a separate, unrelated tab and is untouched.
-type DraftSection = "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS";
+// Pick Values moved to the Trade screen in the site revamp's R9 (2026-12-03).
+type DraftSection = "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "HISTORICAL" | "FORMATS";
 
 interface DraftHubProps {
   draftHubSection: DraftSection;
@@ -114,19 +112,14 @@ function DraftHub({
   nflState, onOpenScouting,
   leagueOverviewData, draftBoardProspects, onOpenLiveDraft,
 }: DraftHubProps) {
-  const { rosters } = useLeague();
-  const { pickFcValues, marketPickFcValues, pickValueOverrides, savePickValueOverrides } = useValues();
   const [rookieSearch, setRookieSearch] = useState("");
   // The Rookie Big Board's league picker (null = OVR), kept while the Draft Hub is open.
   const [boardLeagueId, setBoardLeagueId] = useState<string | null>(null);
-
-  const myRosterId = rosters.find((r) => r.owner_id === user?.user_id)?.roster_id;
 
   const TABS: { key: DraftSection; label: string }[] = [
     { key: "BOARD",       label: "Live Draft Board" },
     { key: "ALL_DRAFTS",  label: "All My Drafts" },
     { key: "BIG_BOARD",   label: "Rookie Big Board" },
-    { key: "PICK_VALUES", label: "Pick Values" },
     { key: "HISTORY",     label: "Draft History" },
     { key: "HISTORICAL",  label: "Historical Boards & Drafts" },
     { key: "FORMATS",     label: "League Formats" },
@@ -200,20 +193,6 @@ function DraftHub({
           leagues={leagues}
           leagueViewId={boardLeagueId}
           setLeagueViewId={setBoardLeagueId}
-        />
-      )}
-
-      {/* ══════════════════════════════════════════════════════
-          PICK VALUES
-         ══════════════════════════════════════════════════════ */}
-      {draftHubSection === "PICK_VALUES" && (
-        <PickValuesTab
-          marketPickFcValues={marketPickFcValues}
-          pickFcValues={pickFcValues}
-          pickValueOverrides={pickValueOverrides}
-          savePickValueOverrides={savePickValueOverrides}
-          allPicks={allPicks}
-          myRosterId={myRosterId}
         />
       )}
 

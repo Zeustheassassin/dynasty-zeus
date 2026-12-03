@@ -6,16 +6,22 @@
 // most, a verdict that is the Finder's own read of the offer (would it make
 // the board, and if not, why not; for an offer the user got: accept, counter
 // or decline), offers close to it that pass, a fair and a strong offer for one
-// player of his, and who pays most for one piece of the user's. The old
-// verdict (plain sums, star discount, drop cost, a 100-point "even" band) and
-// the equalizer are gone.
+// player of his, and who pays most for one piece of the user's.
+//
+// Site revamp R9 (2026-12-03, built to the R0 Trade board): it sits beside the
+// Finder on one screen, so it is one narrow column: the league and the owner,
+// "You give" and "You get" as boxes with a search and the picks as chips to
+// tap (the user's T-5: "the slow part is finding the specific pick"), then
+// the call. The two charts (give / get bars and the margin gauge) are gone
+// (V-14: "the charts have been a large fail"); the numbers are in the call.
 // ============================================================
-import React, { useCallback, useMemo } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { getStoredPickValue } from "../../lib/helpers";
 import type {
-  TradeAttempt, SleeperPlayer, AugmentedPick, SleeperUser, FcTrendEntry, LeagueExpiringBlocks, LeagueMgmtRow,
+  TradeAttempt, TradeAttemptAsset, TradeAttemptPick, SleeperPlayer, AugmentedPick, SleeperUser, FcTrendEntry, LeagueExpiringBlocks,
+  LeagueMgmtRow, LeagueSimulation, SleeperLeague,
 } from "../../lib/types";
-import { useBoardBase } from "../../hooks/useBoardBase";
+import { useBoardBase, type BoardBaseArgs } from "../../hooks/useBoardBase";
 import TradeRead from "./TradeRead";
 import AcceptanceCard from "./AcceptanceCard";
 import type { UseAcceptance } from "../../hooks/useAcceptance";
@@ -23,23 +29,29 @@ import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { useValues } from "../../lib/ValuesContext";
 import { appPicks } from "../../lib/helpers/direction/appDirections";
+import { getSleeperLeagueOrder } from "../../lib/helpers/leagueOrder";
 import { pickKeyOf, type EngineAsset, type TradeInput } from "../../lib/helpers/valueEngine/engine";
 import { checkOffer, type OfferFrom } from "../../lib/helpers/generator/offerCheck";
 import { receivedVerdict } from "../../lib/helpers/generator/offerLoop";
-import type { AskedTaps } from "./AskedTap";
+import { AskedTap, type AskedTaps } from "./AskedTap";
 import type { PlayerStances } from "../../lib/helpers/generator/stances";
-import CalculatorResult, { type CalcTotals } from "./CalculatorResult";
-import OfferVerdict from "./OfferVerdict";
+import OfferVerdict, { OfferFromToggle } from "./OfferVerdict";
 import NearbyOffers from "./NearbyOffers";
 import TargetSearch, { type CalcTarget } from "./TargetSearch";
-import { engineAssetNames } from "./shared";
+import { buildTradeFingerprint, engineAssetNames } from "./shared";
 import { Card } from "../ui/Card";
+import { ContractChips, TradeContractNote } from "../contracts/ContractSituation";
 
 const calcPickKey = (p: AugmentedPick) => `${p.season}-${p.round}-${p.roster_id}`;
 const NO_ATTEMPTS: TradeAttempt[] = [];
 const NO_DISCARDS: LeagueExpiringBlocks = {};
 const NO_STANCES: PlayerStances = {};
 const NO_OWNER: UseAcceptance["owner"] = () => ({ deals: 0, capableQbs: null, dealsKnown: false, wants: null });
+const SKILL = ["QB", "RB", "WR", "TE"];
+/** Searching every player (to log an old offer with someone who has since moved) needs this many letters. */
+const ALL_PLAYER_SEARCH_MIN = 2;
+const ORDINAL = ["", "1st", "2nd", "3rd", "4th", "5th", "6th", "7th"];
+const num = (x: number) => Math.round(x).toLocaleString("en-US");
 
 interface TradeCalculatorProps {
   calcOpponentRosterId: number | null;
@@ -82,11 +94,108 @@ interface TradeCalculatorProps {
   setCalcFrom: (from: OfferFrom) => void;
   /** The Management Hub's row for the league (dues for traded picks). Undefined: not read. */
   mgmt?: LeagueMgmtRow | null;
-  /** His counter being entered (opened from Attempted Trades), and how the note is cleared. */
+  /** His counter being entered (opened from History), and how the note is cleared. */
   counterNote?: string | null;
   onClearCounterNote?: () => void;
   /** "He asked about him" taps on the user's pieces. */
   asks?: AskedTaps;
+  /** The league picker (R9): every league, and how another becomes the selected one. Absent: no picker. */
+  leagues?: readonly SleeperLeague[];
+  onSwitchLeague?: (leagueId: string) => void;
+  /** Every roster's Roster Crunch with its weight for the week (rosterCuts.ts leagueCrunch). */
+  crunch?: BoardBaseArgs["crunch"];
+}
+
+/** One piece on a side of the trade. */
+interface Chosen { key: string; name: string; sub: string; value: number; playerId?: string; extra?: React.ReactNode; onRemove: () => void; onOpen?: () => void }
+/** One row of a side's search. */
+interface Option { key: string; name: string; sub: string; value: number; onAdd: () => void }
+/** A pick to tap. */
+interface Chip { key: string; label: string; value: number; onAdd: () => void }
+
+/** One side of the trade: what is on it, a search to add to it, and its picks as chips. */
+function SideBox({
+  label, chosen, search, setSearch, options, placeholder, chips, chipsLabel, empty,
+}: {
+  label: string; chosen: readonly Chosen[]; search: string; setSearch: (s: string) => void;
+  options: readonly Option[]; placeholder: string; chips: readonly Chip[]; chipsLabel: string; empty?: string | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const list = open || search.trim() ? options : [];
+  return (
+    <div className="mt-4">
+      <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-ink-3">{label}</div>
+      <div className="mt-2 space-y-2 rounded-xl border border-line p-3">
+        {chosen.map((c) => (
+          <div key={c.key} className="flex min-h-[48px] items-center gap-2 rounded-[10px] bg-raised px-3 py-1.5">
+            <span className="min-w-0 flex-1">
+              <span className="flex min-w-0 items-center gap-1.5">
+                {c.onOpen
+                  ? <button type="button" onClick={c.onOpen} className="truncate text-left text-sm font-semibold text-ink hover:underline">{c.name}</button>
+                  : <span className="truncate text-sm font-semibold text-ink">{c.name}</span>}
+                {c.playerId && <span className="hidden items-center gap-1 sm:inline-flex"><ContractChips sleeperId={c.playerId} compact /></span>}
+              </span>
+              <span className="block truncate text-[12px] text-ink-3">{c.sub}</span>
+            </span>
+            {c.extra}
+            <span className="shrink-0 tabular-nums text-sm text-ink-2">{c.value > 0 ? num(c.value) : "—"}</span>
+            <button type="button" onClick={c.onRemove} aria-label={`Remove ${c.name}`} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-ink-3 transition hover:bg-selected hover:text-ink">×</button>
+          </div>
+        ))}
+        <label className="flex h-[38px] items-center gap-2 rounded-[9px] border border-dashed border-line-strong px-3 text-sm text-ink-3">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onFocus={() => setOpen(true)}
+            onBlur={() => setOpen(false)}
+            placeholder={placeholder}
+            aria-label={placeholder}
+            className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-3"
+          />
+        </label>
+        {list.length > 0 && (
+          <ul className="max-h-60 space-y-1 overflow-y-auto pr-1">
+            {list.map((o) => (
+              <li key={o.key}>
+                <button
+                  type="button"
+                  // Before the search box loses focus, so the list is still there when the click lands.
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={o.onAdd}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-raised"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm text-ink">{o.name}</span>
+                    {o.sub && <span className="block truncate text-[12px] text-ink-3">{o.sub}</span>}
+                  </span>
+                  <span className="shrink-0 tabular-nums text-[12px] text-ink-2">{o.value > 0 ? num(o.value) : "—"}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {(open || search.trim()) && list.length === 0 && empty && <p className="px-1 text-[12px] text-ink-3">{empty}</p>}
+        {chips.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <span className="mr-1 text-[12px] text-ink-3">{chipsLabel}</span>
+            {chips.map((c) => (
+              <button
+                key={c.key}
+                type="button"
+                onClick={c.onAdd}
+                title={`Add ${c.label} (${num(c.value)})`}
+                className="inline-flex h-7 items-center rounded-full border border-line-strong px-2.5 text-[12px] font-medium text-ink-2 transition hover:border-ink-3 hover:text-ink"
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function TradeCalculator({
@@ -100,50 +209,27 @@ function TradeCalculator({
   openPlayer,
   ignoredOwnerIds, toggleIgnoredOwner, fcTrendData, readAcceptance,
   attempts, discardedTrades, playerStances, ownerFacts, calcFrom, setCalcFrom,
-  mgmt, counterNote, onClearCounterNote, asks,
+  mgmt, counterNote, onClearCounterNote, asks, leagues, onSwitchLeague, crunch,
 }: TradeCalculatorProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
-  const { leagueAdjustedFcValues: calcFcValues, pickFcValues, selectedLeagueDynamicPickValues } = useValues();
+  const { leagueAdjustedFcValues: calcFcValues, pickFcValues, selectedLeagueDynamicPickValues, previewTradeSimulation } = useValues();
   // The Finder's engine and generator input: one read of a trade on every screen.
   const { engine: valueEngine, input: boardBase, partners: boardPartners, leagueId } = useBoardBase({
     allPicks, fcTrendData, attempts: attempts ?? NO_ATTEMPTS, discardedTrades: discardedTrades ?? NO_DISCARDS,
-    playerStances: playerStances ?? NO_STANCES, ownerFacts: ownerFacts ?? NO_OWNER, ignoredOwnerIds, mgmt,
+    playerStances: playerStances ?? NO_STANCES, ownerFacts: ownerFacts ?? NO_OWNER, ignoredOwnerIds, mgmt, crunch,
   });
   const pickByKey = useMemo(() => new Map(allPicks.map((p) => [calcPickKey(p), p])), [allPicks]);
+  const pickKey = calcPickKey;
 
   const rosterToUser: Record<number, string> = {};
   rosters.forEach((r) => { rosterToUser[r.roster_id] = r.owner_id; });
-
   const myRoster = rosters.find((r) => r.owner_id === user?.user_id);
-  const opponentRoster = calcOpponentRosterId != null
-    ? rosters.find((r) => r.roster_id === calcOpponentRosterId)
-    : null;
+  const opponentRoster = calcOpponentRosterId != null ? rosters.find((r) => r.roster_id === calcOpponentRosterId) ?? null : null;
+  const oppName = (opponentRoster && users[opponentRoster.owner_id]) || "them";
 
-  const calcVal = (id: string) =>
-    (calcFcValues as Record<string, number>)[id] ?? players[id]?.value ?? 0;
-
-  const myAvailPlayers = (myRoster?.players || [] as string[])
-    .map((id: string) => players[id])
-    .filter((p): p is SleeperPlayer => !!p && ["QB","RB","WR","TE"].includes(p.position))
-    .sort((a, b) => calcVal(b.player_id) - calcVal(a.player_id))
-    .filter((p) => !calcGive.includes(p.player_id));
-
-  const theirAvailPlayers = (opponentRoster?.players || [] as string[])
-    .map((id: string) => players[id])
-    .filter((p): p is SleeperPlayer => !!p && ["QB","RB","WR","TE"].includes(p.position))
-    .sort((a, b) => calcVal(b.player_id) - calcVal(a.player_id))
-    .filter((p) => !calcReceive.includes(p.player_id));
-
-  const pickKey = calcPickKey;
-  const myAvailPicks = allPicks.filter(
-    (p) => p.owner_id === myRoster?.roster_id && !calcGivePicks.includes(pickKey(p))
-  );
-  const theirAvailPicks = allPicks.filter(
-    (p) => p.owner_id === opponentRoster?.roster_id && !calcReceivePicks.includes(pickKey(p))
-  );
+  const calcVal = (id: string) => (calcFcValues as Record<string, number>)[id] ?? players[id]?.value ?? 0;
   const pickInsight = (pick: AugmentedPick) => selectedLeagueDynamicPickValues[pickKey(pick)];
-
   // The engine's price once the league is read (the league's own curve at the pick's projected slot, what the verdict
   // and the saved prediction use); the round's stored value until then.
   const getPickValue = (key: string) => {
@@ -152,25 +238,20 @@ function TradeCalculator({
     if (valueEngine) return Math.round(valueEngine.pick(appPicks([pick])[0]).market);
     return pickInsight(pick)?.expectedValue ?? getStoredPickValue(pickFcValues, pick);
   };
+  const nameOfRoster = (rosterId: number) => users[rosterToUser[rosterId]] || `Team ${rosterId}`;
+  /** A pick in full: "2027 1.09", "2028 Rd 1 · Predicted Slot 4 (via Sam)". */
   const pickLabel = (p: AugmentedPick) => {
-    const origOwnerUserId = rosterToUser[p.roster_id];
-    const origName = users[origOwnerUserId] || `Team ${p.roster_id}`;
-    const via = p.roster_id !== p.owner_id ? ` (via ${origName})` : "";
-    const slotLabel = p.slot && p.slot.includes(".")
-      ? `${p.season} ${p.slot}`
-      : `${p.season} Rd ${p.round}`;
-    if (p.slot && p.slot.includes(".")) return `${slotLabel}${via}`;
+    const via = p.roster_id !== p.owner_id ? ` (via ${nameOfRoster(p.roster_id)})` : "";
+    if (p.slot && p.slot.includes(".")) return `${p.season} ${p.slot}${via}`;
     const dynamic = pickInsight(p);
-    const suffix = dynamic ? ` · Predicted Slot ${dynamic.expectedSlot}` : "";
-    return `${slotLabel}${suffix}${via}`;
+    return `${p.season} Rd ${p.round}${dynamic ? ` · Predicted Slot ${dynamic.expectedSlot}` : ""}${via}`;
   };
-
-  const plainGive =
-    calcGive.reduce((s: number, id: string) => s + calcVal(id), 0) +
-    calcGivePicks.reduce((s: number, k: string) => s + getPickValue(k), 0);
-  const plainReceive =
-    calcReceive.reduce((s: number, id: string) => s + calcVal(id), 0) +
-    calcReceivePicks.reduce((s: number, k: string) => s + getPickValue(k), 0);
+  /** A pick as a chip: "2027 1.09", "2028 1st", "2028 2nd · Sam's". */
+  const pickChip = (p: AugmentedPick) => {
+    const base = p.slot && p.slot.includes(".") ? `${p.season} ${p.slot}` : `${p.season} ${ORDINAL[Number(p.round)] ?? `Rd ${p.round}`}`;
+    return p.roster_id !== p.owner_id ? `${base} · ${nameOfRoster(p.roster_id)}’s` : base;
+  };
+  const playerSub = (p: SleeperPlayer | undefined) => (p ? [p.position, p.team, p.age ? String(p.age) : null].filter(Boolean).join(" · ") : "");
 
   // The trade as the engine reads it (a = the user).
   const myRosterId = myRoster ? Number(myRoster.roster_id) : null;
@@ -187,16 +268,14 @@ function TradeCalculator({
     ? `${trade.b.rosterId}|${[...calcGive, ...calcGivePicks].sort().join(",")}|${[...calcReceive, ...calcReceivePicks].sort().join(",")}`
     : "";
   const check = useMemo(() => (boardBase && trade ? checkOffer(boardBase, trade, calcFrom) : null), [boardBase, trade, calcFrom]);
-  const market = check?.offer.read.a.market;
-  const totals: CalcTotals = market
-    ? { give: market.gives, receive: market.gets, sumGive: market.sumGives, sumReceive: market.sumGets, weighted: true }
-    : { give: plainGive, receive: plainReceive, sumGive: plainGive, sumReceive: plainReceive, weighted: false };
 
   const ownerName = useCallback((rosterId: number): string => {
     const roster = rosters.find((r) => Number(r.roster_id) === Number(rosterId));
     return (roster && users[roster.owner_id]) || `Team ${rosterId}`;
   }, [rosters, users]);
   const names = useCallback((assets: readonly EngineAsset[], holder: number) => engineAssetNames(assets, holder, ownerName), [ownerName]);
+
+  const clearTrade = () => { setCalcGive([]); setCalcReceive([]); setCalcGivePicks([]); setCalcReceivePicks([]); onClearCounterNote?.(); };
 
   /** An offer from a search, into the Calculator: it is now an offer the user is making. */
   const loadTrade = (t: TradeInput) => {
@@ -208,7 +287,7 @@ function TradeCalculator({
     setCalcSearchA("");
     setCalcSearchB("");
     setCalcFrom("me");
-    if (typeof document !== "undefined") document.getElementById("calc-summary")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (typeof document !== "undefined") document.getElementById("calculator")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   // Target mode: one player of his and nothing of the user's; who pays most: one piece of the user's and nothing of his.
@@ -228,336 +307,277 @@ function TradeCalculator({
     return null;
   })();
 
-  const filterPlayers = (list: SleeperPlayer[], search: string) =>
-    search.trim().length >= 1
-      ? list.filter((p) => p.full_name?.toLowerCase().includes(search.toLowerCase()))
-      : list;
+  // ── Each side's search ──
+  const matches = (name: string | undefined, q: string) => !q || !!name?.toLowerCase().includes(q);
+  const rosterOptions = (ids: readonly string[], taken: readonly string[], q: string, add: (id: string) => void): Option[] => ids
+    .map((id) => players[id])
+    .filter((p): p is SleeperPlayer => !!p && SKILL.includes(p.position) && !taken.includes(p.player_id) && matches(p.full_name, q))
+    .map((p) => ({ key: p.player_id, name: p.full_name, sub: playerSub(p), value: calcVal(p.player_id), onAdd: () => add(p.player_id) }));
+  const everyoneOptions = (taken: readonly string[], q: string, add: (id: string) => void): Option[] => {
+    if (q.length < ALL_PLAYER_SEARCH_MIN) return [];
+    return Object.values(players)
+      .filter((p): p is SleeperPlayer => !!p && SKILL.includes(p.position) && !taken.includes(p.player_id) && matches(p.full_name, q))
+      .sort((a, b) => calcVal(b.player_id) - calcVal(a.player_id))
+      .slice(0, 25)
+      .map((p) => ({ key: p.player_id, name: p.full_name, sub: playerSub(p), value: calcVal(p.player_id), onAdd: () => add(p.player_id) }));
+  };
+  const pickOptions = (list: readonly AugmentedPick[], q: string, add: (key: string) => void): Option[] => (q ? list : [])
+    .filter((p) => pickLabel(p).toLowerCase().includes(q) || String(p.season).includes(q))
+    .map((p) => ({ key: `pick:${pickKey(p)}`, name: pickLabel(p), sub: "Pick", value: getPickValue(pickKey(p)), onAdd: () => add(pickKey(p)) }));
+  const byValue = (a: Option, b: Option) => b.value - a.value;
 
-  const filterPicks = (list: AugmentedPick[], search: string) => {
-    const q = search.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter((p) =>
-      pickLabel(p).toLowerCase().includes(q) || String(p.season).includes(q)
+  const qA = calcSearchA.trim().toLowerCase(), qB = calcSearchB.trim().toLowerCase();
+  const myPicksLeft = allPicks.filter((p) => p.owner_id === myRoster?.roster_id && !calcGivePicks.includes(pickKey(p)));
+  const theirPicksLeft = opponentRoster ? allPicks.filter((p) => p.owner_id === opponentRoster.roster_id && !calcReceivePicks.includes(pickKey(p))) : [];
+  const addGive = (id: string) => { setCalcGive((prev) => [...prev, id]); setCalcSearchA(""); };
+  const addGivePick = (key: string) => { setCalcGivePicks((prev) => [...prev, key]); setCalcSearchA(""); };
+  const addGet = (id: string) => { setCalcReceive((prev) => [...prev, id]); setCalcSearchB(""); };
+  const addGetPick = (key: string) => { setCalcReceivePicks((prev) => [...prev, key]); setCalcSearchB(""); };
+
+  const giveOptions = [
+    ...(calcShowAllPlayers ? everyoneOptions(calcGive, qA, addGive) : rosterOptions(myRoster?.players ?? [], calcGive, qA, addGive)),
+    ...pickOptions(myPicksLeft, qA, addGivePick),
+  ].sort(byValue);
+  // With no owner chosen, his side's search runs over every other roster and picks the owner too.
+  const getOptions: Option[] = !opponentRoster
+    ? (qB ? rosters.filter((r) => r.owner_id !== user?.user_id).flatMap((r) => rosterOptions(r.players ?? [], calcReceive, qB, (id) => {
+        setCalcOpponentRosterId(r.roster_id);
+        addGet(id);
+      }).map((o) => ({ ...o, sub: `${o.sub} · ${users[r.owner_id] || `Team ${r.roster_id}`}` }))) : []).sort(byValue)
+    : [
+      ...(calcShowAllPlayers ? everyoneOptions(calcReceive, qB, addGet) : rosterOptions(opponentRoster.players ?? [], calcReceive, qB, addGet)),
+      ...pickOptions(theirPicksLeft, qB, addGetPick),
+    ].sort(byValue);
+
+  const chipsOf = (list: readonly AugmentedPick[], add: (key: string) => void): Chip[] => list
+    .slice()
+    .sort((a, b) => Number(a.season) - Number(b.season) || Number(a.round) - Number(b.round) || getPickValue(pickKey(b)) - getPickValue(pickKey(a)))
+    .map((p) => ({ key: pickKey(p), label: pickChip(p), value: getPickValue(pickKey(p)), onAdd: () => add(pickKey(p)) }));
+
+  /** The "He asked?" tap on a piece of the user's, once an owner is chosen. */
+  const askedTap = (ref: string, name: string) => (opponentRoster && asks
+    ? <AskedTap asked={asks.asked(Number(opponentRoster.roster_id), ref)} onToggle={() => asks.toggle(Number(opponentRoster.roster_id), ref)} name={name} oppName={oppName} />
+    : null);
+  const giveChosen: Chosen[] = [
+    ...calcGive.map((id) => ({ key: id, name: players[id]?.full_name ?? id, sub: playerSub(players[id]), value: calcVal(id), playerId: id, onOpen: () => openPlayer(id), extra: askedTap(id, players[id]?.full_name ?? id), onRemove: () => setCalcGive((prev) => prev.filter((x) => x !== id)) })),
+    ...calcGivePicks.map((k) => { const p = pickByKey.get(k); const label = p ? pickLabel(p) : k; return { key: k, name: label, sub: "Your pick", value: getPickValue(k), extra: askedTap(label, label), onRemove: () => setCalcGivePicks((prev) => prev.filter((x) => x !== k)) }; }),
+  ];
+  const getChosen: Chosen[] = [
+    ...calcReceive.map((id) => ({ key: id, name: players[id]?.full_name ?? id, sub: playerSub(players[id]), value: calcVal(id), playerId: id, onOpen: () => openPlayer(id), onRemove: () => setCalcReceive((prev) => prev.filter((x) => x !== id)) })),
+    ...calcReceivePicks.map((k) => { const p = pickByKey.get(k); return { key: k, name: p ? pickLabel(p) : k, sub: `${oppName}’s pick`, value: getPickValue(k), onRemove: () => setCalcReceivePicks((prev) => prev.filter((x) => x !== k)) }; }),
+  ];
+
+  // ── Logging the trade on screen ──
+  const complete = calcOpponentRosterId != null && giveChosen.length > 0 && getChosen.length > 0 && !!selectedLeague;
+  const fingerprint = complete ? buildTradeFingerprint(selectedLeague!.league_id, calcOpponentRosterId!, [...calcGive, ...calcGivePicks], [...calcReceive, ...calcReceivePicks]) : "";
+  const payload = (direction: "ME" | "THEM"): Omit<TradeAttempt, "id" | "user_id" | "attempted_at" | "resolved_at"> => ({
+    league_id: selectedLeague!.league_id,
+    partner_roster_id: calcOpponentRosterId!,
+    partner_name: nameOfRoster(calcOpponentRosterId!),
+    give_players: calcGive.map((id) => ({ player_id: id, name: players[id]?.full_name || id, position: players[id]?.position || "", value: calcVal(id) } as TradeAttemptAsset)),
+    give_picks: calcGivePicks.map((k) => { const p = pickByKey.get(k); return { key: k, label: p ? pickLabel(p) : k, value: getPickValue(k) } as TradeAttemptPick; }),
+    receive_players: calcReceive.map((id) => ({ player_id: id, name: players[id]?.full_name || id, position: players[id]?.position || "", value: calcVal(id) } as TradeAttemptAsset)),
+    receive_picks: calcReceivePicks.map((k) => { const p = pickByKey.get(k); return { key: k, label: p ? pickLabel(p) : k, value: getPickValue(k) } as TradeAttemptPick; }),
+    source: "CALCULATOR",
+    initiated_by: direction,
+    status: "PENDING",
+    counter_details: null,
+    // An offer the user got keeps what the checker said of it (one he sends gets its chance of a yes from the Trade
+    // screen's wrapper).
+    ...(direction === "THEM" ? { prediction: receivedVerdict(boardBase && trade ? checkOffer(boardBase, trade, "them") : null) } : {}),
+  });
+  const [saving, setSaving] = useState<"ME" | "THEM" | null>(null);
+  const log = async (direction: "ME" | "THEM") => {
+    setSaving(direction);
+    try {
+      await onMarkAttempted(payload(direction));
+      onSessionMark(fingerprint);
+      onClearCounterNote?.();
+    } finally { setSaving(null); }
+  };
+
+  // ── The Simulator preview (players only: picks don't change this season) ──
+  const hasPlayerMovement = calcGive.length > 0 || calcReceive.length > 0;
+  const simSignature = `${calcOpponentRosterId ?? ""}|${[...calcGive].sort().join(",")}|${[...calcReceive].sort().join(",")}`;
+  const [sim, setSim] = useState<{ before: LeagueSimulation; after: LeagueSimulation; signature: string } | null>(null);
+  const runSim = () => {
+    if (!myRoster || calcOpponentRosterId == null) return;
+    // Both runs back to back off the same inputs, so the change is only the trade.
+    const before = previewTradeSimulation(myRoster.roster_id, calcOpponentRosterId, [], []);
+    const after = previewTradeSimulation(myRoster.roster_id, calcOpponentRosterId, calcGive, calcReceive);
+    setSim(before && after ? { before, after, signature: simSignature } : null);
+  };
+  const simLine = (label: string, before?: number, after?: number, suffix = "%") => {
+    if (before == null || after == null) return null;
+    const delta = Math.round((after - before) * 10) / 10;
+    return (
+      <div className="flex justify-between gap-3 border-t border-line py-2 text-[13px]">
+        <span className="text-ink-3">{label}</span>
+        <span className="tabular-nums text-ink">
+          {before}{suffix} → {after}{suffix}{" "}
+          <span className={delta > 0 ? "text-good" : delta < 0 ? "text-bad" : "text-ink-3"}>({delta > 0 ? "+" : ""}{delta})</span>
+        </span>
+      </div>
     );
   };
 
-  // Historical-logging escape hatch: a player who's since moved teams (or been
-  // dropped) no longer shows up on either roster, so the normal roster-scoped
-  // pickers can't find them. When calcShowAllPlayers is on, search the entire
-  // Sleeper player database instead — gated behind a minimum query length so
-  // we never map/sort/render the ~thousands of skill-position entries at once.
-  const ALL_PLAYER_SEARCH_MIN = 2;
-  const searchAllPlayers = (search: string, excludeIds: string[]): SleeperPlayer[] => {
-    const q = search.trim().toLowerCase();
-    if (q.length < ALL_PLAYER_SEARCH_MIN) return [];
-    const excluded = new Set(excludeIds);
-    return Object.values(players)
-      .filter((p): p is SleeperPlayer =>
-        !!p &&
-        ["QB", "RB", "WR", "TE"].includes(p.position) &&
-        !excluded.has(p.player_id) &&
-        !!p.full_name?.toLowerCase().includes(q)
-      )
-      .sort((a, b) => calcVal(b.player_id) - calcVal(a.player_id))
-      .slice(0, 25);
-  };
-
-  const assetRow = (label: string, value: number, onAdd: () => void, playerId?: string, idx = 0) => (
-    <div
-      key={`${playerId ?? label}-${idx}`}
-      className="w-full flex items-center justify-between px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded-lg transition"
-    >
-      <button onClick={onAdd} className="flex-1 text-sm truncate text-left">{label}</button>
-      <div className="flex items-center gap-2 shrink-0 ml-2">
-        <span className="text-xs text-blue-300 font-mono">{value > 0 ? value.toLocaleString() : "—"}</span>
-        {playerId && (
-          <button
-            onClick={(e) => { e.stopPropagation(); openPlayer(playerId); }}
-            className="text-slate-600 hover:text-blue-400 text-xs transition"
-            title="View profile"
-          >ⓘ</button>
-        )}
-      </div>
-    </div>
-  );
+  const orderedLeagues = useMemo(() => {
+    if (!leagues) return [];
+    const order = getSleeperLeagueOrder(leagues as SleeperLeague[]);
+    return [...leagues].sort((a, b) => (order.get(String(a.league_id)) ?? 0) - (order.get(String(b.league_id)) ?? 0));
+  }, [leagues]);
 
   if (!selectedLeague) {
-    return <p className="text-slate-400 text-sm">Select a league from the dropdown above to use the Trade Calculator.</p>;
+    return (
+      <Card padding="lg">
+        <h2 className="text-base font-semibold text-ink">Calculator</h2>
+        {orderedLeagues.length > 0 && onSwitchLeague ? (
+          <select
+            value=""
+            onChange={(e) => { if (e.target.value) onSwitchLeague(e.target.value); }}
+            aria-label="League"
+            className="mt-3 h-[34px] w-full rounded-[9px] border border-line-strong bg-card px-2 text-[13px] font-semibold text-ink"
+          >
+            <option value="">Pick a league…</option>
+            {orderedLeagues.map((l) => <option key={l.league_id} value={l.league_id}>{l.name}</option>)}
+          </select>
+        ) : <p className="mt-2 text-sm text-ink-3">Pick a league to use the Calculator.</p>}
+      </Card>
+    );
   }
 
+  const ignored = !!opponentRoster && ignoredOwnerIds.includes(opponentRoster.owner_id);
+  const hasPieces = giveChosen.length + getChosen.length > 0;
+
   return (
-    <div>
-      <p className="text-xs text-slate-500 mb-2">
-        Powered by FantasyCalc — values calibrated for <strong className="text-slate-300">{selectedLeague.name}</strong>.
-        {loadingCalcValues && <span className="ml-2 text-blue-400">Loading values…</span>}
-      </p>
+    <Card padding="lg" className="@container">
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 className="text-base font-semibold text-ink">Calculator</h2>
+        <span className="text-[12px] text-ink-3">Any offer, yours or theirs{loadingCalcValues ? " · loading values…" : ""}</span>
+      </div>
 
-      {/* Opponent picker */}
-      <div className="mb-6">
-        <label className="text-xs text-slate-400 mb-1 block">Trade with</label>
-        <div className="flex flex-col md:flex-row gap-3">
+      {/* The league and the owner */}
+      <div className="mt-3 flex flex-col gap-2 @sm:flex-row">
+        {orderedLeagues.length > 0 && onSwitchLeague && (
           <select
-            value={calcOpponentRosterId ?? ""}
-            onChange={(e) => {
-              setCalcOpponentRosterId(e.target.value ? Number(e.target.value) : null);
-              setCalcReceive([]);
-              setCalcReceivePicks([]);
-              setCalcSearchB("");
-            }}
-            className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-blue-500 w-full md:w-64"
+            value={selectedLeague.league_id}
+            onChange={(e) => { clearTrade(); setCalcOpponentRosterId(null); onSwitchLeague(e.target.value); }}
+            aria-label="League"
+            className="h-[34px] min-w-0 flex-1 rounded-[9px] border border-line-strong bg-card px-2 text-[13px] font-semibold text-ink"
           >
-            <option value="">Select opponent...</option>
-            {rosters
-              .filter((r) => r.owner_id !== user?.user_id)
-              .map((r) => {
-                const isIgnored = ignoredOwnerIds.includes(r.owner_id);
-                return (
-                  <option key={r.roster_id} value={r.roster_id}>
-                    {isIgnored ? "🚫 " : ""}{users[r.owner_id] || `Team ${r.roster_id}`}{isIgnored ? " (Ignored)" : ""}
-                  </option>
-                );
-              })}
+            {orderedLeagues.map((l) => <option key={l.league_id} value={l.league_id}>{l.name}</option>)}
           </select>
-
-          {opponentRoster && (
-            <>
-              <button
-                onClick={() => toggleIgnoredOwner(opponentRoster.owner_id)}
-                className={`rounded-xl px-3 py-2 text-sm font-medium border transition whitespace-nowrap ${
-                  ignoredOwnerIds.includes(opponentRoster.owner_id)
-                    ? "bg-slate-800 border-slate-700 text-slate-500 hover:border-slate-600 hover:text-slate-400"
-                    : "bg-slate-800 border-slate-700 text-slate-400 hover:border-slate-600 hover:text-slate-300"
-                }`}
-              >
-                {ignoredOwnerIds.includes(opponentRoster.owner_id) ? "Remove Ignore" : "Ignore Owner"}
-              </button>
-            </>
-          )}
-        </div>
-
-        {/* Ignored owner warning banner */}
-        {opponentRoster && ignoredOwnerIds.includes(opponentRoster.owner_id) && (
-          <div className="mt-3 flex items-start gap-2 rounded-lg border border-slate-700 bg-slate-800/50 px-3 py-2.5">
-            <span className="text-slate-500 text-sm leading-none mt-0.5">🚫</span>
-            <div>
-              <p className="text-sm font-medium text-slate-400">
-                {users[opponentRoster.owner_id] || "This owner"} is on your ignore list
-              </p>
-              <p className="text-xs text-slate-600 mt-0.5">
-                Excluded from Trade Finder and Recommendations. Click &quot;Remove Ignore&quot; above to re-enable.
-              </p>
-            </div>
-          </div>
         )}
-
-        <label className="mt-3 flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none w-fit">
-          <input
-            type="checkbox"
-            checked={calcShowAllPlayers}
-            onChange={(e) => setCalcShowAllPlayers(e.target.checked)}
-            className="rounded border-slate-700 bg-slate-800 text-blue-500 focus:ring-blue-500 focus:ring-offset-slate-900"
-          />
-          Search all players, not just current rosters
-          <span className="text-slate-600">— for logging an old offer involving someone who&apos;s since changed teams</span>
-        </label>
+        <select
+          value={calcOpponentRosterId ?? ""}
+          onChange={(e) => {
+            setCalcOpponentRosterId(e.target.value ? Number(e.target.value) : null);
+            setCalcReceive([]);
+            setCalcReceivePicks([]);
+            setCalcSearchB("");
+          }}
+          aria-label="Owner"
+          className="h-[34px] min-w-0 flex-1 rounded-[9px] border border-line-strong bg-card px-2 text-[13px] font-semibold text-ink"
+        >
+          <option value="">Pick an owner…</option>
+          {rosters
+            .filter((r) => r.owner_id !== user?.user_id)
+            .slice()
+            .sort((a, b) => (users[a.owner_id] || "").localeCompare(users[b.owner_id] || ""))
+            .map((r) => (
+              <option key={r.roster_id} value={r.roster_id}>
+                {users[r.owner_id] || `Team ${r.roster_id}`}{ignoredOwnerIds.includes(r.owner_id) ? " (ignored)" : ""}
+              </option>
+            ))}
+        </select>
       </div>
-
-      {/* Asset panels — stacked on phone, side-by-side from md up */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-        {/* Your assets */}
-        <Card>
-          <div className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-3">
-            Your Assets — {user?.user_id ? (users[user.user_id] || "You") : "You"}
-          </div>
-          <input
-            type="text"
-            value={calcSearchA}
-            onChange={(e) => setCalcSearchA(e.target.value)}
-            placeholder={calcShowAllPlayers ? "Search all players by name..." : "Filter players..."}
-            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs mb-3 focus:outline-none focus:border-blue-500"
-          />
-          <div className="space-y-1 max-h-56 overflow-y-auto pr-1">
-            {(() => {
-              if (calcShowAllPlayers) {
-                if (calcSearchA.trim().length < ALL_PLAYER_SEARCH_MIN) return (
-                  <p className="text-xs text-slate-600">Type at least 2 letters to search all players</p>
-                );
-                const playerResults = searchAllPlayers(calcSearchA, calcGive);
-                const pickResults = filterPicks(myAvailPicks, calcSearchA);
-                if (playerResults.length === 0 && pickResults.length === 0) return <p className="text-xs text-slate-600">No player or pick found — try a different name</p>;
-                const items = [
-                  ...playerResults.map((p) => ({
-                    label: `${p.full_name} (${p.position}${p.team ? ` · ${p.team}` : ""})`,
-                    value: calcVal(p.player_id),
-                    playerId: p.player_id as string | undefined,
-                    onAdd: () => setCalcGive((prev: string[]) => [...prev, p.player_id]),
-                  })),
-                  ...pickResults.map((p) => ({
-                    label: pickLabel(p),
-                    value: getPickValue(pickKey(p)),
-                    playerId: undefined as string | undefined,
-                    onAdd: () => setCalcGivePicks((prev: string[]) => [...prev, pickKey(p)]),
-                  })),
-                ].sort((a, b) => b.value - a.value);
-                return items.map((item, idx) => assetRow(item.label, item.value, item.onAdd, item.playerId, idx));
-              }
-              const items = [
-                ...filterPlayers(myAvailPlayers, calcSearchA).map((p) => ({
-                  label: `${p.full_name} (${p.position} · ${p.team})`,
-                  value: calcVal(p.player_id),
-                  playerId: p.player_id as string | undefined,
-                  onAdd: () => setCalcGive((prev: string[]) => [...prev, p.player_id]),
-                })),
-                ...filterPicks(myAvailPicks, calcSearchA).map((p) => ({
-                  label: pickLabel(p),
-                  value: getPickValue(pickKey(p)),
-                  playerId: undefined as string | undefined,
-                  onAdd: () => setCalcGivePicks((prev: string[]) => [...prev, pickKey(p)]),
-                })),
-              ].sort((a, b) => b.value - a.value);
-              if (items.length === 0) return <p className="text-xs text-slate-600">No assets available</p>;
-              return items.map((item, idx) => assetRow(item.label, item.value, item.onAdd, item.playerId, idx));
-            })()}
-          </div>
-        </Card>
-
-        {/* Their assets */}
-        <Card>
-          <div className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-3">
-            {opponentRoster
-              ? `${users[opponentRoster.owner_id] || "Opponent"}'s Assets`
-              : "Their Assets"}
-          </div>
-          <input
-            type="text"
-            value={calcSearchB}
-            onChange={(e) => setCalcSearchB(e.target.value)}
-            placeholder={
-              !opponentRoster ? "Search any player to find their team..."
-              : calcShowAllPlayers ? "Search all players by name..."
-              : "Filter players..."
-            }
-            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs mb-3 focus:outline-none focus:border-blue-500"
-          />
-          <div className="space-y-1 max-h-56 overflow-y-auto pr-1">
-            {!opponentRoster ? (() => {
-              const q = calcSearchB.trim().toLowerCase();
-              if (q.length < 1) return (
-                <p className="text-xs text-slate-600">Search a player name above or select an opponent from the dropdown</p>
-              );
-              const allRosterPlayers = rosters
-                .filter((r) => r.owner_id !== user?.user_id)
-                .flatMap((r) =>
-                  (r.players || []).map((id: string) => {
-                    const p = players[id];
-                    return p ? { ...p, _rosterId: r.roster_id } : null;
-                  })
-                )
-                .filter((p): p is SleeperPlayer & { _rosterId: number } =>
-                  !!p &&
-                  ["QB","RB","WR","TE"].includes(p.position) &&
-                  !!p.full_name?.toLowerCase().includes(q) &&
-                  !calcReceive.includes(p.player_id)
-                )
-                .sort((a, b) => calcVal(b.player_id) - calcVal(a.player_id));
-              if (allRosterPlayers.length === 0) return (
-                <p className="text-xs text-slate-600">No player found — try a different name (picks aren&apos;t searchable until an opponent is selected)</p>
-              );
-              return allRosterPlayers.map((p, idx) =>
-                assetRow(`${p.full_name} (${p.position} · ${p.team})`, calcVal(p.player_id), () => {
-                  setCalcOpponentRosterId(p._rosterId);
-                  setCalcReceive((prev) => [...prev, p.player_id]);
-                }, p.player_id, idx)
-              );
-            })() : calcShowAllPlayers ? (() => {
-                if (calcSearchB.trim().length < ALL_PLAYER_SEARCH_MIN) return (
-                  <p className="text-xs text-slate-600">Type at least 2 letters to search all players</p>
-                );
-                const playerResults = searchAllPlayers(calcSearchB, calcReceive);
-                const pickResults = filterPicks(theirAvailPicks, calcSearchB);
-                if (playerResults.length === 0 && pickResults.length === 0) return <p className="text-xs text-slate-600">No player or pick found — try a different name</p>;
-                const items = [
-                  ...playerResults.map((p) => ({
-                    label: `${p.full_name} (${p.position}${p.team ? ` · ${p.team}` : ""})`,
-                    value: calcVal(p.player_id),
-                    playerId: p.player_id as string | undefined,
-                    onAdd: () => setCalcReceive((prev: string[]) => [...prev, p.player_id]),
-                  })),
-                  ...pickResults.map((p) => ({
-                    label: pickLabel(p),
-                    value: getPickValue(pickKey(p)),
-                    playerId: undefined as string | undefined,
-                    onAdd: () => setCalcReceivePicks((prev: string[]) => [...prev, pickKey(p)]),
-                  })),
-                ].sort((a, b) => b.value - a.value);
-                return items.map((item, idx) => assetRow(item.label, item.value, item.onAdd, item.playerId, idx));
-              })() : (() => {
-                const items = [
-                  ...filterPlayers(theirAvailPlayers, calcSearchB).map((p) => ({
-                    label: `${p.full_name} (${p.position} · ${p.team})`,
-                    value: calcVal(p.player_id),
-                    playerId: p.player_id as string | undefined,
-                    onAdd: () => setCalcReceive((prev: string[]) => [...prev, p.player_id]),
-                  })),
-                  ...filterPicks(theirAvailPicks, calcSearchB).map((p) => ({
-                    label: pickLabel(p),
-                    value: getPickValue(pickKey(p)),
-                    playerId: undefined as string | undefined,
-                    onAdd: () => setCalcReceivePicks((prev: string[]) => [...prev, pickKey(p)]),
-                  })),
-                ].sort((a, b) => b.value - a.value);
-                if (items.length === 0) return <p className="text-xs text-slate-600">No assets available</p>;
-                return items.map((item, idx) => assetRow(item.label, item.value, item.onAdd, item.playerId, idx));
-              })()
-            }
-          </div>
-        </Card>
-      </div>
-
-      {target && myRosterId != null && (
-        <TargetSearch
-          base={boardBase}
-          partners={boardPartners}
-          target={target}
-          leagueId={leagueId}
-          ownerName={ownerName}
-          names={names}
-          myRosterId={myRosterId}
-          onLoad={loadTrade}
-        />
+      {opponentRoster && (
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-3">
+          {ignored && <span>{oppName} is on your ignore list: left out of the Finder.</span>}
+          <button type="button" onClick={() => toggleIgnoredOwner(opponentRoster.owner_id)} className="underline-offset-2 hover:text-ink hover:underline">
+            {ignored ? "Stop ignoring" : "Ignore this owner"}
+          </button>
+        </div>
       )}
 
-      <div id="calc-summary" className="scroll-mt-4" />
-      <CalculatorResult
-        calcGive={calcGive}
-        setCalcGive={setCalcGive}
-        calcReceive={calcReceive}
-        setCalcReceive={setCalcReceive}
-        calcGivePicks={calcGivePicks}
-        setCalcGivePicks={setCalcGivePicks}
-        calcReceivePicks={calcReceivePicks}
-        setCalcReceivePicks={setCalcReceivePicks}
-        allPicks={allPicks}
-        myRoster={myRoster}
-        calcOpponentRosterId={calcOpponentRosterId}
-        calcVal={calcVal}
-        getPickValue={getPickValue}
-        pickKey={pickKey}
-        pickLabel={pickLabel}
-        totals={totals}
-        calcFrom={calcFrom}
-        setCalcFrom={setCalcFrom}
-        verdict={
-          <OfferVerdict
-            check={check}
-            oppName={(opponentRoster && users[opponentRoster.owner_id]) || "Them"}
-            missing={!trade ? "incomplete" : !boardBase ? "waiting" : "unreadable"}
-            timing={boardBase?.at != null && trade && myRosterId != null
-              ? { at: boardBase.at, teams: rosters.length, nameOf: (asset, side) => names([asset], side === "give" ? myRosterId : trade.b.rosterId) }
-              : null}
-          />
-        }
-        afterSummary={check && boardBase && trade ? (
+      <div className="mt-3"><OfferFromToggle from={calcFrom} onChange={setCalcFrom} /></div>
+      {counterNote && <p className="mt-2 rounded-lg border border-gold/30 bg-gold/10 px-3 py-2 text-xs text-ink-2">{counterNote}</p>}
+
+      <SideBox
+        label="You give"
+        chosen={giveChosen}
+        search={calcSearchA}
+        setSearch={setCalcSearchA}
+        options={giveOptions}
+        placeholder={calcShowAllPlayers ? "Search every player" : "Add one of your players or picks"}
+        chips={chipsOf(myPicksLeft, addGivePick)}
+        chipsLabel="Your picks"
+        empty={calcShowAllPlayers && qA.length < ALL_PLAYER_SEARCH_MIN ? "Type two letters to search every player." : "Nothing on your roster by that name."}
+      />
+      <SideBox
+        label="You get"
+        chosen={getChosen}
+        search={calcSearchB}
+        setSearch={setCalcSearchB}
+        options={getOptions}
+        placeholder={opponentRoster ? (calcShowAllPlayers ? "Search every player" : `Add one of ${oppName}’s players or picks`) : "Search any player in the league"}
+        chips={chipsOf(theirPicksLeft, addGetPick)}
+        chipsLabel={opponentRoster ? "Their picks" : ""}
+        empty={!opponentRoster ? (qB ? "No one on another roster by that name." : null) : calcShowAllPlayers && qB.length < ALL_PLAYER_SEARCH_MIN ? "Type two letters to search every player." : "Nothing on their roster by that name."}
+      />
+      <label className="mt-2 flex w-fit cursor-pointer select-none items-center gap-2 text-[12px] text-ink-3">
+        <input type="checkbox" checked={calcShowAllPlayers} onChange={(e) => setCalcShowAllPlayers(e.target.checked)} className="rounded border-line-strong bg-raised" />
+        Search every player (to log an old offer with someone who has since moved)
+      </label>
+      <TradeContractNote give={calcGive} receive={calcReceive} />
+
+      {target && myRosterId != null && (
+        <div className="mt-4">
+          <TargetSearch base={boardBase} partners={boardPartners} target={target} leagueId={leagueId} ownerName={ownerName} names={names} myRosterId={myRosterId} onLoad={loadTrade} />
+        </div>
+      )}
+
+      {/* The call */}
+      {hasPieces && (
+        <div className="mt-4 rounded-xl border border-gold/30 bg-gold/10 p-4">
+          <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-gold">The call</div>
+          <div className="mt-2">
+            <OfferVerdict
+              check={check}
+              oppName={(opponentRoster && users[opponentRoster.owner_id]) || "Them"}
+              missing={!trade ? "incomplete" : !boardBase ? "waiting" : "unreadable"}
+              timing={boardBase?.at != null && trade && myRosterId != null
+                ? { at: boardBase.at, teams: rosters.length, nameOf: (asset, side) => names([asset], side === "give" ? myRosterId : trade.b.rosterId) }
+                : null}
+            />
+          </div>
+        </div>
+      )}
+
+      {hasPieces && (
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          {complete && (sessionMarked.has(fingerprint)
+            ? <span className="text-[13px] font-semibold text-good">✓ Logged</span>
+            : (calcFrom === "them" ? (["THEM", "ME"] as const) : (["ME", "THEM"] as const)).map((d, i) => (
+              <button
+                key={d}
+                type="button"
+                disabled={saving != null}
+                onClick={() => log(d)}
+                className={i === 0
+                  ? "h-[34px] rounded-[9px] border border-gold bg-gold px-3.5 text-[13px] font-semibold text-ground transition hover:brightness-110 disabled:opacity-60"
+                  : "h-[34px] rounded-[9px] border border-line-strong px-3.5 text-[13px] font-semibold text-ink transition hover:border-ink-3 disabled:opacity-60"}
+              >
+                {saving === d ? "Saving…" : d === "ME" ? "I sent this" : "They sent this to me"}
+              </button>
+            )))}
+          <span className="flex-1" />
+          <button type="button" onClick={clearTrade} className="h-[34px] px-2 text-[13px] font-semibold text-ink-3 transition hover:text-ink">Clear</button>
+        </div>
+      )}
+
+      {check && boardBase && trade && (
+        <div className="mt-4">
           <NearbyOffers
             base={boardBase}
             trade={trade}
@@ -568,40 +588,78 @@ function TradeCalculator({
             names={(assets, mine) => names(assets, mine ? trade.a.rosterId : trade.b.rosterId)}
             onLoad={loadTrade}
           />
-        ) : null}
-        onMarkAttempted={onMarkAttempted}
-        sessionMarked={sessionMarked}
-        onSessionMark={onSessionMark}
-        receivedVerdict={() => receivedVerdict(boardBase && trade ? checkOffer(boardBase, trade, "them") : null)}
-        counterNote={counterNote}
-        onDone={onClearCounterNote}
-        asked={asks && calcOpponentRosterId != null ? (ref) => asks.asked(Number(calcOpponentRosterId), ref) : undefined}
-        onToggleAsked={asks && calcOpponentRosterId != null ? (ref) => asks.toggle(Number(calcOpponentRosterId), ref) : undefined}
-      />
+        </div>
+      )}
 
-      {/* The same values the "I Sent This" button saves with the offer, so the number shown is the number kept. An
-          offer he made has no chance of a yes to read: it is the user's call. */}
-      {calcFrom === "me" && <AcceptanceCard
-        oppName={(opponentRoster && users[opponentRoster.owner_id]) || "the other owner"}
-        result={readAcceptance?.(calcOpponentRosterId, {
-          give_players: calcGive.map((id) => ({ value: calcVal(id), position: players[id]?.position ?? null, player_id: id, name: players[id]?.full_name ?? null })),
-          give_picks: calcGivePicks.map((k) => ({ value: getPickValue(k), key: k })),
-          receive_players: calcReceive.map((id) => ({ value: calcVal(id), position: players[id]?.position ?? null, player_id: id, name: players[id]?.full_name ?? null })),
-          receive_picks: calcReceivePicks.map((k) => ({ value: getPickValue(k), key: k })),
-        }) ?? null}
-      />}
+      {/* The rest opens downward */}
+      {calcOpponentRosterId != null && hasPlayerMovement && (
+        <details className="group mt-4 border-t border-line pt-3">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[13px] font-semibold text-ink-2 hover:text-ink">
+            <span className="inline-block transition-transform group-open:rotate-90" aria-hidden="true">&#9656;</span>
+            Simulator: this season&apos;s odds with the trade
+          </summary>
+          <div className="mt-2">
+            <button type="button" onClick={runSim} className="h-[34px] rounded-[9px] border border-line-strong px-3.5 text-[13px] font-semibold text-ink transition hover:border-ink-3">
+              {sim ? "Run again" : "Run the Simulator"}
+            </button>
+            {sim && myRoster && (
+              <div className="mt-2">
+                {simLine("Your playoff odds", sim.before.rowByRosterId.get(Number(myRoster.roster_id))?.playoffOdds, sim.after.rowByRosterId.get(Number(myRoster.roster_id))?.playoffOdds)}
+                {simLine("Your title odds", sim.before.rowByRosterId.get(Number(myRoster.roster_id))?.titleOdds, sim.after.rowByRosterId.get(Number(myRoster.roster_id))?.titleOdds)}
+                {simLine(`${oppName}’s playoff odds`, sim.before.rowByRosterId.get(calcOpponentRosterId)?.playoffOdds, sim.after.rowByRosterId.get(calcOpponentRosterId)?.playoffOdds)}
+                {simLine(`${oppName}’s title odds`, sim.before.rowByRosterId.get(calcOpponentRosterId)?.titleOdds, sim.after.rowByRosterId.get(calcOpponentRosterId)?.titleOdds)}
+                {sim.signature !== simSignature && <p className="mt-1 text-[12px] text-gold">The trade changed since this ran: run it again.</p>}
+              </div>
+            )}
+            {!sim && <p className="mt-2 text-[12px] text-ink-3">Players only: a pick doesn&apos;t change this season.</p>}
+          </div>
+        </details>
+      )}
+      {calcFrom === "me" && calcOpponentRosterId != null && hasPieces && (
+        <details className="group mt-3 border-t border-line pt-3">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[13px] font-semibold text-ink-2 hover:text-ink">
+            <span className="inline-block transition-transform group-open:rotate-90" aria-hidden="true">&#9656;</span>
+            Why that chance of a yes
+          </summary>
+          <div className="mt-2">
+            {/* The same values "I sent this" saves with the offer, so the number shown is the number kept. */}
+            <AcceptanceCard
+              oppName={(opponentRoster && users[opponentRoster.owner_id]) || "the other owner"}
+              result={readAcceptance?.(calcOpponentRosterId, {
+                give_players: calcGive.map((id) => ({ value: calcVal(id), position: players[id]?.position ?? null, player_id: id, name: players[id]?.full_name ?? null })),
+                give_picks: calcGivePicks.map((k) => ({ value: getPickValue(k), key: k })),
+                receive_players: calcReceive.map((id) => ({ value: calcVal(id), position: players[id]?.position ?? null, player_id: id, name: players[id]?.full_name ?? null })),
+                receive_picks: calcReceivePicks.map((k) => ({ value: getPickValue(k), key: k })),
+              }) ?? null}
+            />
+          </div>
+        </details>
+      )}
+      {calcOpponentRosterId != null && hasPieces && (
+        <details className="group mt-3 border-t border-line pt-3">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[13px] font-semibold text-ink-2 hover:text-ink">
+            <span className="inline-block transition-transform group-open:rotate-90" aria-hidden="true">&#9656;</span>
+            Both teams, season by season
+          </summary>
+          <div className="mt-2">
+            <TradeRead
+              engine={valueEngine}
+              myRosterId={myRoster?.roster_id ?? null}
+              oppRosterId={calcOpponentRosterId}
+              give={calcGive}
+              receive={calcReceive}
+              givePicks={allPicks.filter((p) => calcGivePicks.includes(pickKey(p)))}
+              receivePicks={allPicks.filter((p) => calcReceivePicks.includes(pickKey(p)))}
+              oppName={(opponentRoster && users[opponentRoster.owner_id]) || "Them"}
+            />
+          </div>
+        </details>
+      )}
 
-      <TradeRead
-        engine={valueEngine}
-        myRosterId={myRoster?.roster_id ?? null}
-        oppRosterId={calcOpponentRosterId}
-        give={calcGive}
-        receive={calcReceive}
-        givePicks={allPicks.filter((p) => calcGivePicks.includes(pickKey(p)))}
-        receivePicks={allPicks.filter((p) => calcReceivePicks.includes(pickKey(p)))}
-        oppName={(opponentRoster && users[opponentRoster.owner_id]) || "Them"}
-      />
-    </div>
+      <p className="mt-4 text-[12px] text-ink-3">
+        Values are FantasyCalc&apos;s for {selectedLeague.name}; a pick is priced on the league&apos;s own curve at its projected slot. A package counts its best piece in full and each smaller one for less. The call is the Trade Finder&apos;s own read: what the trade is worth to each team by its direction, a player one of them would have to cut included.
+      </p>
+    </Card>
   );
 }
 

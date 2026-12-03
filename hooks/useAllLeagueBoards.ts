@@ -40,7 +40,8 @@ import { useDirectionOutlook, useSharedOdds } from "./useLeagueDirections";
 import { useDraftCapital } from "./useDraftCapital";
 import { useDraftNightState } from "../lib/DraftNightContext";
 
-const STORE_PREFIX = "allLeagueBoards_v1:";
+// v2 (R9): offers carry the other owner's standing and odds; boards kept before it are built again.
+const STORE_PREFIX = "allLeagueBoards_v2:";
 /** How many offers a player search keeps per league. */
 const SEARCH_KEEP = 2;
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
@@ -130,7 +131,7 @@ export function useAllLeagueBoards(args: AllLeagueBoardsArgs): AllLeagueBoards {
       if (!entry?.rosters?.length) continue;
       const mine = entry.rosters.find((r) => r.owner_id === userId || (r.co_owners ?? []).includes(userId));
       if (!mine) continue;
-      out.push({ league: entry.league, rosters: entry.rosters, picks: entry.picks, userMap: entry.userMap, myRosterId: Number(mine.roster_id) });
+      out.push({ league: entry.league, rosters: entry.rosters, picks: entry.picks, userMap: entry.userMap, myRosterId: Number(mine.roster_id), tradedPicks: entry.tradedPicks, drafts: entry.drafts });
     }
     return out.sort((a, b) => (order.get(String(a.league.league_id)) ?? 0) - (order.get(String(b.league.league_id)) ?? 0));
   }, [leagues, leagueOverviewData, userId]);
@@ -200,7 +201,7 @@ export function useAllLeagueBoards(args: AllLeagueBoardsArgs): AllLeagueBoards {
       stamp: draftStamp(ctx.night?.(leagueId)),
       direction: d ? { label: d.label, lane: d.lane, targetYear: d.targetYear } : null,
       typicalChance: Math.round(board.typicalChance * 10_000) / 10_000,
-      offers: board.trades.map((t) => offerOf(t, { leagueId, leagueName: src.league.name, myRosterId: src.myRosterId, ownerName: setup.ownerName, dealsKnown: setup.dealsKnown })),
+      offers: board.trades.map((t) => offerOf(t, { leagueId, leagueName: src.league.name, myRosterId: src.myRosterId, ownerName: setup.ownerName, dealsKnown: setup.dealsKnown, rosters: src.rosters })),
     };
   }, []);
 

@@ -20,7 +20,9 @@
 // it, and open the league to see the full card.
 // ============================================================
 
-import type { AugmentedPick, LeagueExpiringBlocks, LeagueMgmtRow, SleeperLeague, SleeperPlayer, SleeperRoster, TradeAttempt } from "../../types";
+import { leagueCrunch } from "./rosterCuts";
+import { partnerFacts, type PartnerFacts } from "./partnerFacts";
+import type { AugmentedPick, LeagueExpiringBlocks, LeagueMgmtRow, SleeperLeague, SleeperPlayer, SleeperRoster, SleeperDraft, SleeperTradedPick, TradeAttempt } from "../../types";
 import { applyScoringMultipliers, computeScoringMultipliers } from "../scoring";
 import { getRosterSlotSummary } from "../rosterSlots";
 import { appLeagueDirections, appPicks, type DirectionOutlook, type SimOdds } from "../direction/appDirections";
@@ -79,6 +81,9 @@ export interface LeagueSource {
   picks: AugmentedPick[];
   userMap: Record<string, string>;
   myRosterId: number;
+  /** For the Roster Crunch (absent: today's open spots only). */
+  tradedPicks?: SleeperTradedPick[];
+  drafts?: SleeperDraft[];
 }
 
 export type LeagueBoardSetup =
@@ -158,6 +163,7 @@ export function leagueBoardSetup(src: LeagueSource, ctx: AllLeagueContext): Leag
     slot: night && night.reads.size > 0 ? (asset) => (asset.kind === "pick" ? pickShare(night, asset) : 0) : undefined,
     young: (id) => (ctx.players[id]?.years_exp ?? 99) <= YOUNG_YEARS,
     openSpots: (rosterId) => open.get(rosterId) ?? null,
+    crunch: leagueCrunch({ league, rosters, tradedPicks: src.tradedPicks, drafts: src.drafts }, ctx.players as Record<string, SleeperPlayer>, ctx.nflState) ?? undefined,
     shift: stanceShift(ctx.stances, myPlayers, ctx.now),
     at: ctx.now,
     dues: ctx.mgmt === undefined ? undefined : leagueDues(ctx.mgmt?.[leagueId] ?? null),
@@ -199,6 +205,12 @@ export interface AllLeagueOffer {
   timing: number;
   /** The acceptance model's read, saved with the offer when it is logged. */
   prediction: AcceptPrediction;
+  /** The other owner's standing and odds (R9; absent on boards kept from before it). */
+  partner?: PartnerFacts;
+  /** The user's lineup points a week from the trade: this season (the rest of it in season), then the next two. */
+  mine?: [number, number, number];
+  /** What the offer meets of what he said he wants (the R8 notes in the selected league only). */
+  fits?: string[];
 }
 
 export interface LeagueBoardSummary {
@@ -229,7 +241,11 @@ export function pickLabelOf(asset: Extract<EngineAsset, { kind: "pick" }>, holde
 }
 
 export function offerOf(
-  trade: BoardTrade, league: { leagueId: string; leagueName: string; myRosterId: number; ownerName: (rosterId: number) => string; dealsKnown: boolean },
+  trade: BoardTrade, league: {
+    leagueId: string; leagueName: string; myRosterId: number; ownerName: (rosterId: number) => string; dealsKnown: boolean;
+    /** The league's rosters: the other owner's standing on the card. */
+    rosters?: Parameters<typeof partnerFacts>[0];
+  },
 ): AllLeagueOffer {
   const piece = (holder: number) => (a: EngineAsset): OfferPiece => a.kind === "player"
     ? { kind: "player", id: a.id, name: a.name, pos: a.pos, age: a.age, market: Math.round(a.market) }
@@ -243,6 +259,9 @@ export function offerOf(
     purpose: trade.purpose, shape: trade.shape, longShot: trade.longShot,
     edge: r4(trade.read.a.market.edge), timing: Math.round(trade.gain.timing),
     prediction: league.dealsKnown ? prediction : { ...prediction, deals: -1 },
+    ...(league.rosters ? { partner: partnerFacts(league.rosters, trade.partnerRosterId, trade.read.b.direction) } : {}),
+    mine: trade.read.a.lineup.years.map((v) => Math.round(v * 10) / 10) as [number, number, number],
+    ...(trade.wants ? { fits: [...trade.wants.fits] } : {}),
   };
 }
 

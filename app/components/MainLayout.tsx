@@ -1,4 +1,5 @@
 "use client";
+import type { TradeHubSection } from "../hooks/useHubRouting";
 // ============================================================
 // The shell (stage R1 of the 2026-12-02 site revamp plan, built to the R0 mock-ups).
 // ============================================================
@@ -55,10 +56,10 @@ interface MainLayoutProps {
   alertCount: number;
   // Command palette (Cmd+K)
   players: Record<string, SleeperPlayer>;
-  setTradeHubSection: (s: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS") => void;
+  setTradeHubSection: (s: TradeHubSection) => void;
   setLeagueHubTab: (t: LeagueHubTab) => void;
   setDataHubTab: (t: DataHubTab) => void;
-  setDraftHubSection: (s: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS") => void;
+  setDraftHubSection: (s: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "HISTORICAL" | "FORMATS") => void;
   openPlayer: (id: string) => void;
   setTodoView: (view: TodoView) => void;
   // Stepping through the leagues needing attention (To-Do Stage 3): [ / ] and the palette

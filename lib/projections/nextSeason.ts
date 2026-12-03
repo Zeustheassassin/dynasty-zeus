@@ -32,7 +32,7 @@ import {
   countsAsMoved, hasNoLine, nextSeasonTeam, rosterMoves, rosterReason, seasonShares, vacatedWork,
   type RosterClock, type RosterFacts, type RosterView, type SeasonShare,
 } from "./offseason";
-import type { NextSeasonRow } from "./outlook";
+import { shareTeamQbGames, type NextSeasonRow } from "./outlook";
 import type { PffRoleIndex } from "./pffRoles";
 import { MODEL_POSITIONS, playedGame, type ModelPosition } from "./playerLayer";
 
@@ -213,6 +213,7 @@ export function nextSeasonRow(
   return {
     ...who, pos: x.pos, age: x.age == null ? null : Math.round(x.age * 10) / 10, games: Math.round(line.games * 10) / 10,
     st: round(line.st), base: round(x.cur.perGame), baseGames: x.cur.games, why,
+    prev: x.prev ? { ppg: Math.round(pts(x.prev.perGame) * 10) / 10, games: x.prev.games } : null,
     ...(roster ? { status: roster.view.status, from: roster.view.team === roster.lastTeam ? null : roster.lastTeam } : {}),
   };
 }
@@ -301,5 +302,6 @@ export function projectNextSeasonRows(model: NextSeasonModel, input: {
       moved: !!team && !!a.lastTeam && team !== a.lastTeam, vacTgt: 0, vacCarry: 0,
     }, { gsis, sleeperId: who.sleeperId, name: who.name, team }));
   }
-  return out;
+  // One team's quarterbacks share its season (a backup who filled in isn't projected as a second starter).
+  return shareTeamQbGames(out);
 }

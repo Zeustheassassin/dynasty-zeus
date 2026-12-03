@@ -24,3 +24,20 @@ export function isTradeLogRow(a: Pick<TradeAttempt, "source" | "status" | "initi
 export function isPredictableOffer(a: Pick<TradeAttempt, "source" | "status" | "initiated_by">): boolean {
   return a.initiated_by === "ME" && a.status === "PENDING" && (a.source === "FINDER" || a.source === "CALCULATOR");
 }
+
+/**
+ * How long an offer the user sent waits before it is marked No Response (site revamp R9; the user's T-12: "2 days in
+ * season, 7 in the offseason"; his own offers carry a 7-day timer then). In season = Sleeper's regular season.
+ */
+export const NO_RESPONSE_DAYS = { season: 2, offseason: 7 } as const;
+
+export function noResponseDays(nflState: { season_type?: string | null } | null | undefined): number {
+  return nflState?.season_type === "regular" ? NO_RESPONSE_DAYS.season : NO_RESPONSE_DAYS.offseason;
+}
+
+/** When a pending offer of the user's turns into No Response (ms), or null for any other row. */
+export function noResponseAt(a: Pick<TradeAttempt, "status" | "initiated_by" | "attempted_at">, days: number): number | null {
+  if (a.status !== "PENDING" || a.initiated_by !== "ME") return null;
+  const sent = Date.parse(a.attempted_at);
+  return Number.isFinite(sent) ? sent + days * 86_400_000 : null;
+}

@@ -39,6 +39,8 @@ export interface BoardBaseArgs {
   /** The Management Hub's row for the league on screen (dues, paid years, the rule on dues for traded picks).
    *  Undefined = not handed in: no dues are read. Null = the league has no row: the rule is assumed. */
   mgmt?: LeagueMgmtRow | null;
+  /** Every roster's Roster Crunch with its weight for the week (lib/helpers/generator/rosterCuts.ts leagueCrunch). */
+  crunch?: BoardBaseInput["crunch"] | null;
 }
 
 export interface BoardBase {
@@ -58,7 +60,7 @@ export interface BoardBase {
   dues: ReturnType<typeof leagueDues>;
 }
 
-export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerFacts, ignoredOwnerIds, mgmt }: BoardBaseArgs): BoardBase {
+export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerFacts, ignoredOwnerIds, mgmt, crunch }: BoardBaseArgs): BoardBase {
   const players = usePlayers();
   const { selectedLeague, rosters } = useLeague();
   const { myRoster } = useMyRoster();
@@ -99,6 +101,8 @@ export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades,
       wants: (rosterId) => ownerFacts(rosterId).wants ?? null,
       young: (id) => (players[id]?.years_exp ?? 99) <= YOUNG_YEARS,
       openSpots: (rosterId) => open.get(rosterId) ?? null,
+      // The offseason's cuts too, more of them as the deadline nears (the user's 12/03 ask).
+      crunch: crunch ?? undefined,
       shift: stanceShift(playerStances, mine, now),
       // The day prices are read on: the coming price moves count on the user's side of every read (price timing).
       at: now,
@@ -108,7 +112,7 @@ export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades,
       slot: night && night.reads.size > 0 ? (asset) => (asset.kind === "pick" ? pickShare(night, asset) : 0) : undefined,
       skip: memory.skip, avoid: memory.avoid, avoidGive: memory.avoidGive, priced: memory.priced,
     };
-  }, [engine, selectedLeague, myRosterId, myRoster, rosters, players, allPicks, ownerFacts, playerStances, now, memory, dues, night]);
+  }, [engine, selectedLeague, myRosterId, myRoster, rosters, players, allPicks, ownerFacts, playerStances, now, memory, dues, night, crunch]);
 
   return { engine, input, memory, partners, ignored, leagueId, myRosterId, now, dues };
 }

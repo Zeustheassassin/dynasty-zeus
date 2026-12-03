@@ -53,3 +53,26 @@ export async function fetchCachedLeagueTransactions(
     .sort((a, b) => Number(b.created) - Number(a.created))
     .map((r) => r.payload as AnnotatedTransaction);
 }
+
+/**
+ * Every completed trade of the user's own that the cron has kept (site revamp R9: the Trade screen's History shows
+ * the full record, not the last 30 days), newest first. `sleeperUserId` picks the trades one of his rosters was in.
+ * The cron has kept trades since April 2026. Throws when the read fails.
+ */
+export async function fetchCachedUserTrades(uid: string, sleeperUserId: string): Promise<AnnotatedTransaction[]> {
+  const out: AnnotatedTransaction[] = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase.from("league_transactions_cache").select("payload, created")
+      .eq("user_id", uid).eq("payload->>type", "trade").order("created", { ascending: false }).range(from, from + PAGE - 1);
+    if (error) throw new Error(`trade history read failed: ${error.message}`);
+    const rows = (data ?? []) as CacheRow[];
+    for (const r of rows) {
+      const t = r.payload as AnnotatedTransaction;
+      if (t?.status !== "complete") continue;
+      if ((t.roster_ids ?? []).some((rid) => t.rosterOwnerMap?.[rid] === sleeperUserId)) out.push(t);
+    }
+    if (rows.length < PAGE) break;
+  }
+  return out;
+}

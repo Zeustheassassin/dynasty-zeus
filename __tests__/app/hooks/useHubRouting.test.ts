@@ -45,16 +45,30 @@ describe("useHubRouting — opening", () => {
     setUrl("hub=TRADE_HUB&tab=FINDER");
     const { result } = renderHook(() => useHubRouting());
     expect(result.current.mainTab).toBe("DASHBOARD");
-    expect(result.current.tradeHubSection).toBe("CALCULATOR");
+    expect(result.current.tradeHubSection).toBe("FIND");
     expect(params().get("page")).toBe("home");
   });
 
   it("comes back to the screen and tab in the address on a reload within the visit", () => {
     continuingVisit();
-    setUrl("page=trade&tab=finder");
+    setUrl("page=trade&tab=history");
     const { result } = renderHook(() => useHubRouting());
     expect(result.current.mainTab).toBe("TRADE_HUB");
-    expect(result.current.tradeHubSection).toBe("FINDER");
+    expect(result.current.tradeHubSection).toBe("HISTORY");
+  });
+
+  it("opens an old Trade or Draft tab where it lives since R9", () => {
+    continuingVisit();
+    setUrl("page=trade&tab=finder");
+    expect(renderHook(() => useHubRouting()).result.current.tradeHubSection).toBe("FIND");
+    setUrl("page=trade&tab=attempts");
+    expect(renderHook(() => useHubRouting()).result.current.tradeHubSection).toBe("HISTORY");
+    setUrl("hub=TRADE_HUB&tab=TRADE_LOG");
+    expect(renderHook(() => useHubRouting()).result.current.tradeHubSection).toBe("HISTORY");
+    setUrl("page=draft&tab=pick-values");
+    const { result } = renderHook(() => useHubRouting());
+    expect(result.current.mainTab).toBe("TRADE_HUB");
+    expect(result.current.tradeHubSection).toBe("PICK_VALUES");
   });
 
   it("reads an old ?hub= link within a visit and rewrites it to the new form", () => {
@@ -79,7 +93,7 @@ describe("useHubRouting — opening", () => {
     setUrl("page=trade&tab=market");
     const { result } = renderHook(() => useHubRouting());
     expect(result.current.mainTab).toBe("TRADE_HUB");
-    expect(result.current.tradeHubSection).toBe("CALCULATOR");
+    expect(result.current.tradeHubSection).toBe("FIND");
   });
 
   it("remembers tabs for the visit only, and clears the old lasting memory", () => {
@@ -106,8 +120,8 @@ describe("useHubRouting — Back and Forward", () => {
     const before = window.history.length;
     act(() => { result.current.setMainTab("TRADE_HUB"); });
     expect(params().get("page")).toBe("trade");
-    act(() => { result.current.setTradeHubSection("FINDER"); });
-    expect(params().get("tab")).toBe("finder");
+    act(() => { result.current.setTradeHubSection("HISTORY"); });
+    expect(params().get("tab")).toBe("history");
     expect(window.history.length).toBe(before + 2);
   });
 

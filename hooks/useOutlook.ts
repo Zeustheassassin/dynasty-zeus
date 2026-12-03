@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabaseclient";
 import { logger } from "../lib/logger";
 import { selectAll } from "../lib/supabasePages";
-import { nextRowFromDb, rosRowFromDb, type NextSeasonRow, type OutlookDbRow, type RosRow } from "../lib/projections/outlook";
+import { nextRowsFromDb, rosRowFromDb, type NextSeasonRow, type OutlookDbRow, type RosRow } from "../lib/projections/outlook";
 
 // ============================================================
 // useOutlook — the projection model's longer views (stage 14 of the
@@ -84,7 +84,7 @@ export function loadOutlook(season: number, kind: OutlookKind): Promise<OutlookR
   return promise;
 }
 
-function useOutlookKind<Row>(season: number, kind: OutlookKind, enabled: boolean, map: (r: OutlookDbRow) => Row): OutlookData<Row> {
+function useOutlookKind<Row>(season: number, kind: OutlookKind, enabled: boolean, map: (rows: OutlookDbRow[]) => Row[]): OutlookData<Row> {
   const [state, setState] = useState<OutlookData<Row>>({ run: null, rows: [], loading: false, missing: false, error: null });
   useEffect(() => {
     if (!enabled) return;
@@ -93,7 +93,7 @@ function useOutlookKind<Row>(season: number, kind: OutlookKind, enabled: boolean
     setState((s) => ({ ...s, loading: true }));
     loadOutlook(season, kind).then((res) => {
       if (cancelled) return;
-      setState({ run: res.run, rows: res.rows.map(map), loading: false, missing: res.missing, error: null });
+      setState({ run: res.run, rows: map(res.rows), loading: false, missing: res.missing, error: null });
     }).catch((err) => {
       if (cancelled) return;
       log.warn("outlook read failed", { kind, err: String(err) });
@@ -105,9 +105,10 @@ function useOutlookKind<Row>(season: number, kind: OutlookKind, enabled: boolean
 }
 
 /** The rest-of-season save (read the first time `enabled` is true). */
-export const useRestOfSeason = (season: number, enabled: boolean) => useOutlookKind(season, "ros", enabled, rosRowFromDb);
+const rosRowsFromDb = (rows: OutlookDbRow[]): RosRow[] => rows.map(rosRowFromDb);
+export const useRestOfSeason = (season: number, enabled: boolean) => useOutlookKind(season, "ros", enabled, rosRowsFromDb);
 /** The next-season save. */
-export const useNextSeason = (season: number, enabled: boolean) => useOutlookKind(season, "next", enabled, nextRowFromDb);
+export const useNextSeason = (season: number, enabled: boolean) => useOutlookKind(season, "next", enabled, nextRowsFromDb);
 
 export interface ModelOutlook {
   /** The rest-of-season rows (empty outside the regular season). */
@@ -137,7 +138,7 @@ export function useModelOutlook(season: number, inSeason: boolean, enabled: bool
       .then(([ros, next]) => {
         if (cancelled) return;
         setLoaded({ key, value: {
-          ros: (ros?.rows ?? []).map(rosRowFromDb), next: next.rows.map(nextRowFromDb), rosRun: ros?.run ?? null, nextRun: next.run, status: "ready",
+          ros: (ros?.rows ?? []).map(rosRowFromDb), next: nextRowsFromDb(next.rows), rosRun: ros?.run ?? null, nextRun: next.run, status: "ready",
         } });
       })
       .catch((err) => {

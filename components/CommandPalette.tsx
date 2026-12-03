@@ -10,8 +10,8 @@ import type { LeagueStepTarget } from "../app/hooks/useLeagueStepper";
 // Local copies of the sub-tab unions — the other hub/tab consumers (HubRouter, DraftHub,
 // useHubRouting) keep their own copy rather than a shared type. TodoView and DataHubTab are
 // the exceptions: useHubRouting exports them.
-type TradeHubSection = "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS";
-type DraftHubSection = "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS";
+import type { TradeHubSection } from "../app/hooks/useHubRouting";
+type DraftHubSection = "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "HISTORICAL" | "FORMATS";
 
 export interface CommandPaletteProps {
   players: Record<string, SleeperPlayer>;
@@ -32,10 +32,9 @@ export interface CommandPaletteProps {
 }
 
 const TRADE_HUB_LABELS: Record<TradeHubSection, string> = {
-  CALCULATOR: "Trade Calculator",
-  FINDER: "Trade Finder",
-  ATTEMPTS: "Attempted Trades",
-  TRADE_LOG: "Completed Trades",
+  FIND: "Find and build (Finder + Calculator)",
+  HISTORY: "History (offers and completed trades)",
+  PICK_VALUES: "Pick Values",
 };
 const DATA_HUB_LABELS: Record<DataHubTab, string> = {
   MY_SHARES: "My Shares",
@@ -52,7 +51,6 @@ const DRAFT_HUB_LABELS: Record<DraftHubSection, string> = {
   BOARD: "Live Draft Board",
   ALL_DRAFTS: "All My Drafts",
   BIG_BOARD: "Rookie Big Board",
-  PICK_VALUES: "Pick Values",
   HISTORY: "Draft History",
   HISTORICAL: "Historical Boards & Drafts",
   FORMATS: "League Formats",

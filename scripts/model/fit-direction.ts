@@ -46,7 +46,7 @@ import { bestLineup, modelHorizons, type PlayerHorizon } from "../../lib/helpers
 import type { DirectionModel } from "../../lib/helpers/direction/teamDirection";
 import { projectedTitleShares } from "../../lib/helpers/direction/teamDirection";
 import { ROS_SPREAD, type ModelValueModel } from "../../lib/projections/modelValue";
-import { nextRowFromDb, rosRowFromDb, type NextSeasonRow, type OutlookDbRow, type RosRow } from "../../lib/projections/outlook";
+import { nextRowsFromDb, rosRowFromDb, type NextSeasonRow, type OutlookDbRow, type RosRow } from "../../lib/projections/outlook";
 import { MODEL_POSITIONS, type ModelPosition } from "../../lib/projections/playerLayer";
 import { projectRookie, EARLY_PICK, type RookieModel } from "../../lib/projections/rookieModel";
 import { modelLineupSlots } from "../../lib/projections/teamOutlook";
@@ -119,7 +119,7 @@ function exportSave(kind: "ros" | "next"): { season: number; week: number; rows:
 const rosSave = exportSave("ros");
 const nextSave = exportSave("next");
 const ros: RosRow[] = rosSave.rows.map(rosRowFromDb);
-const next: NextSeasonRow[] = nextSave.rows.map(nextRowFromDb);
+const next: NextSeasonRow[] = nextRowsFromDb(nextSave.rows);
 console.log(`saves: rest of season ${rosSave.season} week ${rosSave.week} (${ros.length} rows), next season filed under ${nextSave.season} week ${nextSave.week} (${next.length} rows)`);
 
 // ── Real leagues at their model strengths ────────────────────

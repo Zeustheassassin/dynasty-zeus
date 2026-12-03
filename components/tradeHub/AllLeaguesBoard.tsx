@@ -17,11 +17,11 @@ import { PURPOSE_LABEL } from "../../lib/helpers/generator/tradeBoard";
 import type { AllLeagueBoards, PlayerSearch } from "../../hooks/useAllLeagueBoards";
 import { Card } from "../ui/Card";
 import { chancePct } from "./BoardCard";
+import { partnerLine } from "../../lib/helpers/generator/partnerFacts";
 import { FinderSearchInput } from "./FinderSearch";
 import type { PlayerWithValue } from "./shared";
 
 const signed = (x: number): string => `${x >= 0 ? "+" : "−"}${Math.abs(Math.round(x)).toLocaleString("en-US")}`;
-const pieceText = (p: OfferPiece): string => (p.kind === "player" ? `${p.name} (${p.pos}${p.age != null ? ` ${p.age}` : ""}, ${p.market.toLocaleString("en-US")})` : `${p.label} (${p.market.toLocaleString("en-US")})`);
 const ago = (ms: number): string => {
   const min = Math.round(ms / 60_000);
   if (min < 2) return "just now";
@@ -36,33 +36,72 @@ function OfferRow({ offer, sent, onSent, onDiscard, onOpen, showLeague = true }:
   showLeague?: boolean;
 }) {
   const oneIn = offer.chance > 0 ? Math.max(1, Math.round(1 / offer.chance)) : null;
+  const standing = partnerLine(offer.partner);
+  const years = ["This season", "Next", "After"];
+  const side = (label: string, list: readonly OfferPiece[]) => (
+    <div className="min-w-0">
+      <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-ink-3">{label}</div>
+      {list.map((p) => (
+        <div key={p.kind === "player" ? p.id : p.key} className="mt-1.5 flex min-h-[44px] items-center gap-2 rounded-[10px] bg-raised px-3 py-1.5">
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] font-semibold text-ink">{p.kind === "player" ? p.name : p.label}</span>
+            <span className="block truncate text-[12px] text-ink-3">{p.kind === "player" ? `${p.pos}${p.age != null ? ` · ${p.age}` : ""}` : "Pick"}</span>
+          </span>
+          <span className="shrink-0 tabular-nums text-[13px] text-ink-2">{p.market.toLocaleString("en-US")}</span>
+        </div>
+      ))}
+    </div>
+  );
   return (
-    <li className="rounded-lg border border-slate-700/70 bg-slate-900/60 px-3 py-2">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 text-[12px] text-slate-400">
-          {showLeague && <span className="font-semibold text-slate-200">{offer.leagueName}</span>}
-          {showLeague && " · "}to <span className="text-slate-300">{offer.partnerName}</span>
-          <span className="text-slate-500"> · {PURPOSE_LABEL[offer.purpose]} · {offer.shape}{offer.longShot ? " · long shot, big gain" : ""}</span>
+    <li className="rounded-[14px] border border-line bg-card p-4 sm:p-5">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-base font-semibold text-ink">{offer.partnerName}</span>
+            {showLeague && <span className="text-[13px] text-ink-3">in {offer.leagueName}</span>}
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            {offer.partner?.label && <span className="inline-flex h-6 items-center rounded-full border border-line-strong px-2.5 text-[12px] font-medium text-ink-2">{offer.partner.label}</span>}
+            {standing && <span className="text-[12px] tabular-nums text-ink-2">{standing}</span>}
+          </div>
+          <div className="mt-1.5 text-[12px] text-ink-3">
+            {PURPOSE_LABEL[offer.purpose]} · {offer.shape}{offer.longShot ? " · long shot, big gain" : ""}{offer.fits && offer.fits.length > 0 ? ` · meets their ask: ${offer.fits.join(", ")}` : ""}
+          </div>
         </div>
         <div className="shrink-0 text-right">
-          <div className="text-sm font-bold tabular-nums text-slate-100">{chancePct(offer.chance)}</div>
-          {oneIn && <div className="text-[12px] text-slate-500">1 in {oneIn}</div>}
+          <div className="font-display text-[34px] font-semibold leading-none tabular-nums text-ink">{chancePct(offer.chance)}</div>
+          <div className="mt-1 text-[12px] text-ink-3">says yes{oneIn ? ` · 1 in ${oneIn}` : ""}</div>
         </div>
       </div>
-      <p className="mt-1 text-xs text-slate-300"><span className="text-slate-500">You give </span>{offer.give.map(pieceText).join(" + ")}</p>
-      <p className="text-xs text-slate-300"><span className="text-slate-500">You get </span>{offer.get.map(pieceText).join(" + ")}</p>
-      <p className="mt-1 text-[12px] text-slate-500">
-        Worth <span className={offer.gain >= 0 ? "text-emerald-300" : "text-red-300"}>{signed(offer.gain)}</span> to your team, {signed(offer.theirs)} to his · market {offer.edge >= 0 ? "you " : "him "}{Math.abs(Math.round(offer.edge * 100))}% ahead
-        {Math.abs(offer.timing) >= 25 && <> · {offer.timing > 0 ? "good" : "poor"} timing ({signed(offer.timing)})</>}
-      </p>
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        {sent ? (
-          <span className="rounded-full border border-emerald-800 px-2 py-0.5 text-[12px] font-semibold text-emerald-300">✓ Logged as sent</span>
-        ) : (
-          <button onClick={() => onSent(offer)} className="rounded-full bg-emerald-700 px-2.5 py-0.5 text-[12px] font-semibold text-white transition hover:bg-emerald-600">I sent this</button>
+      <div className="mt-3 grid grid-cols-2 gap-3">
+        {side("You give", offer.give)}
+        {side("You get", offer.get)}
+      </div>
+      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 rounded-[10px] border border-line bg-ground px-3.5 py-2.5 text-[13px]">
+        <span><span className="text-ink-3">Worth to you</span> <span className={`font-semibold tabular-nums ${offer.gain >= 0 ? "text-good" : "text-bad"}`}>{signed(offer.gain)}</span></span>
+        <span><span className="text-ink-3">Worth to them</span> <span className={`font-semibold tabular-nums ${offer.theirs >= 0 ? "text-good" : "text-bad"}`}>{signed(offer.theirs)}</span></span>
+        {offer.mine && (
+          <span>
+            <span className="text-ink-3">Your lineup points a week</span>{" "}
+            {offer.mine.map((v, i) => (
+              <span key={i} className="mr-1.5 tabular-nums">
+                <span className="text-ink-3">{years[i]}</span>{" "}
+                <span className={Math.abs(v) < 0.05 ? "text-ink-2" : v > 0 ? "font-semibold text-good" : "font-semibold text-bad"}>{v > 0 ? "+" : v < 0 ? "−" : ""}{Math.abs(v).toFixed(1)}</span>
+              </span>
+            ))}
+          </span>
         )}
-        <button onClick={() => onOpen(offer)} className="rounded-full border border-slate-600 px-2.5 py-0.5 text-[12px] font-semibold text-slate-200 transition hover:border-slate-400">Open in league</button>
-        {!sent && <button onClick={() => onDiscard(offer)} className="rounded-full border border-slate-700 px-2.5 py-0.5 text-[12px] text-slate-400 transition hover:border-red-700 hover:text-red-300">Discard</button>}
+        <span className="text-ink-3">market {offer.edge >= 0 ? "you " : "them "}{Math.abs(Math.round(offer.edge * 100))}% ahead{Math.abs(offer.timing) >= 25 ? ` · ${offer.timing > 0 ? "good" : "poor"} timing (${signed(offer.timing)})` : ""}</span>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {sent ? (
+          <span className="inline-flex h-[34px] items-center rounded-[9px] border border-good px-3.5 text-[13px] font-semibold text-good">✓ Logged as sent</span>
+        ) : (
+          <button type="button" onClick={() => onSent(offer)} className="h-[34px] rounded-[9px] border border-gold bg-gold px-3.5 text-[13px] font-semibold text-ground transition hover:brightness-110">I sent this</button>
+        )}
+        <button type="button" onClick={() => onOpen(offer)} className="h-[34px] rounded-[9px] border border-line-strong px-3.5 text-[13px] font-semibold text-ink transition hover:border-ink-3">Open in its league</button>
+        <span className="flex-1" />
+        {!sent && <button type="button" onClick={() => onDiscard(offer)} className="h-[34px] px-2 text-[13px] font-semibold text-ink-3 transition hover:text-ink">Discard</button>}
       </div>
     </li>
   );
@@ -179,7 +218,7 @@ function AllLeaguesBoard({ state, search, setSearch, leagueOverviewData, userId,
               ) : l.offers.length === 0 ? (
                 <p className="text-[12px] text-slate-500">No offer {search.mode === "buy" ? "for him" : "with him"} fits your team here at a fair price with a real chance of a yes.</p>
               ) : (
-                <ul className="space-y-1.5">{l.offers.map((o) => <OfferRow key={o.key} {...rowProps(o)} showLeague={false} />)}</ul>
+                <ul className="space-y-3">{l.offers.map((o) => <OfferRow key={o.key} {...rowProps(o)} showLeague={false} />)}</ul>
               )}
             </section>
           ))}
@@ -189,7 +228,7 @@ function AllLeaguesBoard({ state, search, setSearch, leagueOverviewData, userId,
 
       {!search && (
         <>
-          {merged.length > 0 && <ul className="space-y-2">{merged.map((o) => <OfferRow key={`${o.leagueId}|${o.key}`} {...rowProps(o)} />)}</ul>}
+          {merged.length > 0 && <ul className="space-y-3.5">{merged.map((o) => <OfferRow key={`${o.leagueId}|${o.key}`} {...rowProps(o)} />)}</ul>}
           {merged.length === 0 && built.length > 0 && !state.progress && (
             <Card><p className="text-sm text-slate-300">No offer passes every cut in any league right now.</p></Card>
           )}

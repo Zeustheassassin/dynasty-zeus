@@ -33,7 +33,7 @@ import path from "node:path";
 import { computeLeagueFpts, DEFAULT_SCORING } from "../../lib/helpers/scoring";
 import type { PlayerGameRow } from "../../lib/nflverse/ingest";
 import { AGE_MID } from "../../lib/projections/nextSeason";
-import { nextRowFromDb, type OutlookDbRow } from "../../lib/projections/outlook";
+import { nextRowsFromDb, type OutlookDbRow } from "../../lib/projections/outlook";
 import { MODEL_POSITIONS, modelPosition, playedGame, type ModelPosition } from "../../lib/projections/playerLayer";
 import type { RookieModel } from "../../lib/projections/rookieModel";
 import { nextWinNowLines, replacementLevels } from "../../lib/projections/winNow";
@@ -270,7 +270,7 @@ for (const list of Object.values(classes)) list.sort((a, b) => a[1] - b[1]);
 const nextFile = path.join(MODEL_DATA, "direction", "outlook-next.json");
 if (!fs.existsSync(nextFile)) throw new Error(`${nextFile} missing: run npx jiti scripts/model/fit-direction.ts first`);
 const nextSave = JSON.parse(fs.readFileSync(nextFile, "utf8")) as { season: number; week: number; rows: OutlookDbRow[] };
-const next = nextSave.rows.map(nextRowFromDb);
+const next = nextRowsFromDb(nextSave.rows);
 const replacement = replacementLevels(nextWinNowLines(next, DEFAULT_SCORING), STANDARD_SLOTS, 12);
 const replWeek = Object.fromEntries(MODEL_POSITIONS.map((p) => [p, replacement[p] / 17])) as Record<ModelPosition, number>;
 
