@@ -21,6 +21,9 @@
 //     No pickups, no slots to fill by an add, no late risks, no flex moves:
 //     "a tanking team with one startable RB is left that way on purpose".
 //     IR and roster-limit moves stay (they're about the roster, not points).
+//   - Waivers by Direction (site revamp R15b): a team building or selling gets a
+//     pickup only for a young player (waiverFocusOf / isYouthShot), and a young
+//     player the user's scouting grade likes is never named "your lowest".
 // Pure: useAppState builds the list, the To-Do hub renders it. Done marks live
 // in localStorage (app/hooks/useTodoDone.ts); getActionState reads them.
 // getAttentionLeagues / getStepIndex drive stepping through the leagues with a
@@ -32,7 +35,7 @@ import { getRosterSlotSummary } from "./rosterSlots";
 import { LINEUP_DELTA_FLOOR, lineupSlotLabel as slotLabel } from "./lineup";
 import { getEarlyLockDay, isBeforeSundaySlate } from "./gameday";
 import { getSleeperLeagueOrder } from "./leagueOrder";
-import { getDropCandidates, leagueBreakouts } from "./waiverWatch";
+import { getDropCandidates, isYouthShot, leagueBreakouts, type WaiverFocus } from "./waiverWatch";
 import { baseWeeksLabel, type ModelJump } from "../projections/modelJumps";
 import type {
   EarlyLockDay,
@@ -123,6 +126,11 @@ export interface ActionQueueInput {
   tanking?: ReadonlySet<string> | null;
   /** Points a tanking league's swap has to gain (defaults to TANK_SWAP_MIN_GAIN_DEFAULT). */
   tankSwapMinGain?: number;
+  /** League id → what a pickup looks for, from the user's Direction there (waiverFocusOf, site revamp R15b): "youth"
+   *  only offers a young player. A league left out is "mix". */
+  waiverFocus?: Record<string, WaiverFocus> | null;
+  /** Young players the user's scouting grade likes (lib/helpers/likedYoung.ts): never named as "your lowest". */
+  keepIds?: ReadonlySet<string> | null;
 }
 
 export const LINEUP_KINDS: readonly ActionKind[] = ["lineup", "pivotRisk", "emptySlot"];
@@ -372,9 +380,11 @@ export function buildActionQueue(input: ActionQueueInput): ActionItem[] {
     if (pick && !tank && (odds == null || odds >= PICKUP_MIN_PLAYOFF_ODDS)) {
       const rostered = new Set<string>();
       for (const r of entry.rosters) for (const pid of [...(r.players ?? []), ...(r.reserve ?? []), ...(r.taxi ?? [])]) rostered.add(pid);
-      const best = leagueBreakouts(pick.jumps, rostered, players)[0];
+      // A team building, selling or tanking only adds a young player (R15b).
+      const youthOnly = input.waiverFocus?.[leagueId] === "youth";
+      const best = leagueBreakouts(pick.jumps, rostered, players).find((b) => !youthOnly || isYouthShot(players[b.playerId]));
       if (best) {
-        const drop = getDropCandidates(league, myRoster, players)[0];
+        const drop = getDropCandidates(league, myRoster, players, input.keepIds)[0];
         const { jump } = best;
         items.push({
           ...rosterBase,

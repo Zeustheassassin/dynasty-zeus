@@ -30,6 +30,7 @@ import EmptyState from "./ui/EmptyState";
 import PlayoffOddsBadge from "./ui/PlayoffOddsBadge";
 import SleeperLink from "./TodoHub/SleeperLink";
 import WaiverWatchTab from "./TodoHub/WaiverWatchTab";
+import type { WaiverFocus } from "../lib/helpers/waiverWatch";
 import { useTodoList } from "../hooks/useTodoList";
 import { useNow } from "../hooks/useNow";
 
@@ -78,6 +79,10 @@ interface TodoHubProps {
   /** Leagues where the user's team is tanking (site revamp R15a): only swaps for a starter who won't play are listed
    *  there, worth `tankSwapMinGain` points or more (the user sets it here until the Settings page, R17). */
   tankingLeagues?: ReadonlySet<string>;
+  /** Waiver Watch by Direction (R15b): what each league's list looks for, and the liked young players never shown
+   *  as "your lowest". */
+  waiverFocus?: Record<string, WaiverFocus>;
+  keepIds?: ReadonlySet<string>;
   tankSwapMinGain?: number;
   onTankSwapMinGain?: (points: number) => void;
   isInSeason: boolean;
@@ -265,6 +270,8 @@ function TodoHub({
   setView,
   focusPlayerId,
   tankingLeagues,
+  waiverFocus,
+  keepIds,
   tankSwapMinGain = TANK_SWAP_MIN_GAIN_DEFAULT,
   onTankSwapMinGain,
   isInSeason,
@@ -406,6 +413,8 @@ function TodoHub({
           playoffOdds={playoffOdds}
           overviewLoaded={overviewLoaded}
           onOpenInApp={onOpenInApp}
+          focus={waiverFocus}
+          keepIds={keepIds}
         />
       ) : !overviewLoaded ? (
         <p className="text-sm text-blue-400">Loading your leagues…</p>

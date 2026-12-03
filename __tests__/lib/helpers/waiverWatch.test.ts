@@ -5,6 +5,8 @@ import {
   computeValueRisers,
   getDropCandidates,
   isoDaysBefore,
+  isYouthShot,
+  waiverFocusOf,
   type ValueRiser,
 } from "@/lib/helpers/waiverWatch";
 import type {
@@ -221,5 +223,59 @@ describe("buildWaiverWatch", () => {
     expect(rows.map((r) => r.league.name)).toEqual(["Alpha", "Bravo"]);
     expect(rows[0].risers).toEqual([]);
     expect(rows[0].lowest.map((c) => c.playerId)).toEqual(["mine1", "mine2"]);
+  });
+
+  // Site revamp R15b: the list follows the user's Direction in each league.
+  const young = (p: SleeperPlayer, years_exp: number, age = 22) => ({ ...p, years_exp, age });
+  const YOUTH_PLAYERS: Record<string, SleeperPlayer> = { ...PLAYERS, fa2: young(PLAYERS.fa2, 0), fa3: young(PLAYERS.fa3, 1) };
+
+  it("R15b: a team building or selling sees young players only, risers and breakouts alike", () => {
+    const [alpha] = build({ players: YOUTH_PLAYERS, focus: { A: "youth" }, jumps: new Map([["fa1", jump("fa1", 8, 14)], ["fa3", jump("fa3", 6, 12)]]) });
+    expect(alpha.focus).toBe("youth");
+    // fa1 (no age on file) is left out; fa2 and fa3 are young.
+    expect(alpha.risers.map((r) => r.playerId)).toEqual(["fa2", "fa3"]);
+    expect(alpha.breakouts).toEqual([]);
+    // fa3 (1200) beats the lowest (mine1, 800).
+    expect(alpha.upgrade).toBe(400);
+  });
+
+  it("R15b: a team pushing sees points now: a riser only when the model sees him scoring more, and one more breakout", () => {
+    const jumps = new Map([["fa1", jump("fa1", 8, 14)], ["fa3", jump("fa3", 6, 12)], ["fa2", jump("fa2", 5, 9)]]);
+    const [alpha] = build({ focus: { A: "production" }, jumps });
+    expect(alpha.focus).toBe("production");
+    expect(alpha.risers.map((r) => r.playerId)).toEqual(["fa1", "fa2"]);
+    expect(alpha.breakouts.map((b) => b.playerId)).toEqual(["fa3"]);
+  });
+
+  it("R15b: points now falls back to the mix while the model's read isn't loaded", () => {
+    const [alpha] = build({ focus: { A: "production" } });
+    expect(alpha.focus).toBe("mix");
+    expect(alpha.risers.map((r) => r.playerId)).toEqual(["fa1", "fa2"]);
+  });
+
+  it("R15b: a young player the user's grade likes never shows under Your lowest", () => {
+    const [alpha] = build({ keep: new Set(["mine1"]) });
+    expect(alpha.lowest.map((c) => c.playerId)).toEqual(["mine2"]);
+    // fa1 (2400) still beats the new lowest (mine2, 2000).
+    expect(alpha.upgrade).toBe(400);
+  });
+});
+
+describe("waiverFocusOf / isYouthShot (R15b)", () => {
+  it("push = points now, build / sell / tanking = youth, retool or no read = both", () => {
+    expect(waiverFocusOf({ lane: "push", tank: false })).toBe("production");
+    expect(waiverFocusOf({ lane: "build", tank: false })).toBe("youth");
+    expect(waiverFocusOf({ lane: "sell", tank: false })).toBe("youth");
+    expect(waiverFocusOf({ lane: "push", tank: true })).toBe("youth");
+    expect(waiverFocusOf({ lane: "retool", tank: false })).toBe("mix");
+    expect(waiverFocusOf(null)).toBe("mix");
+  });
+
+  it("young = first three seasons or 24 and under", () => {
+    expect(isYouthShot({ years_exp: 2, age: 27 })).toBe(true);
+    expect(isYouthShot({ years_exp: 3, age: 24 })).toBe(true);
+    expect(isYouthShot({ years_exp: 3, age: 25 })).toBe(false);
+    expect(isYouthShot({ years_exp: null, age: null })).toBe(false);
+    expect(isYouthShot(undefined)).toBe(false);
   });
 });

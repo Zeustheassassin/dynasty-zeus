@@ -30,7 +30,7 @@ const DRAFT_HUB_SECTIONS = ["BOARD", "ALL_DRAFTS", "BIG_BOARD", "HISTORY", "HIST
 type DraftHubSection = typeof DRAFT_HUB_SECTIONS[number];
 const ALERTS_FEED_TABS = ["alerts", "transactions", "waivers", "injury"] as const;
 export type AlertsFeedTab = typeof ALERTS_FEED_TABS[number];
-const GAMEDAY_HUB_TABS = ["MATCHUPS", "DASHBOARD"] as const;
+const GAMEDAY_HUB_TABS = ["BOARD", "DASHBOARD", "MATCHUPS"] as const;
 export type GamedayHubTab = typeof GAMEDAY_HUB_TABS[number];
 // To-Do (12/03): one tab per kind of chore (lib/helpers/actionQueue.ts TODO_SECTIONS), then Waiver Watch.
 const TODO_VIEWS = [...TODO_SECTIONS, "WAIVER_WATCH"] as const;
@@ -46,7 +46,7 @@ const TAB_SPECS: Partial<Record<MainTab, { allowed: readonly string[]; fallback:
   DATA_HUB: { allowed: DATA_HUB_TABS, fallback: "MY_PLAYERS" },
   DRAFT: { allowed: DRAFT_HUB_SECTIONS, fallback: "BOARD" },
   ALERTS: { allowed: ALERTS_FEED_TABS, fallback: "alerts" },
-  GAMEDAY_HUB: { allowed: GAMEDAY_HUB_TABS, fallback: "DASHBOARD" },
+  GAMEDAY_HUB: { allowed: GAMEDAY_HUB_TABS, fallback: "BOARD" },
   TODO: { allowed: TODO_VIEWS, fallback: "LINEUP" },
   // R11: the Management screen's tabs are in the address too, with the league opened on it (`open=<league id>`).
   MANAGEMENT_HUB: { allowed: MGMT_HUB_TABS, fallback: "MY_MONEY" },
@@ -191,7 +191,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   const [dataHubTab, setDataHubTab] = useState<DataHubTab>("MY_PLAYERS");
   const [draftHubSection, setDraftHubSection] = useState<DraftHubSection>("BOARD");
   const [alertsFeedTab, setAlertsFeedTab] = useState<AlertsFeedTab>("alerts");
-  const [gamedayHubTab, setGamedayHubTab] = useState<GamedayHubTab>("DASHBOARD");
+  const [gamedayHubTab, setGamedayHubTab] = useState<GamedayHubTab>("BOARD");
   const [todoView, setTodoView] = useState<TodoView>("LINEUP");
   const [mgmtHubTab, setMgmtHubTab] = useState<MgmtHubTab>("MY_MONEY");
   /** The league opened on the Management screen (its row on My money, its card on Commissioner). */
@@ -217,7 +217,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
         data: initialTab(boot, "DATA_HUB", DATA_HUB_TABS, "MY_PLAYERS"),
         draft: initialTab(boot, "DRAFT", DRAFT_HUB_SECTIONS, "BOARD"),
         alerts: initialTab(boot, "ALERTS", ALERTS_FEED_TABS, "alerts"),
-        gameday: initialTab(boot, "GAMEDAY_HUB", GAMEDAY_HUB_TABS, "DASHBOARD"),
+        gameday: initialTab(boot, "GAMEDAY_HUB", GAMEDAY_HUB_TABS, "BOARD"),
         todo: initialTab<TodoView>(boot, "TODO", TODO_VIEWS, "LINEUP"),
         mgmt: initialTab(boot, "MANAGEMENT_HUB", MGMT_HUB_TABS, "MY_MONEY"),
         scouting: initialTab<ScoutingTab>(boot, "SCOUTING_HUB", SCOUTING_TABS, "prospects"),

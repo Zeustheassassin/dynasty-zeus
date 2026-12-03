@@ -91,6 +91,8 @@ import { useBoardRookieRows } from "../../hooks/useRookieProjections";
 import { nextSeasonSummary, rookieStrength } from "../../lib/projections/outlook";
 import { hubSeason } from "../../lib/projections/hubRows";
 import { useModelJumps } from "../../hooks/useModelJumps";
+import { useLikedYoungPlayers } from "../../hooks/useLikedYoungPlayers";
+import { waiverFocusOf, type WaiverFocus } from "../../lib/helpers/waiverWatch";
 import { baseWeeksLabel } from "../../lib/projections/modelJumps";
 import { priceWindowAlerts } from "../../lib/helpers/priceTiming/windowNotices";
 import { expectedProjectionFpts } from "../../lib/projections/lineupChance";
@@ -104,7 +106,7 @@ import { appLeagueDirections, newestSim, oddsFromSaved, oddsFromSimulation, type
 import { effectiveLeagueOpen } from "../../lib/leaguePage";
 import { slotKey, slotOddsFromRead } from "../../lib/helpers/direction/pickSlots";
 import type { LeagueDirections } from "../../lib/helpers/direction/leagueDirection";
-import { applyLaneOverride, legacyBucket, type DirectionLane } from "../../lib/helpers/direction/teamDirection";
+import { applyLaneOverride, legacyBucket, type DirectionLane, type TeamDirection } from "../../lib/helpers/direction/teamDirection";
 import { myDirectionsByLeague, useDirectionOutlook, useSharedOdds } from "../../hooks/useLeagueDirections";
 import { getDangerIdsByLeague } from "../../lib/helpers/rosterCrunch";
 import { useSimulatorState } from "./useSimulatorState";
@@ -1208,7 +1210,7 @@ useEffect(() => {
 }, [mainTab, selectedLeague?.league_id, currentNflWeek, projectionWeek, projectionLoaded, projectionSources, loadProjections, loadGamedayMatchups, loadSchedule, setProjectionLoaded, setProjectionWeek, setGamedayMatchups, setSelectedGamedayMatchupId]);
 
 useEffect(() => {
-  if (mainTab !== "GAMEDAY_HUB" || gamedayHubTab !== "DASHBOARD") return;
+  if (mainTab !== "GAMEDAY_HUB" || gamedayHubTab === "MATCHUPS") return;
   const currentWeek = currentNflWeek;
   if (!currentWeek || gamedayDashboardWeek === currentWeek) return;
   loadGamedayDashboard(leagues, user, currentWeek);
@@ -1479,7 +1481,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   );
   useVisibilityPolling(
     () => refreshGamedayDashboardMatchups(liveDashboardLeagueIds, gamedayWeek),
-    gamedayHubActive && gamedayHubTab === "DASHBOARD" ? gamedayPollPlan.dashboardMs : null
+    gamedayHubActive && gamedayHubTab !== "MATCHUPS" ? gamedayPollPlan.dashboardMs : null
   );
 
   // Switching to a tab that was last loaded before games went live: catch up
@@ -1488,7 +1490,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     if (!gamedayLive) return;
     if (gamedayHubTab === "MATCHUPS" && selectedLeagueId) {
       loadGamedayMatchups(selectedLeagueId, gamedayWeek, { bypass: true, silent: true });
-    } else if (gamedayHubTab === "DASHBOARD" && gamedayDashboardWeek === gamedayWeek) {
+    } else if (gamedayHubTab !== "MATCHUPS" && gamedayDashboardWeek === gamedayWeek) {
       refreshGamedayDashboardMatchups(liveDashboardLeagueIds, gamedayWeek);
     }
     // liveDashboardLeagueIds intentionally omitted: this is a tab-switch/go-live catch-up, not a poll.
@@ -2325,23 +2327,33 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   // more. Read the way Home and To-Do read every league's Direction (myDirectionsByLeague); while the reads load, no
   // league counts as tanking, so nothing is held back.
   const [tankSwapMinGain, setTankSwapMinGain] = useLocalStorage<number>("todoTankSwapMinGain_v1", TANK_SWAP_MIN_GAIN_DEFAULT);
-  const todoTankingLeagues = useMemo((): Set<string> => {
-    const out = new Set<string>();
-    if (!user?.user_id || !directionOutlook.ready || !sharedOdds) return out;
+  const todoDirections = useMemo((): Record<string, TeamDirection> => {
+    if (!user?.user_id || !directionOutlook.ready || !sharedOdds) return {};
     const myRosterIdByLeague: Record<string, number> = {};
     for (const [leagueId, entry] of Object.entries(leagueOverviewData)) {
       const mine = entry.rosters?.find((r) => r.owner_id === user.user_id || (r.co_owners ?? []).includes(user.user_id));
       if (mine) myRosterIdByLeague[leagueId] = Number(mine.roster_id);
     }
-    const mine = myDirectionsByLeague({
+    return myDirectionsByLeague({
       leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, shared: sharedOdds,
       outlook: directionOutlook.outlook, week: currentNflWeek, season: directionSeason, players,
       pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes,
     });
-    for (const [leagueId, d] of Object.entries(mine)) if (d.tank) out.add(leagueId);
-    return out;
   }, [user?.user_id, directionOutlook, sharedOdds, leagueOverviewData, committedSimsByLeague, leagueSimCache, currentNflWeek, directionSeason, players,
     pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes]);
+  const todoTankingLeagues = useMemo(
+    () => new Set(Object.entries(todoDirections).filter(([, d]) => d.tank).map(([leagueId]) => leagueId)),
+    [todoDirections]
+  );
+  // Waivers by Direction (site revamp R15b): a team pushing looks for points now, one building, selling or tanking for
+  // young players only, one retooling for both (waiverFocusOf). Waiver Watch and the To-Do pickup read it.
+  const waiverFocusByLeague = useMemo(() => {
+    const out: Record<string, WaiverFocus> = {};
+    for (const [leagueId, d] of Object.entries(todoDirections)) out[leagueId] = waiverFocusOf(d);
+    return out;
+  }, [todoDirections]);
+  // The young players the user's scouting grade likes, held off every "your lowest" through their second season.
+  const likedYoungPlayers = useLikedYoungPlayers(supabaseUser?.id ?? null, players, directionSeason);
   const todoItems = useMemo((): ActionItem[] => {
     if (!user?.user_id || !leagueOverviewLoaded) return [];
     return buildActionQueue({
@@ -2355,8 +2367,10 @@ leagueFromHistoryRef.current = (leagueId: string) => {
       pickups: modelJumps.data ? { jumps: modelJumps.data.byId, playoffOdds: myPlayoffOdds } : null,
       tanking: todoTankingLeagues,
       tankSwapMinGain,
+      waiverFocus: waiverFocusByLeague,
+      keepIds: likedYoungPlayers,
     });
-  }, [user?.user_id, leagueOverviewLoaded, leagues, leagueOverviewData, leagueLineupStatus, players, lineupAvailability.players, scheduleByTeam, modelJumps.data, myPlayoffOdds, todoTankingLeagues, tankSwapMinGain]);
+  }, [user?.user_id, leagueOverviewLoaded, leagues, leagueOverviewData, leagueLineupStatus, players, lineupAvailability.players, scheduleByTeam, modelJumps.data, myPlayoffOdds, todoTankingLeagues, tankSwapMinGain, waiverFocusByLeague, likedYoungPlayers]);
   // Money and commissioner chores (site revamp R11, lib/helpers/money/moneyTodo.ts): the user's own dues owed, and in
   // a league the user runs the owners who owe and the owners who left a starter out last week. Shown on To-Do and
   // their own To-Do tabs; they never light the sidebar's dot (DOT_KINDS, 12/03) and aren't part of the stepping bar
@@ -3577,6 +3591,8 @@ const leagueUpdating = updatingLeagueRosters
     todoView, setTodoView,
     todoFocusPlayerId,
     todoTankingLeagues,
+    waiverFocusByLeague,
+    likedYoungPlayers,
     tankSwapMinGain,
     setTankSwapMinGain,
     todoPlayerIds,

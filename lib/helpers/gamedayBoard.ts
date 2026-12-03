@@ -1,0 +1,139 @@
+// ============================================================
+// The Gameday board (site revamp R15b, built to the R0 Gameday board the user
+// approved 12/02: "Perfect on the Gameday Hub"). The user's matchup in every
+// league read one way (GD-4 "Simplify it"): five counts (Winning, Close,
+// Losing, Not started, Projected week), then one scoreboard with the closest
+// games first. Built from the Gameday Dashboard's scored entries
+// (buildGamedayDashboardEntries), so live polling re-scores it for free.
+// Pure: components/GamedayHub/GamedayBoard.tsx renders it.
+// ============================================================
+import { GAMEDAY_CLOSE_MARGIN, getGamedayResultStatus } from "./gameday";
+import { formatDayTime } from "./formatting";
+import type { GamedayDashboardEntry, GamedayTeamView, SleeperLeague, TeamGameState } from "../types";
+
+/** A win chance this close to 50% (either way) is a Close game (the R0 board's rule). */
+export const BOARD_CLOSE_BAND = 0.1;
+
+export type BoardState = "winning" | "close" | "losing" | "notStarted" | "won" | "lost" | "tied";
+
+export const BOARD_STATE_LABEL: Record<BoardState, string> = {
+  winning: "Winning", close: "Close", losing: "Losing", notStarted: "Not started", won: "Won", lost: "Lost", tied: "Tied",
+};
+
+export interface BoardGame {
+  league: SleeperLeague;
+  my: GamedayTeamView;
+  opp: GamedayTeamView;
+  /** The user's chance to win, 0-1 (1 / 0 / 0.5 once final); null while there's nothing to predict from. */
+  win: number | null;
+  state: BoardState;
+  /** Every starter on both sides is done. */
+  final: boolean;
+  /** Any starter on either side has kicked off. */
+  started: boolean;
+}
+
+export interface BoardCounts {
+  /** Ahead now, wins included. */
+  winning: number;
+  close: number;
+  /** Behind now, losses included. */
+  losing: number;
+  notStarted: number;
+}
+
+export interface GamedayBoard {
+  /** Closest first; finished games last. */
+  games: BoardGame[];
+  counts: BoardCounts;
+  /** Each game called for its favorite (finished games as they ended). */
+  projected: { wins: number; losses: number; ties: number };
+  /** Leagues with no matchup this week (a bye week, or a league between seasons). */
+  noMatchup: SleeperLeague[];
+  /** Leagues whose read failed (a refresh tries again). */
+  failed: SleeperLeague[];
+}
+
+const hasStarted = (team: GamedayTeamView) => team.finishedStarters + team.liveStarters > 0;
+
+/** One matchup's place on the board. */
+export function boardGameOf(league: SleeperLeague, my: GamedayTeamView, opp: GamedayTeamView): BoardGame {
+  const result = getGamedayResultStatus(my, opp);
+  const final = result?.final ?? false;
+  const started = hasStarted(my) || hasStarted(opp);
+  const win = result?.winProbability ?? null;
+  let state: BoardState;
+  if (final) {
+    state = my.actualPoints > opp.actualPoints ? "won" : my.actualPoints < opp.actualPoints ? "lost" : "tied";
+  } else if (!started) {
+    state = "notStarted";
+  } else if (win != null) {
+    state = Math.abs(win - 0.5) <= BOARD_CLOSE_BAND ? "close" : win > 0.5 ? "winning" : "losing";
+  } else {
+    // No spread to read a chance from: the projected finals' margin, as the old dashboard reads close.
+    const margin = my.projectedFinal - opp.projectedFinal;
+    state = Math.abs(margin) <= GAMEDAY_CLOSE_MARGIN ? "close" : margin > 0 ? "winning" : "losing";
+  }
+  return { league, my, opp, win, state, final, started };
+}
+
+/** How far a game is from a coin flip: 0 = dead even. With no win chance, the projected margin stands in. */
+const closeness = (g: BoardGame): number =>
+  g.win != null ? Math.abs(g.win - 0.5) : Math.min(0.5, Math.abs(g.my.projectedFinal - g.opp.projectedFinal) / 50);
+
+export function buildGamedayBoard(entries: readonly GamedayDashboardEntry[]): GamedayBoard {
+  const games: BoardGame[] = [];
+  const noMatchup: SleeperLeague[] = [];
+  const failed: SleeperLeague[] = [];
+  for (const entry of entries) {
+    if (entry.error) failed.push(entry.league);
+    else if (!entry.myTeam || !entry.oppTeam) noMatchup.push(entry.league);
+    else games.push(boardGameOf(entry.league, entry.myTeam, entry.oppTeam));
+  }
+  games.sort((a, b) => {
+    if (a.final !== b.final) return a.final ? 1 : -1;
+    if (!a.final) {
+      const diff = closeness(a) - closeness(b);
+      if (diff !== 0) return diff;
+    }
+    return a.league.name.localeCompare(b.league.name);
+  });
+
+  const counts: BoardCounts = { winning: 0, close: 0, losing: 0, notStarted: 0 };
+  const projected = { wins: 0, losses: 0, ties: 0 };
+  for (const g of games) {
+    if (g.state === "winning" || g.state === "won") counts.winning += 1;
+    else if (g.state === "losing" || g.state === "lost") counts.losing += 1;
+    else if (g.state === "close" || g.state === "tied") counts.close += 1;
+    else counts.notStarted += 1;
+
+    const lead = g.final
+      ? g.my.actualPoints - g.opp.actualPoints
+      : g.win != null ? g.win - 0.5 : g.my.projectedFinal - g.opp.projectedFinal;
+    if (lead > 0) projected.wins += 1;
+    else if (lead < 0) projected.losses += 1;
+    else projected.ties += 1;
+  }
+  return { games, counts, projected, noMatchup, failed };
+}
+
+/** NFL games in progress now, from the scoreboard (each game is two teams). */
+export function liveGameCount(scheduleByTeam: Record<string, TeamGameState>): number {
+  let teams = 0;
+  for (const game of Object.values(scheduleByTeam)) if (game.state === "Live") teams += 1;
+  return Math.ceil(teams / 2);
+}
+
+/** Any NFL game this week has kicked off: the lineup fixes left are "before the late games", not "before kickoff". */
+export function anyGameStarted(scheduleByTeam: Record<string, TeamGameState>): boolean {
+  return Object.values(scheduleByTeam).some((game) => game.state === "Live" || game.state === "Final");
+}
+
+/** A starter row's phase: Final, the live readout ("Q3 4:12 · SF 17-10"), Bye, or the kickoff with its day
+ *  ("Sun 4:25 PM": a week runs Thursday to Monday). */
+export function starterPhase(row: { gameState: string; gameDetail: string; kickoffAt: number | null }): string {
+  if (row.gameState === "Final") return "Final";
+  if (row.gameState === "Live") return row.gameDetail || "Live";
+  if (row.gameState === "No game") return "Bye";
+  return row.kickoffAt != null ? formatDayTime(row.kickoffAt) : "Upcoming";
+}

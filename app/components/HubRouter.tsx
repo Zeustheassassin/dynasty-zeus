@@ -14,6 +14,7 @@ import TodoHub from "../../components/TodoHub";
 import ErrorBoundary from "../../components/ErrorBoundary";
 import type { AlertsFeedTab, DataHubTab, GamedayHubTab, TodoView } from "../hooks/useHubRouting";
 import type { TodoDoneMark } from "../hooks/useTodoDone";
+import type { WaiverFocus } from "../../lib/helpers/waiverWatch";
 import type { ActionAppTab, ActionItem, ActionKind, DoneRecord, LeagueStepSession } from "../../lib/helpers/actionQueue";
 import type {
   SleeperPlayer, SleeperLeague,
@@ -122,6 +123,10 @@ interface HubRouterProps {
   setTodoView: (view: TodoView) => void;
   /** Leagues where the user's team is tanking: To-Do keeps only the swaps for a starter who won't play (R15a). */
   todoTankingLeagues: ReadonlySet<string>;
+  /** What each league's waiver list looks for, from the user's Direction there (R15b). */
+  waiverFocusByLeague: Record<string, WaiverFocus>;
+  /** Young players the user's scouting grade likes: never on a "your lowest" list (R15b). */
+  likedYoungPlayers: ReadonlySet<string>;
   /** The points such a swap has to gain, and its setter (To-Do's Lineup tab). */
   tankSwapMinGain: number;
   setTankSwapMinGain: (points: number) => void;
@@ -316,7 +321,7 @@ export function HubRouter({
   onNavigateToAttempts, onNavigateToLeague, onSwitchLeague,
   alertsFeedTab, setAlertsFeedTab,
   todoItems, todoDone, markTodoDone, undoTodoDone, todoView, setTodoView, todoFocusPlayerId, todoPlayerIds,
-  todoTankingLeagues, tankSwapMinGain, setTankSwapMinGain,
+  todoTankingLeagues, waiverFocusByLeague, likedYoungPlayers, tankSwapMinGain, setTankSwapMinGain,
   onSeeTodoMoves, onOpenTodoLeague, refreshTodo, refreshingTodo,
   leagueStepSession, stepLeague, endLeagueStepping, backToTodo,
   leagueHubTab, setLeagueHubTab, activeLeagueHubGroup, standings,
@@ -480,6 +485,8 @@ export function HubRouter({
             setView={setTodoView}
             focusPlayerId={todoFocusPlayerId}
             tankingLeagues={todoTankingLeagues}
+            waiverFocus={waiverFocusByLeague}
+            keepIds={likedYoungPlayers}
             tankSwapMinGain={tankSwapMinGain}
             onTankSwapMinGain={setTankSwapMinGain}
             isInSeason={getCurrentNflWeek(nflState) > 0}
@@ -598,6 +605,13 @@ export function HubRouter({
             committedSimsByLeague={committedSimsByLeague}
             leagueSimCache={leagueSimCache}
             lineupProjections={lineupProjections}
+            scheduleByTeam={scheduleByTeam}
+            todoItems={todoItems}
+            todoDone={todoDone}
+            onMarkDone={markTodoDone}
+            onUndoDone={undoTodoDone}
+            onOpenTodo={openTodoTab}
+            commissionerOf={(leagueId) => !!leagueMgmtData[leagueId]?.commissioner}
           />
           </ErrorBoundary>
         )}

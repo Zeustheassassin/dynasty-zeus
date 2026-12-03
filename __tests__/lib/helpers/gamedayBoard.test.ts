@@ -1,0 +1,105 @@
+import { describe, it, expect } from "vitest";
+import {
+  anyGameStarted, boardGameOf, buildGamedayBoard, liveGameCount, starterPhase, BOARD_CLOSE_BAND,
+} from "@/lib/helpers/gamedayBoard";
+import type { GamedayDashboardEntry, GamedayTeamView, SleeperLeague, TeamGameState } from "@/lib/types";
+
+// Site revamp R15b: the Gameday board's counts and order.
+
+const league = (id: string, name = id): SleeperLeague => ({ league_id: id, name } as SleeperLeague);
+
+/** A team with `left` points still to come spread as `sd`, `done` finished starters and `live` / `upcoming` ones. */
+function team(
+  rosterId: number, actual: number, left: number,
+  o: { sd?: number; done?: number; live?: number; upcoming?: number; name?: string } = {}
+): GamedayTeamView {
+  const { sd = left > 0 ? 8 : 0, done = 0, live = 0, upcoming = 0 } = o;
+  return {
+    rosterId, ownerId: `o${rosterId}`, ownerName: o.name ?? `Owner ${rosterId}`,
+    actualPoints: actual, remainingProjection: left, projectedFinal: actual + left, remainingStdDev: sd,
+    finishedStarters: done, liveStarters: live, upcomingStarters: upcoming, noGameStarters: 0,
+    totalStarters: done + live + upcoming, starterRows: [], benchRows: [], taxiRows: [],
+    benchRegret: { points: 0, optimalPoints: 0, swaps: [] },
+  };
+}
+
+const entry = (id: string, my: GamedayTeamView | null, opp: GamedayTeamView | null, error = false): GamedayDashboardEntry =>
+  ({ league: league(id), myTeam: my, oppTeam: opp, myRosterId: 1, myRecord: null, error });
+
+describe("boardGameOf", () => {
+  it("not started until a starter on either side kicks off", () => {
+    const g = boardGameOf(league("a"), team(1, 0, 120, { upcoming: 9 }), team(2, 0, 100, { upcoming: 9 }));
+    expect(g.state).toBe("notStarted");
+    expect(g.started).toBe(false);
+    expect(g.win).toBeGreaterThan(0.5);
+  });
+
+  it(`close when the win chance is within ${BOARD_CLOSE_BAND * 100} points of even; winning / losing past it`, () => {
+    const close = boardGameOf(league("a"), team(1, 40, 60, { done: 4, upcoming: 5, sd: 20 }), team(2, 45, 57, { done: 4, upcoming: 5, sd: 20 }));
+    expect(close.state).toBe("close");
+    const ahead = boardGameOf(league("a"), team(1, 90, 40, { done: 6, upcoming: 3 }), team(2, 50, 40, { done: 6, upcoming: 3 }));
+    expect(ahead.state).toBe("winning");
+    const behind = boardGameOf(league("a"), team(1, 50, 40, { done: 6, upcoming: 3 }), team(2, 90, 40, { done: 6, upcoming: 3 }));
+    expect(behind.state).toBe("losing");
+  });
+
+  it("final once every starter on both sides is done", () => {
+    const won = boardGameOf(league("a"), team(1, 120, 0, { done: 9 }), team(2, 110, 0, { done: 9 }));
+    expect(won).toMatchObject({ state: "won", final: true, win: 1 });
+    const lost = boardGameOf(league("a"), team(1, 100, 0, { done: 9 }), team(2, 110, 0, { done: 9 }));
+    expect(lost.state).toBe("lost");
+  });
+
+  it("with no spread to read (projections not loaded), the projected margin decides close", () => {
+    const g = boardGameOf(league("a"), team(1, 30, 0, { done: 2, upcoming: 7, sd: 0 }), team(2, 25, 0, { done: 2, upcoming: 7, sd: 0 }));
+    expect(g.win).toBeNull();
+    expect(g.state).toBe("close");
+  });
+});
+
+describe("buildGamedayBoard", () => {
+  const games = [
+    entry("blowout", team(1, 100, 30, { done: 6, upcoming: 3 }), team(2, 40, 30, { done: 6, upcoming: 3 })),
+    entry("coinflip", team(1, 50, 50, { done: 4, upcoming: 5, sd: 20 }), team(2, 51, 50, { done: 4, upcoming: 5, sd: 20 })),
+    entry("final", team(1, 90, 0, { done: 9 }), team(2, 120, 0, { done: 9 })),
+    entry("later", team(1, 0, 110, { upcoming: 9 }), team(2, 0, 100, { upcoming: 9 })),
+    entry("bye", null, null),
+    entry("broken", null, null, true),
+  ];
+
+  it("counts every matchup once, and calls the week for each game's favorite", () => {
+    const board = buildGamedayBoard(games);
+    expect(board.counts).toEqual({ winning: 1, close: 1, losing: 1, notStarted: 1 });
+    // blowout W, coinflip L (a point behind), final L, later W.
+    expect(board.projected).toEqual({ wins: 2, losses: 2, ties: 0 });
+    expect(board.noMatchup.map((l) => l.league_id)).toEqual(["bye"]);
+    expect(board.failed.map((l) => l.league_id)).toEqual(["broken"]);
+  });
+
+  it("closest first, finished games last", () => {
+    const order = buildGamedayBoard(games).games.map((g) => g.league.league_id);
+    expect(order[0]).toBe("coinflip");
+    expect(order[order.length - 1]).toBe("final");
+    expect(order.indexOf("later")).toBeLessThan(order.indexOf("blowout"));
+  });
+});
+
+describe("schedule reads", () => {
+  const sched: Record<string, TeamGameState> = {
+    KC: { kickoffAt: 1, state: "Live" }, BUF: { kickoffAt: 1, state: "Live" },
+    SF: { kickoffAt: 2, state: "Upcoming" }, LAR: { kickoffAt: 2, state: "Upcoming" },
+  };
+  it("counts live games, not teams", () => {
+    expect(liveGameCount(sched)).toBe(1);
+    expect(anyGameStarted(sched)).toBe(true);
+    expect(anyGameStarted({ SF: { kickoffAt: 2, state: "Upcoming" } })).toBe(false);
+  });
+
+  it("starter phase: Final, live readout, Bye, else the kickoff with its day", () => {
+    expect(starterPhase({ gameState: "Final", gameDetail: "", kickoffAt: 1 })).toBe("Final");
+    expect(starterPhase({ gameState: "Live", gameDetail: "Q3 4:12 · SF 17-10", kickoffAt: 1 })).toBe("Q3 4:12 · SF 17-10");
+    expect(starterPhase({ gameState: "No game", gameDetail: "", kickoffAt: null })).toBe("Bye");
+    expect(starterPhase({ gameState: "Upcoming", gameDetail: "", kickoffAt: null })).toBe("Upcoming");
+    expect(starterPhase({ gameState: "Upcoming", gameDetail: "", kickoffAt: Date.UTC(2026, 11, 6, 21, 25) })).toMatch(/Sun/);
+  });
+});

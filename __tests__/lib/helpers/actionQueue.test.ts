@@ -132,6 +132,22 @@ describe("buildActionQueue — the pickup (stage 17: the model's breakouts)", ()
     expect(alpha[alpha.length - 1].kind).toBe("pickup");
     expect(buildActionQueue({ ...INPUT, players: PICK_PLAYERS }).some((i) => i.kind === "pickup")).toBe(false);
   });
+  it("R15b: a team building or selling only adds a young player; a liked young player is never named the lowest", () => {
+    const players = { ...PICK_PLAYERS, fa: { ...PICK_PLAYERS.fa, years_exp: 1, age: 23 } };
+    const items = buildActionQueue({
+      ...INPUT, players, pickups: { jumps: JUMPS, playoffOdds: {} }, waiverFocus: { A: "youth", B: "production" },
+    }).filter((i) => i.kind === "pickup");
+    // Alpha skips fa2 (no age on file, so not young) for fa; Bravo is pushing and keeps the biggest line.
+    expect(items.map((i) => i.key)).toEqual(["pickup:A:fa", "pickup:B:p1", "pickup:C:p1"]);
+    const lowest = (keep?: Set<string>) =>
+      buildActionQueue({ ...INPUT, players, pickups: { jumps: JUMPS, playoffOdds: {} }, keepIds: keep })
+        .find((i) => i.key === "pickup:A:fa2")?.detail.split("your lowest: ")[1];
+    const before = lowest();
+    expect(before).toBeTruthy();
+    const heldId = Object.entries(players).find(([, p]) => `${p.full_name}` === before)?.[0];
+    expect(heldId).toBeTruthy();
+    expect(lowest(new Set([heldId!]))).not.toBe(before);
+  });
 });
 
 describe("buildActionQueue — a tanking league (site revamp R15a: To-Do follows Direction)", () => {

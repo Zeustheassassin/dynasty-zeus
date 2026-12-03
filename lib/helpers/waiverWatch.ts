@@ -14,6 +14,13 @@
 // 3+ points and 30% in a few weeks) gets a Breakout badge, and up to
 // WAIVER_BREAKOUT_COUNT more free agents the model sees breaking out are
 // listed under them (biggest line first), whatever their value did.
+// Site revamp R15b (the user's F-7, 12/02: "who only, decided by team
+// direction"): each league's list follows the user's Direction there —
+// a team pushing gets points now (the model's breakouts), a team building,
+// selling or tanking gets young players only, a team retooling gets both
+// (waiverFocusOf). And a young player the user's scouting grade likes is
+// never offered up as "your lowest" in his first two seasons (the user holds
+// RB darts longer than the market says): getDropCandidates' `keep`.
 // Pure: the Waiver Watch tab builds and renders it.
 // ============================================================
 import { isReserveEligible } from "../../components/AlertsPage/alertsPageHelpers";
@@ -21,6 +28,7 @@ import { getRosterSlotSummary } from "./rosterSlots";
 import { getSleeperLeagueOrder } from "./leagueOrder";
 import type { LeagueOverviewEntry, SleeperLeague, SleeperPlayer, SleeperRoster } from "../types";
 import type { ModelJump } from "../projections/modelJumps";
+import type { TeamDirection } from "./direction/teamDirection";
 
 /** Rising free agents and drop candidates shown per league. */
 export const WAIVER_WATCH_COUNT = 2;
@@ -33,6 +41,32 @@ export const WAIVER_RISE_DAYS = 7;
 /** Positions FantasyCalc values. K/DEF never go on the drop list (user rule 10/14), and an IDP
  *  player would read as worthless here only because FantasyCalc doesn't price IDP. */
 const VALUED_POSITIONS = new Set(["QB", "RB", "WR", "TE"]);
+
+/** What a league's waiver list looks for, from the user's Direction there (R15b). */
+export type WaiverFocus = "production" | "youth" | "mix";
+
+export const WAIVER_FOCUS_LABEL: Record<WaiverFocus, string> = {
+  production: "Points now",
+  youth: "Young players only",
+  mix: "Points and youth",
+};
+
+/** Pushing: points now. Building, selling or tanking: youth shots only. Retooling, or no Direction read yet: both. */
+export function waiverFocusOf(direction: Pick<TeamDirection, "lane" | "tank"> | null | undefined): WaiverFocus {
+  if (!direction) return "mix";
+  if (direction.tank || direction.lane === "build" || direction.lane === "sell") return "youth";
+  return direction.lane === "push" ? "production" : "mix";
+}
+
+/** A youth shot: in his first three NFL seasons, or this age or younger. */
+export const YOUTH_MAX_YEARS_EXP = 2;
+export const YOUTH_MAX_AGE = 24;
+
+export function isYouthShot(player: Pick<SleeperPlayer, "years_exp" | "age"> | null | undefined): boolean {
+  if (!player) return false;
+  if (player.years_exp != null && player.years_exp <= YOUTH_MAX_YEARS_EXP) return true;
+  return player.age != null && player.age <= YOUTH_MAX_AGE;
+}
 
 export interface ValueSnapshotRow {
   player_id: string;
@@ -88,7 +122,9 @@ export interface DropCandidate {
 export function getDropCandidates(
   league: Pick<SleeperLeague, "roster_positions" | "settings">,
   roster: Pick<SleeperRoster, "players" | "reserve" | "taxi">,
-  players: Record<string, SleeperPlayer>
+  players: Record<string, SleeperPlayer>,
+  /** Never offered up: the young players the user's scouting grade likes (lib/helpers/likedYoung.ts, R15b). */
+  keep?: ReadonlySet<string> | null
 ): DropCandidate[] {
   const slots = getRosterSlotSummary(league, roster, players);
   const reserveSet = new Set(roster.reserve ?? []);
@@ -106,7 +142,7 @@ export function getDropCandidates(
   const nameOf = (pid: string) => players[pid]?.full_name ?? pid;
   return allPlayers
     .filter((pid) => {
-      if (taxiSet.has(pid)) return false;
+      if (taxiSet.has(pid) || keep?.has(pid)) return false;
       if (!VALUED_POSITIONS.has(players[pid]?.position ?? "")) return false;
       return !reserveSet.has(pid) || staleIr.has(pid) || irOverflow;
     })
@@ -141,6 +177,8 @@ export interface WaiverWatchRow {
   risers: WaiverRiser[];
   lowest: DropCandidate[];
   breakouts: WaiverBreakout[];
+  /** What the list looks for here, from the user's Direction (R15b). */
+  focus: WaiverFocus;
   /** Best rising free agent's value less the lowest player's, when positive — how much of an
    *  upgrade the pickup is. Null when no riser beats the lowest. */
   upgrade: number | null;
@@ -155,6 +193,10 @@ export interface WaiverWatchInput {
   risers: ValueRiser[];
   /** The model's jumps this week by Sleeper id (useModelJumps); null outside the season or before they load. */
   jumps?: ReadonlyMap<string, ModelJump> | null;
+  /** League id → what its list looks for (waiverFocusOf the user's Direction there); a league left out is "mix". */
+  focus?: Record<string, WaiverFocus> | null;
+  /** Young players the user's scouting grade likes: never on "your lowest" (lib/helpers/likedYoung.ts). */
+  keep?: ReadonlySet<string> | null;
 }
 
 /** The free agents the model sees breaking out in a league: up jumps, nobody in the league rosters, biggest line
@@ -175,36 +217,48 @@ export function leagueBreakouts(
 /** One row per league the user has a roster in, in the user's Sleeper order (the user's call,
  *  10/14; leagues with an upgrade are highlighted in place rather than moved up). */
 export function buildWaiverWatch(input: WaiverWatchInput): WaiverWatchRow[] {
-  const { leagues, leagueOverviewData, userId, players, risers, jumps } = input;
+  const { leagues, leagueOverviewData, userId, players, risers, jumps, keep } = input;
   const rows: WaiverWatchRow[] = [];
   for (const league of leagues) {
     const entry = leagueOverviewData[league.league_id];
     const myRoster = entry?.rosters.find((r) => r.owner_id === userId);
     if (!entry || !myRoster) continue;
+    // Points now needs the model's read; before it loads (or out of season) the list stays a mix.
+    const asked = input.focus?.[league.league_id] ?? "mix";
+    const focus: WaiverFocus = asked === "production" && !jumps ? "mix" : asked;
+    const fits = (pid: string) => focus !== "youth" || isYouthShot(players[pid]);
 
     const rostered = new Set<string>();
     for (const r of entry.rosters) {
       for (const pid of [...(r.players ?? []), ...(r.reserve ?? []), ...(r.taxi ?? [])]) rostered.add(pid);
     }
 
-    const lowest = getDropCandidates(league, myRoster, players).slice(0, WAIVER_WATCH_COUNT);
+    const lowest = getDropCandidates(league, myRoster, players, keep).slice(0, WAIVER_WATCH_COUNT);
     const floor = lowest[0]?.value;
     const leagueRisers: WaiverRiser[] = [];
     for (const riser of risers) {
       if (leagueRisers.length >= WAIVER_WATCH_COUNT) break;
       // Rostered anywhere in the league (actives, IR or taxi), or not in Sleeper's map to show.
-      if (rostered.has(riser.playerId) || !players[riser.playerId]) continue;
-      const value = players[riser.playerId].value ?? riser.to;
+      if (rostered.has(riser.playerId) || !players[riser.playerId] || !fits(riser.playerId)) continue;
       const jump = jumps?.get(riser.playerId);
-      leagueRisers.push({ ...riser, value, beatsLowest: floor != null && value > floor, breakout: jump?.direction === "up" ? jump : null });
+      const breakout = jump?.direction === "up" ? jump : null;
+      // Points now: a value riser shows only when the model also sees him scoring more.
+      if (focus === "production" && !breakout) continue;
+      const value = players[riser.playerId].value ?? riser.to;
+      leagueRisers.push({ ...riser, value, beatsLowest: floor != null && value > floor, breakout });
     }
-    const breakouts = leagueBreakouts(jumps, rostered, players, new Set(leagueRisers.map((r) => r.playerId))).slice(0, WAIVER_BREAKOUT_COUNT);
+    // Points now lists one more breakout, since the value risers mostly drop out.
+    const breakoutCount = focus === "production" ? WAIVER_BREAKOUT_COUNT + 1 : WAIVER_BREAKOUT_COUNT;
+    const breakouts = leagueBreakouts(jumps, rostered, players, new Set(leagueRisers.map((r) => r.playerId)))
+      .filter((b) => fits(b.playerId))
+      .slice(0, breakoutCount);
     const best = leagueRisers.filter((r) => r.beatsLowest).reduce((max, r) => Math.max(max, r.value), -Infinity);
     rows.push({
       league,
       risers: leagueRisers,
       lowest,
       breakouts,
+      focus,
       upgrade: floor != null && best > floor ? best - floor : null,
     });
   }

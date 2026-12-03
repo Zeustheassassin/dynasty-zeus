@@ -2,7 +2,9 @@
 import { useMemo } from "react";
 import type { LeagueOverviewEntry, SleeperLeague, SleeperPlayer, SleeperUser } from "../../lib/types";
 import type { ActionAppTab } from "../../lib/helpers/actionQueue";
-import { buildWaiverWatch, type DropCandidate, type WaiverBreakout, type WaiverRiser } from "../../lib/helpers/waiverWatch";
+import {
+  buildWaiverWatch, WAIVER_FOCUS_LABEL, type DropCandidate, type WaiverBreakout, type WaiverFocus, type WaiverRiser,
+} from "../../lib/helpers/waiverWatch";
 import { useWeeklyValueRisers } from "../../hooks/useWeeklyValueRisers";
 import { useModelJumps } from "../../hooks/useModelJumps";
 import { hubSeason } from "../../lib/projections/hubRows";
@@ -21,6 +23,9 @@ import SleeperLink from "./SleeperLink";
 // user's playoff odds. Read-only — no Done marks. Stage 17 (prediction
 // model): a Breakout badge on a riser the model sees breaking out, and up to
 // two more free agents it sees breaking out (useModelJumps), in season.
+// Site revamp R15b: each league's list follows the user's Direction there
+// (points now / young players only / both, shown on the card), and a young
+// player the user's scouting grade likes never shows under "Your lowest".
 // ============================================================
 
 interface WaiverWatchTabProps {
@@ -34,7 +39,17 @@ interface WaiverWatchTabProps {
   /** A regular-season week is under way or ahead: the model's breakouts are read. */
   isInSeason: boolean;
   onOpenInApp: (leagueId: string, tab: ActionAppTab) => void;
+  /** League id → what its list looks for, from the user's Direction there (R15b); a league left out is a mix. */
+  focus?: Record<string, WaiverFocus>;
+  /** Young players the user's scouting grade likes: never under "Your lowest". */
+  keepIds?: ReadonlySet<string>;
 }
+
+const FOCUS_TITLE: Record<WaiverFocus, string> = {
+  production: "You're pushing here: only free agents the model sees scoring more now",
+  youth: "You're building, selling or tanking here: young players only (first three seasons, or 24 or younger)",
+  mix: "Rising value and breakouts both",
+};
 
 const jumpTitle = (jump: ModelJump) =>
   `The model's line for him: ${jump.from.toFixed(1)} a game over ${baseWeeksLabel(jump.baseWeeks)} → ${jump.to.toFixed(1)} for week ${jump.week} (default scoring, given he plays)`;
@@ -129,7 +144,7 @@ function LowestRow({ candidate, player }: { candidate: DropCandidate; player: Sl
 }
 
 export default function WaiverWatchTab({
-  user, leagues, players, leagueOverviewData, playoffOdds, overviewLoaded, isInSeason, onOpenInApp,
+  user, leagues, players, leagueOverviewData, playoffOdds, overviewLoaded, isInSeason, onOpenInApp, focus, keepIds,
 }: WaiverWatchTabProps) {
   const { data, error, loading, retry } = useWeeklyValueRisers(true);
   const jumps = useModelJumps(hubSeason(), isInSeason);
@@ -137,9 +152,9 @@ export default function WaiverWatchTab({
 
   const rows = useMemo(
     () => (overviewLoaded
-      ? buildWaiverWatch({ leagues, leagueOverviewData, userId: user.user_id, players, risers: data?.risers ?? [], jumps: jumpsById })
+      ? buildWaiverWatch({ leagues, leagueOverviewData, userId: user.user_id, players, risers: data?.risers ?? [], jumps: jumpsById, focus, keep: keepIds })
       : []),
-    [overviewLoaded, leagues, leagueOverviewData, user.user_id, players, data, jumpsById]
+    [overviewLoaded, leagues, leagueOverviewData, user.user_id, players, data, jumpsById, focus, keepIds]
   );
   const upgrades = rows.filter((r) => r.upgrade != null).length;
   const nameOf = (id: string) => players[id]?.full_name ?? id;
@@ -163,7 +178,9 @@ export default function WaiverWatchTab({
           {jumps.data
             ? `Breakout: the model's weekly line for him rose 3+ points and 30% from ${baseWeeksLabel(jumps.data.jumps[0]?.baseWeeks ?? [])} to week ${jumps.data.week} (default scoring). `
             : ""}
-          Your lowest leaves out taxi, K/DEF and IR — IR players count when you have more IR-eligible players than IR slots.
+          Each league follows your Direction there: pushing = points now, building or selling = young players only, retooling = both.
+          Your lowest leaves out taxi, K/DEF, IR (IR players count when you have more IR-eligible players than IR slots) and
+          the young players you graded Rotational or better, through their second season.
           Values are FantasyCalc superflex, so QBs read high in 1QB leagues.
         </p>
       </div>
@@ -196,6 +213,9 @@ export default function WaiverWatchTab({
                   {row.league.name}
                 </h3>
                 <div className="mr-auto flex items-center gap-1.5 sm:mr-0">
+                  <span className="rounded-full border border-line-strong px-2 py-px text-[12px] text-ink-2" title={FOCUS_TITLE[row.focus]}>
+                    {WAIVER_FOCUS_LABEL[row.focus]}
+                  </span>
                   {id in playoffOdds && <PlayoffOddsBadge odds={playoffOdds[id]} />}
                   {row.upgrade != null && (
                     <span className={`text-[12px] font-semibold border rounded px-1.5 py-px ${STATUS_CLASSES.good}`}>
@@ -212,7 +232,9 @@ export default function WaiverWatchTab({
                 <div className="px-1.5 py-2">
                   <h4 className="px-2 pb-1 text-[12px] uppercase tracking-wide text-slate-500">Rising free agents</h4>
                   {row.risers.length === 0 ? (
-                    <p className="px-2 py-1.5 text-xs text-slate-500">{data ? "None rising this week" : "—"}</p>
+                    <p className="px-2 py-1.5 text-xs text-slate-500">
+                      {!data ? "—" : row.focus === "production" ? "No riser the model also sees scoring more" : row.focus === "youth" ? "No young player rising this week" : "None rising this week"}
+                    </p>
                   ) : (
                     <ul className="space-y-1">
                       {row.risers.map((riser) => (
