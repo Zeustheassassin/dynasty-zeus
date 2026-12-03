@@ -80,7 +80,7 @@ export function oddsFromSaved(
 
 /**
  * The newest reading that covers every roster: the user's own saved run, or the shared weekly history (the cron's
- * run and anyone's Run All Sims, league_simulation_history). A league the user hasn't simulated lately still reads
+ * runs and any Simulator Save, league_simulation_history). A league the user hasn't simulated lately still reads
  * its odds instead of dropping to lineup strength alone, and a months-old saved run doesn't outrank this week's.
  */
 export function newestSim(rosterIds: readonly number[], ...candidates: (SimOdds | null | undefined)[]): SimOdds | null {

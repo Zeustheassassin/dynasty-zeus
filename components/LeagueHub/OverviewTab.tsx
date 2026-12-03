@@ -31,9 +31,12 @@ import type {
   EarlyLockDay,
   EarlyLockStatus,
 } from "../../lib/types";
-import type { CommittedSimsByLeague, CachedSimRow, LeagueOverviewEntry, SimRunProgress } from "../../lib/types";
-import { SIM_RUN_WAIT_LABELS, type SimRunWait } from "../../lib/helpers/simRunReadiness";
+import type { CommittedSimsByLeague, CachedSimRow, LeagueOverviewEntry, SimRunState, SleeperNFLState } from "../../lib/types";
 import { removeLocalStorageItem } from "@/lib/hooks/useLocalStorage";
+import { simAgeLabel, simInSeason, simScheduleText, simStaleAfterMs } from "../../lib/helpers/simSchedule";
+import { leagueRunAt } from "../../lib/helpers/savedSims";
+import { useMinuteClock } from "../../lib/hooks/useMinuteClock";
+import Note from "../ui/Note";
 
 interface OverviewTabProps {
   leagues: SleeperLeague[];
@@ -47,9 +50,11 @@ interface OverviewTabProps {
   leagueLineupStatus: Record<string, LeagueLineupStatus | null>;
   committedSimsByLeague: CommittedSimsByLeague;
   leagueSimCache: Record<string, Record<number, CachedSimRow>>;
-  simQueue: string[];
-  simProgress: SimRunProgress | null;
-  simRunWait: SimRunWait | null;
+  /** The Re-run on the server going on, or the last one (site revamp R6). */
+  simRun: SimRunState | null;
+  /** When the app last asked the server for the sims that are due. */
+  lastCatchUpAt: number | null;
+  nflState: SleeperNFLState | null;
   loadRoster: (league: SleeperLeague) => void;
   setLeagueHubTab: (tab: LeagueHubTab) => void;
   loadLeagueOverview: () => Promise<void>;
@@ -73,16 +78,12 @@ const EARLY_LOCK_TAGS: Record<EarlyLockDay, { letter: string; name: string }> = 
   Sat: { letter: "S", name: "Saturday" },
 };
 
-// Hover text for the Run All Sims progress line: the league being simulated, then any league
-// skipped because its data never finished loading (those keep their previous odds).
-function simProgressTitle(progress: SimRunProgress, simQueue: string[], leagues: SleeperLeague[]): string | undefined {
-  const nameOf = (id: string) => leagues.find((l) => l.league_id === id)?.name ?? id;
-  const lines: string[] = [];
-  if (simQueue.length > 0) lines.push(`Simulating ${nameOf(simQueue[0])}`);
-  if (progress.skipped.length > 0) {
-    lines.push(`Skipped (data didn't load, previous odds kept): ${progress.skipped.map(nameOf).join(", ")}`);
-  }
-  return lines.length ? lines.join("\n") : undefined;
+/** The Re-run all line's text once it has finished. */
+function simRunDoneText(run: SimRunState, leagues: SleeperLeague[]): { text: string; title?: string } {
+  const ok = run.total - run.failed.length;
+  if (!run.failed.length) return { text: `Done: ${run.total} league${run.total === 1 ? "" : "s"} re-run` };
+  const names = run.failed.map((id) => leagues.find((l) => l.league_id === id)?.name ?? id);
+  return { text: `Done: ${ok} re-run · ${run.failed.length} didn't finish (they keep their odds)`, title: names.join(", ") };
 }
 
 function OverviewTab({
@@ -95,9 +96,9 @@ function OverviewTab({
   leagueLineupStatus,
   committedSimsByLeague,
   leagueSimCache,
-  simQueue,
-  simProgress,
-  simRunWait,
+  simRun,
+  lastCatchUpAt,
+  nflState,
   loadRoster,
   setLeagueHubTab,
   loadLeagueOverview,
@@ -114,7 +115,9 @@ function OverviewTab({
   } = useValues();
   const [refreshingRosters, setRefreshingRosters] = React.useState(false);
   const [rosterRefreshProgress, setRosterRefreshProgress] = React.useState<{ done: number; total: number } | null>(null);
-  const [mountedAt] = React.useState(() => Date.now());
+  const now = useMinuteClock();
+  const inSeason = simInSeason(nflState);
+  const staleAfter = simStaleAfterMs(inSeason);
   const [lastRefreshedAt, setLastRefreshedAt] = React.useState<number | null>(null);
   const [nowTick, setNowTick] = React.useState(() => Date.now());
   React.useEffect(() => {
@@ -222,9 +225,9 @@ function OverviewTab({
     const cachedSimRow = leagueSimCache[league.league_id]?.[Number(myRosterId)];
     const playoffOdds = committedRow?.playoffOdds ?? cachedSimRow?.playoff_odds ?? 0;
     const hasCachedSim = !!(committedRow ?? cachedSimRow);
-    const simAge = cachedSimRow?.computed_at
-      ? Math.round((mountedAt - new Date(cachedSimRow.computed_at).getTime()) / (1000 * 60 * 60))
-      : null;
+    const savedRows = leagueSimCache[league.league_id];
+    const simAt = leagueRunAt(savedRows) || Math.max(0, ...Object.values(committedSimsByLeague[league.league_id] ?? {}).map((r) => r.savedAt ?? 0)) || null;
+    const titleOdds = cachedSimRow ? Number(cachedSimRow.title_odds) || 0 : null;
 
     // entry.picks already only spans the next undrafted seasons (this league's
     // draft-complete seasons are pre-filtered out), so the earliest season present
@@ -262,7 +265,8 @@ function OverviewTab({
       direction: directions[league.league_id] ?? null,
       playoffOdds,
       hasCachedSim,
-      simAge,
+      simAt,
+      titleOdds,
       oneOhOneOdds,
       oneOhOneTitle,
       ownFirst,
@@ -279,7 +283,9 @@ function OverviewTab({
     if (a.dynRank !== b.dynRank) return a.dynRank - b.dynRank;
     return a.league.name.localeCompare(b.league.name);
   });
-  }, [leagues, leagueOverviewData, user, calcFcValues, redraftValues, pickFcValues, players, committedSimsByLeague, leagueSimCache, mountedAt, leagueMgmtData, directions]);
+  }, [leagues, leagueOverviewData, user, calcFcValues, redraftValues, pickFcValues, players, committedSimsByLeague, leagueSimCache, leagueMgmtData, directions]);
+
+  const newestRunAt = leagueRows.reduce<number | null>((max, row) => (row.simAt != null && (max == null || row.simAt > max) ? row.simAt : max), null);
 
   // T/F/S flags shown per league. Every row reserves room for the most any league shows, so the
   // dots stay in one column.
@@ -384,22 +390,24 @@ function OverviewTab({
     },
     {
       id: "playoff", label: "Playoffs", name: "Playoff odds",
-      note: "Your playoff odds from this league's last season sim. Under it, how long ago the sim ran.",
+      note: `Your playoff odds from this league's last season sim. Under it, how long ago the sim ran (red when it is older than it should be). ${simScheduleText(inSeason)}`,
       sortValue: (row) => (row.hasCachedSim ? row.playoffOdds : null),
       render: (row) => row.hasCachedSim ? (
         <span className="inline-flex flex-col items-end leading-tight">
           <span className="font-semibold text-ink">{row.playoffOdds}%</span>
-          {row.simAge !== null && (
-            <span className={`text-[12px] ${row.simAge > 48 ? "text-bad" : "text-ink-3"}`}>
-              {row.simAge < 1 ? "just now" : row.simAge < 24 ? `${row.simAge}h ago` : `${Math.round(row.simAge / 24)}d ago`}
-            </span>
+          {row.simAt != null && (
+            <span className={`text-[12px] ${now - row.simAt > staleAfter ? "text-bad" : "text-ink-3"}`}>{simAgeLabel(row.simAt, now)}</span>
           )}
         </span>
       ) : (
-        <button type="button" className="text-[12px] font-semibold text-ink-2 hover:text-white hover:underline" onClick={() => openLeague(row, "SIMULATOR")}>
-          Run sim
-        </button>
+        <span className="text-[12px] text-ink-3" title="This league's sim runs on its own within the hour">Soon</span>
       ),
+    },
+    {
+      id: "title", label: "Title", name: "Title odds", core: false,
+      note: "Your chance of winning this league's title, from the same sim as Playoffs.",
+      sortValue: (row) => row.titleOdds,
+      render: (row) => row.titleOdds == null ? <span className="text-ink-3">–</span> : <span className={row.titleOdds > 0 ? "text-ink" : "text-ink-3"}>{row.titleOdds >= 99.5 ? "99%+" : row.titleOdds > 0 && row.titleOdds < 1 ? "<1%" : `${Math.round(row.titleOdds)}%`}</span>,
     },
     {
       id: "oneOhOne", label: "1.01", name: "1.01 odds",
@@ -441,26 +449,30 @@ function OverviewTab({
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-3 flex-wrap">
-        <Button onClick={handleRunAllSims} disabled={simQueue.length > 0}>
-          {simQueue.length > 0 ? "Simulating…" : "Run All Sims"}
+        <span className="inline-flex items-center gap-1 text-[13px] text-ink-3">
+          {simRun?.running
+            ? `Re-running ${simRun.kind === "all" ? "every league" : "a league"}…`
+            : newestRunAt
+              ? <>Odds run on their own · newest run <span className="text-ink-2">{simAgeLabel(newestRunAt, now)}</span></>
+              : "Odds run on their own"}
+          <Note label="When the sims run" heading="When the sims run">
+            {simScheduleText(inSeason)} Re-run all runs every league now, a few at a time (about a minute for every ten leagues).
+            {lastCatchUpAt ? ` The app last checked for sims due ${simAgeLabel(lastCatchUpAt, now)}.` : ""}
+          </Note>
+        </span>
+        <Button size="sm" onClick={handleRunAllSims} disabled={!!simRun?.running}>
+          {simRun?.running ? "Running…" : "Re-run all"}
         </Button>
-        {simProgress && (
+        {simRun?.kind === "all" && (
           <div className="flex-1 flex items-center gap-2 min-w-0">
-            <div className="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <div className="flex-1 h-1.5 bg-raised rounded-full overflow-hidden">
               <div
-                className="h-full bg-blue-500 rounded-full transition-all duration-300"
-                style={{ width: `${(simProgress.done / simProgress.total) * 100}%` }}
+                className="h-full bg-gold rounded-full transition-all duration-300"
+                style={{ width: `${(simRun.done / Math.max(1, simRun.total)) * 100}%` }}
               />
             </div>
-            <span
-              className="text-[12px] text-slate-400 whitespace-nowrap"
-              title={simProgressTitle(simProgress, simQueue, leagues)}
-            >
-              {simProgress.done === simProgress.total
-                ? simProgress.skipped.length > 0
-                  ? `Done — ${simProgress.total - simProgress.skipped.length} leagues updated · ${simProgress.skipped.length} skipped`
-                  : `Done — ${simProgress.total} leagues updated`
-                : `${simProgress.done} / ${simProgress.total}${simRunWait ? ` · ${SIM_RUN_WAIT_LABELS[simRunWait]}` : ""}`}
+            <span className="text-[12px] text-ink-3 whitespace-nowrap" title={simRun.running ? undefined : simRunDoneText(simRun, leagues).title}>
+              {simRun.running ? `${simRun.done} / ${simRun.total}` : simRunDoneText(simRun, leagues).text}
             </span>
           </div>
         )}
@@ -487,7 +499,6 @@ function OverviewTab({
         rows={leagueRows}
         rowKey={(row) => row.league.league_id}
         columns={columns}
-        rowClass={(row) => (simQueue[0] === row.league.league_id ? "outline outline-1 -outline-offset-1 outline-line-strong" : "")}
         sortedNote="Sorted by direction, then playoff odds"
         emptyText="No leagues with your team yet."
       />

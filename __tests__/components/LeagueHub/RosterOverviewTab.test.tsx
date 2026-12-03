@@ -102,8 +102,8 @@ const OVERVIEW: Record<string, LeagueOverviewEntry> = {
 const EXPECTED: Record<string, { eligible: string; stale: string }> = {
   Alpha: { eligible: "7", stale: "1" },
   Bravo: { eligible: "2", stale: "1" },
-  Charlie: { eligible: "—", stale: "1" },
-  Delta: { eligible: "—", stale: "—" },
+  Charlie: { eligible: "–", stale: "1" },
+  Delta: { eligible: "–", stale: "–" },
 };
 
 function renderTab(
@@ -130,6 +130,7 @@ function renderTab(
         refreshing={props.refreshing ?? false}
         loadRoster={vi.fn()}
         setLeagueHubTab={vi.fn()}
+        openPlayer={vi.fn()}
         scheduleByTeam={props.scheduleByTeam ?? {}}
       />
     </PlayersProvider>
@@ -137,10 +138,10 @@ function renderTab(
   );
 }
 
-// Columns: League, Active, IR, Taxi, IR-Eligible, IR Stale, Top FAs.
+// Columns (the shared table since the site revamp's R6): League, Active, IR, Taxi, IR-Eligible, IR Stale, Top free agents.
 function cellsFor(leagueName: string): string[] {
-  const row = screen.getByText(leagueName).parentElement!;
-  return Array.from(row.children).map((c) => c.textContent ?? "");
+  const row = screen.getByText(leagueName).closest("tr")!;
+  return Array.from(row.querySelectorAll("td")).map((c) => c.textContent ?? "");
 }
 
 describe("RosterOverviewTab — IR-Eligible / IR Stale counts", () => {
@@ -162,7 +163,7 @@ describe("RosterOverviewTab — IR-Eligible / IR Stale counts", () => {
     renderTab();
     expect(cellsFor("Alpha")[2]).toBe("1 / 2");
     expect(cellsFor("Charlie")[2]).toBe("2 / 2");
-    expect(cellsFor("Delta")[2]).toBe("—");
+    expect(cellsFor("Delta")[2]).toBe("–");
   });
 
   it("reads Sleeper's designation from the players map — a cleared tag flips IR-Eligible to IR Stale", () => {
@@ -181,8 +182,8 @@ describe("RosterOverviewTab — IR-Eligible / IR Stale counts", () => {
     for (const state of ["Live", "Final"] as const) {
       cleanup();
       renderTab(PLAYERS, { scheduleByTeam: game(state) });
-      expect(cellsFor("Alpha")[4]).toBe("—");
-      expect(cellsFor("Bravo")[4]).toBe("—");
+      expect(cellsFor("Alpha")[4]).toBe("–");
+      expect(cellsFor("Bravo")[4]).toBe("–");
       expect(cellsFor("Alpha")[5]).toBe("1 · 1 locked");
       expect(cellsFor("Bravo")[5]).toBe("1 · 1 locked");
     }
@@ -221,8 +222,8 @@ describe("RosterOverviewTab — IR-Eligible / IR Stale counts", () => {
   it("uses status when injury_status is empty (Sleeper puts some designations there)", () => {
     renderTab({ ...PLAYERS, healthy: p("healthy", null, "Injured Reserve") });
     // "healthy" (on IR in Alpha and Charlie) now qualifies via status, so neither is stale.
-    expect(cellsFor("Alpha")[5]).toBe("—");
-    expect(cellsFor("Charlie")[5]).toBe("—");
+    expect(cellsFor("Alpha")[5]).toBe("–");
+    expect(cellsFor("Charlie")[5]).toBe("–");
   });
 });
 

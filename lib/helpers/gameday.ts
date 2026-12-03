@@ -532,7 +532,7 @@ export function buildGamedayDashboardEntries(
 
 /**
  * A roster's playoff odds in a league, read the way League Overview's Playoff% column reads them:
- * the last "Run All Sims" commit first, then the saved sim (league_simulations). Null for a league
+ * this device's committed copy first (replaced by any newer saved run), then the saved sim (league_simulations). Null for a league
  * that has never been simulated — not 0%.
  */
 export function getPlayoffOdds(

@@ -40,7 +40,8 @@ export interface LoadProjectionsOpts {
 }
 
 /** The week (0 = full season) and scoring (projectionScoringKey) the current projectionData was
- *  built for. Null until a load finishes, and again once a scoring change clears the data. */
+ *  built for. Null until a load finishes, and again once a scoring change clears the data. No reader in the app
+ *  since the site revamp's R6 moved the saved sims to the server (R18 can drop it). */
 export interface ProjectionLoadedFor {
   week: number;
   scoringKey: string;

@@ -10,8 +10,8 @@ const log = logger("useWeeklyProjections");
 export interface WeeklyProjectionsState {
   /** Week → trimmed Sleeper projections, for the weeks that loaded. */
   weeklyProjections: Record<number, WeeklyProjectionWeek>;
-  /** `season:weeks` of the last load to settle (success or failure) — Run All Sims waits for it
-   *  to match the weeks it needs. Null until the first load settles. */
+  /** `season:weeks` of the last load to settle (success or failure). Null until the first load settles. No reader
+   *  since the site revamp's R6 moved the saved sims to the server (R18 can drop it). */
   settledKey: string | null;
 }
 

@@ -12,6 +12,10 @@ import { Avatar } from "../../ui/Media";
 import { Chip, SubRow } from "./Bars";
 import { orderStandingsForDisplay } from "../../../lib/helpers/standings";
 import { ordinal } from "../../../lib/helpers";
+import Button from "../../ui/Button";
+import Note from "../../ui/Note";
+import { simAgeLabel, simScheduleText, simStaleAfterMs } from "../../../lib/helpers/simSchedule";
+import { useMinuteClock } from "../../../lib/hooks/useMinuteClock";
 import type { SimOdds } from "../../../lib/helpers/direction/appDirections";
 import type { TeamDirection } from "../../../lib/helpers/direction/teamDirection";
 import type { StandingRow } from "../leagueHubTypes";
@@ -90,8 +94,35 @@ export function outlookSummary(rows: readonly OutlookRow[], outOfIt: boolean): s
   return parts.join(" · ");
 }
 
+/** The line under the standings: when the odds were run, and a Re-run (site revamp R6: the sims run on their own). */
+export function OddsRunLine({ oddsAt, inSeason, rerunning, rerunFailed, onRerun }: {
+  oddsAt: number | null;
+  inSeason: boolean;
+  rerunning: boolean;
+  rerunFailed: boolean;
+  onRerun: (() => void) | null;
+}) {
+  const now = useMinuteClock();
+  const stale = oddsAt != null && now - oddsAt > simStaleAfterMs(inSeason);
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-[13px] text-ink-3 sm:px-5">
+      <span className="inline-flex items-center gap-1">
+        {rerunning
+          ? "Running this league's sim…"
+          : oddsAt == null
+            ? "Live odds until this league's first saved run (it runs on its own within the hour)."
+            : <>Odds from the sim run <span className={stale ? "font-semibold text-bad" : "text-ink-2"}>{simAgeLabel(oddsAt, now)}</span>{rerunFailed ? <span className="text-bad"> · the re-run didn&apos;t finish</span> : null}</>}
+        <Note label="When the sims run" heading="When the sims run">{simScheduleText(inSeason)} Re-run runs this league now.</Note>
+      </span>
+      {onRerun && (
+        <Button size="sm" variant="secondary" onClick={onRerun} disabled={rerunning}>{rerunning ? "Running…" : "Re-run"}</Button>
+      )}
+    </div>
+  );
+}
+
 export default function OutlookSection({
-  rows, outOfIt, playoffTeams, simOpen, onToggleSim, simulator, simSummary,
+  rows, outOfIt, playoffTeams, simOpen, onToggleSim, simulator, simSummary, runLine,
 }: {
   rows: readonly OutlookRow[];
   outOfIt: boolean;
@@ -100,6 +131,8 @@ export default function OutlookSection({
   onToggleSim: () => void;
   simulator: React.ReactNode;
   simSummary: string;
+  /** When the odds were run, with the Re-run (OddsRunLine). */
+  runLine?: React.ReactNode;
 }) {
   const columns = useMemo((): Column<OutlookRow & { place: number }>[] => [
     {
@@ -146,7 +179,8 @@ export default function OutlookSection({
           emptyText="The standings load with the league."
         />
       </div>
-      <div className="mt-2 border-t border-line">
+      {runLine}
+      <div className="border-t border-line">
         <SubRow id="sim" title="Season Simulator" summary={simSummary} open={simOpen} onToggle={onToggleSim}>
           {simulator}
         </SubRow>

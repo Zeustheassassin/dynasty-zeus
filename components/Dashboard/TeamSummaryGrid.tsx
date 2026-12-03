@@ -60,7 +60,7 @@ export default function TeamSummaryGrid({ entries, loading, onSelectLeague, leag
   // The card's own displayed "X% playoff / Y% title odds" line used to read
   // straight from the weekly league_simulation_history cron snapshot — a
   // different simulation run (its own random seed, its own day) than the
-  // one the user actually triggers via "Run All Sims", so the two numbers
+  // account's own saved run (the server's sims since the site revamp's R6), so the two numbers
   // could legitimately disagree and did, confusingly. Same precedence fix
   // as playoffOddsByLeague above: prefer the live commit, then the Supabase
   // sim cache (both written together by saveSimulationToSupabase, so their

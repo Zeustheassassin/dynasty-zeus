@@ -3,6 +3,9 @@ import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import React, { useEffect, useMemo } from "react";
 import { usePlayers } from "../../lib/PlayersContext";
 import { getRosterSlotSummary } from "../../lib/helpers/rosterSlots";
+import { getSleeperLeagueOrder } from "../../lib/helpers/leagueOrder";
+import DataTable, { type Column } from "../ui/DataTable";
+import { Avatar } from "../ui/Media";
 import type {
   SleeperLeague,
   SleeperUser,
@@ -25,6 +28,7 @@ interface RosterOverviewTabProps {
   refreshing: boolean;
   loadRoster: (league: SleeperLeague) => void;
   setLeagueHubTab: (tab: LeagueHubTab) => void;
+  openPlayer: (id: string) => void;
   /** This week's NFL scoreboard — IR-Eligible leaves out players whose game has kicked off
    *  (Sleeper locks them until the week turns over). */
   scheduleByTeam: Record<string, TeamGameState>;
@@ -44,17 +48,23 @@ interface Row {
   topFreeAgents: string[];
 }
 
-function fillColor(filled: number, cap: number, hasCap: boolean): string {
-  if (!hasCap) return "text-slate-500";
-  if (filled > cap) return "text-red-500 font-bold";
-  if (filled === cap) return "text-emerald-400";
-  if (filled === 0) return "text-rose-400";
-  return "text-amber-300";
+/** A slot count's colour: over the limit is bad; open active spots are something to fill (gold); else plain. */
+function fillClass(filled: number, cap: number, openIsTodo: boolean): string {
+  if (cap <= 0) return "text-ink-3";
+  if (filled > cap) return "font-semibold text-bad";
+  if (filled < cap && openIsTodo) return "text-gold";
+  return "text-ink-2";
 }
 
-function fillLabel(filled: number, cap: number, hasCap: boolean): string {
-  if (!hasCap) return "—";
-  return `${filled} / ${cap}`;
+function Fill({ fill, openIsTodo = false }: { fill: { filled: number; cap: number }; openIsTodo?: boolean }) {
+  if (fill.cap <= 0) return <span className="text-ink-3">–</span>;
+  const over = fill.filled - fill.cap;
+  return (
+    <span className={`tabular-nums ${fillClass(fill.filled, fill.cap, openIsTodo)}`}>
+      {fill.filled} / {fill.cap}
+      {over > 0 && <span className="ml-1 text-[12px]">{over} over</span>}
+    </span>
+  );
 }
 
 function RosterOverviewTab({
@@ -69,6 +79,7 @@ function RosterOverviewTab({
   refreshing,
   loadRoster,
   setLeagueHubTab,
+  openPlayer,
   scheduleByTeam,
 }: RosterOverviewTabProps) {
   const players = usePlayers();
@@ -142,102 +153,91 @@ function RosterOverviewTab({
         topFreeAgents,
       });
     }
-    result.sort((a, b) => a.leagueName.localeCompare(b.leagueName));
+    // The user's Sleeper order (N-16), as the sidebar lists them.
+    const order = getSleeperLeagueOrder(leagues);
+    result.sort((a, b) => (order.get(a.leagueId) ?? 0) - (order.get(b.leagueId) ?? 0));
     return result;
   }, [user, leagues, leagueOverviewData, players, marketOrder, scheduleByTeam]);
 
+  const columns = useMemo((): Column<Row>[] => [
+    {
+      id: "league", label: "League", align: "left", firstDir: "asc", className: "max-w-[280px]",
+      sortValue: (row) => row.leagueName.toLowerCase(),
+      render: (row) => (
+        <span className="flex min-w-0 items-center gap-2.5">
+          <Avatar avatar={row.league.avatar} name={row.leagueName} size={26} />
+          <button
+            type="button"
+            className="min-w-0 truncate text-left font-semibold text-ink hover:underline"
+            onClick={() => { loadRoster(row.league); setLeagueHubTab("ROSTERS"); }}
+            title={`Open ${row.leagueName}'s roster`}
+          >
+            {row.leagueName}
+          </button>
+        </span>
+      ),
+    },
+    {
+      id: "active", label: "Active", note: "Active roster spots filled, of the league's limit. Gold: a spot is open. Red: over the limit.",
+      sortValue: (row) => (row.active.cap > 0 ? row.active.filled - row.active.cap : null),
+      render: (row) => <Fill fill={row.active} openIsTodo />,
+    },
+    { id: "ir", label: "IR", sortValue: (row) => (row.ir.cap > 0 ? row.ir.filled - row.ir.cap : null), render: (row) => <Fill fill={row.ir} /> },
+    { id: "taxi", label: "Taxi", sortValue: (row) => (row.taxi.cap > 0 ? row.taxi.filled - row.taxi.cap : null), render: (row) => <Fill fill={row.taxi} /> },
+    {
+      id: "irEligible", label: "IR-Eligible", name: "IR-eligible on the active roster",
+      note: "IR-eligible players still on the active roster, with an IR spot open (move them to IR). Leaves out players whose game this week has kicked off: Sleeper locks them until the week turns over.",
+      sortValue: (row) => row.unflaggedInjuries,
+      render: (row) => row.unflaggedInjuries > 0 ? <span className="font-semibold text-gold">{row.unflaggedInjuries}</span> : <span className="text-ink-3">–</span>,
+    },
+    {
+      id: "irStale", label: "IR Stale", name: "No longer IR-eligible",
+      note: "Players in your IR spots whose status no longer qualifies for IR (Sleeper blocks moves until they come off). Locked: his game this week has kicked off, so he can't be moved until the week turns over.",
+      sortValue: (row) => row.staleIR,
+      render: (row) => row.staleIR > 0 ? (
+        <span className="whitespace-nowrap font-semibold text-bad">
+          {row.staleIR}
+          {row.staleIRLocked > 0 && <span className="font-normal text-[12px] text-ink-3"> · {row.staleIRLocked} locked</span>}
+        </span>
+      ) : <span className="text-ink-3">–</span>,
+    },
+    {
+      id: "freeAgents", label: "Top free agents", align: "left", className: "max-w-[320px]",
+      note: "The two best players nobody in the league has, by market value.",
+      render: (row) => row.topFreeAgents.length === 0 ? <span className="text-ink-3">–</span> : (
+        <span className="flex min-w-0 flex-wrap gap-x-3">
+          {row.topFreeAgents.map((id) => (
+            <button key={id} type="button" className="truncate text-left text-ink-2 hover:text-white hover:underline" onClick={() => openPlayer(id)}>
+              {players?.[id]?.full_name ?? id}
+            </button>
+          ))}
+        </span>
+      ),
+    },
+  ], [loadRoster, setLeagueHubTab, openPlayer, players]);
+
   if (!user || leagues.length === 0) {
     return (
-      <div className="text-sm text-slate-500 text-center py-12">
+      <div className="py-12 text-center text-sm text-ink-3">
         Connect a Sleeper account with leagues to see your Roster Overview.
       </div>
     );
   }
 
-  // Fixed (not minmax(0,1fr)) column widths so the league name always gets real room —
-  // on a phone the row is wider than the screen and the wrapping container scrolls
-  // horizontally instead of squeezing the name down to one character.
-  const GRID = "grid grid-cols-[13rem_5rem_4rem_4rem_5rem_5rem_14rem] gap-2 items-center px-1";
-
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-      <div className="border-b border-slate-800 pb-2 mb-2 flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-[12px] uppercase tracking-wide text-slate-500">Roster Overview</div>
-          <div className="mt-0.5 text-xs text-slate-200">
-            Active / IR / Taxi utilization across all your leagues, plus flags for IR-eligible players still on your active roster and IR slot players who&apos;ve lost eligibility.
-          </div>
-        </div>
-      </div>
-
-      {!leagueOverviewLoaded && loadingLeagueOverview && rows.length === 0 ? (
-        <div className="text-[12px] text-slate-600 italic py-2">Loading rosters…</div>
-      ) : rows.length === 0 ? (
-        <div className="text-[12px] text-slate-600 italic py-2">No rosters loaded yet.</div>
-      ) : (
-        <>
-          <div className="overflow-x-auto">
-            <div className="min-w-max">
-              <div className={`${GRID} text-[12px] uppercase tracking-wide text-slate-500 mb-1`}>
-                <span>League</span>
-                <span className="text-right">Active</span>
-                <span className="text-right">IR</span>
-                <span className="text-right">Taxi</span>
-                <span className="text-right" title="IR-eligible players still on the active roster (could be moved to IR). Leaves out players whose game this week has already kicked off — Sleeper locks them until the week turns over.">IR-Eligible</span>
-                <span className="text-right" title="Players in your IR slots whose current status no longer qualifies them for IR. &quot;Locked&quot; = his game this week has kicked off, so Sleeper won't let you move him until the week turns over.">IR Stale</span>
-                <span title="Top 2 unrostered players in this league, by market value">Top FAs</span>
-              </div>
-              <div className="space-y-0.5">
-                {rows.map((row) => {
-                  const hasIR = row.ir.cap > 0;
-                  const hasTaxi = row.taxi.cap > 0;
-                  return (
-                    <div
-                      key={row.leagueId}
-                      onClick={() => {
-                        setLeagueHubTab("ROSTERS");
-                        loadRoster(row.league);
-                      }}
-                      className={`${GRID} text-xs py-1 rounded cursor-pointer hover:bg-slate-800/40 transition`}
-                    >
-                      <span className="text-slate-200 truncate">{row.leagueName}</span>
-                      <span className={`text-right font-mono ${fillColor(row.active.filled, row.active.cap, row.active.cap > 0)}`}>
-                        {fillLabel(row.active.filled, row.active.cap, row.active.cap > 0)}
-                      </span>
-                      <span className={`text-right font-mono ${fillColor(row.ir.filled, row.ir.cap, hasIR)}`}>
-                        {fillLabel(row.ir.filled, row.ir.cap, hasIR)}
-                      </span>
-                      <span className={`text-right font-mono ${fillColor(row.taxi.filled, row.taxi.cap, hasTaxi)}`}>
-                        {fillLabel(row.taxi.filled, row.taxi.cap, hasTaxi)}
-                      </span>
-                      <span className={`text-right font-mono ${row.unflaggedInjuries > 0 ? "text-orange-300" : "text-slate-600"}`}>
-                        {row.unflaggedInjuries > 0 ? row.unflaggedInjuries : "—"}
-                      </span>
-                      <span
-                        className={`text-right font-mono whitespace-nowrap ${row.staleIR > 0 ? "text-red-400 font-bold" : "text-slate-600"}`}
-                        title={row.staleIRLocked > 0 ? `${row.staleIRLocked} locked until next week — his game has kicked off, so Sleeper won't let you move him off IR yet` : undefined}
-                      >
-                        {row.staleIR > 0 ? row.staleIR : "—"}
-                        {row.staleIRLocked > 0 && (
-                          <span className="font-sans font-normal text-[12px] text-slate-400"> · {row.staleIRLocked} locked</span>
-                        )}
-                      </span>
-                      <span className="text-slate-400 truncate">
-                        {row.topFreeAgents.length === 0
-                          ? "—"
-                          : row.topFreeAgents
-                              .map((id) => players?.[id]?.full_name ?? id)
-                              .join(", ")}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-          <p className="text-[12px] text-slate-600 mt-2">Click any row to open that league&apos;s roster.</p>
-        </>
-      )}
+    <div className="space-y-3">
+      <p className="text-[13px] text-ink-3">
+        Active, IR and taxi spots in every league, IR-eligible players still on your active roster, and IR players who&apos;ve lost their eligibility.
+      </p>
+      <DataTable
+        id="roster-overview"
+        label="Rosters in every league"
+        rows={rows}
+        rowKey={(row) => row.leagueId}
+        columns={columns}
+        sortedNote="In your Sleeper order"
+        emptyText={leagueOverviewLoaded ? "No rosters loaded yet." : "Loading rosters…"}
+      />
     </div>
   );
 }

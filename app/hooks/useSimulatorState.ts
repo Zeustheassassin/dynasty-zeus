@@ -6,27 +6,39 @@ import { getLeagueChainIndex } from "../../hooks/useLeagueChain";
 import { chainLeagueIds, rehomeLeagueRows } from "../../lib/leagueChain";
 import { logger } from "../../lib/logger";
 import { simulateLeague, buildRostersWithTrade, type PoolPlayer } from "../../lib/helpers/simulation";
-import { getSimRunWait, type SimRunWait } from "../../lib/helpers/simRunReadiness";
+import { committedFromSaved, mergeSavedSims, savedSimsByLeague } from "../../lib/helpers/savedSims";
+import { useVisibilityPolling } from "./useVisibilityPolling";
 import { getLocalStorageItem, setLocalStorageItem } from "@/lib/hooks/useLocalStorage";
 import { CURRENT_YEAR } from "../../lib/helpers/season";
 import { ROOKIE_YEAR } from "../../hooks/useRookieBoardState";
 import type { PlayerUsage } from "../../hooks/usePlayerStats";
-import type { ProjectionLoadedFor } from "../../hooks/useProjections";
 import type { ScoredWeeklyProjections } from "../../lib/helpers/weeklyProjections";
 import { DEFAULT_SCORING } from "../../lib/helpers/scoring";
 import type { SimModel } from "../../lib/projections/simModel";
 import type {
   SleeperLeague, SleeperRoster, SleeperPlayer, SleeperMatchup, SleeperNFLState,
   CommittedSimsByLeague, CachedSimRow, SimRow, SimulationTeamRow, LeagueSimulation,
-  ProjectionRow, StandingRow, SimRunProgress, TeamGameState,
+  ProjectionRow, StandingRow, SimRunState, SimRunAnswer, TeamGameState,
 } from "../../lib/types";
 
 const log = logger("useSimulatorState");
 
-/** How long Run All Sims waits for one league's inputs before skipping it (its previous odds
- *  stay). Generous: a cold league needs ~18 Sleeper calls through the browser queue (3/s), and
- *  a Sleeper 429 can pause that queue for up to a minute. */
-export const SIM_RUN_LEAGUE_TIMEOUT_MS = 90_000;
+/** Leagues per Re-run call to the server: small enough that the progress line moves every ~15 seconds. */
+const RERUN_BATCH = 6;
+/** How often the app asks the server for the leagues that are due (and on opening, once per this long). */
+export const CATCH_UP_EVERY_MS = 30 * 60_000;
+/** Calls one catch-up makes at most (each runs what fits in the server's time; the rest wait for the next call). */
+const CATCH_UP_ROUNDS = 3;
+const CATCH_UP_KEY = "dz:simCatchUp";
+/** How often the account's saved odds are read again while the app is visible (one small read). */
+const SAVED_SIMS_REREAD_MS = 5 * 60_000;
+
+function getSessionItem(key: string): string | null {
+  try { return typeof window === "undefined" ? null : window.sessionStorage.getItem(key); } catch { return null; }
+}
+function setSessionItem(key: string, value: string): void {
+  try { if (typeof window !== "undefined") window.sessionStorage.setItem(key, value); } catch { /* private mode */ }
+}
 
 
 /** Seasons per trade measurement. How much a measured gain varies between runs (2026-11-04): ±0.12
@@ -42,10 +54,6 @@ export interface SimulatorCtx {
   nflState: SleeperNFLState | null;
   projectionData: ProjectionRow[];
   projectionWeek: number;
-  projectionLoadedFor: ProjectionLoadedFor | null;
-  loadingProjections: boolean;
-  loadingRedraft: boolean;
-  redraftSettledNumQbs: number | null;
   playerStats: Record<string, PlayerUsage> | null;
   leagueWeeklyMatchups: Record<string, { week: number; matchups: SleeperMatchup[] }[]>;
   standings: StandingRow[];
@@ -55,37 +63,24 @@ export interface SimulatorCtx {
   projectedRookiesByRoster: Map<number, PoolPlayer[]>;
   /** Sleeper's remaining-week projections scored for the selected league (simulateLeague). */
   weeklyProjections: ScoredWeeklyProjections | null;
-  /** The remaining-week projections load has settled (or there are none to load). */
-  weeklyProjectionsSettled: boolean;
   /** This week's NFL scoreboard, only when the loaded one is for the current week (simulateLeague). */
   currentWeekGames: Record<string, TeamGameState> | null;
-  /** Week the loaded scoreboard belongs to (useNflSchedule; 0 until one settles). */
-  scheduleWeek: number;
-  /** When each league's current-week matchups (live scores) were last fetched. */
-  liveWeekMatchupsFetchedAt: Record<string, number>;
-  /** The user's board for the offseason mock rookie draft has settled for the selected league (or isn't needed). */
-  rookieBoardReady: boolean;
   /** The projection model when the lineup tools use it (stage 13, useSimModel); null: the consensus. */
   simModel?: SimModel | null;
   /** Offseason, with the model wanted: next season's points per game for the selected league (stage 15). */
   offseasonLines?: ReadonlyMap<string, number> | null;
-  /** The model is wanted and still loading (Run All Sims waits). */
-  simModelLoading?: boolean;
   supabaseUser: User | null;
   leagues: SleeperLeague[];
-  loadRoster: (league: SleeperLeague) => Promise<void>;
 }
 
 export interface SimulatorResult {
   selectedLeagueSimulation: LeagueSimulation | null;
   committedSimsByLeague: CommittedSimsByLeague;
   leagueSimCache: Record<string, Record<number, CachedSimRow>>;
-  simQueue: string[];
-  simProgress: SimRunProgress | null;
-  /** What the league at the front of the queue is still waiting on (null when idle or saving). */
-  simRunWait: SimRunWait | null;
-  /** When the current (or last) run started; null before the first. */
-  simRunStartedAt: number | null;
+  /** The Re-run on the server going on, or the last one (null before the first). */
+  simRun: SimRunState | null;
+  /** When the last catch-up call came back (null before the first). */
+  lastCatchUpAt: number | null;
   simSalt: number;
   readyLeagueId: string | null;
   setReadyLeagueId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -96,9 +91,12 @@ export interface SimulatorResult {
   draftSlotSearchQuery: string;
   setDraftSlotSearchQuery: React.Dispatch<React.SetStateAction<string>>;
   saveSimulationToSupabase: (leagueId: string, simRows: SimulationTeamRow[]) => void;
+  /** Re-runs every league's sim on the server now. */
   handleRunAllSims: () => void;
-  /** Re-run and save one league's sim (the Trade Finder's Update league button). */
+  /** Re-runs one league's sim on the server now (the League page's Re-run, the Trade Finder's Update league). */
   runSimForLeague: (leagueId: string) => void;
+  /** Reads the account's saved odds again. */
+  reloadSavedSims: () => Promise<void>;
   previewTradeSimulation: (
     myRosterId: number,
     opponentRosterId: number,
@@ -110,14 +108,12 @@ export interface SimulatorResult {
 export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
   const {
     selectedLeague, rosters, players, nflState,
-    projectionData, projectionWeek, projectionLoadedFor, loadingProjections,
-    loadingRedraft, redraftSettledNumQbs, playerStats,
+    projectionData, projectionWeek, playerStats,
     leagueWeeklyMatchups, standings, users,
     leagueAdjustedFcValues, leagueAdjustedRedraftValues,
-    projectedRookiesByRoster, weeklyProjections, weeklyProjectionsSettled,
-    currentWeekGames, scheduleWeek, liveWeekMatchupsFetchedAt, rookieBoardReady,
-    simModel = null, simModelLoading = false, offseasonLines = null,
-    supabaseUser, leagues, loadRoster,
+    projectedRookiesByRoster, weeklyProjections, currentWeekGames,
+    simModel = null, offseasonLines = null,
+    supabaseUser, leagues,
   } = ctx;
 
   // The model scored with the selected league's scoring (cached per scoring inside SimModel).
@@ -128,18 +124,13 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
 
   const [leagueSimCache, setLeagueSimCache] = useState<Record<string, Record<number, CachedSimRow>>>({});
   const [readyLeagueId, setReadyLeagueId] = useState<string | null>(null);
-  const [simQueue, setSimQueue] = useState<string[]>([]);
-  const [simProgress, setSimProgress] = useState<SimRunProgress | null>(null);
-  // When the current Run All Sims / Update league run started: a league's live-week scores must be
-  // fetched after it, so points scored since the last fetch are in its saved odds.
-  const [simRunStartedAt, setSimRunStartedAt] = useState<number | null>(null);
   // Persisted so odds/wins/etc. stay stable across reloads and navigation — every reader
   // of simulateLeague (the live Season Simulator tab, the Trade Calculator/Finder preview,
   // Dashboard tiles) shares this one seed, and a fresh Math.random() draw on every mount
   // used to make them silently disagree with each other and with what the user remembered
-  // seeing a moment earlier, with no trade or roster change involved. Only handleRunAllSims
-  // below is meant to intentionally re-roll it.
-  const [simSalt, setSimSalt] = useState<number>(() => {
+  // seeing a moment earlier, with no trade or roster change involved. The saved odds come from the
+  // server's runs (their own seed each run); this seed is the live Simulator's and the previews'.
+  const [simSalt] = useState<number>(() => {
     const stored = getLocalStorageItem<number | null>("simSalt_v1", null);
     if (stored != null) return stored;
     const fresh = Math.floor(Math.random() * 1_000_000);
@@ -163,38 +154,6 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
   useEffect(() => {
     draftLeagueRef.current = selectedLeague?.league_id;
   }, [selectedLeague?.league_id]);
-
-  // Load persisted sim results from Supabase on login; keep in-memory values if newer
-  useEffect(() => {
-    if (!supabaseUser) return;
-    supabase
-      .from("league_simulations")
-      .select("league_id,roster_id,playoff_odds,title_odds,expected_wins,avg_finish,finish_range,one_oh_one_odds,computed_at")
-      .eq("user_id", supabaseUser.id)
-      .then(({ data }) => {
-        if (!data?.length) return;
-        const byLeague: Record<string, Record<number, CachedSimRow>> = {};
-        data.forEach((row) => {
-          if (!byLeague[row.league_id]) byLeague[row.league_id] = {};
-          byLeague[row.league_id][Number(row.roster_id)] = row as CachedSimRow;
-        });
-        setLeagueSimCache(prev => {
-          const merged: Record<string, Record<number, CachedSimRow>> = { ...byLeague };
-          Object.entries(prev).forEach(([lid, rosterMap]) => {
-            Object.entries(rosterMap as Record<string, CachedSimRow>).forEach(([rid, memRow]) => {
-              const dbRow = merged[lid]?.[Number(rid)];
-              const memTime = memRow?.computed_at ? new Date(memRow.computed_at).getTime() : 0;
-              const dbTime = dbRow?.computed_at ? new Date(dbRow.computed_at).getTime() : 0;
-              if (memTime > dbTime) {
-                if (!merged[lid]) merged[lid] = {};
-                merged[lid][Number(rid)] = memRow;
-              }
-            });
-          });
-          return merged;
-        });
-      });
-  }, [supabaseUser]);
 
   // Load saved draft slot picks — localStorage paint instantly, then Supabase is the source of truth.
   // The Supabase result always overwrites local state and localStorage, even when empty, so a reset
@@ -382,6 +341,7 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
         pointsFor: row.pointsFor ?? 0,
         playoffOdds: row.playoffOdds ?? 0,
         oneOhOneOdds: row.oneOhOneOdds ?? 0,
+        savedAt: Date.parse(now),
       }])
     );
     setCommittedSimsByLeague((prev) => {
@@ -407,12 +367,9 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
         .upsert(rows, { onConflict: "user_id,league_id,roster_id" })
         .then(() => {}, (err: unknown) => log.error("league_simulations upsert failed", { err: String(err) }));
 
-      // Also feed the shared, non-personalized history table (migration 044) so
-      // the odds-tracker chart/sparklines get real data from actual usage —
-      // every registered user's "Run All Sims" click already computes this same
-      // per-roster result far more often than the weekly cron runs. Same
-      // currentWeek formula as lib/helpers/simulation.ts / the cron, so a manual
-      // save and a cron run for the same week land on the same row.
+      // Also feed the shared week-by-week history (migration 044, the odds chart). Same currentWeek formula as
+      // lib/helpers/simulation.ts and the server's sims, so a Save and a server run in the same week land on the
+      // same row (the later one stays).
       const isRegularSeason = nflState?.season_type === "regular" && Number(nflState?.week || 0) > 0;
       const week = isRegularSeason ? Number(nflState!.week) : 0;
       const season = nflState?.season ?? CURRENT_YEAR;
@@ -440,115 +397,129 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
     }
   }, [supabaseUser, nflState]);
 
-  // What the league at the front of the Run All Sims queue is still waiting on. Every input
-  // selectedLeagueSimulation reads must belong to that league before its odds are saved — see
-  // lib/helpers/simRunReadiness.ts for what used to slip through when only the rosters were awaited.
-  const playersLoaded = Object.keys(players).length > 0;
-  const simRunWait = useMemo((): SimRunWait | null => {
-    if (!simQueue.length) return null;
-    return getSimRunWait({
-      leagueId: simQueue[0],
-      selectedLeague,
-      readyLeagueId,
-      playersLoaded,
-      nflState,
-      projectionWeek,
-      loadingProjections,
-      projectionLoadedFor,
-      loadingRedraft,
-      redraftSettledNumQbs,
-      leagueWeeklyMatchups,
-      weeklyProjectionsSettled,
-      liveWeekMatchupsFetchedAt: liveWeekMatchupsFetchedAt[simQueue[0]] ?? null,
-      simRunStartedAt,
-      scheduleWeek,
-      rookieBoardReady,
-      modelReady: !simModelLoading,
+  // ── The sims on the server (site revamp R6) ──
+  // The saved odds every screen reads come from the server's sim (lib/server/simRun.ts): the hourly cron runs every
+  // league that is due on its own (daily in season, weekly otherwise, and after a trade), and this hook asks for a
+  // catch-up when the app opens and every 30 minutes while it is open (trades made since the league's last run are
+  // checked on Sleeper then). The Re-run buttons ask for leagues now. The browser no longer steps through the
+  // leagues itself, so the working league never changes under the user while sims run.
+  const supabaseUserRef = useRef(supabaseUser);
+  useEffect(() => { supabaseUserRef.current = supabaseUser; }, [supabaseUser]);
+
+  /** Reads the account's saved odds again; a league whose saved run is newer than this device's copy replaces it
+   *  (the odds and the device's committed rows both), so a run made on the server or another device shows here. */
+  const reloadSavedSims = useCallback(async () => {
+    const user = supabaseUserRef.current;
+    if (!user) return;
+    const { data, error } = await supabase
+      .from("league_simulations")
+      .select("league_id,roster_id,playoff_odds,title_odds,expected_wins,avg_finish,finish_range,one_oh_one_odds,computed_at")
+      .eq("user_id", user.id);
+    if (error) { log.error("league_simulations load failed", { err: error.message }); return; }
+    const byLeague = savedSimsByLeague((data ?? []) as CachedSimRow[]);
+    setLeagueSimCache((prev) => mergeSavedSims(prev, byLeague));
+    setCommittedSimsByLeague((prev) => {
+      const next = committedFromSaved(prev, byLeague);
+      if (next !== prev) setLocalStorageItem("committedSimRows_v2", next);
+      return next;
     });
-  }, [
-    simQueue, selectedLeague, readyLeagueId, playersLoaded, nflState, projectionWeek,
-    loadingProjections, projectionLoadedFor, loadingRedraft, redraftSettledNumQbs, leagueWeeklyMatchups,
-    weeklyProjectionsSettled, liveWeekMatchupsFetchedAt, simRunStartedAt, scheduleWeek, rookieBoardReady, simModelLoading,
-  ]);
-  // Read by the skip timer's log line without restarting the timer on every change.
-  const simRunWaitRef = useRef<SimRunWait | null>(null);
-  useEffect(() => { simRunWaitRef.current = simRunWait; }, [simRunWait]);
+  }, []);
 
-  // Drops the front league and starts loading the next one.
-  const advanceSimQueue = useCallback((queue: string[]) => {
-    const remaining = queue.slice(1);
-    setSimQueue(remaining);
-    setSimProgress((prev) => prev ? { ...prev, done: prev.done + 1 } : null);
-    if (remaining.length > 0) {
-      const nextLeague = leagues.find((l) => l.league_id === remaining[0]);
-      if (nextLeague) loadRoster(nextLeague);
-    }
-  }, [leagues, loadRoster]);
-
-  // Queue state machine: once every input belongs to the front league, save its sim, advance
-  // the queue, and start loading the next league.
+  // The account's saved odds on sign-in (keeps in-memory values that are newer), then again every few minutes while
+  // the app is visible: the cron's runs land while the app is open, and a catch-up cut off by a reload keeps running
+  // on the server and saves there without this page hearing back.
   useEffect(() => {
-    if (!simQueue.length || simRunWait) return;
-    const leagueId = simQueue[0];
-    if (selectedLeagueSimulation?.rows?.length) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- state machine: sim result must be committed synchronously before queue advances
-      saveSimulationToSupabase(leagueId, selectedLeagueSimulation.rows);
-    }
-    advanceSimQueue(simQueue);
-  }, [simQueue, simRunWait, selectedLeagueSimulation, saveSimulationToSupabase, advanceSimQueue]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- async read of an external store; state is set after the await
+    if (supabaseUser) void reloadSavedSims();
+  }, [supabaseUser, reloadSavedSims]);
+  useVisibilityPolling(() => reloadSavedSims(), supabaseUser ? SAVED_SIMS_REREAD_MS : null);
 
-  // A league whose inputs never finish loading (a failed roster fetch, a projections error) used
-  // to hold the queue forever. Skip it after SIM_RUN_LEAGUE_TIMEOUT_MS without saving — its
-  // previous odds stay — and name it in the progress line. Restarts only when the front changes.
-  useEffect(() => {
-    if (!simQueue.length) return;
-    const leagueId = simQueue[0];
-    const timer = setTimeout(() => {
-      log.warn("Run All Sims skipped a league whose inputs never finished loading", {
-        leagueId, waitingOn: simRunWaitRef.current,
+  const [simRun, setSimRun] = useState<SimRunState | null>(null);
+  const simRunRef = useRef<SimRunState | null>(null);
+  useEffect(() => { simRunRef.current = simRun; }, [simRun]);
+  const [lastCatchUpAt, setLastCatchUpAt] = useState<number | null>(null);
+
+  /** One call to POST /api/sims/run. Null when the call failed (signed out, the route down, a slow-down answer). */
+  const callSimRun = useCallback(async (body: { leagueIds?: string[]; force?: boolean }): Promise<SimRunAnswer | null> => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) return null;
+    try {
+      const res = await fetch("/api/sims/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify(body),
       });
-      setSimProgress((prev) => prev ? { ...prev, skipped: [...prev.skipped, leagueId] } : null);
-      advanceSimQueue(simQueue);
-    }, SIM_RUN_LEAGUE_TIMEOUT_MS);
-    return () => clearTimeout(timer);
-  }, [simQueue, advanceSimQueue]);
+      if (!res.ok) {
+        log.warn("sims run refused", { status: res.status });
+        return null;
+      }
+      return (await res.json()) as SimRunAnswer;
+    } catch (err) {
+      log.warn("sims run failed", { err: String(err) });
+      return null;
+    }
+  }, []);
 
+  /** Re-runs the given leagues on the server now, a few at a time so the progress line moves; the saved odds are
+   *  read again after each batch. Ignored while another run is going. */
+  const rerunSims = useCallback(async (leagueIds: string[], kind: SimRunState["kind"]) => {
+    if (!leagueIds.length || simRunRef.current?.running) return;
+    const state: SimRunState = { kind, running: true, done: 0, total: leagueIds.length, failed: [], leagueIds, startedAt: Date.now() };
+    simRunRef.current = state;
+    setSimRun(state);
+    const failed: string[] = [];
+    let done = 0;
+    for (let i = 0; i < leagueIds.length; i += RERUN_BATCH) {
+      const batch = leagueIds.slice(i, i + RERUN_BATCH);
+      const answer = await callSimRun({ leagueIds: batch, force: true });
+      if (!answer) failed.push(...batch);
+      else failed.push(...answer.failed, ...answer.notStarted, ...batch.filter((id) => !answer.simulated.includes(id) && !answer.failed.includes(id) && !answer.notStarted.includes(id)));
+      done += batch.length;
+      if (answer?.simulated.length) await reloadSavedSims();
+      setSimRun((prev) => (prev ? { ...prev, done, failed: [...failed] } : prev));
+    }
+    setSimRun((prev) => (prev ? { ...prev, running: false, finishedAt: Date.now() } : prev));
+  }, [callSimRun, reloadSavedSims]);
+
+  /** Every league, re-run now (the League Overview's Re-run all). */
   const handleRunAllSims = useCallback(() => {
-    if (!leagues.length) return;
-    const leagueIds = leagues.map((l) => l.league_id);
-    setSimProgress({ done: 0, total: leagueIds.length, skipped: [] });
-    setReadyLeagueId(null);
-    setSimRunStartedAt(Date.now());
-    const newSalt = Math.floor(Math.random() * 1_000_000);
-    setSimSalt(newSalt);
-    setLocalStorageItem("simSalt_v1", newSalt);
-    setSimQueue(leagueIds);
-    const first = leagues.find((l) => l.league_id === leagueIds[0]);
-    if (first) loadRoster(first);
-  }, [leagues, loadRoster]);
+    void rerunSims(leagues.map((l) => l.league_id), "all");
+  }, [leagues, rerunSims]);
 
-  // One league through the same queue (waits until every sim input belongs to that league, then
-  // saves its sim): the Trade Finder's Update league button. Keeps the current salt so the other
-  // leagues' saved odds stay comparable, and clears the Run All Sims progress line so a finished
-  // run's "36 / 36" can't tick past its total.
+  /** One league, re-run now (the League page's Re-run, the Trade Finder's Update league). */
   const runSimForLeague = useCallback((leagueId: string) => {
-    const league = leagues.find((l) => l.league_id === leagueId);
-    if (!league || simQueue.length > 0) return;
-    setSimProgress(null);
-    setReadyLeagueId(null);
-    setSimRunStartedAt(Date.now());
-    setSimQueue([leagueId]);
-    loadRoster(league);
-  }, [leagues, loadRoster, simQueue.length]);
+    void rerunSims([leagueId], "league");
+  }, [rerunSims]);
+
+  // The catch-up: whatever is due across the account's leagues. Once a visit when the app opens (a reload inside
+  // CATCH_UP_EVERY_MS doesn't ask again), then every CATCH_UP_EVERY_MS while the app is visible.
+  const catchUp = useCallback(async () => {
+    if (!supabaseUserRef.current || simRunRef.current?.running) return;
+    const last = Number(getSessionItem(CATCH_UP_KEY) ?? 0);
+    if (Date.now() - last < CATCH_UP_EVERY_MS - 60_000) return;
+    setSessionItem(CATCH_UP_KEY, String(Date.now()));
+    for (let round = 0; round < CATCH_UP_ROUNDS; round++) {
+      const answer = await callSimRun({});
+      if (!answer) return;
+      if (answer.simulated.length) await reloadSavedSims();
+      setLastCatchUpAt(Date.now());
+      // Leagues the server ran out of time for: ask again for them.
+      if (!answer.notStarted.length) return;
+    }
+  }, [callSimRun, reloadSavedSims]);
+  const hasLeagues = leagues.length > 0;
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a call to the server; state is set after it answers
+    if (supabaseUser && hasLeagues) void catchUp();
+  }, [supabaseUser, hasLeagues, catchUp]);
+  useVisibilityPolling(() => catchUp(), supabaseUser && hasLeagues ? CATCH_UP_EVERY_MS : null);
 
   return {
     selectedLeagueSimulation,
     committedSimsByLeague,
     leagueSimCache,
-    simQueue,
-    simProgress,
-    simRunWait,
-    simRunStartedAt,
+    simRun,
+    lastCatchUpAt,
     simSalt,
     readyLeagueId,
     setReadyLeagueId,
@@ -561,6 +532,7 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
     saveSimulationToSupabase,
     handleRunAllSims,
     runSimForLeague,
+    reloadSavedSims,
     previewTradeSimulation,
   };
 }

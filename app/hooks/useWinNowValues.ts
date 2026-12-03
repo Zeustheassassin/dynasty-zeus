@@ -13,7 +13,7 @@
 // ============================================================
 import { useMemo } from "react";
 import { useModelOutlook } from "../../hooks/useOutlook";
-import { nextSeasonSummary, rookieStrength } from "../../lib/projections/outlook";
+import { nextSeasonLines } from "../../lib/projections/nextSeasonSave";
 import { DEFAULT_SCORING } from "../../lib/helpers/scoring";
 import {
   nextWinNowLines, rosWinNowLines, startingSlots, winNowHorizon, winNowValues, type WinNowHorizon, type WinNowResult,
@@ -62,17 +62,10 @@ export function useWinNowValues({ enabled, season, week, rosterPositions, teams,
     return res.scale > 0 ? { horizon, result: res } : null;
   }, [current, slots, teams, scoring, redraftValues, inSeason]);
 
+  // The same lines the server's offseason sims read (lib/projections/nextSeasonSave.ts).
   const nextPpg = useMemo((): ReadonlyMap<string, number> | null => {
     if (!current || inSeason || current.next.length === 0) return null;
-    const rules = scoring ?? DEFAULT_SCORING;
-    const map = new Map<string, number>();
-    for (const r of current.next) {
-      if (!r.sleeperId) continue;
-      const s = nextSeasonSummary(r, rules);
-      // Stage 16: a rookie plays the games he's expected to, so his weekly strength counts them.
-      map.set(r.sleeperId, r.rookie ? rookieStrength(s.ppg, s.games) : s.ppg);
-    }
-    return map;
+    return nextSeasonLines(current.next, scoring ?? DEFAULT_SCORING);
   }, [current, inSeason, scoring]);
 
   if (!enabled) return { values: null, horizon: null, result: null, status: "off", nextPpg: null };

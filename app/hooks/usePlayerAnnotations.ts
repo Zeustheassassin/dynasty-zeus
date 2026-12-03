@@ -17,6 +17,14 @@ import type {
 
 const log = logger("app/hooks/usePlayerAnnotations");
 
+/** Owners the user leaves out of trade suggestions, saved to the account (site revamp R6; this device only before):
+ *  finder_temp_blocks rows with league "ALL", this kind and the owner's Sleeper user id. They don't expire. */
+export const IGNORE_OWNER_KIND = "IGNORE_OWNER";
+const IGNORE_OWNER_UNTIL = "2999-12-31T00:00:00.000Z";
+/** Set once this device's list has been matched with the account's, so a list emptied on another device isn't
+ *  uploaded again from here. */
+const IGNORED_OWNERS_SYNCED_KEY = "ignoredOwnerIdsSynced_v1";
+
 // League notes, player notes and the player profile panel retired with the site revamp's R3 (2026-12-02); their
 // tables (league_notes, player_notes) are left for R18's drops.
 export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
@@ -48,8 +56,49 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
   useEffect(() => { supabaseUserRef.current = supabaseUser; }, [supabaseUser]);
 
   const toggleIgnoredOwner = useCallback((ownerId: string) => {
+    const sbUser = supabaseUserRef.current;
     setIgnoredOwnerIds(prev => {
-      const next = prev.includes(ownerId) ? prev.filter(id => id !== ownerId) : [...prev, ownerId];
+      const ignoring = !prev.includes(ownerId);
+      const next = ignoring ? [...prev, ownerId] : prev.filter(id => id !== ownerId);
+      setLocalStorageItem("ignoredOwnerIds", next);
+      if (sbUser) {
+        const done = ({ error }: { error: { message: string } | null }) => { if (error) log.error("ignored owner save failed", { err: error.message }); };
+        const failed = (err: unknown) => log.error("ignored owner save failed", { err: String(err) });
+        if (ignoring) {
+          supabase.from("finder_temp_blocks")
+            .upsert({ user_id: sbUser.id, league_id: STANCE_LEAGUE, kind: IGNORE_OWNER_KIND, block_key: ownerId, expires_at: IGNORE_OWNER_UNTIL },
+                    { onConflict: "user_id,league_id,kind,block_key" })
+            .then(done, failed);
+        } else {
+          supabase.from("finder_temp_blocks").delete()
+            .eq("user_id", sbUser.id).eq("league_id", STANCE_LEAGUE).eq("kind", IGNORE_OWNER_KIND).eq("block_key", ownerId)
+            .then(done, failed);
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  /** The account's ignored owners, read with the other finder_temp_blocks rows. The account's list replaces this
+   *  device's, except the first time a device with a list of its own meets an account with none: that list is saved
+   *  to the account (it was kept on the device only until R6). */
+  const syncIgnoredOwners = useCallback((savedIds: readonly string[]) => {
+    const sbUser = supabaseUserRef.current;
+    const synced = getLocalStorageItem<boolean>(IGNORED_OWNERS_SYNCED_KEY, false);
+    setIgnoredOwnerIds((prev) => {
+      if (savedIds.length === 0 && !synced && prev.length > 0 && sbUser) {
+        supabase.from("finder_temp_blocks")
+          .upsert(prev.map((ownerId) => ({ user_id: sbUser.id, league_id: STANCE_LEAGUE, kind: IGNORE_OWNER_KIND, block_key: ownerId, expires_at: IGNORE_OWNER_UNTIL })),
+                  { onConflict: "user_id,league_id,kind,block_key" })
+          .then(({ error }) => {
+            if (error) { log.error("ignored owners first save failed", { err: error.message }); return; }
+            setLocalStorageItem(IGNORED_OWNERS_SYNCED_KEY, true);
+          }, (err: unknown) => log.error("ignored owners first save failed", { err: String(err) }));
+        return prev;
+      }
+      setLocalStorageItem(IGNORED_OWNERS_SYNCED_KEY, true);
+      const next = [...new Set(savedIds)];
+      if (next.length === prev.length && next.every((id) => prev.includes(id))) return prev;
       setLocalStorageItem("ignoredOwnerIds", next);
       return next;
     });
@@ -193,6 +242,7 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
   return {
     ignoredOwnerIds,
     toggleIgnoredOwner,
+    syncIgnoredOwners,
     discardedTrades,
     setDiscardedTrades,
     discardFinderTrade,

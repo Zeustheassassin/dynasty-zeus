@@ -28,6 +28,14 @@ interface FakeState {
   overrides: unknown;
   /** Each filtered read: table plus its .eq / .in filters. */
   reads: { table: string; filters: unknown[][] }[];
+  /** The accounts' saved odds (league_simulations: user_id, league_id, computed_at) the due check reads. */
+  savedSims: unknown[];
+  /** Cached transactions (league_transactions_cache: league_id, payload) the trade check reads. */
+  cachedTrades: unknown[];
+  /** league_simulations upserts: the rows of each. */
+  accountUpserts: { user_id: string; league_id: string }[][];
+  /** The projection model's next-season save (projection_outlook_runs + _rows) the offseason sims read; null = none. */
+  nextSave: { run: unknown; rows: unknown[] } | null;
 }
 
 let fake: FakeState;
@@ -39,6 +47,10 @@ function filteredRead(table: string, result: () => { data: unknown; error: unkno
   const q = {
     eq: (...args: unknown[]) => { read.filters.push(["eq", ...args]); return q; },
     in: (...args: unknown[]) => { read.filters.push(["in", ...args]); return q; },
+    gte: (...args: unknown[]) => { read.filters.push(["gte", ...args]); return q; },
+    limit: (...args: unknown[]) => { read.filters.push(["limit", ...args]); return q; },
+    order: (...args: unknown[]) => { read.filters.push(["order", ...args]); return q; },
+    range: (...args: unknown[]) => { read.filters.push(["range", ...args]); return q; },
     maybeSingle: () => Promise.resolve(result()),
     then: (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) => Promise.resolve(result()).then(ok, bad),
   };
@@ -49,14 +61,27 @@ function makeQueryBuilder(table: string) {
   return {
     select: (_cols: string) => {
       if (table === "user_sleeper_links") {
-        return Promise.resolve({ data: fake.links.rows, error: fake.links.error });
+        // Real rows always carry the app account; a fixture that leaves it out gets one per Sleeper account.
+        const rows = fake.links.rows?.map((r) => {
+          const row = r as { user_id?: string; sleeper_user_id?: string };
+          return row.user_id ? row : { ...row, user_id: `u-${row.sleeper_user_id}` };
+        }) ?? null;
+        return Promise.resolve({ data: rows, error: fake.links.error });
       }
+      if (table === "league_simulations") return filteredRead(table, () => ({ data: fake.savedSims, error: null }));
+      if (table === "league_transactions_cache") return filteredRead(table, () => ({ data: fake.cachedTrades, error: null }));
+      if (table === "projection_outlook_runs") return filteredRead(table, () => ({ data: fake.nextSave ? [fake.nextSave.run] : [], error: null }));
+      if (table === "projection_outlook_rows") return filteredRead(table, () => ({ data: fake.nextSave?.rows ?? [], error: null }));
       if (table === "prospects") return filteredRead(table, () => ({ data: fake.prospects.rows, error: fake.prospects.error }));
       if (table === "pick_value_overrides") return filteredRead(table, () => ({ data: fake.overrides, error: null }));
       // Only user_sleeper_links is read with this client — FantasyCalc values come from the mocked loader.
       return Promise.resolve({ data: [], error: null });
     },
     upsert: (batch: unknown[], _opts: unknown) => {
+      if (table === "league_simulations") {
+        fake.accountUpserts.push(batch as { user_id: string; league_id: string }[]);
+        return Promise.resolve({ error: null });
+      }
       fake.historyUpserts++;
       fake.historyUpsertBatchSizes.push(batch.length);
       return { select: (_cols: string) => Promise.resolve({ data: batch.map(() => ({ id: 1 })), error: null }) };
@@ -126,6 +151,8 @@ function installFetch() {
     vi.fn(async (url: string | URL) => {
       const u = String(url);
       const r = fetchRoutes.find((route) => route.match(u));
+      // Sleeper's player list: a run with none stops (lib/server/simRun.ts), so every test gets one unless it routes its own.
+      if (!r && u.endsWith("/players/nfl")) return jsonResponse({ p0: { player_id: "p0", full_name: "Someone", position: "WR" } });
       return jsonResponse(r ? r.body : []);
     })
   );
@@ -156,7 +183,12 @@ const ORIG_ENV = {
 beforeEach(() => {
   fake = {
     links: { rows: [], error: null }, createClientCalls: 0, historyUpserts: 0, historyUpsertBatchSizes: [],
-    prospects: { rows: [], error: null }, overrides: null, reads: [],
+    prospects: { rows: [], error: null }, overrides: null, reads: [], savedSims: [], cachedTrades: [], accountUpserts: [],
+    // One veteran's next-season line, so offseason runs have a save to read.
+    nextSave: {
+      run: { season: 2026, week: 18, taken_at: "2026-12-02T12:00:00.000Z" },
+      rows: [{ gsis_id: "00-1", sleeper_id: "p0", name: "Someone", position: "WR", team: "KC", data: { games: 17, st: { rec: 5, rec_yd: 60 }, base: {}, baseGames: 0, why: [] } }],
+    },
   };
   h.getFcValues.mockReset();
   h.getFcValues.mockResolvedValue(fcOk);
@@ -245,7 +277,7 @@ describe("GET league discovery", () => {
     const res = await GET(makeReq(`Bearer ${SECRET}`));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toEqual({ ok: true, leaguesFound: 0, leaguesSimulated: 0, rowsWritten: 0 });
+    expect(body).toEqual({ ok: true, leaguesFound: 0, due: 0 });
   });
 
   it("returns ok:true with zero work when linked users have no dynasty leagues", async () => {
@@ -265,7 +297,7 @@ describe("GET league discovery", () => {
     const res = await GET(makeReq(`Bearer ${SECRET}`));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toEqual({ ok: true, leaguesFound: 0, leaguesSimulated: 0, rowsWritten: 0 });
+    expect(body).toEqual({ ok: true, leaguesFound: 0, due: 0 });
   });
 
   it("dedupes a league shared by two registered users before simulating", async () => {
@@ -586,6 +618,7 @@ describe("GET weekly-matchup fetch concurrency", () => {
           return jsonResponse([]);
         }
         const r = fetchRoutes.find((route) => route.match(u));
+        if (!r && u.endsWith("/players/nfl")) return jsonResponse({ p0: { player_id: "p0", full_name: "Someone", position: "WR" } });
         return jsonResponse(r ? r.body : []);
       })
     );
@@ -854,8 +887,97 @@ describe("GET offseason mock rookie draft (positional value stage 8)", () => {
   it("reads no board and no NFL season for a league whose rookie draft is done", async () => {
     await setup({ draftStatus: "complete" });
     await run();
-    expect(fake.reads).toEqual([]);
+    expect(fake.reads.filter((r) => r.table === "prospects" || r.table === "pick_value_overrides")).toEqual([]);
     expect(h.getSeasonLines).not.toHaveBeenCalled();
     expect(projected()).toEqual([[], []]);
+  });
+});
+
+describe("GET which leagues are due (site revamp R6)", () => {
+  // Hourly since R6: a league runs when its saved odds predate the day's mark (in season) or the week's (offseason),
+  // or a trade completed after its last run; the odds are saved to every linked account in the league.
+  const dyn = (id: string) => ({
+    league_id: id, name: id, settings: { taxi_slots: 2, best_ball: 0 },
+    roster_positions: ["QB", "RB", "WR", "TE", "FLEX", "SUPER_FLEX", "BN"],
+  });
+  const saved = (userId: string, leagueId: string, at: number) => ({ user_id: userId, league_id: leagueId, computed_at: new Date(at).toISOString() });
+
+  beforeEach(() => {
+    route((u) => u.includes("/state/nfl"), { season_type: "regular", week: 5, season: "2026" });
+    route((u) => u.includes("/rosters"), [{ roster_id: 1, owner_id: "owner1", settings: {} }]);
+    h.simulateLeague.mockReturnValue({
+      rows: [{ rosterId: 1, playoffOdds: 0.5, titleOdds: 0.1, expectedWins: 5, avgFinish: 4, finishRange: "3-5", oneOhOneOdds: 2 }],
+    });
+  });
+
+  it("runs only the leagues due: never run, run before the mark, or traded in since", async () => {
+    fake.links = { rows: [{ user_id: "u1", sleeper_user_id: "s1" }], error: null };
+    route((u) => u.includes("/user/s1/leagues/"), [dyn("L-fresh"), dyn("L-old"), dyn("L-never"), dyn("L-traded")]);
+    const now = Date.now();
+    fake.savedSims = [
+      saved("u1", "L-fresh", now), saved("u1", "L-old", now - 3 * 86_400_000), saved("u1", "L-traded", now - 60_000),
+    ];
+    fake.cachedTrades = [{ league_id: "L-traded", payload: { type: "trade", status: "complete", status_updated: now - 1_000 } }];
+
+    const body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
+    expect(body.leaguesFound).toBe(4);
+    expect(body.due).toBe(3);
+    expect(body.dueBecause).toEqual({ never: 1, trade: 1, schedule: 1 });
+    expect(body.leaguesSimulated).toBe(3);
+    expect(fake.accountUpserts.map((b) => b[0].league_id).sort()).toEqual(["L-never", "L-old", "L-traded"]);
+  });
+
+  it("does nothing (no player list, no projections) when every league is up to date", async () => {
+    fake.links = { rows: [{ user_id: "u1", sleeper_user_id: "s1" }], error: null };
+    route((u) => u.includes("/user/s1/leagues/"), [dyn("L1")]);
+    fake.savedSims = [saved("u1", "L1", Date.now())];
+    const body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
+    expect(body).toMatchObject({ ok: true, leaguesFound: 1, due: 0 });
+    const urls = (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
+    expect(urls.some((u) => u.endsWith("/players/nfl"))).toBe(false);
+    expect(h.simulateLeague).not.toHaveBeenCalled();
+  });
+
+  it("saves a shared league's odds to every linked account in it, and runs it when one of them lacks a run", async () => {
+    fake.links = { rows: [{ user_id: "u1", sleeper_user_id: "s1" }, { user_id: "u2", sleeper_user_id: "s2" }], error: null };
+    route((u) => u.includes("/user/s1/leagues/"), [dyn("L-shared")]);
+    route((u) => u.includes("/user/s2/leagues/"), [dyn("L-shared")]);
+    fake.savedSims = [saved("u1", "L-shared", Date.now())];
+    const body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
+    expect(body.leaguesSimulated).toBe(1);
+    expect(h.simulateLeague).toHaveBeenCalledTimes(1);
+    expect(fake.accountUpserts.map((b) => b[0].user_id).sort()).toEqual(["u1", "u2"]);
+    expect(fake.accountUpserts[0][0]).toMatchObject({ league_id: "L-shared", roster_id: 1, playoff_odds: 0.5, title_odds: 0.1, one_oh_one_odds: 2 });
+  });
+});
+
+describe("GET offseason: the projection model's next-season save (R6)", () => {
+  // The user (12/02): "Id almost rather not sim if i dont have real projections." Outside the regular season every
+  // player's strength is the model's next-season line; with no save the run doesn't happen and odds stay as they were.
+  const dyn = { league_id: "L1", name: "L1", settings: { taxi_slots: 2, best_ball: 0 }, roster_positions: ["QB", "RB", "WR", "TE", "FLEX", "SUPER_FLEX", "BN"] };
+  beforeEach(() => {
+    fake.links = { rows: [{ user_id: "u1", sleeper_user_id: "s1" }], error: null };
+    route((u) => u.includes("/user/s1/leagues/"), [dyn]);
+    route((u) => u.includes("/state/nfl"), { season_type: "off", week: 0, season: "2026" });
+    route((u) => u.includes("/rosters"), [{ roster_id: 1, owner_id: "owner1", settings: {} }]);
+    h.simulateLeague.mockReturnValue({ rows: [{ rosterId: 1, playoffOdds: 50, titleOdds: 8, expectedWins: 7, avgFinish: 5, finishRange: "3-8" }] });
+  });
+
+  it("scores each player from the save under the league's scoring and says so", async () => {
+    const body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
+    expect(body.leaguesSimulated).toBe(1);
+    expect(body.projectionSource).toBe("model");
+    const lines = h.simulateLeague.mock.calls[0][0].offseasonLines as Map<string, number>;
+    expect(lines.get("p0")).toBeGreaterThan(0);
+  });
+
+  it("runs nothing and saves nothing when there is no save", async () => {
+    fake.nextSave = null;
+    const res = await (await loadGET())(makeReq(`Bearer ${SECRET}`));
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toMatch(/no next-season projection save/);
+    expect(h.simulateLeague).not.toHaveBeenCalled();
+    expect(fake.accountUpserts).toEqual([]);
+    expect(fake.historyUpserts).toBe(0);
   });
 });

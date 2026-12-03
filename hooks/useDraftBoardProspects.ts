@@ -14,7 +14,8 @@ const NO_ROWS: DraftBoardProspect[] = [];
 
 export interface DraftBoardProspectsState {
   rows: DraftBoardProspect[];
-  /** The board for this class has loaded or failed (or there's no user): Run All Sims can save. */
+  /** The board for this class has loaded or failed (or there's no user). No reader since the site revamp's R6
+   *  moved the saved sims to the server (R18 can drop it). */
   settled: boolean;
 }
 

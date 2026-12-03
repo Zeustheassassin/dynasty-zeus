@@ -50,7 +50,7 @@ import { rookieMarketValue } from "../../lib/helpers/rookiePool";
 import { buildStandingRows } from "../../lib/helpers/standings";
 import { useLatestRequest } from "../../hooks/useLatestRequest";
 import { useProjections, EVERY_EXTRA_SOURCE } from "../../hooks/useProjections";
-import { useWeeklyProjections, weeklyProjectionsKey } from "../../hooks/useWeeklyProjections";
+import { useWeeklyProjections } from "../../hooks/useWeeklyProjections";
 import { getRegularSeasonWeeks, remainingRegularSeasonWeeks, scoreWeeklyProjections } from "../../lib/helpers/weeklyProjections";
 import { useSleeperUser } from "../../hooks/useSleeperUser";
 import { useLeagueChain } from "../../hooks/useLeagueChain";
@@ -92,10 +92,10 @@ import { priceWindowAlerts } from "../../lib/helpers/priceTiming/windowNotices";
 import { expectedProjectionFpts } from "../../lib/projections/lineupChance";
 import { getMyPlayoffOddsByLeague, type GamedayModelInputs } from "../../lib/helpers/gameday";
 import { useActivityState } from "./useActivityState";
-import { usePlayerAnnotations } from "./usePlayerAnnotations";
+import { usePlayerAnnotations, IGNORE_OWNER_KIND } from "./usePlayerAnnotations";
 import { usePickValueOverrides, PICK_VALUE_OVERRIDES_KEY } from "./usePickValueOverrides";
 import { activeDirectionLane } from "../../lib/helpers/dispositions";
-import { stanceOfKind, type PlayerStances } from "../../lib/helpers/generator/stances";
+import { stanceOfKind, STANCE_LEAGUE, type PlayerStances } from "../../lib/helpers/generator/stances";
 import { appLeagueDirections, newestSim, oddsFromSaved, oddsFromSimulation, type SimOdds } from "../../lib/helpers/direction/appDirections";
 import { effectiveLeagueOpen } from "../../lib/leaguePage";
 import { slotKey, slotOddsFromRead } from "../../lib/helpers/direction/pickSlots";
@@ -172,6 +172,7 @@ export function useAppState() {
   const {
     ignoredOwnerIds,
     toggleIgnoredOwner,
+    syncIgnoredOwners,
     discardedTrades, setDiscardedTrades, discardFinderTrade,
     directionLanes, setDirectionLanes, setDirectionLane,
     playerStances, setPlayerStances, setPlayerStance,
@@ -272,16 +273,12 @@ const {
   loadingCalcValues,
   calcValuesError,
   redraftValues,
-  loadingRedraft,
   redraftError,
-  redraftSettledNumQbs,
   loadCalcValues,
   loadRedraftValues,
 } = useCalcValues();
 const {
   projectionData,
-  projectionLoadedFor,
-  loadingProjections,
   projectionWeek, setProjectionWeek,
   projectionLoaded, setProjectionLoaded,
   loadProjections,
@@ -324,8 +321,9 @@ const lineupModelActive = lineupProjections.active === "model";
 const lineupProjectionData = lineupModelActive ? lineupProjections.rows : projectionData;
 const lineupProjectionReady = lineupModelActive || projectionLoaded;
 const lineupChanceAt = lineupProjections.chanceAt;
-// Stage 13: the Simulator (Run All Sims, trade previews, User Scout) follows the same choice.
-const { model: simModel, status: simModelStatus } = useSimModel(lineupProjections);
+// Stage 13: the Simulator (the live Simulator, trade previews, User Scout) follows the same choice. The saved odds come
+// from the server's sims, which follow the switch rule (site revamp R6).
+const { model: simModel } = useSimModel(lineupProjections);
 const gamedayModel = useMemo((): GamedayModelInputs | null => (
   lineupModelActive ? { draws: lineupProjections.draws, chanceAt: lineupChanceAt } : null
 ), [lineupModelActive, lineupProjections.draws, lineupChanceAt]);
@@ -617,9 +615,13 @@ useEffect(() => {
         setPlayerStances(stances);
         setLocalStorageItem("playerStances_v1", stances);
       }
+      // Owners left out of trade suggestions (every league; saved to the account since the site revamp's R6).
+      syncIgnoredOwners(((data ?? []) as { league_id: string; kind: string; block_key: string }[])
+        .filter((row) => row.kind === IGNORE_OWNER_KIND && row.league_id === STANCE_LEAGUE)
+        .map((row) => String(row.block_key)));
+      const laneMap: LeagueExpiringBlocks = {};
       if (data && data.length > 0) {
         const tradeMap: LeagueExpiringBlocks = {};
-        const laneMap: LeagueExpiringBlocks = {};
         // Rows saved under a league's earlier season come back under the league as it is now, oldest season first.
         const rows = rehomeLeagueRows(data as { league_id: string; kind: string; block_key: string; expires_at: string }[], leagueChain, { oldestFirst: true });
         rows.forEach((row) => {
@@ -642,17 +644,15 @@ useEffect(() => {
           setLocalStorageItem("discardedFinderTrades_v1", merged);
           return merged;
         });
-        // One lane per league: the saved row replaces this device's copy for that league.
-        setDirectionLanes((prev) => {
-          const merged: LeagueExpiringBlocks = { ...prev, ...laneMap };
-          setLocalStorageItem("directionLanes_v1", merged);
-          return merged;
-        });
       }
+      // The lanes chosen by hand: the account's replace this device's, so a call taken back on another device is
+      // taken back here too (site revamp R6; until then a lane cleared elsewhere stayed on this device).
+      setDirectionLanes(laneMap);
+      setLocalStorageItem("directionLanes_v1", laneMap);
     });
   return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- leagueChain.key stands for the index; supabaseUser by id
-}, [supabaseUser?.id, leagueChain.key, leagueChain.settled, setPlayerStances, setDiscardedTrades, setDirectionLanes]);
+}, [supabaseUser?.id, leagueChain.key, leagueChain.settled, setPlayerStances, setDiscardedTrades, setDirectionLanes, syncIgnoredOwners]);
 
 // Load network consensus draft data for the current draft year. Drives
 // predictedDraftPicks once draftCount >= CONSENSUS_MIN_DRAFTS; until then
@@ -755,6 +755,7 @@ const signOut = async () => {
   removeLocalStorageItem("playerStances_v1");
   removeLocalStorageItem("lineupAvailability_v1");
   removeLocalStorageItem("ignoredOwnerIds");
+  removeLocalStorageItem("ignoredOwnerIdsSynced_v1");
   // The retired Personal rankings view's copy (stage 29 of the Finder rework): cleared so an old device forgets it.
   removeLocalStorageItem("personalRankings_v1");
   removeLocalStorageItem(PICK_VALUE_OVERRIDES_KEY);
@@ -1167,8 +1168,7 @@ useEffect(() => {
 }, [showsActivity, selectedLeague?.league_id, loadActivity, setActivityTransactions]);
 
 // The Simulator/Overview projections effect and the Season Simulator's weekly-matchups effect
-// sit below the useSimulatorState call: a Run All Sims pass needs both for every league it steps
-// through, wherever the user is, and the queue only exists after that call.
+// sit below the useSimulatorState call.
 
 useEffect(() => {
   if (mainTab !== "GAMEDAY_HUB") return;
@@ -1325,7 +1325,7 @@ const loadRoster = useCallback(async (league: SleeperLeague, opts?: { fresh?: bo
   setSelectedLeagueRookieDraft(draftsData.find((d) => d.season === CURRENT_YEAR) ?? null);
 
   // ── Owner names + standings (from the league-users call in step 1) ───────
-  // Set before the no-roster early return below: the Season Simulator and Run All Sims read
+  // Set before the no-roster early return below: the Season Simulator reads
   // them for every team, and a league with no roster of mine (co-owned under another owner_id)
   // used to keep the previous league's standings, matched to these teams by roster_id.
   const displayNameById = new Map(leagueUsers.map((u) => [u.user_id, u.display_name]));
@@ -1560,8 +1560,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
 
   // ── The offseason mock rookie draft reads the user's board (positional value stage 8) ──
   // Outside the regular season, while the selected league's rookie draft is still ahead, the
-  // Simulator (and Run All Sims, which saves it to the same history rows the weekly cron writes)
-  // gives the user's team their board in this league's order, as the cron does (the user's call,
+  // live Simulator gives the user's team their board in this league's order, as the server's sims do (the user's call,
   // 2026-11-28), so the board and the NFL seasons its order reads load then on any tab.
   const simMockDraftRuns = nflState != null && currentNflWeek === 0 && selectedLeague != null
     && !rookieDraftDone(selectedLeagueRookieDraft);
@@ -1578,7 +1577,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     user?.user_id ?? null, leagues.find((l) => l.season)?.season ?? CURRENT_YEAR, leagues, draftBoardLoads && !!user, MY_DRAFTS_IDLE_MS,
   );
   const anyDraftOpen = !!draftWatch.check?.drafts.some((d) => draftStage(d.status) !== "done");
-  const { rows: draftBoardProspects, settled: draftBoardSettled } =
+  const { rows: draftBoardProspects } =
     useDraftBoardProspects(supabaseUser?.id ?? null, nflState, mainTab === "DRAFT" || simMockDraftRuns || anyDraftOpen);
   // In the drafting league's order (positional value stage 3): OVR place × the
   // league's multiplier on the user's Pick Values, as the Rookie Big Board's
@@ -1676,15 +1675,6 @@ leagueFromHistoryRef.current = (leagueId: string) => {
       unvaluedRookieValue,
     ]
   );
-  // Run All Sims saves a league only once the board and this league's order of it have settled
-  // (loaded or failed), whenever the mock rookie draft runs for it.
-  const rookieBoardReady = !simMockDraftRuns || (
-    draftBoardSettled && (
-      liveDraftOrderView.format == null || liveDraftOrderView.curve == null
-      || liveDraftOrderView.value != null || liveDraftOrderView.error != null
-    )
-  );
-
   // Sleeper's projections for every regular-season week still to play, through the latest week any
   // of the user's leagues plays before its playoffs. Loaded whenever it's the regular season, not
   // just on the Simulator tab: selectedLeagueSimulation feeds pick values, direction and Trade
@@ -1694,14 +1684,12 @@ leagueFromHistoryRef.current = (leagueId: string) => {
       (max, l) => Math.max(max, getRegularSeasonWeeks(l)), 0);
     return remainingRegularSeasonWeeks(currentNflWeek, lastRegularWeek);
   }, [leagues, currentNflWeek]);
-  const { weeklyProjections: rawWeeklyProjections, settledKey: weeklyProjectionsSettledKey } =
+  const { weeklyProjections: rawWeeklyProjections } =
     useWeeklyProjections(nflState?.season ?? null, simProjectionWeeks);
   const selectedLeagueWeeklyProjections = useMemo(
     () => scoreWeeklyProjections(rawWeeklyProjections, selectedLeague?.scoring_settings ?? DEFAULT_SCORING),
     [rawWeeklyProjections, selectedLeague?.scoring_settings]
   );
-  const weeklyProjectionsSettled = simProjectionWeeks.length === 0
-    || weeklyProjectionsSettledKey === weeklyProjectionsKey(nflState?.season ?? "", simProjectionWeeks);
 
   // This week's games already played count their real points in the sim (simulateLeague's
   // currentWeekGames), from the scoreboard when it's this week's. Keyed on each game's state and
@@ -1724,10 +1712,8 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     selectedLeagueSimulation,
     committedSimsByLeague,
     leagueSimCache,
-    simQueue,
-    simProgress,
-    simRunWait,
-    simRunStartedAt,
+    simRun,
+    lastCatchUpAt,
     readyLeagueId, setReadyLeagueId,
     myDraftSlotPicks, setMyDraftSlotPicks,
     draftSlotEditing, setDraftSlotEditing,
@@ -1743,10 +1729,6 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     nflState,
     projectionData,
     projectionWeek,
-    projectionLoadedFor,
-    loadingProjections,
-    loadingRedraft,
-    redraftSettledNumQbs,
     playerStats,
     leagueWeeklyMatchups,
     standings,
@@ -1755,26 +1737,17 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     leagueAdjustedRedraftValues,
     projectedRookiesByRoster,
     weeklyProjections: selectedLeagueWeeklyProjections,
-    weeklyProjectionsSettled,
     currentWeekGames,
-    scheduleWeek,
-    liveWeekMatchupsFetchedAt,
-    rookieBoardReady,
     simModel,
-    simModelLoading: simModelStatus === "loading",
     offseasonLines,
     supabaseUser,
     leagues,
-    loadRoster,
   });
-  const simRunActive = simQueue.length > 0;
 
   useEffect(() => {
     // The To-Do hub's lineup items read the same leagueLineupStatus as the Overview dot, so it needs
-    // this week's projections and schedule too. A Run All Sims pass needs them for each league it
-    // selects, from any tab — useProjections clears the data whenever the league's scoring differs,
-    // and this reloads it under the new scoring before the queue saves that league.
-    if ((mainTab === "LEAGUES" && (leagueHubTab === "OVERVIEW" || onLeaguePage)) || mainTab === "TODO" || simRunActive) {
+    // this week's projections and schedule too.
+    if ((mainTab === "LEAGUES" && (leagueHubTab === "OVERVIEW" || onLeaguePage)) || mainTab === "TODO") {
       loadNflState();
       // The selected league's format, like the league-switch effect above — a no-arg call reused
       // whatever format loaded last and, early in a session, could supersede that effect's load.
@@ -1792,12 +1765,10 @@ leagueFromHistoryRef.current = (leagueId: string) => {
       loadSchedule(simulatorProjectionWeek);
     }
     // projectionWeek/projectionLoaded are in deps and set inside this effect; the conditional guards prevent loops
-  }, [mainTab, leagueHubTab, onLeaguePage, simRunActive, selectedLeague, currentNflWeek, projectionWeek, projectionLoaded, projectionSources, loadRedraftValues, loadProjections, loadNflState, loadSchedule, setProjectionLoaded, setProjectionWeek]);
+  }, [mainTab, leagueHubTab, onLeaguePage, selectedLeague, currentNflWeek, projectionWeek, projectionLoaded, projectionSources, loadRedraftValues, loadProjections, loadNflState, loadSchedule, setProjectionLoaded, setProjectionWeek]);
 
-  // Weekly matchups (the real schedule + played-week scores) for the Season Simulator tab, and for
-  // every league a Run All Sims pass selects. Without them simulateLeague falls back to a generated
-  // round-robin and projections alone, which is why a batch run (from the Overview, where these
-  // never loaded) disagreed with the same league's Simulator tab.
+  // Weekly matchups (the real schedule + played-week scores) for the Season Simulator and the trade previews.
+  // Without them simulateLeague falls back to a generated round-robin and projections alone.
   // Not gated on NFL's season_type: Sleeper generates each league's schedule right after its rookie
   // draft, weeks before the NFL regular season starts. Always try fetching it — simulateLeague
   // already falls back to a generated round-robin for any week Sleeper returns no matchups for, so
@@ -1805,8 +1776,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   // Keyed by league and never cancelled: a load that finishes after a league switch still lands, so
   // the next visit (or run) reuses it instead of asking Sleeper again — except the regular-season
   // week being played (2026-10-30): its scores feed the sim's already-played games, so it's
-  // re-fetched when older than LIVE_WEEK_MATCHUPS_MAX_AGE_MS on a Simulator visit, and fresh from
-  // Sleeper (bypassing the caches) for every league a run saves.
+  // re-fetched when older than LIVE_WEEK_MATCHUPS_MAX_AGE_MS on a Simulator visit.
   const weeklyMatchupsInFlightRef = useRef(new Set<string>());
   useEffect(() => {
     const leagueId = selectedLeague?.league_id;
@@ -1814,7 +1784,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     // The Trade Finder and Calculator measure trades with this sim too. Without these scores it
     // runs on a generated schedule with no past results, not the league's real season.
     const measuresTrades = mainTab === "TRADE_HUB" && (tradeHubSection === "FINDER" || tradeHubSection === "CALCULATOR");
-    if (!(showsSim || measuresTrades || simRunActive)) return;
+    if (!(showsSim || measuresTrades)) return;
     const inFlight = weeklyMatchupsInFlightRef.current;
     if (inFlight.has(leagueId)) return;
     const regularSeasonWeeks = getRegularSeasonWeeks(selectedLeague);
@@ -1823,7 +1793,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     const fetchedAt = liveWeekMatchupsFetchedAt[leagueId];
     const liveWeekStale = liveWeek > 0 && (
       fetchedAt == null
-      || (simRunActive ? fetchedAt < (simRunStartedAt ?? 0) : Date.now() - fetchedAt > LIVE_WEEK_MATCHUPS_MAX_AGE_MS)
+      || Date.now() - fetchedAt > LIVE_WEEK_MATCHUPS_MAX_AGE_MS
     );
     if (existing && !liveWeekStale) return;
 
@@ -1835,7 +1805,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
           const weeks = Array.from({ length: regularSeasonWeeks }, (_, idx) => idx + 1);
           const results = await Promise.all(
             weeks.map(async (week) => {
-              const data = await sleeperApi.getLeagueMatchups(leagueId, week, simRunActive && week === liveWeek)
+              const data = await sleeperApi.getLeagueMatchups(leagueId, week)
                 .catch(() => [] as SleeperMatchup[]);
               return {
                 week,
@@ -1848,7 +1818,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
             [leagueId]: results,
           }));
         } else {
-          const data = await sleeperApi.getLeagueMatchups(leagueId, liveWeek, simRunActive).catch(() => null);
+          const data = await sleeperApi.getLeagueMatchups(leagueId, liveWeek).catch(() => null);
           // A failed refresh keeps the scores already in hand rather than holding a run up.
           if (Array.isArray(data)) {
             setLeagueWeeklyMatchups((prev) => ({
@@ -1865,7 +1835,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     };
 
     loadLeagueWeeklyHistory();
-  }, [mainTab, leagueHubTab, showsSim, tradeHubSection, simRunActive, simRunStartedAt, selectedLeague, currentNflWeek, leagueWeeklyMatchups, liveWeekMatchupsFetchedAt, setLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups]);
+  }, [mainTab, leagueHubTab, showsSim, tradeHubSection, selectedLeague, currentNflWeek, leagueWeeklyMatchups, liveWeekMatchupsFetchedAt, setLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups]);
 
   const selectedLeagueDirection = useMemo((): RosterDirectionProfile | null => {
     if (!selectedLeague || !rosters.length || !user?.user_id) return null;
@@ -3370,7 +3340,7 @@ const backToTodo = useCallback(() => setMainTab("TODO"), [setMainTab]);
 // scoreboard and projections past their caches, and the selected league's own roster — its lineup
 // items read `roster`, not the overview copy (that reload reads what the overview pass just cached,
 // zero new calls). When the week itself moved, the To-Do effect above loads the new week's
-// projections and schedule on its own; a Run All Sims pass owns the projections while it runs.
+// projections and schedule on its own.
 const [refreshingTodo, setRefreshingTodo] = useState(false);
 const refreshTodo = useCallback(async () => {
   setRefreshingTodo(true);
@@ -3380,7 +3350,7 @@ const refreshTodo = useCallback(async () => {
     const reloads: Promise<unknown>[] = [];
     if (week > 0) {
       reloads.push(loadSchedule(week, { bypass: true }));
-      if (week === projectionWeek && !simRunActive) {
+      if (week === projectionWeek) {
         reloads.push(loadProjections(week, projectionSources, { fresh: true }));
       }
     }
@@ -3392,16 +3362,16 @@ const refreshTodo = useCallback(async () => {
   } finally {
     setRefreshingTodo(false);
   }
-}, [refreshNflState, refreshRosterOverview, loadInjuries, currentNflWeek, projectionWeek, simRunActive, loadSchedule, loadProjections, projectionSources, loadRoster]);
+}, [refreshNflState, refreshRosterOverview, loadInjuries, currentNflWeek, projectionWeek, loadSchedule, loadProjections, projectionSources, loadRoster]);
 
 const onOpenAllTrades = useCallback(() => {
   setShowAllOpenTrades(true);
 }, []);
 
 // Trade Finder "Update league": pull this league's rosters, traded picks, drafts and users
-// straight from Sleeper past every cache (4 calls), then re-run and save its season sim through
-// the Run All Sims queue (which reloads the roster from that refreshed cache). The finder's
-// direction and trades rebuild from the new rosters and saved sim on their own.
+// straight from Sleeper past every cache (4 calls) and reload the roster from that refreshed cache,
+// then re-run and save its season sim on the server. The finder's direction and trades rebuild from
+// the new rosters and saved sim on their own.
 const [updatingLeagueRosters, setUpdatingLeagueRosters] = useState(false);
 const onRefreshDirection = useCallback(async () => {
   const league = selectedLeagueRef.current;
@@ -3410,6 +3380,7 @@ const onRefreshDirection = useCallback(async () => {
   try {
     await refreshAllLeagueRosters([league], () => {});
     loadRedraftValues();
+    void loadRoster(league);
     runSimForLeague(league.league_id);
   } catch (err) {
     log.error("Trade Finder league update failed", { err: String(err) });
@@ -3419,7 +3390,7 @@ const onRefreshDirection = useCallback(async () => {
   }
 }, [loadRedraftValues, loadRoster, runSimForLeague]);
 const leagueUpdating = updatingLeagueRosters
-  || (!!selectedLeague && simQueue.includes(selectedLeague.league_id));
+  || (!!selectedLeague && !!simRun?.running && simRun.leagueIds.includes(selectedLeague.league_id));
 
   // ── Grouped props for render components ──────────────────────────────────
   const draftBannerProps = { onOpenDraft: onOpenDraftBoard, onOpenTrades: onOpenDraftTrades, onOpenAllDrafts };
@@ -3549,9 +3520,9 @@ const leagueUpdating = updatingLeagueRosters
     standings,
     committedSimsByLeague,
     leagueSimCache,
-    simQueue,
-    simProgress,
-    simRunWait,
+    simRun,
+    lastCatchUpAt,
+    runSimForLeague,
     loadingActivity,
     loadingLeagueWeeklyMatchups,
     activityTransactions,

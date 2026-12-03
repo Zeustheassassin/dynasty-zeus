@@ -38,7 +38,7 @@ export async function refreshAllLeagueRosters(
  * last-place odds, so a traded-in 1st counts and a traded-away own 1st doesn't.
  *
  * `odds` is null when there's no sim yet, or when the saved sim predates 1.01 odds being kept
- * (migration 082) — the Overview shows "—" for those until the next Run All Sims.
+ * (migration 082): the Overview shows "—" for those until the league's next sim run.
  */
 export function getMyOneOhOneOdds(args: {
   leagueSeason: string;
@@ -63,7 +63,7 @@ export function getMyOneOhOneOdds(args: {
       };
     });
   if (!hasSim) return { odds: null, title: undefined };
-  if (sources.some((s) => s.odds === null)) return { odds: null, title: "Run All Sims to get 1.01 odds" };
+  if (sources.some((s) => s.odds === null)) return { odds: null, title: "1.01 odds come with the league's next sim run" };
   if (sources.length === 0) return { odds: 0, title: `You don't hold a ${draftSeason} 1st` };
   return {
     odds: Math.round(sources.reduce((sum, s) => sum + (s.odds ?? 0), 0) * 10) / 10,

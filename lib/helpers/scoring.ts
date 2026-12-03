@@ -26,8 +26,8 @@ export const DEFAULT_SCORING: Record<string, number> = {
 };
 
 /** Identifies the scoring a set of projection fpts was computed with (DEFAULT_SCORING when the
- *  league has none). useProjections stamps its loaded data with it, and Run All Sims compares it
- *  against each league's own scoring before saving that league's odds. */
+ *  league has none). useProjections stamps its loaded data with it; the lineup tools compare it against the
+ *  selected league's scoring. */
 export function projectionScoringKey(scoring: Record<string, number> | null | undefined): string {
   return JSON.stringify(scoring ?? DEFAULT_SCORING);
 }

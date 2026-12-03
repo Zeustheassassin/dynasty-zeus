@@ -26,9 +26,8 @@ export function useCalcValues() {
   const [loadingRedraft, setLoadingRedraft] = useState(false);
   const [redraftLoaded, setRedraftLoaded] = useState(false);
   const [redraftError, setRedraftError] = useState<string | null>(null);
-  // Format (num_qbs) of the latest redraft load to finish, whether it succeeded or failed. Run All
-  // Sims waits for it to match each league's format, so a failed load lets the run go on with the
-  // values already in hand (as the Simulator tab does) instead of holding it up.
+  // Format (num_qbs) of the latest redraft load to finish, whether it succeeded or failed. No reader since the site
+  // revamp's R6 moved the saved sims to the server (R18 can drop it).
   const [redraftSettledNumQbs, setRedraftSettledNumQbs] = useState<number | null>(null);
 
   // Refs so useCallback can read current values without stale closures

@@ -314,13 +314,13 @@ export const COMPILE_TARGET_RPM = 360;
 export const LEAGUE_TX_CRON_RPM = 200;
 
 /**
- * Request pace for the weekly simulation-history cron (app/api/cron/simulation-history), in
- * requests per minute. It re-reads every past week's matchups per league, so its volume peaks late
- * season: ~94 leagues x (4 core + 16 matchup calls) = ~1,880 at Week 17 — ~5.2 min at this pace.
- * It runs alone (Tue 15:00 UTC since 2026-11-30, an odd hour: the transactions cron runs on even hours and its
- * 14:00 run is done in ~2.5 min; after the projection model's Tuesday morning save, stage 13), so it can
- * take more of the minute than LEAGUE_TX_CRON_RPM. 500 in Stage 2; 360 since Stage 4, the most the
- * global budget gives a background job (SLEEPER_BUDGET_BACKGROUND_CAP per 10s window).
+ * Request pace for the sims cron (app/api/cron/simulation-history), in requests per minute. Hourly at :30 since the
+ * site revamp's R6 (2026-12-02; Tuesdays only before), running only the leagues that are due (lib/helpers/simSchedule.ts):
+ * in season the whole account list once a day after 09:00 UTC, so the 09:30 run is the big one: ~94 leagues x (4 core +
+ * 17 matchup calls) = ~2,000 calls, ~5.5 min at this pace; the other hours run only leagues with a new trade. :30 keeps
+ * it off the transactions cron (even hours at :00, done in ~2.5 min) and the projection crons (:20, :40, :50). 500 in
+ * Stage 2; 360 since Stage 4, the most the global budget gives a background job (SLEEPER_BUDGET_BACKGROUND_CAP per 10s
+ * window).
  */
 export const SIM_HISTORY_CRON_RPM = 360;
 

@@ -12,7 +12,7 @@
 //                         stand-in for a second and then the model's read.
 //   useSharedOdds         every league's newest saved week of odds for all
 //                         its teams (league_simulation_history: the weekly
-//                         cron and anyone's Run All Sims)
+//                         sims on the server and any Simulator Save)
 //   useMyLeagueDirections each league's read from the newer of the user's
 //                         own saved run (league_simulations) and the shared
 //                         week (neither = lineup strength alone), the user's
@@ -36,7 +36,7 @@ import type { CachedSimRow, CommittedSimsByLeague, LeagueOverviewEntry } from ".
 const log = logger("hooks/useLeagueDirections");
 
 // ── The shared weekly odds (league_simulation_history) ───────
-// Every league's newest saved week for all its teams: written by the weekly cron and by anyone's Run All Sims. One
+// Every league's newest saved week for all its teams: written by the server's sims and by any Simulator Save. One
 // read for all the user's leagues, kept SHARED_ODDS_CACHE_MS, shared by the Dashboard, League Overview and the
 // selected league's read.
 

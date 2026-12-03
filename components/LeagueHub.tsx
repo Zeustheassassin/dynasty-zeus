@@ -17,7 +17,7 @@ import type {
   LeagueMgmtData,
   TeamGameState,
   LeagueLineupStatus,
-  SimRunProgress,
+  SimRunState,
   TradeAttempt,
   CommPaymentsData,
   LeagueSafeLinks,
@@ -26,7 +26,6 @@ import type { PlayerStances, Stance } from "../lib/helpers/generator/stances";
 import type { LineupAvailability } from "../lib/helpers/lineupAvailability";
 import type { LineupProjections } from "../app/hooks/useLineupProjections";
 import type { LeagueStepSession } from "../lib/helpers/actionQueue";
-import type { SimRunWait } from "../lib/helpers/simRunReadiness";
 import { LEAGUE_HUB_GROUPS } from "../lib/leagueHubGroups";
 import OverviewTab from "./LeagueHub/OverviewTab";
 import RosterOverviewTab from "./LeagueHub/RosterOverviewTab";
@@ -57,9 +56,12 @@ interface LeagueHubProps {
   // Sim state
   committedSimsByLeague: CommittedSimsByLeague;
   leagueSimCache: Record<string, Record<number, CachedSimRow>>;
-  simQueue: string[];
-  simProgress: SimRunProgress | null;
-  simRunWait: SimRunWait | null;
+  /** The Re-run on the server going on, or the last one. */
+  simRun: SimRunState | null;
+  /** When the app last asked the server for the sims that are due. */
+  lastCatchUpAt: number | null;
+  /** Re-runs one league's sim on the server now. */
+  runSimForLeague: (leagueId: string) => void;
 
   // Loading states
   loadingActivity: boolean;
@@ -134,7 +136,7 @@ function LeagueHub({
   leagueHubTab, setLeagueHubTab, activeLeagueHubGroup,
   leagues, user, leagueMgmtData, standings, setSelectedLeague,
   picks, allPicks,
-  committedSimsByLeague, leagueSimCache, simQueue, simProgress, simRunWait,
+  committedSimsByLeague, leagueSimCache, simRun, lastCatchUpAt, runSimForLeague,
   loadingActivity, loadingLeagueWeeklyMatchups,
   activityTransactions,
   leagueOverviewData, loadingLeagueOverview, leagueOverviewLoaded, leagueOverviewError,
@@ -213,6 +215,8 @@ function LeagueHub({
             leagueBylaws={leagueBylaws}
             leagueSafeLinks={leagueSafeLinks}
             selectedLeagueOdds={selectedLeagueOdds}
+            simRun={simRun}
+            runSimForLeague={runSimForLeague}
             userAvatars={userAvatars}
             playerStances={playerStances}
             onSetPlayerStance={onSetPlayerStance}
@@ -238,9 +242,9 @@ function LeagueHub({
             leagueLineupStatus={leagueLineupStatus}
             committedSimsByLeague={committedSimsByLeague}
             leagueSimCache={leagueSimCache}
-            simQueue={simQueue}
-            simProgress={simProgress}
-            simRunWait={simRunWait}
+            simRun={simRun}
+            lastCatchUpAt={lastCatchUpAt}
+            nflState={nflState}
             loadRoster={loadRoster}
             setLeagueHubTab={setLeagueHubTab}
             loadLeagueOverview={loadLeagueOverview}
@@ -262,6 +266,7 @@ function LeagueHub({
             refreshing={refreshingRosterOverview}
             loadRoster={loadRoster}
             setLeagueHubTab={setLeagueHubTab}
+            openPlayer={openPlayer}
             scheduleByTeam={scheduleByTeam}
           />
         )}

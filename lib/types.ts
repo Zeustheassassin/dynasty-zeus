@@ -524,18 +524,34 @@ export interface SimRow {
   oneOhOneOdds?: number;
   playoffSeed?: number;
   simWins?: number;
+  /** When the run this row came from was saved (ms). Absent on rows committed before the site revamp's R6. */
+  savedAt?: number;
 }
 
 export interface CommittedSimsByLeague {
   [leagueId: string]: Record<number, SimRow>;
 }
 
-/** Run All Sims progress. `done` counts saved + skipped leagues; `skipped` lists the league ids
- *  whose inputs never finished loading, which keep their previous odds. */
-export interface SimRunProgress {
+/** A Re-run on the server (site revamp R6): every league ("all") or one ("league"), a few at a time. `failed`
+ *  lists the leagues that didn't run (they keep their previous odds). */
+export interface SimRunState {
+  kind: "all" | "league";
+  running: boolean;
   done: number;
   total: number;
-  skipped: string[];
+  failed: string[];
+  leagueIds: string[];
+  startedAt: number;
+  finishedAt?: number;
+}
+
+/** POST /api/sims/run's answer. */
+export interface SimRunAnswer {
+  simulated: string[];
+  failed: string[];
+  notStarted: string[];
+  due: number;
+  checked: number;
 }
 
 /** Supabase-persisted sim row (snake_case columns from league_simulations table) */

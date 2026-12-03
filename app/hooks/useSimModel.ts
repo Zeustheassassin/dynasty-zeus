@@ -3,7 +3,7 @@
 // useSimModel — the projection model for the Season Simulator (stage 13 of
 // the 2026-11-29 prediction-model plan). Follows the lineup tools' one
 // Consensus | Model choice (useLineupProjections): when they use the model,
-// so do the Simulator, Run All Sims, the trade previews and User Scout.
+// so do the live Simulator, the trade previews and User Scout (the server's saved sims follow the switch rule).
 // This week's lines and simulated games are the lineup tools' own (no second
 // read); this hook adds next week's saves and the last SIM_LOOKBACK_WEEKS
 // weeks' (lib/projections/simModelData.ts), re-read hourly while the app is
@@ -25,7 +25,7 @@ export type SimModelStatus = "off" | "loading" | "ready";
 export interface SimModelState {
   /** The model the Simulator reads (null: the consensus). */
   model: SimModel | null;
-  /** "loading": the model is wanted and its weeks are still being read (Run All Sims waits). */
+  /** "loading": the model is wanted and its weeks are still being read. */
   status: SimModelStatus;
 }
 

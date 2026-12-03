@@ -1,48 +1,43 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { renderHook, act } from "@testing-library/react";
+import { renderHook, act, waitFor } from "@testing-library/react";
 import type { SimulatorCtx } from "@/app/hooks/useSimulatorState";
 import type { SleeperLeague, SleeperNFLState, SleeperPlayer, SleeperRoster } from "@/lib/types";
 
-// Run All Sims selects each league and saves the same selectedLeagueSimulation the Simulator tab
-// shows. It used to save as soon as loadRoster finished, while that league's projections (scored
-// for the previous league, or cleared), weekly matchups and QB-format values were still loading —
-// so a batch run disagreed with opening each league and waiting.
+// Site revamp R6: the saved odds come from the server's sims. Re-run all asks POST /api/sims/run for every league a few
+// at a time (the browser no longer selects each league in turn, so the working league never changes under the user),
+// the app asks for a catch-up of whatever is due when it opens, and the account's saved odds are read again after
+// each run so the screens show them.
 
-vi.mock("@/lib/supabaseclient", () => ({ supabase: { from: vi.fn(), auth: { getSession: vi.fn() } } }));
-
-// The engine itself is covered elsewhere; here it just echoes the projection fpts it was handed,
-// so a saved row shows which league's projections were used.
+const db = vi.hoisted(() => ({ rows: [] as unknown[], selects: 0 }));
+vi.mock("@/lib/supabaseclient", () => ({
+  supabase: {
+    from: () => ({
+      select: () => ({
+        eq: () => { db.selects++; return Promise.resolve({ data: db.rows, error: null }); },
+      }),
+    }),
+    auth: { getSession: () => Promise.resolve({ data: { session: { access_token: "tok" } } }) },
+  },
+}));
 vi.mock("@/lib/helpers/simulation", () => ({
-  simulateLeague: (args: { selectedLeague: SleeperLeague | null; rosters: SleeperRoster[]; projectionData: { fpts: number }[] }) =>
-    args.selectedLeague && args.rosters.length
-      ? { rows: [{ rosterId: 1, playoffOdds: args.projectionData[0]?.fpts ?? -1, actualWins: 0, actualLosses: 0, pointsFor: 0 }] }
-      : null,
+  simulateLeague: () => null,
   buildRostersWithTrade: (rosters: SleeperRoster[]) => rosters,
 }));
 
-const { useSimulatorState, SIM_RUN_LEAGUE_TIMEOUT_MS } = await import("@/app/hooks/useSimulatorState");
-const { projectionScoringKey } = await import("@/lib/helpers/scoring");
+const { useSimulatorState } = await import("@/app/hooks/useSimulatorState");
 
-const halfPpr = { rec: 0.5 };
-const fullPpr = { rec: 1 };
-const league = (id: string, scoring: Record<string, number>) =>
-  ({ league_id: id, name: id, scoring_settings: scoring, roster_positions: ["QB", "SUPER_FLEX"], settings: {} }) as unknown as SleeperLeague;
-const L1 = league("L1", halfPpr);
-const L2 = league("L2", fullPpr);
+const leagues = Array.from({ length: 8 }, (_, i) => ({ league_id: `L${i + 1}`, name: `L${i + 1}`, settings: {} }) as unknown as SleeperLeague);
+const user = { id: "u1" } as never;
 
 function baseCtx(overrides: Partial<SimulatorCtx> = {}): SimulatorCtx {
   return {
     selectedLeague: null,
     rosters: [{ roster_id: 1, owner_id: "me", players: [] } as unknown as SleeperRoster],
     players: { p1: { player_id: "p1" } as SleeperPlayer },
-    nflState: { season_type: "regular", week: 6 } as SleeperNFLState,
+    nflState: { season_type: "regular", week: 13 } as SleeperNFLState,
     projectionData: [],
-    projectionWeek: 6,
-    projectionLoadedFor: null,
-    loadingProjections: false,
-    loadingRedraft: false,
-    redraftSettledNumQbs: 2,
+    projectionWeek: 13,
     playerStats: null,
     leagueWeeklyMatchups: {},
     standings: [],
@@ -51,130 +46,82 @@ function baseCtx(overrides: Partial<SimulatorCtx> = {}): SimulatorCtx {
     leagueAdjustedRedraftValues: {},
     projectedRookiesByRoster: new Map(),
     weeklyProjections: null,
-    weeklyProjectionsSettled: true,
     currentWeekGames: null,
-    scheduleWeek: 6,
-    // Fetched "after" any run start, so only the tests about live-week scores wait on them.
-    liveWeekMatchupsFetchedAt: { L1: Number.MAX_SAFE_INTEGER, L2: Number.MAX_SAFE_INTEGER },
-    rookieBoardReady: true,
-    supabaseUser: null,
-    leagues: [L1, L2],
-    loadRoster: vi.fn(async () => {}),
+    supabaseUser: user,
+    leagues,
     ...overrides,
   };
 }
 
+let calls: { leagueIds?: string[]; force?: boolean; auth: string | null }[];
+let answer: (body: { leagueIds?: string[]; force?: boolean }) => unknown;
+
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
+  db.rows = [];
+  db.selects = 0;
+  calls = [];
+  answer = (body) => ({ simulated: body.leagueIds ?? [], failed: [], notStarted: [], due: 0, checked: 8 });
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body ?? "{}"));
+    calls.push({ ...body, auth: new Headers(init.headers).get("authorization") });
+    return { ok: true, status: 200, json: async () => answer(body) };
+  }));
 });
 afterEach(() => {
-  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
-describe("Run All Sims queue", () => {
-  it("holds a league until its projections, values and matchups are its own, then saves and moves on", () => {
-    const loadRoster = vi.fn(async () => {});
-    // Projections still scored for the previous league (fpts 99) when L1's rosters land.
-    const stale = baseCtx({
-      loadRoster,
-      selectedLeague: L1,
-      projectionData: [{ fpts: 99 } as never],
-      projectionLoadedFor: { week: 6, scoringKey: projectionScoringKey(fullPpr) },
-      leagueWeeklyMatchups: { L1: [] },
-    });
-    const { result, rerender } = renderHook((ctx: SimulatorCtx) => useSimulatorState(ctx), { initialProps: stale });
-
-    act(() => { result.current.handleRunAllSims(); });
-    expect(loadRoster).toHaveBeenLastCalledWith(L1);
-    act(() => { result.current.setReadyLeagueId("L1"); });
-
-    expect(result.current.simRunWait).toBe("projections");
-    expect(result.current.committedSimsByLeague.L1).toBeUndefined();
-
-    // useProjections clears the data and reloads it under L1's scoring.
-    rerender({ ...stale, projectionData: [], projectionLoadedFor: null, loadingProjections: true });
-    expect(result.current.committedSimsByLeague.L1).toBeUndefined();
-
-    // Projections land; matchups for L1 are already in. Saved with L1's own projections.
-    const fresh = { ...stale, projectionData: [{ fpts: 12 } as never], projectionLoadedFor: { week: 6, scoringKey: projectionScoringKey(halfPpr) } };
-    rerender(fresh);
-    expect(result.current.committedSimsByLeague.L1?.[1]?.playoffOdds).toBe(12);
-    expect(result.current.simQueue).toEqual(["L2"]);
-    expect(result.current.simProgress).toMatchObject({ done: 1, total: 2, skipped: [] });
-    expect(loadRoster).toHaveBeenLastCalledWith(L2);
+describe("the sims on the server", () => {
+  it("asks for a catch-up once when the app opens, with the account's token, and not again within the visit", async () => {
+    const first = renderHook(() => useSimulatorState(baseCtx()));
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0]).toEqual({ auth: "Bearer tok" });
+    first.unmount();
+    // A reload inside the visit: no second catch-up.
+    renderHook(() => useSimulatorState(baseCtx()));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls.length).toBe(1);
   });
 
-  it("waits for the league's weekly matchups before saving", () => {
-    const ready = baseCtx({
-      selectedLeague: L1,
-      projectionData: [{ fpts: 12 } as never],
-      projectionLoadedFor: { week: 6, scoringKey: projectionScoringKey(halfPpr) },
-    });
-    const { result, rerender } = renderHook((ctx: SimulatorCtx) => useSimulatorState(ctx), { initialProps: ready });
-    act(() => { result.current.handleRunAllSims(); });
-    act(() => { result.current.setReadyLeagueId("L1"); });
-
-    expect(result.current.simRunWait).toBe("matchups");
-    expect(result.current.committedSimsByLeague.L1).toBeUndefined();
-
-    rerender({ ...ready, leagueWeeklyMatchups: { L1: [{ week: 1, matchups: [] }] } });
-    expect(result.current.committedSimsByLeague.L1?.[1]?.playoffOdds).toBe(12);
+  it("asks again for leagues the server ran out of time for", async () => {
+    let n = 0;
+    answer = () => (++n === 1
+      ? { simulated: ["L1"], failed: [], notStarted: ["L2"], due: 2, checked: 8 }
+      : { simulated: ["L2"], failed: [], notStarted: [], due: 1, checked: 8 });
+    renderHook(() => useSimulatorState(baseCtx()));
+    await waitFor(() => expect(calls.length).toBe(2));
   });
 
-  it("waits for the league's live-week scores fetched after the run started", () => {
-    const ready = baseCtx({
-      selectedLeague: L1,
-      projectionData: [{ fpts: 12 } as never],
-      projectionLoadedFor: { week: 6, scoringKey: projectionScoringKey(halfPpr) },
-      leagueWeeklyMatchups: { L1: [{ week: 1, matchups: [] }] },
-      liveWeekMatchupsFetchedAt: { L1: 1 }, // fetched long before the run
-    });
-    const { result, rerender } = renderHook((ctx: SimulatorCtx) => useSimulatorState(ctx), { initialProps: ready });
-    act(() => { result.current.handleRunAllSims(); });
-    act(() => { result.current.setReadyLeagueId("L1"); });
-
-    expect(result.current.simRunStartedAt).not.toBeNull();
-    expect(result.current.simRunWait).toBe("matchups");
-    expect(result.current.committedSimsByLeague.L1).toBeUndefined();
-
-    rerender({ ...ready, liveWeekMatchupsFetchedAt: { L1: result.current.simRunStartedAt! + 1 } });
-    expect(result.current.committedSimsByLeague.L1?.[1]?.playoffOdds).toBe(12);
+  it("Re-run all: every league, six at a time, forced, with progress; the saved odds are read after each batch", async () => {
+    sessionStorage.setItem("dz:simCatchUp", String(Date.now())); // no catch-up in the way
+    db.rows = [{ league_id: "L1", roster_id: 1, playoff_odds: 61, title_odds: 9, expected_wins: 8, avg_finish: 3, finish_range: "1-6", one_oh_one_odds: 0, computed_at: new Date().toISOString() }];
+    const { result } = renderHook(() => useSimulatorState(baseCtx()));
+    const selectsBefore = db.selects;
+    await act(async () => { result.current.handleRunAllSims(); });
+    await waitFor(() => expect(result.current.simRun?.running).toBe(false));
+    expect(calls.map((c) => c.leagueIds)).toEqual([["L1", "L2", "L3", "L4", "L5", "L6"], ["L7", "L8"]]);
+    expect(calls.every((c) => c.force === true)).toBe(true);
+    expect(result.current.simRun).toMatchObject({ kind: "all", done: 8, total: 8, failed: [] });
+    expect(db.selects - selectsBefore).toBe(2);
+    expect(result.current.leagueSimCache.L1?.[1]?.playoff_odds).toBe(61);
+    expect(result.current.committedSimsByLeague.L1?.[1]?.playoffOdds).toBe(61);
   });
 
-  it("waits for the remaining-week projections before saving", () => {
-    const ready = baseCtx({
-      selectedLeague: L1,
-      projectionData: [{ fpts: 12 } as never],
-      projectionLoadedFor: { week: 6, scoringKey: projectionScoringKey(halfPpr) },
-      leagueWeeklyMatchups: { L1: [{ week: 1, matchups: [] }] },
-      weeklyProjectionsSettled: false,
-    });
-    const { result, rerender } = renderHook((ctx: SimulatorCtx) => useSimulatorState(ctx), { initialProps: ready });
-    act(() => { result.current.handleRunAllSims(); });
-    act(() => { result.current.setReadyLeagueId("L1"); });
-
-    expect(result.current.simRunWait).toBe("weeklyProjections");
-    expect(result.current.committedSimsByLeague.L1).toBeUndefined();
-
-    rerender({ ...ready, weeklyProjectionsSettled: true });
-    expect(result.current.committedSimsByLeague.L1?.[1]?.playoffOdds).toBe(12);
+  it("one league's Re-run lists it as failed when the server couldn't run it", async () => {
+    sessionStorage.setItem("dz:simCatchUp", String(Date.now()));
+    answer = () => ({ simulated: [], failed: ["L3"], notStarted: [], due: 1, checked: 1 });
+    const { result } = renderHook(() => useSimulatorState(baseCtx()));
+    await act(async () => { result.current.runSimForLeague("L3"); });
+    await waitFor(() => expect(result.current.simRun?.running).toBe(false));
+    expect(calls).toEqual([{ leagueIds: ["L3"], force: true, auth: "Bearer tok" }]);
+    expect(result.current.simRun).toMatchObject({ kind: "league", leagueIds: ["L3"], failed: ["L3"] });
   });
 
-  it("skips a league that never finishes loading, keeps its old odds, and goes on to the next", () => {
-    vi.useFakeTimers();
-    const loadRoster = vi.fn(async () => {});
-    const { result } = renderHook((ctx: SimulatorCtx) => useSimulatorState(ctx), { initialProps: baseCtx({ loadRoster }) });
-
-    act(() => { result.current.handleRunAllSims(); });
-    expect(loadRoster).toHaveBeenLastCalledWith(L1);
-
-    act(() => { vi.advanceTimersByTime(SIM_RUN_LEAGUE_TIMEOUT_MS - 1); });
-    expect(result.current.simQueue).toEqual(["L1", "L2"]);
-
-    act(() => { vi.advanceTimersByTime(1); });
-    expect(result.current.simQueue).toEqual(["L2"]);
-    expect(result.current.simProgress).toMatchObject({ done: 1, total: 2, skipped: ["L1"] });
-    expect(result.current.committedSimsByLeague.L1).toBeUndefined();
-    expect(loadRoster).toHaveBeenLastCalledWith(L2);
+  it("asks nothing while signed out", async () => {
+    renderHook(() => useSimulatorState(baseCtx({ supabaseUser: null })));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls).toEqual([]);
   });
 });

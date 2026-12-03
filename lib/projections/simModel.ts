@@ -1,6 +1,6 @@
 // ============================================================
 // The model in the Season Simulator (stage 13 of the 2026-11-29 prediction-
-// model plan: Simulator in-season, Run All Sims, the sim-history cron, User
+// model plan: Simulator in-season, the server's sims (lib/server/simRun.ts), User
 // Scout). Pure and client-safe; the browser and the cron build it the same
 // way from the same saved rows (simModelData.ts reads them).
 // ============================================================

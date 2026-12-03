@@ -140,7 +140,7 @@ describe("getMyOneOhOneOdds", () => {
   it("shows no number for a sim saved before 1.01 odds were kept, rather than a made-up 0%", () => {
     const picks = [pick("2027", 1, 1, 1)];
     const r = getMyOneOhOneOdds({ ...base, picks, committedRows: undefined, cachedRows: cached({ 1: null }) });
-    expect(r).toEqual({ odds: null, title: "Run All Sims to get 1.01 odds" });
+    expect(r).toEqual({ odds: null, title: "1.01 odds come with the league's next sim run" });
   });
 
   it("shows nothing when the league has no sim at all", () => {

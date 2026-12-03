@@ -30,7 +30,8 @@ import { Avatar } from "../ui/Media";
 import Note from "../ui/Note";
 import { ShareLinkButton } from "../shared/ShareLinkButton";
 import { Label, Quiet, Section, SubRow } from "./page/Bars";
-import OutlookSection, { outlookRows, outlookSummary } from "./page/OutlookSection";
+import OutlookSection, { OddsRunLine, outlookRows, outlookSummary } from "./page/OutlookSection";
+import { simInSeason } from "../../lib/helpers/simSchedule";
 import OwnersSection, { ownersSummary, type DuesMark, type OwnerLine } from "./page/OwnersSection";
 import ActivitySection, { activityFeed, activitySummary } from "./page/ActivitySection";
 import FormatSection, { formatSummary, type WhoOwes } from "./page/FormatSection";
@@ -46,7 +47,7 @@ import type { LineupProjections } from "../../app/hooks/useLineupProjections";
 import type { MgmtHubTab } from "../../hooks/useManagementState";
 import type {
   CommPaymentsData, LeagueLineupStatus, LeagueMateView, LeagueMgmtData, LeagueOverviewEntry, LeagueSafeLinks,
-  ProjectionRow, SimulationTeamRow, SleeperLeague, SleeperNFLState, SleeperPlayer, SleeperTradedPick, SleeperUser,
+  ProjectionRow, SimRunState, SimulationTeamRow, SleeperLeague, SleeperNFLState, SleeperPlayer, SleeperTradedPick, SleeperUser,
   TeamGameState, TradeAttempt,
 } from "../../lib/types";
 
@@ -75,6 +76,10 @@ export interface LeaguePageProps {
   leagueBylaws: Record<string, string>;
   leagueSafeLinks: LeagueSafeLinks;
   selectedLeagueOdds: SimOdds | null;
+  /** The Re-run on the server going on, or the last one (site revamp R6). */
+  simRun: SimRunState | null;
+  /** Re-runs one league's sim on the server now. */
+  runSimForLeague: (leagueId: string) => void;
   userAvatars: Record<string, string | null>;
   playerStances: PlayerStances;
   onSetPlayerStance: (playerId: string, stance: Stance | null) => void;
@@ -115,7 +120,7 @@ export default function LeaguePage(props: LeaguePageProps) {
     user, standings, picks, allPicks, freeAgents, nflState, scheduleByTeam, lineupAvailability, lineupProjections,
     lineupProjectionData, leagueLineupStatus, loadingLeagueWeeklyMatchups, onSaveSim, activityTransactions,
     loadingActivity, leagueOverviewData, selectedLeagueMateProfilesView, allTradeAttempts, leagueMgmtData,
-    commPaymentsData, leagueBylaws, leagueSafeLinks, selectedLeagueOdds, userAvatars, playerStances, onSetPlayerStance,
+    commPaymentsData, leagueBylaws, leagueSafeLinks, selectedLeagueOdds, simRun, runSimForLeague, userAvatars, playerStances, onSetPlayerStance,
     dangerIds, loadRoster, setSelectedLeague, leagueOpen, setLeagueOpen, openFinderForOwner, onOpenManagement, leagues,
   } = props;
   const { supabaseUser } = useAuth();
@@ -315,7 +320,16 @@ export default function LeaguePage(props: LeaguePageProps) {
           playoffTeams={playoffTeams}
           simOpen={open.has("sim")}
           onToggleSim={() => toggle("sim")}
-          simSummary={selectedLeagueOdds?.at ? `Last run ${new Date(selectedLeagueOdds.at).toLocaleDateString("en-US", { month: "short", day: "numeric" })} · run it again, see the odds by week` : "Run it, see the odds by week"}
+          simSummary="Try it live, see the odds by week"
+          runLine={(
+            <OddsRunLine
+              oddsAt={selectedLeagueOdds?.at || null}
+              inSeason={simInSeason(nflState)}
+              rerunning={!!leagueId && !!simRun?.running && simRun.leagueIds.includes(leagueId)}
+              rerunFailed={!!leagueId && !!simRun && !simRun.running && simRun.kind === "league" && simRun.failed.includes(leagueId)}
+              onRerun={leagueId ? () => runSimForLeague(leagueId) : null}
+            />
+          )}
           simulator={open.has("sim") ? (
             <SimulatorTab user={user} loadingLeagueWeeklyMatchups={loadingLeagueWeeklyMatchups} onSaveSim={onSaveSim} lineupProjections={lineupProjections} />
           ) : null}

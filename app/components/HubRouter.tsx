@@ -14,7 +14,6 @@ import { AllOpenTradesPanel } from "./modals/AllOpenTradesPanel";
 import type { AlertsFeedTab, DataHubTab, GamedayHubTab, TodoView } from "../hooks/useHubRouting";
 import type { TodoDoneMark } from "../hooks/useTodoDone";
 import type { ActionAppTab, ActionItem, DoneRecord, LeagueStepSession } from "../../lib/helpers/actionQueue";
-import type { SimRunWait } from "../../lib/helpers/simRunReadiness";
 import type {
   SleeperPlayer, SleeperLeague, SleeperRoster,
   SleeperNFLState, SleeperUser, SleeperDraft, SleeperDraftPick,
@@ -22,7 +21,7 @@ import type {
   LeagueMateView, CommittedSimsByLeague, CachedSimRow, RookieBoardPlayer,
   GamedayMatchup, GamedayDashboardEntry,
   TradeAttempt, TradeAttemptStatus, FcTrendEntry, PredictedPick, DraftPoolRanks,
-  LeagueHubTab, ProjectionRow, SimulationTeamRow, SimRunProgress,
+  LeagueHubTab, ProjectionRow, SimulationTeamRow, SimRunState,
   LeagueMgmtData, CommPaymentsData, LeagueSafeLinks,
   LeagueExpiringBlocks,
   TeamGameState, LeagueLineupStatus,
@@ -144,9 +143,9 @@ interface HubRouterProps {
   standings: StandingRow[];
   committedSimsByLeague: CommittedSimsByLeague;
   leagueSimCache: Record<string, Record<number, CachedSimRow>>;
-  simQueue: string[];
-  simProgress: SimRunProgress | null;
-  simRunWait: SimRunWait | null;
+  simRun: SimRunState | null;
+  lastCatchUpAt: number | null;
+  runSimForLeague: (leagueId: string) => void;
   loadingActivity: boolean;
   loadingLeagueWeeklyMatchups: boolean;
   activityTransactions: AnnotatedTransaction[];
@@ -315,7 +314,7 @@ export function HubRouter({
   onSeeTodoMoves, onOpenTodoLeague, refreshTodo, refreshingTodo,
   leagueStepSession, stepLeague, endLeagueStepping, backToTodo,
   leagueHubTab, setLeagueHubTab, activeLeagueHubGroup, standings,
-  committedSimsByLeague, leagueSimCache, simQueue, simProgress, simRunWait,
+  committedSimsByLeague, leagueSimCache, simRun, lastCatchUpAt, runSimForLeague,
   loadingActivity, loadingLeagueWeeklyMatchups,
   activityTransactions, leagueOverviewData, leagueOverviewLoaded, leagueOverviewError,
   leagueOverviewUpdatedAt,
@@ -498,9 +497,9 @@ export function HubRouter({
             allPicks={allPicks}
             committedSimsByLeague={committedSimsByLeague}
             leagueSimCache={leagueSimCache}
-            simQueue={simQueue}
-            simProgress={simProgress}
-            simRunWait={simRunWait}
+            simRun={simRun}
+            lastCatchUpAt={lastCatchUpAt}
+            runSimForLeague={runSimForLeague}
             loadingActivity={loadingActivity}
             loadingLeagueWeeklyMatchups={loadingLeagueWeeklyMatchups}
             activityTransactions={activityTransactions}
