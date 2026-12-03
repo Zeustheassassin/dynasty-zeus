@@ -72,7 +72,10 @@ describe("CommandPalette — To-Do", () => {
   it("finds To-Do and its views by \"todo\" and opens the view picked", () => {
     const props = renderPalette(() => null);
     search("todo");
-    expect(options()).toEqual(["Home: To-Do", "To-Do: By league", "To-Do: By player", "To-Do: Waiver Watch"]);
+    expect(options()).toEqual([
+      "Home: To-Do", "To-Do: On the clock", "To-Do: Lineup", "To-Do: Late Risks", "To-Do: IR / Roster", "To-Do: Trading",
+      "To-Do: Pickups", "To-Do: Commissioner", "To-Do: Money", "To-Do: Waiver Watch",
+    ]);
     fireEvent.click(screen.getByText("To-Do: Waiver Watch"));
     expect(props.setMainTab).toHaveBeenCalledWith("TODO");
     expect(props.setTodoView).toHaveBeenCalledWith("WAIVER_WATCH");

@@ -4,6 +4,7 @@ import type { LeagueHubTab } from "../../lib/types";
 import { HUBS, type MainTab } from "../../lib/hubs";
 import { LEAGUE_SCREEN_TABS, legacyLeagueTab, parseOpen, serializeOpen } from "../../lib/leaguePage";
 import { removeLocalStorageItem } from "../../lib/hooks/useLocalStorage";
+import { TODO_SECTIONS } from "../../lib/helpers/actionQueue";
 import {
   buildRouteSearch, continuesVisit, parseRoute, rememberTab, rememberedTab, startVisit, tabFromSlug, tabSlug, touchVisit,
   MGMT_HUB_TABS, type MgmtHubTab,
@@ -31,7 +32,8 @@ const ALERTS_FEED_TABS = ["transactions", "waivers", "injury", "alerts"] as cons
 export type AlertsFeedTab = typeof ALERTS_FEED_TABS[number];
 const GAMEDAY_HUB_TABS = ["MATCHUPS", "DASHBOARD"] as const;
 export type GamedayHubTab = typeof GAMEDAY_HUB_TABS[number];
-const TODO_VIEWS = ["BY_LEAGUE", "BY_PLAYER", "WAIVER_WATCH"] as const;
+// To-Do (12/03): one tab per kind of chore (lib/helpers/actionQueue.ts TODO_SECTIONS), then Waiver Watch.
+const TODO_VIEWS = [...TODO_SECTIONS, "WAIVER_WATCH"] as const;
 export type TodoView = typeof TODO_VIEWS[number];
 
 const LEAGUE_HUB_TABS = LEAGUE_SCREEN_TABS;
@@ -45,7 +47,7 @@ const TAB_SPECS: Partial<Record<MainTab, { allowed: readonly string[]; fallback:
   DRAFT: { allowed: DRAFT_HUB_SECTIONS, fallback: "BOARD" },
   ALERTS: { allowed: ALERTS_FEED_TABS, fallback: "transactions" },
   GAMEDAY_HUB: { allowed: GAMEDAY_HUB_TABS, fallback: "DASHBOARD" },
-  TODO: { allowed: TODO_VIEWS, fallback: "BY_LEAGUE" },
+  TODO: { allowed: TODO_VIEWS, fallback: "LINEUP" },
   // R11: the Management screen's tabs are in the address too, with the league opened on it (`open=<league id>`).
   MANAGEMENT_HUB: { allowed: MGMT_HUB_TABS, fallback: "MY_MONEY" },
 };
@@ -113,6 +115,11 @@ const LEGACY_TABS: Partial<Record<MainTab, Record<string, { hub: MainTab; tab: s
   DATA_HUB: {
     "my-shares": { hub: "DATA_HUB", tab: "MY_PLAYERS" },
     "roster-check": { hub: "DATA_HUB", tab: "MY_PLAYERS" },
+  },
+  // 12/03: To-Do's By league / By player became one tab per kind of chore.
+  TODO: {
+    "by-league": { hub: "TODO", tab: "LINEUP" },
+    "by-player": { hub: "TODO", tab: "LINEUP" },
   },
 };
 
@@ -183,7 +190,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   const [draftHubSection, setDraftHubSection] = useState<DraftHubSection>("BOARD");
   const [alertsFeedTab, setAlertsFeedTab] = useState<AlertsFeedTab>("transactions");
   const [gamedayHubTab, setGamedayHubTab] = useState<GamedayHubTab>("DASHBOARD");
-  const [todoView, setTodoView] = useState<TodoView>("BY_LEAGUE");
+  const [todoView, setTodoView] = useState<TodoView>("LINEUP");
   const [mgmtHubTab, setMgmtHubTab] = useState<MgmtHubTab>("MY_MONEY");
   /** The league opened on the Management screen (its row on My money, its card on Commissioner). */
   const [mgmtOpen, setMgmtOpen] = useState<string | null>(null);
@@ -208,7 +215,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
         draft: initialTab(boot, "DRAFT", DRAFT_HUB_SECTIONS, "BOARD"),
         alerts: initialTab(boot, "ALERTS", ALERTS_FEED_TABS, "transactions"),
         gameday: initialTab(boot, "GAMEDAY_HUB", GAMEDAY_HUB_TABS, "DASHBOARD"),
-        todo: initialTab(boot, "TODO", TODO_VIEWS, "BY_LEAGUE"),
+        todo: initialTab<TodoView>(boot, "TODO", TODO_VIEWS, "LINEUP"),
         mgmt: initialTab(boot, "MANAGEMENT_HUB", MGMT_HUB_TABS, "MY_MONEY"),
       };
       restoredRef.current = tabs;

@@ -1,7 +1,7 @@
 "use client";
 // The list of leagues (site revamp R1): the PC sidebar and the phone's league picker both show it.
 // "All leagues" first, then every league in Sleeper order: avatar, name, a crown where the user
-// is commissioner, a gold dot when something needs doing there, and the league's grade.
+// is commissioner, a gold dot when there is a lineup to set there (12/03), and the league's grade.
 import type { ShellLeague } from "./useShellLeagues";
 import GradeBadge from "../ui/GradeBadge";
 import { CrownIcon } from "./icons";
@@ -60,8 +60,8 @@ export default function LeagueList({
                 <span
                   className="size-2 shrink-0 rounded-full bg-gold"
                   role="img"
-                  aria-label={`${league.needsDoing} thing${league.needsDoing === 1 ? "" : "s"} to do`}
-                  title={`${league.needsDoing} thing${league.needsDoing === 1 ? "" : "s"} to do`}
+                  aria-label={league.needsDoingTitle}
+                  title={league.needsDoingTitle}
                 />
               )}
               <GradeBadge grade={league.grade} title={league.gradeTitle} />

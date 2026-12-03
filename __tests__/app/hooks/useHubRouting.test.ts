@@ -97,9 +97,9 @@ describe("useHubRouting — opening", () => {
   });
 
   it("remembers tabs for the visit only, and clears the old lasting memory", () => {
-    localStorage.setItem("todoView", JSON.stringify("BY_PLAYER"));
+    localStorage.setItem("todoView", JSON.stringify("WAIVER_WATCH"));
     const first = renderHook(() => useHubRouting());
-    expect(first.result.current.todoView).toBe("BY_LEAGUE");
+    expect(first.result.current.todoView).toBe("LINEUP");
     expect(localStorage.getItem("todoView")).toBeNull();
     later();
     act(() => { first.result.current.setTodoView("WAIVER_WATCH"); });
@@ -109,7 +109,15 @@ describe("useHubRouting — opening", () => {
     expect(renderHook(() => useHubRouting()).result.current.todoView).toBe("WAIVER_WATCH");
     // A new visit: forgotten.
     sessionStorage.removeItem("dz:visit");
-    expect(renderHook(() => useHubRouting()).result.current.todoView).toBe("BY_LEAGUE");
+    expect(renderHook(() => useHubRouting()).result.current.todoView).toBe("LINEUP");
+  });
+
+  it("opens an old By league / By player To-Do link on the Lineup tab (12/03)", () => {
+    continuingVisit();
+    setUrl("page=todo&tab=by-player");
+    const { result } = renderHook(() => useHubRouting());
+    expect(result.current.mainTab).toBe("TODO");
+    expect(result.current.todoView).toBe("LINEUP");
   });
 });
 
@@ -143,9 +151,9 @@ describe("useHubRouting — Back and Forward", () => {
     const { result } = renderHook(() => useHubRouting({ leagueId: "222", onLeagueFromHistory }));
     later();
     act(() => { result.current.setMainTab("TRADE_HUB"); });
-    act(() => { popTo("page=todo&tab=by-player&league=111"); });
+    act(() => { popTo("page=todo&tab=late-risk&league=111"); });
     expect(result.current.mainTab).toBe("TODO");
-    expect(result.current.todoView).toBe("BY_PLAYER");
+    expect(result.current.todoView).toBe("LATE_RISK");
     expect(onLeagueFromHistory).toHaveBeenCalledWith("111");
   });
 

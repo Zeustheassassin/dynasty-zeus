@@ -109,7 +109,7 @@ import { useSimulatorState } from "./useSimulatorState";
 import { useTodoDone } from "./useTodoDone";
 import { useLeagueStepper } from "./useLeagueStepper";
 import { withFantasyPositions } from "../../lib/helpers/playerPosition";
-import { buildActionQueue, getActionState, type ActionAppTab, type ActionItem } from "../../lib/helpers/actionQueue";
+import { buildActionQueue, getActionState, TODO_SECTION_OF, type ActionAppTab, type ActionItem } from "../../lib/helpers/actionQueue";
 import { sleeperApi } from "../../lib/sleeperApi";
 import {
   PLAYERS_BACKGROUND_REFRESH_MS, ROSTER_OVERVIEW_FRESH_GAP_MS, ROSTER_DATA_MAX_AGE_MS, LIVE_WEEK_MATCHUPS_MAX_AGE_MS,
@@ -2333,7 +2333,8 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   }, [user?.user_id, leagueOverviewLoaded, leagues, leagueOverviewData, leagueLineupStatus, players, lineupAvailability.players, scheduleByTeam, modelJumps.data, myPlayoffOdds]);
   // Money and commissioner chores (site revamp R11, lib/helpers/money/moneyTodo.ts): the user's own dues owed, and in
   // a league the user runs the owners who owe and the owners who left a starter out last week. Shown on To-Do and
-  // counted in the sidebar's dot; not part of the stepping bar (nothing about them is done on the league page).
+  // their own To-Do tabs; they never light the sidebar's dot (DOT_KINDS, 12/03) and aren't part of the stepping bar
+  // (nothing about them is done on the league page).
   const moneyLineupWeeks = useLineupWeeks(supabaseUser?.id);
   const moneyTodoItems = useMemo((): ActionItem[] => {
     if (!user?.user_id || !leagueOverviewLoaded || paymentsStatus === "loading") return [];
@@ -3317,7 +3318,8 @@ const onOpenInjuryReport = useCallback(() => {
 }, [setAlertsFeedTab, setMainTab]);
 
 // To-Do hub: "Open in app" lands on the tab the move is made from (lineup -> Starters, roster/IR ->
-// Rosters); the Injury Report's "See moves" opens By player on that player.
+// Rosters); the Injury Report's "See moves" opens the To-Do tab holding that player's most urgent move,
+// with his moves outlined.
 /** Open the Management screen on a tab, with a league opened on it. */
 const openManagement = useCallback((tab: MgmtHubTab, leagueId?: string | null) => {
   setMgmtHubTab(tab);
@@ -3334,10 +3336,13 @@ const onOpenTodoLeague = useCallback((leagueId: string, tab: ActionAppTab) => {
 }, [loadRoster, setLeagueHubTab, setMainTab]);
 
 const onSeeTodoMoves = useCallback((playerId: string) => {
+  // todoItems is sorted most urgent first (compareActionItems).
+  const first = todoItems.find((item) =>
+    item.playerIds.includes(playerId) && getActionState(item, todoDone[item.key]) !== "done");
   setTodoFocusPlayerId(playerId);
-  setTodoView("BY_PLAYER");
+  setTodoView(first ? TODO_SECTION_OF[first.kind] : "LINEUP");
   setMainTab("TODO");
-}, [setTodoView, setMainTab]);
+}, [todoItems, todoDone, setTodoView, setMainTab]);
 
 // To-Do Stage 3: step through the leagues needing attention (League Hub bar, [ / ], command
 // palette) in To-Do's By league order, landing each on its Open in app tab. To-Do's Open in app
@@ -3472,7 +3477,6 @@ const leagueUpdating = updatingLeagueRosters
     leagueOverviewData,
     leagueMgmtData,
     todoItems,
-    moneyTodoItems,
     todoDone,
     alertCount: actionableDashboardAlerts.length,
     players,

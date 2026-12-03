@@ -16,6 +16,8 @@
 // in localStorage (app/hooks/useTodoDone.ts); getActionState reads them.
 // getAttentionLeagues / getStepIndex drive stepping through the leagues with a
 // move left (app/hooks/useLeagueStepper.ts) in the hub's own By league order.
+// The hub shows one tab per kind of chore (TODO_SECTION_OF, the user's 12/03
+// layout); DOT_KINDS are the only kinds that light a league's sidebar dot.
 // ============================================================
 import { getRosterSlotSummary } from "./rosterSlots";
 import { LINEUP_DELTA_FLOOR, lineupSlotLabel as slotLabel } from "./lineup";
@@ -99,6 +101,45 @@ export interface ActionQueueInput {
 }
 
 export const LINEUP_KINDS: readonly ActionKind[] = ["lineup", "pivotRisk", "emptySlot"];
+
+// ── The To-Do screen's tabs (the user, 12/03) ─────────────────────────────────
+// One tab per kind of chore, the moves made on a roster first, then the rest: "Lineup (6) · Late Risks (3) ·
+// Trading (4) · Pickups (2) · Commissioner (1) · Money (5)". An empty slot is a lineup problem; IR moves and
+// being over the roster limit have their own tab; On the clock shows only while the user is on it.
+
+export const TODO_SECTIONS = [
+  "ON_THE_CLOCK", "LINEUP", "LATE_RISK", "IR_ROSTER", "TRADING", "PICKUPS", "COMMISSIONER", "MONEY",
+] as const;
+export type TodoSection = typeof TODO_SECTIONS[number];
+
+export const TODO_SECTION_OF: Record<ActionKind, TodoSection> = {
+  draftClock: "ON_THE_CLOCK",
+  lineup: "LINEUP", emptySlot: "LINEUP",
+  pivotRisk: "LATE_RISK",
+  irStale: "IR_ROSTER", irEligible: "IR_ROSTER", overLimit: "IR_ROSTER",
+  sellWindow: "TRADING",
+  pickup: "PICKUPS",
+  commDues: "COMMISSIONER", commLineup: "COMMISSIONER",
+  myDues: "MONEY",
+};
+
+/** What lights a league's gold dot in the sidebar (the user, 12/03): a lineup to set (a lineup change or a
+ *  starting slot to fill) or being on the clock in its rookie draft. Nothing else does: a late risk, an IR
+ *  move, dues, a pickup or a chore are found through the To-Do tab counts. */
+export const DOT_KINDS: readonly ActionKind[] = ["lineup", "emptySlot", "draftClock"];
+
+/** Leagues whose sidebar dot is lit at `now`: league id → how many dot items are open there (a move past its
+ *  kickoff is gone; a Done one is out; a "Still showing" one counts). */
+export function dotCountsByLeague(
+  items: readonly ActionItem[],
+  done: Record<string, DoneRecord>,
+  now: number
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const dotItems = items.filter((i) => DOT_KINDS.includes(i.kind));
+  for (const { item } of splitActionsByState(dotItems, done, now).visible) out.set(item.leagueId, (out.get(item.leagueId) ?? 0) + 1);
+  return out;
+}
 
 const KIND_ORDER: Record<ActionKind, number> = {
   lineup: 0, pivotRisk: 1, emptySlot: 2, overLimit: 3, irStale: 4, irEligible: 5, pickup: 6, sellWindow: 7,
@@ -406,14 +447,16 @@ export interface LeagueStop {
 }
 
 /** The leagues needing attention at `now` — every league with a move still on the To-Do list, in
- *  By league order (the same split + grouping the hub renders), each with its Open in app tab. */
+ *  By league order (the same split + grouping the hub renders), each with its Open in app tab.
+ *  `kinds` keeps only those kinds (a run started from one To-Do tab steps through that tab's leagues). */
 export function getAttentionLeagues(
   items: ActionItem[],
   done: Record<string, DoneRecord>,
   leagues: SleeperLeague[],
-  now: number
+  now: number,
+  kinds?: readonly ActionKind[]
 ): LeagueStop[] {
-  const { visible } = splitActionsByState(items, done, now);
+  const { visible } = splitActionsByState(kinds ? items.filter((i) => kinds.includes(i.kind)) : items, done, now);
   return groupActionsByLeague(visible.map((v) => v.item), leagues).map((g) => ({
     leagueId: g.league.league_id,
     appTab: g.appTab,
@@ -441,43 +484,4 @@ export function getStepIndex(
   const at = selectedLeagueId ? session.stops.findIndex((s) => s.leagueId === selectedLeagueId) : -1;
   const target = at >= 0 ? at + dir : dir > 0 ? session.cursor + 1 : session.cursor;
   return target >= 0 && target < session.stops.length ? target : null;
-}
-
-export interface PlayerActionGroup {
-  /** null = league-wide items with no player (over the roster limit). */
-  playerId: string | null;
-  items: ActionItem[];
-  deadline: number | null;
-}
-
-/** By player: one group per player an item is about (a swap shows under both players), earliest
- *  deadline first, then most items, then by name; league-wide items last. */
-export function groupActionsByPlayer(
-  items: ActionItem[],
-  players: Record<string, SleeperPlayer>
-): PlayerActionGroup[] {
-  const byPlayer = new Map<string | null, ActionItem[]>();
-  for (const item of items) {
-    const ids: (string | null)[] = item.playerIds.length > 0 ? item.playerIds : [null];
-    for (const id of ids) {
-      const list = byPlayer.get(id) ?? [];
-      list.push(item);
-      byPlayer.set(id, list);
-    }
-  }
-  const nameOf = (id: string | null) => (id ? players[id]?.full_name ?? id : "");
-  return [...byPlayer.entries()]
-    .map(([playerId, list]) => {
-      const sorted = [...list].sort(compareActionItems);
-      return { playerId, items: sorted, deadline: sorted[0].deadline };
-    })
-    .sort((a, b) => {
-      if ((a.playerId == null) !== (b.playerId == null)) return a.playerId == null ? 1 : -1;
-      if (a.deadline !== b.deadline) {
-        if (a.deadline == null) return 1;
-        if (b.deadline == null) return -1;
-        return a.deadline - b.deadline;
-      }
-      return b.items.length - a.items.length || nameOf(a.playerId).localeCompare(nameOf(b.playerId));
-    });
 }

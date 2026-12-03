@@ -2,13 +2,16 @@ import { describe, it, expect } from "vitest";
 import {
   buildActionQueue,
   compareActionItems,
+  dotCountsByLeague,
+  DOT_KINDS,
   getActionState,
   getAttentionLeagues,
   getStepIndex,
   groupActionsByLeague,
-  groupActionsByPlayer,
   sleeperLeagueUrl,
   splitActionsByState,
+  TODO_SECTION_OF,
+  TODO_SECTIONS,
   type ActionItem,
   type ActionQueueInput,
 } from "@/lib/helpers/actionQueue";
@@ -305,16 +308,57 @@ describe("ordering and views", () => {
     expect(groups[1]).toMatchObject({ deadline: null, appTab: "ROSTERS" });
   });
 
-  it("By player: a swap shows under both players; league-wide items last", () => {
-    const groups = groupActionsByPlayer(items, PLAYERS);
-    const p1 = groups.find((g) => g.playerId === "p1");
-    const p2 = groups.find((g) => g.playerId === "p2");
-    expect(p1?.items.map((i) => i.key)).toEqual(["lineup:A:p1:p2"]);
-    expect(p2?.items.map((i) => i.key)).toEqual(["lineup:A:p1:p2"]);
-    expect(groups[groups.length - 1].playerId).toBeNull();
-    expect(groups[groups.length - 1].items.map((i) => i.kind).sort()).toEqual(["emptySlot", "emptySlot", "overLimit"]);
-    // irA has moves in two leagues.
-    expect(groups.find((g) => g.playerId === "irA")?.items.map((i) => i.leagueId)).toEqual(["A", "C"]);
+});
+
+// The To-Do screen's tabs and the sidebar dot (the user, 12/03).
+describe("To-Do tabs and the sidebar dot", () => {
+  const mk = (key: string, kind: ActionItem["kind"], leagueId: string, over: Partial<ActionItem> = {}): ActionItem => ({
+    key, kind, leagueId, leagueName: leagueId, playerIds: [], title: key, detail: "", deadline: null, deadlineLabel: null,
+    expiresAt: null, earlyLockDay: null, appTab: "ROSTERS", asOf: null, ...over,
+  });
+
+  it("puts every kind on the tab the user drew: an empty slot with Lineup, IR and the roster limit together", () => {
+    expect(TODO_SECTION_OF).toEqual({
+      draftClock: "ON_THE_CLOCK",
+      lineup: "LINEUP", emptySlot: "LINEUP",
+      pivotRisk: "LATE_RISK",
+      irStale: "IR_ROSTER", irEligible: "IR_ROSTER", overLimit: "IR_ROSTER",
+      sellWindow: "TRADING",
+      pickup: "PICKUPS",
+      commDues: "COMMISSIONER", commLineup: "COMMISSIONER",
+      myDues: "MONEY",
+    });
+    expect(TODO_SECTIONS).toEqual(["ON_THE_CLOCK", "LINEUP", "LATE_RISK", "IR_ROSTER", "TRADING", "PICKUPS", "COMMISSIONER", "MONEY"]);
+  });
+
+  it("lights the dot only for a lineup change, an empty slot or being on the clock", () => {
+    expect([...DOT_KINDS].sort()).toEqual(["draftClock", "emptySlot", "lineup"]);
+    const list = [
+      mk("lineup", "lineup", "L"), mk("slot", "emptySlot", "S"), mk("late", "pivotRisk", "P"), mk("ir", "irStale", "I"),
+      mk("limit", "overLimit", "I"), mk("pickup", "pickup", "U"), mk("shop", "sellWindow", "T"),
+      mk("dues", "myDues", "M"), mk("comm", "commDues", "C"), mk("comm2", "commLineup", "C"),
+    ];
+    expect(Object.fromEntries(dotCountsByLeague(list, {}, 0))).toEqual({ L: 1, S: 1 });
+  });
+
+  it("counts every open lineup move in a league, and drops one once done or past its kickoff", () => {
+    const list = [
+      mk("a", "lineup", "L", { deadline: 100, expiresAt: 100 }),
+      mk("b", "lineup", "L", { deadline: 200, expiresAt: 200 }),
+      mk("c", "emptySlot", "L"),
+    ];
+    expect(dotCountsByLeague(list, {}, 0).get("L")).toBe(3);
+    expect(dotCountsByLeague(list, { c: { at: 1 } }, 150).get("L")).toBe(1);
+    expect(dotCountsByLeague(list, { b: { at: 1 }, c: { at: 1 } }, 150).has("L")).toBe(false);
+    // A Done one whose data still has it after the click ("Still showing") keeps the dot lit.
+    expect(dotCountsByLeague([mk("x", "lineup", "L", { asOf: 10 })], { x: { at: 5 } }, 0).get("L")).toBe(1);
+  });
+
+  it("a stepping run from one tab walks only that tab's leagues", () => {
+    const list = [mk("a", "lineup", "A", { appTab: "STARTERS" }), mk("b", "irStale", "B")];
+    const leagues = [{ league_id: "A", name: "A" }, { league_id: "B", name: "B" }] as SleeperLeague[];
+    expect(getAttentionLeagues(list, {}, leagues, 0, ["irStale", "irEligible", "overLimit"])).toEqual([{ leagueId: "B", appTab: "ROSTERS" }]);
+    expect(getAttentionLeagues(list, {}, leagues, 0).map((s) => s.leagueId)).toEqual(["A", "B"]);
   });
 });
 

@@ -43,8 +43,14 @@ const DATA_HUB_LABELS: Record<DataHubTab, string> = {
   CONTRACTS: "NFL Contracts",
 };
 const TODO_VIEW_LABELS: Record<TodoView, string> = {
-  BY_LEAGUE: "By league",
-  BY_PLAYER: "By player",
+  ON_THE_CLOCK: "On the clock",
+  LINEUP: "Lineup",
+  LATE_RISK: "Late Risks",
+  IR_ROSTER: "IR / Roster",
+  TRADING: "Trading",
+  PICKUPS: "Pickups",
+  COMMISSIONER: "Commissioner",
+  MONEY: "Money",
   WAIVER_WATCH: "Waiver Watch",
 };
 const DRAFT_HUB_LABELS: Record<DraftHubSection, string> = {

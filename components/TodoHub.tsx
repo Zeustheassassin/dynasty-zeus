@@ -1,25 +1,27 @@
 "use client";
 import { useRefreshSpot } from "../lib/RefreshSpotContext";
-import Tabs from "./ui/Tabs";
-import React, { memo, useEffect, useMemo, useState } from "react";
+import Tabs, { type TabItem } from "./ui/Tabs";
+import { memo, useEffect, useMemo, useState } from "react";
 import type { CachedSimRow, CommittedSimsByLeague, LeagueOverviewEntry, SleeperLeague, SleeperPlayer, SleeperUser } from "../lib/types";
 import type { TodoView } from "../app/hooks/useHubRouting";
 import type { TodoDoneMark } from "../app/hooks/useTodoDone";
 import {
   compareActionItems,
+  DOT_KINDS,
   groupActionsByLeague,
-  groupActionsByPlayer,
   splitActionsByState,
+  TODO_SECTION_OF,
+  TODO_SECTIONS,
   type ActionAppTab,
   type ActionItem,
   type ActionKind,
   type DoneRecord,
+  type TodoSection,
   type VisibleAction,
 } from "../lib/helpers/actionQueue";
 import { formatDayTime } from "../lib/helpers/formatting";
 import { getMyPlayoffOddsByLeague } from "../lib/helpers/gameday";
-import { injuryStatusStyle } from "./AlertsPage/alertsPageHelpers";
-import { POS_COLOR, STATUS_CLASSES } from "../lib/uiTheme";
+import { STATUS_CLASSES } from "../lib/uiTheme";
 import Button from "./ui/Button";
 import EmptyState from "./ui/EmptyState";
 import PlayoffOddsBadge from "./ui/PlayoffOddsBadge";
@@ -32,9 +34,13 @@ import { useDraftNightState } from "../lib/DraftNightContext";
 import { draftClockActions } from "../lib/helpers/draftNight/draftNight";
 
 // ============================================================
-// To-Do hub: every move the user's leagues need made in Sleeper, in one list
-// (lib/helpers/actionQueue.ts builds it in useAppState). By league is the work
-// order — earliest deadline first; By player answers "where do I bench him".
+// To-Do hub: every move the user's leagues need made in Sleeper, and the money
+// and commissioner chores (lib/helpers/actionQueue.ts builds the moves in
+// useAppState). One tab per kind of chore, each with its count (the user, 12/03:
+// "Lineup (6) · Late Risks (3) · Trading (4) · Pickups (2) · Commissioner (1) ·
+// Money (5)"): the moves made on a roster first, a line, then the rest. Each tab
+// lists its moves by league in the work order: a league with a move due before
+// Sunday's slate first, earliest deadline first, then Sleeper order.
 // Done marks are this device only and come back flagged if data fetched after
 // the click still has the move. Waiver Watch (components/TodoHub/WaiverWatchTab)
 // sets each league's rising free agents beside the user's lowest-value players.
@@ -63,7 +69,7 @@ interface TodoHubProps {
   onUndoDone: (key: string) => void;
   view: TodoView;
   setView: (view: TodoView) => void;
-  /** Player to scroll to in By player (the Injury Report's "See moves"). */
+  /** Player whose moves are outlined and scrolled to (the Injury Report's "See moves"). */
   focusPlayerId: string | null;
   isInSeason: boolean;
   /** This week's lineup status has computed (projections + schedule loaded). */
@@ -73,14 +79,36 @@ interface TodoHubProps {
   updatedAt: number | null;
   refreshing: boolean;
   onRefresh: () => void;
-  onOpenInApp: (leagueId: string, tab: ActionAppTab) => void;
+  /** Open a league on the league page, starting a stepping run through the leagues with a move of `kinds`. */
+  onOpenInApp: (leagueId: string, tab: ActionAppTab, kinds?: readonly ActionKind[]) => void;
 }
 
-const VIEWS: { id: TodoView; label: string }[] = [
-  { id: "BY_LEAGUE", label: "By league" },
-  { id: "BY_PLAYER", label: "By player" },
-  { id: "WAIVER_WATCH", label: "Waiver Watch" },
-];
+/** Each tab: its name, what one item is called in the summary line, what to do, and the all-clear. */
+const SECTION: Record<TodoSection, { label: string; noun: string; hint: string; empty: string }> = {
+  ON_THE_CLOCK: { label: "On the clock", noun: "pick", hint: "Make the pick in Sleeper, then mark it done.", empty: "You aren't on the clock in any draft." },
+  LINEUP: { label: "Lineup", noun: "lineup move", hint: "Make each one in Sleeper, then mark it done.", empty: "Lineups look set in every league." },
+  LATE_RISK: {
+    label: "Late Risks", noun: "late risk",
+    hint: "Starters in late games who may not play: line up the swap before the earlier games lock.",
+    empty: "No late-game risks in your lineups.",
+  },
+  IR_ROSTER: { label: "IR / Roster", noun: "roster move", hint: "Make each one in Sleeper, then mark it done.", empty: "IR and roster sizes look right in every league." },
+  TRADING: { label: "Trading", noun: "player to shop", hint: "Players of yours selling high on a team that isn't pushing this season.", empty: "Nobody to shop right now." },
+  PICKUPS: { label: "Pickups", noun: "pickup", hint: "Free agents the model sees breaking out. Make each one in Sleeper, then mark it done.", empty: "No pickups worth making right now." },
+  COMMISSIONER: { label: "Commissioner", noun: "chore", hint: "In the leagues you run. Open in app goes to Management.", empty: "Nothing to chase in the leagues you run." },
+  MONEY: { label: "Money", noun: "dues payment", hint: "Dues you owe. Mark each paid in Management once it is.", empty: "You're paid up in every league." },
+};
+
+/** The kinds on each tab (a stepping run from a tab walks that tab's leagues). */
+const KINDS_OF = Object.fromEntries(
+  TODO_SECTIONS.map((s) => [s, (Object.keys(TODO_SECTION_OF) as ActionKind[]).filter((k) => TODO_SECTION_OF[k] === s)])
+) as Record<TodoSection, ActionKind[]>;
+
+/** Tabs whose count is gold: the ones that light the sidebar's dot (a lineup to set, on the clock). */
+const GOLD_SECTIONS = new Set(DOT_KINDS.map((k) => TODO_SECTION_OF[k]));
+
+/** Lineup kinds can't exist in the offseason, and wait on this week's projections in season. */
+const LINEUP_SECTIONS = new Set<TodoView>(["LINEUP", "LATE_RISK"]);
 
 const KIND_TAG: Record<ActionKind, { label: string; cls: string }> = {
   lineup: { label: "Lineup", cls: "border-blue-800 bg-blue-950/40 text-blue-300" },
@@ -110,28 +138,23 @@ function DeadlineChip({ item, now }: { item: ActionItem; now: number }) {
 }
 
 function ActionRow({
-  entry, now, leagueLabel, leagueOdds, onMarkDone, actions,
+  entry, now, onMarkDone, focused = false,
 }: {
   entry: VisibleAction;
   now: number;
-  /** By player shows which league each move is in, with the user's playoff odds there. */
-  leagueLabel?: string;
-  leagueOdds?: number | null;
   onMarkDone: TodoHubProps["onMarkDone"];
-  actions?: React.ReactNode;
+  /** A move about the player the Injury Report's "See moves" asked for: outlined. */
+  focused?: boolean;
 }) {
   const { item, state } = entry;
   const tag = KIND_TAG[item.kind];
   const stillShowing = state === "stillShowing";
   return (
-    <li className="flex items-start gap-2 px-3 py-2.5 border-b border-slate-800/70 last:border-0">
+    <li
+      data-todo-focus={focused ? "true" : undefined}
+      className={`flex scroll-mt-24 items-start gap-2 px-3 py-2.5 border-b border-slate-800/70 last:border-0 ${focused ? "ring-1 ring-inset ring-gold" : ""}`}
+    >
       <div className="min-w-0 flex-1 space-y-1">
-        {leagueLabel && (
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-[12px] font-semibold text-slate-400">{leagueLabel}</span>
-            {leagueOdds !== undefined && <PlayoffOddsBadge odds={leagueOdds} className="px-1.5 py-px text-[12px]" />}
-          </div>
-        )}
         <div className="flex flex-wrap items-center gap-1.5">
           {item.earlyLockDay && (
             <span
@@ -163,14 +186,13 @@ function ActionRow({
             Still showing in Sleeper — Refresh to re-check, or mark it done again to hide it this week.
           </div>
         )}
-        {actions && <div className="flex flex-wrap items-center gap-1.5 pt-0.5">{actions}</div>}
       </div>
       <Button
         variant="secondary"
         size="sm"
         className="shrink-0"
         onClick={() => onMarkDone([{ key: item.key, final: stillShowing }])}
-        aria-label={`Done: ${item.title}${leagueLabel ? ` (${leagueLabel})` : ""}`}
+        aria-label={`Done: ${item.title}`}
       >
         Done
       </Button>
@@ -245,14 +267,26 @@ function TodoHub({
   // Same split the League Hub's stepping bar orders its leagues by (getAttentionLeagues).
   const { visible, hidden } = useMemo(() => splitActionsByState(allItems, done, now), [allItems, done, now]);
 
-  const stateByKey = useMemo(() => new Map(visible.map((v) => [v.item.key, v])), [visible]);
-  const leagueGroups = useMemo(
-    () => groupActionsByLeague(visible.map((v) => v.item), leagues),
-    [visible, leagues]
+  // Each tab's count: its open moves (a "Still showing" one counts; a Done one doesn't).
+  const counts = useMemo(() => {
+    const out = Object.fromEntries(TODO_SECTIONS.map((s) => [s, 0])) as Record<TodoSection, number>;
+    for (const v of visible) out[TODO_SECTION_OF[v.item.kind]]++;
+    return out;
+  }, [visible]);
+  const section: TodoSection | null = view === "WAIVER_WATCH" ? null : view;
+  const sectionVisible = useMemo(
+    () => (section ? visible.filter((v) => TODO_SECTION_OF[v.item.kind] === section) : []),
+    [visible, section]
   );
-  const playerGroups = useMemo(
-    () => groupActionsByPlayer(visible.map((v) => v.item), players),
-    [visible, players]
+  const sectionHidden = useMemo(
+    () => (section ? hidden.filter((item) => TODO_SECTION_OF[item.kind] === section) : []),
+    [hidden, section]
+  );
+
+  const stateByKey = useMemo(() => new Map(sectionVisible.map((v) => [v.item.key, v])), [sectionVisible]);
+  const leagueGroups = useMemo(
+    () => groupActionsByLeague(sectionVisible.map((v) => v.item), leagues),
+    [sectionVisible, leagues]
   );
   const leagueName = useMemo(() => new Map(leagues.map((l) => [l.league_id, l.name])), [leagues]);
   const playoffOdds = useMemo(
@@ -260,10 +294,10 @@ function TodoHub({
     [user, leagueOverviewData, committedSimsByLeague, leagueSimCache]
   );
 
-  // "See moves" from the Injury Report: bring that player's card into view.
+  // "See moves" from the Injury Report: bring that player's first move into view (his moves are outlined).
   useEffect(() => {
-    if (view !== "BY_PLAYER" || !focusPlayerId) return;
-    document.getElementById(`todo-player-${focusPlayerId}`)?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+    if (!focusPlayerId) return;
+    document.querySelector('[data-todo-focus="true"]')?.scrollIntoView?.({ block: "start", behavior: "smooth" });
   }, [view, focusPlayerId]);
 
   // The top bar's refresh (site revamp R2) re-reads everything the list reads.
@@ -283,15 +317,27 @@ function TodoHub({
     );
   }
 
-  const waiverWatch = view === "WAIVER_WATCH";
-  /** Open in app: a money or commissioner chore opens the Management screen on the league; a move opens the league page. */
+  /** Open in app: a money or commissioner chore opens the Management screen on the league; a move opens the league page
+   *  and starts a stepping run through this tab's leagues. */
   const openItem = (item: ActionItem) => {
     if (item.screen && onOpenManagement) onOpenManagement(item.screen, item.leagueId);
-    else onOpenInApp(item.leagueId, item.appTab);
+    else onOpenInApp(item.leagueId, item.appTab, section ? KINDS_OF[section] : undefined);
   };
-  const row = (v: VisibleAction, opts: { leagueLabel?: string; leagueOdds?: number | null; actions?: React.ReactNode } = {}) => (
-    <ActionRow key={v.item.key} entry={v} now={now} onMarkDone={onMarkDone} {...opts} />
-  );
+  const info = section ? SECTION[section] : null;
+
+  // On the clock shows only while the user is on it (or its tab is open); every other tab stays put, empty or not,
+  // so the row doesn't shift. A line splits the roster moves from the rest, and Waiver Watch from the lists.
+  const tabs: TabItem<TodoView>[] = [
+    ...TODO_SECTIONS.filter((s) => s !== "ON_THE_CLOCK" || counts[s] > 0 || view === s).map((s) => ({
+      id: s,
+      label: SECTION[s].label,
+      count: counts[s],
+      countTone: GOLD_SECTIONS.has(s) ? ("gold" as const) : ("neutral" as const),
+      countNote: plural(counts[s], SECTION[s].noun),
+      divider: s === "TRADING",
+    })),
+    { id: "WAIVER_WATCH", label: "Waiver Watch", divider: true },
+  ];
 
   return (
     <div className="w-full px-4 py-6 sm:px-6 lg:px-8 space-y-4">
@@ -301,25 +347,25 @@ function TodoHub({
           <p className="text-xs text-slate-400">
             {!overviewLoaded
               ? "Loading your leagues…"
-              : waiverWatch
+              : !info
                 ? "Each league's rising free agents next to your lowest-value players."
-                : visible.length === 0
-                  ? "Nothing to do right now."
-                  : `${plural(visible.length, "move")} in ${plural(leagueGroups.length, "league")}. Make each one in Sleeper, then mark it done.`}
+                : sectionVisible.length === 0
+                  ? "Nothing to do here right now."
+                  : `${plural(sectionVisible.length, info.noun)} in ${plural(leagueGroups.length, "league")}. ${info.hint}`}
           </p>
         </div>
       </div>
 
-      <Tabs label="To-Do view" active={view} onSelect={setView} tabs={VIEWS.map((tab) => ({ id: tab.id, label: tab.label }))} />
+      <Tabs label="To-Do" active={view} onSelect={setView} tabs={tabs} />
 
-      {!waiverWatch && !isInSeason && (
-        <p className="text-[12px] text-slate-500">Offseason — roster and IR moves only. Lineup moves start in Week 1.</p>
+      {LINEUP_SECTIONS.has(view) && !isInSeason && (
+        <p className="text-[12px] text-slate-500">Offseason — lineup moves start in Week 1.</p>
       )}
-      {!waiverWatch && isInSeason && overviewLoaded && !lineupReady && (
+      {LINEUP_SECTIONS.has(view) && isInSeason && overviewLoaded && !lineupReady && (
         <p className="text-[12px] text-slate-500">Loading this week&apos;s projections — lineup moves will appear shortly.</p>
       )}
 
-      {waiverWatch ? (
+      {!info ? (
         <WaiverWatchTab
           isInSeason={isInSeason}
           user={user}
@@ -332,9 +378,9 @@ function TodoHub({
         />
       ) : !overviewLoaded ? (
         <p className="text-sm text-blue-400">Loading your leagues…</p>
-      ) : visible.length === 0 ? (
-        <EmptyState>Lineups and rosters look set in every league.</EmptyState>
-      ) : view === "BY_LEAGUE" ? (
+      ) : sectionVisible.length === 0 ? (
+        <EmptyState>{info.empty}</EmptyState>
+      ) : (
         <div className="space-y-3">
           {leagueGroups.map((group) => {
             const id = group.league.league_id;
@@ -354,7 +400,7 @@ function TodoHub({
                     <span className="text-[12px] text-slate-500">{plural(groupItems.length, "move")}</span>
                   </div>
                   <SleeperLink leagueId={id} />
-                  <Button variant="ghost" size="sm" onClick={() => (groupItems.length > 0 && groupItems.every((v) => v.item.screen) ? openItem(groupItems[0].item) : onOpenInApp(id, group.appTab))}>
+                  <Button variant="ghost" size="sm" onClick={() => openItem(groupItems[0]?.item ?? group.items[0])}>
                     Open in app
                   </Button>
                   {groupItems.length > 1 && (
@@ -370,56 +416,16 @@ function TodoHub({
                     </Button>
                   )}
                 </div>
-                <ul>{groupItems.map((v) => row(v))}</ul>
-              </section>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {playerGroups.map((group) => {
-            const player = group.playerId ? players[group.playerId] : null;
-            const focused = !!group.playerId && group.playerId === focusPlayerId;
-            const status = player ? injuryStatusStyle(player) : null;
-            return (
-              <section
-                key={group.playerId ?? "league-wide"}
-                id={group.playerId ? `todo-player-${group.playerId}` : undefined}
-                aria-label={player?.full_name ?? (group.playerId ? group.playerId : "League-wide")}
-                className={`scroll-mt-24 rounded-xl border bg-slate-900 ${focused ? "border-blue-500 ring-1 ring-blue-500/50" : "border-slate-800"}`}
-              >
-                <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 px-3 py-2">
-                  {player && (
-                    <span className={`text-[12px] font-bold ${POS_COLOR[player.position] ?? "text-slate-400"}`}>{player.position}</span>
-                  )}
-                  <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-100">
-                    {group.playerId ? player?.full_name ?? group.playerId : "League-wide"}
-                    {player && <span className="ml-1.5 text-xs font-normal text-slate-500">{player.team || "FA"}</span>}
-                  </h3>
-                  {status && status.label !== "Active" && (
-                    <span className={`text-[12px] font-semibold border px-2 py-0.5 rounded-lg ${status.cls}`} title={status.title}>
-                      {status.label}
-                    </span>
-                  )}
-                  <span className="text-[12px] text-slate-500">{plural(group.items.length, "move")}</span>
-                </div>
                 <ul>
-                  {group.items.map((item) => {
-                    const v = stateByKey.get(item.key);
-                    if (!v) return null;
-                    return row(v, {
-                      leagueLabel: leagueName.get(item.leagueId) ?? item.leagueName,
-                      leagueOdds: playoffOdds[item.leagueId],
-                      actions: (
-                        <>
-                          <SleeperLink leagueId={item.leagueId} compact />
-                          <Button variant="ghost" size="sm" onClick={() => openItem(item)}>
-                            Open in app
-                          </Button>
-                        </>
-                      ),
-                    });
-                  })}
+                  {groupItems.map((v) => (
+                    <ActionRow
+                      key={v.item.key}
+                      entry={v}
+                      now={now}
+                      onMarkDone={onMarkDone}
+                      focused={!!focusPlayerId && v.item.playerIds.includes(focusPlayerId)}
+                    />
+                  ))}
                 </ul>
               </section>
             );
@@ -427,7 +433,7 @@ function TodoHub({
         </div>
       )}
 
-      {!waiverWatch && hidden.length > 0 && (
+      {info && sectionHidden.length > 0 && (
         <div className="rounded-xl border border-slate-800 bg-slate-950/40">
           <button
             type="button"
@@ -435,12 +441,12 @@ function TodoHub({
             aria-expanded={showDone}
             className="flex w-full items-center justify-between px-3 py-2 text-left text-xs text-slate-400 hover:text-slate-200"
           >
-            <span>Marked done this week ({hidden.length})</span>
+            <span>Marked done this week ({sectionHidden.length})</span>
             <span aria-hidden="true" className={`transition-transform ${showDone ? "rotate-180" : ""}`}>▼</span>
           </button>
           {showDone && (
             <ul className="border-t border-slate-800">
-              {hidden.map((item) => (
+              {sectionHidden.map((item) => (
                 <li key={item.key} className="flex items-center gap-2 px-3 py-2 border-b border-slate-800/70 last:border-0">
                   <div className="min-w-0 flex-1">
                     <div className="text-[12px] text-slate-500 truncate">{leagueName.get(item.leagueId) ?? item.leagueName}</div>

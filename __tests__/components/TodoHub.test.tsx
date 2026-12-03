@@ -54,12 +54,20 @@ function item(over: Partial<ActionItem> & Pick<ActionItem, "key" | "leagueId">):
   };
 }
 
-// Bravo's lineup move locks first, so Bravo leads By league; Alpha only has an untimed IR move.
+// Bravo's lineup move locks first (Thursday), Alpha's on Friday: both before Sunday's slate, so Bravo leads.
+// Alpha also has an untimed IR move, on the IR / Roster tab.
 const SWAP = item({
   key: "lineup:B:p1:p2", leagueId: "B", kind: "lineup", playerIds: ["p1", "p2"], title: "Start Ace Runner over Bo Catcher",
   deadline: NOW + 2 * HOUR, deadlineLabel: "Locks", expiresAt: NOW + 2 * HOUR, earlyLockDay: "Thu", appTab: "STARTERS",
 });
+const LINEUP_A = item({
+  key: "lineup:A:p1", leagueId: "A", kind: "lineup", playerIds: ["p1"], title: "Start Ace Runner",
+  deadline: NOW + 30 * HOUR, deadlineLabel: "Locks", expiresAt: NOW + 30 * HOUR, earlyLockDay: "Fri", appTab: "STARTERS",
+});
 const IR_MOVE = item({ key: "irEligible:A:p2", leagueId: "A", playerIds: ["p2"], title: "Move Bo Catcher to IR" });
+const LATE = item({ key: "pivotRisk:A:p2", leagueId: "A", kind: "pivotRisk", playerIds: ["p2"], title: "Bo Catcher may sit" });
+const MY_DUES = item({ key: "myDues:A:2027", leagueId: "A", kind: "myDues", screen: "MY_MONEY", title: "You owe 2027 dues", asOf: null });
+const COMM = item({ key: "commDues:B:2027:", leagueId: "B", kind: "commDues", screen: "COMMISSIONER", title: "2 owners owe dues", asOf: null });
 
 function renderHub(props: Partial<React.ComponentProps<typeof TodoHub>> = {}) {
   const handlers = { onMarkDone: vi.fn(), onUndoDone: vi.fn(), setView: vi.fn(), onRefresh: vi.fn(), onOpenInApp: vi.fn() };
@@ -72,9 +80,9 @@ function renderHub(props: Partial<React.ComponentProps<typeof TodoHub>> = {}) {
       leagueOverviewData={{}}
       committedSimsByLeague={{}}
       leagueSimCache={{}}
-      items={[SWAP, IR_MOVE]}
+      items={[SWAP, LINEUP_A, IR_MOVE]}
       done={{}}
-      view="BY_LEAGUE"
+      view="LINEUP"
       focusPlayerId={null}
       isInSeason
       lineupReady
@@ -90,93 +98,123 @@ function renderHub(props: Partial<React.ComponentProps<typeof TodoHub>> = {}) {
   return handlers;
 }
 
-describe("TodoHub — By league", () => {
-  it("orders leagues by earliest deadline and counts the moves", () => {
+const tabTexts = () => screen.getAllByRole("tab").map((t) => t.textContent);
+
+describe("TodoHub — tabs (the user, 12/03)", () => {
+  it("shows one tab per kind with its count of moves, roster moves first and Waiver Watch last", () => {
+    renderHub({ items: [SWAP, LINEUP_A, IR_MOVE, LATE], moneyItems: [MY_DUES, COMM] });
+    expect(tabTexts()).toEqual(["Lineup2", "Late Risks1", "IR / Roster1", "Trading", "Pickups", "Commissioner1", "Money1", "Waiver Watch"]);
+  });
+
+  it("counts a lineup move in gold (it lights the sidebar dot), the rest in grey", () => {
+    renderHub({ items: [SWAP, IR_MOVE] });
+    const [lineup, , ir] = screen.getAllByRole("tab");
+    expect(within(lineup).getByLabelText("1 lineup move").className).toContain("bg-gold");
+    expect(within(ir).getByLabelText("1 roster move").className).not.toContain("bg-gold");
+  });
+
+  it("drops a Done move from its tab's count", () => {
+    renderHub({ done: { "lineup:A:p1": { at: NOW + 1 } } });
+    expect(tabTexts()[0]).toBe("Lineup1");
+  });
+
+  it("switches tabs", () => {
+    const { setView } = renderHub();
+    fireEvent.click(screen.getByRole("tab", { name: /IR \/ Roster/ }));
+    expect(setView).toHaveBeenCalledWith("IR_ROSTER");
+  });
+
+  it("has no On the clock tab unless the user is on the clock", () => {
+    renderHub();
+    expect(tabTexts().some((t) => t?.startsWith("On the clock"))).toBe(false);
+  });
+});
+
+describe("TodoHub — Lineup", () => {
+  it("lists only lineup moves, by league, earliest deadline first, and counts them", () => {
     renderHub();
     const names = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
     expect(names).toEqual(["Bravo", "Alpha"]);
-    expect(screen.getByText("2 moves in 2 leagues. Make each one in Sleeper, then mark it done.")).toBeTruthy();
+    expect(screen.queryByText("Move Bo Catcher to IR")).toBeNull();
+    expect(screen.getByText("2 lineup moves in 2 leagues. Make each one in Sleeper, then mark it done.")).toBeTruthy();
   });
 
-  it("links each league to Sleeper and into the app's matching tab", () => {
+  it("links each league to Sleeper and into the app, stepping through this tab's leagues", () => {
     const { onOpenInApp } = renderHub();
     const bravo = within(screen.getByRole("region", { name: "Bravo" }));
     expect(bravo.getByRole("link", { name: /Open in Sleeper/ }).getAttribute("href")).toBe("https://sleeper.com/leagues/B");
     fireEvent.click(bravo.getByRole("button", { name: "Open in app" }));
-    expect(onOpenInApp).toHaveBeenCalledWith("B", "STARTERS");
-    fireEvent.click(within(screen.getByRole("region", { name: "Alpha" })).getByRole("button", { name: "Open in app" }));
-    expect(onOpenInApp).toHaveBeenLastCalledWith("A", "ROSTERS");
+    expect(onOpenInApp).toHaveBeenCalledWith("B", "STARTERS", ["lineup", "emptySlot"]);
   });
 
   it("shows the T badge and the lock time on an early-locking lineup move", () => {
     renderHub();
     expect(screen.getByRole("img", { name: /Thursday game/ }).textContent).toBe("T");
-    expect(screen.getByText(/^Locks /)).toBeTruthy();
+    expect(screen.getAllByText(/^Locks /).length).toBe(2);
   });
 
-  it("marks a move done", () => {
-    const { onMarkDone } = renderHub();
+  it("outlines and scrolls to the moves of the player the Injury Report asked for", () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    renderHub({ focusPlayerId: "p2" });
+    const rows = screen.getAllByRole("listitem");
+    expect(rows.filter((r) => r.getAttribute("data-todo-focus") === "true").map((r) => r.textContent)).toEqual([
+      expect.stringContaining("Start Ace Runner over Bo Catcher"),
+    ]);
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
+});
+
+describe("TodoHub — IR / Roster", () => {
+  it("lists the IR move, opens the league's rosters and marks it done", () => {
+    const { onOpenInApp, onMarkDone } = renderHub({ view: "IR_ROSTER" });
+    expect(screen.queryByRole("region", { name: "Bravo" })).toBeNull();
+    const alpha = within(screen.getByRole("region", { name: "Alpha" }));
+    fireEvent.click(alpha.getByRole("button", { name: "Open in app" }));
+    expect(onOpenInApp).toHaveBeenCalledWith("A", "ROSTERS", ["irStale", "irEligible", "overLimit"]);
     fireEvent.click(screen.getByRole("button", { name: "Done: Move Bo Catcher to IR" }));
     expect(onMarkDone).toHaveBeenCalledWith([{ key: "irEligible:A:p2", final: false }]);
   });
 });
 
 describe("TodoHub — Done marks", () => {
-  it("hides a done move and lists it under Marked done with Undo", () => {
+  it("hides a done move and lists it under its tab's Marked done with Undo", () => {
     const done: Record<string, DoneRecord> = { "irEligible:A:p2": { at: NOW + 1 } };
-    const { onUndoDone } = renderHub({ done });
+    const { onUndoDone } = renderHub({ done, view: "IR_ROSTER" });
     expect(screen.queryByRole("region", { name: "Alpha" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Marked done this week \(1\)/ }));
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(onUndoDone).toHaveBeenCalledWith("irEligible:A:p2");
   });
 
+  it("doesn't list another tab's Done moves", () => {
+    renderHub({ done: { "irEligible:A:p2": { at: NOW + 1 } } });
+    expect(screen.queryByText(/Marked done this week/)).toBeNull();
+  });
+
   it("brings a done move back, flagged, when data from after the click still has it — Done again is final", () => {
     const done: Record<string, DoneRecord> = { "irEligible:A:p2": { at: NOW - 1 } };
-    const { onMarkDone } = renderHub({ done });
+    const { onMarkDone } = renderHub({ done, view: "IR_ROSTER" });
     expect(screen.getByText(/Still showing in Sleeper/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Done: Move Bo Catcher to IR" }));
     expect(onMarkDone).toHaveBeenCalledWith([{ key: "irEligible:A:p2", final: true }]);
   });
 
   it("drops a lineup move once its game has kicked off", () => {
-    renderHub({ items: [{ ...SWAP, deadline: NOW - HOUR, expiresAt: NOW - HOUR }, IR_MOVE] });
+    renderHub({ items: [{ ...SWAP, deadline: NOW - HOUR, expiresAt: NOW - HOUR }, LINEUP_A] });
     expect(screen.queryByRole("region", { name: "Bravo" })).toBeNull();
     expect(screen.getByRole("region", { name: "Alpha" })).toBeTruthy();
-  });
-});
-
-describe("TodoHub — By player", () => {
-  it("groups by player, a swap under both, with each move's league", () => {
-    renderHub({ view: "BY_PLAYER" });
-    const bo = within(screen.getByRole("region", { name: "Bo Catcher" }));
-    expect(bo.getByText("Out")).toBeTruthy();
-    expect(bo.getByText("Alpha")).toBeTruthy();
-    expect(bo.getByText("Bravo")).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "Ace Runner" })).getByText("Start Ace Runner over Bo Catcher")).toBeTruthy();
-  });
-
-  it("scrolls to and outlines the player the Injury Report asked for", () => {
-    const scrollIntoView = vi.fn();
-    Element.prototype.scrollIntoView = scrollIntoView;
-    renderHub({ view: "BY_PLAYER", focusPlayerId: "p2" });
-    const card = screen.getByRole("region", { name: "Bo Catcher" });
-    expect(card.id).toBe("todo-player-p2");
-    expect(card.className).toContain("border-blue-500");
-    expect(scrollIntoView).toHaveBeenCalled();
-  });
-
-  it("switches views from the tabs", () => {
-    const { setView } = renderHub();
-    fireEvent.click(screen.getByRole("tab", { name: "By player" }));
-    expect(setView).toHaveBeenCalledWith("BY_PLAYER");
+    expect(tabTexts()[0]).toBe("Lineup1");
   });
 });
 
 describe("TodoHub — states", () => {
-  it("says it's the offseason when lineup moves can't exist", () => {
+  it("says it's the offseason on the lineup tabs only", () => {
     renderHub({ isInSeason: false, items: [IR_MOVE] });
-    expect(screen.getByText(/Offseason — roster and IR moves only/)).toBeTruthy();
+    expect(screen.getByText(/Offseason — lineup moves start in Week 1/)).toBeTruthy();
+    cleanup();
+    renderHub({ isInSeason: false, items: [IR_MOVE], view: "IR_ROSTER" });
+    expect(screen.queryByText(/Offseason/)).toBeNull();
   });
 
   it("says lineup moves are still loading", () => {
@@ -184,9 +222,13 @@ describe("TodoHub — states", () => {
     expect(screen.getByText(/lineup moves will appear shortly/)).toBeTruthy();
   });
 
-  it("shows an all-clear when nothing is left", () => {
-    renderHub({ items: [] });
-    expect(screen.getByText("Lineups and rosters look set in every league.")).toBeTruthy();
+  it("shows each tab's own all-clear when it has nothing left", () => {
+    renderHub({ items: [IR_MOVE] });
+    expect(screen.getByText("Nothing to do here right now.")).toBeTruthy();
+    expect(screen.getByText("Lineups look set in every league.")).toBeTruthy();
+    cleanup();
+    renderHub({ items: [], view: "MONEY" });
+    expect(screen.getByText("You're paid up in every league.")).toBeTruthy();
   });
 
   it("refreshes from the top bar", () => {
@@ -238,8 +280,9 @@ describe("TodoHub — Waiver Watch", () => {
     });
   }
 
-  it("is the third tab", () => {
+  it("is its own tab, last in the row", () => {
     const { setView } = renderHub();
+    expect(tabTexts().at(-1)).toBe("Waiver Watch");
     fireEvent.click(screen.getByRole("tab", { name: "Waiver Watch" }));
     expect(setView).toHaveBeenCalledWith("WAIVER_WATCH");
   });
@@ -328,7 +371,7 @@ describe("TodoHub — playoff odds on every league (10/14)", () => {
     committedSimsByLeague: { A: { 4: { rosterId: 4, wins: 0, losses: 0, ties: 0, pointsFor: 0, playoffOdds: 8 } } },
   };
 
-  it("By league: each card's odds, colored like League Overview", () => {
+  it("each league card's odds, colored like League Overview", () => {
     renderHub(props);
     const bravo = within(screen.getByRole("region", { name: "Bravo" }));
     const alpha = within(screen.getByRole("region", { name: "Alpha" }));
@@ -342,13 +385,6 @@ describe("TodoHub — playoff odds on every league (10/14)", () => {
     expect(within(screen.getByRole("region", { name: "Bravo" })).getByText("No sim")).toBeTruthy();
   });
 
-  it("By player: beside each move's league", () => {
-    renderHub({ ...props, view: "BY_PLAYER" });
-    const ace = within(screen.getByRole("region", { name: "Ace Runner" }));
-    expect(ace.getByText("Bravo")).toBeTruthy();
-    expect(ace.getByText("62% playoff")).toBeTruthy();
-  });
-
   it("Waiver Watch: on each league card", () => {
     risers.state = { data: null, error: null, loading: false, retry: vi.fn() };
     renderHub({ ...props, view: "WAIVER_WATCH" });
@@ -357,33 +393,31 @@ describe("TodoHub — playoff odds on every league (10/14)", () => {
   });
 });
 
-// Site revamp R11: dues owed and commissioner chores sit on the list with the moves, and open the Management screen.
+// Site revamp R11: dues owed and commissioner chores, each on its own tab (12/03), open the Management screen.
 describe("TodoHub — money and commissioner chores", () => {
-  const MY_DUES = item({ key: "myDues:A:2027", leagueId: "A", kind: "myDues", screen: "MY_MONEY", title: "You owe 2027 dues", asOf: null });
-  const COMM = item({ key: "commDues:B:2027:", leagueId: "B", kind: "commDues", screen: "COMMISSIONER", title: "2 owners owe dues", asOf: null });
-
-  it("lists them with the league's moves, after them", () => {
+  it("lists dues owed on Money and the leagues you run on Commissioner, not with the lineup moves", () => {
     renderHub({ moneyItems: [MY_DUES, COMM] });
-    const bravo = screen.getByRole("region", { name: "Bravo" });
-    const titles = within(bravo).getAllByRole("listitem").map((li) => li.textContent ?? "");
-    expect(titles[0]).toContain("Start Ace Runner over Bo Catcher");
-    expect(titles[1]).toContain("2 owners owe dues");
-    expect(within(bravo).getByText("Commissioner")).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "Alpha" })).getByText("Dues")).toBeTruthy();
+    expect(screen.queryByText("You owe 2027 dues")).toBeNull();
+    expect(screen.queryByText("2 owners owe dues")).toBeNull();
+    cleanup();
+    renderHub({ moneyItems: [MY_DUES, COMM], view: "MONEY" });
+    expect(within(screen.getByRole("region", { name: "Alpha" })).getByText("You owe 2027 dues")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Bravo" })).toBeNull();
+    cleanup();
+    renderHub({ moneyItems: [MY_DUES, COMM], view: "COMMISSIONER" });
+    expect(within(screen.getByRole("region", { name: "Bravo" })).getByText("2 owners owe dues")).toBeTruthy();
   });
 
-  it("opens the Management screen on the league when a league has nothing else to do", () => {
+  it("opens the Management screen on the league", () => {
     const onOpenManagement = vi.fn();
-    const handlers = renderHub({ items: [SWAP], moneyItems: [MY_DUES], onOpenManagement });
+    const handlers = renderHub({ moneyItems: [MY_DUES], onOpenManagement, view: "MONEY" });
     fireEvent.click(within(screen.getByRole("region", { name: "Alpha" })).getByRole("button", { name: "Open in app" }));
     expect(onOpenManagement).toHaveBeenCalledWith("MY_MONEY", "A");
-    // A league with a move still opens on the league page.
-    fireEvent.click(within(screen.getByRole("region", { name: "Bravo" })).getByRole("button", { name: "Open in app" }));
-    expect(handlers.onOpenInApp).toHaveBeenCalledWith("B", "STARTERS");
+    expect(handlers.onOpenInApp).not.toHaveBeenCalled();
   });
 
   it("marks one done like any other item", () => {
-    const handlers = renderHub({ items: [], moneyItems: [COMM] });
+    const handlers = renderHub({ items: [], moneyItems: [COMM], view: "COMMISSIONER" });
     fireEvent.click(screen.getByRole("button", { name: /Done: 2 owners owe dues/ }));
     expect(handlers.onMarkDone).toHaveBeenCalledWith([{ key: "commDues:B:2027:", final: false }]);
   });

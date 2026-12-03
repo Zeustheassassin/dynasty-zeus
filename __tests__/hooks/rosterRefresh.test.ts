@@ -293,12 +293,18 @@ describe("To-Do hub (Stage 1, 10/14)", () => {
     expect(result.current.hubRouterProps.leagueStepSession).toBeNull();
   });
 
-  it("See moves opens By player on that player", async () => {
+  it("See moves opens the To-Do tab holding that player's most urgent move, on that player (12/03)", async () => {
     const { result } = await mount();
-    await waitFor(() => expect(result.current.mainLayoutProps.user?.user_id).toBe(ME));
+    await waitFor(() => expect(myEntry(result)?.roster?.starters).toEqual(["p1"]));
+    sleeper = { myRoster: { players: ["p1", "p2"], starters: ["p1"], reserve: [] }, p1Status: "Out" };
+    await act(async () => { await result.current.hubRouterProps.refreshTodo(); });
+    expect(todoKeys(result)).toContain("irEligible:555:p1");
     act(() => result.current.hubRouterProps.onSeeTodoMoves("p1"));
     expect(result.current.hubRouterProps.mainTab).toBe("TODO");
-    expect(result.current.hubRouterProps.todoView).toBe("BY_PLAYER");
+    expect(result.current.hubRouterProps.todoView).toBe("IR_ROSTER");
     expect(result.current.hubRouterProps.todoFocusPlayerId).toBe("p1");
+    // A player with no move left opens Lineup.
+    act(() => result.current.hubRouterProps.onSeeTodoMoves("nobody"));
+    expect(result.current.hubRouterProps.todoView).toBe("LINEUP");
   });
 });

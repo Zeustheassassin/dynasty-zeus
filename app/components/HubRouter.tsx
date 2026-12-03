@@ -13,7 +13,7 @@ import TodoHub from "../../components/TodoHub";
 import ErrorBoundary from "../../components/ErrorBoundary";
 import type { AlertsFeedTab, DataHubTab, GamedayHubTab, TodoView } from "../hooks/useHubRouting";
 import type { TodoDoneMark } from "../hooks/useTodoDone";
-import type { ActionAppTab, ActionItem, DoneRecord, LeagueStepSession } from "../../lib/helpers/actionQueue";
+import type { ActionAppTab, ActionItem, ActionKind, DoneRecord, LeagueStepSession } from "../../lib/helpers/actionQueue";
 import type {
   SleeperPlayer, SleeperLeague,
   SleeperNFLState, SleeperUser, SleeperDraft, SleeperDraftPick,
@@ -125,7 +125,7 @@ interface HubRouterProps {
   todoPlayerIds: Set<string>;
   onSeeTodoMoves: (playerId: string) => void;
   /** Open in app — also starts a run through the leagues needing attention (useLeagueStepper). */
-  onOpenTodoLeague: (leagueId: string, tab: ActionAppTab) => void;
+  onOpenTodoLeague: (leagueId: string, tab: ActionAppTab, kinds?: readonly ActionKind[]) => void;
   refreshTodo: () => Promise<void>;
   refreshingTodo: boolean;
   /** The open run through the leagues needing attention — the League Hub bar shows during one. */

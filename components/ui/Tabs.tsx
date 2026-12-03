@@ -3,7 +3,7 @@
 // with a 2px gold underline when open, a hairline under the row. The row scrolls sideways
 // when it is wider than the screen (a phone) and never wraps. The top menu (TopNav) and the
 // section tabs (SectionTabs) are drawn the same way.
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 
 export interface TabItem<T extends string> {
   id: T;
@@ -15,6 +15,8 @@ export interface TabItem<T extends string> {
   countTone?: "gold" | "neutral";
   /** What the count means (read by screen readers and shown on hover). */
   countNote?: string;
+  /** A thin line before this tab, splitting the row into groups (To-Do: roster moves | the rest). */
+  divider?: boolean;
 }
 
 export const TAB_CLASS = "flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-[14px] font-medium transition-colors";
@@ -55,8 +57,9 @@ export default function Tabs<T extends string>({
       {tabs.map((t) => {
         const on = t.id === active;
         return (
+          <Fragment key={t.id}>
+          {t.divider && <span aria-hidden="true" className="my-3 w-px shrink-0 bg-line-strong" />}
           <button
-            key={t.id}
             type="button"
             role="tab"
             aria-selected={on}
@@ -73,6 +76,7 @@ export default function Tabs<T extends string>({
             )}
             {t.count != null && t.count > 0 && <CountPill n={t.count} tone={t.countTone} note={t.countNote} />}
           </button>
+          </Fragment>
         );
       })}
     </div>

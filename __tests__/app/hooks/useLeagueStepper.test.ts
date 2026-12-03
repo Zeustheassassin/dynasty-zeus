@@ -88,10 +88,11 @@ describe("useLeagueStepper", () => {
     expect(open).toHaveBeenLastCalledWith("A", "STARTERS");
   });
 
-  it("outside the League Hub, a step starts a new run from the live list: Next at the top, Prev at the end", () => {
+  it("outside the League Hub, a step starts a new run through the gold-dot leagues: Next at the top, Prev at the end", () => {
     const { result, open } = setup({ selectedLeagueId: "A" });
-    expect(result.current.peek(1)).toEqual({ stop: { leagueId: "B", appTab: "STARTERS" }, index: 0, total: 3 });
-    expect(result.current.peek(-1)?.stop.leagueId).toBe("C");
+    // C's IR move doesn't light the sidebar dot (12/03), so C isn't on it.
+    expect(result.current.peek(1)).toEqual({ stop: { leagueId: "B", appTab: "STARTERS" }, index: 0, total: 2 });
+    expect(result.current.peek(-1)?.stop.leagueId).toBe("A");
     expect(result.current.session).toBeNull(); // peek doesn't start one
     act(() => { result.current.step(1); });
     expect(open).toHaveBeenCalledWith("B", "STARTERS");
@@ -101,8 +102,17 @@ describe("useLeagueStepper", () => {
   it("leaves out leagues whose moves are all marked done or past their lock", () => {
     const { result } = setup({ done: { "lineup:B": { at: NOW + 1 } } });
     expect(result.current.peek(1)?.stop.leagueId).toBe("A");
+    // No lineup left anywhere (or the offseason): every league with a move.
     const expired = setup({ items: [lineup("lineup:A", "A", -1), item("ir:C", "C")] });
     expect(expired.result.current.peek(1)).toEqual({ stop: { leagueId: "C", appTab: "ROSTERS" }, index: 0, total: 1 });
+  });
+
+  it("a run started from a To-Do tab walks only that tab's leagues (12/03)", () => {
+    const { result } = setup();
+    act(() => result.current.openFromTodo("C", "ROSTERS", ["irStale", "irEligible", "overLimit"]));
+    expect(result.current.session).toEqual({ userId: "me", stops: [{ leagueId: "C", appTab: "ROSTERS" }], cursor: 0 });
+    act(() => result.current.openFromTodo("A", "STARTERS", ["lineup", "emptySlot"]));
+    expect(result.current.session?.stops.map((s) => s.leagueId)).toEqual(["B", "A"]);
   });
 
   it("a run started while the lineup status reloads keeps the last lineup moves", () => {
