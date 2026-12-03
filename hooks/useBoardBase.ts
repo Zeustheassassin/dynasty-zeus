@@ -95,6 +95,8 @@ export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades,
     return {
       engine, myRosterId, rosters, picks: appPicks(allPicks),
       owner: (rosterId) => { const o = ownerFacts(rosterId); return { deals: o.deals, capableQbs: o.capableQbs }; },
+      // What he asked for and what he put up (site revamp R8): a set lift on the chance of an offer that meets either.
+      wants: (rosterId) => ownerFacts(rosterId).wants ?? null,
       young: (id) => (players[id]?.years_exp ?? 99) <= YOUNG_YEARS,
       openSpots: (rosterId) => open.get(rosterId) ?? null,
       shift: stanceShift(playerStances, mine, now),

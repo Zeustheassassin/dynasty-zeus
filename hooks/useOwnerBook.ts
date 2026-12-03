@@ -30,6 +30,7 @@ import { chainLeagueIds, rehomeLeagueRows } from "../lib/leagueChain";
 import { buildOwnerBook, seasonStart, type LeagueActivity, type OwnerAdd, type OwnerAskKind, type OwnerAskNote, type OwnerBook, type OwnerLeagueInput, type OwnerLineupWeek, type OwnerTrade, type OwnerTradePick, type OwnerPlayerInfo } from "../lib/helpers/owners/ownerBook";
 import { OWNER_MODEL } from "../lib/helpers/owners/ownerModel";
 import { GRADE_MODEL, type GradePart } from "../lib/helpers/owners/grades";
+import { isNeedKey, needDays, NEED_DAYS, type NeedKey } from "../lib/helpers/owners/ownerWants";
 import type { LineupWeekMark } from "../lib/helpers/owners/lineupMarks";
 import { getStoredPickValue } from "../lib/helpers/picks";
 import { pickMarketAt } from "../lib/helpers/valueEngine/appEngine";
@@ -90,7 +91,7 @@ export function ownerAddsFromRows(rows: readonly TradeRow[]): OwnerAdd[] {
       const key = `${r.league_id}|${r.transaction_id}|${rosterId}`;
       if (seen.has(key) || !Number.isFinite(rosterId)) continue;
       seen.add(key);
-      out.push({ leagueId: String(r.league_id), at, rosterId });
+      out.push({ leagueId: String(r.league_id), at, rosterId, players: Object.entries(r.adds ?? {}).filter(([, to]) => Number(to) === rosterId).map(([id]) => id) });
     }
   }
   return out;
@@ -253,72 +254,165 @@ export function parseOwnerAskKey(leagueId: string, key: string, expires: string)
 /** leagueId → block key → ISO expires_at (the LeagueExpiringBlocks shape). */
 type AskBlocks = Record<string, Record<string, string>>;
 
-export function useOwnerAsks(uid: string | null | undefined) {
-  const [blocks, setBlocks] = useState<AskBlocks>(() => getLocalStorageItem<AskBlocks>(ASKS_KEY, {}));
-  // Asks follow a league through a renewal (a team keeps its roster id): the read waits for the league chain and
-  // lands each row on the league as it is now.
+/**
+ * One kind of hand note in finder_temp_blocks, kept on the device and saved to the account. `follows`: the notes
+ * follow a league through a renewal (read through the league chain); false = only the league's current season's
+ * rows are read, so they start over when it renews (the trade block: Sleeper wipes its own).
+ */
+function useExpiringNotes(uid: string | null | undefined, kind: string, storageKey: string, follows: boolean) {
+  const [blocks, setBlocks] = useState<AskBlocks>(() => getLocalStorageItem<AskBlocks>(storageKey, {}));
   const chain = useLeagueChainIndex();
   useEffect(() => {
     if (!uid || !chain.settled) return;
     let cancelled = false;
     supabase.from("finder_temp_blocks").select("league_id, block_key, expires_at")
-      .eq("user_id", uid).eq("kind", OWNER_ASK_KIND)
+      .eq("user_id", uid).eq("kind", kind)
       .then(({ data, error }) => {
         if (cancelled) return;
-        if (error) { log.error("owner asks read failed", { err: error.message }); return; }
+        if (error) { log.error("owner notes read failed", { kind, err: error.message }); return; }
         const next: AskBlocks = {};
-        const rows = rehomeLeagueRows((data ?? []) as Array<{ league_id: string; block_key: string; expires_at: string }>, getLeagueChainIndex(), { oldestFirst: true });
+        const raw = (data ?? []) as Array<{ league_id: string; block_key: string; expires_at: string }>;
+        const rows = follows ? rehomeLeagueRows(raw, getLeagueChainIndex(), { oldestFirst: true }) : raw;
         for (const row of rows) {
           (next[String(row.league_id)] ??= {})[String(row.block_key)] = row.expires_at;
         }
         setBlocks(next);
-        setLocalStorageItem(ASKS_KEY, next);
+        setLocalStorageItem(storageKey, next);
       });
     return () => { cancelled = true; };
-  }, [uid, chain.key, chain.settled]);
+  }, [uid, kind, storageKey, follows, chain.key, chain.settled]);
+
+  const put = useCallback((leagueId: string, key: string, until: string) => {
+    setBlocks((prev) => {
+      const next = { ...prev, [leagueId]: { ...(prev[leagueId] ?? {}), [key]: until } };
+      setLocalStorageItem(storageKey, next);
+      return next;
+    });
+    if (!uid) return;
+    supabase.from("finder_temp_blocks")
+      .upsert({ user_id: uid, league_id: leagueId, kind, block_key: key, expires_at: until }, { onConflict: "user_id,league_id,kind,block_key" })
+      .then(({ error }) => { if (error) log.error("owner note save failed", { kind, err: error.message }); });
+  }, [uid, kind, storageKey]);
+
+  const drop = useCallback((leagueId: string, key: string) => {
+    setBlocks((prev) => {
+      const league = { ...(prev[leagueId] ?? {}) };
+      delete league[key];
+      const next = { ...prev, [leagueId]: league };
+      setLocalStorageItem(storageKey, next);
+      return next;
+    });
+    if (!uid) return;
+    // Every season of the league: a note that follows the league may sit under the id it had before a renewal.
+    const ids = follows ? chainLeagueIds(getLeagueChainIndex(), leagueId) : [leagueId];
+    supabase.from("finder_temp_blocks").delete()
+      .eq("user_id", uid).in("league_id", ids).eq("kind", kind).eq("block_key", key)
+      .then(({ error }) => { if (error) log.error("owner note remove failed", { kind, err: error.message }); });
+  }, [uid, kind, storageKey, follows]);
+
+  return { blocks, put, drop };
+}
+
+// ── Needs and the trade block (site revamp R8; lib/helpers/owners/ownerWants.ts) ──
+
+export const OWNER_NEED_KIND = "OWNER_NEED";
+export const TRADE_BLOCK_KIND = "TRADE_BLOCK";
+const NEEDS_KEY = "ownerNeeds_v1";
+const BLOCK_KEY = "ownerTradeBlock_v1";
+/** A need's free text sits in the key after this marker. */
+const NEED_NOTE = "NOTE";
+
+/** A need noted for an owner: a one-tap ask, or free text (`need` null). */
+export interface OwnerNeedNote { leagueId: string; rosterId: number; ownerId: string; need: NeedKey | null; text: string; expires: string }
+/** A piece an owner has put on the block: a player's id or `pick:season-round-original roster`, with an optional asking note. */
+export interface TradeBlockNote { leagueId: string; rosterId: number; ownerId: string; ref: string; note: string; expires: string }
+
+/** "rosterId|ownerId|NEED" or "rosterId|ownerId|NOTE|free text": the owner id rides along because a team can change
+ *  hands (89 of 404 did in a year), and a need is the owner's, not the roster's. */
+export const ownerNeedKey = (rosterId: number, ownerId: string, need: NeedKey | null, text = "") =>
+  need ? `${rosterId}|${ownerId}|${need}` : `${rosterId}|${ownerId}|${NEED_NOTE}|${text}`;
+export function parseOwnerNeedKey(leagueId: string, key: string, expires: string): OwnerNeedNote | null {
+  const [rid, ownerId, need, ...rest] = key.split("|");
+  if (!Number.isFinite(Number(rid)) || !ownerId || !need) return null;
+  if (need === NEED_NOTE) {
+    const text = rest.join("|");
+    return text ? { leagueId, rosterId: Number(rid), ownerId, need: null, text, expires } : null;
+  }
+  return isNeedKey(need) ? { leagueId, rosterId: Number(rid), ownerId, need, text: "", expires } : null;
+}
+
+/** "rosterId|ownerId|ref|asking note". */
+export const tradeBlockKey = (rosterId: number, ownerId: string, ref: string, note = "") => `${rosterId}|${ownerId}|${ref}|${note}`;
+export function parseTradeBlockKey(leagueId: string, key: string, expires: string): TradeBlockNote | null {
+  const [rid, ownerId, ref, ...rest] = key.split("|");
+  if (!Number.isFinite(Number(rid)) || !ownerId || !ref) return null;
+  return { leagueId, rosterId: Number(rid), ownerId, ref, note: rest.join("|"), expires };
+}
+
+const parseAll = <T,>(blocks: AskBlocks, parse: (leagueId: string, key: string, expires: string) => T | null, now: number): T[] => {
+  const out: T[] = [];
+  for (const [lid, keys] of Object.entries(blocks)) {
+    for (const [key, expires] of Object.entries(keys)) {
+      if (!(Date.parse(expires) > now)) continue;
+      const note = parse(lid, key, expires);
+      if (note) out.push(note);
+    }
+  }
+  return out;
+};
+
+export function useOwnerAsks(uid: string | null | undefined) {
+  const asks = useExpiringNotes(uid, OWNER_ASK_KIND, ASKS_KEY, true);
+  const needStore = useExpiringNotes(uid, OWNER_NEED_KIND, NEEDS_KEY, true);
+  const blockStore = useExpiringNotes(uid, TRADE_BLOCK_KIND, BLOCK_KEY, false);
+  // Read once: an expired note drops out on the next visit, not mid-screen.
+  const [now] = useState(() => Date.now());
 
   const notes = useMemo<OwnerAskNote[]>(() => {
     const out: OwnerAskNote[] = [];
-    for (const [lid, keys] of Object.entries(blocks)) {
+    for (const [lid, keys] of Object.entries(asks.blocks)) {
       for (const [key, expires] of Object.entries(keys)) {
         const note = parseOwnerAskKey(lid, key, expires);
         if (note) out.push(note);
       }
     }
     return out;
-  }, [blocks]);
+  }, [asks.blocks]);
+  const needs = useMemo(() => parseAll(needStore.blocks, parseOwnerNeedKey, now), [needStore.blocks, now]);
+  const block = useMemo(() => parseAll(blockStore.blocks, parseTradeBlockKey, now), [blockStore.blocks, now]);
 
+  const { put: putAsk, drop: dropAsk } = asks;
   const addAsk = useCallback((leagueId: string, rosterId: number, kind: OwnerAskKind, ref: string) => {
-    const key = ownerAskKey(rosterId, kind, ref);
-    const until = addDays(kind === "move" ? OWNER_MODEL.asks.moveDays : OWNER_MODEL.asks.positionDays);
-    setBlocks((prev) => {
-      const next = { ...prev, [leagueId]: { ...(prev[leagueId] ?? {}), [key]: until } };
-      setLocalStorageItem(ASKS_KEY, next);
-      return next;
-    });
-    if (!uid) return;
-    supabase.from("finder_temp_blocks")
-      .upsert({ user_id: uid, league_id: leagueId, kind: OWNER_ASK_KIND, block_key: key, expires_at: until }, { onConflict: "user_id,league_id,kind,block_key" })
-      .then(({ error }) => { if (error) log.error("owner ask save failed", { err: error.message }); });
-  }, [uid]);
-
+    putAsk(leagueId, ownerAskKey(rosterId, kind, ref), addDays(kind === "move" ? OWNER_MODEL.asks.moveDays : OWNER_MODEL.asks.positionDays));
+  }, [putAsk]);
   const removeAsk = useCallback((leagueId: string, rosterId: number, kind: OwnerAskKind, ref: string) => {
-    const key = ownerAskKey(rosterId, kind, ref);
-    setBlocks((prev) => {
-      const league = { ...(prev[leagueId] ?? {}) };
-      delete league[key];
-      const next = { ...prev, [leagueId]: league };
-      setLocalStorageItem(ASKS_KEY, next);
-      return next;
-    });
-    if (!uid) return;
-    // Every season of the league: the ask may sit under the id the league had before a renewal.
-    supabase.from("finder_temp_blocks").delete()
-      .eq("user_id", uid).in("league_id", chainLeagueIds(getLeagueChainIndex(), leagueId)).eq("kind", OWNER_ASK_KIND).eq("block_key", key)
-      .then(({ error }) => { if (error) log.error("owner ask remove failed", { err: error.message }); });
-  }, [uid]);
+    dropAsk(leagueId, ownerAskKey(rosterId, kind, ref));
+  }, [dropAsk]);
 
-  return { notes, addAsk, removeAsk };
+  const { put: putNeed, drop: dropNeed } = needStore;
+  /** Notes a need (or free text, `need` null) for the owner of a roster; noting it again restarts its days. */
+  const addNeed = useCallback((leagueId: string, rosterId: number, ownerId: string, need: NeedKey | null, text = "") => {
+    const clean = text.replace(/\|/g, "/").trim().slice(0, 140);
+    if (!need && !clean) return;
+    putNeed(leagueId, ownerNeedKey(rosterId, ownerId, need, clean), addDays(need ? needDays(need) : NEED_DAYS));
+  }, [putNeed]);
+  const removeNeed = useCallback((leagueId: string, rosterId: number, ownerId: string, need: NeedKey | null, text = "") => {
+    dropNeed(leagueId, ownerNeedKey(rosterId, ownerId, need, text));
+  }, [dropNeed]);
+
+  const { put: putBlock, drop: dropBlock } = blockStore;
+  /** Puts a piece on an owner's block until `until` (lib/helpers/owners/ownerWants.ts blockUntil); a new asking
+   *  note replaces the old one. */
+  const setBlock = useCallback((leagueId: string, rosterId: number, ownerId: string, ref: string, until: number, note = "", oldNote: string | null = null) => {
+    const clean = note.replace(/\|/g, "/").trim().slice(0, 140);
+    if (oldNote != null && oldNote !== clean) dropBlock(leagueId, tradeBlockKey(rosterId, ownerId, ref, oldNote));
+    putBlock(leagueId, tradeBlockKey(rosterId, ownerId, ref, clean), new Date(until).toISOString());
+  }, [putBlock, dropBlock]);
+  const removeBlock = useCallback((leagueId: string, rosterId: number, ownerId: string, ref: string, note = "") => {
+    dropBlock(leagueId, tradeBlockKey(rosterId, ownerId, ref, note));
+  }, [dropBlock]);
+
+  return { notes, addAsk, removeAsk, needs, addNeed, removeNeed, block, setBlock, removeBlock };
 }
 
 // ── The book ─────────────────────────────────────────────────

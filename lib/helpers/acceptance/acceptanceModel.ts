@@ -228,9 +228,19 @@ export interface AcceptPrediction {
    *  the capable QBs he held (null = not known). */
   deals: number;
   qbs: number | null;
+  /** The set lift for meeting something the owner asked for or put up, and why (site revamp R8,
+   *  ../owners/ownerWants.ts). `p` is the model's chance before it; absent = no lift. Kept to measure the lift once
+   *  enough answers are in. */
+  lift?: number;
+  fits?: string[];
 }
 
-interface OfferPiece { value?: number | null; position?: string | null }
+interface OfferPiece {
+  value?: number | null; position?: string | null;
+  /** Which piece it is, when the caller knows (a player's id; a pick's key and label): what the owner's asks and
+   *  trade block are matched on. */
+  player_id?: string | null; key?: string | null; label?: string | null; name?: string | null;
+}
 export interface OfferShape {
   give_players: readonly OfferPiece[];
   give_picks: readonly OfferPiece[];

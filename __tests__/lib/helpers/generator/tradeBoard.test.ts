@@ -578,3 +578,50 @@ describe("the slot premium on the user's side (stage 29)", () => {
     expect(all(open).some((t) => ![...t.give, ...t.get].some(moves))).toBe(true);
   });
 });
+
+describe("what an owner asked for and put up (site revamp R8)", () => {
+  const { L, engine } = build();
+  const wide = { model: { ...LOOSE, limit: 999, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 } } };
+  const plain = buildTradeBoard(boardInput(engine, L, 3, wide));
+  const target = plain.trades[plain.trades.length - 1];
+  const wanted = pieceKey(target.give[0]), put = pieceKey(target.get[0]);
+  const wants: BoardInput["wants"] = (rosterId) => (rosterId !== target.partnerRosterId ? null : {
+    gives: (asset) => pieceKey(asset) === wanted,
+    asks: (asset) => pieceKey(asset) === put,
+    read: (give, ask) => {
+      const fits = [...(give.some((a) => pieceKey(a) === wanted) ? ["WR2"] : []), ...(ask.some((a) => pieceKey(a) === put) ? ["on their block"] : [])];
+      const lift = (give.some((a) => pieceKey(a) === wanted) ? 1.5 : 1) * (ask.some((a) => pieceKey(a) === put) ? 1.5 : 1);
+      return lift > 1 ? { lift, fits } : null;
+    },
+  });
+  const lifted = buildTradeBoard(boardInput(engine, L, 3, { ...wide, wants }));
+  const find = (board: typeof lifted, key: string) => [...board.trades, ...board.pool].find((t) => t.key === key);
+
+  it("lifts the chance of an offer that meets either, keeps the model's own number, and says why", () => {
+    const same = find(lifted, target.key)!;
+    expect(same.wants).toEqual({ lift: 2.25, fits: ["WR2", "on their block"] });
+    expect(same.accept.chance).toBeCloseTo(target.accept.chance);
+    expect(same.chance).toBeCloseTo(Math.max(target.chance, Math.min(0.9, target.chance * 2.25)));
+    expect(same.score).toBeGreaterThan(target.score);
+    // What it is worth to either team is untouched: nothing is re-priced.
+    expect(same.gain.total).toBeCloseTo(target.gain.total);
+    expect(same.theirs.total).toBeCloseTo(target.theirs.total);
+  });
+  it("moves that offer up the board and leaves every other owner's offers as they were", () => {
+    const rank = (board: typeof lifted) => board.trades.findIndex((t) => t.key === target.key);
+    expect(rank(lifted)).toBeLessThan(rank(plain));
+    for (const t of plain.trades.filter((x) => x.partnerRosterId !== target.partnerRosterId)) {
+      const other = find(lifted, t.key)!;
+      expect(other.wants).toBeNull();
+      expect(other.chance).toBeCloseTo(t.chance);
+    }
+    expect(plain.trades.every((t) => t.wants === null)).toBe(true);
+  });
+  it("reads one offer the same way (the Calculator)", () => {
+    const input = boardInput(engine, L, 3, { ...wide, wants });
+    const read = readOffer(input, target.input)!;
+    expect(read.wants?.lift).toBe(2.25);
+    expect(read.chance).toBeCloseTo(find(lifted, target.key)!.chance);
+    expect(readOffer(boardInput(engine, L, 3, wide), target.input)!.wants).toBeNull();
+  });
+});

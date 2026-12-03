@@ -39,7 +39,7 @@ const calcPickKey = (p: AugmentedPick) => `${p.season}-${p.round}-${p.roster_id}
 const NO_ATTEMPTS: TradeAttempt[] = [];
 const NO_DISCARDS: LeagueExpiringBlocks = {};
 const NO_STANCES: PlayerStances = {};
-const NO_OWNER: UseAcceptance["owner"] = () => ({ deals: 0, capableQbs: null, dealsKnown: false });
+const NO_OWNER: UseAcceptance["owner"] = () => ({ deals: 0, capableQbs: null, dealsKnown: false, wants: null });
 
 interface TradeCalculatorProps {
   calcOpponentRosterId: number | null;
@@ -584,10 +584,10 @@ function TradeCalculator({
       {calcFrom === "me" && <AcceptanceCard
         oppName={(opponentRoster && users[opponentRoster.owner_id]) || "the other owner"}
         result={readAcceptance?.(calcOpponentRosterId, {
-          give_players: calcGive.map((id) => ({ value: calcVal(id), position: players[id]?.position ?? null })),
-          give_picks: calcGivePicks.map((k) => ({ value: getPickValue(k) })),
-          receive_players: calcReceive.map((id) => ({ value: calcVal(id), position: players[id]?.position ?? null })),
-          receive_picks: calcReceivePicks.map((k) => ({ value: getPickValue(k) })),
+          give_players: calcGive.map((id) => ({ value: calcVal(id), position: players[id]?.position ?? null, player_id: id, name: players[id]?.full_name ?? null })),
+          give_picks: calcGivePicks.map((k) => ({ value: getPickValue(k), key: k })),
+          receive_players: calcReceive.map((id) => ({ value: calcVal(id), position: players[id]?.position ?? null, player_id: id, name: players[id]?.full_name ?? null })),
+          receive_picks: calcReceivePicks.map((k) => ({ value: getPickValue(k), key: k })),
         }) ?? null}
       />}
 

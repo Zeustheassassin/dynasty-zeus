@@ -32,7 +32,9 @@ import { ShareLinkButton } from "../shared/ShareLinkButton";
 import { Label, Quiet, Section, SubRow } from "./page/Bars";
 import OutlookSection, { OddsRunLine, outlookRows, outlookSummary } from "./page/OutlookSection";
 import { simInSeason } from "../../lib/helpers/simSchedule";
-import OwnersSection, { ownersSummary, type DuesMark, type OwnerLine } from "./page/OwnersSection";
+import OwnersSection, { ownersSummary, type DuesMark, type OwnerLine, type WantsApi } from "./page/OwnersSection";
+import { useLeagueWants } from "../../hooks/useLeagueWants";
+import { blockUntil } from "../../lib/helpers/owners/ownerWants";
 import ActivitySection, { activityFeed, activitySummary } from "./page/ActivitySection";
 import FormatSection, { formatSummary, type WhoOwes } from "./page/FormatSection";
 import RostersTab, { FreeAgentList, ScoringRules } from "./RostersTab";
@@ -149,6 +151,9 @@ export default function LeaguePage(props: LeaguePageProps) {
     attempts: allTradeAttempts, notes: asksApi.notes, odds, detailLeagueIds: detail, pickValues: pickFcValues,
   });
 
+  // What each owner wants and has put up (site revamp R8): the notes below, read the way the Finder reads them.
+  const wantsRead = useLeagueWants({ uid, needs: asksApi.needs, block: asksApi.block, asks: asksApi.notes, picks: allPicks });
+
   const season = Number(league?.season) || new Date().getFullYear();
   const years = useMemo(() => getPaymentYears(), []);
   const mgmt = leagueId ? leagueMgmtData[leagueId] ?? null : null;
@@ -176,12 +181,33 @@ export default function LeaguePage(props: LeaguePageProps) {
         direction: selectedLeagueDirections?.teams.get(Number(r.roster_id)) ?? null,
         dues: runs && r.owner_id ? duesMark(commPaymentsData[leagueId]?.[r.owner_id], season, years) : null,
         players: (r.players ?? []).map(String),
+        ownerId: r.owner_id ?? null,
+        picks: allPicks.filter((p) => Number(p.owner_id) === Number(r.roster_id))
+          .sort((a, b) => Number(a.season) - Number(b.season) || Number(a.round) - Number(b.round))
+          .map((p) => ({
+            ref: `pick:${p.season}-${p.round}-${Number(p.roster_id)}`,
+            label: `${p.season} round ${p.round}${Number(p.roster_id) !== Number(r.roster_id) ? ` (${users?.[String(p.roster_id)] ?? `Team ${p.roster_id}`}'s)` : ""}`,
+          })),
+        wants: wantsRead.of(Number(r.roster_id))?.team ?? null,
       });
     }
     // Standings order, so the rows read like the league table.
     const place = new Map(outlook.rows.map((r, i) => [r.rosterId, i]));
     return lines.sort((a, b) => (place.get(a.team.rosterId) ?? 99) - (place.get(b.team.rosterId) ?? 99));
-  }, [book, leagueId, rosters, userAvatars, recordOf, selectedLeagueDirections, runs, commPaymentsData, season, years, outlook.rows]);
+  }, [book, leagueId, rosters, userAvatars, recordOf, selectedLeagueDirections, runs, commPaymentsData, season, years, outlook.rows, allPicks, users, wantsRead]);
+  const tradeDeadline = Number(league?.settings?.trade_deadline) || null;
+  const wantsApi = useMemo<WantsApi>(() => ({
+    setNeed: (rosterId, ownerId, need, on, text = "") => {
+      if (!leagueId) return;
+      if (on) asksApi.addNeed(leagueId, rosterId, ownerId, need, text);
+      else asksApi.removeNeed(leagueId, rosterId, ownerId, need, text);
+    },
+    setBlock: (rosterId, ownerId, ref, on, note = "", oldNote = null) => {
+      if (!leagueId) return;
+      if (on) asksApi.setBlock(leagueId, rosterId, ownerId, ref, blockUntil(Date.now(), season, tradeDeadline), note, oldNote);
+      else asksApi.removeBlock(leagueId, rosterId, ownerId, ref, note);
+    },
+  }), [asksApi, leagueId, season, tradeDeadline]);
   const asks = useMemo(() => ({
     add: (rosterId: number, kind: Parameters<typeof asksApi.addAsk>[2], ref: string) => leagueId && asksApi.addAsk(leagueId, rosterId, kind, ref),
     remove: (rosterId: number, kind: Parameters<typeof asksApi.removeAsk>[2], ref: string) => leagueId && asksApi.removeAsk(leagueId, rosterId, kind, ref),
@@ -350,6 +376,7 @@ export default function LeaguePage(props: LeaguePageProps) {
           values={values}
           myPlayers={myPlayers}
           asks={asks}
+          wantsApi={wantsApi}
           open={open}
           onToggle={toggle}
           onFindOffers={(rid) => openFinderForOwner(leagueId, rid)}

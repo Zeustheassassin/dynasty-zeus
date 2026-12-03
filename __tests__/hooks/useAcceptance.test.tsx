@@ -117,6 +117,37 @@ describe("useAcceptance", () => {
     expect(result.current.withPrediction({ ...base, league_id: "L9" }).prediction).toBeUndefined();
   });
 
+  it("lifts the chance for an offer that meets what the owner asked for, and keeps the lift with the prediction (R8)", () => {
+    // Roster 3 asked for player x and put qb4 up: seen on the pieces the caller names.
+    const wantsOf = (rosterId: number) => (rosterId !== 3 ? null : {
+      team: { wants: { needs: [], asked: new Set<string>(), positions: new Set<string>(), block: new Set<string>() }, needs: [], block: [] },
+      board: { gives: () => true, asks: () => true, read: () => ({ lift: 1.5, fits: ["WR2"] }) },
+      offer: (gives: readonly { id: string }[], asks: readonly { id: string }[]) =>
+        (gives.some((p) => p.id === "x") ? { lift: asks.some((p) => p.id === "qb4") ? 2.25 : 1.5, fits: ["WR2"] } : null),
+    });
+    const { result } = renderHook(() => useAcceptance(overview, wantsOf));
+    const fits = result.current.read(3, offer([["x", 3300, "WR"]], [["qb4", 3000, "QB"]]))!;
+    expect(fits.lift).toEqual({ lift: 2.25, fits: ["WR2"] });
+    expect(fits.chance).toBeCloseTo(Math.min(0.9, fits.read.chance * 2.25));
+    const not = result.current.read(3, offer([["y", 3300, "WR"]], [["qb4", 3000, "QB"]]))!;
+    expect(not.lift).toBeNull();
+    expect(not.chance).toBe(not.read.chance);
+    // Another owner: nothing noted. The generator is handed his wants through the same facts.
+    expect(result.current.read(2, offer([["x", 3300, "WR"]], [["w1", 3000, "WR"]]))!.lift).toBeNull();
+    expect(result.current.owner(3).wants).toBeTruthy();
+    expect(result.current.owner(2).wants).toBeNull();
+    const base: NewAttempt = {
+      league_id: "L1", partner_roster_id: 3, partner_name: "Quentin", ...offer([["x", 3300, "WR"]], [["qb4", 3000, "QB"]]),
+      source: "CALCULATOR", initiated_by: "ME", status: "PENDING", counter_details: null,
+    };
+    const saved = result.current.withPrediction(base).prediction as AcceptPrediction;
+    // `p` stays the model's own chance; the lift is kept beside it.
+    expect(saved.p).toBeCloseTo(fits.read.chance, 3);
+    expect(saved.lift).toBe(2.25);
+    expect(saved.fits).toEqual(["WR2"]);
+    expect((renderHook(() => useAcceptance(overview)).result.current.withPrediction(base).prediction as AcceptPrediction).lift).toBeUndefined();
+  });
+
   it("marks the record as not read yet when the trades haven't loaded", () => {
     const { result } = renderHook(() => useAcceptance(overview));
     const base: NewAttempt = {

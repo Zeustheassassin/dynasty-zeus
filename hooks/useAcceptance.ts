@@ -25,6 +25,9 @@ import { isPredictableOffer } from "../lib/helpers/acceptance/offerLog";
 import type { OwnerPlayerInfo } from "../lib/helpers/owners/ownerBook";
 import type { LeagueOverviewEntry, TradeAttempt } from "../lib/types";
 import { useOwnerBook } from "./useOwnerBook";
+import { liftedChance, type WantPiece, type WantsLift } from "../lib/helpers/owners/ownerWants";
+import type { BoardWants } from "../lib/helpers/generator/tradeBoard";
+import { pickRef, type LeagueWantsRead } from "./useLeagueWants";
 
 const NO_PLAYERS: Record<string, OwnerPlayerInfo> = {};
 const NO_VALUES: Record<string, number> = {};
@@ -44,6 +47,10 @@ export interface AcceptanceResult {
   facts: AcceptFacts;
   /** False while the league trades are still being read (a past deal with him can't be seen yet). */
   dealsKnown: boolean;
+  /** The lift for meeting what the owner asked for or put up, and the chance with it on (null = none; `read.chance`
+   *  stays the model's own number). */
+  lift: WantsLift | null;
+  chance: number;
 }
 
 export type NewAttempt = Omit<TradeAttempt, "id" | "user_id" | "attempted_at" | "resolved_at">;
@@ -53,6 +60,8 @@ export interface OwnerFacts {
   capableQbs: number | null;
   /** False while the league trades are still being read. */
   dealsKnown: boolean;
+  /** What he said he wants or has put up, as the generator reads it (null = nothing noted). */
+  wants: BoardWants | null;
 }
 
 export interface UseAcceptance {
@@ -68,7 +77,19 @@ export interface UseAcceptance {
   withPrediction: (attempt: NewAttempt) => NewAttempt;
 }
 
-export function useAcceptance(leagueOverviewData: Record<string, LeagueOverviewEntry> | undefined): UseAcceptance {
+/** The pieces of an offer's side the owner's asks can be matched on (those the caller named). */
+function wantPieces(players: OfferShape["give_players"], picks: OfferShape["give_picks"]): WantPiece[] {
+  const out: WantPiece[] = [];
+  for (const p of players) if (p.player_id) out.push({ kind: "player", id: String(p.player_id), label: p.name ?? null });
+  for (const p of picks) if (p.key) out.push({ kind: "pick", id: pickRef(String(p.key)), label: p.label ?? null });
+  return out;
+}
+
+/** `wantsOf`: what each owner in the league on screen wants and has put up (hooks/useLeagueWants.ts). */
+export function useAcceptance(
+  leagueOverviewData: Record<string, LeagueOverviewEntry> | undefined,
+  wantsOf?: (rosterId: number) => LeagueWantsRead | null,
+): UseAcceptance {
   const { supabaseUser } = useAuth();
   const { selectedLeague, rosters } = useLeague();
   const { myRoster } = useMyRoster();
@@ -88,8 +109,8 @@ export function useAcceptance(leagueOverviewData: Record<string, LeagueOverviewE
       ? (roster.players ?? []).filter((id) => players[id]?.position === "QB" && (leagueAdjustedFcValues[id] ?? 0) >= qbCut).length
       : null;
     const team = leagueId ? book?.team(leagueId, Number(partnerRosterId)) ?? null : null;
-    return { deals: team?.deals.anywhere ?? 0, capableQbs, dealsKnown: !!team };
-  }, [leagueId, rosters, players, leagueAdjustedFcValues, qbCut, book]);
+    return { deals: team?.deals.anywhere ?? 0, capableQbs, dealsKnown: !!team, wants: wantsOf?.(Number(partnerRosterId))?.board ?? null };
+  }, [leagueId, rosters, players, leagueAdjustedFcValues, qbCut, book, wantsOf]);
 
   const dealsIn = useCallback<UseAcceptance["dealsIn"]>((lid, rosterId) => {
     const team = book?.team(lid, Number(rosterId)) ?? null;
@@ -102,14 +123,16 @@ export function useAcceptance(leagueOverviewData: Record<string, LeagueOverviewE
     if (giving === 0 || asking === 0) return null;
     const { deals, capableQbs, dealsKnown } = owner(Number(partnerRosterId));
     const facts = factsFromOffer(offer, { deals, capableQbs });
-    return { read: acceptChance(facts), facts, dealsKnown };
-  }, [leagueId, owner]);
+    const read = acceptChance(facts);
+    const lift = wantsOf?.(Number(partnerRosterId))?.offer(wantPieces(offer.give_players, offer.give_picks), wantPieces(offer.receive_players, offer.receive_picks)) ?? null;
+    return { read, facts, dealsKnown, lift, chance: liftedChance(read.chance, lift?.lift) };
+  }, [leagueId, owner, wantsOf]);
 
   const withPrediction = useCallback<UseAcceptance["withPrediction"]>((attempt) => {
     if (!isPredictableOffer(attempt) || String(attempt.league_id) !== leagueId) return attempt;
     const result = read(attempt.partner_roster_id, attempt);
     if (!result) return attempt;
-    const prediction: AcceptPrediction = toPrediction(result.read, result.facts);
+    const prediction: AcceptPrediction = { ...toPrediction(result.read, result.facts), ...(result.lift ? { lift: result.lift.lift, fits: result.lift.fits } : {}) };
     return { ...attempt, prediction: result.dealsKnown ? prediction : { ...prediction, deals: -1 } };
   }, [leagueId, read]);
 

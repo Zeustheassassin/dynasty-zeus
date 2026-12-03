@@ -21,6 +21,7 @@ import TradeAttempts, { type OpenAttemptAs } from "./tradeHub/TradeAttempts";
 import type { AskedTaps } from "./tradeHub/AskedTap";
 import { useAuth } from "../lib/AuthContext";
 import { useOwnerAsks } from "../hooks/useOwnerBook";
+import { useLeagueWants } from "../hooks/useLeagueWants";
 import { useAcceptance } from "../hooks/useAcceptance";
 import { useAllLeagueBoards, type PlayerSearch } from "../hooks/useAllLeagueBoards";
 import { offerAttempt, type AllLeagueOffer } from "../lib/helpers/generator/allLeagues";
@@ -152,8 +153,14 @@ function TradeHub({
   const handleSessionMark = (fp: string) =>
     setSessionMarked((prev) => new Set([...prev, fp]));
 
+  // What each owner here wants and has put up (site revamp R8: noted on the League page's owner panels), handed to
+  // the acceptance read and, through it, to every board.
+  const { supabaseUser } = useAuth();
+  const ownerAsks = useOwnerAsks(supabaseUser?.id ?? null);
+  const leagueWantsRead = useLeagueWants({ uid: supabaseUser?.id ?? null, needs: ownerAsks.needs, block: ownerAsks.block, asks: ownerAsks.notes, picks: allPicks });
+
   // Every offer marked as sent keeps the acceptance model's chance of a yes (Finder rework stage 23).
-  const acceptance = useAcceptance(leagueOverviewData);
+  const acceptance = useAcceptance(leagueOverviewData, leagueWantsRead.of);
   const { withPrediction } = acceptance;
   const markAttempted = useCallback<TradeHubProps["onMarkAttempted"]>(
     (attempt) => onMarkAttempted(withPrediction(attempt)), [onMarkAttempted, withPrediction]);
@@ -167,8 +174,6 @@ function TradeHub({
 
   // "He asked about him": the hand-noted owner asks (the League page's Owners shows them too, since the site
   // revamp's R5), held here so a tap on a Finder card or in the Calculator counts at once.
-  const { supabaseUser } = useAuth();
-  const ownerAsks = useOwnerAsks(supabaseUser?.id ?? null);
   const { notes: askNotes, addAsk, removeAsk } = ownerAsks;
   const asks = useMemo<AskedTaps>(() => {
     const has = (rosterId: number, ref: string) =>

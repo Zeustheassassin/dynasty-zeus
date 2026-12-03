@@ -16,6 +16,8 @@ import { OWNER_MODEL } from "../../../lib/helpers/owners/ownerModel";
 import type { GradeWindows, OwnerAsk, OwnerAskKind, OwnerBook, TeamOwnerRead } from "../../../lib/helpers/owners/ownerBook";
 import { GRADE_MODEL, type GradePartKey } from "../../../lib/helpers/owners/grades";
 import type { ResultsRecord } from "../../../lib/helpers/owners/tradeResults";
+import { NEED_KEYS, NEED_LABEL, isPickRef, type NeedKey } from "../../../lib/helpers/owners/ownerWants";
+import type { LeagueTeamWants } from "../../../hooks/useLeagueWants";
 import type { TeamDirection } from "../../../lib/helpers/direction/teamDirection";
 import type { SleeperPlayer } from "../../../lib/types";
 
@@ -56,20 +58,157 @@ export interface OwnerLine {
   dues: DuesMark | null;
   /** Their roster ids (players) for the ask form. */
   players: readonly string[];
+  /** The owner's Sleeper id (a need and a block entry are the owner's, not the roster's). */
+  ownerId: string | null;
+  /** The picks they hold, for the trade block: its ref and how it reads. */
+  picks: ReadonlyArray<{ ref: string; label: string }>;
+  /** What they want and have put up, from the notes (site revamp R8); null = nothing noted. */
+  wants: LeagueTeamWants | null;
+}
+
+/** What the notes say about one owner, short enough for the row. */
+export function wantsLine(line: Pick<OwnerLine, "wants" | "team">, players: Record<string, SleeperPlayer>): string {
+  const parts: string[] = [];
+  for (const n of line.wants?.needs ?? []) parts.push(n.need ? NEED_LABEL[n.need] : n.text);
+  for (const a of line.team.asks) parts.push(askText(a, players));
+  const up = line.wants?.block.length ?? 0;
+  if (up) parts.push(`${up} on the block`);
+  return parts.join(" · ");
 }
 
 export function ownersSummary(lines: readonly OwnerLine[], runs: boolean): string {
   const parts = [plural(lines.length, "owner")];
   const owe = lines.filter((l) => l.dues?.owes).length;
   if (runs) parts.push(owe ? `${owe} owe${owe === 1 ? "s" : ""} dues` : "nobody owes dues");
-  const asking = lines.filter((l) => l.team.asks.length > 0).length;
+  const asking = lines.filter((l) => l.team.asks.length > 0 || (l.wants?.needs.length ?? 0) > 0).length;
   if (asking) parts.push(`${asking} with asks noted`);
+  const up = lines.reduce((s, l) => s + (l.wants?.block.length ?? 0), 0);
+  if (up) parts.push(`${up} on the block`);
   return parts.join(" · ");
 }
 
 interface AsksApi {
   add: (rosterId: number, kind: OwnerAskKind, ref: string) => void;
   remove: (rosterId: number, kind: OwnerAskKind, ref: string) => void;
+}
+
+/** Needs and the trade block (site revamp R8). Every call names the owner the note is for. */
+export interface WantsApi {
+  /** Notes a one-tap need, or free text (`need` null); `on` false takes it off. */
+  setNeed: (rosterId: number, ownerId: string, need: NeedKey | null, on: boolean, text?: string) => void;
+  /** Puts a piece on the block, takes it off (`on` false), or changes its asking note (`oldNote` = the note it has). */
+  setBlock: (rosterId: number, ownerId: string, ref: string, on: boolean, note?: string, oldNote?: string | null) => void;
+}
+
+const chipButton = (on: boolean) => `inline-flex h-9 items-center rounded-full border px-3 text-[12px] font-medium sm:h-7 ${on
+  ? "border-gold bg-gold/[.12] text-gold" : "border-line-strong text-ink-2 hover:bg-raised"}`;
+
+/** One-tap needs, free text, and the trade block for one owner. */
+function WantsEditor({ line, players, values, api, now }: {
+  line: OwnerLine;
+  players: Record<string, SleeperPlayer>;
+  values: Record<string, number>;
+  api: WantsApi;
+  now: number;
+}) {
+  const [text, setText] = useState("");
+  const [showAll, setShowAll] = useState(false);
+  const [noteFor, setNoteFor] = useState<string | null>(null);
+  const [price, setPrice] = useState("");
+  const ownerId = line.ownerId;
+  if (!ownerId) return <p className="mt-3 text-ink-3">This team has no owner to note anything for.</p>;
+  const rosterId = line.team.rosterId;
+  const open = line.wants?.needs ?? [];
+  const has = (need: NeedKey) => open.find((n) => n.need === need) ?? null;
+  const block = line.wants?.block ?? [];
+  const onBlock = (ref: string) => block.find((b) => b.ref === ref) ?? null;
+  const nameOfRef = (ref: string) => (isPickRef(ref) ? line.picks.find((p) => p.ref === ref)?.label ?? ref.slice(5) : nameOf(players, ref));
+  const roster = [...line.players].filter((id) => POSITIONS.includes(players[id]?.position ?? ""))
+    .sort((a, b) => Number(values[b] ?? 0) - Number(values[a] ?? 0));
+  const shownPlayers = showAll ? roster : roster.slice(0, 14);
+  const field = "h-11 min-w-0 flex-1 rounded-[9px] border border-line-strong bg-card px-2.5 text-[13px] text-ink sm:h-[34px]";
+  return (
+    <div>
+      <Label>Looking for</Label>
+      <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label={`What ${line.team.name} is looking for`}>
+        {NEED_KEYS.map((need) => {
+          const note = has(need);
+          return (
+            <button
+              key={need} type="button" aria-pressed={!!note}
+              title={note ? `Noted: ${daysLeft(Date.parse(note.expires), now)} days left, or until they get one. Tap to take it off.` : undefined}
+              onClick={() => api.setNeed(rosterId, ownerId, need, !note)}
+              className={chipButton(!!note)}
+            >
+              {NEED_LABEL[need]}
+            </button>
+          );
+        })}
+      </div>
+      {open.filter((n) => !n.need).length > 0 && (
+        <ul className="mt-2 flex flex-wrap gap-1.5">
+          {open.filter((n) => !n.need).map((n) => (
+            <li key={n.text}>
+              <Chip>
+                {n.text}
+                <span className="text-ink-3">· {daysLeft(Date.parse(n.expires), now)}d</span>
+                <button type="button" onClick={() => api.setNeed(rosterId, ownerId, null, false, n.text)} className="-mr-1 grid size-6 place-items-center text-ink-3 hover:text-white" aria-label={`Remove: ${n.text}`}>×</button>
+              </Chip>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form className="mt-2 flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) { api.setNeed(rosterId, ownerId, null, true, text); setText(""); } }}>
+        <label className="sr-only" htmlFor={`need-text-${rosterId}`}>Anything else they said</label>
+        <input id={`need-text-${rosterId}`} value={text} onChange={(e) => setText(e.target.value)} maxLength={140} placeholder="Anything else they said" className={field} />
+        <button type="submit" disabled={!text.trim()} className="h-11 shrink-0 rounded-[9px] border border-dashed border-gold/70 px-3.5 text-[13px] font-semibold text-gold disabled:opacity-40 sm:h-[34px]">+ Add</button>
+      </form>
+      <p className="mt-1.5 text-[12px] text-ink-3">A level is league-wide: in a 12-team league a WR2 is one of the league&apos;s receivers 13 to 24. Kept 45 days, or until they get one. Offers that fit rank higher in the Finder.</p>
+
+      <div className="mt-4 flex items-center gap-1">
+        <Label>On the block</Label>
+        <Note label="What the block does" heading="On the block">Tap a player or pick they have said they will sell. It stays until the league&apos;s trade deadline (with none, until the playoffs end) or until it leaves their roster, and starts over when the league renews. Offers that ask for it rank higher; the price is not lowered and not raised.</Note>
+      </div>
+      {block.length > 0 && (
+        <ul className="mt-2 flex flex-wrap gap-1.5">
+          {block.map((b) => (
+            <li key={b.ref}>
+              <Chip>
+                {nameOfRef(b.ref)}
+                {b.note && <span className="text-ink-3">· {b.note}</span>}
+                <button type="button" onClick={() => { setNoteFor(noteFor === b.ref ? null : b.ref); setPrice(b.note); }} className="text-[12px] text-ink-3 underline decoration-dotted hover:text-white">{b.note ? "edit" : "+ asking"}</button>
+                <button type="button" onClick={() => api.setBlock(rosterId, ownerId, b.ref, false, b.note)} className="-mr-1 grid size-6 place-items-center text-ink-3 hover:text-white" aria-label={`Take ${nameOfRef(b.ref)} off the block`}>×</button>
+              </Chip>
+            </li>
+          ))}
+        </ul>
+      )}
+      {noteFor && onBlock(noteFor) && (
+        <form className="mt-2 flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); const b = onBlock(noteFor); if (b) api.setBlock(rosterId, ownerId, b.ref, true, price, b.note); setNoteFor(null); }}>
+          <label className="sr-only" htmlFor={`block-note-${rosterId}`}>What they are asking for {nameOfRef(noteFor)}</label>
+          <input id={`block-note-${rosterId}`} value={price} onChange={(e) => setPrice(e.target.value)} maxLength={140} placeholder={`Asking for ${nameOfRef(noteFor)} (optional)`} className={field} />
+          <button type="submit" className="h-11 shrink-0 rounded-[9px] border border-line-strong px-3.5 text-[13px] font-semibold text-ink sm:h-[34px]">Save</button>
+        </form>
+      )}
+      <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label={`${line.team.name}'s players and picks: tap to put one on the block`}>
+        {shownPlayers.map((id) => (
+          <button key={id} type="button" aria-pressed={!!onBlock(id)} onClick={() => api.setBlock(rosterId, ownerId, id, !onBlock(id), "", onBlock(id)?.note ?? null)} className={chipButton(!!onBlock(id))}>
+            {nameOf(players, id)}<span className="ml-1 text-ink-3">{players[id]?.position}</span>
+          </button>
+        ))}
+        {(showAll ? line.picks : line.picks.slice(0, 4)).map((p) => (
+          <button key={p.ref} type="button" aria-pressed={!!onBlock(p.ref)} onClick={() => api.setBlock(rosterId, ownerId, p.ref, !onBlock(p.ref), "", onBlock(p.ref)?.note ?? null)} className={chipButton(!!onBlock(p.ref))}>
+            {p.label}
+          </button>
+        ))}
+        {(roster.length > 14 || line.picks.length > 4) && (
+          <button type="button" onClick={() => setShowAll(!showAll)} className="inline-flex h-9 items-center px-2 text-[12px] font-medium text-ink-3 underline decoration-dotted hover:text-white sm:h-7">
+            {showAll ? "Fewer" : `All ${roster.length} players and ${line.picks.length} picks`}
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function AddAsk({ rosterId, myPlayers, theirPlayers, players, values, onAdd }: {
@@ -186,8 +325,9 @@ function GradeParts({ activity }: { activity: GradeWindows }) {
 }
 
 function OwnerPanel({
-  line, book, players, values, myPlayers, asks, onFindOffers, rosterOpen, onToggleRoster, roster, now, nameOfRoster,
+  line, book, players, values, myPlayers, asks, wantsApi, onFindOffers, rosterOpen, onToggleRoster, roster, now, nameOfRoster,
 }: {
+  wantsApi: WantsApi;
   nameOfRoster: (rosterId: number) => string;
   line: OwnerLine;
   book: OwnerBook;
@@ -267,6 +407,9 @@ function OwnerPanel({
         </Card>
 
         <Card title="What they want">
+          <WantsEditor line={line} players={players} values={values} api={wantsApi} now={now} />
+          <div className="mt-4"><Label>Asked about, or offered</Label></div>
+          <div className="mt-2" />
           {team.asks.length > 0 ? (
             <ul className="flex flex-wrap gap-1.5">
               {team.asks.map((a) => (
@@ -333,8 +476,9 @@ function OwnerPanel({
 }
 
 export default function OwnersSection({
-  lines, book, runs, players, values, myPlayers, asks, open, onToggle, onFindOffers, renderRoster, ready, error,
+  lines, book, runs, players, values, myPlayers, asks, wantsApi, open, onToggle, onFindOffers, renderRoster, ready, error,
 }: {
+  wantsApi: WantsApi;
   lines: readonly OwnerLine[];
   book: OwnerBook | null;
   /** The user runs this league: the Dues column shows. */
@@ -376,7 +520,7 @@ export default function OwnersSection({
         const shared = owner?.teams.length ?? 1;
         const grade = owner?.grade ?? team.grade;
         const recent = owner ? owner.recentGrade : team.recentGrade;
-        const wants = team.asks.length ? team.asks.map((a) => askText(a, players)).join(" · ") : "";
+        const wants = wantsLine(line, players);
         return (
           <div key={team.rosterId} className="border-t border-line">
             <button
@@ -413,6 +557,7 @@ export default function OwnersSection({
                 values={values}
                 myPlayers={myPlayers}
                 asks={asks}
+                wantsApi={wantsApi}
                 onFindOffers={() => onFindOffers(team.rosterId)}
                 nameOfRoster={(rid) => book.team(team.leagueId, rid)?.name ?? `Team ${rid}`}
                 rosterOpen={open.has(`${token}-roster`)}

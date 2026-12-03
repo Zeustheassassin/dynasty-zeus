@@ -264,6 +264,11 @@ export default function BoardCard({
               {PURPOSE_LABEL[trade.purpose]}
             </span>
             <span className="rounded-full border border-slate-700 bg-slate-800/40 px-2 py-0.5 text-[12px] font-semibold text-slate-400">{trade.shape}</span>
+            {trade.wants && (
+              <span className="rounded-full border border-amber-700 bg-amber-950/30 px-2 py-0.5 text-[12px] font-semibold text-amber-300" title={`What they said they want or have put up. It lifts the chance of a yes ×${trade.wants.lift} (a set lift, saved with the offer to be measured); the price and the fairness rules are unchanged.`}>
+                Meets their ask: {trade.wants.fits.join(", ")}
+              </span>
+            )}
             {trade.longShot && (
               <span className="rounded-full border border-amber-800 bg-amber-950/30 px-2 py-0.5 text-[12px] font-semibold text-amber-300" title="Under a typical offer's chance; shown because the gain is among the biggest on the board.">
                 Long shot, big gain
@@ -271,9 +276,9 @@ export default function BoardCard({
             )}
           </div>
         </div>
-        <div className="shrink-0 text-right" title={`The acceptance model's chance he says yes (range ${chancePct(accept.lo)}–${chancePct(accept.hi)}). A typical offer of yours: ${chancePct(accept.base)}.`}>
-          <div className={`text-2xl font-bold leading-none tabular-nums ${chanceTone(accept.chance, accept.base)}`}>{chancePct(accept.chance)}</div>
-          <div className="mt-1 text-[12px] text-slate-400 tabular-nums">says yes · {oneIn(accept.chance)}</div>
+        <div className="shrink-0 text-right" title={`The acceptance model's chance he says yes (range ${chancePct(accept.lo)}–${chancePct(accept.hi)})${trade.wants ? `, lifted from ${chancePct(accept.chance)} for meeting what they asked for` : ""}. A typical offer of yours: ${chancePct(accept.base)}.`}>
+          <div className={`text-2xl font-bold leading-none tabular-nums ${chanceTone(trade.chance, accept.base)}`}>{chancePct(trade.chance)}</div>
+          <div className="mt-1 text-[12px] text-slate-400 tabular-nums">says yes · {oneIn(trade.chance)}</div>
         </div>
       </div>
 

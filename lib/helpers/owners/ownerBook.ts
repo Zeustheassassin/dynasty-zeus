@@ -53,7 +53,7 @@ const SKILL = new Set(Object.keys(FADE_AGE));
 
 export interface OwnerTradePick { season: string; round: number; roster_id: number; owner_id: number; previous_owner_id: number; /** "1.03" once the draft order was known, else the round. */ slot?: string | null }
 /** A waiver claim or free-agent pickup that added a player to a roster. */
-export interface OwnerAdd { leagueId: string; at: number; rosterId: number }
+export interface OwnerAdd { leagueId: string; at: number; rosterId: number; /** The players it put on the roster, when read. */ players?: readonly string[] }
 /** One finished week of one league: who left a lineup unset (league_lineup_weeks, migration 126). */
 export interface OwnerLineupWeek { leagueId: string; season: string; week: number; marks: readonly LineupWeekMark[] }
 export interface OwnerTrade {

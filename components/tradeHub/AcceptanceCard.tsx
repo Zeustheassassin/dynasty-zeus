@@ -21,7 +21,7 @@ function standing(chance: number, base: number): { text: string; tone: string } 
 
 export default function AcceptanceCard({ result, oppName }: { result: AcceptanceResult | null; oppName: string }) {
   if (!result) return null;
-  const { read, dealsKnown } = result;
+  const { read, dealsKnown, lift, chance } = result;
   const where = standing(read.chance, read.base);
   return (
     <Card className="mt-4">
@@ -37,6 +37,12 @@ export default function AcceptanceCard({ result, oppName }: { result: Acceptance
         </span>
         <span className={`text-xs ${where.tone}`}>{where.text} ({pct(read.base)})</span>
       </div>
+      {lift && (
+        <p className="mt-2 text-sm text-slate-200">
+          <span className="font-semibold text-amber-300">Meets what they said: {lift.fits.join(", ")}.</span>
+          {" "}With that, about <span className="font-semibold tabular-nums">{pct(chance)}</span> ({times(lift.lift)}, a set lift until enough answers are in to measure it).
+        </p>
+      )}
       {read.reasons.length > 0 && (
         <ul className="mt-3 space-y-1">
           {read.reasons.map((r) => (

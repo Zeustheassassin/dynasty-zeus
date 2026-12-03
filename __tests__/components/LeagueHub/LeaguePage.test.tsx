@@ -160,6 +160,36 @@ describe("LeaguePage", () => {
     expect(write?.row).toMatchObject({ user_id: "u1", league_id: "L1", kind: "OWNER_ASK", block_key: "2|position|TE" });
   });
 
+  it("notes a one-tap need and a trade block piece for the owner, and takes them off again (R8)", async () => {
+    render(<Page initial={["owners", "owner-2"]} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "WR2" })).toBeTruthy());
+    const need = screen.getByRole("button", { name: "WR2" });
+    expect(need.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(need);
+    await waitFor(() => expect(screen.getByRole("button", { name: "WR2" }).getAttribute("aria-pressed")).toBe("true"));
+    // The note is the owner's: his Sleeper id rides in the key with the roster.
+    expect(db.writes.find((w) => w.op === "upsert" && (w.row as { kind?: string }).kind === "OWNER_NEED")?.row)
+      .toMatchObject({ user_id: "u1", league_id: "L1", block_key: "2|o2|WR2" });
+    // The row's Wants line carries it.
+    expect(screen.getAllByText(/WR2/).length).toBeGreaterThan(1);
+
+    // The block: tap one of his players.
+    const piece = screen.getByRole("button", { name: /Quinn Arm/ });
+    fireEvent.click(piece);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Take Quinn Arm off the block" })).toBeTruthy());
+    expect(db.writes.find((w) => w.op === "upsert" && (w.row as { kind?: string }).kind === "TRADE_BLOCK")?.row)
+      .toMatchObject({ league_id: "L1", block_key: "2|o2|q1|" });
+    expect(screen.getAllByText(/1 on the block/).length).toBeGreaterThan(0);
+
+    // Off again.
+    const before = db.writes.filter((w) => w.op === "delete").length;
+    fireEvent.click(screen.getByRole("button", { name: "Take Quinn Arm off the block" }));
+    fireEvent.click(screen.getByRole("button", { name: "WR2" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "WR2" }).getAttribute("aria-pressed")).toBe("false"));
+    expect(screen.queryByRole("button", { name: "Take Quinn Arm off the block" })).toBeNull();
+    expect(db.writes.filter((w) => w.op === "delete").length).toBe(before + 2);
+  });
+
   it("closing Owners folds the owner inside it", async () => {
     render(<Page initial={["owners", "owner-2"]} />);
     fireEvent.click(screen.getByRole("button", { name: /^Owners/ }));
