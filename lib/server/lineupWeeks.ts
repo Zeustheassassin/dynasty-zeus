@@ -68,7 +68,83 @@ export interface FillLineupWeeksReport {
   pending: number;
 }
 
-type WeekStats = Record<string, { gp?: number | null; off_snp?: number | null } | null>;
+export type WeekStats = Record<string, { gp?: number | null; off_snp?: number | null } | null>;
+type PlayerDirectory = Record<string, { position?: string; fantasy_positions?: string[] } | null>;
+
+/** Each player's fantasy position from Sleeper's directory (a two-way player listed on defense plays his fantasy
+ *  position; a team defense's id is its abbreviation). Null when the directory can't be read. */
+export async function loadPositionOf(paced: LineupPacedFetch): Promise<((id: string) => string | null) | null> {
+  const directory = await paced<PlayerDirectory>(`${SLEEPER_BASE_URL}/players/nfl`, SLEEPER_PLAYERS_TIMEOUT_MS);
+  if (!directory) return null;
+  return (id: string): string | null => {
+    const p = directory[id];
+    if (!p) return /^[A-Z]{2,3}$/.test(id) ? "DEF" : null;
+    return fantasySkillPosition(p.position, p.fantasy_positions) || null;
+  };
+}
+
+/** Who played, by season and week, fetched once however many leagues need the week. */
+export function weekStatsReader(paced: LineupPacedFetch): (season: string, week: number) => Promise<WeekStats | null> {
+  const statsOf = new Map<string, Promise<WeekStats | null>>();
+  return (season, week) => {
+    const key = `${season}|${week}`;
+    let hit = statsOf.get(key);
+    if (!hit) {
+      hit = paced<WeekStats>(`${SLEEPER_BASE_URL}/stats/nfl/regular/${season}/${week}`);
+      statsOf.set(key, hit);
+    }
+    return hit;
+  };
+}
+
+export interface ReadLineupWeeksInput {
+  league: Pick<SleeperLeague, "league_id" | "season" | "roster_positions">;
+  /** The finished weeks to read. */
+  weeks: readonly number[];
+  /** The league's rosters (who owns each team, and its taxi squad). */
+  rosters: readonly Pick<SleeperRoster, "roster_id" | "owner_id" | "taxi">[];
+  paced: LineupPacedFetch;
+  weekStats: (season: string, week: number) => Promise<WeekStats | null>;
+  positionOf: (id: string) => string | null;
+  /** Weeks read at once (default 1: one after another). */
+  concurrency?: number;
+  /** Called as each week is settled, read or not (the fill counts a league's progress with it). */
+  onWeek?: (week: number, read: boolean) => void;
+}
+
+/**
+ * One league's finished weeks → each team's lineup marks. A week with no matchups or no stats (Sleeper failed, or
+ * the week isn't posted yet) is left out and counted in `unread`: with no stats every starter would read as dead.
+ */
+export async function readLineupWeeks(input: ReadLineupWeeksInput): Promise<{ weeks: Array<{ week: number; marks: LineupWeekMark[] }>; unread: number }> {
+  const { league, rosters, paced, positionOf } = input;
+  const ownerOf = new Map(rosters.map((r) => [Number(r.roster_id), r.owner_id ? String(r.owner_id) : null]));
+  const taxiOf = new Map(rosters.map((r) => [Number(r.roster_id), new Set((r.taxi ?? []).map(String))]));
+  const out: Array<{ week: number; marks: LineupWeekMark[] }> = [];
+  let unread = 0;
+  await withConcurrency([...input.weeks], async (week) => {
+    const [matchups, stats] = await Promise.all([
+      paced<LineupWeekMatchup[]>(`${SLEEPER_BASE_URL}/league/${league.league_id}/matchups/${week}`),
+      input.weekStats(String(league.season), week),
+    ]);
+    const anyPlayed = !!stats && Object.values(stats).some((s) => Number(s?.gp) >= 1);
+    if (!Array.isArray(matchups) || !matchups.length || !anyPlayed) { unread++; input.onWeek?.(week, false); return; }
+    out.push({
+      week,
+      marks: lineupWeekMarks({
+        slots: league.roster_positions ?? [],
+        matchups,
+        ...weekStatReads(stats ?? {}, positionOf),
+        positionOf,
+        ownerOf: (rid) => ownerOf.get(rid) ?? null,
+        heldOut: (rid) => taxiOf.get(rid),
+      }),
+    });
+    input.onWeek?.(week, true);
+  }, Math.max(1, input.concurrency ?? 1));
+  out.sort((a, b) => a.week - b.week);
+  return { weeks: out, unread };
+}
 
 async function existingWeeks(db: SupabaseClient, userId: string, leagueIds: readonly string[]): Promise<Set<string> | null> {
   const have = new Set<string>();
@@ -106,29 +182,13 @@ export async function fillLineupWeeks(input: FillLineupWeeksInput): Promise<Fill
   }
   if (!todo.length) return { table: true, added: 0, pending };
 
-  // Positions, once (a two-way player listed on defense plays his fantasy position).
-  const directory = await paced<Record<string, { position?: string; fantasy_positions?: string[] } | null>>(`${SLEEPER_BASE_URL}/players/nfl`, SLEEPER_PLAYERS_TIMEOUT_MS);
-  if (!directory) {
+  // Positions, once.
+  const positionOf = await loadPositionOf(paced);
+  if (!positionOf) {
     log.warn("Sleeper's player directory unavailable: no lineup weeks read this call");
     return { table: true, added: 0, pending: pending + todo.reduce((s, t) => s + t.weeks.length, 0) };
   }
-  const positionOf = (id: string): string | null => {
-    const p = directory[id];
-    if (!p) return /^[A-Z]{2,3}$/.test(id) ? "DEF" : null;
-    return fantasySkillPosition(p.position, p.fantasy_positions) || null;
-  };
-
-  // Who played, by season and week, fetched once however many leagues need the week.
-  const statsOf = new Map<string, Promise<WeekStats | null>>();
-  const weekStats = (season: string, week: number) => {
-    const key = `${season}|${week}`;
-    let hit = statsOf.get(key);
-    if (!hit) {
-      hit = paced<WeekStats>(`${SLEEPER_BASE_URL}/stats/nfl/regular/${season}/${week}`);
-      statsOf.set(key, hit);
-    }
-    return hit;
-  };
+  const weekStats = weekStatsReader(paced);
 
   let added = 0;
   await withConcurrency(todo, async ({ league, chainId, weeks }) => {
@@ -138,27 +198,14 @@ export async function fillLineupWeeks(input: FillLineupWeeksInput): Promise<Fill
     try {
       const rosters = await paced<SleeperRoster[]>(`${SLEEPER_BASE_URL}/league/${league.league_id}/rosters`);
       if (!Array.isArray(rosters) || !rosters.length) { pending += weeks.length; return; }
-      const ownerOf = new Map(rosters.map((r) => [Number(r.roster_id), r.owner_id ? String(r.owner_id) : null]));
-      const taxiOf = new Map(rosters.map((r) => [Number(r.roster_id), new Set((r.taxi ?? []).map(String))]));
-      const rows: LineupWeekRow[] = [];
-      for (const week of weeks) {
-        const [matchups, stats] = await Promise.all([
-          paced<LineupWeekMatchup[]>(`${SLEEPER_BASE_URL}/league/${league.league_id}/matchups/${week}`),
-          weekStats(String(league.season), week),
-        ]);
-        // No stats for the week (Sleeper failed, or it isn't posted yet): every starter would read as dead. Leave it.
-        const anyPlayed = !!stats && Object.values(stats).some((s) => Number(s?.gp) >= 1);
-        if (!Array.isArray(matchups) || !matchups.length || !anyPlayed) { pending++; counted++; continue; }
-        const marks = lineupWeekMarks({
-          slots: league.roster_positions ?? [],
-          matchups,
-          ...weekStatReads(stats ?? {}, positionOf),
-          positionOf,
-          ownerOf: (rid) => ownerOf.get(rid) ?? null,
-          heldOut: (rid) => taxiOf.get(rid),
-        });
-        rows.push({ user_id: userId, league_id: league.league_id, chain_id: chainId, season: String(league.season), week, marks, computed_at: new Date().toISOString() });
-      }
+      // A week with no stats (Sleeper failed, or it isn't posted yet) is left for a later call.
+      const read = await readLineupWeeks({
+        league, weeks, rosters, paced, weekStats, positionOf,
+        onWeek: (_week, ok) => { if (!ok) { pending++; counted++; } },
+      });
+      const rows: LineupWeekRow[] = read.weeks.map(({ week, marks }) => (
+        { user_id: userId, league_id: league.league_id, chain_id: chainId, season: String(league.season), week, marks, computed_at: new Date().toISOString() }
+      ));
       for (let i = 0; i < rows.length; i += WRITE_CHUNK) {
         const chunk = rows.slice(i, i + WRITE_CHUNK);
         const { error } = await db.from(LINEUP_WEEKS_TABLE).upsert(chunk, { onConflict: "user_id,league_id,week" });

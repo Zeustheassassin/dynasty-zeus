@@ -701,6 +701,7 @@ export function HubRouter({
     leagueOverviewData={leagueOverviewData}
     leagueOverviewLoaded={leagueOverviewLoaded}
     leagueMgmtData={leagueMgmtData}
+    tradeAttempts={allTradeAttempts}
     paidBook={paidBook}
     paymentsStatus={paymentsStatus}
     payoutRules={payoutRules}

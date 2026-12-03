@@ -20,6 +20,8 @@ export interface SleeperUser {
   display_name: string;
   avatar: string | null;
   metadata?: Record<string, string>;
+  /** On a league's user list: this user is a commissioner of that league. */
+  is_owner?: boolean | null;
 }
 
 export interface SleeperLeague {

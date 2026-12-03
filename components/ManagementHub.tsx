@@ -2,13 +2,15 @@
 // ============================================================
 // Management (site revamp R11, 2026-12-03): the money side of every league.
 // ============================================================
-// Two tabs (League check joins them in R12):
+// Three tabs:
 //
 //   My money       every league: the user's dues by season (tap a season paid), what is owed and why, winnings
 //                  typed by season and the net; a league opens downward to its rules, payout rules, LeagueSafe
 //                  links and bylaws (components/ManagementHub/MyMoney.tsx)
 //   Commissioner   the leagues the user runs: who owes (with the traded pick behind a far season), every
 //                  owner's payments, the season's payouts (components/ManagementHub/CommissionerTab.tsx)
+//   League check   (R12) grade any Sleeper league before joining it, and the same read on the user's own leagues
+//                  when it is time to stay or leave (components/ManagementHub/LeagueCheck.tsx)
 //
 // Payments are rows of league_payments (migration 128) in place of the paid_<year> columns; payout rules and
 // winnings sit beside them (hooks/useManagementState.ts). Until that migration is applied the paid years are
@@ -17,7 +19,8 @@
 // What is owed is worked out, not typed: lib/helpers/money/dues.ts, from the league's switches, Sleeper's
 // traded picks (every league's overview rosters) and the payments.
 //
-// The tab and the league opened on it ride in the address (`?page=management&tab=commissioner&open=<league>`).
+// The tab and the league opened on it ride in the address (`?page=management&tab=commissioner&open=<league>`);
+// on League check the league may be one the user isn't in (the league being checked).
 // ============================================================
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Tabs from "./ui/Tabs";
@@ -25,6 +28,7 @@ import ErrorBanner from "./ErrorBanner";
 import RenewalStatus from "./ManagementHub/RenewalStatus";
 import MyMoney from "./ManagementHub/MyMoney";
 import CommissionerTab from "./ManagementHub/CommissionerTab";
+import LeagueCheck from "./ManagementHub/LeagueCheck";
 import type { MoneyApi } from "./ManagementHub/parts";
 import { getPaymentYears } from "../lib/constants";
 import { useLeagueChainIndex } from "../hooks/useLeagueChain";
@@ -32,7 +36,7 @@ import { chainLeagueIds, isAwaitingRenewal, leavesListWhenLeaving } from "../lib
 import { useConfirm } from "../lib/ConfirmContext";
 import { leagueMoneyViews } from "../lib/helpers/money/view";
 import { DEFAULT_LEAGUE_SETTINGS, type MgmtHubTab, type PaymentsStatus, type UseManagementStateReturn } from "../hooks/useManagementState";
-import type { LeagueCommitmentStatus, LeagueMgmtData, LeagueOverviewEntry, SleeperLeague, SleeperUser } from "../lib/types";
+import type { LeagueCommitmentStatus, LeagueMgmtData, LeagueOverviewEntry, SleeperLeague, SleeperUser, TradeAttempt } from "../lib/types";
 
 interface ManagementHubProps extends Pick<UseManagementStateReturn,
   "paidBook" | "payoutRules" | "seasonMoney" | "leagueBylaws" | "leagueSafeLinks"
@@ -49,7 +53,11 @@ interface ManagementHubProps extends Pick<UseManagementStateReturn,
   leagueOverviewLoaded: boolean;
   leagueMgmtData: LeagueMgmtData;
   paymentsStatus: PaymentsStatus;
+  /** Every offer the user has logged: League check reads how many each league answered. */
+  tradeAttempts?: readonly TradeAttempt[];
 }
+
+const NO_ATTEMPTS: readonly TradeAttempt[] = [];
 
 const LOCKED_NOTE: Record<PaymentsStatus, string> = {
   loading: "Loading your payments…",
@@ -63,6 +71,7 @@ function ManagementHub(props: ManagementHubProps) {
     mgmtHubTab, setMgmtHubTab, openLeagueId, setOpenLeagueId, user, leagues, leagueOverviewData, leagueOverviewLoaded,
     leagueMgmtData, paidBook, paymentsStatus, payoutRules, seasonMoney, leagueBylaws, leagueSafeLinks,
     saveLeagueSettings, setPaid, savePayoutRules, saveWinnings, savePayoutMark, saveLeagueBylaws, saveLeagueSafeLink,
+    tradeAttempts = NO_ATTEMPTS,
   } = props;
   const leagueChain = useLeagueChainIndex();
   const confirm = useConfirm();
@@ -118,6 +127,7 @@ function ManagementHub(props: ManagementHubProps) {
       id: "COMMISSIONER" as const, label: "Commissioner",
       ...(owingInRun > 0 ? { count: owingInRun, countNote: `${owingInRun} league${owingInRun === 1 ? "" : "s"} you run with dues owed` } : {}),
     },
+    { id: "LEAGUE_CHECK" as const, label: "League check" },
   ], [owingInRun]);
 
   return (
@@ -127,8 +137,15 @@ function ManagementHub(props: ManagementHubProps) {
         label="Management"
         className="mb-5 mt-3.5"
         active={mgmtHubTab}
-        // A league stays open across the two tabs only where it is on both (one the user runs).
-        onSelect={(tab) => { setMgmtHubTab(tab); if (openLeagueId && tab === "COMMISSIONER" && !runViews.some((v) => v.leagueId === openLeagueId)) setOpenLeagueId(null); }}
+        // A league stays open across tabs only where the tab has it: Commissioner lists the leagues the user runs,
+        // My money the user's own, League check any league (one being checked isn't the user's).
+        onSelect={(tab) => {
+          setMgmtHubTab(tab);
+          if (!openLeagueId) return;
+          const onTab = tab === "COMMISSIONER" ? runViews.some((v) => v.leagueId === openLeagueId)
+            : tab === "MY_MONEY" ? views.some((v) => v.leagueId === openLeagueId) : true;
+          if (!onTab) setOpenLeagueId(null);
+        }}
         tabs={tabs}
       />
 
@@ -186,6 +203,21 @@ function ManagementHub(props: ManagementHubProps) {
             membersOf={membersOf}
             rostersLoaded={leagueOverviewLoaded}
             onOpenMyMoney={() => setMgmtHubTab("MY_MONEY")}
+          />
+        )}
+
+        {mgmtHubTab === "LEAGUE_CHECK" && (
+          <LeagueCheck
+            leagues={leagues}
+            leagueOverviewData={leagueOverviewData}
+            leagueOverviewLoaded={leagueOverviewLoaded}
+            leagueMgmtData={leagueMgmtData}
+            paidBook={paidBook}
+            myUserId={myUserId}
+            tradeAttempts={tradeAttempts}
+            openLeagueId={openLeagueId}
+            setOpenLeagueId={setOpenLeagueId}
+            setCommitment={setCommitment}
           />
         )}
       </div>

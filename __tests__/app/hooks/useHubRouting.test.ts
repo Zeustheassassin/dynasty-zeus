@@ -296,6 +296,18 @@ describe("useHubRouting — the Management screen", () => {
     expect(result.current.mgmtOpen).toBe("987654321");
   });
 
+  it("restores League check with the league being checked, and writes its address (site revamp R12)", () => {
+    continuingVisit();
+    setUrl("page=management&tab=league-check&open=1100000000000000000");
+    const { result } = renderHook(() => useHubRouting());
+    expect(result.current.mgmtHubTab).toBe("LEAGUE_CHECK");
+    expect(result.current.mgmtOpen).toBe("1100000000000000000");
+    later();
+    act(() => result.current.setMgmtOpen(null));
+    expect(params().get("tab")).toBe("league-check");
+    expect(params().get("open")).toBeNull();
+  });
+
   it("ignores an `open` that isn't a league id, and keeps a league page's `open` apart", () => {
     continuingVisit();
     setUrl("page=management&tab=my-money&open=owners.owner-5");

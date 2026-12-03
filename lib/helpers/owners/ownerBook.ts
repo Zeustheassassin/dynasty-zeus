@@ -103,6 +103,10 @@ export interface OwnerBookInput {
   lineupWeeks?: readonly OwnerLineupWeek[];
   /** A traded pick's market value today (with `values`, turns on the trade results; 0 = unknown). */
   pickValue?: (pick: OwnerTradePick, leagueId: string) => number;
+  /** Where the record of trades and adds begins, when the caller knows it (the League check reads a league's own
+   *  seasons from Sleeper). Default: the first trade on hand, which is right for the account's cached record of
+   *  three dozen leagues and wrong for one quiet league on its own (its one trade would start the clock). */
+  recordFrom?: number;
 }
 
 // ── Output ───────────────────────────────────────────────────
@@ -310,7 +314,7 @@ export function buildOwnerBook(input: OwnerBookInput): OwnerBook {
     tradesBy.get(t.leagueId)!.push(t);
   }
   for (const list of tradesBy.values()) list.sort((a, b) => a.at - b.at);
-  const from0 = dataFrom ?? now;
+  const from0 = input.recordFrom ?? dataFrom ?? now;
 
   /** A window's start once the league's startup draft and the cache's reach are counted. */
   const startOf = (lg: OwnerLeagueInput, from: number) => Math.max(from, lg.startupEnd, from0);
