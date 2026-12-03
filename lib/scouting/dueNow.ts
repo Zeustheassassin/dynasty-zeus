@@ -1,5 +1,5 @@
 // ============================================================
-// Analysis → Grading checks → Due now — client-safe, pure.
+// Scouting → Due now (its own tab since the site revamp's R16; it was Analysis → Grading checks → Due now) — client-safe, pure.
 // ============================================================
 // Stage 2 of the scouting plan (2026-11-26): one list of every re-check that
 // comes due on a date or once the data is there, so none waits on someone
@@ -487,7 +487,7 @@ export function dataItems(inp: DueDataInputs, marks: DueMarks): DueItem[] {
       const done = marked("era_drift", m.key);
       out.push({
         key: "era_drift", cycle: m.key, title: `${m.label}: tagged plays drifted`,
-        detail: "The tagged era sits beyond 2 SE of the in-app one (Era scale check below). Re-center it (RECENTER_TAGGED) with your OK.",
+        detail: "The tagged era sits beyond 2 SE of the in-app one (Analysis → Grading checks → Era scale check). Re-center it (RECENTER_TAGGED) with your OK.",
         when: "when the era check flags it", state: done ? "done" : "due", at: null, mark: "done", done,
       });
     }
@@ -507,7 +507,7 @@ export function dataItems(inp: DueDataInputs, marks: DueMarks): DueItem[] {
   out.push(threshold({
     key: "double_coverage", cycle: "",
     title: "Re-read double coverage",
-    detail: "The WR and TE route models count the tag from the first doubled route; re-read its row in Difficulty tags below once there are enough.",
+    detail: "The WR and TE route models count the tag from the first doubled route; re-read its row in Analysis → Grading checks → Difficulty tags once there are enough.",
     when: `at ${DOUBLE_COVERAGE_ROUTES} doubled routes`,
   }, doubled, DOUBLE_COVERAGE_ROUTES, "doubled routes", marks));
 

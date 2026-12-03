@@ -98,6 +98,11 @@ export function phoneBarFor(phase: SitePhase): SectionId[] {
 export const MGMT_HUB_TABS = ["MY_MONEY", "COMMISSIONER", "LEAGUE_CHECK"] as const;
 export type MgmtHubTab = typeof MGMT_HUB_TABS[number];
 
+/** The Scouting screen's tabs (site revamp R16: in the address, `?page=scouting&tab=chart-next`). Due now has its
+ *  own tab beside Chart Next, and Recruit Statistics is a view inside Recruits. */
+export const SCOUTING_TABS = ["prospects", "big_board", "chart_next", "due_now", "analysis", "compare", "recruits", "pff_links", "sleeper_links", "unwatched"] as const;
+export type ScoutingTab = typeof SCOUTING_TABS[number];
+
 // ── The address bar ──────────────────────────────────────────────
 
 const PAGE_SLUGS: Record<MainTab, string> = {
@@ -234,6 +239,16 @@ export function rememberedTab<T extends string>(hub: MainTab, allowed: readonly 
 
 export function rememberTab(hub: MainTab, tab: string): void {
   session()?.setItem(TAB_KEY_PREFIX + hub, tab);
+}
+
+/** A tab inside a screen (Scouting's position, the Projections Hub's tab: site revamp R16), remembered for the
+ *  visit like a screen's own tab and forgotten with it when a new visit starts. `key` names the row. */
+export function rememberedSubTab<T extends string>(key: string, allowed: readonly T[]): T | null {
+  return tabFromSlug(session()?.getItem(`${TAB_KEY_PREFIX}sub:${key}`) ?? null, allowed);
+}
+
+export function rememberSubTab(key: string, tab: string): void {
+  session()?.setItem(`${TAB_KEY_PREFIX}sub:${key}`, tab);
 }
 
 /** The visit counter's "already counted in this visit" marks (app/hooks/useScreenVisits.ts). */

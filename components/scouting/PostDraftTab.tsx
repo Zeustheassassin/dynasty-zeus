@@ -14,6 +14,8 @@
 // user's call).
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { buttonClass } from "../ui/Button";
+import ClassPicker from "./shared/ClassPicker";
 import { UNDRAFTED_ROUND, draftRoundLabel, nflDraftSlotLabel } from "../../lib/draftRound";
 import { logger } from "../../lib/logger";
 import {
@@ -348,19 +350,14 @@ export default function PostDraftTab({
       </p>
 
       <div className="flex flex-wrap items-center justify-center gap-2">
-        <span className="text-slate-400">Class:</span>
-        {years.map((y) => (
-          <button key={y} onClick={() => { setYear(y); setStatus(null); setError(null); }} aria-pressed={y === shown}
-            className={`px-3 py-1 rounded text-xs font-medium transition ${y === shown ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}
-          >{y}</button>
-        ))}
+        <ClassPicker requireOne years={years} value={shown} onChange={(y) => { setYear(y); setStatus(null); setError(null); }} />
         <button onClick={() => { void load(); }} disabled={busy || shown > thisYear}
-          className="px-3 py-1 rounded text-xs font-medium bg-teal-700 text-white hover:bg-teal-600 disabled:opacity-40 disabled:cursor-not-allowed">
+          className={buttonClass("primary", "sm")}>
           {busy ? "Working…" : `Load ${shown} draft results`}
         </button>
         <button onClick={() => { void loadRooms(); }} disabled={busy || shown > thisYear}
           title="Every team's QB / RB / WR / TE room on PFF's depth chart today, with last season's grades and pass rates (about 35 PFF reads)"
-          className="px-3 py-1 rounded text-xs font-medium bg-indigo-700 text-white hover:bg-indigo-600 disabled:opacity-40 disabled:cursor-not-allowed">
+          className={buttonClass("secondary", "sm")}>
           Load NFL rooms (PFF)
         </button>
       </div>
@@ -380,7 +377,7 @@ export default function PostDraftTab({
           <div className="flex items-center justify-between mb-2">
             <h3 id="pd-changes" className="font-semibold text-slate-200">Changes from the draft ({changes.length})</h3>
             <button onClick={() => { void apply(changes.map((c) => c.update), "Draft results"); }} disabled={busy || !onApplyDraftResults}
-              className="px-3 py-1 rounded text-xs font-medium bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40">Apply all</button>
+              className={buttonClass("primary", "sm")}>Apply all</button>
           </div>
           <ul className="space-y-0.5 text-xs">
             {changes.map(({ p, update }) => (
@@ -448,7 +445,7 @@ export default function PostDraftTab({
                             <td className="px-2 py-1 whitespace-nowrap text-right space-x-1">
                               <button onClick={() => { void samePlayer(pr); }} disabled={busy || !onApplyDraftResults}
                                 aria-label={`${pr.board.name} is ${pr.draft.name}: save ${slotText(pr.draft)}`}
-                                className="px-2 py-0.5 rounded text-xs font-medium bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40">Same player</button>
+                                className={buttonClass("secondary", "sm")}>Same player</button>
                               <button onClick={() => setNotHim((prev) => new Set(prev).add(pr.key))}
                                 aria-label={`${pr.board.name} isn't ${pr.draft.name}`}
                                 className="px-2 py-0.5 rounded text-xs font-medium bg-slate-700 text-slate-200 hover:bg-slate-600">Not him</button>
@@ -546,7 +543,7 @@ export default function PostDraftTab({
             </h3>
             <div className="flex gap-2">
               <button onClick={() => { void saveRooms(roomRows.fresh, "Rooms"); }} disabled={busy || !onSaveLandingInputs || roomRows.fresh.length === 0}
-                className="px-3 py-1 rounded text-xs font-medium bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40">Save rooms ({roomRows.fresh.length})</button>
+                className={buttonClass("primary", "sm")}>Save rooms ({roomRows.fresh.length})</button>
               {roomRows.replace.length > 0 && (
                 <button onClick={() => { void saveRooms(roomRows.replace, "Rooms replaced"); }} disabled={busy || !onSaveLandingInputs}
                   title="Replace the rooms already saved for these players with today's"

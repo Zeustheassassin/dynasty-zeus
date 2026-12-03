@@ -26,6 +26,12 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: Size;
 }
 
+/** The classes a Button of this variant and size has: for a plain <button> (or a link) that should look like one
+ *  without being rebuilt as one (site revamp R16's sweep of hand-styled buttons). */
+export function buttonClass(variant: Variant = "secondary", size: Size = "md"): string {
+  return `inline-flex items-center justify-center gap-1.5 font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold focus-visible:ring-offset-2 focus-visible:ring-offset-ground disabled:pointer-events-none disabled:opacity-50 ${VARIANT[variant]} ${SIZE[size]}`;
+}
+
 /** Shared button primitive (restyled to R0 in site revamp R2) — variants/sizes cover the app's existing button
  *  shapes (pill actions, plain text links) so call sites stop hand-rolling
  *  Tailwind classes per instance. Focus ring is built in since most
@@ -40,7 +46,7 @@ export default function Button({
   return (
     <button
       type={type}
-      className={`inline-flex items-center justify-center gap-1.5 font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold focus-visible:ring-offset-2 focus-visible:ring-offset-ground disabled:pointer-events-none disabled:opacity-50 ${VARIANT[variant]} ${SIZE[size]} ${className}`}
+      className={`${buttonClass(variant, size)} ${className}`}
       {...rest}
     />
   );

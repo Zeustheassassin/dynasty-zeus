@@ -1,6 +1,9 @@
 "use client";
 import { useMemo } from "react";
 import StatsTableShell, { StatRow, ColDef, MinFilterDef } from "./StatsTableShell";
+
+/** The column groups the table's Core view shows (site revamp R16); Expanded shows every column. */
+const TE_CORE_GROUPS = ["Identity", "Role Fit", "Advanced", "Blocking", "PFF Grades"] as const;
 import { computeTERouteAboveExpected, computeTEBlockAboveExpected } from "../../../lib/scouting/aboveExpected";
 import { computeTERoleFits } from "../../../lib/scouting/roleFitTE";
 import type { Prospect, ScoutingGame, TEPlay, TEPositioning, TELocation, TECoverage } from "../../../lib/types";
@@ -289,6 +292,8 @@ export default function TEStatsTable({ prospects, games, tePlays, loading, draft
 
   return (
     <StatsTableShell
+      tableId="scouting-te"
+      coreGroups={TE_CORE_GROUPS}
       cols={TE_STAT_COLS}
       rows={rows}
       minFilters={TE_MIN_FILTERS}

@@ -4,6 +4,7 @@
 // left for the user to fill by hand. State lives in usePffBioFill.
 
 import type { BioChange, BioField } from "../../../lib/scouting/pffBio";
+import { buttonClass } from "../../ui/Button";
 import { STATUS_CLASSES } from "../../../lib/uiTheme";
 import type { BioFillPhase, BioFillSummary, UsePffBioFillReturn } from "./usePffBioFill";
 
@@ -136,7 +137,7 @@ export default function PffBioFillPanel({ fill }: { fill: UsePffBioFillReturn })
               <button
                 onClick={fill.apply}
                 disabled={selected.size === 0}
-                className="rounded bg-sky-700 px-3 py-1 font-semibold text-white hover:bg-sky-600 disabled:opacity-50"
+                className={buttonClass("primary", "sm")}
               >
                 Save {selected.size} change{selected.size === 1 ? "" : "s"}
               </button>

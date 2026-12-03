@@ -35,9 +35,14 @@ import Tabs from "./ui/Tabs";
 // Site revamp R10 (2026-12-03): a tab of Players (components/DataHub.tsx),
 // otherwise unchanged; the scoring picker follows the league picked in the
 // sidebar (a pick here holds until the sidebar's league changes).
+// R16: the new look (the header and the pickers), and the tab is remembered
+// for the visit. What each tab does is unchanged (the user, P: "don't want to
+// retire anything here").
 // ============================================================
 import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
+import Button from "./ui/Button";
+import { useVisitTab } from "../lib/hooks/useVisitTab";
 import { DEFAULT_SCORING } from "../lib/helpers/scoring";
 import type { SleeperLeague, SleeperPlayer } from "../lib/types";
 import type { DashboardLeagueEntry } from "./Dashboard/TeamSummaryGrid";
@@ -59,7 +64,7 @@ import { useNextSeason, useRestOfSeason } from "../hooks/useOutlook";
 // The rules popout reads every shipped model file (~70 KB): loaded only when opened.
 const ModelRulesDialog = dynamic(() => import("./projectionsHub/ModelRulesDialog"), { ssr: false });
 // Stage 14's tabs, each loaded when first opened (the season simulation, the next-season model's age curves, the CSV parser).
-const tabSkeleton = () => <div className="h-64 rounded-2xl bg-slate-800/30 animate-pulse" />;
+const tabSkeleton = () => <div className="h-64 animate-pulse rounded-[14px] bg-card" />;
 const RestOfSeasonPanel = dynamic(() => import("./projectionsHub/RestOfSeasonPanel"), { ssr: false, loading: tabSkeleton });
 const NextSeasonPanel = dynamic(() => import("./projectionsHub/NextSeasonPanel"), { ssr: false, loading: tabSkeleton });
 const ReceptionPerceptionPanel = dynamic(() => import("./projectionsHub/ReceptionPerceptionPanel"), { ssr: false, loading: tabSkeleton });
@@ -68,8 +73,11 @@ type HubTab = "PLAYERS" | "ROS" | "NEXT" | "ACCURACY" | "CALLERS" | "RP";
 const TABS: readonly (readonly [HubTab, string])[] = [
   ["PLAYERS", "Players"], ["ROS", "Rest of season"], ["NEXT", "Next season"], ["ACCURACY", "Accuracy"], ["CALLERS", "Play-callers"], ["RP", "Reception Perception"],
 ];
+const TAB_IDS: readonly HubTab[] = TABS.map(([id]) => id);
 /** Tabs that read the week picked at the top. */
 const WEEK_TABS: readonly HubTab[] = ["PLAYERS", "ACCURACY", "CALLERS"];
+/** The week and scoring pickers: the site's field style. */
+const PICKER = "h-11 rounded-[9px] border border-line-strong bg-ground px-2.5 text-[13px] text-ink focus:border-ink-3 focus:outline-none sm:h-8";
 
 interface ProjectionsHubProps {
   leagues: SleeperLeague[];
@@ -95,9 +103,10 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
   const shadowCalls = useShadowCalls(season, week);
   const shadows = useMemo(() => ({ calls: shadowCalls.calls, missing: shadowCalls.missing, cornersFor: shadowCalls.cornersFor, save: shadowCalls.save, clear: shadowCalls.clear }),
     [shadowCalls.calls, shadowCalls.missing, shadowCalls.cornersFor, shadowCalls.save, shadowCalls.clear]);
-  const [tab, setTab] = useState<HubTab>("PLAYERS");
-  // Read the first time its tab opens, then kept.
-  const [opened, setOpened] = useState<ReadonlySet<HubTab>>(new Set());
+  // Remembered for the visit (site revamp R16).
+  const [tab, setTab] = useVisitTab<HubTab>({ row: "projections" }, TAB_IDS, "PLAYERS");
+  // Read the first time its tab opens, then kept (a tab remembered from earlier in the visit is open from the start).
+  const [opened, setOpened] = useState<ReadonlySet<HubTab>>(() => new Set([tab]));
   const restOfSeason = useRestOfSeason(season, opened.has("ROS"));
   const nextSeason = useNextSeason(season, opened.has("NEXT"));
   // The scoring follows the sidebar's league; a pick here is kept until that league changes.
@@ -107,8 +116,9 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
   const setScoringId = (id: string) => setScoringPick({ under: followed, id });
   const [showOut, setShowOut] = useState(false);
   const [pageFor, setPageFor] = useState<string | null>(pageRequest?.id ?? null);
-  // A request that arrives while the hub is open (search, say) opens that page too.
-  const [takenRequest, setTakenRequest] = useState(pageRequest);
+  // A request that arrives while the hub is open (search, say) opens that page too. One there when the hub opens is
+  // taken here too unless the tab is already Players (a tab remembered from earlier in the visit gives way to it).
+  const [takenRequest, setTakenRequest] = useState(tab === "PLAYERS" ? pageRequest : null);
   if (pageRequest && pageRequest !== takenRequest) {
     setTakenRequest(pageRequest);
     setTab("PLAYERS");
@@ -116,7 +126,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
   }
   useEffect(() => { if (pageRequest) onPageRequestTaken?.(); }, [pageRequest, onPageRequestTaken]);
   // Every name in the hub opens the player's page (the old profile panel retired in the site revamp's R3).
-  const openPage = useCallback((id: string) => { setTab("PLAYERS"); setPageFor(id); }, []);
+  const openPage = useCallback((id: string) => { setTab("PLAYERS"); setPageFor(id); }, [setTab]);
   const [rulesOpen, setRulesOpen] = useState(false);
   const playerCalls = useProjectionCalls(season, week);
 
@@ -162,14 +172,12 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
 
   return (
     <div className="space-y-4">
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-3">
+      <div className="rounded-[14px] border border-line bg-card px-4 py-3.5">
         <div className="flex items-center gap-3">
-          <h2 className="text-lg font-semibold text-white">Projections Hub</h2>
-          <button onClick={() => setRulesOpen(true)} className="ml-auto rounded border border-slate-700 px-2 py-0.5 text-xs text-slate-300 hover:border-slate-500 hover:text-white">
-            Model rules
-          </button>
+          <h2 className="text-[16px] font-semibold text-ink">Projections</h2>
+          <Button variant="secondary" size="sm" className="ml-auto" onClick={() => setRulesOpen(true)}>Model rules</Button>
         </div>
-        <p className="text-xs text-slate-400 mt-0.5">
+        <p className="mt-1 text-[13px] text-ink-3">
           The model&apos;s projection for every QB, RB, WR and TE next to the app&apos;s consensus and, after the games, the real points.
           The Lineup Coach, Gameday and the Simulator use the {lineupProjections?.active === "model" ? "model with your calls" : "consensus"}, picked below.
         </p>
@@ -177,13 +185,13 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
       </div>
 
       {indexError && (
-        <div className="rounded-xl border border-red-900/60 bg-red-950/30 px-3 py-2 text-sm text-red-300 flex items-center gap-3">
+        <div className="flex items-center gap-3 rounded-[14px] border border-bad/50 bg-card px-4 py-2.5 text-[13px] text-ink-2" role="alert">
           Couldn&apos;t read the projections: {indexError}
-          <button onClick={reload} className="text-xs underline">Try again</button>
+          <Button variant="secondary" size="sm" onClick={reload}>Try again</Button>
         </div>
       )}
       {index?.migrationMissing && (
-        <div className="rounded-xl border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-sm text-amber-300">
+        <div className="rounded-[14px] border border-gold/50 bg-card px-4 py-2.5 text-[13px] text-ink-2">
           Migration 113 isn&apos;t applied yet, so the model has saved nothing. Run supabase/migrations/113_projection_model.sql in the Supabase SQL editor; the cron starts saving within the hour.
         </div>
       )}
@@ -196,14 +204,12 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
       />
       <div className="flex flex-wrap items-center gap-2">
         {WEEK_TABS.includes(tab) && (
-          <select value={week ?? ""} onChange={(e) => setWeek(Number(e.target.value))} aria-label="Week"
-            className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg px-2 py-1 focus:outline-none focus:border-blue-500">
+          <select value={week ?? ""} onChange={(e) => setWeek(Number(e.target.value))} aria-label="Week" className={PICKER}>
             {weeks.map((w) => <option key={w} value={w}>Week {w}{weekNote(w) ? ` · ${weekNote(w)}` : ""}</option>)}
           </select>
         )}
         {tab !== "RP" && tab !== "CALLERS" && (
-          <select value={scoringId} onChange={(e) => setScoringId(e.target.value)} aria-label="Scoring"
-            className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg px-2 py-1 focus:outline-none focus:border-blue-500 max-w-[16rem]">
+          <select value={scoringId} onChange={(e) => setScoringId(e.target.value)} aria-label="Scoring" className={`${PICKER} max-w-[16rem]`}>
             <option value="default">PPR, TE +0.5 (default)</option>
             {leagues.map((l) => <option key={l.league_id} value={l.league_id}>{l.name}</option>)}
           </select>
@@ -240,7 +246,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
             </div>
           )}
           {weekError && <p className="text-sm text-red-400">Couldn&apos;t read week {week}: {weekError}</p>}
-          {loadingWeek && !weekData && <div className="h-64 rounded-2xl bg-slate-800/30 animate-pulse" />}
+          {loadingWeek && !weekData && <div className="h-64 animate-pulse rounded-[14px] bg-card" />}
           {weekData && (
             <div className={loadingWeek ? "opacity-60 transition-opacity" : ""}>
               <PlayersTable data={weekData} scoring={scoring} myPlayers={myPlayers} onOpenPlayer={openPage} loadReasons={loadReasons} shadows={shadows}
@@ -249,8 +255,8 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
           )}
           {weekData?.mode === "ahead" && run && <GameContextList run={run} />}
           {weekData?.mode === "ahead" && ruledOut.length > 0 && (
-            <div className="rounded-xl border border-slate-800 bg-slate-900/40">
-              <button onClick={() => setShowOut((v) => !v)} aria-expanded={showOut} className="w-full text-left px-3 py-2 text-xs text-slate-300">
+            <div className="rounded-[14px] border border-line bg-card">
+              <button onClick={() => setShowOut((v) => !v)} aria-expanded={showOut} className="w-full px-4 py-2.5 text-left text-[13px] text-ink-2 hover:text-white">
                 {showOut ? "▾" : "▸"} Not projected to play ({ruledOut.length})
               </button>
               {showOut && (

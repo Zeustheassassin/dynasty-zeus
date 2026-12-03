@@ -1,6 +1,9 @@
 "use client";
 import { useMemo } from "react";
 import StatsTableShell, { StatRow, ColDef, MinFilterDef } from "./StatsTableShell";
+
+/** The column groups the table's Core view shows (site revamp R16); Expanded shows every column. */
+const QB_CORE_GROUPS = ["Identity", "Role Fit", "AAE", "Accuracy", "Outcomes", "Pressure", "PFF Grades"] as const;
 import { computeQBAboveExpected, computeQBThrowSliceAAE } from "../../../lib/scouting/aboveExpected";
 import { computeQBRoleFits } from "../../../lib/scouting/roleFitQB";
 import type { Prospect, ScoutingGame, QBPlay, QBDepthZone, QBPressureHandling } from "../../../lib/types";
@@ -372,6 +375,8 @@ export default function QBStatsTable({ prospects, games, qbPlays, loading, draft
 
   return (
     <StatsTableShell
+      tableId="scouting-qb"
+      coreGroups={QB_CORE_GROUPS}
       cols={QB_STAT_COLS}
       rows={rows}
       minFilters={QB_MIN_FILTERS}

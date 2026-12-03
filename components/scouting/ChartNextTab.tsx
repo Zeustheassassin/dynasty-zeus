@@ -8,6 +8,7 @@
 // hand opens the newest unwatched game on Chart Game.
 
 import { useEffect, useMemo, useState } from "react";
+import ClassPicker from "./shared/ClassPicker";
 import type { Prospect, ProspectWithStats, ScoutingGame } from "../../lib/types";
 import type { PffTotals } from "../../lib/pff/totals";
 import type { SamplePlays } from "../../lib/scouting/aggregateMerge";
@@ -65,7 +66,7 @@ interface Props {
 }
 
 const chip = (on: boolean) =>
-  `px-3 py-1 rounded text-xs font-medium transition ${on ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`;
+  `px-3 py-1 rounded text-xs font-medium transition ${on ? "bg-selected text-white" : "text-ink-3 hover:bg-raised hover:text-white"}`;
 
 const fmt = (n: number) => Math.round(n).toLocaleString();
 const weeksText = (w: number | null) => (w == null ? "—" : w === 0 ? "done" : `~${w < 10 ? w.toFixed(1) : Math.round(w)} wk`);
@@ -122,12 +123,7 @@ export default function ChartNextTab({
       <GoalHeader year={year} full={board.goals.full} half={board.goals.half} pace={pace} perWeek={perWeek} />
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm text-slate-400">Class:</span>
-          {years.map((y) => (
-            <button key={y} onClick={() => setDraftYearFilter(y)} aria-pressed={year === y} className={chip(year === y)}>{y}</button>
-          ))}
-        </div>
+        <ClassPicker requireOne years={years} value={year} onChange={setDraftYearFilter} />
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-slate-400">Pos:</span>
           <button onClick={() => setPosition(null)} aria-pressed={position == null} className={chip(position == null)}>All</button>
@@ -152,7 +148,7 @@ export default function ChartNextTab({
 
       {catapultMade && confPick == null && (
         <p className="text-xs text-slate-500">
-          Every conference shows: the Catapult call for {year} is made (Analysis → Grading checks → Due now).
+          Every conference shows: the Catapult call for {year} is made (Due now).
         </p>
       )}
 
@@ -390,7 +386,7 @@ function TapeInHand({ r, known, onOpenGame }: { r: ChartNextRow; known: boolean;
       className="group inline-flex items-baseline gap-1.5 rounded border border-amber-800/60 bg-amber-950/20 px-1.5 py-0.5 text-amber-200 transition hover:border-amber-500 hover:text-white"
     >
       {n} {n === 1 ? "game" : "games"}
-      <span className="rounded bg-blue-600/80 px-1 text-[12px] font-semibold text-white group-hover:bg-blue-500">Chart →</span>
+      <span className="rounded bg-gold px-1.5 text-[12px] font-semibold text-ground group-hover:bg-amber-300">Chart →</span>
     </button>
   );
 }

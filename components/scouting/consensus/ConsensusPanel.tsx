@@ -6,6 +6,7 @@
 // show "not on consensus". Rules in lib/scouting/consensusBoard.ts.
 
 import { useMemo, useState } from "react";
+import { buttonClass } from "../../ui/Button";
 import type { ProspectWithStats } from "../../../lib/types";
 import { projectedPickWindow, type DynastyBreakdown, type DynastyWeights } from "../../../lib/scouting/dynastyScore";
 import {
@@ -16,7 +17,7 @@ import { scoutingClassYear } from "../../../lib/scouting/chartNext";
 import { STATUS_CLASSES } from "../../../lib/uiTheme";
 
 const btn = "rounded border border-slate-700 px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
-const go = "rounded bg-sky-700 px-3 py-1 text-xs font-semibold text-white hover:bg-sky-600 disabled:opacity-50";
+const go = buttonClass("primary", "sm");
 const signed = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
 
 /** A file's text (FileReader where Blob.text is missing). */

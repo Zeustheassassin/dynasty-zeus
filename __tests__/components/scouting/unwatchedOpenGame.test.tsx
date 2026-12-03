@@ -94,7 +94,8 @@ function seed() {
   }));
 }
 
-afterEach(() => { cleanup(); for (const k of Object.keys(TABLES)) delete TABLES[k]; });
+// The hub's tabs are remembered for the visit (site revamp R16): each test starts a fresh visit.
+afterEach(() => { cleanup(); for (const k of Object.keys(TABLES)) delete TABLES[k]; window.sessionStorage.clear(); });
 
 async function openUnwatched() {
   seed();

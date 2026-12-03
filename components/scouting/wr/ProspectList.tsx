@@ -1,6 +1,9 @@
 "use client";
 import { useConfirm } from "../../../lib/ConfirmContext";
+import { buttonClass } from "../../ui/Button";
 import { useState, useMemo } from "react";
+import Button from "../../ui/Button";
+import ClassPicker from "../shared/ClassPicker";
 import { supabase } from "../../../lib/supabaseclient";
 import type { Prospect, ProspectWithStats, ChartingDecision } from "../../../lib/types";
 import { useRecruitIndex } from "../../../hooks/useRecruitIndex";
@@ -166,32 +169,8 @@ export default function ProspectList({
     <div>
       {/* Draft year + add controls */}
       <div className="flex flex-wrap items-center gap-2 mb-4">
-        <span className="text-sm text-slate-400">Class:</span>
-        <button
-          onClick={() => setDraftYearFilter(null)}
-          className={`px-3 py-1 rounded text-xs font-medium transition ${
-            !draftYearFilter ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-          }`}
-        >
-          All
-        </button>
-        {years.map((y) => (
-          <button
-            key={y}
-            onClick={() => setDraftYearFilter(y)}
-            className={`px-3 py-1 rounded text-xs font-medium transition ${
-              draftYearFilter === y ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-            }`}
-          >
-            {y}
-          </button>
-        ))}
-        <button
-          onClick={() => setShowAdd((s) => !s)}
-          className="ml-auto px-4 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-sm rounded font-medium transition"
-        >
-          + Add Prospect
-        </button>
+        <ClassPicker years={years} value={draftYearFilter} onChange={setDraftYearFilter} />
+        <Button variant="primary" className="ml-auto" onClick={() => setShowAdd((s) => !s)}>+ Add Prospect</Button>
       </div>
 
       {/* Sort controls */}
@@ -257,7 +236,7 @@ export default function ProspectList({
             <button
               onClick={handleAdd}
               disabled={saving || !form.name.trim()}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm rounded font-medium transition"
+              className={buttonClass("primary")}
             >
               {saving ? "Saving…" : "Add Prospect"}
             </button>

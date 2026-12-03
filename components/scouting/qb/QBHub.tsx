@@ -1,6 +1,10 @@
 "use client";
 import { useConfirm } from "../../../lib/ConfirmContext";
+import { buttonClass } from "../../ui/Button";
 import { useState, useMemo, useEffect, startTransition } from "react";
+import Button from "../../ui/Button";
+import Tabs from "../../ui/Tabs";
+import ClassPicker from "../shared/ClassPicker";
 import dynamic from "next/dynamic";
 import type { OverviewData } from "../overview/ProspectOverview";
 import { supabase } from "../../../lib/supabaseclient";
@@ -183,51 +187,22 @@ export default function QBHub({
 
   return (
     <div>
-      {/* Inner tab bar */}
-      <div className="flex gap-1 mb-5 border-b border-slate-800">
-        {(["list", "roster"] as HubView[]).map((v) => (
-          <button
-            key={v}
-            onClick={() => { if (v === "list" && hubView === "roster") onDataChanged(); setHubView(v); }}
-            className={`px-4 py-2 text-sm font-medium border-b-2 transition whitespace-nowrap ${
-              hubView === v ? "border-blue-500 text-blue-400" : "border-transparent text-slate-400 hover:text-white"
-            }`}
-          >
-            {v === "list" ? "Prospects" : "Prospect Data"}
-          </button>
-        ))}
-      </div>
+      {/* Inner tab bar: the one tab style (site revamp R16) */}
+      <Tabs
+        small
+        label="Prospects or their data"
+        className="mb-5"
+        active={hubView}
+        onSelect={(v) => { if (v === "list" && hubView === "roster") onDataChanged(); setHubView(v); }}
+        tabs={[{ id: "list" as HubView, label: "Prospects" }, { id: "roster" as HubView, label: "Prospect Data" }]}
+      />
 
       {hubView === "list" && (
         <div>
           {/* Class filter + add button (matches WR/RB/TE layout) */}
           <div className="flex flex-wrap items-center gap-2 mb-4">
-            <span className="text-sm text-slate-400">Class:</span>
-            <button
-              onClick={() => setDraftYearFilter(null)}
-              className={`px-3 py-1 rounded text-xs font-medium transition ${
-                !draftYearFilter ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-              }`}
-            >
-              All
-            </button>
-            {draftYears.map((y) => (
-              <button
-                key={y}
-                onClick={() => setDraftYearFilter(y)}
-                className={`px-3 py-1 rounded text-xs font-medium transition ${
-                  draftYearFilter === y ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-                }`}
-              >
-                {y}
-              </button>
-            ))}
-            <button
-              onClick={() => setShowAdd((s) => !s)}
-              className="ml-auto px-4 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-sm rounded font-medium transition"
-            >
-              + Add Prospect
-            </button>
+            <ClassPicker years={draftYears} value={draftYearFilter} onChange={setDraftYearFilter} />
+            <Button variant="primary" className="ml-auto" onClick={() => setShowAdd((s) => !s)}>+ Add Prospect</Button>
           </div>
 
           {/* Sort controls */}
@@ -274,7 +249,7 @@ export default function QBHub({
               {addError && <p className="text-red-400 text-xs mb-2">{addError}</p>}
               <div className="flex gap-2">
                 <button onClick={addProspect}
-                  className="px-4 py-1.5 bg-blue-700 hover:bg-blue-600 text-white text-sm rounded transition font-medium">
+                  className={buttonClass("primary")}>
                   Add
                 </button>
                 <button onClick={() => setShowAdd(false)}

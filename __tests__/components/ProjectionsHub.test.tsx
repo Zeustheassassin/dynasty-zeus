@@ -87,7 +87,8 @@ beforeEach(() => {
     nfl_player_ids: [{ gsis_id: "g8", sleeper_id: "8" }],
   };
 });
-afterEach(cleanup);
+// The hub's tab is remembered for the visit (site revamp R16): each test starts a fresh visit.
+afterEach(() => { cleanup(); window.sessionStorage.clear(); });
 
 const LEAGUES = [{ league_id: "L1", name: "Dynasty One", scoring_settings: { rec: 0.5, rec_yd: 0.1, bonus_rec_te: 0 } }] as unknown as SleeperLeague[];
 const PLAYERS = {
@@ -165,9 +166,18 @@ describe("ProjectionsHub", () => {
   it("opens the model rules", async () => {
     renderHub();
     fireEvent.click(await screen.findByRole("button", { name: "Model rules" }));
-    expect(await screen.findByRole("dialog", { name: "Projection model rules" })).toBeTruthy();
+    // The dialog is loaded when first opened (~70 KB of model files): more than the default second on a busy machine.
+    expect(await screen.findByRole("dialog", { name: "Projection model rules" }, { timeout: 5000 })).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: /Team layer/ }));
     expect(screen.getByText("Coefficients, + Vegas (per standard deviation of the input)")).toBeTruthy();
+  });
+
+  it("keeps its tab for the visit (site revamp R16)", async () => {
+    renderHub();
+    fireEvent.click(await screen.findByRole("tab", { name: "Play-callers" }));
+    cleanup();
+    renderHub();
+    expect(screen.getByRole("tab", { name: "Play-callers" }).getAttribute("aria-selected")).toBe("true");
   });
 
   it("says so before migration 113 is applied", async () => {

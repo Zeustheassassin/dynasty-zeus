@@ -37,6 +37,7 @@ import type { LiveDraftOrderView } from "../../hooks/useLiveDraftLeagueOrder";
 import type { DraftPredictionView } from "../../lib/helpers/draftPrediction";
 import type { DraftBoardProspect } from "../../lib/helpers/draftBoard";
 import type { MgmtHubTab, PaymentsStatus, UseManagementStateReturn } from "../../hooks/useManagementState";
+import type { ScoutingTab } from "../../lib/siteNav";
 import type { PaidBook } from "../../lib/helpers/money/dues";
 import type { SimOdds } from "../../lib/helpers/direction/appDirections";
 import type { StandingRow, AnnotatedTransaction } from "../../components/LeagueHub/leagueHubTypes";
@@ -263,6 +264,10 @@ interface HubRouterProps {
   playerStats: Record<string, { avgTargets: number; avgCarries: number; snapPct: number; gamesPlayed: number; recentTargets?: number; recentCarries?: number; recentSnapPct?: number; targetTrend?: number; carryTrend?: number; snapTrend?: number }> | null;
   fcTrendData: FcTrendEntry[];
 
+  // Scouting (site revamp R16: its tab rides in the address)
+  scoutingTab: ScoutingTab;
+  setScoutingTab: (tab: ScoutingTab) => void;
+
   // Management Hub
   mgmtHubTab: MgmtHubTab;
   setMgmtHubTab: (tab: MgmtHubTab) => void;
@@ -346,7 +351,7 @@ export function HubRouter({
   markTradeAttempted, updateAttemptStatus, deleteAttempt, loadTradeAttempts,
   onRefreshDirection, leagueUpdating,
   playerStats, fcTrendData,
-  mgmtHubTab, setMgmtHubTab, mgmtOpen, setMgmtOpen, openManagement, leagueMgmtData,
+  mgmtHubTab, setMgmtHubTab, mgmtOpen, setMgmtOpen, openManagement, leagueMgmtData, scoutingTab, setScoutingTab,
   paidBook, paymentsStatus, payoutRules, seasonMoney, saveLeagueSettings, setPaid, savePayoutRules, saveWinnings, savePayoutMark,
   moneyTodoItems,
   leagueBylaws, saveLeagueBylaws,
@@ -722,7 +727,7 @@ export function HubRouter({
 {/* ── SCOUTING HUB TAB ──────────────────────────────────────────── */}
 {mainTab === "SCOUTING_HUB" && (
   <ErrorBoundary label="Scouting Hub">
-    <ScoutingHub />
+    <ScoutingHub tab={scoutingTab} onTabChange={setScoutingTab} />
   </ErrorBoundary>
 )}
 

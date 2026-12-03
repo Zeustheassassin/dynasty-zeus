@@ -1,6 +1,9 @@
 "use client";
 import { useMemo } from "react";
 import StatsTableShell, { StatRow, ColDef, MinFilterDef } from "./StatsTableShell";
+
+/** The column groups the table's Core view shows (site revamp R16); Expanded shows every column. */
+const WR_CORE_GROUPS = ["Identity", "Role Fit", "Advanced", "By Coverage", "PFF Grades"] as const;
 import type { LinedUp, Prospect, ProspectWithStats } from "../../../lib/types";
 import { roleFitCols, roleFitRow } from "./roleFitCols";
 import { pffCols, pffRow } from "./pffCols";
@@ -246,6 +249,8 @@ export default function WRStatsTable({ prospectsWithStats, loading, draftYearFil
 
   return (
     <StatsTableShell
+      tableId="scouting-wr"
+      coreGroups={WR_CORE_GROUPS}
       cols={WR_STAT_COLS}
       rows={rows}
       minFilters={WR_MIN_FILTERS}

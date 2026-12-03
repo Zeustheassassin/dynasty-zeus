@@ -7,6 +7,7 @@
 // ============================================================
 
 import { useMemo, useState } from "react";
+import ClassPicker from "../shared/ClassPicker";
 import type { Prospect } from "../../../lib/types";
 import {
   buildReportCard, reportCardClasses, REPORT_YEARS, FINISH_MIN_GAMES, PAIR_MIN_GAP, CALL_MIN_GAP, MIN_POSITION_N,
@@ -149,13 +150,7 @@ export default function ReportCardTab({ prospects, onSelectProspect }: Props) {
   return (
     <div className="space-y-5 text-xs">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="text-slate-500">Class:</span>
-        {classes.map((y) => (
-          <button key={y} type="button" onClick={() => setPicked(y)}
-            className={`px-3 py-1 rounded-full border transition ${classYear === y ? "bg-blue-600 border-blue-500 text-white" : "border-slate-600 text-slate-400 hover:text-white"}`}>
-            {y}
-          </button>
-        ))}
+        {classYear != null && <ClassPicker requireOne years={classes} value={classYear} onChange={setPicked} />}
         <label className="ml-2 flex items-center gap-1.5 text-slate-400">
           <input type="checkbox" checked={draftedOnly} onChange={(e) => setDraftedOnly(e.target.checked)} />
           Drafted players only

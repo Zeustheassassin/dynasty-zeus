@@ -10,6 +10,7 @@
 // (migration 115).
 // ============================================================
 import { useState } from "react";
+import { buttonClass } from "../ui/Button";
 import type { CallerRole } from "../../lib/projections/playCallers";
 import { usePlayCallers, type CallerEdit, type TeamCallers } from "../../hooks/usePlayCallers";
 
@@ -38,7 +39,7 @@ function EditRow({ initial, onSave, onCancel, busy }: { initial: CallerEdit; onS
       </select>
       <input value={e.mentor ?? ""} placeholder="Worked under (optional)" onChange={(ev) => setE({ ...e, mentor: ev.target.value })}
         className={`${input} w-44`} aria-label="Mentor" />
-      <button disabled={busy} onClick={() => onSave(e)} className="text-xs px-2 py-1 rounded bg-blue-600 text-white disabled:opacity-50">Save</button>
+      <button disabled={busy} onClick={() => onSave(e)} className={buttonClass("primary", "sm")}>Save</button>
       <button disabled={busy} onClick={onCancel} className="text-xs px-2 py-1 rounded bg-slate-700 text-slate-200">Cancel</button>
     </div>
   );

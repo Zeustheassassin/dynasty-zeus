@@ -204,12 +204,14 @@ export function useAppState() {
     todoView, setTodoView,
     mgmtHubTab, setMgmtHubTab,
     mgmtOpen, setMgmtOpen,
+    scoutingTab, setScoutingTab,
     getBootLeagueId,
   } = useHubRouting({ leagueId: selectedLeague?.league_id ?? null, onLeagueFromHistory });
   // How often each screen is opened (R1; migration 124), for the Settings & Upkeep page later.
   useScreenVisits(supabaseUser?.id, mainTab, ({
     TRADE_HUB: tradeHubSection, LEAGUES: leagueHubTab, DATA_HUB: dataHubTab, DRAFT: draftHubSection,
     ALERTS: alertsFeedTab, GAMEDAY_HUB: gamedayHubTab, TODO: todoView, MANAGEMENT_HUB: mgmtHubTab,
+    SCOUTING_HUB: scoutingTab,
   } as Partial<Record<MainTab, string>>)[mainTab] ?? null);
   // A player's name anywhere opens his card (site revamp R10, components/players/PlayerCard.tsx, shown by the shell).
   // The card's "Projections page" opens his page in Players → Projections: a new request each tap, so asking for the
@@ -3643,6 +3645,7 @@ const leagueUpdating = updatingLeagueRosters
     fcTrendData,
     mgmtHubTab, setMgmtHubTab,
     mgmtOpen, setMgmtOpen,
+    scoutingTab, setScoutingTab,
     openManagement,
     leagueMgmtData,
     paidBook, paymentsStatus, payoutRules, seasonMoney,

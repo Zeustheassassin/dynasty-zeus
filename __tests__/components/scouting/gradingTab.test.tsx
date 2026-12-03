@@ -1,6 +1,7 @@
-import { describe, it, expect, afterEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import GradingChecks from "@/components/scouting/stats/GradingChecks";
+import DueNowTab from "@/components/scouting/stats/DueNowTab";
 import { tagCols, tagRow } from "@/components/scouting/stats/tagCols";
 import { EMPTY_GRADING_DATA } from "@/lib/scouting/aeComponents";
 import { TAG_STATS } from "@/lib/scouting/tagStats";
@@ -61,22 +62,45 @@ describe("Analysis → Grading: the full bar on the page (2026-12-03)", () => {
       red_zone, third_fourth_down: false, short_yardage: false, garbage_time: false, hit_behind_line: false,
     };
   })) as RBPlay[];
-  const page = (playsReady: boolean) => (
+  const prospects = ids.map((id) => ({ id, position: "RB" }) as Prospect);
+  const page = (playsReady: boolean, onOpenDueNow?: () => void) => (
     <GradingChecks
-      prospects={ids.map((id) => ({ id, position: "RB" }) as Prospect)}
+      prospects={prospects}
       games={games} qbPlays={[]} rbPlays={rbPlays} tePlays={[]}
       gameRouteCells={null} gradingData={EMPTY_GRADING_DATA}
-      playsReady={playsReady} dueMarksState="ok"
+      playsReady={playsReady} onOpenDueNow={onOpenDueNow} dueCount={2}
     />
   );
 
-  it("checks a tag that's better held out against chance, then lists it in Due now once it clears", async () => {
+  it("checks a tag that's better held out against chance, and says where it stands once it clears", async () => {
     render(page(true));
-    // Before the check has finished the row doesn't read as passing, and Due now doesn't list it.
-    expect(screen.queryByText(/clears the bar$/)).toBeNull();
-    expect(screen.getByText(/Checking 1 test against chance/)).toBeTruthy();
+    expect(screen.getByText("Checking against chance…")).toBeTruthy();
     expect(await screen.findByText("Clears the bar (p .005): can be switched on", {}, { timeout: 20000 })).toBeTruthy();
-    expect(screen.getByText("RB SRAE: the Red zone tag clears the bar")).toBeTruthy();
+    // Due now isn't on this page any more (site revamp R16).
+    expect(screen.queryByRole("region", { name: "Due now" })).toBeNull();
+  }, 30000);
+
+  it("points to the Due now tab", () => {
+    const open = vi.fn();
+    render(page(false, open));
+    fireEvent.click(screen.getByRole("button", { name: "Due now tab (2 due)" }));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("Due now lists the tag once it clears the full bar, and loads the plays it needs", async () => {
+    const load = vi.fn();
+    render(
+      <DueNowTab
+        prospects={prospects} games={games} qbPlays={[]} rbPlays={rbPlays} tePlays={[]}
+        gameRouteCells={null} gradingData={EMPTY_GRADING_DATA} loadPositionPlays={load} playsReady
+        dueCalendar={[]} dueMarks={null} dueMarksState="ok" onMarkDue={async () => null} onUnmarkDue={async () => null}
+      />,
+    );
+    expect(load.mock.calls.map((c) => c[0]).sort()).toEqual(["QB", "RB", "TE"]);
+    // Before the check has finished Due now doesn't list it.
+    expect(screen.getByText(/Checking 1 test against chance/)).toBeTruthy();
+    expect(screen.queryByText("RB SRAE: the Red zone tag clears the bar")).toBeNull();
+    expect(await screen.findByText("RB SRAE: the Red zone tag clears the bar", {}, { timeout: 20000 })).toBeTruthy();
     expect(screen.queryByText(/against chance…/)).toBeNull();
   }, 30000);
 

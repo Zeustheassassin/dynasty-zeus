@@ -5,6 +5,7 @@
 // tape is (scouting_games.tape_source, migration 101).
 
 import { useId, useMemo, useState } from "react";
+import ClassPicker from "./shared/ClassPicker";
 import type { Prospect, ScoutingGame } from "../../lib/types";
 import { POS_COLOR } from "../../lib/uiTheme";
 import {
@@ -47,7 +48,7 @@ function loggedOn(createdAt: string): string {
 }
 
 const chip = (on: boolean) =>
-  `px-3 py-1 rounded text-xs font-medium transition ${on ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`;
+  `px-3 py-1 rounded text-xs font-medium transition ${on ? "bg-selected text-white" : "text-ink-3 hover:bg-raised hover:text-white"}`;
 
 export default function UnwatchedTab({
   groups, years, loading, failed, draftYearFilter, setDraftYearFilter, onOpenGame,
@@ -77,15 +78,7 @@ export default function UnwatchedTab({
         {tapeSuggestions.map((s) => <option key={s} value={s} />)}
       </datalist>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm text-slate-400">Class:</span>
-        <button onClick={() => setDraftYearFilter(null)} aria-pressed={draftYearFilter == null} className={chip(draftYearFilter == null)}>All</button>
-        {years.map((y) => (
-          <button key={y} onClick={() => setDraftYearFilter(y)} aria-pressed={draftYearFilter === y} className={chip(draftYearFilter === y)}>
-            {y}
-          </button>
-        ))}
-      </div>
+      <ClassPicker years={years} value={draftYearFilter} onChange={setDraftYearFilter} />
 
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm text-slate-400">Pos:</span>
@@ -167,7 +160,7 @@ function GameButton({ game, onClick }: { game: ScoutingGame; onClick: () => void
       <span className="font-medium">{game.opponent || "Unknown opponent"}</span>
       {type && <span className="text-[12px] text-amber-400/80">{type}</span>}
       {logged && <span className="text-[12px] text-slate-500">logged {logged}</span>}
-      <span className="ml-1 rounded bg-blue-600/80 px-1.5 text-[12px] font-semibold text-white group-hover:bg-blue-500">Chart →</span>
+      <span className="ml-1 rounded bg-gold px-1.5 text-[12px] font-semibold text-ground group-hover:bg-amber-300">Chart →</span>
     </button>
   );
 }

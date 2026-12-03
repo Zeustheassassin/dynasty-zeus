@@ -1,5 +1,6 @@
 "use client";
 import { useState, useMemo } from "react";
+import { buttonClass } from "../ui/Button";
 import { useRecruits } from "../../hooks/useRecruits";
 import type { RecruitRow } from "../../lib/recruiting/cfd";
 import { POS_COLOR } from "../../lib/uiTheme";
@@ -111,7 +112,7 @@ export default function RecruitsTab() {
         <button
           onClick={refresh}
           disabled={refreshing || loading}
-          className="px-3 py-1.5 bg-indigo-700 hover:bg-indigo-600 disabled:opacity-50 text-white text-xs font-semibold rounded transition"
+          className={buttonClass("secondary", "sm")}
           title="Pulls a fresh class from CollegeFootballData (counts against the monthly API budget)"
         >
           {refreshing ? "Refreshing…" : "↻ Refresh from CFD"}
@@ -165,7 +166,7 @@ export default function RecruitsTab() {
               onClick={() => setCommitFilter(c)}
               className={`text-xs font-medium px-2 py-1 rounded border transition capitalize ${
                 commitFilter === c
-                  ? "bg-blue-600 border-blue-500 text-white"
+                  ? "bg-selected border-line-strong text-white"
                   : "border-slate-700 text-slate-500 hover:text-white"
               }`}
             >

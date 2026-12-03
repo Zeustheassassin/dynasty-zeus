@@ -1,6 +1,8 @@
 "use client";
 import { useConfirm, useNotice } from "../../lib/ConfirmContext";
+import { buttonClass } from "../ui/Button";
 import { useMemo, useState } from "react";
+import ClassPicker from "./shared/ClassPicker";
 import { supabase } from "../../lib/supabaseclient";
 import { lookupConference } from "../../lib/scouting/schoolConferences";
 import { classYearOptionsWith } from "../../lib/helpers/season";
@@ -495,30 +497,11 @@ export default function ProspectRosterSheet({ prospects, rolePos, overviewData, 
     <div>
       {/* Class filter + bulk actions */}
       <div className="flex flex-wrap items-center gap-2 mb-3">
-        <span className="text-sm text-slate-400">Class:</span>
-        <button
-          onClick={() => setYearFilter(null)}
-          className={`px-3 py-1 rounded text-xs font-medium transition ${
-            !yearFilter ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-          }`}
-        >
-          All
-        </button>
-        {years.map((y) => (
-          <button
-            key={y}
-            onClick={() => setYearFilter(y)}
-            className={`px-3 py-1 rounded text-xs font-medium transition ${
-              yearFilter === y ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-            }`}
-          >
-            {y}
-          </button>
-        ))}
+        <ClassPicker years={years} value={yearFilter} onChange={setYearFilter} />
         <button
           onClick={() => fill.start(filteredSorted)}
           disabled={fillBusy || filteredSorted.length === 0}
-          className="ml-auto px-3 py-1 rounded text-xs font-medium bg-sky-700 hover:bg-sky-600 disabled:opacity-50 text-white transition"
+          className={`ml-auto ${buttonClass("secondary", "sm")}`}
           title={`Height, weight (unless measured), birthday and Eligible Thru from PFF for the ${filteredSorted.length} prospect(s) shown. New prospects are linked to PFF first. You review every change before it's saved.`}
         >
           {fillBusy ? "Filling…" : "Fill from PFF"}
@@ -526,7 +509,7 @@ export default function ProspectRosterSheet({ prospects, rolePos, overviewData, 
         <button
           onClick={() => forty.start(filteredSorted, rolePos)}
           disabled={fortyBusy || filteredSorted.length === 0}
-          className="px-3 py-1 rounded text-xs font-medium bg-teal-700 hover:bg-teal-600 disabled:opacity-50 text-white transition"
+          className={buttonClass("secondary", "sm")}
           title={`40 times for the ${filteredSorted.length} ${rolePos}(s) shown: the combine's official times and weigh-ins once that class's combine is out (early March of its draft year; they count in the RB speed floor), and WalterFootball's projections for the players it ranks (shown only, never counted). You review every change before it's saved.`}
         >
           {fortyBusy ? "Reading 40s…" : "Fill 40s"}

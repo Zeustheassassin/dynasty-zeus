@@ -7,7 +7,7 @@ import { removeLocalStorageItem } from "../../lib/hooks/useLocalStorage";
 import { TODO_SECTIONS } from "../../lib/helpers/actionQueue";
 import {
   buildRouteSearch, continuesVisit, parseRoute, rememberTab, rememberedTab, startVisit, tabFromSlug, tabSlug, touchVisit,
-  MGMT_HUB_TABS, type MgmtHubTab,
+  MGMT_HUB_TABS, type MgmtHubTab, SCOUTING_TABS, type ScoutingTab,
 } from "../../lib/siteNav";
 
 // Allowed values for each screen's tab, so a stored or linked value that no longer exists
@@ -50,6 +50,8 @@ const TAB_SPECS: Partial<Record<MainTab, { allowed: readonly string[]; fallback:
   TODO: { allowed: TODO_VIEWS, fallback: "LINEUP" },
   // R11: the Management screen's tabs are in the address too, with the league opened on it (`open=<league id>`).
   MANAGEMENT_HUB: { allowed: MGMT_HUB_TABS, fallback: "MY_MONEY" },
+  // R16: Scouting's tab (`?page=scouting&tab=due-now`); its own rows (position, Analysis table) stay visit memory.
+  SCOUTING_HUB: { allowed: SCOUTING_TABS, fallback: "prospects" },
 };
 
 /** The league a Management address opens (`open=<league id>`), or null. */
@@ -194,12 +196,13 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   const [mgmtHubTab, setMgmtHubTab] = useState<MgmtHubTab>("MY_MONEY");
   /** The league opened on the Management screen (its row on My money, its card on Commissioner). */
   const [mgmtOpen, setMgmtOpen] = useState<string | null>(null);
+  const [scoutingTab, setScoutingTab] = useState<ScoutingTab>("prospects");
   const bootRef = useRef<Boot | null>(null);
 
   // Declared before the effects that remember tabs and write the address, so it reads both first.
   const restoredRef = useRef<{
     trade: TradeHubSection; league: LeagueHubTab; data: DataHubTab; draft: DraftHubSection;
-    alerts: AlertsFeedTab; gameday: GamedayHubTab; todo: TodoView; mgmt: MgmtHubTab;
+    alerts: AlertsFeedTab; gameday: GamedayHubTab; todo: TodoView; mgmt: MgmtHubTab; scouting: ScoutingTab;
   } | null>(null);
   useEffect(() => {
     const first = bootRef.current === null;
@@ -217,6 +220,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
         gameday: initialTab(boot, "GAMEDAY_HUB", GAMEDAY_HUB_TABS, "DASHBOARD"),
         todo: initialTab<TodoView>(boot, "TODO", TODO_VIEWS, "LINEUP"),
         mgmt: initialTab(boot, "MANAGEMENT_HUB", MGMT_HUB_TABS, "MY_MONEY"),
+        scouting: initialTab<ScoutingTab>(boot, "SCOUTING_HUB", SCOUTING_TABS, "prospects"),
       };
       restoredRef.current = tabs;
       /* eslint-disable react-hooks/set-state-in-effect -- restoring the visit after hydration: the
@@ -232,6 +236,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
       setTodoView(tabs.todo);
       setMgmtHubTab(tabs.mgmt);
       if (boot.mgmtOpen) setMgmtOpen(boot.mgmtOpen);
+      setScoutingTab(tabs.scouting);
       /* eslint-enable react-hooks/set-state-in-effect */
     } else if (first) {
       // A new visit forgets the last visit's tabs.
@@ -249,6 +254,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   const subTabs: Partial<Record<MainTab, string>> = {
     TRADE_HUB: tradeHubSection, LEAGUES: leagueHubTab, DATA_HUB: dataHubTab, DRAFT: draftHubSection,
     ALERTS: alertsFeedTab, GAMEDAY_HUB: gamedayHubTab, TODO: todoView, MANAGEMENT_HUB: mgmtHubTab,
+    SCOUTING_HUB: scoutingTab,
   };
   const currentSubTab = subTabs[mainTab] ?? null;
 
@@ -261,6 +267,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   useEffect(() => { rememberTab("GAMEDAY_HUB", gamedayHubTab); }, [gamedayHubTab]);
   useEffect(() => { rememberTab("TODO", todoView); }, [todoView]);
   useEffect(() => { rememberTab("MANAGEMENT_HUB", mgmtHubTab); }, [mgmtHubTab]);
+  useEffect(() => { rememberTab("SCOUTING_HUB", scoutingTab); }, [scoutingTab]);
 
   // State -> address bar. After Back / Forward the state matches the address already, so
   // nothing is written; anything that differs within the settle window (the popped entry
@@ -319,6 +326,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
           case "GAMEDAY_HUB": setGamedayHubTab(tab as GamedayHubTab); break;
           case "TODO": setTodoView(tab as TodoView); break;
           case "MANAGEMENT_HUB": setMgmtHubTab(tab as MgmtHubTab); break;
+          case "SCOUTING_HUB": setScoutingTab(tab as ScoutingTab); break;
         }
       }
       if (route.league) onLeagueRef.current?.(route.league);
@@ -339,6 +347,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
     todoView, setTodoView,
     mgmtHubTab, setMgmtHubTab,
     mgmtOpen, setMgmtOpen,
+    scoutingTab, setScoutingTab,
     getBootLeagueId,
   };
 }

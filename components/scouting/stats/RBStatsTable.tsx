@@ -1,6 +1,9 @@
 "use client";
 import { useMemo } from "react";
 import StatsTableShell, { StatRow, ColDef, MinFilterDef } from "./StatsTableShell";
+
+/** The column groups the table's Core view shows (site revamp R16); Expanded shows every column. */
+const RB_CORE_GROUPS = ["Identity", "Role Fit", "Advanced", "SRAE Breakdown", "Receiving", "PFF Grades"] as const;
 import { computeRBAboveExpected, computeRBRunSliceSRAE } from "../../../lib/scouting/aboveExpected";
 import { computeRBRoleFits } from "../../../lib/scouting/roleFitRB";
 import type { Prospect, ScoutingGame, RBPlay } from "../../../lib/types";
@@ -231,6 +234,8 @@ export default function RBStatsTable({ prospects, games, rbPlays, loading, draft
 
   return (
     <StatsTableShell
+      tableId="scouting-rb"
+      coreGroups={RB_CORE_GROUPS}
       cols={RB_STAT_COLS}
       rows={rows}
       minFilters={RB_MIN_FILTERS}

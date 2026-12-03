@@ -6,6 +6,7 @@
 // user picks the doubtful ones, finds a miss by name, or says Not him.
 
 import { useState } from "react";
+import { buttonClass } from "../../ui/Button";
 import { POS_COLOR, STATUS_CLASSES } from "../../../lib/uiTheme";
 import {
   candidateText, LINK_STATES, searchRookies,
@@ -26,7 +27,7 @@ const STATE_BADGE: Record<LinkState, { label: string; cls: string; hint: string 
 
 const ATTENTION = new Set<LinkState>(["broken", "pick", "maybe"]);
 const btn = "rounded border border-slate-700 px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
-const pickBtn = "rounded bg-blue-600/80 px-2 py-0.5 text-[12px] font-semibold text-white hover:bg-blue-500 disabled:opacity-40";
+const pickBtn = buttonClass("secondary", "sm");
 
 function ago(iso: string, now: number): string {
   const m = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
@@ -148,7 +149,7 @@ export default function SleeperLinksTab({ s, defaultYear }: Props) {
           <div className="flex flex-wrap items-center gap-2">
             {(["attention", "all"] as const).map((f) => (
               <button key={f} onClick={() => setFilter(f)}
-                className={`rounded px-2 py-0.5 text-[12px] font-semibold ${filter === f ? "bg-blue-600/80 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"}`}>
+                className={`rounded px-2 py-0.5 text-[12px] font-semibold ${filter === f ? "bg-selected text-white" : "text-ink-3 hover:bg-raised hover:text-white"}`}>
                 {f === "attention" ? "Needs a look" : "All"}
               </button>
             ))}

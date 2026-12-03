@@ -1,6 +1,7 @@
 "use client";
 import { useConfirm } from "../../../lib/ConfirmContext";
 import { useState } from "react";
+import Tabs from "../../ui/Tabs";
 import type { Prospect, ScoutingGame, ChartingDecision, FortySource } from "../../../lib/types";
 import { FORTY_MAX, FORTY_MIN, FORTY_SOURCE_LABEL, FORTY_WEIGHT_MAX, FORTY_WEIGHT_MIN, PRO_DAY_ADJUST, parseFortyTime } from "../../../lib/scouting/speedFloor";
 import { GAME_TYPES, CHARTING_DECISIONS, FULLY_CHARTED_HINT } from "./chartingConstants";
@@ -98,9 +99,9 @@ function bioInputValue(key: string, type: string, raw: string): string | number 
 const GAMES_COLLAPSED_KEY = "chartingGamesCollapsed";
 
 const ACCENT = {
-  // Every board green since 2026-12-03 (the user: keep the scouting boards consistent).
+  // Every board green since 2026-12-03 (the user: keep the scouting boards consistent). The tab row uses the site's
+  // one tab style since R16; the choices made on a board stay green.
   blue: {
-    tabActive:    "border-green-500 text-green-400",
     addBtn:       "bg-green-700 hover:bg-green-600",
     gameSelected: "bg-green-900/30 border-green-700",
     playCount:    "text-green-400",
@@ -109,7 +110,6 @@ const ACCENT = {
     classYear:    "text-green-400",
   },
   green: {
-    tabActive:    "border-green-500 text-green-400",
     addBtn:       "bg-green-700 hover:bg-green-600",
     gameSelected: "bg-green-900/30 border-green-700",
     playCount:    "text-green-400",
@@ -410,17 +410,9 @@ export default function ChartingBoard({
         </div>
       )}
 
-      {/* Tab bar. Five tabs are wider than a phone: the bar scrolls sideways
+      {/* Tab bar: the one tab style (site revamp R16). Five tabs are wider than a phone: the bar scrolls sideways
           there instead of widening the page. */}
-      <div className="flex gap-1 border-b border-slate-800 overflow-x-auto">
-        {BOARD_TABS.map((t) => (
-          <button key={t.key} onClick={() => onTabChange(t.key)}
-            className={`px-4 py-2 text-sm font-medium border-b-2 transition whitespace-nowrap ${
-              tab === t.key ? a.tabActive : "border-transparent text-slate-400 hover:text-white"
-            }`}
-          >{t.label}</button>
-        ))}
-      </div>
+      <Tabs label={`${prospect.name}'s board`} active={tab} onSelect={onTabChange} tabs={BOARD_TABS.map((t) => ({ id: t.key, label: t.label }))} />
 
       {/* Overview tab */}
       {(tab === "overview" || tab === "breakdown" || tab === "games") && <SetAsideNote sw={sampleSwitch} />}

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
+import Tabs from "../../ui/Tabs";
 import type { Prospect, ProspectWithStats, ScoutingGame, RBPlay, QBPlay, TEPlay } from "../../../lib/types";
 import { fmtVal, type ColDef, type StatRow } from "./StatsTableShell";
 import { RB_STAT_COLS, buildRBStatRows } from "./RBStatsTable";
@@ -158,20 +159,8 @@ export default function CompareProspectsTab({
 
   return (
     <div className="max-w-3xl mx-auto space-y-4">
-      <div className="flex gap-1 border-b border-slate-800">
-        {POSITIONS.map((pos) => (
-          <button
-            key={pos}
-            onClick={() => handlePositionChange(pos)}
-            className={`px-5 py-2 text-sm font-medium border-b-2 transition ${
-              position === pos ? "border-blue-500 text-blue-400" : "border-transparent text-slate-400 hover:text-white"
-            }`}
-          >
-            <span className="hidden sm:inline">{POSITION_LABELS[pos]}</span>
-            <span className="sm:hidden">{pos}</span>
-          </button>
-        ))}
-      </div>
+      <Tabs small label="Compare positions" active={position} onSelect={handlePositionChange}
+        tabs={POSITIONS.map((pos) => ({ id: pos, label: POSITION_LABELS[pos], short: pos }))} />
 
       <div className="grid grid-cols-2 gap-3">
         <ProspectPicker label="Prospect A" prospect={prospectA} onSelect={setProspectA} options={positionProspects} excludeId={prospectB?.id} />

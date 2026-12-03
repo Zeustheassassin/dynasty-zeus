@@ -7,9 +7,12 @@
 // useChanceChecks.ts), garbage-time plays are down-weighted only if their test
 // says so, and a tagged era that drifts from the in-app one is re-centered
 // (RECENTER_TAGGED).
-import { useMemo, type ReactNode } from "react";
+//
+// Due now, which used to open this page, is its own Scouting tab since the site revamp's R16; the report and the
+// chance checks both pages read come from useGradingDue.ts.
+import type { ReactNode } from "react";
 import type { Prospect, QBPlay, RBPlay, ScoutingGame, TEPlay } from "../../../lib/types";
-import { buildGradingReport, chanceId, chanceJobs, type ChanceKind, type ComponentCheck, type ModelCheck } from "../../../lib/scouting/gradingChecks";
+import { chanceId, type ChanceKind, type ComponentCheck, type ModelCheck } from "../../../lib/scouting/gradingChecks";
 import type { GradingData } from "../../../lib/scouting/aeComponents";
 import { COMPONENT_SPREAD_FLOOR, componentWeight } from "../../../lib/scouting/aeComponents";
 import { formatRate } from "../../../lib/scouting/countComponents";
@@ -21,9 +24,8 @@ import {
 import { FIELD_TIME_MODIFIERS, MIN_POOL, type CompositePos } from "../../../lib/scouting/aeComposite";
 import type { ProspectGameRouteCellsRow } from "../../../lib/scouting/aggregateMerge";
 import GameContextChecks from "./GameContextChecks";
-import DueNowList, { type DueMarksState } from "./DueNowList";
-import { chanceP, dataItems, type ChanceResults, type DueItem, type DueMarks } from "../../../lib/scouting/dueNow";
-import { useChanceChecks } from "./useChanceChecks";
+import { chanceP } from "../../../lib/scouting/dueNow";
+import { useGradingDue, type ChanceView } from "./useGradingDue";
 
 interface Props {
   prospects: Prospect[];
@@ -34,18 +36,15 @@ interface Props {
   gameRouteCells: ProspectGameRouteCellsRow[] | null;
   gradingData: GradingData;
   loading?: boolean;
-  /** Due now (lib/scouting/dueNow.ts): the dated checks, built by ScoutingHub. */
-  dueCalendar?: readonly DueItem[];
-  dueMarks?: DueMarks | null;
-  dueMarksState?: DueMarksState;
-  /** The RB / QB / TE plays have all loaded, so the data checks can be read. */
+  /** The RB / QB / TE plays have all loaded, so the chance checks can run. */
   playsReady?: boolean;
-  onMarkDue?: (key: string, cycle: string, value: string | null) => Promise<string | null>;
-  onUnmarkDue?: (key: string, cycle: string) => Promise<string | null>;
+  /** Opens the Due now tab (the pointer at the top of this page). */
+  onOpenDueNow?: () => void;
+  /** Checks due now, for that pointer. */
+  dueCount?: number;
 }
 
-const NO_MARKS: DueMarks = new Map();
-const noMark = async () => "Can't mark from here";
+const NO_CALENDAR: readonly never[] = [];
 
 const th = "px-2 py-1 text-left font-medium text-slate-500 whitespace-nowrap";
 const td = "px-2 py-1 whitespace-nowrap text-slate-300";
@@ -63,8 +62,6 @@ function Section({ title, note, children }: { title: string; note: string; child
 
 const CHANCE_LINE = String(CHANCE_P_MAX).replace(/^0/, "");
 
-/** The chance checks so far, and whether more are coming: the plays are still loading, or checks are still running. */
-interface ChanceView { results: ChanceResults; state: "loading" | "running" | "idle" }
 
 /** Where a tag or sub-route stands against the bar: its words and its colour. */
 function barStatus(
@@ -182,39 +179,25 @@ function ComponentRows({ pos, checks }: { pos: CompositePos; checks: ComponentCh
 }
 
 export default function GradingChecks({
-  prospects, games, qbPlays, rbPlays, tePlays, gameRouteCells, gradingData, loading,
-  dueCalendar = [], dueMarks = null, dueMarksState = "loading", playsReady = false, onMarkDue = noMark, onUnmarkDue = noMark,
+  prospects, games, qbPlays, rbPlays, tePlays, gameRouteCells, gradingData, loading, playsReady = false, onOpenDueNow, dueCount = 0,
 }: Props) {
-  const report = useMemo(
-    () => buildGradingReport({ prospects, games, qbPlays, rbPlays, tePlays, gameRouteCells, gradingData }),
-    [prospects, games, qbPlays, rbPlays, tePlays, gameRouteCells, gradingData],
-  );
-  // The chance check for every tag and sub-route that's off and better held
-  // out in most folds: the slow part of the bar, run in the background.
-  const jobs = useMemo(
-    () => (playsReady ? chanceJobs({ prospects, games, qbPlays, rbPlays, tePlays, gameRouteCells, gradingData }, report) : []),
-    [playsReady, prospects, games, qbPlays, rbPlays, tePlays, gameRouteCells, gradingData, report],
-  );
-  const chance = useChanceChecks(jobs);
-  const chanceView = useMemo<ChanceView>(
-    () => ({ results: chance.results, state: !playsReady ? "loading" : chance.pending > 0 ? "running" : "idle" }),
-    [chance.results, chance.pending, playsReady],
-  );
-  // The data checks read the plays, so they wait for all three positions'.
-  const dueItems = useMemo(
-    () => [
-      ...dueCalendar,
-      ...(playsReady
-        ? dataItems({ report, games, qbPlays, rbPlays, tePlays, routeTagCells: gradingData.routeTagCells, chance: chance.results }, dueMarks ?? NO_MARKS)
-        : []),
-    ],
-    [dueCalendar, playsReady, report, games, qbPlays, rbPlays, tePlays, gradingData.routeTagCells, dueMarks, chance.results],
-  );
+  // The Due now list isn't shown here, so its dated checks aren't passed: the report and the chance checks are.
+  const { report, chance: chanceView } = useGradingDue({
+    prospects, games, qbPlays, rbPlays, tePlays, gameRouteCells, gradingData, playsReady, dueCalendar: NO_CALENDAR, dueMarks: null,
+  });
   if (loading) return <p className="text-sm text-slate-500">Loading…</p>;
   const POS: CompositePos[] = ["QB", "RB", "WR", "TE"];
   return (
     <div className="text-xs">
-      <DueNowList items={dueItems} dataReady={playsReady} marksState={dueMarksState} onMark={onMarkDue} onUnmark={onUnmarkDue} checking={chance.pending} />
+      {onOpenDueNow && (
+        <p className="mb-5 text-[13px] text-ink-3">
+          The re-checks that come due by date or once the data is there are on the{" "}
+          <button type="button" onClick={onOpenDueNow} className="font-semibold text-ink-2 underline-offset-2 hover:text-white hover:underline">
+            Due now tab{dueCount > 0 ? ` (${dueCount} due)` : ""}
+          </button>
+          , beside Chart Next.
+        </p>
+      )}
 
       <Section
         title="Difficulty tags (tag correction)"

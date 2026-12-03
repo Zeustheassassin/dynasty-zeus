@@ -1,14 +1,15 @@
 "use client";
-import { useState, useEffect, useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import dynamic from "next/dynamic";
+import Tabs from "../../ui/Tabs";
+import ClassPicker from "../shared/ClassPicker";
+import { useVisitTab } from "../../../lib/hooks/useVisitTab";
 import type { Prospect, ProspectWithStats, ScoutingGame, RBPlay, QBPlay, TEPlay } from "../../../lib/types";
 import type { LoadPositionPlaysFn } from "../../ScoutingHub";
 import type { PffTotals } from "../../../lib/pff/totals";
 import { EMPTY_GRADING_DATA, type GradingData } from "../../../lib/scouting/aeComponents";
 import { contextExtras as contextExtrasFor } from "./contextCols";
 import type { ProspectGameRouteCellsRow } from "../../../lib/scouting/aggregateMerge";
-import type { DueItem, DueMarks } from "../../../lib/scouting/dueNow";
-import type { DueMarksState } from "./DueNowList";
 
 const WRStatsTable = dynamic(() => import("./WRStatsTable"), { ssr: false });
 const RBStatsTable = dynamic(() => import("./RBStatsTable"), { ssr: false });
@@ -21,6 +22,8 @@ const ReportCardTab = dynamic(() => import("./ReportCardTab"), { ssr: false });
 // tests, garbage time, era scale, AE Score components) and the NFL report card
 // (prediction model stage 18: drafted classes against their NFL seasons).
 type PositionTab = "WR" | "RB" | "QB" | "TE" | "Grading" | "Report";
+const POSITION_TABS: readonly PositionTab[] = ["QB", "RB", "WR", "TE", "Grading", "Report"];
+const SHORT: Record<PositionTab, string> = { QB: "QB", RB: "RB", WR: "WR", TE: "TE", Grading: "Checks", Report: "NFL" };
 
 interface Props {
   prospects: Prospect[];
@@ -40,14 +43,10 @@ interface Props {
   gradingData?: GradingData;
   /** prospect_game_route_cells (058), for the Grading checks' WR model. */
   gameRouteCells?: ProspectGameRouteCellsRow[] | null;
-  /** Due now (Grading checks): the dated checks, their marks, and how many are due. */
-  dueCalendar?: readonly DueItem[];
-  dueMarks?: DueMarks | null;
-  dueMarksState?: DueMarksState;
+  /** Checks due now, and the way to their tab (Due now moved out of Grading checks in the site revamp's R16). */
   dueCount?: number;
+  onOpenDueNow?: () => void;
   playsReady?: boolean;
-  onMarkDue?: (key: string, cycle: string, value: string | null) => Promise<string | null>;
-  onUnmarkDue?: (key: string, cycle: string) => Promise<string | null>;
 }
 
 const POSITION_LABELS: Record<PositionTab, string> = {
@@ -72,9 +71,10 @@ export default function AnalysisHub({
   prospects, prospectsWithStats, games, rbPlays, qbPlays, tePlays,
   loadPositionPlays, loading, draftYearFilter, setDraftYearFilter, onSelectProspect, pffTotals,
   gradingData = EMPTY_GRADING_DATA, gameRouteCells = null,
-  dueCalendar, dueMarks, dueMarksState, dueCount = 0, playsReady, onMarkDue, onUnmarkDue,
+  dueCount = 0, onOpenDueNow, playsReady,
 }: Props) {
-  const [posTab, setPosTab] = useState<PositionTab>("WR");
+  // Remembered for the visit (site revamp R16).
+  const [posTab, setPosTab] = useVisitTab<PositionTab>({ row: "scouting-analysis" }, POSITION_TABS, "WR");
   // Each prospect's game context (Stage 5), for every table.
   const contextExtras = useMemo(() => contextExtrasFor(prospects, games, gradingData.context), [prospects, games, gradingData.context]);
 
@@ -103,63 +103,20 @@ export default function AnalysisHub({
   return (
     <div>
       {/* Position tabs + filter row */}
-      <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
-        <div className="flex gap-1 border-b border-slate-800">
-          {(["QB", "RB", "WR", "TE", "Grading", "Report"] as PositionTab[]).map((pos) => (
-            <button
-              key={pos}
-              onClick={() => setPosTab(pos)}
-              className={`px-5 py-2 text-sm font-medium border-b-2 transition whitespace-nowrap ${
-                posTab === pos
-                  ? "border-blue-500 text-blue-400"
-                  : "border-transparent text-slate-400 hover:text-white"
-              }`}
-            >
-              <span className="hidden sm:inline">{POSITION_LABELS[pos]}</span>
-              <span className="sm:hidden">{pos === "Grading" ? "Checks" : pos === "Report" ? "NFL" : pos}</span>
-              {pos === "Grading" && dueCount > 0 && (
-                <span
-                  className="ml-1.5 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[12px] font-semibold text-amber-300"
-                  title={`${dueCount} ${dueCount === 1 ? "check is" : "checks are"} due (Due now)`}
-                >
-                  {dueCount}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-
+      <Tabs
+        small
+        label="Analysis"
+        className="mb-4"
+        active={posTab}
+        onSelect={setPosTab}
+        tabs={POSITION_TABS.map((pos) => ({ id: pos, label: POSITION_LABELS[pos], short: SHORT[pos] }))}
+      />
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        {/* What the table shows */}
+        <p className="min-w-0 flex-1 basis-80 text-[13px] text-ink-3">{POSITION_DESCRIPTIONS[posTab]}</p>
         {/* Draft year filter (the report card picks its own drafted class) */}
-        <div className={`flex items-center gap-2 ${posTab === "Report" ? "hidden" : ""}`}>
-          <span className="text-xs text-slate-500">Class:</span>
-          <button
-            onClick={() => setDraftYearFilter(null)}
-            className={`px-3 py-1 text-xs rounded-full border transition ${
-              draftYearFilter === null
-                ? "bg-blue-600 border-blue-500 text-white"
-                : "border-slate-600 text-slate-400 hover:text-white"
-            }`}
-          >
-            All
-          </button>
-          {DRAFT_YEARS.map((y) => (
-            <button
-              key={y}
-              onClick={() => setDraftYearFilter(draftYearFilter === y ? null : y)}
-              className={`px-3 py-1 text-xs rounded-full border transition ${
-                draftYearFilter === y
-                  ? "bg-blue-600 border-blue-500 text-white"
-                  : "border-slate-600 text-slate-400 hover:text-white"
-              }`}
-            >
-              {y}
-            </button>
-          ))}
-        </div>
+        {posTab !== "Report" && <ClassPicker years={DRAFT_YEARS} value={draftYearFilter} onChange={setDraftYearFilter} />}
       </div>
-
-      {/* Description */}
-      <p className="text-xs text-slate-500 mb-4">{POSITION_DESCRIPTIONS[posTab]}</p>
 
       {/* Stats table */}
       {posTab === "WR" && (
@@ -219,12 +176,9 @@ export default function AnalysisHub({
           gameRouteCells={gameRouteCells}
           gradingData={gradingData}
           loading={loading}
-          dueCalendar={dueCalendar}
-          dueMarks={dueMarks}
-          dueMarksState={dueMarksState}
           playsReady={playsReady}
-          onMarkDue={onMarkDue}
-          onUnmarkDue={onUnmarkDue}
+          onOpenDueNow={onOpenDueNow}
+          dueCount={dueCount}
         />
       )}
       {posTab === "Report" && <ReportCardTab prospects={prospects} onSelectProspect={onSelectProspect} />}

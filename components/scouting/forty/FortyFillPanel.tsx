@@ -4,6 +4,7 @@
 // neither source had. State lives in useFortyFill.
 
 import type { FortyChange } from "../../../lib/scouting/fortyFill";
+import { buttonClass } from "../../ui/Button";
 import { PROJECTED_FROM } from "../../../lib/scouting/fortyFill";
 import { STATUS_CLASSES } from "../../../lib/uiTheme";
 import type { FortyFillSummary, UseFortyFillReturn } from "./useFortyFill";
@@ -114,7 +115,7 @@ export default function FortyFillPanel({ fill }: { fill: UseFortyFillReturn }) {
               <button
                 onClick={fill.apply}
                 disabled={selected.size === 0}
-                className="rounded bg-sky-700 px-3 py-1 font-semibold text-white hover:bg-sky-600 disabled:opacity-50"
+                className={buttonClass("primary", "sm")}
               >
                 Save {selected.size} change{selected.size === 1 ? "" : "s"}
               </button>

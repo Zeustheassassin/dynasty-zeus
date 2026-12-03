@@ -77,7 +77,7 @@ describe("Compare tab: TE counts beside the %", () => {
         rbPlays={[]} qbPlays={[]} tePlays={PLAYS} loadPositionPlays={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /Tight End/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Tight End/ }));
     fireEvent.click(screen.getAllByRole("button", { name: /Alpha Tight/ })[0]);
     fireEvent.click(screen.getByRole("button", { name: /Bravo Tight/ }));
 

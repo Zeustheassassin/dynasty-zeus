@@ -1,5 +1,12 @@
 "use client";
+// The Analysis tables (WR / RB / QB / TE). Site revamp R16: a Core / Expanded switch (Core shows the column groups
+// the table names in `coreGroups`, Expanded every column; the user, S-4: "core and expanded views; my choice of
+// columns"), and the sort, the view and the Min boxes are remembered on this device per table (V-11), like the
+// site's other tables (components/ui/DataTable.tsx).
 import { useRef, useCallback, useState, useEffect, useMemo } from "react";
+import Segmented, { SEARCH_CLASS } from "../../ui/Segmented";
+import Note from "../../ui/Note";
+import { useRememberedState } from "../../../lib/hooks/useRememberedState";
 
 export interface StatRow {
   id: string;
@@ -41,6 +48,10 @@ export interface MinFilterDef {
 }
 
 interface Props {
+  /** Names the table for its remembered sort, view and Min boxes ("scouting-wr"). */
+  tableId: string;
+  /** The column groups the Core view shows (the sticky name column always shows). None = no switch. */
+  coreGroups?: readonly string[];
   cols: ColDef[];
   rows: StatRow[];
   defaultSortKey?: string;
@@ -67,15 +78,33 @@ export function fmtVal(val: number | string | null, f?: ColDef["fmt"]): string {
   }
 }
 
+interface Memory {
+  sort: { key: string; dir: "asc" | "desc" } | null;
+  view: "core" | "expanded";
+  /** Typed text per Min box (kept as a string so the box can be cleared). */
+  mins: Record<string, string>;
+}
+const NO_MEMORY: Memory = { sort: null, view: "core", mins: {} };
+
 export default function StatsTableShell({
-  cols, rows, defaultSortKey, defaultSortDir = "desc", loading, draftYearFilter, onNameClick, minFilters,
+  tableId, coreGroups, cols: allCols, rows, defaultSortKey, defaultSortDir = "desc", loading, draftYearFilter, onNameClick, minFilters,
 }: Props) {
-  const firstDataCol = cols.find((c) => !c.sticky);
-  const [sortKey, setSortKey] = useState(defaultSortKey ?? firstDataCol?.key ?? "");
-  const [sortDir, setSortDir] = useState<"asc" | "desc">(defaultSortDir);
+  const [memory, setMemory] = useRememberedState<Memory>(`table:${tableId}`, NO_MEMORY);
+  const hasViews = !!coreGroups && allCols.some((c) => !c.sticky && !coreGroups.includes(c.group));
+  const view = hasViews ? memory.view ?? "core" : "expanded";
+  // What shows: every column in Expanded; in Core the name and the core groups.
+  const cols = useMemo(
+    () => (view === "expanded" || !coreGroups ? allCols : allCols.filter((c) => c.sticky || coreGroups.includes(c.group))),
+    [allCols, coreGroups, view],
+  );
+  const firstDataCol = allCols.find((c) => !c.sticky);
+  // A remembered sort on a column the table no longer has falls back to the default.
+  const remembered = memory.sort && allCols.some((c) => c.key === memory.sort?.key) ? memory.sort : null;
+  const sortKey = remembered?.key ?? defaultSortKey ?? firstDataCol?.key ?? "";
+  const sortDir = remembered?.dir ?? defaultSortDir;
   const [search, setSearch] = useState("");
-  // Typed text per min filter (kept as a string so the box can be cleared).
-  const [minText, setMinText] = useState<Record<string, string>>({});
+  const minText = memory.mins ?? {};
+  const setMinText = (key: string, value: string) => setMemory((m) => ({ ...m, mins: { ...(m.mins ?? {}), [key]: value } }));
 
   const topRef = useRef<HTMLDivElement>(null);
   const midRef = useRef<HTMLDivElement>(null);
@@ -148,7 +177,7 @@ export default function StatsTableShell({
   // Per-column min/max for span calculation — always from ALL rows so span is stable
   const colRange = useMemo(() => {
     const r: Record<string, { min: number; max: number }> = {};
-    for (const c of cols) {
+    for (const c of allCols) {
       if (!c.colorDir) continue;
       let min = Infinity, max = -Infinity;
       for (const row of rows) {
@@ -161,12 +190,12 @@ export default function StatsTableShell({
       if (min !== Infinity) r[c.key] = { min, max };
     }
     return r;
-  }, [cols, rows]);
+  }, [allCols, rows]);
 
   // League totals/averages — always computed from ALL rows (true league baseline)
   const leagueTotals = useMemo(() => {
     const result: Record<string, number | null> = {};
-    for (const c of cols) {
+    for (const c of allCols) {
       if (c.fmt === "yr" || c.fmt === "name" || c.sticky) { result[c.key] = null; continue; }
       if (c.leagueOverride !== undefined) { result[c.key] = c.leagueOverride; continue; }
       // Weighted average for pct / plusMinus columns with a denominator:
@@ -202,7 +231,7 @@ export default function StatsTableShell({
       }
     }
     return result;
-  }, [cols, rows]);
+  }, [allCols, rows]);
 
   function cellColor(c: ColDef, val: number | string | null): string {
     if (!c.colorDir || typeof val !== "number" || isNaN(val)) return "";
@@ -219,9 +248,9 @@ export default function StatsTableShell({
   }
 
   function handleSort(key: string) {
-    if (sortKey === key) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    else { setSortKey(key); setSortDir("desc"); }
+    setMemory((m) => ({ ...m, sort: sortKey === key ? { key, dir: sortDir === "asc" ? "desc" : "asc" } : { key, dir: "desc" } }));
   }
+  const coreNote = coreGroups ? `Core: ${coreGroups.filter((g) => allCols.some((c) => c.group === g)).map((g) => (g === "Identity" ? "name, class and sample" : g)).join(", ")}.\nExpanded: every column.` : "";
 
   const declaredWidth = cols.reduce((s, c) => s + (c.width ?? 72), 0);
 
@@ -269,7 +298,7 @@ export default function StatsTableShell({
           placeholder="Search player..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded text-sm text-white placeholder-slate-500 w-52 focus:outline-none focus:border-blue-500"
+          className={`${SEARCH_CLASS} w-52`}
           aria-label="Search players"
         />
         {minFilters?.map((f) => (
@@ -282,12 +311,23 @@ export default function StatsTableShell({
               inputMode="numeric"
               placeholder="0"
               value={minText[f.key] ?? ""}
-              onChange={(e) => setMinText((prev) => ({ ...prev, [f.key]: e.target.value }))}
-              className="px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-sm text-white placeholder-slate-500 w-20 focus:outline-none focus:border-blue-500"
+              onChange={(e) => setMinText(f.key, e.target.value)}
+              className={`${SEARCH_CLASS} w-20 min-w-0`}
             />
           </label>
         ))}
         <span className="text-xs text-slate-500 whitespace-nowrap">{sorted.length} player{sorted.length !== 1 ? "s" : ""}</span>
+        {hasViews && (
+          <span className="ml-auto inline-flex items-center gap-1.5">
+            <Segmented
+              label="Columns"
+              value={view}
+              onChange={(v) => setMemory((m) => ({ ...m, view: v }))}
+              options={[{ id: "core", label: "Core" }, { id: "expanded", label: "Expanded" }]}
+            />
+            <Note label="What Core and Expanded show" heading="Core and Expanded" align="right">{coreNote}</Note>
+          </span>
+        )}
       </div>
 
       {/* Top scrollbar — proxy that scrolls the middle table div via syncScroll.
@@ -334,14 +374,14 @@ export default function StatsTableShell({
                     style={{ minWidth: c.width ?? 72 }}
                     className={[
                       "px-2 py-1.5 text-left font-medium whitespace-nowrap cursor-pointer select-none transition",
-                      sortKey === c.key ? "text-blue-400" : "text-slate-400 hover:text-slate-200",
+                      sortKey === c.key ? "text-white" : "text-slate-400 hover:text-slate-200",
                       c.sticky ? `sticky left-0 z-20 ${bgClass} shadow-[2px_0_4px_rgba(0,0,0,0.5)]` : bgClass,
                       groupSepClass(c.key),
                     ].join(" ")}
                   >
                     {c.label}
                     {sortKey === c.key && (
-                      <span className="ml-0.5 text-blue-400">{sortDir === "asc" ? "↑" : "↓"}</span>
+                      <span className="ml-0.5 text-gold">{sortDir === "asc" ? "↑" : "↓"}</span>
                     )}
                   </th>
                 );

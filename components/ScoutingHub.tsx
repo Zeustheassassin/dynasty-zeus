@@ -1,5 +1,12 @@
 "use client";
+// ============================================================
+// Scouting (site revamp R16, 2026-12-03: the new look, Due now beside Chart Next, the two Recruits tabs as one,
+// and the tab remembered for the visit). What each tab does is unchanged.
+// ============================================================
 import Tabs from "./ui/Tabs";
+import Segmented from "./ui/Segmented";
+import { useVisitTab } from "../lib/hooks/useVisitTab";
+import { SCOUTING_TABS, type ScoutingTab } from "../lib/siteNav";
 import { Fragment, useState, useEffect, useMemo, useCallback, useRef } from "react";
 import dynamic from "next/dynamic";
 import { supabase } from "../lib/supabaseclient";
@@ -266,21 +273,28 @@ const PffLinksTab = dynamic(() => import("./scouting/pff/PffLinksTab"), { ssr: f
 const UnwatchedTab = dynamic(() => import("./scouting/UnwatchedTab"), { ssr: false });
 const SleeperLinksTab = dynamic(() => import("./scouting/sleeper/SleeperLinksTab"), { ssr: false });
 const ChartNextTab = dynamic(() => import("./scouting/ChartNextTab"), { ssr: false });
+const DueNowTab = dynamic(() => import("./scouting/stats/DueNowTab"), { ssr: false });
 
-type HubTab = "prospects" | "big_board" | "chart_next" | "analysis" | "compare" | "recruits" | "recruit_stats" | "pff_links" | "sleeper_links" | "unwatched";
+// R16: Due now has its own tab beside Chart Next (it was Analysis → Grading checks → Due now), and Recruit
+// Statistics is a view inside Recruits. The list is lib/siteNav.ts's (the tab rides in the address).
+type HubTab = ScoutingTab;
 type PositionTab = "WR" | "RB" | "QB" | "TE";
+const RECRUIT_VIEWS = ["list", "years"] as const;
+type RecruitView = typeof RECRUIT_VIEWS[number];
 
 const POSITIONS: PositionTab[] = ["QB", "RB", "WR", "TE"];
 
 // The header's colour key, in the order each cell lists its numbers
 // (Prospects · Full · Partial · Logged · Games · Snaps).
+// Six colours a reader can tell apart (R16: "Games" was violet, which the site's palette had turned the same
+// near-white as "Prospects"; Scouting keeps its own hues for exactly this).
 const HEADER_KEY = [
-  { label: "Prospects", cls: "text-slate-100", hint: "Prospects in the class" },
-  { label: "Full", cls: "text-emerald-400", hint: "Fully Charted (the Big Board's full sample)" },
-  { label: "Partial", cls: "text-amber-400", hint: "Partial Chart with at least one hand-charted snap" },
-  { label: "Logged", cls: "text-rose-400", hint: "Partial Chart with logged games but no charted snap yet" },
-  { label: "Games", cls: "text-violet-300", hint: "Games with at least one charted play" },
-  { label: "Snaps", cls: "text-slate-400", hint: "Charted snaps" },
+  { label: "Prospects", cls: "text-ink", hint: "Prospects in the class" },
+  { label: "Full", cls: "text-good", hint: "Fully Charted (the Big Board's full sample)" },
+  { label: "Partial", cls: "text-gold", hint: "Partial Chart with at least one hand-charted snap" },
+  { label: "Logged", cls: "text-bad", hint: "Partial Chart with logged games but no charted snap yet" },
+  { label: "Games", cls: "text-hue-violet", hint: "Games with at least one charted play" },
+  { label: "Snaps", cls: "text-ink-3", hint: "Charted snaps" },
 ] as const;
 
 /** Grid columns per position in the header: its label, the six numbers, and a dot between each pair. */
@@ -300,9 +314,20 @@ const POSITION_LABELS: Record<PositionTab, string> = {
   TE: "Tight End",
 };
 
-export default function ScoutingHub() {
-  const [tab, setTab] = useState<HubTab>("prospects");
-  const [positionTab, setPositionTab] = useState<PositionTab>("WR");
+const POSITION_TABS: readonly PositionTab[] = ["QB", "RB", "WR", "TE"];
+
+export default function ScoutingHub({ tab: routedTab, onTabChange }: {
+  /** The tab, from the address (app/hooks/useHubRouting.ts). Without it the screen keeps its own, for the visit. */
+  tab?: ScoutingTab;
+  onTabChange?: (tab: ScoutingTab) => void;
+} = {}) {
+  // The tab, the position and the Recruits view are remembered for the visit (site revamp R16; the user, N-13); the
+  // tab is also in the address when the app routes it, so Back and Forward walk it.
+  const [ownTab, setOwnTab] = useVisitTab<HubTab>({ row: "scouting-tab" }, SCOUTING_TABS, "prospects");
+  const tab = routedTab ?? ownTab;
+  const setTab = onTabChange ?? setOwnTab;
+  const [positionTab, setPositionTab] = useVisitTab<PositionTab>({ row: "scouting-position" }, POSITION_TABS, "WR");
+  const [recruitView, setRecruitView] = useVisitTab<RecruitView>({ row: "scouting-recruits" }, RECRUIT_VIEWS, "list");
   const [pendingProspect, setPendingProspect] = useState<Prospect | null>(null);
   // With pendingProspect: open his board on Chart Game with this game picked (Unwatched tab).
   const [pendingGameId, setPendingGameId] = useState<string | null>(null);
@@ -954,10 +979,10 @@ export default function ScoutingHub() {
     { key: "prospects", label: "Prospects" },
     { key: "big_board", label: "Big Board" },
     { key: "chart_next", label: "Chart Next" },
+    { key: "due_now",   label: "Due now" },
     { key: "analysis",  label: "Analysis" },
     { key: "compare",   label: "Compare" },
     { key: "recruits",  label: "Recruits" },
-    { key: "recruit_stats", label: "Recruit Statistics" },
     { key: "pff_links", label: "PFF Links" },
     { key: "sleeper_links", label: "Sleeper Links" },
     { key: "unwatched", label: "Unwatched" },
@@ -989,7 +1014,7 @@ export default function ScoutingHub() {
 
   // Due now's dated checks (lib/scouting/dueNow.ts), with the top-60 goal read
   // off Chart Next for the class being scouted. Their due count badges the
-  // Analysis tab; the data checks are read in Grading checks once the plays load.
+  // Due now tab; the data checks are read there once the plays load.
   const dueCalendar = useMemo(() => {
     const goal = loading ? null : buildChartNext(scoutingClassYear(dueNow), {
       prospects: prospectsWithStats, games, snapCounts: unwatchedLoadFailed ? null : gameSnapStatsRows,
@@ -1019,14 +1044,14 @@ export default function ScoutingHub() {
     setPendingGameId(gameId);
     setPositionTab(p.position as PositionTab);
     setTab("prospects");
-  }, []);
+  }, [setPositionTab, setTab]);
   // Chart Next tab → his board.
   const openProspect = useCallback((p: Prospect) => {
     setPendingProspect(p);
     setPendingGameId(null);
     setPositionTab(p.position as PositionTab);
     setTab("prospects");
-  }, []);
+  }, [setPositionTab, setTab]);
   const onNavigated = useCallback(() => {
     setPendingProspect(null);
     setPendingGameId(null);
@@ -1048,7 +1073,6 @@ export default function ScoutingHub() {
     return null;
   }, []);
 
-  const positionTabs: PositionTab[] = ["QB", "RB", "WR", "TE"];
 
   // Charted snaps per prospect, for the header: every game's
   // (prospect_game_snap_stats), a set-aside imported game's included: the
@@ -1117,49 +1141,46 @@ export default function ScoutingHub() {
   };
 
   return (
-    <div className="text-white">
-      {/* Hub header */}
-      <div className="border-b border-slate-800 bg-slate-950">
-        <div className="px-4 py-4">
-          <div className="flex items-start justify-center flex-wrap gap-2">
-            <div className="text-center w-full min-w-0">
-              <h1 className="text-2xl font-bold text-white">Scouting Hub</h1>
+    <div className="w-full px-4 py-6 text-white sm:px-6 lg:px-8">
+      <h1 className="font-display text-[36px] font-bold uppercase leading-none tracking-[0.02em] text-ink">Scouting</h1>
               {/* One colour key, then a class × position grid of bare numbers.
                   Wider than a phone: it scrolls sideways there (as the tab bar
                   does) instead of widening the page. */}
-              {headerBreakdown.length > 0 && (<>
-                <div className="mt-1.5 mb-1 flex flex-wrap justify-center gap-x-1.5 text-[12px] font-medium">
+              {headerBreakdown.length > 0 && (<section aria-label="Charting by class" className="mt-4 rounded-[14px] border border-line bg-card px-4 py-3">
+                <div className="mb-1.5 flex flex-wrap gap-x-1.5 text-[12px] font-medium">
                   {HEADER_KEY.map((k, i) => (
                     <span key={k.label} title={k.hint}>
-                      {i > 0 && <span className="text-slate-600 mr-1.5">·</span>}
+                      {i > 0 && <span className="mr-1.5 text-ink-3">·</span>}
                       <span className={k.cls}>{k.label}</span>
                     </span>
                   ))}
                 </div>
-                <div className="overflow-x-auto">
+                {/* relative: the cells' screen-reader labels are positioned absolutely, and would otherwise escape this
+                    box's sideways scroll and widen a phone's page. */}
+                <div className="relative overflow-x-auto">
                   {/* Every number in its own column, so each one lines up down
                       the classes: the year, then per position (every class
                       lists all four, zeros included) its label and the six
                       numbers with a dot column between each pair. */}
                   <div
-                    className="w-max mx-auto grid items-baseline gap-y-0.5 text-xs tabular-nums"
+                    className="grid w-max items-baseline gap-y-0.5 text-[12px] tabular-nums"
                     style={{ gridTemplateColumns: `repeat(${1 + POSITIONS.length * HEADER_GROUP_COLS}, auto)` }}
                   >
                     {headerBreakdown.map(({ year, positions }) => (
                       <Fragment key={year}>
-                        <span className="text-left text-blue-400 font-semibold">{year}</span>
+                        <span className="text-left font-semibold text-ink">{year}</span>
                         {positions.map((r) => {
                           const title = headerCellTitle(year, r);
                           const values = [r.prospects, r.full, r.partial, r.logged, r.games, r.snaps];
                           return (
                             <Fragment key={r.pos}>
-                              <span className="pl-6 pr-1.5 text-left text-slate-300 font-medium" title={title}>
+                              <span className="pl-6 pr-1.5 text-left font-medium text-ink-2" title={title}>
                                 <span className="sr-only">{title}</span>
                                 <span aria-hidden="true">{r.pos}:</span>
                               </span>
                               {values.map((v, i) => (
                                 <Fragment key={HEADER_KEY[i].label}>
-                                  {i > 0 && <span aria-hidden="true" title={title} className="px-1 text-slate-600">·</span>}
+                                  {i > 0 && <span aria-hidden="true" title={title} className="px-1 text-ink-3">·</span>}
                                   <span aria-hidden="true" title={title} className={`text-right ${HEADER_KEY[i].cls}`}>
                                     {v == null ? "—" : v.toLocaleString()}
                                   </span>
@@ -1172,32 +1193,28 @@ export default function ScoutingHub() {
                     ))}
                   </div>
                 </div>
-              </>)}
-            </div>
-          </div>
+              </section>)}
 
-          {/* Main tabs: the one tab style (site revamp R2); scrolls sideways on a phone. */}
-          <Tabs
-            label="Scouting"
-            className="mt-4 -mb-px"
-            active={tab}
-            onSelect={setTab}
-            tabs={hubTabs.map((t) => ({
-              id: t.key,
-              label: t.label,
-              count: t.key === "analysis" ? dueCount : t.key === "sleeper_links" ? sleeperToPick : t.key === "unwatched" ? unwatchedCount : undefined,
-              countNote:
-                t.key === "analysis" ? `${dueCount} ${dueCount === 1 ? "check is" : "checks are"} due (Analysis → Grading checks → Due now)`
-                : t.key === "sleeper_links" ? `${sleeperToPick} ${sleeperToPick === 1 ? "prospect" : "prospects"} to link by hand (Sleeper lists someone like him, not for sure)`
-                : t.key === "unwatched" ? `${unwatchedCount} logged ${unwatchedCount === 1 ? "game has" : "games have"} no charted plays`
-                : undefined,
-            }))}
-          />
-        </div>
-      </div>
+      {/* Main tabs: the one tab style (site revamp R2); scrolls sideways on a phone. */}
+      <Tabs
+        label="Scouting"
+        className="mb-5 mt-4"
+        active={tab}
+        onSelect={setTab}
+        tabs={hubTabs.map((t) => ({
+          id: t.key,
+          label: t.label,
+          count: t.key === "due_now" ? dueCount : t.key === "sleeper_links" ? sleeperToPick : t.key === "unwatched" ? unwatchedCount : undefined,
+          countNote:
+            t.key === "due_now" ? `${dueCount} ${dueCount === 1 ? "check is" : "checks are"} due`
+            : t.key === "sleeper_links" ? `${sleeperToPick} ${sleeperToPick === 1 ? "prospect" : "prospects"} to link by hand (Sleeper lists someone like him, not for sure)`
+            : t.key === "unwatched" ? `${unwatchedCount} logged ${unwatchedCount === 1 ? "game has" : "games have"} no charted plays`
+            : undefined,
+        }))}
+      />
 
       {/* Content */}
-      <div className="px-4 py-6">
+      <div>
         {tab === "prospects" && (
           <>
             {/* Position sub-tabs */}
@@ -1207,7 +1224,7 @@ export default function ScoutingHub() {
               className="mb-5"
               active={positionTab}
               onSelect={setPositionTab}
-              tabs={positionTabs.map((pos) => ({ id: pos, label: POSITION_LABELS[pos], short: pos }))}
+              tabs={POSITION_TABS.map((pos) => ({ id: pos, label: POSITION_LABELS[pos], short: pos }))}
             />
 
             {positionTab === "WR" && <WRHub {...hubProps} wrModel={wrModel} />}
@@ -1274,6 +1291,25 @@ export default function ScoutingHub() {
           />
         )}
 
+        {tab === "due_now" && (
+          <DueNowTab
+            prospects={prospects}
+            games={games}
+            qbPlays={qbPlays}
+            rbPlays={rbPlays}
+            tePlays={tePlays}
+            gameRouteCells={gameRouteCells}
+            gradingData={gradingData}
+            loadPositionPlays={loadPositionPlays}
+            playsReady={scoresReady}
+            dueCalendar={dueList}
+            dueMarks={dueMarks}
+            dueMarksState={dueMarksState}
+            onMarkDue={markDue}
+            onUnmarkDue={unmarkDue}
+          />
+        )}
+
         {tab === "analysis" && (
           <AnalysisHub
             prospects={prospects}
@@ -1289,13 +1325,9 @@ export default function ScoutingHub() {
             pffTotals={pffTotals}
             gradingData={gradingData}
             gameRouteCells={gameRouteCells}
-            dueCalendar={dueList}
-            dueMarks={dueMarks}
-            dueMarksState={dueMarksState}
             dueCount={dueCount}
+            onOpenDueNow={() => setTab("due_now")}
             playsReady={scoresReady}
-            onMarkDue={markDue}
-            onUnmarkDue={unmarkDue}
             onSelectProspect={(p) => {
               setPendingProspect(p);
               setPositionTab(p.position as PositionTab);
@@ -1320,11 +1352,17 @@ export default function ScoutingHub() {
         )}
 
         {tab === "recruits" && (
-          <RecruitsTab />
-        )}
-
-        {tab === "recruit_stats" && (
-          <RecruitStatsTab />
+          <>
+            <div className="mb-4">
+              <Segmented
+                label="Recruits view"
+                value={recruitView}
+                onChange={setRecruitView}
+                options={[{ id: "list", label: "Class list" }, { id: "years", label: "By year" }]}
+              />
+            </div>
+            {recruitView === "list" ? <RecruitsTab /> : <RecruitStatsTab />}
+          </>
         )}
 
         {tab === "pff_links" && (

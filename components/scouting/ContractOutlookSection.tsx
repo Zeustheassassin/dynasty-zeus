@@ -6,6 +6,7 @@
 // user's own Path entry always wins.
 
 import { useMemo } from "react";
+import { buttonClass } from "../ui/Button";
 import { useContractSituation } from "../../hooks/useContractSituation";
 import { contractPathHint, sameName, type ContractPathHint, type PlayerSituation } from "../../lib/contractSituation";
 import { nflTeamId } from "../../lib/nflDraft";
@@ -70,7 +71,7 @@ export function ContractOutlookSection({ classYear, drafted, team, busy, onSave 
         {header}
         <button onClick={() => onSave?.(changed.map(({ p, hint }) => ({ p, patch: { contract: hint } })), "Contract outlooks")}
           disabled={busy || !onSave || changed.length === 0}
-          className="px-3 py-1 rounded text-xs font-medium bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40">
+          className={buttonClass("primary", "sm")}>
           Save contract outlooks ({changed.length})
         </button>
       </div>

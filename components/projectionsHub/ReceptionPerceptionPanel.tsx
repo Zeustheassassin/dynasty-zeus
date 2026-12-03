@@ -12,6 +12,7 @@
 // (owner-only) and never leave Supabase.
 // ============================================================
 import { useMemo, useState } from "react";
+import { buttonClass } from "../ui/Button";
 import type { SleeperPlayer } from "../../lib/types";
 import {
   matchRpPlayers, parseRpFiles, rpDbRow, rpImportDiff, rpRole, rpRoleLabel, rpRoleScale, rpSeasonFromDb, rpUsable, RP_FILE_KINDS, RP_FILE_LABEL,
@@ -161,7 +162,7 @@ export default function ReceptionPerceptionPanel({ season, players, onOpenPlayer
           )}
           <div className="flex items-center gap-2 pt-1">
             <button onClick={() => void onSave()} disabled={saving || toSave === 0}
-              className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50">
+              className={buttonClass("primary", "sm")}>
               {saving ? "Saving…" : toSave === 0 ? "Nothing to save" : `Save ${toSave} player-season${toSave === 1 ? "" : "s"}`}
             </button>
             <button onClick={() => setPreview(null)} disabled={saving} className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:border-slate-500">Cancel</button>

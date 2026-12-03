@@ -52,6 +52,8 @@ import { buildSharedBoardRows, sharedBoardKey, type BoardShare, type SharedBoard
 import type { SamplePlays } from "../../lib/scouting/aggregateMerge";
 import { measuredShort, measuredTitle } from "../../lib/scouting/measuredSize";
 import BoardShareControl from "./BoardShareControl";
+import ClassPicker from "./shared/ClassPicker";
+import Tabs from "../ui/Tabs";
 import ConsensusPanel from "./consensus/ConsensusPanel";
 import ScoreRulesDialog from "./ScoreRulesDialog";
 import type { CompositePos } from "../../lib/scouting/aeComposite";
@@ -1555,42 +1557,34 @@ export default function BigBoard({
     );
   }
 
-  const BOARD_TABS: { key: BoardTab; label: string; accent: string }[] = [
-    { key: "all",  label: "All",  accent: "border-slate-400 text-slate-300" },
-    { key: "QB",   label: "QB",   accent: "border-blue-500 text-blue-400" },
-    { key: "RB",   label: "RB",   accent: "border-green-500 text-green-400" },
-    { key: "WR",   label: "WR",   accent: "border-yellow-500 text-yellow-400" },
-    { key: "TE",   label: "TE",   accent: "border-orange-500 text-orange-400" },
+  const BOARD_TABS: { key: BoardTab; label: string }[] = [
+    { key: "all",  label: "All" },
+    { key: "QB",   label: "QB" },
+    { key: "RB",   label: "RB" },
+    { key: "WR",   label: "WR" },
+    { key: "TE",   label: "TE" },
+    { key: "post", label: "Post-Draft" },
   ];
 
   return (
     <div>
-      {/* Position board tabs */}
-      <div className="flex justify-center gap-1 mb-4 border-b border-slate-800">
-        {BOARD_TABS.map((t) => (
-          <button
-            key={t.key}
-            onClick={() => { setBoardTab(t.key); setSortKey(t.key === "all" ? "overall_rank" : "personal_rank"); setSortDir("asc"); }}
-            className={`px-4 py-2 text-sm font-medium border-b-2 transition whitespace-nowrap ${
-              boardTab === t.key ? t.accent : "border-transparent text-slate-400 hover:text-white"
-            }`}
-          >
-            {t.label}
-            {t.key !== "all" && (
-              <span className="ml-1.5 text-xs text-slate-600">
-                {prospects.filter((p) => p.position === t.key).length}
-              </span>
-            )}
-          </button>
-        ))}
-        <button
-          onClick={() => setBoardTab("post")}
-          title="Load a class's NFL draft results, set each drafted player's Will Play (Post), and see Dynasty+ rookie competition and role standing"
-          className={`px-4 py-2 text-sm font-medium border-b-2 transition whitespace-nowrap ${
-            boardTab === "post" ? "border-teal-500 text-teal-400" : "border-transparent text-slate-400 hover:text-white"
-          }`}
-        >Post-Draft</button>
-      </div>
+      {/* Position board tabs: the one tab style (site revamp R16), each position's count beside it. Post-Draft loads a
+          class's NFL draft results, sets each drafted player's Will Play (Post), and shows Dynasty+ rookie competition
+          and role standing. */}
+      <Tabs
+        small
+        label="Big Board"
+        className="mb-4"
+        active={boardTab}
+        onSelect={(key) => {
+          setBoardTab(key);
+          if (key !== "post") { setSortKey(key === "all" ? "overall_rank" : "personal_rank"); setSortDir("asc"); }
+        }}
+        tabs={BOARD_TABS.map((t) => {
+          const n = t.key === "all" || t.key === "post" ? undefined : prospects.filter((p) => p.position === t.key).length;
+          return { id: t.key, label: t.label, count: n, countTone: "neutral" as const, countNote: n != null ? `${n} ${t.label} prospects` : undefined };
+        })}
+      />
 
       {boardTab === "post" ? (
         <PostDraftTab
@@ -1616,16 +1610,7 @@ export default function BigBoard({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="text-sm text-slate-400">Class:</span>
-        <button
-          onClick={() => setDraftYearFilter(null)}
-          className={`px-3 py-1 rounded text-xs font-medium transition ${!draftYearFilter ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}
-        >All</button>
-        {years.map((y) => (
-          <button key={y} onClick={() => setDraftYearFilter(y)}
-            className={`px-3 py-1 rounded text-xs font-medium transition ${draftYearFilter === y ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}
-          >{y}</button>
-        ))}
+        <ClassPicker years={years} value={draftYearFilter} onChange={setDraftYearFilter} />
         <span className="text-xs text-slate-500">{sorted.length} prospects</span>
         {boardShares !== undefined && onSaveBoardShare && (
           <BoardShareControl
@@ -1661,7 +1646,7 @@ export default function BigBoard({
             onClick={() => setConsensusOpen((o) => !o)}
             aria-expanded={consensusOpen}
             title="Upload a consensus big board CSV for a class: until his real pick is set, each matched player's rank is his projected pick in Dynasty+ (draft capital only, the picks within 25% of it averaged)."
-            className={`px-3 py-1 rounded text-xs font-medium transition ${consensusOpen ? "bg-sky-700 text-white" : "bg-slate-800 text-sky-300 hover:bg-slate-700"}`}
+            className={`px-3 py-1 rounded text-xs font-medium transition ${consensusOpen ? "bg-selected text-white" : "bg-slate-800 text-ink-3 hover:bg-raised hover:text-white"}`}
           >Consensus board</button>
         )}
         <div role="group" aria-label="Score rules" className="flex items-center gap-1">

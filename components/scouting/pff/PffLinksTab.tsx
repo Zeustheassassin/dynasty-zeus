@@ -6,6 +6,7 @@
 // and refreshed (migration 063). PFF data stays in the user's own rows.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { buttonClass } from "../../ui/Button";
 import { useContextFill } from "../context/useContextFill";
 import type { PffCandidate, PffGameOption } from "../../../lib/pff/api";
 import type { PffTotals } from "../../../lib/pff/totals";
@@ -169,7 +170,7 @@ export default function PffLinksTab({ onStatsChanged }: { onStatsChanged?: () =>
         <button
           onClick={() => s.runMatch(notRun)}
           disabled={running || s.loading || notRun.length === 0}
-          className="rounded bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+          className={buttonClass("primary", "sm")}
         >
           Match {notRun.length} not run
         </button>
@@ -185,7 +186,7 @@ export default function PffLinksTab({ onStatsChanged }: { onStatsChanged?: () =>
           onClick={() => s.runImport(toImport)}
           disabled={running || s.loading || !statsReady || toImport.length === 0}
           title="Read PFF's stats for linked games not imported yet (about 5 PFF reads per prospect-season)"
-          className="rounded bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-600 disabled:opacity-50"
+          className={buttonClass("secondary", "sm")}
         >
           Import stats for {toImport.length}
         </button>
@@ -209,7 +210,7 @@ export default function PffLinksTab({ onStatsChanged }: { onStatsChanged?: () =>
           onClick={() => ctx.queue(ctx.toFill)}
           disabled={running || ctx.running || s.loading || ctx.error != null || ctx.toFill.length === 0}
           title="Fill in opponent defense, weather and supporting cast for games that need it (also runs on its own when this tab opens and after imports)"
-          className="rounded bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-600 disabled:opacity-50"
+          className={buttonClass("secondary", "sm")}
         >
           Fill context for {ctx.toFill.length}
         </button>

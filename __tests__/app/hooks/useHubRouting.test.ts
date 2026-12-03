@@ -295,6 +295,41 @@ describe("useHubRouting — the Management screen", () => {
     expect(result.current.mgmtOpen).toBeNull();
   });
 
+  it("writes the Scouting tab, a history entry each, and Back walks it (site revamp R16)", () => {
+    const { result } = renderHook(() => useHubRouting());
+    later();
+    act(() => result.current.setMainTab("SCOUTING_HUB"));
+    expect(params().get("page")).toBe("scouting");
+    expect(params().get("tab")).toBe("prospects");
+    later();
+    const before = window.history.length;
+    act(() => result.current.setScoutingTab("due_now"));
+    expect(params().get("tab")).toBe("due-now");
+    expect(window.history.length).toBe(before + 1);
+    act(() => { popTo("page=scouting&tab=chart-next"); });
+    expect(result.current.scoutingTab).toBe("chart_next");
+  });
+
+  it("restores the Scouting tab on a reload within the visit, and an unknown one falls back", () => {
+    continuingVisit();
+    setUrl("page=scouting&tab=big-board");
+    const first = renderHook(() => useHubRouting());
+    expect(first.result.current.mainTab).toBe("SCOUTING_HUB");
+    expect(first.result.current.scoutingTab).toBe("big_board");
+    first.unmount();
+    // A tab that no longer exists (Recruit Statistics is a view of Recruits now): the visit's tab, else Prospects.
+    continuingVisit();
+    setUrl("page=scouting&tab=recruit-statistics");
+    const again = renderHook(() => useHubRouting());
+    expect(again.result.current.scoutingTab).toBe("big_board");
+    again.unmount();
+    window.sessionStorage.clear();
+    continuingVisit();
+    setUrl("page=scouting&tab=recruit-statistics");
+    const { result } = renderHook(() => useHubRouting());
+    expect(result.current.scoutingTab).toBe("prospects");
+  });
+
   it("restores the tab and the opened league on a reload within the visit", () => {
     continuingVisit();
     setUrl("page=management&tab=commissioner&open=987654321");

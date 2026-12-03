@@ -19,7 +19,7 @@ const ROWS: StatRow[] = [
   { id: "c", name: "Charlie", routes: 12,  blocks: null },
 ];
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); window.localStorage.clear(); });
 
 // The shell sizes its proxy scrollbars with a ResizeObserver, which jsdom lacks.
 vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -27,6 +27,7 @@ vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect()
 const renderShell = () =>
   render(
     <StatsTableShell
+      tableId="test"
       cols={COLS}
       rows={ROWS}
       minFilters={[{ key: "routes", label: "Routes" }, { key: "blocks", label: "Blocks" }]}
@@ -36,6 +37,61 @@ const visibleNames = () =>
   screen.getAllByRole("row")
     .map((r) => within(r).queryAllByRole("cell")[0]?.textContent)
     .filter((n): n is string => !!n && n !== "League");
+
+// Site revamp R16: Core shows the groups the table names, Expanded every column; the sort, the view and the Min
+// boxes are remembered on the device per table.
+describe("StatsTableShell core and expanded", () => {
+  const GROUPED: ColDef[] = [
+    { key: "name", label: "Name", group: "Identity", fmt: "name", sticky: true },
+    { key: "routes", label: "Routes", group: "Identity", fmt: "count" },
+    { key: "sae", label: "SAE", group: "Advanced", fmt: "plusMinus" },
+    { key: "raw_tgts", label: "Tgts", group: "Raw", fmt: "count" },
+  ];
+  const rows: StatRow[] = [{ id: "a", name: "Alpha", routes: 150, sae: 3, raw_tgts: 20 }, { id: "b", name: "Bravo", routes: 40, sae: -1, raw_tgts: 9 }];
+  const shell = (id = "grouped") => render(<StatsTableShell tableId={id} coreGroups={["Identity", "Advanced"]} cols={GROUPED} rows={rows} defaultSortKey="sae" />);
+  const headers = () => screen.getAllByRole("columnheader").map((h) => h.textContent ?? "").filter(Boolean);
+
+  it("opens on Core: the name and the core groups only", () => {
+    shell();
+    expect(headers()).toEqual(expect.arrayContaining(["Name", "Routes", "SAE↓"]));
+    expect(headers().some((h) => h.startsWith("Tgts"))).toBe(false);
+    expect(screen.getByRole("button", { name: "Core" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("shows every column on Expanded, and remembers the view", () => {
+    shell();
+    fireEvent.click(screen.getByRole("button", { name: "Expanded" }));
+    expect(headers().some((h) => h.startsWith("Tgts"))).toBe(true);
+    cleanup();
+    shell();
+    expect(headers().some((h) => h.startsWith("Tgts"))).toBe(true);
+    // Another table keeps its own view.
+    cleanup();
+    shell("other");
+    expect(headers().some((h) => h.startsWith("Tgts"))).toBe(false);
+  });
+
+  it("remembers the sort and the Min boxes", () => {
+    shell();
+    fireEvent.click(screen.getByText("Routes"));
+    fireEvent.change(screen.getByLabelText("Search players"), { target: { value: "" } });
+    cleanup();
+    shell();
+    expect(headers()).toContain("Routes↓");
+    cleanup();
+    render(<StatsTableShell tableId="mins" cols={COLS} rows={ROWS} minFilters={[{ key: "routes", label: "Routes" }]} />);
+    fireEvent.change(screen.getByLabelText("Min Routes"), { target: { value: "40" } });
+    cleanup();
+    render(<StatsTableShell tableId="mins" cols={COLS} rows={ROWS} minFilters={[{ key: "routes", label: "Routes" }]} />);
+    expect((screen.getByLabelText("Min Routes") as HTMLInputElement).value).toBe("40");
+    expect(screen.getByText("2 players")).toBeTruthy();
+  });
+
+  it("has no switch when every column is core, or none are named", () => {
+    render(<StatsTableShell tableId="plain" cols={COLS} rows={ROWS} />);
+    expect(screen.queryByRole("button", { name: "Expanded" })).toBeNull();
+  });
+});
 
 describe("StatsTableShell min filters", () => {
   it("shows every row until a minimum is typed", () => {

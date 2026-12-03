@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, startTransition } from "react";
 import dynamic from "next/dynamic";
+import Tabs from "../../ui/Tabs";
 import type { OverviewData } from "../overview/ProspectOverview";
 import type { Prospect, ProspectWithStats } from "../../../lib/types";
 import type { WRDifficultyModel } from "../../../lib/scouting/aggregateMerge";
@@ -82,20 +83,15 @@ export default function WRHub({
 
   return (
     <div>
-      {/* Inner tab bar */}
-      <div className="flex gap-1 mb-5 border-b border-slate-800">
-        {(["list", "roster"] as HubView[]).map((v) => (
-          <button
-            key={v}
-            onClick={() => { if (v === "list" && hubView === "roster") onDataChanged(); setHubView(v); }}
-            className={`px-4 py-2 text-sm font-medium border-b-2 transition whitespace-nowrap ${
-              hubView === v ? "border-blue-500 text-blue-400" : "border-transparent text-slate-400 hover:text-white"
-            }`}
-          >
-            {v === "list" ? "Prospects" : "Prospect Data"}
-          </button>
-        ))}
-      </div>
+      {/* Inner tab bar: the one tab style (site revamp R16) */}
+      <Tabs
+        small
+        label="Prospects or their data"
+        className="mb-5"
+        active={hubView}
+        onSelect={(v) => { if (v === "list" && hubView === "roster") onDataChanged(); setHubView(v); }}
+        tabs={[{ id: "list" as HubView, label: "Prospects" }, { id: "roster" as HubView, label: "Prospect Data" }]}
+      />
 
       {hubView === "list" && (
         <ProspectList

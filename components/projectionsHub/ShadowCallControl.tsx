@@ -7,6 +7,7 @@
 // keeps the line with it apart from the model's own (the reasons show both).
 // ============================================================
 import { useEffect, useState } from "react";
+import { buttonClass } from "../ui/Button";
 import type { HubPlayer } from "../../lib/projections/hubRows";
 import type { CornerOption, ShadowCallRow } from "../../hooks/useShadowCalls";
 
@@ -83,7 +84,7 @@ export default function ShadowCallControl({ player, shadows }: ShadowCallControl
               </option>
             ))}
           </select>
-          <button onClick={onSave} disabled={!choice || busy} className="px-2 py-1 rounded bg-blue-600 text-xs text-white hover:bg-blue-500 disabled:opacity-50">Save call</button>
+          <button onClick={onSave} disabled={!choice || busy} className={buttonClass("primary", "sm")}>Save call</button>
         </div>
       )}
       <p className="text-[12px] text-slate-500">

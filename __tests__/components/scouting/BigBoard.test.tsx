@@ -172,7 +172,7 @@ describe("BigBoard PFF columns", () => {
 
   it("shows a position tab's key PFF numbers over the charted games, rates from the sums", () => {
     renderBoard(PROSPECTS, undefined, { pffTotals: new Map([["wr1", current]]) });
-    fireEvent.click(screen.getByRole("button", { name: /^WR/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^WR/ }));
     const labels = ["Grade", "YPRR", "TPRR", "Tgt Share", "aDOT", "Drop%"];
     const at = headerLabels().indexOf("Grade");
     expect(headerLabels().slice(at, at + labels.length)).toEqual(labels);
@@ -189,7 +189,7 @@ describe("BigBoard PFF columns", () => {
 
   it("blanks the grade, and says why, while a game link changed since the import", () => {
     renderBoard(PROSPECTS, undefined, { pffTotals: new Map([["wr1", stale]]) });
-    fireEvent.click(screen.getByRole("button", { name: /^WR/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^WR/ }));
     const grade = within(rowFor("Wide One")).getAllByRole("cell")[headerLabels().indexOf("Grade")];
     expect(grade.textContent).toBe("—");
     expect(grade.getAttribute("title")).toMatch(/out of date/);
@@ -198,7 +198,7 @@ describe("BigBoard PFF columns", () => {
 
   it("sorts a PFF column best-first on the first click", () => {
     renderBoard(PROSPECTS, undefined, { pffTotals: new Map([["wr1", current]]) });
-    fireEvent.click(screen.getByRole("button", { name: /^WR/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^WR/ }));
     fireEvent.click(screen.getByRole("columnheader", { name: /^YPRR/ }));
     expect(names()[0]).toBe("Wide One");
   });
@@ -223,15 +223,15 @@ describe("BigBoard Above Exp columns", () => {
 
   it("narrows to the tab's own metrics on a position tab", () => {
     renderBoard();
-    fireEvent.click(screen.getByRole("button", { name: /^TE/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^TE/ }));
     expect(headerLabels().filter((l) => AE_LABELS.includes(l))).toEqual(["TE-SAER", "TE-SAEB"]);
-    fireEvent.click(screen.getByRole("button", { name: /^WR/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^WR/ }));
     expect(headerLabels().filter((l) => AE_LABELS.includes(l))).toEqual(["SAE", "cSAE"]);
   });
 
   it("adds the QB breakdown to the QB tab, under its own header band", () => {
     renderBoard();
-    fireEvent.click(screen.getByRole("button", { name: /^QB/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^QB/ }));
     const cols = ["AAE", "Outside", "Inside", "Deep", "Intermediate", "Short"];
     const at = headerLabels().indexOf("AAE");
     expect(headerLabels().slice(at, at + cols.length)).toEqual(cols);
@@ -245,7 +245,7 @@ describe("BigBoard Above Exp columns", () => {
 
   it("adds the RB breakdown to the RB tab", () => {
     renderBoard();
-    fireEvent.click(screen.getByRole("button", { name: /^RB/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^RB/ }));
     const cols = ["SRAE", "Outside", "Inside", "Zone", "Man Gap"];
     const at = headerLabels().indexOf("SRAE");
     expect(headerLabels().slice(at, at + cols.length)).toEqual(cols);
@@ -304,7 +304,7 @@ describe("BigBoard AE Score", () => {
     expect(labels.indexOf("AAE")).toBe(labels.indexOf("Role") + 1);
     expect(within(screen.getAllByRole("row")[0]).getAllByRole("columnheader").map((h) => h.textContent))
       .toContain("Composite");
-    fireEvent.click(screen.getByRole("button", { name: /^TE/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^TE/ }));
     expect(headerLabels()).toContain("AE Score");
   });
 
@@ -364,7 +364,7 @@ describe("BigBoard sample dot", () => {
     renderBoard();
     expect(headerLabels().slice(1, 4)).toEqual(["OVR", "Smp", "Name"]);
     for (const tab of ["QB", "RB", "WR", "TE"]) {
-      fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${tab}`) }));
+      fireEvent.click(screen.getByRole("tab", { name: new RegExp(`^${tab}`) }));
       expect(headerLabels().slice(1, 4)).toEqual(["POS", "Smp", "Name"]);
     }
   });
@@ -434,7 +434,7 @@ describe("BigBoard charted counts", () => {
     expect(headerLabels().slice(3, 8)).toEqual(["Name", "Games", "Snaps", "Thr/Run/Rt", "Pre"]);
     expect(within(screen.getAllByRole("row")[0]).getAllByRole("columnheader").map((h) => h.textContent)).toContain("Charted");
     for (const [tab, label] of [["QB", "Throws"], ["RB", "Runs"], ["WR", "Routes"], ["TE", "Routes"]]) {
-      fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${tab}`) }));
+      fireEvent.click(screen.getByRole("tab", { name: new RegExp(`^${tab}`) }));
       expect(headerLabels().slice(3, 8)).toEqual(["Name", "Games", "Snaps", label, "Pre"]);
     }
   });
@@ -934,7 +934,7 @@ describe("BigBoard has no trait grades (removed 2026-11-09)", () => {
         games={games as never} rbPlays={[]} qbPlays={[]} tePlays={[]} loadPositionPlays={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /^QB/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^QB/ }));
     expect(screen.queryByRole("columnheader", { name: "Traits (your grades)" })).toBeNull();
     expect(headerLabels()).not.toContain("Arm");
     expect(screen.queryByRole("button", { name: "With traits" })).toBeNull();
@@ -1044,7 +1044,7 @@ describe("BigBoard Post-Draft tab", () => {
       draftPicks: [pick(5, "Wide One", "Wide Receiver", "Jets"), pick(40, "Quarter One", "Quarterback", "Jets")],
       onApplyDraftResults: apply,
     });
-    fireEvent.click(screen.getByRole("button", { name: "Post-Draft" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Post-Draft" }));
     expect(screen.getByRole("heading", { name: "Changes from the draft (2)" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Apply all" }));
     expect(apply).toHaveBeenCalledWith([
@@ -1057,7 +1057,7 @@ describe("BigBoard Post-Draft tab", () => {
     renderBoard([...PROSPECTS.map((p) => (p.id === "qb1" ? { ...p, draft_round: 2, draft_pick: 40, draft_team: "Jets" } : p)), ...POOL], undefined, {
       draftPicks: [pick(5, "Somebody Else", "Quarterback", "Jets"), pick(40, "Quarter One", "Quarterback", "Jets")],
     });
-    fireEvent.click(screen.getByRole("button", { name: "Post-Draft" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Post-Draft" }));
     const row = screen.getByRole("cell", { name: "Quarter One" }).closest("tr")!;
     const cell = [...row.querySelectorAll("td")].find((td) => td.title.startsWith("Rookie competition"))!;
     expect(cell.title).toMatch(/Rookie competition: Somebody Else \(QB, pick 5, −0\.\d\d\)/);
@@ -1075,7 +1075,7 @@ describe("BigBoard Post-Draft tab", () => {
     renderBoard([...PROSPECTS.map((p) => (p.id === "wr1" ? { ...p, draft_round: 1, draft_pick: 5, draft_team: "Jets", landing_inputs: { pff } } : p)), ...POOL], undefined, {
       onSaveLandingInputs: save,
     });
-    fireEvent.click(screen.getByRole("button", { name: "Post-Draft" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Post-Draft" }));
     const vets = screen.getByRole("combobox", { name: "Vets ahead for Wide One" }) as HTMLSelectElement;
     expect(vets.value).toBe("");
     expect(vets.options[0].textContent).toBe("Auto: 1");
@@ -1272,7 +1272,7 @@ describe("BigBoard Realign ranks", () => {
   it("re-ranks only the position on a position tab", async () => {
     const set = vi.fn<SetFn>(async () => true);
     renderBoard(BOARD, undefined, { onSetRanks: set });
-    fireEvent.click(screen.getByRole("button", { name: /^QB/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^QB/ }));
     fireEvent.click(button("By Dynasty"));
     expect(confirm.mock.calls[0][0]).toMatch(/^Realign the 2027 QBs by Dynasty\?\n\nPosition rank only: OVR stays as it is\./);
     await vi.waitFor(() => expect(set).toHaveBeenCalledTimes(1));
@@ -1323,7 +1323,7 @@ describe("BigBoard rank 0 removes the rank", () => {
     const set = vi.fn<SetFn>(async () => true);
     const update = vi.fn(async () => {});
     renderBoard(PROSPECTS, undefined, { onSetRanks: set, onUpdateRank: update });
-    fireEvent.click(screen.getByRole("button", { name: /^WR/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^WR/ }));
     typeRank("#1", "0");
     await vi.waitFor(() => expect(set).toHaveBeenCalledTimes(1));
     expect(Object.fromEntries(set.mock.calls[0][0])).toEqual({
