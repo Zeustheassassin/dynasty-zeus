@@ -45,6 +45,7 @@ function renderLayout(mainTab: MainTab, children: React.ReactNode = null, extra:
       setDataHubTab={vi.fn()}
       setDraftHubSection={vi.fn()}
       openPlayer={vi.fn()}
+      playerCard={{ id: null, onClose: vi.fn(), onOpenProjections: vi.fn(), shares: {}, totalLeagues: 0, playerStances: {}, onSetPlayerStance: vi.fn() }}
       setTodoView={vi.fn()}
       stepLeague={stepLeague}
       peekLeagueStep={() => null}

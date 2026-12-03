@@ -18,6 +18,15 @@ const INJURY_BADGE_TIERS: { re: RegExp; cls: string }[] = [
 ];
 const INJURY_BADGE_FALLBACK_CLS = "bg-red-900/70 text-red-300"; // O/Out, IR, and anything else unrecognized
 
+/** Sleeper's injury_status as a short mark ("O", "IR", "Q"), or null when he is healthy; Questionable is the only
+ *  mild one (site revamp R10: My Players and the player card). */
+export function injuryMark(status: string | null | undefined): { text: string; severe: boolean } | null {
+  const s = (status ?? "").trim();
+  if (!s || INJURY_BADGE_HEALTHY_RE.test(s)) return null;
+  const text = s.length <= 3 ? s.toUpperCase() : s[0]!.toUpperCase();
+  return { text, severe: !/^(?:q|questionable)$/i.test(s) };
+}
+
 export const injuryBadge = (status: string | null | undefined) => {
   const s = (status ?? "").trim();
   if (!s || INJURY_BADGE_HEALTHY_RE.test(s)) return null;

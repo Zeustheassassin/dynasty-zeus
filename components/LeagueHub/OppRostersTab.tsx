@@ -7,6 +7,7 @@ import { pickDispositionKey } from "../../lib/helpers/dispositions";
 import { activeStance, THEIR_STANCES, type PlayerStances, type Stance } from "../../lib/helpers/generator/stances";
 import { StancePicker } from "../shared/StancePicker";
 import { ContractChips } from "../contracts/ContractSituation";
+import { PlayerName } from "../../lib/PlayerCardContext";
 import type { SleeperUser, SleeperTradedPick, SleeperPlayer } from "../../lib/types";
 
 const ROLE_PRIORITY: Record<string, number> = { starter: 0, bench: 1, taxi: 2 };
@@ -163,7 +164,7 @@ function OppRostersTab({
                     list.map((p) => (
                       <div key={p.player_id} className="text-xs py-0.5">
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex-1 min-w-0 truncate text-slate-200">{p.full_name}</div>
+                          <div className="flex-1 min-w-0 truncate text-slate-200"><PlayerName id={p.player_id} name={p.full_name} /></div>
                           <span className="text-emerald-400 font-medium whitespace-nowrap">{(p.value || 0).toLocaleString()}</span>
                         </div>
                         <div className="mt-0.5 flex items-center justify-between gap-2">

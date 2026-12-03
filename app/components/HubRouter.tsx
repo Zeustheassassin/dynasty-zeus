@@ -59,7 +59,6 @@ const LeagueHub = dynamic(() => import("../../components/LeagueHub"), { ssr: fal
 const TradeHub = dynamic(() => import("../../components/TradeHub"), { ssr: false, loading: HubSkeleton });
 const ScoutingHub = dynamic(() => import("../../components/ScoutingHub"), { ssr: false, loading: HubSkeleton });
 const UserScoutHub = dynamic(() => import("../../components/UserScoutHub"), { ssr: false, loading: HubSkeleton });
-const ProjectionsHub = dynamic(() => import("../../components/ProjectionsHub"), { ssr: false, loading: HubSkeleton });
 
 // ── Props ────────────────────────────────────────────────────────────────────
 interface HubRouterProps {
@@ -175,7 +174,7 @@ interface HubRouterProps {
   handleRunAllSims: () => void;
   refreshDraftBoard: () => Promise<void>;
   openPlayer: (id: string) => void;
-  /** The player whose Projections Hub page a tap on his name asked for (openPlayer), until the hub opens it. */
+  /** The player whose page in Players → Projections his card asked for, until the hub opens it (site revamp R10). */
   playerPageRequest: { id: string } | null;
   onPlayerPageTaken: () => void;
   setCalcOpponentRosterId: (id: number | null) => void;
@@ -199,10 +198,6 @@ interface HubRouterProps {
   shares: Record<string, ShareEntry>;
   totalLeagues: number;
   loadingAllLeagueData: boolean;
-  shareSearch: string;
-  setShareSearch: (s: string) => void;
-  sharePosition: string;
-  setSharePosition: (pos: string) => void;
 
   // Data Hub
   setDataHubTab: (tab: DataHubTab) => void;
@@ -329,7 +324,7 @@ export function HubRouter({
   gamedayWeek, gamedayMatchupCards, loadingGamedayMatchups, selectedGamedayMatchup,
   setSelectedGamedayMatchupId, onRefreshGamedaySnapshot, gamedayMatchupsUpdatedAt, gamedayDashboardUpdatedAt, gamedayLive,
   gamedayHubTab, setGamedayHubTab, gamedayDashboardEntries, loadingGamedayDashboard, onRefreshGamedayDashboard,
-  shares, totalLeagues, loadingAllLeagueData, shareSearch, setShareSearch, sharePosition, setSharePosition,
+  shares, totalLeagues, loadingAllLeagueData,
   setDataHubTab,
   redraftError,
   projectionData, scheduleByTeam, projectionWeek, historicalSnapshot,
@@ -549,19 +544,6 @@ export function HubRouter({
           </ErrorBoundary>
         )}
 
-        {mainTab === "PROJECTIONS" && (
-          <ErrorBoundary label="Projections Hub">
-          <ProjectionsHub
-            leagues={leagues}
-            allLeagueData={allLeagueData}
-            players={players}
-            pageRequest={playerPageRequest}
-            onPageRequestTaken={onPlayerPageTaken}
-            lineupProjections={lineupProjections}
-          />
-          </ErrorBoundary>
-        )}
-
         {mainTab === "GAMEDAY_HUB" && (
           <ErrorBoundary label="Gameday Hub">
           <GamedayHub
@@ -599,14 +581,19 @@ export function HubRouter({
             shares={shares}
             totalLeagues={totalLeagues}
             loadingAllLeagueData={loadingAllLeagueData}
-            shareSearch={shareSearch}
-            setShareSearch={setShareSearch}
-            sharePosition={sharePosition}
-            setSharePosition={setSharePosition}
+            playerStances={playerStances}
+            onSetPlayerStance={setPlayerStance}
             calcValuesError={calcValuesError}
             openPlayer={openPlayer}
             redraftError={redraftError}
             currentNflWeek={getCurrentNflWeek(nflState)}
+            leagues={leagues}
+            allLeagueData={allLeagueData}
+            players={players}
+            selectedLeagueId={selectedLeague?.league_id ?? null}
+            playerPageRequest={playerPageRequest}
+            onPlayerPageTaken={onPlayerPageTaken}
+            lineupProjections={lineupProjections}
           />
           </ErrorBoundary>
         )}

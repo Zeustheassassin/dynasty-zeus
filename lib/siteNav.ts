@@ -4,9 +4,9 @@
 // ============================================================
 // The app is still one route ("/") whose screens are the hubs in lib/hubs.ts
 // (MainTab). The menu groups them into sections with plain names: Home holds
-// the Dashboard and To-Do, Players holds the Data Hub and the Projections Hub,
-// Alerts sits behind the bell and User Scout under More. Screens' insides are
-// unchanged in R1; later stages rebuild them in place.
+// the Dashboard and To-Do, Alerts sits behind the bell and User Scout under
+// More. Screens' insides are unchanged in R1; later stages rebuild them in
+// place (R10: Players is one screen, the Projections Hub one of its tabs).
 //
 // Address bar: `/?page=<screen>&tab=<sub-tab>&league=<league id>`, every value
 // lower-case with dashes. Old links (`?hub=TRADE_HUB&tab=FINDER`, written by
@@ -58,7 +58,7 @@ export const SECTIONS: Record<SectionId, SectionDef> = {
   leagues: { id: "leagues", label: "Leagues", hubs: ["LEAGUES"] },
   trade: { id: "trade", label: "Trade", hubs: ["TRADE_HUB"] },
   gameday: { id: "gameday", label: "Gameday", hubs: ["GAMEDAY_HUB"] },
-  players: { id: "players", label: "Players", hubs: ["DATA_HUB", "PROJECTIONS"] },
+  players: { id: "players", label: "Players", hubs: ["DATA_HUB"] },
   draft: { id: "draft", label: "Draft", hubs: ["DRAFT"] },
   scouting: { id: "scouting", label: "Scouting", hubs: ["SCOUTING_HUB"] },
   management: { id: "management", label: "Management", hubs: ["MANAGEMENT_HUB"] },
@@ -68,8 +68,6 @@ export const SECTIONS: Record<SectionId, SectionDef> = {
 export const SCREEN_LABELS: Partial<Record<MainTab, string>> = {
   DASHBOARD: "Dashboard",
   TODO: "To-Do",
-  DATA_HUB: "Player data",
-  PROJECTIONS: "Projections",
 };
 
 /** The section a screen belongs to; null for Alerts (the bell) and User Scout (More). */
@@ -105,12 +103,17 @@ const PAGE_SLUGS: Record<MainTab, string> = {
   TRADE_HUB: "trade",
   DATA_HUB: "players",
   GAMEDAY_HUB: "gameday",
-  PROJECTIONS: "projections",
   SCOUTING_HUB: "scouting",
   DRAFT: "draft",
   ALERTS: "alerts",
   MANAGEMENT_HUB: "management",
   USER_SCOUT: "user-scout",
+};
+
+/** Screens that were folded into another (R10: the Projections Hub is a tab of Players): an address naming one
+ *  opens the screen and tab it became, in either form (`?page=projections`, `?hub=PROJECTIONS`). */
+const LEGACY_PAGES: Record<string, { hub: MainTab; tab: string }> = {
+  projections: { hub: "DATA_HUB", tab: "projections" },
 };
 
 export function pageSlug(hub: MainTab): string {
@@ -145,6 +148,11 @@ export function parseRoute(search: string): ParsedRoute {
   const page = params.get("page");
   const oldHub = params.get("hub");
   let hub: MainTab | null = null;
+  const legacy = LEGACY_PAGES[(page ?? oldHub ?? "").toLowerCase()];
+  if (legacy) {
+    const league = params.get("league");
+    return { hub: legacy.hub, tab: legacy.tab, league: league && /^\d+$/.test(league) ? league : null, open: null, old: !page };
+  }
   if (page) {
     const want = page.toLowerCase();
     hub = (Object.keys(PAGE_SLUGS) as MainTab[]).find((h) => PAGE_SLUGS[h] === want) ?? null;

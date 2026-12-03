@@ -17,6 +17,7 @@ import { pickDispositionKey } from "../../lib/helpers/dispositions";
 import { activeStance, MY_STANCES, type PlayerStances, type Stance } from "../../lib/helpers/generator/stances";
 import { StancePicker } from "../shared/StancePicker";
 import { ContractChips } from "../contracts/ContractSituation";
+import { PlayerName } from "../../lib/PlayerCardContext";
 import { ShareLinkButton } from "../shared/ShareLinkButton";
 import { DirectionBadge } from "../shared/DirectionCard";
 import { directionShort } from "../../lib/helpers/direction/teamDirection";
@@ -82,7 +83,7 @@ export function FreeAgentList({ freeAgents, values, limit = 40 }: { freeAgents: 
         <div key={p.player_id} className="flex min-h-9 items-center justify-between gap-2 border-t border-line text-[13px]">
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="w-7 shrink-0 text-[12px] text-ink-3">{p.position}</span>
-            <span className="truncate text-ink">{p.full_name}</span>
+            <PlayerName id={p.player_id} name={p.full_name} className="text-ink" />
             <ContractChips sleeperId={p.player_id} compact />
           </span>
           <span className="whitespace-nowrap tabular-nums text-ink-2">{(values[p.player_id] ?? p.value ?? 0).toLocaleString()}</span>
@@ -315,7 +316,7 @@ function RostersTab({
                       list.map((p) => (
                         <div key={p.player_id} className="text-xs py-0.5">
                           <div className="flex items-center justify-between gap-2">
-                            <div className="flex-1 min-w-0 truncate text-slate-200">{p.full_name}</div>
+                            <div className="flex-1 min-w-0 truncate text-slate-200"><PlayerName id={p.player_id} name={p.full_name} /></div>
                             <span className="text-emerald-400 font-medium whitespace-nowrap">{adjVal(p).toLocaleString()}</span>
                           </div>
                           <div className="mt-0.5 flex items-center justify-between gap-2">
@@ -389,7 +390,7 @@ function RostersTab({
                     <div key={p.player_id} className="flex items-center justify-between gap-2 text-xs py-0.5">
                       <div className="flex-1 min-w-0 flex items-center gap-1">
                         <span className="text-[12px] text-slate-500 uppercase">{p.position}</span>
-                        <span className="truncate text-slate-200">{p.full_name}</span>
+                        <PlayerName id={p.player_id} name={p.full_name} className="text-slate-200" />
                         <ContractChips sleeperId={p.player_id} compact />
                       </div>
                       <span className="text-emerald-400 font-medium whitespace-nowrap">{adjVal(p).toLocaleString()}</span>

@@ -8,10 +8,14 @@
 //
 // Since the site revamp's R1 (2026-12-02) the menu doesn't list these
 // directly: lib/siteNav.ts groups them into sections with plain names
-// (Home = Dashboard + To-Do, Players = Data Hub + Projections Hub, Alerts
-// behind the bell, User Scout under More), orders them by the time of year
+// (Home = Dashboard + To-Do, Alerts behind the bell, User Scout under More),
+// orders them by the time of year
 // and maps each to its address (`?page=`). Every screen is full width (one
 // width rule), so the old per-hub `wide` flag is gone.
+//
+// R10 (2026-12-03): Players is one screen (DATA_HUB) with four tabs, the
+// Projections Hub one of them; the PROJECTIONS screen is gone and an old
+// `?page=projections` link opens that tab (lib/siteNav.ts LEGACY_PAGES).
 
 export interface HubDef {
   /** Stable id stored in `mainTab` state. */
@@ -25,9 +29,8 @@ export const HUBS = [
   { id: "TODO",           label: "Home: To-Do" },
   { id: "LEAGUES",       label: "Leagues" },
   { id: "TRADE_HUB",      label: "Trade" },
-  { id: "DATA_HUB",       label: "Players: Player data" },
+  { id: "DATA_HUB",       label: "Players" },
   { id: "GAMEDAY_HUB",    label: "Gameday" },
-  { id: "PROJECTIONS",    label: "Players: Projections" },
   { id: "SCOUTING_HUB",   label: "Scouting" },
   { id: "DRAFT",          label: "Draft" },
   { id: "ALERTS",         label: "Alerts" },

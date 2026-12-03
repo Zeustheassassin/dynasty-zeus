@@ -113,7 +113,7 @@ function ColumnsPicker<R>({ columns, hidden, onToggle, onReset }: {
 }
 
 export default function DataTable<R>({
-  id, columns, rows, rowKey, label, isMine, rowClass, defaultSort = null, emptyText = "Nothing to show.", toolbar, sortedNote,
+  id, columns, rows, rowKey, label, isMine, rowClass, defaultSort = null, emptyText = "Nothing to show.", toolbar, sortedNote, pageSize,
 }: {
   /** Remembers this table's sort, view and columns on this device ("league-overview"). */
   id: string;
@@ -132,6 +132,8 @@ export default function DataTable<R>({
   toolbar?: ReactNode;
   /** Says what the rows are sorted by when no header has been tapped ("Sorted by direction"). */
   sortedNote?: string;
+  /** Long lists: show this many sorted rows, then a "Show more" button (site revamp R10). */
+  pageSize?: number;
 }) {
   const [memory, setMemory] = useRememberedState<Memory>(`table:${id}`, NO_MEMORY);
   const hidden = useMemo(() => memory.hidden ?? [], [memory.hidden]);
@@ -157,6 +159,13 @@ export default function DataTable<R>({
       return compare(va, vb) * mul;
     });
   }, [rows, columns, sort]);
+
+  // How many sorted rows are shown; back to one page when the rows or the sort change.
+  const sortKey = sort ? `${sort.col}|${sort.dir}` : "";
+  const [shownFor, setShownFor] = useState<{ rows: readonly R[]; sort: string; n: number } | null>(null);
+  const shownCount = pageSize == null ? sorted.length
+    : shownFor && shownFor.rows === rows && shownFor.sort === sortKey ? shownFor.n : pageSize;
+  const shown = shownCount >= sorted.length ? sorted : sorted.slice(0, shownCount);
 
   const tapHeader = (c: Column<R>) => {
     if (!c.sortValue) return;
@@ -248,7 +257,7 @@ export default function DataTable<R>({
                 <td colSpan={visible.length} className="px-4 py-6 text-center text-ink-3">{emptyText}</td>
               </tr>
             ) : (
-              sorted.map((r) => {
+              shown.map((r) => {
                 const mine = isMine?.(r) ?? false;
                 return (
                   <tr key={rowKey(r)} className={`group ${rowClass?.(r) ?? ""}`}>
@@ -267,6 +276,15 @@ export default function DataTable<R>({
           </tbody>
         </table>
       </div>
+      {shown.length < sorted.length && pageSize != null && (
+        <button
+          type="button"
+          onClick={() => setShownFor({ rows, sort: sortKey, n: shownCount + pageSize })}
+          className="h-11 w-full text-[13px] font-semibold text-ink-2 hover:text-white"
+        >
+          Show more ({sorted.length - shown.length} left)
+        </button>
+      )}
     </div>
   );
 }

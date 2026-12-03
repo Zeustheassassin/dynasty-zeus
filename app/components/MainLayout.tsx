@@ -9,7 +9,9 @@ import type { TradeHubSection } from "../hooks/useHubRouting";
 // order (lib/siteNav.ts), on the right search, the alerts bell and the account menu.
 // Tablet (sm to lg): the same bar without the sidebar, a league picker in its place.
 // Phone: a slim top bar (league picker, search, bell) and a five-slot bar at the bottom.
-// Screens' insides are unchanged; Home and Players get a tab row for the screens they hold.
+// Screens' insides are unchanged; Home gets a tab row for the screens it holds.
+// R10: a player's name anywhere opens his card (components/players/PlayerCard.tsx), shown here;
+// PlayerCardProvider hands every screen the opener.
 // ============================================================
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { User as SupabaseUser } from "@supabase/auth-js";
@@ -34,6 +36,13 @@ import { BellIcon, BoltIcon, ChevronDownIcon, SearchIcon } from "../../component
 import RefreshSpot from "../../components/shell/RefreshSpot";
 import { ALL_LEAGUE_TABS, ONE_LEAGUE_TAB } from "../../lib/leaguePage";
 import { useRefreshSpot } from "../../lib/RefreshSpotContext";
+import dynamic from "next/dynamic";
+import { PlayerCardProvider } from "../../lib/PlayerCardContext";
+import { getCurrentNflWeek } from "../../lib/helpers/season";
+import type { PlayerCardProps } from "../../components/players/PlayerCard";
+
+// The card reads the model's saves and its value maths: loaded the first time a name is tapped.
+const PlayerCard = dynamic(() => import("../../components/players/PlayerCard"), { ssr: false });
 
 interface MainLayoutProps {
   supabaseUser: SupabaseUser | null;
@@ -61,6 +70,8 @@ interface MainLayoutProps {
   setDataHubTab: (t: DataHubTab) => void;
   setDraftHubSection: (s: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "HISTORICAL" | "FORMATS") => void;
   openPlayer: (id: string) => void;
+  /** The player card (site revamp R10): the player whose card is open (null: none) and what it needs. */
+  playerCard: Omit<PlayerCardProps, "playerId" | "currentNflWeek"> & { id: string | null };
   setTodoView: (view: TodoView) => void;
   // Stepping through the leagues needing attention (To-Do Stage 3): [ / ] and the palette
   stepLeague: (dir: 1 | -1) => boolean;
@@ -122,6 +133,7 @@ export function MainLayout({
   setDataHubTab,
   setDraftHubSection,
   openPlayer,
+  playerCard,
   setTodoView,
   stepLeague,
   peekLeagueStep,
@@ -330,7 +342,9 @@ export function MainLayout({
               )}
 
               {/* Bottom padding so the phone bar doesn't cover the page. */}
-              <main id="page-content" className="pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] sm:pb-0">{children}</main>
+              <main id="page-content" className="pb-[calc(4.5rem_+_env(safe-area-inset-bottom))] sm:pb-0">
+                <PlayerCardProvider openPlayer={openPlayer}>{children}</PlayerCardProvider>
+              </main>
             </div>
           </div>
 
@@ -399,6 +413,19 @@ export function MainLayout({
         <DisconnectConfirm
           onConfirm={() => { setConfirmingDisconnect(false); disconnectSleeper(); }}
           onCancel={() => setConfirmingDisconnect(false)}
+        />
+      )}
+      {playerCard.id && (
+        <PlayerCard
+          key={playerCard.id}
+          playerId={playerCard.id}
+          onClose={playerCard.onClose}
+          onOpenProjections={playerCard.onOpenProjections}
+          shares={playerCard.shares}
+          totalLeagues={playerCard.totalLeagues}
+          playerStances={playerCard.playerStances}
+          onSetPlayerStance={playerCard.onSetPlayerStance}
+          currentNflWeek={getCurrentNflWeek(nflState)}
         />
       )}
       {paletteOpen && (

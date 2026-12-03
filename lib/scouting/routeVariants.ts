@@ -12,7 +12,8 @@
 // and RB from 2026-10-23 (lib/scouting/rbRouteTree.ts, migration 077).
 // Picking a route starts it on its default sub-route
 // (Other has none, so a pick is required). Depths are PFF's bands, by the
-// user's call: Short 0–9, Intermediate 10–19, Deep 20+ yards.
+// user's call: Short 0–9, Intermediate 10–19, Deep 20+ yards (Post's Short
+// is Skinny Post since 2026-12-03, with Slant's old Deep Slant merged in).
 //
 // NULL route_variant = charted before sub-routes existed (or a paste import,
 // which writes none). Keys are per route: "short" on a Curl and "short" on
@@ -27,7 +28,7 @@ import type { RouteType } from "../types";
 export type RouteVariant =
   | "wr_screen" | "bubble" | "interior"
   | "true_flat" | "quick_out"
-  | "drag" | "slant_stop" | "true_slant" | "deep_slant"
+  | "drag" | "slant_stop" | "true_slant"
   | "short" | "intermediate" | "deep"
   | "post_dig" | "post_sit"
   | "nine" | "back_shoulder_fade" | "seam" | "love_of_the_game" | "sluggo" | "stop_and_go"
@@ -68,14 +69,15 @@ export const ROUTE_VARIANTS: Record<RouteType, readonly RouteVariantSpec[]> = {
     { key: "drag",       label: "Drag",       short: "Drag" },
     { key: "slant_stop", label: "Slant Stop", short: "Stop" },
     { key: "true_slant", label: "True Slant", short: "True" },
-    { key: "deep_slant", label: "Deep Slant", short: "Deep" },
   ],
   comeback: [SHORT, INTERMEDIATE, DEEP],
   curl:     [SHORT, INTERMEDIATE, DEEP],
   out:      [INTERMEDIATE, DEEP],
   dig:      [SHORT, INTERMEDIATE, DEEP, { key: "post_dig", label: "Post Dig", short: "Post Dig" }],
   corner:   [SHORT, INTERMEDIATE, DEEP],
-  post:     [SHORT, INTERMEDIATE, DEEP, { key: "post_sit", label: "Post Sit", short: "Post Sit" }],
+  // The user, 2026-12-03: Deep Slant merged into Post's Short, which reads Skinny Post (no depth band shown); the
+  // key stays "short" (charted plays use it). The charted Deep Slants moved here in migration 127.
+  post:     [{ key: "short", label: "Skinny Post", short: "Skinny" }, INTERMEDIATE, DEEP, { key: "post_sit", label: "Post Sit", short: "Post Sit" }],
   nine: [
     { key: "nine",               label: "Nine",               short: "Nine" },
     { key: "back_shoulder_fade", label: "Back Shoulder Fade", short: "BSF" },

@@ -37,9 +37,9 @@ const TRADE_HUB_LABELS: Record<TradeHubSection, string> = {
   PICK_VALUES: "Pick Values",
 };
 const DATA_HUB_LABELS: Record<DataHubTab, string> = {
-  MY_SHARES: "My Shares",
-  ROSTER_CHECK: "Roster Check",
-  MODEL_MARKET: "Model vs Market (buy / sell)",
+  MY_PLAYERS: "My Players (shares and starters)",
+  MODEL_MARKET: "Model vs Market (rankings, buy / sell)",
+  PROJECTIONS: "Projections",
   CONTRACTS: "NFL Contracts",
 };
 const TODO_VIEW_LABELS: Record<TodoView, string> = {
@@ -92,7 +92,7 @@ const NAV_ITEMS: NavItem[] = [
   })),
   ...(Object.keys(DATA_HUB_LABELS) as DataHubTab[]).map((t) => ({
     key: `data:${t}`,
-    label: `Player data: ${DATA_HUB_LABELS[t]}`,
+    label: `Players: ${DATA_HUB_LABELS[t]}`,
     isHub: false,
     run: (p: CommandPaletteProps) => { p.setMainTab("DATA_HUB"); p.setDataHubTab(t); },
   })),

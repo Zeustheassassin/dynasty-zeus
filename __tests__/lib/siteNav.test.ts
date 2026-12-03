@@ -38,7 +38,7 @@ describe("the menu", () => {
   });
   it("groups the screens into sections", () => {
     expect(sectionOf("TODO")).toBe("home");
-    expect(sectionOf("PROJECTIONS")).toBe("players");
+    expect(sectionOf("DATA_HUB")).toBe("players");
     expect(sectionOf("ALERTS")).toBeNull();
     expect(sectionOf("USER_SCOUT")).toBeNull();
   });
@@ -49,6 +49,10 @@ describe("the address bar", () => {
     const search = buildRouteSearch("DATA_HUB", "MODEL_MARKET", "123");
     expect(search).toBe("?page=players&tab=model-market&league=123");
     expect(parseRoute(search)).toEqual({ hub: "DATA_HUB", tab: "model-market", league: "123", open: null, old: false });
+  });
+  it("opens Players → Projections from the retired Projections screen's address (R10)", () => {
+    expect(parseRoute("?page=projections&league=42")).toEqual({ hub: "DATA_HUB", tab: "projections", league: "42", open: null, old: false });
+    expect(parseRoute("?hub=PROJECTIONS")).toEqual({ hub: "DATA_HUB", tab: "projections", league: null, open: null, old: true });
   });
   it("reads the old ?hub= form", () => {
     expect(parseRoute("?hub=TRADE_HUB&tab=FINDER")).toEqual({ hub: "TRADE_HUB", tab: "FINDER", league: null, open: null, old: true });

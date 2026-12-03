@@ -32,6 +32,9 @@ import Tabs from "./ui/Tabs";
 // (every number the model runs on, ModelRulesDialog.tsx).
 // Data: hooks/useProjectionsHub.ts (migrations 111–113, written by the
 // projection-snapshots and projection-model crons).
+// Site revamp R10 (2026-12-03): a tab of Players (components/DataHub.tsx),
+// otherwise unchanged; the scoring picker follows the league picked in the
+// sidebar (a pick here holds until the sidebar's league changes).
 // ============================================================
 import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
@@ -72,7 +75,9 @@ interface ProjectionsHubProps {
   leagues: SleeperLeague[];
   allLeagueData: DashboardLeagueEntry[];
   players: Record<string, SleeperPlayer>;
-  /** A player's name tapped elsewhere in the app opens his page here (useAppState's openPlayer; site revamp R3). */
+  /** The league picked in the sidebar (null: All leagues): the scoring picker follows it (site revamp R10). */
+  selectedLeagueId?: string | null;
+  /** His page asked for from his player card ("Projections page"; site revamp R10). */
   pageRequest?: { id: string } | null;
   /** Told once a request is open, so coming back to the hub later doesn't reopen it. */
   onPageRequestTaken?: () => void;
@@ -83,7 +88,7 @@ interface ProjectionsHubProps {
 const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "–");
 const KIND_LABEL: Record<string, string> = { routine: "morning save", pre_kickoff: "pre-kickoff save", retro: "retro" };
 
-export default function ProjectionsHub({ leagues, allLeagueData, players, pageRequest = null, onPageRequestTaken, lineupProjections }: ProjectionsHubProps) {
+export default function ProjectionsHub({ leagues, allLeagueData, players, selectedLeagueId = null, pageRequest = null, onPageRequestTaken, lineupProjections }: ProjectionsHubProps) {
   const season = useMemo(() => hubSeason(), []);
   const names = useMemo(() => new Map(Object.entries(players).map(([id, p]) => [id, p.full_name || `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim()])), [players]);
   const { index, indexError, week, setWeek, weekData, loadingWeek, weekError, loadReasons, reload } = useProjectionsHub(season, names);
@@ -95,7 +100,11 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, pageRe
   const [opened, setOpened] = useState<ReadonlySet<HubTab>>(new Set());
   const restOfSeason = useRestOfSeason(season, opened.has("ROS"));
   const nextSeason = useNextSeason(season, opened.has("NEXT"));
-  const [scoringId, setScoringId] = useState("default");
+  // The scoring follows the sidebar's league; a pick here is kept until that league changes.
+  const followed = selectedLeagueId && leagues.some((l) => l.league_id === selectedLeagueId) ? selectedLeagueId : "default";
+  const [scoringPick, setScoringPick] = useState<{ under: string; id: string } | null>(null);
+  const scoringId = scoringPick && scoringPick.under === followed ? scoringPick.id : followed;
+  const setScoringId = (id: string) => setScoringPick({ under: followed, id });
   const [showOut, setShowOut] = useState(false);
   const [pageFor, setPageFor] = useState<string | null>(pageRequest?.id ?? null);
   // A request that arrives while the hub is open (search, say) opens that page too.
@@ -152,7 +161,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, pageRe
   const pageDirectory = pageFor ? players[pageFor] : undefined;
 
   return (
-    <div className="w-full px-4 py-6 sm:px-6 lg:px-8 space-y-4">
+    <div className="space-y-4">
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-3">
         <div className="flex items-center gap-3">
           <h2 className="text-lg font-semibold text-white">Projections Hub</h2>

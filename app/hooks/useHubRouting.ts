@@ -16,8 +16,9 @@ import {
 const TRADE_HUB_SECTIONS = ["FIND", "HISTORY", "PICK_VALUES"] as const;
 export type TradeHubSection = typeof TRADE_HUB_SECTIONS[number];
 // Rankings, Value Trends, Projections, Stat Detail, Depth Charts, League Mates and Compare retired in the site
-// revamp's R3 (2026-12-02); a link to one opens My Shares.
-const DATA_HUB_TABS = ["MY_SHARES", "ROSTER_CHECK", "MODEL_MARKET", "CONTRACTS"] as const;
+// revamp's R3 (2026-12-02). R10 (2026-12-03): Players is one screen with four tabs; My Shares and Roster Check are
+// one (My Players) and the Projections Hub is a tab (an old link to any of them opens the new tab).
+const DATA_HUB_TABS = ["MY_PLAYERS", "MODEL_MARKET", "PROJECTIONS", "CONTRACTS"] as const;
 export type DataHubTab = typeof DATA_HUB_TABS[number];
 // HISTORICAL_BOARDS + HISTORICAL_LEAGUE_DRAFTS merged into HISTORICAL in Phase B4/R4.
 // FORMATS: the league format survey (stage 9 of the 2026-11-26 scouting plan).
@@ -39,7 +40,7 @@ const MAIN_TABS = HUBS.map((h) => h.id) as MainTab[];
 const TAB_SPECS: Partial<Record<MainTab, { allowed: readonly string[]; fallback: string }>> = {
   TRADE_HUB: { allowed: TRADE_HUB_SECTIONS, fallback: "FIND" },
   LEAGUES: { allowed: LEAGUE_HUB_TABS, fallback: "LEAGUE" },
-  DATA_HUB: { allowed: DATA_HUB_TABS, fallback: "MY_SHARES" },
+  DATA_HUB: { allowed: DATA_HUB_TABS, fallback: "MY_PLAYERS" },
   DRAFT: { allowed: DRAFT_HUB_SECTIONS, fallback: "BOARD" },
   ALERTS: { allowed: ALERTS_FEED_TABS, fallback: "transactions" },
   GAMEDAY_HUB: { allowed: GAMEDAY_HUB_TABS, fallback: "DASHBOARD" },
@@ -91,7 +92,7 @@ function redirectOld(hub: MainTab | null, tab: string | null): { hub: MainTab; t
   return legacy ? { hub: "LEAGUES", tab: legacy.tab, open: legacy.open } : null;
 }
 
-/** Tabs that moved or merged (R9): the old slug → where it opens now. */
+/** Tabs that moved or merged (R9, R10): the old slug → where it opens now. */
 const LEGACY_TABS: Partial<Record<MainTab, Record<string, { hub: MainTab; tab: string }>>> = {
   TRADE_HUB: {
     calculator: { hub: "TRADE_HUB", tab: "FIND" },
@@ -100,6 +101,11 @@ const LEGACY_TABS: Partial<Record<MainTab, Record<string, { hub: MainTab; tab: s
     attempts: { hub: "TRADE_HUB", tab: "HISTORY" },
   },
   DRAFT: { "pick-values": { hub: "TRADE_HUB", tab: "PICK_VALUES" } },
+  // R10: My Shares and Roster Check became My Players.
+  DATA_HUB: {
+    "my-shares": { hub: "DATA_HUB", tab: "MY_PLAYERS" },
+    "roster-check": { hub: "DATA_HUB", tab: "MY_PLAYERS" },
+  },
 };
 
 function readBoot(): Boot {
@@ -164,7 +170,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
     }
     setLeagueHubTabState(tab);
   }, []);
-  const [dataHubTab, setDataHubTab] = useState<DataHubTab>("MY_SHARES");
+  const [dataHubTab, setDataHubTab] = useState<DataHubTab>("MY_PLAYERS");
   const [draftHubSection, setDraftHubSection] = useState<DraftHubSection>("BOARD");
   const [alertsFeedTab, setAlertsFeedTab] = useState<AlertsFeedTab>("transactions");
   const [gamedayHubTab, setGamedayHubTab] = useState<GamedayHubTab>("DASHBOARD");
@@ -186,7 +192,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
       const tabs = restoredRef.current ?? {
         trade: initialTab(boot, "TRADE_HUB", TRADE_HUB_SECTIONS, "FIND"),
         league: initialTab<LeagueHubTab>(boot, "LEAGUES", LEAGUE_HUB_TABS, "LEAGUE"),
-        data: initialTab(boot, "DATA_HUB", DATA_HUB_TABS, "MY_SHARES"),
+        data: initialTab(boot, "DATA_HUB", DATA_HUB_TABS, "MY_PLAYERS"),
         draft: initialTab(boot, "DRAFT", DRAFT_HUB_SECTIONS, "BOARD"),
         alerts: initialTab(boot, "ALERTS", ALERTS_FEED_TABS, "transactions"),
         gameday: initialTab(boot, "GAMEDAY_HUB", GAMEDAY_HUB_TABS, "DASHBOARD"),

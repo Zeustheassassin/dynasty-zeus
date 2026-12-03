@@ -1,32 +1,50 @@
 "use client";
 import Tabs from "./ui/Tabs";
 import React from "react";
+import dynamic from "next/dynamic";
 import type { ShareEntry } from "./DataHub/dataHubTypes";
 import type { DataHubTab } from "../app/hooks/useHubRouting";
+import type { SleeperLeague, SleeperPlayer } from "../lib/types";
+import type { DashboardLeagueEntry } from "./Dashboard/TeamSummaryGrid";
+import type { LineupProjections } from "../app/hooks/useLineupProjections";
+import type { PlayerStances, Stance } from "../lib/helpers/generator/stances";
 import ModelMarketTab from "./DataHub/ModelMarketTab";
 import ContractsTab from "./DataHub/ContractsTab";
-import MySharesTab from "./DataHub/MySharesTab";
-import RosterOwnershipTab from "./DataHub/RosterOwnershipTab";
+import MyPlayersTab from "./DataHub/MyPlayersTab";
 import ErrorBanner from "./ErrorBanner";
+import ErrorBoundary from "./ErrorBoundary";
 
-// The site revamp's R3 (2026-12-02) retired Rankings, Value Trends (its trade suggestions and Save snapshot; the
-// daily value history keeps collecting), Projections, Stat Detail (with its Export CSV), Depth Charts, League Mates
-// and Compare. R10 rebuilds the four left as the Players screen.
+// ============================================================
+// Players (site revamp R10, 2026-12-03): one screen, four tabs.
+//   My Players       My Shares and Roster Check as one table
+//   Model vs Market  the model's rank beside the market's (the retired Rankings folded in here)
+//   Projections      the Projections Hub, unchanged (all six of its tabs and the user's calls); its
+//                    scoring follows the league picked in the sidebar
+//   Contracts        NFL contracts for the coming season
+// R3 (2026-12-02) retired Rankings, Value Trends, Projections, Stat Detail, Depth Charts, League Mates and Compare.
+// ============================================================
+
+const ProjectionsHub = dynamic(() => import("./ProjectionsHub"), {
+  ssr: false,
+  loading: () => <div className="h-64 animate-pulse rounded-[14px] bg-card" />,
+});
+
+const TABS: readonly { id: DataHubTab; label: string }[] = [
+  { id: "MY_PLAYERS", label: "My Players" },
+  { id: "MODEL_MARKET", label: "Model vs Market" },
+  { id: "PROJECTIONS", label: "Projections" },
+  { id: "CONTRACTS", label: "Contracts" },
+];
 
 interface DataHubProps {
-  // Navigation
   dataHubTab: DataHubTab;
   setDataHubTab: (tab: DataHubTab) => void;
 
   shares: Record<string, ShareEntry>;
   totalLeagues: number;
-
-  // Roster Ownership Check tab
   loadingAllLeagueData: boolean;
-  shareSearch: string;
-  setShareSearch: (s: string) => void;
-  sharePosition: string;
-  setSharePosition: (pos: string) => void;
+  playerStances: PlayerStances;
+  onSetPlayerStance: (playerId: string, stance: Stance | null) => void;
 
   calcValuesError: string | null;
   openPlayer: (id: string) => void;
@@ -34,55 +52,59 @@ interface DataHubProps {
 
   // Model vs Market: 0 outside the regular season
   currentNflWeek: number;
+
+  // Projections (the Projections Hub)
+  leagues: SleeperLeague[];
+  allLeagueData: DashboardLeagueEntry[];
+  players: Record<string, SleeperPlayer>;
+  selectedLeagueId: string | null;
+  playerPageRequest: { id: string } | null;
+  onPlayerPageTaken: () => void;
+  lineupProjections?: LineupProjections;
 }
 
-// ── Component ──────────────────────────────────────────────────────────────
 function DataHub({
   dataHubTab, setDataHubTab,
-  shares, totalLeagues,
-  loadingAllLeagueData, shareSearch, setShareSearch, sharePosition, setSharePosition,
+  shares, totalLeagues, loadingAllLeagueData, playerStances, onSetPlayerStance,
   calcValuesError, openPlayer, redraftError,
   currentNflWeek,
+  leagues, allLeagueData, players, selectedLeagueId, playerPageRequest, onPlayerPageTaken, lineupProjections,
 }: DataHubProps) {
   return (
     <>
-      {/* Sub-tabs: the one tab style (site revamp R2) */}
-      <Tabs
-        label="Player data"
-        className="mb-6"
-        active={dataHubTab}
-        onSelect={setDataHubTab}
-        tabs={([
-          ["MY_SHARES", "My Shares"], ["ROSTER_CHECK", "Roster Check"],
-          ["MODEL_MARKET", "Model vs Market"], ["CONTRACTS", "Contracts"],
-        ] as const).map(([id, label]) => ({ id, label }))}
-      />
+      <Tabs label="Players" className="mb-6" active={dataHubTab} onSelect={setDataHubTab} tabs={TABS} />
 
-      {(calcValuesError || redraftError) && (
+      {dataHubTab !== "PROJECTIONS" && (calcValuesError || redraftError) && (
         <div className="mb-4 space-y-2">
           <ErrorBanner message={calcValuesError} />
           <ErrorBanner message={redraftError} />
         </div>
       )}
 
+      {dataHubTab === "MY_PLAYERS" && (
+        <MyPlayersTab shares={shares} totalLeagues={totalLeagues} loading={loadingAllLeagueData}
+          playerStances={playerStances} onSetPlayerStance={onSetPlayerStance} />
+      )}
+
       {dataHubTab === "MODEL_MARKET" && (
         <ModelMarketTab shares={shares} totalLeagues={totalLeagues} currentNflWeek={currentNflWeek} openPlayer={openPlayer} />
       )}
 
-      {dataHubTab === "CONTRACTS" && <ContractsTab shares={shares} openPlayer={openPlayer} />}
-
-      {dataHubTab === "MY_SHARES" && <MySharesTab shares={shares} totalLeagues={totalLeagues} />}
-
-      {dataHubTab === "ROSTER_CHECK" && (
-        <RosterOwnershipTab
-          shares={shares}
-          loading={loadingAllLeagueData}
-          search={shareSearch}
-          setSearch={setShareSearch}
-          position={sharePosition}
-          setPosition={setSharePosition}
-        />
+      {dataHubTab === "PROJECTIONS" && (
+        <ErrorBoundary label="Projections">
+          <ProjectionsHub
+            leagues={leagues}
+            allLeagueData={allLeagueData}
+            players={players}
+            selectedLeagueId={selectedLeagueId}
+            pageRequest={playerPageRequest}
+            onPageRequestTaken={onPlayerPageTaken}
+            lineupProjections={lineupProjections}
+          />
+        </ErrorBoundary>
       )}
+
+      {dataHubTab === "CONTRACTS" && <ContractsTab shares={shares} openPlayer={openPlayer} />}
     </>
   );
 }

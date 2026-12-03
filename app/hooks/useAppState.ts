@@ -206,14 +206,19 @@ export function useAppState() {
     TRADE_HUB: tradeHubSection, LEAGUES: leagueHubTab, DATA_HUB: dataHubTab, DRAFT: draftHubSection,
     ALERTS: alertsFeedTab, GAMEDAY_HUB: gamedayHubTab, TODO: todoView,
   } as Partial<Record<MainTab, string>>)[mainTab] ?? null);
-  // A player's name anywhere opens his page in the Projections Hub: the one player page left after the old profile
-  // panel retired (site revamp R3, 2026-12-02), until R10's player card. A new request each tap, so tapping the same
-  // name again reopens his page. Cleared once the hub has opened it, so coming back later doesn't reopen it.
+  // A player's name anywhere opens his card (site revamp R10, components/players/PlayerCard.tsx, shown by the shell).
+  // The card's "Projections page" opens his page in Players → Projections: a new request each tap, so asking for the
+  // same player again reopens it; cleared once the hub has opened it, so coming back later doesn't reopen it.
+  const [playerCardId, setPlayerCardId] = useState<string | null>(null);
+  const openPlayer = useCallback((id: string) => setPlayerCardId(id), []);
+  const closePlayerCard = useCallback(() => setPlayerCardId(null), []);
   const [playerPageRequest, setPlayerPageRequest] = useState<{ id: string } | null>(null);
-  const openPlayer = useCallback((id: string) => {
+  const openProjectionsPage = useCallback((id: string) => {
+    setPlayerCardId(null);
     setPlayerPageRequest({ id });
-    setMainTab("PROJECTIONS");
-  }, [setMainTab]);
+    setDataHubTab("PROJECTIONS");
+    setMainTab("DATA_HUB");
+  }, [setMainTab, setDataHubTab]);
   const onPlayerPageTaken = useCallback(() => setPlayerPageRequest(null), []);
   // "Find offers for them" on the League page's owner panel (site revamp R5): the Finder opens on that owner. A new
   // request each tap (the Trade Hub takes each one once).
@@ -443,8 +448,6 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
     () => (JSON.parse(dangerIdsKey) as Record<string, string[]>)[selectedLeague?.league_id ?? ""] ?? NO_DANGER_IDS,
     [dangerIdsKey, selectedLeague?.league_id]
   );
-  const [shareSearch, setShareSearch] = useState("");
-  const [sharePosition, setSharePosition] = useState("ALL");
   // Top 20 unrostered players by value in the selected league. Derived here rather than set inside
   // loadRoster so it follows the player map: the saved league is restored as soon as the league
   // list loads (on a cold start that can beat the player map), and the map is re-pulled in the
@@ -1044,14 +1047,15 @@ useEffect(() => {
   }
 }, [mainTab, selectedLeague, loadCalcValues]);
 
-// Data Hub → Contracts filters and sorts every NFL player by FantasyCalc value; it had no trigger, so it read
-// empty values unless another hub had loaded them. League-independent like the Draft Hub's (getLeagueNumQbs
-// defaults to superflex without a league).
+// Players (every tab but Projections) and the player card show FantasyCalc values: dynasty and redraft. Without a
+// trigger they read empty unless another screen had loaded them (My Players' Value column showed only dashes in
+// R10's browser check). League-independent like the Draft Hub's (getLeagueNumQbs defaults to superflex).
+const valuesWanted = (mainTab === "DATA_HUB" && dataHubTab !== "PROJECTIONS") || playerCardId != null;
 useEffect(() => {
-  if (mainTab === "DATA_HUB" && dataHubTab === "CONTRACTS") {
-    loadCalcValues(getLeagueNumQbs(selectedLeague));
-  }
-}, [mainTab, dataHubTab, selectedLeague, loadCalcValues]);
+  if (!valuesWanted) return;
+  loadCalcValues(getLeagueNumQbs(selectedLeague));
+  loadRedraftValues(selectedLeague ? getLeagueNumQbs(selectedLeague) : undefined);
+}, [valuesWanted, selectedLeague, loadCalcValues, loadRedraftValues]);
 
 // The one-league page (site revamp R5) loads what its open parts show: the parts are lib/leaguePage.ts's tokens.
 const onLeaguePage = mainTab === "LEAGUES" && leagueHubTab === "LEAGUE";
@@ -3292,7 +3296,7 @@ const onOpenRosterOverview = useCallback(() => {
 }, [setLeagueHubTab, setMainTab]);
 
 const onOpenCrossLeaguePlayers = useCallback(() => {
-  setDataHubTab("MY_SHARES");
+  setDataHubTab("MY_PLAYERS");
   setMainTab("DATA_HUB");
 }, [setDataHubTab, setMainTab]);
 
@@ -3459,6 +3463,10 @@ const leagueUpdating = updatingLeagueRosters
     setDataHubTab,
     setDraftHubSection,
     openPlayer,
+    playerCard: {
+      id: playerCardId, onClose: closePlayerCard, onOpenProjections: openProjectionsPage,
+      shares, totalLeagues, playerStances, onSetPlayerStance: setPlayerStance,
+    },
     setTodoView,
     stepLeague: leagueStepper.step,
     peekLeagueStep: leagueStepper.peek,
@@ -3566,8 +3574,6 @@ const leagueUpdating = updatingLeagueRosters
     shares,
     totalLeagues,
     loadingAllLeagueData,
-    shareSearch, setShareSearch,
-    sharePosition, setSharePosition,
     redraftError,
     projectionData,
     scheduleByTeam,
