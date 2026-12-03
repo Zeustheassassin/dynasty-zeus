@@ -24,7 +24,7 @@ function SortBtn({ label, k, sortKey, sortDir, onToggle }: {
     <button
       onClick={() => onToggle(k)}
       className={`px-3 py-1 rounded text-xs font-medium transition ${
-        active ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+        active ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
       }`}
     >
       {label} {active ? (sortDir === "asc" ? "↑" : "↓") : ""}
@@ -170,7 +170,7 @@ export default function ProspectList({
         <button
           onClick={() => setDraftYearFilter(null)}
           className={`px-3 py-1 rounded text-xs font-medium transition ${
-            !draftYearFilter ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+            !draftYearFilter ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
           }`}
         >
           All
@@ -180,7 +180,7 @@ export default function ProspectList({
             key={y}
             onClick={() => setDraftYearFilter(y)}
             className={`px-3 py-1 rounded text-xs font-medium transition ${
-              draftYearFilter === y ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+              draftYearFilter === y ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
             }`}
           >
             {y}

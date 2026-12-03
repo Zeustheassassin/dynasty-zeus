@@ -767,19 +767,19 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
               <div className="text-xs text-slate-500 mb-2">Play Type</div>
               <div className="flex gap-2">
                 <button onClick={() => selectPlayType("run_block")}
-                  className={`flex-1 py-2 rounded text-sm font-medium transition ${playType === "run_block" ? "bg-purple-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                  className={`flex-1 py-2 rounded text-sm font-medium transition ${playType === "run_block" ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                   Run Block
                 </button>
                 <button onClick={() => selectPlayType("pass_block")}
-                  className={`flex-1 py-2 rounded text-sm font-medium transition ${playType === "pass_block" ? "bg-purple-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                  className={`flex-1 py-2 rounded text-sm font-medium transition ${playType === "pass_block" ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                   Pass Block
                 </button>
                 <button onClick={() => selectPlayType("route_run")}
-                  className={`flex-1 py-2 rounded text-sm font-medium transition ${playType === "route_run" ? "bg-blue-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                  className={`flex-1 py-2 rounded text-sm font-medium transition ${playType === "route_run" ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                   Route Run
                 </button>
                 <button onClick={() => selectPlayType("decoy")}
-                  className={`flex-1 py-2 rounded text-sm font-medium transition ${playType === "decoy" ? "bg-amber-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                  className={`flex-1 py-2 rounded text-sm font-medium transition ${playType === "decoy" ? "bg-amber-500 text-slate-950" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                   Decoy
                 </button>
               </div>
@@ -799,7 +799,7 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
                   <div className="flex gap-2">
                     {(["movement", "inline"] as TEBlockType[]).map((bt) => (
                       <button key={bt} onClick={() => setBlockType(bt)}
-                        className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition capitalize ${blockType === bt ? "bg-purple-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                        className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition capitalize ${blockType === bt ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                         {bt.charAt(0).toUpperCase() + bt.slice(1)}
                       </button>
                     ))}
@@ -831,7 +831,7 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
                   <div className="flex flex-wrap gap-1.5">
                     {ROUTE_TYPES.map((rt) => (
                       <button key={rt} onClick={() => { variant.pickRoute(rt, routeType); setRouteType(rt); }}
-                        className={`flex-1 whitespace-nowrap px-3 py-1.5 rounded text-xs font-medium transition ${routeType === rt ? "bg-blue-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                        className={`flex-1 whitespace-nowrap px-3 py-1.5 rounded text-xs font-medium transition ${routeType === rt ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                         {ROUTE_LABELS[rt]}
                       </button>
                     ))}
@@ -845,7 +845,7 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
                     {/* Double is a tag now (migration 072); an old Double route keeps its button while edited. */}
                     {(coverage === "double" ? ["man", "zone", "press", "double"] as TECoverage[] : ["man", "zone", "press"] as TECoverage[]).map((cov) => (
                       <button key={cov} onClick={() => setCoverage(cov)}
-                        className={`flex-1 py-2 rounded text-xs font-medium transition capitalize ${coverage === cov ? "bg-blue-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                        className={`flex-1 py-2 rounded text-xs font-medium transition capitalize ${coverage === cov ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                         {cov === "double" ? "Double (old)" : cov.charAt(0).toUpperCase() + cov.slice(1)}
                       </button>
                     ))}
@@ -859,16 +859,16 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
                       <button onClick={() => setWasOpen(true)}
                         className={`flex-1 whitespace-nowrap px-4 h-9 rounded text-xs font-medium transition ${wasOpen === true ? "bg-green-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Yes</button>
                       <button onClick={() => setWasOpen(false)}
-                        className={`flex-1 whitespace-nowrap px-4 h-9 rounded text-xs font-medium transition ${wasOpen === false ? "bg-slate-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>No</button>
+                        className={`flex-1 whitespace-nowrap px-4 h-9 rounded text-xs font-medium transition ${wasOpen === false ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>No</button>
                     </div>
                   </div>
                   <div className="flex-1 whitespace-nowrap">
                     <div className="text-xs text-slate-500 mb-2">Targeted?</div>
                     <div className="flex gap-1.5">
                       <button onClick={() => setTargeted(true)}
-                        className={`flex-1 whitespace-nowrap px-4 h-9 rounded text-xs font-medium transition ${targeted === true ? "bg-amber-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Yes</button>
+                        className={`flex-1 whitespace-nowrap px-4 h-9 rounded text-xs font-medium transition ${targeted === true ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Yes</button>
                       <button onClick={() => { setTargeted(false); setTargetOutcome(null); }}
-                        className={`flex-1 whitespace-nowrap px-4 h-9 rounded text-xs font-medium transition ${targeted === false ? "bg-slate-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>No</button>
+                        className={`flex-1 whitespace-nowrap px-4 h-9 rounded text-xs font-medium transition ${targeted === false ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>No</button>
                     </div>
                   </div>
                 </div>
@@ -882,7 +882,7 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
                         <button onClick={() => setTargetOutcome("dropped")}
                           className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-xs font-bold transition ${targetOutcome === "dropped" ? "bg-red-600 text-white ring-2 ring-red-400" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>✗ Drop</button>
                         <button onClick={() => setTargetOutcome("incomplete")}
-                          className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-xs font-bold transition ${targetOutcome === "incomplete" ? "bg-slate-500 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Incomplete</button>
+                          className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-xs font-bold transition ${targetOutcome === "incomplete" ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Incomplete</button>
                       </div>
                     </div>
                     <PlayTagControls tags={tags} facts={tagFacts} part="play" step="target" accent="green" />

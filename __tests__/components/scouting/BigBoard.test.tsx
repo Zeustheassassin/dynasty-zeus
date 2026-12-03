@@ -276,7 +276,7 @@ describe("BigBoard Above Exp columns", () => {
       "Rotational75–79.9", "Depth70–74.9", "Practice Squad65–69.9", "CFLUnder 65",
     ]);
     const grade = screen.getByText("92.4");
-    expect(grade.className).toContain("text-violet-400");
+    expect(grade.className).toContain("text-hue-violet");
     expect(grade.getAttribute("title")).toBe("Cornerstone (90–94.9)");
   });
 

@@ -4,7 +4,8 @@ import { routeVariantSpec, routeVariantsFor, type RouteVariantBoard } from "../.
 import { ROUTE_LABELS } from "./chartingConstants";
 import type { UseRouteVariantReturn } from "./hooks/useRouteVariant";
 
-const ACTIVE = { blue: "bg-blue-600 text-white", green: "bg-blue-700 text-white" } as const;
+// Every board: a choice made is green (the user, 2026-12-03).
+const ACTIVE = { blue: "bg-green-700 text-white", green: "bg-green-700 text-white" } as const;
 const IDLE = "bg-slate-800 text-slate-400 hover:bg-slate-700";
 
 interface Props {

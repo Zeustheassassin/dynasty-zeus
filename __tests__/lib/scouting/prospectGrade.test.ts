@@ -165,7 +165,7 @@ describe("gradeTierRange", () => {
 
 describe("gradeColor", () => {
   it("colours a grade by its tier", () => {
-    expect(gradeColor(95)).toBe("text-fuchsia-400");
+    expect(gradeColor(95)).toBe("text-hue-pink");
     expect(gradeColor(88.6)).toBe("text-amber-400");
     expect(gradeColor(64.9)).toBe("text-red-400");
   });

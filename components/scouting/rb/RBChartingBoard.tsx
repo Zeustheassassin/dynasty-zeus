@@ -838,7 +838,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                     RB
                   </button>
                   <button onClick={() => pickAlignment(true)} aria-pressed={alignedAsWr}
-                    className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition ${alignedAsWr ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                    className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition ${alignedAsWr ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                     WR Split Out
                   </button>
                 </div>
@@ -876,7 +876,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                     </div>
                   </div>
                   <button onClick={() => pickRunType("run_block")}
-                    className={`w-full py-2 rounded text-sm font-medium transition ${runType === "run_block" ? "bg-orange-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                    className={`w-full py-2 rounded text-sm font-medium transition ${runType === "run_block" ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                     Run Block
                   </button>
                 </div>
@@ -884,17 +884,17 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                   <div className="text-xs text-blue-400/80 font-medium uppercase tracking-wider">Pass Play</div>
                   <div className="flex gap-2">
                     <button onClick={pickRouteRun}
-                      className={`flex-1 py-2 rounded text-sm font-medium transition ${runType === "route" ? "bg-blue-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                      className={`flex-1 py-2 rounded text-sm font-medium transition ${runType === "route" ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                       Route Run
                     </button>
                     <button onClick={() => pickRunType("pass_block")}
-                      className={`flex-1 py-2 rounded text-sm font-medium transition ${runType === "pass_block" ? "bg-purple-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                      className={`flex-1 py-2 rounded text-sm font-medium transition ${runType === "pass_block" ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                       Pass Block
                     </button>
                   </div>
                 </div>
                 <button onClick={() => pickRunType("decoy")}
-                  className={`w-full py-2 rounded text-sm font-medium transition ${runType === "decoy" ? "bg-amber-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                  className={`w-full py-2 rounded text-sm font-medium transition ${runType === "decoy" ? "bg-amber-500 text-slate-950" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                   Decoy
                 </button>
               </div>
@@ -912,7 +912,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                   <div className="flex flex-wrap gap-1.5">
                     {(alignedAsWr ? TREE_ROUTES : RB_BACKFIELD_ROUTES).map((rt) => (
                       <button key={rt} onClick={() => pickTreeRoute(rt)}
-                        className={`flex-1 whitespace-nowrap px-3 py-1.5 rounded text-xs font-medium transition ${routeDetail === rt ? "bg-blue-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                        className={`flex-1 whitespace-nowrap px-3 py-1.5 rounded text-xs font-medium transition ${routeDetail === rt ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                         {ROUTE_LABELS[rt]}
                       </button>
                     ))}
@@ -933,7 +933,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                         Yes
                       </button>
                       <button onClick={() => setRbWasOpen(false)}
-                        className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${!rbWasOpen ? "bg-slate-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                        className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${!rbWasOpen ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                         No
                       </button>
                     </div>
@@ -942,11 +942,11 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                     <div className="text-xs text-slate-500 mb-2">Targeted?</div>
                     <div className="flex gap-1.5">
                       <button onClick={() => setRbTargeted(true)}
-                        className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${rbTargeted ? "bg-amber-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                        className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${rbTargeted ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                         Yes
                       </button>
                       <button onClick={() => { setRbTargeted(false); setRbOutcome(null); }}
-                        className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${!rbTargeted ? "bg-slate-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                        className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${!rbTargeted ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                         No
                       </button>
                     </div>
@@ -964,7 +964,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                           Drop ✗
                         </button>
                         <button onClick={() => setRbOutcome("incomplete")}
-                          className={`flex-1 whitespace-nowrap px-4 h-9 rounded text-xs font-bold transition ${rbOutcome === "incomplete" ? "bg-slate-500 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                          className={`flex-1 whitespace-nowrap px-4 h-9 rounded text-xs font-bold transition ${rbOutcome === "incomplete" ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                           Incomplete
                         </button>
                       </div>
@@ -1002,15 +1002,15 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                   <div className="flex-1 whitespace-nowrap">
                     <div className="text-xs text-slate-500 mb-2">Loaded Box?</div>
                     <div className="flex gap-1.5">
-                      <button onClick={() => setLoadedBox(true)} className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${loadedBox ? "bg-teal-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Yes</button>
-                      <button onClick={() => setLoadedBox(false)} className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${!loadedBox ? "bg-slate-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>No</button>
+                      <button onClick={() => setLoadedBox(true)} className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${loadedBox ? "bg-amber-500 text-slate-950" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Yes</button>
+                      <button onClick={() => setLoadedBox(false)} className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${!loadedBox ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>No</button>
                     </div>
                   </div>
                   <div className="flex-1 whitespace-nowrap">
                     <div className="text-xs text-slate-500 mb-2">Unblocked Defender?</div>
                     <div className="flex gap-1.5">
-                      <button onClick={() => setUnblockedDefender(true)} className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${unblockedDefender ? "bg-orange-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Yes</button>
-                      <button onClick={() => setUnblockedDefender(false)} className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${!unblockedDefender ? "bg-slate-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>No</button>
+                      <button onClick={() => setUnblockedDefender(true)} className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${unblockedDefender ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Yes</button>
+                      <button onClick={() => setUnblockedDefender(false)} className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${!unblockedDefender ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>No</button>
                     </div>
                   </div>
                 </div>
@@ -1036,7 +1036,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                   <div className="flex gap-2">
                     {/* A stuffed run is always a Fail (the user, 2026-11-19): checking it flips the result. */}
                     <button onClick={() => { if (!runStuff) setSuccess(false); setRunStuff(!runStuff); }} aria-pressed={runStuff}
-                      className={`flex-1 py-2 rounded text-xs font-medium transition ${runStuff ? "bg-red-800 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                      className={`flex-1 py-2 rounded text-xs font-medium transition ${runStuff ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                       Run Stuff
                     </button>
                   </div>

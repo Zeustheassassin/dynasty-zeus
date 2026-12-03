@@ -3,7 +3,8 @@ import { isTaggedPlay, type PlayTagSpec, type TagPosition, type TagStep } from "
 import { tagBadges, tagForced, tagOptions, toggleTag, visibleTags, type PlayFacts } from "../../../lib/scouting/playTags";
 import type { PlayTags } from "./hooks/usePlayTags";
 
-const ACTIVE = { blue: "bg-blue-600 text-white", green: "bg-green-700 text-white" } as const;
+// Every board: a choice made is green (the user, 2026-12-03: "anything selected should be green").
+const ACTIVE = { blue: "bg-green-700 text-white", green: "bg-green-700 text-white" } as const;
 const IDLE = "bg-slate-800 text-slate-400 hover:bg-slate-700";
 
 interface Props {

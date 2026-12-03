@@ -717,7 +717,7 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
                 <div className="flex gap-1.5">
                   {ALIGNMENTS.map((a) => (
                     <button key={a.key} onClick={() => setAlignment(a.key)}
-                      className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${alignment === a.key ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                      className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${alignment === a.key ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                       {a.label}
                     </button>
                   ))}
@@ -727,9 +727,9 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
                 <div className="text-xs text-slate-500 mb-2">Line</div>
                 <div className="flex gap-1.5">
                   <button onClick={() => setOnLine(true)}
-                    className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${onLine ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>On</button>
+                    className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${onLine ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>On</button>
                   <button onClick={() => setOnLine(false)}
-                    className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${!onLine ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Off</button>
+                    className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${!onLine ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Off</button>
                 </div>
               </div>
             </div>
@@ -738,11 +738,11 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
               <div className="text-xs text-slate-500 mb-2">Play Type</div>
               <div className="flex gap-1.5">
                 <button onClick={() => setNoRouteRun(false)} aria-pressed={!noRouteRun}
-                  className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-sm font-semibold transition ${!noRouteRun ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                  className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-sm font-semibold transition ${!noRouteRun ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                   Route Run
                 </button>
                 <button onClick={() => setNoRouteRun(true)} aria-pressed={noRouteRun}
-                  className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-sm font-semibold transition ${noRouteRun ? "bg-amber-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                  className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-sm font-semibold transition ${noRouteRun ? "bg-amber-500 text-slate-950" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                   No Route Run
                 </button>
               </div>
@@ -755,7 +755,7 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
                 <div className="flex flex-wrap gap-1.5">
                   {ROUTE_TYPES.map((rt) => (
                     <button key={rt} onClick={() => { variant.pickRoute(rt, routeType); setRouteType(rt); }}
-                      className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium capitalize transition ${routeType === rt ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                      className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium capitalize transition ${routeType === rt ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                       {rt}
                     </button>
                   ))}
@@ -771,7 +771,7 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
                   <div className="flex gap-1.5">
                     {(coverage === "double" ? [...COVERAGES, LEGACY_DOUBLE] : COVERAGES).map((cv) => (
                       <button key={cv.key} onClick={() => setCoverage((c) => c === cv.key ? "" : cv.key)}
-                        className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${coverage === cv.key ? "bg-orange-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                        className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${coverage === cv.key ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                         {cv.label}
                       </button>
                     ))}
@@ -787,18 +787,18 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
                   <div className="text-xs text-slate-500 mb-2">Got Open?</div>
                   <div className="flex gap-1.5">
                     <button onClick={() => setWasOpen(true)}
-                      className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${wasOpen ? "bg-emerald-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Yes</button>
+                      className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${wasOpen ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Yes</button>
                     <button onClick={() => setWasOpen(false)}
-                      className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${!wasOpen ? "bg-slate-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>No</button>
+                      className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${!wasOpen ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>No</button>
                   </div>
                 </div>
                 <div className="flex-1 whitespace-nowrap">
                   <div className="text-xs text-slate-500 mb-2">Targeted?</div>
                   <div className="flex gap-1.5">
                     <button onClick={() => setTargeted(true)}
-                      className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${targeted ? "bg-amber-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Yes</button>
+                      className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${targeted ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Yes</button>
                     <button onClick={() => { setTargeted(false); setPlayOutcome(null); }}
-                      className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${!targeted ? "bg-slate-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>No</button>
+                      className={`flex-1 whitespace-nowrap px-3 h-10 rounded text-xs font-medium transition ${!targeted ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>No</button>
                   </div>
                 </div>
               </div>
@@ -810,11 +810,11 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
                   <div className="text-xs text-slate-500 mb-2">Outcome</div>
                   <div className="flex gap-1.5">
                     <button onClick={() => setPlayOutcome("caught")}
-                      className={`flex-1 whitespace-nowrap px-4 h-10 rounded text-xs font-bold transition ${playOutcome === "caught" ? "bg-emerald-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Caught ✓</button>
+                      className={`flex-1 whitespace-nowrap px-4 h-10 rounded text-xs font-bold transition ${playOutcome === "caught" ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Caught ✓</button>
                     <button onClick={() => setPlayOutcome("drop")}
                       className={`flex-1 whitespace-nowrap px-4 h-10 rounded text-xs font-bold transition ${playOutcome === "drop" ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Drop ✗</button>
                     <button onClick={() => setPlayOutcome("incomplete")}
-                      className={`flex-1 whitespace-nowrap px-4 h-10 rounded text-xs font-bold transition ${playOutcome === "incomplete" ? "bg-slate-500 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Incomplete</button>
+                      className={`flex-1 whitespace-nowrap px-4 h-10 rounded text-xs font-bold transition ${playOutcome === "incomplete" ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Incomplete</button>
                   </div>
                 </div>
                 <PlayTagControls tags={tags} facts={tagFacts} part="play" step="target" accent="blue" tall />

@@ -118,13 +118,13 @@ export interface GradeTier {
 }
 
 export const GRADE_TIERS: readonly GradeTier[] = [
-  { label: "Generational",   min: 95,        text: "text-fuchsia-400", swatch: "bg-fuchsia-400" },
-  { label: "Cornerstone",    min: 90,        text: "text-violet-400",  swatch: "bg-violet-400" },
+  { label: "Generational",   min: 95,        text: "text-hue-pink",     swatch: "bg-hue-pink" },
+  { label: "Cornerstone",    min: 90,        text: "text-hue-violet",   swatch: "bg-hue-violet" },
   { label: "Star",           min: 85,        text: "text-amber-400",   swatch: "bg-amber-400" },
   { label: "Starter",        min: 80,        text: "text-emerald-400", swatch: "bg-emerald-400" },
-  { label: "Rotational",     min: 75,        text: "text-sky-400",     swatch: "bg-sky-400" },
+  { label: "Rotational",     min: 75,        text: "text-hue-sky",      swatch: "bg-hue-sky" },
   { label: "Depth",          min: 70,        text: "text-slate-300",   swatch: "bg-slate-300" },
-  { label: "Practice Squad", min: 65,        text: "text-orange-400",  swatch: "bg-orange-400" },
+  { label: "Practice Squad", min: 65,        text: "text-hue-orange",   swatch: "bg-hue-orange" },
   { label: "CFL",            min: GRADE_MIN, text: "text-red-400",     swatch: "bg-red-400" },
 ];
 

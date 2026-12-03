@@ -557,7 +557,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
               <div className="flex gap-2">
                 {SNAP_POSITIONS.map(({ key, label }) => (
                   <button key={key} onClick={() => setSnapPos(key)}
-                    className={`flex-1 py-2 rounded text-sm font-medium transition ${snapPos === key ? "bg-blue-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                    className={`flex-1 py-2 rounded text-sm font-medium transition ${snapPos === key ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                     {label}
                   </button>
                 ))}
@@ -589,7 +589,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                     <button key={key} onClick={() => handleTimingChange(key)}
                       className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition ${
                         timing === key
-                          ? key === "scramble" ? "bg-orange-600 text-white" : "bg-blue-600 text-white"
+                          ? key === "sack" ? "bg-red-600 text-white" : key === "throw_away" || key === "scramble" ? "bg-amber-500 text-slate-950" : "bg-green-700 text-white"
                           : "bg-slate-800 text-slate-400 hover:bg-slate-700"
                       }`}>
                       {label}
@@ -622,7 +622,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                     <div className="flex flex-wrap gap-2">
                       {PRESSURE_HANDLINGS.map(({ key, label }) => (
                         <button key={key} onClick={() => setPressureHandling((h) => h === key ? null : key)}
-                          className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition ${pressureHandling === key ? "bg-amber-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                          className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition ${pressureHandling === key ? (key === "backpedal" ? "bg-red-600 text-white" : key === "step_up" ? "bg-green-700 text-white" : "bg-amber-500 text-slate-950") : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                           {label}
                         </button>
                       ))}
@@ -645,7 +645,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                         key={pos}
                         onClick={() => setTargetPos((p) => p === pos ? null : pos)}
                         className={`flex-1 whitespace-nowrap px-6 py-2 rounded text-sm font-semibold uppercase transition ${
-                          targetPos === pos ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                          targetPos === pos ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
                         }`}
                       >
                         {pos.toUpperCase()}
@@ -660,7 +660,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                   <div className="flex flex-wrap gap-1.5">
                     {ROUTE_TYPES.map((rt) => (
                       <button key={rt} onClick={() => { const next = routeType === rt ? null : rt; variant.pickRoute(next, routeType); setRouteType(next); }}
-                        className={`flex-1 whitespace-nowrap px-3 py-1.5 rounded text-xs font-medium capitalize transition ${routeType === rt ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                        className={`flex-1 whitespace-nowrap px-3 py-1.5 rounded text-xs font-medium capitalize transition ${routeType === rt ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                         {rt}
                       </button>
                     ))}
@@ -689,7 +689,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                               <button
                                 onClick={() => setDepthZone((d) => d === key ? null : key)}
                                 className={`w-full py-2 px-3 rounded text-xs font-medium transition whitespace-nowrap ${
-                                  depthZone === key ? "bg-blue-600 text-white ring-1 ring-blue-400" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                                  depthZone === key ? "bg-green-700 text-white ring-1 ring-green-400" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
                                 }`}
                               >
                                 {loc}
@@ -708,7 +708,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                   <div className="flex flex-wrap gap-2">
                     {PLATFORMS.map(({ key, label }) => (
                       <button key={key} onClick={() => handlePlatformChange(key)}
-                        className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition ${platform === key ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                        className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition ${platform === key ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                         {label}
                       </button>
                     ))}
@@ -719,7 +719,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                       <div className="flex gap-2">
                         {PLATFORM_SIDES.map(({ key, label }) => (
                           <button key={key} onClick={() => setPlatformSide((s) => s === key ? null : key)}
-                            className={`flex-1 whitespace-nowrap px-4 py-1.5 rounded text-xs font-medium transition ${platformSide === key ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                            className={`flex-1 whitespace-nowrap px-4 py-1.5 rounded text-xs font-medium transition ${platformSide === key ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                             {label}
                           </button>
                         ))}
@@ -765,9 +765,9 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                   <div className="text-xs text-slate-500 mb-2">Result</div>
                   <div className="flex gap-2 flex-wrap">
                     {([
-                      { key: "caught",       label: "Caught",       cls: "bg-emerald-600" },
-                      { key: "incomplete",   label: "Incomplete",   cls: "bg-slate-600" },
-                      { key: "interception", label: "Interception", cls: "bg-red-700" },
+                      { key: "caught",       label: "Caught",       cls: "bg-green-700" },
+                      { key: "incomplete",   label: "Incomplete",   cls: "bg-red-600" },
+                      { key: "interception", label: "Interception", cls: "bg-red-600" },
                     ] as { key: QBCompletion; label: string; cls: string }[]).map(({ key, label, cls }) => (
                       <button
                         key={key}
@@ -793,7 +793,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                             key={key}
                             onClick={() => { setIntType((t) => t === key ? null : key); setIntReceiverFault(false); }}
                             className={`flex-1 whitespace-nowrap px-4 py-1.5 rounded text-xs font-medium transition ${
-                              intType === key ? "bg-orange-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                              intType === key ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
                             }`}
                           >
                             {label}
@@ -836,7 +836,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                   <div className="flex gap-2">
                     {(["man", "zone"] as const).map((cvg) => (
                       <button key={cvg} onClick={() => setCoverage((c) => c === cvg ? null : cvg)}
-                        className={`flex-1 whitespace-nowrap px-6 py-2 rounded text-sm font-medium capitalize transition ${coverage === cvg ? "bg-purple-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                        className={`flex-1 whitespace-nowrap px-6 py-2 rounded text-sm font-medium capitalize transition ${coverage === cvg ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
                         {cvg}
                       </button>
                     ))}

@@ -64,9 +64,9 @@ export const SNAP_POSITIONS: { key: QBSnapPosition; label: string }[] = [
 ];
 
 export const PLAY_TYPES: { key: QBPlayType; label: string; color: string }[] = [
-  { key: "run",  label: "Run",  color: "bg-emerald-700" },
-  { key: "rpo",  label: "RPO",  color: "bg-amber-700" },
-  { key: "pass", label: "Pass", color: "bg-blue-700" },
+  { key: "run",  label: "Run",  color: "bg-green-700" },
+  { key: "rpo",  label: "RPO",  color: "bg-green-700" },
+  { key: "pass", label: "Pass", color: "bg-green-700" },
 ];
 
 export const TIMINGS: { key: QBTiming; label: string }[] = [
@@ -80,12 +80,12 @@ export const TIMINGS: { key: QBTiming; label: string }[] = [
 ];
 
 export const ACCURACIES: { key: QBAccuracy; label: string; active: string }[] = [
-  { key: "on_target",   label: "On Target",   active: "bg-emerald-600" },
+  { key: "on_target",   label: "On Target",   active: "bg-green-700" },
   { key: "high",        label: "High",        active: "bg-red-600" },
-  { key: "low",         label: "Low",         active: "bg-red-700" },
-  { key: "in_front",    label: "In Front",    active: "bg-orange-600" },
-  { key: "behind",      label: "Behind",      active: "bg-orange-700" },
-  { key: "tipped_ball", label: "Tipped Ball", active: "bg-amber-600" },
+  { key: "low",         label: "Low",         active: "bg-red-600" },
+  { key: "in_front",    label: "In Front",    active: "bg-red-600" },
+  { key: "behind",      label: "Behind",      active: "bg-red-600" },
+  { key: "tipped_ball", label: "Tipped Ball", active: "bg-amber-500 !text-slate-950" },
 ];
 
 export const PLATFORMS: { key: QBPlatform; label: string }[] = [
@@ -110,10 +110,10 @@ export const PLATFORM_BREAKDOWN: { key: PlatformBreakdownKey; label: string }[] 
 ];
 
 export const PRESSURES: { key: QBPressure; label: string; active: string }[] = [
-  { key: "clean",      label: "Clean Pocket",   active: "bg-emerald-700" },
-  { key: "mid",        label: "Mid Pressure",   active: "bg-amber-700" },
-  { key: "backside",   label: "Backside Pressure",  active: "bg-amber-700" },
-  { key: "front_side", label: "Front Side Pressure", active: "bg-amber-700" },
+  { key: "clean",      label: "Clean Pocket",   active: "bg-green-700" },
+  { key: "mid",        label: "Mid Pressure",   active: "bg-amber-500 !text-slate-950" },
+  { key: "backside",   label: "Backside Pressure",  active: "bg-amber-500 !text-slate-950" },
+  { key: "front_side", label: "Front Side Pressure", active: "bg-amber-500 !text-slate-950" },
 ];
 
 export const PRESSURE_HANDLINGS: { key: QBPressureHandling; label: string }[] = [

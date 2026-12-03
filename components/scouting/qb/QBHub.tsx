@@ -206,7 +206,7 @@ export default function QBHub({
             <button
               onClick={() => setDraftYearFilter(null)}
               className={`px-3 py-1 rounded text-xs font-medium transition ${
-                !draftYearFilter ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                !draftYearFilter ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
               }`}
             >
               All
@@ -216,7 +216,7 @@ export default function QBHub({
                 key={y}
                 onClick={() => setDraftYearFilter(y)}
                 className={`px-3 py-1 rounded text-xs font-medium transition ${
-                  draftYearFilter === y ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                  draftYearFilter === y ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
                 }`}
               >
                 {y}
@@ -238,7 +238,7 @@ export default function QBHub({
               return (
                 <button key={k} onClick={() => toggleSort(k)}
                   className={`px-3 py-1 rounded text-xs font-medium transition ${
-                    sortKey === k ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                    sortKey === k ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
                   }`}>
                   {labels[k]} {sortKey === k ? (sortDir === "asc" ? "↑" : "↓") : ""}
                 </button>

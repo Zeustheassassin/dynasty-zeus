@@ -42,8 +42,16 @@
    - blue and the other hues (sky, cyan, indigo, violet, purple, pink, fuchsia) = neutral:
      positions, directions, tabs and links have no colour of their own. Their light shades
      are bright text (an "on" state still stands out); their dark shades are the selected grey.
-   Charts keep their own hex palette (lib/chartTheme.ts). */
+   Charts keep their own hex palette (lib/chartTheme.ts).
+   - hue-* (pink, violet, sky, orange) are real colours kept for Scouting, where a scale needs more
+     than good / bad / you (the grade tiers, the sample dots; the user, 2026-12-03: "having 4 colors
+     essentially white is too confusing"). Not for anything that means good or bad for the user. */
 @theme {
+  --color-hue-pink: #ff7ad9;
+  --color-hue-violet: #a98bff;
+  --color-hue-sky: #5cb8ff;
+  --color-hue-orange: #ffa04d;
+
   --color-slate-50: #f7f9fc;
   --color-slate-100: #f1f4f9;
   --color-slate-200: #d9dfe9;

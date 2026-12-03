@@ -9,7 +9,7 @@ export type SampleTier = "full" | "half" | "quarter" | "low";
 export const SAMPLE_TIERS: { tier: SampleTier; label: string; dot: string }[] = [
   { tier: "full",    label: "Full",      dot: "bg-emerald-400" },
   { tier: "half",    label: "50–99.9%",  dot: "bg-yellow-400" },
-  { tier: "quarter", label: "25–49.9%",  dot: "bg-orange-500" },
+  { tier: "quarter", label: "25–49.9%",  dot: "bg-hue-orange" },
   { tier: "low",     label: "Under 25%", dot: "bg-red-500" },
 ];
 

@@ -98,14 +98,15 @@ function bioInputValue(key: string, type: string, raw: string): string | number 
 const GAMES_COLLAPSED_KEY = "chartingGamesCollapsed";
 
 const ACCENT = {
+  // Every board green since 2026-12-03 (the user: keep the scouting boards consistent).
   blue: {
-    tabActive:    "border-blue-500 text-blue-400",
-    addBtn:       "bg-blue-700 hover:bg-blue-600",
-    gameSelected: "bg-blue-900/30 border-blue-700",
-    playCount:    "text-blue-400",
-    saveBtn:      "bg-blue-700 hover:bg-blue-600",
-    focusBorder:  "focus:border-blue-500",
-    classYear:    "text-blue-400",
+    tabActive:    "border-green-500 text-green-400",
+    addBtn:       "bg-green-700 hover:bg-green-600",
+    gameSelected: "bg-green-900/30 border-green-700",
+    playCount:    "text-green-400",
+    saveBtn:      "bg-green-700 hover:bg-green-600",
+    focusBorder:  "focus:border-green-500",
+    classYear:    "text-green-400",
   },
   green: {
     tabActive:    "border-green-500 text-green-400",
