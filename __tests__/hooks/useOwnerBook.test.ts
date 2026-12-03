@@ -41,10 +41,9 @@ describe("overviewLeagues", () => {
 });
 
 describe("ownerTradesSince", () => {
-  it("reaches back to the season's start or the 180-day read, whichever is earlier", () => {
+  it("reaches back over the grade's overall window (two years), past the season's start and the 180-day read", () => {
     const now = Date.UTC(2026, 11, 1);
-    expect(ownerTradesSince(now)).toBe(Date.UTC(2026, 1, 15));
-    const march = Date.UTC(2026, 2, 1);
-    expect(ownerTradesSince(march)).toBeLessThan(Date.UTC(2025, 8, 1));
+    expect(ownerTradesSince(now)).toBe(now - 730 * 86_400_000);
+    expect(ownerTradesSince(now)).toBeLessThan(Date.UTC(2026, 1, 15));
   });
 });

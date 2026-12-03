@@ -18,14 +18,14 @@ import { useLeague } from "../../lib/LeagueContext";
 import { useMyRoster } from "../../lib/RosterContext";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useValues } from "../../lib/ValuesContext";
-import { useOwnerAsks, useOwnerBook } from "../../hooks/useOwnerBook";
+import { gradePartText, useOwnerAsks, useOwnerBook } from "../../hooks/useOwnerBook";
 import { getPaymentYears } from "../../lib/constants";
 import { getRosterCrunch, type RosterCrunch } from "../../lib/helpers/rosterCrunch";
 import { getRosterSlotSummary } from "../../lib/helpers/rosterSlots";
 import { ordinal } from "../../lib/helpers";
 import { directionShort } from "../../lib/helpers/direction/teamDirection";
 import { effectiveLeagueOpen, toggleOpen } from "../../lib/leaguePage";
-import GradeBadge from "../ui/GradeBadge";
+import { GradePair } from "../ui/GradeBadge";
 import { Avatar } from "../ui/Media";
 import Note from "../ui/Note";
 import { ShareLinkButton } from "../shared/ShareLinkButton";
@@ -127,7 +127,7 @@ export default function LeaguePage(props: LeaguePageProps) {
   const { selectedLeague: league, rosters, users } = useLeague();
   const { myRoster } = useMyRoster();
   const players = usePlayers();
-  const { rawFcValues, leagueAdjustedFcValues, selectedLeagueDirections, selectedLeagueDirection } = useValues();
+  const { rawFcValues, leagueAdjustedFcValues, selectedLeagueDirections, selectedLeagueDirection, pickFcValues } = useValues();
   const leagueId = league?.league_id ? String(league.league_id) : null;
   const uid = supabaseUser?.id ?? null;
   const myRosterId = myRoster?.roster_id != null ? Number(myRoster.roster_id) : null;
@@ -146,7 +146,7 @@ export default function LeaguePage(props: LeaguePageProps) {
   const detail = useMemo(() => (leagueId ? [leagueId] : []), [leagueId]);
   const { book, ready: bookReady, error: bookError } = useOwnerBook({
     uid, leagueOverviewData, players, values, myOwnerId: myRoster?.owner_id ?? null,
-    attempts: allTradeAttempts, notes: asksApi.notes, odds, detailLeagueIds: detail,
+    attempts: allTradeAttempts, notes: asksApi.notes, odds, detailLeagueIds: detail, pickValues: pickFcValues,
   });
 
   const season = Number(league?.season) || new Date().getFullYear();
@@ -299,13 +299,18 @@ export default function LeaguePage(props: LeaguePageProps) {
           <p className="mt-2 text-[13px] text-ink-3">{format}</p>
         </div>
         <div className="flex items-center gap-3 rounded-[14px] border border-line bg-card px-4 py-3">
-          <GradeBadge grade={leagueActivity?.grade ?? null} title="League grade" />
-          <span>
-            <Label className="block">League grade</Label>
+          <GradePair grade={leagueActivity?.grade ?? null} recent={leagueActivity?.recentGrade ?? null} title="League grade, overall" />
+          <span className="min-w-0">
+            <span className="flex items-center gap-1">
+              <Label>League grade</Label>
+              <Note label="What the league grade is" heading="League grade">How active the league is: trades a team a year (they count most), waiver moves a team a year and the share of weeks lineups were set. The first letter is everything on record, the second the last 6 months.</Note>
+            </span>
             <span className="mt-1 block text-[12px] text-ink-2">
               {leagueActivity
-                ? `${leagueActivity.tradesPerTeamYear != null ? `${leagueActivity.tradesPerTeamYear.toFixed(1)} trades a team a year` : "Too early to grade"} · ${leagueActivity.activeTeams} of ${leagueActivity.teams} teams have traded`
-                : bookReady ? "No trades read yet" : "Reading the league's trades…"}
+                ? leagueActivity.activity.overall.read
+                  ? leagueActivity.activity.overall.read.parts.map((p) => gradePartText(p, true)).join(" · ")
+                  : `Too little on record to grade · ${leagueActivity.activeTeams} of ${leagueActivity.teams} teams have traded`
+                : bookReady ? "Nothing read yet" : "Reading the league's activity…"}
             </span>
           </span>
         </div>

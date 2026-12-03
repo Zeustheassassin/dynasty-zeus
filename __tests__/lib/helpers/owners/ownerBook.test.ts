@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildOwnerBook, seasonStart, ownerGrade, leagueGrade, type OwnerBookInput, type OwnerTrade, type OwnerLeagueInput } from "../../../../lib/helpers/owners/ownerBook";
+import { buildOwnerBook, seasonStart, type OwnerBookInput, type OwnerTrade, type OwnerLeagueInput } from "../../../../lib/helpers/owners/ownerBook";
 import { appetiteMultiplier, moveChance, valueOnlyChance, OWNER_MODEL, type MoveInput } from "../../../../lib/helpers/owners/ownerModel";
 import type { TradeAttempt } from "../../../../lib/types";
 
@@ -36,19 +36,6 @@ describe("seasonStart / grades", () => {
   it("starts the season in mid-February", () => {
     expect(seasonStart(Date.UTC(2026, 11, 1))).toBe(Date.UTC(2026, 1, 15));
     expect(seasonStart(Date.UTC(2027, 0, 20))).toBe(Date.UTC(2026, 1, 15));
-  });
-  it("grades by the fitted cuts, F only for none", () => {
-    const g = OWNER_MODEL.grades;
-    expect(ownerGrade(g.ownerA)).toBe("A");
-    expect(ownerGrade(g.ownerB)).toBe("B");
-    expect(ownerGrade(g.ownerC)).toBe("C");
-    expect(ownerGrade(0.2)).toBe("D");
-    expect(ownerGrade(0)).toBe("F");
-    expect(ownerGrade(null)).toBeNull();
-    expect(leagueGrade(g.leagueA + 0.1)).toBe("A");
-    expect(leagueGrade(0)).toBe("F");
-    // The user's league cutlines (2026-12-02).
-    expect([12, 10, 9.99, 7.5, 7.49, 5, 4.99, 2.5, 2.49].map(leagueGrade)).toEqual(["A", "A", "B", "B", "C", "C", "D", "D", "F"]);
   });
 });
 

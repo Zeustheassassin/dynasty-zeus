@@ -14,7 +14,7 @@ const db = vi.hoisted(() => ({ tables: {} as Record<string, unknown[]> }));
 vi.mock("@/lib/supabaseclient", () => {
   const builder = (table: string) => {
     const b: Record<string, unknown> = {};
-    for (const m of ["select", "eq", "gte", "order", "range", "overrideTypes"]) b[m] = () => b;
+    for (const m of ["select", "eq", "gte", "order", "range", "overrideTypes", "in"]) b[m] = () => b;
     b.then = (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) =>
       Promise.resolve({ data: db.tables[table] ?? [], error: null }).then(ok, bad);
     return b;

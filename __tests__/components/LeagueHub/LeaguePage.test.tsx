@@ -125,7 +125,8 @@ describe("LeaguePage", () => {
     expect(screen.getByText("99%+")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Outlook/ }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("button", { name: /^Owners/ }).getAttribute("aria-expanded")).toBe("false");
-    await waitFor(() => expect(screen.getByText(/3 trades a team a year|teams have traded/)).toBeTruthy());
+    // The league grade's parts (Grades v2): trades a team a year, or too little on record yet.
+    await waitFor(() => expect(screen.getByText(/Trades [A-F] (.* a team a year)|teams have traded/)).toBeTruthy());
   });
 
   it("lists every other owner in standings order with their grade, dues and asks, and opens one downward", async () => {
@@ -140,7 +141,10 @@ describe("LeaguePage", () => {
     fireEvent.click(screen.getAllByText("Busy Bob")[0]);
     expect(opened.at(-1)).toEqual(["owners", "owner-2"]);
     expect(screen.getByText(/they sent 1 \(you took 0\)/)).toBeTruthy();
-    expect(screen.getByText(/3 trades this season/)).toBeTruthy();
+    // Why the grade (Grades v2): each part with what stands behind it, then what sits apart from the grade.
+    expect(screen.getByText(/a year · 3 trades on record|Too little on record to say/)).toBeTruthy();
+    expect(screen.getByText("Lineups set")).toBeTruthy();
+    expect(screen.getByText("How their trades turned out")).toBeTruthy();
     fireEvent.click(screen.getByText("Find offers for them"));
     expect(finder).toHaveBeenCalledWith("L1", 2);
   });

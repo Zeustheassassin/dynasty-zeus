@@ -4,16 +4,18 @@
 // grade is what it is, what they want (asks the user notes by hand, and the players they are least and most likely
 // to move), the offers between them and the user with a way into the Finder on them, and their roster.
 //
-// The grade is the owner book's (lib/helpers/owners/ownerBook.ts, stage 22 of the Finder rework): trades a year,
-// one grade across every league the user shares with the owner (G-6), with this league's beside it. Lineups, waiver
-// moves and answers to offers join it with Grades v2 (R7).
+// The grade is Grades v2 (site revamp R7, lib/helpers/owners/grades.ts): one grade across every league the user
+// shares with the owner (G-6), overall and for the last six months, from trades (which count most), lineups set,
+// waiver moves and answers to the user's offers. Dues and how their trades turned out are shown apart from it.
 import { useMemo, useState, type ReactNode } from "react";
-import GradeBadge from "../../ui/GradeBadge";
+import { GradePair } from "../../ui/GradeBadge";
 import { Avatar } from "../../ui/Media";
 import Note from "../../ui/Note";
 import { Chip, Chevron, Label, Quiet, SubRow } from "./Bars";
 import { OWNER_MODEL } from "../../../lib/helpers/owners/ownerModel";
-import type { OwnerAsk, OwnerAskKind, OwnerBook, TeamOwnerRead } from "../../../lib/helpers/owners/ownerBook";
+import type { GradeWindows, OwnerAsk, OwnerAskKind, OwnerBook, TeamOwnerRead } from "../../../lib/helpers/owners/ownerBook";
+import { GRADE_MODEL, type GradePartKey } from "../../../lib/helpers/owners/grades";
+import type { ResultsRecord } from "../../../lib/helpers/owners/tradeResults";
 import type { TeamDirection } from "../../../lib/helpers/direction/teamDirection";
 import type { SleeperPlayer } from "../../../lib/types";
 
@@ -137,9 +139,56 @@ function Part({ label, detail, right }: { label: string; detail: ReactNode; righ
   );
 }
 
+const PART_LABEL: Record<GradePartKey, string> = { trades: "Trades", lineups: "Lineups set", waivers: "Waiver moves", answers: "Answers to your offers" };
+const PART_ORDER: readonly GradePartKey[] = ["trades", "lineups", "waivers", "answers"];
+const shortDate = (at: number) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+/** A calendar day written as a date ("2026-12-01"), not shifted by the reader's time zone. */
+const shortDay = (iso: string) => new Date(Date.parse(iso)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+/** What stands behind one part of the grade, in words. */
+export function partDetail(key: GradePartKey, a: GradeWindows): string {
+  const w = a.overall;
+  if (key === "trades") return w.tradesYear != null ? `${oneDec(w.tradesYear)} a year · ${plural(w.trades, "trade")} on record` : "Too little on record to say";
+  if (key === "waivers") return w.addsYear != null ? `${plural(Math.round(w.addsYear), "add")} a year · ${w.adds} on record` : "Not read yet";
+  if (key === "lineups") {
+    if (w.lineups == null) return w.weeks ? `${plural(w.weeks, "week")} read so far (needs ${GRADE_MODEL.minLineupWeeks})` : "No finished weeks read yet";
+    return w.weeksSet === w.weeks ? `Set all ${w.weeks} weeks` : `Set ${w.weeksSet} of ${w.weeks} weeks`;
+  }
+  const since = shortDay(GRADE_MODEL.answersFrom);
+  if (w.answers == null) return `${w.offers} of your offers settled since ${since} (needs ${GRADE_MODEL.minAnswers})`;
+  return `Answered ${w.answered} of ${w.offers} of your offers since ${since}`;
+}
+
+/** How their trades turned out, in one line. */
+export function resultsText(r: ResultsRecord): string {
+  if (!r.graded) return `No trades ${GRADE_MODEL.tradeResult.minDays}+ days old to grade yet`;
+  return `Ahead in ${r.ahead}, even in ${r.even}, behind in ${r.behind} of ${plural(r.graded, "trade")} ${GRADE_MODEL.tradeResult.minDays}+ days old`;
+}
+
+function GradeParts({ activity }: { activity: GradeWindows }) {
+  const overall = activity.overall.read, recent = activity.recent.read;
+  return (
+    <>
+      {PART_ORDER.map((key) => {
+        const part = overall?.parts.find((p) => p.key === key);
+        const then = recent?.parts.find((p) => p.key === key);
+        return (
+          <Part
+            key={key}
+            label={part ? `${PART_LABEL[key]} · ${Math.round(part.weight * 100)}% of the grade` : PART_LABEL[key]}
+            detail={partDetail(key, activity)}
+            right={part ? <GradePair grade={part.grade} recent={then?.grade ?? null} small title={`${PART_LABEL[key]}, overall`} /> : <span className="text-[12px] text-ink-3">Not counted yet</span>}
+          />
+        );
+      })}
+    </>
+  );
+}
+
 function OwnerPanel({
-  line, book, players, values, myPlayers, asks, onFindOffers, rosterOpen, onToggleRoster, roster, now,
+  line, book, players, values, myPlayers, asks, onFindOffers, rosterOpen, onToggleRoster, roster, now, nameOfRoster,
 }: {
+  nameOfRoster: (rosterId: number) => string;
   line: OwnerLine;
   book: OwnerBook;
   players: Record<string, SleeperPlayer>;
@@ -164,16 +213,41 @@ function OwnerPanel({
   return (
     <div className="border-t border-line bg-ground px-3 py-4 sm:px-5">
       <div className="grid gap-3 lg:grid-cols-3">
-        <Card title={<>Why {owner?.grade ?? team.grade ?? "no grade yet"}</>}>
+        <Card title={<>Why {owner?.grade ?? team.grade ?? "no grade yet"}{(owner ?? team).recentGrade ? ` (last 6 months ${(owner ?? team).recentGrade})` : ""}</>}>
           <p className="text-[12px] text-ink-3">
             {shared > 1 ? `One grade across the ${shared} leagues you share.` : "Graded on this league, the one you share."}
-            {" "}Trades count: {owner?.tradesYear != null ? `${oneDec(owner.tradesYear)} a year` : "too early in the season to say"}.
+            {" "}Trades count most. Each part shows its own grade, then the last 6 months.
           </p>
           <div className="mt-2">
+            <GradeParts activity={(owner ?? team).activity} />
+            {shared > 1 && (
+              <Part
+                label="This league alone"
+                detail={team.tradesYear != null ? `${oneDec(team.tradesYear)} trades a year here · ${plural(team.habits.trades, "trade")} this season` : "Too little on record here to say"}
+                right={<GradePair grade={team.grade} recent={team.recentGrade} small title="This league alone" />}
+              />
+            )}
+          </div>
+          <div className="mt-3">
+            <Label>Apart from the grade</Label>
+          </div>
+          <div className="mt-1">
+            {line.dues && (
+              <Part label="Dues" detail={<span className={line.dues.owes ? "text-bad" : undefined}>{line.dues.text}</span>} />
+            )}
             <Part
-              label="Trades here"
-              detail={team.tradesYear != null ? `${oneDec(team.tradesYear)} a year at this season's pace · ${plural(team.habits.trades, "trade")} this season` : "Too early in the season to say"}
-              right={<GradeBadge grade={team.grade} small title="This league alone" />}
+              label="How their trades turned out"
+              detail={(
+                <>
+                  {resultsText((owner ?? team).results)}{(owner ?? team).results.graded ? ", at today's values." : "."}
+                  {team.results.trades.length > 0 && (
+                    <span className="mt-1 block">
+                      Here: {team.results.trades.slice(0, 4).map((t) => `${t.grade} with ${nameOfRoster(t.otherRosterId)} (${shortDate(t.at)})`).join(" · ")}
+                    </span>
+                  )}
+                </>
+              )}
+              right={<Note label="How a trade is graded" heading="How their trades turned out">{`A trade is graded once it is ${GRADE_MODEL.tradeResult.minDays} days old, at today's values: what each side got against what it gave, the best piece counting most. A = ahead by ${Math.round(GRADE_MODEL.tradeResult.cuts.a * 100)}% or more, B = ahead by ${Math.round(GRADE_MODEL.tradeResult.cuts.b * 100)}%, C = about even, D and F the same behind. A pick already used is priced as the same round of the next class.\nIt is a record, not a rating: so far an owner's early results have not told how their later trades turn out, so it is kept out of the grade.`}</Note>}
             />
             <Part
               label="Appetite"
@@ -189,9 +263,6 @@ function OwnerPanel({
                 ? `${team.deals.here} here${team.deals.anywhere !== team.deals.here ? `, ${team.deals.anywhere} across your leagues together` : ""} · they proposed ${team.deals.proposedByHim} of ${team.deals.anywhere}`
                 : "None on record"}
             />
-            {line.dues && (
-              <Part label="Dues" detail={<span className={line.dues.owes ? "text-bad" : undefined}>{line.dues.text}</span>} />
-            )}
           </div>
         </Card>
 
@@ -284,15 +355,15 @@ export default function OwnersSection({
   if (!ready || !book) return <Quiet>Reading the league&apos;s trades…</Quiet>;
   if (!lines.length) return <Quiet>The owners load with the league&apos;s rosters.</Quiet>;
   const cols = runs
-    ? "lg:grid-cols-[minmax(200px,1.6fr)_minmax(120px,1fr)_80px_110px_minmax(110px,.9fr)_minmax(140px,1.2fr)_20px]"
-    : "lg:grid-cols-[minmax(200px,1.6fr)_minmax(120px,1fr)_80px_110px_minmax(140px,1.4fr)_20px]";
+    ? "lg:grid-cols-[minmax(200px,1.6fr)_minmax(120px,1fr)_80px_120px_minmax(110px,.9fr)_minmax(140px,1.2fr)_20px]"
+    : "lg:grid-cols-[minmax(200px,1.6fr)_minmax(120px,1fr)_80px_120px_minmax(140px,1.4fr)_20px]";
   return (
     <div>
       <div className={`hidden min-h-[38px] items-center gap-4 px-5 text-[12px] font-semibold uppercase tracking-[.08em] text-ink-3 lg:grid ${cols}`}>
         <span>Owner</span>
         <span>Direction</span>
         <span>Record</span>
-        <span className="flex items-center gap-1">Grade<Note label="What the grade is" heading="Owner grade">Trades a year at this season&apos;s pace, as one grade across every league you share with the owner (this league&apos;s alone is inside the row). A is hard to reach, F is hard to sink to.</Note></span>
+        <span className="flex items-center gap-1">Grade<Note label="What the grade is" heading="Owner grade">One grade across every league you share with the owner: trades (they count most), lineups set, waiver moves and answers to your offers. The first letter is everything on record, the second the last 6 months. About 1 owner in 10 gets an A and 1 in 10 an F. Dues and how their trades turned out are inside the row, apart from the grade.</Note></span>
         {runs && <span>Dues</span>}
         <span>Wants</span>
         <span />
@@ -304,6 +375,7 @@ export default function OwnersSection({
         const owner = team.ownerId ? book.owner(team.ownerId) : null;
         const shared = owner?.teams.length ?? 1;
         const grade = owner?.grade ?? team.grade;
+        const recent = owner ? owner.recentGrade : team.recentGrade;
         const wants = team.asks.length ? team.asks.map((a) => askText(a, players)).join(" · ") : "";
         return (
           <div key={team.rosterId} className="border-t border-line">
@@ -327,7 +399,7 @@ export default function OwnersSection({
               <span className="hidden tabular-nums text-ink-2 lg:block">{line.record}</span>
               <span className="flex items-center gap-1.5">
                 {line.dues?.owes && <span className="text-[12px] font-semibold text-bad lg:hidden">Owes</span>}
-                <GradeBadge grade={grade} title={shared > 1 ? `Across the ${shared} leagues you share` : "This league"} />
+                <GradePair grade={grade} recent={recent} title={shared > 1 ? `Overall, across the ${shared} leagues you share` : "Overall, this league"} />
               </span>
               {runs && <span className={`hidden truncate text-[13px] lg:block ${line.dues?.owes ? "font-semibold text-bad" : "text-ink-3"}`}>{line.dues?.text ?? "–"}</span>}
               <span className="hidden truncate text-[13px] text-ink-2 lg:block">{wants || <span className="text-ink-3">–</span>}</span>
@@ -342,6 +414,7 @@ export default function OwnersSection({
                 myPlayers={myPlayers}
                 asks={asks}
                 onFindOffers={() => onFindOffers(team.rosterId)}
+                nameOfRoster={(rid) => book.team(team.leagueId, rid)?.name ?? `Team ${rid}`}
                 rosterOpen={open.has(`${token}-roster`)}
                 onToggleRoster={() => onToggle(`${token}-roster`)}
                 roster={open.has(`${token}-roster`) ? renderRoster(team.rosterId) : null}
@@ -352,7 +425,7 @@ export default function OwnersSection({
         );
       })}
       <p className="border-t border-line px-4 py-3 text-[12px] leading-relaxed text-ink-3 sm:px-5">
-        Read from the league&apos;s completed trades{book.dataFrom ? ` since ${new Date(book.dataFrom).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}, your offer log and your notes.
+        Read from the league&apos;s trades and waiver moves{book.dataFrom ? ` since ${new Date(book.dataFrom).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}, each finished week&apos;s lineups, your offer log and your notes.
         {" "}Appetite and hard to pry don&apos;t tell a yes from a no on your offers; the Calculator&apos;s chance of a yes does.
         {" "}A player an owner offered you moved {OWNER_MODEL.asks.moveLift}× as often as expected; an owner who asked for a position traded for one within 45 days 53% of the time.
       </p>

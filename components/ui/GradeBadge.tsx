@@ -11,6 +11,21 @@ const GRADE_CLASS: Record<ActivityGrade, string> = {
   F: "bg-bad text-[#1a0707]",
 };
 
+/** The pair from the R0 rules board: the overall grade, then the last six months (Grades v2, site revamp R7). */
+export function GradePair({ grade, recent, title, small = false }: { grade: ActivityGrade | null; recent: ActivityGrade | null; title?: string; small?: boolean }) {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5">
+      <GradeBadge grade={grade} title={title ?? "Overall"} small={small} />
+      {grade && recent && (
+        <span className="inline-flex items-center gap-1" title="The last 6 months">
+          <span className="text-[12px] text-ink-3">6 mo</span>
+          <GradeBadge grade={recent} title="The last 6 months" small />
+        </span>
+      )}
+    </span>
+  );
+}
+
 export default function GradeBadge({ grade, title, small = false }: { grade: ActivityGrade | null; title?: string; small?: boolean }) {
   const size = small ? "min-w-5 h-5 rounded-md text-[13px]" : "min-w-6 h-6 rounded-[7px] text-[15px]";
   if (!grade) {

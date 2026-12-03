@@ -419,7 +419,7 @@ function OverviewTab({
     },
     {
       id: "grade", label: "Grade", name: "League grade", firstDir: "asc",
-      note: "How active the league is: trades, with the last six months counted most. A to F, the same badge as the sidebar.",
+      note: "How active the league is, on everything on record: trades a team a year (they count most), waiver moves and lineups set. A to F, the same badge as the sidebar; hold on it for the parts and the last 6 months.",
       sortValue: (row) => activity[row.league.league_id]?.grade ?? null,
       render: (row) => {
         const a = activity[row.league.league_id];

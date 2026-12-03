@@ -25,8 +25,14 @@
 //   habits       his trades this season: how many he proposed, positions in
 //                and out, the shape
 //   with you     the user's offers to him and his to the user
-//   grades       trades a year, owner and league (A–F on the leagues the app
-//                follows)
+//   grades       Grades v2 (site revamp R7, ./grades.ts): one grade for an
+//                owner across the leagues the user shares with them and one
+//                for a league, each overall and for the last six months, from
+//                trades (most), waiver moves, lineups set and, for owners,
+//                answers to the user's offers
+//   results      how his trades 30+ days old turned out at today's values
+//                (./tradeResults.ts): a record shown beside the grade, never
+//                scored into it
 //   his guys     players he holds in several of his leagues (display: owners
 //                traded for one 1.08× as often as for anyone else)
 // ============================================================
@@ -34,17 +40,22 @@
 import { appetiteMultiplier, moveChance, relativeMove, FADE_AGE, OWNER_MODEL, type MoveInput } from "./ownerModel";
 import type { TradeAttempt } from "../../types";
 import { isTradeLogRow } from "../acceptance/offerLog";
+import { GRADE_MODEL, gradeRead, lineupWeekTime, yearlyRate, type Grade, type GradeRead } from "./grades";
+import { addResult, emptyResults, mergeResults, tradeResult, type ResultsRecord } from "./tradeResults";
+import type { LineupWeekMark } from "./lineupMarks";
 
 const DAY = 86_400_000;
 export const BEHAVIOR_DAYS = 120;
 const MIN_WINDOW_DAYS = 14;
-/** A season's grade needs this many days of trades behind it. */
-const GRADE_MIN_DAYS = 30;
 const SKILL = new Set(Object.keys(FADE_AGE));
 
 // ── Input ────────────────────────────────────────────────────
 
-export interface OwnerTradePick { season: string; round: number; roster_id: number; owner_id: number; previous_owner_id: number }
+export interface OwnerTradePick { season: string; round: number; roster_id: number; owner_id: number; previous_owner_id: number; /** "1.03" once the draft order was known, else the round. */ slot?: string | null }
+/** A waiver claim or free-agent pickup that added a player to a roster. */
+export interface OwnerAdd { leagueId: string; at: number; rosterId: number }
+/** One finished week of one league: who left a lineup unset (league_lineup_weeks, migration 126). */
+export interface OwnerLineupWeek { leagueId: string; season: string; week: number; marks: readonly LineupWeekMark[] }
 export interface OwnerTrade {
   leagueId: string;
   /** When it went through. */
@@ -86,11 +97,39 @@ export interface OwnerBookInput {
   myOwnerId?: string | null;
   /** Leagues that get each player's move chance (the costly part). Default: every league. */
   detailLeagues?: ReadonlySet<string>;
+  /** Waiver and free-agent adds (the grade's waivers part; none = the part is left out). */
+  adds?: readonly OwnerAdd[];
+  /** Lineups set by week (the grade's lineups part; none = the part is left out). */
+  lineupWeeks?: readonly OwnerLineupWeek[];
+  /** A traded pick's market value today (with `values`, turns on the trade results; 0 = unknown). */
+  pickValue?: (pick: OwnerTradePick, leagueId: string) => number;
 }
 
 // ── Output ───────────────────────────────────────────────────
 
-export type ActivityGrade = "A" | "B" | "C" | "D" | "F";
+export type ActivityGrade = Grade;
+
+/** What one stretch of time holds for a team, an owner or a league, and the grade it comes to. */
+export interface WindowActivity {
+  /** Where the stretch begins (never before the record, or a league's startup draft). */
+  from: number;
+  /** Trades (a league: every trade in it). */
+  trades: number;
+  /** A year at this pace (a league: a team a year); null = the stretch is too short to say. */
+  tradesYear: number | null;
+  adds: number;
+  addsYear: number | null;
+  /** Finished weeks read, and how many of them the lineup was set. */
+  weeks: number;
+  weeksSet: number;
+  lineups: number | null;
+  /** The user's offers that got an answer or went unanswered (owners only), and how many were answered. */
+  offers: number;
+  answered: number;
+  answers: number | null;
+  read: GradeRead | null;
+}
+export interface GradeWindows { overall: WindowActivity; recent: WindowActivity }
 
 export interface PlayerMove {
   id: string;
@@ -159,9 +198,14 @@ export interface TeamOwnerRead {
   ownerId: string | null;
   name: string;
   mine: boolean;
-  /** Trades a year at this season's pace here (null = too early in the season to say). */
+  /** Trades a year on everything on record here (null = too little record to say). */
   tradesYear: number | null;
+  /** The grade on this league alone, overall; `recentGrade` = the last six months. */
   grade: ActivityGrade | null;
+  recentGrade: ActivityGrade | null;
+  activity: GradeWindows;
+  /** His trades here 30+ days old, at today's values (empty until values and pick values are on hand). */
+  results: ResultsRecord;
   /** × a typical owner in his leagues (1 = typical). */
   appetite: number;
   /** Trades expected in the next 60 days. */
@@ -193,7 +237,11 @@ export interface OwnerRead {
   teams: TeamOwnerRead[];
   /** Mean of his teams' trades a year. */
   tradesYear: number | null;
+  /** One grade across every league the user shares with him, overall; `recentGrade` = the last six months. */
   grade: ActivityGrade | null;
+  recentGrade: ActivityGrade | null;
+  activity: GradeWindows;
+  results: ResultsRecord;
   withUser: WithUser;
   /** Players on 2+ of his rosters in the user's leagues, most leagues first. */
   guys: Array<{ id: string; count: number }>;
@@ -201,9 +249,11 @@ export interface OwnerRead {
 
 export interface LeagueActivity {
   leagueId: string;
-  /** Trades a team a year at this season's pace (null = too early). */
+  /** Trades a team a year on everything on record (null = too little record). */
   tradesPerTeamYear: number | null;
   grade: ActivityGrade | null;
+  recentGrade: ActivityGrade | null;
+  activity: GradeWindows;
   /** Teams with a trade this season. */
   activeTeams: number;
   teams: number;
@@ -228,25 +278,6 @@ export function seasonStart(now: number): number {
   const year = d.getUTCFullYear();
   const start = Date.UTC(year, 1, 15);
   return now >= start ? start : Date.UTC(year - 1, 1, 15);
-}
-
-export function ownerGrade(tradesYear: number | null): ActivityGrade | null {
-  if (tradesYear == null || !Number.isFinite(tradesYear)) return null;
-  const g = OWNER_MODEL.grades;
-  if (tradesYear >= g.ownerA) return "A";
-  if (tradesYear >= g.ownerB) return "B";
-  if (tradesYear >= g.ownerC) return "C";
-  return tradesYear > 0 ? "D" : "F";
-}
-
-export function leagueGrade(tradesPerTeamYear: number | null): ActivityGrade | null {
-  if (tradesPerTeamYear == null || !Number.isFinite(tradesPerTeamYear)) return null;
-  const g = OWNER_MODEL.grades;
-  if (tradesPerTeamYear >= g.leagueA) return "A";
-  if (tradesPerTeamYear >= g.leagueB) return "B";
-  if (tradesPerTeamYear >= g.leagueC) return "C";
-  // The user's cutlines (2026-12-02): A 10+ trades a team a year, B 7.5, C 5, D 2.5, F under.
-  return tradesPerTeamYear >= (g.leagueD ?? 0) && tradesPerTeamYear > 0 ? "D" : "F";
 }
 
 const median = (xs: number[]): number | null => {
@@ -379,20 +410,126 @@ export function buildOwnerBook(input: OwnerBookInput): OwnerBook {
   const leagueActs = new Map<string, LeagueActivity>();
   const posOf = (id: string) => players[id]?.position ?? "";
 
+  // ── Grades v2: what each window holds ──
+  const G = GRADE_MODEL;
+  const addsBy = new Map<string, OwnerAdd[]>();
+  for (const a of input.adds ?? []) {
+    if (!leagueById.has(a.leagueId) || a.at > now) continue;
+    if (!addsBy.has(a.leagueId)) addsBy.set(a.leagueId, []);
+    addsBy.get(a.leagueId)!.push(a);
+  }
+  const weeksBy = new Map<string, Array<{ at: number; marks: readonly LineupWeekMark[] }>>();
+  for (const w of input.lineupWeeks ?? []) {
+    if (!leagueById.has(w.leagueId)) continue;
+    if (!weeksBy.has(w.leagueId)) weeksBy.set(w.leagueId, []);
+    weeksBy.get(w.leagueId)!.push({ at: lineupWeekTime(w.season, w.week), marks: w.marks });
+  }
+  const answersFrom = Date.parse(G.answersFrom);
+  const WINDOW_DAYS = { overall: G.overallDays, recent: G.sixMonthDays } as const;
+  const share = (n: number, of: number, min: number) => (of >= min && of > 0 ? n / of : null);
+  /** A team's window. `owner` keeps weeks a previous owner of the roster played out of his lineups. */
+  const teamWindow = (lg: OwnerLeagueInput, rid: number, owner: string | null, days: number): WindowActivity => {
+    const from = startOf(lg, now - days * DAY);
+    const trades = tradesIn(lg.leagueId, rid, from, now + 1);
+    const adds = (addsBy.get(lg.leagueId) ?? []).filter((a) => a.rosterId === rid && a.at >= from).length;
+    let weeks = 0, weeksSet = 0;
+    for (const w of weeksBy.get(lg.leagueId) ?? []) {
+      if (w.at < from || w.at > now) continue;
+      const mark = w.marks.find((m) => Number(m.r) === rid);
+      if (!mark || (mark.o != null && owner != null && String(mark.o) !== owner)) continue;
+      weeks++;
+      if (mark.u === 0) weeksSet++;
+    }
+    let offers = 0, answered = 0;
+    for (const a of attemptsBy.get(teamKey(lg.leagueId, rid)) ?? []) {
+      const at = Date.parse(a.attempted_at);
+      if (!Number.isFinite(at) || at < Math.max(from, answersFrom) || a.initiated_by !== "ME" || isTradeLogRow(a) || a.source === "PREDICTED_DECLINE") continue;
+      if (a.status === "ACCEPTED" || a.status === "COUNTERED" || a.status === "DECLINED") { offers++; answered++; }
+      else if (a.status === "NO_RESPONSE") offers++;
+    }
+    const w: WindowActivity = {
+      from, trades, tradesYear: yearlyRate("trades", trades, from, now), adds,
+      addsYear: input.adds ? yearlyRate("waivers", adds, from, now) : null,
+      weeks, weeksSet, lineups: share(weeksSet, weeks, G.minLineupWeeks),
+      offers, answered, answers: share(answered, offers, G.minAnswers), read: null,
+    };
+    w.read = gradeRead("owner", { trades: w.tradesYear, waivers: w.addsYear, lineups: w.lineups, answers: w.answers });
+    return w;
+  };
+  const meanOf = (xs: Array<number | null>): number | null => {
+    const ys = xs.filter((v): v is number => v != null);
+    return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : null;
+  };
+  /** An owner's window across his teams: rates averaged over the teams, weeks and offers pooled. */
+  const ownerWindow = (parts: readonly WindowActivity[]): WindowActivity => {
+    const sum = (pick: (w: WindowActivity) => number) => parts.reduce((s, w) => s + pick(w), 0);
+    const w: WindowActivity = {
+      from: Math.min(...parts.map((p) => p.from)), trades: sum((p) => p.trades), tradesYear: meanOf(parts.map((p) => p.tradesYear)),
+      adds: sum((p) => p.adds), addsYear: meanOf(parts.map((p) => p.addsYear)),
+      weeks: sum((p) => p.weeks), weeksSet: sum((p) => p.weeksSet), lineups: null,
+      offers: sum((p) => p.offers), answered: sum((p) => p.answered), answers: null, read: null,
+    };
+    w.lineups = share(w.weeksSet, w.weeks, G.minLineupWeeks);
+    w.answers = share(w.answered, w.offers, G.minAnswers);
+    w.read = gradeRead("owner", { trades: w.tradesYear, waivers: w.addsYear, lineups: w.lineups, answers: w.answers });
+    return w;
+  };
+  const leagueWindow = (lg: OwnerLeagueInput, days: number): WindowActivity => {
+    const from = startOf(lg, now - days * DAY);
+    const teams = lg.rosters.length;
+    let trades = 0, sides = 0;
+    for (const t of tradesBy.get(lg.leagueId) ?? []) if (t.at >= from) { trades++; sides += t.rosters.length; }
+    const adds = (addsBy.get(lg.leagueId) ?? []).filter((a) => a.at >= from).length;
+    let weeks = 0, weeksSet = 0;
+    for (const wk of weeksBy.get(lg.leagueId) ?? []) {
+      if (wk.at < from || wk.at > now) continue;
+      for (const mark of wk.marks) { weeks++; if (mark.u === 0) weeksSet++; }
+    }
+    const perTeam = (kind: "trades" | "waivers", n: number) => {
+      const r = teams ? yearlyRate(kind, n, from, now) : null;
+      return r == null ? null : r / teams;
+    };
+    const w: WindowActivity = {
+      from, trades, tradesYear: perTeam("trades", sides), adds, addsYear: input.adds ? perTeam("waivers", adds) : null,
+      weeks, weeksSet, lineups: share(weeksSet, weeks, G.minLineupWeeks * Math.max(1, teams)),
+      offers: 0, answered: 0, answers: null, read: null,
+    };
+    w.read = gradeRead("league", { trades: w.tradesYear, waivers: w.addsYear, lineups: w.lineups });
+    return w;
+  };
+
+  // ── Trade results: every two-team trade 30+ days old, at today's values ──
+  const resultsBy = new Map<string, ResultsRecord>();
+  if (input.pickValue && Object.keys(values).length > 0) {
+    const pickValue = input.pickValue;
+    for (const [lgId, list] of tradesBy) {
+      for (const t of list) {
+        const result = tradeResult(t, { now, playerValue: (id) => Number(values[id] ?? 0), pickValue });
+        if (!result) continue;
+        for (const rid of result.sides.keys()) {
+          const key = teamKey(lgId, rid);
+          if (!resultsBy.has(key)) resultsBy.set(key, emptyResults());
+          addResult(resultsBy.get(key)!, result, rid);
+        }
+      }
+    }
+    for (const r of resultsBy.values()) r.trades.sort((x, y) => y.at - x.at);
+  }
+
   for (const lg of input.leagues) {
     const list = tradesBy.get(lg.leagueId) ?? [];
     const seasonFrom = startOf(lg, season0);
-    const seasonDays = (now - seasonFrom) / DAY;
-    const graded = seasonDays >= GRADE_MIN_DAYS;
     const seasonTrades = list.filter((t) => t.at >= seasonFrom);
     const pace60 = leaguePace(lg, now - lookbackMs);
     const myRoster = lg.rosters.find(isMine) ?? null;
     const detail = !input.detailLeagues || input.detailLeagues.has(lg.leagueId);
-    const sides = seasonTrades.reduce((s, t) => s + t.rosters.length, 0);
+    const leagueWindows: GradeWindows = { overall: leagueWindow(lg, WINDOW_DAYS.overall), recent: leagueWindow(lg, WINDOW_DAYS.recent) };
     leagueActs.set(lg.leagueId, {
       leagueId: lg.leagueId,
-      tradesPerTeamYear: graded && lg.rosters.length ? (sides / lg.rosters.length) * (365 / seasonDays) : null,
-      grade: graded && lg.rosters.length ? leagueGrade((sides / lg.rosters.length) * (365 / seasonDays)) : null,
+      tradesPerTeamYear: leagueWindows.overall.tradesYear,
+      grade: leagueWindows.overall.read?.grade ?? null,
+      recentGrade: leagueWindows.recent.read?.grade ?? null,
+      activity: leagueWindows,
       activeTeams: new Set(seasonTrades.flatMap((t) => t.rosters)).size,
       teams: lg.rosters.length,
       trades: seasonTrades.length,
@@ -403,7 +540,8 @@ export function buildOwnerBook(input: OwnerBookInput): OwnerBook {
       const rid = r.rosterId;
       const mine = isMine(r);
       const myTrades = seasonTrades.filter((t) => t.rosters.includes(rid));
-      const tradesYear = graded ? myTrades.length * (365 / seasonDays) : null;
+      const activity: GradeWindows = { overall: teamWindow(lg, rid, owner, WINDOW_DAYS.overall), recent: teamWindow(lg, rid, owner, WINDOW_DAYS.recent) };
+      const tradesYear = activity.overall.tradesYear;
       const appetite = appetiteFor(lg, rid, owner);
 
       // Lately: picks in and out over the last BEHAVIOR_DAYS.
@@ -557,7 +695,8 @@ export function buildOwnerBook(input: OwnerBookInput): OwnerBook {
 
       reads.set(teamKey(lg.leagueId, rid), {
         leagueId: lg.leagueId, rosterId: rid, ownerId: owner, name: (owner && lg.names[owner]) || `Team ${rid}`, mine,
-        tradesYear, grade: ownerGrade(tradesYear), appetite, expected60: appetite * (Number.isFinite(pace60) ? pace60 : 0),
+        tradesYear, grade: activity.overall.read?.grade ?? null, recentGrade: activity.recent.read?.grade ?? null, activity,
+        results: resultsBy.get(teamKey(lg.leagueId, rid)) ?? emptyResults(), appetite, expected60: appetite * (Number.isFinite(pace60) ? pace60 : 0),
         lately, habits, players: movesMap, hardToPry, minesHeHolds, asks: openAsks, withUser,
         deals: (() => {
           const here = dealsHere.get(teamKey(lg.leagueId, rid));
@@ -574,15 +713,18 @@ export function buildOwnerBook(input: OwnerBookInput): OwnerBook {
     if (hit) return hit;
     const teams = (ownerTeams.get(ownerId) ?? []).map((t) => reads.get(teamKey(t.lg.leagueId, t.rosterId))).filter((t): t is TeamOwnerRead => !!t);
     if (!teams.length) return null;
-    const years = teams.map((t) => t.tradesYear).filter((v): v is number => v != null);
-    const tradesYear = years.length ? years.reduce((a, b) => a + b, 0) / years.length : null;
+    const activity: GradeWindows = { overall: ownerWindow(teams.map((t) => t.activity.overall)), recent: ownerWindow(teams.map((t) => t.activity.recent)) };
+    const tradesYear = activity.overall.tradesYear;
     const withUser = emptyWithUser();
     for (const t of teams) addWithUser(withUser, t.withUser);
     const counts = new Map<string, number>();
     for (const t of ownerTeams.get(ownerId) ?? []) for (const id of t.players) counts.set(id, (counts.get(id) ?? 0) + 1);
     const guys = [...counts].filter(([id, c]) => c >= 2 && Number(values[id] ?? 0) > 0)
       .sort((a, b) => b[1] - a[1] || Number(values[b[0]] ?? 0) - Number(values[a[0]] ?? 0)).map(([id, count]) => ({ id, count }));
-    const read: OwnerRead = { ownerId, name: teams[0].name, teams, tradesYear, grade: ownerGrade(tradesYear), withUser, guys };
+    const read: OwnerRead = {
+      ownerId, name: teams[0].name, teams, tradesYear, grade: activity.overall.read?.grade ?? null, recentGrade: activity.recent.read?.grade ?? null,
+      activity, results: mergeResults(teams.map((t) => t.results)), withUser, guys,
+    };
     ownerReads.set(ownerId, read);
     return read;
   };
