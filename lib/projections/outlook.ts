@@ -319,6 +319,11 @@ export interface NextSeasonRow {
   backup?: boolean;
   /** Last season's points a game (default scoring) and games (absent on saves before 2026-12-03: read from `why`). */
   prev?: { ppg: number; games: number } | null;
+  /** On a reserve list (injured reserve, PUP) when the line was read: his missed games count as an injury. The
+   *  daily run keeps it once the season is over, after Sleeper has cleared the status. */
+  hurt?: boolean;
+  /** His overall draft pick, on a row coming off a rookie season (read beside a short rookie year). */
+  pick?: number | null;
 }
 
 /** What a rookie's row carries beside his line. */

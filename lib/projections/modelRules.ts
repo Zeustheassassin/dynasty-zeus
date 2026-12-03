@@ -309,6 +309,9 @@ const NEXT_FEATURE_LABEL: Record<string, string> = {
   second_year: "coming off his rookie season", second_year_cur: "coming off his rookie season × this season", moved: "changed teams",
   moved_cur: "changed teams × this season", vacated: "touches a game opened up at his spots",
   ppg: "points per game this season", prev_games: "games last season",
+  sy_late: "coming off his rookie season as a late pick or undrafted (0 through round 2, 1 = undrafted)",
+  missed_hurt: "games missed while on a reserve list (injured reserve, PUP)", missed_hurt_ppg: "games missed on a reserve list × points per game",
+  sy_capital_missed: "coming off his rookie season: draft capital (1 = the first pick, 0 = undrafted) × games missed",
 };
 export const nextFeatureLabel = (f: string) => NEXT_FEATURE_LABEL[f] ?? f;
 

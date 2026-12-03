@@ -7,7 +7,7 @@ import path from "node:path";
 import type { PlayerGameRow } from "@/lib/nflverse/ingest";
 import { computeLeagueFpts, DEFAULT_SCORING } from "@/lib/helpers/scoring";
 import {
-  AGE_MID, ageEffect, fullSeasonGames, NEXT_FEATURES, NEXT_MIN_GAMES, nextSeasonFeatures, nextSeasonRow, projectNextSeason, projectNextSeasonRows,
+  AGE_MID, ageEffect, draftCapital, GAMES_FEATURES, gamesFeatures, isReserveStatus, lateness, fullSeasonGames, NEXT_FEATURES, NEXT_MIN_GAMES, nextSeasonFeatures, nextSeasonRow, projectNextSeason, projectNextSeasonRows,
   seasonLine, SEASON_GAMES, type NextSeasonInput, type NextSeasonModel, type SeasonLine,
 } from "@/lib/projections/nextSeason";
 import type { RosterFacts } from "@/lib/projections/offseason";
@@ -176,5 +176,104 @@ describe("projectNextSeasonRows on next season's rosters (stage 15)", () => {
     const out = by(run({ assumeGone: true, preseason: true }));
     expect(out.has("camp")).toBe(false);
     expect(out.has("star")).toBe(true);
+  });
+});
+
+// 2026-12-03: the user found the model marking down every player who had been hurt, and every early pick with a short
+// rookie year. The line now tells an injury from a lost job and reads a rookie's draft pick.
+describe("injuries and draft picks", () => {
+  const gamesAt = (x: NextSeasonInput, name: (typeof GAMES_FEATURES)[number]) => gamesFeatures(x)[[...GAMES_FEATURES].indexOf(name)];
+  const short = (over: Partial<NextSeasonInput> = {}) => input({ cur: line(WR, 5), ...over });
+
+  it("scores draft capital from 1 (the first pick) down to 0 (undrafted), and lateness the other way past round 2", () => {
+    expect(draftCapital(1)).toBe(1);
+    expect(draftCapital(3)).toBeCloseTo(0.80, 2);
+    expect(draftCapital(32)).toBeCloseTo(0.38, 2);
+    expect(draftCapital(270)).toBe(0);
+    expect(draftCapital(400)).toBe(0);
+    expect(draftCapital(null)).toBe(0);
+    expect(lateness(1)).toBe(0);
+    expect(lateness(64)).toBeCloseTo(0, 6);
+    expect(lateness(150)).toBeGreaterThan(0.5);
+    expect(lateness(null)).toBe(1);
+  });
+
+  it("counts missed games as an injury only on a reserve list", () => {
+    expect(gamesAt(short(), "missed_hurt")).toBe(0);
+    expect(gamesAt(short({ reserve: true }), "missed_hurt")).toBe(12);
+    // A season in progress: 5 of his team's 10 games is half a season missed, not twelve games.
+    expect(gamesAt(short({ reserve: true, cur: { ...line(WR, 5), of: 10 } }), "missed_hurt")).toBeCloseTo(8.5, 6);
+    expect(isReserveStatus("IR")).toBe(true);
+    expect(isReserveStatus("PUP")).toBe(true);
+    expect(isReserveStatus("Out")).toBe(false);
+    expect(isReserveStatus(null)).toBe(false);
+  });
+
+  it("reads a draft pick only for a player coming off his rookie season", () => {
+    expect(gamesAt(short({ pick: 3 }), "sy_capital_missed")).toBe(0);
+    expect(gamesAt(short({ pick: 3, secondYear: true, prev: null }), "sy_capital_missed")).toBeCloseTo(draftCapital(3) * 12, 6);
+    // A full rookie season: nothing was missed, so the pick adds nothing.
+    expect(gamesAt(input({ cur: line(WR, 17), pick: 3, secondYear: true, prev: null }), "sy_capital_missed")).toBe(0);
+    const stat = (x: NextSeasonInput) => nextSeasonFeatures(x, "rec_tgt", 5)[[...NEXT_FEATURES].indexOf("sy_late")];
+    expect(stat(short({ pick: 3, secondYear: true }))).toBe(0);
+    expect(stat(short({ pick: null, secondYear: true }))).toBe(5);
+    expect(stat(short({ pick: null }))).toBe(0);
+  });
+
+  it("expects more games from a starter hurt on injured reserve than from one who simply didn't play (the shipped fit)", () => {
+    for (const pos of ["QB", "RB", "WR", "TE"] as const) {
+      const stats: Record<string, number> = pos === "QB" ? { pass_att: 34, pass_cmp: 22, pass_yd: 250, pass_td: 1.6, pass_int: 0.6, rush_att: 4, rush_yd: 18, rush_td: 0.15 }
+        : pos === "RB" ? { rush_att: 16, rush_yd: 70, rush_td: 0.6, rec_tgt: 4, rec: 3, rec_yd: 25, rec_td: 0.1 } : WR;
+      const base = { pos, age: AGE_MID[pos], cur: line(stats, 5), prev: line(stats, 16) };
+      const hurt = projectNextSeason(MODEL, input({ ...base, reserve: true }));
+      const out = projectNextSeason(MODEL, input(base));
+      // Every position gets games back; a quarterback or a back a good deal more than a receiver (the fit's own sizes).
+      expect(hurt.games).toBeGreaterThan(out.games + (pos === "QB" || pos === "RB" ? 1 : 0.2));
+      // The injury changes how many games he is expected to play, not how he plays in them.
+      expect(hurt.st).toEqual(out.st);
+    }
+  });
+
+  it("expects more games from a top pick after a short rookie year than from a late pick with the same line", () => {
+    const rookie = (pick: number | null) => projectNextSeason(MODEL, input({ pos: "RB", age: 22, secondYear: true, prev: null, pick, reserve: true,
+      cur: line({ rush_att: 13, rush_yd: 45, rush_td: 0.2, rec_tgt: 2.3, rec: 1.8, rec_yd: 6, rec_td: 0.17 }, 6) }));
+    const top = rookie(3), late = rookie(180);
+    expect(top.games).toBeGreaterThan(late.games + 2);
+    expect(computeLeagueFpts(top.st, DEFAULT_SCORING, "RB")).toBeGreaterThan(computeLeagueFpts(late.st, DEFAULT_SCORING, "RB"));
+  });
+
+  it("never reads a hurt player as sturdier than the same player after a full season", () => {
+    const stats = { rush_att: 20, rush_yd: 95, rush_td: 0.9, rec_tgt: 5, rec: 4, rec_yd: 35, rec_td: 0.2 };
+    for (const games of [4, 6, 8, 12]) {
+      const hurt = projectNextSeason(MODEL, input({ pos: "RB", age: 22, secondYear: true, prev: null, pick: 1, reserve: true, cur: line(stats, games) }));
+      const full = projectNextSeason(MODEL, input({ pos: "RB", age: 22, secondYear: true, prev: null, pick: 1, cur: line(stats, 17) }));
+      expect(hurt.games).toBeLessThanOrEqual(full.games + 1e-9);
+    }
+  });
+
+  it("carries the pick and the reserve mark from the live inputs onto the saved row, with the reasons", () => {
+    // He played the first five of his team's twelve games (a teammate's rows carry the other weeks).
+    const rows = [
+      ...[1, 2, 3, 4, 5].map((week) => ({
+        season: 2026, week, gsis_id: "g1", team: "ARI", position: "RB", offense_snaps: 40, name: "Rookie Back",
+        stats: { rush_att: 13, rush_yd: 45, rush_td: 0.2, rec_tgt: 2, rec: 2, rec_yd: 8 },
+      })),
+      ...Array.from({ length: 12 }, (_, i) => ({
+        season: 2026, week: i + 1, gsis_id: "g2", team: "ARI", position: "WR", offense_snaps: 50, name: "Teammate", stats: { rec_tgt: 6, rec: 4, rec_yd: 50 },
+      })),
+    ] as unknown as Parameters<typeof projectNextSeasonRows>[1]["rows"];
+    const run = (who: { exp: number; pick?: number | null; reserve?: boolean }) => projectNextSeasonRows(MODEL, {
+      season: 2026, rows, modelPosition, yearsToSeptember: 0.75,
+      who: (gsis) => (gsis === "g1" ? { sleeperId: "s1", name: "Rookie Back", team: "ARI", age: 21.5, ...who } : { sleeperId: "s2", name: "Teammate", team: "ARI", age: 26, exp: 4 }),
+    }).find((r) => r.gsis === "g1")!;
+    const hurtRookie = run({ exp: 0, pick: 3, reserve: true });
+    expect(hurtRookie).toMatchObject({ hurt: true, pick: 3 });
+    expect(hurtRookie.why.some((w) => w.includes("pick 3 of his draft"))).toBe(true);
+    expect(hurtRookie.why.some((w) => w.startsWith("On injured reserve"))).toBe(true);
+    // A veteran's pick isn't read, and a healthy player carries no mark.
+    const vet = run({ exp: 4, pick: 3 });
+    expect(vet.pick).toBeUndefined();
+    expect(vet.hurt).toBeUndefined();
+    expect(hurtRookie.games).toBeGreaterThan(run({ exp: 0, pick: null }).games);
   });
 });

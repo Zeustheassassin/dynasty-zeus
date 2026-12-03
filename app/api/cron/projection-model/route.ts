@@ -88,7 +88,7 @@ import type { TeamLayerModel } from "../../../../lib/projections/teamLayer";
 import type { ContextHistory } from "../../../../lib/projections/teamContext";
 import type { WeatherClimate } from "../../../../lib/projections/weather";
 import { projectRestOfSeason } from "../../../../lib/projections/restOfSeason";
-import { projectNextSeasonRows, rosterContext, type NextSeasonModel, type NextSeasonRoster } from "../../../../lib/projections/nextSeason";
+import { isReserveStatus, projectNextSeasonRows, rosterContext, type NextSeasonModel, type NextSeasonRoster } from "../../../../lib/projections/nextSeason";
 import { rookieTeamContext, type RookieModel } from "../../../../lib/projections/rookieModel";
 import { allRookieRooms, draftedClass, rookieClassRows, type RookieRooms } from "../../../../lib/projections/rookieClass";
 import rookiesJson from "../../../../lib/projections/models/rookies.json";
@@ -501,11 +501,26 @@ function outlookBaseSeason(season: number, liveWeek: number | null, now: number)
   return liveWeek == null && month >= 2 && month <= 7 ? season - 1 : season;
 }
 
+/** gsis → overall draft pick, for the players the id table has one for. */
+const draftPicks = (ids: readonly { gsis_id: string; draft_number?: number | null }[]): Map<string, number | null> =>
+  new Map(ids.map((i) => [i.gsis_id, i.draft_number ?? null]));
+
 interface NextSeasonSource {
   rows: readonly PlayerGameRow[];
   pff: Pick<PffRoleIndex, "players"> | null;
   sleeperOf: ReadonlyMap<string, string>;
   nameOf: ReadonlyMap<string, string>;
+  /** gsis → overall draft pick (nfl_player_ids; read for this season's rookies). */
+  pickOf: ReadonlyMap<string, number | null>;
+}
+
+/** The players whose line was read as "on a reserve list" in the season's last saves (week 18 on). Once the season is
+ *  over Sleeper clears an injury status long before next season's line stops mattering, so the mark is kept. */
+async function savedHurt(db: Admin, season: number): Promise<Set<string>> {
+  const { data, error } = await db.from("projection_outlook_rows").select("gsis_id")
+    .eq("season", season).eq("kind", "next").gte("week", 18).eq("data->>hurt", "true").limit(2000);
+  if (error) { log.warn("saved reserve marks unreadable", { err: error.message }); return new Set(); }
+  return new Set((data ?? []).map((r: { gsis_id: string }) => r.gsis_id));
 }
 
 
@@ -586,12 +601,17 @@ async function saveNextSeason(
   const assumeGone = freeAgentsAssumedGone(now, season);
   const september = Date.parse(`${season + 1}-09-01T00:00:00Z`);
   const rosterInput: NextSeasonRoster = { pff: src.pff, facts: roster.facts, clock: { assumeGone, preseason } };
+  // After the regular season (week 19 saves) a reserve mark from the season's last saves stands.
+  const hurtBefore = week >= 19 ? await savedHurt(db, season) : new Set<string>();
   const next: NextSeasonRow[] = projectNextSeasonRows(NEXT_SEASON, {
     season, rows: src.rows, modelPosition, yearsToSeptember: (september - now) / (365.25 * 86400_000),
     who: (gsis) => {
       const sid = src.sleeperOf.get(gsis) ?? null;
       const d = sid && directory ? directory[sid] : null;
-      return { sleeperId: sid, name: src.nameOf.get(gsis) ?? d?.full_name ?? null, team: d?.team ?? null, age: d?.age ?? null, exp: d?.years_exp ?? null };
+      return {
+        sleeperId: sid, name: src.nameOf.get(gsis) ?? d?.full_name ?? null, team: d?.team ?? null, age: d?.age ?? null, exp: d?.years_exp ?? null,
+        pick: src.pickOf.get(gsis) ?? null, reserve: isReserveStatus(d?.injury_status) || hurtBefore.has(gsis),
+      };
     },
     roster: rosterInput,
   });
@@ -645,7 +665,7 @@ async function runOffseasonOutlook(db: Admin, season: number, sleeperDirectory: 
     if (g.sleeper_id) sleeperOf.set(g.gsis_id, g.sleeper_id);
     if (g.name) nameOf.set(g.gsis_id, g.name);
   }
-  const next = await saveNextSeason(db, season, 19, new Date().toISOString(), { rows: inputs.rows, pff: inputs.pff, sleeperOf, nameOf }, directory, Date.now(), preseason);
+  const next = await saveNextSeason(db, season, 19, new Date().toISOString(), { rows: inputs.rows, pff: inputs.pff, sleeperOf, nameOf, pickOf: draftPicks(inputs.ids) }, directory, Date.now(), preseason);
   return { week: 19, season, next };
 }
 
@@ -684,7 +704,7 @@ async function runOutlook(db: Admin, season: number, liveWeek: number | null, co
   }
 
   // Next season: every veteran with 4+ games this season, from this season's and last season's rows.
-  result.next = await saveNextSeason(db, season, week, takenAt, { rows: inputs.rows, pff: inputs.pff, sleeperOf: ctx.sleeperOf, nameOf: ctx.nameOf }, directory, now, preseason);
+  result.next = await saveNextSeason(db, season, week, takenAt, { rows: inputs.rows, pff: inputs.pff, sleeperOf: ctx.sleeperOf, nameOf: ctx.nameOf, pickOf: draftPicks(inputs.ids) }, directory, now, preseason);
   return result;
 }
 

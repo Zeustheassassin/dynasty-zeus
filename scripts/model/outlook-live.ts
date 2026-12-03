@@ -24,7 +24,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { NflContractRow } from "../../lib/nflContracts";
 import type { ContractOverrides } from "../../lib/contractSituation";
 import { loadContractSituation } from "../../lib/server/contractSituation";
-import { projectNextSeasonRows, type NextSeasonModel } from "../../lib/projections/nextSeason";
+import { isReserveStatus, projectNextSeasonRows, type NextSeasonModel } from "../../lib/projections/nextSeason";
 import { freeAgentsAssumedGone, superBowlDate } from "../../lib/projections/offseason";
 import { buildRosterFacts } from "../../lib/server/nextSeasonRoster";
 import { FINISH_CUTS, nextSeasonSummary, PLAYOFF_WEEKS, rosSummary, simulateFinish, type SeasonSimModel } from "../../lib/projections/outlook";
@@ -62,6 +62,8 @@ async function main() {
   const pffRows: PffRoleRow[] = pffDb.map((r) => ({ season: r.season, week: r.week, team: r.team, gsis: r.gsis_id, report: r.report, position: r.position, stats: r.stats }));
   const covered = new Set(pffRows.filter((r) => r.team).map((r) => pffTeamKey(r.season, r.week, r.team!)));
   const byPff = new Map(ids.filter((i) => i.pff_id != null).map((i) => [i.pff_id!, i.gsis_id]));
+  // Draft picks, for players coming off a rookie season (the next-season line reads them).
+  const pickOf = new Map(queryJson<{ gsis_id: string; draft_number: number | null }>(url, `select json_agg(i) from (select gsis_id, draft_number from nfl_player_ids where draft_number is not null) i`).map((i) => [i.gsis_id, i.draft_number]));
   for (const s of [season - 1, season]) for (const r of loadPffRoleRows(s, byPff)) if (r.team && !covered.has(pffTeamKey(r.season, r.week, r.team))) pffRows.push(r);
   const weather = archiveWeather(games.filter((g) => g.season === season)).byGame;
   console.log(`${rows.length} player-games, ${games.length} games · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
@@ -150,7 +152,10 @@ async function main() {
     who: (gsis) => {
       const sid = ctx.sleeperOf.get(gsis) ?? null;
       const d = sid ? directory[sid] : null;
-      return { sleeperId: sid, name: ctx.nameOf.get(gsis) ?? d?.full_name ?? null, team: d?.team ?? null, age: d?.age ?? null, exp: d?.years_exp ?? null };
+      return {
+        sleeperId: sid, name: ctx.nameOf.get(gsis) ?? d?.full_name ?? null, team: d?.team ?? null, age: d?.age ?? null, exp: d?.years_exp ?? null,
+        pick: pickOf.get(gsis) ?? null, reserve: isReserveStatus(d?.injury_status),
+      };
     },
   });
   console.log(`\nNext season (${season + 1}): ${next.length} veterans · ${((Date.now() - t4) / 1000).toFixed(2)} s · ${(Buffer.byteLength(JSON.stringify(next)) / 1024).toFixed(0)} KB to save`);

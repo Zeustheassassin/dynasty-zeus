@@ -19,8 +19,16 @@
 //                 QBs) that left since last season minus what arrived,
 //                 weighted by how much the players who left lined up where
 //                 he does (PFF: wide / slot / inline / backfield)
+//   draft pick    for a player coming off his rookie season: where he was
+//                 drafted (the user, 2026-12-03: "I'd be more scared of a
+//                 rookie who plays an entire season and significantly
+//                 underperforms than one who is drafted in the early rounds
+//                 and plays 4 games due to injury")
 // Games: a ridge on this season's games, his points per game (better players
-// keep their jobs), and age; it carries injuries and lost jobs both. The
+// keep their jobs), and age; the games he missed while on a reserve list (an
+// injury: measured 2018-2025, a starter who finished the season on one played
+// 9.6 games the next season where the same line without it said 7.4, and one
+// who missed as many games off it played 6.2); and a rookie's draft pick. The
 // other stats of his line (first downs, sacks, 2-point tries, fumbles) follow
 // their parent stat at this season's ratio.
 // ============================================================
@@ -91,7 +99,26 @@ export interface NextSeasonInput {
   /** Net share of his (new) team's targets / carries vacated, weighted by alignment overlap (0 = unknown or none). */
   vacTgt: number;
   vacCarry: number;
+  /** His overall draft pick (null or absent = undrafted or unknown). Read only for a player coming off his rookie
+   *  season: a short rookie year says little, and where he was drafted says the rest. */
+  pick?: number | null;
+  /** On a reserve list (injured reserve, PUP, NFI) when the season ended, or now while it is being played: the games
+   *  he missed were an injury, not a lost job. */
+  reserve?: boolean;
 }
+
+/** Undrafted reads as this pick (the rookie model's UDFA_PICK). */
+const UNDRAFTED_PICK = 270;
+/** Draft capital from 1 (the first pick) down to 0 (undrafted), falling fastest early: pick 3 = 0.80, 12 = 0.56,
+ *  32 = 0.38, 64 = 0.26, 100 = 0.18, 200 = 0.05. */
+export function draftCapital(pick: number | null | undefined): number {
+  if (pick == null || !(pick >= 1)) return 0;
+  return Math.max(0, 1 - Math.log(pick) / Math.log(UNDRAFTED_PICK));
+}
+/** How late a pick is: 0 through round 2 (pick 64), rising to 1 for an undrafted player. */
+const ROUND_2_CAPITAL = 1 - Math.log(64) / Math.log(UNDRAFTED_PICK);
+export const lateness = (pick: number | null | undefined): number => Math.max(0, ROUND_2_CAPITAL - draftCapital(pick)) / ROUND_2_CAPITAL;
+
 
 export interface NextSeasonModel {
   builtAt: string;
@@ -113,8 +140,10 @@ const isRush = (stat: string) => stat.startsWith("rush_");
 export const fullSeasonGames = (line: SeasonLine): number =>
   line.of != null && line.of > 0 && line.of < SEASON_GAMES ? Math.min(SEASON_GAMES, (SEASON_GAMES * line.games) / line.of) : line.games;
 
+// New features go on the end: a model file fitted before they existed still reads its own (shorter) list.
 export const NEXT_FEATURES = [
   "cur", "late", "prev", "no_prev", "no_prev_cur", "games", "age", "age2", "cur_age", "cur_age2", "second_year", "second_year_cur", "moved", "moved_cur", "vacated",
+  "sy_late",
 ] as const;
 
 /** One stat's feature vector (NEXT_FEATURES order). `mean`: the position's average for it. */
@@ -125,17 +154,37 @@ export function nextSeasonFeatures(x: NextSeasonInput, stat: string, mean: numbe
   const prev = x.prev ? x.prev.perGame[stat] ?? 0 : cur;
   const a = (x.age ?? AGE_MID[x.pos]) - AGE_MID[x.pos];
   const vac = isRush(stat) || stat.startsWith("pass_") ? x.vacCarry * TEAM_CARRIES : x.vacTgt * TEAM_TARGETS;
+  const full = fullSeasonGames(x.cur);
   return [
-    cur, late, prev, x.prev ? 0 : 1, x.prev ? 0 : cur, fullSeasonGames(x.cur), a, a * a, cur * a, cur * a * a,
+    cur, late, prev, x.prev ? 0 : 1, x.prev ? 0 : cur, full, a, a * a, cur * a, cur * a * a,
     x.secondYear ? 1 : 0, x.secondYear ? cur : 0, x.moved ? 1 : 0, x.moved ? cur : 0, stat.startsWith("pass_") ? 0 : vac,
+    // Coming off his rookie season as a late pick or undrafted (0 through round 2, rising to 1 for undrafted), in
+    // the stat's own units (× the position's average): his rookie line is pulled toward the position's average like
+    // anyone's, and for him that pull runs high.
+    x.secondYear ? lateness(x.pick) * mean : 0,
   ];
 }
 
-export const GAMES_FEATURES = ["games", "ppg", "age", "age2", "second_year", "prev_games", "no_prev"] as const;
+export const GAMES_FEATURES = [
+  "games", "ppg", "age", "age2", "second_year", "prev_games", "no_prev",
+  "missed_hurt", "missed_hurt_ppg", "sy_capital_missed",
+] as const;
 
 export function gamesFeatures(x: NextSeasonInput): number[] {
   const a = (x.age ?? AGE_MID[x.pos]) - AGE_MID[x.pos];
-  return [fullSeasonGames(x.cur), computeLeagueFpts(x.cur.perGame, DEFAULT_SCORING, x.pos), a, a * a, x.secondYear ? 1 : 0, x.prev?.games ?? 0, x.prev ? 0 : 1];
+  const full = fullSeasonGames(x.cur);
+  const ppg = computeLeagueFpts(x.cur.perGame, DEFAULT_SCORING, x.pos);
+  const missed = SEASON_GAMES - full;
+  // The games he missed while on a reserve list (an injury: most come back), and the same × how good he is (a
+  // starter comes back to his job).
+  const hurt = x.reserve ? missed : 0;
+  const capital = x.secondYear ? draftCapital(x.pick) : 0;
+  // (Tried and left out, 2026-12-03: "in the lineup for his team's last four games". Held out it moved nothing in
+  // the pool and made the short rookie years worse.)
+  // The pick counts through the games he missed only. (Its own term was fitted and dropped: with a few dozen early
+  // picks a position it came out as large as −8 games for a first pick at tight end, noise the held-out seasons
+  // couldn't see.)
+  return [full, ppg, a, a * a, x.secondYear ? 1 : 0, x.prev?.games ?? 0, x.prev ? 0 : 1, hurt, hurt * ppg, capital * missed];
 }
 
 /** The stats that follow a projected one at this season's ratio: stat → its parent. */
@@ -145,6 +194,9 @@ function parentOf(stat: string, pos: ModelPosition): string | null {
   if (stat.startsWith("rush_")) return "rush_att";
   return null;
 }
+
+/** Sleeper's injury statuses that mean a reserve list: his missed games are an injury (NextSeasonInput.reserve). */
+export const isReserveStatus = (status: string | null | undefined): boolean => status === "IR" || status === "PUP";
 
 export interface NextSeasonLine {
   /** Per game played. */
@@ -175,7 +227,10 @@ export function projectNextSeason(model: NextSeasonModel, x: NextSeasonInput): N
     const base = parent ? x.cur.perGame[parent] ?? 0 : 0;
     if (parent && base > 0 && st[parent] != null) st[stat] = (v * st[parent]) / base;
   }
-  const games = Math.max(0, Math.min(SEASON_GAMES, predictLinear(m.games, gamesFeatures(x))));
+  // Games: never more than the same player would get after playing all of this season. An injury and a high pick
+  // both hand back missed games; together they can't make him sturdier than a player who missed none.
+  const healthy: NextSeasonInput = { ...x, reserve: false, cur: { ...x.cur, games: SEASON_GAMES, of: undefined } };
+  const games = Math.max(0, Math.min(SEASON_GAMES, predictLinear(m.games, gamesFeatures(x)), predictLinear(m.games, gamesFeatures(healthy))));
   return { st, games };
 }
 
@@ -203,17 +258,24 @@ export function nextSeasonRow(
   ];
   const effect = ageEffect(model, x.pos, x.age);
   if (x.age != null) why.push(`Age ${Math.round(x.age)} next September${effect != null && Math.round(x.age) !== AGE_MID[x.pos] ? `: ×${effect.toFixed(2)} next to a ${AGE_MID[x.pos]}-year-old ${x.pos} with the same season` : ""}`);
-  if (x.secondYear) why.push("Coming off his rookie season");
+  if (x.secondYear) {
+    why.push(x.pick != null
+      ? `Coming off his rookie season: pick ${x.pick} of his draft counts beside it (a rookie year is a small sample, and where he was drafted says the rest)`
+      : "Coming off his rookie season (undrafted: nothing beside it to read)");
+  }
   const rosterLine = roster ? rosterReason(roster.view, roster.lastTeam, roster.season) : null;
   if (rosterLine) why.push(rosterLine);
   else if (x.moved) why.push("Changed teams");
   if (Math.abs(x.vacTgt) >= 0.03) why.push(`${x.vacTgt > 0 ? "Targets opened up" : "Targets added"} on his team at his spots: ${(100 * Math.abs(x.vacTgt)).toFixed(0)}% of the team's`);
   if (Math.abs(x.vacCarry) >= 0.05) why.push(`${x.vacCarry > 0 ? "Carries opened up" : "Carries added"} on his team: ${(100 * Math.abs(x.vacCarry)).toFixed(0)}% of the team's`);
-  why.push(`Expected games: ${one(line.games)} of ${SEASON_GAMES} (${x.cur.of != null && x.cur.of < SEASON_GAMES ? `${x.cur.games} of his team's ${x.cur.of} games so far` : "this season's games"}, how good he is, his age)`);
+  if (x.reserve) why.push("On injured reserve: the games he missed are read as an injury, not a lost job");
+  why.push(`Expected games: ${one(line.games)} of ${SEASON_GAMES} (${x.cur.of != null && x.cur.of < SEASON_GAMES ? `${x.cur.games} of his team's ${x.cur.of} games so far` : "this season's games"}, how good he is, his age${x.reserve ? ", the injury" : ""}${x.secondYear && x.pick != null ? ", his draft pick" : ""})`);
   return {
     ...who, pos: x.pos, age: x.age == null ? null : Math.round(x.age * 10) / 10, games: Math.round(line.games * 10) / 10,
     st: round(line.st), base: round(x.cur.perGame), baseGames: x.cur.games, why,
     prev: x.prev ? { ppg: Math.round(pts(x.prev.perGame) * 10) / 10, games: x.prev.games } : null,
+    ...(x.reserve ? { hurt: true } : {}),
+    ...(x.secondYear && x.pick != null ? { pick: x.pick } : {}),
     ...(roster ? { status: roster.view.status, from: roster.view.team === roster.lastTeam ? null : roster.lastTeam } : {}),
   };
 }
@@ -253,8 +315,9 @@ export function rosterContext(input: {
 export function projectNextSeasonRows(model: NextSeasonModel, input: {
   season: number;
   rows: readonly PlayerGameRow[];
-  /** gsis → Sleeper id, name, current team, age now (years), seasons of experience (0 = a rookie this season). */
-  who: (gsis: string) => { sleeperId: string | null; name: string | null; team: string | null; age: number | null; exp: number | null } | null;
+  /** gsis → Sleeper id, name, current team, age now (years), seasons of experience (0 = a rookie this season), his
+   *  overall draft pick (read for a rookie only) and whether he is on a reserve list (injured reserve, PUP). */
+  who: (gsis: string) => { sleeperId: string | null; name: string | null; team: string | null; age: number | null; exp: number | null; pick?: number | null; reserve?: boolean } | null;
   modelPosition: (pos: string) => ModelPosition | null;
   /** Fraction of a year from today to next September 1. */
   yearsToSeptember: number;
@@ -284,7 +347,10 @@ export function projectNextSeasonRows(model: NextSeasonModel, input: {
     if (!cur || cur.games < NEXT_MIN_GAMES || !MODEL_POSITIONS.includes(a.pos)) continue;
     const who = input.who(gsis);
     if (!who) continue;
-    const base = { pos: a.pos, age: who.age == null ? null : who.age + input.yearsToSeptember, secondYear: who.exp === 0, cur, prev: seasonLine(a.prev) };
+    const base = {
+      pos: a.pos, age: who.age == null ? null : who.age + input.yearsToSeptember, secondYear: who.exp === 0, cur, prev: seasonLine(a.prev),
+      pick: who.exp === 0 ? who.pick ?? null : null, reserve: who.reserve === true,
+    };
     const share = shares?.get(gsis), view = views.get(gsis);
     if (roster && share && view && moves) {
       // On no team with the preseason under way (the user's S4 answer), or retired: no line.

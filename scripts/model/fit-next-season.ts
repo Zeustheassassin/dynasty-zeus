@@ -84,12 +84,16 @@ async function main() {
   // Every player-season.
   const all = new Map<string, PlayerSeason>(); // `${season}|${gsis}`
   const birth = new Map<string, string>(), rookieYear = new Map<string, number>();
+  // His overall draft pick, and his roster status in the last regular-season week he has one (RES = a reserve list).
+  const pickOf = new Map<string, number>();
+  const lastStatus = new Map<string, { week: number; status: string }>(); // `${season}|${gsis}`
   const teamNext = new Map<string, string | null>(); // `${season}|${gsis}` → his team going into `season`
   for (const S of seasons) {
     const rows = loadPlayerGames(S);
     for (const i of loadPlayerIds(S)) {
       if (i.birth_date) birth.set(i.gsis_id, i.birth_date);
       if (i.rookie_year != null) rookieYear.set(i.gsis_id, i.rookie_year);
+      if (i.draft_number != null) pickOf.set(i.gsis_id, i.draft_number);
     }
     // Teams, shares and alignment: the same function the cron runs live (lib/projections/offseason.ts).
     const shares = seasonShares(rows, S, pff, modelPosition);
@@ -99,6 +103,10 @@ async function main() {
       (byPlayer.get(g.gsis_id) ?? byPlayer.set(g.gsis_id, []).get(g.gsis_id)!).push(g);
     }
     for (const r of loadRosterStatus(S)) {
+      if (r.week <= 18) {
+        const key = `${S}|${r.gsis_id}`, seen = lastStatus.get(key);
+        if (!seen || r.week >= seen.week) lastStatus.set(key, { week: r.week, status: r.status ?? "" });
+      }
       if (r.week !== 1) continue;
       teamNext.set(`${S}|${r.gsis_id}`, r.status === "ACT" || r.status === "INA" || r.status === "RES" || r.status === "SUS" ? r.team : null);
     }
@@ -128,6 +136,10 @@ async function main() {
       const base: Omit<NextSeasonInput, "vacTgt" | "vacCarry"> = {
         pos: p.pos, age: b ? (Date.parse(`${S + 1}-09-01`) - Date.parse(b)) / (365.25 * 86400_000) : null, secondYear: rookieYear.get(p.gsis) === S,
         cur: p.line, prev: all.get(`${S - 1}|${p.gsis}`)?.line ?? null, moved: !!to && to !== p.team,
+        // Read for a player coming off his rookie season only (nextSeasonFeatures / gamesFeatures).
+        pick: rookieYear.get(p.gsis) === S ? pickOf.get(p.gsis) ?? null : null,
+        // Finished the season on a reserve list: the live run's "on injured reserve".
+        reserve: lastStatus.get(`${S}|${p.gsis}`)?.status === "RES",
       };
       pairs.push({
         S, gsis: p.gsis, pos: p.pos, cur: p, next: all.get(`${S + 1}|${p.gsis}`)?.line ?? null,
@@ -156,7 +168,12 @@ async function main() {
         meanOf[stat] = den > 0 ? num / den : 0;
         stats[stat] = fitRidge([...NEXT_FEATURES], played.map((p) => nextSeasonFeatures(p.input[vacancy], stat, meanOf[stat])), played.map((p) => p.next!.perGame[stat] ?? 0), LAMBDA, played.map((p) => recency(p) * p.next!.games));
       }
-      const games = fitRidge([...GAMES_FEATURES], list.map((p) => gamesFeatures(p.input[vacancy])), list.map((p) => p.next?.games ?? 0), LAMBDA, list.map(recency));
+      // A high pick who missed games can only get games back for it. Where a position's few such players fit the other
+      // way (tight ends: a handful of early picks with a short rookie year), the term is left out for that position.
+      const gamesFit = (drop: readonly string[]) => fitRidge([...GAMES_FEATURES],
+        list.map((p) => gamesFeatures(p.input[vacancy]).map((v, j) => (drop.includes(GAMES_FEATURES[j]) ? 0 : v))), list.map((p) => p.next?.games ?? 0), LAMBDA, list.map(recency));
+      let games = gamesFit([]);
+      if (games.beta[games.features.indexOf("sy_capital_missed")] < 0) games = gamesFit(["sy_capital_missed"]);
       pos[P] = { mean: meanOf, stats, games, curve: [] };
     }
     const model: NextSeasonModel = { builtAt: new Date().toISOString(), trainedOn: [...new Set(train.map((p) => p.S + 1))].sort(), pos };
@@ -184,6 +201,10 @@ async function main() {
   // ── The folds ───────────────────────────────────────────────
   interface Graded { T: number; pos: ModelPosition; model: Record<Vacancy, { ppg: number; games: number }>; last: { ppg: number; games: number }; two: number; real: { ppg: number; games: number } | null }
   const graded: Graded[] = [];
+  // Outside the pool (it needs 8+ games): the short seasons, graded since 2026-12-03, when the user found the model
+  // marking down every player who had been hurt. Season total, model − real.
+  interface Short { T: number; group: string; model: number; real: number }
+  const shorts: Short[] = [];
   for (let T = firstTest; T <= lastTest; T++) {
     const train = pairs.filter((p) => p.S + 1 < T);
     const test = pairs.filter((p) => p.S + 1 === T);
@@ -202,6 +223,18 @@ async function main() {
           real: p.next ? { ppg: pts(p.next.perGame, P), games: p.next.games } : null,
         });
       }
+    }
+    for (const p of test) {
+      const x = p.input.overlap, ppgNow = pts(p.cur.line.perGame, p.pos);
+      const groups: string[] = [];
+      if (x.reserve && ppgNow >= 8) groups.push("finished on a reserve list, 8+ points a game");
+      if (p.cur.line.games <= 8 && ppgNow >= 8) groups.push("4–8 games at 8+ points a game");
+      if (x.secondYear && x.pick != null && x.pick <= 64) groups.push(p.cur.line.games <= 8 ? "rounds 1–2 after a 4–8 game rookie year" : "rounds 1–2 after a longer rookie year");
+      if (x.secondYear && (x.pick == null || x.pick > 64)) groups.push("round 3 on or undrafted after a rookie year");
+      if (groups.length === 0) continue;
+      const l = projectNextSeason(models.overlap, x);
+      const real = p.next ? pts(p.next.perGame, p.pos) * p.next.games : 0;
+      for (const group of groups) shorts.push({ T, group, model: pts(l.st, p.pos) * l.games, real });
     }
     console.log(`test ${T}: trained on ${train.length} pairs, ${test.length} to project`);
   }
@@ -227,6 +260,13 @@ async function main() {
     if (list.length === 0) continue;
     const lean = (sel: readonly Graded[], f: (g: Graded) => number) => { const v = mean(sel.map((g) => f(g) - g.real!.ppg)); return `${v >= 0 ? "+" : ""}${v.toFixed(2)}`; };
     out.push(`  ${T}  all ${lean(list, (g) => g.model.overlap.ppg)} (last season ${lean(list, (g) => g.last.ppg)}) · ${MODEL_POSITIONS.map((P) => `${P} ${lean(list.filter((g) => g.pos === P), (g) => g.model.overlap.ppg)}`).join(" · ")}`);
+  }
+
+  out.push("", "Short seasons, injuries and draft picks (every pair, not just the pool; season total, model − real):");
+  for (const group of [...new Set(shorts.map((x) => x.group))].sort()) {
+    const list = shorts.filter((x) => x.group === group);
+    const lean = mean(list.map((x) => x.model - x.real));
+    out.push(`  ${group.padEnd(48)} n ${String(list.length).padStart(4)} · miss ${mae(list.map((x) => x.model - x.real)).toFixed(1)} · lean ${lean >= 0 ? "+" : ""}${lean.toFixed(1)} (model ${mean(list.map((x) => x.model)).toFixed(0)}, real ${mean(list.map((x) => x.real)).toFixed(0)})`);
   }
 
   const shipped = fit(pairs, "overlap");

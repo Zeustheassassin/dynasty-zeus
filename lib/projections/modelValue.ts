@@ -41,9 +41,11 @@ import type { ModelPosition } from "./playerLayer";
  *  three seasons ≈ × 0.8 a season). On the week-13 saves the model's value ÷ the market's moved −1.7% a year of age
  *  with it (−1.1% at 0.7, −2.9% at 1.0): the market and the model agree on how much later seasons count. */
 export const VALUE_DECAY = 0.8;
-/** A season this short (games this season behind the next-season line) is flagged: the line carries the missed time
- *  into next season's games (historically right: 12+ point-a-game players with 5-6 games averaged 7.2 the season
- *  after, 2018-2025), and the market often reads it as a one-off. */
+/** A season this short (games this season behind the next-season line) is flagged: the line carries part of the
+ *  missed time into next season's games (12+ point-a-game players with 5-6 games averaged 7.2 the season after,
+ *  2018-2025), and the market often reads it as a one-off. Since 2026-12-03 the line tells an injury from a lost job
+ *  (games missed on a reserve list come back more) and reads a rookie's draft pick beside a short rookie year
+ *  (nextSeason.ts gamesFeatures): before that every short season was marked down alike. */
 export const SHORT_SEASON_GAMES = 8;
 /** This season's rest: the log spread of a player's points still to come (used when no number is passed). */
 export const ROS_SPREAD = 0.3;
