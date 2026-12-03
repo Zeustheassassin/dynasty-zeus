@@ -8,6 +8,8 @@ import type { TodoDoneMark } from "../app/hooks/useTodoDone";
 import {
   ACTION_KIND_LABEL,
   DOT_KINDS,
+  TANK_SWAP_MIN_GAIN_DEFAULT,
+  TANK_SWAP_MIN_GAIN_OPTIONS,
   groupActionsByLeague,
   splitActionsByState,
   TODO_SECTION_LABEL,
@@ -73,6 +75,11 @@ interface TodoHubProps {
   setView: (view: TodoView) => void;
   /** Player whose moves are outlined and scrolled to (the Injury Report's "See moves"). */
   focusPlayerId: string | null;
+  /** Leagues where the user's team is tanking (site revamp R15a): only swaps for a starter who won't play are listed
+   *  there, worth `tankSwapMinGain` points or more (the user sets it here until the Settings page, R17). */
+  tankingLeagues?: ReadonlySet<string>;
+  tankSwapMinGain?: number;
+  onTankSwapMinGain?: (points: number) => void;
   isInSeason: boolean;
   /** This week's lineup status has computed (projections + schedule loaded). */
   lineupReady: boolean;
@@ -118,6 +125,9 @@ const GOLD_SECTIONS = new Set(DOT_KINDS.map((k) => TODO_SECTION_OF[k]));
 
 /** Lineup kinds can't exist in the offseason, and wait on this week's projections in season. */
 const LINEUP_SECTIONS = new Set<TodoView>(["LINEUP", "LATE_RISK"]);
+
+/** The tabs a tanking league is trimmed on (R15a): the line saying so shows there. */
+const TANK_SECTIONS = new Set<TodoView>(["LINEUP", "LATE_RISK", "PICKUPS"]);
 
 const KIND_CLASS: Record<ActionKind, string> = {
   lineup: "border-blue-800 bg-blue-950/40 text-blue-300",
@@ -210,6 +220,32 @@ function ActionRow({
   );
 }
 
+/** The tanking leagues and the one setting for them (R15a): only a swap for an Out or bye starter (or an empty slot
+ *  a bench player can fill) is listed there, and only when it gains at least `minGain`. */
+function TankingLine({ names, minGain, onMinGain }: { names: string[]; minGain: number; onMinGain?: (points: number) => void }) {
+  const options: number[] = TANK_SWAP_MIN_GAIN_OPTIONS.includes(minGain as (typeof TANK_SWAP_MIN_GAIN_OPTIONS)[number])
+    ? [...TANK_SWAP_MIN_GAIN_OPTIONS] : [...TANK_SWAP_MIN_GAIN_OPTIONS, minGain].sort((a, b) => a - b);
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-950/40 px-3 py-2 text-[12px] leading-relaxed text-slate-400">
+      <span className="text-slate-200">Tanking in {plural(names.length, "league")}</span>
+      <span className="text-slate-500"> ({names.join(", ")})</span>
+      : only a swap for an Out or bye starter is listed there, and only when it gains{" "}
+      {onMinGain ? (
+        <select
+          value={minGain}
+          onChange={(e) => onMinGain(Number(e.target.value))}
+          aria-label="Points a swap in a tanking league has to gain"
+          className="h-7 rounded-[9px] border border-line-strong bg-ground px-1.5 text-[12px] text-ink focus:border-ink-3 focus:outline-none"
+        >
+          {options.map((n) => <option key={n} value={n}>{n} pts</option>)}
+        </select>
+      ) : `${minGain} pts`}{" "}
+      or more. No pickups, late risks or slots to fill by an add. A league follows its Direction (change it on the
+      league page with &ldquo;Disagree? Pick the lane&rdquo;).
+    </div>
+  );
+}
+
 function TodoHub({
   user,
   leagues,
@@ -228,6 +264,9 @@ function TodoHub({
   view,
   setView,
   focusPlayerId,
+  tankingLeagues,
+  tankSwapMinGain = TANK_SWAP_MIN_GAIN_DEFAULT,
+  onTankSwapMinGain,
   isInSeason,
   lineupReady,
   overviewLoaded,
@@ -272,6 +311,11 @@ function TodoHub({
     [sectionVisible, leagues]
   );
   const leagueName = useMemo(() => new Map(leagues.map((l) => [l.league_id, l.name])), [leagues]);
+  // The tanking leagues by name, in Sleeper order (the list's own order).
+  const tankingNames = useMemo(
+    () => (tankingLeagues?.size ? leagues.filter((l) => tankingLeagues.has(l.league_id)).map((l) => l.name) : []),
+    [leagues, tankingLeagues]
+  );
   const playoffOdds = useMemo(
     () => (user ? getMyPlayoffOddsByLeague(leagueOverviewData, user.user_id, committedSimsByLeague, leagueSimCache) : {}),
     [user, leagueOverviewData, committedSimsByLeague, leagueSimCache]
@@ -344,6 +388,9 @@ function TodoHub({
 
       {LINEUP_SECTIONS.has(view) && !isInSeason && (
         <p className="text-[12px] text-slate-500">Offseason — lineup moves start in Week 1.</p>
+      )}
+      {TANK_SECTIONS.has(view) && isInSeason && tankingNames.length > 0 && (
+        <TankingLine names={tankingNames} minGain={tankSwapMinGain} onMinGain={onTankSwapMinGain} />
       )}
       {LINEUP_SECTIONS.has(view) && isInSeason && overviewLoaded && !lineupReady && (
         <p className="text-[12px] text-slate-500">Loading this week&apos;s projections — lineup moves will appear shortly.</p>

@@ -62,6 +62,38 @@ describe("buildLeagueLineupStatus — swaps", () => {
     expect(status.asOf).toBe(123);
   });
 
+  it("fills only the dead slots for a tanking team (R15a): every starter who plays stays, moved if a fill needs it", () => {
+    // RB is Out; the healthy RB in FLEX has to move to RB so the bench WR can take FLEX. QB is on bye. TE is empty.
+    // The full run would also start wrBig over the healthy wrSmall: not a fill.
+    const more = {
+      rbOut: mk("rbOut", "RB", "Out"), rbFlex: mk("rbFlex", "RB"), wrBench: mk("wrBench", "WR"),
+      qbBye: mk("qbBye", "QB"), qb2: mk("qb2", "QB"), te1: mk("te1", "TE"), wrSmall: mk("wrSmall", "WR"), wrBig: mk("wrBig", "WR"),
+    };
+    const status = buildLeagueLineupStatus(input(
+      more,
+      {
+        rosterPositions: ["QB", "RB", "WR", "TE", "FLEX"], starters: ["qbBye", "rbOut", "wrSmall", "0", "rbFlex"],
+        playerIds: Object.keys(more),
+        isByeFn: (id) => id === "qbBye",
+      },
+      { scores: { qbBye: 20, qb2: 15, rbOut: 14, rbFlex: 12, wrBench: 9, te1: 6, wrSmall: 5, wrBig: 11 } }
+    ), NOW);
+    expect(status.swaps.map((s) => s.inId)).toContain("wrBig");
+    const fills = status.fillSwaps;
+    expect(fills.map((s) => s.inId).sort()).toEqual(["qb2", "te1", "wrBig"]);
+    // The gain is the new player's whole line: the benched are only the starters who won't play.
+    expect(fills.every((s) => s.outId == null || ["qbBye", "rbOut"].includes(s.outId))).toBe(true);
+    expect(Object.fromEntries(fills.map((s) => [s.inId, s.delta]))).toEqual({ qb2: 15, te1: 6, wrBig: 11 });
+  });
+
+  it("has no fills when every starter plays", () => {
+    const status = buildLeagueLineupStatus({
+      ...statusInput,
+      lineup: { ...statusInput.lineup, starters: ["rbThu", "wrSun"] },
+    }, NOW);
+    expect(status.fillSwaps).toEqual([]);
+  });
+
   it("keeps the dot's numbers exactly the Lineup Coach's", () => {
     const status = buildLeagueLineupStatus(statusInput, NOW);
     const coach = computeSuggestedLineup(statusInput.lineup, NOW);

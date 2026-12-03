@@ -105,19 +105,19 @@ import { effectiveLeagueOpen } from "../../lib/leaguePage";
 import { slotKey, slotOddsFromRead } from "../../lib/helpers/direction/pickSlots";
 import type { LeagueDirections } from "../../lib/helpers/direction/leagueDirection";
 import { applyLaneOverride, legacyBucket, type DirectionLane } from "../../lib/helpers/direction/teamDirection";
-import { useDirectionOutlook, useSharedOdds } from "../../hooks/useLeagueDirections";
+import { myDirectionsByLeague, useDirectionOutlook, useSharedOdds } from "../../hooks/useLeagueDirections";
 import { getDangerIdsByLeague } from "../../lib/helpers/rosterCrunch";
 import { useSimulatorState } from "./useSimulatorState";
 import { useTodoDone } from "./useTodoDone";
 import { useLeagueStepper } from "./useLeagueStepper";
 import { withFantasyPositions } from "../../lib/helpers/playerPosition";
-import { buildActionQueue, getActionState, TODO_SECTION_OF, type ActionAppTab, type ActionItem } from "../../lib/helpers/actionQueue";
+import { buildActionQueue, getActionState, TANK_SWAP_MIN_GAIN_DEFAULT, TODO_SECTION_OF, type ActionAppTab, type ActionItem } from "../../lib/helpers/actionQueue";
 import { sleeperApi } from "../../lib/sleeperApi";
 import {
   PLAYERS_BACKGROUND_REFRESH_MS, ROSTER_OVERVIEW_FRESH_GAP_MS, ROSTER_DATA_MAX_AGE_MS, LIVE_WEEK_MATCHUPS_MAX_AGE_MS,
   getPaymentYears,
 } from "../../lib/constants";
-import { getLocalStorageItem, setLocalStorageItem, removeLocalStorageItem, removeLocalStorageItemsByPrefix } from "@/lib/hooks/useLocalStorage";
+import { getLocalStorageItem, setLocalStorageItem, removeLocalStorageItem, removeLocalStorageItemsByPrefix, useLocalStorage } from "@/lib/hooks/useLocalStorage";
 import type { LeagueRef } from "../../components/AlertsPage/alertsPageHelpers";
 import { isReserveEligible } from "../../components/AlertsPage/alertsPageHelpers";
 import type {
@@ -2320,6 +2320,28 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     () => (user?.user_id ? getMyPlayoffOddsByLeague(leagueOverviewData, user.user_id, committedSimsByLeague, leagueSimCache) : {}),
     [user?.user_id, leagueOverviewData, committedSimsByLeague, leagueSimCache]
   );
+  // To-Do follows Direction (site revamp R15a): the leagues where the user's team is tanking (its Direction's `tank`,
+  // the user's own lane call included) keep only the swaps for a starter who won't play, worth the user's setting or
+  // more. Read the way Home and To-Do read every league's Direction (myDirectionsByLeague); while the reads load, no
+  // league counts as tanking, so nothing is held back.
+  const [tankSwapMinGain, setTankSwapMinGain] = useLocalStorage<number>("todoTankSwapMinGain_v1", TANK_SWAP_MIN_GAIN_DEFAULT);
+  const todoTankingLeagues = useMemo((): Set<string> => {
+    const out = new Set<string>();
+    if (!user?.user_id || !directionOutlook.ready || !sharedOdds) return out;
+    const myRosterIdByLeague: Record<string, number> = {};
+    for (const [leagueId, entry] of Object.entries(leagueOverviewData)) {
+      const mine = entry.rosters?.find((r) => r.owner_id === user.user_id || (r.co_owners ?? []).includes(user.user_id));
+      if (mine) myRosterIdByLeague[leagueId] = Number(mine.roster_id);
+    }
+    const mine = myDirectionsByLeague({
+      leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, shared: sharedOdds,
+      outlook: directionOutlook.outlook, week: currentNflWeek, season: directionSeason, players,
+      pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes,
+    });
+    for (const [leagueId, d] of Object.entries(mine)) if (d.tank) out.add(leagueId);
+    return out;
+  }, [user?.user_id, directionOutlook, sharedOdds, leagueOverviewData, committedSimsByLeague, leagueSimCache, currentNflWeek, directionSeason, players,
+    pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes]);
   const todoItems = useMemo((): ActionItem[] => {
     if (!user?.user_id || !leagueOverviewLoaded) return [];
     return buildActionQueue({
@@ -2331,8 +2353,10 @@ leagueFromHistoryRef.current = (leagueId: string) => {
       lineupPlayers: lineupAvailability.players,
       scheduleByTeam,
       pickups: modelJumps.data ? { jumps: modelJumps.data.byId, playoffOdds: myPlayoffOdds } : null,
+      tanking: todoTankingLeagues,
+      tankSwapMinGain,
     });
-  }, [user?.user_id, leagueOverviewLoaded, leagues, leagueOverviewData, leagueLineupStatus, players, lineupAvailability.players, scheduleByTeam, modelJumps.data, myPlayoffOdds]);
+  }, [user?.user_id, leagueOverviewLoaded, leagues, leagueOverviewData, leagueLineupStatus, players, lineupAvailability.players, scheduleByTeam, modelJumps.data, myPlayoffOdds, todoTankingLeagues, tankSwapMinGain]);
   // Money and commissioner chores (site revamp R11, lib/helpers/money/moneyTodo.ts): the user's own dues owed, and in
   // a league the user runs the owners who owe and the owners who left a starter out last week. Shown on To-Do and
   // their own To-Do tabs; they never light the sidebar's dot (DOT_KINDS, 12/03) and aren't part of the stepping bar
@@ -3552,6 +3576,9 @@ const leagueUpdating = updatingLeagueRosters
     undoTodoDone,
     todoView, setTodoView,
     todoFocusPlayerId,
+    todoTankingLeagues,
+    tankSwapMinGain,
+    setTankSwapMinGain,
     todoPlayerIds,
     onSeeTodoMoves,
     // To-Do's Open in app also starts a run through the leagues needing attention.

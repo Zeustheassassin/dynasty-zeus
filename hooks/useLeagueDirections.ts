@@ -31,7 +31,7 @@ import { useValues } from "../lib/ValuesContext";
 import { activeDirectionLane } from "../lib/helpers/dispositions";
 import { appLeagueDirections, newestSim, oddsFromSaved, type DirectionOutlook, type SimOdds } from "../lib/helpers/direction/appDirections";
 import { applyLaneOverride, type TeamDirection } from "../lib/helpers/direction/teamDirection";
-import type { CachedSimRow, CommittedSimsByLeague, LeagueOverviewEntry } from "../lib/types";
+import type { CachedSimRow, CommittedSimsByLeague, DirectionLaneChoices, LeagueOverviewEntry, SleeperPlayer } from "../lib/types";
 
 const log = logger("hooks/useLeagueDirections");
 
@@ -122,6 +122,44 @@ export interface MyLeagueDirections {
   ready: boolean;
 }
 
+/** The user's team in every league (pure: the hook below and useAppState's To-Do rules read it). Each league's read
+ *  from the newer of the user's own saved run and the shared week (neither = lineup strength alone), the user's own
+ *  lane call laid over their team. */
+export function myDirectionsByLeague(input: {
+  leagueOverviewData: Record<string, LeagueOverviewEntry>;
+  myRosterIdByLeague: Record<string, number>;
+  committedSimsByLeague: CommittedSimsByLeague;
+  leagueSimCache: Record<string, Record<number, CachedSimRow>>;
+  shared: Record<string, SimOdds>;
+  outlook: DirectionOutlook | null;
+  week: number;
+  season: number;
+  players: Record<string, SleeperPlayer>;
+  pickFcValues: Record<string, number>;
+  leagueAdjustedFcValues: Record<string, number>;
+  leagueAdjustedRedraftValues: Record<string, number>;
+  directionLanes: DirectionLaneChoices;
+}): Record<string, TeamDirection> {
+  const { leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, shared, outlook, week, season, players,
+    pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes } = input;
+  const out: Record<string, TeamDirection> = {};
+  for (const [leagueId, entry] of Object.entries(leagueOverviewData)) {
+    const rosterId = myRosterIdByLeague[leagueId];
+    if (rosterId == null || !entry.rosters.length) continue;
+    const directions = appLeagueDirections({
+      league: entry.league, rosters: entry.rosters, picks: entry.picks, players, outlook, week, season,
+      sim: newestSim(entry.rosters.map((r) => Number(r.roster_id)), oddsFromSaved(leagueSimCache[leagueId], committedSimsByLeague[leagueId]), shared[leagueId]),
+      dynastyValue: (id) => leagueAdjustedFcValues[id] ?? players[id]?.value ?? 0,
+      redraftValues: leagueAdjustedRedraftValues, pickValues: pickFcValues,
+    });
+    const mine = directions?.teams.get(Number(rosterId));
+    if (!mine) continue;
+    const choice = activeDirectionLane(directionLanes[leagueId]);
+    out[leagueId] = choice ? applyLaneOverride(mine, choice.lane, choice.until) : mine;
+  }
+  return out;
+}
+
 export function useMyLeagueDirections(input: {
   leagueOverviewData: Record<string, LeagueOverviewEntry>;
   /** League id → the user's roster id. */
@@ -138,25 +176,13 @@ export function useMyLeagueDirections(input: {
   const shared = useSharedOdds(leagueIds, season, week);
   const ready = outlookReady && shared != null;
 
-  const byLeague = useMemo(() => {
-    const out: Record<string, TeamDirection> = {};
-    if (!ready || !shared) return out;
-    for (const [leagueId, entry] of Object.entries(leagueOverviewData)) {
-      const rosterId = myRosterIdByLeague[leagueId];
-      if (rosterId == null || !entry.rosters.length) continue;
-      const directions = appLeagueDirections({
-        league: entry.league, rosters: entry.rosters, picks: entry.picks, players, outlook, week, season,
-        sim: newestSim(entry.rosters.map((r) => Number(r.roster_id)), oddsFromSaved(leagueSimCache[leagueId], committedSimsByLeague[leagueId]), shared[leagueId]),
-        dynastyValue: (id) => leagueAdjustedFcValues[id] ?? players[id]?.value ?? 0,
-        redraftValues: leagueAdjustedRedraftValues, pickValues: pickFcValues,
-      });
-      const mine = directions?.teams.get(Number(rosterId));
-      if (!mine) continue;
-      const choice = activeDirectionLane(directionLanes[leagueId]);
-      out[leagueId] = choice ? applyLaneOverride(mine, choice.lane, choice.until) : mine;
-    }
-    return out;
-  }, [ready, shared, outlook, leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, week, season, players, pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes]);
+  const byLeague = useMemo(
+    () => (ready && shared ? myDirectionsByLeague({
+      leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, shared, outlook, week, season, players,
+      pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes,
+    }) : {}),
+    [ready, shared, outlook, leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, week, season, players, pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes]
+  );
 
   return { byLeague, ready };
 }

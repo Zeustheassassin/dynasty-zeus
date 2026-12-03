@@ -120,6 +120,11 @@ interface HubRouterProps {
   undoTodoDone: (key: string) => void;
   todoView: TodoView;
   setTodoView: (view: TodoView) => void;
+  /** Leagues where the user's team is tanking: To-Do keeps only the swaps for a starter who won't play (R15a). */
+  todoTankingLeagues: ReadonlySet<string>;
+  /** The points such a swap has to gain, and its setter (To-Do's Lineup tab). */
+  tankSwapMinGain: number;
+  setTankSwapMinGain: (points: number) => void;
   todoFocusPlayerId: string | null;
   /** Players with a To-Do move still open — the Injury Report's "See moves" link. */
   todoPlayerIds: Set<string>;
@@ -311,6 +316,7 @@ export function HubRouter({
   onNavigateToAttempts, onNavigateToLeague, onSwitchLeague,
   alertsFeedTab, setAlertsFeedTab,
   todoItems, todoDone, markTodoDone, undoTodoDone, todoView, setTodoView, todoFocusPlayerId, todoPlayerIds,
+  todoTankingLeagues, tankSwapMinGain, setTankSwapMinGain,
   onSeeTodoMoves, onOpenTodoLeague, refreshTodo, refreshingTodo,
   leagueStepSession, stepLeague, endLeagueStepping, backToTodo,
   leagueHubTab, setLeagueHubTab, activeLeagueHubGroup, standings,
@@ -473,6 +479,9 @@ export function HubRouter({
             view={todoView}
             setView={setTodoView}
             focusPlayerId={todoFocusPlayerId}
+            tankingLeagues={todoTankingLeagues}
+            tankSwapMinGain={tankSwapMinGain}
+            onTankSwapMinGain={setTankSwapMinGain}
             isInSeason={getCurrentNflWeek(nflState) > 0}
             lineupReady={Object.keys(leagueLineupStatus).length > 0}
             overviewLoaded={leagueOverviewLoaded}

@@ -12,6 +12,15 @@
 //     in a league where the user's playoff odds are under
 //     PICKUP_MIN_PLAYOFF_ODDS (a tanking team wants fewer points: reverse
 //     Max PF sets the draft order in the user's leagues).
+//   - To-Do follows Direction (site revamp R15a, the user's A-1 and follow-up 1,
+//     12/02): in a league where the user's team is tanking (its Direction's
+//     `tank`), only a swap that puts a bench player in for a starter who won't
+//     play (Out, bye, or an empty slot: LeagueLineupStatus.fillSwaps, a coach
+//     run that keeps every starter who plays) and gains at least the setting
+//     (TANK_SWAP_MIN_GAIN_DEFAULT; "8pts vs 10pts isn't worth my time") stays.
+//     No pickups, no slots to fill by an add, no late risks, no flex moves:
+//     "a tanking team with one startable RB is left that way on purpose".
+//     IR and roster-limit moves stay (they're about the roster, not points).
 // Pure: useAppState builds the list, the To-Do hub renders it. Done marks live
 // in localStorage (app/hooks/useTodoDone.ts); getActionState reads them.
 // getAttentionLeagues / getStepIndex drive stepping through the leagues with a
@@ -44,6 +53,13 @@ export type ActionKind =
 /** A pickup item only where the user's playoff odds are at least this (%), or never simulated (the user's D8: under
  *  5% any week is a tank lane). */
 export const PICKUP_MIN_PLAYOFF_ODDS = 5;
+
+/** In a tanking league, a swap for a starter who won't play shows only when it gains at least this many points
+ *  (the user, 12/02: "if its the difference of like 8pts vs 10 pts its not worth my time"). The user changes it on
+ *  To-Do's Lineup tab until the Settings page (R17). */
+export const TANK_SWAP_MIN_GAIN_DEFAULT = 3;
+/** The choices the setting offers. */
+export const TANK_SWAP_MIN_GAIN_OPTIONS = [0.5, 2, 3, 5, 8] as const;
 
 /** The League Hub tab "Open in app" lands on. */
 export type ActionAppTab = "STARTERS" | "ROSTERS";
@@ -101,6 +117,12 @@ export interface ActionQueueInput {
   /** The model's jumps this week (useModelJumps) and the user's playoff odds per league (0-100, null = never
    *  simulated): the pickup items. Absent / null outside the season or before the jumps load. */
   pickups?: { jumps: ReadonlyMap<string, ModelJump>; playoffOdds: Record<string, number | null> } | null;
+  /** Leagues where the user's team is tanking (its Direction's `tank`, the user's own lane call included): only the
+   *  swaps for a starter who won't play, worth `tankSwapMinGain` or more. Absent / empty = every league is played
+   *  to win (as while the Direction reads load). */
+  tanking?: ReadonlySet<string> | null;
+  /** Points a tanking league's swap has to gain (defaults to TANK_SWAP_MIN_GAIN_DEFAULT). */
+  tankSwapMinGain?: number;
 }
 
 export const LINEUP_KINDS: readonly ActionKind[] = ["lineup", "pivotRisk", "emptySlot"];
@@ -192,17 +214,22 @@ export function buildActionQueue(input: ActionQueueInput): ActionItem[] {
     const leagueId = league.league_id;
     const leagueName = league.name;
     const base = { leagueId, leagueName };
+    // A tanking team (R15a): only the swaps for a starter who won't play, big enough to be worth the time.
+    const tank = input.tanking?.has(leagueId) ?? false;
+    const tankMinGain = input.tankSwapMinGain ?? TANK_SWAP_MIN_GAIN_DEFAULT;
 
     // ── Lineup kinds: straight off the Lineup Coach's status for this league ──
     const status = lineupStatus[leagueId];
     if (status) {
       // Below the dot's floor the dot is green — same rule here, so a 0.2-point FLEX tweak
       // doesn't sit on the list.
-      if (status.delta >= LINEUP_DELTA_FLOOR) {
+      // A tanking team lists only the fills (a player who plays in for a starter who won't), each worth the setting.
+      const swaps = tank ? status.fillSwaps.filter((s) => s.delta >= tankMinGain) : status.delta >= LINEUP_DELTA_FLOOR ? status.swaps : [];
+      if (swaps.length > 0) {
         const flaggedDays = new Set(
           status.earlyLocks.filter((e) => e.stake >= LINEUP_DELTA_FLOOR).map((e) => e.day)
         );
-        for (const swap of status.swaps) {
+        for (const swap of swaps) {
           const day = swap.lockAt != null ? getEarlyLockDay(swap.lockAt) : null;
           items.push({
             ...base,
@@ -222,7 +249,8 @@ export function buildActionQueue(input: ActionQueueInput): ActionItem[] {
       }
       // An early-game starter in FLEX: no points in it, so no delta floor — the flex just has to
       // be clear of him before his game locks it (user, 11/12: "Change Cam Skattebo to a RB spot").
-      for (const move of status.flexMoves) {
+      // A tanking team: none of these (flex moves and late risks only protect points; an empty slot needs an add).
+      for (const move of tank ? [] : status.flexMoves) {
         const from = slotLabel(move.fromSlot);
         items.push({
           ...base,
@@ -241,7 +269,7 @@ export function buildActionQueue(input: ActionQueueInput): ActionItem[] {
           asOf: status.asOf,
         });
       }
-      for (const risk of status.pivotRisks) {
+      for (const risk of tank ? [] : status.pivotRisks) {
         const word = statusOf(lineupPlayers, risk.playerId) || "Risky";
         items.push({
           ...base,
@@ -261,7 +289,7 @@ export function buildActionQueue(input: ActionQueueInput): ActionItem[] {
         });
       }
       const seenSlots = new Map<string, number>();
-      for (const empty of status.emptySlots) {
+      for (const empty of tank ? [] : status.emptySlots) {
         const slotKey = `${empty.slot}:${empty.playerId ?? "none"}`;
         const n = seenSlots.get(slotKey) ?? 0;
         seenSlots.set(slotKey, n + 1);
@@ -341,7 +369,7 @@ export function buildActionQueue(input: ActionQueueInput): ActionItem[] {
     // ── Pickup: the best free agent the model sees breaking out here ──────────
     const pick = input.pickups;
     const odds = pick?.playoffOdds[leagueId];
-    if (pick && (odds == null || odds >= PICKUP_MIN_PLAYOFF_ODDS)) {
+    if (pick && !tank && (odds == null || odds >= PICKUP_MIN_PLAYOFF_ODDS)) {
       const rostered = new Set<string>();
       for (const r of entry.rosters) for (const pid of [...(r.players ?? []), ...(r.reserve ?? []), ...(r.taxi ?? [])]) rostered.add(pid);
       const best = leagueBreakouts(pick.jumps, rostered, players)[0];

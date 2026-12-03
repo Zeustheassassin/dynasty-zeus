@@ -12,10 +12,11 @@ import {
   getFlexSlotMoves,
   isInjuryExcludedFromLineup,
   type SuggestedLineupInput,
+  type SuggestedLineupSwap,
 } from "./lineup";
 import { getLatePivotRisks } from "./lineupAvailability";
 import { EARLY_LOCK_DAYS, getEarlyLockDay } from "./gameday";
-import type { LeagueLineupStatus, LineupStatusEmptySlot, LineupStatusFlexMove, SleeperPlayer } from "../types";
+import type { LeagueLineupStatus, LineupStatusEmptySlot, LineupStatusFlexMove, LineupStatusSwap, SleeperPlayer } from "../types";
 
 export interface LeagueLineupStatusInput {
   /** The Lineup Coach's input for this league, built the way the Starters tab builds it. */
@@ -88,16 +89,18 @@ export function buildLeagueLineupStatus(input: LeagueLineupStatusInput, now: num
   // nobody else on the roster fits, so nothing short of a pickup helps. A slot whose game has
   // started is past fixing and left out.
   const isLocked = (id: string) => lineupInput.isLockedFn?.(id) ?? false;
+  // A player who won't score this week: on bye, or out by tag, the user's call or the news.
+  const wontPlay = (player: SleeperPlayer): "bye" | "out" | null =>
+    lineupInput.isByeFn?.(player.player_id) ? "bye"
+      : isInjuryExcludedFromLineup(player) || lineupInput.isExcludedFn?.(player.player_id) ? "out"
+        : null;
   const emptySlots: LineupStatusEmptySlot[] = lineup.flatMap((row): LineupStatusEmptySlot[] => {
     const player = row.player;
     if (!player) return [{ slot: row.slot, playerId: null, reason: "none" }];
     const id = player.player_id;
     if (isLocked(id)) return [];
-    if (lineupInput.isByeFn?.(id)) return [{ slot: row.slot, playerId: id, reason: "bye" }];
-    if (isInjuryExcludedFromLineup(player) || lineupInput.isExcludedFn?.(id)) {
-      return [{ slot: row.slot, playerId: id, reason: "out" }];
-    }
-    return [];
+    const reason = wontPlay(player);
+    return reason ? [{ slot: row.slot, playerId: id, reason }] : [];
   });
 
   const firstKickoff = (ids: (string | null)[]) => {
@@ -107,22 +110,39 @@ export function buildLeagueLineupStatus(input: LeagueLineupStatusInput, now: num
     return kickoffs.length > 0 ? Math.min(...kickoffs) : null;
   };
 
+  const toStatusSwap = (swap: SuggestedLineupSwap): LineupStatusSwap => {
+    const outId = swap.current?.player_id ?? null;
+    return {
+      slot: swap.slot,
+      inId: swap.suggested.player_id,
+      outId,
+      delta: swap.delta,
+      lockAt: firstKickoff([swap.suggested.player_id, outId]),
+    };
+  };
+
+  // A tanking team's lineup moves (site revamp R15a, the user 12/02): only a player who plays in for a starter who
+  // won't (Out, bye, an empty slot), never a points tweak. A second run ranks every starter who plays above everyone
+  // else, so the coach keeps them all (moving one between slots if a fill needs it) and fills only the dead slots;
+  // the benched are then only the starters who won't play, so each swap's gain is the new player's whole line.
+  const startersWhoPlay = new Set(
+    coach.currentStarterRows.flatMap((row) => (row.player && !wontPlay(row.player) ? [row.player.player_id] : []))
+  );
+  const deadSlot = coach.currentStarterRows.some((row) => !row.player || (!isLocked(row.player.player_id) && wontPlay(row.player)));
+  const rankOf = lineupInput.rankScoreFn ?? lineupInput.scoreFn;
+  const fillSwaps = deadSlot
+    ? computeSuggestedLineup({ ...lineupInput, rankScoreFn: (id) => (startersWhoPlay.has(id) ? 1e6 : 0) + rankOf(id) }, now)
+      .swaps.map(toStatusSwap)
+    : [];
+
   return {
     isOptimal: swaps.length === 0,
     swapCount: swaps.length,
     delta: Math.max(0, suggestedLineupScore - currentLineupScore),
     pivotRiskCount: noBackupRisks.length,
     earlyLocks,
-    swaps: swaps.map((swap) => {
-      const outId = swap.current?.player_id ?? null;
-      return {
-        slot: swap.slot,
-        inId: swap.suggested.player_id,
-        outId,
-        delta: swap.delta,
-        lockAt: firstKickoff([swap.suggested.player_id, outId]),
-      };
-    }),
+    swaps: swaps.map(toStatusSwap),
+    fillSwaps,
     pivotRisks: noBackupRisks.map((risk) => ({
       slot: risk.slot,
       playerId: risk.player.player_id,

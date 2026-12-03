@@ -615,6 +615,10 @@ export interface LeagueLineupStatus {
   earlyLocks: EarlyLockStatus[];
   /** The suggested swaps themselves (swapCount of them) — the To-Do hub lists them. */
   swaps: LineupStatusSwap[];
+  /** Only the moves that put a player who plays where the starter won't (Out, on bye, or an empty slot): a second
+   *  coach run that keeps every starter who plays. A tanking team's To-Do lists these instead of `swaps` (site revamp
+   *  R15a). Empty when every starter plays. */
+  fillSwaps: LineupStatusSwap[];
   /** The pivotRiskCount starters: risky, with no bench player left once inactives land. */
   pivotRisks: LineupStatusPivotRisk[];
   /** Starting slots the suggestion can only fill with a player on bye or ruled out, or with no

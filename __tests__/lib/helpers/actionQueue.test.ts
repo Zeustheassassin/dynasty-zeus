@@ -65,7 +65,7 @@ function entry(l: SleeperLeague, r: SleeperRoster, rostersAsOf?: number): League
 function status(over: Partial<LeagueLineupStatus>): LeagueLineupStatus {
   return {
     isOptimal: false, swapCount: 0, delta: 0, pivotRiskCount: 0, earlyLocks: [],
-    swaps: [], pivotRisks: [], emptySlots: [], flexMoves: [], asOf: 100, ...over,
+    swaps: [], fillSwaps: [], pivotRisks: [], emptySlots: [], flexMoves: [], asOf: 100, ...over,
   };
 }
 
@@ -131,6 +131,58 @@ describe("buildActionQueue — the pickup (stage 17: the model's breakouts)", ()
     const alpha = all.filter((i) => i.leagueId === "A");
     expect(alpha[alpha.length - 1].kind).toBe("pickup");
     expect(buildActionQueue({ ...INPUT, players: PICK_PLAYERS }).some((i) => i.kind === "pickup")).toBe(false);
+  });
+});
+
+describe("buildActionQueue — a tanking league (site revamp R15a: To-Do follows Direction)", () => {
+  const PICK_PLAYERS: Record<string, SleeperPlayer> = { ...PLAYERS, fa: mk("fa", "WR") };
+  const JUMPS = new Map<string, ModelJump>([["fa", { sleeperId: "fa", name: "fa", pos: "WR", team: "KC", direction: "up", from: 6, to: 12, delta: 6, week: 13, baseWeeks: [9, 10, 11] }]]);
+  // Alpha: the coach's full run has a points-only swap and a flex move; the fill-only run has one fill for an Out
+  // starter worth 6 and one for a bye starter worth 2.
+  const FILLS = [
+    { slot: "RB", inId: "p2", outId: "outB", delta: 6, lockAt: SUN_EARLY },
+    { slot: "QB", inId: "stale", outId: "pBye", delta: 2, lockAt: SUN_EARLY },
+  ];
+  const TANK_LINEUP: Record<string, LeagueLineupStatus | null> = {
+    ...LINEUP,
+    A: {
+      ...LINEUP.A!,
+      delta: 12,
+      swaps: [{ slot: "FLEX", inId: "p1", outId: "p2", delta: 4, lockAt: THU }, ...FILLS],
+      fillSwaps: FILLS,
+      flexMoves: [{ playerId: "p1", fromSlot: "FLEX", toSlot: "RB", swapWithId: null, lockAt: THU, day: "Thu" }],
+    },
+  };
+  const run = (tanking: string[], tankSwapMinGain?: number) => buildActionQueue({
+    ...INPUT, players: PICK_PLAYERS, lineupStatus: TANK_LINEUP, pickups: { jumps: JUMPS, playoffOdds: {} },
+    tanking: new Set(tanking), tankSwapMinGain,
+  }).filter((i) => i.leagueId === "A");
+
+  it("lists only the fills (a player who plays in for one who won't), worth the setting (3 pts by default)", () => {
+    const keys = run(["A"]).map((i) => i.key);
+    expect(keys.filter((k) => k.startsWith("lineup:") || k.startsWith("flexMove:"))).toEqual(["lineup:A:p2:outB"]);
+    expect(run(["A"], 2).filter((i) => i.kind === "lineup").map((i) => i.key).sort()).toEqual(["lineup:A:p2:outB", "lineup:A:stale:pBye"]);
+    expect(run(["A"], 8).some((i) => i.kind === "lineup")).toBe(false);
+  });
+  it("no pickup, no late risk, no slot to fill by an add (the one-startable-RB tank is on purpose)", () => {
+    const kinds = new Set(run(["A"]).map((i) => i.kind));
+    for (const k of ["pickup", "pivotRisk", "emptySlot"] as const) expect(kinds.has(k)).toBe(false);
+  });
+  it("keeps IR and roster-limit moves (about the roster, not points)", () => {
+    const kinds = new Set(run(["A"]).map((i) => i.kind));
+    for (const k of ["overLimit", "irStale", "irEligible"] as const) expect(kinds.has(k)).toBe(true);
+  });
+  it("a league played to win keeps everything, small swaps included", () => {
+    const kinds = run([]).map((i) => i.kind);
+    expect(kinds.filter((k) => k === "lineup")).toHaveLength(4);
+    for (const k of ["pickup", "pivotRisk", "emptySlot"] as const) expect(kinds).toContain(k);
+  });
+  it("the sidebar dot follows: a tanking league with only small swaps isn't lit", () => {
+    const quiet: Record<string, LeagueLineupStatus | null> = {
+      A: { ...TANK_LINEUP.A!, fillSwaps: [FILLS[1]], emptySlots: [] },
+    };
+    const items = buildActionQueue({ ...INPUT, leagues: [A], lineupStatus: quiet, tanking: new Set(["A"]) });
+    expect(dotCountsByLeague(items, {}, 0).get("A") ?? 0).toBe(0);
   });
 });
 
