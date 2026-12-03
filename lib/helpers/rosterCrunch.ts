@@ -75,7 +75,7 @@ export interface RosterCrunch {
 }
 
 export function getRosterCrunch(
-  league: Pick<SleeperLeague, "roster_positions" | "settings" | "scoring_settings">,
+  league: Pick<SleeperLeague, "roster_positions" | "settings" | "scoring_settings"> & { season?: string | null },
   roster: Pick<SleeperRoster, "roster_id" | "players" | "reserve" | "taxi">,
   rosters: Pick<SleeperRoster, "roster_id">[],
   tradedPicks: SleeperTradedPick[],
@@ -84,7 +84,7 @@ export function getRosterCrunch(
   /** Injected for tests. */
   seasonYear: string = CURRENT_YEAR
 ): RosterCrunch {
-  const draftSeason = pickSeasonWindow(drafts)[0];
+  const draftSeason = pickSeasonWindow(drafts, league.season)[0];
   const rounds = rookieDraftRoundCount(
     drafts.find((d) => String(d.season) === draftSeason),
     league.settings

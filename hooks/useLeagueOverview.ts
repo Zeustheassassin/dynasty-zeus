@@ -80,7 +80,7 @@ export function useLeagueOverview(
             // Overview renders every league at once, so it caps round depth at ROUNDS.length
             // and skips the per-league round trim/slot fallback the other two callers use —
             // see __tests__/hooks/pickWindowCopies.test.ts for the pinned per-caller behavior.
-            const tempPicks = buildLeaguePickPool(rosters, tradedPicks, drafts, "overview");
+            const tempPicks = buildLeaguePickPool(rosters, tradedPicks, drafts, "overview", league.season);
 
             const rostersAsOf = freshRosters ? fetchedAt : fetchedAt - ROSTER_DATA_MAX_AGE_MS;
             return { league, rosters, picks: tempPicks, userMap, rostersAsOf, tradedPicks, drafts };

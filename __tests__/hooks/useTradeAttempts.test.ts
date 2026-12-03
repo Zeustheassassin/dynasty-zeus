@@ -28,7 +28,8 @@ vi.mock("@/lib/supabaseclient", () => ({
     from: (_table: string) => ({
       select: () => ({
         eq: () => ({
-          eq: () => ({
+          // One league's load reads every season of the league (the league chain): .in("league_id", ids).
+          in: () => ({
             order: () => {
               const d = queue.shift();
               return d ? d.promise : Promise.resolve({ data: [], error: null });

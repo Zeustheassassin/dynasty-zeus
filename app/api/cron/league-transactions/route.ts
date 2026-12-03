@@ -44,6 +44,7 @@ import { getSupabaseAdmin } from "../../../../lib/supabaseAdmin";
 import { safeFetch, withConcurrency, createPacer } from "../../../../lib/sleeperServer";
 import { getDraftRoundSlot } from "../../../../lib/helpers/picks";
 import { CURRENT_YEAR } from "../../../../lib/helpers/season";
+import { loadLiveLeagues } from "../../../../lib/leagueChain";
 import { isDynastyLeague } from "../../../../lib/helpers/leagueType";
 import { SLEEPER_BASE_URL, LEAGUE_TX_CRON_RPM, SLEEPER_BUDGET_JOB_GRACE_MS } from "../../../../lib/constants";
 import { waitForSleeperSlot } from "../../../../lib/server/sleeperBudget";
@@ -344,10 +345,10 @@ export async function GET(req: NextRequest): Promise<Response> {
   await withConcurrency(
     sleeperIds,
     async (sleeperUserId) => {
-      const userLeagues =
-        (await paced<SleeperLeague[]>(
-          `${SLEEPER_BASE_URL}/user/${sleeperUserId}/leagues/nfl/${CURRENT_YEAR}`
-        )) ?? [];
+      // This season's leagues, plus last season's that haven't renewed yet (lib/leagueChain.ts): a league
+      // renewed in January or February is followed under its new id from the day it renews.
+      const userLeagues = await loadLiveLeagues((season) =>
+        paced<SleeperLeague[]>(`${SLEEPER_BASE_URL}/user/${sleeperUserId}/leagues/nfl/${season}`));
       const dynastyLeagues = (Array.isArray(userLeagues) ? userLeagues : []).filter(isDynastyLeague);
       dynastyLeagues.forEach((l) => leagueById.set(l.league_id, l));
       leagueIdsBySleeperId.set(sleeperUserId, dynastyLeagues.map((l) => l.league_id));

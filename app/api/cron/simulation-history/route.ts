@@ -61,6 +61,7 @@ import {
   buildLeaguePickPool, isValidNflState,
   applyPickValueOverrides, cleanPickValueOverrides, parseFantasyCalcValues,
 } from "../../../../lib/helpers";
+import { loadLiveLeagues } from "../../../../lib/leagueChain";
 import {
   SLEEPER_BASE_URL, SLEEPER_PROJECTIONS_BASE,
   SLEEPER_PLAYERS_TIMEOUT_MS, SLEEPER_REQUEST_TIMEOUT_MS, SIM_HISTORY_CRON_RPM, SLEEPER_BUDGET_JOB_GRACE_MS,
@@ -461,7 +462,7 @@ async function fetchLeagueCore(league: SleeperLeague, paced: PacedFetch): Promis
   // by its roster when the draft order isn't set. Until 2026-11-28 it read "overview" (4 rounds,
   // a bare-round label without the order), which left a league with no draft order set with no
   // projected rookies at all.
-  const allPicks: AugmentedPick[] = buildLeaguePickPool(rosterList, tradedPicksList, draftList, "perLeague");
+  const allPicks: AugmentedPick[] = buildLeaguePickPool(rosterList, tradedPicksList, draftList, "perLeague", league.season);
   const currentDraft = draftList.find((d) => d.season === CURRENT_YEAR) ?? null;
 
   const standings: StandingRow[] = buildStandingRows(rosterList);
@@ -551,9 +552,9 @@ export async function GET(req: NextRequest): Promise<Response> {
   await withConcurrency(
     uniqueSleeperIds,
     async (sleeperUserId) => {
-      const userLeagues = await paced<SleeperLeague[]>(
-        `${SLEEPER_BASE_URL}/user/${sleeperUserId}/leagues/nfl/${CURRENT_YEAR}`
-      );
+      // This season's leagues, plus last season's that haven't renewed yet (lib/leagueChain.ts).
+      const userLeagues = await loadLiveLeagues((season) =>
+        paced<SleeperLeague[]>(`${SLEEPER_BASE_URL}/user/${sleeperUserId}/leagues/nfl/${season}`));
       const list = Array.isArray(userLeagues) ? userLeagues : [];
       leaguesBySleeperId.set(String(sleeperUserId), list);
       list.filter(isDynastyLeague).forEach((l) => leagueMap.set(l.league_id, l));

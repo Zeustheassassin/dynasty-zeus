@@ -50,6 +50,9 @@ export default function LeagueList({
             >
               <Avatar avatar={league.avatar} name={league.name} size={26} />
               <span className="min-w-0 flex-1 truncate" title={league.name}>{league.name}</span>
+              {league.awaitingRenewal && (
+                <span className="shrink-0 text-[12px] font-normal text-ink-3" title="Last season's league: it hasn't renewed for the new season yet">Not renewed</span>
+              )}
               {league.commissioner && (
                 <span className="shrink-0 text-gold" title="You are commissioner" aria-label="You are commissioner" role="img"><CrownIcon /></span>
               )}

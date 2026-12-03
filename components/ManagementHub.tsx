@@ -13,6 +13,10 @@ import { useAuth } from "../lib/AuthContext";
 import { Card } from "./ui/Card";
 import ErrorBanner from "./ErrorBanner";
 import LeagueSafeTable from "./ManagementHub/LeagueSafeTable";
+import RenewalStatus from "./ManagementHub/RenewalStatus";
+import { useLeagueChainIndex } from "../hooks/useLeagueChain";
+import { isAwaitingRenewal, leavesListWhenLeaving } from "../lib/leagueChain";
+import { useConfirm } from "../lib/ConfirmContext";
 
 // ── Column definitions (generated dynamically from current year) ───────────
 // Window: [currentYear ... currentYear + 3] — auto-advances each Jan 1. The
@@ -91,6 +95,8 @@ function ManagementHub({
   setLoadingCommToolsRosters,
 }: ManagementHubProps) {
   const { supabaseUser } = useAuth();
+  const leagueChain = useLeagueChainIndex();
+  const confirm = useConfirm();
 
   const [saveError, setSaveError] = useState<string | null>(null);
   const saveErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -166,6 +172,16 @@ function ManagementHub({
   };
 
   const handleCommitmentChange = async (leagueId: string, value: LeagueCommitmentStatus) => {
+    // A league that hasn't renewed and is set to Leaving drops out of the app (from March): say so first.
+    const league = leagues.find((l) => l.league_id === leagueId);
+    if (value === "leaving" && league && isAwaitingRenewal(league) && leavesListWhenLeaving()) {
+      const ok = await confirm({
+        title: `Take ${league.name} out of the app?`,
+        body: "It hasn't renewed for the new season. Set to Leaving, it leaves your league list now. If it renews with you still in it, it comes back on its own with everything saved for it.",
+        confirmLabel: "Set to Leaving",
+      });
+      if (!ok) return;
+    }
     const current = leagueMgmtData[leagueId] || {};
     const updated = { ...current, commitment_status: value };
     setLeagueMgmtData((prev) => ({ ...prev, [leagueId]: updated }));
@@ -309,6 +325,16 @@ function ManagementHub({
 
       {/* Sub-tabs: the one tab style (site revamp R2); scrolls sideways on a phone */}
       <Tabs label="Management" active={mgmtHubTab} onSelect={setMgmtHubTab} tabs={MGMT_HUB_TABS.map((tab) => ({ id: tab.id, label: tab.label }))} />
+
+      {/* How the season's renewals stand, and what followed each league (site revamp R4) */}
+      <RenewalStatus
+        leagues={leagues}
+        chain={leagueChain}
+        leagueMgmtData={leagueMgmtData}
+        commPaymentsData={commPaymentsData}
+        leagueBylaws={leagueBylaws}
+        leagueSafeLinks={leagueSafeLinks}
+      />
 
       {/* ── LEAGUE MANAGEMENT ── */}
       {mgmtHubTab === "LEAGUE_MGMT" && (

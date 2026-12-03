@@ -21,6 +21,8 @@ import { selectAll } from "../lib/supabasePages";
 import { logger } from "../lib/logger";
 import { getLocalStorageItem, setLocalStorageItem } from "../lib/hooks/useLocalStorage";
 import { addDays } from "../lib/helpers/dispositions";
+import { getLeagueChainIndex, useLeagueChainIndex } from "./useLeagueChain";
+import { chainLeagueIds, rehomeLeagueRows } from "../lib/leagueChain";
 import { buildOwnerBook, seasonStart, type LeagueActivity, type OwnerAskKind, type OwnerAskNote, type OwnerBook, type OwnerLeagueInput, type OwnerTrade, type OwnerPlayerInfo } from "../lib/helpers/owners/ownerBook";
 import { OWNER_MODEL } from "../lib/helpers/owners/ownerModel";
 import type { LeagueOverviewEntry, TradeAttempt } from "../lib/types";
@@ -76,20 +78,26 @@ export function ownerTradesSince(now: number): number {
 }
 
 export function loadOwnerTrades(uid: string, now = Date.now()): Promise<OwnerTrade[]> {
-  const hit = tradesCache.get(uid);
+  // Trades made under a league's earlier season count for the league as it is now (a team keeps its roster id
+  // through a renewal): the read is re-keyed through the league chain, and kept per chain.
+  const chain = getLeagueChainIndex();
+  const cacheKey = `${uid}|${chain.key}`;
+  const hit = tradesCache.get(cacheKey);
   if (hit && Date.now() - hit.at < OWNER_TRADES_CACHE_MS) return hit.promise;
   const since = ownerTradesSince(now);
   const promise = selectAll<TradeRow>((from, to) => supabase.from("league_transactions_cache")
     .select("transaction_id, league_id, created, updated:payload->status_updated, rosters:payload->roster_ids, adds:payload->adds, drops:payload->drops, picks:payload->draft_picks, creator:payload->>creator, status:payload->>status")
     .eq("user_id", uid).eq("payload->>type", "trade").gte("created", since)
-    .order("transaction_id").range(from, to).overrideTypes<TradeRow[], { merge: false }>()).then(ownerTradesFromRows);
-  tradesCache.set(uid, { at: Date.now(), promise });
-  promise.catch(() => { if (tradesCache.get(uid)?.promise === promise) tradesCache.delete(uid); });
+    .order("transaction_id").range(from, to).overrideTypes<TradeRow[], { merge: false }>())
+    .then((rows) => ownerTradesFromRows(rehomeLeagueRows(rows, chain)));
+  tradesCache.set(cacheKey, { at: Date.now(), promise });
+  promise.catch(() => { if (tradesCache.get(cacheKey)?.promise === promise) tradesCache.delete(cacheKey); });
   return promise;
 }
 
 export function useOwnerTrades(uid: string | null | undefined): { trades: OwnerTrade[]; ready: boolean; error: string | null; at: number } {
   const [state, setState] = useState<{ uid: string | null; trades: OwnerTrade[]; error: string | null; at: number }>({ uid: null, trades: [], error: null, at: 0 });
+  const chainKey = useLeagueChainIndex().key;
   useEffect(() => {
     if (!uid) return;
     let cancelled = false;
@@ -101,7 +109,7 @@ export function useOwnerTrades(uid: string | null | undefined): { trades: OwnerT
       },
     );
     return () => { cancelled = true; };
-  }, [uid]);
+  }, [uid, chainKey]);
   const current = !!uid && state.uid === uid;
   return { trades: current ? state.trades : [], ready: current, error: current ? state.error : null, at: state.at };
 }
@@ -125,8 +133,11 @@ type AskBlocks = Record<string, Record<string, string>>;
 
 export function useOwnerAsks(uid: string | null | undefined) {
   const [blocks, setBlocks] = useState<AskBlocks>(() => getLocalStorageItem<AskBlocks>(ASKS_KEY, {}));
+  // Asks follow a league through a renewal (a team keeps its roster id): the read waits for the league chain and
+  // lands each row on the league as it is now.
+  const chain = useLeagueChainIndex();
   useEffect(() => {
-    if (!uid) return;
+    if (!uid || !chain.settled) return;
     let cancelled = false;
     supabase.from("finder_temp_blocks").select("league_id, block_key, expires_at")
       .eq("user_id", uid).eq("kind", OWNER_ASK_KIND)
@@ -134,14 +145,15 @@ export function useOwnerAsks(uid: string | null | undefined) {
         if (cancelled) return;
         if (error) { log.error("owner asks read failed", { err: error.message }); return; }
         const next: AskBlocks = {};
-        for (const row of (data ?? []) as Array<{ league_id: string; block_key: string; expires_at: string }>) {
+        const rows = rehomeLeagueRows((data ?? []) as Array<{ league_id: string; block_key: string; expires_at: string }>, getLeagueChainIndex(), { oldestFirst: true });
+        for (const row of rows) {
           (next[String(row.league_id)] ??= {})[String(row.block_key)] = row.expires_at;
         }
         setBlocks(next);
         setLocalStorageItem(ASKS_KEY, next);
       });
     return () => { cancelled = true; };
-  }, [uid]);
+  }, [uid, chain.key, chain.settled]);
 
   const notes = useMemo<OwnerAskNote[]>(() => {
     const out: OwnerAskNote[] = [];
@@ -178,8 +190,9 @@ export function useOwnerAsks(uid: string | null | undefined) {
       return next;
     });
     if (!uid) return;
+    // Every season of the league: the ask may sit under the id the league had before a renewal.
     supabase.from("finder_temp_blocks").delete()
-      .eq("user_id", uid).eq("league_id", leagueId).eq("kind", OWNER_ASK_KIND).eq("block_key", key)
+      .eq("user_id", uid).in("league_id", chainLeagueIds(getLeagueChainIndex(), leagueId)).eq("kind", OWNER_ASK_KIND).eq("block_key", key)
       .then(({ error }) => { if (error) log.error("owner ask remove failed", { err: error.message }); });
   }, [uid]);
 

@@ -9,6 +9,7 @@ import { getSleeperLeagueOrder } from "../../lib/helpers/leagueOrder";
 import { getActionState, type ActionItem, type DoneRecord } from "../../lib/helpers/actionQueue";
 import { useLeagueActivity, leagueActivityTitle } from "../../hooks/useOwnerBook";
 import { useDraftNightState } from "../../lib/DraftNightContext";
+import { isAwaitingRenewal } from "../../lib/leagueChain";
 
 export interface ShellLeague {
   id: string;
@@ -19,6 +20,8 @@ export interface ShellLeague {
   commissioner: boolean;
   /** Open To-Do items in the league, plus one while the user is on the clock there. */
   needsDoing: number;
+  /** Its season is over and it hasn't renewed for the new one yet (January to August; lib/leagueChain.ts). */
+  awaitingRenewal: boolean;
 }
 
 export function useShellLeagues({
@@ -53,6 +56,7 @@ export function useShellLeagues({
           gradeTitle: leagueActivityTitle(a),
           commissioner: Boolean(leagueMgmtData[l.league_id]?.commissioner),
           needsDoing: open.get(l.league_id) ?? 0,
+          awaitingRenewal: isAwaitingRenewal(l),
         };
       });
   }, [leagues, activity, leagueMgmtData, todoItems, todoDone, clock]);

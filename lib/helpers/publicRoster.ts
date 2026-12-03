@@ -159,7 +159,7 @@ export function buildPublicRoster(input: BuildPublicRosterInput): PublicRosterVi
     };
   });
 
-  const ownedPicks = sortOwnerPicks(buildLeaguePickPool(rosters, tradedPicks, drafts, "perLeague"), rosterId);
+  const ownedPicks = sortOwnerPicks(buildLeaguePickPool(rosters, tradedPicks, drafts, "perLeague", league.season), rosterId);
   // Rosters whose current-season slot comes from the real draft order (keyed by owner user id).
   const draftOrder = drafts.find((d) => String(d.season) === CURRENT_YEAR)?.draft_order ?? {};
   const rostersWithRealSlot = new Set(

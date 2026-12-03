@@ -432,6 +432,18 @@ export const DRAFT_HISTORY_RPM_PER_IP = 30;
 export const DRAFT_HISTORY_MAX_IDLE_ROUNDS = 3;
 
 /**
+ * The league chain (app/api/league-chain, site revamp R4). A league is walked back to its first season
+ * once, ever (one Sleeper call a season not already saved), then answered from one table read; the
+ * browser keeps the answers too and asks only about a league it hasn't met.
+ */
+export const LEAGUE_CHAIN_LEAGUES_PER_REQUEST = 60;
+/** How long one /api/league-chain request keeps starting Sleeper calls; the rest come back unresolved. */
+export const LEAGUE_CHAIN_FILL_BUDGET_MS = 25_000;
+export const LEAGUE_CHAIN_RPM_PER_IP = 20;
+/** A league the chain route couldn't finish is asked about once more, this long after. */
+export const LEAGUE_CHAIN_RETRY_MS = 60_000;
+
+/**
  * Years the connected-user network is discovered across, independent of which
  * years are being compiled.
  *

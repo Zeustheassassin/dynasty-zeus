@@ -53,6 +53,8 @@ import { useProjections, EVERY_EXTRA_SOURCE } from "../../hooks/useProjections";
 import { useWeeklyProjections, weeklyProjectionsKey } from "../../hooks/useWeeklyProjections";
 import { getRegularSeasonWeeks, remainingRegularSeasonWeeks, scoreWeeklyProjections } from "../../lib/helpers/weeklyProjections";
 import { useSleeperUser } from "../../hooks/useSleeperUser";
+import { useLeagueChain } from "../../hooks/useLeagueChain";
+import { buildLeagueChainIndex, chainLeagueIds, currentLeagueId, leaguesLeftBehind, rehomeLeagueRows } from "../../lib/leagueChain";
 import { usePlayerStats } from "../../hooks/usePlayerStats";
 import { useManagementState } from "../../hooks/useManagementState";
 import { useRookieBoardState, ROOKIE_BOARD_VERSION, ROOKIE_BOARD_RESET_KEY } from "../../hooks/useRookieBoardState";
@@ -350,6 +352,7 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
     username, setUsername,
     user,
     leagues,
+    setLeagues,
     connectLoading,
     connectError,
     connectSuccess,
@@ -365,6 +368,10 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
       setMainTab("DASHBOARD");
     },
   });
+
+  // The league chain (site revamp R4): each league's seasons as one, so what was saved under last season's league
+  // id is read under the renewed league. Published for every hook that loads per-league rows (useLeagueChainIndex).
+  const leagueChain = useLeagueChain(leagues);
 
   // Fresh-during-game layers over the base data: live stat lines (per-stat pace)
   // and ESPN's injury report overlaid on Sleeper's up-to-24h-old players map.
@@ -467,7 +474,17 @@ const {
   loadingCommToolsRosters, setLoadingCommToolsRosters,
   leagueBylaws, saveLeagueBylaws,
   leagueSafeLinks, saveLeagueSafeLink,
-} = useManagementState(supabaseUser, leagues);
+} = useManagementState(supabaseUser);
+
+// A league that never renewed and that the user marked Leaving leaves the list from March (lib/leagueChain.ts):
+// its rosters are last season's, and it would otherwise count in shares, the Finder and To-Do until September.
+useEffect(() => {
+  const gone = leaguesLeftBehind(leagues, (id) => leagueMgmtData[id]?.commitment_status);
+  if (gone.length === 0) return;
+  const goneIds = new Set(gone.map((l) => l.league_id));
+  setLeagues((prev) => prev.filter((l) => !goneIds.has(l.league_id)));
+  setSelectedLeague((prev) => (prev && goneIds.has(prev.league_id) ? null : prev));
+}, [leagues, leagueMgmtData, setLeagues]);
 
 // ── ROOKIE BOARD ───────────────────────────────────────────────
 // The market pool behind the live draft (sheet + Sleeper ADP + FC). The Draft
@@ -519,55 +536,8 @@ useEffect(() => {
         setHistoricalSnapshot(snap);
       }
     });
-  // 8. finder_temp_blocks, by kind: the user's stances on players (STANCE_*), offers discarded on the Finder's
-  // board (TRADE_DISCARD) and the lane chosen by hand (DIRECTION_LANE). The old Finder's per-league tags
-  // (league_player_tags) and No Interest blocks (PLAYER_NO_INTEREST) are no longer read: the stage-25 rebuild
-  // started clean, and their rows are left in place.
-  supabase
-    .from("finder_temp_blocks")
-    .select("league_id, kind, block_key, expires_at")
-    .eq("user_id", supabaseUser.id)
-    .then(({ data, error }) => {
-      if (cancelled) return;
-      if (error) { log.error("finder_temp_blocks load failed", { err: error.message }); return; }
-      // The user's stances on players (every league): what is saved replaces this device's copy, so a stance taken
-      // off on another device comes off here too.
-      {
-        const stances: PlayerStances = {};
-        for (const row of (data ?? []) as { kind: string; block_key: string; expires_at: string }[]) {
-          const stance = stanceOfKind(String(row.kind));
-          if (stance) stances[String(row.block_key)] = { stance, until: row.expires_at };
-        }
-        setPlayerStances(stances);
-        setLocalStorageItem("playerStances_v1", stances);
-      }
-      if (data && data.length > 0) {
-        const tradeMap: LeagueExpiringBlocks = {};
-        const laneMap: LeagueExpiringBlocks = {};
-        data.forEach((row: { league_id: string; kind: string; block_key: string; expires_at: string }) => {
-          // Owner asks (the Trade Hub's Owners tab) are read by useOwnerBook, stances above; nothing else is read.
-          if (row.kind !== "TRADE_DISCARD" && row.kind !== "DIRECTION_LANE") return;
-          const lid = String(row.league_id);
-          const target = row.kind === "TRADE_DISCARD" ? tradeMap : laneMap;
-          if (!target[lid]) target[lid] = {};
-          target[lid][String(row.block_key)] = row.expires_at;
-        });
-        setDiscardedTrades((prev) => {
-          const merged: LeagueExpiringBlocks = {};
-          for (const lid of new Set([...Object.keys(prev), ...Object.keys(tradeMap)])) {
-            merged[lid] = { ...(prev[lid] ?? {}), ...(tradeMap[lid] ?? {}) };
-          }
-          setLocalStorageItem("discardedFinderTrades_v1", merged);
-          return merged;
-        });
-        // One lane per league: the saved row replaces this device's copy for that league.
-        setDirectionLanes((prev) => {
-          const merged: LeagueExpiringBlocks = { ...prev, ...laneMap };
-          setLocalStorageItem("directionLanes_v1", merged);
-          return merged;
-        });
-      }
-    });
+  // 8. finder_temp_blocks (stances, discarded offers, the lane chosen by hand) load in their own effect below:
+  // the league-keyed kinds are read through the league chain.
   // 10b. The user's own rookie pick values (one jsonb row per user, migration 083). Server wins
   // once it answers, so a value cleared on another device clears here too; if the load fails
   // (e.g. 083 not applied yet) the localStorage copy stays in charge.
@@ -606,7 +576,71 @@ useEffect(() => {
       setLocalStorageItem("lineupAvailability_v1", map);
     });
   return () => { cancelled = true; };
-}, [supabaseUser, setSupabaseMessage, setPickValueOverrides, setPlayerStances, setDiscardedTrades, setDirectionLanes, setLineupAvailabilityOverrides]);
+}, [supabaseUser, setSupabaseMessage, setPickValueOverrides, setLineupAvailabilityOverrides]);
+
+// The user's stances, discarded offers and direction calls (finder_temp_blocks). Waits for the league chain so a
+// row saved under last season's league id lands on the renewed league, and reloads when the chain changes.
+useEffect(() => {
+  if (!supabaseUser?.id || !leagueChain.settled) return;
+  let cancelled = false;
+  // finder_temp_blocks, by kind: the user's stances on players (STANCE_*), offers discarded on the Finder's
+  // board (TRADE_DISCARD) and the lane chosen by hand (DIRECTION_LANE). The old Finder's per-league tags
+  // (league_player_tags) and No Interest blocks (PLAYER_NO_INTEREST) are no longer read: the stage-25 rebuild
+  // started clean, and their rows are left in place.
+  supabase
+    .from("finder_temp_blocks")
+    .select("league_id, kind, block_key, expires_at")
+    .eq("user_id", supabaseUser.id)
+    .then(({ data, error }) => {
+      if (cancelled) return;
+      if (error) { log.error("finder_temp_blocks load failed", { err: error.message }); return; }
+      // The user's stances on players (every league): what is saved replaces this device's copy, so a stance taken
+      // off on another device comes off here too.
+      {
+        const stances: PlayerStances = {};
+        for (const row of (data ?? []) as { kind: string; block_key: string; expires_at: string }[]) {
+          const stance = stanceOfKind(String(row.kind));
+          if (stance) stances[String(row.block_key)] = { stance, until: row.expires_at };
+        }
+        setPlayerStances(stances);
+        setLocalStorageItem("playerStances_v1", stances);
+      }
+      if (data && data.length > 0) {
+        const tradeMap: LeagueExpiringBlocks = {};
+        const laneMap: LeagueExpiringBlocks = {};
+        // Rows saved under a league's earlier season come back under the league as it is now, oldest season first.
+        const rows = rehomeLeagueRows(data as { league_id: string; kind: string; block_key: string; expires_at: string }[], leagueChain, { oldestFirst: true });
+        rows.forEach((row) => {
+          // Owner asks (the Trade Hub's Owners tab) are read by useOwnerBook, stances above; nothing else is read.
+          if (row.kind !== "TRADE_DISCARD" && row.kind !== "DIRECTION_LANE") return;
+          const lid = String(row.league_id);
+          if (row.kind === "DIRECTION_LANE") {
+            // One lane per league: the newest season's row is the league's lane.
+            laneMap[lid] = { [String(row.block_key)]: row.expires_at };
+            return;
+          }
+          if (!tradeMap[lid]) tradeMap[lid] = {};
+          tradeMap[lid][String(row.block_key)] = row.expires_at;
+        });
+        setDiscardedTrades((prev) => {
+          const merged: LeagueExpiringBlocks = {};
+          for (const lid of new Set([...Object.keys(prev), ...Object.keys(tradeMap)])) {
+            merged[lid] = { ...(prev[lid] ?? {}), ...(tradeMap[lid] ?? {}) };
+          }
+          setLocalStorageItem("discardedFinderTrades_v1", merged);
+          return merged;
+        });
+        // One lane per league: the saved row replaces this device's copy for that league.
+        setDirectionLanes((prev) => {
+          const merged: LeagueExpiringBlocks = { ...prev, ...laneMap };
+          setLocalStorageItem("directionLanes_v1", merged);
+          return merged;
+        });
+      }
+    });
+  return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- leagueChain.key stands for the index; supabaseUser by id
+}, [supabaseUser?.id, leagueChain.key, leagueChain.settled, setPlayerStances, setDiscardedTrades, setDirectionLanes]);
 
 // Load network consensus draft data for the current draft year. Drives
 // predictedDraftPicks once draftCount >= CONSENSUS_MIN_DRAFTS; until then
@@ -1156,20 +1190,26 @@ useEffect(() => {
 
 useEffect(() => {
   if (!supabaseUser || !selectedLeague?.league_id) return;
+  // Every season of the league (the chain): until this season's profiles are saved, last season's stand in.
+  const seasonIds = chainLeagueIds(leagueChain, selectedLeague.league_id);
   supabase
     .from("leaguemate_profiles")
-    .select("profiles")
+    .select("league_id, profiles")
     .eq("user_id", supabaseUser.id)
-    .eq("league_id", selectedLeague.league_id)
-    .single()
+    .in("league_id", seasonIds)
     .then(({ data, error }) => {
-      if (error || !data?.profiles || !Array.isArray(data.profiles)) return;
+      if (error || !data) return;
+      const newest = (data as { league_id: string; profiles: unknown }[])
+        .filter((row) => Array.isArray(row.profiles))
+        .sort((a, b) => seasonIds.indexOf(String(a.league_id)) - seasonIds.indexOf(String(b.league_id)))[0];
+      if (!newest) return;
       setLeagueMateProfileCache((prev) => ({
         ...prev,
-        [selectedLeague.league_id]: data.profiles,
+        [selectedLeague.league_id]: newest.profiles as typeof prev[string],
       }));
     });
-}, [supabaseUser, selectedLeague?.league_id]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- leagueChain.key stands for the index
+}, [supabaseUser, selectedLeague?.league_id, leagueChain.key]);
 
 
 
@@ -1193,8 +1233,11 @@ useEffect(() => {
     // The league in the address (a reload, or a link) first, then the last one selected.
     const savedLeague = getLocalStorageItem<{ league_id: string } | null>("selectedLeague", null);
     const bootLeagueId = getBootLeagueId();
-    const match = (bootLeagueId ? leagues.find((l) => l.league_id === bootLeagueId) : undefined)
-      ?? (savedLeague ? leagues.find((l) => l.league_id === savedLeague.league_id) : undefined);
+    // Either may name last season's id of a league that has renewed since: the chain gives the league as it is
+    // now (the renewed league's own previous_league_id is enough; no lookup is waited on).
+    const chain = buildLeagueChainIndex(leagues, {}, true);
+    const find = (id: string | null | undefined) => (id ? leagues.find((l) => l.league_id === currentLeagueId(chain, id)) : undefined);
+    const match = find(bootLeagueId) ?? find(savedLeague?.league_id);
     if (match) loadRosterRef.current?.(match);
   }, [user, leagues, loadLeagueOverview, getBootLeagueId]);
 
@@ -1285,7 +1328,7 @@ const loadRoster = useCallback(async (league: SleeperLeague, opts?: { fresh?: bo
   // ── Steps 2/4/6: Pick window, traded-pick ownership, and draft slots ─────
   // Shared with useSpyState/useLeagueOverview via buildLeaguePickPool — see
   // __tests__/hooks/pickWindowCopies.test.ts for the pinned per-caller behavior.
-  const tempPicks = buildLeaguePickPool(allRosters, tradedPicksData, draftsData, "perLeague");
+  const tempPicks = buildLeaguePickPool(allRosters, tradedPicksData, draftsData, "perLeague", league.season);
 
   // ── Step 5: My picks (after trades applied and rounds trimmed) ───────────
   const myPicks = sortOwnerPicks(tempPicks, myRoster.roster_id);
@@ -1301,8 +1344,10 @@ loadRosterRef.current = loadRoster;
 // Back / Forward to an entry for another league selects it (and saves it as the last one, as the
 // league picker does).
 leagueFromHistoryRef.current = (leagueId: string) => {
-  if (selectedLeague?.league_id === leagueId) return;
-  const league = leaguesRef2.current.find((l) => l.league_id === leagueId);
+  // A history entry from before a renewal names last season's id: the chain gives the league as it is now.
+  const currentId = currentLeagueId(leagueChain, leagueId);
+  if (selectedLeague?.league_id === currentId) return;
+  const league = leaguesRef2.current.find((l) => l.league_id === currentId);
   if (!league) return;
   void loadRoster(league);
   setLocalStorageItem("selectedLeague", league);

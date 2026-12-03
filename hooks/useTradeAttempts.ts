@@ -1,8 +1,10 @@
 "use client";
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import type { User as SupabaseUser } from "@supabase/auth-js";
 import { supabase } from "../lib/supabaseclient";
 import type { TradeAttempt, TradeAttemptStatus } from "../lib/types";
+import { getLeagueChainIndex, useLeagueChainIndex } from "./useLeagueChain";
+import { chainLeagueIds, rehomeLeagueRows } from "../lib/leagueChain";
 
 export function useTradeAttempts(supabaseUser: SupabaseUser | null) {
   const [tradeAttempts, setTradeAttempts] = useState<TradeAttempt[]>([]);
@@ -47,7 +49,8 @@ export function useTradeAttempts(supabaseUser: SupabaseUser | null) {
         .from("trade_attempts")
         .select("*")
         .eq("user_id", user.id)
-        .eq("league_id", leagueId)
+        // Every season of the league: offers logged before a renewal sit under last season's id.
+        .in("league_id", chainLeagueIds(getLeagueChainIndex(), leagueId))
         .order("attempted_at", { ascending: false });
       if (seq !== loadSeq.current) return; // a newer league switch happened — discard
       if (error) {
@@ -139,12 +142,18 @@ export function useTradeAttempts(supabaseUser: SupabaseUser | null) {
     }
   }, []);
 
+  // Offers logged under a league's earlier season read as the league's own (a team keeps its roster id through a
+  // renewal). The saved rows keep the id they were logged under; only what the screens are handed is re-keyed.
+  const chain = useLeagueChainIndex();
+  const homedAttempts = useMemo(() => rehomeLeagueRows(tradeAttempts, chain), [tradeAttempts, chain]);
+  const homedAllAttempts = useMemo(() => rehomeLeagueRows(allTradeAttempts, chain), [allTradeAttempts, chain]);
+
   return {
-    tradeAttempts,
+    tradeAttempts: homedAttempts,
     tradeAttemptsLeagueId,
     loadingTradeAttempts,
     tradeAttemptsError,
-    allTradeAttempts,
+    allTradeAttempts: homedAllAttempts,
     loadTradeAttempts,
     markTradeAttempted,
     updateAttemptStatus,

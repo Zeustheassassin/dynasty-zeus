@@ -113,8 +113,13 @@ export type PickPoolMode = "perLeague" | "overview";
  *  one, skipping any whose rookie draft is complete (those picks are spent). A startup-sized draft
  *  (>6 rounds) also retires that season if no separate rookie-sized draft exists for it — that
  *  pattern means rookies were consumed inside the startup itself and no follow-on rookie draft
- *  will fire. */
-export function pickSeasonWindow(drafts: SleeperDraft[]): string[] {
+ *  will fire.
+ *
+ *  `leagueSeason` is the league's own season. A league renewed in January or February is a season
+ *  ahead of the current one, and its draft list no longer holds the draft just finished (that sits
+ *  under last season's league id), so the window starts at the league's season: it has no picks
+ *  for a season before its own. */
+export function pickSeasonWindow(drafts: SleeperDraft[], leagueSeason?: string | null): string[] {
   const seasonsWithRookieDraft = new Set(
     drafts
       .filter((d) => {
@@ -132,7 +137,8 @@ export function pickSeasonWindow(drafts: SleeperDraft[]): string[] {
     if (rounds <= 6) completedDraftSeasons.add(season);
     else if (!seasonsWithRookieDraft.has(season)) completedDraftSeasons.add(season);
   });
-  const baseYearNum = Number(YEARS[0]);
+  const ownSeason = Number(leagueSeason);
+  const baseYearNum = Math.max(Number(YEARS[0]), Number.isInteger(ownSeason) ? ownSeason : 0);
   const pickYearWindow: string[] = [];
   for (let offset = 0; pickYearWindow.length < YEARS.length; offset++) {
     const y = String(baseYearNum + offset);
@@ -176,9 +182,11 @@ export function buildLeaguePickPool(
   rosters: SleeperRoster[],
   tradedPicks: SleeperTradedPick[],
   drafts: SleeperDraft[],
-  mode: PickPoolMode
+  mode: PickPoolMode,
+  /** The league's own season (pickSeasonWindow). */
+  leagueSeason?: string | null,
 ): AugmentedPick[] {
-  const pickYearWindow = pickSeasonWindow(drafts);
+  const pickYearWindow = pickSeasonWindow(drafts, leagueSeason);
 
   const buildRounds = mode === "perLeague" ? ALL_ROUNDS : ROUNDS;
   let tempPicks: AugmentedPick[] = [];

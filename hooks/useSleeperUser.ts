@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { CURRENT_YEAR, isDynastyLeague } from "../lib/helpers";
 import { sleeperApi } from "../lib/sleeperApi";
+import { loadLiveLeagues } from "../lib/leagueChain";
 import type { SleeperUser, SleeperLeague } from "../lib/types";
 import { getLocalStorageItem, setLocalStorageItem, removeLocalStorageItem } from "@/lib/hooks/useLocalStorage";
 
@@ -61,8 +62,8 @@ export function useSleeperUser({ onLeaguesLoaded, onDisconnect }: UseSleeperUser
     try {
       setUser(parsed);
       setUsername(parsed.display_name || parsed.username || "");
-      sleeperApi
-        .getUserLeagues(parsed.user_id, CURRENT_YEAR)
+      // This season's leagues, plus last season's that haven't renewed yet (January to August).
+      loadLiveLeagues((season) => sleeperApi.getUserLeagues(parsed.user_id, season))
         .then((data) => {
           if (cancelled) return;
           const filtered = Array.isArray(data) ? data.filter(isDynastyLeague) : [];
@@ -107,7 +108,7 @@ export function useSleeperUser({ onLeaguesLoaded, onDisconnect }: UseSleeperUser
       setUsername(data.display_name || data.username || trimmedUsername);
       setLocalStorageItem("sleeperUser", data);
 
-      const leaguesData = await sleeperApi.getUserLeagues(data.user_id, CURRENT_YEAR);
+      const leaguesData = await loadLiveLeagues((season) => sleeperApi.getUserLeagues(data.user_id, season));
       const filtered = Array.isArray(leaguesData) ? leaguesData.filter(isDynastyLeague) : [];
       setLeagues(filtered);
       setConnectSuccess(

@@ -17,6 +17,7 @@ import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { getLocalStorageItem, setLocalStorageItem } from "../lib/hooks/useLocalStorage";
 import { logger } from "../lib/logger";
 import { sleeperApi } from "../lib/sleeperApi";
+import { loadLiveLeagues } from "../lib/leagueChain";
 import { cachedFetch } from "../lib/clientFetch";
 import { FANTASYCALC_BASE_URL, FC_VALUES_CLIENT_TTL_MS, FC_FETCH_TIMEOUT_MS } from "../lib/constants";
 import { getFcValuesRaw } from "../lib/fcValuesStore";
@@ -115,7 +116,7 @@ async function loadSpyLeagueCore(
 
   // Pick pool: shared with useAppState.loadRoster/useLeagueOverview via buildLeaguePickPool —
   // see __tests__/hooks/pickWindowCopies.test.ts for the pinned per-caller behavior.
-  const tempPicks = buildLeaguePickPool(rosters, tradedPicks, drafts, "perLeague");
+  const tempPicks = buildLeaguePickPool(rosters, tradedPicks, drafts, "perLeague", league.season);
   const currentDraft = drafts.find((d) => d.season === CURRENT_YEAR) ?? null;
 
   const picks = myRoster ? sortOwnerPicks(tempPicks, myRoster.roster_id) : [];
@@ -259,7 +260,7 @@ export function useSpyState({
         setLookupError(`No Sleeper user found for "${name}".`);
         return;
       }
-      const leaguesData = await sleeperApi.getUserLeagues(resolved.user_id, CURRENT_YEAR);
+      const leaguesData = await loadLiveLeagues((season) => sleeperApi.getUserLeagues(resolved.user_id, season));
       if (seq !== lookupSeq.current) return; // discard — same as above
       const dynasty = (Array.isArray(leaguesData) ? leaguesData : []).filter(isDynastyLeague);
       setTargetUser(resolved);

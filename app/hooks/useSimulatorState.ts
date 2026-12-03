@@ -2,6 +2,8 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "../../lib/supabaseclient";
+import { getLeagueChainIndex } from "../../hooks/useLeagueChain";
+import { chainLeagueIds, rehomeLeagueRows } from "../../lib/leagueChain";
 import { logger } from "../../lib/logger";
 import { simulateLeague, buildRostersWithTrade, type PoolPlayer } from "../../lib/helpers/simulation";
 import { getSimRunWait, type SimRunWait } from "../../lib/helpers/simRunReadiness";
@@ -209,14 +211,17 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
     if (!supabaseUser) return;
     supabase
       .from("draft_board_picks")
-      .select("pick_slot,player_id")
+      .select("league_id,pick_slot,player_id")
       .eq("user_id", supabaseUser.id)
-      .eq("league_id", selectedLeague.league_id)
+      // Every season of the league (the league chain): a board planned in January sits under last season's id
+      // once the league renews. The newest season's pick for a slot wins.
+      .in("league_id", chainLeagueIds(getLeagueChainIndex(), selectedLeague.league_id))
       .eq("season", ROOKIE_YEAR)
       .then(({ data }) => {
         if (cancelled) return;
         const picks: Record<string, string> = {};
-        (data ?? []).forEach((row) => { picks[row.pick_slot] = row.player_id; });
+        rehomeLeagueRows((data ?? []) as { league_id: string; pick_slot: string; player_id: string }[], getLeagueChainIndex(), { oldestFirst: true })
+          .forEach((row) => { picks[row.pick_slot] = row.player_id; });
         lastSyncedDraftPicksRef.current = JSON.stringify(picks);
         setMyDraftSlotPicks(picks);
         setLocalStorageItem(lsKey, picks);
@@ -248,7 +253,7 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
         .from("draft_board_picks")
         .delete()
         .eq("user_id", supabaseUser.id)
-        .eq("league_id", leagueId)
+        .in("league_id", chainLeagueIds(getLeagueChainIndex(), leagueId))
         .eq("season", ROOKIE_YEAR)
         .in("pick_slot", removedSlots)
         .then(() => {}, (err: unknown) => log.error("draft_board_picks delete failed", { err: String(err) }));

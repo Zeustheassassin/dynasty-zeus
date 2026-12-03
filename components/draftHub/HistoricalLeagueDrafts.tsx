@@ -2,6 +2,8 @@
 import { useConfirm } from "../../lib/ConfirmContext";
 import { useState, useEffect, useMemo } from "react";
 import { supabase } from "../../lib/supabaseclient";
+import { useLeagueChainIndex } from "../../hooks/useLeagueChain";
+import { currentLeagueId } from "../../lib/leagueChain";
 import { useAuth } from "../../lib/AuthContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { logger } from "../../lib/logger";
@@ -34,9 +36,11 @@ export default function HistoricalLeagueDrafts() {
       });
   }, [supabaseUser]);
 
+  // A snapshot saved in an earlier season of the league carries that season's league id (the league chain).
+  const leagueChain = useLeagueChainIndex();
   const leagueSnapshots = useMemo(
-    () => snapshots.filter((s) => s.snapshot_data.leagueId === selectedLeague?.league_id),
-    [snapshots, selectedLeague?.league_id]
+    () => snapshots.filter((s) => currentLeagueId(leagueChain, String(s.snapshot_data.leagueId)) === selectedLeague?.league_id),
+    [snapshots, selectedLeague?.league_id, leagueChain]
   );
 
   // Derive the active id from the filtered list so switching leagues falls

@@ -3,6 +3,7 @@ import { useState, useRef, type Dispatch, type SetStateAction } from "react";
 import { CURRENT_YEAR, getDraftRoundSlot, isDynastyLeague } from "../lib/helpers";
 import { logger } from "../lib/logger";
 import { sleeperApi } from "../lib/sleeperApi";
+import { loadLiveLeagues } from "../lib/leagueChain";
 import { withConcurrency } from "../lib/concurrency";
 import { RECENT_TRADE_WINDOW_DAYS, TARGET_USER_LEAGUE_CONCURRENCY } from "../lib/constants";
 import type { SleeperTransaction, SleeperTradedPick } from "../lib/types";
@@ -46,7 +47,7 @@ export function useUserTrades(): UseUserTradesReturn {
     const seq = ++requestSeq.current;
 
     try {
-      const allLeagues = await sleeperApi.getUserLeagues(targetUserId, CURRENT_YEAR);
+      const allLeagues = await loadLiveLeagues((season) => sleeperApi.getUserLeagues(targetUserId, season));
 
       const dynastyLeagues = allLeagues.filter(isDynastyLeague);
 

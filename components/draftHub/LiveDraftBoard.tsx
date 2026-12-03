@@ -3,6 +3,8 @@ import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import { useConfirm } from "../../lib/ConfirmContext";
 import { useEffect, useState, type ReactNode } from "react";
 import { supabase } from "../../lib/supabaseclient";
+import { getLeagueChainIndex } from "../../hooks/useLeagueChain";
+import { chainLeagueIds } from "../../lib/leagueChain";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useAuth } from "../../lib/AuthContext";
 import { useLeague } from "../../lib/LeagueContext";
@@ -366,7 +368,7 @@ export default function LiveDraftBoard({
                 if (supabaseUser) {
                   supabase.from("draft_board_picks").delete()
                     .eq("user_id", supabaseUser.id)
-                    .eq("league_id", selectedLeague.league_id)
+                    .in("league_id", chainLeagueIds(getLeagueChainIndex(), selectedLeague.league_id))
                     .eq("season", ROOKIE_YEAR)
                     .then(() => {});
                 }

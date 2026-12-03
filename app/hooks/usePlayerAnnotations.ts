@@ -4,6 +4,8 @@ import type { User as SupabaseUser } from "@supabase/auth-js";
 import { supabase } from "../../lib/supabaseclient";
 import { logger } from "../../lib/logger";
 import { getLocalStorageItem, setLocalStorageItem } from "@/lib/hooks/useLocalStorage";
+import { getLeagueChainIndex } from "@/hooks/useLeagueChain";
+import { chainLeagueIds } from "@/lib/leagueChain";
 import { addDays, DIRECTION_LANE_DAYS, TRADE_DISCARD_DAYS } from "@/lib/helpers/dispositions";
 import { lineupWeekKey } from "@/lib/helpers/lineupAvailability";
 import { STANCE_KIND_PREFIX, STANCE_LEAGUE, stanceKind, stanceUntil, type PlayerStances, type Stance } from "@/lib/helpers/generator/stances";
@@ -73,8 +75,9 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
       setLocalStorageItem(storageKey, updated);
       if (sbUser) {
         if (expiresAt === null) {
+          // Every season of the league: the row may sit under the id it had before a renewal.
           supabase.from("finder_temp_blocks").delete()
-            .eq("user_id", sbUser.id).eq("league_id", leagueId).eq("kind", kind).eq("block_key", blockKey)
+            .eq("user_id", sbUser.id).in("league_id", chainLeagueIds(getLeagueChainIndex(), leagueId)).eq("kind", kind).eq("block_key", blockKey)
             .then(() => {}, (err: unknown) => log.error("finder_temp_blocks delete failed", { err: String(err) }));
         } else {
           supabase.from("finder_temp_blocks")
@@ -133,8 +136,9 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
       return updated;
     });
     if (!sbUser) return;
+    // Every season of the league: a lane chosen before a renewal sits under last season's id.
     supabase.from("finder_temp_blocks").delete()
-      .eq("user_id", sbUser.id).eq("league_id", leagueId).eq("kind", "DIRECTION_LANE")
+      .eq("user_id", sbUser.id).in("league_id", chainLeagueIds(getLeagueChainIndex(), leagueId)).eq("kind", "DIRECTION_LANE")
       .then(({ error }) => {
         if (error) { log.error("direction lane clear failed", { err: error.message }); return; }
         if (!lane || !until) return;
