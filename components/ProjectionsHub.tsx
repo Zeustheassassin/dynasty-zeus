@@ -45,7 +45,7 @@ import Button from "./ui/Button";
 import { useVisitTab } from "../lib/hooks/useVisitTab";
 import { DEFAULT_SCORING } from "../lib/helpers/scoring";
 import type { SleeperLeague, SleeperPlayer } from "../lib/types";
-import type { DashboardLeagueEntry } from "./Dashboard/TeamSummaryGrid";
+import type { DashboardLeagueEntry } from "../lib/types";
 import { hubSeason, useProjectionsHub, weekFinished } from "../hooks/useProjectionsHub";
 import { useShadowCalls } from "../hooks/useShadowCalls";
 import { useProjectionCalls } from "../hooks/useProjectionCalls";

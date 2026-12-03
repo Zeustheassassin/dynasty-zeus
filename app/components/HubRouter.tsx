@@ -4,8 +4,9 @@ import React from "react";
 import dynamic from "next/dynamic";
 import type { MainTab } from "../../lib/hubs";
 import { getCurrentNflWeek } from "../../lib/helpers/season";
-import Dashboard from "../../components/Dashboard";
-import type { DashboardLeagueEntry } from "../../components/Dashboard/TeamSummaryGrid";
+import Home from "../../components/Home";
+import type { DashboardLeagueEntry } from "../../lib/types";
+import type { WorthItem } from "../../lib/helpers/home/worthKnowing";
 import AlertsPage from "../../components/AlertsPage";
 import ManagementHub from "../../components/ManagementHub";
 import GamedayHub from "../../components/GamedayHub";
@@ -17,7 +18,7 @@ import type { ActionAppTab, ActionItem, ActionKind, DoneRecord, LeagueStepSessio
 import type {
   SleeperPlayer, SleeperLeague,
   SleeperNFLState, SleeperUser, SleeperDraft, SleeperDraftPick,
-  AugmentedPick, LeagueOverviewEntry, HistoricalSnapshot,
+  AugmentedPick, LeagueOverviewEntry,
   LeagueMateView, CommittedSimsByLeague, CachedSimRow, RookieBoardPlayer,
   GamedayMatchup, GamedayDashboardEntry,
   TradeAttempt, TradeAttemptStatus, FcTrendEntry, PredictedPick, DraftPoolRanks,
@@ -89,8 +90,10 @@ interface HubRouterProps {
 
   // Alerts Hub
   visibleDashboardAlerts: DashboardAlert[];
-  actionableDashboardAlerts: DashboardAlert[];
   dismissDashboardAlert: (alertId: string) => void;
+  /** Home's Worth knowing (site revamp R13) and its Dismiss. */
+  worthItems: WorthItem[];
+  dismissWorth: (alertIds: string[]) => void;
   leagueTransactions: LeagueTransaction[];
   loadingTransactions: boolean;
   refreshTransactions: () => Promise<void>;
@@ -107,10 +110,6 @@ interface HubRouterProps {
   onNavigateToLeague: (leagueId: string) => void;
   /** Make another league the selected one without leaving the screen (the Finder's All leagues board). */
   onSwitchLeague: (leagueId: string) => void;
-  onOpenRosterOverview: () => void;
-  onOpenCrossLeaguePlayers: () => void;
-  onOpenInjuryReport: () => void;
-  onOpenAllTrades: () => void;
   alertsFeedTab: AlertsFeedTab;
   setAlertsFeedTab: (tab: AlertsFeedTab) => void;
 
@@ -207,8 +206,6 @@ interface HubRouterProps {
   projectionData: ProjectionRow[];
   scheduleByTeam: Record<string, TeamGameState>;
   projectionWeek: number;
-  /** The daily value baseline (the Dashboard's value movers). */
-  historicalSnapshot: HistoricalSnapshot | null;
 
   // Draft Hub
   draftHubSection: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "HISTORICAL" | "FORMATS";
@@ -307,12 +304,11 @@ export function HubRouter({
   user, username, setUsername, leagues, players, allPicks, picks,
   nflState, selectedLeague, setSelectedLeague,
   connectLoading, connectError, connectSuccess, connectSleeper,
-  visibleDashboardAlerts, actionableDashboardAlerts,
-  dismissDashboardAlert, leagueTransactions, loadingTransactions, refreshTransactions,
+  visibleDashboardAlerts,
+  dismissDashboardAlert, worthItems, dismissWorth, leagueTransactions, loadingTransactions, refreshTransactions,
   injuryReportPlayers, refreshInjuryReport, refreshingInjuryReport, allTradeAttempts, allLeagueData,
   loadLeagueOverview, loadingLeagueOverview, refreshRosterOverview, refreshingRosterOverview,
   onNavigateToAttempts, onNavigateToLeague, onSwitchLeague,
-  onOpenRosterOverview, onOpenCrossLeaguePlayers, onOpenInjuryReport, onOpenAllTrades,
   alertsFeedTab, setAlertsFeedTab,
   todoItems, todoDone, markTodoDone, undoTodoDone, todoView, setTodoView, todoFocusPlayerId, todoPlayerIds,
   onSeeTodoMoves, onOpenTodoLeague, refreshTodo, refreshingTodo,
@@ -338,7 +334,7 @@ export function HubRouter({
   shares, totalLeagues, loadingAllLeagueData,
   setDataHubTab,
   redraftError,
-  projectionData, scheduleByTeam, projectionWeek, historicalSnapshot,
+  projectionData, scheduleByTeam, projectionWeek,
   draftHubSection, setDraftHubSection, myDraftSlotPicks, setMyDraftSlotPicks,
   draftSlotEditing, setDraftSlotEditing, draftSlotSearchQuery, setDraftSlotSearchQuery,
   draftSettings, draftPicks, draftOrder, predictedDraftPicks, draftPoolRanks,
@@ -360,6 +356,10 @@ export function HubRouter({
 }: HubRouterProps) {
   // Stable, so the memoized Draft Hub doesn't re-render on every router render.
   const openScoutingHub = React.useCallback(() => setMainTab("SCOUTING_HUB"), [setMainTab]);
+  // Home (site revamp R13): a count opens its To-Do tab, "All alerts" the bell's feed, "All leagues" League Overview.
+  const openTodoTab = React.useCallback((view: TodoView) => { setTodoView(view); setMainTab("TODO"); }, [setTodoView, setMainTab]);
+  const openAlerts = React.useCallback(() => { setAlertsFeedTab("alerts"); setMainTab("ALERTS"); }, [setAlertsFeedTab, setMainTab]);
+  const openAllLeagues = React.useCallback(() => { setLeagueHubTab("OVERVIEW"); setMainTab("LEAGUES"); }, [setLeagueHubTab, setMainTab]);
 
   return (
     <>
@@ -397,27 +397,39 @@ export function HubRouter({
     </div>
   )}
 
-  <Dashboard
-    username={user?.display_name || ""}
-    onNavigate={setMainTab}
-    allLeagueData={allLeagueData}
-    loadingAllLeagueData={loadingAllLeagueData}
-    injuryReportPlayers={injuryReportPlayers}
-    allTradeAttempts={allTradeAttempts}
-    visibleDashboardAlerts={visibleDashboardAlerts}
-    actionableDashboardAlerts={actionableDashboardAlerts}
-    historicalSnapshot={historicalSnapshot}
-    onDismissAlert={dismissDashboardAlert}
-    onSelectLeague={onNavigateToLeague}
+  <ErrorBoundary label="Home">
+  <Home
+    user={user}
+    leagues={leagues}
+    players={players}
+    nflState={nflState}
     leagueOverviewData={leagueOverviewData}
+    leagueOverviewLoaded={leagueOverviewLoaded}
+    loadingLeagueOverview={loadingLeagueOverview}
     committedSimsByLeague={committedSimsByLeague}
     leagueSimCache={leagueSimCache}
     leagueMgmtData={leagueMgmtData}
-    onOpenRosterOverview={onOpenRosterOverview}
-    onOpenCrossLeaguePlayers={onOpenCrossLeaguePlayers}
-    onOpenAllTrades={onOpenAllTrades}
-    onOpenInjuryReport={onOpenInjuryReport}
+    todoItems={todoItems}
+    moneyTodoItems={moneyTodoItems}
+    tradeAttempts={allTradeAttempts}
+    todoDone={todoDone}
+    onMarkDone={markTodoDone}
+    onUndoDone={undoTodoDone}
+    onOpenTodo={openTodoTab}
+    onOpenInApp={onOpenTodoLeague}
+    onOpenManagement={openManagement}
+    onOpenTradeHistory={onNavigateToAttempts}
+    updatedAt={leagueOverviewUpdatedAt}
+    refreshing={refreshingTodo || refreshingRosterOverview}
+    onRefresh={refreshTodo}
+    worthItems={worthItems}
+    onDismissWorth={dismissWorth}
+    onOpenAlerts={openAlerts}
+    onOpenPlayer={openPlayer}
+    onSelectLeague={onNavigateToLeague}
+    onOpenAllLeagues={openAllLeagues}
   />
+  </ErrorBoundary>
 </>
   </>
 )}
@@ -425,7 +437,6 @@ export function HubRouter({
           <ErrorBoundary label="Alerts Hub">
           <AlertsPage
             alerts={visibleDashboardAlerts}
-            actionableAlerts={actionableDashboardAlerts}
             onDismissAlert={dismissDashboardAlert}
             leagueTransactions={leagueTransactions}
             loadingTransactions={loadingTransactions}
@@ -435,9 +446,6 @@ export function HubRouter({
             refreshInjuryReport={refreshInjuryReport}
             refreshingInjuryReport={refreshingInjuryReport}
             currentNFLWeek={nflState?.season_type === "regular" ? Number(nflState?.week || 0) : 0}
-            allTradeAttempts={allTradeAttempts}
-            allLeagues={leagues}
-            onNavigateToAttempts={onNavigateToAttempts}
             feedTab={alertsFeedTab}
             setFeedTab={setAlertsFeedTab}
             todoPlayerIds={todoPlayerIds}
@@ -457,6 +465,8 @@ export function HubRouter({
             items={todoItems}
             moneyItems={moneyTodoItems}
             onOpenManagement={openManagement}
+            tradeAttempts={allTradeAttempts}
+            onOpenTradeHistory={onNavigateToAttempts}
             done={todoDone}
             onMarkDone={markTodoDone}
             onUndoDone={undoTodoDone}

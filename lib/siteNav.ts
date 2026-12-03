@@ -66,7 +66,8 @@ export const SECTIONS: Record<SectionId, SectionDef> = {
 
 /** Names for a section's screens in its tab row. */
 export const SCREEN_LABELS: Partial<Record<MainTab, string>> = {
-  DASHBOARD: "Dashboard",
+  // Site revamp R13: the Dashboard became Home (Needs doing, Worth knowing, the league tiles).
+  DASHBOARD: "Home",
   TODO: "To-Do",
 };
 

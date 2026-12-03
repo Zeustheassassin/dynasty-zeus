@@ -1,6 +1,6 @@
 // The grade badge from the R0 rules board: the same badge for leagues and owners everywhere.
 // A solid green, B green tint, C neutral, D red tint, F solid red. Built in R1 for the league
-// sidebar; R2 replaces the older ActivityGradeChip with it.
+// sidebar; it replaced the older ActivityGradeChip everywhere (the last one went with the Dashboard in R13).
 import type { ActivityGrade } from "../../lib/helpers/owners/ownerBook";
 
 const GRADE_CLASS: Record<ActivityGrade, string> = {

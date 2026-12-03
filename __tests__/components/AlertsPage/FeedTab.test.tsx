@@ -28,44 +28,42 @@ function mkAlert(id: string, title: string): DashboardAlert {
   } as DashboardAlert;
 }
 
-describe("FeedTab — Dismiss all operates on exactly what's rendered", () => {
-  it("when actionableAlerts is a narrower subset, Dismiss all only dismisses the rendered (actionable) alerts, not the full unfiltered list", () => {
-    const all = [mkAlert("a1", "A1"), mkAlert("a2", "A2"), mkAlert("hidden1", "Hidden 1")];
-    const actionable = [mkAlert("a1", "A1"), mkAlert("a2", "A2")]; // "hidden1" is filtered out, never shown
+// The bell's feed (site revamp R13): every alert, labelled with what it is; Worth knowing narrows it to the three kinds
+// Home lists, and Dismiss all works on exactly the lines on show.
+describe("FeedTab", () => {
+  it("lists every alert with its kind", () => {
+    render(<FeedTab alerts={[mkAlert("opp-1-2", "Rattler opportunity"), mkAlert("market-move-3", "Nix is climbing")]} onDismissAlert={vi.fn()} />);
+    expect(screen.getByText("Rattler opportunity")).toBeTruthy();
+    expect(screen.getByText("Nix is climbing")).toBeTruthy();
+    expect(screen.getByText("Starter injury")).toBeTruthy();
+    expect(screen.getByText("Value move")).toBeTruthy();
+  });
+
+  it("Worth knowing shows only starter injuries, free agents and depth chart moves, and Dismiss all dismisses only those", () => {
+    const all = [
+      mkAlert("top250-drop-9-L1-t1", "Allen was dropped"),
+      mkAlert("depth-5-CHI-1-2026-12-03", "Monangai moved up to RB1 on CHI"),
+      mkAlert("market-move-3", "Nix is climbing"),
+    ];
     const onDismissAlert = vi.fn();
-
-    render(<FeedTab alerts={all} actionableAlerts={actionable} onDismissAlert={onDismissAlert} />);
-
-    // The non-actionable alert must not be on screen at all.
-    expect(screen.queryByText("Hidden 1")).toBeNull();
-
-    fireEvent.click(screen.getByText("Dismiss all"));
-
-    // Only the two VISIBLE alerts get dismissed — "hidden1" (never shown to
-    // the user) must not be silently discarded.
+    render(<FeedTab alerts={all} onDismissAlert={onDismissAlert} />);
+    fireEvent.click(screen.getByRole("button", { name: "Worth knowing (2)" }));
+    expect(screen.queryByText("Nix is climbing")).toBeNull();
+    fireEvent.click(screen.getByText("Dismiss all 2"));
     expect(onDismissAlert).toHaveBeenCalledTimes(2);
-    expect(onDismissAlert).toHaveBeenCalledWith("a1");
+    expect(onDismissAlert).not.toHaveBeenCalledWith("market-move-3");
+  });
+
+  it("a line's own Dismiss dismisses that alert", () => {
+    const onDismissAlert = vi.fn();
+    render(<FeedTab alerts={[mkAlert("a1", "A1"), mkAlert("a2", "A2")]} onDismissAlert={onDismissAlert} />);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss: A2" }));
     expect(onDismissAlert).toHaveBeenCalledWith("a2");
-    expect(onDismissAlert).not.toHaveBeenCalledWith("hidden1");
+    expect(onDismissAlert).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back to the full alerts list when there are no actionable alerts", () => {
-    const all = [mkAlert("a1", "A1"), mkAlert("a2", "A2")];
-    const onDismissAlert = vi.fn();
-
-    render(<FeedTab alerts={all} actionableAlerts={[]} onDismissAlert={onDismissAlert} />);
-
-    expect(screen.getByText("A1")).toBeTruthy();
-    fireEvent.click(screen.getByText("Dismiss all"));
-    expect(onDismissAlert).toHaveBeenCalledTimes(2);
-  });
-
-  it("hides Dismiss all when only a single alert is visible, matching the visible (not full) count", () => {
-    const all = [mkAlert("a1", "A1"), mkAlert("hidden1", "Hidden 1")];
-    const actionable = [mkAlert("a1", "A1")]; // only 1 visible, even though `all` has 2
-
-    render(<FeedTab alerts={all} actionableAlerts={actionable} onDismissAlert={vi.fn()} />);
-
-    expect(screen.queryByText("Dismiss all")).toBeNull();
+  it("hides Dismiss all when only one line is on show", () => {
+    render(<FeedTab alerts={[mkAlert("a1", "A1")]} onDismissAlert={vi.fn()} />);
+    expect(screen.queryByText(/Dismiss all/)).toBeNull();
   });
 });

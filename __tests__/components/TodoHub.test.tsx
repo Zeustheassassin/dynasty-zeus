@@ -422,3 +422,25 @@ describe("TodoHub — money and commissioner chores", () => {
     expect(handlers.onMarkDone).toHaveBeenCalledWith([{ key: "commDues:B:2027:", final: false }]);
   });
 });
+
+describe("TodoHub — offers waiting (site revamp R13)", () => {
+  const OFFER = {
+    id: "o1", user_id: "u", league_id: "B", partner_roster_id: 3, partner_name: "stormchaser",
+    give_players: [{ player_id: "p1", name: "Ace Runner", position: "RB", value: 1 }], give_picks: [],
+    receive_players: [{ player_id: "p2", name: "Bo Catcher", position: "WR", value: 1 }], receive_picks: [],
+    source: "CALCULATOR" as const, initiated_by: "THEM" as const, status: "PENDING" as const, counter_details: null,
+    attempted_at: new Date(NOW - 3 * HOUR).toISOString(), resolved_at: null,
+  };
+
+  it("lists an offer another owner sent on Trading, counted on its tab, and opens Trade History in its league", () => {
+    const onOpenTradeHistory = vi.fn();
+    const handlers = renderHub({ tradeAttempts: [OFFER, { ...OFFER, id: "o2", initiated_by: "ME" }], onOpenTradeHistory, view: "TRADING" });
+    expect(screen.getByRole("tab", { name: /Trading/ }).textContent).toContain("1");
+    const league = screen.getByRole("region", { name: "Bravo" });
+    expect(within(league).getByText("stormchaser offers Bo Catcher for Ace Runner.")).toBeTruthy();
+    expect(within(league).getByText(/Offer waiting 3 hours/)).toBeTruthy();
+    fireEvent.click(within(league).getByRole("button", { name: "Open in app" }));
+    expect(onOpenTradeHistory).toHaveBeenCalledWith("B");
+    expect(handlers.onOpenInApp).not.toHaveBeenCalled();
+  });
+});

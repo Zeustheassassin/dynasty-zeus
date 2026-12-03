@@ -1,7 +1,7 @@
 "use client";
 import { useRefreshSpot } from "../lib/RefreshSpotContext";
 import Tabs from "./ui/Tabs";
-import type { SleeperPlayer, TradeAttempt } from "../lib/types";
+import type { SleeperPlayer } from "../lib/types";
 import { RECENT_TRADE_WINDOW_DAYS } from "../lib/constants";
 import type { AlertsFeedTab } from "../app/hooks/useHubRouting";
 import type { DashboardAlert, LeagueTransaction, InjuryReportPlayer } from "./AlertsPage/alertsPageHelpers";
@@ -11,12 +11,10 @@ import TxCard from "./AlertsPage/TxCard";
 import FeedTab from "./AlertsPage/FeedTab";
 import InjuryTab from "./AlertsPage/InjuryTab";
 import { Card } from "./ui/Card";
-import Badge from "./ui/Badge";
 import EmptyState from "./ui/EmptyState";
 
 type AlertsPageProps = {
   alerts: DashboardAlert[];
-  actionableAlerts: DashboardAlert[];
   onDismissAlert: (alertId: string) => void;
   leagueTransactions: LeagueTransaction[];
   loadingTransactions: boolean;
@@ -26,9 +24,6 @@ type AlertsPageProps = {
   refreshInjuryReport: () => Promise<void>;
   refreshingInjuryReport: boolean;
   currentNFLWeek: number;
-  allTradeAttempts: TradeAttempt[];
-  allLeagues: { league_id: string; name: string }[];
-  onNavigateToAttempts: (leagueId: string) => void;
   feedTab: AlertsFeedTab;
   setFeedTab: (tab: AlertsFeedTab) => void;
   /** Players with a To-Do move still open; their Injury Report rows get "See moves". */
@@ -38,7 +33,6 @@ type AlertsPageProps = {
 
 export default function AlertsPage({
   alerts,
-  actionableAlerts,
   onDismissAlert,
   leagueTransactions,
   loadingTransactions,
@@ -48,9 +42,6 @@ export default function AlertsPage({
   refreshInjuryReport,
   refreshingInjuryReport,
   currentNFLWeek,
-  allTradeAttempts,
-  allLeagues,
-  onNavigateToAttempts,
   feedTab,
   setFeedTab,
   todoPlayerIds,
@@ -87,88 +78,26 @@ export default function AlertsPage({
         : null,
   );
 
+  // The bell's page (site revamp R13): one feed of alerts first, then the league activity and the injury report.
+  // Offers waiting on the user are To-Do items now (Home's Needs doing); the user's own open offers are on the Trade
+  // screen's History.
   return (
-    <div className="w-full px-4 py-6 sm:px-6 lg:px-8 space-y-6">
-      <Card padding="lg" elevated>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <div className="text-[12px] font-semibold uppercase tracking-[0.24em] text-slate-500">
-              Alerts Center
-            </div>
-            <h1 className="mt-2 text-3xl font-semibold text-white">Actionable today</h1>
-            <p className="mt-1 text-sm text-slate-400">
-              Internal changes, free-agent drops, and league activity in one place.
-            </p>
-          </div>
-          <div className="flex gap-3 flex-wrap">
-            <div className="rounded-2xl border border-blue-800/60 bg-blue-950/40 px-3 py-2 text-right">
-              <div className="text-[12px] uppercase tracking-[0.18em] text-blue-300">Alerts</div>
-              <div className="mt-1 text-lg font-semibold text-white">{alerts.length}</div>
-              <div className="text-xs text-slate-400">{actionableAlerts.length} actionable now</div>
-            </div>
-            <div className="rounded-2xl border border-slate-700 bg-slate-900/60 px-3 py-2 text-right">
-              <div className="text-[12px] uppercase tracking-[0.18em] text-slate-400">Trades</div>
-              <div className="mt-1 text-lg font-semibold text-white">{tradeActivity.length}</div>
-              <div className="text-xs text-slate-500">
-                {loadingTransactions ? "Loading…" : `${waiverActivity.length} waiver moves`}
-              </div>
-            </div>
-            {injuredCount > 0 && (
-              <div className="rounded-2xl border border-red-800/60 bg-red-950/30 px-3 py-2 text-right">
-                <div className="text-[12px] uppercase tracking-[0.18em] text-red-400">Injured</div>
-                <div className="mt-1 text-lg font-semibold text-white">{injuredCount}</div>
-                <div className="text-xs text-slate-500">tracked players</div>
-              </div>
-            )}
-          </div>
-        </div>
-      </Card>
+    <div className="w-full space-y-5 px-4 py-6 sm:px-6 lg:px-8">
+      <div>
+        <h1 className="font-display text-[36px] font-bold uppercase leading-none tracking-[.02em]">Alerts</h1>
+        <p className="mt-2 text-[14px] text-ink-3">
+          {alerts.length} alert{alerts.length === 1 ? "" : "s"} · {loadingTransactions ? "loading league activity…" : `${tradeActivity.length} trades and ${waiverActivity.length} waiver moves in your leagues`}
+          {injuredCount > 0 ? ` · ${injuredCount} of your players hurt` : ""}
+        </p>
+      </div>
 
-      {(() => {
-        const openByLeague = allLeagues
-          .map((lg) => ({
-            leagueId: lg.league_id,
-            name: lg.name,
-            count: allTradeAttempts.filter(
-              (a) => a.league_id === lg.league_id && a.status === "PENDING"
-            ).length,
-          }))
-          .filter((entry) => entry.count > 0)
-          .sort((a, b) => b.count - a.count);
-        if (openByLeague.length === 0) return null;
-        return (
-          <Card padding="lg" elevated>
-            <div className="text-[12px] font-semibold uppercase tracking-[0.24em] text-slate-500">Open Trades</div>
-            <h2 className="mt-1 text-lg font-semibold text-white">Pending across all leagues</h2>
-            <div className="mt-3 divide-y divide-slate-800">
-              {openByLeague.map((entry) => (
-                <button
-                  key={entry.leagueId}
-                  onClick={() => onNavigateToAttempts(entry.leagueId)}
-                  className="w-full flex items-center justify-between py-2 text-left group hover:bg-slate-800/40 rounded-lg px-2 -mx-2 transition"
-                >
-                  <span className="text-sm text-slate-200 group-hover:text-white transition">{entry.name}</span>
-                  <Badge tone="warning" className="group-hover:border-amber-500 transition">
-                    {entry.count} open →
-                  </Badge>
-                </button>
-              ))}
-            </div>
-          </Card>
-        );
-      })()}
-
-      <Card padding="lg" elevated>
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+      <Card padding="lg">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <Tabs label="Alerts" className="min-w-0 flex-1" active={feedTab} onSelect={setFeedTab} tabs={TABS.map((tab) => ({ id: tab.key, label: tab.label }))} />
         </div>
 
         {feedTab === "alerts" && (
-          <FeedTab
-            alerts={alerts}
-            actionableAlerts={actionableAlerts}
-            onDismissAlert={onDismissAlert}
-          />
+          <FeedTab alerts={alerts} onDismissAlert={onDismissAlert} />
         )}
 
         {feedTab === "transactions" && (

@@ -14,6 +14,8 @@ import type { MainTab } from "../../lib/hubs";
 import { normalizeRookieName } from "../../components/draftHub/shared";
 import { refreshAllLeagueRosters } from "../../components/LeagueHub/overviewTabHelpers";
 import { nextManUp } from "../../lib/helpers/depthChart";
+import { standingChange, worthKnowing } from "../../lib/helpers/home/worthKnowing";
+import { useNow } from "../../hooks/useNow";
 import {
   CURRENT_YEAR,
   getStoredPickValue, buildLeaguePickPool, sortOwnerPicks,
@@ -151,7 +153,8 @@ const playersMapIsStale = () =>
 // AugmentedPick, AnnotatedTransaction, StandingRow are exported from lib/types.ts
 interface OwnedPlayerEntry { player_id: string; player?: SleeperPlayer; leagues: LeagueRef[]; shareCount: number; }
 interface AllLeagueDataEntry { leagueId?: string; leagueName?: string; roster: import("../../lib/types").SleeperRoster | null; settings?: SleeperLeagueSettings | null; }
-interface PlayerSnapshot { full_name: string; status: string; team: string; value: number; active: boolean; shareCount: number; }
+/** `position`, `depth` and `injury` (site revamp R13) tell a depth-chart move; absent in snapshots saved before. */
+interface PlayerSnapshot { full_name: string; status: string; team: string; value: number; active: boolean; shareCount: number; position?: string; depth?: number | null; injury?: string | null; }
 /** A day's value move on one of the user's players that makes a climbing / falling alert. */
 const VALUE_MOVE_ALERT = 250;
 
@@ -522,7 +525,6 @@ const snapshotExpandAttemptedRef = useRef<string | null>(null);
 const leagueMateWriteSigRef = useRef<Record<string, string>>({});
 // Stable daily baseline for value-change alerts — loaded from Supabase, NOT localStorage.
 const historicalSnapshotRef = useRef<HistoricalSnapshot | null>(null);
-const [historicalSnapshot, setHistoricalSnapshot] = useState<HistoricalSnapshot | null>(null);
 // Refs for useCallback functions defined later in the file — avoids TDZ in dep arrays.
 const loadRosterRef = useRef<((league: SleeperLeague, opts?: { fresh?: boolean }) => Promise<void>) | null>(null);
 
@@ -549,7 +551,6 @@ useEffect(() => {
       if (data?.snapshot) {
         const snap = { players: data.snapshot, recorded_at: data.recorded_at };
         historicalSnapshotRef.current = snap;
-        setHistoricalSnapshot(snap);
       }
     });
   // 8. finder_temp_blocks (stances, discarded offers, the lane chosen by hand) load in their own effect below:
@@ -1078,9 +1079,8 @@ useEffect(() => {
     loadLeagueOverview();
     loadNflState();
   }
-  // Also load overview when Alerts or the Dashboard opens — Alerts needs it for
-  // cross-league data, and the Dashboard's Your Teams grid needs full per-league
-  // rosters (not just the user's own) to rank/bucket each team's direction (Phase J).
+  // Also load overview when Alerts or Home opens: Alerts needs it for cross-league data, and Home's Needs doing is
+  // the To-Do list and its league tiles read every team's direction (full per-league rosters).
   if ((mainTab === "ALERTS" || mainTab === "DASHBOARD") && !leagueOverviewLoaded && leagues.length > 0) {
     loadLeagueOverview();
     loadRedraftValues();
@@ -1751,8 +1751,8 @@ leagueFromHistoryRef.current = (leagueId: string) => {
 
   useEffect(() => {
     // The To-Do hub's lineup items read the same leagueLineupStatus as the Overview dot, so it needs
-    // this week's projections and schedule too.
-    if ((mainTab === "LEAGUES" && (leagueHubTab === "OVERVIEW" || onLeaguePage)) || mainTab === "TODO") {
+    // this week's projections and schedule too; so does Home's Needs doing (site revamp R13).
+    if ((mainTab === "LEAGUES" && (leagueHubTab === "OVERVIEW" || onLeaguePage)) || mainTab === "TODO" || mainTab === "DASHBOARD") {
       loadNflState();
       // The selected league's format, like the league-switch effect above — a no-arg call reused
       // whatever format loaded last and, early in a session, could supersede that effect's load.
@@ -2883,6 +2883,9 @@ leagueFromHistoryRef.current = (leagueId: string) => {
           value,
           active: player.active !== false,
           shareCount: entry.shareCount || 0,
+          position: String(player.position || ""),
+          depth: typeof player.depth_chart_order === "number" ? player.depth_chart_order : null,
+          injury: player.injury_status ?? null,
         }];
       })
     );
@@ -2976,6 +2979,27 @@ leagueFromHistoryRef.current = (leagueId: string) => {
         }
       }
 
+      // Roster standing (site revamp R13, Home's Worth knowing): he became his team's starter, or a healthy starter
+      // lost the job. One alert a day per move, so a player who goes back and forth alerts each time.
+      const standing = standingChange(snapshot.full_name, previous.position ? { ...previous, position: previous.position } : undefined, {
+        team: snapshot.team, position: snapshot.position ?? "", depth: snapshot.depth, injury: snapshot.injury, status: snapshot.status,
+      });
+      if (standing) {
+        incomingAlerts.push({
+          id: `depth-${playerId}-${snapshot.team}-${snapshot.depth}-${new Date().toISOString().slice(0, 10)}`,
+          category: "status",
+          source: "internal",
+          severity: "medium",
+          title: standing.title,
+          detail: standing.detail,
+          actionable: true,
+          timestamp: Date.now(),
+          playerId,
+          teamLabel: snapshot.team || null,
+          payload: { direction: standing.direction, from: previous.depth ?? null, to: snapshot.depth ?? null, position: snapshot.position ?? "" },
+        });
+      }
+
       if (snapshot.team && previous.team && snapshot.team !== previous.team) {
         incomingAlerts.push({
           id: `team-${playerId}-${snapshot.team}`,
@@ -3045,7 +3069,6 @@ leagueFromHistoryRef.current = (leagueId: string) => {
               }
               const snap = { players: fullSnap, recorded_at: recordedAt };
               historicalSnapshotRef.current = snap;
-              setHistoricalSnapshot(snap);
             },
             (err: unknown) => {
               if (cancelled) return;
@@ -3084,7 +3107,6 @@ leagueFromHistoryRef.current = (leagueId: string) => {
               }
               const snap = { players: fullSnap, recorded_at: originalRecordedAt };
               historicalSnapshotRef.current = snap;
-              setHistoricalSnapshot(snap);
             },
             (err: unknown) => {
               if (cancelled) return;
@@ -3243,10 +3265,28 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     [dashboardAlerts, dismissedAlertIds]
   );
 
-  const actionableDashboardAlerts = useMemo(
-    () => visibleDashboardAlerts.filter((alert) => alert.actionable).slice(0, 6),
-    [visibleDashboardAlerts]
-  );
+  // Home's Worth knowing (site revamp R13): starter injuries with who moves up, free agents still free in the user's
+  // leagues, roster standing changes; the bell counts them (lib/helpers/home/worthKnowing.ts).
+  const worthNow = useNow(15 * 60_000);
+  const worthItems = useMemo(() => {
+    const shares = new Map(dashboardOwnedPlayers.map((e) => [e.player_id, e.shareCount]));
+    const names = new Map(leagues.map((l) => [l.league_id, l.name]));
+    return worthKnowing({
+      alerts: visibleDashboardAlerts,
+      shareCount: (id) => shares.get(id) ?? 0,
+      freeIn: (playerId, leagueId) => {
+        const entry = leagueOverviewData[leagueId];
+        if (!entry) return null;
+        return !entry.rosters.some((r) => [...(r.players ?? []), ...(r.reserve ?? []), ...(r.taxi ?? [])].includes(playerId));
+      },
+      leagueName: (id) => names.get(id) ?? "a league",
+      playerName: (id) => players[id]?.full_name ?? null,
+      now: worthNow,
+    });
+  }, [visibleDashboardAlerts, dashboardOwnedPlayers, leagues, leagueOverviewData, players, worthNow]);
+  const dismissWorth = useCallback((alertIds: string[]) => {
+    for (const id of alertIds) dismissDashboardAlert(id);
+  }, [dismissDashboardAlert]);
   // -------------------------
   // UI
   // -------------------------
@@ -3300,24 +3340,6 @@ const onOpenAllDrafts = useCallback(() => {
   setDraftHubSection("ALL_DRAFTS");
   setMainTab("DRAFT");
 }, [setDraftHubSection, setMainTab]);
-
-// Dashboard stat-tile navigation — each jumps into an existing hub/tab
-// rather than introducing a new nav destination.
-const onOpenRosterOverview = useCallback(() => {
-  setLeagueHubTab("ROSTER_OVERVIEW");
-  setMainTab("LEAGUES");
-}, [setLeagueHubTab, setMainTab]);
-
-const onOpenCrossLeaguePlayers = useCallback(() => {
-  setDataHubTab("MY_PLAYERS");
-  setMainTab("DATA_HUB");
-}, [setDataHubTab, setMainTab]);
-
-
-const onOpenInjuryReport = useCallback(() => {
-  setAlertsFeedTab("injury");
-  setMainTab("ALERTS");
-}, [setAlertsFeedTab, setMainTab]);
 
 // To-Do hub: "Open in app" lands on the tab the move is made from (lineup -> Starters, roster/IR ->
 // Rosters); the Injury Report's "See moves" opens the To-Do tab holding that player's most urgent move,
@@ -3391,13 +3413,6 @@ const refreshTodo = useCallback(async () => {
     setRefreshingTodo(false);
   }
 }, [refreshNflState, refreshRosterOverview, loadInjuries, currentNflWeek, projectionWeek, loadSchedule, loadProjections, projectionSources, loadRoster]);
-
-// Home's open-offers tile: the Trade screen's History, where every league's open offers are listed (site revamp R9;
-// it was a pop-up of its own).
-const onOpenAllTrades = useCallback(() => {
-  setTradeHubSection("HISTORY");
-  setMainTab("TRADE_HUB");
-}, [setTradeHubSection, setMainTab]);
 
 // Trade Finder "Update league": pull this league's rosters, traded picks, drafts and users
 // straight from Sleeper past every cache (4 calls) and reload the roster from that refreshed cache,
@@ -3480,7 +3495,8 @@ const leagueUpdating = updatingLeagueRosters
     leagueMgmtData,
     todoItems,
     todoDone,
-    alertCount: actionableDashboardAlerts.length,
+    // The bell counts what Home's Worth knowing lists (the alerts the user reads); the feed behind it has them all.
+    alertCount: worthItems.length,
     players,
     setTradeHubSection,
     setLeagueHubTab,
@@ -3511,8 +3527,9 @@ const leagueUpdating = updatingLeagueRosters
     setSelectedLeague,
     connectLoading, connectError, connectSuccess, connectSleeper,
     visibleDashboardAlerts,
-    actionableDashboardAlerts,
     dismissDashboardAlert,
+    worthItems,
+    dismissWorth,
     leagueTransactions,
     loadingTransactions,
     refreshTransactions,
@@ -3528,10 +3545,6 @@ const leagueUpdating = updatingLeagueRosters
     onNavigateToAttempts,
     onNavigateToLeague,
     onSwitchLeague,
-    onOpenRosterOverview,
-    onOpenCrossLeaguePlayers,
-    onOpenInjuryReport,
-    onOpenAllTrades,
     todoItems,
     moneyTodoItems,
     todoDone,
@@ -3603,7 +3616,6 @@ const leagueUpdating = updatingLeagueRosters
     projectionData,
     scheduleByTeam,
     projectionWeek,
-    historicalSnapshot,
     draftHubSection, setDraftHubSection,
     myDraftSlotPicks, setMyDraftSlotPicks,
     draftSlotEditing, setDraftSlotEditing,

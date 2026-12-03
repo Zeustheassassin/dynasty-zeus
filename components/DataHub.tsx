@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import type { ShareEntry } from "./DataHub/dataHubTypes";
 import type { DataHubTab } from "../app/hooks/useHubRouting";
 import type { SleeperLeague, SleeperPlayer } from "../lib/types";
-import type { DashboardLeagueEntry } from "./Dashboard/TeamSummaryGrid";
+import type { DashboardLeagueEntry } from "../lib/types";
 import type { LineupProjections } from "../app/hooks/useLineupProjections";
 import type { PlayerStances, Stance } from "../lib/helpers/generator/stances";
 import ModelMarketTab from "./DataHub/ModelMarketTab";

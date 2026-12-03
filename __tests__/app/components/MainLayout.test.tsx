@@ -149,11 +149,11 @@ describe("MainLayout — the R1 shell", () => {
     expect(menuText()).toContain("More");
   });
 
-  it("shows the Home tab row (Dashboard, To-Do) and the bell's count", () => {
+  it("shows the Home tab row (Home, To-Do) and the bell's count", () => {
     const setMainTab = vi.fn();
     renderLayout("TODO", null, { setMainTab, alertCount: 4 });
     const tabs = document.querySelector('[role="tablist"]')!;
-    expect(Array.from(tabs.querySelectorAll('[role="tab"]')).map((t) => t.textContent)).toEqual(["Dashboard", "To-Do"]);
+    expect(Array.from(tabs.querySelectorAll('[role="tab"]')).map((t) => t.textContent)).toEqual(["Home", "To-Do"]);
     fireEvent.click(tabs.querySelector('[role="tab"]')!);
     expect(setMainTab).toHaveBeenCalledWith("DASHBOARD");
     expect(document.querySelector('[aria-label="Alerts, 4 new"]')).not.toBeNull();

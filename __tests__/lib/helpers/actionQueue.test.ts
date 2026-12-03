@@ -323,7 +323,7 @@ describe("To-Do tabs and the sidebar dot", () => {
       lineup: "LINEUP", emptySlot: "LINEUP",
       pivotRisk: "LATE_RISK",
       irStale: "IR_ROSTER", irEligible: "IR_ROSTER", overLimit: "IR_ROSTER",
-      sellWindow: "TRADING",
+      offer: "TRADING", sellWindow: "TRADING",
       pickup: "PICKUPS",
       commDues: "COMMISSIONER", commLineup: "COMMISSIONER",
       myDues: "MONEY",

@@ -46,11 +46,12 @@ export function useAlertsState({
 
   const { marketAlerts, gainers, fallers } = getMarketMovers(alerts);
 
+  // The bell opens on the feed of alerts (site revamp R13), then the league activity and the injury report.
   const TABS = [
+    { key: "alerts" as const, label: `Alerts${alerts.length > 0 ? ` (${alerts.length})` : ""}` },
     { key: "transactions" as const, label: `Trades${tradeActivity.length > 0 ? ` (${tradeActivity.length})` : ""}` },
     { key: "waivers" as const, label: `Waivers${waiverActivity.length > 0 ? ` (${waiverActivity.length})` : ""}` },
     { key: "injury" as const, label: `Injury Report${listedCount > 0 ? ` (${listedCount})` : ""}` },
-    { key: "alerts" as const, label: `Alerts${alerts.length > 0 ? ` (${alerts.length})` : ""}` },
   ];
 
   return {

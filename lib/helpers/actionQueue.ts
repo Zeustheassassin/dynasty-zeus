@@ -37,7 +37,9 @@ import type {
 export type ActionKind =
   | "lineup" | "pivotRisk" | "emptySlot" | "overLimit" | "irStale" | "irEligible" | "pickup" | "sellWindow" | "draftClock"
   /** Money and commissioner chores (site revamp R11, lib/helpers/money/moneyTodo.ts). */
-  | "myDues" | "commDues" | "commLineup";
+  | "myDues" | "commDues" | "commLineup"
+  /** An offer another owner sent that the user logged and hasn't answered (site revamp R13, lib/helpers/home/offerTodo.ts). */
+  | "offer";
 
 /** A pickup item only where the user's playoff odds are at least this (%), or never simulated (the user's D8: under
  *  5% any week is a tank lane). */
@@ -73,8 +75,9 @@ export interface ActionItem {
    *  league's moves that can be made now. */
   locked?: true;
   appTab: ActionAppTab;
-  /** A money or commissioner chore opens the Management screen on this tab instead of the league page. */
-  screen?: "MY_MONEY" | "COMMISSIONER";
+  /** A money or commissioner chore opens the Management screen on this tab instead of the league page; an offer
+   *  waiting opens the Trade screen's History in its league. */
+  screen?: "MY_MONEY" | "COMMISSIONER" | "TRADE_HISTORY";
   /** Earliest moment in Sleeper the data behind the item can reflect; a Done mark is re-checked
    *  only against data newer than the click. */
   asOf: number | null;
@@ -117,10 +120,23 @@ export const TODO_SECTION_OF: Record<ActionKind, TodoSection> = {
   lineup: "LINEUP", emptySlot: "LINEUP",
   pivotRisk: "LATE_RISK",
   irStale: "IR_ROSTER", irEligible: "IR_ROSTER", overLimit: "IR_ROSTER",
-  sellWindow: "TRADING",
+  offer: "TRADING", sellWindow: "TRADING",
   pickup: "PICKUPS",
   commDues: "COMMISSIONER", commLineup: "COMMISSIONER",
   myDues: "MONEY",
+};
+
+/** Each tab's name (the To-Do screen's row, Home's counts). */
+export const TODO_SECTION_LABEL: Readonly<Record<TodoSection, string>> = {
+  ON_THE_CLOCK: "On the clock", LINEUP: "Lineup", LATE_RISK: "Late Risks", IR_ROSTER: "IR / Roster",
+  TRADING: "Trading", PICKUPS: "Pickups", COMMISSIONER: "Commissioner", MONEY: "Money",
+};
+
+/** What a move is called on its row (the To-Do screen's tags, Home's Needs doing). */
+export const ACTION_KIND_LABEL: Readonly<Record<ActionKind, string>> = {
+  lineup: "Lineup", pivotRisk: "Late risk", emptySlot: "Empty slot", overLimit: "Roster", irStale: "IR", irEligible: "IR",
+  pickup: "Pickup", sellWindow: "Sell window", offer: "Offer waiting", draftClock: "On the clock",
+  myDues: "Dues", commDues: "Commissioner", commLineup: "Commissioner",
 };
 
 /** What lights a league's gold dot in the sidebar (the user, 12/03): a lineup to set (a lineup change or a
@@ -143,6 +159,8 @@ export function dotCountsByLeague(
 
 const KIND_ORDER: Record<ActionKind, number> = {
   lineup: 0, pivotRisk: 1, emptySlot: 2, overLimit: 3, irStale: 4, irEligible: 5, pickup: 6, sellWindow: 7,
+  // An offer waiting on the user (R13): ahead of the players to shop on the Trading tab.
+  offer: 6.5,
   // On the clock in a rookie draft (draft night, Finder rework stage 29): ahead of everything in its league.
   draftClock: -1,
   // Money and commissioner chores: after everything made in Sleeper.

@@ -28,7 +28,7 @@ export type DataHubTab = typeof DATA_HUB_TABS[number];
 // PICK_VALUES moved to the Trade screen in R9 (an old link opens it there).
 const DRAFT_HUB_SECTIONS = ["BOARD", "ALL_DRAFTS", "BIG_BOARD", "HISTORY", "HISTORICAL", "FORMATS"] as const;
 type DraftHubSection = typeof DRAFT_HUB_SECTIONS[number];
-const ALERTS_FEED_TABS = ["transactions", "waivers", "injury", "alerts"] as const;
+const ALERTS_FEED_TABS = ["alerts", "transactions", "waivers", "injury"] as const;
 export type AlertsFeedTab = typeof ALERTS_FEED_TABS[number];
 const GAMEDAY_HUB_TABS = ["MATCHUPS", "DASHBOARD"] as const;
 export type GamedayHubTab = typeof GAMEDAY_HUB_TABS[number];
@@ -45,7 +45,7 @@ const TAB_SPECS: Partial<Record<MainTab, { allowed: readonly string[]; fallback:
   LEAGUES: { allowed: LEAGUE_HUB_TABS, fallback: "LEAGUE" },
   DATA_HUB: { allowed: DATA_HUB_TABS, fallback: "MY_PLAYERS" },
   DRAFT: { allowed: DRAFT_HUB_SECTIONS, fallback: "BOARD" },
-  ALERTS: { allowed: ALERTS_FEED_TABS, fallback: "transactions" },
+  ALERTS: { allowed: ALERTS_FEED_TABS, fallback: "alerts" },
   GAMEDAY_HUB: { allowed: GAMEDAY_HUB_TABS, fallback: "DASHBOARD" },
   TODO: { allowed: TODO_VIEWS, fallback: "LINEUP" },
   // R11: the Management screen's tabs are in the address too, with the league opened on it (`open=<league id>`).
@@ -190,7 +190,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   }, []);
   const [dataHubTab, setDataHubTab] = useState<DataHubTab>("MY_PLAYERS");
   const [draftHubSection, setDraftHubSection] = useState<DraftHubSection>("BOARD");
-  const [alertsFeedTab, setAlertsFeedTab] = useState<AlertsFeedTab>("transactions");
+  const [alertsFeedTab, setAlertsFeedTab] = useState<AlertsFeedTab>("alerts");
   const [gamedayHubTab, setGamedayHubTab] = useState<GamedayHubTab>("DASHBOARD");
   const [todoView, setTodoView] = useState<TodoView>("LINEUP");
   const [mgmtHubTab, setMgmtHubTab] = useState<MgmtHubTab>("MY_MONEY");
@@ -216,7 +216,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
         league: initialTab<LeagueHubTab>(boot, "LEAGUES", LEAGUE_HUB_TABS, "LEAGUE"),
         data: initialTab(boot, "DATA_HUB", DATA_HUB_TABS, "MY_PLAYERS"),
         draft: initialTab(boot, "DRAFT", DRAFT_HUB_SECTIONS, "BOARD"),
-        alerts: initialTab(boot, "ALERTS", ALERTS_FEED_TABS, "transactions"),
+        alerts: initialTab(boot, "ALERTS", ALERTS_FEED_TABS, "alerts"),
         gameday: initialTab(boot, "GAMEDAY_HUB", GAMEDAY_HUB_TABS, "DASHBOARD"),
         todo: initialTab<TodoView>(boot, "TODO", TODO_VIEWS, "LINEUP"),
         mgmt: initialTab(boot, "MANAGEMENT_HUB", MGMT_HUB_TABS, "MY_MONEY"),

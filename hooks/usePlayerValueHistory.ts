@@ -13,9 +13,8 @@ import { logger } from "../lib/logger";
 // trust model as league_simulation_history / useSimulationHistory.ts),
 // so this is a plain `.in("player_id", …)` read.
 //
-// Callers must memoize `playerIds` (same requirement as
-// useDashboardPlayoffOdds' `entries` — an inline array/object literal
-// would create a new reference every render and re-fire the effect).
+// Callers must memoize `playerIds` (an inline array literal would create a
+// new reference every render and re-fire the effect).
 // ============================================================
 
 const log = logger("hooks/usePlayerValueHistory");

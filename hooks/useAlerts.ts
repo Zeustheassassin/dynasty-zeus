@@ -206,6 +206,9 @@ export function useAlerts({ supabaseUser }: UseAlertsOptions): UseAlertsReturn {
 
   const dismissAlert = (alertId: string) => {
     const nextDismissed = Array.from(new Set([...latestDismissedRef.current, alertId]));
+    // Moved on now, not after the render: Home dismisses a free agent's alerts (one per league) in one go, and each
+    // call has to build on the one before.
+    latestDismissedRef.current = nextDismissed;
     setDismissedAlertIds(nextDismissed);
     setLocalStorageItem(dismissedAlertStorageKey, nextDismissed);
     setDashboardAlerts((prev) =>

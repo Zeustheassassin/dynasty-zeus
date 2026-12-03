@@ -89,6 +89,13 @@ export interface SleeperRoster {
   metadata?: Record<string, string>;
 }
 
+/** The user's roster in one league (useAppState's allLeagueData): My Shares, the injury report, the Projections Hub. */
+export interface DashboardLeagueEntry {
+  leagueId?: string;
+  leagueName?: string;
+  roster: SleeperRoster | null;
+}
+
 export interface SleeperRosterSettings {
   wins: number;
   losses: number;
