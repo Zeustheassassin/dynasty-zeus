@@ -485,6 +485,10 @@ export interface LeagueOverviewEntry {
 // ── League hub ───────────────────────────────────────────────
 
 export type LeagueHubTab =
+  /** The one-league page (site revamp R5, 2026-12-02): every part of a league opening downward (lib/leaguePage.ts).
+   *  SIMULATOR, ROSTERS, OPP_ROSTERS, STANDINGS, STARTERS and ACTIVITY are parts of it now; setting one of them opens
+   *  the page with that part open. OVERVIEW, ROSTER_OVERVIEW and ROSTER_CRUNCH show every league. */
+  | "LEAGUE"
   | "OVERVIEW"
   | "SIMULATOR"
   | "ROSTERS"

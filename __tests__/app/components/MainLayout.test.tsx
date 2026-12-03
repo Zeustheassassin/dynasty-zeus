@@ -123,7 +123,8 @@ describe("MainLayout — the R1 shell", () => {
     const nav = document.querySelector('nav[aria-label="Leagues"]')!;
     fireEvent.click(Array.from(nav.querySelectorAll("button")).find((b) => b.textContent?.includes("Gridiron Guild"))!);
     expect(loadRoster).toHaveBeenCalledWith(leagues[0]);
-    expect(setLeagueHubTab).toHaveBeenCalledWith("STANDINGS");
+    // The one-league page (site revamp R5).
+    expect(setLeagueHubTab).toHaveBeenCalledWith("LEAGUE");
     expect(setMainTab).toHaveBeenCalledWith("LEAGUES");
   });
 

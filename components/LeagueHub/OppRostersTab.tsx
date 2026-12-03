@@ -22,6 +22,8 @@ interface OppRostersTabProps {
   /** The user's stance on players, every league (lib/helpers/generator/stances.ts). Left out on a read-only view. */
   playerStances?: PlayerStances;
   onSetPlayerStance?: (playerId: string, stance: Stance | null) => void;
+  /** Inside the League page (site revamp R5): the owner is chosen there, so the picker here is left out. */
+  embedded?: boolean;
 }
 
 function OppRostersTab({
@@ -31,6 +33,7 @@ function OppRostersTab({
   setOppRosterOwnerId,
   playerStances,
   onSetPlayerStance,
+  embedded = false,
 }: OppRostersTabProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
@@ -110,7 +113,7 @@ function OppRostersTab({
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center gap-3">
+      {!embedded && <div className="mb-3 flex flex-wrap items-center gap-3">
         <span className="text-sm text-slate-400">{selectedLeague.name}</span>
         <select
           value={oppRosterOwnerId}
@@ -126,7 +129,7 @@ function OppRostersTab({
               </option>
             ))}
         </select>
-      </div>
+      </div>}
 
       {oppRosterOwnerId && !oppRoster && (
         <p className="text-sm text-slate-500">Roster not found.</p>

@@ -1,0 +1,444 @@
+"use client";
+// ============================================================
+// The one-league page (stage R5 of the 2026-12-02 site revamp plan), built to
+// the R0 League board: a header (the league, "You run this league", its
+// grade), fact tiles that change with the user's team (L-10), then bars that
+// open downward: Outlook, Owners, Rosters, Activity, and Format, bylaws and
+// money. What is open rides in the address (lib/leaguePage.ts), so Back and
+// Forward walk every drill-down.
+//
+// It replaces the League screen's one-league tabs: Standings and the Season
+// Simulator (Outlook), Rosters & Rules, Opponent Rosters and Suggested
+// Starters (Rosters), the Activity Feed (Activity), and the Trade screen's
+// Owners tab (Owners).
+// ============================================================
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useAuth } from "../../lib/AuthContext";
+import { useLeague } from "../../lib/LeagueContext";
+import { useMyRoster } from "../../lib/RosterContext";
+import { usePlayers } from "../../lib/PlayersContext";
+import { useValues } from "../../lib/ValuesContext";
+import { useOwnerAsks, useOwnerBook } from "../../hooks/useOwnerBook";
+import { getPaymentYears } from "../../lib/constants";
+import { getRosterCrunch, type RosterCrunch } from "../../lib/helpers/rosterCrunch";
+import { getRosterSlotSummary } from "../../lib/helpers/rosterSlots";
+import { ordinal } from "../../lib/helpers";
+import { directionShort } from "../../lib/helpers/direction/teamDirection";
+import { effectiveLeagueOpen, toggleOpen } from "../../lib/leaguePage";
+import GradeBadge from "../ui/GradeBadge";
+import { Avatar } from "../ui/Media";
+import Note from "../ui/Note";
+import { ShareLinkButton } from "../shared/ShareLinkButton";
+import { Label, Quiet, Section, SubRow } from "./page/Bars";
+import OutlookSection, { outlookRows, outlookSummary } from "./page/OutlookSection";
+import OwnersSection, { ownersSummary, type DuesMark, type OwnerLine } from "./page/OwnersSection";
+import ActivitySection, { activityFeed, activitySummary } from "./page/ActivitySection";
+import FormatSection, { formatSummary, type WhoOwes } from "./page/FormatSection";
+import RostersTab, { FreeAgentList, ScoringRules } from "./RostersTab";
+import OppRostersTab from "./OppRostersTab";
+import StartersTab from "./StartersTab";
+import SimulatorTab from "./SimulatorTab";
+import type { StandingRow, AnnotatedTransaction } from "./leagueHubTypes";
+import type { SimOdds } from "../../lib/helpers/direction/appDirections";
+import type { PlayerStances, Stance } from "../../lib/helpers/generator/stances";
+import type { LineupAvailability } from "../../lib/helpers/lineupAvailability";
+import type { LineupProjections } from "../../app/hooks/useLineupProjections";
+import type { MgmtHubTab } from "../../hooks/useManagementState";
+import type {
+  CommPaymentsData, LeagueLineupStatus, LeagueMateView, LeagueMgmtData, LeagueOverviewEntry, LeagueSafeLinks,
+  ProjectionRow, SimulationTeamRow, SleeperLeague, SleeperNFLState, SleeperPlayer, SleeperTradedPick, SleeperUser,
+  TeamGameState, TradeAttempt,
+} from "../../lib/types";
+
+export interface LeaguePageProps {
+  leagues: SleeperLeague[];
+  user: SleeperUser | null;
+  standings: StandingRow[];
+  picks: SleeperTradedPick[];
+  allPicks: SleeperTradedPick[];
+  freeAgents: SleeperPlayer[];
+  nflState: SleeperNFLState | null;
+  scheduleByTeam: Record<string, TeamGameState>;
+  lineupAvailability: LineupAvailability;
+  lineupProjections: LineupProjections;
+  lineupProjectionData: ProjectionRow[];
+  leagueLineupStatus: Record<string, LeagueLineupStatus | null>;
+  loadingLeagueWeeklyMatchups: boolean;
+  onSaveSim: (leagueId: string, rows: SimulationTeamRow[]) => void;
+  activityTransactions: AnnotatedTransaction[];
+  loadingActivity: boolean;
+  leagueOverviewData: Record<string, LeagueOverviewEntry>;
+  selectedLeagueMateProfilesView: LeagueMateView[];
+  allTradeAttempts: TradeAttempt[];
+  leagueMgmtData: LeagueMgmtData;
+  commPaymentsData: CommPaymentsData;
+  leagueBylaws: Record<string, string>;
+  leagueSafeLinks: LeagueSafeLinks;
+  selectedLeagueOdds: SimOdds | null;
+  userAvatars: Record<string, string | null>;
+  playerStances: PlayerStances;
+  onSetPlayerStance: (playerId: string, stance: Stance | null) => void;
+  dangerIds: readonly string[];
+  loadRoster: (league: SleeperLeague) => void;
+  setSelectedLeague: (league: SleeperLeague | null) => void;
+  /** What is open (lib/leaguePage.ts); null = the defaults for the time of year. */
+  leagueOpen: string[] | null;
+  setLeagueOpen: (open: string[] | null) => void;
+  openFinderForOwner: (leagueId: string, rosterId: number) => void;
+  onOpenManagement?: (tab: MgmtHubTab) => void;
+}
+
+const NO_NAMES: Record<string, string> = {};
+
+/** An owner's dues mark in a league the user runs: the league's season unpaid = owes; else how far they're paid. */
+export function duesMark(paid: Record<string, boolean> | undefined, season: number, years: readonly number[]): DuesMark {
+  if (!paid?.[`paid_${season}`]) return { owes: true, text: `Owes ${season}` };
+  let through = season;
+  for (const y of years) if (y > through && paid[`paid_${y}`] && y === through + 1) through = y;
+  return { owes: false, text: through > season ? `Paid through ${through}` : `Paid ${season}` };
+}
+
+function Fact({ label, value, sub, note }: { label: string; value: ReactNode; sub?: ReactNode; note?: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5 rounded-[14px] border border-line bg-card px-4 py-3.5">
+      <span className="flex items-center gap-1"><Label>{label}</Label>{note}</span>
+      <span className="truncate font-display text-[26px] font-semibold leading-none tabular-nums text-ink sm:text-[30px]">{value}</span>
+      {sub && <span className="truncate text-[12px] text-ink-3">{sub}</span>}
+    </div>
+  );
+}
+
+const pct = (x: number | null | undefined) => (x == null ? "–" : x >= 99.5 ? "99%+" : x > 0 && x < 1 ? "<1%" : `${Math.round(x)}%`);
+
+export default function LeaguePage(props: LeaguePageProps) {
+  const {
+    user, standings, picks, allPicks, freeAgents, nflState, scheduleByTeam, lineupAvailability, lineupProjections,
+    lineupProjectionData, leagueLineupStatus, loadingLeagueWeeklyMatchups, onSaveSim, activityTransactions,
+    loadingActivity, leagueOverviewData, selectedLeagueMateProfilesView, allTradeAttempts, leagueMgmtData,
+    commPaymentsData, leagueBylaws, leagueSafeLinks, selectedLeagueOdds, userAvatars, playerStances, onSetPlayerStance,
+    dangerIds, loadRoster, setSelectedLeague, leagueOpen, setLeagueOpen, openFinderForOwner, onOpenManagement, leagues,
+  } = props;
+  const { supabaseUser } = useAuth();
+  const { selectedLeague: league, rosters, users } = useLeague();
+  const { myRoster } = useMyRoster();
+  const players = usePlayers();
+  const { rawFcValues, leagueAdjustedFcValues, selectedLeagueDirections, selectedLeagueDirection } = useValues();
+  const leagueId = league?.league_id ? String(league.league_id) : null;
+  const uid = supabaseUser?.id ?? null;
+  const myRosterId = myRoster?.roster_id != null ? Number(myRoster.roster_id) : null;
+
+  const open = useMemo(() => effectiveLeagueOpen(leagueOpen, nflState), [leagueOpen, nflState]);
+  const toggle = useCallback((token: string) => setLeagueOpen(toggleOpen(open, token)), [open, setLeagueOpen]);
+  // Read once when the page opens, so "2 days ago" doesn't shift on every render.
+  const [now] = useState(() => Date.now());
+
+  // ── Owner book: every owner's trades, across the user's leagues ──
+  const asksApi = useOwnerAsks(uid);
+  const values = Object.keys(rawFcValues).length ? rawFcValues : leagueAdjustedFcValues;
+  const odds = useCallback((lid: string, rid: number) => (
+    lid === leagueId ? selectedLeagueDirections?.teams.get(rid)?.playoffOdds ?? null : null
+  ), [leagueId, selectedLeagueDirections]);
+  const detail = useMemo(() => (leagueId ? [leagueId] : []), [leagueId]);
+  const { book, ready: bookReady, error: bookError } = useOwnerBook({
+    uid, leagueOverviewData, players, values, myOwnerId: myRoster?.owner_id ?? null,
+    attempts: allTradeAttempts, notes: asksApi.notes, odds, detailLeagueIds: detail,
+  });
+
+  const season = Number(league?.season) || new Date().getFullYear();
+  const years = useMemo(() => getPaymentYears(), []);
+  const mgmt = leagueId ? leagueMgmtData[leagueId] ?? null : null;
+  const runs = !!mgmt?.commissioner;
+  const playoffTeams = Number(league?.settings?.playoff_teams) || Math.min(Math.ceil(rosters.length / 2), 6);
+
+  // ── Outlook ──
+  const outlook = useMemo(() => outlookRows({
+    standings, playoffTeams, names: users ?? NO_NAMES, avatars: userAvatars, odds: selectedLeagueOdds,
+    directions: selectedLeagueDirections?.teams ?? null, myRosterId,
+  }), [standings, playoffTeams, users, userAvatars, selectedLeagueOdds, selectedLeagueDirections, myRosterId]);
+
+  // ── Owners ──
+  const recordOf = useMemo(() => new Map(outlook.rows.map((r) => [r.rosterId, `${r.wins}–${r.losses}${r.ties ? `–${r.ties}` : ""}`])), [outlook.rows]);
+  const ownerLines = useMemo((): OwnerLine[] => {
+    if (!book || !leagueId) return [];
+    const lines: OwnerLine[] = [];
+    for (const r of rosters) {
+      const team = book.team(leagueId, Number(r.roster_id));
+      if (!team || team.mine) continue;
+      lines.push({
+        team,
+        avatar: userAvatars[r.owner_id] ?? null,
+        record: recordOf.get(Number(r.roster_id)) ?? "–",
+        direction: selectedLeagueDirections?.teams.get(Number(r.roster_id)) ?? null,
+        dues: runs && r.owner_id ? duesMark(commPaymentsData[leagueId]?.[r.owner_id], season, years) : null,
+        players: (r.players ?? []).map(String),
+      });
+    }
+    // Standings order, so the rows read like the league table.
+    const place = new Map(outlook.rows.map((r, i) => [r.rosterId, i]));
+    return lines.sort((a, b) => (place.get(a.team.rosterId) ?? 99) - (place.get(b.team.rosterId) ?? 99));
+  }, [book, leagueId, rosters, userAvatars, recordOf, selectedLeagueDirections, runs, commPaymentsData, season, years, outlook.rows]);
+  const asks = useMemo(() => ({
+    add: (rosterId: number, kind: Parameters<typeof asksApi.addAsk>[2], ref: string) => leagueId && asksApi.addAsk(leagueId, rosterId, kind, ref),
+    remove: (rosterId: number, kind: Parameters<typeof asksApi.removeAsk>[2], ref: string) => leagueId && asksApi.removeAsk(leagueId, rosterId, kind, ref),
+  }), [asksApi, leagueId]);
+  const myPlayers = useMemo(() => (myRoster?.players ?? []).map(String), [myRoster]);
+
+  // ── Rosters: this league's crunch, the lineup ──
+  const entry = leagueId ? leagueOverviewData[leagueId] : undefined;
+  const crunch = useMemo((): RosterCrunch | null => {
+    if (!league || !myRoster || !entry?.tradedPicks || !entry.drafts) return null;
+    try {
+      return getRosterCrunch(league, myRoster, rosters, entry.tradedPicks, entry.drafts, players);
+    } catch {
+      return null;
+    }
+  }, [league, myRoster, rosters, entry, players]);
+  const slots = useMemo(() => (league && myRoster ? getRosterSlotSummary(league, myRoster, players) : null), [league, myRoster, players]);
+  const lineup = leagueId ? leagueLineupStatus[leagueId] : null;
+
+  // ── Activity ──
+  const nameOf = useCallback((rid: number) => users?.[String(rid)] || `Team ${rid}`, [users]);
+  const feed = useMemo(() => (leagueId ? activityFeed({
+    transactions: activityTransactions.filter((t) => String(t.leagueId ?? leagueId) === leagueId),
+    attempts: allTradeAttempts, leagueId, players, nameOf, myRosterId,
+  }) : []), [leagueId, activityTransactions, allTradeAttempts, players, nameOf, myRosterId]);
+
+  // ── Format and money ──
+  const whoOwes = useMemo((): WhoOwes[] => {
+    if (!runs || !leagueId) return [];
+    return ownerLines.filter((l) => l.dues?.owes).map((l) => ({ name: l.team.name, seasons: [season] }));
+  }, [runs, leagueId, ownerLines, season]);
+  const paidThrough = useMemo(() => {
+    let through: number | null = null;
+    for (const y of [...years].sort((a, b) => a - b)) {
+      if (mgmt?.[`paid_${y}`] === true && (through == null ? y <= season : y === through + 1)) through = y;
+    }
+    return through;
+  }, [years, mgmt, season]);
+  const leagueSafeRaw = leagueId ? leagueSafeLinks[leagueId]?.[season] ?? "" : "";
+  const leagueSafe = /^https?:\/\//i.test(leagueSafeRaw) ? leagueSafeRaw : null;
+
+  if (!league || !leagueId) {
+    return <Quiet>Pick a league in the sidebar (on a phone, from the league picker at the top) to open its page.</Quiet>;
+  }
+
+  // ── Header facts (L-10): Direction always; in contention: playoff and title odds, core age; out of it: picks,
+  //    the roster limit once those picks are made, core age, and who has to move soon ──
+  const mine = myRosterId != null ? selectedLeagueDirections?.teams.get(myRosterId) ?? null : null;
+  const me = outlook.rows.find((r) => r.mine);
+  const place = me ? outlook.rows.indexOf(me) + 1 : null;
+  const outOfIt = outlook.outOfIt || !!mine?.tank;
+  const coreAges = selectedLeagueMateProfilesView.map((v) => Number(v.directionProfile?.coreAge)).filter((a) => a > 0);
+  const avgCore = coreAges.length ? coreAges.reduce((a, b) => a + b, 0) / coreAges.length : null;
+  const myCore = Number(selectedLeagueDirection?.coreAge) || null;
+  const coreFact = <Fact key="core" label="Core age" value={myCore ? myCore.toFixed(1) : "–"} sub={avgCore ? `League average ${avgCore.toFixed(1)}` : "Your most valuable players"} />;
+  const facts: ReactNode[] = [
+    <Fact
+      key="dir"
+      label="Direction"
+      value={mine ? mine.label : "–"}
+      sub={mine ? directionShort(mine) : "Reads once the values load"}
+      note={mine ? <Note label="Why this direction" heading={mine.headline}>{mine.why.join("\n") || mine.headline}</Note> : undefined}
+    />,
+  ];
+  if (!outOfIt) {
+    facts.push(
+      <Fact key="po" label="Playoffs" value={pct(me?.playoff)} sub={me && place ? `${ordinal(place)}, ${recordOf.get(me.rosterId) ?? ""}` : undefined} />,
+      <Fact key="ti" label="Title" value={pct(me?.title)} sub={`of ${rosters.length} teams`} />,
+      coreFact,
+    );
+  } else {
+    const nextDraft = crunch ? crunch.picks : picks.length;
+    // Who has to go: the crunch's must-cut names (its two spare names left out), else the league's danger list.
+    const mustGo = crunch ? crunch.danger.filter((d) => !d.cushion).map((d) => d.playerId) : [...dangerIds];
+    facts.push(
+      <Fact key="picks" label="Picks owned" value={nextDraft} sub={crunch ? `In the ${crunch.draftSeason} rookie draft` : "Every season"} />,
+      <Fact
+        key="limit" label="Roster limit" value={crunch ? (crunch.mustCut > 0 ? `${crunch.mustCut} over` : "Room") : "–"}
+        sub={crunch ? `Once those picks are made` : "Reads once the rosters load"}
+      />,
+      coreFact,
+      <Fact
+        key="move" label="Move soon" value={mustGo.length || "None"}
+        sub={mustGo.length ? mustGo.slice(0, 3).map((id) => players[id]?.full_name ?? id).join(", ") : "Nobody has to go"}
+      />,
+    );
+  }
+
+  const leagueActivity = book?.league(leagueId) ?? null;
+  const format = [
+    `${rosters.length || league.total_rosters} teams`,
+    (league.roster_positions ?? []).includes("SUPER_FLEX") ? "Superflex" : null,
+    Number(league.scoring_settings?.bonus_rec_te) > 0 ? "TE premium" : null,
+    Number(nflState?.week) > 0 && nflState?.season_type === "regular" ? `Week ${nflState?.week}` : null,
+    playoffTeams ? `${playoffTeams} make the playoffs` : null,
+  ].filter(Boolean).join(" · ");
+
+  const otherOwner = (rid: number) => rosters.find((r) => Number(r.roster_id) === rid)?.owner_id ?? "";
+
+  return (
+    <div>
+      {/* Header */}
+      <div className="flex flex-wrap items-start gap-4">
+        <Avatar avatar={league.avatar} name={league.name} size={56} className="rounded-[14px]" />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="font-display text-[30px] font-bold uppercase leading-none tracking-[.02em] text-ink sm:text-[36px]">{league.name}</h1>
+            {runs && (
+              <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-line-strong px-2.5 text-[12px] font-medium text-ink-2">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" className="text-gold" aria-hidden="true"><path d="M3 7.5l4.8 3.8L12 4l4.2 7.3L21 7.5 19 19H5z" /></svg>
+                You run this league
+              </span>
+            )}
+          </div>
+          <p className="mt-2 text-[13px] text-ink-3">{format}</p>
+        </div>
+        <div className="flex items-center gap-3 rounded-[14px] border border-line bg-card px-4 py-3">
+          <GradeBadge grade={leagueActivity?.grade ?? null} title="League grade" />
+          <span>
+            <Label className="block">League grade</Label>
+            <span className="mt-1 block text-[12px] text-ink-2">
+              {leagueActivity
+                ? `${leagueActivity.tradesPerTeamYear != null ? `${leagueActivity.tradesPerTeamYear.toFixed(1)} trades a team a year` : "Too early to grade"} · ${leagueActivity.activeTeams} of ${leagueActivity.teams} teams have traded`
+                : bookReady ? "No trades read yet" : "Reading the league's trades…"}
+            </span>
+          </span>
+        </div>
+      </div>
+
+      <div className={`mt-5 grid grid-cols-2 gap-3 ${facts.length > 4 ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>{facts}</div>
+
+      <Section id="outlook" title="Outlook" summary={outlookSummary(outlook.rows, outlook.outOfIt)} open={open.has("outlook")} onToggle={() => toggle("outlook")}>
+        <OutlookSection
+          rows={outlook.rows}
+          outOfIt={outlook.outOfIt}
+          playoffTeams={playoffTeams}
+          simOpen={open.has("sim")}
+          onToggleSim={() => toggle("sim")}
+          simSummary={selectedLeagueOdds?.at ? `Last run ${new Date(selectedLeagueOdds.at).toLocaleDateString("en-US", { month: "short", day: "numeric" })} · run it again, see the odds by week` : "Run it, see the odds by week"}
+          simulator={open.has("sim") ? (
+            <SimulatorTab user={user} loadingLeagueWeeklyMatchups={loadingLeagueWeeklyMatchups} onSaveSim={onSaveSim} lineupProjections={lineupProjections} />
+          ) : null}
+        />
+      </Section>
+
+      <Section id="owners" title="Owners" summary={ownersSummary(ownerLines, runs)} open={open.has("owners")} onToggle={() => toggle("owners")}>
+        <OwnersSection
+          lines={ownerLines}
+          book={book}
+          runs={runs}
+          players={players}
+          values={values}
+          myPlayers={myPlayers}
+          asks={asks}
+          open={open}
+          onToggle={toggle}
+          onFindOffers={(rid) => openFinderForOwner(leagueId, rid)}
+          ready={bookReady}
+          error={bookError}
+          renderRoster={(rid) => (
+            <OppRostersTab user={user} allPicks={allPicks} oppRosterOwnerId={otherOwner(rid)} setOppRosterOwnerId={() => {}} playerStances={playerStances} onSetPlayerStance={onSetPlayerStance} embedded />
+          )}
+        />
+      </Section>
+
+      <Section
+        id="rosters"
+        title="Rosters"
+        summary={[
+          lineup ? (lineup.isOptimal ? "Your lineup is the best one this week" : `${lineup.swapCount} lineup change${lineup.swapCount === 1 ? "" : "s"} suggested`) : null,
+          slots ? `${slots.active.filled} of ${slots.active.cap} spots used` : null,
+          crunch && crunch.mustCut > 0 ? `${crunch.mustCut} to cut or trade by next season` : null,
+        ].filter(Boolean).join(" · ")}
+        open={open.has("rosters")}
+        onToggle={() => toggle("rosters")}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-5">
+          <span className="text-[13px] text-ink-3">{myRoster?.settings?.team_name ? `${myRoster.settings.team_name}: your` : "Your"} roster and picks. Every other owner&apos;s opens from their row in Owners.</span>
+          {myRoster && <ShareLinkButton path={`/roster/${leagueId}/${myRoster.roster_id}`} title={`${league.name} roster`} label="Share roster" />}
+        </div>
+        <div className="px-3 py-4 sm:px-5">
+          <RostersTab
+            leagues={leagues}
+            user={user}
+            picks={picks}
+            leagueSearch=""
+            setLeagueSearch={() => {}}
+            freeAgents={freeAgents}
+            setSelectedLeague={setSelectedLeague}
+            loadRoster={loadRoster}
+            playerStances={playerStances}
+            onSetPlayerStance={onSetPlayerStance}
+            dangerIds={dangerIds}
+            embedded
+          />
+        </div>
+        <div className="border-t border-line">
+          <SubRow
+            id="starters" title="Suggested Starters"
+            summary={lineup ? (lineup.isOptimal ? "No changes this week" : `${lineup.swapCount} change${lineup.swapCount === 1 ? "" : "s"}, +${lineup.delta.toFixed(1)} points`) : "The Lineup Coach for this week"}
+            open={open.has("starters")} onToggle={() => toggle("starters")}
+          >
+            {open.has("starters") && (
+              <StartersTab projectionData={lineupProjectionData} nflState={nflState} scheduleByTeam={scheduleByTeam} availability={lineupAvailability} lineupProjections={lineupProjections} />
+            )}
+          </SubRow>
+          <SubRow id="free-agents" title="Free agents" summary={freeAgents.length ? `The top ${freeAgents.length} by value for this league's scoring` : "None with a market value"} open={open.has("free-agents")} onToggle={() => toggle("free-agents")}>
+            <FreeAgentList freeAgents={freeAgents} values={leagueAdjustedFcValues} />
+          </SubRow>
+          <SubRow
+            id="crunch" title="Roster crunch"
+            summary={crunch ? `${crunch.active.filled} of ${crunch.active.cap} active · ${crunch.picks} pick${crunch.picks === 1 ? "" : "s"} in ${crunch.draftSeason} · ${crunch.mustCut > 0 ? `${crunch.mustCut} must be cut or traded` : "room for all of them"}` : "Reads once the rosters load"}
+            open={open.has("crunch")} onToggle={() => toggle("crunch")}
+          >
+            {crunch ? (
+              <div className="text-[13px] text-ink-2">
+                <p>
+                  {crunch.active.filled} active + {crunch.ir.filled} IR + {crunch.taxi.filled} taxi + {crunch.picks} pick{crunch.picks === 1 ? "" : "s"} against room for {crunch.active.cap} active and {crunch.taxiFillable} on taxi next season.
+                  {crunch.mustCut > 0 ? ` ${crunch.mustCut} must be cut or traded.` : " Everyone fits."}
+                </p>
+                {crunch.danger.length > 0 && (
+                  <ul className="mt-2 flex flex-wrap gap-2">
+                    {crunch.danger.map((d) => (
+                      <li key={d.playerId} className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] ${d.cushion ? "border-line-strong text-ink-2" : "border-bad/40 text-bad"}`}>
+                        {players[d.playerId]?.full_name ?? d.playerId}
+                        <span className="text-ink-3">{d.value ? d.value.toLocaleString() : "no value"}{d.where !== "ACTIVE" ? ` · ${d.where === "IR" ? "IR" : "Taxi"}` : ""}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p className="mt-2 text-[12px] text-ink-3">Red: must go. Grey: the next names if you&apos;d rather keep one of the red ones. Every league at once is on All leagues → Roster Crunch.</p>
+              </div>
+            ) : <p className="text-[13px] text-ink-3">Reads once every league&apos;s rosters load.</p>}
+          </SubRow>
+          <SubRow id="scoring" title="Scoring rules" summary="What differs from standard scoring" open={open.has("scoring")} onToggle={() => toggle("scoring")}>
+            <ScoringRules scoring={league.scoring_settings} />
+          </SubRow>
+        </div>
+      </Section>
+
+      <Section id="activity" title="Activity" summary={open.has("activity") ? activitySummary(feed, loadingActivity, now) : "Trades, waiver moves and your offers, newest first"} open={open.has("activity")} onToggle={() => toggle("activity")}>
+        <ActivitySection items={feed} loading={loadingActivity} now={now} />
+      </Section>
+
+      <Section
+        id="format"
+        title="Format, bylaws and money"
+        summary={formatSummary({ amount: mgmt?.amount || null, paidThrough, bylaws: !!leagueBylaws[leagueId]?.trim(), runs, owing: whoOwes.length })}
+        open={open.has("format")}
+        onToggle={() => toggle("format")}
+      >
+        <FormatSection
+          league={league}
+          mgmt={mgmt}
+          years={years}
+          whoOwes={whoOwes}
+          runs={runs}
+          bylaws={leagueBylaws[leagueId] ?? ""}
+          leagueSafe={leagueSafe}
+          onOpenManagement={onOpenManagement}
+        />
+      </Section>
+    </div>
+  );
+}

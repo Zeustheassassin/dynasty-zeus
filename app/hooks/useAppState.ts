@@ -96,7 +96,8 @@ import { usePlayerAnnotations } from "./usePlayerAnnotations";
 import { usePickValueOverrides, PICK_VALUE_OVERRIDES_KEY } from "./usePickValueOverrides";
 import { activeDirectionLane } from "../../lib/helpers/dispositions";
 import { stanceOfKind, type PlayerStances } from "../../lib/helpers/generator/stances";
-import { appLeagueDirections, newestSim, oddsFromSaved, oddsFromSimulation } from "../../lib/helpers/direction/appDirections";
+import { appLeagueDirections, newestSim, oddsFromSaved, oddsFromSimulation, type SimOdds } from "../../lib/helpers/direction/appDirections";
+import { effectiveLeagueOpen } from "../../lib/leaguePage";
 import { slotKey, slotOddsFromRead } from "../../lib/helpers/direction/pickSlots";
 import type { LeagueDirections } from "../../lib/helpers/direction/leagueDirection";
 import { applyLaneOverride, legacyBucket, type DirectionLane } from "../../lib/helpers/direction/teamDirection";
@@ -191,6 +192,7 @@ export function useAppState() {
     mainTab, setMainTab,
     tradeHubSection, setTradeHubSection,
     leagueHubTab, setLeagueHubTab,
+    leagueOpen, setLeagueOpen,
     dataHubTab, setDataHubTab,
     draftHubSection, setDraftHubSection,
     alertsFeedTab, setAlertsFeedTab,
@@ -213,6 +215,14 @@ export function useAppState() {
     setMainTab("PROJECTIONS");
   }, [setMainTab]);
   const onPlayerPageTaken = useCallback(() => setPlayerPageRequest(null), []);
+  // "Find offers for them" on the League page's owner panel (site revamp R5): the Finder opens on that owner. A new
+  // request each tap (the Trade Hub takes each one once).
+  const [finderOwnerRequest, setFinderOwnerRequest] = useState<{ leagueId: string; rosterId: number; at: number } | null>(null);
+  const openFinderForOwner = useCallback((leagueId: string, rosterId: number) => {
+    setFinderOwnerRequest({ leagueId, rosterId, at: Date.now() });
+    setTradeHubSection("FINDER");
+    setMainTab("TRADE_HUB");
+  }, [setMainTab, setTradeHubSection]);
 
   // -------------------------
   // CORE STATE
@@ -346,6 +356,8 @@ const [consensusCurrentYear, setConsensusCurrentYear] = useState<{
 } | null>(null);
 const [calcOpponentRosterId, setCalcOpponentRosterId] = useState<number | null>(null);
 const [users, setUsers] = useState<Record<string, string>>({});
+// Each owner's Sleeper avatar in the selected league, by owner id (the League page's rows; site revamp R5).
+const [userAvatars, setUserAvatars] = useState<Record<string, string | null>>({});
 const [standings, setStandings] = useState<StandingRow[]>([]);
 
   const {
@@ -1040,8 +1052,17 @@ useEffect(() => {
   }
 }, [mainTab, dataHubTab, selectedLeague, loadCalcValues]);
 
+// The one-league page (site revamp R5) loads what its open parts show: the parts are lib/leaguePage.ts's tokens.
+const onLeaguePage = mainTab === "LEAGUES" && leagueHubTab === "LEAGUE";
+const leagueOpenNow = useMemo(() => effectiveLeagueOpen(leagueOpen, nflState), [leagueOpen, nflState]);
+const leagueShows = (part: string) => onLeaguePage && leagueOpenNow.has(part);
+const showsStarters = leagueShows("starters");
+const showsSim = leagueShows("sim");
+const showsActivity = leagueShows("activity");
+
 useEffect(() => {
-  if (mainTab === "LEAGUES" && leagueHubTab === "OVERVIEW" && !leagueOverviewLoaded) {
+  // The League page reads every league's rosters too: the owner grades and an owner's other leagues come from them.
+  if ((onLeaguePage || (mainTab === "LEAGUES" && leagueHubTab === "OVERVIEW")) && !leagueOverviewLoaded && leagues.length > 0) {
     loadLeagueOverview();
     loadNflState();
     loadRedraftValues();
@@ -1059,7 +1080,7 @@ useEffect(() => {
     loadRedraftValues();
   }
   // leagueOverviewLoaded guards against duplicate calls; leagues.length triggers when leagues first load
-}, [mainTab, leagueHubTab, leagueOverviewLoaded, leagues.length, loadLeagueOverview, loadNflState, loadRedraftValues]);
+}, [mainTab, leagueHubTab, onLeaguePage, leagueOverviewLoaded, leagues.length, loadLeagueOverview, loadNflState, loadRedraftValues]);
 
 // The Trade Hub's value engine reads the market's redraft prices (the selected league's, and every league's on the
 // Finder's All leagues view): load them when the hub opens, as the Dashboard does.
@@ -1076,7 +1097,7 @@ useEffect(() => {
 // tab and Roster Overview's Refresh still exist for an immediate force-refresh.
 // useVisibilityPolling pauses while the tab is hidden and never overlaps a still-running load.
 const showsLeagueOverviewData =
-  (mainTab === "LEAGUES" && (leagueHubTab === "OVERVIEW" || leagueHubTab === "ROSTER_OVERVIEW" || leagueHubTab === "ROSTER_CRUNCH")) ||
+  (mainTab === "LEAGUES" && (leagueHubTab === "LEAGUE" || leagueHubTab === "OVERVIEW" || leagueHubTab === "ROSTER_OVERVIEW" || leagueHubTab === "ROSTER_CRUNCH")) ||
   mainTab === "TODO" ||
   mainTab === "ALERTS" ||
   mainTab === "DASHBOARD";
@@ -1101,7 +1122,7 @@ useVisibilityPolling(
 );
 
 useEffect(() => {
-  if (mainTab === "LEAGUES" && leagueHubTab === "STARTERS") {
+  if (showsStarters) {
     loadNflState();
     if (selectedLeague?.league_id) loadCalcValues(getLeagueNumQbs(selectedLeague));
     // StartersTab scores in-season players from projectionData, which useProjections
@@ -1125,24 +1146,25 @@ useEffect(() => {
     loadSchedule(startersProjectionWeek);
   }
   // projectionWeek/projectionLoaded are in deps and set inside this effect; the conditional guards prevent loops
-}, [mainTab, leagueHubTab, selectedLeague?.league_id, selectedLeague, currentNflWeek, projectionWeek, projectionLoaded, projectionSources, loadCalcValues, loadNflState, loadProjections, loadSchedule, setProjectionLoaded, setProjectionWeek]);
+}, [showsStarters, selectedLeague?.league_id, selectedLeague, currentNflWeek, projectionWeek, projectionLoaded, projectionSources, loadCalcValues, loadNflState, loadProjections, loadSchedule, setProjectionLoaded, setProjectionWeek]);
 
 // The Rosters and Opp Rosters tabs show league-adjusted values and per-position ranks, both read
 // from calcFcValues — but nothing loaded it here, so opening either tab first showed raw superflex
 // values (no TE premium / pass-TD scaling) and every rank as "—" until another hub happened to
 // load it (found 2026-11-08 comparing against the shared /roster page, which loads it itself).
+// The League page always (its owners, rosters and Direction read league-adjusted values).
 useEffect(() => {
-  if (mainTab === "LEAGUES" && (leagueHubTab === "ROSTERS" || leagueHubTab === "OPP_ROSTERS") && selectedLeague?.league_id) {
+  if (onLeaguePage && selectedLeague?.league_id) {
     loadCalcValues(getLeagueNumQbs(selectedLeague));
   }
-}, [mainTab, leagueHubTab, selectedLeague?.league_id, selectedLeague, loadCalcValues]);
+}, [onLeaguePage, selectedLeague?.league_id, selectedLeague, loadCalcValues]);
 
 useEffect(() => {
-  if (mainTab === "LEAGUES" && leagueHubTab === "ACTIVITY" && selectedLeague?.league_id) {
+  if (showsActivity && selectedLeague?.league_id) {
     setActivityTransactions([]);
     loadActivity(selectedLeague.league_id);
   }
-}, [mainTab, leagueHubTab, selectedLeague?.league_id, loadActivity, setActivityTransactions]);
+}, [showsActivity, selectedLeague?.league_id, loadActivity, setActivityTransactions]);
 
 // The Simulator/Overview projections effect and the Season Simulator's weekly-matchups effect
 // sit below the useSimulatorState call: a Run All Sims pass needs both for every league it steps
@@ -1316,6 +1338,7 @@ const loadRoster = useCallback(async (league: SleeperLeague, opts?: { fresh?: bo
     }
   });
   setUsers(userMap);
+  setUserAvatars(Object.fromEntries(leagueUsers.map((u) => [u.user_id, u.metadata?.avatar || u.avatar || null])));
   setStandings(buildStandingRows(allRosters));
 
   // ── Step 2: Synchronous work derived from rosters ────────────────────────
@@ -1751,7 +1774,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     // this week's projections and schedule too. A Run All Sims pass needs them for each league it
     // selects, from any tab — useProjections clears the data whenever the league's scoring differs,
     // and this reloads it under the new scoring before the queue saves that league.
-    if ((mainTab === "LEAGUES" && (leagueHubTab === "SIMULATOR" || leagueHubTab === "OVERVIEW")) || mainTab === "TODO" || simRunActive) {
+    if ((mainTab === "LEAGUES" && (leagueHubTab === "OVERVIEW" || onLeaguePage)) || mainTab === "TODO" || simRunActive) {
       loadNflState();
       // The selected league's format, like the league-switch effect above — a no-arg call reused
       // whatever format loaded last and, early in a session, could supersede that effect's load.
@@ -1769,7 +1792,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
       loadSchedule(simulatorProjectionWeek);
     }
     // projectionWeek/projectionLoaded are in deps and set inside this effect; the conditional guards prevent loops
-  }, [mainTab, leagueHubTab, simRunActive, selectedLeague, currentNflWeek, projectionWeek, projectionLoaded, projectionSources, loadRedraftValues, loadProjections, loadNflState, loadSchedule, setProjectionLoaded, setProjectionWeek]);
+  }, [mainTab, leagueHubTab, onLeaguePage, simRunActive, selectedLeague, currentNflWeek, projectionWeek, projectionLoaded, projectionSources, loadRedraftValues, loadProjections, loadNflState, loadSchedule, setProjectionLoaded, setProjectionWeek]);
 
   // Weekly matchups (the real schedule + played-week scores) for the Season Simulator tab, and for
   // every league a Run All Sims pass selects. Without them simulateLeague falls back to a generated
@@ -1791,7 +1814,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     // The Trade Finder and Calculator measure trades with this sim too. Without these scores it
     // runs on a generated schedule with no past results, not the league's real season.
     const measuresTrades = mainTab === "TRADE_HUB" && (tradeHubSection === "FINDER" || tradeHubSection === "CALCULATOR");
-    if (!((mainTab === "LEAGUES" && leagueHubTab === "SIMULATOR") || measuresTrades || simRunActive)) return;
+    if (!(showsSim || measuresTrades || simRunActive)) return;
     const inFlight = weeklyMatchupsInFlightRef.current;
     if (inFlight.has(leagueId)) return;
     const regularSeasonWeeks = getRegularSeasonWeeks(selectedLeague);
@@ -1842,7 +1865,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     };
 
     loadLeagueWeeklyHistory();
-  }, [mainTab, leagueHubTab, tradeHubSection, simRunActive, simRunStartedAt, selectedLeague, currentNflWeek, leagueWeeklyMatchups, liveWeekMatchupsFetchedAt, setLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups]);
+  }, [mainTab, leagueHubTab, showsSim, tradeHubSection, simRunActive, simRunStartedAt, selectedLeague, currentNflWeek, leagueWeeklyMatchups, liveWeekMatchupsFetchedAt, setLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups]);
 
   const selectedLeagueDirection = useMemo((): RosterDirectionProfile | null => {
     if (!selectedLeague || !rosters.length || !user?.user_id) return null;
@@ -1912,6 +1935,16 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     return built;
   }, [selectedLeague, readyLeagueId, rosters, allPicks, players, directionOutlook, sharedOdds, currentNflWeek, directionSeason, leagueSimCache, committedSimsByLeague,
     selectedLeagueSimulation, leagueMateTradeIntel, leagueAdjustedFcValues, leagueAdjustedRedraftValues, pickFcValues, directionLanes, user?.user_id]);
+
+  // The selected league's odds for every team, read the way Direction reads them (the newest saved run or shared
+  // weekly history that covers every team, else the live run): the League page's Outlook and fact tiles.
+  const selectedLeagueOdds = useMemo((): SimOdds | null => {
+    const leagueId = selectedLeague?.league_id;
+    if (!leagueId || !rosters.length || readyLeagueId !== leagueId) return null;
+    const ids = rosters.map((r) => Number(r.roster_id));
+    const live = selectedLeagueSimulation && ids.every((id) => selectedLeagueSimulation.rowByRosterId.has(id)) ? oddsFromSimulation(selectedLeagueSimulation) : null;
+    return newestSim(ids, oddsFromSaved(leagueSimCache[leagueId], committedSimsByLeague[leagueId]), sharedOdds?.[leagueId]) ?? live;
+  }, [selectedLeague?.league_id, rosters, readyLeagueId, selectedLeagueSimulation, leagueSimCache, committedSimsByLeague, sharedOdds]);
 
   // The old bucket adjusted by age and playoff odds: what the old Trade Finder read. Kept for the fields the old
   // pipeline still takes from it (ranks, position ranks, playoff odds) until it is replaced.
@@ -3244,7 +3277,7 @@ const onNavigateToLeague = useCallback((leagueId: string) => {
   const league = leaguesRef2.current.find((l) => l.league_id === leagueId);
   if (league) {
     loadRoster(league);
-    setLeagueHubTab("OVERVIEW");
+    setLeagueHubTab("LEAGUE");
     setMainTab("LEAGUES");
   }
 }, [loadRoster, setLeagueHubTab, setMainTab]);
@@ -3617,6 +3650,11 @@ const leagueUpdating = updatingLeagueRosters
     leagueSafeLinks, saveLeagueSafeLink,
     playerPageRequest,
     onPlayerPageTaken,
+    leagueOpen, setLeagueOpen,
+    selectedLeagueOdds,
+    userAvatars,
+    finderOwnerRequest,
+    openFinderForOwner,
   };
   return { providerProps, authSectionProps, mainLayoutProps, hubRouterProps, draftBannerProps };
 }

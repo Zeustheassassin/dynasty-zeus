@@ -38,6 +38,7 @@ import type { LiveDraftOrderView } from "../../hooks/useLiveDraftLeagueOrder";
 import type { DraftPredictionView } from "../../lib/helpers/draftPrediction";
 import type { DraftBoardProspect } from "../../lib/helpers/draftBoard";
 import type { MgmtHubTab } from "../../hooks/useManagementState";
+import type { SimOdds } from "../../lib/helpers/direction/appDirections";
 import type { StandingRow, AnnotatedTransaction } from "../../components/LeagueHub/leagueHubTypes";
 import type { ShareEntry } from "../../components/DataHub/dataHubTypes";
 import type { PlayerStances, Stance } from "../../lib/helpers/generator/stances";
@@ -181,7 +182,7 @@ interface HubRouterProps {
   playerPageRequest: { id: string } | null;
   onPlayerPageTaken: () => void;
   setCalcOpponentRosterId: (id: number | null) => void;
-  setTradeHubSection: (section: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS") => void;
+  setTradeHubSection: (section: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS") => void;
 
   // Gameday Hub
   gamedayWeek: number;
@@ -241,7 +242,7 @@ interface HubRouterProps {
   draftPredictionView: DraftPredictionView;
 
   // Trade Hub
-  tradeHubSection: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS";
+  tradeHubSection: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS";
   calcOpponentRosterId: number | null;
   /** The selected league's Roster Crunch list (players who have to be cut or traded). */
   selectedLeagueDangerIds: readonly string[];
@@ -288,6 +289,13 @@ interface HubRouterProps {
   setCommToolsUsers: (users: Record<string, SleeperUser>) => void;
   loadingCommToolsRosters: boolean;
   setLoadingCommToolsRosters: (loading: boolean) => void;
+  // The one-league page (site revamp R5).
+  leagueOpen: string[] | null;
+  setLeagueOpen: (open: string[] | null) => void;
+  selectedLeagueOdds: SimOdds | null;
+  userAvatars: Record<string, string | null>;
+  finderOwnerRequest: { leagueId: string; rosterId: number; at: number } | null;
+  openFinderForOwner: (leagueId: string, rosterId: number) => void;
 }
 
 // ── Component ────────────────────────────────────────────────────────────────
@@ -346,9 +354,12 @@ export function HubRouter({
   loadingCommToolsRosters, setLoadingCommToolsRosters,
   leagueBylaws, saveLeagueBylaws,
   leagueSafeLinks, saveLeagueSafeLink,
+  leagueOpen, setLeagueOpen, selectedLeagueOdds, userAvatars, finderOwnerRequest, openFinderForOwner,
 }: HubRouterProps) {
   // Stable, so the memoized Draft Hub doesn't re-render on every router render.
   const openScoutingHub = React.useCallback(() => setMainTab("SCOUTING_HUB"), [setMainTab]);
+  // The League page's Format part edits on the Management screen.
+  const openManagement = React.useCallback((tab: MgmtHubTab) => { setMgmtHubTab(tab); setMainTab("MANAGEMENT_HUB"); }, [setMgmtHubTab, setMainTab]);
 
   return (
     <>
@@ -465,6 +476,16 @@ export function HubRouter({
         {mainTab === "LEAGUES" && (
           <ErrorBoundary label="League Hub">
           <LeagueHub
+            leagueOpen={leagueOpen}
+            setLeagueOpen={setLeagueOpen}
+            selectedLeagueOdds={selectedLeagueOdds}
+            userAvatars={userAvatars}
+            allTradeAttempts={allTradeAttempts}
+            commPaymentsData={commPaymentsData}
+            leagueBylaws={leagueBylaws}
+            leagueSafeLinks={leagueSafeLinks}
+            openFinderForOwner={openFinderForOwner}
+            onOpenManagement={openManagement}
             leagueHubTab={leagueHubTab}
             setLeagueHubTab={setLeagueHubTab}
             activeLeagueHubGroup={activeLeagueHubGroup}
@@ -633,6 +654,7 @@ export function HubRouter({
 {mainTab === "TRADE_HUB" && (
   <ErrorBoundary label="Trade Hub">
   <TradeHub
+    finderOwnerRequest={finderOwnerRequest}
     tradeHubSection={tradeHubSection}
     setTradeHubSection={setTradeHubSection}
     leagues={leagues}

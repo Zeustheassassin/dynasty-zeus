@@ -41,6 +41,55 @@ interface RostersTabProps {
   onSetPlayerStance?: (playerId: string, stance: Stance | null) => void;
   /** Players on this league's Roster Crunch list: they have to be cut or traded before next season. */
   dangerIds?: readonly string[];
+  /** Inside the League page (site revamp R5): the league is chosen in the sidebar and the page has its own header,
+   *  Direction, share link, scoring rules and free agents, so only the roster and picks show here. */
+  embedded?: boolean;
+}
+
+/** The league's scoring rules that differ from the standard (the League page's Scoring rules row). */
+export function ScoringRules({ scoring }: { scoring: Record<string, number> | null | undefined }) {
+  const sections = Object.entries(groupRules(getNonStandardRules(scoring ?? {}))).filter(([, items]) => items.length > 0);
+  if (sections.length === 0) return <p className="text-[13px] text-ink-3">Standard scoring: nothing differs.</p>;
+  return (
+    <div className="space-y-3">
+      {sections.map(([section, items]) => (
+        <div key={section}>
+          <div className="mb-1 text-[12px] font-semibold uppercase tracking-[.08em] text-ink-3">{section}</div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+            {items.map((rule) => {
+              const rounded = roundScoringValue(rule.value);
+              return (
+                <div key={rule.key} className="flex items-center justify-between gap-2 py-0.5 text-[13px]">
+                  <span className="truncate text-ink-2">{formatRule(rule.key)}</span>
+                  <span className="whitespace-nowrap font-medium tabular-nums text-ink">{rounded > 0 ? `+${rounded}` : rounded}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The league's free agents in the market's order for its scoring (the League page's Free agents row). */
+export function FreeAgentList({ freeAgents, values, limit = 40 }: { freeAgents: readonly SleeperPlayer[]; values: Record<string, number>; limit?: number }) {
+  const sorted = [...freeAgents].sort((a, b) => (values[b.player_id] ?? 0) - (values[a.player_id] ?? 0)).slice(0, limit);
+  if (sorted.length === 0) return <p className="text-[13px] text-ink-3">None with a market value.</p>;
+  return (
+    <div className="grid gap-x-6 sm:grid-cols-2 xl:grid-cols-3">
+      {sorted.map((p) => (
+        <div key={p.player_id} className="flex min-h-9 items-center justify-between gap-2 border-t border-line text-[13px]">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="w-7 shrink-0 text-[12px] text-ink-3">{p.position}</span>
+            <span className="truncate text-ink">{p.full_name}</span>
+            <ContractChips sleeperId={p.player_id} compact />
+          </span>
+          <span className="whitespace-nowrap tabular-nums text-ink-2">{(values[p.player_id] ?? p.value ?? 0).toLocaleString()}</span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function RostersTab({
@@ -55,6 +104,7 @@ function RostersTab({
   playerStances,
   onSetPlayerStance,
   dangerIds,
+  embedded = false,
 }: RostersTabProps) {
   const players = usePlayers();
   const { selectedLeague, users } = useLeague();
@@ -128,7 +178,7 @@ function RostersTab({
 
   return (
     <>
-      {user && leagues.length > 0 && !selectedLeague && (
+      {!embedded && user && leagues.length > 0 && !selectedLeague && (
         <div className="max-w-4xl mx-auto">
           <h2 className="text-xl font-semibold mb-4 text-slate-300">Your Leagues</h2>
           <input
@@ -154,6 +204,7 @@ function RostersTab({
       )}
       {selectedLeague && roster && (
         <>
+          {!embedded && <>
           <button onClick={() => setSelectedLeague(null)} className="mb-2 text-sm text-slate-400">← Back</button>
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
@@ -236,7 +287,8 @@ function RostersTab({
               </div>
             );
           })()}
-          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+          </>}
+          <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 ${embedded ? "xl:grid-cols-5" : "mt-4 xl:grid-cols-6"}`}>
             {POSITIONS.map((pos) => {
               const list = grouped[pos];
               const totalValue = list.reduce((s, p) => s + adjVal(p), 0);
@@ -325,7 +377,7 @@ function RostersTab({
                 )}
               </div>
             </div>
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
+            {!embedded && <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
               <div className="border-b border-slate-800 pb-2 mb-2">
                 <div className="text-xs text-slate-400">Free Agents: <span className="font-semibold text-emerald-400">{freeAgents.length}</span></div>
               </div>
@@ -345,7 +397,7 @@ function RostersTab({
                   ))
                 )}
               </div>
-            </div>
+            </div>}
           </div>
         </>
       )}

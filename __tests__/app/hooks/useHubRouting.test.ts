@@ -176,3 +176,77 @@ describe("useHubRouting — Back and Forward", () => {
     expect(result.current.mainTab).toBe("TRADE_HUB");
   });
 });
+
+// Stage R5: the League screen is one page per league that opens downward; what is open rides in `open`, and the old
+// one-league tabs and the Trade screen's Owners open the page with that part open.
+describe("useHubRouting — the one-league page", () => {
+  it("opens the League screen on the one-league page, with nothing in `open` (its defaults)", () => {
+    const { result } = renderHook(() => useHubRouting());
+    later();
+    act(() => { result.current.setMainTab("LEAGUES"); });
+    expect(result.current.leagueHubTab).toBe("LEAGUE");
+    expect(result.current.leagueOpen).toBeNull();
+    expect(params().get("tab")).toBe("league");
+    expect(params().get("open")).toBeNull();
+  });
+
+  it("adds a history entry for each part opened, and Back closes it again", () => {
+    const { result } = renderHook(() => useHubRouting());
+    later();
+    act(() => { result.current.setMainTab("LEAGUES"); });
+    const before = window.history.length;
+    act(() => { result.current.setLeagueOpen(["owners"]); });
+    act(() => { result.current.setLeagueOpen(["owners", "owner-4"]); });
+    expect(params().get("open")).toBe("owners.owner-4");
+    expect(window.history.length).toBe(before + 2);
+    act(() => { popTo("page=leagues&tab=league&open=owners"); });
+    expect(result.current.leagueOpen).toEqual(["owners"]);
+    act(() => { popTo("page=leagues&tab=league"); });
+    expect(result.current.leagueOpen).toBeNull();
+  });
+
+  it("writes everything closed as open=none, apart from the defaults", () => {
+    const { result } = renderHook(() => useHubRouting());
+    later();
+    act(() => { result.current.setMainTab("LEAGUES"); });
+    act(() => { result.current.setLeagueOpen([]); });
+    expect(params().get("open")).toBe("none");
+  });
+
+  it("opens an old one-league tab as the page with that part open", () => {
+    const { result } = renderHook(() => useHubRouting());
+    later();
+    act(() => { result.current.setMainTab("LEAGUES"); });
+    act(() => { result.current.setLeagueHubTab("STARTERS"); });
+    expect(result.current.leagueHubTab).toBe("LEAGUE");
+    expect(result.current.leagueOpen).toEqual(["rosters", "starters"]);
+    act(() => { result.current.setLeagueHubTab("SIMULATOR"); });
+    expect(result.current.leagueOpen).toEqual(["outlook", "sim", "rosters", "starters"]);
+    act(() => { result.current.setLeagueHubTab("ROSTER_CRUNCH"); });
+    expect(result.current.leagueHubTab).toBe("ROSTER_CRUNCH");
+    expect(params().get("open")).toBeNull();
+  });
+
+  it("reads an old link to a one-league tab, or to the Trade screen's Owners, as the page within a visit", () => {
+    continuingVisit();
+    setUrl("page=leagues&tab=standings&league=111");
+    let r = renderHook(() => useHubRouting()).result;
+    expect(r.current.mainTab).toBe("LEAGUES");
+    expect(r.current.leagueHubTab).toBe("LEAGUE");
+    expect(r.current.leagueOpen).toEqual(["outlook"]);
+    cleanup();
+    setUrl("page=trade&tab=owners");
+    r = renderHook(() => useHubRouting()).result;
+    expect(r.current.mainTab).toBe("LEAGUES");
+    expect(r.current.leagueOpen).toEqual(["owners"]);
+    expect(params().get("page")).toBe("leagues");
+    expect(params().get("open")).toBe("owners");
+  });
+
+  it("restores what was open on a reload within the visit", () => {
+    continuingVisit();
+    setUrl("page=leagues&tab=league&open=rosters.crunch.bogus");
+    const { result } = renderHook(() => useHubRouting());
+    expect(result.current.leagueOpen).toEqual(["rosters", "crunch"]);
+  });
+});

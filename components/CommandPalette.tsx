@@ -10,7 +10,7 @@ import type { LeagueStepTarget } from "../app/hooks/useLeagueStepper";
 // Local copies of the sub-tab unions — the other hub/tab consumers (HubRouter, DraftHub,
 // useHubRouting) keep their own copy rather than a shared type. TodoView and DataHubTab are
 // the exceptions: useHubRouting exports them.
-type TradeHubSection = "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS";
+type TradeHubSection = "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS";
 type DraftHubSection = "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS";
 
 export interface CommandPaletteProps {
@@ -36,7 +36,6 @@ const TRADE_HUB_LABELS: Record<TradeHubSection, string> = {
   FINDER: "Trade Finder",
   ATTEMPTS: "Attempted Trades",
   TRADE_LOG: "Completed Trades",
-  OWNERS: "Owners",
 };
 const DATA_HUB_LABELS: Record<DataHubTab, string> = {
   MY_SHARES: "My Shares",

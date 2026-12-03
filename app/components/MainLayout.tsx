@@ -31,6 +31,7 @@ import { PhoneBar, PhoneSheet } from "../../components/shell/PhoneChrome";
 import SectionTabs from "../../components/shell/SectionTabs";
 import { BellIcon, BoltIcon, ChevronDownIcon, SearchIcon } from "../../components/shell/icons";
 import RefreshSpot from "../../components/shell/RefreshSpot";
+import { ALL_LEAGUE_TABS, ONE_LEAGUE_TAB } from "../../lib/leaguePage";
 import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 
 interface MainLayoutProps {
@@ -54,7 +55,7 @@ interface MainLayoutProps {
   alertCount: number;
   // Command palette (Cmd+K)
   players: Record<string, SleeperPlayer>;
-  setTradeHubSection: (s: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS") => void;
+  setTradeHubSection: (s: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS") => void;
   setLeagueHubTab: (t: LeagueHubTab) => void;
   setDataHubTab: (t: DataHubTab) => void;
   setDraftHubSection: (s: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "PICK_VALUES" | "HISTORICAL" | "FORMATS") => void;
@@ -69,10 +70,8 @@ interface MainLayoutProps {
   children: React.ReactNode;
 }
 
-/** The League Hub tabs that show every league at once ("All leagues" is lit on them). */
-const ALL_LEAGUE_TABS: readonly LeagueHubTab[] = ["OVERVIEW", "ROSTER_OVERVIEW", "ROSTER_CRUNCH"];
-/** Where a league opens from an all-leagues view or from Home. */
-const ONE_LEAGUE_TAB: LeagueHubTab = "STANDINGS";
+// The League screen's views that show every league at once ("All leagues" is lit on them), and the one-league
+// page a league opens on from an all-leagues view or from Home (lib/leaguePage.ts, site revamp R5).
 
 /** Typing into a field — the [ / ] shortcuts stay out of the way. */
 function isTypingTarget(target: EventTarget | null): boolean {

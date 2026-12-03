@@ -278,7 +278,9 @@ describe("To-Do hub (Stage 1, 10/14)", () => {
     });
     act(() => result.current.hubRouterProps.onOpenTodoLeague("555", "ROSTERS"));
     expect(result.current.hubRouterProps.mainTab).toBe("LEAGUES");
-    expect(result.current.hubRouterProps.leagueHubTab).toBe("ROSTERS");
+    // The League page with its Rosters open (site revamp R5: the old Rosters & Rules tab is a part of the page).
+    expect(result.current.hubRouterProps.leagueHubTab).toBe("LEAGUE");
+    expect(result.current.hubRouterProps.leagueOpen).toEqual(["rosters"]);
     await waitFor(() => expect(result.current.hubRouterProps.selectedLeague?.league_id).toBe("555"));
     expect(result.current.hubRouterProps.leagueStepSession).toMatchObject({
       userId: ME, stops: [{ leagueId: "555", appTab: "ROSTERS" }], cursor: 0,

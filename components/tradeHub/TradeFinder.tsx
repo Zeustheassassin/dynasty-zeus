@@ -58,7 +58,7 @@ import WaitingOffers from "./WaitingOffers";
 import type { AskedTaps } from "./AskedTap";
 import { enginePickLabel, type PlayerWithValue } from "./shared";
 
-type TradeHubSection = "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS";
+type TradeHubSection = "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS";
 const NO_PLAYERS: readonly string[] = [];
 
 interface TradeFinderProps {

@@ -48,10 +48,10 @@ describe("the address bar", () => {
   it("writes lower-case slugs and reads them back", () => {
     const search = buildRouteSearch("DATA_HUB", "MODEL_MARKET", "123");
     expect(search).toBe("?page=players&tab=model-market&league=123");
-    expect(parseRoute(search)).toEqual({ hub: "DATA_HUB", tab: "model-market", league: "123", old: false });
+    expect(parseRoute(search)).toEqual({ hub: "DATA_HUB", tab: "model-market", league: "123", open: null, old: false });
   });
   it("reads the old ?hub= form", () => {
-    expect(parseRoute("?hub=TRADE_HUB&tab=FINDER")).toEqual({ hub: "TRADE_HUB", tab: "FINDER", league: null, old: true });
+    expect(parseRoute("?hub=TRADE_HUB&tab=FINDER")).toEqual({ hub: "TRADE_HUB", tab: "FINDER", league: null, open: null, old: true });
   });
   it("drops what it doesn't know", () => {
     expect(parseRoute("?page=nowhere&league=abc").hub).toBeNull();

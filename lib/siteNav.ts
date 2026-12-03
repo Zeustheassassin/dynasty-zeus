@@ -133,6 +133,8 @@ export interface ParsedRoute {
   hub: MainTab | null;
   tab: string | null;
   league: string | null;
+  /** What is open on the one-league page (R5, lib/leaguePage.ts), as written: `outlook.owners.owner-5`. */
+  open: string | null;
   /** The address was in the pre-R1 form (`?hub=`). */
   old: boolean;
 }
@@ -155,16 +157,18 @@ export function parseRoute(search: string): ParsedRoute {
     hub,
     tab: params.get("tab"),
     league: league && /^\d+$/.test(league) ? league : null,
+    open: params.get("open"),
     old: !page && !!oldHub,
   };
 }
 
 /** The address for a route; other query parameters on the page are dropped. */
-export function buildRouteSearch(hub: MainTab, tab: string | null, league: string | null): string {
+export function buildRouteSearch(hub: MainTab, tab: string | null, league: string | null, open: string | null = null): string {
   const params = new URLSearchParams();
   params.set("page", pageSlug(hub));
   if (tab) params.set("tab", tabSlug(tab));
   if (league) params.set("league", league);
+  if (open) params.set("open", open);
   return `?${params.toString()}`;
 }
 

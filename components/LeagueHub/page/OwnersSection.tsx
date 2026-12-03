@@ -1,0 +1,361 @@
+"use client";
+// Owners on the one-league page (site revamp R5; the Trade screen's Owners tab moved here). One row per other owner:
+// direction, record, grade, dues (in a league the user runs) and what they want. A row opens downward to why the
+// grade is what it is, what they want (asks the user notes by hand, and the players they are least and most likely
+// to move), the offers between them and the user with a way into the Finder on them, and their roster.
+//
+// The grade is the owner book's (lib/helpers/owners/ownerBook.ts, stage 22 of the Finder rework): trades a year,
+// one grade across every league the user shares with the owner (G-6), with this league's beside it. Lineups, waiver
+// moves and answers to offers join it with Grades v2 (R7).
+import { useMemo, useState, type ReactNode } from "react";
+import GradeBadge from "../../ui/GradeBadge";
+import { Avatar } from "../../ui/Media";
+import Note from "../../ui/Note";
+import { Chip, Chevron, Label, Quiet, SubRow } from "./Bars";
+import { OWNER_MODEL } from "../../../lib/helpers/owners/ownerModel";
+import type { OwnerAsk, OwnerAskKind, OwnerBook, TeamOwnerRead } from "../../../lib/helpers/owners/ownerBook";
+import type { TeamDirection } from "../../../lib/helpers/direction/teamDirection";
+import type { SleeperPlayer } from "../../../lib/types";
+
+const DAY = 86_400_000;
+const POSITIONS = ["QB", "RB", "WR", "TE"];
+/** A quiet owner's whole top reads as hard to pry; past this many it says so instead of listing them. */
+const ALMOST_ALL = 12;
+
+const oneDec = (x: number) => x.toFixed(1);
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const pct = (x: number) => `${x < 0.095 ? (x * 100).toFixed(1) : Math.round(x * 100)}%`;
+const daysLeft = (until: number, now: number) => Math.max(0, Math.ceil((until - now) / DAY));
+
+function nameOf(players: Record<string, SleeperPlayer>, id: string): string {
+  const p = players[id];
+  return p ? (p.full_name || `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim() || id) : id;
+}
+
+export function askText(a: Pick<OwnerAsk, "kind" | "ref" | "position">, players: Record<string, SleeperPlayer>): string {
+  const who = a.kind === "position" ? a.ref : players[a.ref] ? nameOf(players, a.ref) : a.ref;
+  if (a.kind === "move") return `Will move ${who}`;
+  if (a.kind === "position") return `Wants a ${who}`;
+  return `Asked about ${who}${a.position ? ` (${a.position})` : ""}`;
+}
+
+/** The dues mark for one owner in a league the user runs. */
+export interface DuesMark {
+  owes: boolean;
+  /** "Owes 2026" / "Paid through 2028" / "Paid 2026". */
+  text: string;
+}
+
+export interface OwnerLine {
+  team: TeamOwnerRead;
+  avatar: string | null;
+  record: string;
+  direction: TeamDirection | null;
+  dues: DuesMark | null;
+  /** Their roster ids (players) for the ask form. */
+  players: readonly string[];
+}
+
+export function ownersSummary(lines: readonly OwnerLine[], runs: boolean): string {
+  const parts = [plural(lines.length, "owner")];
+  const owe = lines.filter((l) => l.dues?.owes).length;
+  if (runs) parts.push(owe ? `${owe} owe${owe === 1 ? "s" : ""} dues` : "nobody owes dues");
+  const asking = lines.filter((l) => l.team.asks.length > 0).length;
+  if (asking) parts.push(`${asking} with asks noted`);
+  return parts.join(" · ");
+}
+
+interface AsksApi {
+  add: (rosterId: number, kind: OwnerAskKind, ref: string) => void;
+  remove: (rosterId: number, kind: OwnerAskKind, ref: string) => void;
+}
+
+function AddAsk({ rosterId, myPlayers, theirPlayers, players, values, onAdd }: {
+  rosterId: number;
+  myPlayers: readonly string[];
+  theirPlayers: readonly string[];
+  players: Record<string, SleeperPlayer>;
+  values: Record<string, number>;
+  onAdd: (kind: OwnerAskKind, ref: string) => void;
+}) {
+  const [kind, setKind] = useState<OwnerAskKind>("asked");
+  const [ref, setRef] = useState("");
+  const options = useMemo(() => {
+    if (kind === "position") return POSITIONS.map((p) => ({ id: p, label: p }));
+    const pool = kind === "asked" ? myPlayers : theirPlayers;
+    return pool.filter((id) => POSITIONS.includes(players[id]?.position ?? ""))
+      .sort((a, b) => Number(values[b] ?? 0) - Number(values[a] ?? 0))
+      .map((id) => ({ id, label: `${nameOf(players, id)} (${players[id]?.position ?? ""})` }));
+  }, [kind, myPlayers, theirPlayers, players, values]);
+  const field = "h-11 rounded-[9px] border border-line-strong bg-card px-2.5 text-[13px] text-ink sm:h-[34px]";
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+      <label className="sr-only" htmlFor={`ask-kind-${rosterId}`}>Kind of ask</label>
+      <select id={`ask-kind-${rosterId}`} value={kind} onChange={(e) => { setKind(e.target.value as OwnerAskKind); setRef(""); }} className={field}>
+        <option value="asked">They asked about one of mine</option>
+        <option value="move">They&apos;ll move one of theirs</option>
+        <option value="position">They want a position</option>
+      </select>
+      <label className="sr-only" htmlFor={`ask-ref-${rosterId}`}>Which</label>
+      <select id={`ask-ref-${rosterId}`} value={ref} onChange={(e) => setRef(e.target.value)} className={`${field} max-w-[16rem]`}>
+        <option value="">Choose…</option>
+        {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+      </select>
+      <button
+        type="button"
+        disabled={!ref}
+        onClick={() => { onAdd(kind, ref); setRef(""); }}
+        className="h-11 rounded-[9px] border border-dashed border-gold/70 px-3.5 text-[13px] font-semibold text-gold disabled:opacity-40 sm:h-[34px]"
+      >
+        + Add the ask
+      </button>
+      <span className="text-[12px] text-ink-3">
+        Kept {kind === "move" ? OWNER_MODEL.asks.moveDays : OWNER_MODEL.asks.positionDays} days, or until it&apos;s settled.
+      </span>
+    </div>
+  );
+}
+
+function Card({ title, children, wide = false }: { title: ReactNode; children: ReactNode; wide?: boolean }) {
+  return (
+    <div className={`flex min-w-0 flex-col rounded-[14px] border border-line bg-card p-4 ${wide ? "lg:col-span-3" : ""}`}>
+      <Label>{title}</Label>
+      <div className="mt-2 text-[13px] text-ink-2">{children}</div>
+    </div>
+  );
+}
+
+function Part({ label, detail, right }: { label: string; detail: ReactNode; right?: ReactNode }) {
+  return (
+    <div className="flex items-center gap-3 border-t border-line py-2.5 first:border-t-0">
+      <span className="min-w-0 flex-1">
+        <span className="block font-semibold text-ink">{label}</span>
+        <span className="block text-[12px] text-ink-3">{detail}</span>
+      </span>
+      {right}
+    </div>
+  );
+}
+
+function OwnerPanel({
+  line, book, players, values, myPlayers, asks, onFindOffers, rosterOpen, onToggleRoster, roster, now,
+}: {
+  line: OwnerLine;
+  book: OwnerBook;
+  players: Record<string, SleeperPlayer>;
+  values: Record<string, number>;
+  myPlayers: readonly string[];
+  asks: AsksApi;
+  onFindOffers: () => void;
+  rosterOpen: boolean;
+  onToggleRoster: () => void;
+  roster: ReactNode;
+  now: number;
+}) {
+  const { team } = line;
+  const owner = team.ownerId ? book.owner(team.ownerId) : null;
+  const shared = owner?.teams.length ?? 1;
+  const w = team.withUser;
+  const all = owner?.withUser;
+  const likely = [...team.players.values()].filter((m) => !m.hard).sort((a, b) => b.value - a.value).slice(0, 20)
+    .sort((a, b) => b.chance - a.chance).slice(0, 5);
+  const hard = team.hardToPry.slice(0, 6);
+
+  return (
+    <div className="border-t border-line bg-ground px-3 py-4 sm:px-5">
+      <div className="grid gap-3 lg:grid-cols-3">
+        <Card title={<>Why {owner?.grade ?? team.grade ?? "no grade yet"}</>}>
+          <p className="text-[12px] text-ink-3">
+            {shared > 1 ? `One grade across the ${shared} leagues you share.` : "Graded on this league, the one you share."}
+            {" "}Trades count: {owner?.tradesYear != null ? `${oneDec(owner.tradesYear)} a year` : "too early in the season to say"}.
+          </p>
+          <div className="mt-2">
+            <Part
+              label="Trades here"
+              detail={team.tradesYear != null ? `${oneDec(team.tradesYear)} a year at this season's pace · ${plural(team.habits.trades, "trade")} this season` : "Too early in the season to say"}
+              right={<GradeBadge grade={team.grade} small title="This league alone" />}
+            />
+            <Part
+              label="Appetite"
+              detail={`${oneDec(team.appetite)}× a typical owner in their leagues · ~${oneDec(team.expected60)} trades expected in 60 days`}
+            />
+            <Part
+              label="Lately"
+              detail={team.lately.trades ? `${team.lately.label}: ${plural(team.lately.picksIn, "pick")} in, ${team.lately.picksOut} out over ${plural(team.lately.trades, "trade")} in 120 days` : team.lately.label}
+            />
+            <Part
+              label="Trades with you"
+              detail={team.deals.anywhere
+                ? `${team.deals.here} here${team.deals.anywhere !== team.deals.here ? `, ${team.deals.anywhere} across your leagues together` : ""} · they proposed ${team.deals.proposedByHim} of ${team.deals.anywhere}`
+                : "None on record"}
+            />
+            {line.dues && (
+              <Part label="Dues" detail={<span className={line.dues.owes ? "text-bad" : undefined}>{line.dues.text}</span>} />
+            )}
+          </div>
+        </Card>
+
+        <Card title="What they want">
+          {team.asks.length > 0 ? (
+            <ul className="flex flex-wrap gap-1.5">
+              {team.asks.map((a) => (
+                <li key={`${a.kind}|${a.ref}`}>
+                  <Chip>
+                    {askText(a, players)}
+                    <span className="text-ink-3">· {a.source === "offer" ? "their offer" : "your note"} · {daysLeft(a.until, now)}d</span>
+                    {a.source === "note" && (
+                      <button type="button" onClick={() => asks.remove(team.rosterId, a.kind, a.ref)} className="-mr-1 grid size-6 place-items-center text-ink-3 hover:text-white" aria-label={`Remove: ${askText(a, players)}`}>×</button>
+                    )}
+                  </Chip>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="text-ink-3">Nothing noted.</p>}
+          <AddAsk rosterId={team.rosterId} myPlayers={myPlayers} theirPlayers={line.players} players={players} values={values} onAdd={(kind, ref) => asks.add(team.rosterId, kind, ref)} />
+          <div className="mt-4">
+            <Label>Hard to pry</Label>
+            <p className="mt-1">
+              {team.hardToPry.length >= ALMOST_ALL
+                ? `Almost their whole top ${OWNER_MODEL.hard.top} (they rarely trade)`
+                : hard.length
+                  ? `${hard.map((m) => nameOf(players, m.id)).join(", ")}${team.hardToPry.length > hard.length ? ` +${team.hardToPry.length - hard.length}` : ""}`
+                  : <span className="text-ink-3">{team.players.size ? "Nobody stands out" : "No read yet"}</span>}
+            </p>
+          </div>
+          {likely.length > 0 && (
+            <div className="mt-3">
+              <Label>Most likely to move (60 days)</Label>
+              <p className="mt-1">{likely.map((m) => `${nameOf(players, m.id)} ${pct(m.chance)}${m.askedToMove ? " (offered)" : ""}`).join(", ")}</p>
+            </div>
+          )}
+        </Card>
+
+        <Card title="Offers for them">
+          <p>
+            {w.sent || w.received
+              ? <>You sent {w.sent} here ({w.accepted} yes, {w.countered} countered, {w.declined} no, {w.silent} no reply{w.pending ? `, ${w.pending} open` : ""}); they sent {w.received} (you took {w.receivedAccepted}).</>
+              : "No offers logged with them here."}
+          </p>
+          {all && shared > 1 && (all.sent !== w.sent || all.received !== w.received) && (
+            <p className="mt-1 text-ink-3">Across your {shared} leagues together: you sent {all.sent} ({all.accepted} yes), they sent {all.received}.</p>
+          )}
+          {team.minesHeHolds.length > 0 && (
+            <p className="mt-2 text-ink-3">Yours they hold elsewhere: {team.minesHeHolds.slice(0, 5).map((g) => `${nameOf(players, g.id)} (${g.held} of ${g.of})`).join(", ")}</p>
+          )}
+          <button
+            type="button"
+            onClick={onFindOffers}
+            className="mt-4 inline-flex h-11 w-full items-center justify-center rounded-[9px] bg-gold px-3.5 text-[13px] font-semibold text-ground hover:brightness-110 sm:h-[34px] sm:w-auto"
+          >
+            Find offers for them
+          </button>
+          <p className="mt-2 text-[12px] text-ink-3">Opens the Trade Finder on this owner.</p>
+        </Card>
+      </div>
+      <div className="mt-3 overflow-hidden rounded-[14px] border border-line bg-card">
+        <SubRow id={`owner-${team.rosterId}-roster`} title="Roster" summary={`${plural(line.players.length, "player")}`} open={rosterOpen} onToggle={onToggleRoster}>
+          {roster}
+        </SubRow>
+      </div>
+    </div>
+  );
+}
+
+export default function OwnersSection({
+  lines, book, runs, players, values, myPlayers, asks, open, onToggle, onFindOffers, renderRoster, ready, error,
+}: {
+  lines: readonly OwnerLine[];
+  book: OwnerBook | null;
+  /** The user runs this league: the Dues column shows. */
+  runs: boolean;
+  players: Record<string, SleeperPlayer>;
+  values: Record<string, number>;
+  myPlayers: readonly string[];
+  asks: AsksApi;
+  open: ReadonlySet<string>;
+  onToggle: (token: string) => void;
+  onFindOffers: (rosterId: number) => void;
+  renderRoster: (rosterId: number) => ReactNode;
+  ready: boolean;
+  error: string | null;
+}) {
+  const [now] = useState(() => Date.now());
+  if (error) return <Quiet>{error}</Quiet>;
+  if (!ready || !book) return <Quiet>Reading the league&apos;s trades…</Quiet>;
+  if (!lines.length) return <Quiet>The owners load with the league&apos;s rosters.</Quiet>;
+  const cols = runs
+    ? "lg:grid-cols-[minmax(200px,1.6fr)_minmax(120px,1fr)_80px_110px_minmax(110px,.9fr)_minmax(140px,1.2fr)_20px]"
+    : "lg:grid-cols-[minmax(200px,1.6fr)_minmax(120px,1fr)_80px_110px_minmax(140px,1.4fr)_20px]";
+  return (
+    <div>
+      <div className={`hidden min-h-[38px] items-center gap-4 px-5 text-[12px] font-semibold uppercase tracking-[.08em] text-ink-3 lg:grid ${cols}`}>
+        <span>Owner</span>
+        <span>Direction</span>
+        <span>Record</span>
+        <span className="flex items-center gap-1">Grade<Note label="What the grade is" heading="Owner grade">Trades a year at this season&apos;s pace, as one grade across every league you share with the owner (this league&apos;s alone is inside the row). A is hard to reach, F is hard to sink to.</Note></span>
+        {runs && <span>Dues</span>}
+        <span>Wants</span>
+        <span />
+      </div>
+      {lines.map((line) => {
+        const { team } = line;
+        const token = `owner-${team.rosterId}`;
+        const isOpen = open.has(token);
+        const owner = team.ownerId ? book.owner(team.ownerId) : null;
+        const shared = owner?.teams.length ?? 1;
+        const grade = owner?.grade ?? team.grade;
+        const wants = team.asks.length ? team.asks.map((a) => askText(a, players)).join(" · ") : "";
+        return (
+          <div key={team.rosterId} className="border-t border-line">
+            <button
+              type="button"
+              onClick={() => onToggle(token)}
+              aria-expanded={isOpen}
+              className={`grid w-full grid-cols-[1fr_auto_auto] items-center gap-3 px-4 py-2 text-left lg:gap-4 lg:px-5 ${cols} ${isOpen ? "bg-raised" : "hover:bg-raised"}`}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <Avatar avatar={line.avatar} name={team.name} size={36} round />
+                <span className="min-w-0">
+                  <span className="block truncate font-semibold text-ink">{team.name}</span>
+                  <span className="block truncate text-[12px] text-ink-3">
+                    <span className="lg:hidden">{line.direction ? `${line.direction.label} · ` : ""}{line.record}</span>
+                    <span className="hidden lg:inline">{shared > 1 ? `${shared} leagues with you` : "This league only"}</span>
+                  </span>
+                </span>
+              </span>
+              <span className="hidden lg:block">{line.direction ? <Chip>{line.direction.label}{line.direction.chasing ? " · chasing" : ""}</Chip> : <span className="text-ink-3">–</span>}</span>
+              <span className="hidden tabular-nums text-ink-2 lg:block">{line.record}</span>
+              <span className="flex items-center gap-1.5">
+                {line.dues?.owes && <span className="text-[12px] font-semibold text-bad lg:hidden">Owes</span>}
+                <GradeBadge grade={grade} title={shared > 1 ? `Across the ${shared} leagues you share` : "This league"} />
+              </span>
+              {runs && <span className={`hidden truncate text-[13px] lg:block ${line.dues?.owes ? "font-semibold text-bad" : "text-ink-3"}`}>{line.dues?.text ?? "–"}</span>}
+              <span className="hidden truncate text-[13px] text-ink-2 lg:block">{wants || <span className="text-ink-3">–</span>}</span>
+              <Chevron open={isOpen} />
+            </button>
+            {isOpen && (
+              <OwnerPanel
+                line={line}
+                book={book}
+                players={players}
+                values={values}
+                myPlayers={myPlayers}
+                asks={asks}
+                onFindOffers={() => onFindOffers(team.rosterId)}
+                rosterOpen={open.has(`${token}-roster`)}
+                onToggleRoster={() => onToggle(`${token}-roster`)}
+                roster={open.has(`${token}-roster`) ? renderRoster(team.rosterId) : null}
+                now={now}
+              />
+            )}
+          </div>
+        );
+      })}
+      <p className="border-t border-line px-4 py-3 text-[12px] leading-relaxed text-ink-3 sm:px-5">
+        Read from the league&apos;s completed trades{book.dataFrom ? ` since ${new Date(book.dataFrom).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}, your offer log and your notes.
+        {" "}Appetite and hard to pry don&apos;t tell a yes from a no on your offers; the Calculator&apos;s chance of a yes does.
+        {" "}A player an owner offered you moved {OWNER_MODEL.asks.moveLift}× as often as expected; an owner who asked for a position traded for one within 45 days 53% of the time.
+      </p>
+    </div>
+  );
+}

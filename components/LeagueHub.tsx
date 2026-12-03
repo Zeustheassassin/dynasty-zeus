@@ -18,6 +18,9 @@ import type {
   TeamGameState,
   LeagueLineupStatus,
   SimRunProgress,
+  TradeAttempt,
+  CommPaymentsData,
+  LeagueSafeLinks,
 } from "../lib/types";
 import type { PlayerStances, Stance } from "../lib/helpers/generator/stances";
 import type { LineupAvailability } from "../lib/helpers/lineupAvailability";
@@ -25,17 +28,13 @@ import type { LineupProjections } from "../app/hooks/useLineupProjections";
 import type { LeagueStepSession } from "../lib/helpers/actionQueue";
 import type { SimRunWait } from "../lib/helpers/simRunReadiness";
 import { LEAGUE_HUB_GROUPS } from "../lib/leagueHubGroups";
-import { useLeagueTabState } from "./LeagueHub/hooks/useLeagueTabState";
-import StandingsTab from "./league/StandingsTab";
 import OverviewTab from "./LeagueHub/OverviewTab";
-import SimulatorTab from "./LeagueHub/SimulatorTab";
-import RostersTab from "./LeagueHub/RostersTab";
 import RosterOverviewTab from "./LeagueHub/RosterOverviewTab";
 import RosterCrunchTab from "./LeagueHub/RosterCrunchTab";
-import OppRostersTab from "./LeagueHub/OppRostersTab";
-import StartersTab from "./LeagueHub/StartersTab";
-import ActivityTab from "./LeagueHub/ActivityTab";
+import LeaguePage from "./LeagueHub/LeaguePage";
 import LeagueStepperBar from "./LeagueHub/LeagueStepperBar";
+import type { SimOdds } from "../lib/helpers/direction/appDirections";
+import type { MgmtHubTab } from "../hooks/useManagementState";
 import ErrorBanner from "./ErrorBanner";
 import type { StandingRow, AnnotatedTransaction } from "./LeagueHub/leagueHubTypes";
 
@@ -116,6 +115,18 @@ interface LeagueHubProps {
   onStepLeague: (dir: 1 | -1) => void;
   onEndStepping: () => void;
   onBackToTodo: () => void;
+
+  // The one-league page (site revamp R5): what is open on it, and what its Owners and Format parts read.
+  leagueOpen: string[] | null;
+  setLeagueOpen: (open: string[] | null) => void;
+  selectedLeagueOdds: SimOdds | null;
+  userAvatars: Record<string, string | null>;
+  allTradeAttempts: TradeAttempt[];
+  commPaymentsData: CommPaymentsData;
+  leagueBylaws: Record<string, string>;
+  leagueSafeLinks: LeagueSafeLinks;
+  openFinderForOwner: (leagueId: string, rosterId: number) => void;
+  onOpenManagement?: (tab: MgmtHubTab) => void;
 }
 
 // ── Component ──────────────────────────────────────────────────────────────
@@ -140,11 +151,10 @@ function LeagueHub({
   openPlayer,
   playerStances, onSetPlayerStance, dangerIds,
   selectedLeagueId, stepSession, onStepLeague, onEndStepping, onBackToTodo,
+  leagueOpen, setLeagueOpen, selectedLeagueOdds, userAvatars, allTradeAttempts, commPaymentsData, leagueBylaws,
+  leagueSafeLinks, openFinderForOwner, onOpenManagement,
 }: LeagueHubProps) {
-  const {
-    leagueSearch, setLeagueSearch,
-    oppRosterOwnerId, setOppRosterOwnerId,
-  } = useLeagueTabState();
+  const onePage = leagueHubTab === "LEAGUE";
 
   return (
     <div className="w-full px-4 py-6 sm:px-6 lg:px-8">
@@ -164,28 +174,57 @@ function LeagueHub({
             <ErrorBanner message={leagueOverviewError} onRetry={loadLeagueOverview} />
           </div>
         )}
-        {/* Sub-tabs: the one tab style (site revamp R2); a group with more than one screen
-            shows them in a second, smaller row. */}
-        <div className="mb-6">
-          <Tabs
-            label="League groups"
-            active={activeLeagueHubGroup.id}
-            onSelect={(id) => {
-              const group = LEAGUE_HUB_GROUPS.find((g) => g.id === id);
-              if (group) setLeagueHubTab(group.tabs[0].id);
-            }}
-            tabs={LEAGUE_HUB_GROUPS.map((group) => ({ id: group.id, label: group.label }))}
-          />
-          {activeLeagueHubGroup.tabs.length > 1 && (
+        {/* The one-league page has no tab row: it opens downward. The views of every league ("All leagues" in
+            the sidebar) keep one, in the one tab style (site revamp R2). */}
+        {!onePage && (
+          <div className="mb-6">
             <Tabs
-              small
-              label={activeLeagueHubGroup.label}
+              label="Every league"
               active={leagueHubTab}
               onSelect={setLeagueHubTab}
-              tabs={activeLeagueHubGroup.tabs}
+              tabs={(LEAGUE_HUB_GROUPS.find((g) => g.id === "ALL") ?? activeLeagueHubGroup).tabs}
             />
-          )}
-        </div>
+          </div>
+        )}
+
+        {onePage && (
+          <LeaguePage
+            leagues={leagues}
+            user={user}
+            standings={standings}
+            picks={picks}
+            allPicks={allPicks}
+            freeAgents={freeAgents}
+            nflState={nflState}
+            scheduleByTeam={scheduleByTeam}
+            lineupAvailability={lineupAvailability}
+            lineupProjections={lineupProjections}
+            lineupProjectionData={lineupProjectionData}
+            leagueLineupStatus={leagueLineupStatus}
+            loadingLeagueWeeklyMatchups={loadingLeagueWeeklyMatchups}
+            onSaveSim={onSaveSim}
+            activityTransactions={activityTransactions}
+            loadingActivity={loadingActivity}
+            leagueOverviewData={leagueOverviewData}
+            selectedLeagueMateProfilesView={selectedLeagueMateProfilesView}
+            allTradeAttempts={allTradeAttempts}
+            leagueMgmtData={leagueMgmtData}
+            commPaymentsData={commPaymentsData}
+            leagueBylaws={leagueBylaws}
+            leagueSafeLinks={leagueSafeLinks}
+            selectedLeagueOdds={selectedLeagueOdds}
+            userAvatars={userAvatars}
+            playerStances={playerStances}
+            onSetPlayerStance={onSetPlayerStance}
+            dangerIds={dangerIds}
+            loadRoster={loadRoster}
+            setSelectedLeague={setSelectedLeague}
+            leagueOpen={leagueOpen}
+            setLeagueOpen={setLeagueOpen}
+            openFinderForOwner={openFinderForOwner}
+            onOpenManagement={onOpenManagement}
+          />
+        )}
 
         {leagueHubTab === "OVERVIEW" && (
           <OverviewTab
@@ -207,31 +246,6 @@ function LeagueHub({
             loadLeagueOverview={loadLeagueOverview}
             loadRedraftValues={loadRedraftValues}
             handleRunAllSims={handleRunAllSims}
-          />
-        )}
-
-        {leagueHubTab === "SIMULATOR" && (
-          <SimulatorTab
-            user={user}
-            loadingLeagueWeeklyMatchups={loadingLeagueWeeklyMatchups}
-            onSaveSim={onSaveSim}
-            lineupProjections={lineupProjections}
-          />
-        )}
-
-        {leagueHubTab === "ROSTERS" && (
-          <RostersTab
-            leagues={leagues}
-            user={user}
-            picks={picks}
-            leagueSearch={leagueSearch}
-            setLeagueSearch={setLeagueSearch}
-            freeAgents={freeAgents}
-            setSelectedLeague={setSelectedLeague}
-            loadRoster={loadRoster}
-            playerStances={playerStances}
-            onSetPlayerStance={onSetPlayerStance}
-            dangerIds={dangerIds}
           />
         )}
 
@@ -269,41 +283,6 @@ function LeagueHub({
           />
         )}
 
-        {leagueHubTab === "OPP_ROSTERS" && (
-          <OppRostersTab
-            user={user}
-            allPicks={allPicks}
-            oppRosterOwnerId={oppRosterOwnerId}
-            setOppRosterOwnerId={setOppRosterOwnerId}
-            playerStances={playerStances}
-            onSetPlayerStance={onSetPlayerStance}
-          />
-        )}
-
-        {leagueHubTab === "STANDINGS" && (
-          <StandingsTab
-            standings={standings}
-            selectedLeagueMateProfilesView={selectedLeagueMateProfilesView}
-          />
-        )}
-
-        {leagueHubTab === "STARTERS" && (
-          <StartersTab
-            projectionData={lineupProjectionData}
-            nflState={nflState}
-            scheduleByTeam={scheduleByTeam}
-            availability={lineupAvailability}
-            lineupProjections={lineupProjections}
-          />
-        )}
-
-        {leagueHubTab === "ACTIVITY" && (
-          <ActivityTab
-            activityTransactions={activityTransactions}
-            loadingActivity={loadingActivity}
-            openPlayer={openPlayer}
-          />
-        )}
       </>
     </div>
   );

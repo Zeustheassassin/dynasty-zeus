@@ -21,7 +21,6 @@ import TradeAttempts, { type OpenAttemptAs } from "./tradeHub/TradeAttempts";
 import type { AskedTaps } from "./tradeHub/AskedTap";
 import { useAuth } from "../lib/AuthContext";
 import { useOwnerAsks } from "../hooks/useOwnerBook";
-import { OwnersTab } from "./tradeHub/OwnersTab";
 import { useAcceptance } from "../hooks/useAcceptance";
 import { useAllLeagueBoards, type PlayerSearch } from "../hooks/useAllLeagueBoards";
 import { offerAttempt, type AllLeagueOffer } from "../lib/helpers/generator/allLeagues";
@@ -32,14 +31,13 @@ import { pickIsUsed } from "../lib/helpers/draftNight/draftNight";
 
 // Stable empty defaults (spy views and tests don't pass the Owners tab's inputs).
 const NO_OVERVIEW: Record<string, LeagueOverviewEntry> = {};
-const NO_ATTEMPTS: TradeAttempt[] = [];
 const NO_SIMS: CommittedSimsByLeague = {};
 const NO_SIM_CACHE: Record<string, Record<number, CachedSimRow>> = {};
 
 // ── Props ──────────────────────────────────────────────────────────────────
 interface TradeHubProps {
-  tradeHubSection: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS";
-  setTradeHubSection: (section: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS" | "OWNERS") => void;
+  tradeHubSection: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS";
+  setTradeHubSection: (section: "CALCULATOR" | "FINDER" | "TRADE_LOG" | "ATTEMPTS") => void;
   leagues: SleeperLeague[];
   user: SleeperUser | null;
   allPicks: AugmentedPick[];
@@ -83,6 +81,8 @@ interface TradeHubProps {
   leagueSimCache?: Record<string, Record<number, CachedSimRow>>;
   /** Make another league the selected one without leaving the Trade Hub. */
   onSwitchLeague?: (leagueId: string) => void;
+  /** "Find offers for them" on the League page's owner panel (site revamp R5): the Finder opens on that owner. */
+  finderOwnerRequest?: { leagueId: string; rosterId: number; at: number } | null;
 }
 
 function TradeHub({
@@ -102,6 +102,7 @@ function TradeHub({
   fcTrendData,
   leagueOverviewData, allTradeAttempts, leagueMgmtData,
   leagues, committedSimsByLeague, leagueSimCache, onSwitchLeague,
+  finderOwnerRequest = null,
 }: TradeHubProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
@@ -164,8 +165,8 @@ function TradeHub({
   // The league's dues as the Management Hub has them (null: no row, the rule is assumed; undefined: not handed in).
   const mgmt = leagueMgmtData && leagueId ? leagueMgmtData[leagueId] ?? null : undefined;
 
-  // "He asked about him": the Owners tab's hand-noted asks, held here so a tap on a Finder card or in the Calculator
-  // shows on the Owners tab at once.
+  // "He asked about him": the hand-noted owner asks (the League page's Owners shows them too, since the site
+  // revamp's R5), held here so a tap on a Finder card or in the Calculator counts at once.
   const { supabaseUser } = useAuth();
   const ownerAsks = useOwnerAsks(supabaseUser?.id ?? null);
   const { notes: askNotes, addAsk, removeAsk } = ownerAsks;
@@ -206,6 +207,15 @@ function TradeHub({
   // The Finder in this league, or every league's board in one list (stage 28). The all-leagues run lives here so a
   // build under way carries on while the user looks at another Trade Hub tab; it starts when the view first opens.
   const [finderScope, setFinderScope] = useState<"LEAGUE" | "ALL">("LEAGUE");
+  // An owner chosen on the League page: the Finder in that league, on that owner, once per request.
+  const [takenOwnerRequest, setTakenOwnerRequest] = useState<number | null>(null);
+  if (finderOwnerRequest && finderOwnerRequest.at !== takenOwnerRequest && finderOwnerRequest.leagueId === String(selectedLeague?.league_id ?? "")) {
+    setTakenOwnerRequest(finderOwnerRequest.at);
+    setFinderScope("LEAGUE");
+    setFinderPinnedPlayerId(null);
+    setFinderTargetPlayerId(null);
+    setFinderTargetOppRosterId(finderOwnerRequest.rosterId);
+  }
   const [allOpened, setAllOpened] = useState(false);
   const [allSearch, setAllSearch] = useState<PlayerSearch | null>(null);
   const allLeagues = useAllLeagueBoards({
@@ -269,7 +279,6 @@ function TradeHub({
               countNote: "Offers still waiting for an answer in this league",
             },
             { id: "TRADE_LOG", label: "Completed Trades" },
-            { id: "OWNERS", label: "Owners" },
           ]}
         />
 
@@ -385,11 +394,6 @@ function TradeHub({
             onOpenAttempt={(attempt) => openAttempt(attempt, "check")}
             onLogReceived={logReceived}
           />
-        )}
-
-        {/* ── Owners (Finder rework stage 22) ── */}
-        {tradeHubSection === "OWNERS" && (
-          <OwnersTab leagueOverviewData={leagueOverviewData ?? NO_OVERVIEW} allTradeAttempts={allTradeAttempts ?? NO_ATTEMPTS} asks={ownerAsks} />
         )}
 
         {/* ── Attempted Trades ── */}

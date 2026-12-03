@@ -2,7 +2,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import type { LeagueHubTab } from "../../lib/types";
 import { HUBS, type MainTab } from "../../lib/hubs";
-import { LEAGUE_HUB_GROUPS } from "../../lib/leagueHubGroups";
+import { LEAGUE_SCREEN_TABS, legacyLeagueTab, parseOpen, serializeOpen } from "../../lib/leaguePage";
 import { removeLocalStorageItem } from "../../lib/hooks/useLocalStorage";
 import {
   buildRouteSearch, continuesVisit, parseRoute, rememberTab, rememberedTab, startVisit, tabFromSlug, touchVisit,
@@ -10,7 +10,8 @@ import {
 
 // Allowed values for each screen's tab, so a stored or linked value that no longer exists
 // falls back to the default instead of selecting a dead tab.
-const TRADE_HUB_SECTIONS = ["CALCULATOR", "FINDER", "TRADE_LOG", "ATTEMPTS", "OWNERS"] as const;
+// Owners moved to the League page in the site revamp's R5 (2026-12-02); an old link to it opens the page's Owners.
+const TRADE_HUB_SECTIONS = ["CALCULATOR", "FINDER", "TRADE_LOG", "ATTEMPTS"] as const;
 type TradeHubSection = typeof TRADE_HUB_SECTIONS[number];
 // Rankings, Value Trends, Projections, Stat Detail, Depth Charts, League Mates and Compare retired in the site
 // revamp's R3 (2026-12-02); a link to one opens My Shares.
@@ -28,13 +29,13 @@ export type GamedayHubTab = typeof GAMEDAY_HUB_TABS[number];
 const TODO_VIEWS = ["BY_LEAGUE", "BY_PLAYER", "WAIVER_WATCH"] as const;
 export type TodoView = typeof TODO_VIEWS[number];
 
-const LEAGUE_HUB_TABS = LEAGUE_HUB_GROUPS.flatMap((g) => g.tabs.map((t) => t.id)) as LeagueHubTab[];
+const LEAGUE_HUB_TABS = LEAGUE_SCREEN_TABS;
 const MAIN_TABS = HUBS.map((h) => h.id) as MainTab[];
 
 /** Each screen's tab list and default, for the screens that have tabs. */
 const TAB_SPECS: Partial<Record<MainTab, { allowed: readonly string[]; fallback: string }>> = {
   TRADE_HUB: { allowed: TRADE_HUB_SECTIONS, fallback: "CALCULATOR" },
-  LEAGUES: { allowed: LEAGUE_HUB_TABS, fallback: "OVERVIEW" },
+  LEAGUES: { allowed: LEAGUE_HUB_TABS, fallback: "LEAGUE" },
   DATA_HUB: { allowed: DATA_HUB_TABS, fallback: "MY_SHARES" },
   DRAFT: { allowed: DRAFT_HUB_SECTIONS, fallback: "BOARD" },
   ALERTS: { allowed: ALERTS_FEED_TABS, fallback: "transactions" },
@@ -68,18 +69,35 @@ interface Boot {
   urlTab: string | null;
   urlHub: MainTab | null;
   league: string | null;
+  /** What the address opens on the one-league page (null = its defaults). */
+  open: string[] | null;
+}
+
+/**
+ * An address in a form the screens no longer have, as the one-league page: an old one-league tab
+ * (`?page=leagues&tab=standings`) or the Trade screen's Owners (`?page=trade&tab=owners`) opens the page with
+ * that part open (site revamp R5).
+ */
+function redirectOld(hub: MainTab | null, tab: string | null): { hub: MainTab; tab: LeagueHubTab; open: readonly string[] } | null {
+  if (!tab || (hub !== "LEAGUES" && hub !== "TRADE_HUB")) return null;
+  if (hub === "TRADE_HUB" && tab.toLowerCase() !== "owners") return null;
+  const legacy = legacyLeagueTab(tab);
+  return legacy ? { hub: "LEAGUES", tab: legacy.tab, open: legacy.open } : null;
 }
 
 function readBoot(): Boot {
-  if (typeof window === "undefined") return { restored: false, hub: "DASHBOARD", urlTab: null, urlHub: null, league: null };
+  if (typeof window === "undefined") return { restored: false, hub: "DASHBOARD", urlTab: null, urlHub: null, league: null, open: null };
   const restored = continuesVisit();
   const route = parseRoute(window.location.search);
+  const old = redirectOld(route.hub, route.tab);
+  const urlHub = old ? old.hub : route.hub;
   return {
     restored,
-    hub: restored && route.hub ? route.hub : "DASHBOARD",
-    urlTab: route.tab,
-    urlHub: route.hub,
+    hub: restored && urlHub ? urlHub : "DASHBOARD",
+    urlTab: old ? old.tab : route.tab,
+    urlHub,
     league: route.league,
+    open: old ? [...old.open] : parseOpen(route.open),
   };
 }
 
@@ -112,7 +130,23 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   // that StrictMode's second effect pass keeps, before anything below rewrites it.
   const [mainTab, setMainTabState] = useState<MainTab>("DASHBOARD");
   const [tradeHubSection, setTradeHubSection] = useState<TradeHubSection>("CALCULATOR");
-  const [leagueHubTab, setLeagueHubTab] = useState<LeagueHubTab>("OVERVIEW");
+  const [leagueHubTab, setLeagueHubTabState] = useState<LeagueHubTab>("LEAGUE");
+  /** What is open on the one-league page; null = the defaults for the time of year (lib/leaguePage.ts). */
+  const [leagueOpen, setLeagueOpen] = useState<string[] | null>(null);
+  /** The League screen's view. An old one-league tab (a jump from To-Do, the Dashboard, the palette) opens the
+   *  page with that part open, added to what is open already. */
+  const setLeagueHubTab = useCallback((tab: LeagueHubTab) => {
+    const legacy = legacyLeagueTab(tab);
+    if (legacy) {
+      setLeagueHubTabState(legacy.tab);
+      setLeagueOpen((prev) => {
+        const base = prev ?? [];
+        return parseOpen([...base, ...legacy.open].join("."));
+      });
+      return;
+    }
+    setLeagueHubTabState(tab);
+  }, []);
   const [dataHubTab, setDataHubTab] = useState<DataHubTab>("MY_SHARES");
   const [draftHubSection, setDraftHubSection] = useState<DraftHubSection>("BOARD");
   const [alertsFeedTab, setAlertsFeedTab] = useState<AlertsFeedTab>("transactions");
@@ -134,7 +168,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
       // Worked out once: a second pass would read back the defaults the tab memory just wrote.
       const tabs = restoredRef.current ?? {
         trade: initialTab(boot, "TRADE_HUB", TRADE_HUB_SECTIONS, "CALCULATOR"),
-        league: initialTab<LeagueHubTab>(boot, "LEAGUES", LEAGUE_HUB_TABS, "OVERVIEW"),
+        league: initialTab<LeagueHubTab>(boot, "LEAGUES", LEAGUE_HUB_TABS, "LEAGUE"),
         data: initialTab(boot, "DATA_HUB", DATA_HUB_TABS, "MY_SHARES"),
         draft: initialTab(boot, "DRAFT", DRAFT_HUB_SECTIONS, "BOARD"),
         alerts: initialTab(boot, "ALERTS", ALERTS_FEED_TABS, "transactions"),
@@ -146,7 +180,8 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
          server renders Home, so the address can only be applied once mounted */
       setMainTabState(boot.hub);
       setTradeHubSection(tabs.trade);
-      setLeagueHubTab(tabs.league);
+      setLeagueHubTabState(tabs.league);
+      if (boot.urlHub === "LEAGUES" && boot.open) setLeagueOpen(boot.open);
       setDataHubTab(tabs.data);
       setDraftHubSection(tabs.draft);
       setAlertsFeedTab(tabs.alerts);
@@ -189,11 +224,12 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   const startedRef = useRef(false);
   const settleUntilRef = useRef(0);
   const prevRef = useRef<{ screen: string; league: string | null }>({ screen: "", league: null });
+  const openParam = mainTab === "LEAGUES" && leagueHubTab === "LEAGUE" ? serializeOpen(leagueOpen) : null;
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const search = buildRouteSearch(mainTab, currentSubTab, leagueId);
+    const search = buildRouteSearch(mainTab, currentSubTab, leagueId, openParam);
     const url = `${window.location.pathname}${search}`;
-    const state = { page: mainTab, tab: currentSubTab, league: leagueId };
+    const state = { page: mainTab, tab: currentSubTab, league: leagueId, open: openParam };
     const screen = `${mainTab}|${currentSubTab ?? ""}`;
     const leagueArrived = prevRef.current.league === null && leagueId !== null && prevRef.current.screen === screen;
     prevRef.current = { screen, league: leagueId };
@@ -207,21 +243,28 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
     if (search === window.location.search) return;
     if (leagueArrived || Date.now() < settleUntilRef.current) window.history.replaceState(state, "", url);
     else window.history.pushState(state, "", url);
-  }, [mainTab, currentSubTab, leagueId]);
+  }, [mainTab, currentSubTab, leagueId, openParam]);
 
   // Address bar -> state on Back / Forward.
   useEffect(() => {
     function onPopState() {
       const route = parseRoute(window.location.search);
+      const old = redirectOld(route.hub, route.tab);
+      if (old) {
+        route.hub = old.hub;
+        route.tab = old.tab;
+        route.open = old.open.join(".");
+      }
       if (!route.hub || !MAIN_TABS.includes(route.hub)) return;
       settleUntilRef.current = Date.now() + SETTLE_MS;
       setMainTabState(route.hub);
+      if (route.hub === "LEAGUES") setLeagueOpen(parseOpen(route.open));
       const spec = TAB_SPECS[route.hub];
       const tab = spec ? tabFromSlug(route.tab, spec.allowed) : null;
       if (tab) {
         switch (route.hub) {
           case "TRADE_HUB": setTradeHubSection(tab as TradeHubSection); break;
-          case "LEAGUES": setLeagueHubTab(tab as LeagueHubTab); break;
+          case "LEAGUES": setLeagueHubTabState(tab as LeagueHubTab); break;
           case "DATA_HUB": setDataHubTab(tab as DataHubTab); break;
           case "DRAFT": setDraftHubSection(tab as DraftHubSection); break;
           case "ALERTS": setAlertsFeedTab(tab as AlertsFeedTab); break;
@@ -239,6 +282,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
     mainTab, setMainTab,
     tradeHubSection, setTradeHubSection,
     leagueHubTab, setLeagueHubTab,
+    leagueOpen, setLeagueOpen,
     dataHubTab, setDataHubTab,
     draftHubSection, setDraftHubSection,
     alertsFeedTab, setAlertsFeedTab,
