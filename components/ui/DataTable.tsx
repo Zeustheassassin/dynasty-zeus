@@ -187,7 +187,9 @@ export default function DataTable<R>({
   return (
     <div className="rounded-[14px] border border-line bg-card">
       <div className="flex flex-wrap items-center gap-2 px-4 pt-3.5 pb-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{toolbar}</div>
+        {/* flex-auto, not flex-1: at its full width first, so on a phone the filters take their own
+            line and wrap inside it, instead of shrinking under the sort note drawn over them. */}
+        <div className="flex min-w-0 flex-auto flex-wrap items-center gap-2">{toolbar}</div>
         {sortText && (
           <span className="text-[12px] text-ink-3">
             {sortText}

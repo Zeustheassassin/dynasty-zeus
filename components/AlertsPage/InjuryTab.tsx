@@ -47,9 +47,9 @@ function InjuryTab({
                     type="button"
                     onClick={() => setExpandedInjuryId(isExpanded ? null : playerId)}
                     aria-expanded={isExpanded}
-                    className="min-w-0 flex-1 text-left px-3 py-2.5 flex items-center gap-3 hover:bg-slate-800/40 transition"
+                    className="min-w-0 flex-1 text-left px-3 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 sm:flex-nowrap hover:bg-slate-800/40 transition"
                   >
-                    <span className={`text-[12px] font-bold shrink-0 ${POS_COLOR[player.position] ?? "text-slate-400"}`}>
+                    <span className={`w-6 text-[12px] font-bold shrink-0 ${POS_COLOR[player.position] ?? "text-slate-400"}`}>
                       {player.position}
                     </span>
                     <div className="min-w-0 flex-1">
@@ -63,7 +63,8 @@ function InjuryTab({
                         )}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    {/* On a phone the badges take a second line under the name, so the name isn't cut to a few letters. */}
+                    <div className="flex w-full flex-wrap items-center gap-2 pl-9 sm:w-auto sm:shrink-0 sm:flex-nowrap sm:pl-0">
                       {showBye && (
                         <span className="text-[12px] font-semibold border border-purple-700 bg-purple-900/30 text-purple-300 px-2 py-0.5 rounded-lg">
                           Bye Wk {byeWeek}
@@ -87,7 +88,7 @@ function InjuryTab({
                       <span className={`text-[12px] font-semibold border px-2 py-0.5 rounded-lg ${statusCls}`} title={statusTitle}>
                         {statusLabel}
                       </span>
-                      <span className={`inline-block transition-transform duration-150 text-slate-600 text-xs ${isExpanded ? "rotate-180" : ""}`}>▼</span>
+                      <span aria-hidden="true" className={`ml-auto inline-block transition-transform duration-150 text-slate-600 text-xs sm:ml-0 ${isExpanded ? "rotate-180" : ""}`}>▼</span>
                     </div>
                   </button>
                   {hasMoves && (

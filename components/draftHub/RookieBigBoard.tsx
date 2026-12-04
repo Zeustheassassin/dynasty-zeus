@@ -54,12 +54,14 @@ const SAMPLE_UNIT: Record<string, string> = { QB: "throws", RB: "runs", WR: "rou
 // order adds his move from OVR after the place (# · ± · sample dot · …); on a
 // phone the move sits under the place instead, and Proj (the rookie model's
 // year-1 points, prediction model stage 16) under the name, so the name keeps
-// its width.
+// its width. A phone shows place · dot · player · Dyn · tier · note: Dyn+ and
+// Market only from sm up (the user, 12/04: rank, name, position and tier come
+// first; the eight phone columns left the name a few pixels).
 const GRID =
-  "grid grid-cols-[2rem_0.75rem_minmax(0,1fr)_2.75rem_3.25rem_3rem_2.25rem_2rem] " +
+  "grid grid-cols-[2rem_0.75rem_minmax(0,1fr)_2.75rem_2.25rem_2rem] " +
   "sm:grid-cols-[3.5rem_2.5rem_minmax(0,1fr)_5.5rem_6.5rem_5.5rem_4.5rem_4rem_3rem] gap-x-2 items-center";
 const LEAGUE_GRID =
-  "grid grid-cols-[2rem_0.75rem_minmax(0,1fr)_2.75rem_3.25rem_3rem_2.25rem_2rem] " +
+  "grid grid-cols-[2rem_0.75rem_minmax(0,1fr)_2.75rem_2.25rem_2rem] " +
   "sm:grid-cols-[3.5rem_2.75rem_2.5rem_minmax(0,1fr)_5.5rem_6.5rem_5.5rem_4.5rem_4rem_3rem] gap-x-2 items-center";
 /** A band across the board: a tier's name and range, or where the unranked begin. */
 const BAND = "flex h-[34px] items-center border-b border-line bg-ground px-4 text-[12px] font-semibold uppercase tracking-[.08em]";
@@ -216,10 +218,10 @@ function sampleDot(pos: string, s: BoardScores["sample"] | undefined) {
   );
 }
 
-function scoreCell(v: number | null | undefined, title: string, projected: "P" | "NC" | null = null, strong = false) {
-  if (v == null) return <span className="text-right text-ink-3" title={title}>—</span>;
+function scoreCell(v: number | null | undefined, title: string, projected: "P" | "NC" | null = null, strong = false, cls = "") {
+  if (v == null) return <span className={`text-right text-ink-3 ${cls}`} title={title}>—</span>;
   return (
-    <span className={`text-right tabular-nums ${strong ? "font-semibold text-ink" : "text-ink-2"}`} title={title}>
+    <span className={`text-right tabular-nums ${strong ? "font-semibold text-ink" : "text-ink-2"} ${cls}`} title={title}>
       {signed(v)}
       {/* Projected from the consensus big board (Scouting Big Board → Consensus board): his rank (P), or undrafted, left off it (NC). */}
       {projected === "P" && <sup className="ml-0.5 text-[12px] text-ink-3" aria-label="projected">P</sup>}
@@ -694,8 +696,8 @@ export default function RookieBigBoard({
           </span>
           <span>Player</span>
           <span className="text-right" title={DYN_TOOLTIP}><span className="sm:hidden">Dyn</span><span className="hidden sm:inline">Dynasty</span></span>
-          <span className="text-right" title={PLUS_TOOLTIP}><span className="sm:hidden">Dyn+</span><span className="hidden sm:inline">Dynasty+</span></span>
-          <span className="text-right" title={FC_TOOLTIP}>Market</span>
+          <span className="hidden text-right sm:block" title={PLUS_TOOLTIP}>Dynasty+</span>
+          <span className="hidden text-right sm:block" title={FC_TOOLTIP}>Market</span>
           <span className="hidden text-right sm:block" title={PROJ_TOOLTIP}>Proj</span>
           <span className="text-center" title={`Tier: ${TIER_STEP.toFixed(2)} brackets of ${scoreName}, T1 holding the class's top score. Filled automatically.`}>Tier</span>
           <span className="text-center"><span className="hidden sm:inline">Note</span></span>
@@ -771,8 +773,8 @@ export default function RookieBigBoard({
                   </div>
                 </div>
                 {scoreCell(s?.dynasty, dynTitle, null, true)}
-                {scoreCell(s?.plus, plusTitle, s?.plus_projected ? (s.plus_nc ? "NC" : "P") : null)}
-                <span className="text-right tabular-nums text-ink-2" title={FC_TOOLTIP}>
+                {scoreCell(s?.plus, plusTitle, s?.plus_projected ? (s.plus_nc ? "NC" : "P") : null, false, "hidden sm:block")}
+                <span className="hidden text-right tabular-nums text-ink-2 sm:block" title={FC_TOOLTIP}>
                   {fc > 0 ? fc.toLocaleString() : <span className="text-ink-3">—</span>}
                 </span>
                 <span data-col="proj" className="hidden text-right tabular-nums text-ink-2 sm:block" title={projHover}>
