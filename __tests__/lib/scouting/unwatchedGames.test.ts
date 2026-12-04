@@ -2,6 +2,10 @@ import { describe, it, expect } from "vitest";
 import {
   chartedGamesByProspect,
   countUnwatched,
+  foldName,
+  matchesNameSearch,
+  newGameFields,
+  nextGameSlot,
   normalizeTapeSource,
   tapeLink,
   tapeSourceSuggestions,
@@ -136,5 +140,41 @@ describe("tape source", () => {
     expect(tapeLink("javascript:alert(1)")).toBeNull();
     expect(tapeLink("https://")).toBeNull();
     expect(tapeLink(null)).toBeNull();
+  });
+});
+
+// 2026-12-04, the user: on the Unwatched page, "add the ability to delete a game
+// that is logged and unwatched and also add the ability to add a game for a
+// prospect on this page? and add a search bar so i can quick search a prospect".
+describe("name search", () => {
+  it("folds case, accents, apostrophes and spacing", () => {
+    expect(foldName("Trey’Dez  Green")).toBe("treydez green");
+    expect(foldName("Theo Melin Öhrström")).toBe("theo melin ohrstrom");
+    expect(foldName("Terrance Carter Jr.")).toBe("terrance carter jr");
+  });
+
+  it("matches every typed word, in any order; blank matches all", () => {
+    expect(matchesNameSearch("Trey’Dez Green", "treydez")).toBe(true);
+    expect(matchesNameSearch("Trey’Dez Green", "trey'dez")).toBe(true);
+    expect(matchesNameSearch("Patrick Overmyer", "over pat")).toBe(true);
+    expect(matchesNameSearch("Patrick Overmyer", "overmeyer")).toBe(false);
+    expect(matchesNameSearch("Anyone", "   ")).toBe(true);
+  });
+});
+
+describe("adding a game", () => {
+  const games = [game("a", "p1", 2026, 1), game("b", "p1", 2026, 2), game("c", "p1", 2025, 1), game("d", "p2", 2026, 1)];
+
+  it("takes the next slot in that season, his games only", () => {
+    expect(nextGameSlot(games, "p1", 2026)).toBe(3);
+    expect(nextGameSlot(games, "p1", 2025)).toBe(2);
+    expect(nextGameSlot(games, "p1", 2024)).toBe(1);
+    expect(nextGameSlot(games, "p3", 2026)).toBe(1);
+  });
+
+  it("saves a trimmed opponent and refuses a blank one", () => {
+    expect(newGameFields("p1", { year: 2026, opponent: "  Penn   State ", type: "bowl" }, games))
+      .toEqual({ prospect_id: "p1", season_year: 2026, opponent: "Penn State", game_slot: 3, game_type: "bowl" });
+    expect(newGameFields("p1", { year: 2026, opponent: "   ", type: "regular" }, games)).toBeNull();
   });
 });

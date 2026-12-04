@@ -125,7 +125,7 @@ const HEADLINES: Record<CompositePos, readonly Headline[]> = {
   TE: [
     {
       key: "te_saer", contextKey: "te_saer", label: "TE-SAER", weight: TE_ROUTE_WEIGHT, full: "full-trust point matched to WR's",
-      detail: `Route success above expected. Its spread is floored at ${num(TE_SPREAD_FLOOR, 1)} of the observed spread until the TE pool shows its own.`,
+      detail: `Route success above expected, zone routes in full and man / press at 0.7. Its spread is floored at ${num(TE_SPREAD_FLOOR, 1)} of the observed spread until the TE pool shows its own.`,
     },
     {
       key: "te_saeb", contextKey: "te_saeb", label: "TE-SAEB", weight: TE_BLOCK_WEIGHT, full: "full-trust point matched to WR's",

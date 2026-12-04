@@ -51,6 +51,7 @@ import type { DraftResultUpdate } from "../lib/nflDraft";
 import type { LandingSaved } from "../lib/scouting/teamLanding";
 import type { RankUpdate } from "../lib/scouting/realignRanks";
 import { chartedGamesByProspect, countUnwatched, tapeSourceSuggestions, unwatchedByProspect } from "../lib/scouting/unwatchedGames";
+import { addGame, deleteGameIfUnwatched } from "../lib/scouting/unwatchedWrites";
 import { readyToChart } from "../lib/scouting/readyToChart";
 import { hubHeaderBreakdown, type HubHeaderCounts } from "../lib/scouting/hubHeaderCounts";
 import { parseSharedBoardRows, type BoardShare, type SharedBoardRow } from "../lib/scouting/sharedBoard";
@@ -1116,6 +1117,32 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     setTapeEdits((prev) => new Map(prev).set(gameId, source));
     return null;
   }, []);
+  // Add / delete a game from the Unwatched tab. The list changes at once; the
+  // hub then reloads so the views' counts (his games total) catch up, as a
+  // board's own add / delete does. Each resolves to an error message, or null.
+  const addUnwatchedGame = useCallback(async (
+    prospectId: string, form: { year: number; opponent: string; type: string },
+  ): Promise<string | null> => {
+    const r = await addGame(supabase, prospectId, form, games);
+    if (!r.ok) {
+      if (r.detail) log.error("add game (Unwatched) failed", { msg: r.detail });
+      return r.error;
+    }
+    setGames((prev) => [...prev, r.value]);
+    reloadHub();
+    return null;
+  }, [games, reloadHub]);
+  // Only a game the server says still has no plays (unwatchedWrites.ts).
+  const deleteUnwatchedGame = useCallback(async (gameId: string): Promise<string | null> => {
+    const r = await deleteGameIfUnwatched(supabase, gameId);
+    if (!r.ok) {
+      if (r.detail) log.error("delete game (Unwatched) failed", { msg: r.detail });
+      return r.error;
+    }
+    setGames((prev) => prev.filter((g) => g.id !== gameId));
+    reloadHub();
+    return null;
+  }, [reloadHub]);
 
 
   // Charted snaps per prospect, for the header: every game's
@@ -1476,6 +1503,9 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
             tapeSourceOf={tapeSourceOf}
             tapeSuggestions={tapeSuggestions}
             onSaveTapeSource={saveTapeSource}
+            prospects={prospects}
+            onAddGame={addUnwatchedGame}
+            onDeleteGame={deleteUnwatchedGame}
           />
         )}
       </div>

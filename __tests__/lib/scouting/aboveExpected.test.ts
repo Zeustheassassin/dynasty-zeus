@@ -23,6 +23,8 @@ import {
   computeRBRoleSlices,
   computeQBRoleSlices,
   computeTERoleSlices,
+  teRouteCoverageWeight,
+  TE_MAN_ROUTE_WEIGHT,
   aeValues,
   qbThrowDifficulty,
 } from "@/lib/scouting/aboveExpected";
@@ -619,6 +621,68 @@ describe("computeTERouteAboveExpected", () => {
     ];
     // Only 14 route_run plays → under the minimum → null.
     expect(computeTERouteAboveExpected(prospects, games, plays).get("te1")).toBeNull();
+  });
+});
+
+// =============================================================================
+// TE route coverage weight (the user's call 2026-12-04: zone 1.0, man 0.7)
+// =============================================================================
+
+describe("TE route coverage weight", () => {
+  const open = (pl: TEPlay) => (pl.was_open ? 1 : 0);
+
+  it("counts zone in full and man / press / double at 0.7; no coverage counts in full", () => {
+    expect(TE_MAN_ROUTE_WEIGHT).toBe(0.7);
+    expect(teRouteCoverageWeight({ coverage: "zone" })).toBe(1);
+    expect(teRouteCoverageWeight({ coverage: null } as unknown as Pick<TEPlay, "coverage">)).toBe(1);
+    for (const coverage of ["man", "press", "double"] as const) {
+      expect(teRouteCoverageWeight({ coverage })).toBe(0.7);
+    }
+  });
+
+  // Two mirror-image TEs in a league open half the time against both looks:
+  // the zone winner gets open on every zone route and none against man, the
+  // man winner the reverse. Equal weights would score them +x and −x; with
+  // zone counting more, the zone winner comes out ahead.
+  const prospects = [prospect("zoneWin", "TE"), prospect("manWin", "TE")];
+  const games = [game("g_z", "zoneWin"), game("g_m", "manWin")];
+  const plays = [
+    ...repeat(10, () => tePlay("g_z", { coverage: "zone", was_open: true })),
+    ...repeat(10, () => tePlay("g_z", { coverage: "man", was_open: false })),
+    ...repeat(10, () => tePlay("g_m", { coverage: "zone", was_open: false })),
+    ...repeat(10, () => tePlay("g_m", { coverage: "man", was_open: true })),
+  ];
+
+  it("a TE who beats zone outscores his mirror image who beats man", () => {
+    const out = computeTERouteAboveExpected(prospects, games, plays);
+    expect(out.get("zoneWin")!).toBeGreaterThan(0);
+    expect(out.get("manWin")!).toBeLessThan(0);
+    expect(out.get("zoneWin")!).toBeCloseTo(-out.get("manWin")!, 6);
+  });
+
+  it("the weight is only the TE's own sample: the expected open rates are unchanged", () => {
+    const B = buildTERouteBaselines(plays);
+    const zoneRoutes = plays.filter((pl) => pl.game_id === "g_z");
+    const unweighted = aboveExpectedSampleForPlays(zoneRoutes, B, open)!.ae;
+    const weighted = aboveExpectedSampleForPlays(zoneRoutes, B, open, { weightOf: teRouteCoverageWeight })!.ae;
+    expect(computeTERouteAboveExpected(prospects, games, plays).get("zoneWin")).toBeCloseTo(weighted, 6);
+    expect(weighted).toBeGreaterThan(unweighted);
+  });
+
+  it("a TE who saw one coverage only scores the same as with equal weights", () => {
+    const B = buildTERouteBaselines(plays);
+    const manOnly = repeat(20, (i) => tePlay("g_m", { coverage: "man", was_open: i % 3 !== 0 }));
+    expect(computeTERouteAboveExpectedForPlays(manOnly, B))
+      .toBeCloseTo(aboveExpectedSampleForPlays(manOnly, B, open)!.ae, 6);
+  });
+
+  it("the per-game number, the season number and the 'all' role slice agree", () => {
+    const B = buildTERouteBaselines(plays);
+    const season = computeTERouteAboveExpected(prospects, games, plays).get("zoneWin")!;
+    const perGame = computeTERouteAboveExpectedForPlays(plays.filter((pl) => pl.game_id === "g_z"), B)!;
+    const slice = computeTERoleSlices(prospects, games, plays, { all: () => true }, { all: () => true }).get("zoneWin")!.route.all.ae!;
+    expect(perGame).toBeCloseTo(season, 6);
+    expect(slice).toBeCloseTo(season, 6);
   });
 });
 

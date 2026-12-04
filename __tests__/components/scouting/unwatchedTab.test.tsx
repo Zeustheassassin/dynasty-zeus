@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-li
 import UnwatchedTab from "@/components/scouting/UnwatchedTab";
 import { useChartingState } from "@/components/scouting/shared/hooks/useChartingState";
 import { unwatchedByProspect } from "@/lib/scouting/unwatchedGames";
+import { BASE_YEAR } from "@/lib/helpers/season";
 import type { Prospect, ScoutingGame } from "@/lib/types";
 
 // 2026-11-16: Scouting → Unwatched lists logged games with no charted plays; a
@@ -48,13 +49,16 @@ describe("UnwatchedTab", () => {
     const onOpenGame = vi.fn();
     const setDraftYearFilter = vi.fn();
     const onSaveTapeSource = vi.fn(async (): Promise<string | null> => null);
+    const onAddGame = vi.fn(async (): Promise<string | null> => null);
+    const onDeleteGame = vi.fn(async (): Promise<string | null> => null);
     render(
       <UnwatchedTab groups={groups} years={[2027, 2028]} loading={false} failed={false}
         draftYearFilter={null} setDraftYearFilter={setDraftYearFilter} onOpenGame={onOpenGame}
         tapeSourceOf={(g) => g.tape_source ?? null} tapeSuggestions={["Dynasty Nerds"]}
-        onSaveTapeSource={onSaveTapeSource} {...extra} />,
+        onSaveTapeSource={onSaveTapeSource} prospects={[...prospects, prospect("Ryan Williams", { school: "Alabama" })]}
+        onAddGame={onAddGame} onDeleteGame={onDeleteGame} {...extra} />,
     );
-    return { onOpenGame, setDraftYearFilter, onSaveTapeSource };
+    return { onOpenGame, setDraftYearFilter, onSaveTapeSource, onAddGame, onDeleteGame };
   }
   const tapeBox = (label: string) => screen.getByLabelText(`Where the tape is: ${label}`) as HTMLInputElement;
 
@@ -97,7 +101,8 @@ describe("UnwatchedTab", () => {
     const { container } = render(
       <UnwatchedTab groups={withLink} years={[2027]} loading={false} failed={false} draftYearFilter={null}
         setDraftYearFilter={vi.fn()} onOpenGame={vi.fn()} tapeSourceOf={(g) => g.tape_source ?? null}
-        tapeSuggestions={["Dynasty Nerds", "YouTube"]} onSaveTapeSource={vi.fn(async () => null)} />,
+        tapeSuggestions={["Dynasty Nerds", "YouTube"]} onSaveTapeSource={vi.fn(async () => null)}
+        prospects={prospects} onAddGame={vi.fn(async () => null)} onDeleteGame={vi.fn(async () => null)} />,
     );
     const open = screen.getByText("Open ↗") as HTMLAnchorElement;
     expect(open.href).toBe("https://youtu.be/abc");
@@ -132,6 +137,54 @@ describe("UnwatchedTab", () => {
     expect(screen.queryByText("Indiana")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "TE 0" }));
     expect(screen.getByText("Every logged game in the 2027 class for TEs has charted plays.")).toBeTruthy();
+  });
+
+  // 2026-12-04, the user: search, add a game, delete an unwatched game.
+  it("searches by name, ignoring case and spacing", () => {
+    renderTab();
+    fireEvent.change(screen.getByLabelText("Search prospects by name"), { target: { value: "  LACY " } });
+    expect(screen.getByText("1 game across 1 prospect")).toBeTruthy();
+    expect(screen.queryByText("Indiana")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Search prospects by name"), { target: { value: "nobody" } });
+    expect(screen.getByText(/No unwatched games for a prospect matching/)).toBeTruthy();
+  });
+
+  it("finds a prospect with nothing unwatched and adds a game for him", async () => {
+    const { onAddGame } = renderTab();
+    fireEvent.change(screen.getByLabelText("Search prospects by name"), { target: { value: "williams" } });
+    const card = screen.getByText("Ryan Williams").closest("li")!;
+    expect(card.textContent).toContain("Nothing unwatched");
+    fireEvent.click(screen.getByRole("button", { name: "Add a game for Ryan Williams" }));
+    fireEvent.change(screen.getByLabelText("Opponent"), { target: { value: "Georgia" } });
+    fireEvent.change(screen.getByLabelText("Game type"), { target: { value: "bowl" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add game" })); });
+    expect(onAddGame).toHaveBeenCalledWith("Ryan Williams", { year: BASE_YEAR, opponent: "Georgia", type: "bowl" });
+    expect(screen.getByText(`Added ${BASE_YEAR} Georgia`)).toBeTruthy();
+    expect((screen.getByLabelText("Opponent") as HTMLInputElement).value).toBe("");
+  });
+
+  it("adds a game from a listed prospect's card, and shows a failed add", async () => {
+    const onAddGame = vi.fn(async () => "Couldn't add the game — please try again.");
+    renderTab({ onAddGame });
+    fireEvent.click(screen.getByRole("button", { name: "Add a game for Kewan Lacy" }));
+    expect(screen.getByRole("button", { name: "Add game" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.change(screen.getByLabelText("Opponent"), { target: { value: "LSU" } });
+    await act(async () => { fireEvent.submit(screen.getByRole("form", { name: "Add a game for Kewan Lacy" })); });
+    expect(onAddGame).toHaveBeenCalledWith("Kewan Lacy", { year: BASE_YEAR, opponent: "LSU", type: "regular" });
+    expect(screen.getByText("Couldn't add the game — please try again.")).toBeTruthy();
+  });
+
+  it("deletes an unwatched game only after the confirm, and shows a refusal", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const onDeleteGame = vi.fn(async () => "It has 12 charted plays now, so it wasn't deleted. Delete it on his board if you mean to.");
+    renderTab({ onDeleteGame });
+    const del = screen.getByRole("button", { name: "Delete game 2026 Missouri" });
+    await act(async () => { fireEvent.click(del); });
+    expect(onDeleteGame).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(del); });
+    expect(onDeleteGame).toHaveBeenCalledWith("kl1");
+    expect(screen.getByRole("alert").textContent).toContain("12 charted plays");
+    confirmSpy.mockRestore();
   });
 
   it("says the counts didn't load instead of listing anything", () => {

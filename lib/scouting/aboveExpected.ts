@@ -826,6 +826,24 @@ const TE_RIDGE_LAMBDA = 10;
 // difficulty.
 export const isRatedTERoute = (pl: TEPlay) => pl.play_type === "route_run" && pl.was_open !== null;
 const teOpen = (pl: TEPlay) => (pl.was_open ? 1 : 0);
+
+// How much each route counts toward a TE's own route score, by coverage (the
+// user's call, 2026-12-04): beating man is a good tool, but the best NFL TEs
+// make their living finding the soft spots in zone, so a zone route counts in
+// full and a man / press / double route at 0.7. A route with no coverage
+// charted counts in full. Like the season weight this only weights the TE's
+// own sample: the difficulty model is still fit on every route equally, so a
+// curl against zone is expected to be open exactly as often as before. With
+// every route the same coverage the score is unchanged.
+export const TE_ZONE_ROUTE_WEIGHT = 1;
+export const TE_MAN_ROUTE_WEIGHT = 0.7;
+export const teRouteCoverageWeight = (pl: Pick<TEPlay, "coverage">): number =>
+  pl.coverage == null || pl.coverage === "zone" ? TE_ZONE_ROUTE_WEIGHT : TE_MAN_ROUTE_WEIGHT;
+// A TE route's full weight in his sample: season × garbage time × coverage.
+const teRouteWeights = (games: Parameters<typeof playWeights>[0]): ((pl: TEPlay) => number) => {
+  const base = sampleWeights("te_saer", games);
+  return (pl) => base(pl) * teRouteCoverageWeight(pl);
+};
 const TE_ROUTE_DESIGN = makeDesign<TEPlay>([
   [ROUTE_TYPES,     (pl) => pl.route_type],
   [TE_COVERAGES,    (pl) => pl.coverage],
@@ -837,13 +855,14 @@ export function buildTERouteBaselines(tePlays: TEPlay[]): TERouteBaselines {
   return fitWithCorrection("te_saer", "TE", tePlays.filter(isRatedTERoute), TE_ROUTE_DESIGN, teOpen, TE_RIDGE_LAMBDA);
 }
 
-// Actual-vs-expected open rate for an arbitrary TE route-run play subset. No
-// minimum-sample gate — see computeRBAboveExpectedForPlays for why.
+// Actual-vs-expected open rate for an arbitrary TE route-run play subset, its
+// routes weighted by coverage like the season score. No minimum-sample gate —
+// see computeRBAboveExpectedForPlays for why.
 export function computeTERouteAboveExpectedForPlays(
   plays: TEPlay[],
   baselines: TERouteBaselines,
 ): number | null {
-  return aboveExpectedForPlays(plays.filter(isRatedTERoute), baselines, teOpen);
+  return aboveExpectedForPlays(plays.filter(isRatedTERoute), baselines, teOpen, teRouteCoverageWeight);
 }
 
 export function computeTERouteAboveExpectedSamples(
@@ -858,7 +877,7 @@ export function computeTERouteAboveExpectedSamples(
   const playsByProspect = buildPlaysByProspect(tePlays, gameToProspect);
   const baselines = buildTERouteBaselines(tePlays);
   const gameOf = opts.byGame ? (pl: TEPlay) => pl.game_id : undefined;
-  const weightOf = sampleWeights("te_saer", games);
+  const weightOf = teRouteWeights(games);
   const tierOf = tierByGame && ((pl: TEPlay) => tierByGame.get(pl.game_id));
 
   for (const p of prospects) {
@@ -964,7 +983,7 @@ function sliceOf<T extends { game_id: string }>(
   pred: (pl: T) => boolean,
   fitted: FittedDifficulty<T>,
   outcome: (pl: T) => number,
-  weightOf: PlayWeight,
+  weightOf: (pl: T) => number,
 ): AESlice {
   const sub = plays.filter(pred);
   return { n: sub.length, ae: sub.length ? aboveExpectedForPlays(sub, fitted, outcome, weightOf) : null };
@@ -1033,7 +1052,7 @@ export function computeTERoleSlices<R extends string, B extends string>(
   const playsByProspect = buildPlaysByProspect(tePlays, buildGameToProspect(games));
   const routeModel = buildTERouteBaselines(tePlays);
   const blockModel = buildTEBlockBaselines(tePlays);
-  const routeWeight = sampleWeights("te_saer", games);
+  const routeWeight = teRouteWeights(games);
   const blockWeight = sampleWeights("te_saeb", games);
   for (const p of prospects) {
     if (p.position !== "TE") continue;

@@ -96,6 +96,55 @@ export function countUnwatched(groups: readonly { games: readonly unknown[] }[])
   return groups.reduce((n, g) => n + g.games.length, 0);
 }
 
+// ── Search, add and delete (Unwatched tab, 2026-12-04) ──
+
+/** A name folded for search: lower case, accents off, apostrophes / periods /
+ *  hyphens dropped, spaces single. "Trey’Dez Green" and "treydez" match. */
+export function foldName(s: string): string {
+  return s
+    .normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[’‘'`.\-]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Whether a prospect's name matches the search: every word typed appears in
+ *  his name (any order). A blank search matches everyone. */
+export function matchesNameSearch(name: string, query: string): boolean {
+  const words = foldName(query).split(" ").filter(Boolean);
+  if (words.length === 0) return true;
+  const hay = foldName(name);
+  return words.every((w) => hay.includes(w));
+}
+
+/** The slot a new game takes: one past his games already logged in that season
+ *  (as the charting boards number them). */
+export function nextGameSlot(
+  games: readonly Pick<ScoutingGame, "prospect_id" | "season_year">[],
+  prospectId: string,
+  seasonYear: number,
+): number {
+  return games.filter((g) => g.prospect_id === prospectId && g.season_year === seasonYear).length + 1;
+}
+
+/** The game the Add form saves, or null when it can't be saved (no opponent). */
+export function newGameFields(
+  prospectId: string,
+  form: { year: number; opponent: string; type: string },
+  games: readonly Pick<ScoutingGame, "prospect_id" | "season_year">[],
+): { prospect_id: string; season_year: number; opponent: string; game_slot: number; game_type: string } | null {
+  const opponent = form.opponent.replace(/\s+/g, " ").trim();
+  if (!opponent || !Number.isFinite(form.year)) return null;
+  return {
+    prospect_id: prospectId,
+    season_year: form.year,
+    opponent,
+    game_slot: nextGameSlot(games, prospectId, form.year),
+    game_type: form.type,
+  };
+}
+
 // ── Where the tape is (scouting_games.tape_source, migration 101) ──
 
 /** The column's CHECK: 1–300 characters (room for a link). */

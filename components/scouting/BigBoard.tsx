@@ -84,7 +84,7 @@ const AE_COLUMNS: AEColumn[] = [
   { key: "srae",    label: "SRAE",    pos: "RB", group: "Above Exp", tooltip: "Success Rate Above Expected — each run judged against runs like it (formation, loaded box, unblocked defender stacked; on tagged runs also hit behind the line, short yardage, 3rd/4th down). Min. 15 runs. Older seasons count a little less." },
   { key: "sae",     label: "SAE",     pos: "WR", group: "Above Exp", tooltip: "Success (Open) Rate Above Expected — each route judged against routes like it (route, coverage incl. press, each route's own coverage effect, slot/outside, on/off line stacked; on tagged routes also double coverage, red zone and the switched-on sub-routes). Min. 15 routes. Older seasons count a little less." },
   { key: "csae",    label: "cSAE",    pos: "WR", group: "Above Exp", tooltip: "Core-Route SAE — same as SAE, but excludes Go (Nine) and Screen routes. Min. 15 core routes. Older seasons count a little less." },
-  { key: "te_saer", label: "TE-SAER", pos: "TE", group: "Above Exp", tooltip: "Route SAE — Open Rate Above Expected, each route judged against routes like it (route and coverage incl. press, plus how that route plays against that coverage, borrowed from WR routes). Min. 15 rated routes. Older seasons count a little less." },
+  { key: "te_saer", label: "TE-SAER", pos: "TE", group: "Above Exp", tooltip: "Route SAE — Open Rate Above Expected, each route judged against routes like it (route and coverage incl. press, plus how that route plays against that coverage, borrowed from WR routes). Zone routes count in full, man / press at 0.7. Min. 15 rated routes. Older seasons count a little less." },
   { key: "te_saeb", label: "TE-SAEB", pos: "TE", group: "Above Exp", tooltip: "Block SAE — Block Success Above Expected, each block judged against blocks like it (run/pass, movement/inline, positioning stacked; on tagged blocks also who he blocked, red zone, short yardage, 3rd/4th down by pass/run). Min. 15 rated blocks. Older seasons count a little less." },
   { key: "aae_out",   label: "Outside",      pos: "QB", group: "AAE Breakdown", breakdown: true, tooltip: "AAE on outside throws (left or right third of the field), each judged against throws like it. Min. 10 such throws." },
   { key: "aae_in",    label: "Inside",       pos: "QB", group: "AAE Breakdown", breakdown: true, tooltip: "AAE on inside throws (middle third of the field), each judged against throws like it. Min. 10 such throws." },
@@ -1175,7 +1175,7 @@ export default function BigBoard({
   const compositeTooltip =
     "AE Score: each prospect's headline Above-Expected, discounted for sample size and put in " +
     "true-talent SDs vs the average charted prospect at the position, so it compares across " +
-    "positions. WR blends cSAE 70% and SAE 30%; TE blends TE-SAER 80% and TE-SAEB 20%. " +
+    "positions. WR blends cSAE 70% and SAE 30%; TE reads TE-SAER (zone routes in full, man / press at 0.7) at the snap share his blocking (TE-SAEB) earns. " +
     "RB SRAE counts his runs in the NFL's mix (inside zone 37%, outside zone 19.5%, inside gap 28%, outside gap 15.5%; " +
     "zone vs gap from PFF's NFL data), each run type moved from his own share by how many he ran; the SRAE column keeps every run as charted. " +
     "Each position's score also takes in, per player and weighted by how far his sample is trusted: your charting no AE reads " +
