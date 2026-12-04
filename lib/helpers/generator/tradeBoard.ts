@@ -221,6 +221,14 @@ export interface BoardInput {
   /** The package (at the even exponent) this owner already turned down for exactly these pieces of his, when he said
    *  the price was the reason: only a better offer for them is shown (PRICED_STEP over it). Null = none. */
   priced?: (partnerRosterId: number, askKeys: readonly string[]) => number | null;
+  /** When this owner last turned down this offer but for the user's picks, the ones in it now being no better
+   *  (offerMemory.ts `tweak`): such an offer isn't shown. Null = he didn't. */
+  tweak?: (partnerRosterId: number, giveKeys: readonly string[], askKeys: readonly string[]) => number | null;
+  /** The league's taxi squad takes rookies only (rookieOnlyTaxi): the user's picks are how it is filled, so no offer
+   *  gives one of them for a pick from a later draft (the user on Dynasty26, 2026-12-04: without his four 2027 picks
+   *  he fills the taxi a waiver claim a day; "zero upside to me trading away a 2027 pick for a 2029 pick"). A pick for
+   *  a player, or for a pick of the same draft or an earlier one, is not touched. */
+  taxiRookies?: boolean;
   /** Offers already out or lately sent (tradeFingerprint). */
   skip?: ReadonlySet<string>;
   /** Only these owners. */
@@ -335,7 +343,8 @@ export interface BoardTrade {
 }
 
 export type RejectReason =
-  | "lowball" | "userBehind" | "chance" | "gain" | "theirGain" | "senseless" | "lateVet" | "longShot" | "skipped" | "unread" | "small" | "priced";
+  | "lowball" | "userBehind" | "chance" | "gain" | "theirGain" | "senseless" | "lateVet" | "longShot" | "skipped" | "unread" | "small" | "priced"
+  | "tweak" | "laterPick";
 
 /** After a decline over the price, the next offer for the same pieces has to be worth this much more to him. */
 export const PRICED_STEP = 0.05;
@@ -364,6 +373,19 @@ export interface TradeBoard {
 // ── Pieces and sides ─────────────────────────────────────────
 
 export const pieceKey = (asset: EngineAsset): string => (asset.kind === "pick" ? `pick:${asset.key}` : asset.id);
+
+/** The league's taxi squad takes rookies only: it has taxi spots and Sleeper's "Allow Non-Rookies For Taxi" is off
+ *  (rosterCrunch.ts reads the setting the same way). */
+export const rookieOnlyTaxi = (league: { settings?: { taxi_slots?: number | null; taxi_allow_vets?: number | null } | null } | null | undefined): boolean =>
+  Number(league?.settings?.taxi_slots ?? 0) > 0 && league?.settings?.taxi_allow_vets !== 1;
+
+/** One of the picks given comes back as a pick from a later draft (BoardInput.taxiRookies). */
+export function givesForLaterPick(gives: readonly EngineAsset[], gets: readonly EngineAsset[]): boolean {
+  let first = Infinity, last = -Infinity;
+  for (const a of gives) if (a.kind === "pick" && a.season < first) first = a.season;
+  for (const a of gets) if (a.kind === "pick" && a.season > last) last = a.season;
+  return last > first;
+}
 
 /** The same offer always reads the same key: the partner, what the user gives, what the user gets. */
 export function tradeFingerprint(partnerRosterId: number, giveKeys: readonly string[], getKeys: readonly string[]): string {
@@ -550,6 +572,15 @@ function pieceWorth(
 
 // ── The run ──────────────────────────────────────────────────
 
+/** givesForLaterPick on two sides as the board holds them. */
+function laterPick(give: Side, ask: Side): boolean {
+  let first = Infinity, last = -Infinity;
+  for (const p of give.pieces) if (p.asset.kind === "pick" && p.asset.season < first) first = p.asset.season;
+  if (first === Infinity) return false;
+  for (const p of ask.pieces) if (p.asset.kind === "pick" && p.asset.season > last) last = p.asset.season;
+  return last > first;
+}
+
 interface Candidate { give: Side; ask: Side; chance: number; score: number; key: string }
 interface Scored { partnerRosterId: number; give: Side; ask: Side; read: TradeRead; chance: number; gain: GainRead; theirs: GainRead; score: number; key: string }
 
@@ -731,6 +762,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         if (!(big >= (shedding ? CRUNCH_MIN_PACKAGE : model.minPackage)) || !(big > 0)) continue;
         const key = input.probe || input.skip ? tradeFingerprint(partnerId, give.keys, ask.keys) : "";
         const out = (why: RejectReason) => { reject(why); if (input.probe && key === input.probe) probe = why; };
+        if (input.taxiRookies && laterPick(give, ask)) { out("laterPick"); continue; }
         const userEdge = (ask.even - give.even) / big;
         if (-userEdge < -model.maxBehind) { out("lowball"); continue; }
         if (userEdge < -loose) { out("userBehind"); continue; }
@@ -745,6 +777,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         const hisCuts = hisLine ? cutShift(hisLine, bodiesOf(give, hisLine) - bodiesOf(ask, hisLine)) : 0;
         if (asked.b + given.b - resale + keepHis(give, ask) - duesOf(ask, partnerId) - hisCuts < (model.theirFloorShare - FIRST_PASS_SLACK) * big) { out("theirGain"); continue; }
         if (input.skip?.has(key)) { out("skipped"); continue; }
+        if (input.tweak && input.tweak(partnerId, give.keys, ask.keys) != null) { out("tweak"); continue; }
         if (input.probe && key === input.probe) probe = "unread";
         found.push({ give, ask, chance, score: scoreOf(chance, gain), key: key || tradeFingerprint(partnerId, give.keys, ask.keys) });
       }
@@ -882,9 +915,11 @@ export type OfferRead = {
   read: TradeRead; chance: number; gain: GainRead; theirs: GainRead; score: number; trips: RejectReason[]; bars: OfferBars;
   /** What the owner said he wants or has put up that the offer meets (the lift is already in `chance`). */
   wants: WantsLift | null;
+  /** When he turned down this offer but for the user's picks (the "tweak" trip; ms, null without it). */
+  tweakAt: number | null;
 };
 
-export type OfferInput = Pick<BoardInput, "engine" | "owner" | "wants" | "young" | "shift" | "openSpots" | "crunch" | "profile" | "model" | "acceptModel" | "priced" | "at" | "dues" | "slot"> & { rosters?: BoardInput["rosters"]; picks?: BoardInput["picks"] };
+export type OfferInput = Pick<BoardInput, "engine" | "owner" | "wants" | "young" | "shift" | "openSpots" | "crunch" | "profile" | "model" | "acceptModel" | "priced" | "tweak" | "taxiRookies" | "at" | "dues" | "slot"> & { rosters?: BoardInput["rosters"]; picks?: BoardInput["picks"] };
 
 /** The gain context `readOffer` builds, made once for many reads of one engine (the Calculator's nearby offers). */
 export const offerContext = (input: Pick<BoardInput, "engine" | "young">): GainContext => gainContext(input.engine, { young: input.young });
@@ -961,5 +996,8 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   if (model.lateVetRule && !pushing && (read.a.flags.some((f) => f.code === "mainLate") || read.a.gets.some((a) => isLateVet(engine, a, me?.direction ?? null)))) trips.push("lateVet");
   const turnedDown = input.priced?.(trade.b.rosterId, read.b.gives.map(pieceKey)) ?? null;
   if (turnedDown != null && read.a.market.gives < turnedDown * (1 + PRICED_STEP)) trips.push("priced");
-  return { read, chance, gain, theirs, score: Math.pow(chance, model.chancePower) * gain.total, trips, bars, wants };
+  const tweakAt = input.tweak?.(trade.b.rosterId, read.a.gives.map(pieceKey), read.b.gives.map(pieceKey)) ?? null;
+  if (tweakAt != null) trips.push("tweak");
+  if (input.taxiRookies && givesForLaterPick(read.a.gives, read.a.gets)) trips.push("laterPick");
+  return { read, chance, gain, theirs, score: Math.pow(chance, model.chancePower) * gain.total, trips, bars, wants, tweakAt };
 }

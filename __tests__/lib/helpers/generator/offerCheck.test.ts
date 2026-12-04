@@ -6,7 +6,7 @@ import { appLeagueDirections, type AppDirectionInput } from "@/lib/helpers/direc
 import { appValueEngine } from "@/lib/helpers/valueEngine/appEngine";
 import type { TradeInput } from "@/lib/helpers/valueEngine/engine";
 import {
-  buildTradeBoard, readOffer, tradeFingerprint, GENERATOR_MODEL, type BoardInput, type GeneratorModel,
+  buildTradeBoard, givesForLaterPick, readOffer, tradeFingerprint, GENERATOR_MODEL, type BoardInput, type GeneratorModel,
 } from "@/lib/helpers/generator/tradeBoard";
 import {
   checkOffer, nearbyOffers, targetBlock, targetPair, whoPaysMost, whyText, wideModel, FAIR_BAND, type BoardBaseInput,
@@ -88,6 +88,34 @@ describe("the verdict on an offer the user is making", () => {
     const skip = new Set([tradeFingerprint(5, ["WR3i"], ["QB5a"])]);
     expect(checkOffer(base({ skip }), ROBBERY, "me")!.held).toBe(true);
     expect(checkOffer(base({ skip }), GIFT, "me")!.held).toBe(false);
+  });
+
+  it("says don't for an offer he turned down but for the user's picks, and offers nothing close to it that is the same", () => {
+    const trade = buildTradeBoard({ ...base(), partners: [5] } as BoardInput).trades[0];
+    const at = Date.parse("2026-12-04T12:00:00Z");
+    const check = checkOffer(base({ at, tweak: () => at - 4 * 86_400_000 }), trade.input, "me")!;
+    expect(check.kind).toBe("dont");
+    expect(check.headline).toBe("Nearly the offer he turned down");
+    expect(check.why[0].code).toBe("tweak");
+    expect(check.why[0].text).toContain("4 days ago");
+    expect(nearbyOffers(base(), trade.input, 50).length).toBeGreaterThan(0);
+    expect(nearbyOffers(base({ tweak: () => 1 }), trade.input, 50)).toHaveLength(0);
+    // An offer he sent isn't judged by what he turned down.
+    expect(checkOffer(base({ tweak: () => 1 }), trade.input, "them")!.why.map((w) => w.code)).not.toContain("tweak");
+  });
+
+  it("says don't for a pick given for a later one in a league where the user's picks fill the taxi squad", () => {
+    const pick = (season: number, rosterId: number) => picks.find((p) => p.season === season && p.round === 1 && p.roster_id === rosterId)!;
+    const later: TradeInput = { a: { rosterId: 3, players: [], picks: [pick(2027, 3)] }, b: { rosterId: 5, players: [], picks: [pick(2028, 5)] } };
+    const check = checkOffer(base({ taxiRookies: true }), later, "me")!;
+    expect(check.kind).toBe("dont");
+    expect(check.why.map((w) => w.code)).toContain("laterPick");
+    expect(check.why.find((w) => w.code === "laterPick")!.text).toContain("taxi squad");
+    expect(checkOffer(base(), later, "me")!.why.map((w) => w.code)).not.toContain("laterPick");
+    // An offer he got is his to weigh: the rule is on what the app proposes.
+    expect(checkOffer(base({ taxiRookies: true }), later, "them")!.why.map((w) => w.code)).not.toContain("laterPick");
+    const trade = buildTradeBoard({ ...base(), partners: [5] } as BoardInput).trades[0];
+    for (const n of nearbyOffers(base({ taxiRookies: true }), trade.input, 50)) expect(givesForLaterPick(n.give, n.get)).toBe(false);
   });
 
   it("returns nothing for a trade the engine can't read", () => {

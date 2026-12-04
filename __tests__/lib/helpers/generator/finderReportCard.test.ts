@@ -43,6 +43,15 @@ describe("the Finder report card", () => {
     expect(card.sent.order).toBeCloseTo((1 + 0.5 + 0) / (1 + 1 + SILENT_WEIGHT), 9);
   });
 
+  it("counts an offer he saw and never answered as a whole no, not the part of one an unread offer is", () => {
+    const seen = finderReportCard([sent(0.08, "ACCEPTED"), sent(0.15, "SEEN_NO_ANSWER")], 0.5);
+    expect(seen.sent.graded.map((g) => g.answer)).toEqual(["yes", "no"]);
+    // The yes (0.08) loses to the 0.15 no at full weight.
+    expect(seen.sent.order).toBe(0);
+    const got1 = finderReportCard([got("decline", "SEEN_NO_ANSWER")]);
+    expect(got1.received.table.decline.declined).toBe(1);
+  });
+
   it("grades once there are enough answers", () => {
     const rows = Array.from({ length: REPORT_CARD_MIN }, (_, i) => sent(i % 3 === 0 ? 0.3 : 0.05, i % 3 === 0 ? "ACCEPTED" : "DECLINED"));
     const card = finderReportCard(rows, 0.575);

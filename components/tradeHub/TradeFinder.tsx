@@ -46,6 +46,7 @@ import {
 } from "../../lib/helpers/generator/stances";
 import { GENERATOR_MODEL, LATE_AGE, type BoardInput, type BoardTrade, type RejectReason } from "../../lib/helpers/generator/tradeBoard";
 import { CUT_TEXT } from "../../lib/helpers/generator/offerCheck";
+import { TWEAK_DAYS } from "../../lib/helpers/generator/offerMemory";
 import { tradeWindow } from "../../lib/helpers/generator/tradeWindow";
 import { DirectionCard } from "../shared/DirectionCard";
 import { Card } from "../ui/Card";
@@ -387,12 +388,13 @@ function TradeFinder({
             {board && (
               <p className="text-[12px] text-slate-500">
                 Each offer is one the model reads as good for both teams at a fair price, with the chance he says yes (a typical offer of yours: {chancePct(board.typicalChance)}). It is not a list of the trades most likely to happen.
-                {held + memory.counts.quiet + memory.counts.discarded > 0 && (
+                {held + memory.counts.quiet + memory.counts.discarded + memory.counts.tweaks > 0 && (
                   <> Held back by your log: {[
                     memory.counts.wontSell > 0 ? `${memory.counts.wontSell} piece${memory.counts.wontSell === 1 ? "" : "s"} an owner won’t sell` : null,
                     memory.counts.dontWant > 0 ? `${memory.counts.dontWant} of yours an owner doesn’t want` : null,
                     memory.counts.priced > 0 ? `${memory.counts.priced} ask${memory.counts.priced === 1 ? "" : "s"} waiting on a better offer` : null,
                     memory.counts.quiet > 0 ? `${memory.counts.quiet} offer${memory.counts.quiet === 1 ? "" : "s"} answered in the last 30 days` : null,
+                    memory.counts.tweaks > 0 ? `${memory.counts.tweaks} turned-down offer${memory.counts.tweaks === 1 ? "" : "s"} not sent again with other picks for ${TWEAK_DAYS} days` : null,
                     memory.counts.discarded > 0 ? `${memory.counts.discarded} discarded` : null,
                   ].filter(Boolean).join(", ")}.</>
                 )}

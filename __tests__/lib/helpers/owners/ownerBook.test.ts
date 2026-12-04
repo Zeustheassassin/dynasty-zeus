@@ -115,6 +115,7 @@ describe("buildOwnerBook", () => {
     const attempts = [
       attempt({ status: "ACCEPTED" }),
       attempt({ status: "NO_RESPONSE" }),
+      attempt({ status: "SEEN_NO_ANSWER" }),
       attempt({ source: "PREDICTED_DECLINE" }),
       attempt({
         initiated_by: "THEM", status: "DECLINED", attempted_at: new Date(NOW - 20 * DAY).toISOString(),
@@ -127,7 +128,7 @@ describe("buildOwnerBook", () => {
     ];
     const book = buildOwnerBook({ ...input, attempts, detailLeagues: new Set(["L1"]) });
     const t = book.team("L1", 2)!;
-    expect(t.withUser).toMatchObject({ sent: 2, accepted: 1, silent: 1, received: 2 });
+    expect(t.withUser).toMatchObject({ sent: 3, accepted: 1, silent: 1, seen: 1, declined: 0, received: 2 });
     const kinds = t.asks.map((a) => `${a.kind}:${a.ref}`).sort();
     expect(kinds).toEqual(["asked:2027 Round 1", "asked:my2", "move:wr2"]);
     // An offered player's chance is lifted and he isn't "hard to pry".
@@ -138,7 +139,7 @@ describe("buildOwnerBook", () => {
     const later = buildOwnerBook({ ...input, attempts, trades: [...trades, trade("L1", 5, [2, 3], { adds: { rb1: 2 } })] });
     expect(later.team("L1", 2)!.asks.some((a) => a.ref === "my2")).toBe(false);
     // The owner across leagues adds up the record.
-    expect(book.owner("o2")!.withUser.sent).toBe(2);
+    expect(book.owner("o2")!.withUser.sent).toBe(3);
     expect(book.owner("o2")!.guys.map((g) => g.id).sort()).toEqual(["qb1", "rb1"]);
   });
 

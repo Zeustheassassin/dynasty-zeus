@@ -166,6 +166,8 @@ export interface WithUser {
   countered: number;
   declined: number;
   silent: number;
+  /** Offers the user knows he saw and never answered (SEEN_NO_ANSWER): a no he didn't click. */
+  seen: number;
   pending: number;
   received: number;
   /** His offers the user said yes to. */
@@ -290,10 +292,10 @@ const median = (xs: number[]): number | null => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 
-const emptyWithUser = (): WithUser => ({ sent: 0, accepted: 0, countered: 0, declined: 0, silent: 0, pending: 0, received: 0, receivedAccepted: 0, last: null });
+const emptyWithUser = (): WithUser => ({ sent: 0, accepted: 0, countered: 0, declined: 0, silent: 0, seen: 0, pending: 0, received: 0, receivedAccepted: 0, last: null });
 function addWithUser(into: WithUser, from: WithUser): void {
   into.sent += from.sent; into.accepted += from.accepted; into.countered += from.countered; into.declined += from.declined;
-  into.silent += from.silent; into.pending += from.pending; into.received += from.received; into.receivedAccepted += from.receivedAccepted;
+  into.silent += from.silent; into.seen += from.seen; into.pending += from.pending; into.received += from.received; into.receivedAccepted += from.receivedAccepted;
   if (from.last != null) into.last = Math.max(into.last ?? 0, from.last);
 }
 
@@ -449,7 +451,8 @@ export function buildOwnerBook(input: OwnerBookInput): OwnerBook {
       const at = Date.parse(a.attempted_at);
       if (!Number.isFinite(at) || at < Math.max(from, answersFrom) || a.initiated_by !== "ME" || isTradeLogRow(a) || a.source === "PREDICTED_DECLINE") continue;
       if (a.status === "ACCEPTED" || a.status === "COUNTERED" || a.status === "DECLINED") { offers++; answered++; }
-      else if (a.status === "NO_RESPONSE") offers++;
+      // Seen and never answered is a no for the trade, and still an offer he didn't answer.
+      else if (a.status === "NO_RESPONSE" || a.status === "SEEN_NO_ANSWER") offers++;
     }
     const w: WindowActivity = {
       from, trades, tradesYear: yearlyRate("trades", trades, from, now), adds,
@@ -617,6 +620,7 @@ export function buildOwnerBook(input: OwnerBookInput): OwnerBook {
           else if (a.status === "COUNTERED") withUser.countered++;
           else if (a.status === "DECLINED") withUser.declined++;
           else if (a.status === "NO_RESPONSE") withUser.silent++;
+          else if (a.status === "SEEN_NO_ANSWER") withUser.seen++;
           else if (a.status === "PENDING") withUser.pending++;
           continue;
         }

@@ -29,8 +29,12 @@ const STATUS: Record<TradeAttemptStatus, { label: string; tone: string }> = {
   DECLINED: { label: "Declined", tone: "text-bad" },
   COUNTERED: { label: "Countered", tone: "text-ink-2" },
   NO_RESPONSE: { label: "No response", tone: "text-ink-3" },
+  SEEN_NO_ANSWER: { label: "Saw it, no answer", tone: "text-bad" },
 };
-const ANSWERS: readonly TradeAttemptStatus[] = ["ACCEPTED", "DECLINED", "COUNTERED", "NO_RESPONSE"];
+const ANSWERS: readonly TradeAttemptStatus[] = ["ACCEPTED", "DECLINED", "COUNTERED", "SEEN_NO_ANSWER", "NO_RESPONSE"];
+/** Answers only an offer the user sent can get: an offer sent to the user doesn't run out, and "he saw it" is about him. */
+const hiddenFor = (theirs: boolean, status: TradeAttemptStatus, open: boolean): boolean =>
+  theirs && (status === "SEEN_NO_ANSWER" || (open && status === "NO_RESPONSE"));
 const PAGE = 25;
 
 const formatDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : null);
@@ -59,12 +63,12 @@ function AnswerButton({ attempt, status, active, onUpdate, onOpen }: {
 }) {
   const theirs = attempt.initiated_by === "THEM";
   const label = theirs
-    ? ({ ACCEPTED: "I accepted", DECLINED: "I declined", COUNTERED: "I countered →", NO_RESPONSE: "I didn’t answer", PENDING: "Waiting" } as const)[status]
+    ? ({ ACCEPTED: "I accepted", DECLINED: "I declined", COUNTERED: "I countered →", NO_RESPONSE: "I didn’t answer", SEEN_NO_ANSWER: "I didn’t answer", PENDING: "Waiting" } as const)[status]
     : `${STATUS[status].label}${status === "COUNTERED" && onOpen ? " →" : ""}`;
   return (
     <button
       type="button"
-      title={status === "COUNTERED" && onOpen ? (theirs ? "Marks it countered and opens it in the Calculator to build your counter" : "Marks it countered and opens his counter in the Calculator") : undefined}
+      title={status === "COUNTERED" && onOpen ? (theirs ? "Marks it countered and opens it in the Calculator to build your counter" : "Marks it countered and opens his counter in the Calculator") : status === "SEEN_NO_ANSWER" ? "He saw the offer and never answered: counted as a no" : undefined}
       onClick={async () => {
         await onUpdate(attempt.id, status);
         // A counter is read where offers are read: his in the Calculator as an offer the user got, the user's own
@@ -100,7 +104,7 @@ export function OpenOffers({ attempts, noResponseDays, now, ...common }: Common 
           {isReceivedVerdict(a.prediction ?? null) && <> · the app said {VERDICT_LABEL[(a.prediction as { kind: keyof typeof VERDICT_LABEL }).kind].toLowerCase()}</>}
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
-          {ANSWERS.filter((s) => !(theirsRow && s === "NO_RESPONSE")).map((s) => (
+          {ANSWERS.filter((s) => !hiddenFor(theirsRow, s, true)).map((s) => (
             <AnswerButton key={s} attempt={a} status={s} active={false} onUpdate={common.onUpdateAttemptStatus} onOpen={common.onOpenInCalculator} />
           ))}
           {common.onOpenInCalculator && (
@@ -213,7 +217,7 @@ function TradeAttempts({ attempts, leagues, leagueName, onUpdateAttemptStatus, o
               {side("You get", attempt.receive_players, attempt.receive_picks)}
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              {ANSWERS.map((s) => <AnswerButton key={s} attempt={attempt} status={s} active={attempt.status === s} onUpdate={onUpdateAttemptStatus} onOpen={onOpenInCalculator} />)}
+              {ANSWERS.filter((s) => !hiddenFor(theirs, s, false)).map((s) => <AnswerButton key={s} attempt={attempt} status={s} active={attempt.status === s} onUpdate={onUpdateAttemptStatus} onOpen={onOpenInCalculator} />)}
               {onOpenInCalculator && (
                 <button type="button" onClick={() => onOpenInCalculator(attempt, attempt.status === "COUNTERED" && !theirs ? "counter" : "check")} className="h-8 rounded-full border border-line-strong px-3 text-[12px] font-semibold text-ink-2 transition hover:border-ink-3 hover:text-ink">
                   {attempt.status === "COUNTERED" && !theirs ? "His counter in the Calculator" : "Calculator"}

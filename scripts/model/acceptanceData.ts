@@ -403,7 +403,8 @@ export function buildAcceptanceData(opts: { others?: boolean; log?: (msg: string
   }
 
   // ── The log ────────────────────────────────────────────────
-  const NO = new Set(["DECLINED", "NO_RESPONSE", "COUNTERED"]);
+  // SEEN_NO_ANSWER: he saw it and never answered, a whole no (fit-acceptance.ts weighs only NO_RESPONSE as part of one).
+  const NO = new Set(["DECLINED", "NO_RESPONSE", "COUNTERED", "SEEN_NO_ANSWER"]);
   const isTradeLogRow = isTradeLogOffer;
   let tradeLogRows = 0, tradeLogMatched = 0, tradeLogOther = 0;
   const tradeLogFirst = Math.min(...(offers as Array<Offer & { resolved_at?: string | null }>).filter(isTradeLogRow).map((o) => Date.parse(o.attempted_at)));

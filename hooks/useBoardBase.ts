@@ -19,6 +19,7 @@ import { leagueDues } from "../lib/helpers/generator/leagueDues";
 import { offerMemory, type OfferMemory } from "../lib/helpers/generator/offerMemory";
 import { stanceShift, type PlayerStances } from "../lib/helpers/generator/stances";
 import type { BoardBaseInput } from "../lib/helpers/generator/offerCheck";
+import { rookieOnlyTaxi } from "../lib/helpers/generator/tradeBoard";
 import type { UseAcceptance } from "./useAcceptance";
 import { useValueEngine } from "./useValueEngine";
 import { useLeagueDraftNight } from "../lib/DraftNightContext";
@@ -110,7 +111,9 @@ export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades,
       dues,
       // What a pick of the class being drafted is worth to the user next to its price (0 with no draft read).
       slot: night && night.reads.size > 0 ? (asset) => (asset.kind === "pick" ? pickShare(night, asset) : 0) : undefined,
-      skip: memory.skip, avoid: memory.avoid, avoidGive: memory.avoidGive, priced: memory.priced,
+      skip: memory.skip, avoid: memory.avoid, avoidGive: memory.avoidGive, priced: memory.priced, tweak: memory.tweak,
+      // A rookie-only taxi squad is filled with the user's picks: none goes for a pick from a later draft.
+      taxiRookies: rookieOnlyTaxi(selectedLeague),
     };
   }, [engine, selectedLeague, myRosterId, myRoster, rosters, players, allPicks, ownerFacts, playerStances, now, memory, dues, night, crunch]);
 

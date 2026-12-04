@@ -34,7 +34,7 @@ import { leagueDues } from "./leagueDues";
 import { offerMemory, type OfferMemory } from "./offerMemory";
 import { stanceShift, type PlayerStances } from "./stances";
 import { tradeWindow } from "./tradeWindow";
-import type { BoardInput, BoardTrade, TradePurpose } from "./tradeBoard";
+import { rookieOnlyTaxi, type BoardInput, type BoardTrade, type TradePurpose } from "./tradeBoard";
 import { pickIsUsed, pickShare, type LeagueDraftNight } from "../draftNight/draftNight";
 
 /** At most this many offers from one league on the merged list, so one league can't fill it. */
@@ -167,7 +167,8 @@ export function leagueBoardSetup(src: LeagueSource, ctx: AllLeagueContext): Leag
     shift: stanceShift(ctx.stances, myPlayers, ctx.now),
     at: ctx.now,
     dues: ctx.mgmt === undefined ? undefined : leagueDues(ctx.mgmt?.[leagueId] ?? null),
-    skip: memory.skip, avoid: memory.avoid, avoidGive: memory.avoidGive, priced: memory.priced,
+    skip: memory.skip, avoid: memory.avoid, avoidGive: memory.avoidGive, priced: memory.priced, tweak: memory.tweak,
+    taxiRookies: rookieOnlyTaxi(league),
     partners,
   };
   return {

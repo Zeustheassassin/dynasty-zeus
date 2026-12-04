@@ -6,7 +6,7 @@ import { acceptChance, acceptFeatures, acceptSide, chanceOf, featuresFromSides, 
 import { appLeagueDirections, type AppDirectionInput } from "@/lib/helpers/direction/appDirections";
 import { applyLaneOverride, type TeamDirection } from "@/lib/helpers/direction/teamDirection";
 import {
-  buildTradeBoard, isLateVet, pieceKey, readOffer, startTradeBoard, tradeFingerprint, tradeFit, tradeLook, GENERATOR_MODEL,
+  buildTradeBoard, givesForLaterPick, isLateVet, pieceKey, readOffer, rookieOnlyTaxi, startTradeBoard, tradeFingerprint, tradeFit, tradeLook, GENERATOR_MODEL,
   type BoardInput, type GeneratorModel,
 } from "@/lib/helpers/generator/tradeBoard";
 import {
@@ -392,6 +392,50 @@ describe("any offer read the generator's way", () => {
   });
 });
 
+// The user's picks fill a rookie-only taxi squad (2026-12-04): none goes for a pick from a later draft.
+describe("a league whose taxi squad takes rookies only", () => {
+  const { engine, L } = build();
+  const pick = (season: number, rosterId: number, round = 1) => L.picks.find((p) => p.season === season && p.roster_id === rosterId && p.round === round)!;
+  const input = { engine, owner: () => ({ deals: 0, capableQbs: 2 }), model: LOOSE };
+
+  it("reads the league's setting the way Roster Crunch does", () => {
+    expect(rookieOnlyTaxi({ settings: { taxi_slots: 4, taxi_allow_vets: 0 } })).toBe(true);
+    expect(rookieOnlyTaxi({ settings: { taxi_slots: 4 } })).toBe(true);
+    expect(rookieOnlyTaxi({ settings: { taxi_slots: 4, taxi_allow_vets: 1 } })).toBe(false);
+    expect(rookieOnlyTaxi({ settings: { taxi_slots: 0, taxi_allow_vets: 0 } })).toBe(false);
+    expect(rookieOnlyTaxi({ settings: {} })).toBe(false);
+    expect(rookieOnlyTaxi(null)).toBe(false);
+  });
+
+  it("trips an offer that gives a pick for a pick from a later draft, and no other", () => {
+    const later = { a: { rosterId: 3, players: [], picks: [pick(2027, 3)] }, b: { rosterId: 4, players: [], picks: [pick(2028, 4)] } };
+    expect(readOffer({ ...input, taxiRookies: true }, later)!.trips).toContain("laterPick");
+    expect(readOffer(input, later)!.trips).not.toContain("laterPick");
+    expect(readOffer({ ...input, taxiRookies: false }, later)!.trips).not.toContain("laterPick");
+    // With players beside the picks it is still a pick for a later one.
+    const beside = { a: { rosterId: 3, players: ["WR3i"], picks: [pick(2027, 3, 2)] }, b: { rosterId: 4, players: ["RB4e"], picks: [pick(2028, 4, 2)] } };
+    expect(readOffer({ ...input, taxiRookies: true }, beside)!.trips).toContain("laterPick");
+    // A later pick for an earlier one, the same draft's, and a pick for a player are not touched.
+    const earlier = { a: { rosterId: 3, players: [], picks: [pick(2028, 3)] }, b: { rosterId: 4, players: [], picks: [pick(2027, 4)] } };
+    const same = { a: { rosterId: 3, players: [], picks: [pick(2027, 3)] }, b: { rosterId: 4, players: [], picks: [pick(2027, 4, 2)] } };
+    const forPlayer = { a: { rosterId: 3, players: [], picks: [pick(2027, 3)] }, b: { rosterId: 4, players: ["RB4e"], picks: [] } };
+    for (const trade of [earlier, same, forPlayer]) expect(readOffer({ ...input, taxiRookies: true }, trade)!.trips).not.toContain("laterPick");
+  });
+
+  it("keeps every such offer off the board, and only those", () => {
+    const wide: GeneratorModel = { ...LOOSE, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 }, limit: 400, pool: 0 };
+    const open = buildTradeBoard(boardInput(engine, L, 3, { model: wide }));
+    const taxi = buildTradeBoard(boardInput(engine, L, 3, { model: wide, taxiRookies: true }));
+    const laterFor = (t: { give: EngineAsset[]; get: EngineAsset[] }) => givesForLaterPick(t.give, t.get);
+    expect(taxi.trades.some(laterFor)).toBe(false);
+    expect(taxi.stats.rejected.laterPick ?? 0).toBeGreaterThan(0);
+    expect(open.stats.rejected.laterPick ?? 0).toBe(0);
+    // Every other offer the open board shows is still there.
+    const kept = new Set(taxi.trades.map((t) => t.key));
+    for (const t of open.trades.filter((t) => !laterFor(t))) expect(kept.has(t.key)).toBe(true);
+  });
+});
+
 // Stage 25: what the screen hands the generator from the offer log and from the user's stances on players.
 describe("the offer log's memory and the user's stances", () => {
   const { engine, L } = build();
@@ -422,6 +466,26 @@ describe("the offer log's memory and the user's stances", () => {
     const input = { engine, owner: () => ({ deals: 0, capableQbs: 2 }), model: LOOSE, priced: () => turnedDown };
     expect(readOffer(input, first.input)!.trips).toContain("priced");
     expect(readOffer({ ...input, priced: () => null }, first.input)!.trips).not.toContain("priced");
+  });
+
+  it("doesn't go back to an owner with an offer he turned down but for the user's picks", () => {
+    const board = buildTradeBoard(boardInput(engine, L, 3, { tweak: (partner) => (partner === first.partnerRosterId ? 5 : null) }));
+    expect(board.trades.some((t) => t.partnerRosterId === first.partnerRosterId)).toBe(false);
+    expect(board.trades.length).toBeGreaterThan(0);
+    expect(board.stats.rejected.tweak ?? 0).toBeGreaterThan(0);
+    // The memory is asked with the offer as the log keys it.
+    const asked: string[] = [];
+    buildTradeBoard(boardInput(engine, L, 3, { tweak: (partner, give, get) => { asked.push(tradeFingerprint(partner, give, get)); return null; } }));
+    expect(asked).toContain(first.key);
+    // The why-not read names it, with when he said no.
+    const input = { engine, owner: () => ({ deals: 0, capableQbs: 2 }), model: LOOSE };
+    const read = readOffer({ ...input, tweak: () => 5 }, first.input)!;
+    expect(read.trips).toContain("tweak");
+    expect(read.tweakAt).toBe(5);
+    const clean = readOffer({ ...input, tweak: () => null }, first.input)!;
+    expect(clean.trips).not.toContain("tweak");
+    expect(clean.tweakAt).toBeNull();
+    expect(readOffer(input, first.input)!.tweakAt).toBeNull();
   });
 
   it("counts a stance on the user's side only: a piece he wants is worth more to get, one he keeps costs more to give", () => {

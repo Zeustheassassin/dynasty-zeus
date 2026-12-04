@@ -451,7 +451,7 @@ function OwnerPanel({
         <Card title="Offers for them">
           <p>
             {w.sent || w.received
-              ? <>You sent {w.sent} here ({w.accepted} yes, {w.countered} countered, {w.declined} no, {w.silent} no reply{w.pending ? `, ${w.pending} open` : ""}); they sent {w.received} (you took {w.receivedAccepted}).</>
+              ? <>You sent {w.sent} here ({w.accepted} yes, {w.countered} countered, {w.declined} no, {w.silent} no reply{w.seen ? `, ${w.seen} seen and not answered` : ""}{w.pending ? `, ${w.pending} open` : ""}); they sent {w.received} (you took {w.receivedAccepted}).</>
               : "No offers logged with them here."}
           </p>
           {all && shared > 1 && (all.sent !== w.sent || all.received !== w.received) && (

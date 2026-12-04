@@ -82,10 +82,11 @@ export interface FinderReportCard {
   enough: boolean;
 }
 
+// An offer he saw and never answered is a whole no (the user, 2026-12-04), not the part of one an unread offer is.
 const sentAnswer = (status: TradeAttempt["status"]): SentAnswer | null =>
-  status === "ACCEPTED" ? "yes" : status === "DECLINED" || status === "COUNTERED" ? "no" : status === "NO_RESPONSE" ? "silent" : null;
+  status === "ACCEPTED" ? "yes" : status === "DECLINED" || status === "COUNTERED" || status === "SEEN_NO_ANSWER" ? "no" : status === "NO_RESPONSE" ? "silent" : null;
 const receivedAnswer = (status: TradeAttempt["status"]): ReceivedAnswer | null =>
-  status === "ACCEPTED" ? "accepted" : status === "COUNTERED" ? "countered" : status === "DECLINED" || status === "NO_RESPONSE" ? "declined" : null;
+  status === "ACCEPTED" ? "accepted" : status === "COUNTERED" ? "countered" : status === "DECLINED" || status === "NO_RESPONSE" || status === "SEEN_NO_ANSWER" ? "declined" : null;
 const AGREES: Record<VerdictKind, ReceivedAnswer> = { accept: "accepted", counter: "countered", decline: "declined" };
 
 /** The chance of a yes on the log, when only `logRate` of the no's are logged and every yes is. */

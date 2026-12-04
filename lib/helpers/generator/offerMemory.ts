@@ -16,6 +16,17 @@
 //                            days
 //   no reason, no answer,    the same offer isn't shown again for 30 days
 //   or a counter
+//   a no or no answer to an  the same offer with only the user's picks
+//   offer with picks in it   changed for ones no better isn't shown for 60
+//                            days (`tweak`; the user, 2026-12-04: he sends a
+//                            2028 2nd for a player and it is declined, "they
+//                            probably wont take a different 2028 2nd or a
+//                            2029 2nd or a 2029 3rd so stop suggesting it
+//                            ... a super slight tweak and resending is just
+//                            a way to end up on a users ignore list"). A
+//                            better pick, one more pick or another player is
+//                            a new offer. A counter isn't a no: that one is
+//                            still being talked over.
 //   discarded on the board   the same offer isn't shown again for 14 days
 //                            (TRADE_DISCARD_DAYS, the store's own timer)
 //   still out                never shown while it is pending
@@ -34,6 +45,15 @@ export const WONT_SELL_DAYS = 60;
 export const DONT_WANT_DAYS = 60;
 export const PRICE_DAYS = 60;
 export const NO_REASON_DAYS = 30;
+export const TWEAK_DAYS = 60;
+
+const isPickKey = (key: string): boolean => key.startsWith("pick:");
+/** A pick piece's round (`pick:<season>-<round>-<roster>`). */
+const roundOfKey = (key: string): number => Number(key.split("-")[1]);
+const roundsOf = (keys: readonly string[]): number[] => keys.filter(isPickKey).map(roundOfKey).sort((x, y) => x - y);
+/** An offer but for the user's picks: the owner, the user's players in it, and everything asked for. */
+const tweakKey = (partner: number, giveKeys: readonly string[], askKeys: readonly string[]): string =>
+  `${partner}|${giveKeys.filter((k) => !isPickKey(k)).sort().join(",")}|${[...askKeys].sort().join(",")}`;
 
 /** Why an offer came back with a no, a tap per piece (the user's 2.5 / 12.4 answers). */
 export interface DeclineReasons {
@@ -95,8 +115,12 @@ export interface OfferMemory {
   avoidGive: (partnerRosterId: number, key: string) => boolean;
   /** The package he turned down for exactly these pieces of his, over the price (null: none on its timer). */
   priced: (partnerRosterId: number, askKeys: readonly string[]) => number | null;
+  /** When he last said no (or nothing) to this offer but for the user's picks, the ones in it now being no better
+   *  than the ones he turned down: no more of them, and round for round no earlier (ms; null: he didn't, or it is
+   *  off its timer). */
+  tweak: (partnerRosterId: number, giveKeys: readonly string[], askKeys: readonly string[]) => number | null;
   /** What is held back right now, for the screen's note. */
-  counts: { out: number; quiet: number; discarded: number; wontSell: number; dontWant: number; priced: number };
+  counts: { out: number; quiet: number; discarded: number; wontSell: number; dontWant: number; priced: number; tweaks: number };
 }
 
 export interface OfferMemoryInput {
@@ -115,7 +139,9 @@ export function offerMemory(input: OfferMemoryInput): OfferMemory {
   const skip = new Set<string>();
   const wontSell = new Set<string>(), dontWant = new Set<string>();
   const priced = new Map<string, number>();
-  const counts = { out: 0, quiet: 0, discarded: 0, wontSell: 0, dontWant: 0, priced: 0 };
+  /** tweakKey → the picks (rounds, earliest first) of each offer he turned down, and when. */
+  const turned = new Map<string, { rounds: number[]; at: number }[]>();
+  const counts = { out: 0, quiet: 0, discarded: 0, wontSell: 0, dontWant: 0, priced: 0, tweaks: 0 };
   const within = (iso: string | null | undefined, days: number): boolean => {
     const t = iso ? Date.parse(iso) : NaN;
     return Number.isFinite(t) && now - t < days * DAY;
@@ -134,6 +160,15 @@ export function offerMemory(input: OfferMemoryInput): OfferMemory {
     }
     if (a.status === "ACCEPTED" || a.initiated_by !== "ME") continue;
     const answered = a.resolved_at ?? a.attempted_at;
+    // Whatever the reason: the same offer with other picks no better is the same offer to him.
+    if (a.status !== "COUNTERED" && (a.give_picks ?? []).length > 0 && within(answered, TWEAK_DAYS)) {
+      const { give, get } = attemptPieceKeys(a);
+      const key = tweakKey(partner, give, get);
+      const list = turned.get(key) ?? [];
+      list.push({ rounds: roundsOf(give), at: Date.parse(answered) });
+      turned.set(key, list);
+      counts.tweaks++;
+    }
     const reasons = a.status === "DECLINED" ? parseDeclineReasons(a.counter_details) : null;
     if (reasons && hasReasons(reasons)) {
       if (within(answered, WONT_SELL_DAYS)) for (const key of reasons.wontSell) wontSell.add(`${partner}|${key}`);
@@ -163,6 +198,17 @@ export function offerMemory(input: OfferMemoryInput): OfferMemory {
     avoid: (partner, key) => wontSell.has(`${partner}|${key}`),
     avoidGive: (partner, key) => dontWant.has(`${partner}|${key}`),
     priced: (partner, askKeys) => priced.get(askSetKey(partner, askKeys)) ?? null,
+    tweak: (partner, giveKeys, askKeys) => {
+      const list = turned.size > 0 ? turned.get(tweakKey(partner, giveKeys, askKeys)) : undefined;
+      if (!list) return null;
+      const rounds = roundsOf(giveKeys);
+      let at: number | null = null;
+      for (const t of list) {
+        if (rounds.length > t.rounds.length || rounds.some((r, i) => r < t.rounds[i])) continue;
+        at = Math.max(at ?? 0, t.at);
+      }
+      return at;
+    },
     counts,
   };
 }

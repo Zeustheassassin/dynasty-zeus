@@ -494,7 +494,7 @@ let userId: string | null = null;
   userId = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   for (const lg of leagues.values()) { const r = lg.rosterOfUser(userId); if (r != null) myRid.set(lg.id, r); }
 }
-const RESOLVED = new Set(["ACCEPTED", "DECLINED", "NO_RESPONSE", "COUNTERED"]);
+const RESOLVED = new Set(["ACCEPTED", "DECLINED", "NO_RESPONSE", "COUNTERED", "SEEN_NO_ANSWER"]);
 interface OffRow { o: Offer; at: number; source: string; y: 0 | 1; f: Record<string, number> }
 const offRows: OffRow[] = [];
 {

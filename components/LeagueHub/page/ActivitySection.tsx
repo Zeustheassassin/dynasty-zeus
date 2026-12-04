@@ -24,6 +24,7 @@ const STATUS_WORD: Record<TradeAttemptStatus, string> = {
   DECLINED: "declined",
   COUNTERED: "countered",
   NO_RESPONSE: "no answer",
+  SEEN_NO_ANSWER: "seen, no answer",
 };
 
 function list(parts: string[]): string {

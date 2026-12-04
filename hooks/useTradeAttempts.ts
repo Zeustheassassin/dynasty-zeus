@@ -91,8 +91,11 @@ export function useTradeAttempts(supabaseUser: SupabaseUser | null) {
     // An answer already given keeps its date when only its details change (the taps on why he said no): the
     // Finder's timers run from when the answer came, not from the last tap.
     const existing = rowsRef.current.find((a) => a.id === id);
+    // The same when an offer that ran out is corrected to "he saw it" (or back): the silence began when it ran out.
+    const unanswered = (s: TradeAttemptStatus) => s === "NO_RESPONSE" || s === "SEEN_NO_ANSWER";
+    const sameAnswer = !!existing && (existing.status === status || (unanswered(existing.status) && unanswered(status)));
     const resolvedAt = status === "PENDING" ? null
-      : existing && existing.status === status && existing.resolved_at ? existing.resolved_at : new Date().toISOString();
+      : existing && sameAnswer && existing.resolved_at ? existing.resolved_at : new Date().toISOString();
     const update: Record<string, unknown> = { status, resolved_at: resolvedAt };
     if (counterDetails !== undefined) update.counter_details = counterDetails;
     const { error } = await supabase

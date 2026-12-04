@@ -1095,7 +1095,10 @@ export type LineupAvailabilityOverrides = Record<string, Record<string, LineupAv
 
 // ── Trade attempts ────────────────────────────────────────────
 
-export type TradeAttemptStatus = "PENDING" | "ACCEPTED" | "DECLINED" | "COUNTERED" | "NO_RESPONSE";
+/** NO_RESPONSE: the offer ran out with no answer (he may never have opened it). SEEN_NO_ANSWER: the user knows he saw
+ *  it and he never answered (2026-12-04: "This effectively means he declined the offer"): a no everywhere a no is
+ *  counted, and no answer where the app grades how often an owner answers. */
+export type TradeAttemptStatus = "PENDING" | "ACCEPTED" | "DECLINED" | "COUNTERED" | "NO_RESPONSE" | "SEEN_NO_ANSWER";
 /** TRADE_LOG: a completed trade logged afterwards from the Trade Log (not an offer the app saw go out). Rows that
  *  button wrote before 2026-12-01 carry FINDER: lib/helpers/acceptance/offerLog.ts isTradeLogRow tells them apart. */
 /** PREDICTED_DECLINE: the old Finder's "Never Accept" rows (offers it made up and the user threw out, never sent).

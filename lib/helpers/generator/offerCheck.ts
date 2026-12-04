@@ -78,6 +78,8 @@ export const CUT_TEXT: Readonly<Record<RejectReason, string>> = {
   unread: "passed the first look but weren't among the best for that owner",
   small: "were too small to be worth an offer",
   priced: "weren't a better offer after he said no over the price",
+  tweak: "were an offer he turned down with only your picks changed",
+  laterPick: "gave one of your picks for a pick from a later draft, in a league where your picks fill the taxi squad",
 };
 
 /** A board's most common cuts, most first ("unread" left out: it isn't a reason). */
@@ -90,7 +92,7 @@ export function topCuts(board: TradeBoard, n = 3): { code: RejectReason; count: 
 }
 
 /** The order a "don't send" verdict names its first reason in: what he would think first, then what the user would. */
-const SEND_ORDER: readonly RejectReason[] = ["senseless", "theirGain", "lowball", "userBehind", "gain", "lateVet", "priced", "small", "chance"];
+const SEND_ORDER: readonly RejectReason[] = ["tweak", "senseless", "theirGain", "lowball", "userBehind", "gain", "lateVet", "laterPick", "priced", "small", "chance"];
 const SEND_HEADLINE: Partial<Record<RejectReason, string>> = {
   senseless: "Makes no sense for him",
   theirGain: "Nothing in it for him",
@@ -99,6 +101,8 @@ const SEND_HEADLINE: Partial<Record<RejectReason, string>> = {
   gain: "Not worth it to your team",
   lateVet: "An aging player your team isn't built for",
   priced: "Not better than the offer he turned down",
+  tweak: "Nearly the offer he turned down",
+  laterPick: "A pick you need for a later one",
   small: "Too small to matter",
   chance: "Long shot",
 };
@@ -161,6 +165,13 @@ export function whyText(code: RejectReason, o: OfferRead, base: BoardBaseInput):
     }
     case "priced":
       return `He said no to these pieces of his over the price lately: only an offer at least ${Math.round(PRICED_STEP * 100)}% better than that one goes back.`;
+    case "tweak": {
+      const days = o.tweakAt != null && base.at != null ? Math.max(0, Math.floor((base.at - o.tweakAt) / 86_400_000)) : null;
+      const when = days == null ? "lately" : days === 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
+      return `He turned this offer down ${when} with other picks of yours in it, and these are no better. The same offer with the picks changed gets the same answer: go back with a better pick, one more piece or a different player.`;
+    }
+    case "laterPick":
+      return "This league's taxi squad takes rookies only, so your picks are how you fill it: one of them is not given for a pick from a later draft.";
     default:
       return "";
   }
