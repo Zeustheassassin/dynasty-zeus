@@ -84,11 +84,12 @@ export async function loadModelInputs(db: SupabaseClient, season: number): Promi
 }
 
 /** The week's injury report: gsis → status (Out / Doubtful / Questionable / null). */
-/** The week's injury report: gsis → status, last practice and injury (the availability model reads all three, stage 9). */
+/** The week's injury report: gsis → status, last practice and injury (the availability model reads all three, stage 9),
+ *  and his team (a status row says that team's game statuses are posted: LiveWeekInput.reportAsOf). */
 export async function loadInjuryReport(db: SupabaseClient, season: number, week: number): Promise<Map<string, ReportDetail>> {
   if (week < 1) return new Map();
   const rows = await selectAll<{ gsis_id: string } & ReportDetail>((from, to) =>
-    db.from("nfl_injury_reports").select("gsis_id, report_status, practice_status, report_primary, practice_primary")
+    db.from("nfl_injury_reports").select("gsis_id, team, report_status, practice_status, report_primary, practice_primary")
       .eq("season", season).eq("week", week).order("gsis_id").range(from, to));
   return new Map(rows.map(({ gsis_id, ...r }) => [gsis_id, r]));
 }

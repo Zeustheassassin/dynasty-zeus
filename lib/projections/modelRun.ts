@@ -69,7 +69,7 @@ import { effectText, type ContextGroup, type TeamGameContext } from "./teamConte
 import { weatherLine, type GameWeatherInput } from "./weather";
 import {
   applyHeldBack, availabilityLine, heldBackFor, heldBackLine, injuryGroup, playProbability, postInactivesProbability, practiceCode, reportCode,
-  unlistedPhase, usageFactor, usageLine,
+  unlistedPhase, usageFactor, usageLine, heldReportLine, type PracticeCode, type ReportCode,
   type AvailabilityInput, type AvailabilityModel, type InjuryGroup,
 } from "./availability";
 import { projectWithAvailability, type AvailabilityFlip, type AvailabilityGame, type MixedProjection } from "./availabilityMix";
@@ -250,12 +250,18 @@ const TRADED_RECENT_WEEKS = 3;
  *  candidate even if he missed the last one (back from injury, a healthy scratch); his chance reads the games missed. */
 export const RECENT_GAMES = 4;
 
+/** A team's game statuses are posted by about this long before its kickoff (Friday afternoon for a Sunday game,
+ *  Wednesday for a Thursday one). From then a report with no status on it is read as final: nobody on it is in doubt. */
+export const FINAL_REPORT_LEAD_MS = 26 * 3600_000;
+
 /** The week's injury report row (nfl_injury_reports) the availability model reads. */
 export interface ReportDetail {
   report_status: string | null;
   practice_status?: string | null;
   report_primary?: string | null;
   practice_primary?: string | null;
+  /** His team on the report (which team's statuses a status row posts). */
+  team?: string | null;
 }
 
 export interface LiveWeekInput {
@@ -268,6 +274,16 @@ export interface LiveWeekInput {
   report: ReadonlyMap<string, string | null | ReportDetail>;
   /** Stage 9: the availability model. Absent = the stage-6 rule (Questionable plays, Doubtful / Out / IR don't). */
   availability?: AvailabilityModel | null;
+  /** When the report was read (ms since the epoch). The availability model was fitted on FINAL weekly reports: a
+   *  Questionable there is a team's own call two days before the game, and with a missed practice it is the harshest
+   *  cell the fit has (`Q|DNP`). Mid-week no team has posted a status, but Sleeper tags everyone on the practice
+   *  report "Questionable", and the run falls back to Sleeper's tag: a Wednesday DNP read as a final Q|DNP put
+   *  healthy starters at 32–58% to play (Nabers, DeVonta Smith, Burrow; the user, 2026-12-03: "wild sit start
+   *  suggestions"). With this set, Sleeper's Questionable and the practice line beside it count for a player only
+   *  once his team's report is final: someone on the team has a game status on the report, or its game is within
+   *  FINAL_REPORT_LEAD_MS. A status of his own on the report always counts, and so does Sleeper's Out or Doubtful
+   *  (a team rules a player out early). Absent = the report is final (a backtest, a played week). */
+  reportAsOf?: number;
   /** Last week's report statuses (gsis → status): "listed last week". */
   lastReport?: ReadonlyMap<string, string | null>;
   /** After the inactives (ESPN): the teams whose inactives are out, and who's inactive. */
@@ -330,6 +346,9 @@ export interface PlayerAvailability {
   input: AvailabilityInput | null;
   /** Read after the inactives were out. */
   post: boolean;
+  /** What wasn't counted because his team's game statuses weren't posted yet (LiveWeekInput.reportAsOf): Sleeper's
+   *  mid-week Questionable, his practice line, or both. */
+  held?: { tag: boolean; practice: PracticeCode | null };
 }
 
 export interface LiveWeek {
@@ -394,6 +413,42 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
     return orders.filter((o) => o > since).length;
   };
   const kickoffOf = new Map(ctx.games.map((g) => [g.game_id, g.kickoff_at]));
+  // Is a team's report final yet (LiveWeekInput.reportAsOf)? The report is the week's whose games are next, so a
+  // later week projected from now (asOfWeek) asks about that week's kickoff too.
+  const teamsWithStatus = new Set<string>();
+  const reportKickoff = new Map<string, number>();
+  if (input.reportAsOf != null) {
+    for (const r of input.report.values()) {
+      const row = reportOf(r);
+      if (row?.team && reportCode(row.report_status) != null) teamsWithStatus.add(row.team);
+    }
+    const reportWeek = input.asOfWeek ?? input.week;
+    for (const g of ctx.games) {
+      if (g.season !== season || g.week !== reportWeek || g.kickoff_at == null) continue;
+      const at = Date.parse(g.kickoff_at);
+      if (!Number.isFinite(at)) continue;
+      reportKickoff.set(g.home_team, at);
+      reportKickoff.set(g.away_team, at);
+    }
+  }
+  /** Mid-week for this team: none of its game statuses is posted and its game is more than FINAL_REPORT_LEAD_MS off. */
+  const reportPending = (team: string): boolean => {
+    if (input.reportAsOf == null || teamsWithStatus.has(team)) return false;
+    const at = reportKickoff.get(team);
+    return at == null || at - input.reportAsOf > FINAL_REPORT_LEAD_MS;
+  };
+  /** His game status and last practice as the availability model should read them. The report's own status always
+   *  counts. Without one, Sleeper's tag stands in; but while his team's report is pending, Sleeper's Questionable and
+   *  the practice line are held back (Out and Doubtful still count). */
+  const reportInputs = (report: ReportDetail | null, status: string | null, team: string):
+    { report: ReportCode | null; practice: PracticeCode | null; held: PlayerAvailability["held"] } => {
+    const practice = practiceCode(report?.practice_status);
+    const own = reportCode(report?.report_status);
+    if (own != null) return { report: own, practice, held: undefined };
+    const tag = reportCode(status);
+    if (!reportPending(team) || tag === "Out" || tag === "Doubtful") return { report: tag, practice, held: undefined };
+    return { report: null, practice: null, held: tag != null || practice != null ? { tag: tag === "Questionable", practice } : undefined };
+  };
   const thursday = (gameId: string) => {
     const k = kickoffOf.get(gameId);
     return k != null && new Date(Date.parse(k) - 5 * 3600_000).getUTCDay() === 4;
@@ -460,7 +515,7 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
     const report = reportOf(input.report.get(id));
     return input.ahead({
       id, pos, team, now, hardOut: sleeperHardOut(dirOf(id)?.injury_status),
-      listed: reportCode(report?.report_status) != null || practiceCode(report?.practice_status) != null || reportCode(dirOf(id)?.injury_status) != null,
+      listed: ((r) => r.report != null || r.practice != null)(reportInputs(report, dirOf(id)?.injury_status ?? null, team)),
       injury: injuryGroup(report?.report_primary ?? report?.practice_primary), missed: why === "last" || why === "traded" ? 0 : missedGames(id, team),
       age: dirOf(id)?.age ?? null,
     });
@@ -474,18 +529,20 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
       return { a: { p: 1, usage: 1, input: null, post: false } };
     }
     if (sleeperHardOut(status)) return { out: `Sleeper: ${status}` };
+    const read = reportInputs(report, status, team);
+    const heldBack = read.held ? { held: read.held } : {};
     const x: AvailabilityInput = {
-      pos, starter, report: reportCode(report?.report_status) ?? reportCode(status), practice: practiceCode(report?.practice_status),
+      pos, starter, report: read.report, practice: read.practice,
       injury: injuryGroup(report?.report_primary ?? report?.practice_primary), missed: why === "last" || why === "traded" ? 0 : missedGames(id, team),
       listedLastWeek: reportCode(input.lastReport?.get(id)) != null, thursday: thursday(gameId),
     };
     if (input.inactives?.teams.has(team)) {
       if (input.inactives.out.has(id)) return { out: "inactive" };
-      return { a: { p: postInactivesProbability(model, false, starter, x), usage: usageFactor(model, x), input: x, post: true } };
+      return { a: { p: postInactivesProbability(model, false, starter, x), usage: usageFactor(model, x), input: x, post: true, ...heldBack } };
     }
     const p = playProbability(model, x);
     if (p < MIN_PLAY) return { out: `${x.report ?? "listed"}: plays ${pctText(p)} of the time like this` };
-    return { a: { p, usage: usageFactor(model, x), input: x, post: false } };
+    return { a: { p, usage: usageFactor(model, x), input: x, post: false, ...heldBack } };
   };
 
   for (const g of input.games) {
@@ -866,6 +923,8 @@ export function projectWeek(
           if (line) reasons.push(line);
           const u = usageLine(avail.input, { usage: opts.availability!.usage });
           if (u && avail.usage !== 1) reasons.push(u);
+          // A full practice held back isn't worth a line; a tag or a missed / limited practice is.
+          if (avail.held && (avail.held.tag || (avail.held.practice != null && avail.held.practice !== "FP"))) reasons.push(heldReportLine(avail.held));
         } else if (avail?.post) reasons.push("Active (the inactives are out)");
         const rookieLine = ctx.rookies?.has(p.id) ? rookieFactorLine(ctx.rookies.get(p.id) ?? null, p.week, rookieFactorOf(p)) : null;
         if (rookieLine) reasons.push(rookieLine);

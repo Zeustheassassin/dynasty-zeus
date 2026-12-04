@@ -295,7 +295,8 @@ async function runLive(db: Admin, season: number, stateWeek: number, context: ()
     .map((g) => ({ gameId: g.game_id, home: g.home_team, away: g.away_team }));
   const posted = inactives && "teams" in inactives ? inactives : null;
   const liveInput: LiveWeekInput = {
-    week, games, directory, report, availability: AVAILABILITY,
+    // The report as it stands right now: a practice line counts only once the team's game statuses are posted.
+    week, games, directory, report, reportAsOf: now, availability: AVAILABILITY,
     lastReport: new Map([...lastReport].map(([id, r]) => [id, r.report_status])), inactives: posted,
   };
   const live = liveTeamGames(base, liveInput);
@@ -688,10 +689,10 @@ async function runOutlook(db: Admin, season: number, liveWeek: number | null, co
     // This week's games still ahead, the way the weekly save projects them (before the inactives, no calls).
     const games = inputs.games.filter((g) => g.season === season && g.week === liveWeek && g.kickoff_at != null && Date.parse(g.kickoff_at) > now)
       .map((g) => ({ gameId: g.game_id, home: g.home_team, away: g.away_team }));
-    const live = liveTeamGames(ctx, { week: liveWeek, games, directory, report, availability: AVAILABILITY, lastReport: lastStatus });
+    const live = liveTeamGames(ctx, { week: liveWeek, games, directory, report, reportAsOf: now, availability: AVAILABILITY, lastReport: lastStatus });
     const current = projectWeek(withLiveStarters(ctx, live.toProject).ctx, live.toProject, { reasons: false, availability: live.availability }).players;
     const ros = projectRestOfSeason(ctx, {
-      week: liveWeek, directory, report, lastReport: lastStatus, availability: AVAILABILITY, current, scale: SEASON_SIM.scale ?? null, qbJob: SEASON_SIM.qbJob ?? null,
+      week: liveWeek, directory, report, reportAsOf: now, lastReport: lastStatus, availability: AVAILABILITY, current, scale: SEASON_SIM.scale ?? null, qbJob: SEASON_SIM.qbJob ?? null,
       tagOf: (gsis) => { const sid = ctx.sleeperOf.get(gsis); return sid ? playerDurabilityTag(sid, season) : null; },
     });
     result.ros = await saveOutlook(db, season, week, "ros", takenAt, {

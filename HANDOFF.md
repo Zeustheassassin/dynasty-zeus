@@ -29,7 +29,7 @@
 17. [Dev workflow: build, lint, test](#17-dev-workflow-build-lint-test)
 18. [CI pipeline (GitHub Actions)](#18-ci-pipeline-github-actions)
 19. [ESLint & TypeScript rules that bite](#19-eslint--typescript-rules-that-bite)
-20. [Test suite scope (4,849 tests, 399 files)](#20-test-suite-scope-4849-tests-399-files)
+20. [Test suite scope (4,854 tests, 399 files)](#20-test-suite-scope-4854-tests-399-files)
 21. [Common failure modes & where to look](#21-common-failure-modes--where-to-look)
 22. [Things intentionally NOT done (and why)](#22-things-intentionally-not-done-and-why)
 23. [Known open items & time bombs for the next owner](#23-known-open-items--time-bombs-for-the-next-owner)
@@ -3011,7 +3011,7 @@ The flat config in [eslint.config.mjs](eslint.config.mjs) is minimal: it just sp
 
 Beyond ESLint, TypeScript is strict at the `tsc` step. `tsconfig.json` enables `strict`, plus `noUnusedLocals` and `noUnusedParameters` — so an unused import, variable, or function parameter is a **build/type-check failure**, not a warning. This is the single most common reason a local edit that "looks fine" red-X's in CI.
 
-## 20. Test suite scope (4,849 tests, 399 files)
+## 20. Test suite scope (4,854 tests, 399 files)
 
 Run via PowerShell, from `C:\Users\…` with a capital drive letter: started from a lowercase `c:/…` working directory (the VS Code extension's Bash shell), vitest loads itself twice and every file fails before any test runs with "Cannot read properties of undefined (reading 'config')" (seen 2026-11-17). The suite is [Vitest](vitest.config.mts) in a `jsdom` environment, globbing `**/__tests__/**/*.{ts,tsx}` and `**/*.{test,spec}.{ts,tsx}`. It deliberately covers **pure logic and server routes, not UI rendering**. There are no e2e tests. A handful of narrow component-render tests (via `@testing-library/react`) live under [__tests__/components/](__tests__/components/), each pinning one piece of UI behavior (e.g. the Injury Report panels, the Analysis min filters, the Big Board's Above Exp columns).
 
@@ -3546,6 +3546,8 @@ The remaining files cover the automatic draft snapshots and the on-the-clock pus
 - Later stages read this: the Simulator's per-player correlated draws (13) should call `simulateGame` + `scoreDraws` (draws are aligned by simulated game across both teams of a game). Done: the rules popout (11) shows ranges.json's numbers; the Lineup Coach's floor / ceiling and win chance and Gameday's win chance (12) read them through `WeekDraws` ([lineupSim.ts](lib/projections/lineupSim.ts)).
 
 ### Prediction model stage 9: availability (2026-11-30)
+
+- **Mid-week (fixed 2026-12-03):** the chance was fitted on final reports, and Sleeper tags everyone on the practice report Questionable before any team has posted a status. The live run now holds Sleeper's Questionable and the practice line back until the player's team has a game status on the report or its game is within 26 hours (`LiveWeekInput.reportAsOf`, `reportInputs` in [modelRun.ts](lib/projections/modelRun.ts)). Mid-week is neutral, not fitted: a mid-week chance from `practice_log` belongs to the February refit. Open beside it: the one-QB rule gave three depth-chart QBs 16% behind the QB who played last (Herbert among them); not looked into.
 
 - **Migration 116 was applied 2026-11-30 15:44 UTC** (verified read-only: `p_play` real, `availability` jsonb, ledger row; the table's read policy covers them). On a fresh database without it, the cron still projects with the availability model but saves rows without `p_play` / `availability` (it probes the column every run), and the hub shows no "plays %" chip. Check the first saves on the new code: `select count(*) filter (where r.p_play is not null), count(*) from projection_model_rows r join projection_model_runs u on u.id = r.run_id where u.taken_at > now() - interval '1 day'`.
 - **The post-inactives refresh depends on ESPN's league injury feed** (~9 MB, read only when a kickoff is within 100 minutes). A team counts as posted once ESPN has an INACTIVE entry dated within 4 h of its kickoff; its Out / INACTIVE players are out, everyone else reads the post fit. The feed keeps the 25 newest entries per team (the day's inactives are the newest). A player with no `espn_id` in `nfl_player_ids` can't be matched: an inactive one would read as active. Each run's `inputs.availability.inactives` lists the teams read (or the error).

@@ -13,7 +13,7 @@ import { computeLeagueFpts, DEFAULT_SCORING } from "@/lib/helpers/scoring";
 import {
   addCallLines, heldBackSteps, isRuledOut, liveTeamGames, MIN_PLAY, pffReadShare, prepareModel, projectWeek, promoteStartingQb, retroTeamGames, roundStats,
   weekFullyLoaded, withLiveStarters,
-  type DirectoryPlayer, type ModelInputs,
+  type DirectoryPlayer, type LiveWeekInput, type ModelInputs, type ReportDetail,
 } from "@/lib/projections/modelRun";
 import type { PlayerCall } from "@/lib/projections/playerCalls";
 import { AVAILABILITY_MODEL } from "@/lib/projections/availabilityModel";
@@ -236,6 +236,65 @@ describe("liveTeamGames + projectWeek with the availability model (stage 9)", ()
     expect(row.availability).toMatchObject({ report: "Questionable", practice: "LP", injury: "hamstring", missed: 0, post: false });
     expect(row.reasons.some((r) => r.startsWith("Questionable (hamstring), last practice: limited in practice → plays"))).toBe(true);
     expect(week.players.filter((p) => p.team === "LV").every((p) => p.gsis !== "LV-RB")).toBe(true);
+  });
+
+  // The "wild sit/start" week (2026-12-03). The model was fitted on FINAL weekly reports. Mid-week no team has posted a
+  // status, but Sleeper tags everyone on the practice report Questionable and the run falls back to Sleeper's tag, so
+  // a Wednesday DNP read as a final Questionable + DNP: Nabers 55%, DeVonta Smith 58%, Tuten 35% to play. Sleeper's
+  // Questionable and the practice line now count only once his team's report is final.
+  describe("Sleeper's Questionable and a practice line before the team's game statuses are posted", () => {
+    const WEDNESDAY = Date.parse("2026-09-23T20:00:00Z"); // week 3 kicks off Sunday 2026-09-27 17:00Z
+    const SATURDAY = Date.parse("2026-09-26T18:00:00Z"); // 23 hours out
+    const tagged = { ...directory({ "s-KC-WR1": { injury_status: "Questionable" } }), "s-KC-QB2": { team: "KC" } };
+    const missedWednesday = new Map<string, ReportDetail>([["KC-WR1", { report_status: null, practice_status: DNP, practice_primary: "Heel", team: "KC" }]]);
+    const run = (over: Partial<LiveWeekInput>) =>
+      liveTeamGames(ctx, { week: 3, games: WEEK3, directory: tagged, availability: AVAILABILITY_MODEL, report: missedWednesday, ...over });
+    const chance = (over: Partial<LiveWeekInput>) => run(over).availability!.players.get("KC-WR1")!;
+    const healthy = () => liveTeamGames(ctx, { week: 3, games: WEEK3, directory: dir, availability: AVAILABILITY_MODEL, report: new Map() }).availability!.players.get("KC-WR1")!;
+
+    it("reads a final report's Questionable + DNP as the bad news it was fitted on (no time given = final)", () => {
+      const final = chance({});
+      expect(final.input).toMatchObject({ report: "Questionable", practice: "DNP" });
+      expect(final.p).toBeLessThan(0.7);
+      expect(final.held).toBeUndefined();
+    });
+
+    it("counts neither mid-week: he reads as a healthy player with no usage trim, and the reasons say what was held", () => {
+      const live = run({ reportAsOf: WEDNESDAY });
+      const midweek = live.availability!.players.get("KC-WR1")!;
+      expect(midweek.input).toMatchObject({ report: null, practice: null });
+      expect(midweek.p).toBeCloseTo(healthy().p, 10);
+      expect(midweek.usage).toBe(1);
+      expect(midweek.held).toEqual({ tag: true, practice: "DNP" });
+      const row = projectWeek(ctx, live.toProject, { reasons: true, availability: live.availability }).players.find((p) => p.gsis === "KC-WR1")!;
+      expect(row.reasons).toContain(
+        "Sleeper lists him Questionable, did not practice so far this week: not counted until his team's game statuses are posted (the chance was fitted on final injury reports; a mid-week tag isn't one)");
+    });
+
+    it("counts both once a teammate has a game status on the report, or the game is about a day away", () => {
+      const withStatus = new Map<string, ReportDetail>([...missedWednesday, ["KC-TE", { report_status: "Questionable", practice_status: LIMITED, team: "KC" }]]);
+      expect(chance({ report: withStatus, reportAsOf: WEDNESDAY }).input).toMatchObject({ report: "Questionable", practice: "DNP" });
+      expect(chance({ reportAsOf: SATURDAY }).input).toMatchObject({ report: "Questionable", practice: "DNP" });
+      // The other team's statuses say nothing about his.
+      const otherTeam = new Map<string, ReportDetail>([...missedWednesday, ["LV-RB", { report_status: "Questionable", team: "LV" }]]);
+      expect(chance({ report: otherTeam, reportAsOf: WEDNESDAY }).input).toMatchObject({ report: null, practice: null });
+    });
+
+    it("keeps a status of his own on the report, and Sleeper's Out or Doubtful, mid-week", () => {
+      const own = new Map<string, ReportDetail>([["KC-WR1", { report_status: "Questionable", practice_status: LIMITED, team: "KC" }]]);
+      expect(chance({ report: own, reportAsOf: WEDNESDAY }).input).toMatchObject({ report: "Questionable", practice: "LP" });
+      const doubtful = { ...directory({ "s-KC-WR1": { injury_status: "Doubtful" } }), "s-KC-QB2": { team: "KC" } };
+      const live = run({ directory: doubtful, reportAsOf: WEDNESDAY });
+      expect(live.ruledOut).toContainEqual(expect.objectContaining({ id: "KC-WR1", why: expect.stringMatching(/^Doubtful: plays/) }));
+    });
+
+    it("a full practice with no tag is held too, without a line about it", () => {
+      const full = new Map<string, ReportDetail>([["KC-WR1", { report_status: null, practice_status: "Full Participation in Practice", team: "KC" }]]);
+      const live = liveTeamGames(ctx, { week: 3, games: WEEK3, directory: dir, availability: AVAILABILITY_MODEL, report: full, reportAsOf: WEDNESDAY });
+      expect(live.availability!.players.get("KC-WR1")!.held).toEqual({ tag: false, practice: "FP" });
+      const row = projectWeek(ctx, live.toProject, { reasons: true, availability: live.availability }).players.find((p) => p.gsis === "KC-WR1")!;
+      expect(row.reasons.some((r) => r.includes("not counted until"))).toBe(false);
+    });
   });
 
   it("swaps an uncertain starting QB with the next on the chart, the likelier one in the base", () => {

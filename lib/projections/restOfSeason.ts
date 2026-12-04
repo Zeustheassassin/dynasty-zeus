@@ -103,6 +103,8 @@ export interface RosInput {
   lastWeek?: number;
   directory: Readonly<Record<string, DirectoryPlayer>> | null;
   report: LiveWeekInput["report"];
+  /** When the report was read (LiveWeekInput.reportAsOf): a mid-week practice line doesn't count yet. */
+  reportAsOf?: LiveWeekInput["reportAsOf"];
   lastReport?: LiveWeekInput["lastReport"];
   availability: AvailabilityModel;
   /** This week's rows from the weekly save (games still ahead), kept as they are. */
@@ -148,7 +150,7 @@ export function projectRestOfSeason(base: ModelContext, input: RosInput): RosRes
     const games = base.games.filter((g) => g.season === season && g.week === w).map((g) => ({ gameId: g.game_id, home: g.home_team, away: g.away_team }));
     if (games.length === 0) continue;
     lives.set(w, liveTeamGames(base, {
-      week: w, asOfWeek: input.week, games, directory: input.directory, report: input.report, lastReport: input.lastReport, availability: model,
+      week: w, asOfWeek: input.week, games, directory: input.directory, report: input.report, reportAsOf: input.reportAsOf, lastReport: input.lastReport, availability: model,
       ahead: ahead(w - input.week), recentGames: ROS_RECENT_GAMES, maxFlips: ROS_MAX_FLIPS, mixSure: ROS_MIX_SURE,
     }));
   }

@@ -349,6 +349,13 @@ export function availabilityLine(x: AvailabilityInput, p: number, opts: { postIn
   return `${parts.join(", ")} → plays ${pct(p)} of the time like this (2018–2025)`;
 }
 
+/** What the live run held back mid-week (modelRun.ts LiveWeekInput.reportAsOf): said, so the chance isn't a mystery. */
+export function heldReportLine(held: { tag: boolean; practice: PracticeCode | null }): string {
+  const practice = held.practice === "DNP" ? "did not practice" : held.practice === "LP" ? "limited in practice" : held.practice === "FP" ? "practiced in full" : null;
+  const what = [held.tag ? "Sleeper lists him Questionable" : null, practice ? `${practice} so far this week` : null].filter(Boolean).join(", ");
+  return `${what[0].toUpperCase()}${what.slice(1)}: not counted until his team's game statuses are posted (the chance was fitted on final injury reports; a mid-week tag isn't one)`;
+}
+
 export function usageLine(x: Pick<AvailabilityInput, "pos" | "report" | "practice" | "missed">, model: Pick<AvailabilityModel, "usage">): string | null {
   const b = backBucket(x.missed);
   const back = b ? model.usage.back[b]?.[x.pos] ?? 1 : 1;
