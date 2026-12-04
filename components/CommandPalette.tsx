@@ -11,7 +11,8 @@ import type { LeagueStepTarget } from "../app/hooks/useLeagueStepper";
 // useHubRouting) keep their own copy rather than a shared type. TodoView and DataHubTab are
 // the exceptions: useHubRouting exports them.
 import type { TradeHubSection } from "../app/hooks/useHubRouting";
-type DraftHubSection = "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "HISTORICAL" | "FORMATS";
+import type { DraftSection } from "../lib/siteNav";
+type DraftHubSection = DraftSection;
 
 export interface CommandPaletteProps {
   players: Record<string, SleeperPlayer>;
@@ -57,8 +58,7 @@ const DRAFT_HUB_LABELS: Record<DraftHubSection, string> = {
   BOARD: "Live Draft Board",
   ALL_DRAFTS: "All My Drafts",
   BIG_BOARD: "Rookie Big Board",
-  HISTORY: "Draft History",
-  HISTORICAL: "Historical Boards & Drafts",
+  HISTORY: "Draft History (past drafts, saved boards, Pick Slot Grades)",
   FORMATS: "League Formats",
 };
 

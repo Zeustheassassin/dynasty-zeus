@@ -54,7 +54,10 @@ type ConsensusMeta = Record<string, {
   locked: boolean;
 }>;
 
-export function useDraftHistory(leagues: SleeperLeague[], user: SleeperUser | null) {
+/** The past-drafts views on the Draft screen's History tab (site revamp R14a: the tab row is the History tab's). */
+export type DraftHistoryView = "LEAGUE" | "CONSENSUS" | "MY_PICKS" | "GRADES";
+
+export function useDraftHistory(leagues: SleeperLeague[], user: SleeperUser | null, historyTab: DraftHistoryView) {
   const players = usePlayers();
   const { supabaseUser } = useAuth();
   const { selectedLeague } = useLeague();
@@ -70,7 +73,6 @@ export function useDraftHistory(leagues: SleeperLeague[], user: SleeperUser | nu
   // Leagues finished / total during the load. Saved drafts come back in a second or two; a league
   // whose drafts aren't saved yet waits on the server's Sleeper calls, so the spinner counts them.
   const [historyProgress, setHistoryProgress] = useState<{ done: number; total: number } | null>(null);
-  const [historyTab, setHistoryTab]         = useState<"LEAGUE" | "CONSENSUS" | "MY_PICKS" | "GRADES">("LEAGUE");
   const [selectedHistoryYear, setSelectedHistoryYear] = useState("ALL");
   const [myPicksSort, setMyPicksSort] = useState<{ col: "times" | "avgPick" | "value"; dir: "asc" | "desc" }>({ col: "times", dir: "desc" });
 
@@ -519,8 +521,6 @@ export function useDraftHistory(leagues: SleeperLeague[], user: SleeperUser | nu
     historyProgress,
     historyLoaded,
     historyData,
-    historyTab,
-    setHistoryTab,
     selectedHistoryYear,
     setSelectedHistoryYear,
     myPicksSort,

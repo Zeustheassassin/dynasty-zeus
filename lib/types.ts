@@ -1025,6 +1025,11 @@ export interface LeagueDraftSnapshotData {
   numRounds:  number;
   headers:    Array<{ slot: number; userId: string | null; username: string }>;
   picks:      LeagueDraftSnapshotPick[];
+  /** The Sleeper draft (site revamp R14a: rows saved on their own carry it, and it keeps one draft from being saved
+   *  twice). Absent on older rows. */
+  draftId?:   string;
+  /** Saved on its own (hooks/useAutoDraftSnapshots.ts), not by hand. */
+  auto?:      boolean;
 }
 
 export interface LeagueDraftSnapshot {

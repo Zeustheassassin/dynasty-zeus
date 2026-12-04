@@ -40,6 +40,10 @@
     {
       "path": "/api/cron/projection-model",
       "schedule": "50 12 * 2-8 *"
+    },
+    {
+      "path": "/api/cron/draft-clock",
+      "schedule": "*/5 * * 1-9 *"
     }
   ]
 }

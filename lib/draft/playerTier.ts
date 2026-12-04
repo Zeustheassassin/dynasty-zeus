@@ -40,46 +40,47 @@ export interface TierMeta {
 }
 
 /**
- * Colour runs gold → emerald → sky → slate → orange → red, so the board reads
- * as one gradient from "built a roster around him" to "cut him". Slate is the
- * neutral midpoint: bench depth is neither a win nor a loss.
+ * The site's colour rules (site revamp R0; recoloured in R14a, the user: the old colouring was "hard on the eyes"):
+ * green is good, red is bad, everything between is neutral, and gold stays the user's own colour. A Star is solid
+ * green and a Starter a green tint; Flex and Bench Depth are neutral (bright and dim); a Roster Clogger is a red
+ * tint and a Cut solid red. The per-slot bar reads as one run from green through grey to red.
  */
 export const TIER_META: Record<PlayerTier, TierMeta> = {
   star: {
     label: "Star", glyph: "★",
-    text: "text-amber-400", bar: "bg-amber-400",
-    activeBtn: "border-amber-500 bg-amber-800/70 text-amber-200",
-    rowBg: "bg-amber-950/25",
+    text: "text-good", bar: "bg-good",
+    activeBtn: "border-good bg-good text-ground",
+    rowBg: "bg-good/[.08]",
   },
   starter: {
     label: "Starter", glyph: "S",
-    text: "text-emerald-400", bar: "bg-emerald-500",
-    activeBtn: "border-emerald-600 bg-emerald-800/70 text-emerald-300",
-    rowBg: "bg-emerald-950/25",
+    text: "text-good/75", bar: "bg-good/45",
+    activeBtn: "border-good/50 bg-good/[.13] text-good",
+    rowBg: "bg-good/[.04]",
   },
   flex: {
     label: "Flex", glyph: "F",
-    text: "text-sky-400", bar: "bg-sky-500",
-    activeBtn: "border-sky-600 bg-sky-800/70 text-sky-300",
-    rowBg: "bg-sky-950/25",
+    text: "text-ink-2", bar: "bg-ink-3",
+    activeBtn: "border-line-strong bg-selected text-ink",
+    rowBg: "bg-raised/60",
   },
   bench: {
     label: "Bench Depth", glyph: "B",
-    text: "text-slate-300", bar: "bg-slate-500",
-    activeBtn: "border-slate-500 bg-slate-700 text-slate-200",
-    rowBg: "bg-slate-800/30",
+    text: "text-ink-3", bar: "bg-line-strong",
+    activeBtn: "border-line-strong bg-raised text-ink-2",
+    rowBg: "bg-raised/30",
   },
   clogger: {
     label: "Roster Clogger", glyph: "R",
-    text: "text-orange-400", bar: "bg-orange-500",
-    activeBtn: "border-orange-600 bg-orange-800/70 text-orange-300",
-    rowBg: "bg-orange-950/25",
+    text: "text-bad/75", bar: "bg-bad/45",
+    activeBtn: "border-bad/50 bg-bad/[.13] text-bad",
+    rowBg: "bg-bad/[.04]",
   },
   cut: {
     label: "Cut", glyph: "X",
-    text: "text-red-400", bar: "bg-red-500",
-    activeBtn: "border-red-600 bg-red-800/70 text-red-300",
-    rowBg: "bg-red-950/25",
+    text: "text-bad", bar: "bg-bad",
+    activeBtn: "border-bad bg-bad text-ground",
+    rowBg: "bg-bad/[.08]",
   },
 };
 

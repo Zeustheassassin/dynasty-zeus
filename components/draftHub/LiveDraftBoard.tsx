@@ -60,6 +60,8 @@ interface LiveDraftBoardProps {
   loadingDraftRefresh: boolean;
   /** Weeks 1–17 (isDraftBoardDormant): the board is blank and nothing on it calls Sleeper. */
   dormant: boolean;
+  /** Open the Draft screen's History tab (the off-season note's button: History is out of the tab row then). */
+  onOpenHistory?: () => void;
 }
 
 /** Under the legend: what the predictions read, or why they’re the market’s order alone. */
@@ -161,6 +163,7 @@ export default function LiveDraftBoard({
   predictionView,
   refreshDraftBoard, loadingDraftRefresh,
   dormant,
+  onOpenHistory,
 }: LiveDraftBoardProps) {
   const confirm = useConfirm();
   // The top bar's refresh (site revamp R2); none in season, when the board reads nothing.
@@ -234,6 +237,8 @@ export default function LiveDraftBoard({
       numRounds,
       headers,
       picks,
+      // The draft it is, so the automatic save (hooks/useAutoDraftSnapshots.ts) doesn't save it again.
+      ...(draftSettings.draft_id ? { draftId: String(draftSettings.draft_id) } : {}),
     };
 
     const { error } = await supabase
@@ -288,8 +293,17 @@ export default function LiveDraftBoard({
         <div className="text-sm font-semibold text-slate-200">Rookie drafts are done for the season</div>
         <p className="mt-2 text-xs text-slate-400">
           The Live Draft Board is off through Week {FANTASY_CHAMPIONSHIP_WEEK} and comes back after it for
-          next year&apos;s draft. Past drafts are under Draft History.
+          next year&apos;s draft.
         </p>
+        {onOpenHistory && (
+          <button
+            type="button"
+            onClick={onOpenHistory}
+            className="mt-4 h-[34px] rounded-lg border border-line-strong px-4 text-[13px] font-semibold text-ink hover:bg-raised"
+          >
+            Open past drafts
+          </button>
+        )}
       </div>
     );
   }
@@ -313,7 +327,7 @@ export default function LiveDraftBoard({
           >
             <h2 id="save-draft-snapshot-title" className="text-white font-semibold text-sm mb-1">Save Draft Snapshot</h2>
             <p className="text-slate-500 text-xs mb-4">
-              Freezes the completed board (picks, drafters, REACH/VALUE flags) into the Historical League Drafts tab. Saving with the same name overwrites.
+              Finished drafts are saved on their own (History → Saved drafts). This saves one more under a name you choose; the same name overwrites.
             </p>
             <input
               autoFocus

@@ -7,7 +7,7 @@ import { removeLocalStorageItem } from "../../lib/hooks/useLocalStorage";
 import { TODO_SECTIONS } from "../../lib/helpers/actionQueue";
 import {
   buildRouteSearch, continuesVisit, parseRoute, rememberTab, rememberedTab, startVisit, tabFromSlug, tabSlug, touchVisit,
-  MGMT_HUB_TABS, type MgmtHubTab, SCOUTING_TABS, type ScoutingTab,
+  MGMT_HUB_TABS, type MgmtHubTab, SCOUTING_TABS, type ScoutingTab, DRAFT_SECTIONS, type DraftSection,
 } from "../../lib/siteNav";
 
 // Allowed values for each screen's tab, so a stored or linked value that no longer exists
@@ -26,8 +26,9 @@ export type DataHubTab = typeof DATA_HUB_TABS[number];
 // FORMATS: the league format survey (stage 9 of the 2026-11-26 scouting plan).
 // ALL_DRAFTS: every rookie draft at once (stage 5 of the 2026-11-27 positional value plan).
 // PICK_VALUES moved to the Trade screen in R9 (an old link opens it there).
-const DRAFT_HUB_SECTIONS = ["BOARD", "ALL_DRAFTS", "BIG_BOARD", "HISTORY", "HISTORICAL", "FORMATS"] as const;
-type DraftHubSection = typeof DRAFT_HUB_SECTIONS[number];
+// R14a: HISTORY and HISTORICAL are one History tab (an old `historical` link opens it).
+const DRAFT_HUB_SECTIONS = DRAFT_SECTIONS;
+type DraftHubSection = DraftSection;
 const ALERTS_FEED_TABS = ["alerts", "transactions", "waivers", "injury"] as const;
 export type AlertsFeedTab = typeof ALERTS_FEED_TABS[number];
 const GAMEDAY_HUB_TABS = ["BOARD", "DASHBOARD", "MATCHUPS"] as const;
@@ -75,9 +76,13 @@ const SETTLE_MS = 800;
 // Opening: a new visit always opens on Home, whatever the address says (the user, N-10); a reload
 // within the visit (lib/siteNav.ts: same browser tab, used in the last 30 minutes) comes back
 // to the screen and tab in the address. Tabs are remembered for the visit only (N-13).
+// A tapped push alert (site revamp R14b: `via=alert` in its link) opens where it points, starting a
+// new visit if there isn't one.
 
 interface Boot {
   restored: boolean;
+  /** Opened from a push alert with no visit going: the address is followed, and a new visit starts. */
+  fresh: boolean;
   hub: MainTab;
   /** The tab the address names, for the screen it names. */
   urlTab: string | null;
@@ -112,7 +117,11 @@ const LEGACY_TABS: Partial<Record<MainTab, Record<string, { hub: MainTab; tab: s
     "trade-log": { hub: "TRADE_HUB", tab: "HISTORY" },
     attempts: { hub: "TRADE_HUB", tab: "HISTORY" },
   },
-  DRAFT: { "pick-values": { hub: "TRADE_HUB", tab: "PICK_VALUES" } },
+  DRAFT: {
+    "pick-values": { hub: "TRADE_HUB", tab: "PICK_VALUES" },
+    // R14a: Historical Boards & Drafts joined Draft History in one History tab.
+    historical: { hub: "DRAFT", tab: "HISTORY" },
+  },
   // R10: My Shares and Roster Check became My Players.
   DATA_HUB: {
     "my-shares": { hub: "DATA_HUB", tab: "MY_PLAYERS" },
@@ -126,13 +135,16 @@ const LEGACY_TABS: Partial<Record<MainTab, Record<string, { hub: MainTab; tab: s
 };
 
 function readBoot(): Boot {
-  if (typeof window === "undefined") return { restored: false, hub: "DASHBOARD", urlTab: null, urlHub: null, league: null, open: null, mgmtOpen: null };
-  const restored = continuesVisit();
+  if (typeof window === "undefined") return { restored: false, fresh: false, hub: "DASHBOARD", urlTab: null, urlHub: null, league: null, open: null, mgmtOpen: null };
+  const continuing = continuesVisit();
+  const fromAlert = new URLSearchParams(window.location.search).get("via") === "alert";
+  const restored = continuing || fromAlert;
   const route = parseRoute(window.location.search);
   const old = redirectOld(route.hub, route.tab);
   const urlHub = old ? old.hub : route.hub;
   return {
     restored,
+    fresh: fromAlert && !continuing,
     hub: restored && urlHub ? urlHub : "DASHBOARD",
     urlTab: old ? old.tab : route.tab,
     urlHub,
@@ -209,6 +221,8 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
     const boot = bootRef.current ?? readBoot();
     bootRef.current = boot;
     if (boot.restored) {
+      // A push alert opened the app cold: the last visit's tabs are forgotten first.
+      if (first && boot.fresh) startVisit();
       touchVisit();
       // Worked out once: a second pass would read back the defaults the tab memory just wrote.
       const tabs = restoredRef.current ?? {

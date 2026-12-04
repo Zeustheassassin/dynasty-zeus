@@ -3,6 +3,7 @@ import type { TradeHubSection } from "../hooks/useHubRouting";
 import React from "react";
 import dynamic from "next/dynamic";
 import type { MainTab } from "../../lib/hubs";
+import type { DraftSection } from "../../lib/siteNav";
 import { getCurrentNflWeek } from "../../lib/helpers/season";
 import Home from "../../components/Home";
 import type { DashboardLeagueEntry } from "../../lib/types";
@@ -218,8 +219,8 @@ interface HubRouterProps {
   projectionWeek: number;
 
   // Draft Hub
-  draftHubSection: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "HISTORICAL" | "FORMATS";
-  setDraftHubSection: (s: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "HISTORICAL" | "FORMATS") => void;
+  draftHubSection: DraftSection;
+  setDraftHubSection: (s: DraftSection) => void;
   myDraftSlotPicks: Record<string, string>;
   setMyDraftSlotPicks: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   draftSlotEditing: string | null;

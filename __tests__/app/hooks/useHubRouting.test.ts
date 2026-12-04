@@ -69,6 +69,19 @@ describe("useHubRouting — opening", () => {
     const { result } = renderHook(() => useHubRouting());
     expect(result.current.mainTab).toBe("TRADE_HUB");
     expect(result.current.tradeHubSection).toBe("PICK_VALUES");
+    // R14a: Historical Boards & Drafts joined Draft History in one History tab.
+    setUrl("page=draft&tab=historical");
+    const draft = renderHook(() => useHubRouting()).result.current;
+    expect(draft.mainTab).toBe("DRAFT");
+    expect(draft.draftHubSection).toBe("HISTORY");
+  });
+
+  it("opens a push alert's link where it points, even on a new visit (R14b)", () => {
+    setUrl("page=draft&tab=all-drafts&via=alert");
+    const { result } = renderHook(() => useHubRouting());
+    expect(result.current.mainTab).toBe("DRAFT");
+    expect(result.current.draftHubSection).toBe("ALL_DRAFTS");
+    expect(window.location.search).toBe("?page=draft&tab=all-drafts");
   });
 
   it("reads an old ?hub= link within a visit and rewrites it to the new form", () => {

@@ -24,7 +24,7 @@ import { CommandPalette } from "../../components/CommandPalette";
 import type { DataHubTab, TodoView } from "../hooks/useHubRouting";
 import type { LeagueStepTarget } from "../hooks/useLeagueStepper";
 import type { ActionItem, DoneRecord } from "../../lib/helpers/actionQueue";
-import { SECTIONS, getSitePhase, menuFor, phoneBarFor, sectionOf, type SectionId } from "../../lib/siteNav";
+import { SECTIONS, getSitePhase, menuFor, phoneBarFor, sectionOf, type SectionId, type DraftSection } from "../../lib/siteNav";
 import { useDraftNightState } from "../../lib/DraftNightContext";
 import { useShellLeagues } from "../../components/shell/useShellLeagues";
 import LeagueList from "../../components/shell/LeagueList";
@@ -69,7 +69,7 @@ interface MainLayoutProps {
   setTradeHubSection: (s: TradeHubSection) => void;
   setLeagueHubTab: (t: LeagueHubTab) => void;
   setDataHubTab: (t: DataHubTab) => void;
-  setDraftHubSection: (s: "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "HISTORICAL" | "FORMATS") => void;
+  setDraftHubSection: (s: DraftSection) => void;
   openPlayer: (id: string) => void;
   /** The player card (site revamp R10): the player whose card is open (null: none) and what it needs. */
   playerCard: Omit<PlayerCardProps, "playerId" | "currentNflWeek"> & { id: string | null };

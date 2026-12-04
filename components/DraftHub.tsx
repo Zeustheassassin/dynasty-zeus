@@ -1,53 +1,26 @@
 "use client";
 import Tabs from "./ui/Tabs";
 import React, { useState } from "react";
+import type { DraftSection } from "../lib/siteNav";
 import { isDraftBoardDormant } from "../lib/helpers";
 import type {
   SleeperLeague, SleeperUser, SleeperDraft, SleeperDraftPick, SleeperNFLState,
   AugmentedPick, RookieBoardPlayer, PredictedPick, DraftPoolRanks, LeagueOverviewEntry,
 } from "../lib/types";
-import DraftHistory from "./draftHub/DraftHistory";
+import HistoryTab from "./draftHub/HistoryTab";
 import LiveDraftBoard from "./draftHub/LiveDraftBoard";
 import RookieBigBoard from "./draftHub/RookieBigBoard";
-import HistoricalBigBoards from "./draftHub/HistoricalBigBoards";
-import HistoricalLeagueDrafts from "./draftHub/HistoricalLeagueDrafts";
 import LeagueFormatsTab from "./draftHub/LeagueFormatsTab";
 import AllDraftsTab from "./draftHub/AllDraftsTab";
 import type { LiveDraftOrderView } from "../hooks/useLiveDraftLeagueOrder";
 import type { DraftPredictionView } from "../lib/helpers/draftPrediction";
 import type { DraftBoardProspect } from "../lib/helpers/draftBoard";
 
-type HistoricalView = "BIG_BOARDS" | "LEAGUE_DRAFTS";
-
-function HistoricalSection() {
-  const [view, setView] = useState<HistoricalView>("BIG_BOARDS");
-  return (
-    <div>
-      <div className="flex justify-center gap-2 mb-6">
-        {(["BIG_BOARDS", "LEAGUE_DRAFTS"] as const).map((v) => (
-          <button
-            key={v}
-            onClick={() => setView(v)}
-            className={`px-3 py-1.5 rounded-full text-xs font-semibold transition ${
-              view === v ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:text-white"
-            }`}
-          >
-            {v === "BIG_BOARDS" ? "Big Boards" : "League Drafts"}
-          </button>
-        ))}
-      </div>
-      {view === "BIG_BOARDS" ? <HistoricalBigBoards /> : <HistoricalLeagueDrafts />}
-    </div>
-  );
-}
-
-
 // ── Props ──────────────────────────────────────────────────────────────────
-// HISTORICAL_BOARDS + HISTORICAL_LEAGUE_DRAFTS were merged into one "HISTORICAL"
-// section with an in-page type toggle (Phase B4/R4) — HISTORY (this league's own
-// past drafts, DraftHistory.tsx) is a separate, unrelated tab and is untouched.
-// Pick Values moved to the Trade screen in the site revamp's R9 (2026-12-03).
-type DraftSection = "BOARD" | "ALL_DRAFTS" | "BIG_BOARD" | "HISTORY" | "HISTORICAL" | "FORMATS";
+// Pick Values moved to the Trade screen in the site revamp's R9 (2026-12-03). R14a (2026-12-03): Draft History and
+// Historical Boards & Drafts are one History tab (components/draftHub/HistoryTab.tsx), in the tab row outside Weeks
+// 1–17 (the user, DR-1: used sometimes; the plan: "shown around draft season"). In season the Live Draft Board's
+// off-season note opens it.
 
 interface DraftHubProps {
   draftHubSection: DraftSection;
@@ -116,12 +89,12 @@ function DraftHub({
   // The Rookie Big Board's league picker (null = OVR), kept while the Draft Hub is open.
   const [boardLeagueId, setBoardLeagueId] = useState<string | null>(null);
 
+  const dormant = isDraftBoardDormant(nflState);
   const TABS: { key: DraftSection; label: string }[] = [
     { key: "BOARD",       label: "Live Draft Board" },
     { key: "ALL_DRAFTS",  label: "All My Drafts" },
     { key: "BIG_BOARD",   label: "Rookie Big Board" },
-    { key: "HISTORY",     label: "Draft History" },
-    { key: "HISTORICAL",  label: "Historical Boards & Drafts" },
+    ...(dormant ? [] : [{ key: "HISTORY" as const, label: "History" }]),
     { key: "FORMATS",     label: "League Formats" },
   ];
 
@@ -162,7 +135,8 @@ function DraftHub({
           predictionView={draftPredictionView}
           refreshDraftBoard={refreshDraftBoard}
           loadingDraftRefresh={loadingDraftRefresh}
-          dormant={isDraftBoardDormant(nflState)}
+          dormant={dormant}
+          onOpenHistory={() => setDraftHubSection("HISTORY")}
         />
       )}
 
@@ -197,17 +171,10 @@ function DraftHub({
       )}
 
       {/* ══════════════════════════════════════════════════════
-          DRAFT HISTORY
+          HISTORY (past drafts, Pick Slot Grades, saved boards and drafts: site revamp R14a)
          ══════════════════════════════════════════════════════ */}
       {draftHubSection === "HISTORY" && (
-        <DraftHistory leagues={leagues} user={user} />
-      )}
-
-      {/* ══════════════════════════════════════════════════════
-          HISTORICAL BOARDS & DRAFTS (merged, Phase B4/R4)
-         ══════════════════════════════════════════════════════ */}
-      {draftHubSection === "HISTORICAL" && (
-        <HistoricalSection />
+        <HistoryTab leagues={leagues} user={user} />
       )}
 
       {/* ══════════════════════════════════════════════════════

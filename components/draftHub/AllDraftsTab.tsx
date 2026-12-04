@@ -1,5 +1,6 @@
 "use client";
 import { useRefreshSpot } from "../../lib/RefreshSpotContext";
+import PushAlertsCard from "./PushAlertsCard";
 // Draft Hub → All My Drafts (stage 5 of the 2026-11-27 positional value plan).
 // The user (H-2, 11/27): about 36 rookie drafts, all slow, many at once; one
 // list for draft week. Each of the user's rookie drafts in the leagues the app
@@ -241,14 +242,18 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
     return out;
   }, [rows, pv.values, curve, prospects, plus]);
 
+  // The phone alerts (site revamp R14b) show in season too, so they can be set up before the drafts.
   if (dormant) {
     return (
-      <div role="status" className="max-w-xl mx-auto mt-8 rounded-xl border border-slate-700 bg-slate-800/50 p-6 text-center">
-        <div className="text-sm font-semibold text-slate-200">Rookie drafts are done for the season</div>
-        <p className="mt-2 text-xs text-slate-400">
-          All My Drafts is off through Week {FANTASY_CHAMPIONSHIP_WEEK}, like the Live Draft Board, and comes back after it
-          for next year&apos;s drafts. Past drafts are under Draft History.
-        </p>
+      <div>
+        <PushAlertsCard />
+        <div role="status" className="max-w-xl mx-auto mt-8 rounded-xl border border-slate-700 bg-slate-800/50 p-6 text-center">
+          <div className="text-sm font-semibold text-slate-200">Rookie drafts are done for the season</div>
+          <p className="mt-2 text-xs text-slate-400">
+            All My Drafts is off through Week {FANTASY_CHAMPIONSHIP_WEEK}, like the Live Draft Board, and comes back after it
+            for next year&apos;s drafts.
+          </p>
+        </div>
       </div>
     );
   }
@@ -260,6 +265,7 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
 
   return (
     <div className="space-y-4">
+      <PushAlertsCard />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-lg font-semibold">All My Drafts</h2>

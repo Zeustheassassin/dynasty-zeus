@@ -5,6 +5,9 @@ import { supabase } from "../../lib/supabaseclient";
 import { useAuth } from "../../lib/AuthContext";
 import { posBadge } from "./shared";
 import { nflDraftSlotLabel } from "../../lib/draftRound";
+import { logger } from "../../lib/logger";
+
+const log = logger("HistoricalBigBoards");
 
 type NflDraft = { team: string; round: number | null; pick: number | null } | null;
 
@@ -51,24 +54,36 @@ export default function HistoricalBigBoards() {
 
   useEffect(() => {
     if (!supabaseUser) return;
+    let cancelled = false;
     supabase
       .from("big_board_snapshots")
       .select("id,name,saved_at,snapshot_data")
       .eq("user_id", supabaseUser.id)
       .order("saved_at", { ascending: false })
-      .then(({ data }) => {
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (error) log.error("snapshot load failed", { err: error.message });
         const snaps = (data ?? []) as Snapshot[];
         setSnapshots(snaps);
         if (snaps.length > 0) setSelectedId(snaps[0].id);
         setLoading(false);
+      }, (e: unknown) => {
+        log.error("snapshot load failed", { err: String(e) });
+        if (!cancelled) setLoading(false);
       });
+    return () => { cancelled = true; };
   }, [supabaseUser]);
 
   async function deleteSnapshot(id: string) {
     const snap = snapshots.find((s) => s.id === id);
     if (!(await confirm({ title: `Delete "${snap?.name ?? "this snapshot"}"?`, body: "This cannot be undone.", confirmLabel: "Delete", danger: true }))) return;
     setDeleting(id);
-    await supabase.from("big_board_snapshots").delete().eq("id", id);
+    const { error } = await supabase.from("big_board_snapshots").delete().eq("id", id);
+    if (error) {
+      log.error("snapshot delete failed", { err: error.message });
+      setDeleting(null);
+      return;
+    }
     const remaining = snapshots.filter((s) => s.id !== id);
     setSnapshots(remaining);
     setDeleting(null);
@@ -94,9 +109,10 @@ export default function HistoricalBigBoards() {
   if (snapshots.length === 0) {
     return (
       <div className="text-center py-16">
-        <p className="text-slate-400 text-sm font-medium">No saved boards yet.</p>
-        <p className="text-slate-600 text-xs mt-1">
-          Use <span className="text-indigo-400 font-semibold">Save Board</span> on the Rookie Big Board to create a snapshot.
+        <p className="text-ink-2 text-sm font-medium">No saved boards yet.</p>
+        <p className="text-ink-3 text-[13px] mt-1">
+          Your board is saved here on its own once a day before the NFL draft and again after it, until your rookie
+          drafts are done. Save Board on the Rookie Big Board saves one under a name you choose.
         </p>
       </div>
     );
@@ -112,8 +128,8 @@ export default function HistoricalBigBoards() {
               onClick={() => { setSelectedId(s.id); setPosFilter(null); }}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                 selectedId === s.id
-                  ? "bg-indigo-600 text-white"
-                  : "bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white"
+                  ? "bg-selected text-white ring-1 ring-line-strong"
+                  : "bg-card text-ink-3 hover:bg-raised hover:text-white"
               }`}
             >
               {s.name}
@@ -121,8 +137,9 @@ export default function HistoricalBigBoards() {
             <button
               onClick={() => deleteSnapshot(s.id)}
               disabled={deleting === s.id}
-              className="text-slate-700 hover:text-red-400 transition text-xs leading-none opacity-0 group-hover:opacity-100"
+              className="text-ink-3/60 hover:text-bad focus-visible:text-bad transition text-xs leading-none"
               title="Delete snapshot"
+              aria-label={`Delete ${s.name}`}
             >
               ✕
             </button>
@@ -168,7 +185,7 @@ export default function HistoricalBigBoards() {
               return (
                 <div
                   key={p.prospect_id ?? `${p.rank}-${p.name}`}
-                  className="flex items-center gap-2 bg-slate-800/70 px-3 py-2 rounded-lg text-sm"
+                  className="flex items-center gap-2 bg-card border-t border-line first:border-t-0 px-3 py-2 text-sm"
                 >
                   <span className="w-7 text-center text-slate-500 text-xs font-mono shrink-0">{p.rank}</span>
                   <span className="font-medium text-white truncate flex-1 min-w-0">{p.name}</span>
@@ -177,25 +194,25 @@ export default function HistoricalBigBoards() {
                   </span>
                   {where && <span className="text-[12px] text-slate-500 shrink-0 truncate max-w-[8rem]">{where}</span>}
                   {p.tier != null && (
-                    <span className="text-[12px] font-bold px-1.5 py-0.5 rounded bg-blue-900/40 border border-blue-800/60 text-blue-300 shrink-0">
+                    <span className="text-[12px] font-bold px-1.5 py-0.5 rounded border border-line-strong text-ink-2 shrink-0">
                       T{p.tier}
                     </span>
                   )}
                   {nflLabel && (
-                    <span className="text-[12px] px-1.5 py-0.5 rounded bg-indigo-900/50 text-indigo-300 font-medium border border-indigo-700/50 shrink-0">
+                    <span className="text-[12px] px-1.5 py-0.5 rounded bg-raised text-ink-2 font-medium border border-line shrink-0">
                       {nflLabel}
                     </span>
                   )}
                   {p.dynasty != null && (
                     <span className="text-[12px] shrink-0 text-slate-500" title="Dynasty Score when saved">
-                      Dyn <span className={`font-semibold ${p.dynasty >= 0 ? "text-emerald-400" : "text-red-400"}`}>{signed(p.dynasty)}</span>
+                      Dyn <span className={`font-semibold ${p.dynasty >= 0 ? "text-good" : "text-bad"}`}>{signed(p.dynasty)}</span>
                     </span>
                   )}
                   {p.plus != null && (
                     <span className="text-[12px] shrink-0 text-slate-500"
                       title={p.plus_projected && p.plus_nc ? "Dynasty Score Plus when saved, projected undrafted: not on the consensus big board (no round set yet)"
                         : p.plus_projected ? "Dynasty Score Plus when saved, projected from his consensus big board rank (no round set yet)" : "Dynasty Score Plus when saved"}>
-                      Dyn+ <span className={`font-semibold ${p.plus >= 0 ? "text-emerald-400" : "text-red-400"}`}>{signed(p.plus)}</span>
+                      Dyn+ <span className={`font-semibold ${p.plus >= 0 ? "text-good" : "text-bad"}`}>{signed(p.plus)}</span>
                       {p.plus_projected && !p.plus_nc && <sup className="ml-0.5 text-[12px] font-semibold text-sky-400" aria-label="projected">P</sup>}
                       {p.plus_projected && p.plus_nc && <sup className="ml-0.5 text-[12px] font-semibold text-slate-400" aria-label="projected undrafted, not on the consensus board">NC</sup>}
                     </span>

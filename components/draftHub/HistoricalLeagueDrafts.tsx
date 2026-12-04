@@ -23,17 +23,23 @@ export default function HistoricalLeagueDrafts() {
 
   useEffect(() => {
     if (!supabaseUser) return;
+    let cancelled = false;
     supabase
       .from("league_draft_snapshots")
       .select("id,name,saved_at,snapshot_data")
       .eq("user_id", supabaseUser.id)
       .order("saved_at", { ascending: false })
       .then(({ data, error }) => {
+        if (cancelled) return;
         if (error) { log.error("snapshot load failed", { err: error.message }); }
         const snaps = (data ?? []) as LeagueDraftSnapshot[];
         setSnapshots(snaps);
         setLoading(false);
+      }, (e: unknown) => {
+        log.error("snapshot load failed", { err: String(e) });
+        if (!cancelled) setLoading(false);
       });
+    return () => { cancelled = true; };
   }, [supabaseUser]);
 
   // A snapshot saved in an earlier season of the league carries that season's league id (the league chain).
@@ -53,7 +59,12 @@ export default function HistoricalLeagueDrafts() {
     const snap = snapshots.find((s) => s.id === id);
     if (!(await confirm({ title: `Delete "${snap?.name ?? "this snapshot"}"?`, body: "This cannot be undone.", confirmLabel: "Delete", danger: true }))) return;
     setDeleting(id);
-    await supabase.from("league_draft_snapshots").delete().eq("id", id);
+    const { error } = await supabase.from("league_draft_snapshots").delete().eq("id", id);
+    if (error) {
+      log.error("snapshot delete failed", { err: error.message });
+      setDeleting(null);
+      return;
+    }
     setSnapshots((prev) => prev.filter((s) => s.id !== id));
     setDeleting(null);
   }
@@ -72,9 +83,9 @@ export default function HistoricalLeagueDrafts() {
   if (leagueSnapshots.length === 0) {
     return (
       <div className="text-center py-16">
-        <p className="text-slate-400 text-sm font-medium">No saved drafts for {selectedLeague.name} yet.</p>
-        <p className="text-slate-600 text-xs mt-1">
-          Once a rookie draft completes, hit <span className="text-indigo-400 font-semibold">Save Snapshot</span> on the Live Draft Board to freeze it here.
+        <p className="text-ink-2 text-sm font-medium">No saved drafts for {selectedLeague.name} yet.</p>
+        <p className="text-ink-3 text-[13px] mt-1">
+          Each rookie draft is saved here on its own once it finishes (the app checks your drafts outside Weeks 1–17).
         </p>
       </div>
     );
@@ -90,8 +101,8 @@ export default function HistoricalLeagueDrafts() {
               onClick={() => setSelectedId(s.id)}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                 activeId === s.id
-                  ? "bg-indigo-600 text-white"
-                  : "bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white"
+                  ? "bg-selected text-white ring-1 ring-line-strong"
+                  : "bg-card text-ink-3 hover:bg-raised hover:text-white"
               }`}
             >
               {s.name}
@@ -99,8 +110,9 @@ export default function HistoricalLeagueDrafts() {
             <button
               onClick={() => deleteSnapshot(s.id)}
               disabled={deleting === s.id}
-              className="text-slate-700 hover:text-red-400 transition text-xs leading-none opacity-0 group-hover:opacity-100"
+              className="text-ink-3/60 hover:text-bad focus-visible:text-bad transition text-xs leading-none"
               title="Delete snapshot"
+              aria-label={`Delete ${s.name}`}
             >
               ✕
             </button>
@@ -133,8 +145,8 @@ function SnapshotGrid({ snapshot }: { snapshot: LeagueDraftSnapshot }) {
           </span>
         </div>
         <div className="flex items-center gap-4 text-[12px] text-slate-500 flex-wrap">
-          <span className="text-orange-400 font-bold">REACH</span><span>&gt;7 ahead of pool rank</span>
-          <span className="text-emerald-400 font-bold">VALUE</span><span>&gt;4 after pool rank</span>
+          <span className="text-bad font-bold">REACH</span><span>&gt;7 ahead of pool rank</span>
+          <span className="text-good font-bold">VALUE</span><span>&gt;4 after pool rank</span>
         </div>
       </div>
 
@@ -147,7 +159,7 @@ function SnapshotGrid({ snapshot }: { snapshot: LeagueDraftSnapshot }) {
           {data.headers.map((h) => (
             <div
               key={h.slot}
-              className="min-w-0 min-h-[2.75rem] px-2 text-center text-xs whitespace-normal break-words leading-tight text-blue-400"
+              className="min-w-0 min-h-[2.75rem] px-2 text-center text-[12px] whitespace-normal break-words leading-tight text-ink-2"
             >
               {h.username}
             </div>
@@ -163,12 +175,12 @@ function SnapshotGrid({ snapshot }: { snapshot: LeagueDraftSnapshot }) {
               return (
                 <div
                   key={`${round}-${slotInRound}`}
-                  className="relative min-w-0 h-20 rounded-md flex flex-col justify-center items-center text-xs px-2 gap-0.5 border border-slate-700 bg-slate-800"
+                  className="relative min-w-0 h-20 rounded-md flex flex-col justify-center items-center text-xs px-2 gap-0.5 border border-line bg-card"
                 >
                   {pick ? (
                     <>
-                      {isReach && <span className="absolute top-0.5 left-1 text-[12px] font-bold text-orange-400">REACH</span>}
-                      {isValue && <span className="absolute top-0.5 left-1 text-[12px] font-bold text-emerald-400">VALUE</span>}
+                      {isReach && <span className="absolute top-0.5 left-1 text-[12px] font-bold text-bad">REACH</span>}
+                      {isValue && <span className="absolute top-0.5 left-1 text-[12px] font-bold text-good">VALUE</span>}
                       <div className="text-center w-full text-white font-medium whitespace-normal break-words leading-tight text-[12px]">{pick.name}</div>
                       <div className={`text-[12px] ${posColor[pick.position] || "text-slate-400"}`}>
                         {pick.position}{pick.team ? ` · ${pick.team}` : ""}

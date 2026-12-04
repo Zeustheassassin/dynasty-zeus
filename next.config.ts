@@ -60,6 +60,14 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      // The service worker (site revamp R14b, public/sw.js): always the newest copy, never a cached one.
+      {
+        source: "/sw.js",
+        headers: [
+          { key: "Content-Type", value: "application/javascript; charset=utf-8" },
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+        ],
+      },
       // Cache static Sleeper player/ADP data for 5 minutes at the CDN edge
       {
         source: "/api/projections/:path*",

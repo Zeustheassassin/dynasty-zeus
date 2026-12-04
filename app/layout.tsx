@@ -31,11 +31,17 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
+  themeColor: "#0A0D13",
 };
 
 export const metadata: Metadata = {
   title: "DynastyZeus",
   description: "Dynasty fantasy football command center — league management, trade analysis, draft scouting, and projections.",
+  // The iPhone home-screen app (site revamp R14b): opens without Safari's bars and can take push alerts. The
+  // manifest is app/manifest.ts. An opaque status bar ("black"): the page starts below the clock, since nothing
+  // pads for the top safe-area inset ("black-translucent" would put the top bar under it).
+  appleWebApp: { capable: true, title: "DynastyZeus", statusBarStyle: "black" },
+  icons: { apple: "/apple-touch-icon.png" },
 };
 
 export default function RootLayout({

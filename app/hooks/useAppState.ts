@@ -66,6 +66,7 @@ import { useDraftBoardProspects } from "../../hooks/useDraftBoardProspects";
 import { useLiveDraftLeagueOrder } from "../../hooks/useLiveDraftLeagueOrder";
 import { MY_DRAFTS_IDLE_MS, useMyDrafts } from "../../hooks/useMyDrafts";
 import { useDraftNight } from "../../hooks/useDraftNight";
+import { useAutoDraftSnapshots } from "../../hooks/useAutoDraftSnapshots";
 import { draftStage } from "../../lib/helpers/myDrafts";
 import { draftNightAlerts } from "../../lib/helpers/draftNight/draftNight";
 import { useOwnerRookiePicks } from "../../hooks/useOwnerRookiePicks";
@@ -2630,6 +2631,12 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   const draftNight = useDraftNight({
     watch: draftWatch, userId: user?.user_id ?? null, leagues, leagueOverviewData,
     prospects: draftBoardProspects, market: draftMarket, pickValues: pickFcValues, players,
+  });
+  // Site revamp R14a: every finished rookie draft and the board before / after the NFL draft are saved on their own
+  // (Draft → History → Saved drafts / Saved boards), from what the watch and the board already hold.
+  useAutoDraftSnapshots({
+    supabaseUserId: supabaseUser?.id ?? null, enabled: draftBoardLoads && !!user, check: draftWatch.check,
+    leagues, leagueOverviewData, market: draftMarket, players, prospects: draftBoardProspects,
   });
   // Alerts: on the clock, and a pick of the user's coming up that reads well over or under its price.
   useEffect(() => {

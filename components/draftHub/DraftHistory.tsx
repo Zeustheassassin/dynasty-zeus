@@ -1,6 +1,6 @@
 "use client";
 import type { SleeperLeague, SleeperUser } from "../../lib/types";
-import { useDraftHistory } from "./DraftHistory/hooks/useDraftHistory";
+import { useDraftHistory, type DraftHistoryView } from "./DraftHistory/hooks/useDraftHistory";
 import LeagueTab from "./DraftHistory/LeagueTab";
 import ConsensusTab from "./DraftHistory/ConsensusTab";
 import MyPicksTab from "./DraftHistory/MyPicksTab";
@@ -10,16 +10,18 @@ import EmptyState from "../ui/EmptyState";
 interface DraftHistoryProps {
   leagues: SleeperLeague[];
   user: SleeperUser | null;
+  /** Which past-drafts view the History tab's row has open (site revamp R14a). */
+  view: DraftHistoryView;
 }
 
-export default function DraftHistory({ leagues, user }: DraftHistoryProps) {
+/** The past-drafts views of the Draft screen's History tab. The tab's own row (components/draftHub/HistoryTab.tsx)
+ *  picks the view; until R14a this had its own row of four. */
+export default function DraftHistory({ leagues, user, view: historyTab }: DraftHistoryProps) {
   const {
     historyLoading,
     historyProgress,
     historyLoaded,
     historyData,
-    historyTab,
-    setHistoryTab,
     selectedHistoryYear,
     setSelectedHistoryYear,
     myPicksSort,
@@ -54,21 +56,19 @@ export default function DraftHistory({ leagues, user }: DraftHistoryProps) {
     clearYear,
     setYearLocked,
     setTier,
-  } = useDraftHistory(leagues, user);
+  } = useDraftHistory(leagues, user, historyTab);
 
   return (
     <div className="max-w-3xl lg:max-w-5xl mx-auto">
-      {/* Header + year filter */}
+      {/* Header + year filter (Pick Slot Grades reads every year at once) */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
-        <div>
-          <h2 className="text-lg font-semibold">Historical Rookie Drafts</h2>
-          <p className="text-sm text-slate-400 mt-0.5">Past rookie draft classes by year.</p>
-        </div>
-        {availableYears.length > 0 && (
+        <p className="text-sm text-ink-2">Past rookie draft classes by year.</p>
+        {availableYears.length > 0 && historyTab !== "GRADES" && (
           <select
+            aria-label="Draft class"
             value={selectedHistoryYear}
             onChange={(e) => setSelectedHistoryYear(e.target.value)}
-            className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg px-3 py-1.5 focus:outline-none focus:border-blue-500"
+            className="bg-card border border-line text-sm text-white rounded-lg px-3 py-1.5 focus:outline-none focus:border-gold"
           >
             {availableYears.map((yr) => <option key={yr} value={yr}>{yr}</option>)}
           </select>
@@ -97,26 +97,6 @@ export default function DraftHistory({ leagues, user }: DraftHistoryProps) {
       {/* Content */}
       {!historyLoading && (filteredDrafts.length > 0 || !!consensusMeta[selectedHistoryYear]) && (
         <>
-          {/* Sub-tabs */}
-          <div className="flex gap-1 bg-slate-800/60 rounded-xl p-1 mb-5 w-fit">
-            {([
-              { key: "LEAGUE",    label: "League Board" },
-              { key: "CONSENSUS", label: "Consensus Board" },
-              { key: "MY_PICKS",  label: "My Draft Picks" },
-              { key: "GRADES",    label: "Pick Slot Grades" },
-            ] as const).map((t) => (
-              <button
-                key={t.key}
-                onClick={() => setHistoryTab(t.key)}
-                className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition ${
-                  historyTab === t.key ? "bg-slate-700 text-white" : "text-slate-400 hover:text-white"
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-
           {/* ── League Board ── */}
           {historyTab === "LEAGUE" && (
             <LeagueTab
