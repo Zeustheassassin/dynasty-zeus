@@ -68,6 +68,8 @@ export interface RunInfo {
     /** Stage 8: the starters the team layer used where nflverse listed another QB. */
     qbStarters?: Array<{ gameId: string; team: string; from: string | null; to: string; fromName: string | null; toName: string | null }>;
     context?: { groups?: string[]; weatherTable?: boolean; forecastGames?: number; climateGames?: number; callerTable?: boolean; savedCallers?: number };
+    /** The game statuses read from ESPN's notes because the saved injury report didn't have them yet (2026-12-04). */
+    liveReport?: Array<{ id: string; name: string | null; team: string; status: string; practice: string | null; at: string }> | { error: string };
   };
   /** Each offense's team-layer line (stage 8: with its weather, QB and play-caller). */
   teams?: TeamRunSummary[];
@@ -212,5 +214,52 @@ export function useProjectionsHub(season: number, names: ReadonlyMap<string, str
 
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
 
-  return { index, indexError, week, setWeek, weekData, loadingWeek, weekError, loadReasons, reload };
+  // "Run the model now" (2026-12-04): POST /api/projections/run makes the cron's weekly save at this moment (about
+  // 16 seconds), then the index is read again so the new save's lines show.
+  const [runState, setRunState] = useState<RunNowState>({ running: false, note: null, failed: false });
+  const runNow = useCallback(async () => {
+    setRunState({ running: true, note: null, failed: false });
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        setRunState({ running: false, note: "Sign in again to run the model.", failed: true });
+        return;
+      }
+      const res = await fetch("/api/projections/run", { method: "POST", headers: { Authorization: `Bearer ${session.access_token}` } });
+      const body = (await res.json().catch(() => null)) as RunNowAnswer | null;
+      if (!res.ok || !body) {
+        const note = res.status === 429 ? "The model was run several times in the last few minutes. Try again shortly." : body?.error ?? `The run failed (${res.status}).`;
+        setRunState({ running: false, note, failed: true });
+        return;
+      }
+      let note: string;
+      if (body.saved) {
+        const statuses = body.liveStatuses ? `, with ${body.liveStatuses} game status${body.liveStatuses === 1 ? "" : "es"} posted since the last injury report read` : "";
+        note = `Week ${body.week} run again just now: ${body.rows ?? 0} players across ${body.teamGames ?? 0} offenses${statuses}.`;
+      } else if (body.fresh) {
+        note = "The model saved this week less than three minutes ago, so that save stands.";
+      } else {
+        note = body.skipped ?? "Another save was just made, so that one stands.";
+      }
+      setRunState({ running: false, note, failed: false });
+      if (body.week != null) setWeek(body.week);
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      log.warn("run-now failed", { err: String(err) });
+      setRunState({ running: false, note: "The run didn't reach the server. Check the connection and try again.", failed: true });
+    }
+  }, []);
+
+  return { index, indexError, week, setWeek, weekData, loadingWeek, weekError, loadReasons, reload, runNow, runState };
+}
+
+/** The "Run the model now" button's state: running, and what the last run said. */
+export interface RunNowState {
+  running: boolean;
+  note: string | null;
+  failed: boolean;
+}
+
+interface RunNowAnswer {
+  ok?: boolean; week?: number; saved?: boolean; rows?: number; teamGames?: number; liveStatuses?: number; fresh?: string; skipped?: string; error?: string;
 }

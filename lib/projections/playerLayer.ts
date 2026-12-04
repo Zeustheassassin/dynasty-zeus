@@ -324,9 +324,71 @@ export interface PlayerGameObs {
   tier: DepthTier;
   num: Float64Array;
   den: Float64Array;
+  /** A short game for a regular (SHORT_GAME): his snaps as a fraction of his usual share, the median of his last
+   *  USUAL_GAMES games that weren't short. Absent = a full game, or no usual share to hold it against. */
+  cut?: number;
+  /** His team's next game that season (its order): a game he isn't in before he plays again is one he missed. */
+  nextTeamOrder?: number;
 }
 
 export const gameOrder = (season: number, week: number) => season * 100 + week;
+
+/** A regular plays at least this share of the offense's snaps over his last games (a committee back does). */
+export const REGULAR_SNAPS = 0.3;
+/** A game under this fraction of his usual snaps is a short one. */
+export const SHORT_GAME = 0.6;
+/** His usual snap share: the median of his last this-many games that weren't short (at least two). */
+export const USUAL_GAMES = 4;
+/** A short game never counts for less than this fraction of a game. */
+const MIN_CUT = 0.05;
+
+const medianOf = (xs: readonly number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+};
+
+/**
+ * Marks each player's short games and each game's next team game (2026-12-04). A game a player leaves hurt sits in
+ * his window as a full game of small shares: the team's whole total is the denominator, so two quarters of work
+ * read as half his role, and with the short memories the volume rates have (snap share halves every 1.5 games,
+ * carries every 3, targets every 5) he ran low for weeks after he came back (2022–2025, a line of 8+: his second
+ * game back 1.2 points low, his third 2.3; RotoWire 0.3 high and 1.3 low on the same games). The same drop without
+ * an injury (a benching, a lost job) is news about his role, so a short game is only read differently when an
+ * absence stands beside it: windowBefore decides, from what was known before the game being projected.
+ * `lists`: each player's games, oldest first. `snaps`: a game's share of the offense's snaps (null = unknown).
+ */
+function markShortGames(lists: Iterable<PlayerGameObs[]>, snaps: ReadonlyMap<PlayerGameObs, number | null>): void {
+  const teamOrders = new Map<string, Set<number>>();
+  const all = [...lists];
+  for (const list of all) for (const o of list) (teamOrders.get(o.team) ?? teamOrders.set(o.team, new Set()).get(o.team)!).add(o.order);
+  const sorted = new Map([...teamOrders].map(([team, set]) => [team, [...set].sort((a, b) => a - b)]));
+  for (const list of all) {
+    const usual: number[] = [];
+    /** His last game when it was short, and its snaps: a second short game straight after it is his new level. */
+    let lastShort: { o: PlayerGameObs; pct: number } | null = null;
+    for (const o of list) {
+      const next = sorted.get(o.team)!.find((x) => x > o.order);
+      if (next != null && Math.floor(next / 100) === o.season) o.nextTeamOrder = next;
+      const pct = snaps.get(o) ?? null;
+      if (pct == null) { lastShort = null; continue; }
+      const recent = usual.slice(-USUAL_GAMES);
+      const norm = recent.length >= 2 ? medianOf(recent) : NaN;
+      if (!(norm >= REGULAR_SNAPS && pct < SHORT_GAME * norm)) {
+        usual.push(pct);
+        lastShort = null;
+      } else if (lastShort && lastShort.o.team === o.team && lastShort.o.nextTeamOrder === o.order) {
+        // Two short games in a row with no game missed between them: a smaller role, not an injury. His usual share
+        // starts over from these two (the first stays marked: before this game nobody could tell).
+        usual.length = 0;
+        usual.push(lastShort.pct, pct);
+        lastShort = null;
+      } else {
+        o.cut = Math.max(MIN_CUT, pct / norm);
+        lastShort = { o, pct };
+      }
+    }
+  }
+}
 
 /** A player-game counts as played with offensive snaps or any stat. */
 export const playedGame = (g: Pick<PlayerGameRow, "offense_snaps" | "stats">) =>
@@ -344,6 +406,7 @@ export function buildObservations(input: {
   const tiers = depthTierIndex(input.charts);
   const starters = startingQbs(input.games);
   const out = new Map<string, PlayerGameObs[]>();
+  const snaps = new Map<PlayerGameObs, number | null>();
   for (const g of input.rows) {
     const pos = modelPosition(g.position);
     if (!pos || !g.game_id || !g.team || !playedGame(g)) continue;
@@ -361,11 +424,13 @@ export function buildObservations(input: {
       tier: tierFor(g.gsis_id, pos, g.position, g.game_id, g.team, tiers.get(tierKey(g.season, g.week, g.team)), starters),
       num, den,
     };
+    snaps.set(obs, g.offense_pct ?? null);
     const list = out.get(g.gsis_id);
     if (list) list.push(obs);
     else out.set(g.gsis_id, [obs]);
   }
   for (const list of out.values()) list.sort((a, b) => a.order - b.order);
+  markShortGames(out.values(), snaps);
   return out;
 }
 
@@ -382,6 +447,13 @@ export interface RateParams {
   roleChange: number;
   /** Games' worth of his group's average mixed in. */
   k: number;
+  /** How much the part he missed of a game he left hurt counts (WindowGame.short "hurt"): 1 or absent = all of it
+   *  (the game as it was, as before 2026-12-04), 0 = none (a share reads the team's total cut to the snaps he
+   *  played: half a game of work is half a game; a per-game level skips the game). Shares and levels only: a
+   *  per-touch rate already counts only the touches he had. */
+  hurt?: number;
+  /** The same for a short first game back from an absence (WindowGame.short "back"). */
+  ramp?: number;
 }
 
 export interface RatePrior {
@@ -407,6 +479,10 @@ export interface WindowGame {
   lastSeason: boolean;
   moved: boolean;
   roleChange: boolean;
+  /** A short game (PlayerGameObs.cut) with an absence beside it: "hurt" = he missed his team's next game (he left
+   *  this one hurt), "back" = his first game after missing one. Absent = a full game, or a short one with no
+   *  absence beside it (a benching, a blowout, a lost job: that game is news about his role). */
+  short?: "hurt" | "back";
 }
 
 /** His games before the target (this season and last), newest first. `list` = his games, oldest first. */
@@ -417,9 +493,19 @@ export function windowBefore(list: readonly PlayerGameObs[], target: EstimateTar
     const o = list[j];
     if (o.order >= target.order) continue;
     if (o.season < target.season - 1) break;
+    let short: WindowGame["short"];
+    if (o.cut != null) {
+      // Only what was known before the target game: his next game (or the target itself) and his team's games until then.
+      const next = list[j + 1];
+      const nextOrder = next && next.order < target.order ? next.order : target.order;
+      const nextTeam = next && next.order < target.order ? next.team : target.team;
+      const prev = list[j - 1];
+      if (o.nextTeamOrder != null && o.nextTeamOrder < nextOrder && nextTeam === o.team) short = "hurt";
+      else if (prev && prev.team === o.team && prev.nextTeamOrder != null && prev.nextTeamOrder < o.order) short = "back";
+    }
     out.push({
       obs: o, ago: ago++, lastSeason: o.season < target.season, moved: o.team !== target.team,
-      roleChange: o.tier !== 0 && target.tier !== 0 && o.tier !== target.tier,
+      roleChange: o.tier !== 0 && target.tier !== 0 && o.tier !== target.tier, ...(short ? { short } : {}),
     });
   }
   return out;
@@ -427,6 +513,9 @@ export function windowBefore(list: readonly PlayerGameObs[], target: EstimateTar
 
 export const gameWeight = (w: WindowGame, p: RateParams) =>
   Math.pow(0.5, w.ago / p.halfLife) * (w.lastSeason ? p.carry : 1) * (w.moved ? p.moved : 1) * (w.roleChange ? p.roleChange : 1);
+
+/** How much of a short game's missed part counts for this rate's weights (1 = the game as it was). */
+const shortKeep = (w: WindowGame, p: RateParams) => (w.short === "hurt" ? p.hurt ?? 1 : w.short === "back" ? p.ramp ?? 1 : 1);
 
 export interface RateSums {
   num: number;
@@ -438,10 +527,19 @@ export interface RateSums {
 /** Σ weight × numerator and × denominator over the window, for one rate. */
 export function windowSums(window: readonly WindowGame[], r: number, p: RateParams): RateSums {
   let num = 0, den = 0, games = 0;
+  const kind = RATES[r].kind;
   for (const w of window) {
     const wt = gameWeight(w, p);
-    num += wt * w.obs.num[r];
-    den += wt * w.obs.den[r];
+    const keep = w.short && kind !== "touch" ? shortKeep(w, p) : 1;
+    if (keep < 1) {
+      // A share: the team's total cut toward the part of the game he played. A level: the game counts for less.
+      const cut = w.obs.cut ?? 1;
+      num += wt * w.obs.num[r] * (kind === "level" ? keep : 1);
+      den += wt * w.obs.den[r] * (kind === "level" ? keep : cut + (1 - cut) * keep);
+    } else {
+      num += wt * w.obs.num[r];
+      den += wt * w.obs.den[r];
+    }
     games += wt;
   }
   return { num, den, games };
@@ -1222,7 +1320,9 @@ const groupLabel = (pos: ModelPosition, tier: DepthTier) =>
   pos === "QB" ? (tier === 1 ? "starting QBs" : "backup QBs") : tier === 0 ? `${pos}s off the chart` : `${pos} ${TIER_WORD[tier]}s`;
 
 const two = (x: number) => x.toFixed(2);
-const ownText = (d: RateDetail, asPct: boolean | ((x: number) => string)) =>
+/** A short game this recent (his games back) still gets a line in the reasons. */
+const SHORT_REASON_GAMES = 5;
+const ownText =(d: RateDetail, asPct: boolean | ((x: number) => string)) =>
   d.own == null ? "no games of his own yet" : `his recent ${typeof asPct === "function" ? asPct(d.own) : asPct ? pct(d.own) : one(d.own)} over ${one(d.games)} weighted games`;
 
 /**
@@ -1271,6 +1371,15 @@ export function explainProjection(input: {
     out.push(`Designed runs ${one(v.designed_rushes * p.shares.carry)} = ${pct(p.shares.carry)} of the team's (${ownText(d, true)}; ${groupLabel(p.pos, p.tier)} ${pct(d.prior)})`);
     const y = detail("ypc");
     out.push(`Yards per carry ${one(y.value)} (${ownText(y, false)}; ${p.pos}s ${one(y.prior)}) → ${(s.rush_yd ?? 0).toFixed(0)} rushing yds, ${(s.rush_td ?? 0).toFixed(2)} TDs (${pct(p.shares.rushTd)} of the team's)`);
+  }
+  // A game he left hurt, or a short first game back, among his last few (when the model's weights read them differently).
+  const params = Object.values(model.params);
+  const reads = { hurt: params.some((x) => (x.hurt ?? 1) < 1), back: params.some((x) => (x.ramp ?? 1) < 1) };
+  for (const w of (history ? windowBefore(history, target) : []).slice(0, SHORT_REASON_GAMES)) {
+    if (!w.short || !reads[w.short] || w.obs.cut == null) continue;
+    out.push(w.short === "hurt"
+      ? `He left his week ${w.obs.week} game hurt (${pct(w.obs.cut)} of his usual snaps): his shares read it as that much of a game, not a full game of small numbers`
+      : `His first game back, week ${w.obs.week}, was a short one (${pct(w.obs.cut)} of his usual snaps): his shares read it as that much of a game`);
   }
   const gone = input.missing.filter((m) => m.tgt >= 0.05 || m.carry >= 0.1).slice(0, 4);
   if (gone.length) {

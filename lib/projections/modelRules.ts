@@ -243,9 +243,9 @@ function playerLayer(p: PlayerLayerModel): RuleSection {
       ["A role call moves", ROLE_RATES.map((k) => RATE_LABEL.get(k) ?? k).join(", ")],
     ],
     tables: [
-      { title: "Each rate's window", note: "Half-life in his games; last season / another team / another depth tier count that much; k = games of his group's average mixed in.",
-        head: ["Rate", "Half-life", "Last season ×", "Other team ×", "Other tier ×", "k", "Shape power"],
-        rows: rateKeys.map((k) => [RATE_LABEL.get(k) ?? k, p.params[k].halfLife, p.params[k].carry, p.params[k].moved, p.params[k].roleChange, p.params[k].k, p.shape[k] ?? null]) },
+      { title: "Each rate's window", note: "Half-life in his games; last season / another team / another depth tier count that much; k = games of his group's average mixed in. Left hurt / short game back: how much the part he missed counts when a regular plays under 60% of his usual snaps and then misses his team's next game, or in his first game back from one (1 = the game as it was, 0 = only the part he played; blank = 1).",
+        head: ["Rate", "Half-life", "Last season ×", "Other team ×", "Other tier ×", "k", "Shape power", "Left hurt ×", "Short game back ×"],
+        rows: rateKeys.map((k) => [RATE_LABEL.get(k) ?? k, p.params[k].halfLife, p.params[k].carry, p.params[k].moved, p.params[k].roleChange, p.params[k].k, p.shape[k] ?? null, p.params[k].hurt ?? null, p.params[k].ramp ?? null]) },
       { title: "Group averages (what a rate shrinks to)", note: "Shares by position × depth tier (WR1 = a starter), per-touch rates by position.", head: ["Rate", "Averages"],
         rows: rateKeys.map((k) => [RATE_LABEL.get(k) ?? k, priorText(k)]) },
       ...(fit ? [{ title: "Target-share regression (conditional logit)", note: "share = e^score over the teammates who suit up; score = Σ coefficient × input.", head: ["Input", "Coefficient"],

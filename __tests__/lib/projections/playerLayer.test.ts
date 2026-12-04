@@ -562,3 +562,71 @@ describe("withRole (stage 11: the user's role call)", () => {
     for (const k of ["catch", "ypt", "tprr", "ypc"]) expect(ROLE_RATES).not.toContain(k);
   });
 });
+
+describe("a game he left hurt (2026-12-04)", () => {
+  // KC plays weeks 1–8. W is a regular (80% of the snaps) who leaves week 4 early (20%) with 2 of the team's 30
+  // targets (the team's 22 that day), misses weeks 5 and 6, comes back short in week 7 (40%) and is whole again in week 8.
+  const tm = (week: number) => pg({ gsis_id: "T", week, position: "TE", offense_pct: 0.9, stats: { rec_tgt: 20, rec: 12, rec_yd: 120 } });
+  const w = (week: number, pct: number, tgt: number) => pg({ gsis_id: "W", week, position: "WR", offense_pct: pct, stats: { rec_tgt: tgt, rec: tgt / 2, rec_yd: tgt * 8 } });
+  const rows = [
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map(tm),
+    w(1, 0.8, 10), w(2, 0.8, 10), w(3, 0.8, 10), w(4, 0.2, 2), w(7, 0.4, 5), w(8, 0.8, 10),
+  ];
+  const obs = buildObservations({ rows, charts: [], games: [] });
+  const list = obs.get("W")!;
+  const target = (week: number) => ({ season: 2025, order: 202500 + week, team: "KC", tier: 0 as const });
+  const tgt = RATE_INDEX.get("tgt")!, snap = RATE_INDEX.get("snap")!, ypt = RATE_INDEX.get("ypt")!;
+  const flat: RateParams = { halfLife: 1e9, carry: 1, moved: 1, roleChange: 1, k: 0 };
+
+  it("marks a regular's short games with the fraction of his usual snaps he played", () => {
+    expect(list.map((o) => o.cut)).toEqual([undefined, undefined, undefined, 0.25, 0.5, undefined]);
+    expect(list[3].nextTeamOrder).toBe(202505);
+  });
+
+  it("reads the short game as one he left hurt only once he has missed his team's next game", () => {
+    // Before week 5 nobody knows he will miss it: the game is in the window as it was.
+    expect(windowBefore(list, target(5))[0].short).toBeUndefined();
+    // Before week 6 he has missed week 5.
+    expect(windowBefore(list, target(6))[0].short).toBe("hurt");
+    // Before week 8: the short first game back, then the game he left hurt.
+    expect(windowBefore(list, target(8)).slice(0, 2).map((g) => g.short)).toEqual(["back", "hurt"]);
+  });
+
+  it("counts the short game whole without the weights, and for the part he played with them", () => {
+    const window = windowBefore(list, target(6));
+    // As it was: 32 of 112 targets over four games.
+    const before = windowSums(window, tgt, flat);
+    expect(before.num / before.den).toBeCloseTo(32 / 112, 5);
+    // hurt 0: week 4's team total cut to a quarter of a game (2 of 5.5).
+    const after = windowSums(window, tgt, { ...flat, hurt: 0 });
+    expect(after.num / after.den).toBeCloseTo(32 / 95.5, 5);
+    // Half way: the missed three quarters count half.
+    const half = windowSums(window, tgt, { ...flat, hurt: 0.5 });
+    expect(half.den).toBeCloseTo(90 + 22 * (0.25 + 0.75 * 0.5), 4);
+  });
+
+  it("skips the game for a per-game level and leaves a per-touch rate alone", () => {
+    const window = windowBefore(list, target(6));
+    const level = windowSums(window, snap, { ...flat, hurt: 0 });
+    expect(level.num / level.den).toBeCloseTo(0.8, 5);
+    expect(windowSums(window, snap, flat).num / windowSums(window, snap, flat).den).toBeCloseTo((0.8 * 3 + 0.2) / 4, 5);
+    expect(windowSums(window, ypt, { ...flat, hurt: 0 })).toEqual(windowSums(window, ypt, flat));
+  });
+
+  it("weights the short first game back by its own weight", () => {
+    const window = windowBefore(list, target(8));
+    const only = windowSums(window, tgt, { ...flat, ramp: 0 });
+    // Week 7: 5 of 25 targets at half his usual snaps → the team's total counts for 12.5.
+    expect(only.den).toBeCloseTo(90 + 22 + 12.5, 4);
+    const both = windowSums(window, tgt, { ...flat, hurt: 0, ramp: 0 });
+    expect(both.num / both.den).toBeCloseTo(37 / (90 + 5.5 + 12.5), 5);
+  });
+
+  it("leaves a short game alone when no game was missed beside it, and takes two in a row as a new role", () => {
+    // B drops to 20% in week 4 and stays there: a lost job, not an injury.
+    const b = (week: number, pct: number) => pg({ gsis_id: "B", week, position: "RB", offense_pct: pct, stats: { rush_att: 5, rush_yd: 20 }, usage: { rush_designed: 5 } });
+    const benched = buildObservations({ rows: [...[1, 2, 3, 4, 5, 6].map(tm), b(1, 0.7), b(2, 0.7), b(3, 0.7), b(4, 0.2), b(5, 0.2), b(6, 0.2)], charts: [], games: [] }).get("B")!;
+    expect(benched.map((o) => o.cut != null)).toEqual([false, false, false, true, false, false]);
+    expect(windowBefore(benched, target(7)).some((g) => g.short)).toBe(false);
+  });
+});

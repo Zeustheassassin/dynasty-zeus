@@ -90,6 +90,8 @@ import { CONTEXT_GROUPS, type ContextGroup } from "../../lib/projections/teamCon
 const args = process.argv.slice(2);
 const [firstTest = 2022, lastTest = 2025] = args.filter((a) => /^\d{4}$/.test(a)).map(Number);
 const NO_SHIP = args.includes("--no-ship");
+/** --no-short: every short game counted as it was (the fit before 2026-12-04), to hold the new weights against. */
+const NO_SHORT = args.includes("--no-short");
 const CORE_TOO = args.includes("--core-too");
 type ShareMode = "pff" | "nflverse" | "none";
 const SHARE_MODE = (args.find((a) => a.startsWith("--share="))?.slice("--share=".length) ?? "pff") as ShareMode;
@@ -116,6 +118,8 @@ const HALF_LIVES = [1.5, 3, 5, 8, 12, 20, 40];
 const CARRIES = [0.1, 0.25, 0.5, 0.75, 1];
 const MOVES = [0.25, 0.5, 0.75, 1];
 const ROLES = [0.25, 0.5, 0.75, 1];
+/** How much the missed part of a game he left hurt (or of a short first game back) counts: 1 = the game as it was. */
+const SHORT_KEEPS = [1, 0.5, 0];
 const KS = [0, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, 1024];
 /** A share's estimates are raised to this before renormalizing. */
 const POWERS = [0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.6, 1.8];
@@ -257,6 +261,8 @@ function tuneRate(set: TuneSet, r: number, priors: Priors): Tuned {
   t.p.k = best.k;
   const axes: { key: keyof RateParams | "power"; values: number[] }[] = [
     { key: "halfLife", values: HALF_LIVES }, { key: "carry", values: CARRIES }, { key: "moved", values: MOVES }, { key: "roleChange", values: ROLES },
+    // A game he left hurt and a short first game back (lib windowBefore): shares and levels only.
+    ...(RATES[r].kind !== "touch" && !NO_SHORT ? [{ key: "hurt" as const, values: SHORT_KEEPS }, { key: "ramp" as const, values: SHORT_KEEPS }] : []),
     ...(isShare ? [{ key: "power" as const, values: POWERS }] : []),
   ];
   for (let pass = 0; pass < 3; pass++) {
@@ -811,7 +817,8 @@ function fitModel(obs: Map<string, PlayerGameObs[]>, rows: readonly PlayerGameRo
 // ── Report helpers ───────────────────────────────────────────
 
 const fmt = (x: number, d = 3) => (Number.isFinite(x) ? x.toFixed(d) : "–");
-const paramText = (p: RateParams) => `half-life ${p.halfLife}, carry ${p.carry}, moved ${p.moved}, role ${p.roleChange}, k ${p.k}`;
+const paramText = (p: RateParams) =>
+  `half-life ${p.halfLife}, carry ${p.carry}, moved ${p.moved}, role ${p.roleChange}, k ${p.k}${p.hurt != null && p.hurt < 1 ? `, left hurt ${p.hurt}` : ""}${p.ramp != null && p.ramp < 1 ? `, short game back ${p.ramp}` : ""}`;
 const weightText = (m: PlayerLayerModel) => Object.entries(m.tierWeight ?? {})
   .map(([key, w]) => `${key} ${Object.entries(w).map(([g, v]) => `${g} ${v}`).join(" ")}`).join(" · ");
 const mixText = (m: TdMix) => (["rec", "rush"] as const)

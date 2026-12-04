@@ -12,8 +12,10 @@ import { normalizeTeam } from "../helpers/teamCode";
 interface EspnFeedInjury {
   status?: string;
   date?: string;
+  /** ESPN's one-line note (liveReport.ts reads a team's just-posted game statuses from it). */
+  shortComment?: string;
   athlete?: { links?: { href?: string }[]; team?: { abbreviation?: string } };
-  details?: { fantasyStatus?: { abbreviation?: string } };
+  details?: { fantasyStatus?: { abbreviation?: string }; type?: string };
 }
 
 export interface EspnInjuryFeed {

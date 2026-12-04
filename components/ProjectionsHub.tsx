@@ -101,12 +101,12 @@ interface ProjectionsHubProps {
 }
 
 const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "–");
-const KIND_LABEL: Record<string, string> = { routine: "morning save", pre_kickoff: "pre-kickoff save", retro: "retro" };
+const KIND_LABEL: Record<string, string> = { routine: "morning save", pre_kickoff: "pre-kickoff save", retro: "retro", manual: "run you asked for", calls: "save after a call" };
 
 export default function ProjectionsHub({ leagues, allLeagueData, players, selectedLeagueId = null, pageRequest = null, onPageRequestTaken, lineupProjections }: ProjectionsHubProps) {
   const season = useMemo(() => hubSeason(), []);
   const names = useMemo(() => new Map(Object.entries(players).map(([id, p]) => [id, p.full_name || `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim()])), [players]);
-  const { index, indexError, week, setWeek, weekData, loadingWeek, weekError, loadReasons, reload } = useProjectionsHub(season, names);
+  const { index, indexError, week, setWeek, weekData, loadingWeek, weekError, loadReasons, reload, runNow, runState } = useProjectionsHub(season, names);
   const shadowCalls = useShadowCalls(season, week);
   const shadows = useMemo(() => ({ calls: shadowCalls.calls, missing: shadowCalls.missing, cornersFor: shadowCalls.cornersFor, save: shadowCalls.save, clear: shadowCalls.clear }),
     [shadowCalls.calls, shadowCalls.missing, shadowCalls.cornersFor, shadowCalls.save, shadowCalls.clear]);
@@ -246,10 +246,23 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
                   {run.inputs.vegasTeams != null ? ` · Vegas line on ${run.inputs.vegasTeams}` : ""}
                   {run.inputs.pffRead != null ? ` · PFF read ${(100 * run.inputs.pffRead).toFixed(0)}% of earlier games` : ""}
                   {run.inputs.pffBehindTeams?.length ? ` · targets split without routes for ${run.inputs.pffBehindTeams.join(", ")}` : ""}
+                  {Array.isArray(run.inputs.liveReport) && run.inputs.liveReport.length > 0
+                    ? ` · ${run.inputs.liveReport.length} game status${run.inputs.liveReport.length === 1 ? "" : "es"} read from ESPN ahead of the injury report` : ""}
                   {weekData.outsideTakenAt ? ` · outside sources saved ${when(weekData.outsideTakenAt)}` : ""}
                 </p>
               ) : (
                 <p>The model hasn&apos;t saved this week yet{weekData.outsideTakenAt ? `; outside sources saved ${when(weekData.outsideTakenAt)}` : ""}.</p>
+              )}
+              {weekData.mode === "ahead" && (
+                <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                  <Button variant="secondary" size="sm" onClick={runNow} disabled={runState.running} aria-busy={runState.running}>
+                    {runState.running ? "Running the model…" : "Run the model now"}
+                  </Button>
+                  <span className={runState.failed ? "text-red-400" : "text-ink-3"} role="status">
+                    {runState.running ? "About 20 seconds: it reads who is hurt and who is out right now."
+                      : runState.note ?? "It also runs by itself every morning and before each kickoff. Run it after a day's injury news to see it sooner."}
+                  </span>
+                </div>
               )}
             </div>
           )}

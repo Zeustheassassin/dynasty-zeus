@@ -5,7 +5,9 @@
 // Hourly at :50 through the season (vercel.json), ten minutes after the
 // outside-source saves (projection-snapshots at :40). Three steps, each
 // logged and reported on its own so one failing doesn't stop the others:
-//   1. live save: the week whose games are next, on the snapshot cron's
+//   1. live save (lib/server/projectionLiveRun.ts, shared with the "run it
+//      now" button's POST /api/projections/run, which makes the same save
+//      on demand): the week whose games are next, on the snapshot cron's
 //      clock (planSnapshotRun) but daily: a routine save every morning
 //      (07–08 ET) and a pre-kickoff save 5–65 min before each kickoff.
 //      The model (teamLayer.json + playerLayer.json) runs on Supabase's
@@ -65,35 +67,23 @@ import { getSupabaseAdmin } from "../../../../lib/supabaseAdmin";
 import { logger } from "../../../../lib/logger";
 import { verifyCron } from "../../../../lib/server/verifyCron";
 import { selectAll } from "../../../../lib/supabasePages";
-import { fetchEspnInjuryFeed, fetchSleeperPlayers, fetchSleeperState, fetchWeekSchedule } from "../../../../lib/server/projectionSources";
-import { loadContextSources, loadEspnIds, loadInjuryReport, loadModelInputs, type LoadedContext, type LoadedModelInputs } from "../../../../lib/server/modelInputs";
-import { INACTIVES_FROM_MS, readInactives, type Inactives } from "../../../../lib/projections/inactives";
-import type { AvailabilityModel } from "../../../../lib/projections/availability";
-import availabilityJson from "../../../../lib/projections/models/availability.json";
-import { RANGES_MODEL } from "../../../../lib/projections/rangesModel";
-import { loadShadowCalls, type LoadedShadowCalls } from "../../../../lib/server/shadowCalls";
-import { loadPlayerCalls, type LoadedPlayerCalls } from "../../../../lib/server/playerCalls";
-import { modelDataSeasons } from "../../../../lib/nflverse/ingest";
-import { planSnapshotRun, upcomingKickoffs } from "../../../../lib/projections/sourceRows";
+import { fetchSleeperPlayers, fetchSleeperState } from "../../../../lib/server/projectionSources";
+import { loadInjuryReport, loadModelInputs } from "../../../../lib/server/modelInputs";
 import {
-  addCallLines, liveTeamGames, PFF_READY_SHARE, pffReadShare, prepareModel, projectWeek, retroTeamGames, weekFullyLoaded, withLiveStarters,
-  type LiveWeekInput, type ModelContext, type ModelPlayerRow, type TeamRunSummary,
-} from "../../../../lib/projections/modelRun";
+  AVAILABILITY, hasRangeColumn, insertRun, MODEL_INFO, prepareLiveModel, resetColumnChecks, runLive, type Admin, type Directory, type Prepared,
+} from "../../../../lib/server/projectionLiveRun";
+import { RANGES_MODEL } from "../../../../lib/projections/rangesModel";
+import { modelDataSeasons } from "../../../../lib/nflverse/ingest";
+import { liveTeamGames, PFF_READY_SHARE, pffReadShare, projectWeek, retroTeamGames, weekFullyLoaded, withLiveStarters } from "../../../../lib/projections/modelRun";
 import {
   finalTableRows, GRADE_VERSION, gradeRows, gradeStale, newestSave, weekFinals, type ActualLine, type ModelRowLite, type ModelRunMeta,
 } from "../../../../lib/projections/weekFinals";
 import type { SnapshotMeta, SnapshotRow } from "../../../../lib/projections/snapshotFinals";
-import type { PlayerLayerModel } from "../../../../lib/projections/playerLayer";
-import type { TeamLayerModel } from "../../../../lib/projections/teamLayer";
-import type { ContextHistory } from "../../../../lib/projections/teamContext";
-import type { WeatherClimate } from "../../../../lib/projections/weather";
 import { projectRestOfSeason } from "../../../../lib/projections/restOfSeason";
 import { isReserveStatus, projectNextSeasonRows, rosterContext, type NextSeasonModel, type NextSeasonRoster } from "../../../../lib/projections/nextSeason";
 import { rookieTeamContext, type RookieModel } from "../../../../lib/projections/rookieModel";
 import { allRookieRooms, draftedClass, rookieClassRows, type RookieRooms } from "../../../../lib/projections/rookieClass";
 import rookiesJson from "../../../../lib/projections/models/rookies.json";
-import rookieWeeklyJson from "../../../../lib/projections/models/rookieWeekly.json";
-import type { RookieWeeklyModel } from "../../../../lib/projections/rookieWeekly";
 import type { DraftPickRow } from "../../../../lib/nflDraft";
 import { loadDraftYear } from "../../../../lib/cfd/draftPicks";
 import { getCfdReader } from "../../../../lib/cfd/client";
@@ -109,10 +99,6 @@ import { playerDurabilityTag } from "../../../../lib/projections/durability";
 import { modelPosition } from "../../../../lib/projections/playerLayer";
 import seasonSimJson from "../../../../lib/projections/models/seasonSim.json";
 import nextSeasonJson from "../../../../lib/projections/models/nextSeason.json";
-import teamLayerJson from "../../../../lib/projections/models/teamLayer.json";
-import playerLayerJson from "../../../../lib/projections/models/playerLayer.json";
-import contextHistoryJson from "../../../../lib/projections/models/contextHistory.json";
-import weatherClimateJson from "../../../../lib/projections/models/weatherClimate.json";
 
 const log = logger("cron/projection-model");
 
@@ -121,39 +107,16 @@ export const maxDuration = 300;
 /** No new finished week is graded past this point of the run. */
 const RUN_BUDGET_MS = 220_000;
 const INSERT_BATCH = 500;
-/** The model saves every morning (the outside sources: Tue / Wed / Fri / Sun). */
-const MODEL_ROUTINE_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 
-const TEAM_MODEL = teamLayerJson as unknown as TeamLayerModel;
-const PLAYER_MODEL = playerLayerJson as unknown as PlayerLayerModel;
-const CONTEXT_HISTORY = contextHistoryJson as unknown as ContextHistory;
-const WEATHER_CLIMATE = weatherClimateJson as unknown as WeatherClimate;
-const AVAILABILITY = availabilityJson as unknown as AvailabilityModel;
 const SEASON_SIM = seasonSimJson as unknown as SeasonSimModel;
 const NEXT_SEASON = nextSeasonJson as unknown as NextSeasonModel;
-/** Stage 16: the rookie model (the class that was just drafted, in the next-season save) and the factors on this
- *  season's rookies' weekly lines. */
+/** Stage 16: the rookie model (the class that was just drafted, in the next-season save). */
 const ROOKIES = rookiesJson as unknown as RookieModel;
-const ROOKIE_WEEKLY = rookieWeeklyJson as unknown as RookieWeeklyModel;
 /** The outlook is saved again once the newest save is this old (a morning's save, then nothing until the next). */
 const OUTLOOK_EVERY_MS = 20 * 3600_000;
 /** …and not before this hour (US Eastern): after the morning's weekly save and the overnight data pulls. */
 const OUTLOOK_FROM_HOUR_ET = 7;
 const OUTLOOK_BATCH = 200;
-const MODEL_INFO = {
-  team: { builtAt: TEAM_MODEL.builtAt, trainedOn: TEAM_MODEL.trainedOn, context: TEAM_MODEL.context?.groups ?? [] },
-  player: {
-    builtAt: PLAYER_MODEL.builtAt, trainedOn: PLAYER_MODEL.trainedOn, shareFit: Object.keys(PLAYER_MODEL.shareFit ?? {}), defense: !!PLAYER_MODEL.defense,
-    tdScale: !!PLAYER_MODEL.tdMix.scale,
-  },
-  // heldBack (stage 10b): the lines hold a share back for players the live list misses (which runs did, for the report card).
-  availability: { builtAt: AVAILABILITY.builtAt, trainedOn: AVAILABILITY.trainedOn, heldBack: !!AVAILABILITY.unlisted },
-  // Stage 16: rookies' weekly lines carry the draft-round factor (which runs did, for the report card).
-  rookieWeekly: { builtAt: ROOKIE_WEEKLY.builtAt },
-};
-
-type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
-type Prepared = { inputs: LoadedModelInputs; ctx: ModelContext; context: LoadedContext["notes"] };
 
 /** Runs one step; a failure is logged and reported, and the run goes on. */
 async function step<T>(summary: Record<string, unknown>, name: string, fn: () => Promise<T>): Promise<T | null> {
@@ -166,197 +129,6 @@ async function step<T>(summary: Record<string, unknown>, name: string, fn: () =>
     summary[name] = { error: String(err) };
     return null;
   }
-}
-
-// ── Saving a run ─────────────────────────────────────────────
-
-interface RunRecord {
-  season: number;
-  week: number;
-  label: string;
-  /** "calls" (stage 11): an extra save because the week's calls changed since its latest save. */
-  kind: "routine" | "pre_kickoff" | "retro" | "calls";
-  window_kickoff_at: string | null;
-  inputs: Record<string, unknown>;
-  teams: TeamRunSummary[];
-}
-
-/** `withCalls`: the run has a call (migration 114 is there), so every row carries the calls column. `withAvailability`:
- *  migration 116's p_play / availability columns are there. `withRange`: migration 117's range column is. */
-const rowRecord = (runId: string, p: ModelPlayerRow, withCalls: boolean, withAvailability: boolean, withRange: boolean) => ({
-  run_id: runId, gsis_id: p.gsis, sleeper_id: p.sleeperId, name: p.name, position: p.pos, team: p.team, opponent: p.opponent,
-  game_id: p.gameId, kickoff_at: p.kickoffAt, tier: p.tier, fpts: p.fpts, stats: p.stats, stats_alone: p.statsAlone,
-  vegas: p.vegas, pff_behind: p.pffBehind, ...(withCalls ? { calls: p.calls } : {}),
-  ...(withAvailability ? { p_play: p.pPlay, availability: p.availability } : {}),
-  ...(withRange ? { range: p.range } : {}),
-});
-
-/** Migration 117 applied: projection_model_rows has range (checked once per run, like the availability columns). */
-let rangeColumn: Promise<boolean> | null = null;
-const hasRangeColumn = (db: Admin) => (rangeColumn ??= (async () => {
-  const { error } = await db.from("projection_model_rows").select("range").limit(1);
-  return !error;
-})());
-
-/** Migration 116 applied: projection_model_rows has p_play (checked once per run: GET clears it, a warm instance
- *  sees the migration as soon as it's applied). */
-let availabilityColumns: Promise<boolean> | null = null;
-const hasAvailabilityColumns = (db: Admin) => (availabilityColumns ??= (async () => {
-  const { error } = await db.from("projection_model_rows").select("p_play").limit(1);
-  return !error;
-})());
-
-/** One run and its rows; a label already saved (another run got there first) writes nothing. */
-async function insertRun(db: Admin, run: RunRecord, players: readonly ModelPlayerRow[]): Promise<{ saved: boolean; rows: number }> {
-  const withCalls = players.some((p) => p.calls);
-  const withAvailability = players.some((p) => p.availability) && await hasAvailabilityColumns(db);
-  const withRange = players.some((p) => p.range) && await hasRangeColumn(db);
-  const { data, error } = await db
-    .from("projection_model_runs")
-    .upsert({ ...run, model: MODEL_INFO }, { onConflict: "season,week,label", ignoreDuplicates: true })
-    .select("id");
-  if (error) throw new Error(`projection_model_runs insert failed: ${error.message}`);
-  const id = Array.isArray(data) && data[0]?.id;
-  if (!id) return { saved: false, rows: 0 };
-  let written = 0;
-  for (let i = 0; i < players.length; i += INSERT_BATCH) {
-    const { error: rowErr } = await db.from("projection_model_rows").insert(players.slice(i, i + INSERT_BATCH).map((p) => rowRecord(id, p, withCalls, withAvailability, withRange)));
-    if (rowErr) {
-      log.error("projection_model_rows insert failed", { label: run.label, batchStart: i, err: rowErr.message });
-      continue;
-    }
-    written += Math.min(INSERT_BATCH, players.length - i);
-  }
-  // Each player's latest reasons for the week (the last save before his kickoff ends up holding his final's).
-  const reasons = players.filter((p) => p.reasons.length > 0).map((p) => ({
-    season: run.season, week: run.week, gsis_id: p.gsis, sleeper_id: p.sleeperId, run_id: id, taken_at: new Date().toISOString(), reasons: p.reasons,
-  }));
-  for (let i = 0; i < reasons.length; i += INSERT_BATCH) {
-    const { error: reasonErr } = await db.from("projection_model_reasons").upsert(reasons.slice(i, i + INSERT_BATCH), { onConflict: "season,week,gsis_id" });
-    if (reasonErr) log.error("projection_model_reasons upsert failed", { label: run.label, batchStart: i, err: reasonErr.message });
-  }
-  return { saved: true, rows: written };
-}
-
-// ── 1. The live save ─────────────────────────────────────────
-
-type Directory = Awaited<ReturnType<typeof fetchSleeperPlayers>>;
-
-async function runLive(db: Admin, season: number, stateWeek: number, context: () => Promise<Prepared>, sleeperDirectory: () => Promise<Directory>) {
-  let week = stateWeek;
-  let schedule = await fetchWeekSchedule(season, week);
-  if (schedule && upcomingKickoffs(schedule).length === 0 && week < 18) {
-    const next = await fetchWeekSchedule(season, week + 1);
-    if (next) { week += 1; schedule = next; }
-  }
-  if (!schedule) return { week, error: "schedule unavailable" };
-
-  const { data: labelRows, error } = await db.from("projection_model_runs").select("label, kind, taken_at, calls_key:inputs->>callsKey").eq("season", season).eq("week", week);
-  if (error) throw new Error(`projection_model_runs read failed: ${error.message}`);
-  // Stage 11: the week's calls on players (a failed read never stops the save: the model's own lines don't need them).
-  const playerCalls = await loadPlayerCalls(db, season, week).catch((err): LoadedPlayerCalls & { error: string } => {
-    log.error("player calls read failed", { err: String(err) });
-    return { calls: new Map(), rows: [], signature: "", missingTable: false, error: String(err) };
-  });
-  const scheduled = planSnapshotRun(Date.now(), schedule, new Set((labelRows ?? []).map((r) => r.label as string)), MODEL_ROUTINE_DAYS);
-  let plan: { label: string | null; kind: RunRecord["kind"] | null; windowKickoffAt: number | null } = scheduled;
-  if (!plan.label && !("error" in playerCalls)) {
-    // A call made or cleared since the week's latest live save: save again now (games still ahead only).
-    const latest = (labelRows ?? []).filter((r) => r.kind !== "retro").sort((a, b) => Date.parse(String(b.taken_at)) - Date.parse(String(a.taken_at)))[0];
-    if (latest && (latest.calls_key ?? "") !== playerCalls.signature && upcomingKickoffs(schedule).length > 0) {
-      plan = { label: `calls:${new Date().toISOString().slice(0, 16)}`, kind: "calls", windowKickoffAt: null };
-    }
-  }
-  if (!plan.label || !plan.kind) return { week, plan };
-
-  // After the inactives (stage 9): ESPN's feed, read only when a game still ahead kicks off within INACTIVES_FROM_MS.
-  const kickoffs = new Map(Object.entries(schedule).filter(([, g]) => g.state === "Upcoming" && Number.isFinite(g.kickoffAt)).map(([team, g]) => [team, g.kickoffAt]));
-  const inactivesDue = [...kickoffs.values()].some((k) => k - Date.now() <= INACTIVES_FROM_MS);
-  const [{ inputs, ctx: base, context: contextNotes }, directory, report, lastReport, inactives, shadows] = await Promise.all([
-    context(), sleeperDirectory(), loadInjuryReport(db, season, week), loadInjuryReport(db, season, week - 1),
-    // A failed read of the feed never stops the save: the pre-inactives chances stand.
-    inactivesDue ? Promise.all([fetchEspnInjuryFeed(), loadEspnIds(db)]).then(([feed, ids]): Inactives | { error: string } =>
-      feed ? readInactives(feed, kickoffs, ids, Date.now()) : { error: "ESPN injury feed unavailable" })
-      .catch((err): { error: string } => ({ error: String(err) })) : Promise.resolve(null),
-    // A failed read of the calls never stops the save: the model's own lines don't need them.
-    loadShadowCalls(db, season, week).catch((err): LoadedShadowCalls & { error: string } => {
-      log.error("shadow calls read failed", { err: String(err) });
-      return { calls: new Map(), missingTable: false, error: String(err) };
-    }),
-  ]);
-  const now = Date.now();
-  const kickoffOf = (team: string) => schedule![team]?.kickoffAt;
-  const ahead = (team: string) => {
-    const g = schedule![team];
-    return g?.state === "Upcoming" && g.status !== "postponed" && Number.isFinite(g.kickoffAt) && g.kickoffAt > now;
-  };
-  const games = inputs.games
-    .filter((g) => g.season === season && g.week === week && ahead(g.home_team) && ahead(g.away_team))
-    .map((g) => ({ gameId: g.game_id, home: g.home_team, away: g.away_team }));
-  const posted = inactives && "teams" in inactives ? inactives : null;
-  const liveInput: LiveWeekInput = {
-    // The report as it stands right now: a practice line counts only once the team's game statuses are posted.
-    week, games, directory, report, reportAsOf: now, availability: AVAILABILITY,
-    lastReport: new Map([...lastReport].map(([id, r]) => [id, r.report_status])), inactives: posted,
-  };
-  const live = liveTeamGames(base, liveInput);
-  // The team layer again with the QB who suits up (a backup's own profile when the starter is out).
-  const { ctx, changed: qbStarters } = withLiveStarters(base, live.toProject);
-  const projection = projectWeek(ctx, live.toProject, { reasons: true, shadows: shadows.calls, availability: live.availability, ranges: RANGES_MODEL });
-  // Stage 11: the user's calls on players, as a second line beside the model's own on the games they touch.
-  const withCalls = playerCalls.calls.size
-    ? addCallLines(base, projection, liveTeamGames(base, { ...liveInput, calls: playerCalls.calls }), playerCalls.calls,
-      { reasons: true, shadows: shadows.calls, ranges: RANGES_MODEL })
-    : null;
-
-  // A slow run never saves a line for a game that has kicked off. ESPN's kickoff (flexed games included).
-  const cutoff = Date.now();
-  const players = projection.players
-    .filter((p) => (kickoffOf(p.team) ?? 0) > cutoff)
-    .map((p) => ({ ...p, kickoffAt: new Date(kickoffOf(p.team)!).toISOString() }));
-  const teams = projection.teams.filter((t) => (kickoffOf(t.team) ?? 0) > cutoff);
-  const nameOf = (id: string) => ctx.nameOf.get(id) ?? null;
-  const pffShare = pffReadShare(inputs.pffGames, season, week);
-  const runInputs = {
-    teamGames: teams.length, players: players.length, vegasTeams: teams.filter((t) => t.vegas).length,
-    pffRead: pffShare == null ? null : Math.round(pffShare * 1000) / 1000,
-    pffBehindTeams: [...new Set(players.filter((p) => p.pffBehind && p.pos !== "QB").map((p) => p.team))].sort(),
-    directory: directory != null, injuryReport: report.size,
-    availability: {
-      uncertain: [...(live.availability?.players ?? new Map()).entries()].filter(([, a]) => a.p < 0.97)
-        .map(([id, a]) => ({ id, name: nameOf(id), p: Math.round(a.p * 1000) / 1000, report: a.input?.report ?? null, practice: a.input?.practice ?? null, post: a.post })),
-      flips: live.availability?.games.reduce((s, g) => s + g.flips.length, 0) ?? 0,
-      inactives: inactives == null ? null : "error" in inactives ? inactives : { teams: [...inactives.teams].sort(), out: inactives.out.size },
-    },
-    ruledOut: live.ruledOut.map((r) => ({ ...r, name: nameOf(r.id), sleeperId: ctx.sleeperOf.get(r.id) ?? null })),
-    added: live.added.map((a) => ({ ...a, name: nameOf(a.id) })),
-    defense: !!ctx.defense,
-    context: { groups: TEAM_MODEL.context?.groups ?? [], ...contextNotes },
-    qbStarters: qbStarters.map((c) => ({ ...c, fromName: c.from ? nameOf(c.from) : null, toName: nameOf(c.to) })),
-    shadowCalls: shadows.missingTable ? "migration 114 not applied" : [...shadows.calls.values()].map((c) => ({
-      receiver: c.receiver, name: nameOf(c.receiver), defense: c.defense, corner: c.name, cornerId: c.cornerId,
-      tilt: { tgt: Math.round(c.profile.tgt * 1000) / 1000, ypt: Math.round(c.profile.ypt * 1000) / 1000, catch: Math.round(c.profile.catch * 1000) / 1000 },
-      applied: players.some((p) => p.gsis === c.receiver && p.calls),
-    })),
-    // Stage 11: the signature of the calls this save read (a later change triggers a "calls" save) and each call.
-    callsKey: "error" in playerCalls ? null : playerCalls.signature,
-    playerCalls: "error" in playerCalls ? { error: playerCalls.error } : playerCalls.missingTable ? "migration 118 not applied" : playerCalls.rows.map((r) => ({
-      id: r.player_gsis, name: r.player_name ?? nameOf(r.player_gsis), team: r.team, play: r.play, roleOf: r.role_of_name, usage: r.usage,
-      applied: withCalls?.applied.some((a) => a.id === r.player_gsis) ?? false,
-      skipped: withCalls?.skipped.find((s) => s.id === r.player_gsis)?.why ?? null,
-    })),
-    callRows: withCalls?.rows ?? 0,
-    loadMs: inputs.ms,
-  };
-  const saved = await insertRun(db, {
-    season, week, label: plan.label, kind: plan.kind,
-    window_kickoff_at: plan.windowKickoffAt ? new Date(plan.windowKickoffAt).toISOString() : null,
-    inputs: runInputs, teams,
-  }, players);
-  return {
-    week, plan, ...saved, teamGames: teams.length, ruledOut: live.ruledOut.length, added: live.added.length, pffBehindTeams: runInputs.pffBehindTeams,
-    calls: withCalls ? { applied: withCalls.applied.length, skipped: withCalls.skipped.length, rows: withCalls.rows } : null,
-  };
 }
 
 // ── 2. Retro weeks ───────────────────────────────────────────
@@ -721,8 +493,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   }
 
   const started = Date.now();
-  availabilityColumns = null;
-  rangeColumn = null;
+  resetColumnChecks();
   const { current: season } = modelDataSeasons(new Date(started));
   const summary: Record<string, unknown> = { season };
 
@@ -734,10 +505,7 @@ export async function GET(req: NextRequest): Promise<Response> {
 
   // The model's inputs are read once, and only by a step that needs them.
   let prepared: Promise<Prepared> | null = null;
-  const context = () => (prepared ??= loadModelInputs(supabase, season).then(async (inputs) => {
-    const loaded = await loadContextSources(supabase, inputs, CONTEXT_HISTORY, WEATHER_CLIMATE, Date.now());
-    return { inputs, ctx: prepareModel(TEAM_MODEL, PLAYER_MODEL, { ...inputs, context: loaded.sources, rookieWeekly: ROOKIE_WEEKLY }), context: loaded.notes };
-  }));
+  const context = () => (prepared ??= prepareLiveModel(supabase, season));
 
   // Sleeper's directory is read once, by the steps that need it.
   let directoryOnce: Promise<Directory> | null = null;
