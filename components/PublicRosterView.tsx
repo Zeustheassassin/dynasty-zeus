@@ -11,6 +11,9 @@ import {
 import { logger } from "../lib/logger";
 import type { SleeperLeague } from "../lib/types";
 import { ShareLinkButton } from "./shared/ShareLinkButton";
+import { PublicHeader, PublicNotice, PublicPage } from "./shared/PublicPage";
+import { CARD } from "./scouting/shared/look";
+import { buttonClass } from "./ui/Button";
 
 const log = logger("components/PublicRosterView");
 
@@ -80,134 +83,147 @@ export default function PublicRosterView({ leagueId, rosterId }: PublicRosterVie
     return () => { cancelled = true; };
   }, [leagueId, rosterId, attempt]);
 
+  if (state.status === "ready") return <Roster view={state.view} leagueId={leagueId} rosterId={rosterId} />;
   return (
-    <main className="min-h-screen bg-slate-950 text-white px-4 py-6 sm:px-6 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
-      <div className="max-w-[1400px] mx-auto">
-        {state.status === "loading" && <LoadingSkeleton />}
-        {state.status === "missing" && (
-          <Notice title="Roster not found" body="This link doesn't point to a team on Sleeper. Ask whoever sent it for a fresh link." />
-        )}
-        {state.status === "error" && (
-          <Notice title="Couldn't load this roster" body="Sleeper or the player values didn't answer. Give it a moment and try again.">
-            <button
-              type="button"
-              onClick={() => { setState({ status: "loading" }); setAttempt((n) => n + 1); }}
-              className="mt-3 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
-            >
-              Try again
-            </button>
-          </Notice>
-        )}
-        {state.status === "ready" && <Roster view={state.view} leagueId={leagueId} rosterId={rosterId} />}
-      </div>
-    </main>
+    <PublicPage>
+      {state.status === "loading" && <LoadingSkeleton />}
+      {state.status === "missing" && (
+        <PublicNotice title="Roster not found" body="This link doesn't point to a team on Sleeper. Ask whoever sent it for a fresh link." />
+      )}
+      {state.status === "error" && (
+        <PublicNotice title="Couldn't load this roster" body="Sleeper or the player values didn't answer. Give it a moment and try again.">
+          <button
+            type="button"
+            onClick={() => { setState({ status: "loading" }); setAttempt((n) => n + 1); }}
+            className={`mt-4 ${buttonClass("secondary")}`}
+          >
+            Try again
+          </button>
+        </PublicNotice>
+      )}
+    </PublicPage>
   );
 }
+
+/** One room's card (or the picks'): the title with its rank in the league, then its rows under a hairline each. */
+function RoomCard({ label, title, rank, teamCount, facts, children }: {
+  label: string;
+  title: string;
+  /** 1 = the most value at this position in the league; 0 or less = no rank. */
+  rank?: number;
+  teamCount?: number;
+  facts: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section aria-label={label} className={`${CARD} flex flex-col`}>
+      <div className="px-4 pb-3 pt-3.5">
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 className="text-[16px] font-semibold text-ink">{title}</h2>
+          {rank != null && (
+            <span className="whitespace-nowrap text-[12px] text-ink-3" title={rank > 0 ? `${ordinalRank(rank)} most ${title} value of ${teamCount} teams` : "No rank"}>
+              <span className="font-display text-[22px] font-bold leading-none tabular-nums text-ink">{rank > 0 ? `#${rank}` : "—"}</span>
+              {rank > 0 && teamCount ? <> of {teamCount}</> : null}
+            </span>
+          )}
+        </div>
+        <div className="mt-1 text-[12px] text-ink-3">{facts}</div>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function ordinalRank(n: number): string {
+  const s = ["th", "st", "nd", "rd"];
+  const v = n % 100;
+  return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
+}
+
+const EMPTY = "border-t border-line px-4 py-3 text-[13px] text-ink-3";
 
 function Roster({ view, leagueId, rosterId }: { view: RosterView; leagueId: string; rosterId: number }) {
   const subtitle = [view.ownerName !== view.teamName ? view.ownerName : "", view.leagueName].filter(Boolean).join(" · ");
   return (
-    <>
-      <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-lg font-bold break-words">{view.teamName}</h1>
-          <div className="text-xs text-slate-400">{subtitle}</div>
-          {view.lineup && <div className="text-xs text-blue-400 mt-1">{view.lineup}</div>}
-        </div>
-        <ShareLinkButton path={`/roster/${leagueId}/${rosterId}`} title={`${view.teamName} · ${view.leagueName}`} />
-      </header>
+    <PublicPage footer={<>Roster live from Sleeper. Values are FantasyCalc dynasty values adjusted for this league&apos;s scoring.</>}>
+      <PublicHeader
+        title={view.teamName}
+        sub={<>
+          {subtitle}
+          {view.lineup && <span className="mt-1 block">Lineup: {view.lineup}</span>}
+        </>}
+        action={<ShareLinkButton path={`/roster/${leagueId}/${rosterId}`} title={`${view.teamName} · ${view.leagueName}`} />}
+      />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         {view.columns.map((col) => (
-          <section key={col.pos} aria-label={`${col.pos} room`} className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-            <div className="border-b border-slate-800 pb-2 mb-2">
-              <div className="text-xs text-slate-400">
-                {col.pos} Rank: <span className="font-semibold text-emerald-400">{col.rank || "—"}</span>
-                {col.rank > 0 && <span className="text-slate-500"> of {view.teamCount}</span>}
-              </div>
-              <div className="text-[12px] text-slate-500 mt-0.5">
-                Value: <span className="text-slate-200 font-medium">{col.totalValue.toLocaleString()}</span>
-                {col.avgAge != null && (
-                  <> {" | "}Age: <span className="text-slate-200 font-medium">{col.avgAge.toFixed(1)}</span></>
-                )}
-              </div>
-            </div>
+          <RoomCard
+            key={col.pos}
+            label={`${col.pos} room`}
+            title={col.pos}
+            rank={col.rank}
+            teamCount={view.teamCount}
+            facts={<>
+              Value <span className="font-medium tabular-nums text-ink-2">{col.totalValue.toLocaleString()}</span>
+              {col.avgAge != null && <> · Age <span className="font-medium tabular-nums text-ink-2">{col.avgAge.toFixed(1)}</span></>}
+            </>}
+          >
             {col.players.length === 0 ? (
-              <div className="text-[12px] text-slate-600 italic">No players</div>
+              <div className={EMPTY}>No players</div>
             ) : (
-              <ol className="space-y-1">
+              <ol>
                 {col.players.map((p) => (
-                  <li key={p.id} className="text-xs py-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex-1 min-w-0 truncate text-slate-200">{p.name}</span>
-                      <span className="text-emerald-400 font-medium whitespace-nowrap">{p.value.toLocaleString()}</span>
-                    </div>
-                    <div className="text-[12px] text-slate-500 mt-0.5">{p.role}</div>
+                  <li key={p.id} className="flex min-h-11 items-center justify-between gap-2 border-t border-line px-4 py-1.5">
+                    <span className="min-w-0">
+                      <span className="block truncate text-[13px] font-medium text-ink">{p.name}</span>
+                      <span className="block text-[12px] text-ink-3">{p.role}</span>
+                    </span>
+                    <span className="whitespace-nowrap text-[13px] tabular-nums text-ink-2">{p.value.toLocaleString()}</span>
                   </li>
                 ))}
               </ol>
             )}
-          </section>
+          </RoomCard>
         ))}
 
-        <section aria-label="Draft picks" className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-          <div className="border-b border-slate-800 pb-2 mb-2">
-            <div className="text-xs text-slate-400">
-              Picks: <span className="font-semibold text-emerald-400">{view.pickCount}</span>
-            </div>
-          </div>
+        <RoomCard
+          label="Draft picks"
+          title="Picks"
+          facts={<><span className="font-medium tabular-nums text-ink-2">{view.pickCount}</span> pick{view.pickCount === 1 ? "" : "s"} owned</>}
+        >
           {view.picksByYear.length === 0 ? (
-            <div className="text-[12px] text-slate-600 italic">No picks</div>
+            <div className={EMPTY}>No picks</div>
           ) : (
-            <div className="space-y-2">
-              {view.picksByYear.map(({ year, picks }) => (
-                <div key={year}>
-                  <div className="text-[12px] uppercase tracking-wide text-slate-500 mb-1">{year}</div>
-                  <ul className="space-y-0.5">
-                    {picks.map((pick) => (
-                      <li key={pick.key} className="flex items-center justify-between gap-2 text-xs py-0.5">
-                        <span className="text-slate-200 font-medium whitespace-nowrap">{pick.label}</span>
-                        <span className="text-[12px] text-slate-500 truncate">
-                          {pick.fromName ? `via ${pick.fromName}` : "Own"}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
+            view.picksByYear.map(({ year, picks }) => (
+              <div key={year}>
+                <div className="border-t border-line bg-raised/40 px-4 py-1.5 text-[12px] font-semibold uppercase tracking-[.08em] text-ink-3">{year}</div>
+                <ul>
+                  {picks.map((pick) => (
+                    <li key={pick.key} className="flex min-h-9 items-center justify-between gap-2 border-t border-line px-4 py-1">
+                      <span className="whitespace-nowrap text-[13px] font-medium tabular-nums text-ink">{pick.label}</span>
+                      <span className="truncate text-[12px] text-ink-3">{pick.fromName ? `via ${pick.fromName}` : "Own"}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))
           )}
-        </section>
+        </RoomCard>
       </div>
-
-      <footer className="mt-6 text-[12px] text-slate-500">
-        Roster live from Sleeper. Values are FantasyCalc dynasty values adjusted for this league&apos;s scoring.
-        <span className="text-slate-600"> · DynastyZeus</span>
-      </footer>
-    </>
-  );
-}
-
-function Notice({ title, body, children }: { title: string; body: string; children?: React.ReactNode }) {
-  return (
-    <div className="max-w-md mx-auto mt-16 bg-slate-900 border border-slate-800 rounded-xl p-5 text-center">
-      <h1 className="text-base font-semibold text-slate-200">{title}</h1>
-      <p className="mt-1 text-xs text-slate-400">{body}</p>
-      {children}
-    </div>
+    </PublicPage>
   );
 }
 
 function LoadingSkeleton() {
   return (
     <div role="status" aria-label="Loading roster">
-      <div className="mb-4 space-y-2">
-        <div className="h-5 w-48 rounded bg-slate-800 animate-pulse" />
-        <div className="h-3 w-64 rounded bg-slate-800/70 animate-pulse" />
+      <div className="mb-5 space-y-2">
+        <div className="h-8 w-56 animate-pulse rounded-[9px] bg-card" />
+        <div className="h-3.5 w-64 animate-pulse rounded bg-card" />
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         {Array.from({ length: 5 }, (_, i) => (
-          <div key={i} className="h-72 rounded-xl border border-slate-800 bg-slate-900 animate-pulse" />
+          <div key={i} className={`${CARD} h-72 animate-pulse`} />
         ))}
       </div>
     </div>

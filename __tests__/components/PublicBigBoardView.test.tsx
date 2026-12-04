@@ -73,6 +73,16 @@ describe("PublicBigBoardView", () => {
     expect(screen.getByRole("region", { name: "About the Sample column" }).textContent).toContain("one player is hidden on this link");
   });
 
+  it("Key opens the grade tiers and the sample colours", () => {
+    renderBoard();
+    expect(screen.queryByRole("list", { name: "Grade tiers" })).toBeNull();
+    const key = screen.getByRole("button", { name: "Key" });
+    fireEvent.click(key);
+    expect(key.getAttribute("aria-expanded")).toBe("true");
+    expect(within(screen.getByRole("list", { name: "Grade tiers" })).getByText("Generational")).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Sample colours" })).getByText("Full")).toBeTruthy();
+  });
+
   it("a bad link says so", () => {
     render(<PublicBigBoardView token={TOKEN} result={{ status: "missing" }} />);
     expect(screen.getByRole("heading", { name: "Board not found" })).toBeTruthy();

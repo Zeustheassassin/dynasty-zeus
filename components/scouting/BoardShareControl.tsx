@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { ShareLinkButton } from "../shared/ShareLinkButton";
+import { buttonClass } from "../ui/Button";
 import { boardSharePath, type BoardShare } from "../../lib/scouting/sharedBoard";
 
 interface BoardShareControlProps {
@@ -16,7 +17,8 @@ interface BoardShareControlProps {
   onCreate: (year: number) => Promise<string | null>;
 }
 
-const BTN = "inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 hover:border-slate-600 transition disabled:opacity-40 disabled:cursor-not-allowed";
+// The size of the other buttons in the Big Board's Tools panel, where this sits.
+const BTN = buttonClass("secondary", "sm");
 
 /** The Big Board's link to a public, read-only copy of one class's All board (/board/{token}). */
 export default function BoardShareControl({ year, share, status, ready, onCreate }: BoardShareControlProps) {
@@ -35,21 +37,24 @@ export default function BoardShareControl({ year, share, status, ready, onCreate
     const why = status === "missing" ? "Sharing needs migration 105 (big_board_shares)"
       : status === "loading" ? "Loading your shared links…"
       : "Pick a class year to share its board";
+    // The reason sits on a wrapper: a disabled button takes no hover, so its own title would never show.
     return (
-      <button type="button" disabled className={BTN} title={why}>
-        Share board
-      </button>
+      <span title={why} className="inline-flex">
+        <button type="button" disabled className={BTN}>
+          Share board
+        </button>
+      </span>
     );
   }
 
   if (share) {
     return (
       <span className="inline-flex items-center gap-2">
-        <ShareLinkButton path={boardSharePath(share.token)} title={`${year} Big Board`} label={`Share ${year} board`} />
+        <ShareLinkButton path={boardSharePath(share.token)} title={`${year} Big Board`} label={`Share ${year} board`} size="sm" />
         <a href={boardSharePath(share.token)} target="_blank" rel="noopener noreferrer"
           title="Open the shared page as others see it. It updates while this board is open."
-          className="text-xs text-slate-400 underline hover:text-white">View</a>
-        {note && <span role="status" className={`text-xs ${note.failed ? "text-red-400" : "text-teal-300"}`}>{note.text}</span>}
+          className="text-[13px] text-ink-2 underline underline-offset-2 hover:text-white">View</a>
+        {note && <span role="status" className={`text-[13px] ${note.failed ? "text-bad" : "text-good"}`}>{note.text}</span>}
       </span>
     );
   }
@@ -71,13 +76,14 @@ export default function BoardShareControl({ year, share, status, ready, onCreate
 
   return (
     <span className="inline-flex items-center gap-2">
-      <button type="button" disabled={!ready || creating} onClick={() => { void create(year); }} className={BTN}
-        title={ready
-          ? `Make a read-only link to the ${year} class's full board (every position, OVR order). It stays up to date while this board is open.`
-          : "Waiting for the board to finish loading"}>
-        {creating ? "Making link…" : `Share ${year} board`}
-      </button>
-      {note && <span role="status" className={`text-xs ${note.failed ? "text-red-400" : "text-teal-300"}`}>{note.text}</span>}
+      <span className="inline-flex" title={ready
+        ? `Make a read-only link to the ${year} class's full board (every position, OVR order). It stays up to date while this board is open.`
+        : "Waiting for the board to finish loading"}>
+        <button type="button" disabled={!ready || creating} onClick={() => { void create(year); }} className={BTN}>
+          {creating ? "Making link…" : `Share ${year} board`}
+        </button>
+      </span>
+      {note && <span role="status" className={`text-[13px] ${note.failed ? "text-bad" : "text-good"}`}>{note.text}</span>}
     </span>
   );
 }

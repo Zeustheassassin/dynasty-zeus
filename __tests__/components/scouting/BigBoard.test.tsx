@@ -1451,7 +1451,8 @@ describe("BigBoard shared board (migration 105)", () => {
     renderBoard(PROSPECTS, undefined, { scoresReady: true, boardShares: new Map(), onSaveBoardShare: vi.fn<ShareFn>() });
     const btn = screen.getByRole("button", { name: "Share board" }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
-    expect(btn.title).toBe("Pick a class year to share its board");
+    // The reason sits on the button's wrapper: a disabled button takes no hover (follow-up F6).
+    expect(btn.parentElement!.title).toBe("Pick a class year to share its board");
   });
 
   it("makes the year's link from the full class in OVR order, each with his sample percent", async () => {
