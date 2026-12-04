@@ -14,6 +14,11 @@ import Tabs from "./ui/Tabs";
 //              hooks/useShadowCalls.ts, migration 114).
 //   Accuracy   the report card over the graded weeks (live weeks = saved
 //              before the games; season so far = the retro model).
+//   Face-off   (follow-up F2, 2026-12-04) each finished week in each of the
+//              user's leagues: the model's best lineup against the
+//              consensus's from the same roster, real points, and every
+//              call they split (FaceoffPanel.tsx, hooks/useFaceoff.ts,
+//              migration 132).
 //   Play-callers  who calls each offense's plays this season, for the user
 //              to check and correct (stage 8, hooks/usePlayCallers.ts,
 //              migration 115); under Players, each offense's weather,
@@ -60,6 +65,7 @@ import GameContextList from "./projectionsHub/GameContextList";
 import ProjectionSourceToggle from "./shared/ProjectionSourceToggle";
 import type { LineupProjections } from "../app/hooks/useLineupProjections";
 import { useNextSeason, useRestOfSeason } from "../hooks/useOutlook";
+import { useFaceoff } from "../hooks/useFaceoff";
 
 // The rules popout reads every shipped model file (~70 KB): loaded only when opened.
 const ModelRulesDialog = dynamic(() => import("./projectionsHub/ModelRulesDialog"), { ssr: false });
@@ -68,10 +74,11 @@ const tabSkeleton = () => <div className="h-64 animate-pulse rounded-[14px] bg-c
 const RestOfSeasonPanel = dynamic(() => import("./projectionsHub/RestOfSeasonPanel"), { ssr: false, loading: tabSkeleton });
 const NextSeasonPanel = dynamic(() => import("./projectionsHub/NextSeasonPanel"), { ssr: false, loading: tabSkeleton });
 const ReceptionPerceptionPanel = dynamic(() => import("./projectionsHub/ReceptionPerceptionPanel"), { ssr: false, loading: tabSkeleton });
+const FaceoffPanel = dynamic(() => import("./projectionsHub/FaceoffPanel"), { ssr: false, loading: tabSkeleton });
 
-type HubTab = "PLAYERS" | "ROS" | "NEXT" | "ACCURACY" | "CALLERS" | "RP";
+type HubTab = "PLAYERS" | "ROS" | "NEXT" | "ACCURACY" | "FACEOFF" | "CALLERS" | "RP";
 const TABS: readonly (readonly [HubTab, string])[] = [
-  ["PLAYERS", "Players"], ["ROS", "Rest of season"], ["NEXT", "Next season"], ["ACCURACY", "Accuracy"], ["CALLERS", "Play-callers"], ["RP", "Reception Perception"],
+  ["PLAYERS", "Players"], ["ROS", "Rest of season"], ["NEXT", "Next season"], ["ACCURACY", "Accuracy"], ["FACEOFF", "Face-off"], ["CALLERS", "Play-callers"], ["RP", "Reception Perception"],
 ];
 const TAB_IDS: readonly HubTab[] = TABS.map(([id]) => id);
 /** Tabs that read the week picked at the top. */
@@ -109,6 +116,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
   const [opened, setOpened] = useState<ReadonlySet<HubTab>>(() => new Set([tab]));
   const restOfSeason = useRestOfSeason(season, opened.has("ROS"));
   const nextSeason = useNextSeason(season, opened.has("NEXT"));
+  const faceoff = useFaceoff(season, opened.has("FACEOFF"));
   // The scoring follows the sidebar's league; a pick here is kept until that league changes.
   const followed = selectedLeagueId && leagues.some((l) => l.league_id === selectedLeagueId) ? selectedLeagueId : "default";
   const [scoringPick, setScoringPick] = useState<{ under: string; id: string } | null>(null);
@@ -208,7 +216,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
             {weeks.map((w) => <option key={w} value={w}>Week {w}{weekNote(w) ? ` · ${weekNote(w)}` : ""}</option>)}
           </select>
         )}
-        {tab !== "RP" && tab !== "CALLERS" && (
+        {tab !== "RP" && tab !== "CALLERS" && tab !== "FACEOFF" && (
           <select value={scoringId} onChange={(e) => setScoringId(e.target.value)} aria-label="Scoring" className={`${PICKER} max-w-[16rem]`}>
             <option value="default">PPR, TE +0.5 (default)</option>
             {leagues.map((l) => <option key={l.league_id} value={l.league_id}>{l.name}</option>)}
@@ -273,6 +281,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
       {tab === "NEXT" && <NextSeasonPanel data={nextSeason} season={season} scoring={scoring} scoringLabel={scoringLabel} myPlayers={myPlayers} onOpenPlayer={openPage} />}
       {tab === "RP" && <ReceptionPerceptionPanel season={season} players={players} onOpenPlayer={openPage} />}
       {tab === "ACCURACY" && index && <AccuracyPanel season={season} grades={index.grades} week={week} />}
+      {tab === "FACEOFF" && <FaceoffPanel data={faceoff} selectedLeagueId={selectedLeagueId} onOpenPlayer={openPage} />}
       {tab === "CALLERS" && <PlayCallersPanel season={season} week={week} />}
       {rulesOpen && <ModelRulesDialog onClose={() => setRulesOpen(false)} />}
     </div>
