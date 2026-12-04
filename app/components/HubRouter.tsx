@@ -40,7 +40,8 @@ import type { LiveDraftOrderView } from "../../hooks/useLiveDraftLeagueOrder";
 import type { DraftPredictionView } from "../../lib/helpers/draftPrediction";
 import type { DraftBoardProspect } from "../../lib/helpers/draftBoard";
 import type { MgmtHubTab, PaymentsStatus, UseManagementStateReturn } from "../../hooks/useManagementState";
-import type { ScoutingTab } from "../../lib/siteNav";
+import type { ScoutingTab, SettingsTab } from "../../lib/siteNav";
+import type { ReportCardTarget } from "../../components/settings/ReportCardsPanel";
 import type { PaidBook } from "../../lib/helpers/money/dues";
 import type { SimOdds } from "../../lib/helpers/direction/appDirections";
 import type { StandingRow, AnnotatedTransaction } from "../../components/LeagueHub/leagueHubTypes";
@@ -64,6 +65,7 @@ const LeagueHub = dynamic(() => import("../../components/LeagueHub"), { ssr: fal
 const TradeHub = dynamic(() => import("../../components/TradeHub"), { ssr: false, loading: HubSkeleton });
 const ScoutingHub = dynamic(() => import("../../components/ScoutingHub"), { ssr: false, loading: HubSkeleton });
 const UserScoutHub = dynamic(() => import("../../components/UserScoutHub"), { ssr: false, loading: HubSkeleton });
+const SettingsHub = dynamic(() => import("../../components/SettingsHub"), { ssr: false, loading: HubSkeleton });
 
 // ── Props ────────────────────────────────────────────────────────────────────
 interface HubRouterProps {
@@ -276,6 +278,17 @@ interface HubRouterProps {
   scoutingTab: ScoutingTab;
   setScoutingTab: (tab: ScoutingTab) => void;
 
+  /** A prospect the search opens on Scouting (R17). */
+  scoutingProspectRequest: { id: string } | null;
+  onScoutingProspectTaken: () => void;
+
+  // Settings & Upkeep (site revamp R17; its tab rides in the address)
+  settingsTab: SettingsTab;
+  setSettingsTab: (tab: SettingsTab) => void;
+  openReportCard: (target: ReportCardTarget) => void;
+  /** The signed-in account (Upkeep reads its backup log and screen counts). */
+  settingsUid: string | null;
+
   // Management Hub
   mgmtHubTab: MgmtHubTab;
   setMgmtHubTab: (tab: MgmtHubTab) => void;
@@ -360,6 +373,7 @@ export function HubRouter({
   onRefreshDirection, leagueUpdating,
   playerStats, fcTrendData,
   mgmtHubTab, setMgmtHubTab, mgmtOpen, setMgmtOpen, openManagement, leagueMgmtData, scoutingTab, setScoutingTab,
+  settingsTab, setSettingsTab, openReportCard, settingsUid, scoutingProspectRequest, onScoutingProspectTaken,
   paidBook, paymentsStatus, payoutRules, seasonMoney, saveLeagueSettings, setPaid, savePayoutRules, saveWinnings, savePayoutMark,
   moneyTodoItems,
   leagueBylaws, saveLeagueBylaws,
@@ -758,10 +772,29 @@ export function HubRouter({
   </ErrorBoundary>
 )}
 
+{/* ── SETTINGS & UPKEEP (R17, the gear) ─────────────────────────── */}
+{mainTab === "SETTINGS" && (
+  <ErrorBoundary label="Settings & Upkeep">
+    <SettingsHub
+      tab={settingsTab}
+      setTab={setSettingsTab}
+      uid={settingsUid}
+      nflState={nflState}
+      tradeAttempts={allTradeAttempts}
+      onOpenReportCard={openReportCard}
+    />
+  </ErrorBoundary>
+)}
+
 {/* ── SCOUTING HUB TAB ──────────────────────────────────────────── */}
 {mainTab === "SCOUTING_HUB" && (
   <ErrorBoundary label="Scouting Hub">
-    <ScoutingHub tab={scoutingTab} onTabChange={setScoutingTab} />
+    <ScoutingHub
+      tab={scoutingTab}
+      onTabChange={setScoutingTab}
+      prospectRequest={scoutingProspectRequest}
+      onProspectRequestTaken={onScoutingProspectTaken}
+    />
   </ErrorBoundary>
 )}
 

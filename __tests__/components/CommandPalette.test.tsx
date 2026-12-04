@@ -81,3 +81,71 @@ describe("CommandPalette — To-Do", () => {
     expect(props.setTodoView).toHaveBeenCalledWith("WAIVER_WATCH");
   });
 });
+
+describe("CommandPalette — site-wide search (site revamp R17)", () => {
+  function renderWide() {
+    const props: CommandPaletteProps = {
+      players: {},
+      leagues: [{ league_id: "A", name: "Alpha Dynasty" }, { league_id: "B", name: "Bravo" }] as SleeperLeague[],
+      setMainTab: vi.fn(),
+      setTradeHubSection: vi.fn(),
+      setLeagueHubTab: vi.fn(),
+      setDataHubTab: vi.fn(),
+      setDraftHubSection: vi.fn(),
+      openPlayer: vi.fn(),
+      setTodoView: vi.fn(),
+      stepLeague: vi.fn(() => true),
+      peekLeagueStep: () => null,
+      onClose: vi.fn(),
+      setScoutingTab: vi.fn(),
+      setMgmtHubTab: vi.fn(),
+      setSettingsTab: vi.fn(),
+      selectLeague: vi.fn(),
+      myUserId: "me",
+      leagueOverviewData: {
+        B: {
+          league: { league_id: "B", name: "Bravo" },
+          rosters: [{ roster_id: 3, owner_id: "u3" }, { roster_id: 1, owner_id: "me" }],
+          picks: [], userMap: { u3: "Alphonse", me: "Me" },
+        },
+      } as unknown as CommandPaletteProps["leagueOverviewData"],
+      prospects: [{ id: "p1", name: "Alpha Prospect", position: "WR", school: "Ohio State", classYear: 2027 }],
+      openProspect: vi.fn(),
+    };
+    render(<CommandPalette {...props} />);
+    return props;
+  }
+
+  it("finds leagues, owners and prospects by name", () => {
+    const props = renderWide();
+    search("alph");
+    const opts = options();
+    expect(opts).toContain("Alpha DynastyLeague");
+    expect(opts).toContain("Alphonse · BravoOwner");
+    expect(opts).toContain("Alpha Prospect — WR, Ohio State, 2027 classProspect");
+    fireEvent.click(screen.getByText("Alphonse · Bravo"));
+    expect(props.selectLeague).toHaveBeenCalledWith("B", ["owners", "owner-3"]);
+  });
+
+  it("opens a prospect and leaves the user out of the owners", () => {
+    const props = renderWide();
+    search("me");
+    expect(options().some((o) => o?.includes("Owner"))).toBe(false);
+    search("prospect");
+    fireEvent.click(screen.getByText(/Alpha Prospect/));
+    expect(props.openProspect).toHaveBeenCalledWith("p1");
+  });
+
+  it("reaches Scouting, Management and Settings tabs", () => {
+    const props = renderWide();
+    search("upkeep");
+    fireEvent.click(screen.getByText("Settings & Upkeep: Upkeep (backup, yearly chores)"));
+    expect(props.setMainTab).toHaveBeenCalledWith("SETTINGS");
+    expect(props.setSettingsTab).toHaveBeenCalledWith("UPKEEP");
+    cleanup();
+    const p2 = renderWide();
+    search("due now");
+    fireEvent.click(screen.getByText("Scouting: Due now"));
+    expect(p2.setScoutingTab).toHaveBeenCalledWith("due_now");
+  });
+});

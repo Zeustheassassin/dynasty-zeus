@@ -13,6 +13,7 @@
 // the app until R1) are read the same way and rewritten to the new form.
 // ============================================================
 import type { MainTab } from "./hubs";
+import type { PhoneSlot } from "./settings/appSettings";
 
 // ── The time of year ────────────────────────────────────────────
 
@@ -71,7 +72,7 @@ export const SCREEN_LABELS: Partial<Record<MainTab, string>> = {
   TODO: "To-Do",
 };
 
-/** The section a screen belongs to; null for Alerts (the bell) and User Scout (More). */
+/** The section a screen belongs to; null for Alerts (the bell), User Scout (More) and Settings & Upkeep (the gear). */
 export function sectionOf(hub: MainTab): SectionId | null {
   for (const s of Object.values(SECTIONS)) if (s.hubs.includes(hub)) return s.id;
   return null;
@@ -89,11 +90,25 @@ export function menuFor(phase: SitePhase): { main: SectionId[]; more: SectionId[
   }
 }
 
-/** The phone's five slots: Home, Trade, this season's screen, Leagues, More. */
-export function phoneBarFor(phase: SitePhase): SectionId[] {
-  const third: SectionId = phase === "season" ? "gameday" : phase === "draft" ? "draft" : "scouting";
-  return ["home", "trade", third, "leagues"];
+/** This season's screen: Gameday in season, Draft in draft season, Scouting otherwise. */
+export function seasonSection(phase: SitePhase): SectionId {
+  return phase === "season" ? "gameday" : phase === "draft" ? "draft" : "scouting";
 }
+
+/** The phone's five slots: Home, two chosen on Settings (Trade and this season's screen unless changed), Leagues,
+ *  More. A slot set to "season" follows the time of year; one that lands on the other's screen gives way to the next
+ *  of Trade / this season's screen / Players, so no screen shows twice. */
+export function phoneBarFor(phase: SitePhase, slots: readonly [PhoneSlot, PhoneSlot] = ["trade", "season"]): SectionId[] {
+  const resolve = (s: PhoneSlot): SectionId => (s === "season" ? seasonSection(phase) : s);
+  const first = resolve(slots[0]);
+  let second = resolve(slots[1]);
+  if (second === first) second = [seasonSection(phase), "trade" as SectionId, "players" as SectionId].find((id) => id !== first)!;
+  return ["home", first, second, "leagues"];
+}
+
+/** The Settings & Upkeep screen's tabs (site revamp R17; opened from the gear, not the menu). */
+export const SETTINGS_TABS = ["SETTINGS", "HIDDEN", "UPKEEP", "REPORT_CARDS"] as const;
+export type SettingsTab = typeof SETTINGS_TABS[number];
 
 /** The Management screen's tabs (site revamp R11; League check added in R12). */
 export const MGMT_HUB_TABS = ["MY_MONEY", "COMMISSIONER", "LEAGUE_CHECK"] as const;
@@ -123,6 +138,7 @@ const PAGE_SLUGS: Record<MainTab, string> = {
   ALERTS: "alerts",
   MANAGEMENT_HUB: "management",
   USER_SCOUT: "user-scout",
+  SETTINGS: "settings",
 };
 
 /** Screens that were folded into another (R10: the Projections Hub is a tab of Players): an address naming one
@@ -252,6 +268,9 @@ export function rememberTab(hub: MainTab, tab: string): void {
 export function rememberedSubTab<T extends string>(key: string, allowed: readonly T[]): T | null {
   return tabFromSlug(session()?.getItem(`${TAB_KEY_PREFIX}sub:${key}`) ?? null, allowed);
 }
+
+/** Draft → History's row of views (site revamp R17: Settings → Report cards opens Pick Slot Grades through it). */
+export const DRAFT_HISTORY_VIEW_ROW = "draft-history";
 
 export function rememberSubTab(key: string, tab: string): void {
   session()?.setItem(`${TAB_KEY_PREFIX}sub:${key}`, tab);

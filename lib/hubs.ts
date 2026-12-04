@@ -36,6 +36,8 @@ export const HUBS = [
   { id: "ALERTS",         label: "Alerts" },
   { id: "MANAGEMENT_HUB", label: "Management" },
   { id: "USER_SCOUT",     label: "User Scout" },
+  // R17 (2026-12-03): opened from the gear in the top bar (and the phone's More), not the menu.
+  { id: "SETTINGS",       label: "Settings & Upkeep" },
 ] as const satisfies readonly HubDef[];
 
 /** Union of valid hub ids — use this to type `mainTab`. */

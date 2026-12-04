@@ -18,6 +18,8 @@ import { offerActions } from "../lib/helpers/home/offerTodo";
 import { useDraftNightState } from "../lib/DraftNightContext";
 import { useValues } from "../lib/ValuesContext";
 import { useMyLeagueDirections } from "./useLeagueDirections";
+import { useAppSettingsContext } from "../lib/AppSettingsContext";
+import { withoutKindsOff } from "../lib/settings/appSettings";
 
 export interface TodoListInput {
   user: SleeperUser | null;
@@ -55,6 +57,8 @@ export function useTodoList({
   const hour = Math.floor(now / 3_600_000);
   const { clock: draftClock, watch: draftWatch } = useDraftNightState();
   const draftCheckedAt = draftWatch.check?.checkedAt ?? 0;
+  // Kinds switched off on Settings (R17): `items` and `moneyItems` come without them already; the rest are dropped here.
+  const kindsOff = useAppSettingsContext().settings.todoKindsOff;
   return useMemo(() => {
     if (!user) return items;
     const lanes: Record<string, string> = {};
@@ -66,7 +70,7 @@ export function useTodoList({
     const drafts = draftClockActions(draftClock, draftCheckedAt);
     const offers = offerActions(tradeAttempts ?? [], leagues, hour * 3_600_000);
     const money = moneyItems ?? [];
-    const extra = [...windows, ...drafts, ...offers, ...money];
+    const extra = withoutKindsOff([...windows, ...drafts, ...offers, ...money], kindsOff);
     return extra.length ? [...items, ...extra].sort(compareActionItems) : items;
-  }, [user, items, moneyItems, tradeAttempts, directions, leagues, leagueOverviewData, players, rawFcValues, windowDay, hour, draftClock, draftCheckedAt]);
+  }, [user, items, moneyItems, tradeAttempts, directions, leagues, leagueOverviewData, players, rawFcValues, windowDay, hour, draftClock, draftCheckedAt, kindsOff]);
 }

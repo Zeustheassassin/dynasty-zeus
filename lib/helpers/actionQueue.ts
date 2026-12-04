@@ -59,7 +59,7 @@ export const PICKUP_MIN_PLAYOFF_ODDS = 5;
 
 /** In a tanking league, a swap for a starter who won't play shows only when it gains at least this many points
  *  (the user, 12/02: "if its the difference of like 8pts vs 10 pts its not worth my time"). The user changes it on
- *  To-Do's Lineup tab until the Settings page (R17). */
+ *  Settings & Upkeep → Settings or on To-Do's tanking line; saved to the account with the other settings (R17). */
 export const TANK_SWAP_MIN_GAIN_DEFAULT = 3;
 /** The choices the setting offers. */
 export const TANK_SWAP_MIN_GAIN_OPTIONS = [0.5, 2, 3, 5, 8] as const;

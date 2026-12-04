@@ -13,7 +13,7 @@ import type { TradeHubSection } from "../hooks/useHubRouting";
 // R10: a player's name anywhere opens his card (components/players/PlayerCard.tsx), shown here;
 // PlayerCardProvider hands every screen the opener.
 // ============================================================
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { User as SupabaseUser } from "@supabase/auth-js";
 import type {
   SleeperUser, SleeperLeague, SleeperPlayer, LeagueHubTab, SleeperNFLState, LeagueOverviewEntry, LeagueMgmtData,
@@ -24,7 +24,10 @@ import { CommandPalette } from "../../components/CommandPalette";
 import type { DataHubTab, TodoView } from "../hooks/useHubRouting";
 import type { LeagueStepTarget } from "../hooks/useLeagueStepper";
 import type { ActionItem, DoneRecord } from "../../lib/helpers/actionQueue";
-import { SECTIONS, getSitePhase, menuFor, phoneBarFor, sectionOf, type SectionId, type DraftSection } from "../../lib/siteNav";
+import { SECTIONS, getSitePhase, menuFor, phoneBarFor, sectionOf, type SectionId, type DraftSection, type ScoutingTab, type SettingsTab, type MgmtHubTab } from "../../lib/siteNav";
+import { useAppSettingsContext } from "../../lib/AppSettingsContext";
+import { choresDue } from "../../lib/settings/upkeep";
+import { useSearchProspects } from "../../hooks/useSearchProspects";
 import { useDraftNightState } from "../../lib/DraftNightContext";
 import { useShellLeagues } from "../../components/shell/useShellLeagues";
 import LeagueList from "../../components/shell/LeagueList";
@@ -32,9 +35,9 @@ import TopNav, { type MoreEntry } from "../../components/shell/TopNav";
 import AccountMenu, { AccountItems, DisconnectConfirm } from "../../components/shell/AccountMenu";
 import { PhoneBar, PhoneSheet } from "../../components/shell/PhoneChrome";
 import SectionTabs from "../../components/shell/SectionTabs";
-import { BellIcon, BoltIcon, ChevronDownIcon, SearchIcon } from "../../components/shell/icons";
+import { BellIcon, BoltIcon, ChevronDownIcon, GearIcon, SearchIcon } from "../../components/shell/icons";
 import RefreshSpot from "../../components/shell/RefreshSpot";
-import { ALL_LEAGUE_TABS, ONE_LEAGUE_TAB } from "../../lib/leaguePage";
+import { ALL_LEAGUE_TABS, ONE_LEAGUE_TAB, cleanOpen, defaultLeagueOpen } from "../../lib/leaguePage";
 import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import dynamic from "next/dynamic";
 import { PlayerCardProvider } from "../../lib/PlayerCardContext";
@@ -74,6 +77,14 @@ interface MainLayoutProps {
   /** The player card (site revamp R10): the player whose card is open (null: none) and what it needs. */
   playerCard: Omit<PlayerCardProps, "playerId" | "currentNflWeek"> & { id: string | null };
   setTodoView: (view: TodoView) => void;
+  // The search box reaches every screen's tabs (site revamp R17).
+  setScoutingTab: (tab: ScoutingTab) => void;
+  setMgmtHubTab: (tab: MgmtHubTab) => void;
+  setSettingsTab: (tab: SettingsTab) => void;
+  /** What is open on the one-league page (an owner found by the search opens there). */
+  setLeagueOpen: (open: string[] | null) => void;
+  /** Open a prospect's board on Scouting. */
+  openProspect: (id: string) => void;
   // Stepping through the leagues needing attention (To-Do Stage 3): [ / ] and the palette
   stepLeague: (dir: 1 | -1) => boolean;
   peekLeagueStep: (dir: 1 | -1) => LeagueStepTarget | null;
@@ -111,6 +122,22 @@ function Bell({ count, active, onClick }: { count: number; active: boolean; onCl
   );
 }
 
+/** Settings & Upkeep (site revamp R17), with a gold dot while an Upkeep chore is due. */
+function Gear({ due, active, onClick }: { due: boolean; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={due ? "Settings and Upkeep, a chore is due" : "Settings and Upkeep"}
+      aria-current={active ? "page" : undefined}
+      className={`relative grid size-11 place-items-center rounded-[9px] hover:bg-raised hover:text-white lg:size-9 ${active ? "text-white" : "text-ink-2"}`}
+    >
+      <GearIcon size={18} className={active ? "text-gold" : undefined} />
+      {due && <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-gold" />}
+    </button>
+  );
+}
+
 export function MainLayout({
   supabaseUser,
   user,
@@ -136,12 +163,24 @@ export function MainLayout({
   openPlayer,
   playerCard,
   setTodoView,
+  setScoutingTab,
+  setMgmtHubTab,
+  setSettingsTab,
+  setLeagueOpen,
+  openProspect,
   stepLeague,
   peekLeagueStep,
   baseRefresh,
   children,
 }: MainLayoutProps) {
+  const { settings } = useAppSettingsContext();
+  // The gear's dot: an Upkeep chore is due. The clock is read once per load; chores move by the day.
+  const [loadedAt] = useState(() => Date.now());
+  const upkeepDue = useMemo(() => choresDue(settings.upkeepDone, loadedAt) > 0, [settings.upkeepDone, loadedAt]);
+  const openSettings = useCallback(() => setMainTab("SETTINGS"), [setMainTab]);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // The prospects the search finds, read the first time it opens (site revamp R17).
+  const searchProspects = useSearchProspects(supabaseUser?.id ?? null, paletteOpen);
   // The top bar's refresh when the screen on show has none of its own (site revamp R2).
   useRefreshSpot(user ? {
     id: "base",
@@ -236,12 +275,26 @@ export function MainLayout({
     setMainTab("LEAGUES");
   }, [leagueHubTab, setLeagueHubTab, setMainTab]);
 
+  // The search opens a league on its own page, and an owner opened inside it (site revamp R17), from any screen.
+  const selectLeagueFromSearch = useCallback((leagueId: string, open: string[] | null = null) => {
+    const league = leagues.find((l) => l.league_id === leagueId);
+    if (!league) return;
+    if (league.league_id !== selectedLeague?.league_id) {
+      loadRoster(league);
+      setLocalStorageItem("selectedLeague", league);
+    }
+    setLeagueHubTab(ONE_LEAGUE_TAB);
+    // What it asks for opens on top of the page's defaults for the time of year.
+    if (open) setLeagueOpen(cleanOpen([...defaultLeagueOpen(nflState), ...open]));
+    setMainTab("LEAGUES");
+  }, [leagues, selectedLeague?.league_id, loadRoster, setLeagueHubTab, setLeagueOpen, setMainTab, nflState]);
+
   const leaguePillLabel = onAllLeagues || !selectedLeague ? "All leagues" : selectedLeague.name;
 
   // ── Phone ─────────────────────────────────────────────────────
-  const phoneSlots = phoneBarFor(phase);
+  const phoneSlots = phoneBarFor(phase, settings.phoneSlots);
   const phoneMore = [...menu.main, ...menu.more].filter((id) => !phoneSlots.includes(id));
-  const phoneMoreActive = mainTab === "USER_SCOUT" || (activeSection !== null && phoneMore.includes(activeSection));
+  const phoneMoreActive = mainTab === "USER_SCOUT" || mainTab === "SETTINGS" || (activeSection !== null && phoneMore.includes(activeSection));
   const sheetItem = "flex min-h-11 w-full items-center gap-3 border-t border-line px-4 text-left text-[14px] text-ink-2 first:border-t-0";
 
   const sectionHubs = activeSection ? SECTIONS[activeSection].hubs : [];
@@ -294,15 +347,18 @@ export function MainLayout({
                     <button
                       type="button"
                       onClick={() => setPaletteOpen(true)}
-                      className="mr-2 flex h-[34px] w-56 items-center gap-2 rounded-[9px] border border-line bg-raised px-3 text-[13px] text-ink-3 hover:border-line-strong xl:w-72"
+                      title="Search screens, leagues, owners, players and prospects (Ctrl K)"
+                      className="mr-1 flex h-[34px] w-28 items-center gap-2 rounded-[9px] border border-line bg-raised px-3 text-[13px] text-ink-3 hover:border-line-strong 2xl:w-72"
                     >
                       <SearchIcon size={15} />
-                      <span className="flex-1 text-left">Search players, leagues</span>
-                      <kbd className="rounded border border-line-strong px-1 text-[12px] text-ink-3">Ctrl K</kbd>
+                      {/* Compact below 1536px so the menu, the bell and the gear all fit (R17). */}
+                      <span className="flex-1 truncate text-left"><span className="2xl:hidden">Search</span><span className="hidden 2xl:inline">Search everything</span></span>
+                      <kbd className="hidden rounded border border-line-strong px-1 text-[12px] text-ink-3 2xl:inline">Ctrl K</kbd>
                     </button>
                     <RefreshSpot />
                     <Bell count={alertCount} active={mainTab === "ALERTS"} onClick={() => setMainTab("ALERTS")} />
-                    <AccountMenu supabaseUser={supabaseUser} user={user} disconnectSleeper={disconnectSleeper} signOut={signOut} />
+                    {supabaseUser && <Gear due={upkeepDue} active={mainTab === "SETTINGS"} onClick={openSettings} />}
+                    <AccountMenu supabaseUser={supabaseUser} user={user} onSettings={openSettings} disconnectSleeper={disconnectSleeper} signOut={signOut} />
                   </div>
                 </div>
 
@@ -328,7 +384,7 @@ export function MainLayout({
                   <RefreshSpot showText={false} />
                   <Bell count={alertCount} active={mainTab === "ALERTS"} onClick={() => setMainTab("ALERTS")} />
                   <span className="hidden sm:block">
-                    <AccountMenu supabaseUser={supabaseUser} user={user} disconnectSleeper={disconnectSleeper} signOut={signOut} />
+                    <AccountMenu supabaseUser={supabaseUser} user={user} onSettings={openSettings} disconnectSleeper={disconnectSleeper} signOut={signOut} />
                   </span>
                 </div>
 
@@ -398,6 +454,16 @@ export function MainLayout({
             >
               User Scout
             </button>
+            {supabaseUser && (
+              <button
+                type="button"
+                onClick={() => { setSheet(null); openSettings(); }}
+                className={`${sheetItem} ${mainTab === "SETTINGS" ? "font-semibold text-white" : ""}`}
+              >
+                <span className="flex-1">Settings &amp; Upkeep</span>
+                {upkeepDue && <span className="size-2 rounded-full bg-gold" aria-label="a chore is due" />}
+              </button>
+            )}
           </nav>
           <div className="mt-2 border-t border-line">
             <AccountItems
@@ -439,6 +505,14 @@ export function MainLayout({
           setDraftHubSection={setDraftHubSection}
           openPlayer={openPlayer}
           setTodoView={setTodoView}
+          setScoutingTab={setScoutingTab}
+          setMgmtHubTab={setMgmtHubTab}
+          setSettingsTab={setSettingsTab}
+          selectLeague={selectLeagueFromSearch}
+          prospects={searchProspects}
+          openProspect={openProspect}
+          leagueOverviewData={leagueOverviewData}
+          myUserId={user?.user_id ?? null}
           leagues={leagues}
           stepLeague={stepLeague}
           peekLeagueStep={peekLeagueStep}

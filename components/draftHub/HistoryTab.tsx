@@ -13,6 +13,8 @@
 // board before and after the NFL draft.
 // ============================================================
 import { useState } from "react";
+import { useVisitTab } from "../../lib/hooks/useVisitTab";
+import { DRAFT_HISTORY_VIEW_ROW } from "../../lib/siteNav";
 import Tabs from "../ui/Tabs";
 import DraftHistory from "./DraftHistory";
 import HistoricalBigBoards from "./HistoricalBigBoards";
@@ -31,12 +33,16 @@ const VIEWS: readonly { id: HistoryView; label: string; short?: string }[] = [
   { id: "SAVED_DRAFTS", label: "Saved drafts", short: "Drafts" },
 ];
 
+const VIEW_IDS: readonly HistoryView[] = VIEWS.map((v) => v.id);
+
+
 const isSaved = (v: HistoryView): v is "SAVED_BOARDS" | "SAVED_DRAFTS" => v === "SAVED_BOARDS" || v === "SAVED_DRAFTS";
 
 export default function HistoryTab({ leagues, user }: { leagues: SleeperLeague[]; user: SleeperUser | null }) {
-  const [view, setView] = useState<HistoryView>("LEAGUE");
+  // Remembered for the visit, like the other rows of tabs inside a screen.
+  const [view, setView] = useVisitTab<HistoryView>({ row: DRAFT_HISTORY_VIEW_ROW }, VIEW_IDS, "LEAGUE");
   // The past-drafts views keep the last one open while a saved view shows.
-  const [pastView, setPastView] = useState<DraftHistoryView>("LEAGUE");
+  const [pastView, setPastView] = useState<DraftHistoryView>(() => (isSaved(view) ? "LEAGUE" : view));
   const select = (v: HistoryView) => {
     setView(v);
     if (!isSaved(v)) setPastView(v);

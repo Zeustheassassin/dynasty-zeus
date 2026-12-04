@@ -1,7 +1,7 @@
 "use client";
 // The account button at the top right (site revamp R1): who is signed in, the Sleeper account
-// the app reads, Disconnect Sleeper (confirmed in the app) and Log out. Replaces the two status
-// dots and the Disconnect / Log Out buttons of the old header.
+// the app reads, Settings & Upkeep (R17), Disconnect Sleeper (confirmed in the app) and Log out. Replaces the two
+// status dots and the Disconnect / Log Out buttons of the old header.
 import { useEffect, useRef, useState } from "react";
 import type { User as SupabaseUser } from "@supabase/auth-js";
 import type { SleeperUser } from "../../lib/types";
@@ -15,10 +15,12 @@ export function UserAvatar({ user, size = 26 }: { user: SleeperUser | null; size
 
 /** The account's lines and actions, shared by the computer's pop-over and the phone's More sheet. */
 export function AccountItems({
-  supabaseUser, user, onDisconnect, onSignOut, itemClass,
+  supabaseUser, user, onSettings, onDisconnect, onSignOut, itemClass,
 }: {
   supabaseUser: SupabaseUser | null;
   user: SleeperUser | null;
+  /** Open Settings & Upkeep (site revamp R17). */
+  onSettings?: () => void;
   onDisconnect: () => void;
   onSignOut: () => void;
   itemClass: string;
@@ -32,6 +34,11 @@ export function AccountItems({
           <div className="truncate text-[12px] text-ink-3">{supabaseUser?.email ?? "Not signed in"}</div>
         </div>
       </div>
+      {supabaseUser && onSettings && (
+        <button type="button" onClick={onSettings} className={itemClass}>
+          Settings &amp; Upkeep
+        </button>
+      )}
       {user && (
         <button type="button" onClick={onDisconnect} className={itemClass}>
           Disconnect Sleeper
@@ -61,10 +68,11 @@ export function DisconnectConfirm({ onConfirm, onCancel }: { onConfirm: () => vo
 }
 
 export default function AccountMenu({
-  supabaseUser, user, disconnectSleeper, signOut,
+  supabaseUser, user, onSettings, disconnectSleeper, signOut,
 }: {
   supabaseUser: SupabaseUser | null;
   user: SleeperUser | null;
+  onSettings?: () => void;
   disconnectSleeper: () => void;
   signOut: () => void;
 }) {
@@ -105,6 +113,7 @@ export default function AccountMenu({
           <AccountItems
             supabaseUser={supabaseUser}
             user={user}
+            onSettings={onSettings ? () => { setOpen(false); onSettings(); } : undefined}
             onDisconnect={() => { setOpen(false); setConfirming(true); }}
             onSignOut={() => { setOpen(false); signOut(); }}
             itemClass="block w-full border-t border-line px-4 py-2.5 text-left text-[13px] text-ink-2 hover:bg-selected hover:text-white"

@@ -77,7 +77,7 @@ interface TodoHubProps {
   /** Player whose moves are outlined and scrolled to (the Injury Report's "See moves"). */
   focusPlayerId: string | null;
   /** Leagues where the user's team is tanking (site revamp R15a): only swaps for a starter who won't play are listed
-   *  there, worth `tankSwapMinGain` points or more (the user sets it here until the Settings page, R17). */
+   *  there, worth `tankSwapMinGain` points or more (set here or on Settings & Upkeep; saved to the account since R17). */
   tankingLeagues?: ReadonlySet<string>;
   /** Waiver Watch by Direction (R15b): what each league's list looks for, and the liked young players never shown
    *  as "your lowest". */

@@ -1,0 +1,112 @@
+// ============================================================
+// The Settings page's choices (stage R17 of the 2026-12-02 site revamp plan). Pure.
+// ============================================================
+// One small object per account, saved to `user_settings` (migration 130) and
+// mirrored on the device (hooks/useAppSettings.ts), so a choice made on the
+// computer holds on the phone. Anything read from storage goes through
+// `normalizeSettings`: an unknown key, a kind that no longer exists or a value
+// out of range falls back to the default instead of breaking a screen.
+//
+//   todoKindsOff     To-Do kinds the user switched off (the user's A-9). An item
+//                    of a kind that is off is gone everywhere the list is read:
+//                    To-Do, Home's Needs doing, the sidebar's dot, the stepper.
+//   tankSwapMinGain  points a swap in a tanking league has to gain (R15a; was
+//                    the device-only `todoTankSwapMinGain_v1`).
+//   phoneSlots       the phone bar's two middle slots: Home and Leagues stay
+//                    put, "season" follows the time of year (lib/siteNav.ts).
+//   upkeepDone       Upkeep's Done marks: chore key -> when it was marked.
+// ============================================================
+import type { ActionKind } from "../helpers/actionQueue";
+import { TANK_SWAP_MIN_GAIN_DEFAULT } from "../helpers/actionQueue";
+import type { SectionId } from "../siteNav";
+
+/** A phone bar slot: a fixed section, or "season" (Gameday in season, Draft in draft season, Scouting otherwise). */
+export type PhoneSlot = "season" | Exclude<SectionId, "home" | "leagues">;
+
+export interface AppSettings {
+  todoKindsOff: ActionKind[];
+  tankSwapMinGain: number;
+  phoneSlots: [PhoneSlot, PhoneSlot];
+  upkeepDone: Record<string, string>;
+}
+
+export const PHONE_SLOT_CHOICES: readonly PhoneSlot[] = ["season", "trade", "gameday", "draft", "scouting", "players", "management"];
+
+export const DEFAULT_PHONE_SLOTS: [PhoneSlot, PhoneSlot] = ["trade", "season"];
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  todoKindsOff: [],
+  tankSwapMinGain: TANK_SWAP_MIN_GAIN_DEFAULT,
+  phoneSlots: DEFAULT_PHONE_SLOTS,
+  upkeepDone: {},
+};
+
+/** Every To-Do kind, grouped the way the To-Do screen's tabs are, with what switching it off drops. */
+export const TODO_KIND_CHOICES: readonly { kind: ActionKind; label: string; what: string }[] = [
+  { kind: "lineup", label: "Lineup changes", what: "A better starter on your bench. Also lights the league's dot in the sidebar." },
+  { kind: "emptySlot", label: "Empty starting slots", what: "A starting slot with nobody (or nobody who plays) in it. Also lights the dot." },
+  { kind: "pivotRisk", label: "Late risks", what: "A questionable starter in a late game with no later backup on your bench." },
+  { kind: "irEligible", label: "Move to IR", what: "A player Sleeper lists as IR-eligible who isn't in an IR slot." },
+  { kind: "irStale", label: "Off IR", what: "A player in an IR slot who is no longer eligible for it." },
+  { kind: "overLimit", label: "Over the roster limit", what: "More players than the league allows." },
+  { kind: "pickup", label: "Pickups", what: "A free agent the model sees breaking out, in a league you're pushing in." },
+  { kind: "sellWindow", label: "Sell windows", what: "A player of yours in his usual sell window, where your team isn't pushing." },
+  { kind: "offer", label: "Offers waiting", what: "An offer another owner sent that you logged and haven't answered." },
+  { kind: "draftClock", label: "On the clock", what: "Your pick is up in a rookie draft. Also lights the dot." },
+  { kind: "myDues", label: "Your dues", what: "Dues you owe in a league." },
+  { kind: "commDues", label: "Dues owed to you (commissioner)", what: "Owners who owe dues in a league you run, traded picks included." },
+  { kind: "commLineup", label: "Lineups not set (commissioner)", what: "Owners who left a starter out last week in a league you run." },
+];
+
+const ALL_KINDS = new Set<string>(TODO_KIND_CHOICES.map((c) => c.kind));
+const SLOT_SET = new Set<string>(PHONE_SLOT_CHOICES);
+/** Points a tanking swap can be asked for: 0 to 20. */
+const MAX_TANK_GAIN = 20;
+
+function isRecord(x: unknown): x is Record<string, unknown> {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+
+/** Settings read from storage (the account's row or the device's copy), each value checked; anything off is the default. */
+export function normalizeSettings(raw: unknown): AppSettings {
+  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS, phoneSlots: [...DEFAULT_PHONE_SLOTS], upkeepDone: {} };
+  const kinds = Array.isArray(raw.todoKindsOff)
+    ? [...new Set(raw.todoKindsOff.filter((k): k is ActionKind => typeof k === "string" && ALL_KINDS.has(k)))]
+    : [];
+  const gainRaw = Number(raw.tankSwapMinGain);
+  const tankSwapMinGain = Number.isFinite(gainRaw) && gainRaw >= 0 && gainRaw <= MAX_TANK_GAIN ? gainRaw : DEFAULT_SETTINGS.tankSwapMinGain;
+  const slotsRaw = Array.isArray(raw.phoneSlots) ? raw.phoneSlots : [];
+  const slotAt = (i: 0 | 1): PhoneSlot => {
+    const v = slotsRaw[i];
+    return typeof v === "string" && SLOT_SET.has(v) ? (v as PhoneSlot) : DEFAULT_PHONE_SLOTS[i];
+  };
+  let phoneSlots: [PhoneSlot, PhoneSlot] = [slotAt(0), slotAt(1)];
+  // The same screen twice would waste a slot: the second goes back to its default (or the other default).
+  if (phoneSlots[0] === phoneSlots[1]) {
+    const second = DEFAULT_PHONE_SLOTS[1] !== phoneSlots[0] ? DEFAULT_PHONE_SLOTS[1] : DEFAULT_PHONE_SLOTS[0];
+    phoneSlots = [phoneSlots[0], second];
+  }
+  const upkeepDone: Record<string, string> = {};
+  if (isRecord(raw.upkeepDone)) {
+    for (const [key, at] of Object.entries(raw.upkeepDone)) {
+      if (typeof at === "string" && key.length <= 120 && Number.isFinite(Date.parse(at))) upkeepDone[key] = at;
+    }
+  }
+  return { todoKindsOff: kinds, tankSwapMinGain, phoneSlots, upkeepDone };
+}
+
+/** Whether the settings differ from the defaults (a device's copy worth saving to an account that has none). */
+export function isDefaultSettings(s: AppSettings): boolean {
+  return s.todoKindsOff.length === 0
+    && s.tankSwapMinGain === DEFAULT_SETTINGS.tankSwapMinGain
+    && s.phoneSlots[0] === DEFAULT_PHONE_SLOTS[0] && s.phoneSlots[1] === DEFAULT_PHONE_SLOTS[1]
+    && Object.keys(s.upkeepDone).length === 0;
+}
+
+/** The To-Do list without the kinds switched off. The same array back when nothing is off. */
+export function withoutKindsOff<T extends { kind: ActionKind }>(items: T[], off: readonly ActionKind[]): T[] {
+  if (off.length === 0) return items;
+  const set = new Set(off);
+  const kept = items.filter((i) => !set.has(i.kind));
+  return kept.length === items.length ? items : kept;
+}

@@ -316,10 +316,14 @@ const POSITION_LABELS: Record<PositionTab, string> = {
 
 const POSITION_TABS: readonly PositionTab[] = ["QB", "RB", "WR", "TE"];
 
-export default function ScoutingHub({ tab: routedTab, onTabChange }: {
+export default function ScoutingHub({ tab: routedTab, onTabChange, prospectRequest = null, onProspectRequestTaken }: {
   /** The tab, from the address (app/hooks/useHubRouting.ts). Without it the screen keeps its own, for the visit. */
   tab?: ScoutingTab;
   onTabChange?: (tab: ScoutingTab) => void;
+  /** A prospect to open (the search, site revamp R17): his board once the prospects have loaded. A new object each
+   *  time, so asking for the same one again reopens him. The caller puts the screen on the Prospects tab. */
+  prospectRequest?: { id: string } | null;
+  onProspectRequestTaken?: () => void;
 } = {}) {
   // The tab, the position and the Recruits view are remembered for the visit (site revamp R16; the user, N-13); the
   // tab is also in the address when the app routes it, so Back and Forward walk it.
@@ -332,6 +336,20 @@ export default function ScoutingHub({ tab: routedTab, onTabChange }: {
   // With pendingProspect: open his board on Chart Game with this game picked (Unwatched tab).
   const [pendingGameId, setPendingGameId] = useState<string | null>(null);
   const [prospects, setProspects] = useState<Prospect[]>([]);
+  // The search's prospect (R17), taken once the prospects are on hand.
+  const [takenProspectRequest, setTakenProspectRequest] = useState<{ id: string } | null>(null);
+  if (prospectRequest && prospectRequest !== takenProspectRequest && prospects.length > 0) {
+    setTakenProspectRequest(prospectRequest);
+    const wanted = prospects.find((p) => p.id === prospectRequest.id);
+    if (wanted) {
+      setPendingProspect(wanted);
+      setPendingGameId(null);
+      setPositionTab(wanted.position as PositionTab);
+    }
+  }
+  useEffect(() => {
+    if (prospectRequest && prospectRequest === takenProspectRequest) onProspectRequestTaken?.();
+  }, [prospectRequest, takenProspectRequest, onProspectRequestTaken]);
   // Stored NFL draft results (migration 090) for Dynasty+ rookie competition.
   const { picks: draftPicks, reload: reloadDraftPicks } = useDraftPicks();
   const [games, setGames] = useState<ScoutingGame[]>([]);

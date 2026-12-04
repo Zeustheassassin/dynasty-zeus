@@ -12,6 +12,9 @@ vi.mock("@/hooks/useOwnerBook", () => ({
   leagueActivityTitle: () => "Trade activity",
 }));
 
+// The search's prospects are read from Supabase when it opens; not here.
+vi.mock("@/hooks/useSearchProspects", () => ({ useSearchProspects: () => null }));
+
 // To-Do Stage 3 (10/14): [ / ] step through the leagues needing attention on the League Hub and
 // To-Do — never while typing, with a modifier, on key repeat or with a dialog open.
 
@@ -47,6 +50,11 @@ function renderLayout(mainTab: MainTab, children: React.ReactNode = null, extra:
       openPlayer={vi.fn()}
       playerCard={{ id: null, onClose: vi.fn(), onOpenProjections: vi.fn(), shares: {}, totalLeagues: 0, playerStances: {}, onSetPlayerStance: vi.fn() }}
       setTodoView={vi.fn()}
+      setScoutingTab={vi.fn()}
+      setMgmtHubTab={vi.fn()}
+      setSettingsTab={vi.fn()}
+      setLeagueOpen={vi.fn()}
+      openProspect={vi.fn()}
       stepLeague={stepLeague}
       peekLeagueStep={() => null}
       baseRefresh={{ onRefresh: vi.fn(), busy: false, updatedAt: null }}

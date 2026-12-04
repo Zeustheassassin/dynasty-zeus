@@ -114,13 +114,17 @@ import { useSimulatorState } from "./useSimulatorState";
 import { useTodoDone } from "./useTodoDone";
 import { useLeagueStepper } from "./useLeagueStepper";
 import { withFantasyPositions } from "../../lib/helpers/playerPosition";
-import { buildActionQueue, getActionState, TANK_SWAP_MIN_GAIN_DEFAULT, TODO_SECTION_OF, type ActionAppTab, type ActionItem } from "../../lib/helpers/actionQueue";
+import { buildActionQueue, getActionState, TODO_SECTION_OF, type ActionAppTab, type ActionItem } from "../../lib/helpers/actionQueue";
+import { useAppSettings } from "../../hooks/useAppSettings";
+import { DRAFT_HISTORY_VIEW_ROW, rememberSubTab } from "../../lib/siteNav";
+import type { ReportCardTarget } from "../../components/settings/ReportCardsPanel";
+import { withoutKindsOff } from "../../lib/settings/appSettings";
 import { sleeperApi } from "../../lib/sleeperApi";
 import {
   PLAYERS_BACKGROUND_REFRESH_MS, ROSTER_OVERVIEW_FRESH_GAP_MS, ROSTER_DATA_MAX_AGE_MS, LIVE_WEEK_MATCHUPS_MAX_AGE_MS,
   getPaymentYears,
 } from "../../lib/constants";
-import { getLocalStorageItem, setLocalStorageItem, removeLocalStorageItem, removeLocalStorageItemsByPrefix, useLocalStorage } from "@/lib/hooks/useLocalStorage";
+import { getLocalStorageItem, setLocalStorageItem, removeLocalStorageItem, removeLocalStorageItemsByPrefix } from "@/lib/hooks/useLocalStorage";
 import type { LeagueRef } from "../../components/AlertsPage/alertsPageHelpers";
 import { isReserveEligible } from "../../components/AlertsPage/alertsPageHelpers";
 import type {
@@ -211,14 +215,48 @@ export function useAppState() {
     mgmtHubTab, setMgmtHubTab,
     mgmtOpen, setMgmtOpen,
     scoutingTab, setScoutingTab,
+    settingsTab, setSettingsTab,
     getBootLeagueId,
   } = useHubRouting({ leagueId: selectedLeague?.league_id ?? null, onLeagueFromHistory });
-  // How often each screen is opened (R1; migration 124), for the Settings & Upkeep page later.
+  // How often each screen is opened (R1; migration 124), listed on Settings & Upkeep → Upkeep (R17).
   useScreenVisits(supabaseUser?.id, mainTab, ({
     TRADE_HUB: tradeHubSection, LEAGUES: leagueHubTab, DATA_HUB: dataHubTab, DRAFT: draftHubSection,
     ALERTS: alertsFeedTab, GAMEDAY_HUB: gamedayHubTab, TODO: todoView, MANAGEMENT_HUB: mgmtHubTab,
-    SCOUTING_HUB: scoutingTab,
+    SCOUTING_HUB: scoutingTab, SETTINGS: settingsTab,
   } as Partial<Record<MainTab, string>>)[mainTab] ?? null);
+  // A prospect found by the search (R17): Scouting opens his board once its prospects have loaded.
+  const [scoutingProspectRequest, setScoutingProspectRequest] = useState<{ id: string } | null>(null);
+  const openProspectFromSearch = useCallback((id: string) => {
+    setScoutingProspectRequest({ id });
+    setScoutingTab("prospects");
+    setMainTab("SCOUTING_HUB");
+  }, [setScoutingTab, setMainTab]);
+  const clearScoutingProspectRequest = useCallback(() => setScoutingProspectRequest(null), []);
+  // Settings & Upkeep → Report cards (R17): each card opens in full where it lives. A tab row inside a screen
+  // (Projections, Scouting's Analysis, Draft History) opens on the card through its visit memory.
+  const openReportCard = useCallback((target: ReportCardTarget) => {
+    switch (target) {
+      case "projections":
+        rememberSubTab("projections", "ACCURACY");
+        setDataHubTab("PROJECTIONS");
+        setMainTab("DATA_HUB");
+        break;
+      case "nfl":
+        rememberSubTab("scouting-analysis", "Report");
+        setScoutingTab("analysis");
+        setMainTab("SCOUTING_HUB");
+        break;
+      case "finder":
+        setTradeHubSection("HISTORY");
+        setMainTab("TRADE_HUB");
+        break;
+      case "pick-slots":
+        rememberSubTab(DRAFT_HISTORY_VIEW_ROW, "GRADES");
+        setDraftHubSection("HISTORY");
+        setMainTab("DRAFT");
+        break;
+    }
+  }, [setDataHubTab, setMainTab, setScoutingTab, setTradeHubSection, setDraftHubSection]);
   // A player's name anywhere opens his card (site revamp R10, components/players/PlayerCard.tsx, shown by the shell).
   // The card's "Projections page" opens his page in Players → Projections: a new request each tap, so asking for the
   // same player again reopens it; cleared once the hub has opened it, so coming back later doesn't reopen it.
@@ -766,6 +804,9 @@ const signOut = async () => {
   removeLocalStorageItem("personalRankings_v1");
   removeLocalStorageItem(PICK_VALUE_OVERRIDES_KEY);
   removeLocalStorageItem("committedSimRows_v2");
+  // The Settings page's device copy (R17; the account keeps its own) and R15a's tanking-swap points before it.
+  removeLocalStorageItem("dz:settings_v1");
+  removeLocalStorageItem("todoTankSwapMinGain_v1");
   removeLocalStorageItemsByPrefix("draftPicks_");
   // Disconnect Sleeper so the app returns fully to the logged-out state
   disconnectSleeper();
@@ -2327,7 +2368,13 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   // the user's own lane call included) keep only the swaps for a starter who won't play, worth the user's setting or
   // more. Read the way Home and To-Do read every league's Direction (myDirectionsByLeague); while the reads load, no
   // league counts as tanking, so nothing is held back.
-  const [tankSwapMinGain, setTankSwapMinGain] = useLocalStorage<number>("todoTankSwapMinGain_v1", TANK_SWAP_MIN_GAIN_DEFAULT);
+  // The points live with the other settings since R17 (saved to the account; To-Do's select and the Settings page
+  // both change them).
+  const appSettings = useAppSettings(supabaseUser?.id ?? null);
+  const { updateSettings } = appSettings;
+  const tankSwapMinGain = appSettings.settings.tankSwapMinGain;
+  const todoKindsOff = appSettings.settings.todoKindsOff;
+  const setTankSwapMinGain = useCallback((points: number) => updateSettings((prev) => ({ ...prev, tankSwapMinGain: points })), [updateSettings]);
   const todoDirections = useMemo((): Record<string, TeamDirection> => {
     if (!user?.user_id || !directionOutlook.ready || !sharedOdds) return {};
     const myRosterIdByLeague: Record<string, number> = {};
@@ -2357,7 +2404,8 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   const likedYoungPlayers = useLikedYoungPlayers(supabaseUser?.id ?? null, players, directionSeason);
   const todoItems = useMemo((): ActionItem[] => {
     if (!user?.user_id || !leagueOverviewLoaded) return [];
-    return buildActionQueue({
+    // Kinds switched off on Settings (R17) are gone everywhere the list is read: To-Do, Home, the dot, the stepper.
+    return withoutKindsOff(buildActionQueue({
       leagues,
       leagueOverviewData,
       lineupStatus: leagueLineupStatus,
@@ -2370,8 +2418,8 @@ leagueFromHistoryRef.current = (leagueId: string) => {
       tankSwapMinGain,
       waiverFocus: waiverFocusByLeague,
       keepIds: likedYoungPlayers,
-    });
-  }, [user?.user_id, leagueOverviewLoaded, leagues, leagueOverviewData, leagueLineupStatus, players, lineupAvailability.players, scheduleByTeam, modelJumps.data, myPlayoffOdds, todoTankingLeagues, tankSwapMinGain, waiverFocusByLeague, likedYoungPlayers]);
+    }), todoKindsOff);
+  }, [user?.user_id, leagueOverviewLoaded, leagues, leagueOverviewData, leagueLineupStatus, players, lineupAvailability.players, scheduleByTeam, modelJumps.data, myPlayoffOdds, todoTankingLeagues, tankSwapMinGain, waiverFocusByLeague, likedYoungPlayers, todoKindsOff]);
   // Money and commissioner chores (site revamp R11, lib/helpers/money/moneyTodo.ts): the user's own dues owed, and in
   // a league the user runs the owners who owe and the owners who left a starter out last week. Shown on To-Do and
   // their own To-Do tabs; they never light the sidebar's dot (DOT_KINDS, 12/03) and aren't part of the stepping bar
@@ -2379,11 +2427,11 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   const moneyLineupWeeks = useLineupWeeks(supabaseUser?.id);
   const moneyTodoItems = useMemo((): ActionItem[] => {
     if (!user?.user_id || !leagueOverviewLoaded || paymentsStatus === "loading") return [];
-    return moneyActions({
+    return withoutKindsOff(moneyActions({
       leagues, leagueOverviewData, mgmt: leagueMgmtData, paid: paidBook, window: getPaymentYears(),
       myUserId: user.user_id, lineupWeeks: moneyLineupWeeks, nflWeek: currentNflWeek,
-    });
-  }, [user?.user_id, leagueOverviewLoaded, paymentsStatus, leagues, leagueOverviewData, leagueMgmtData, paidBook, moneyLineupWeeks, currentNflWeek]);
+    }), todoKindsOff);
+  }, [user?.user_id, leagueOverviewLoaded, paymentsStatus, leagues, leagueOverviewData, leagueMgmtData, paidBook, moneyLineupWeeks, currentNflWeek, todoKindsOff]);
   // Done marks: this device, per Supabase account and NFL week (useTodoDone).
   const todoWeekKey = nflState?.season ? lineupWeekKey(nflState.season, currentNflWeek) : null;
   const { done: todoDone, markDone: markTodoDone, undoDone: undoTodoDone } = useTodoDone(supabaseUser?.id ?? null, todoWeekKey);
@@ -3486,6 +3534,7 @@ const leagueUpdating = updatingLeagueRosters
   // ── Grouped props for render components ──────────────────────────────────
   const draftBannerProps = { onOpenDraft: onOpenDraftBoard, onOpenTrades: onOpenDraftTrades, onOpenAllDrafts };
   const providerProps = {
+    appSettings,
     draftNight,
     supabaseUser,
     players,
@@ -3553,6 +3602,11 @@ const leagueUpdating = updatingLeagueRosters
       shares, totalLeagues, playerStances, onSetPlayerStance: setPlayerStance,
     },
     setTodoView,
+    setScoutingTab,
+    setMgmtHubTab,
+    setSettingsTab,
+    setLeagueOpen,
+    openProspect: openProspectFromSearch,
     stepLeague: leagueStepper.step,
     peekLeagueStep: leagueStepper.peek,
     baseRefresh: { onRefresh: () => { void refreshRosterOverview(); }, busy: refreshingRosterOverview || loadingLeagueOverview, updatedAt: leagueOverviewUpdatedAt },
@@ -3708,6 +3762,8 @@ const leagueUpdating = updatingLeagueRosters
     mgmtHubTab, setMgmtHubTab,
     mgmtOpen, setMgmtOpen,
     scoutingTab, setScoutingTab,
+    settingsTab, setSettingsTab, openReportCard, settingsUid: supabaseUser?.id ?? null,
+    scoutingProspectRequest, onScoutingProspectTaken: clearScoutingProspectRequest,
     openManagement,
     leagueMgmtData,
     paidBook, paymentsStatus, payoutRules, seasonMoney,

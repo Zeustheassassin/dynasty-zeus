@@ -6,6 +6,8 @@ import { LeagueProvider } from "../../lib/LeagueContext";
 import { ValuesProvider } from "../../lib/ValuesContext";
 import { RosterProvider } from "../../lib/RosterContext";
 import { DraftNightProvider } from "../../lib/DraftNightContext";
+import { AppSettingsContext } from "../../lib/AppSettingsContext";
+import type { UseAppSettings } from "../../hooks/useAppSettings";
 import type { DraftNightState } from "../../hooks/useDraftNight";
 import type { User as SupabaseUser } from "@supabase/auth-js";
 import type {
@@ -53,6 +55,8 @@ interface AppProvidersProps {
   /** On-demand "what if" trade preview — re-runs the simulator with a hypothetical roster
    * swap applied. Optional so read-only views (e.g. UserScoutHub's spy mode, which never
    * mounts Trade Hub) don't need to supply it. */
+  /** The Settings page's choices (site revamp R17). Optional: read-only spy mode reads the defaults. */
+  appSettings?: UseAppSettings;
   previewTradeSimulation?: (
     myRosterId: number,
     opponentRosterId: number,
@@ -93,9 +97,10 @@ export function AppProviders({
   myRoster,
   draftNight,
   previewTradeSimulation = () => null,
+  appSettings,
   children,
 }: AppProvidersProps) {
-  return (
+  const inner = (
     <AuthProvider supabaseUser={supabaseUser}>
     <PlayersProvider players={players}>
     <LeagueProvider selectedLeague={selectedLeague} rosters={rosters} users={users}>
@@ -128,4 +133,5 @@ export function AppProviders({
     </PlayersProvider>
     </AuthProvider>
   );
+  return appSettings ? <AppSettingsContext.Provider value={appSettings}>{inner}</AppSettingsContext.Provider> : inner;
 }

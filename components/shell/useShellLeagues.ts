@@ -13,6 +13,7 @@ import { dotCountsByLeague, type ActionItem, type DoneRecord } from "../../lib/h
 import { useLeagueActivity, leagueActivityTitle } from "../../hooks/useOwnerBook";
 import { useDraftNightState } from "../../lib/DraftNightContext";
 import { isAwaitingRenewal } from "../../lib/leagueChain";
+import { useAppSettingsContext } from "../../lib/AppSettingsContext";
 
 export interface ShellLeague {
   id: string;
@@ -42,6 +43,8 @@ export function useShellLeagues({
 }): ShellLeague[] {
   const activity = useLeagueActivity(uid, leagueOverviewData);
   const { clock } = useDraftNightState();
+  // "On the clock" switched off on Settings (R17) keeps the dot out for a draft too.
+  const clockOff = useAppSettingsContext().settings.todoKindsOff.includes("draftClock");
   // Minute tick: a lineup move is gone once its game kicks off, so the dot goes out with it.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -50,7 +53,7 @@ export function useShellLeagues({
   }, []);
   return useMemo(() => {
     const lineup = dotCountsByLeague(todoItems, todoDone, now);
-    const onClock = new Set(clock.map((night) => night.leagueId));
+    const onClock = new Set(clockOff ? [] : clock.map((night) => night.leagueId));
     const order = getSleeperLeagueOrder(leagues);
     return [...leagues]
       .sort((a, b) => (order.get(a.league_id) ?? 0) - (order.get(b.league_id) ?? 0))
@@ -75,5 +78,5 @@ export function useShellLeagues({
           awaitingRenewal: isAwaitingRenewal(l),
         };
       });
-  }, [leagues, activity, leagueMgmtData, todoItems, todoDone, clock, now]);
+  }, [leagues, activity, leagueMgmtData, todoItems, todoDone, clock, clockOff, now]);
 }
