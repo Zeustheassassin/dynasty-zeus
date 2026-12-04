@@ -29,7 +29,7 @@ import { LEAGUE_HUB_GROUPS } from "../lib/leagueHubGroups";
 import OverviewTab from "./LeagueHub/OverviewTab";
 import RosterOverviewTab from "./LeagueHub/RosterOverviewTab";
 import RosterCrunchTab from "./LeagueHub/RosterCrunchTab";
-import LeaguePage from "./LeagueHub/LeaguePage";
+import LeaguePage, { type LeaguePageProps } from "./LeagueHub/LeaguePage";
 import LeagueStepperBar from "./LeagueHub/LeagueStepperBar";
 import type { SimOdds } from "../lib/helpers/direction/appDirections";
 import type { MgmtHubTab, UseManagementStateReturn } from "../hooks/useManagementState";
@@ -132,6 +132,11 @@ interface LeagueHubProps {
   leagueSafeLinks: LeagueSafeLinks;
   openFinderForOwner: (leagueId: string, rosterId: number) => void;
   onOpenManagement?: (tab: MgmtHubTab, leagueId?: string | null) => void;
+  /** For the Finder's offers inline on an owner's panel (LeaguePage → page/OwnerOffers.tsx). */
+  fcTrendData?: LeaguePageProps["fcTrendData"];
+  discardedTrades?: LeaguePageProps["discardedTrades"];
+  ignoredOwnerIds?: LeaguePageProps["ignoredOwnerIds"];
+  onMarkAttempted?: LeaguePageProps["onMarkAttempted"];
 }
 
 // ── Component ──────────────────────────────────────────────────────────────
@@ -158,6 +163,7 @@ function LeagueHub({
   selectedLeagueId, stepSession, onStepLeague, onEndStepping, onBackToTodo,
   leagueOpen, setLeagueOpen, selectedLeagueOdds, userAvatars, allTradeAttempts, paidBook, payoutRules, seasonMoney, leagueBylaws,
   leagueSafeLinks, openFinderForOwner, onOpenManagement,
+  fcTrendData, discardedTrades, ignoredOwnerIds, onMarkAttempted,
 }: LeagueHubProps) {
   const onePage = leagueHubTab === "LEAGUE";
 
@@ -232,6 +238,10 @@ function LeagueHub({
             setLeagueOpen={setLeagueOpen}
             openFinderForOwner={openFinderForOwner}
             onOpenManagement={onOpenManagement}
+            fcTrendData={fcTrendData}
+            discardedTrades={discardedTrades}
+            ignoredOwnerIds={ignoredOwnerIds}
+            onMarkAttempted={onMarkAttempted}
           />
         )}
 

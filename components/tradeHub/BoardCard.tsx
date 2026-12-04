@@ -23,7 +23,7 @@ import { Card } from "../ui/Card";
 import { TimingChip, TimingNotes } from "./PriceTiming";
 import { SlotChip, SlotNotes } from "./DraftNight";
 import { AskedTap } from "./AskedTap";
-import { duesSeasons, ownPicksTradedThrough, GENERATOR_MODEL, type LeagueDues } from "../../lib/helpers/generator/tradeBoard";
+import { duesPickSeasons, duesSeasons, ownPicksTradedThrough, GENERATOR_MODEL, type LeagueDues } from "../../lib/helpers/generator/tradeBoard";
 import { seasonList } from "../../lib/helpers/generator/leagueDues";
 import { PRICE_TIMING } from "../../lib/helpers/priceTiming/priceTiming";
 import type { DirectionPick } from "../../lib/helpers/direction/pickSlots";
@@ -154,7 +154,7 @@ const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "timin
   { key: "slot", label: "Your board at the pick", title: "A pick of the class being drafted is worth the player it brings. By your Rookie Big Board against the market's order: who should still be there when the pick comes up, and what your board says he is worth next to what the market's own pick there is. At most 50% over the pick's price and 25% under, what you get less what you give, on your side only." },
   { key: "cornerstone", label: "A young cornerstone, read as a pick is", title: "A first-round NFL pick in his first two seasons counts to a team at least as a pick of his price does: his whole value at the rate the team counts later seasons. Plus for the ones the team gets, minus for the ones it gives; and a team that isn't pushing lets a cornerstone quarterback go only for a quarter more." },
   { key: "dropCost", label: "Roster cuts", title: "Room for the players: with no open spot today, the cheapest player it would cut. And the Roster Crunch (next season, IR back and the next draft's picks in): a player taken on makes the cut after the ones already due, one sent out saves the last of them. The crunch counts a quarter in week 1, rising to all of it at the trade deadline and after." },
-  { key: "dues", label: "League dues paid ahead", title: "Giving a pick more than a year out means paying that season's dues now, and every season before it. Counted once a season, on your side only: asked for a pick that far out, other owners have said yes as often as to any other offer." },
+  { key: "dues", label: "League dues paid ahead", title: "Giving your own 1st or 2nd from more than a year out means paying that season's dues now, and every season before it. A later round, or a pick you got from another team, costs nothing. Counted once a season, on your side only: asked for a pick that far out, other owners have said yes as often as to any other offer." },
 ];
 
 function GainBreakdown({ title, gain, seasons, tank }: { title: string; gain: GainRead; seasons: readonly [number, number, number]; tank: boolean }) {
@@ -224,12 +224,12 @@ export default function BoardCard({
 
   // The seasons of dues the user would pay ahead for the picks he gives (the gain already counts them).
   const duesYears = dues && trade.gain.dues > 0
-    ? duesSeasons(trade.give.flatMap((a) => (a.kind === "pick" ? [a.season] : [])), engine.season + GENERATOR_MODEL.dues.fromYearsOut, ownPicksTradedThrough(picks ?? [], myRosterId), dues.paid)
+    ? duesSeasons(duesPickSeasons(trade.give, myRosterId), engine.season + GENERATOR_MODEL.dues.fromYearsOut, ownPicksTradedThrough(picks ?? [], myRosterId), dues.paid)
     : [];
 
   // What the numbers alone would hide: the engine's notes on the user's side, and on the players coming back.
   const notes: string[] = [
-    ...(duesYears.length > 0 ? [`Giving a pick that far out means paying your ${seasonList(duesYears)} dues now: counted as −${num(trade.gain.dues)}`] : []),
+    ...(duesYears.length > 0 ? [`Giving your own 1st or 2nd that far out means paying your ${seasonList(duesYears)} dues now: counted as −${num(trade.gain.dues)}`] : []),
     ...read.a.flags.map((f) => f.text),
     ...trade.get.flatMap((a) => (a.kind === "player" ? a.flags.map((f) => `${a.name}: ${f.text}`) : [])),
   ].slice(0, 4);

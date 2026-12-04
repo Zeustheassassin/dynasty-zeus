@@ -4,9 +4,10 @@
 import { describe, it, expect } from "vitest";
 import { appLeagueDirections, type AppDirectionInput } from "@/lib/helpers/direction/appDirections";
 import { appValueEngine } from "@/lib/helpers/valueEngine/appEngine";
-import type { PlayerAsset, TradeInput, ValueEngine } from "@/lib/helpers/valueEngine/engine";
+import type { EngineAsset, PlayerAsset, TradeInput, ValueEngine } from "@/lib/helpers/valueEngine/engine";
+import { PICK_DUES_ROUNDS } from "@/lib/helpers/money/dues";
 import {
-  buildTradeBoard, cornerstonePremium, duesSeasons, isLateVet, lateVetWhy, ownPicksTradedThrough, readOffer, GENERATOR_MODEL, LATE_AGE,
+  buildTradeBoard, cornerstonePremium, duesPickSeasons, duesSeasons, isLateVet, lateVetWhy, ownPicksTradedThrough, readOffer, GENERATOR_MODEL, LATE_AGE,
   type BoardInput, type GeneratorModel,
 } from "@/lib/helpers/generator/tradeBoard";
 import { cornerstoneTopUp, gainContext, isCornerstone, ownProfile, timeProfile, SELLER_WEIGHTS, BUYER_WEIGHTS } from "@/lib/helpers/generator/tradeGain";
@@ -185,6 +186,23 @@ describe("league dues paid ahead (the user, 2026-12-02)", () => {
     const b = build({ traded: [[2028, 2, 3, 1]] });
     expect(ownPicksTradedThrough(b.picks, 3)).toBe(2028);
     expect(ownPicksTradedThrough(b.picks, 1)).toBe(0);
+    // Only a 1st or a 2nd: a 3rd of his own on another roster never made him pay (the user, 2026-12-03).
+    expect(ownPicksTradedThrough([...b.picks, { season: 2029, round: 3, roster_id: 3, owner_id: 1 }], 3)).toBe(2028);
+  });
+
+  it("counts only the giver's own 1sts and 2nds, the rule Management reads who owes by (the user, 2026-12-03)", () => {
+    expect(PICK_DUES_ROUNDS).toBe(2);
+    const pick = (season: number, round: number, rosterId: number) => ({ kind: "pick", season, round, rosterId }) as unknown as EngineAsset;
+    const side = [pick(2029, 1, 3), pick(2028, 2, 3), pick(2029, 3, 3), pick(2029, 1, 5), { kind: "player", id: "WR3g" } as unknown as EngineAsset];
+    expect(duesPickSeasons(side, 3)).toEqual([2029, 2028]);
+    expect(duesPickSeasons(side, 5)).toEqual([2029]);
+    expect(duesPickSeasons([pick(2029, 3, 3), pick(2029, 4, 3)], 3)).toEqual([]);
+    // In a read: roster 3 holds roster 5's 2029 1st. Trading it on costs roster 3 no dues; its own 2029 1st does.
+    const b = build({ traded: [[2029, 1, 5, 3]] });
+    const dues = { perSeason: 1500 };
+    const giving = (from: number): TradeInput => ({ a: { rosterId: 3, players: [], picks: [pickOf(b, 2029, 1, from)] }, b: { rosterId: 6, players: ["WR6g"], picks: [] } });
+    expect(readOffer(input(b, 3, { dues }), giving(5))!.gain.dues).toBe(0);
+    expect(readOffer(input(b, 3, { dues }), giving(3))!.gain.dues).toBe(3000);
   });
 
   it("reads the Management Hub's row: the rule, the amount and the paid years", () => {

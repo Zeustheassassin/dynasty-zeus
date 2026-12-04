@@ -257,7 +257,7 @@ function LeaguePanel({ view, api, members, myUserId, setCommitment, onOpenCommis
             <Toggle checked={settings.year_in_advance} onChange={(v) => void saveSetting({ year_in_advance: v })} hint="Next season's dues are owed along with this season's.">
               Collects a year ahead
             </Toggle>
-            <Toggle checked={settings.picks_traded} onChange={(v) => void saveSetting({ picks_traded: v })} hint="An owner whose own 1st or 2nd sits on another roster owes that season. The Trade Finder prices it in on your far-out picks too.">
+            <Toggle checked={settings.picks_traded} onChange={(v) => void saveSetting({ picks_traded: v })} hint="An owner whose own 1st or 2nd sits on another roster owes that season. The Trade Finder prices the same thing in when an offer gives your own 1st or 2nd from two or more seasons out.">
               Trading a 1st or 2nd means paying that season
             </Toggle>
             <Toggle checked={settings.commissioner} onChange={(v) => void saveSetting({ commissioner: v })} hint="Adds the league to the Commissioner tab: every owner's payments, who owes, payouts.">

@@ -94,7 +94,7 @@ export default function OfferVerdict({
         </div>
         <div>
           <dt className="text-slate-500">Worth to your team</dt>
-          <dd className={`tabular-nums font-semibold ${tone(offer.gain.total)}`} title="Lineup points over three seasons at your team's Direction weights, value past them, half the market edge, what spare players count for, price timing, your board at a pick of the class being drafted, a young cornerstone read as a pick is, and league dues you would pay ahead for a pick more than a year out.">
+          <dd className={`tabular-nums font-semibold ${tone(offer.gain.total)}`} title="Lineup points over three seasons at your team's Direction weights, value past them, half the market edge, what spare players count for, price timing, your board at a pick of the class being drafted, a young cornerstone read as a pick is, and league dues you would pay ahead for your own 1st or 2nd more than a year out.">
             {signedNum(offer.gain.total)}
           </dd>
         </div>

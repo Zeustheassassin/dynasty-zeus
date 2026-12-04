@@ -530,6 +530,10 @@ export function HubRouter({
             leagueBylaws={leagueBylaws}
             leagueSafeLinks={leagueSafeLinks}
             openFinderForOwner={openFinderForOwner}
+            fcTrendData={fcTrendData}
+            discardedTrades={discardedTrades}
+            ignoredOwnerIds={ignoredOwnerIds}
+            onMarkAttempted={markTradeAttempted}
             onOpenManagement={openManagement}
             leagueHubTab={leagueHubTab}
             setLeagueHubTab={setLeagueHubTab}

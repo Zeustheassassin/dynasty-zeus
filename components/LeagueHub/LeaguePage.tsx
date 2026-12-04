@@ -33,6 +33,7 @@ import { Label, Quiet, Section, SubRow } from "./page/Bars";
 import OutlookSection, { OddsRunLine, outlookRows, outlookSummary } from "./page/OutlookSection";
 import { simInSeason } from "../../lib/helpers/simSchedule";
 import OwnersSection, { ownersSummary, type OwnerLine, type WantsApi } from "./page/OwnersSection";
+import type { OwnerOffersArgs } from "./page/OwnerOffers";
 import { useLeagueWants } from "../../hooks/useLeagueWants";
 import { blockUntil } from "../../lib/helpers/owners/ownerWants";
 import ActivitySection, { activityFeed, activitySummary } from "./page/ActivitySection";
@@ -98,6 +99,12 @@ export interface LeaguePageProps {
   setLeagueOpen: (open: string[] | null) => void;
   openFinderForOwner: (leagueId: string, rosterId: number) => void;
   onOpenManagement?: (tab: MgmtHubTab, leagueId?: string | null) => void;
+  /** What the Trade Finder's board is built from, beyond what the page already reads: with all four, an open owner
+   *  shows the Finder's best offers for them inline (page/OwnerOffers.tsx). */
+  fcTrendData?: OwnerOffersArgs["fcTrendData"];
+  discardedTrades?: OwnerOffersArgs["discardedTrades"];
+  ignoredOwnerIds?: OwnerOffersArgs["ignoredOwnerIds"];
+  onMarkAttempted?: OwnerOffersArgs["onMarkAttempted"];
 }
 
 const NO_NAMES: Record<string, string> = {};
@@ -121,6 +128,7 @@ export default function LeaguePage(props: LeaguePageProps) {
     loadingActivity, leagueOverviewData, selectedLeagueMateProfilesView, allTradeAttempts, leagueMgmtData,
     paidBook, payoutRules, seasonMoney, leagueBylaws, leagueSafeLinks, selectedLeagueOdds, simRun, runSimForLeague, userAvatars, playerStances, onSetPlayerStance,
     dangerIds, loadRoster, setSelectedLeague, leagueOpen, setLeagueOpen, openFinderForOwner, onOpenManagement, leagues,
+    fcTrendData, discardedTrades, ignoredOwnerIds, onMarkAttempted,
   } = props;
   const { supabaseUser } = useAuth();
   const { selectedLeague: league, rosters, users } = useLeague();
@@ -225,6 +233,15 @@ export default function LeaguePage(props: LeaguePageProps) {
     remove: (rosterId: number, kind: Parameters<typeof asksApi.removeAsk>[2], ref: string) => leagueId && asksApi.removeAsk(leagueId, rosterId, kind, ref),
   }), [asksApi, leagueId]);
   const myPlayers = useMemo(() => (myRoster?.players ?? []).map(String), [myRoster]);
+  // The Finder's board for one owner, inline on their panel: built from what the Trade screen is handed.
+  const offersArgs = useMemo<OwnerOffersArgs | undefined>(() => (
+    fcTrendData && discardedTrades && ignoredOwnerIds && onMarkAttempted
+      ? {
+        allPicks, fcTrendData, attempts: allTradeAttempts, discardedTrades, playerStances, ignoredOwnerIds, mgmt,
+        leagueOverviewData, wantsOf: wantsRead.of, nflState, onMarkAttempted,
+      }
+      : undefined
+  ), [fcTrendData, discardedTrades, ignoredOwnerIds, onMarkAttempted, allPicks, allTradeAttempts, playerStances, mgmt, leagueOverviewData, wantsRead, nflState]);
 
   // ── Rosters: this league's crunch, the lineup ──
   const entry = leagueId ? leagueOverviewData[leagueId] : undefined;
@@ -397,6 +414,7 @@ export default function LeaguePage(props: LeaguePageProps) {
           open={open}
           onToggle={toggle}
           onFindOffers={(rid) => openFinderForOwner(leagueId, rid)}
+          offers={offersArgs}
           ready={bookReady}
           error={bookError}
           renderRoster={(rid) => (

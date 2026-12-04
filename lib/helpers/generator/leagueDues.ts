@@ -27,6 +27,12 @@
 // league that may not last. Counted once a season, however many picks of that
 // season move.
 //
+// Which picks count (the user, 2026-12-03, asked which of the two rules was
+// right: "make it when they traded a 1st and 2nd for both"): only the giver's
+// own 1st or 2nd (tradeBoard.ts duesPickSeasons, PICK_DUES_ROUNDS in
+// ../money/dues.ts), the rule the Management screen reads who owes by. Until
+// then any pick given counted here, own or acquired, any round.
+//
 // The other owner's side ("it also will deter other owners sometimes") was
 // counted at half in stage 28a and is not counted since stage 27b: on the
 // user's own offers an owner asked for a pick two or more seasons out said

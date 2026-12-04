@@ -2,7 +2,8 @@
 // Owners on the one-league page (site revamp R5; the Trade screen's Owners tab moved here). One row per other owner:
 // direction, record, grade, dues (in a league the user runs) and what they want. A row opens downward to why the
 // grade is what it is, what they want (asks the user notes by hand, and the players they are least and most likely
-// to move), the offers between them and the user with a way into the Finder on them, and their roster.
+// to move), the offers between them and the user, the Finder's best offers for them inline (OwnerOffers.tsx) with a
+// way into the Finder for the full cards, and their roster.
 //
 // The grade is Grades v2 (site revamp R7, lib/helpers/owners/grades.ts): one grade across every league the user
 // shares with the owner (G-6), overall and for the last six months, from trades (which count most), lineups set,
@@ -12,6 +13,7 @@ import { GradePair } from "../../ui/GradeBadge";
 import { Avatar } from "../../ui/Media";
 import Note from "../../ui/Note";
 import { Chip, Chevron, Label, Quiet, SubRow } from "./Bars";
+import OwnerOffers, { type OwnerOffersArgs } from "./OwnerOffers";
 import { OWNER_MODEL } from "../../../lib/helpers/owners/ownerModel";
 import type { GradeWindows, OwnerAsk, OwnerAskKind, OwnerBook, TeamOwnerRead } from "../../../lib/helpers/owners/ownerBook";
 import { GRADE_MODEL, type GradePartKey } from "../../../lib/helpers/owners/grades";
@@ -325,8 +327,10 @@ function GradeParts({ activity }: { activity: GradeWindows }) {
 }
 
 function OwnerPanel({
-  line, book, players, values, myPlayers, asks, wantsApi, onFindOffers, rosterOpen, onToggleRoster, roster, now, nameOfRoster,
+  line, book, players, values, myPlayers, asks, wantsApi, onFindOffers, rosterOpen, onToggleRoster, roster, now, nameOfRoster, offers,
 }: {
+  /** What the Finder's board is built from: with it, the owner's best offers show inline. */
+  offers?: OwnerOffersArgs;
   wantsApi: WantsApi;
   nameOfRoster: (rosterId: number) => string;
   line: OwnerLine;
@@ -456,14 +460,32 @@ function OwnerPanel({
           {team.minesHeHolds.length > 0 && (
             <p className="mt-2 text-ink-3">Yours they hold elsewhere: {team.minesHeHolds.slice(0, 5).map((g) => `${nameOf(players, g.id)} (${g.held} of ${g.of})`).join(", ")}</p>
           )}
-          <button
-            type="button"
-            onClick={onFindOffers}
-            className="mt-4 inline-flex h-11 w-full items-center justify-center rounded-[9px] bg-gold px-3.5 text-[13px] font-semibold text-ground hover:brightness-110 sm:h-[34px] sm:w-auto"
-          >
-            Find offers for them
-          </button>
-          <p className="mt-2 text-[12px] text-ink-3">Opens the Trade Finder on this owner.</p>
+          {offers ? (
+            <>
+              {/* The Finder's board for this one owner, in short (OwnerOffers.tsx). */}
+              <div className="mt-3"><Label>Offers the Finder would send</Label></div>
+              <OwnerOffers rosterId={team.rosterId} args={offers} />
+              <button
+                type="button"
+                onClick={onFindOffers}
+                className="mt-3 inline-flex h-11 w-full items-center justify-center rounded-[9px] border border-line-strong px-3.5 text-[13px] font-semibold text-ink hover:border-ink-3 sm:h-[34px] sm:w-auto"
+              >
+                Open them in the Finder
+              </button>
+              <p className="mt-2 text-[12px] text-ink-3">The full cards, with the breakdown, the sim preview and Discard.</p>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onFindOffers}
+                className="mt-4 inline-flex h-11 w-full items-center justify-center rounded-[9px] bg-gold px-3.5 text-[13px] font-semibold text-ground hover:brightness-110 sm:h-[34px] sm:w-auto"
+              >
+                Find offers for them
+              </button>
+              <p className="mt-2 text-[12px] text-ink-3">Opens the Trade Finder on this owner.</p>
+            </>
+          )}
         </Card>
       </div>
       <div className="mt-3 overflow-hidden rounded-[14px] border border-line bg-card">
@@ -476,8 +498,10 @@ function OwnerPanel({
 }
 
 export default function OwnersSection({
-  lines, book, runs, players, values, myPlayers, asks, wantsApi, open, onToggle, onFindOffers, renderRoster, ready, error,
+  lines, book, runs, players, values, myPlayers, asks, wantsApi, open, onToggle, onFindOffers, renderRoster, ready, error, offers,
 }: {
+  /** What the Finder's board is built from (OwnerOffers.tsx): with it, an open owner shows their best offers inline. */
+  offers?: OwnerOffersArgs;
   wantsApi: WantsApi;
   lines: readonly OwnerLine[];
   book: OwnerBook | null;
@@ -559,6 +583,7 @@ export default function OwnersSection({
                 asks={asks}
                 wantsApi={wantsApi}
                 onFindOffers={() => onFindOffers(team.rosterId)}
+                offers={offers}
                 nameOfRoster={(rid) => book.team(team.leagueId, rid)?.name ?? `Team ${rid}`}
                 rosterOpen={open.has(`${token}-roster`)}
                 onToggleRoster={() => onToggle(`${token}-roster`)}
