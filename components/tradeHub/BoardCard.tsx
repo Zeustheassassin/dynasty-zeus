@@ -230,6 +230,7 @@ export default function BoardCard({
   // What the numbers alone would hide: the engine's notes on the user's side, and on the players coming back.
   const notes: string[] = [
     ...(duesYears.length > 0 ? [`Giving your own 1st or 2nd that far out means paying your ${seasonList(duesYears)} dues now: counted as −${num(trade.gain.dues)}`] : []),
+    ...(trade.gain.window > 1 && mine ? [`A pick here drafts after ${mine.targetYear}, the season your team is built for: counted at ${Math.round(GENERATOR_MODEL.window.share * 100)}% (−${num(trade.gain.window)})`] : []),
     ...read.a.flags.map((f) => f.text),
     ...trade.get.flatMap((a) => (a.kind === "player" ? a.flags.map((f) => `${a.name}: ${f.text}`) : [])),
   ].slice(0, 4);

@@ -35,6 +35,18 @@
 //            goes out. The other owner is read at the market's price.
 //   dues     the league dues a team would have to pay ahead to give a pick
 //            more than a year out (stage 28a, ./leagueDues.ts): a cost.
+//   window   the user's side only (2026-12-04, tradeBoard.ts pastWindow): a
+//            pick the user gets that drafts after the season their team is
+//            built for is marked down to a share of what it reads as. A
+//            cost. `later` counts a pick's price past the three seasons at
+//            the rate the team counts its third season, whatever year the
+//            pick drafts in, so a team built for next season read a 2029
+//            first at more than its price and its own 28-year-old starter,
+//            whose value sits in this season, at less: every board for a
+//            Build team said "sell the starter for far picks". The user:
+//            "if i am looking to be super competitive in 2027 then picks
+//            that arrive in 2028 are essentially minimal value compared to
+//            a player who will still be capeable in 2028".
 //   floor    a player the team's best lineup leaves out in a season still
 //            counts for FLOOR_SHARE of what that season of his is worth: he
 //            is depth, and he can be traded on. Without it a pick counts at
@@ -164,6 +176,10 @@ export interface GainRead {
   /** League dues the team would have to pay ahead to give the picks it gives (tradeBoard.ts duesSeasons), as value.
    *  A cost: taken off the total. 0 with no picks far enough out, and when no rule was read. */
   dues: number;
+  /** What the picks the user gets that draft after the season their team is built for are marked down by
+   *  (tradeBoard.ts pastWindow, GeneratorModel.window). A cost: taken off the total. 0 for the other owner, with no
+   *  such pick, and for a team whose window is open now or isn't in sight. */
+  window: number;
 }
 
 export interface GainContext {
@@ -268,7 +284,7 @@ export function gainContext(engine: ValueEngine, opts: { young?: (id: string) =>
 }
 
 /** What the trade is worth to one side, read at `profile`. */
-export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext, opts: { dropCost?: number; resaleShare?: number; fit?: number; stance?: number; timing?: number; cornerstone?: number; dues?: number; slot?: number } = {}): GainRead {
+export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext, opts: { dropCost?: number; resaleShare?: number; fit?: number; stance?: number; timing?: number; cornerstone?: number; dues?: number; slot?: number; window?: number } = {}): GainRead {
   const d = [side.now, side.lineup.years[1], side.lineup.years[2]];
   const neutral0 = NEUTRAL_WEIGHTS[0];
   const rate = (y: 0 | 1 | 2) => ctx.pointValue * (NEUTRAL_WEIGHTS[y] / neutral0) * profile.season[y];
@@ -283,8 +299,8 @@ export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext,
   for (const a of side.gives) laterOut += ctx.laterOf(a);
   const later = profile.later * (laterIn - laterOut);
   const resale = (opts.resaleShare ?? RESALE_SHARE) * (side.market.gets - side.market.gives);
-  const dropCost = opts.dropCost ?? 0, fit = opts.fit ?? 0, stance = opts.stance ?? 0, timing = opts.timing ?? 0, cornerstone = opts.cornerstone ?? 0, dues = opts.dues ?? 0, slot = opts.slot ?? 0;
-  return { total: lineup + later + resale + fit + stance + timing + cornerstone + slot - dropCost - dues, seasons, lineup, later, resale, fit, dropCost, stance, timing, cornerstone, slot, dues };
+  const dropCost = opts.dropCost ?? 0, fit = opts.fit ?? 0, stance = opts.stance ?? 0, timing = opts.timing ?? 0, cornerstone = opts.cornerstone ?? 0, dues = opts.dues ?? 0, slot = opts.slot ?? 0, window = opts.window ?? 0;
+  return { total: lineup + later + resale + fit + stance + timing + cornerstone + slot - dropCost - dues - window, seasons, lineup, later, resale, fit, dropCost, stance, timing, cornerstone, slot, dues, window };
 }
 
 /**

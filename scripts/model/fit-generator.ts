@@ -30,7 +30,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ACCEPT_MODEL, packageAt } from "../../lib/helpers/acceptance/acceptanceModel";
 import {
-  buildTradeBoard, pieceKey, readOffer, tradeFingerprint, tradeLook, GENERATOR_MODEL, PURPOSE_LABEL,
+  buildTradeBoard, pieceKey, readOffer, rookieOnlyTaxi, tradeFingerprint, tradeLook, GENERATOR_MODEL, PURPOSE_LABEL,
   type BoardInput, type BoardOwner, type BoardTrade, type GeneratorModel,
 } from "../../lib/helpers/generator/tradeBoard";
 import { gainContext, isCornerstone, otherProfile, sideGain, timeProfile, NEUTRAL_WEIGHTS, type TimeProfile } from "../../lib/helpers/generator/tradeGain";
@@ -114,7 +114,7 @@ function boardInput(b: Built, myRosterId: number, extra: Partial<BoardInput> = {
     deals: dealsBetween(mine, b.lg.ownerId(rosterId), b.at),
     capableQbs: (b.rosters.find((r) => r.roster_id === rosterId)?.players ?? []).filter((id) => directory[id]?.position === "QB" && market.dyn(id, b.at) >= b.qbCut).length,
   });
-  return { engine: b.engine, myRosterId, rosters: b.rosters, picks: b.picks, owner, young, ...extra };
+  return { engine: b.engine, myRosterId, rosters: b.rosters, picks: b.picks, owner, young, taxiRookies: rookieOnlyTaxi(b.lg.file.league), ...extra };
 }
 
 const now = Date.now();
@@ -220,7 +220,7 @@ if (!BOARDS_ONLY) {
   // these are other owners' trades.
   const wide: GeneratorModel = {
     ...model, perPartner: 800, perAsk: 800, caps: { partner: 9999, asked: 9999, given: 9999, sameAsk: 9999 }, limit: 9999, pool: 0, topGainShare: 1,
-    userBehind: { base: model.maxBehind, perTitlePoint: 0, cap: model.maxBehind }, lateVetRule: false, cornerstonePremium: 0,
+    userBehind: { base: model.maxBehind, perTitlePoint: 0, cap: model.maxBehind }, lateVetRule: false, cornerstonePremium: 0, window: { rule: false, share: 1 },
     // Every piece of both rosters in the pools and no padding rule: real trades carry throw-ins the board never offers.
     pairPool: { give: 40, ask: 40 }, triplePool: 14, padShare: 0,
   };
@@ -309,14 +309,14 @@ const duesFor = (leagueId: string, m: GeneratorModel = model): BoardInput["dues"
     const d = b.engine.team(rid)?.direction;
     rows.push([lg.file.league.name, d ? `${d.label} / ${d.lane}` : "–", board.trades.length, board.stats.passed, int(board.stats.considered), board.stats.read,
       board.trades.length ? pct(median(board.trades.map((t) => t.chance)), 1) : "–", board.trades.length ? int(median(board.trades.map((t) => t.gain.total))) : "–", int(ms)]);
-    boards.push(`### ${lg.file.league.name} (${d ? `${d.label}, ${d.lane}${d.tank ? ", tanking" : ""}` : "no Direction"})`, "",
+    boards.push(`### ${lg.file.league.name} (${d ? `${d.label}, ${d.lane}${d.tank ? ", tanking" : ""}, built for ${d.targetYear}${d.targetOpen ? " or later" : ""}` : "no Direction"}${rookieOnlyTaxi(lg.file.league) ? ", rookie-only taxi" : ""})`, "",
       `Cut on the way: ${Object.entries(board.stats.rejected).map(([w, n]) => `${w} ${int(n ?? 0)}`).join(", ")}.`, "");
     board.trades.forEach((t, i) => {
       const od = b.engine.team(t.partnerRosterId)?.direction;
       boards.push(`${i + 1}. **To ${lg.ownerName(t.partnerRosterId)}** (${od ? `${od.label}, likely ${od.tanking ? "seller" : od.likely}` : "?"}) · ${t.shape} · ${PURPOSE_LABEL[t.purpose]} · chance ${pct(t.chance, 1)}${t.longShot ? " (long shot)" : ""}`,
         `   - You give: ${t.give.map(name).join(" + ")}`,
         `   - You get: ${t.get.map(name).join(" + ")}`,
-        `   - Worth to you ${signed(t.gain.total)} (lineup ${signed(t.gain.seasons[0])} / ${signed(t.gain.seasons[1])} / ${signed(t.gain.seasons[2])}, later ${signed(t.gain.later)}, floor ${signed(t.gain.fit)}, market ${signed(t.gain.resale)}${Math.abs(t.gain.cornerstone) >= 1 ? `, cornerstone ${signed(t.gain.cornerstone)}` : ""}); to him ${signed(t.theirs.total)} (lineup ${signed(t.theirs.lineup)}, later ${signed(t.theirs.later)}, floor ${signed(t.theirs.fit)}, market ${signed(t.theirs.resale)}${Math.abs(t.theirs.cornerstone) >= 1 ? `, cornerstone ${signed(t.theirs.cornerstone)}` : ""}). Market: you ${pct(t.read.a.market.edge, 1)}. Lineup points a week: you ${num(t.read.a.now)} now, ${num(t.read.a.lineup.years[1])} next, ${num(t.read.a.lineup.years[2])} after; him ${num(t.read.b.now)} / ${num(t.read.b.lineup.years[1])} / ${num(t.read.b.lineup.years[2])}.`,
+        `   - Worth to you ${signed(t.gain.total)} (lineup ${signed(t.gain.seasons[0])} / ${signed(t.gain.seasons[1])} / ${signed(t.gain.seasons[2])}, later ${signed(t.gain.later)}, floor ${signed(t.gain.fit)}, market ${signed(t.gain.resale)}${Math.abs(t.gain.cornerstone) >= 1 ? `, cornerstone ${signed(t.gain.cornerstone)}` : ""}${t.gain.window >= 1 ? `, past-window picks −${int(t.gain.window)}` : ""}); to him ${signed(t.theirs.total)} (lineup ${signed(t.theirs.lineup)}, later ${signed(t.theirs.later)}, floor ${signed(t.theirs.fit)}, market ${signed(t.theirs.resale)}${Math.abs(t.theirs.cornerstone) >= 1 ? `, cornerstone ${signed(t.theirs.cornerstone)}` : ""}). Market: you ${pct(t.read.a.market.edge, 1)}. Lineup points a week: you ${num(t.read.a.now)} now, ${num(t.read.a.lineup.years[1])} next, ${num(t.read.a.lineup.years[2])} after; him ${num(t.read.b.now)} / ${num(t.read.b.lineup.years[1])} / ${num(t.read.b.lineup.years[2])}.`,
         `   - Why he might: ${t.accept.reasons.slice(0, 3).map((r) => `${r.text} (×${r.factor.toFixed(2)})`).join("; ") || "nothing stands out"}`);
     });
     boards.push("");

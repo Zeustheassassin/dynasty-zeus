@@ -23,6 +23,10 @@
   "theirFloorShare": 0.03,
   "lateVetRule": true,
   "cornerstonePremium": 0.25,
+  "window": {
+    "rule": true,
+    "share": 0.25
+  },
   "dues": {
     "perDollar": 60,
     "amount": 25,

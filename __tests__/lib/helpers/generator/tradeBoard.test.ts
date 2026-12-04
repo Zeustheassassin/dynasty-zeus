@@ -6,12 +6,13 @@ import { acceptChance, acceptFeatures, acceptSide, chanceOf, featuresFromSides, 
 import { appLeagueDirections, type AppDirectionInput } from "@/lib/helpers/direction/appDirections";
 import { applyLaneOverride, type TeamDirection } from "@/lib/helpers/direction/teamDirection";
 import {
-  buildTradeBoard, givesForLaterPick, isLateVet, pieceKey, readOffer, rookieOnlyTaxi, startTradeBoard, tradeFingerprint, tradeFit, tradeLook, GENERATOR_MODEL,
+  bestPiece, buildTradeBoard, givesForLaterPick, isLateVet, pastWindow, pieceKey, readOffer, rookieOnlyTaxi, startTradeBoard, tradeFingerprint, tradeFit, tradeLook, GENERATOR_MODEL,
   type BoardInput, type GeneratorModel,
 } from "@/lib/helpers/generator/tradeBoard";
 import {
   gainContext, otherProfile, ownProfile, sideGain, timeProfile, BUYER_WEIGHTS, FLOOR_SHARE, LATER_MASS, NEUTRAL_WEIGHTS, RESALE_SHARE, SELLER_WEIGHTS,
 } from "@/lib/helpers/generator/tradeGain";
+import { checkOffer, whyText } from "@/lib/helpers/generator/offerCheck";
 import { assetTiming } from "@/lib/helpers/priceTiming/priceTiming";
 import { appValueEngine } from "@/lib/helpers/valueEngine/appEngine";
 import type { EngineAsset, PickAsset, ValueEngine } from "@/lib/helpers/valueEngine/engine";
@@ -389,6 +390,105 @@ describe("any offer read the generator's way", () => {
     expect(pieceKey(a)).not.toBe(pieceKey(twin));
     expect(tradeLook(2, [a], [])).toBe(tradeLook(2, [twin], []));
     expect(tradeFingerprint(2, ["b", "a"], ["d", "c"])).toBe(tradeFingerprint(2, ["a", "b"], ["c", "d"]));
+  });
+});
+
+// Picks past the user's window (2026-12-04): a team built for a later season counts a pick that drafts after that
+// season at a share of what it reads as, and never takes one as the best piece coming back.
+describe("picks that draft after the season the user's team is built for", () => {
+  // Team 3 with the user's own call on it, Build: built for 2027, so the league's 2028 picks are past its window.
+  const { L, inp, directions } = build();
+  const teams = new Map(directions.teams);
+  teams.set(3, applyLaneOverride(directions.teams.get(3)!, "build", null));
+  const engine = appValueEngine({ ...inp, directions: { ...directions, teams } })!;
+  const mine = engine.team(3)!.direction!;
+  const pick = (season: number, rosterId: number, round = 1) => L.picks.find((p) => p.season === season && p.roster_id === rosterId && p.round === round)!;
+  const input = { engine, owner: () => ({ deals: 0, capableQbs: 2 }), model: LOOSE };
+  const off: GeneratorModel = { ...LOOSE, window: { rule: false, share: 1 } };
+  const forPick = (season: number, round = 1) => ({ a: { rosterId: 3, players: ["WR3g"], picks: [] }, b: { rosterId: 4, players: [], picks: [pick(season, 4, round)] } });
+
+  it("follows the window: after the target season, and only for a window that opens later and is in sight", () => {
+    expect(mine).toMatchObject({ lane: "build", targetYear: 2027, targetOpen: false });
+    const late = engine.pick(pick(2028, 4)), inWindow = engine.pick(pick(2027, 4));
+    expect(pastWindow(engine, late, mine)).toBe(true);
+    expect(pastWindow(engine, inWindow, mine)).toBe(false);
+    expect(pastWindow(engine, engine.player("QB4a")!, mine)).toBe(false);
+    // Built for 2028: its 2028 picks land in the window. Built for the season in play, no window in sight, no read.
+    expect(pastWindow(engine, late, { ...mine, targetYear: 2028 })).toBe(false);
+    expect(pastWindow(engine, late, { ...mine, targetYear: engine.season })).toBe(false);
+    expect(pastWindow(engine, late, { ...mine, targetOpen: true })).toBe(false);
+    expect(pastWindow(engine, late, null)).toBe(false);
+  });
+
+  it("counts such a pick at a share of what it reads as, on the user's side only", () => {
+    const marked = readOffer(input, forPick(2028))!, plain = readOffer({ ...input, model: off }, forPick(2028))!;
+    expect(plain.gain.window).toBe(0);
+    expect(marked.gain.window).toBeGreaterThan(0);
+    expect(marked.gain.total).toBeCloseTo(plain.gain.total - marked.gain.window, 6);
+    expect(marked.theirs.window).toBe(0);
+    expect(marked.theirs.total).toBeCloseTo(plain.theirs.total, 6);
+    // The share is the model's: at a half, two thirds of the markdown at a quarter.
+    const half = readOffer({ ...input, model: { ...LOOSE, window: { rule: true, share: 0.5 } } }, forPick(2028))!;
+    expect(half.gain.window).toBeCloseTo(marked.gain.window * (0.5 / 0.75), 6);
+    // At least the market's half of three quarters of its price.
+    expect(marked.gain.window).toBeGreaterThanOrEqual(0.75 * RESALE_SHARE * engine.pick(pick(2028, 4)).market - 1e-6);
+    // A pick inside the window, and a pick the user gives, are read as before.
+    expect(readOffer(input, forPick(2027))!.gain.window).toBe(0);
+    const giving = { a: { rosterId: 3, players: [], picks: [pick(2028, 3)] }, b: { rosterId: 4, players: ["WR4g"], picks: [] } };
+    expect(readOffer(input, giving)!.gain.window).toBe(0);
+    expect(readOffer(input, giving)!.gain.total).toBeCloseTo(readOffer({ ...input, model: off }, giving)!.gain.total, 6);
+  });
+
+  it("trips an offer whose best piece coming back is such a pick, and not one where it rides beside a better player", () => {
+    expect(readOffer(input, forPick(2028))!.trips).toContain("farPick");
+    expect(readOffer({ ...input, model: off }, forPick(2028))!.trips).not.toContain("farPick");
+    expect(readOffer(input, forPick(2027))!.trips).not.toContain("farPick");
+    const beside = { a: { rosterId: 3, players: ["QB3a"], picks: [] }, b: { rosterId: 4, players: ["QB4a"], picks: [pick(2028, 4, 2)] } };
+    const read = readOffer(input, beside)!;
+    expect(bestPiece(read.read.a.gets)!.kind).toBe("player");
+    expect(read.trips).not.toContain("farPick");
+    expect(read.gain.window).toBeGreaterThan(0);
+  });
+
+  it("says so in the Calculator's verdict on an offer the user builds, and judges an offer he gets on its gain alone", () => {
+    const base = boardInput(engine, L, 3);
+    const check = checkOffer(base, forPick(2028), "me")!;
+    expect(check.kind).toBe("dont");
+    const far = check.why.find((w) => w.code === "farPick")!;
+    expect(far.text).toContain("a 2028 pick");
+    expect(far.text).toContain("built for 2027");
+    expect(far.text).toContain("25%");
+    // The gain's own line names the markdown.
+    const gainLine = whyText("gain", check.offer, base);
+    expect(gainLine).toContain("the 2028 pick you get at 25%");
+    expect(gainLine).toContain("after 2027");
+    expect(whyText("gain", readOffer(input, forPick(2027))!, base)).not.toContain("25%");
+    expect(checkOffer(base, forPick(2028), "them")!.why.map((w) => w.code)).not.toContain("farPick");
+  });
+
+  it("keeps them off the board as the main return, and reads each offer the way the Calculator does", () => {
+    const wide = (m: GeneratorModel): GeneratorModel => ({ ...m, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 }, limit: 400, pool: 0 });
+    const farMain = (t: { get: EngineAsset[] }) => pastWindow(engine, bestPiece(t.get)!, mine);
+    const open = buildTradeBoard(boardInput(engine, L, 3, { model: wide(off) }));
+    const board = buildTradeBoard(boardInput(engine, L, 3, { model: wide(LOOSE) }));
+    expect(open.trades.some(farMain)).toBe(true);
+    expect(open.stats.rejected.farPick ?? 0).toBe(0);
+    expect(board.trades.some(farMain)).toBe(false);
+    expect(board.stats.rejected.farPick ?? 0).toBeGreaterThan(0);
+    expect(board.trades.length).toBeGreaterThan(0);
+    for (const t of board.trades) {
+      const read = readOffer(input, t.input)!;
+      expect(read.gain.window).toBeCloseTo(t.gain.window, 6);
+      expect(read.gain.total).toBeCloseTo(t.gain.total, 6);
+      expect(read.trips).not.toContain("farPick");
+    }
+    // A team with no window in sight keeps every pick at what it reads as.
+    const openTeams = new Map(directions.teams);
+    openTeams.set(3, { ...mine, targetYear: 2028, targetOpen: true });
+    const far = appValueEngine({ ...inp, directions: { ...directions, teams: openTeams } })!;
+    const farBoard = buildTradeBoard(boardInput(far, L, 3, { model: wide(LOOSE) }));
+    expect(farBoard.stats.rejected.farPick ?? 0).toBe(0);
+    for (const t of farBoard.trades) expect(t.gain.window).toBe(0);
   });
 });
 

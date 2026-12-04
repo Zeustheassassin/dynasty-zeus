@@ -101,7 +101,7 @@ import {
 } from "../acceptance/acceptanceModel";
 import type { DirectionPick } from "../direction/pickSlots";
 import { assetTiming } from "../priceTiming/priceTiming";
-import { TARGET_START_CHANCE, type EngineAsset, type SideRead, type TradeInput, type TradeRead, type ValueEngine } from "../valueEngine/engine";
+import { pickKeyOf, TARGET_START_CHANCE, type EngineAsset, type SideRead, type TradeInput, type TradeRead, type ValueEngine } from "../valueEngine/engine";
 import { AGE_MID } from "../../projections/nextSeason";
 import { crunchBodies, cutLine, cutShift, rosterCutCost, CRUNCH_MIN_PACKAGE, type CutLine, type RosterCrunchRead } from "./rosterCuts";
 import type { ModelPosition } from "../../projections/playerLayer";
@@ -154,6 +154,12 @@ export interface GeneratorModel {
    *  cornerstone, not for sale for picks). 0 = none (other owners' trades). A stance the user set on him takes its
    *  place. */
   cornerstonePremium: number;
+  /** Picks past the user's window (pastWindow; the user, 2026-12-04: "i want it harsh as to not see pick swaps or
+   *  production swaps on picks past the projected window"). On the user's side a pick they get that drafts after the
+   *  season their team is built for counts at `share` of what it reads as (GainRead.window), and no offer brings one
+   *  back as its best piece (the "farPick" cut). `rule` off: neither (other owners' trades). `share` is a call from
+   *  his "essentially minimal value", not a fit. Picks the user gives are read as before. */
+  window: { rule: boolean; share: number };
   /** League dues paid ahead: what a season of dues counts for in value (`perDollar` × the league's dues, `amount`
    *  when the league's aren't known), from how many seasons out a traded pick makes an owner pay (`fromYearsOut`: 2 =
    *  the season after next), and the share of it counted on the other owner's side (0 since stage 27b: measured on
@@ -344,7 +350,7 @@ export interface BoardTrade {
 
 export type RejectReason =
   | "lowball" | "userBehind" | "chance" | "gain" | "theirGain" | "senseless" | "lateVet" | "longShot" | "skipped" | "unread" | "small" | "priced"
-  | "tweak" | "laterPick";
+  | "tweak" | "laterPick" | "farPick";
 
 /** After a decline over the price, the next offer for the same pieces has to be worth this much more to him. */
 export const PRICED_STEP = 0.05;
@@ -378,6 +384,22 @@ export const pieceKey = (asset: EngineAsset): string => (asset.kind === "pick" ?
  *  (rosterCrunch.ts reads the setting the same way). */
 export const rookieOnlyTaxi = (league: { settings?: { taxi_slots?: number | null; taxi_allow_vets?: number | null } | null } | null | undefined): boolean =>
   Number(league?.settings?.taxi_slots ?? 0) > 0 && league?.settings?.taxi_allow_vets !== 1;
+
+/**
+ * A pick that drafts after the season the team is built for (the user's rule of 2026-12-04, in his words on
+ * GeneratorModel.window and tradeGain.ts "window"). It follows the window, not the lane: a team whose window opens
+ * in 2027 reads 2028 and 2029 picks as past it, one whose window opens in 2028 only 2029's. Never for a team
+ * whose window is open now (built for the season in play: its picks land inside the window, and he named no rule
+ * for it), nor for one whose window isn't in sight (`targetOpen`, "2028 or later": "some of these rebuilds are 2-3
+ * years off so those should still show a 2029 pick from a hold the value standpoint").
+ */
+export function pastWindow(engine: ValueEngine, asset: EngineAsset, direction: SideRead["direction"]): boolean {
+  return asset.kind === "pick" && !!direction && !direction.targetOpen && direction.targetYear > engine.season && asset.season > direction.targetYear;
+}
+
+/** The most valuable piece of a side on the market (null for an empty side). */
+export const bestPiece = (assets: readonly EngineAsset[]): EngineAsset | null =>
+  assets.reduce<EngineAsset | null>((best, a) => (!best || a.market > best.market ? a : best), null);
 
 /** One of the picks given comes back as a pick from a later draft (BoardInput.taxiRookies). */
 export function givesForLaterPick(gives: readonly EngineAsset[], gets: readonly EngineAsset[]): boolean {
@@ -468,7 +490,7 @@ const quantile = (sorted: readonly number[], q: number): number =>
 
 function purposeOf(gain: GainRead, tank: boolean): TradePurpose {
   const parts: Array<[TradePurpose, number]> = [
-    [tank ? "tank" : "now", gain.seasons[0]], ["next", gain.seasons[1]], ["later", gain.seasons[2] + gain.later], ["value", gain.resale + gain.timing + gain.slot],
+    [tank ? "tank" : "now", gain.seasons[0]], ["next", gain.seasons[1]], ["later", gain.seasons[2] + gain.later - gain.window], ["value", gain.resale + gain.timing + gain.slot],
   ];
   parts.sort((a, b) => b[1] - a[1]);
   return parts[0][0];
@@ -609,6 +631,9 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     return hit;
   };
   const pushing = me?.direction?.lane === "push";
+  // Picks past the user's window: marked down on the user's side, and never the best piece coming back.
+  const myDirection = me?.direction ?? null;
+  const windowRule = model.window.rule && !!myDirection && !myDirection.targetOpen && myDirection.targetYear > engine.season;
   // Letting a cornerstone quarterback go: what it costs a team that isn't pushing, by side (0 with none in it).
   const premiums = new Map<Side, number>();
   const premiumOf = (side: Side): number => {
@@ -742,6 +767,21 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     // for the user what letting a cornerstone quarterback go costs.
     const keepMine = (give: Side, ask: Side): number => sumOf(ask).ka - sumOf(give).ka - premiumOf(give);
     const keepHis = (give: Side, ask: Side): number => sumOf(give).kb - sumOf(ask).kb;
+    // What the past-window picks of an ask are marked down by (their read to the user's team and the market's half,
+    // less the share that still counts), and whether one is the ask's best piece.
+    const windows = new Map<Side, { cost: number; main: boolean }>();
+    const windowOf = (ask: Side): { cost: number; main: boolean } => {
+      let hit = windows.get(ask);
+      if (hit) return hit;
+      let cost = 0, best: Piece | null = null;
+      for (const p of ask.pieces) {
+        if (!best || p.market > best.market) best = p;
+        if (pastWindow(engine, p.asset, myDirection)) cost += (1 - model.window.share) * (Math.max(0, worth.get(p.key)?.a ?? 0) + RESALE_SHARE * p.market);
+      }
+      hit = { cost, main: !!best && pastWindow(engine, best.asset, myDirection) };
+      windows.set(ask, hit);
+      return hit;
+    };
 
     // Pass 1. The Roster Crunch read quickly (rosterCuts.ts cutShift): bodies in less bodies out against each cut line.
     const myLine = cutLine(engine, myRosterId, input.crunch?.(myRosterId)), hisLine = cutLine(engine, partnerId, input.crunch?.(partnerId));
@@ -751,6 +791,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     for (const ask of askSides) {
       const asked = sumOf(ask);
       const turnedDown = input.priced?.(partnerId, ask.keys) ?? null;
+      const win = windowRule ? windowOf(ask) : null;
       for (const give of offerSides) {
         const given = sumOf(give);
         if (input.moves && !give.moves && !ask.moves) continue;
@@ -762,6 +803,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         if (!(big >= (shedding ? CRUNCH_MIN_PACKAGE : model.minPackage)) || !(big > 0)) continue;
         const key = input.probe || input.skip ? tradeFingerprint(partnerId, give.keys, ask.keys) : "";
         const out = (why: RejectReason) => { reject(why); if (input.probe && key === input.probe) probe = why; };
+        if (win?.main) { out("farPick"); continue; }
         if (input.taxiRookies && laterPick(give, ask)) { out("laterPick"); continue; }
         const userEdge = (ask.even - give.even) / big;
         if (-userEdge < -model.maxBehind) { out("lowball"); continue; }
@@ -771,7 +813,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         if (turnedDown != null && give.even < turnedDown * (1 + PRICED_STEP)) { out("priced"); continue; }
         const resale = RESALE_SHARE * (ask.even - give.even);
         const gain = asked.a + given.a + resale + stanceOf(ask) - stanceOf(give) + timingShare * (ask.timing - give.timing) + (ask.slot - give.slot) + keepMine(give, ask) - duesOf(give, myRosterId)
-          - cutShift(myLine, myBodies);
+          - cutShift(myLine, myBodies) - (win?.cost ?? 0);
         if (gain < Math.max(model.minGain, model.minGainShare * big) * 0.5) { out("gain"); continue; }
         // The one-piece-at-a-time numbers are rough for his side too: only a clear loss for him is cut here.
         const hisCuts = hisLine ? cutShift(hisLine, bodiesOf(give, hisLine) - bodiesOf(ask, hisLine)) : 0;
@@ -813,6 +855,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         cornerstone: keepMine(c.give, c.ask),
         dues: duesOf(c.give, myRosterId),
         slot: c.ask.slot - c.give.slot,
+        window: windowRule ? windowOf(c.ask).cost : 0,
       });
       const theirs = sideGain(read.b, hisProfile, ctx, {
         fit: fit.b,
@@ -966,8 +1009,22 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
     const through = ownPicksTradedThrough(input.picks ?? [], rosterId);
     return duesSeasons(seasons, engine.season + model.dues.fromYearsOut, through, mine ? input.dues.paid : undefined).length * input.dues.perSeason * (mine ? 1 : model.dues.otherShare);
   };
+  // Picks past the user's window, as the board reads them: each one's read to the user's team moved by itself, and
+  // the market's half of it, less the share that still counts.
+  const myDirection = me?.direction ?? null;
+  const windowRule = model.window.rule && !!myDirection && !myDirection.targetOpen && myDirection.targetYear > engine.season;
+  let windowCost = 0;
+  if (windowRule) {
+    for (const a of read.a.gets) {
+      if (a.kind !== "pick" || !pastWindow(engine, a, myDirection)) continue;
+      const pick = trade.b.picks.find((p) => pickKeyOf(p) === a.key);
+      const w = pick ? pieceWorth(engine, ctx, trade.a.rosterId, trade.b.rosterId, myProfile, hisProfile, { players: [], picks: [pick] }, false, model.floorShare) : null;
+      windowCost += (1 - model.window.share) * (Math.max(0, w?.a ?? 0) + RESALE_SHARE * a.market);
+    }
+  }
   const gain = sideGain(read.a, myProfile, ctx, {
     fit: fit.a, dropCost: dropCostOf(engine, input, trade.a.rosterId, read.a),
+    window: windowCost,
     stance: stanceValue(read.a.gets, ctx, input.shift) - stanceValue(read.a.gives, ctx, input.shift),
     timing: timingShare === 0 ? 0 : timingShare * (timingSum(read.a.gets) - timingSum(read.a.gives)),
     cornerstone: keepMine,
@@ -996,6 +1053,8 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   if (model.lateVetRule && !pushing && (read.a.flags.some((f) => f.code === "mainLate") || read.a.gets.some((a) => isLateVet(engine, a, me?.direction ?? null)))) trips.push("lateVet");
   const turnedDown = input.priced?.(trade.b.rosterId, read.b.gives.map(pieceKey)) ?? null;
   if (turnedDown != null && read.a.market.gives < turnedDown * (1 + PRICED_STEP)) trips.push("priced");
+  const mainGet = bestPiece(read.a.gets);
+  if (windowRule && mainGet && pastWindow(engine, mainGet, myDirection)) trips.push("farPick");
   const tweakAt = input.tweak?.(trade.b.rosterId, read.a.gives.map(pieceKey), read.b.gives.map(pieceKey)) ?? null;
   if (tweakAt != null) trips.push("tweak");
   if (input.taxiRookies && givesForLaterPick(read.a.gives, read.a.gets)) trips.push("laterPick");
