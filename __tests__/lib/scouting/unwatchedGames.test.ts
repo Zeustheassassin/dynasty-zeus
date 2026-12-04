@@ -1,8 +1,10 @@
 import { describe, it, expect } from "vitest";
 import {
   chartedGamesByProspect,
+  alreadyLoggedWarning,
   countUnwatched,
   foldName,
+  sameGamesLogged,
   matchesNameSearch,
   newGameFields,
   nextGameSlot,
@@ -176,5 +178,33 @@ describe("adding a game", () => {
     expect(newGameFields("p1", { year: 2026, opponent: "  Penn   State ", type: "bowl" }, games))
       .toEqual({ prospect_id: "p1", season_year: 2026, opponent: "Penn State", game_slot: 3, game_type: "bowl" });
     expect(newGameFields("p1", { year: 2026, opponent: "   ", type: "regular" }, games)).toBeNull();
+  });
+});
+
+// 2026-12-04, the user: "If i log a game i already watched ... will it flag it?"
+describe("already logged", () => {
+  const his = [
+    game("a", "p1", 2026, 1),
+    { ...game("b", "p1", 2026, 2), opponent: "Penn State" },
+    { ...game("c", "p1", 2025, 1), opponent: "Penn State" },
+    { ...game("d", "p1", 2026, 3), opponent: "Penn State", game_type: "playoff" },
+  ] as ScoutingGame[];
+
+  it("matches the same season and opponent, ignoring case and spacing", () => {
+    expect(sameGamesLogged(his, 2026, "  penn  STATE ").map((g) => g.id)).toEqual(["b", "d"]);
+    expect(sameGamesLogged(his, 2024, "Penn State")).toEqual([]);
+    expect(sameGamesLogged(his, 2026, "Penn")).toEqual([]);
+    expect(sameGamesLogged(his, 2026, "  ")).toEqual([]);
+  });
+
+  it("says how many times and whether each is charted", () => {
+    const plays = (id: string) => ({ b: 54, d: 0 } as Record<string, number>)[id] ?? 0;
+    expect(alreadyLoggedWarning(sameGamesLogged(his, 2026, "Penn State"), plays)).toBe(
+      "Already logged 2 times: 2026 Penn State, charted, 54 plays; 2026 Penn State (playoff), not charted yet. Add it again only if it's a second meeting (a rematch).",
+    );
+    expect(alreadyLoggedWarning(sameGamesLogged(his, 2025, "Penn State"), () => null)).toBe(
+      "Already logged: 2025 Penn State. Add it again only if it's a second meeting (a rematch).",
+    );
+    expect(alreadyLoggedWarning([], plays)).toBeNull();
   });
 });

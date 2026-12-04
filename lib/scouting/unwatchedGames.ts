@@ -128,6 +128,45 @@ export function nextGameSlot(
   return games.filter((g) => g.prospect_id === prospectId && g.season_year === seasonYear).length + 1;
 }
 
+// ── Already logged? (2026-12-04) ──
+// The user: "If i log a game i already watched on the unwatched section will
+// it flag it?" A game with the same season and opponent as one he already has
+// is flagged, not blocked: a team can meet the same opponent twice in a season
+// (a playoff rematch), and two such pairs were already logged on 2026-12-04.
+
+/** The key two games share when they're the same season and opponent. */
+export function gameKey(seasonYear: number, opponent: string): string {
+  return `${seasonYear}|${foldName(opponent)}`;
+}
+
+/** His games already logged with this season and opponent (`games` = his games). */
+export function sameGamesLogged<G extends Pick<ScoutingGame, "season_year" | "opponent">>(
+  games: readonly G[],
+  seasonYear: number,
+  opponent: string,
+): G[] {
+  if (!foldName(opponent)) return [];
+  const key = gameKey(seasonYear, opponent);
+  return games.filter((g) => gameKey(g.season_year, g.opponent ?? "") === key);
+}
+
+/** The warning for those games, with each one's charted plays when known
+ *  (`playsOf` null = the counts didn't load); null when there are none. */
+export function alreadyLoggedWarning(
+  matches: readonly Pick<ScoutingGame, "id" | "season_year" | "opponent" | "game_type">[],
+  playsOf: (gameId: string) => number | null,
+): string | null {
+  if (matches.length === 0) return null;
+  const each = matches.map((g) => {
+    const plays = playsOf(g.id);
+    const type = g.game_type && g.game_type !== "regular" ? ` (${g.game_type})` : "";
+    const state = plays == null ? "" : plays > 0 ? `, charted, ${plays} play${plays === 1 ? "" : "s"}` : ", not charted yet";
+    return `${g.season_year} ${g.opponent}${type}${state}`;
+  });
+  const times = matches.length === 1 ? "" : ` ${matches.length} times`;
+  return `Already logged${times}: ${each.join("; ")}. Add it again only if it's a second meeting (a rematch).`;
+}
+
 /** The game the Add form saves, or null when it can't be saved (no opponent). */
 export function newGameFields(
   prospectId: string,

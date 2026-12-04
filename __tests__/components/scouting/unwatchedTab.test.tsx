@@ -56,7 +56,7 @@ describe("UnwatchedTab", () => {
         draftYearFilter={null} setDraftYearFilter={setDraftYearFilter} onOpenGame={onOpenGame}
         tapeSourceOf={(g) => g.tape_source ?? null} tapeSuggestions={["Dynasty Nerds"]}
         onSaveTapeSource={onSaveTapeSource} prospects={[...prospects, prospect("Ryan Williams", { school: "Alabama" })]}
-        onAddGame={onAddGame} onDeleteGame={onDeleteGame} {...extra} />,
+        onAddGame={onAddGame} alreadyLogged={() => null} onDeleteGame={onDeleteGame} {...extra} />,
     );
     return { onOpenGame, setDraftYearFilter, onSaveTapeSource, onAddGame, onDeleteGame };
   }
@@ -102,7 +102,7 @@ describe("UnwatchedTab", () => {
       <UnwatchedTab groups={withLink} years={[2027]} loading={false} failed={false} draftYearFilter={null}
         setDraftYearFilter={vi.fn()} onOpenGame={vi.fn()} tapeSourceOf={(g) => g.tape_source ?? null}
         tapeSuggestions={["Dynasty Nerds", "YouTube"]} onSaveTapeSource={vi.fn(async () => null)}
-        prospects={prospects} onAddGame={vi.fn(async () => null)} onDeleteGame={vi.fn(async () => null)} />,
+        prospects={prospects} onAddGame={vi.fn(async () => null)} alreadyLogged={() => null} onDeleteGame={vi.fn(async () => null)} />,
     );
     const open = screen.getByText("Open ↗") as HTMLAnchorElement;
     expect(open.href).toBe("https://youtu.be/abc");
@@ -172,6 +172,25 @@ describe("UnwatchedTab", () => {
     await act(async () => { fireEvent.submit(screen.getByRole("form", { name: "Add a game for Kewan Lacy" })); });
     expect(onAddGame).toHaveBeenCalledWith("Kewan Lacy", { year: BASE_YEAR, opponent: "LSU", type: "regular" });
     expect(screen.getByText("Couldn't add the game — please try again.")).toBeTruthy();
+  });
+
+  it("flags a game he already has before adding it; Add anyway adds it", async () => {
+    const alreadyLogged = vi.fn((_p: string, year: number, opp: string) =>
+      year === 2026 && opp.trim().toLowerCase() === "missouri" ? "Already logged: 2026 Missouri, not charted yet." : null);
+    const { onAddGame } = renderTab({ alreadyLogged });
+    fireEvent.click(screen.getByRole("button", { name: "Add a game for Kewan Lacy" }));
+    fireEvent.change(screen.getByLabelText("Opponent"), { target: { value: "Missouri" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add game" })); });
+    expect(onAddGame).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("Already logged: 2026 Missouri");
+    // Another opponent clears the warning and adds at once.
+    fireEvent.change(screen.getByLabelText("Opponent"), { target: { value: "Missouri State" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    // Back to the flagged game: still flagged (already warned), so the button reads Add anyway.
+    fireEvent.change(screen.getByLabelText("Opponent"), { target: { value: "Missouri" } });
+    expect(screen.getByRole("alert").textContent).toContain("Already logged: 2026 Missouri");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add anyway" })); });
+    expect(onAddGame).toHaveBeenCalledWith("Kewan Lacy", { year: BASE_YEAR, opponent: "Missouri", type: "regular" });
   });
 
   it("deletes an unwatched game only after the confirm, and shows a refusal", async () => {

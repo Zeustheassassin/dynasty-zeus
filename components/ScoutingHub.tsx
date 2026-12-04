@@ -50,7 +50,9 @@ import { useDraftPicks } from "./scouting/shared/hooks/useDraftPicks";
 import type { DraftResultUpdate } from "../lib/nflDraft";
 import type { LandingSaved } from "../lib/scouting/teamLanding";
 import type { RankUpdate } from "../lib/scouting/realignRanks";
-import { chartedGamesByProspect, countUnwatched, tapeSourceSuggestions, unwatchedByProspect } from "../lib/scouting/unwatchedGames";
+import {
+  alreadyLoggedWarning, chartedGamesByProspect, countUnwatched, sameGamesLogged, tapeSourceSuggestions, unwatchedByProspect,
+} from "../lib/scouting/unwatchedGames";
 import { addGame, deleteGameIfUnwatched } from "../lib/scouting/unwatchedWrites";
 import { readyToChart } from "../lib/scouting/readyToChart";
 import { hubHeaderBreakdown, type HubHeaderCounts } from "../lib/scouting/hubHeaderCounts";
@@ -1132,6 +1134,14 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     reloadHub();
     return null;
   }, [games, reloadHub]);
+  // The Add form's "already logged" warning: his games with that season and
+  // opponent, with each one's charted plays (unwatchedGames.ts).
+  const alreadyLogged = useCallback((prospectId: string, year: number, opponent: string): string | null => {
+    const matches = sameGamesLogged(games.filter((g) => g.prospect_id === prospectId), year, opponent);
+    if (matches.length === 0) return null;
+    const snaps = new Map(gameSnapStatsRows.map((r) => [r.game_id, r.snaps_charted]));
+    return alreadyLoggedWarning(matches, (id) => (unwatchedLoadFailed ? null : snaps.get(id) ?? 0));
+  }, [games, gameSnapStatsRows, unwatchedLoadFailed]);
   // Only a game the server says still has no plays (unwatchedWrites.ts).
   const deleteUnwatchedGame = useCallback(async (gameId: string): Promise<string | null> => {
     const r = await deleteGameIfUnwatched(supabase, gameId);
@@ -1505,6 +1515,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
             onSaveTapeSource={saveTapeSource}
             prospects={prospects}
             onAddGame={addUnwatchedGame}
+            alreadyLogged={alreadyLogged}
             onDeleteGame={deleteUnwatchedGame}
           />
         )}

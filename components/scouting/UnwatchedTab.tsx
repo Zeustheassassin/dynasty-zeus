@@ -17,6 +17,7 @@ import { POS_COLOR } from "../../lib/uiTheme";
 import {
   TAPE_SOURCE_MAX,
   countUnwatched,
+  gameKey,
   matchesNameSearch,
   normalizeTapeSource,
   tapeLink,
@@ -53,6 +54,8 @@ interface Props {
   prospects: Prospect[];
   /** Logs a game for him; resolves to an error message, or null. */
   onAddGame: (prospectId: string, form: NewGameForm) => Promise<string | null>;
+  /** The warning when he already has a game with that season and opponent, else null. */
+  alreadyLogged: (prospectId: string, year: number, opponent: string) => string | null;
   /** Deletes a game that still has no plays; resolves to an error message, or null. */
   onDeleteGame: (gameId: string) => Promise<string | null>;
 }
@@ -72,7 +75,7 @@ const chip = (on: boolean) =>
 
 export default function UnwatchedTab({
   groups, years, loading, failed, draftYearFilter, setDraftYearFilter, onOpenGame,
-  tapeSourceOf, tapeSuggestions, onSaveTapeSource, prospects, onAddGame, onDeleteGame,
+  tapeSourceOf, tapeSuggestions, onSaveTapeSource, prospects, onAddGame, alreadyLogged, onDeleteGame,
 }: Props) {
   const [position, setPosition] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -194,7 +197,7 @@ export default function UnwatchedTab({
                   ))}
                 </ul>
                 {addingFor === p.id && (
-                  <AddGameForm prospectId={p.id} name={p.name} onAdd={onAddGame} onClose={() => setAddingFor(null)} />
+                  <AddGameForm prospectId={p.id} name={p.name} onAdd={onAddGame} alreadyLogged={alreadyLogged} onClose={() => setAddingFor(null)} />
                 )}
               </li>
               );
@@ -219,7 +222,7 @@ export default function UnwatchedTab({
                   <AddGameToggle open={addingFor === p.id} name={p.name} onToggle={() => setAddingFor(addingFor === p.id ? null : p.id)} />
                 </div>
                 {addingFor === p.id && (
-                  <AddGameForm prospectId={p.id} name={p.name} onAdd={onAddGame} onClose={() => setAddingFor(null)} />
+                  <AddGameForm prospectId={p.id} name={p.name} onAdd={onAddGame} alreadyLogged={alreadyLogged} onClose={() => setAddingFor(null)} />
                 )}
               </li>
             ))}
@@ -238,27 +241,36 @@ function AddGameToggle({ open, name, onToggle }: { open: boolean; name: string; 
   );
 }
 
-/** Logs a game for him: season, opponent, type, as on his board's Games list. */
-function AddGameForm({ prospectId, name, onAdd, onClose }: {
+/** Logs a game for him: season, opponent, type, as on his board's Games list.
+ *  A game he already has (same season and opponent) is flagged first: the
+ *  first Add shows the warning, and only Add anyway saves it. */
+function AddGameForm({ prospectId, name, onAdd, alreadyLogged, onClose }: {
   prospectId: string;
   name: string;
   onAdd: (prospectId: string, form: NewGameForm) => Promise<string | null>;
+  alreadyLogged: (prospectId: string, year: number, opponent: string) => string | null;
   onClose: () => void;
 }) {
   const [form, setForm] = useState<NewGameForm>({ year: BASE_YEAR, opponent: "", type: "regular" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [added, setAdded] = useState<string | null>(null);
+  // The season + opponent the warning was shown for; changing either clears it.
+  const [warnedKey, setWarnedKey] = useState<string | null>(null);
   const field = "rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none";
+  const key = gameKey(form.year, form.opponent);
+  const warning = warnedKey === key ? alreadyLogged(prospectId, form.year, form.opponent) : null;
 
   async function submit() {
     if (saving || !form.opponent.trim()) return;
+    if (warnedKey !== key && alreadyLogged(prospectId, form.year, form.opponent)) { setWarnedKey(key); return; }
     setSaving(true);
     setError(null);
     const err = await onAdd(prospectId, form);
     setSaving(false);
     if (err) { setError(err); return; }
     setAdded(`${form.year} ${form.opponent.trim()}`);
+    setWarnedKey(null);
     setForm((f) => ({ ...f, opponent: "" }));
   }
 
@@ -286,15 +298,16 @@ function AddGameForm({ prospectId, name, onAdd, onClose }: {
       <button
         type="submit"
         disabled={saving || !form.opponent.trim()}
-        className="rounded bg-gold px-2 py-0.5 text-xs font-semibold text-ground transition hover:bg-amber-300 disabled:opacity-50"
+        className={`rounded px-2 py-0.5 text-xs font-semibold transition disabled:opacity-50 ${warning ? "bg-amber-700 text-white hover:bg-amber-600" : "bg-gold text-ground hover:bg-amber-300"}`}
       >
-        {saving ? "Adding…" : "Add game"}
+        {saving ? "Adding…" : warning ? "Add anyway" : "Add game"}
       </button>
       <button type="button" onClick={onClose} aria-label="Close add game" className={smallButton}>✕</button>
       <span aria-live="polite" className="text-[12px]">
         {error && <span className="text-red-400">{error}</span>}
         {!error && added && <span className="text-emerald-400">Added {added}</span>}
       </span>
+      {warning && <p role="alert" className="basis-full text-[12px] text-amber-300">{warning}</p>}
     </form>
   );
 }

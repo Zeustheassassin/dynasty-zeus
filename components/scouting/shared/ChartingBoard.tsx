@@ -22,6 +22,7 @@ import { focusTagDef } from "../../../lib/scouting/focusTag";
 import { buttonClass } from "../../ui/Button";
 import { useScoutingNav } from "./ScoutingNav";
 import { CARD, CARD_PART, FIELD, LABEL, TITLE } from "./look";
+import { alreadyLoggedWarning, gameKey, sameGamesLogged } from "../../../lib/scouting/unwatchedGames";
 
 /** A chip in the header card: his ranks, grades, round and focus tag. */
 const HEADER_CHIP = "inline-flex h-[24px] items-center whitespace-nowrap rounded-md border border-line-strong px-2 text-[12px] font-semibold text-ink-2";
@@ -190,6 +191,18 @@ export default function ChartingBoard({
   sampleSwitch, onSetCountInSample, sampleError,
 }: ChartingBoardProps) {
   const confirm = useConfirm();
+  // + Add: a game he already has (same season and opponent) is flagged first;
+  // the first Add Game shows the warning and only Add anyway saves it
+  // (2026-12-04, as on Scouting → Unwatched).
+  const [warnedKey, setWarnedKey] = useState<string | null>(null);
+  const newGameKey = gameKey(newGame.year, newGame.opponent);
+  const sameGames = sameGamesLogged(games, newGame.year, newGame.opponent);
+  const addWarning = warnedKey === newGameKey ? alreadyLoggedWarning(sameGames, (id) => gamePlayCounts[id] ?? 0) : null;
+  function addGameChecked() {
+    if (sameGames.length > 0 && warnedKey !== newGameKey) { setWarnedKey(newGameKey); return; }
+    setWarnedKey(null);
+    onAddGame();
+  }
   // The hub's navigation (ScoutingNav.tsx): where Back goes, his place among his position's prospects, and the
   // hub's own title and tab rows stepping aside while his page is open.
   const nav = useScoutingNav();
@@ -519,12 +532,13 @@ export default function ChartingBoard({
                   {GAME_TYPES.map((t) => <option key={t}>{t}</option>)}
                 </select>
                 <div className="flex gap-2">
-                  <button type="button" onClick={onAddGame} disabled={savingGame || !newGame.opponent.trim()}
+                  <button type="button" onClick={addGameChecked} disabled={savingGame || !newGame.opponent.trim()}
                     className={`${buttonClass("primary")} flex-1`}>
-                    {savingGame ? "…" : "Add Game"}
+                    {savingGame ? "…" : addWarning ? "Add anyway" : "Add Game"}
                   </button>
                   <button type="button" onClick={onToggleAddGame} aria-label="Close add game" className={buttonClass("ghost")}>✕</button>
                 </div>
+                {addWarning && <p role="alert" className="text-[13px] text-amber-300">{addWarning}</p>}
                 {gameError && <p className="text-[13px] text-bad">{gameError}</p>}
               </div>
             )}
