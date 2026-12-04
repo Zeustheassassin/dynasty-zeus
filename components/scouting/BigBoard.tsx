@@ -1,6 +1,6 @@
 "use client";
 import { useConfirm } from "../../lib/ConfirmContext";
-import { useState, useMemo, useRef, useEffect } from "react";
+import { Fragment, useState, useMemo, useRef, useEffect } from "react";
 import type { ProspectWithStats, Prospect, RouteType, ScoutingGame, RBPlay, QBPlay, TEPlay, AEScoreLock, BoardScores } from "../../lib/types";
 import { getLocalStorageItem, setLocalStorageItem } from "@/lib/hooks/useLocalStorage";
 import {
@@ -53,7 +53,9 @@ import type { SamplePlays } from "../../lib/scouting/aggregateMerge";
 import { measuredShort, measuredTitle } from "../../lib/scouting/measuredSize";
 import BoardShareControl from "./BoardShareControl";
 import ClassPicker from "./shared/ClassPicker";
-import Tabs from "../ui/Tabs";
+import Segmented, { SEARCH_CLASS } from "../ui/Segmented";
+import { buttonClass } from "../ui/Button";
+import { useRememberedState } from "../../lib/hooks/useRememberedState";
 import ConsensusPanel from "./consensus/ConsensusPanel";
 import ScoreRulesDialog from "./ScoreRulesDialog";
 import type { CompositePos } from "../../lib/scouting/aeComposite";
@@ -124,6 +126,44 @@ const WEIGHT_SLIDERS: { key: keyof DynastyWeights; label: string; hint: string }
   { key: "role", label: "Role", hint: "How much role standing counts in Dynasty Score Plus (2027 classes on): where he ranks among his class's players at the role he'll play (Will Play (Post), else his best role bucket), up to ±0.25 at 1×" },
   { key: "offense", label: "Offense", hint: "How much his NFL offense counts in Dynasty Score Plus (2027 classes on): his starting QB's passing grade (not for a QB) and pass-heavy / balanced / run-heavy (Post-Draft tab), up to ±0.3 at 1×" },
 ];
+
+// ── The table's shape (site revamp R18: the board in the site's look) ──
+// The four columns that stay put when the board slides sideways: the drag handle, the rank, the sample dot, the name.
+const W_GRIP = 28;
+const W_RANK = 60;
+const W_SMP = 48;
+const L_RANK = W_GRIP;
+const L_SMP = W_GRIP + W_RANK;
+const L_NAME = W_GRIP + W_RANK + W_SMP;
+const STICKY_TD = "sticky z-10 bg-card group-hover:bg-raised";
+// The name stays put from a tablet up; on a phone it slides with the rest, or the four pinned columns would fill the screen.
+const STICKY_NAME_TD = "sm:sticky z-10 bg-card group-hover:bg-raised";
+
+/** The column bands. Columns hides a whole band; Core shows each band's `core` columns, Expanded all of them. */
+type BandId = "rank" | "grade" | "draft" | "scores" | "charted" | "identity" | "role" | "ae" | "pff" | "style";
+const BAND_NAMES: { id: BandId; label: string }[] = [
+  { id: "rank", label: "Other rank" },
+  { id: "grade", label: "Grades" },
+  { id: "draft", label: "NFL draft round" },
+  { id: "scores", label: "Scores" },
+  { id: "charted", label: "Charted" },
+  { id: "identity", label: "Bio" },
+  { id: "role", label: "Role" },
+  { id: "ae", label: "Above expected" },
+  { id: "pff", label: "PFF" },
+  { id: "style", label: "QB style" },
+];
+interface BoardCol {
+  head: React.ReactNode;
+  cell: (p: ProspectWithStats) => React.ReactNode;
+  /** Shown in Core (Expanded shows every column). */
+  core?: boolean;
+}
+interface BoardBand { id: BandId; band: string; bandTitle?: string; cols: BoardCol[] }
+/** Remembered on this device, like the site's other tables. */
+interface BoardMemory { view: "core" | "expanded"; hidden: BandId[] }
+const NO_BOARD_MEMORY: BoardMemory = { view: "core", hidden: [] };
+export const BIG_BOARD_MEMORY_KEY = "table:scouting-big-board";
 
 // Derived per-prospect values the sort reads.
 interface SortContext {
@@ -477,6 +517,15 @@ export default function BigBoard({
   const [consensusOpen, setConsensusOpen] = useState(false);
   // The Rules popout's position (scoreRules.ts), or null when closed.
   const [rulesPos, setRulesPos] = useState<CompositePos | null>(null);
+  // Core or Expanded and the hidden bands (remembered); what the toolbar's three buttons have open (not remembered).
+  const [boardMemory, setBoardMemory] = useRememberedState<BoardMemory>(BIG_BOARD_MEMORY_KEY, NO_BOARD_MEMORY);
+  const expanded = boardMemory.view === "expanded";
+  const hiddenBands = useMemo(() => new Set<BandId>(boardMemory.hidden ?? []), [boardMemory.hidden]);
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [keyOpen, setKeyOpen] = useState(false);
+  // The position the board was on, for coming back from Post-draft.
+  const [lastPositionTab, setLastPositionTab] = useState<Exclude<BoardTab, "post">>("all");
 
   // Each prospect's charted sample against his position's full sample
   // (sampleSize.ts): the dot beside the rank. Always live, in either score view.
@@ -763,23 +812,25 @@ export default function BigBoard({
     }
   }
 
-  function th(label: string, key: SortKey, cls = "", title?: string) {
+  // A column header: tap to sort. Metric names keep their own case (cSAE is not SAE); the rest are upper case
+  // like the site's other tables.
+  function th(label: string, key: SortKey, title?: string, keepCase = false) {
     const active = sortKey === key;
     return (
       <th
         key={key}
         title={title}
         onClick={() => toggleSort(key)}
-        className={`px-1.5 py-1.5 text-center whitespace-nowrap cursor-pointer hover:text-white transition select-none ${
-          active ? "text-blue-400" : "text-slate-500"
-        } ${cls}`}
+        className={`cursor-pointer select-none whitespace-nowrap px-3 py-2.5 text-center text-[12px] font-semibold transition hover:text-white ${
+          keepCase ? "" : "uppercase tracking-[.06em]"
+        } ${active ? "text-ink" : "text-ink-3"}`}
       >
         {label}{active ? (sortDir === "asc" ? "↑" : "↓") : ""}
       </th>
     );
   }
 
-  function stickyTh(label: string, key: SortKey, leftPx: number, widthPx: number, title?: string, padX = "px-1.5") {
+  function stickyTh(label: string, key: SortKey, leftPx: number, widthPx: number, title?: string, align = "text-center", pin = "sticky") {
     const active = sortKey === key;
     return (
       <th
@@ -787,8 +838,8 @@ export default function BigBoard({
         title={title}
         onClick={() => toggleSort(key)}
         style={{ left: leftPx, minWidth: widthPx, width: widthPx }}
-        className={`sticky z-20 bg-slate-950 ${padX} py-1.5 text-center whitespace-nowrap cursor-pointer hover:text-white transition select-none border-r border-slate-800 ${
-          active ? "text-blue-400" : "text-slate-500"
+        className={`${pin} z-20 cursor-pointer select-none whitespace-nowrap bg-card px-3 py-2.5 text-[12px] font-semibold uppercase tracking-[.06em] transition hover:text-white ${align} ${
+          active ? "text-ink" : "text-ink-3"
         }`}
       >
         {label}{active ? (sortDir === "asc" ? "↑" : "↓") : ""}
@@ -1018,8 +1069,8 @@ export default function BigBoard({
   // 50–99.9%, orange 25–49.9%, red under 25%. The tooltip gives the count.
   function sampleCell(p: ProspectWithStats) {
     const s = samples.get(p.id);
-    const style = { left: 68, minWidth: 40, width: 40 };
-    const cls = "sticky z-10 bg-slate-950 border-r border-slate-800 text-center";
+    const style = { left: L_SMP, minWidth: W_SMP, width: W_SMP };
+    const cls = `${STICKY_TD} text-center`;
     if (!s) return <td style={style} className={cls} />;
     const t = SAMPLE_TIERS.find((x) => x.tier === s.tier)!;
     const how = s.tier === "full" ? "full" : `${samplePct(s.n ?? 0, s.full)}% of full`;
@@ -1034,24 +1085,15 @@ export default function BigBoard({
   // ── Charted counts ────────────────────────────────────────────
   // Games, snaps and the position's own plays (chartedCounts.ts). "…" while a
   // QB / RB / TE's plays are still loading; blank for a position without them.
-  function countCells(p: ProspectWithStats) {
+  function countCell(p: ProspectWithStats, which: "games" | "snaps" | "plays") {
     const c = counts.get(p.id);
-    const last = "border-r border-slate-800";
-    if (!c || !isChartedPos(p.position)) {
-      return (<><td className={tdBase} /><td className={tdBase} /><td className={`${tdBase} ${last}`} /></>);
-    }
-    const what = CHARTED_PLAYS[p.position];
-    const num = (v: number | null, cls: string, title?: string) =>
-      v == null
-        ? <td className={`${tdBase} text-slate-600 ${cls}`} title={`Loading the ${p.position} plays…`}>…</td>
-        : <td className={`${tdBase} tabular-nums ${v === 0 ? "text-slate-600" : "text-slate-300"} ${cls}`} title={title}>{v}</td>;
-    return (
-      <>
-        {num(c.games, "", `${c.games} game${c.games === 1 ? "" : "s"} charted`)}
-        {num(c.snaps, "", c.snaps != null ? `${c.snaps} snap${c.snaps === 1 ? "" : "s"} charted` : undefined)}
-        {num(c.plays, last, c.plays != null ? `${c.plays} ${what.unit}` : undefined)}
-      </>
-    );
+    if (!c || !isChartedPos(p.position)) return <td className={tdBase} />;
+    const v = c[which];
+    if (v == null) return <td className={`${tdBase} text-slate-600`} title={`Loading the ${p.position} plays…`}>…</td>;
+    const title = which === "games" ? `${v} game${v === 1 ? "" : "s"} charted`
+      : which === "snaps" ? `${v} snap${v === 1 ? "" : "s"} charted`
+      : `${v} ${CHARTED_PLAYS[p.position].unit}`;
+    return <td className={`${tdBase} tabular-nums ${v === 0 ? "text-slate-600" : "text-slate-300"}`} title={title}>{v}</td>;
   }
   const chartedPlaysHeader = (() => {
     if (boardTab !== "all" && isChartedPos(boardTab)) return { label: CHARTED_PLAYS[boardTab].label, tooltip: CHARTED_PLAYS[boardTab].tooltip };
@@ -1294,7 +1336,7 @@ export default function BigBoard({
           aria-label={`NFL draft round for ${p.name}`}
           value={rd ?? ""}
           onChange={(e) => { void onUpdateDraftRound(p.id, e.target.value ? Number(e.target.value) : null); }}
-          className={`bg-slate-950 text-xs rounded px-1 py-0.5 cursor-pointer focus:outline-none border ${
+          className={`bg-card text-[13px] rounded px-1 py-0.5 cursor-pointer focus:outline-none border ${
             rd == null ? "text-slate-600 border-transparent hover:border-slate-700"
               : rd === UNDRAFTED_ROUND ? "text-slate-400 font-medium border-slate-700"
               : "text-indigo-300 font-medium border-indigo-700/50"
@@ -1326,9 +1368,9 @@ export default function BigBoard({
     setDragOverId(null);
   }
 
-  const tdBase = "px-1.5 py-1.5 text-center whitespace-nowrap text-xs";
+  const tdBase = "px-3 py-2.5 text-center whitespace-nowrap text-[13px]";
   // The sticky Name column, a little wider when it carries the Redact eye.
-  const NAME_W = onSetShareRedacted ? 156 : 140;
+  const NAME_W = onSetShareRedacted ? 236 : 220;
 
   // ── Redacted on shared links (prospects.share_redacted) ───────
   // The eye beside his name: amber when the shared link hides who he is
@@ -1355,36 +1397,52 @@ export default function BigBoard({
     );
   }
 
-  // Shared sticky row cells (drag handle + rank + name)
+  // Shared sticky row cells (drag handle + rank + sample + name)
   function stickyRowCells(p: ProspectWithStats) {
     const isSaving = savingRankId === p.id;
     const rank = rankField(p);
     return (
       <>
-        <td className="sticky left-0 z-10 bg-slate-950 px-1 text-slate-700 cursor-grab active:cursor-grabbing text-center w-6"
+        <td style={{ left: 0, minWidth: W_GRIP, width: W_GRIP }}
+          className={`${STICKY_TD} cursor-grab px-1 text-center text-line-strong active:cursor-grabbing`}
           onClick={(e) => e.stopPropagation()}>⠿</td>
-        <td style={{ left: 24, minWidth: 44, width: 44 }}
-          className="sticky z-10 bg-slate-950 border-r border-slate-800 text-center"
+        <td style={{ left: L_RANK, minWidth: W_RANK, width: W_RANK }}
+          className={`${STICKY_TD} text-center`}
           onClick={(e) => { e.stopPropagation(); setEditingRankId(p.id); setRankInput(rank ? `${rank}` : ""); }}>
           {editingRankId === p.id ? (
             <input autoFocus type="number" min={0} title="0 removes his rank"
-              className="w-10 px-0.5 py-0.5 bg-slate-800 border border-blue-500 rounded text-yellow-400 font-bold text-xs focus:outline-none text-center"
+              className="w-12 rounded border border-line-strong bg-ground px-0.5 py-0.5 text-center text-[13px] font-semibold text-ink focus:border-ink-3 focus:outline-none"
               value={rankInput}
               onChange={(e) => setRankInput(e.target.value)}
               onBlur={() => commitRank(p.id)}
               onKeyDown={(e) => { if (e.key === "Enter") commitRank(p.id); if (e.key === "Escape") setEditingRankId(null); }}
               onClick={(e) => e.stopPropagation()} />
           ) : (
-            <span className={`cursor-text hover:bg-slate-800 px-1 rounded text-yellow-400 font-bold ${isSaving ? "animate-pulse" : ""}`}>
+            <span className={`cursor-text rounded px-1 font-display text-[18px] font-semibold leading-none tabular-nums hover:bg-selected ${rank ? "text-ink" : "text-ink-3"} ${isSaving ? "animate-pulse" : ""}`}>
               {rank ? `#${rank}` : "—"}
             </span>
           )}
         </td>
         {sampleCell(p)}
-        <td style={{ left: 108, minWidth: NAME_W, width: NAME_W }}
-          className="sticky z-10 bg-slate-950 border-r border-slate-800 px-1.5 py-1.5 text-center text-white font-medium whitespace-nowrap">
-          {p.name}
-          {onSetShareRedacted && redactToggle(p)}
+        <td style={{ left: L_NAME, minWidth: NAME_W, width: NAME_W }}
+          className={`${STICKY_NAME_TD} whitespace-nowrap px-3 py-2 text-left`}>
+          <span className="flex items-center gap-1">
+            <span className="min-w-0">
+              {/* His name opens his page (the row does too; the button makes it plain, and reachable by keyboard). */}
+              <button
+                type="button"
+                title={`Open ${p.name}'s page`}
+                onClick={(e) => { e.stopPropagation(); onSelectProspect(p); }}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="block max-w-full cursor-pointer truncate text-left text-[14px] font-semibold text-ink underline-offset-2 hover:underline focus-visible:underline"
+              >
+                {p.name}
+              </button>
+              {/* Core has no Pos or School column: they sit under the name. */}
+              {!expanded && <span className="block truncate text-[12px] text-ink-3">{p.position} · {p.school}</span>}
+            </span>
+            {onSetShareRedacted && redactToggle(p)}
+          </span>
         </td>
       </>
     );
@@ -1393,7 +1451,6 @@ export default function BigBoard({
   function rowProps(p: ProspectWithStats, i: number) {
     const isDragging = draggingId === p.id;
     const isDragOver = dragOverId === p.id;
-    const rowBg = isDragOver ? "bg-blue-900/30" : i % 2 === 0 ? "bg-slate-950" : "bg-slate-900/30";
     return {
       draggable: true,
       onDragStart: () => setDraggingId(p.id),
@@ -1402,12 +1459,12 @@ export default function BigBoard({
       onDrop: () => handleDrop(p.id, i),
       onDragEnd: () => { setDraggingId(null); setDragOverId(null); },
       onClick: () => onSelectProspect(p),
-      className: `cursor-pointer transition hover:bg-slate-800/60 ${isDragging ? "opacity-40" : ""} ${isDragOver ? "border-t-2 border-blue-500" : ""} ${rowBg}`,
+      className: `group cursor-pointer border-b border-line transition last:border-b-0 hover:bg-raised ${isDragging ? "opacity-40" : ""} ${isDragOver ? "border-t-2 border-t-ink-3 bg-selected" : ""}`,
     };
   }
 
   const scrollWrapper = (tableNode: React.ReactNode) => (
-    <div className="mx-auto w-fit max-w-full">
+    <div className="border-t border-line">
       <div
         ref={topScrollRef}
         className="overflow-x-auto [&::-webkit-scrollbar]:h-2 [&::-webkit-scrollbar-track]:bg-slate-900 [&::-webkit-scrollbar-thumb]:bg-slate-600 [&::-webkit-scrollbar-thumb]:rounded hover:[&::-webkit-scrollbar-thumb]:bg-slate-400"
@@ -1417,7 +1474,8 @@ export default function BigBoard({
       </div>
       <div
         ref={tableScrollRef}
-        className="overflow-x-auto rounded border border-slate-800 [&::-webkit-scrollbar]:h-2 [&::-webkit-scrollbar-track]:bg-slate-900 [&::-webkit-scrollbar-thumb]:bg-slate-600 [&::-webkit-scrollbar-thumb]:rounded hover:[&::-webkit-scrollbar-thumb]:bg-slate-400"
+        // relative: Core's band row is kept for screen readers only (absolutely positioned), and must stay in this box.
+        className="relative overflow-x-auto [&::-webkit-scrollbar]:h-2 [&::-webkit-scrollbar-track]:bg-slate-900 [&::-webkit-scrollbar-thumb]:bg-slate-600 [&::-webkit-scrollbar-thumb]:rounded hover:[&::-webkit-scrollbar-thumb]:bg-slate-400"
         onScroll={() => { if (topScrollRef.current) topScrollRef.current.scrollLeft = tableScrollRef.current!.scrollLeft; }}
       >
         {tableNode}
@@ -1426,11 +1484,10 @@ export default function BigBoard({
   );
 
   // ── Unified board (All + each position tab) ────────────────
-  // Every tab shares this layout. The All tab adds a Pos column and ranks by
-  // overall_rank (OVR), showing PosRk as a read-only readout; each position tab
-  // ranks by personal_rank (POS), showing OVR as the read-only readout. The
-  // Above Exp group shows every headline AE column on All; a position tab shows
-  // its own headline columns plus its breakdown group (QB, RB).
+  // Every tab shares this layout. The All tab ranks by overall_rank (OVR), showing PosRk as a read-only readout; each
+  // position tab ranks by personal_rank (POS), showing OVR as the readout. Core shows the columns read most (grades,
+  // round, the three scores, games charted, age and size, with position and school under the name); Expanded adds
+  // every other column under its band, a line between bands. Columns hides a whole band in either view.
   function renderStandardTable() {
     const isAll = boardTab === "all";
     const primaryLabel = isAll ? "OVR" : "POS";
@@ -1439,321 +1496,431 @@ export default function BigBoard({
     const secondaryGroup = isAll ? "Pos Rank" : "OVR";
     const secondaryKey: SortKey = isAll ? "personal_rank" : "overall_rank";
     const secondaryValue = (p: ProspectWithStats) => (isAll ? p.personal_rank : p.overall_rank);
-    const identitySpan = isAll ? 7 : 6; // Pos column shows only on the All tab
     const aeCols = isAll
       ? AE_COLUMNS.filter((c) => !c.breakdown)
       : AE_COLUMNS.filter((c) => c.pos === boardTab);
-    const pffBorder = (i: number, n: number) => `${i === 0 ? "border-l border-slate-800" : ""} ${i === n - 1 ? "border-r border-slate-800" : ""}`;
-    // A border opens each position's cluster and each header band (and closes
-    // the last), so WR's and TE's pairs read as one group on the All tab and a
-    // breakdown sits apart from its headline metric.
-    const aeBorder = aeCols.map((c, i) => {
-      const prev = aeCols[i - 1];
-      const first = !prev || prev.pos !== c.pos || prev.group !== c.group;
-      const last = i === aeCols.length - 1;
-      return `${first ? "border-l border-slate-800" : ""} ${last ? "border-r border-slate-800" : ""}`;
-    });
-    // Header bands: one cell per run of consecutive columns sharing a group.
-    const aeGroups: { group: AEColumn["group"]; span: number }[] = [];
+    // Above Exp bands: one per run of consecutive columns sharing a group.
+    const aeRuns: { group: AEColumn["group"]; cols: AEColumn[] }[] = [];
     for (const c of aeCols) {
-      const g = aeGroups[aeGroups.length - 1];
-      if (g?.group === c.group) g.span++;
-      else aeGroups.push({ group: c.group, span: 1 });
+      const run = aeRuns[aeRuns.length - 1];
+      if (run?.group === c.group) run.cols.push(c);
+      else aeRuns.push({ group: c.group, cols: [c] });
     }
+
+    const plan: BoardBand[] = [
+      { id: "rank", band: secondaryGroup, cols: [{
+        core: true,
+        head: th(secondaryLabel, secondaryKey),
+        cell: (p) => { const sv = secondaryValue(p); return <td className={`${tdBase} text-ink-3`}>{sv ? `#${sv}` : "—"}</td>; },
+      }] },
+      { id: "grade", band: "Grade", cols: [
+        { core: true, head: th("Pre", "pre_draft_grade", preGradeTooltip), cell: (p) => gradeCell(p, "pre_draft_grade") },
+        { core: true, head: th("Post", "post_draft_grade"), cell: (p) => gradeCell(p, "post_draft_grade") },
+        { head: th("Δ", "grade_delta"), cell: gradeDeltaCell },
+      ] },
+      { id: "draft", band: "NFL Draft", cols: [{
+        core: true,
+        head: <th className="select-none whitespace-nowrap px-3 py-2.5 text-center text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3">Round</th>,
+        cell: draftCell,
+      }] },
+      { id: "scores", band: "Composite", cols: [
+        { core: true, head: th("Dynasty", "dynasty", dynastyTooltip), cell: (p) => dynastyCell(p, false) },
+        { core: true, head: th("Dynasty+", "dynasty_plus", dynastyPlusTooltip), cell: (p) => dynastyCell(p, true) },
+        { core: true, head: th("AE Score", "ae_score", compositeTooltip), cell: scoreCell },
+      ] },
+      { id: "charted", band: "Charted", cols: [
+        { core: true, head: th("Games", "charted_games", "Games charted"), cell: (p) => countCell(p, "games") },
+        { head: th("Snaps", "charted_snaps", "Every play charted for him, whatever he did on it (runs, blocks, sacks and decoys included)"), cell: (p) => countCell(p, "snaps") },
+        { head: th(chartedPlaysHeader.label, "charted_plays", chartedPlaysHeader.tooltip), cell: (p) => countCell(p, "plays") },
+      ] },
+      { id: "identity", band: "Identity", cols: [
+        ...(isAll ? [{
+          head: th("Pos", "position"),
+          cell: (p: ProspectWithStats) => <td className={`${tdBase} font-semibold ${POS_COLOR[p.position] ?? "text-slate-400"}`}>{p.position}</td>,
+        }] : []),
+        { head: th("School", "school"), cell: (p) => <td className={`${tdBase} text-slate-400`}>{p.school}</td> },
+        { head: th("Yr", "draft_class_year"), cell: (p) => <td className={`${tdBase} text-slate-400`}>{p.draft_class_year}</td> },
+        { core: true, head: th("Age", "age"), cell: (p) => {
+          const age = ages.get(p.id);
+          return (
+            <td className={`${tdBase} tabular-nums text-slate-400`} title={age?.estimated ? "Estimated from the HS class year" : undefined}>
+              {age ? `${age.estimated ? "~" : ""}${Math.floor(age.years)}` : "—"}
+            </td>
+          );
+        } },
+        { core: true, head: th("Ht", "height"), cell: (p) => <td className={`${tdBase} text-slate-400`} title={measuredTitle(p) ?? undefined}>{p.height || "—"}</td> },
+        { core: true, head: th("Wt", "weight"), cell: (p) => (
+          <td className={`${tdBase} tabular-nums text-slate-400`} title={measuredTitle(p) ?? undefined}>
+            {p.weight ?? "—"}
+            {/* Measured size (migration 108): the source as a chip, the listed size in the tooltip. */}
+            {measuredShort(p) && <sup className="ml-0.5 text-[12px] font-semibold text-violet-400">{measuredShort(p)}</sup>}
+          </td>
+        ) },
+        { head: th("40", "forty", `40-yard dash (Edit Bio, or Fill 40s on Prospect Data). PD = a pro day, hand-timed: it sorts as +${PRO_DAY_ADJUST.toFixed(2)} on the combine's scale. ~ = projected, greyed: shown only. Only an RB's real 40 counts, in the Dynasty Score (the Speed slider)`), cell: fortyCell },
+      ] },
+      { id: "role", band: "Role Fit", cols: [{ head: th("Role", "role", roleTooltip), cell: roleCell }] },
+      ...aeRuns.map((run): BoardBand => ({
+        id: "ae", band: run.group,
+        cols: run.cols.map((c) => ({ head: th(c.label, `ae_${c.key}`, c.tooltip, true), cell: (p: ProspectWithStats) => aeCell(p, c, "") })),
+      })),
+      ...(pffColumnDefs.length > 0 ? [{
+        id: "pff" as const, band: "PFF (charted games)", bandTitle: PFF_BAND_TOOLTIP,
+        cols: pffColumnDefs.map((c) => ({ head: th(c.label, c.key as SortKey, c.tooltip, true), cell: (p: ProspectWithStats) => pffCell(p, c, "") })),
+      }] : []),
+      ...(styleColumnDefs.length > 0 ? [{
+        id: "style" as const, band: "QB Style", bandTitle: "How he plays: Mid 10+ over PFF's full college seasons, Reads from your charting",
+        cols: styleColumnDefs.map((c) => ({ head: th(c.label, c.key as SortKey, c.tooltip, true), cell: (p: ProspectWithStats) => styleCell(p, c, "") })),
+      }] : []),
+    ];
+    const bands = plan
+      .filter((b) => !hiddenBands.has(b.id))
+      .map((b, i) => ({ ...b, key: `${b.id}-${i}`, cols: b.cols.filter((c) => expanded || c.core) }))
+      .filter((b) => b.cols.length > 0);
+
     return scrollWrapper(
-      <table className="text-xs border-collapse" style={{ minWidth: "max-content" }}>
+      // Every cell's own side borders are off: a band's first column draws the one line between bands (Expanded).
+      <table className="w-full border-collapse text-[13px] [&_td]:border-x-0 [&_th]:border-x-0" style={{ minWidth: "max-content" }}>
+        <colgroup>
+          <col /><col /><col /><col />
+          {bands.flatMap((b) => b.cols.map((_, j) => (
+            <col key={`${b.key}-${j}`} className={expanded && j === 0 ? "border-l border-line" : undefined} />
+          )))}
+        </colgroup>
         <thead>
-          <tr className="border-b border-slate-700 bg-slate-950">
-            <th className="sticky left-0 z-20 bg-slate-950 w-6" />
-            <th style={{ left: 24, minWidth: 44 }} className="sticky z-20 bg-slate-950" />
-            <th style={{ left: 68, minWidth: 40 }} className="sticky z-20 bg-slate-950" />
-            <th style={{ left: 108, minWidth: NAME_W }} className="sticky z-20 bg-slate-950 border-r border-slate-800" />
-            <th colSpan={3} className="px-2 py-1 text-center text-slate-600 font-medium border-r border-slate-800">Charted</th>
-            <th colSpan={3} className="px-2 py-1 text-center text-amber-900 font-medium border-r border-slate-800">Grade</th>
-            <th colSpan={1} className="px-2 py-1 text-center text-indigo-900 font-medium border-r border-slate-800">NFL Draft</th>
-            <th colSpan={1} className="px-2 py-1 text-center text-slate-600 font-medium border-r border-slate-800">{secondaryGroup}</th>
-            <th colSpan={identitySpan} className="px-2 py-1 text-center text-slate-600 font-medium border-r border-slate-800">Identity</th>
-            <th colSpan={3} className="px-2 py-1 text-center text-teal-900 font-medium border-r border-slate-800">Composite</th>
-            <th colSpan={1} className="px-2 py-1 text-center text-violet-900 font-medium border-r border-slate-800">Role Fit</th>
-            {aeGroups.map((g) => (
-              <th key={g.group} colSpan={g.span} className="px-2 py-1 text-center text-emerald-900 font-medium border-r border-slate-800 whitespace-nowrap">{g.group}</th>
+          {/* The band names: read in Expanded, kept for screen readers in Core (its columns are few and plain). */}
+          <tr className={expanded ? "border-b border-line" : "sr-only"}>
+            <th className="sticky left-0 z-20 bg-card" style={{ minWidth: W_GRIP }} />
+            <th style={{ left: L_RANK, minWidth: W_RANK }} className="sticky z-20 bg-card" />
+            <th style={{ left: L_SMP, minWidth: W_SMP }} className="sticky z-20 bg-card" />
+            <th style={{ left: L_NAME, minWidth: NAME_W }} className="z-20 bg-card sm:sticky" />
+            {bands.map((b) => (
+              <th key={b.key} colSpan={b.cols.length} title={b.bandTitle} className="whitespace-nowrap px-3 py-2 text-center text-[12px] font-semibold uppercase tracking-[.08em] text-ink-3">{b.band}</th>
             ))}
-            {pffColumnDefs.length > 0 && (
-              <th colSpan={pffColumnDefs.length} title={PFF_BAND_TOOLTIP} className="px-2 py-1 text-center text-sky-900 font-medium border-r border-slate-800 whitespace-nowrap">PFF (charted games)</th>
-            )}
-            {styleColumnDefs.length > 0 && (
-              <th colSpan={styleColumnDefs.length} title="How he plays: Mid 10+ over PFF's full college seasons, Reads from your charting" className="px-2 py-1 text-center text-amber-900 font-medium border-r border-slate-800 whitespace-nowrap">QB Style</th>
-            )}
           </tr>
-          <tr className="border-b border-slate-800 bg-slate-950">
-            <th className="sticky left-0 z-20 bg-slate-950 w-6 text-slate-700 text-center px-1">⠿</th>
-            {stickyTh(primaryLabel, primaryKey, 24, 44)}
-            {stickyTh("Smp", "sample", 68, 40, sampleTooltip, "px-0.5")}
-            {stickyTh("Name", "name", 108, NAME_W)}
-            {th("Games", "charted_games", "", "Games charted")}
-            {th("Snaps", "charted_snaps", "", "Every play charted for him, whatever he did on it (runs, blocks, sacks and decoys included)")}
-            {th(chartedPlaysHeader.label, "charted_plays", "border-r border-slate-800", chartedPlaysHeader.tooltip)}
-            {th("Pre","pre_draft_grade", "border-l border-slate-800 text-amber-700", preGradeTooltip)}
-            {th("Post", "post_draft_grade", "text-amber-700")}
-            {th("Δ", "grade_delta", "border-r border-slate-800 text-amber-700")}
-            <th className="px-1.5 py-1.5 text-center text-indigo-700 whitespace-nowrap text-xs border-r border-slate-800 select-none">Round</th>
-            {th(secondaryLabel, secondaryKey, "border-l border-r border-slate-800 text-slate-400")}
-            {isAll && th("Pos", "position", "border-l border-slate-800")}
-            {th("School", "school", isAll ? "" : "border-l border-slate-800")}
-            {th("Yr", "draft_class_year")}
-            {th("Age", "age")}
-            {th("Ht", "height")}
-            {th("Wt", "weight")}
-            {th("40", "forty", "border-r border-slate-800", `40-yard dash (Edit Bio, or Fill 40s on Prospect Data). PD = a pro day, hand-timed: it sorts as +${PRO_DAY_ADJUST.toFixed(2)} on the combine's scale. ~ = projected, greyed: shown only. Only an RB's real 40 counts, in the Dynasty Score (the Speed slider)`)}
-            {th("AE Score", "ae_score", "border-l border-slate-800 text-teal-600", compositeTooltip)}
-            {th("Dynasty", "dynasty", "text-teal-600", dynastyTooltip)}
-            {th("Dynasty+", "dynasty_plus", "border-r border-slate-800 text-teal-600", dynastyPlusTooltip)}
-            {th("Role", "role", "border-l border-r border-slate-800 text-violet-500", roleTooltip)}
-            {aeCols.map((c, i) => th(c.label, `ae_${c.key}`, `${aeBorder[i]} text-emerald-700`, c.tooltip))}
-            {pffColumnDefs.map((c, i) => th(c.label, c.key as SortKey, `${pffBorder(i, pffColumnDefs.length)} text-sky-600`, c.tooltip))}
-            {styleColumnDefs.map((c, i) => th(c.label, c.key as SortKey, `${pffBorder(i, styleColumnDefs.length)} text-amber-600`, c.tooltip))}
+          <tr className="border-b border-line">
+            <th className="sticky left-0 z-20 bg-card px-1 text-center text-line-strong" style={{ minWidth: W_GRIP, width: W_GRIP }}>⠿</th>
+            {stickyTh(primaryLabel, primaryKey, L_RANK, W_RANK)}
+            {stickyTh("Smp", "sample", L_SMP, W_SMP, sampleTooltip)}
+            {stickyTh("Name", "name", L_NAME, NAME_W, undefined, "text-left", "sm:sticky")}
+            {bands.flatMap((b) => b.cols.map((c, j) => <Fragment key={`${b.key}-${j}`}>{c.head}</Fragment>))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-900">
-          {sorted.map((p, i) => {
-            const age = ages.get(p.id);
-            const sv = secondaryValue(p);
-            return (
-              <tr key={p.id} {...rowProps(p, i)}>
-                {stickyRowCells(p)}
-                {countCells(p)}
-                {gradeCell(p, "pre_draft_grade")}
-                {gradeCell(p, "post_draft_grade")}
-                {gradeDeltaCell(p)}
-                {draftCell(p)}
-                <td className={`${tdBase} text-slate-500 border-l border-r border-slate-800`}>{sv ? `#${sv}` : "—"}</td>
-                {isAll && (
-                  <td className={`${tdBase} font-semibold border-l border-slate-800 ${POS_COLOR[p.position] ?? "text-slate-400"}`}>{p.position}</td>
-                )}
-                <td className={`${tdBase} text-slate-400 ${isAll ? "" : "border-l border-slate-800"}`}>{p.school}</td>
-                <td className={`${tdBase} text-slate-400`}>{p.draft_class_year}</td>
-                <td className={`${tdBase} text-slate-400`} title={age?.estimated ? "Estimated from the HS class year" : undefined}>
-                  {age ? `${age.estimated ? "~" : ""}${Math.floor(age.years)}` : "—"}
-                </td>
-                <td className={`${tdBase} text-slate-400`} title={measuredTitle(p) ?? undefined}>{p.height || "—"}</td>
-                <td className={`${tdBase} text-slate-400`} title={measuredTitle(p) ?? undefined}>
-                  {p.weight ?? "—"}
-                  {/* Measured size (migration 108): the source as a chip, the listed size in the tooltip. */}
-                  {measuredShort(p) && <sup className="ml-0.5 text-[12px] font-semibold text-violet-400">{measuredShort(p)}</sup>}
-                </td>
-                {fortyCell(p)}
-                {scoreCell(p)}
-                {dynastyCell(p, false)}
-                {dynastyCell(p, true)}
-                {roleCell(p)}
-                {aeCols.map((c, i) => aeCell(p, c, aeBorder[i]))}
-                {pffColumnDefs.map((c, i) => pffCell(p, c, pffBorder(i, pffColumnDefs.length)))}
-                {styleColumnDefs.map((c, i) => styleCell(p, c, pffBorder(i, styleColumnDefs.length)))}
-              </tr>
-            );
-          })}
+        <tbody>
+          {sorted.map((p, i) => (
+            <tr key={p.id} {...rowProps(p, i)}>
+              {stickyRowCells(p)}
+              {bands.flatMap((b) => b.cols.map((c, j) => <Fragment key={`${b.key}-${j}`}>{c.cell(p)}</Fragment>))}
+            </tr>
+          ))}
         </tbody>
       </table>
     );
   }
 
-  const BOARD_TABS: { key: BoardTab; label: string }[] = [
-    { key: "all",  label: "All" },
-    { key: "QB",   label: "QB" },
-    { key: "RB",   label: "RB" },
-    { key: "WR",   label: "WR" },
-    { key: "TE",   label: "TE" },
-    { key: "post", label: "Post-Draft" },
+  const POSITION_TABS: { key: Exclude<BoardTab, "post">; label: string }[] = [
+    { key: "all", label: "All" },
+    { key: "QB",  label: "QB" },
+    { key: "RB",  label: "RB" },
+    { key: "WR",  label: "WR" },
+    { key: "TE",  label: "TE" },
   ];
+  function selectTab(key: BoardTab) {
+    setBoardTab(key);
+    if (key !== "post") { setLastPositionTab(key); setSortKey(key === "all" ? "overall_rank" : "personal_rank"); setSortDir("asc"); }
+  }
+  // Weights away from 1.00×, for the line under the toolbar (the sliders themselves are in Tools).
+  const weightsMoved = WEIGHT_SLIDERS.filter((w) => weights[w.key] !== 1);
+  const weightSummary = weightsMoved.length === 0
+    ? "all 1.00×"
+    : `${weightsMoved.map((w) => `${w.label} ${weights[w.key].toFixed(2)}×`).join(", ")}${weightsMoved.length < WEIGHT_SLIDERS.length ? ", the rest 1.00×" : ""}`;
+  const panelGrid = "grid gap-x-8 gap-y-5 border-t border-line px-4 py-4 [grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))]";
+  const panelHead = "text-[14px] font-semibold text-ink";
+  const panelText = "mt-1 text-[13px] leading-relaxed text-ink-3";
+  const toolbarButton = (open: boolean) => `${buttonClass("secondary")} ${open ? "bg-selected" : ""}`;
 
   return (
     <div>
-      {/* Position board tabs: the one tab style (site revamp R16), each position's count beside it. Post-Draft loads a
-          class's NFL draft results, sets each drafted player's Will Play (Post), and shows Dynasty+ rookie competition
-          and role standing. */}
-      <Tabs
-        small
-        label="Big Board"
-        className="mb-4"
-        active={boardTab}
-        onSelect={(key) => {
-          setBoardTab(key);
-          if (key !== "post") { setSortKey(key === "all" ? "overall_rank" : "personal_rank"); setSortDir("asc"); }
-        }}
-        tabs={BOARD_TABS.map((t) => {
-          const n = t.key === "all" || t.key === "post" ? undefined : prospects.filter((p) => p.position === t.key).length;
-          return { id: t.key, label: t.label, count: n, countTone: "neutral" as const, countNote: n != null ? `${n} ${t.label} prospects` : undefined };
-        })}
-      />
-
-      {boardTab === "post" ? (
-        <PostDraftTab
-          prospects={prospects}
-          draftPicks={draftPicks ?? []}
-          dynasty={dynasty}
-          weights={weights}
-          roleFits={roleFits}
-          standings={standings}
-          onReloadDraftPicks={onReloadDraftPicks}
-          onApplyDraftResults={onApplyDraftResults}
-          onUpdateWillPlayPost={onUpdateWillPlayPost}
-          onSaveLandingInputs={onSaveLandingInputs}
-          samples={samples}
-          samplesReady={scoresReady}
-        />
-      ) : (<>
-      {/* Controls */}
-      <div className="flex flex-wrap items-center justify-center gap-2 mb-3">
-        <input
-          className="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm placeholder-slate-500 focus:outline-none focus:border-blue-500 w-48"
-          placeholder="Search name / school…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <ClassPicker years={years} value={draftYearFilter} onChange={setDraftYearFilter} />
-        <span className="text-xs text-slate-500">{sorted.length} prospects</span>
-        {boardShares !== undefined && onSaveBoardShare && (
-          <BoardShareControl
-            year={draftYearFilter}
-            share={draftYearFilter != null ? boardShares?.get(draftYearFilter) : undefined}
-            status={boardSharesMissing ? "missing" : boardShares ? "ready" : "loading"}
-            ready={canSaveShares}
-            onCreate={createShare}
+      {/* One card: the toolbar, what Tools / Key / Columns open, then the board (the mock-up the user approved
+          2026-12-03). The two legends, the help lines and the weight sliders that used to sit above the table are
+          behind Key and Tools. */}
+      <section aria-label="Big Board" className="rounded-[14px] border border-line bg-card">
+        <div className="flex flex-wrap items-center gap-2.5 px-4 py-3.5">
+          <Segmented
+            label="Board or post-draft"
+            value={boardTab === "post" ? "post" : "board"}
+            onChange={(v) => selectTab(v === "post" ? "post" : lastPositionTab)}
+            options={[{ id: "board", label: "Board" }, { id: "post", label: "Post-draft" }]}
           />
-        )}
-        {onSetRanks && (
-          <div role="group" aria-label="Realign ranks" className="flex items-center gap-1">
-            <span className="text-sm text-slate-400">Realign ranks:</span>
-            {(["dynasty", "plus"] as const).map((by) => {
-              const label = REALIGN_LABEL[by];
-              const none = realignScored[by] === 0;
-              return (
-                <button
-                  key={by}
-                  disabled={realigning || none}
-                  onClick={() => { void realign(by); }}
-                  title={none
-                    ? (by === "plus" ? `No Dynasty+ in ${realignWhat} yet: it needs the NFL draft round or a consensus upload` : `No Dynasty Score in ${realignWhat} yet`)
-                    : `Rank ${realignWhat} by ${label}, best first (${boardTab === "all" ? "OVR and position ranks" : "position rank only"}). Asks first; Undo after.`}
-                  className="px-3 py-1 rounded text-xs font-medium transition bg-slate-800 text-teal-300 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed"
-                >By {label}</button>
-              );
-            })}
-          </div>
-        )}
-        {onSaveConsensus && (
-          <button
-            onClick={() => setConsensusOpen((o) => !o)}
-            aria-expanded={consensusOpen}
-            title="Upload a consensus big board CSV for a class: until his real pick is set, each matched player's rank is his projected pick in Dynasty+ (draft capital only, the picks within 25% of it averaged)."
-            className={`px-3 py-1 rounded text-xs font-medium transition ${consensusOpen ? "bg-selected text-white" : "bg-slate-800 text-ink-3 hover:bg-raised hover:text-white"}`}
-          >Consensus board</button>
-        )}
-        <div role="group" aria-label="Score rules" className="flex items-center gap-1">
-          <span className="text-sm text-slate-400">Rules:</span>
-          {COMPOSITE_POS.map((pos) => (
-            <button
-              key={pos}
-              onClick={() => setRulesPos(pos)}
-              aria-label={`Rules for ${pos}`}
-              title={`Every piece of the ${pos} AE Score, Dynasty Score and Dynasty+, with its size and whether it's on`}
-              className={`px-2 py-1 rounded text-xs font-semibold transition bg-slate-800 hover:bg-slate-700 ${POS_COLOR[pos] ?? "text-slate-300"}`}
-            >{pos}</button>
-          ))}
-        </div>
-      </div>
-      {rulesPos && <ScoreRulesDialog pos={rulesPos} weights={weights} onClose={() => setRulesPos(null)} />}
-      {onSaveConsensus && consensusOpen && (
-        <ConsensusPanel
-          prospects={prospects}
-          years={years}
-          defaultYear={draftYearFilter}
-          dynasty={dynasty}
-          weights={weights}
-          onSave={onSaveConsensus}
-          onClose={() => setConsensusOpen(false)}
-        />
-      )}
-      {realignNote && (
-        <p role="status" className={`text-xs mb-2 text-center ${realignNote.failed ? "text-red-400" : "text-teal-300"}`}>
-          {realignNote.text}
-          {realignNote.undo && (
-            <button onClick={() => { void undoRealign(); }} disabled={realigning}
-              className="ml-2 underline hover:text-white disabled:opacity-40">Undo</button>
+          {boardTab !== "post" && (
+            <>
+              <Segmented
+                label="Position"
+                value={boardTab}
+                onChange={selectTab}
+                options={POSITION_TABS.map((t) => {
+                  const n = t.key === "all" ? null : prospects.filter((p) => p.position === t.key).length;
+                  return { id: t.key, label: n == null ? t.label : <>{t.label} <span className="font-normal text-ink-3" title={`${n} ${t.label} prospects`}>{n}</span></> };
+                })}
+              />
+              <ClassPicker years={years} value={draftYearFilter} onChange={setDraftYearFilter} />
+              <input
+                className={`${SEARCH_CLASS} w-48`}
+                aria-label="Search name or school"
+                placeholder="Name or school"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              <span className="flex-1" />
+              <Segmented
+                label="Columns shown"
+                value={boardMemory.view}
+                onChange={(view) => setBoardMemory((m) => ({ ...m, view }))}
+                options={[{ id: "core", label: "Core" }, { id: "expanded", label: "Expanded" }]}
+              />
+              <button type="button" aria-expanded={columnsOpen} onClick={() => setColumnsOpen((o) => !o)} className={toolbarButton(columnsOpen)}>Columns</button>
+              <button type="button" aria-expanded={toolsOpen} onClick={() => setToolsOpen((o) => !o)} className={toolbarButton(toolsOpen)}>Tools</button>
+              <button type="button" aria-expanded={keyOpen} onClick={() => setKeyOpen((o) => !o)} className={toolbarButton(keyOpen)}>Key</button>
+            </>
           )}
-          <button onClick={() => setRealignNote(null)} aria-label="Dismiss" className="ml-2 text-slate-500 hover:text-white">×</button>
-        </p>
-      )}
-      {/* Grade tier legend — the colours the Pre / Post grade cells use. */}
-      <ul aria-label="Grade tiers" className="flex flex-wrap justify-center gap-x-4 gap-y-1 mb-2 text-xs">
-        {GRADE_TIERS.map((t) => (
-          <li key={t.label} className="flex items-center gap-1.5 whitespace-nowrap">
-            <span aria-hidden="true" className={`inline-block w-2.5 h-2.5 rounded-sm ${t.swatch}`} />
-            <span className={`font-semibold ${t.text}`}>{t.label}</span>
-            <span className="text-slate-500">{gradeTierRange(t)}</span>
-          </li>
-        ))}
-      </ul>
-      {/* Sample legend — the Smp column's dots. */}
-      <ul aria-label="Sample size" title={sampleTooltip} className="flex flex-wrap justify-center gap-x-4 gap-y-1 mb-2 text-xs">
-        <li className="text-slate-500 whitespace-nowrap">Smp (sample charted):</li>
-        {SAMPLE_TIERS.map((t) => (
-          <li key={t.tier} className="flex items-center gap-1.5 whitespace-nowrap">
-            <span aria-hidden="true" className={`inline-block w-2.5 h-2.5 rounded-full ${t.dot}`} />
-            <span className="text-slate-400">{t.label}</span>
-          </li>
-        ))}
-      </ul>
-      <p className="text-xs text-slate-600 mb-2 text-center">Drag rows to reorder · Click rank or a grade to edit (1.0–100.0; Pre mirrors Dynasty) · Click any column header to sort{onSetShareRedacted ? " · The eye beside a name redacts him on shared links" : ""}{consensusAt.size > 0 ? " · Dynasty+ P = projected from the consensus board · NC = not on it, projected undrafted" : ""}</p>
-      <p className="text-xs text-slate-600 mb-2 text-center">AE Score true spread: {compositeStatus}</p>
-      <p className="text-xs text-slate-600 mb-2 text-center">
-        Opponent strength (scores only): {opponentStatus}
-        {unrecognized.length > 0 && (
-          <span className="text-amber-700" title="Rename the opponent, or link the game in Scouting → PFF Links: a name matched to a PFF game there is remembered for your other games.">
-            {" "}· Unrecognized opponents: {unrecognized.join(", ")}
-          </span>
-        )}
-      </p>
-      <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 mb-3 text-xs text-slate-400">
-        <div role="group" aria-label="Score view" className="inline-flex rounded border border-slate-700 overflow-hidden"
-          title="Live: scores sharpen as you chart more. As of draft: a drafted class's scores as they stood at its draft (🔒).">
-          {(["live", "draft"] as const).map((mode) => (
-            <button
-              key={mode}
-              aria-pressed={scoreMode === mode}
-              onClick={() => chooseScoreMode(mode)}
-              className={`px-2 py-0.5 ${scoreMode === mode ? "bg-teal-800 text-white" : "bg-slate-900 text-slate-400 hover:bg-slate-800"}`}
-            >{mode === "live" ? "Live" : "As of draft"}</button>
-          ))}
         </div>
-        <span className="text-slate-500">Dynasty weights</span>
-        {WEIGHT_SLIDERS.map((w) => (
-          <label key={w.key} className="flex items-center gap-1.5" title={w.hint}>
-            <span>{w.label}</span>
-            <input
-              type="range" min={WEIGHT_MIN} max={WEIGHT_MAX} step={WEIGHT_STEP}
-              value={weights[w.key]}
-              onChange={(e) => setWeight(w.key, Number(e.target.value))}
-              aria-label={`${w.label} weight`}
-              className="w-20 accent-teal-500"
-            />
-            <span className="w-9 tabular-nums text-slate-300">{weights[w.key].toFixed(2)}×</span>
-          </label>
-        ))}
-        <button
-          onClick={resetWeights}
-          className="px-2 py-0.5 rounded bg-slate-800 text-slate-400 hover:bg-slate-700"
-        >Reset</button>
-      </div>
 
-      {loading ? (
-        <div className="text-slate-500 text-sm text-center py-12">Loading…</div>
-      ) : sorted.length === 0 ? (
-        <div className="text-slate-500 text-sm text-center py-12">No prospects match your filters.</div>
-      ) : (
-        renderStandardTable()
+        {boardTab !== "post" && (
+          <>
+            {columnsOpen && (
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line px-4 py-3 text-[13px] text-ink-2">
+                <span className="text-[12px] font-semibold uppercase tracking-[.08em] text-ink-3">Show</span>
+                {BAND_NAMES.map((b) => (
+                  <label key={b.id} className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      className="accent-gold"
+                      checked={!hiddenBands.has(b.id)}
+                      onChange={() => setBoardMemory((m) => ({ ...m, hidden: m.hidden.includes(b.id) ? m.hidden.filter((x) => x !== b.id) : [...m.hidden, b.id] }))}
+                    />
+                    {b.label}
+                  </label>
+                ))}
+                <span className="text-[12px] text-ink-3">Core shows grades, round, scores, games, age and size; Expanded every column.</span>
+              </div>
+            )}
+
+            {toolsOpen && (
+              <div className={panelGrid}>
+                {onSetRanks && (
+                  <div role="group" aria-label="Realign ranks">
+                    <h3 className={panelHead}>Realign ranks</h3>
+                    <p className={panelText}>Re-rank {realignWhat}, best first. Asks first; Undo after.</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {(["dynasty", "plus"] as const).map((by) => {
+                        const label = REALIGN_LABEL[by];
+                        const none = realignScored[by] === 0;
+                        return (
+                          <button
+                            key={by}
+                            type="button"
+                            disabled={realigning || none}
+                            onClick={() => { void realign(by); }}
+                            title={none
+                              ? (by === "plus" ? `No Dynasty+ in ${realignWhat} yet: it needs the NFL draft round or a consensus upload` : `No Dynasty Score in ${realignWhat} yet`)
+                              : `Rank ${realignWhat} by ${label}, best first (${boardTab === "all" ? "OVR and position ranks" : "position rank only"}). Asks first; Undo after.`}
+                            className={buttonClass("secondary", "sm")}
+                          >By {label}</button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                {onSaveConsensus && (
+                  <div>
+                    <h3 className={panelHead}>Consensus board</h3>
+                    <p className={panelText}>Upload a class&apos;s consensus big board: until his real pick is set, a matched player&apos;s rank is his projected pick in Dynasty+.</p>
+                    <button
+                      type="button"
+                      onClick={() => setConsensusOpen((o) => !o)}
+                      aria-expanded={consensusOpen}
+                      title="Upload a consensus big board CSV for a class: until his real pick is set, each matched player's rank is his projected pick in Dynasty+ (draft capital only, the picks within 25% of it averaged)."
+                      className={`mt-2 ${buttonClass("secondary", "sm")} ${consensusOpen ? "bg-selected" : ""}`}
+                    >Consensus board</button>
+                  </div>
+                )}
+                {boardShares !== undefined && onSaveBoardShare && (
+                  <div>
+                    <h3 className={panelHead}>Share this board</h3>
+                    <p className={panelText}>A link to the class on screen as it stands now. The eye beside a name redacts him on it.</p>
+                    <div className="mt-2">
+                      <BoardShareControl
+                        year={draftYearFilter}
+                        share={draftYearFilter != null ? boardShares?.get(draftYearFilter) : undefined}
+                        status={boardSharesMissing ? "missing" : boardShares ? "ready" : "loading"}
+                        ready={canSaveShares}
+                        onCreate={createShare}
+                      />
+                    </div>
+                  </div>
+                )}
+                <div role="group" aria-label="Score rules">
+                  <h3 className={panelHead}>Score rules</h3>
+                  <p className={panelText}>Every piece of a position&apos;s AE Score, Dynasty Score and Dynasty+, with its size and whether it&apos;s on.</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {COMPOSITE_POS.map((pos) => (
+                      <button
+                        key={pos}
+                        type="button"
+                        onClick={() => setRulesPos(pos)}
+                        aria-label={`Rules for ${pos}`}
+                        title={`Every piece of the ${pos} AE Score, Dynasty Score and Dynasty+, with its size and whether it's on`}
+                        className={buttonClass("secondary", "sm")}
+                      >{pos}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="[grid-column:1/-1]">
+                  <div className="flex items-center gap-3">
+                    <h3 className={panelHead}>Dynasty weights</h3>
+                    <button type="button" onClick={resetWeights} className={buttonClass("ghost", "sm")}>Reset</button>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-6 gap-y-2.5 text-[13px] text-ink-2">
+                    {WEIGHT_SLIDERS.map((w) => (
+                      <label key={w.key} className="flex items-center gap-2" title={w.hint}>
+                        <span className="w-[84px]">{w.label}</span>
+                        <input
+                          type="range" min={WEIGHT_MIN} max={WEIGHT_MAX} step={WEIGHT_STEP}
+                          value={weights[w.key]}
+                          onChange={(e) => setWeight(w.key, Number(e.target.value))}
+                          aria-label={`${w.label} weight`}
+                          className="w-24 accent-gold"
+                        />
+                        <span className={`w-11 tabular-nums ${weights[w.key] !== 1 ? "font-semibold text-ink" : "text-ink-3"}`}>{weights[w.key].toFixed(2)}×</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+            {onSaveConsensus && consensusOpen && (
+              <div className="border-t border-line px-4 py-4">
+                <ConsensusPanel
+                  prospects={prospects}
+                  years={years}
+                  defaultYear={draftYearFilter}
+                  dynasty={dynasty}
+                  weights={weights}
+                  onSave={onSaveConsensus}
+                  onClose={() => setConsensusOpen(false)}
+                />
+              </div>
+            )}
+
+            {keyOpen && (
+              <div className={panelGrid}>
+                <div>
+                  <h3 className={panelHead}>Grade tiers (Pre and Post)</h3>
+                  {/* The colours the Pre / Post grade cells use. */}
+                  <ul aria-label="Grade tiers" className="mt-2 space-y-1.5 text-[13px]">
+                    {GRADE_TIERS.map((t) => (
+                      <li key={t.label} className="flex items-center gap-2 whitespace-nowrap">
+                        <span aria-hidden="true" className={`inline-block h-2.5 w-2.5 rounded-sm ${t.swatch}`} />
+                        <span className={`font-semibold ${t.text}`}>{t.label}</span>
+                        <span className="tabular-nums text-ink-3">{gradeTierRange(t)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <h3 className={panelHead}>Smp: how much of him is charted</h3>
+                  {/* The Smp column's dots. */}
+                  <ul aria-label="Sample size" title={sampleTooltip} className="mt-2 space-y-1.5 text-[13px]">
+                    {SAMPLE_TIERS.map((t) => (
+                      <li key={t.tier} className="flex items-center gap-2 whitespace-nowrap">
+                        <span aria-hidden="true" className={`inline-block h-2.5 w-2.5 rounded-full ${t.dot}`} />
+                        <span className="text-ink-2">{t.label}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <h3 className={panelHead}>Working the board</h3>
+                  <p className={panelText}>Click a name to open his page · Drag rows to reorder · Click rank or a grade to edit (1.0–100.0; Pre mirrors Dynasty) · Click any column header to sort{onSetShareRedacted ? " · The eye beside a name redacts him on shared links" : ""}{consensusAt.size > 0 ? " · Dynasty+ P = projected from the consensus board · NC = not on it, projected undrafted" : ""}</p>
+                  <p className={panelText}>Scores: Live sharpens as you chart more. As of draft shows a drafted class&apos;s scores as they stood at its draft (🔒).</p>
+                </div>
+                <div className="[grid-column:1/-1]">
+                  <h3 className={panelHead}>The scores right now</h3>
+                  <p className={panelText}>AE Score true spread: {compositeStatus}</p>
+                  <p className={panelText}>
+                    Opponent strength (scores only): {opponentStatus}
+                    {unrecognized.length > 0 && (
+                      <span className="text-gold" title="Rename the opponent, or link the game in Scouting → PFF Links: a name matched to a PFF game there is remembered for your other games.">
+                        {" "}· Unrecognized opponents: {unrecognized.join(", ")}
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-4 py-2.5 text-[13px]">
+              <span className="text-[12px] font-semibold uppercase tracking-[.08em] text-ink-3">Scores</span>
+              <Segmented
+                label="Score view"
+                value={scoreMode}
+                onChange={chooseScoreMode}
+                options={[{ id: "live", label: "Live" }, { id: "draft", label: "As of draft" }]}
+              />
+              <button type="button" onClick={() => setToolsOpen(true)} title="The Dynasty weights (open Tools to move them)" className="text-left text-ink-3 hover:text-white">
+                Weights: {weightSummary}
+              </button>
+              {unrecognized.length > 0 && (
+                <button type="button" onClick={() => setKeyOpen(true)} className="font-semibold text-gold hover:underline">
+                  {unrecognized.length} {unrecognized.length === 1 ? "opponent" : "opponents"} not recognized
+                </button>
+              )}
+              <span className="flex-1" />
+              <span className="text-ink-3">{sorted.length} prospects</span>
+            </div>
+
+            {realignNote && (
+              <p role="status" className={`border-t border-line px-4 py-2.5 text-[13px] ${realignNote.failed ? "text-bad" : "text-ink-2"}`}>
+                {realignNote.text}
+                {realignNote.undo && (
+                  <button onClick={() => { void undoRealign(); }} disabled={realigning}
+                    className="ml-2 font-semibold underline hover:text-white disabled:opacity-40">Undo</button>
+                )}
+                <button onClick={() => setRealignNote(null)} aria-label="Dismiss" className="ml-2 text-ink-3 hover:text-white">×</button>
+              </p>
+            )}
+
+            {loading ? (
+              <div className="border-t border-line px-4 py-12 text-center text-[14px] text-ink-3">Loading…</div>
+            ) : sorted.length === 0 ? (
+              <div className="border-t border-line px-4 py-12 text-center text-[14px] text-ink-3">No prospects match your filters.</div>
+            ) : (
+              renderStandardTable()
+            )}
+          </>
+        )}
+      </section>
+      {rulesPos && <ScoreRulesDialog pos={rulesPos} weights={weights} onClose={() => setRulesPos(null)} />}
+
+      {/* Post-draft loads a class's NFL draft results, sets each drafted player's Will Play (Post), and shows
+          Dynasty+ rookie competition and role standing. */}
+      {boardTab === "post" && (
+        <div className="mt-4">
+          <PostDraftTab
+            prospects={prospects}
+            draftPicks={draftPicks ?? []}
+            dynasty={dynasty}
+            weights={weights}
+            roleFits={roleFits}
+            standings={standings}
+            onReloadDraftPicks={onReloadDraftPicks}
+            onApplyDraftResults={onApplyDraftResults}
+            onUpdateWillPlayPost={onUpdateWillPlayPost}
+            onSaveLandingInputs={onSaveLandingInputs}
+            samples={samples}
+            samplesReady={scoresReady}
+          />
+        </div>
       )}
-      </>)}
     </div>
   );
 }

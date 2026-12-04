@@ -524,11 +524,6 @@ function expectedForPlay(pl: QBPlay, R: ResolvedBaselines): number | null {
   return R.model ? expectedForRow({ design: QB_DESIGN, model: R.model, correction: R.correction }, pl) : null;
 }
 
-/** The fitted QB AAE model (with its tag correction), for the Grading checks. */
-export function qbFitted(R: ResolvedBaselines): FittedDifficulty<QBPlay> {
-  return { design: QB_DESIGN, model: R.model, correction: R.correction };
-}
-
 // Weighted expected throw value for one dimension AND the QB's actual throw
 // value over the same subset of plays (those where the dimension is filled and
 // the league has a matching bucket). Comparing actual to expected on the same

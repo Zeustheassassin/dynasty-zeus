@@ -38,38 +38,37 @@ beforeEach(() => {
 });
 
 describe("useDraftBoardProspects", () => {
-  it("is settled with no board when nobody is signed in", () => {
+  it("has no board and reads nothing when nobody is signed in", () => {
     const { result } = renderHook(() => useDraftBoardProspects(null, null, true));
-    expect(result.current).toEqual({ rows: [], settled: true });
+    expect(result.current).toEqual({ rows: [] });
     expect(h.reads).toEqual([]);
   });
 
-  it("reads nothing and isn't settled until it's active", () => {
+  it("reads nothing until it's active", () => {
     const { result } = renderHook(() => useDraftBoardProspects("u1", null, false));
-    expect(result.current.settled).toBe(false);
+    expect(result.current.rows).toEqual([]);
     expect(h.reads).toEqual([]);
   });
 
-  it("loads the class's board in board order, with the consensus columns, then is settled", async () => {
+  it("loads the class's board in board order, with the consensus columns", async () => {
     h.result = { data: [row("Second", 2), row("First", 1)], error: null };
     const { result } = renderHook(() => useDraftBoardProspects("u1", null, true));
-    await waitFor(() => expect(result.current.settled).toBe(true));
-    expect(result.current.rows.map((r) => r.id)).toEqual(["First", "Second"]);
+    await waitFor(() => expect(result.current.rows.map((r) => r.id)).toEqual(["First", "Second"]));
     expect(String(h.reads[0][1])).toContain("consensus_rank,consensus_class");
     expect(h.reads).toContainEqual(["eq", "draft_class_year", 2027]);
   });
 
-  it("is settled with no rows when the load fails", async () => {
+  it("has no rows when the load fails", async () => {
     h.result = { data: null, error: { message: "boom" } };
     const { result } = renderHook(() => useDraftBoardProspects("u1", null, true));
-    await waitFor(() => expect(result.current.settled).toBe(true));
+    await waitFor(() => expect(h.reads.length).toBeGreaterThan(0));
     expect(result.current.rows).toEqual([]);
   });
 
   it("waits for the class to settle before reading", () => {
     h.ready = false;
     const { result } = renderHook(() => useDraftBoardProspects("u1", null, true));
-    expect(result.current.settled).toBe(false);
+    expect(result.current.rows).toEqual([]);
     expect(h.reads).toEqual([]);
   });
 });

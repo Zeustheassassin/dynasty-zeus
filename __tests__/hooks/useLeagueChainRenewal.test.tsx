@@ -6,9 +6,9 @@ import { renderHook, act, waitFor } from "@testing-library/react";
 // loader reading rows saved under last season's league id on the renewed league.
 
 type Rows = Record<string, unknown>[];
-interface Tables { league_management: Rows; commissioner_payments: Rows; league_bylaws: Rows; leaguesafe_links: Rows; league_payments: Rows; league_money: Rows; league_season_money: Rows }
+interface Tables { league_management: Rows; league_bylaws: Rows; leaguesafe_links: Rows; league_payments: Rows; league_money: Rows; league_season_money: Rows }
 const db = vi.hoisted(() => ({
-  tables: { league_management: [], commissioner_payments: [], league_bylaws: [], leaguesafe_links: [], league_payments: [], league_money: [], league_season_money: [] } as Tables,
+  tables: { league_management: [], league_bylaws: [], leaguesafe_links: [], league_payments: [], league_money: [], league_season_money: [] } as Tables,
   /** Tables the database doesn't have (an account before migration 128). */
   missing: new Set<string>(),
   failUpserts: false,
@@ -63,7 +63,7 @@ function route(facts: Record<string, LeagueChainFact>) {
 
 beforeEach(() => {
   localStorage.clear();
-  db.tables = { league_management: [], commissioner_payments: [], league_bylaws: [], leaguesafe_links: [], league_payments: [], league_money: [], league_season_money: [] };
+  db.tables = { league_management: [], league_bylaws: [], leaguesafe_links: [], league_payments: [], league_money: [], league_season_money: [] };
   db.missing = new Set();
   db.failUpserts = false;
   db.upserts = [];
@@ -126,28 +126,21 @@ describe("useLeagueChain", () => {
 describe("useManagementState across a renewal", () => {
   const user = { id: "u1" };
   const saved = () => {
-    db.tables.league_management = [{ league_id: "101", paid_2026: true, paid_2027: true, commissioner: true, amount: "25", commitment_status: "staying" }];
-    db.tables.commissioner_payments = [{ league_id: "101", owner_id: "o1", paid_2026: true }, { league_id: "101", owner_id: "o2", paid_2026: false }];
+    db.tables.league_management = [{ league_id: "101", commissioner: true, amount: "25", commitment_status: "staying" }];
     db.tables.league_bylaws = [{ league_id: "101", content: "No tanking." }];
     db.tables.leaguesafe_links = [{ league_id: "101", season: 2027, url: "https://www.leaguesafe.com/league/1" }];
   };
-  /** The account before migration 128: no league_payments table, the paid years in the old columns. */
-  const beforeMigration = () => { db.missing = new Set(["league_payments", "league_money", "league_season_money"]); };
-
   it("waits for the chain, then shows last season's rows under the renewed league", async () => {
     saved();
-    beforeMigration();
     const { result } = renderHook(() => useManagementState(user));
     await act(async () => { await Promise.resolve(); });
     expect(db.reads).toBe(0); // nothing is read (or shown under the wrong league) until the chain has settled
 
     act(() => publishLeagueChainIndex(buildLeagueChainIndex([league("102", "101", "2027")], {}, true)));
     await waitFor(() => expect(result.current.leagueMgmtData["102"]).toBeDefined());
-    expect(result.current.paymentsStatus).toBe("legacy");
-    expect(result.current.leagueMgmtData["102"]).toMatchObject({ paid_2026: true, paid_2027: true, commissioner: true, amount: "25", commitment_status: "staying" });
+    expect(result.current.paymentsStatus).toBe("ready");
+    expect(result.current.leagueMgmtData["102"]).toMatchObject({ commissioner: true, amount: "25", commitment_status: "staying" });
     expect(result.current.leagueMgmtData["101"]).toBeUndefined();
-    expect(Object.keys(result.current.paidBook["102"]).sort()).toEqual(["me", "o1", "o2"]);
-    expect(result.current.paidBook["102"].o1).toEqual({ 2026: true });
     expect(result.current.leagueBylaws["102"]).toBe("No tanking.");
     expect(result.current.leagueSafeLinks["102"]).toEqual({ 2027: "https://www.leaguesafe.com/league/1" });
     expect(db.upserts).toEqual([]); // nothing is copied or moved
@@ -155,13 +148,12 @@ describe("useManagementState across a renewal", () => {
 
   it("lets the row saved since the renewal win, field by field for LeagueSafe seasons", async () => {
     saved();
-    beforeMigration();
-    db.tables.league_management.unshift({ league_id: "102", paid_2026: true, paid_2027: true, paid_2028: true, commissioner: true, amount: "30", commitment_status: "staying" });
+    db.tables.league_management.unshift({ league_id: "102", commissioner: true, amount: "30", commitment_status: "staying" });
     db.tables.leaguesafe_links.unshift({ league_id: "102", season: 2027, url: "" }, { league_id: "102", season: 2028, url: "https://www.leaguesafe.com/league/2" });
     publishLeagueChainIndex(buildLeagueChainIndex([league("102", "101", "2027")], {}, true));
     const { result } = renderHook(() => useManagementState(user));
     await waitFor(() => expect(result.current.leagueMgmtData["102"]).toBeDefined());
-    expect(result.current.leagueMgmtData["102"]).toMatchObject({ amount: "30", paid_2028: true });
+    expect(result.current.leagueMgmtData["102"]).toMatchObject({ amount: "30" });
     // 2027 was cleared on the renewed league: it stays cleared; 2028 is the new link.
     expect(result.current.leagueSafeLinks["102"]).toEqual({ 2027: "", 2028: "https://www.leaguesafe.com/league/2" });
   });
@@ -200,10 +192,9 @@ describe("useManagementState payments (league_payments)", () => {
     return view;
   };
 
-  it("reads payments by chain id under the league as it is now, and no longer reads the old columns", async () => {
-    // The old columns say 2028 is paid; the table, which now holds the truth, says it isn't.
+  it("reads payments by chain id under the league as it is now, and never an old paid column", async () => {
+    // A row from before migration 131 dropped the paid_<year> columns says 2028 is paid; only league_payments counts.
     db.tables.league_management = [{ league_id: "101", paid_2026: true, paid_2028: true, commissioner: true, picks_traded: true, amount: "25" }];
-    db.tables.commissioner_payments = [{ league_id: "101", owner_id: "o9", paid_2026: true }];
     db.tables.league_payments = [
       { chain_id: "100", season: 2026, owner_id: "me", paid: true },
       { chain_id: "100", season: 2027, owner_id: "me", paid: true },
@@ -260,18 +251,19 @@ describe("useManagementState payments (league_payments)", () => {
     expect(result.current.paidBook["102"].o1).toEqual({});
   });
 
-  it("saves nothing while the old columns are being read, or before the league's chain is known", async () => {
+  it("saves nothing when the payments couldn't be read, or before the league's chain is known", async () => {
     db.missing = new Set(["league_payments", "league_money", "league_season_money"]);
     renewed();
-    const legacy = renderHook(() => useManagementState(user, "sleeper-me"));
-    await waitFor(() => expect(legacy.result.current.paymentsStatus).toBe("legacy"));
+    const failed = renderHook(() => useManagementState(user, "sleeper-me"));
+    await waitFor(() => expect(failed.result.current.paymentsStatus).toBe("failed"));
+    expect(failed.result.current.paidBook).toEqual({});
     let ok = true;
-    await act(async () => { ok = await legacy.result.current.setPaid("102", ["me"], 2027, true); });
+    await act(async () => { ok = await failed.result.current.setPaid("102", ["me"], 2027, true); });
     expect(ok).toBe(false);
-    await act(async () => { ok = await legacy.result.current.saveWinnings("102", 2026, 60); });
+    await act(async () => { ok = await failed.result.current.saveWinnings("102", 2026, 60); });
     expect(ok).toBe(false);
     expect(db.upserts).toEqual([]);
-    legacy.unmount();
+    failed.unmount();
 
     // The table is there, but the league's earlier seasons haven't been confirmed: its chain id isn't known.
     db.missing = new Set();

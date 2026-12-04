@@ -455,6 +455,3 @@ export function sameName(a: string, b: string): boolean {
   const norm = (s: string) => s.toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, "").replace(/[^a-z]/g, "");
   return norm(a) === norm(b);
 }
-
-/** ESPN team ids that exist (for validating a request). */
-export const TEAM_IDS: readonly number[] = Object.keys(NFL_TEAMS).map(Number);

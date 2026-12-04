@@ -1,5 +1,5 @@
 "use client";
-import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 import { ELEVATION } from "../../lib/uiTheme";
 
 type Padding = "sm" | "md" | "lg";
@@ -26,25 +26,5 @@ export function Card({ children, padding = "md", elevated = false, className = "
     <div className={`${BASE} ${PADDING[padding]} ${elevated ? ELEVATION.raised : ""} ${className}`} {...rest}>
       {children}
     </div>
-  );
-}
-
-interface CardButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  children: ReactNode;
-  padding?: Padding;
-}
-
-/** Card variant for a whole card that acts as one click target (e.g. a
- *  league summary tile navigating to that league) — same shell, plus the
- *  hover/focus feedback a `<button>` needs that a plain `<div>` doesn't. */
-export function CardButton({ children, padding = "md", className = "", type = "button", ...rest }: CardButtonProps) {
-  return (
-    <button
-      type={type}
-      className={`${BASE} ${PADDING[padding]} text-left transition hover:border-line-strong hover:bg-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold ${className}`}
-      {...rest}
-    >
-      {children}
-    </button>
   );
 }

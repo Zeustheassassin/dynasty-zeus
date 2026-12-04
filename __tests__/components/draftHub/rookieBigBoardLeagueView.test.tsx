@@ -98,7 +98,7 @@ function Harness() {
 }
 
 const shownNames = (container: HTMLElement) =>
-  [...container.querySelectorAll("span.font-medium.truncate")].map((el) => el.textContent);
+  [...container.querySelectorAll("[data-prospect-name]")].map((el) => el.textContent);
 
 beforeEach(() => {
   h.state = { lines: LINES, seasons: [2024, 2025], error: null, retry: vi.fn() };

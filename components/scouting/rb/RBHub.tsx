@@ -1,85 +1,45 @@
 "use client";
-import { useState, useMemo, useEffect, startTransition } from "react";
+import { useMemo } from "react";
 import dynamic from "next/dynamic";
-import Tabs from "../../ui/Tabs";
-import type { OverviewData } from "../overview/ProspectOverview";
-import type { Prospect, ProspectWithStats, ScoutingGame, RBPlay, RBRunTypeStat } from "../../../lib/types";
+import type { ScoutingGame, RBPlay, RBRunTypeStat } from "../../../lib/types";
+import { PositionHubViews, useOpenProspect, type PositionHubProps } from "../shared/PositionHub";
+import type { ProspectRateColumn } from "../shared/ProspectsTable";
 
 type RBRunTypeKey = "outside_zone" | "inside_zone" | "outside_man_gap" | "inside_man_gap";
+const RUN_TYPE_COLS: { key: RBRunTypeKey; label: string }[] = [
+  { key: "outside_zone",    label: "Out Zone" },
+  { key: "inside_zone",     label: "In Zone" },
+  { key: "outside_man_gap", label: "Out Gap" },
+  { key: "inside_man_gap",  label: "In Gap" },
+];
 
-const RBProspectList      = dynamic(() => import("./RBProspectList"), { ssr: false });
-const RBChartingBoard     = dynamic(() => import("./RBChartingBoard"), { ssr: false });
-const ProspectRosterSheet = dynamic(() => import("../ProspectRosterSheet"), { ssr: false });
+const RBChartingBoard = dynamic(() => import("./RBChartingBoard"), { ssr: false });
 
-export interface RBHubProps {
-  prospectsWithStats: ProspectWithStats[];
-  loading: boolean;
-  onAddProspect: (data: Omit<Prospect, "id" | "user_id" | "created_at" | "updated_at">) => Promise<void>;
-  onDataChanged: () => void;
-  draftYearFilter: number | null;
-  setDraftYearFilter: (y: number | null) => void;
-  navigateToProspect?: Prospect | null;
-  /** With navigateToProspect: open his board on Chart Game with this game picked (Unwatched tab). */
-  navigateToGameId?: string | null;
-  onNavigated?: () => void;
-  /** ScoutingHub's data for the board's Overview page (scores, percentiles). */
-  overviewData: OverviewData;
+export interface RBHubProps extends PositionHubProps {
   games: ScoutingGame[];
   rbPlays: RBPlay[];
   rbRunTypeStatsByProspect: Map<string, Record<RBRunTypeKey, RBRunTypeStat>>;
-  /** Charted games per prospect (the list's "6/8G"); null = unknown, logged only. */
-  chartedGames: ReadonlyMap<string, number> | null;
-  /** Ready-to-chart prospects' PFF grades (lib/scouting/readyToChart.ts), for the Rank sort. */
-  readyGrades: ReadonlyMap<string, number | null> | null;
 }
 
-type HubView = "list" | "roster";
-
-export default function RBHub({
-  prospectsWithStats,
-  loading,
-  onAddProspect,
-  onDataChanged,
-  draftYearFilter,
-  setDraftYearFilter,
-  navigateToProspect,
-  navigateToGameId,
-  onNavigated,
-  overviewData,
-  games,
-  rbPlays,
-  rbRunTypeStatsByProspect,
-  chartedGames,
-  readyGrades,
-}: RBHubProps) {
-  const [selectedProspect, setSelectedProspect] = useState<Prospect | null>(null);
-  // The game his board opens on (Unwatched tab); null = the board's usual start.
-  const [startGameId, setStartGameId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (navigateToProspect) {
-      startTransition(() => {
-        setSelectedProspect(navigateToProspect);
-        setStartGameId(navigateToGameId ?? null);
-      });
-      onNavigated?.();
-    }
-  }, [navigateToProspect, navigateToGameId, onNavigated]);
-  const [hubView, setHubView] = useState<HubView>("list");
-
+export default function RBHub(props: RBHubProps) {
+  const { prospectsWithStats, onDataChanged, overviewData, games, rbPlays, rbRunTypeStatsByProspect } = props;
+  const page = useOpenProspect(props);
   const rbProspects = prospectsWithStats.filter((p) => p.position === "RB");
 
-  const gameCountByProspect = useMemo<Record<string, number>>(
-    () => Object.fromEntries(rbProspects.map((p) => [p.id, p.total_games ?? 0])),
-    [rbProspects]
-  );
+  // The list's own columns: his success rate on each run scheme.
+  const rates = useMemo<ProspectRateColumn[]>(() => RUN_TYPE_COLS.map(({ key, label }) => ({
+    id: `run_${key}`, label, title: `Success rate on ${label.toLowerCase()} runs: successful runs of runs charted`,
+    read: (p) => { const s = rbRunTypeStatsByProspect.get(p.id)?.[key]; return s ? { made: s.success, count: s.count } : null; },
+  })), [rbRunTypeStatsByProspect]);
 
-  if (selectedProspect) {
+  if (page.selected) {
     return (
       <RBChartingBoard
-        prospect={selectedProspect}
-        initialGameId={startGameId}
-        onBack={() => { setSelectedProspect(null); setStartGameId(null); }} // the board reloads the hub on unmount if it wrote anything
+        // A fresh board per prospect, so stepping to the next one (his page's previous / next) starts clean.
+        key={page.selected.id}
+        prospect={page.selected}
+        initialGameId={page.startGameId}
+        onBack={page.close}
         onDataChanged={onDataChanged}
         overviewData={overviewData}
         allProspects={rbProspects}
@@ -89,42 +49,5 @@ export default function RBHub({
     );
   }
 
-  return (
-    <div>
-      {/* Inner tab bar: the one tab style (site revamp R16) */}
-      <Tabs
-        small
-        label="Prospects or their data"
-        className="mb-5"
-        active={hubView}
-        onSelect={(v) => { if (v === "list" && hubView === "roster") onDataChanged(); setHubView(v); }}
-        tabs={[{ id: "list" as HubView, label: "Prospects" }, { id: "roster" as HubView, label: "Prospect Data" }]}
-      />
-
-      {hubView === "list" && (
-        <RBProspectList
-          prospects={rbProspects}
-          gameCountByProspect={gameCountByProspect}
-          chartedGames={chartedGames}
-          readyGrades={readyGrades}
-          runTypeStatsByProspect={rbRunTypeStatsByProspect}
-          loading={loading}
-          onSelectProspect={setSelectedProspect}
-          onAddProspect={onAddProspect}
-          onDataChanged={onDataChanged}
-          draftYearFilter={draftYearFilter}
-          setDraftYearFilter={setDraftYearFilter}
-        />
-      )}
-
-      {hubView === "roster" && (
-        <ProspectRosterSheet
-          prospects={rbProspects}
-          rolePos="RB"
-          overviewData={overviewData}
-          onDataChanged={onDataChanged}
-        />
-      )}
-    </div>
-  );
+  return <PositionHubViews position="RB" rolePos="RB" prospects={rbProspects} rates={rates} hub={props} onSelectProspect={page.open} />;
 }

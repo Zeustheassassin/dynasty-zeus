@@ -28,33 +28,7 @@ function getFuturePaidYears(row: LeagueMgmtRow | undefined): number[] {
     .sort((a, b) => a - b);
 }
 
-export interface FuturePaidBadge {
-  label: string;
-  colorClass: string;
-}
-
-/**
- * Summarizes which seasons after the current one are marked paid on a
- * league_management row, e.g. "Paid thru 2028". Returns null when nothing
- * beyond the current season is paid, so callers can omit the badge.
- */
-export function getFuturePaidBadge(row: LeagueMgmtRow | undefined): FuturePaidBadge | null {
-  const futurePaidYears = getFuturePaidYears(row);
-  if (futurePaidYears.length === 0) return null;
-
-  const maxYear = futurePaidYears[futurePaidYears.length - 1];
-  return {
-    label: futurePaidYears.length === 1 ? `Paid ${maxYear}` : `Paid thru ${maxYear}`,
-    colorClass: "text-emerald-400 bg-emerald-950/40 border-emerald-800",
-  };
-}
-
 /** True if any season after the current one is marked paid. Drives the Paid Future dot. */
 export function isFuturePaid(row: LeagueMgmtRow | undefined): boolean {
   return getFuturePaidYears(row).length > 0;
-}
-
-/** Softened dot color (same muted palette as commitment status) for the Paid Future indicator. */
-export function getPaidFutureDotColor(paid: boolean): string {
-  return paid ? "bg-emerald-400/70" : "bg-red-400/70";
 }

@@ -87,24 +87,3 @@ export const injuryRiskTier = (
   if (score >= 10) return { label: "Moderate", short: "MOD", cls: "bg-amber-900/70 text-amber-300", score };
   return { label: "Low", short: "LOW", cls: "bg-emerald-900/40 text-emerald-400", score };
 };
-
-// Distinct from injuryBadge (which shows the raw current status) — this is a
-// forward-looking risk read combining position, age, and current status.
-// Suppressed for the Low tier (score 0 = young + healthy) to avoid cluttering
-// the common case; Low is only ever score 0 given the discrete score steps.
-export const injuryRiskBadge = (
-  age: number | undefined | null,
-  pos: string,
-  status: string | null | undefined,
-) => {
-  const tier = injuryRiskTier(age, pos, status);
-  if (tier.score === 0) return null;
-  return (
-    <span
-      className={`ml-1 rounded px-1 py-0.5 text-[12px] font-bold ${tier.cls}`}
-      title={`Injury risk: ${tier.label} (position + age + current status)`}
-    >
-      {tier.short}
-    </span>
-  );
-};

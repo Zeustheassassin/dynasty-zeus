@@ -136,9 +136,9 @@ describe("My money", () => {
     expect(within(within(table).getByRole("row", { name: new RegExp(`^${Y + 1}\\b`) })).getByText("−$25")).toBeTruthy();
   });
 
-  it("reads the old paid years read-only until migration 128 is applied", () => {
-    show({ paymentsStatus: "legacy" });
-    expect(screen.getByText(/run migration 128 in Supabase/)).toBeTruthy();
+  it("is read-only, and says so, when the payments couldn't be loaded", () => {
+    show({ paymentsStatus: "failed" });
+    expect(screen.getByText(/Your payments couldn.t be loaded/)).toBeTruthy();
     const chip = screen.getByRole("button", { name: `Your ${Y} dues in Just A Member: owed` }) as HTMLButtonElement;
     expect(chip.disabled).toBe(true);
     fireEvent.click(chip);

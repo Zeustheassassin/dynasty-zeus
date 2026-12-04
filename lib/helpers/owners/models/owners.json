@@ -83,14 +83,5 @@
     "moveLift": 3.4,
     "moveDays": 60,
     "positionDays": 45
-  },
-  "grades": {
-    "ownerA": 8.5,
-    "ownerB": 4.3,
-    "ownerC": 2.8,
-    "leagueA": 10,
-    "leagueB": 7.5,
-    "leagueC": 5,
-    "leagueD": 2.5
   }
 }

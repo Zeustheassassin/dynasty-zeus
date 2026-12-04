@@ -45,6 +45,9 @@ export interface UsePushAlertsReturn {
   sendTest: () => void;
 }
 
+/** How long the server holds a test alert, so the phone can be locked first. */
+const TEST_DELAY_S = 10;
+
 /** The VAPID public key (base64url) as the bytes PushManager.subscribe takes. */
 export function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
   const padding = "=".repeat((4 - (base64.length % 4)) % 4);
@@ -167,10 +170,15 @@ export function usePushAlerts(): UsePushAlertsReturn {
     setNotice(null);
     void (async () => {
       try {
-        const res = await fetch("/api/push/test", { method: "POST", headers: await authHeaders() });
-        if (!res.ok) { setError(await readError(res)); return; }
+        // The server waits before sending, so the phone can be locked or the app left first: an iPhone may not pop
+        // an alert for the app that is on screen (the user's first test reached Apple and showed nothing).
+        setNotice(`Sending in ${TEST_DELAY_S} seconds. Lock your phone or go to its Home screen now: an iPhone may not show an alert for the app that's open.`);
+        const res = await fetch(`/api/push/test?delay=${TEST_DELAY_S}`, { method: "POST", headers: await authHeaders() });
+        if (!res.ok) { setNotice(null); setError(await readError(res)); return; }
         const r = (await res.json()) as { sent: number; gone: number; failed: number };
-        setNotice(r.sent ? `Test sent to ${r.sent} device${r.sent === 1 ? "" : "s"}.` : "The test didn't reach a device. Turn alerts off and on again.");
+        setNotice(r.sent
+          ? `Test sent to ${r.sent} device${r.sent === 1 ? "" : "s"}. If nothing showed, check Settings → Notifications → DynastyZeus and any Focus mode.`
+          : "The test didn't reach a device. Turn alerts off and on again.");
       } catch (e: unknown) {
         log.warn("test alert failed", { err: String(e) });
         setError(e instanceof Error ? e.message : "Couldn't send a test.");

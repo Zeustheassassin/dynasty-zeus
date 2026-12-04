@@ -156,6 +156,5 @@ export const OWNER_MODEL = {
   /** A player the owner offered the user moved `moveLift` × as often as the model expected; asks stay open
    *  `moveDays` (a player he'll move) and `positionDays` (a player or position he asked for). */
   asks: model.asks,
-  grades: model.grades,
   fitted: model.fitted,
 } as const;

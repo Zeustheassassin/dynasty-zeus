@@ -19,7 +19,6 @@
 //                   A position an owner asked for: does he trade for one?
 //   6. behavior     does how an owner has traded lately say who takes the
 //                   picks, beyond the odds?
-//   7. grades       how many trades a season makes an owner / a league busy
 //
 // Writes lib/helpers/owners/models/owners.json and
 // .model-data/backtest/owners-fit-2026.md (git-ignored: it names leaguemates).
@@ -669,36 +668,6 @@ const offRows: OffRow[] = [];
     `Both teams in the middle (15–60% playoff odds, \`likely\` = either): ${midN} trades; lower odds ${pct(midOdds / midN, 1)}, past behavior ${pct(midBeh / Math.max(1, midBehSaid), 1)} (opinion on ${midBehSaid}).`, "");
 }
 
-// ── 7. Activity grades ───────────────────────────────────────
-const gradeCuts: Record<string, number> = {};
-{
-  // A team's trades a season: its pace per 60 days since the cache (or its startup draft) × 365 / 60, scaled to a full year.
-  const end = dataEnd;
-  const paces: number[] = [], leaguePaces: number[] = [];
-  for (const lg of leagues.values()) {
-    const lp = leaguePace(lg.id, CACHE_START, end);
-    if (!Number.isFinite(lp) || end - Math.max(CACHE_START, startupEnd(lg)) < 120 * DAY) continue;
-    leaguePaces.push(lp * (365 / WINDOW));
-    for (const r of lg.file.rosters) paces.push(ownPace(lg.id, Number(r.roster_id), CACHE_START, end) * (365 / WINDOW));
-  }
-  const qs = [0.1, 0.25, 0.42, 0.5, 0.6, 0.75, 0.9];
-  say("## 7. Activity grades", "",
-    `Trades a year (pace since March or the startup draft), ${paces.length} teams: ` + qs.map((q) => `${pct(q)} ${num(quantile(paces, q), 1)}`).join(", ") + `; none: ${pct(mean(paces.map((p) => (p === 0 ? 1 : 0))), 1)}.`,
-    `Leagues (trades a team a year), ${leaguePaces.length}: ` + qs.map((q) => `${pct(q)} ${num(quantile(leaguePaces, q), 1)}`).join(", ") + ".", "");
-  // Owners: A = the busiest tenth, B = the next 20%, C = trades at all up to the middle of the rest, D = a trade or two, F = none.
-  // At this season's length one trade is about the middle owner's pace, so C starts a little above it (two trades)
-  // and D is one trade: A the busiest tenth, B the busiest quarter.
-  gradeCuts.ownerA = Number(quantile(paces, 0.9).toFixed(1));
-  gradeCuts.ownerB = Number(quantile(paces, 0.75).toFixed(1));
-  gradeCuts.ownerC = Number(quantile(paces, 0.6).toFixed(1));
-  // Leagues: the user's cutlines (2026-12-02: the fitted ones gave 21 of his 36 leagues an A), not fitted.
-  gradeCuts.leagueA = 10;
-  gradeCuts.leagueB = 7.5;
-  gradeCuts.leagueC = 5;
-  gradeCuts.leagueD = 2.5;
-  say(`Cuts: owners A ${gradeCuts.ownerA}+, B ${gradeCuts.ownerB}+, C ${gradeCuts.ownerC}+, D above 0, F none; leagues A ${gradeCuts.leagueA}+, B ${gradeCuts.leagueB}+, C ${gradeCuts.leagueC}+, D ${gradeCuts.leagueD}+, F below.`, "");
-}
-
 // ── Write ────────────────────────────────────────────────────
 
 const json = {
@@ -717,7 +686,6 @@ const json = {
   moveValueOnly: { intercept: +moveValueModel.intercept.toFixed(5), coef: Object.fromEntries(moveValueModel.features.map((f, j) => [f, +moveValueModel.coef[j].toFixed(5)])) },
   hard: { rel: HARD_REL, top: HARD_TOP, minValue: MIN_VALUE },
   asks: { moveLift: askMoveLift, moveDays: 60, positionDays: 45 },
-  grades: gradeCuts,
 };
 fs.mkdirSync(path.dirname(OUT_JSON), { recursive: true });
 fs.writeFileSync(OUT_JSON, JSON.stringify(json, null, 2) + "\n");

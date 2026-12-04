@@ -23,7 +23,8 @@ import type { LeagueFormat } from "../../lib/helpers/leagueFormat";
 import type { LeagueValue } from "../../lib/helpers/positionalValue";
 import { useLeaguePositionalValues } from "../../hooks/useLeaguePositionalValues";
 import type { BoardScores, SleeperLeague, SleeperNFLState } from "../../lib/types";
-import { posBadge } from "./shared";
+import Segmented, { SEARCH_CLASS } from "../ui/Segmented";
+import { buttonClass } from "../ui/Button";
 import { useBoardRookieRows } from "../../hooks/useRookieProjections";
 import { nextSeasonSummary, type NextSeasonRow } from "../../lib/projections/outlook";
 import { DEFAULT_SCORING } from "../../lib/helpers/scoring";
@@ -55,11 +56,13 @@ const SAMPLE_UNIT: Record<string, string> = { QB: "throws", RB: "runs", WR: "rou
 // year-1 points, prediction model stage 16) under the name, so the name keeps
 // its width.
 const GRID =
-  "grid grid-cols-[1.5rem_0.625rem_minmax(0,1fr)_2.25rem_2.25rem_2.5rem_2.25rem_1rem] " +
-  "sm:grid-cols-[2rem_0.75rem_minmax(0,1fr)_3rem_3rem_3.5rem_2.75rem_3rem_1.5rem] gap-1 sm:gap-2 items-center";
+  "grid grid-cols-[2rem_0.75rem_minmax(0,1fr)_2.75rem_3.25rem_3rem_2.25rem_2rem] " +
+  "sm:grid-cols-[3.5rem_2.5rem_minmax(0,1fr)_5.5rem_6.5rem_5.5rem_4.5rem_4rem_3rem] gap-x-2 items-center";
 const LEAGUE_GRID =
-  "grid grid-cols-[1.5rem_0.625rem_minmax(0,1fr)_2.25rem_2.25rem_2.5rem_2.25rem_1rem] " +
-  "sm:grid-cols-[2rem_2rem_0.75rem_minmax(0,1fr)_3rem_3rem_3.5rem_2.75rem_3rem_1.5rem] gap-1 sm:gap-2 items-center";
+  "grid grid-cols-[2rem_0.75rem_minmax(0,1fr)_2.75rem_3.25rem_3rem_2.25rem_2rem] " +
+  "sm:grid-cols-[3.5rem_2.75rem_2.5rem_minmax(0,1fr)_5.5rem_6.5rem_5.5rem_4.5rem_4rem_3rem] gap-x-2 items-center";
+/** A band across the board: a tier's name and range, or where the unranked begin. */
+const BAND = "flex h-[34px] items-center border-b border-line bg-ground px-4 text-[12px] font-semibold uppercase tracking-[.08em]";
 
 const signed = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
 
@@ -104,6 +107,8 @@ interface RookieBigBoardProps {
   rookieSearch: string;
   setRookieSearch: (s: string) => void;
   onOpenScouting: () => void;
+  /** Opens a prospect's page in Scouting (his name on the board). */
+  onOpenProspect?: (prospectId: string) => void;
   /** The user's leagues, for the league picker. */
   leagues: readonly SleeperLeague[];
   /** The league whose order the board shows; null = OVR (the usual format). Kept by the Draft Hub across its tabs. */
@@ -166,7 +171,7 @@ function LeagueViewNote({
       </>
     );
   }
-  return <p className="text-[12px] text-slate-500 mb-2 px-0.5">{body}</p>;
+  return <p className="text-[13px] leading-relaxed text-ink-3">{body}</p>;
 }
 
 /** A row's place in the league's order and its move from OVR: two cells from sm up, one on a phone (the move under the place). */
@@ -174,7 +179,7 @@ function LeaguePlaceCells({ lp, title }: { lp: LeaguePlace | undefined; title: s
   if (!lp) {
     return (
       <>
-        <span className="text-center text-xs font-mono text-slate-400">—</span>
+        <span className="text-center text-ink-3">—</span>
         <span aria-hidden="true" className="hidden sm:block" />
       </>
     );
@@ -185,7 +190,7 @@ function LeaguePlaceCells({ lp, title }: { lp: LeaguePlace | undefined; title: s
   const mark = d > 0 ? `▲${d}` : d < 0 ? `▼${-d}` : "·";
   return (
     <>
-      <span className="text-center text-xs font-mono text-slate-400 leading-tight">
+      <span className="text-center font-display text-[18px] font-semibold leading-tight tabular-nums text-ink">
         {lp.place}
         <span title={title} aria-label={label} className={`sm:hidden block text-[12px] font-semibold font-sans ${tone}`}>{mark}</span>
       </span>
@@ -211,20 +216,20 @@ function sampleDot(pos: string, s: BoardScores["sample"] | undefined) {
   );
 }
 
-function scoreCell(v: number | null | undefined, title: string, projected: "P" | "NC" | null = null) {
-  if (v == null) return <span className="text-right text-xs text-slate-600" title={title}>—</span>;
+function scoreCell(v: number | null | undefined, title: string, projected: "P" | "NC" | null = null, strong = false) {
+  if (v == null) return <span className="text-right text-ink-3" title={title}>—</span>;
   return (
-    <span className={`text-right text-xs font-semibold tabular-nums ${v >= 0 ? "text-emerald-400" : "text-red-400"}`} title={title}>
+    <span className={`text-right tabular-nums ${strong ? "font-semibold text-ink" : "text-ink-2"}`} title={title}>
       {signed(v)}
       {/* Projected from the consensus big board (Scouting Big Board → Consensus board): his rank (P), or undrafted, left off it (NC). */}
-      {projected === "P" && <sup className="ml-0.5 text-[12px] text-sky-400" aria-label="projected">P</sup>}
-      {projected === "NC" && <sup className="ml-0.5 text-[12px] text-slate-400" aria-label="projected undrafted, not on the consensus board">NC</sup>}
+      {projected === "P" && <sup className="ml-0.5 text-[12px] text-ink-3" aria-label="projected">P</sup>}
+      {projected === "NC" && <sup className="ml-0.5 text-[12px] text-ink-3" aria-label="projected undrafted, not on the consensus board">NC</sup>}
     </span>
   );
 }
 
 export default function RookieBigBoard({
-  nflState, draftedPlayerIds, rookieSearch, setRookieSearch, onOpenScouting,
+  nflState, draftedPlayerIds, rookieSearch, setRookieSearch, onOpenScouting, onOpenProspect,
   leagues, leagueViewId, setLeagueViewId,
 }: RookieBigBoardProps) {
   const { supabaseUser } = useAuth();
@@ -234,6 +239,8 @@ export default function RookieBigBoard({
   const { classYear, ready } = useDraftBoardClass(nflState);
 
   const [posFilter, setPosFilter]           = useState<string | null>(null);
+  // The legends and how fresh the scores are, behind the toolbar's Key (site revamp R18).
+  const [keyOpen, setKeyOpen] = useState(false);
   const [expandedNoteId, setExpandedNoteId] = useState<string | null>(null);
   const [reloads, setReloads]               = useState(0);
   const [saveFailed, setSaveFailed]         = useState(false);
@@ -428,7 +435,7 @@ export default function RookieBigBoard({
         <p className="text-slate-400 text-sm">Couldn&apos;t load your {board.year} draft board.</p>
         <button
           onClick={() => setReloads((n) => n + 1)}
-          className="mt-3 px-3 py-1.5 text-xs font-semibold bg-slate-700 hover:bg-slate-600 text-white rounded-lg transition"
+          className={`mt-3 ${buttonClass("secondary")}`}
         >
           Try again
         </button>
@@ -446,7 +453,7 @@ export default function RookieBigBoard({
         </p>
         <button
           onClick={onOpenScouting}
-          className="mt-4 px-4 py-1.5 text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition"
+          className={`mt-4 ${buttonClass("primary")}`}
         >
           Open Scouting
         </button>
@@ -462,7 +469,7 @@ export default function RookieBigBoard({
   const noteProspect = expandedNoteId ? board.rows.find((p) => p.id === expandedNoteId) : undefined;
 
   return (
-    <div className="max-w-3xl mx-auto">
+    <div>
 
       {/* Save Board modal */}
       {showSaveModal && (
@@ -559,251 +566,245 @@ export default function RookieBigBoard({
         </div>
       )}
 
-      {/* Class + Save Board */}
-      <div className="flex items-start justify-between gap-3 mb-3">
+      {/* The class, and saving the board as it stands */}
+      <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
         <div className="min-w-0">
-          <h2 className="text-white font-semibold text-sm">{board.year} Rookie Class</h2>
-          <p className="text-[12px] text-slate-500">
+          <h2 className="font-display text-[30px] font-bold uppercase leading-none tracking-[.02em] text-ink">{board.year} rookie class</h2>
+          <p className="mt-2 text-[13px] text-ink-3">
             {ranked} ranked · {board.rows.length - ranked} unranked · {leagueView && viewFormat
               ? `${viewFormat.name}'s order: ${scoreName} + positional value`
               : "order from Scouting → Big Board (OVR)"}
           </p>
         </div>
+        <span className="flex-1" />
         <button
+          type="button"
           onClick={() => { setSnapshotError(false); setShowSaveModal(true); }}
-          className="px-3 py-1.5 text-xs font-semibold bg-indigo-700 hover:bg-indigo-600 text-white rounded-lg transition shrink-0"
+          className={buttonClass("secondary")}
         >
-          Save Board
+          Save a snapshot
         </button>
       </div>
 
-      {/* The league picker: OVR (the usual format), or one league's order. */}
-      <div className="flex flex-wrap items-center gap-2 mb-2">
-        <label htmlFor="rookie-board-league" className="text-[12px] text-slate-400 shrink-0">Order for</label>
-        <select
-          id="rookie-board-league"
-          value={viewFormat ? viewFormat.leagueId : ""}
-          onChange={(e) => setLeagueViewId(e.target.value || null)}
-          className="flex-1 sm:flex-none min-w-0 max-w-full p-1.5 rounded bg-slate-800 text-xs text-slate-200"
-        >
-          <option value="">Your usual format (OVR)</option>
-          {pv.dynasty.map((f) => (
-            <option key={f.leagueId} value={f.leagueId}>{f.name}</option>
-          ))}
-        </select>
-      </div>
-      {viewFormat && (
-        <LeagueViewNote
-          format={viewFormat}
-          value={viewValue}
-          curve={curve}
-          rate={leagueView?.rate ?? null}
-          scoreName={scoreName}
-          seasons={pv.seasons}
-          error={pv.error}
-          onRetry={pv.retry}
-          takenFrom={selectedLeague && selectedLeague.league_id !== viewFormat.leagueId ? selectedLeague.name : null}
-        />
-      )}
-
-      {/* min-w-0 lets the search box shrink on a phone; flex-wrap catches the hint. */}
-      <div className="flex flex-wrap items-center gap-3 mb-2">
-        <input
-          type="text"
-          aria-label="Search prospects"
-          placeholder="Search name or school..."
-          value={rookieSearch}
-          onChange={(e) => setRookieSearch(e.target.value)}
-          className="flex-1 min-w-0 p-2 rounded bg-slate-800 text-sm"
-        />
-        {searching && (
-          <span className="text-[12px] text-slate-500">Tier dividers hidden while searching</span>
-        )}
-      </div>
-
-      {/* Position filter pills */}
-      <div className="flex items-center gap-1.5 mb-2">
-        {DRAFT_BOARD_POSITIONS.map((pos) => (
-          <button
-            key={pos}
-            onClick={() => setPosFilter((prev) => prev === pos ? null : pos)}
-            aria-pressed={posFilter === pos}
-            className={`text-[12px] font-bold px-2.5 py-1 rounded-lg border transition ${
-              posFilter === pos
-                ? posBadge[pos] + " border-transparent"
-                : "border-slate-700 text-slate-500 hover:text-white"
-            }`}
+      {/* One card: the toolbar, what Key opens, then the board (site revamp R18, the mock-up the user approved). */}
+      <section aria-label={`${board.year} Rookie Big Board`} className="mt-4 rounded-[14px] border border-line bg-card">
+        <div className="flex flex-wrap items-center gap-2.5 px-4 py-3.5">
+          <Segmented
+            label="Position"
+            value={posFilter ?? "all"}
+            onChange={(pos) => setPosFilter(pos === "all" ? null : pos)}
+            options={[{ id: "all", label: "All" }, ...DRAFT_BOARD_POSITIONS.map((pos) => ({ id: pos as string, label: pos as string }))]}
+          />
+          {/* The league picker: OVR (the usual format), or one league's order. */}
+          <label htmlFor="rookie-board-league" className="text-[12px] font-semibold uppercase tracking-[.08em] text-ink-3">Order for</label>
+          <select
+            id="rookie-board-league"
+            value={viewFormat ? viewFormat.leagueId : ""}
+            onChange={(e) => setLeagueViewId(e.target.value || null)}
+            className="h-11 min-w-0 max-w-full rounded-[9px] border border-line-strong bg-ground px-3 text-[13px] text-ink focus:border-ink-3 focus:outline-none sm:h-8"
           >
-            {pos}
-          </button>
-        ))}
-        {posFilter && (
-          <button
-            onClick={() => setPosFilter(null)}
-            className="text-[12px] text-slate-500 hover:text-white transition ml-1"
-          >
-            Clear
-          </button>
-        )}
-      </div>
+            <option value="">Your usual format (OVR)</option>
+            {pv.dynasty.map((f) => (
+              <option key={f.leagueId} value={f.leagueId}>{f.name}</option>
+            ))}
+          </select>
+          <input
+            type="text"
+            aria-label="Search prospects"
+            placeholder="Name or school"
+            value={rookieSearch}
+            onChange={(e) => setRookieSearch(e.target.value)}
+            className={`${SEARCH_CLASS} w-48`}
+          />
+          {searching && <span className="text-[12px] text-ink-3">Tier bands hidden while searching</span>}
+          <span className="flex-1" />
+          {unscored > 0 && (
+            <button type="button" onClick={onOpenScouting} className="text-[13px] font-semibold text-gold hover:underline"
+              title="Scores are saved when you open Scouting → Big Board">
+              {unscored} without scores
+            </button>
+          )}
+          <button type="button" aria-expanded={keyOpen} onClick={() => setKeyOpen((o) => !o)} className={`${buttonClass("secondary")} ${keyOpen ? "bg-selected" : ""}`}>Key</button>
+        </div>
 
-      {/* Legend: the sample dots, and how fresh the scores are */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-slate-500 mb-1 px-0.5">
-        <ul aria-label="Sample charted" className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <li>Sample:</li>
-          {SAMPLE_TIERS.map((t) => (
-            <li key={t.tier} className="flex items-center gap-1 whitespace-nowrap">
-              <span aria-hidden="true" className={`inline-block w-2 h-2 rounded-full ${t.dot}`} />
-              {t.label}
-            </li>
-          ))}
-        </ul>
-      </div>
-      <p className="text-[12px] text-slate-600 mb-3 px-0.5">
-        {savedAt
-          ? `Scores from your last Big Board visit, ${new Date(savedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.`
-          : "No saved scores yet."}
-        {unscored > 0 && ` ${unscored} without scores: open Scouting → Big Board to save them.`}
-        {` Tiers step down ${TIER_STEP.toFixed(2)} of ${scoreName} from the top score; an empty step skips its tier.`}
-      </p>
-
-      {saveFailed && (
-        <p role="alert" className="text-xs text-red-400 bg-red-950/30 border border-red-900/50 rounded-lg px-3 py-2 mb-2">
-          Couldn&apos;t save your last note change. It&apos;ll try again with your next edit.
-        </p>
-      )}
-
-      {/* Column headers */}
-      <div className={`${grid} px-2 sm:px-3 mb-1 text-[12px] font-semibold uppercase tracking-wide text-slate-500`}>
-        {leagueView && viewFormat ? (
-          <>
-            <span className="text-center" title={`Place in ${viewFormat.name}'s order: OVR re-sorted by your pick values × positional value.`}>#</span>
-            <span className="hidden sm:block text-center" title="Spots up (▲) or down (▼) from OVR. Hover a row's for the math.">±</span>
-          </>
-        ) : (
-          <span className="text-center" title={OVR_TOOLTIP}>OVR</span>
-        )}
-        <span aria-hidden="true" />
-        <span>Player</span>
-        <span className="text-right" title={DYN_TOOLTIP}>Dyn</span>
-        <span className="text-right" title={PLUS_TOOLTIP}>Dyn+</span>
-        <span className="text-right" title={FC_TOOLTIP}>FC</span>
-        <span className="hidden sm:block text-right" title={PROJ_TOOLTIP}>Proj</span>
-        <span className="text-center" title={`Tier: ${TIER_STEP.toFixed(2)} brackets of ${scoreName}, T1 holding the class's top score. Filled automatically.`}>Tier</span>
-        <span aria-hidden="true" />
-      </div>
-
-      {visible.length === 0 && (
-        <p className="text-slate-500 text-center py-8 text-sm">No prospects match.</p>
-      )}
-
-      {visible.map((p, i) => {
-        const prev = i > 0 ? visible[i - 1] : null;
-        const myTier = tiers.get(p.id);
-        const unrankedStart = p.overall_rank == null && (!prev || prev.overall_rank != null);
-        // A divider wherever the tier changes, and above the first row when it has one (OVR order only:
-        // a league's order runs across tiers).
-        const showTierDivider = !searching && !leagueView && (prev ? myTier?.tier !== tiers.get(prev.id)?.tier : !!myTier);
-        const lp = leagueView?.places.get(p);
-        const hasNote = !!(board.notes[p.id] || "").trim();
-        const fc = fcById.get(p.id) ?? 0;
-        const nfl = nflDraftLabel(p);
-        const taken = boardProspectTaken(p, draftedPlayerIds);
-        const s = p.board_scores;
-        const badge = posBadge[p.position] || "bg-slate-700 text-slate-400";
-        const proj = rookieRows.get(p.id);
-        const projTotal = proj ? nextSeasonSummary(proj, projScoring).total : null;
-        const projHover = proj ? projTitle(proj, projScoring, projScoringName) : PROJ_TOOLTIP;
-        const dynTitle = !s ? NO_SCORES
-          : s.dynasty == null ? "Needs an AE Score first (chart more of him in Scouting)"
-          : `${DYN_TOOLTIP} Age ×${s.weights.age}, size ×${s.weights.size}.`;
-        const plusTitle = !s ? NO_SCORES
-          : s.plus == null ? (s.dynasty == null ? "Needs an AE Score first" : "Shows once the NFL draft round is set, or once his class's consensus big board is uploaded on the Scouting Big Board")
-          : s.plus_projected && s.plus_nc
-            ? `Projected Dynasty Score Plus as of your last Big Board visit: not on the consensus big board, so read as going undrafted (draft capital −1 ×${s.weights.draft}). His real pick replaces it.`
-          : s.plus_projected
-            ? `Projected Dynasty Score Plus as of your last Big Board visit: draft capital ×${s.weights.draft} read from his consensus big board rank (the picks within 25% of it averaged), capital only. His real pick replaces it.`
-            : `Dynasty Score Plus as of your last Big Board visit. Draft capital ×${s.weights.draft}.`;
-
-        return (
-          <div key={p.id}>
-            {unrankedStart && (
-              <div className="flex items-center gap-3 my-2 px-1">
-                <div className="flex-1 h-px bg-slate-700/60" />
-                <span className="text-[12px] font-bold tracking-widest text-slate-500 uppercase">Unranked · by Dynasty Score</span>
-                <div className="flex-1 h-px bg-slate-700/60" />
-              </div>
-            )}
-            {showTierDivider && (
-              <div className="flex items-center gap-3 my-2 px-1">
-                <div className="flex-1 h-px bg-slate-600/50" />
-                {myTier && (
-                  <span className="text-[12px] font-bold tracking-widest text-slate-500 uppercase">
-                    Tier {myTier.tier} <span className="font-semibold tracking-normal normal-case tabular-nums">· {tierRangeLabel(myTier)}</span>
-                  </span>
-                )}
-                <div className="flex-1 h-px bg-slate-600/50" />
-              </div>
-            )}
-
-            <div className={`${grid} bg-slate-800/70 px-2 sm:px-3 py-1.5 mb-0.5 rounded-lg text-sm${taken ? " opacity-40" : ""}`}>
-              {leagueView && viewFormat ? (
-                <LeaguePlaceCells lp={lp} title={lp ? leaguePlaceTitle(lp, p.position, scoreName, viewFormat.name) : undefined} />
-              ) : (
-                <span className="text-center text-xs font-mono text-slate-400">{p.overall_rank ?? "—"}</span>
-              )}
-              {sampleDot(p.position, s?.sample)}
-              {/* On a phone the name gets the whole first line and the
-                  position badge drops to the second, beside the school. */}
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="font-medium truncate">{p.name}</span>
-                  <span className={`hidden sm:inline text-[12px] px-1.5 py-0.5 rounded-full font-semibold shrink-0 ${badge}`}>
-                    {p.position}
-                  </span>
-                </div>
-                <div className="text-[12px] truncate">
-                  <span className={`sm:hidden mr-1 px-1 rounded font-semibold ${badge}`}>{p.position}</span>
-                  {nfl
-                    ? <span className="text-indigo-300">{nfl}</span>
-                    : <span className="text-slate-500">{p.school || "—"}</span>}
-                  {taken && <span className="ml-1.5 font-bold text-slate-400">TAKEN</span>}
-                  {projTotal != null && <span className="sm:hidden ml-1.5 text-sky-300/80 tabular-nums" title={projHover}>proj {projTotal.toFixed(0)}</span>}
-                </div>
-              </div>
-              {scoreCell(s?.dynasty, dynTitle)}
-              {scoreCell(s?.plus, plusTitle, s?.plus_projected ? (s.plus_nc ? "NC" : "P") : null)}
-              <span className="text-right text-[12px] font-mono text-slate-400 tabular-nums" title={FC_TOOLTIP}>
-                {fc > 0 ? fc.toLocaleString() : "—"}
-              </span>
-              <span className="hidden sm:block text-right text-[12px] font-mono text-sky-300 tabular-nums" title={projHover}>
-                {projTotal != null ? projTotal.toFixed(0) : "—"}
-              </span>
-              <span
-                title={myTier
-                  ? `Tier ${myTier.tier}: ${scoreName} ${tierRangeLabel(myTier)}`
-                  : plus ? "No tier: Dynasty+ shows once his NFL draft round is set on the Scouting Big Board"
-                  : "No tier: no Dynasty Score yet"}
-                className={`w-full text-center text-[12px] font-bold rounded px-0.5 py-0.5 border ${
-                  myTier
-                    ? "bg-blue-900/40 border-blue-800/60 text-blue-300"
-                    : "border-transparent text-slate-600"
-                }`}
-              >
-                {myTier ? `T${myTier.tier}` : "—"}
-              </span>
-              <button
-                onClick={() => setExpandedNoteId(p.id)}
-                aria-label={hasNote ? `Edit note on ${p.name}` : `Add note on ${p.name}`}
-                title={hasNote ? "View/edit note" : "Add note"}
-                className={`text-sm leading-none transition ${hasNote ? "text-amber-400 hover:text-amber-300" : "text-slate-600 hover:text-slate-400"}`}
-              >
-                {hasNote ? "📝" : "○"}
-              </button>
+        {keyOpen && (
+          <div className="grid gap-x-8 gap-y-4 border-t border-line px-4 py-4 text-[13px] text-ink-2 [grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))]">
+            <div>
+              <h3 className="text-[14px] font-semibold text-ink">Smp: how much of him is charted</h3>
+              <ul aria-label="Sample charted" className="mt-2 space-y-1.5">
+                {SAMPLE_TIERS.map((t) => (
+                  <li key={t.tier} className="flex items-center gap-2 whitespace-nowrap">
+                    <span aria-hidden="true" className={`inline-block h-2.5 w-2.5 rounded-full ${t.dot}`} />
+                    {t.label}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <h3 className="text-[14px] font-semibold text-ink">Scores and tiers</h3>
+              <p className="mt-2 leading-relaxed text-ink-3">
+                {savedAt
+                  ? `Scores from your last Big Board visit, ${new Date(savedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.`
+                  : "No saved scores yet."}
+                {unscored > 0 && ` ${unscored} without scores: open Scouting → Big Board to save them.`}
+                {` Tiers step down ${TIER_STEP.toFixed(2)} of ${scoreName} from the top score; an empty step skips its tier.`}
+              </p>
+              <p className="mt-2 leading-relaxed text-ink-3">
+                Dynasty+ P = projected from the consensus big board. NC = not on it, read as undrafted. Market = FantasyCalc&apos;s
+                Superflex value, blank until it lists him. Proj = the rookie model&apos;s first season.
+              </p>
             </div>
           </div>
-        );
-      })}
+        )}
+
+        {viewFormat && (
+          <div className="border-t border-line px-4 py-3">
+            <LeagueViewNote
+              format={viewFormat}
+              value={viewValue}
+              curve={curve}
+              rate={leagueView?.rate ?? null}
+              scoreName={scoreName}
+              seasons={pv.seasons}
+              error={pv.error}
+              onRetry={pv.retry}
+              takenFrom={selectedLeague && selectedLeague.league_id !== viewFormat.leagueId ? selectedLeague.name : null}
+            />
+          </div>
+        )}
+
+        {saveFailed && (
+          <p role="alert" className="border-t border-line px-4 py-2.5 text-[13px] text-bad">
+            Couldn&apos;t save your last note change. It&apos;ll try again with your next edit.
+          </p>
+        )}
+
+        {/* Column headers */}
+        <div className={`${grid} h-[42px] border-y border-line px-3 text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3 sm:px-4`}>
+          {leagueView && viewFormat ? (
+            <>
+              <span className="text-center" title={`Place in ${viewFormat.name}'s order: OVR re-sorted by your pick values × positional value.`}>#</span>
+              <span className="hidden text-center sm:block" title="Spots up (▲) or down (▼) from OVR. Hover a row's for the math.">±</span>
+            </>
+          ) : (
+            <span className="text-center" title={OVR_TOOLTIP}>OVR</span>
+          )}
+          <span className="text-center" title="Sample: how much of a full sample is charted">
+            <span className="hidden sm:inline">Smp</span>
+          </span>
+          <span>Player</span>
+          <span className="text-right" title={DYN_TOOLTIP}><span className="sm:hidden">Dyn</span><span className="hidden sm:inline">Dynasty</span></span>
+          <span className="text-right" title={PLUS_TOOLTIP}><span className="sm:hidden">Dyn+</span><span className="hidden sm:inline">Dynasty+</span></span>
+          <span className="text-right" title={FC_TOOLTIP}>Market</span>
+          <span className="hidden text-right sm:block" title={PROJ_TOOLTIP}>Proj</span>
+          <span className="text-center" title={`Tier: ${TIER_STEP.toFixed(2)} brackets of ${scoreName}, T1 holding the class's top score. Filled automatically.`}>Tier</span>
+          <span className="text-center"><span className="hidden sm:inline">Note</span></span>
+        </div>
+
+        {visible.length === 0 && (
+          <p className="px-4 py-10 text-center text-[14px] text-ink-3">No prospects match.</p>
+        )}
+
+        {visible.map((p, i) => {
+          const prev = i > 0 ? visible[i - 1] : null;
+          const myTier = tiers.get(p.id);
+          const unrankedStart = p.overall_rank == null && (!prev || prev.overall_rank != null);
+          // A band wherever the tier changes, and above the first row when it has one (OVR order only:
+          // a league's order runs across tiers).
+          const showTierDivider = !searching && !leagueView && (prev ? myTier?.tier !== tiers.get(prev.id)?.tier : !!myTier);
+          const lp = leagueView?.places.get(p);
+          const hasNote = !!(board.notes[p.id] || "").trim();
+          const fc = fcById.get(p.id) ?? 0;
+          const nfl = nflDraftLabel(p);
+          const taken = boardProspectTaken(p, draftedPlayerIds);
+          const s = p.board_scores;
+          const proj = rookieRows.get(p.id);
+          const projTotal = proj ? nextSeasonSummary(proj, projScoring).total : null;
+          const projHover = proj ? projTitle(proj, projScoring, projScoringName) : PROJ_TOOLTIP;
+          const dynTitle = !s ? NO_SCORES
+            : s.dynasty == null ? "Needs an AE Score first (chart more of him in Scouting)"
+            : `${DYN_TOOLTIP} Age ×${s.weights.age}, size ×${s.weights.size}.`;
+          const plusTitle = !s ? NO_SCORES
+            : s.plus == null ? (s.dynasty == null ? "Needs an AE Score first" : "Shows once the NFL draft round is set, or once his class's consensus big board is uploaded on the Scouting Big Board")
+            : s.plus_projected && s.plus_nc
+              ? `Projected Dynasty Score Plus as of your last Big Board visit: not on the consensus big board, so read as going undrafted (draft capital −1 ×${s.weights.draft}). His real pick replaces it.`
+            : s.plus_projected
+              ? `Projected Dynasty Score Plus as of your last Big Board visit: draft capital ×${s.weights.draft} read from his consensus big board rank (the picks within 25% of it averaged), capital only. His real pick replaces it.`
+              : `Dynasty Score Plus as of your last Big Board visit. Draft capital ×${s.weights.draft}.`;
+
+          return (
+            <div key={p.id}>
+              {unrankedStart && (
+                <div className={BAND}>
+                  <span className="text-ink">Unranked · by Dynasty Score</span>
+                </div>
+              )}
+              {showTierDivider && myTier && (
+                <div className={BAND}>
+                  <span className="text-ink">
+                    Tier {myTier.tier} <span className="font-semibold normal-case tracking-normal text-ink-3 tabular-nums">· {tierRangeLabel(myTier)}</span>
+                  </span>
+                </div>
+              )}
+
+              <div className={`${grid} min-h-[50px] border-b border-line px-3 py-1.5 text-[13px] hover:bg-raised sm:px-4${taken ? " opacity-40" : ""}`}>
+                {leagueView && viewFormat ? (
+                  <LeaguePlaceCells lp={lp} title={lp ? leaguePlaceTitle(lp, p.position, scoreName, viewFormat.name) : undefined} />
+                ) : (
+                  <span className={`text-center font-display text-[18px] font-semibold leading-none tabular-nums ${p.overall_rank != null ? "text-ink" : "text-ink-3"}`}>{p.overall_rank ?? "—"}</span>
+                )}
+                {sampleDot(p.position, s?.sample)}
+                {/* His name opens his page in Scouting; the position and school (his NFL team once drafted) sit under it. */}
+                <div className="min-w-0">
+                  {onOpenProspect ? (
+                    <button type="button" data-prospect-name onClick={() => onOpenProspect(p.id)} title={`Open ${p.name}'s page in Scouting`}
+                      className="block max-w-full truncate text-left text-[14px] font-semibold text-ink underline-offset-2 hover:underline focus-visible:underline">
+                      {p.name}
+                    </button>
+                  ) : (
+                    <span data-prospect-name className="block truncate text-[14px] font-semibold text-ink">{p.name}</span>
+                  )}
+                  <div className="truncate text-[12px] text-ink-3">
+                    {p.position} · {nfl ? <span className="text-ink-2">{nfl}</span> : (p.school || "—")}
+                    {taken && <span className="ml-1.5 font-bold text-ink-2">TAKEN</span>}
+                    {projTotal != null && <span className="ml-1.5 tabular-nums sm:hidden" title={projHover}>proj {projTotal.toFixed(0)}</span>}
+                  </div>
+                </div>
+                {scoreCell(s?.dynasty, dynTitle, null, true)}
+                {scoreCell(s?.plus, plusTitle, s?.plus_projected ? (s.plus_nc ? "NC" : "P") : null)}
+                <span className="text-right tabular-nums text-ink-2" title={FC_TOOLTIP}>
+                  {fc > 0 ? fc.toLocaleString() : <span className="text-ink-3">—</span>}
+                </span>
+                <span data-col="proj" className="hidden text-right tabular-nums text-ink-2 sm:block" title={projHover}>
+                  {projTotal != null ? projTotal.toFixed(0) : <span className="text-ink-3">—</span>}
+                </span>
+                <span
+                  title={myTier
+                    ? `Tier ${myTier.tier}: ${scoreName} ${tierRangeLabel(myTier)}`
+                    : plus ? "No tier: Dynasty+ shows once his NFL draft round is set on the Scouting Big Board"
+                    : "No tier: no Dynasty Score yet"}
+                  className={`justify-self-center rounded-md border px-1.5 py-0.5 text-center text-[12px] font-semibold tabular-nums ${
+                    myTier ? "border-line-strong text-ink-2" : "border-transparent text-ink-3"
+                  }`}
+                >
+                  {myTier ? `T${myTier.tier}` : "—"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setExpandedNoteId(p.id)}
+                  aria-label={hasNote ? `Edit note on ${p.name}` : `Add note on ${p.name}`}
+                  title={hasNote ? "View/edit note" : "Add note"}
+                  className={`grid h-8 w-8 place-items-center justify-self-center rounded-md transition hover:bg-selected ${hasNote ? "text-gold" : "text-ink-3 hover:text-ink-2"}`}
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </section>
     </div>
   );
 }

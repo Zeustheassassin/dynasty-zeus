@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   SELF_OWNER, dueReasonText, dueSeasons, duesSummary, leagueOfChain, leagueOwnerDues, ownerKey, owedSeasons,
-  paidBookFromLegacy, paidBookFromRows, paidFields, pickDuesLines, seasonWords, tradedOwnPicks,
+  paidBookFromRows, paidFields, pickDuesLines, seasonWords, tradedOwnPicks,
 } from "@/lib/helpers/money/dues";
 import { buildLeagueChainIndex } from "@/lib/leagueChain";
 import type { SleeperLeague, SleeperRoster, SleeperTradedPick } from "@/lib/types";
@@ -51,32 +51,6 @@ describe("paidBookFromRows", () => {
       { chain_id: "", season: 2026, owner_id: "me", paid: true },
       { chain_id: "100", season: 2026, owner_id: "", paid: true },
     ], index)).toEqual({});
-  });
-});
-
-describe("paidBookFromLegacy", () => {
-  const index = buildLeagueChainIndex([league("102", "101", "2027")], {}, true);
-
-  it("reads the old columns through the chain, the account's own row as its league row", () => {
-    const book = paidBookFromLegacy(
-      [{ league_id: "101", paid_2026: true, paid_2027: true, paid_2028: false, commissioner: true }],
-      [
-        { league_id: "101", owner_id: "o1", paid_2026: true, paid_2027: false },
-        { league_id: "101", owner_id: "myself", paid_2026: false },
-      ],
-      index, "myself",
-    );
-    expect(book[102][SELF_OWNER]).toEqual({ 2026: true, 2027: true, 2028: false });
-    expect(book[102].o1).toEqual({ 2026: true, 2027: false });
-    expect(book[102].myself).toBeUndefined();
-  });
-
-  it("lets the newest season's row win", () => {
-    const book = paidBookFromLegacy(
-      [{ league_id: "102", paid_2027: true }, { league_id: "101", paid_2026: true, paid_2027: false }],
-      [], index, null,
-    );
-    expect(book[102][SELF_OWNER]).toEqual({ 2027: true });
   });
 });
 

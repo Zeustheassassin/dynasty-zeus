@@ -10,13 +10,10 @@ const log = logger("useWeeklyProjections");
 export interface WeeklyProjectionsState {
   /** Week → trimmed Sleeper projections, for the weeks that loaded. */
   weeklyProjections: Record<number, WeeklyProjectionWeek>;
-  /** `season:weeks` of the last load to settle (success or failure). Null until the first load settles. No reader
-   *  since the site revamp's R6 moved the saved sims to the server (R18 can drop it). */
-  settledKey: string | null;
 }
 
-/** The key a load of `weeks` in `season` settles under. */
-export function weeklyProjectionsKey(season: string, weeks: readonly number[]): string {
+/** One key per season and list of weeks, so the load re-runs only when either changes. */
+function weeklyProjectionsKey(season: string, weeks: readonly number[]): string {
   return `${season}:${weeks.join(",")}`;
 }
 
@@ -26,7 +23,7 @@ export function weeklyProjectionsKey(season: string, weeks: readonly number[]): 
  * is empty (offseason, or the regular season is over).
  */
 export function useWeeklyProjections(season: string | null, weeks: readonly number[]): WeeklyProjectionsState {
-  const [state, setState] = useState<WeeklyProjectionsState>({ weeklyProjections: {}, settledKey: null });
+  const [state, setState] = useState<WeeklyProjectionsState>({ weeklyProjections: {} });
   const key = season && weeks.length > 0 ? weeklyProjectionsKey(season, weeks) : null;
 
   useEffect(() => {
@@ -39,7 +36,7 @@ export function useWeeklyProjections(season: string | null, weeks: readonly numb
         if (cancelled) return;
         const missing = weekList.filter((week) => !loaded[week]);
         if (missing.length > 0) log.warn("weekly projections missing", { season, missing });
-        setState({ weeklyProjections: loaded, settledKey: key });
+        setState({ weeklyProjections: loaded });
       });
     };
     load();

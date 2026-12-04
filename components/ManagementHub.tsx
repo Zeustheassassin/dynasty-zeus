@@ -62,7 +62,6 @@ const NO_ATTEMPTS: readonly TradeAttempt[] = [];
 const LOCKED_NOTE: Record<PaymentsStatus, string> = {
   loading: "Loading your payments…",
   ready: "",
-  legacy: "Unlocks once migration 128 is applied",
   failed: "Your payments couldn't be loaded: reload the page to try again",
 };
 
@@ -152,19 +151,10 @@ function ManagementHub(props: ManagementHubProps) {
       <div className="space-y-4">
         <ErrorBanner message={saveError} className="text-xs" />
 
-        {(paymentsStatus === "legacy" || paymentsStatus === "failed") && (
+        {paymentsStatus === "failed" && (
           <p role="status" className="rounded-[14px] border border-gold/50 bg-card px-4 py-3 text-[13px] text-ink-2">
-            {paymentsStatus === "legacy" ? (
-              <>
-                <span className="font-semibold text-gold">One step left:</span> run migration 128 in Supabase. Until then the paid years below are the ones
-                saved before, shown read-only, and payout rules and winnings can&apos;t be saved. Everything else on this page works.
-              </>
-            ) : (
-              <>
-                <span className="font-semibold text-gold">Your payments couldn&apos;t be loaded.</span> The paid years below are the ones saved before this
-                rebuild, shown read-only. Reload the page to try again.
-              </>
-            )}
+            <span className="font-semibold text-gold">Your payments couldn&apos;t be loaded.</span> No paid years are shown below, and nothing here can be
+            saved until they load. Reload the page to try again.
           </p>
         )}
 

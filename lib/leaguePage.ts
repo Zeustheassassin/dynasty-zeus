@@ -33,7 +33,6 @@
 import type { LeagueHubTab } from "./types";
 
 export type LeagueSectionId = "outlook" | "owners" | "rosters" | "activity" | "format";
-export const LEAGUE_SECTIONS: readonly LeagueSectionId[] = ["outlook", "owners", "rosters", "activity", "format"];
 export type RosterPartId = "starters" | "free-agents" | "crunch" | "scoring";
 export const ROSTER_PARTS: readonly RosterPartId[] = ["starters", "free-agents", "crunch", "scoring"];
 

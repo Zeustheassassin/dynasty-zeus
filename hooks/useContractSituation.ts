@@ -135,10 +135,3 @@ export function useContractSituation() {
   const retry = useCallback(() => { void loadSituation(true); }, []);
   return { ...s, setOverride, retry };
 }
-
-/** Test hook: back to a fresh store. */
-export function resetContractSituationStore() {
-  state = { situation: null, loading: false, error: null, overrides: {} };
-  started = false;
-  overridesLoaded = false;
-}

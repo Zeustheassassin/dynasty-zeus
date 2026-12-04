@@ -22,7 +22,6 @@ import {
   applyPickValueOverrides, cleanPickValueOverrides, userSlotCurveRounds,
   getBucketColor, getAdjustedDirectionBucket,
   sum,
-  buildGamedayMatchups,
   getRosterDirectionProfile,
   getLeagueMateMotivation, getTradePartnerFitLabel, getTradePartnerFit,
   getCrossLeaguePreferenceFit, getCrossLeagueTradeBehaviorFit,
@@ -80,7 +79,6 @@ import { useLeagueMateIntel } from "../../hooks/useLeagueMateIntel";
 import { useLeagueOverview } from "../../hooks/useLeagueOverview";
 import { fetchCachedLeagueTransactions } from "../../hooks/leagueTransactionsFetch";
 import { useNflState } from "./useNflState";
-import { useGamedayState } from "./useGamedayState";
 import { useNflSchedule } from "./useNflSchedule";
 import { useGamedayDashboard } from "./useGamedayDashboard";
 import { useVisibilityPolling } from "./useVisibilityPolling";
@@ -130,7 +128,7 @@ import { isReserveEligible } from "../../components/AlertsPage/alertsPageHelpers
 import type {
   AlertsCenterItem,
   SleeperPlayer, SleeperLeague, SleeperLeagueSettings, SleeperRoster,
-  SleeperDraft, SleeperDraftPick, GamedayMatchup,
+  SleeperDraft, SleeperDraftPick,
   SleeperMatchup, AnnotatedTransaction,
   AugmentedPick,
   HistoricalSnapshot, LeagueMateView, SimulationTeamRow,
@@ -210,7 +208,6 @@ export function useAppState() {
     dataHubTab, setDataHubTab,
     draftHubSection, setDraftHubSection,
     alertsFeedTab, setAlertsFeedTab,
-    gamedayHubTab, setGamedayHubTab,
     todoView, setTodoView,
     mgmtHubTab, setMgmtHubTab,
     mgmtOpen, setMgmtOpen,
@@ -221,7 +218,7 @@ export function useAppState() {
   // How often each screen is opened (R1; migration 124), listed on Settings & Upkeep → Upkeep (R17).
   useScreenVisits(supabaseUser?.id, mainTab, ({
     TRADE_HUB: tradeHubSection, LEAGUES: leagueHubTab, DATA_HUB: dataHubTab, DRAFT: draftHubSection,
-    ALERTS: alertsFeedTab, GAMEDAY_HUB: gamedayHubTab, TODO: todoView, MANAGEMENT_HUB: mgmtHubTab,
+    ALERTS: alertsFeedTab, TODO: todoView, MANAGEMENT_HUB: mgmtHubTab,
     SCOUTING_HUB: scoutingTab, SETTINGS: settingsTab,
   } as Partial<Record<MainTab, string>>)[mainTab] ?? null);
   // A prospect found by the search (R17): Scouting opens his board once its prospects have loaded.
@@ -316,12 +313,6 @@ const {
 const { leagueMateTradeIntel } = useLeagueMateIntel(selectedLeague, rosters, players);
 const [leagueMateProfileCache, setLeagueMateProfileCache] = useState<Record<string, LeagueMateView[]>>({});
 const { nflState, setNflState, loadNflState, refreshNflState } = useNflState();
-const {
-  gamedayMatchups, setGamedayMatchups,
-  loadingGamedayMatchups, gamedayMatchupsUpdatedAt,
-  selectedGamedayMatchupId, setSelectedGamedayMatchupId,
-  loadGamedayMatchups,
-} = useGamedayState();
 const { scheduleByTeam, scheduleWeek, loadingSchedule, loadSchedule } = useNflSchedule();
 const {
   calcFcValues,
@@ -1228,16 +1219,11 @@ useEffect(() => {
 useEffect(() => {
   const currentWeek = currentNflWeek;
 
-  if (mainTab !== "GAMEDAY_HUB") return;
-  if (!currentWeek) {
-    setGamedayMatchups([]);
-    setSelectedGamedayMatchupId(null);
-    return;
-  }
+  if (mainTab !== "GAMEDAY_HUB" || !currentWeek) return;
 
-  // Week-level data every Gameday view needs. Deliberately NOT gated on a selected
-  // league: the cross-league Dashboard works with none, and without the scoreboard
-  // and projections it rendered every starter as "upcoming" with nothing left to score.
+  // Week-level data the Gameday board needs. Deliberately NOT gated on a selected
+  // league: the board reads every league, and without the scoreboard and projections
+  // it rendered every starter as "upcoming" with nothing left to score.
   if (projectionWeek !== currentWeek) {
     setProjectionWeek(currentWeek);
     setProjectionLoaded(false);
@@ -1246,17 +1232,14 @@ useEffect(() => {
     loadProjections(currentWeek, projectionSources);
   }
   loadSchedule(currentWeek);
-
-  // Only the single-league Matchups tab needs a league's own matchup rows.
-  if (selectedLeague?.league_id) loadGamedayMatchups(selectedLeague.league_id, currentWeek);
-}, [mainTab, selectedLeague?.league_id, currentNflWeek, projectionWeek, projectionLoaded, projectionSources, loadProjections, loadGamedayMatchups, loadSchedule, setProjectionLoaded, setProjectionWeek, setGamedayMatchups, setSelectedGamedayMatchupId]);
+}, [mainTab, currentNflWeek, projectionWeek, projectionLoaded, projectionSources, loadProjections, loadSchedule, setProjectionLoaded, setProjectionWeek]);
 
 useEffect(() => {
-  if (mainTab !== "GAMEDAY_HUB" || gamedayHubTab === "MATCHUPS") return;
+  if (mainTab !== "GAMEDAY_HUB") return;
   const currentWeek = currentNflWeek;
   if (!currentWeek || gamedayDashboardWeek === currentWeek) return;
   loadGamedayDashboard(leagues, user, currentWeek);
-}, [mainTab, gamedayHubTab, currentNflWeek, gamedayDashboardWeek, loadGamedayDashboard, leagues, user]);
+}, [mainTab, currentNflWeek, gamedayDashboardWeek, loadGamedayDashboard, leagues, user]);
 
 
 useEffect(() => {
@@ -1431,37 +1414,8 @@ leagueFromHistoryRef.current = (leagueId: string) => {
 
 
   // Same gate as currentNflWeek, kept under its Gameday-facing name: it is part of this hook's
-  // return contract and threaded through HubRouter into LeagueMatchupsTab.
+  // return contract and threaded through HubRouter into the Gameday board.
   const gamedayWeek = currentNflWeek;
-  const gamedayMatchupCards = useMemo((): GamedayMatchup[] => {
-    const built = buildGamedayMatchups(selectedLeague, rosters, gamedayMatchups, gamedayWeek, gamedayPlayers, lineupProjectionData, users, scheduleByTeam, liveStatsByPlayerId, gamedayModel);
-    if (built.length < 2) return built;
-
-    // Feature the user's own matchup first, ahead of the soonest-kickoff
-    // ordering buildGamedayMatchups otherwise applies — everything else keeps
-    // that original order.
-    const myRosterId = rosters.find((r) => r.owner_id === user?.user_id)?.roster_id;
-    if (myRosterId == null) return built;
-    const myIndex = built.findIndex((m) => m.teams.some((t) => t.rosterId === myRosterId));
-    if (myIndex <= 0) return built;
-    const reordered = [...built];
-    const [mine] = reordered.splice(myIndex, 1);
-    reordered.unshift(mine);
-    return reordered;
-  }, [selectedLeague, rosters, gamedayMatchups, gamedayWeek, gamedayPlayers, lineupProjectionData, users, scheduleByTeam, liveStatsByPlayerId, gamedayModel, user?.user_id]);
-  const selectedGamedayMatchup = useMemo(
-    () => gamedayMatchupCards.find((card) => card.matchupId === selectedGamedayMatchupId) || gamedayMatchupCards[0] || null,
-    [gamedayMatchupCards, selectedGamedayMatchupId]
-  );
-  useEffect(() => {
-    if (!gamedayMatchupCards.length) {
-      setSelectedGamedayMatchupId(null);
-      return;
-    }
-    if (!gamedayMatchupCards.some((card) => card.matchupId === selectedGamedayMatchupId)) {
-      setSelectedGamedayMatchupId(gamedayMatchupCards[0].matchupId);
-    }
-  }, [gamedayMatchupCards, selectedGamedayMatchupId, setSelectedGamedayMatchupId]);
   // Manual refreshes bypass every cache layer (browser TTL + the proxy's 5-minute
   // server cache) — the scores themselves are what the user is asking to re-check.
   const onRefreshGamedayDashboard = useCallback(() => {
@@ -1469,12 +1423,6 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     loadSchedule(gamedayWeek, { bypass: true });
     loadGamedayDashboard(leagues, user, gamedayWeek, { bypass: true });
   }, [gamedayWeek, loadSchedule, loadGamedayDashboard, leagues, user]);
-  const onRefreshGamedaySnapshot = useCallback(() => {
-    if (!gamedayWeek) return;
-    if (selectedLeague?.league_id) loadGamedayMatchups(selectedLeague.league_id, gamedayWeek, { bypass: true });
-    loadSchedule(gamedayWeek, { bypass: true });
-    loadProjections(gamedayWeek, projectionSources, { fresh: true });
-  }, [gamedayWeek, selectedLeague?.league_id, loadGamedayMatchups, loadSchedule, loadProjections, projectionSources]);
 
   // ── Live polling ──────────────────────────────────────────
   // Matchup points only move while a game is Live, so only the (cheap, 30s
@@ -1483,18 +1431,13 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   const gamedayPollPlan = useMemo(() => getGamedayPollPlan(scheduleByTeam), [scheduleByTeam]);
   const gamedayHubActive = mainTab === "GAMEDAY_HUB" && gamedayWeek > 0;
   const gamedayLive = gamedayHubActive && gamedayPollPlan.anyLive;
-  const selectedLeagueId = selectedLeague?.league_id ?? null;
 
   useVisibilityPolling(
     () => loadSchedule(gamedayWeek, { bypass: true }),
     gamedayHubActive ? gamedayPollPlan.scoreboardMs : null
   );
-  useVisibilityPolling(
-    () => selectedLeagueId ? loadGamedayMatchups(selectedLeagueId, gamedayWeek, { bypass: true, silent: true }) : undefined,
-    gamedayHubActive && gamedayHubTab === "MATCHUPS" && selectedLeagueId ? gamedayPollPlan.matchupsMs : null
-  );
-  // Live stat lines feed the per-stat pace model. One shared, server-cached fetch
-  // serves both tabs; fetched immediately when a game goes live, then polled.
+  // Live stat lines feed the per-stat pace model: one shared, server-cached fetch,
+  // made immediately when a game goes live, then polled.
   const nflSeason = nflState?.season ?? null;
   useVisibilityPolling(
     () => nflSeason ? loadLiveStats(nflSeason, gamedayWeek) : undefined,
@@ -1523,21 +1466,17 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   );
   useVisibilityPolling(
     () => refreshGamedayDashboardMatchups(liveDashboardLeagueIds, gamedayWeek),
-    gamedayHubActive && gamedayHubTab !== "MATCHUPS" ? gamedayPollPlan.dashboardMs : null
+    gamedayHubActive ? gamedayPollPlan.dashboardMs : null
   );
 
-  // Switching to a tab that was last loaded before games went live: catch up
-  // immediately instead of waiting a full poll interval on stale numbers.
+  // A board last loaded before games went live: catch up immediately instead of
+  // waiting a full poll interval on stale numbers.
   useEffect(() => {
-    if (!gamedayLive) return;
-    if (gamedayHubTab === "MATCHUPS" && selectedLeagueId) {
-      loadGamedayMatchups(selectedLeagueId, gamedayWeek, { bypass: true, silent: true });
-    } else if (gamedayHubTab !== "MATCHUPS" && gamedayDashboardWeek === gamedayWeek) {
-      refreshGamedayDashboardMatchups(liveDashboardLeagueIds, gamedayWeek);
-    }
-    // liveDashboardLeagueIds intentionally omitted: this is a tab-switch/go-live catch-up, not a poll.
+    if (!gamedayLive || gamedayDashboardWeek !== gamedayWeek) return;
+    refreshGamedayDashboardMatchups(liveDashboardLeagueIds, gamedayWeek);
+    // liveDashboardLeagueIds intentionally omitted: this is a go-live catch-up, not a poll.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gamedayLive, gamedayHubTab, selectedLeagueId, gamedayWeek, gamedayDashboardWeek, loadGamedayMatchups, refreshGamedayDashboardMatchups]);
+  }, [gamedayLive, gamedayWeek, gamedayDashboardWeek, refreshGamedayDashboardMatchups]);
 
   // When the last live game ends, the final matchup poll can predate the final
   // whistle (and Sleeper posts stat corrections a few minutes later) — re-pull
@@ -1545,7 +1484,6 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   const finalCatchUpRef = useRef<() => void>(() => {});
   useEffect(() => {
     finalCatchUpRef.current = () => {
-      if (selectedLeagueId) loadGamedayMatchups(selectedLeagueId, gamedayWeek, { bypass: true, silent: true });
       refreshGamedayDashboardMatchups(gamedayDashboardEntries.map((entry) => entry.league.league_id), gamedayWeek);
     };
   });
@@ -3706,13 +3644,8 @@ const leagueUpdating = updatingLeagueRosters
     setCalcOpponentRosterId,
     setTradeHubSection,
     gamedayWeek,
-    gamedayMatchupCards,
-    loadingGamedayMatchups,
-    selectedGamedayMatchup,
-    setSelectedGamedayMatchupId,
-    gamedayHubTab, setGamedayHubTab,
     gamedayDashboardEntries, loadingGamedayDashboard, onRefreshGamedayDashboard,
-    onRefreshGamedaySnapshot, gamedayMatchupsUpdatedAt, gamedayDashboardUpdatedAt, gamedayLive,
+    gamedayDashboardUpdatedAt, gamedayLive,
     shares,
     totalLeagues,
     loadingAllLeagueData,
@@ -3763,7 +3696,7 @@ const leagueUpdating = updatingLeagueRosters
     mgmtOpen, setMgmtOpen,
     scoutingTab, setScoutingTab,
     settingsTab, setSettingsTab, openReportCard, settingsUid: supabaseUser?.id ?? null,
-    scoutingProspectRequest, onScoutingProspectTaken: clearScoutingProspectRequest,
+    scoutingProspectRequest, onScoutingProspectTaken: clearScoutingProspectRequest, openScoutingProspect: openProspectFromSearch,
     openManagement,
     leagueMgmtData,
     paidBook, paymentsStatus, payoutRules, seasonMoney,

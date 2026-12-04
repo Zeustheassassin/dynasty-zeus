@@ -166,6 +166,15 @@ interface Props {
   leaguePlays: RBPlay[];
 }
 
+// The run schemes the per-game success rates are split by (Outside/Inside Zone, Outside/Inside Gap).
+const RUN_TYPE_KEYS = ["outside_zone", "inside_zone", "outside_man_gap", "inside_man_gap"] as const;
+const RUN_TYPE_LABELS: { key: typeof RUN_TYPE_KEYS[number]; label: string }[] = [
+  { key: "outside_zone",    label: "Out Zone" },
+  { key: "inside_zone",     label: "In Zone" },
+  { key: "outside_man_gap", label: "Out Gap" },
+  { key: "inside_man_gap",  label: "In Gap" },
+];
+
 export default function RBChartingBoard({ prospect, initialGameId, onBack, onDataChanged, overviewData, allProspects, allGames, leaguePlays }: Props) {
   // Position-specific play state
   const [plays, setPlays]                         = useState<RBPlay[]>([]);
@@ -352,14 +361,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
     return map;
   }, [plays]);
 
-  // Per-game success rate by run scheme (Outside/Inside Zone, Outside/Inside Gap).
-  const RUN_TYPE_KEYS = ["outside_zone", "inside_zone", "outside_man_gap", "inside_man_gap"] as const;
-  const RUN_TYPE_LABELS: { key: typeof RUN_TYPE_KEYS[number]; label: string }[] = [
-    { key: "outside_zone",    label: "Out Zone" },
-    { key: "inside_zone",     label: "In Zone" },
-    { key: "outside_man_gap", label: "Out Gap" },
-    { key: "inside_man_gap",  label: "In Gap" },
-  ];
+  // Per-game success rate by run scheme (RUN_TYPE_KEYS, above the component).
   const gameStats = useMemo(() => {
     const empty = () => Object.fromEntries(RUN_TYPE_KEYS.map((k) => [k, { count: 0, success: 0 }])) as Record<typeof RUN_TYPE_KEYS[number], { count: number; success: number }>;
     const map: Record<string, ReturnType<typeof empty>> = {};

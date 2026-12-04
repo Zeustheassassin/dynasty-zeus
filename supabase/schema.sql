@@ -2,45 +2,17 @@
 -- DynastyZeus Supabase Schema
 -- Run this in your Supabase project: SQL Editor > New Query
 -- ============================================================
+-- Site revamp R18 (migration 131, 2026-12-03) dropped notes, league_notes, player_notes, watchlists,
+-- owner_tendencies, personal_rankings, rookie_board_overrides, league_player_tags, commissioner_payments and
+-- league_management's paid_<year> columns: they are no longer in this file. Payments are rows of
+-- league_payments (migration 128).
 
--- ── notes (title/body note cards) ────────────────────────────
-create table if not exists notes (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid references auth.users(id) on delete cascade not null,
-  title text not null default '',
-  body text not null default '',
-  updated_at timestamptz not null default now()
-);
-alter table notes enable row level security;
-drop policy if exists "notes_self" on notes;
-create policy "notes_self" on notes for all
-  using (auth.uid()::text = user_id::text)
-  with check (auth.uid()::text = user_id::text);
-
--- ── league_notes (per-league free-text notes) ─────────────────
-create table if not exists league_notes (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid references auth.users(id) on delete cascade not null,
-  league_id text not null,
-  content text not null default '',
-  updated_at timestamptz not null default now(),
-  unique(user_id, league_id)
-);
-alter table league_notes enable row level security;
-drop policy if exists "league_notes_self" on league_notes;
-create policy "league_notes_self" on league_notes for all
-  using (auth.uid()::text = user_id::text)
-  with check (auth.uid()::text = user_id::text);
 
 -- ── league_management (per-league checkbox flags) ────────────
 create table if not exists league_management (
   id uuid primary key default gen_random_uuid(),
   user_id uuid references auth.users(id) on delete cascade not null,
   league_id text not null,
-  paid_2026 boolean not null default false,
-  paid_2027 boolean not null default false,
-  paid_2028 boolean not null default false,
-  paid_2029 boolean not null default false,
   commissioner boolean not null default false,
   year_in_advance boolean not null default false,
   picks_traded boolean not null default false,
@@ -51,25 +23,6 @@ create table if not exists league_management (
 alter table league_management enable row level security;
 drop policy if exists "league_management_self" on league_management;
 create policy "league_management_self" on league_management for all
-  using (auth.uid()::text = user_id::text)
-  with check (auth.uid()::text = user_id::text);
-
--- ── commissioner_payments (per-league per-owner paid years) ───
-create table if not exists commissioner_payments (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid references auth.users(id) on delete cascade not null,
-  league_id text not null,
-  owner_id text not null,
-  paid_2026 boolean not null default false,
-  paid_2027 boolean not null default false,
-  paid_2028 boolean not null default false,
-  paid_2029 boolean not null default false,
-  updated_at timestamptz not null default now(),
-  unique(user_id, league_id, owner_id)
-);
-alter table commissioner_payments enable row level security;
-drop policy if exists "commissioner_payments_self" on commissioner_payments;
-create policy "commissioner_payments_self" on commissioner_payments for all
   using (auth.uid()::text = user_id::text)
   with check (auth.uid()::text = user_id::text);
 
@@ -85,24 +38,6 @@ create table if not exists rookie_board (
 alter table rookie_board enable row level security;
 drop policy if exists "rookie_board_self" on rookie_board;
 create policy "rookie_board_self" on rookie_board for all
-  using (auth.uid()::text = user_id::text)
-  with check (auth.uid()::text = user_id::text);
-
--- ── watchlists (alerts center tracked players) ─────────────────
-create table if not exists watchlists (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid references auth.users(id) on delete cascade not null,
-  player_id text not null,
-  label text not null default '',
-  threshold_up integer not null default 250,
-  threshold_down integer not null default 250,
-  league_id text,
-  updated_at timestamptz not null default now(),
-  unique(user_id, player_id)
-);
-alter table watchlists enable row level security;
-drop policy if exists "watchlists_self" on watchlists;
-create policy "watchlists_self" on watchlists for all
   using (auth.uid()::text = user_id::text)
   with check (auth.uid()::text = user_id::text);
 
@@ -169,39 +104,6 @@ create policy "consensus_meta_self" on consensus_draft_meta for all
 -- These already exist in the live DB — this block documents them for reproducibility.
 -- Safe to re-run: all statements use CREATE TABLE IF NOT EXISTS.
 -- ============================================================
-
--- ── player_notes (per-player free-text scouting notes) ───────
-create table if not exists player_notes (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid references auth.users(id) on delete cascade not null,
-  player_id text not null,
-  note text not null default '',
-  updated_at timestamptz not null default now(),
-  unique(user_id, player_id)
-);
-alter table player_notes enable row level security;
-drop policy if exists "player_notes_self" on player_notes;
-create policy "player_notes_self" on player_notes for all
-  using (auth.uid()::text = user_id::text)
-  with check (auth.uid()::text = user_id::text);
-
--- (player_dispositions table removed in migration 041 — the manual Sell/Buy
---  disposition feature was replaced by personal_rankings in Phases 2–3.)
-
--- ── personal_rankings (the user's own ordered player board) ───
--- One row per user — the ordered jsonb array of Sleeper player_ids
--- (array index = rank) drives the Trade Finder buy/sell signal.
--- Live grants are in migration 040 (snapshot omits grants like its siblings).
-create table if not exists personal_rankings (
-  user_id uuid references auth.users(id) on delete cascade not null primary key,
-  ordering jsonb not null default '[]'::jsonb,
-  updated_at timestamptz not null default now()
-);
-alter table personal_rankings enable row level security;
-drop policy if exists "personal_rankings_self" on personal_rankings;
-create policy "personal_rankings_self" on personal_rankings for all
-  using (auth.uid()::text = user_id::text)
-  with check (auth.uid()::text = user_id::text);
 
 -- ── pick_value_overrides (the user's own rookie pick values) ───
 -- One row per user — jsonb map of pick value key ("2027-1.01", "2028-1") to the
@@ -314,38 +216,6 @@ create policy "draft_board_picks_self" on draft_board_picks for all
   using (auth.uid()::text = user_id::text)
   with check (auth.uid()::text = user_id::text);
 
--- ── owner_tendencies (cached per-owner positional draft rates) ─
--- Keyed by Sleeper owner_user_id (text), not auth.users uuid.
--- Not tied to auth so owner data can be shared across users who league together.
--- INTENTIONAL DESIGN: open read + write for all authenticated users because
--- tendencies are non-PII aggregate stats computed from public Sleeper data and
--- shared cross-league. DELETE is explicitly blocked to prevent data vandalism.
-create table if not exists owner_tendencies (
-  id uuid primary key default gen_random_uuid(),
-  owner_user_id text not null,
-  season text not null,
-  rates jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now(),
-  unique(owner_user_id, season)
-);
-alter table owner_tendencies enable row level security;
-drop policy if exists "owner_tendencies_open_read" on owner_tendencies;
-drop policy if exists "owner_tendencies_open_write" on owner_tendencies;
-drop policy if exists "owner_tendencies_open_update" on owner_tendencies;
-drop policy if exists "owner_tendencies_no_delete" on owner_tendencies;
--- Readable by all authenticated users (tendencies are not PII)
-create policy "owner_tendencies_open_read" on owner_tendencies for select
-  using (auth.role() = 'authenticated');
--- Any authenticated user may insert or update tendency rows (shared aggregate data)
-create policy "owner_tendencies_open_write" on owner_tendencies for insert
-  with check (auth.role() = 'authenticated');
-create policy "owner_tendencies_open_update" on owner_tendencies for update
-  using (auth.role() = 'authenticated')
-  with check (auth.role() = 'authenticated');
--- DELETE is explicitly blocked — no authenticated user may delete tendency rows
-create policy "owner_tendencies_no_delete" on owner_tendencies for delete
-  using (false);
-
 -- ── consensus_player_grades (hit/neutral/bust grades per player) ─
 -- Stored in a single jsonb blob keyed by "{year}_{player_id}"
 create table if not exists consensus_player_grades (
@@ -373,26 +243,3 @@ drop policy if exists "rookie_board_tiers_self" on rookie_board_tiers;
 create policy "rookie_board_tiers_self" on rookie_board_tiers for all
   using (auth.uid()::text = user_id::text)
   with check (auth.uid()::text = user_id::text);
-
--- ── league_player_tags (CORE / WANT_TO_TRADE tags per league per player) ─
-create table if not exists league_player_tags (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid references auth.users(id) on delete cascade not null,
-  league_id text not null,
-  player_id text not null,
-  tag text not null,
-  updated_at timestamptz not null default now(),
-  unique(user_id, league_id, player_id)
-);
-alter table league_player_tags enable row level security;
-drop policy if exists "league_player_tags_self" on league_player_tags;
-create policy "league_player_tags_self" on league_player_tags for all
-  using (auth.uid()::text = user_id::text)
-  with check (auth.uid()::text = user_id::text);
--- Fast lookup by user + league (most common query pattern); mirrors migration 003.
-create index if not exists idx_league_player_tags_user_league
-  on league_player_tags (user_id, league_id);
-
--- (gm_briefings table removed in migration 042 — the AI-generated GM
---  briefing feature was removed for cost reasons; there is no LLM call
---  anywhere in the app today.)

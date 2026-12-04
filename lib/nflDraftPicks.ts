@@ -53,9 +53,6 @@ export const DRAFT_ROUNDS = 7;
 export type DraftDay = 1 | 2 | 3;
 export const dayOfRound = (round: number): DraftDay => (round <= 1 ? 1 : round <= 3 ? 2 : 3);
 
-/** The section of the draft page that lists traded picks. */
-export const TRADES_SECTION = "Trades involving draft picks";
-
 /** One traded pick as the page lists it. */
 export interface PickTrade {
   year: number;

@@ -29,9 +29,6 @@ export interface ModelJumpsData {
 export const JUMPS_CACHE_MS = 30 * 60 * 1000;
 const cache = new Map<number, { at: number; promise: Promise<ModelJumpsData | null> }>();
 
-/** Forget the cached reads (tests). */
-export const clearModelJumpsCache = () => cache.clear();
-
 async function readJumps(season: number): Promise<ModelJumpsData | null> {
   const runs = await selectAll<JumpRun>((from, to) => supabase.from("projection_model_runs").select("id, week, kind, taken_at")
     .eq("season", season).order("taken_at").range(from, to));

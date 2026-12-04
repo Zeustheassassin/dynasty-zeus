@@ -59,14 +59,6 @@ export const getKickoffState = (kickoffAt: number | null, now = Date.now()) => {
   return "Final";
 };
 
-/** Returns Tailwind class string for a game state badge. */
-export const getKickoffStateClasses = (state: string) => {
-  if (state === "Live")  return "border-green-500/40 bg-green-500/10 text-green-300";
-  if (state === "Final") return "border-gray-600 bg-gray-800 text-gray-300";
-  if (state === "No game") return "border-gray-700 bg-gray-900 text-gray-500";
-  return "border-blue-500/40 bg-blue-500/10 text-blue-300";
-};
-
 /** Formats a kickoff timestamp as a short local time string (e.g. "1:00 PM"). */
 export const formatKickoffTime = (kickoffAt: number | null) => {
   if (!kickoffAt) return "--";

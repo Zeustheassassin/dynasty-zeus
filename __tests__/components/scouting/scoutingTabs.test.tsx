@@ -51,6 +51,10 @@ import { startVisit } from "@/lib/siteNav";
 
 afterEach(() => { cleanup(); window.sessionStorage.clear(); });
 
+// The Analysis tables and the Big Board size their proxy scrollbars with a ResizeObserver, which jsdom lacks. Without
+// this the Analysis table threw whenever it mounted before the test moved on (a full-run flake noted in R17).
+vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+
 async function showHub() {
   const { default: ScoutingHub } = await import("@/components/ScoutingHub");
   return render(<ScoutingHub />);

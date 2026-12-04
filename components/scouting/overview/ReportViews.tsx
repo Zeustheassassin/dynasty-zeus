@@ -18,7 +18,7 @@ import { aeScoreMissingReason, dynastyScores, scorePieces, type AEKey } from "..
 import type { OverviewPage } from "../../../lib/scouting/overviewStats";
 import { COLLEGE_ZONE_ACCURACY, COLLEGE_ZONE_SHARE, type QBFullSeasons } from "../../../lib/scouting/qbStyle";
 import { ChipLegend, ColumnSection, MainSection, ReportCard, ScoreTile, SectionTitle, type Ranks } from "./ReportParts";
-import { useReportTheme } from "./reportTheme";
+import { DARK_REPORT, useReportTheme } from "./reportTheme";
 import type { UseProspectReportReturn } from "./useProspectReport";
 
 // The report's pages, drawn from useProspectReport. The screen tabs and the
@@ -57,7 +57,9 @@ function ReportHeader({ kicker, p, facts, actions, report }: {
     <div className="px-6 pt-6 pb-5 flex flex-wrap justify-between gap-4">
       <div className="min-w-0 flex flex-col gap-1.5">
         <div className={`text-[12px] font-semibold tracking-[0.12em] ${t.label}`}>{kicker}</div>
-        <h2 className={`text-4xl font-bold leading-tight tracking-tight ${t.title}`}>{p.name}</h2>
+        {/* On screen his name is the page's header card just above (site revamp R18): the report's own title is
+            kept for screen readers there, and shown on the printed copy, which has no card. */}
+        <h2 className={t === DARK_REPORT ? "sr-only" : `text-4xl font-bold leading-tight tracking-tight ${t.title}`}>{p.name}</h2>
         <div className={`text-sm ${t.muted}`}>{facts.join(" · ")}</div>
       </div>
       <div className="flex flex-wrap items-start gap-2">

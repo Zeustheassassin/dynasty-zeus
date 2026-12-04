@@ -61,6 +61,8 @@ interface DraftHubProps {
   nflState: SleeperNFLState | null;
   /** Opens Scouting, where the Rookie Big Board's prospects and order come from. */
   onOpenScouting: () => void;
+  /** Opens a prospect's page in Scouting (a name on the Rookie Big Board). */
+  onOpenProspect?: (prospectId: string) => void;
   /** All My Drafts: every league's rosters and team names (the League Overview). */
   leagueOverviewData: Record<string, LeagueOverviewEntry>;
   /** All My Drafts: the user's draft board (Scouting prospects in OVR order). */
@@ -82,7 +84,7 @@ function DraftHub({
   refreshDraftBoard,
   loadingDraftRefresh,
   leagues,
-  nflState, onOpenScouting,
+  nflState, onOpenScouting, onOpenProspect,
   leagueOverviewData, draftBoardProspects, onOpenLiveDraft,
 }: DraftHubProps) {
   const [rookieSearch, setRookieSearch] = useState("");
@@ -164,6 +166,7 @@ function DraftHub({
           rookieSearch={rookieSearch}
           setRookieSearch={setRookieSearch}
           onOpenScouting={onOpenScouting}
+          onOpenProspect={onOpenProspect}
           leagues={leagues}
           leagueViewId={boardLeagueId}
           setLeagueViewId={setBoardLeagueId}

@@ -52,9 +52,6 @@ export function rookieKey(classYear: number, e: Pick<RookieEntrant, "sleeperId" 
   return `rookie:${classYear}:${normalizeRookieName(e.name ?? "") || `pick${e.pick ?? "x"}`}`;
 }
 
-/** The synthetic id the mock rookie draft gives a rookie Sleeper hasn't listed (rookieProjection.ts). */
-export const rookieNameId = (name: string): string => `rookie_${normalizeRookieName(name)}`;
-
 const round = (s: Record<string, number>) => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, Math.round(v * 1000) / 1000]).filter(([, v]) => v !== 0)) as Record<string, number>;
 const one = (x: number) => x.toFixed(1);
 const pts = (st: Record<string, number>, pos: ModelPosition) => computeLeagueFpts(st, DEFAULT_SCORING, pos);

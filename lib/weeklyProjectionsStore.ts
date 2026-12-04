@@ -58,9 +58,3 @@ export async function getWeeklyProjectionsRange(
   });
   return out;
 }
-
-/** Test-only: forget every cached and in-flight week. */
-export function resetWeeklyProjectionsStore(): void {
-  cache.clear();
-  inflight.clear();
-}

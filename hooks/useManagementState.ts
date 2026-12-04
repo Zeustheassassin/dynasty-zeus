@@ -6,8 +6,8 @@ import { useDebouncedKeyedEffect } from "../lib/hooks/useDebouncedKeyedEffect";
 import { useLeagueChainIndex, getLeagueChainIndex } from "./useLeagueChain";
 import { rehomeLeagueRows } from "../lib/leagueChain";
 import {
-  SELF_OWNER, leagueOfChain, ownerKey, paidBookFromLegacy, paidBookFromRows, paidFields,
-  type LegacyPaidRow, type PaidBook, type PaymentRow,
+  SELF_OWNER, leagueOfChain, ownerKey, paidBookFromRows, paidFields,
+  type PaidBook, type PaymentRow,
 } from "../lib/helpers/money/dues";
 import { cleanPayoutMarks, cleanPayoutRules, parseMoney, type PayoutMark, type PayoutMarks, type PayoutRule } from "../lib/helpers/money/payouts";
 import type { LeagueMgmtData, LeagueMgmtRow, LeagueCommitmentStatus, LeagueSafeLinks } from "../lib/types";
@@ -47,10 +47,11 @@ export type SeasonMoneyBook = Record<string, Record<number, SeasonMoney>>;
  * Where the payments are read from:
  *   loading   not read yet
  *   ready     league_payments (migration 128): payments, payout rules and winnings can be edited
- *   legacy    the table isn't there yet: the old paid_<year> columns, read-only
- *   failed    the read failed for another reason: the old columns, read-only, until the next load
+ *   failed    the read failed: nothing paid is shown and nothing can be saved until the next load
+ * (Until R18 a missing table read the old paid_<year> columns instead; those columns and commissioner_payments
+ * are dropped by migration 131.)
  */
-export type PaymentsStatus = "loading" | "ready" | "legacy" | "failed";
+export type PaymentsStatus = "loading" | "ready" | "failed";
 
 export interface UseManagementStateReturn {
   /** Each league's saved row with its own dues as paid_<year> keys (the Trade Finder and the badges read them). */
@@ -80,9 +81,6 @@ export interface UseManagementStateReturn {
 interface Store {
   userId: string;
   settings: Record<string, LeagueSettings>;
-  /** The old rows as saved, for the paid years of an account without league_payments. */
-  legacyMgmt: LegacyPaidRow[];
-  legacyComm: LegacyPaidRow[];
   status: PaymentsStatus;
   book: PaidBook;
   rules: Record<string, LeaguePayoutRules>;
@@ -91,6 +89,7 @@ interface Store {
   links: LeagueSafeLinks;
 }
 
+const NO_PAID: PaidBook = {};
 const NO_RULES: Record<string, LeaguePayoutRules> = {};
 const NO_SEASONS: SeasonMoneyBook = {};
 const NO_BYLAWS: Record<string, string> = {};
@@ -163,7 +162,6 @@ export function useManagementState(
           .select("chain_id, season, owner_id, paid, updated_at").eq("user_id", userId)
           .order("chain_id").order("season").order("owner_id").range(from, from + PAGE - 1);
         if (error) {
-          if (isMissingTable(error)) return { status: "legacy", rows: [] };
           log.error("league_payments load failed", { err: error.message });
           return { status: "failed", rows: [] };
         }
@@ -174,13 +172,12 @@ export function useManagementState(
 
     void Promise.all([
       supabase.from("league_management").select("*").eq("user_id", userId),
-      supabase.from("commissioner_payments").select("*").eq("user_id", userId),
       supabase.from("league_bylaws").select("league_id, content").eq("user_id", userId),
       supabase.from("leaguesafe_links").select("league_id, season, url").eq("user_id", userId),
       loadPayments(),
       supabase.from("league_money").select("chain_id, payout_rules, payout_notes").eq("user_id", userId),
       supabase.from("league_season_money").select("chain_id, season, winnings, payouts").eq("user_id", userId),
-    ]).then(([mgmt, comm, bylawRows, linkRows, payments, ruleRows, seasonRows]) => {
+    ]).then(([mgmt, bylawRows, linkRows, payments, ruleRows, seasonRows]) => {
       if (cancelled) return;
       const settings: Record<string, LeagueSettings> = {};
       const bylaws: Record<string, string> = {};
@@ -189,12 +186,7 @@ export function useManagementState(
       const seasons: SeasonMoneyBook = {};
 
       if (mgmt.error) log.error("league_management load failed", { err: mgmt.error.message });
-      const legacyMgmt = (mgmt.data ?? []) as LegacyPaidRow[];
-      for (const row of homed(legacyMgmt)) settings[String(row.league_id)] = settingsOf(row);
-
-      // The old per-owner columns: only an account without league_payments still reads them.
-      if (comm.error) log.error("commissioner_payments load failed", { err: comm.error.message });
-      const legacyComm = (comm.data ?? []) as LegacyPaidRow[];
+      for (const row of homed((mgmt.data ?? []) as Record<string, unknown>[])) settings[String(row.league_id)] = settingsOf(row);
 
       if (bylawRows.error) log.error("league_bylaws load failed", { err: bylawRows.error.message });
       for (const row of homed(bylawRows.data as { league_id: string; content: string }[] | null)) bylaws[row.league_id] = row.content;
@@ -221,7 +213,7 @@ export function useManagementState(
         };
       }
       commit({
-        userId, settings, legacyMgmt, legacyComm, status: payments.status,
+        userId, settings, status: payments.status,
         book: paidBookFromRows(payments.rows, index), rules, seasons, bylaws, links,
       });
     });
@@ -231,12 +223,7 @@ export function useManagementState(
 
   // ── What the screens read ──
   const status: PaymentsStatus = current?.status ?? "loading";
-  const paidBook = useMemo((): PaidBook => {
-    if (!current) return {};
-    if (current.status === "ready") return current.book;
-    // No league_payments yet: the old columns, re-homed through the chain as it stands.
-    return paidBookFromLegacy(current.legacyMgmt, current.legacyComm, leagueChain, mySleeperId);
-  }, [current, mySleeperId, leagueChain]);
+  const paidBook = useMemo((): PaidBook => (current?.status === "ready" ? current.book : NO_PAID), [current]);
 
   const settings = current?.settings ?? NO_SETTINGS;
   const leagueMgmtData = useMemo((): LeagueMgmtData => {

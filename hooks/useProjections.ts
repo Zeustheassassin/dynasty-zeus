@@ -39,17 +39,8 @@ export interface LoadProjectionsOpts {
   fresh?: boolean;
 }
 
-/** The week (0 = full season) and scoring (projectionScoringKey) the current projectionData was
- *  built for. Null until a load finishes, and again once a scoring change clears the data. No reader in the app
- *  since the site revamp's R6 moved the saved sims to the server (R18 can drop it). */
-export interface ProjectionLoadedFor {
-  week: number;
-  scoringKey: string;
-}
-
 export interface UseProjectionsReturn {
   projectionData: ProjectionRow[];
-  projectionLoadedFor: ProjectionLoadedFor | null;
   loadingProjections: boolean;
   projectionWeek: number;
   setProjectionWeek: Dispatch<SetStateAction<number>>;
@@ -72,7 +63,6 @@ export function useProjections(
   leagueScoringSettings: Record<string, number> | null
 ): UseProjectionsReturn {
   const [projectionData, setProjectionData] = useState<ProjectionRow[]>([]);
-  const [projectionLoadedFor, setProjectionLoadedFor] = useState<ProjectionLoadedFor | null>(null);
   const [loadingProjections, setLoadingProjections] = useState(false);
   const [projectionWeek, setProjectionWeek] = useState(1);
   const [projectionLoaded, setProjectionLoaded] = useState(false);
@@ -95,7 +85,6 @@ export function useProjections(
   useEffect(() => {
     if (loadedScoringKeyRef.current !== null && loadedScoringKeyRef.current !== scoringKey) {
       setProjectionData([]);
-      setProjectionLoadedFor(null);
       setProjectionLoaded(false);
     }
   }, [scoringKey]);
@@ -424,7 +413,6 @@ export function useProjections(
       if (requestId !== requestIdRef.current) return; // superseded by a newer call
       const loadedScoringKey = projectionScoringKey(activeScoring);
       setProjectionData(rows);
-      setProjectionLoadedFor({ week: week === "season" ? 0 : week, scoringKey: loadedScoringKey });
       setProjectionLoaded(true);
       loadedScoringKeyRef.current = loadedScoringKey;
     } finally {
@@ -434,7 +422,6 @@ export function useProjections(
 
   return {
     projectionData,
-    projectionLoadedFor,
     loadingProjections,
     projectionWeek,
     setProjectionWeek,

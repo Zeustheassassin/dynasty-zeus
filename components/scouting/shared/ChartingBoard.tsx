@@ -1,12 +1,12 @@
 "use client";
 import { useConfirm } from "../../../lib/ConfirmContext";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Tabs from "../../ui/Tabs";
 import type { Prospect, ScoutingGame, ChartingDecision, FortySource } from "../../../lib/types";
 import { FORTY_MAX, FORTY_MIN, FORTY_SOURCE_LABEL, FORTY_WEIGHT_MAX, FORTY_WEIGHT_MIN, PRO_DAY_ADJUST, parseFortyTime } from "../../../lib/scouting/speedFloor";
 import { GAME_TYPES, CHARTING_DECISIONS, FULLY_CHARTED_HINT } from "./chartingConstants";
 import { BASE_YEAR, FILM_YEARS, classYearOptionsWith } from "../../../lib/helpers/season";
-import { parseGrade, formatGrade, gradeColor, dynastyGradeCurveText, GRADE_MIN, GRADE_MAX } from "../../../lib/scouting/prospectGrade";
+import { parseGrade, formatGrade, gradeColor, gradeTier, dynastyGradeCurveText, GRADE_MIN, GRADE_MAX } from "../../../lib/scouting/prospectGrade";
 import { preGradeIsMirrored } from "../../../lib/scouting/preGradeMirror";
 import { DRAFT_ROUND_CHOICES, UNDRAFTED_ROUND, draftRoundLabel } from "../../../lib/draftRound";
 import ProspectOverview, { type OverviewData } from "../overview/ProspectOverview";
@@ -18,6 +18,12 @@ import { ShouldPlayField, WillPlayPostSelect } from "./RoleFields";
 import { GameSampleToggle, SampleSwitchPanel, SetAsideNote } from "./SampleSwitch";
 import { countInSampleReady, countsInSample, type SampleSwitch } from "../../../lib/scouting/sampleGames";
 import { measuredTitle } from "../../../lib/scouting/measuredSize";
+import { focusTagDef } from "../../../lib/scouting/focusTag";
+import { buttonClass } from "../../ui/Button";
+import { useScoutingNav } from "./ScoutingNav";
+
+/** A chip in the header card: his ranks, grades, round and focus tag. */
+const HEADER_CHIP = "inline-flex h-[24px] items-center whitespace-nowrap rounded-md border border-line-strong px-2 text-[12px] font-semibold text-ink-2";
 
 export interface ChartingBoardConfig {
   positionLabel: string;
@@ -107,7 +113,6 @@ const ACCENT = {
     playCount:    "text-green-400",
     saveBtn:      "bg-green-700 hover:bg-green-600",
     focusBorder:  "focus:border-green-500",
-    classYear:    "text-green-400",
   },
   green: {
     addBtn:       "bg-green-700 hover:bg-green-600",
@@ -115,7 +120,6 @@ const ACCENT = {
     playCount:    "text-green-400",
     saveBtn:      "bg-green-700 hover:bg-green-600",
     focusBorder:  "focus:border-green-500",
-    classYear:    "text-green-400",
   },
 } as const;
 
@@ -196,6 +200,27 @@ export default function ChartingBoard({
 }: ChartingBoardProps) {
   const confirm = useConfirm();
   const a = ACCENT[config.accentColor];
+  // The hub's navigation (ScoutingNav.tsx): where Back goes, his place among his position's prospects, and the
+  // hub's own title and tab rows stepping aside while his page is open.
+  const nav = useScoutingNav();
+  const setOpen = nav?.setOpen;
+  useEffect(() => {
+    setOpen?.(prospect);
+    return () => setOpen?.(null);
+    // His id is what matters: the prospect object is a new one on every reload of the hub.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setOpen, prospect.id]);
+  const place = nav?.place(prospect) ?? null;
+  const focus = focusTagDef(prospect.focus_tag);
+  const bioLine = [
+    config.positionLabel,
+    prospect.school,
+    prospect.conference,
+    `${prospect.draft_class_year} Class`,
+    prospect.height,
+    prospect.weight != null ? `${prospect.weight} lb` : null,
+    prospect.eligible_thru_year != null ? `eligible through ${prospect.eligible_thru_year}` : null,
+  ].filter(Boolean).join(" · ");
   const sampleReady = countInSampleReady(games) !== false;
   const selectedGame = games.find((g) => g.id === selectedGameId) ?? null;
 
@@ -225,51 +250,86 @@ export default function ChartingBoard({
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Header */}
-      <div className="flex items-start gap-3">
-        <button onClick={onBack} className="mt-0.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm rounded transition flex-shrink-0">
-          ← Back
+      {/* Where he was opened from, then his card (site revamp R18: the hub's title and tab rows step aside while a
+          prospect's page is open, so this is the top of the page). */}
+      <nav aria-label="Where you are" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-ink-3">
+        <button type="button" onClick={onBack} className="inline-flex min-h-[32px] items-center gap-1 font-semibold text-ink-2 hover:text-white">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+          {nav?.backLabel ?? "Back"}
         </button>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-xl font-bold text-white truncate">
-              {prospect.name}
-              {/* His number now (migration 104; Fill from PFF or Edit Bio). */}
-              {prospect.jersey_number && <span className="text-slate-400"> #{prospect.jersey_number}</span>}
-            </h2>
-            {(prospect.pre_draft_grade != null || prospect.post_draft_grade != null) && (
-              <span className="px-2 py-0.5 bg-slate-800 border border-slate-700 rounded text-xs font-semibold">
-                <span className="text-slate-500 font-normal">Pre </span>
-                <span className={gradeColor(prospect.pre_draft_grade)}>{formatGrade(prospect.pre_draft_grade)}</span>
-                <span className="text-slate-700 mx-1">/</span>
-                <span className="text-slate-500 font-normal">Post </span>
-                <span className={gradeColor(prospect.post_draft_grade)}>{formatGrade(prospect.post_draft_grade)}</span>
+        <span aria-hidden="true">/</span>
+        <span>{config.positionLabel}</span>
+        <span aria-hidden="true">/</span>
+        <span className="text-ink">{prospect.name}</span>
+      </nav>
+
+      <section aria-label={`${prospect.name}, ${config.positionLabel}`} className="flex flex-wrap items-start gap-x-6 gap-y-4 rounded-[14px] border border-line bg-card px-5 py-5">
+        <div className="min-w-0 flex-1 basis-[420px]">
+          <h2 className="font-display text-[40px] font-bold uppercase leading-none tracking-[.02em] text-ink">
+            {prospect.name}
+            {/* His number now (migration 104; Fill from PFF or Edit Bio). */}
+            {prospect.jersey_number && <span className="text-ink-3"> #{prospect.jersey_number}</span>}
+          </h2>
+          <p className="mt-2.5 text-[14px] text-ink-2">{bioLine}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {prospect.overall_rank != null && <span className={HEADER_CHIP}>OVR #{prospect.overall_rank}</span>}
+            {prospect.personal_rank != null && <span className={HEADER_CHIP}>{prospect.position} #{prospect.personal_rank}</span>}
+            {prospect.pre_draft_grade != null && (
+              <span className={HEADER_CHIP}>
+                <span className="mr-1.5 font-normal text-ink-3">Pre</span>
+                <span className={gradeColor(prospect.pre_draft_grade)}>{formatGrade(prospect.pre_draft_grade)} {gradeTier(prospect.pre_draft_grade)?.label}</span>
+              </span>
+            )}
+            {prospect.post_draft_grade != null && (
+              <span className={HEADER_CHIP}>
+                <span className="mr-1.5 font-normal text-ink-3">Post</span>
+                <span className={gradeColor(prospect.post_draft_grade)}>{formatGrade(prospect.post_draft_grade)} {gradeTier(prospect.post_draft_grade)?.label}</span>
               </span>
             )}
             {prospect.draft_round != null && (
-              <span className="px-2 py-0.5 bg-yellow-600/20 border border-yellow-600/40 rounded text-xs font-semibold text-yellow-400">
+              <span className={HEADER_CHIP}>
                 {prospect.draft_round === UNDRAFTED_ROUND
                   ? "Undrafted"
                   : `Rd ${prospect.draft_round}${prospect.draft_pick ? `, Pick ${prospect.draft_pick}` : ""}`}
                 {prospect.draft_team ? ` · ${prospect.draft_team}` : ""}
               </span>
             )}
+            {focus && <span className={HEADER_CHIP}>{focus.label}</span>}
           </div>
-          <p className="text-sm text-slate-400">
-            {config.positionLabel} · {prospect.school}
-            {prospect.conference && ` · ${prospect.conference}`}
-            {" · "}<span className={a.classYear}>{prospect.draft_class_year} Class</span>
-          </p>
         </div>
-        {renderHeaderStats && (
-          <div className="flex-shrink-0 text-right text-xs text-slate-500">
-            {renderHeaderStats()}
-          </div>
-        )}
-        <button onClick={onToggleEditBio} className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm rounded transition flex-shrink-0">
-          {editBio ? "Close" : "Edit Bio"}
-        </button>
-      </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {renderHeaderStats && (
+            <div className="text-right text-[12px] text-ink-3">
+              {renderHeaderStats()}
+            </div>
+          )}
+          {nav && place && place.total > 1 && (
+            <>
+              <span className="text-[13px] tabular-nums text-ink-3" title={`His place among your ${prospect.draft_class_year} ${prospect.position}s, in your rank order`}>
+                {place.index + 1} of {place.total}
+              </span>
+              <span className="inline-flex overflow-hidden rounded-[9px] border border-line-strong">
+                <button type="button" disabled={!place.prev} onClick={() => { if (place.prev) nav.step(place.prev); }}
+                  aria-label={place.prev ? `Previous: ${place.prev.name}` : "No one before him"} title={place.prev?.name}
+                  className="grid h-11 w-10 place-items-center text-ink-2 hover:bg-raised hover:text-white disabled:pointer-events-none disabled:opacity-40 sm:h-[34px]">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+                </button>
+                <button type="button" disabled={!place.next} onClick={() => { if (place.next) nav.step(place.next); }}
+                  aria-label={place.next ? `Next: ${place.next.name}` : "No one after him"} title={place.next?.name}
+                  className="grid h-11 w-10 place-items-center border-l border-line-strong text-ink-2 hover:bg-raised hover:text-white disabled:pointer-events-none disabled:opacity-40 sm:h-[34px]">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+                </button>
+              </span>
+            </>
+          )}
+          <button type="button" onClick={onToggleEditBio} className={buttonClass("secondary")}>
+            {editBio ? "Close" : "Edit Bio"}
+          </button>
+          {tab !== "chart" && (
+            <button type="button" onClick={() => onTabChange("chart")} className={buttonClass("primary")}>Chart a game</button>
+          )}
+        </div>
+      </section>
 
       {/* Bio edit panel */}
       {editBio && (

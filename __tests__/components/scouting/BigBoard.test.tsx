@@ -3,7 +3,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import type { ComponentProps } from "react";
 import { nflTeamId, type DraftPickRow } from "@/lib/nflDraft";
 import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
-import BigBoard from "@/components/scouting/BigBoard";
+import BigBoard, { BIG_BOARD_MEMORY_KEY } from "@/components/scouting/BigBoard";
 import ProspectOverview, { type OverviewData } from "@/components/scouting/overview/ProspectOverview";
 import ProspectScorePieces from "@/components/scouting/overview/ProspectScorePieces";
 import ProspectProduction from "@/components/scouting/overview/ProspectProduction";
@@ -116,12 +116,23 @@ const PROSPECTS = [
 
 const AE_LABELS = ["AAE", "SRAE", "SAE", "cSAE", "TE-SAER", "TE-SAEB"];
 
+// Site revamp R18: the board opens on Core with the legends, help lines and weight sliders behind Key and Tools.
+// These tests read every column and those controls, so each render starts on Expanded with both panels open.
+const showEveryColumn = () => localStorage.setItem(`dz:${BIG_BOARD_MEMORY_KEY}`, JSON.stringify({ view: "expanded", hidden: [] }));
+const openPanels = () => {
+  for (const name of ["Tools", "Key"]) {
+    const button = screen.queryByRole("button", { name });
+    if (button && button.getAttribute("aria-expanded") !== "true") fireEvent.click(button);
+  }
+};
+
 function renderBoard(
   prospects: ProspectWithStats[] = PROSPECTS,
   onUpdateDraftRound: (id: string, round: number | null) => Promise<boolean> = vi.fn(async () => true),
   extra: Partial<ComponentProps<typeof BigBoard>> = {},
 ) {
-  return render(
+  showEveryColumn();
+  const view = render(
     <BigBoard
       prospects={prospects}
       loading={false}
@@ -140,6 +151,8 @@ function renderBoard(
       {...extra}
     />,
   );
+  openPanels();
+  return view;
 }
 
 // Second header row = one <th> per column, lined up 1:1 with each body row's cells.
@@ -154,6 +167,80 @@ const names = () => {
   const at = headerLabels().indexOf("Name");
   return bodyRows().map((r) => within(r).getAllByRole("cell")[at].textContent);
 };
+
+// Site revamp R18: one toolbar, Core / Expanded, and the legends and sliders behind Key and Tools.
+describe("BigBoard layout (R18)", () => {
+  const bare = (extra: Partial<ComponentProps<typeof BigBoard>> = {}) => {
+    localStorage.removeItem(`dz:${BIG_BOARD_MEMORY_KEY}`);
+    return render(
+      <BigBoard
+        prospects={PROSPECTS} loading={false} onSelectProspect={vi.fn()} onUpdateRank={vi.fn()} onUpdateOverallRank={vi.fn()}
+        onUpdateGrade={vi.fn()} onUpdateDraftRound={vi.fn(async () => true)} draftYearFilter={null} setDraftYearFilter={vi.fn()}
+        games={[]} rbPlays={[]} qbPlays={[]} tePlays={[]} loadPositionPlays={vi.fn()} {...extra}
+      />,
+    );
+  };
+
+  it("opens on Core: the columns read most, position and school under the name, nothing else above the table", () => {
+    bare();
+    expect(headerLabels()).toEqual(["⠿", "OVR", "Smp", "Name", "PosRk", "Pre", "Post", "Round", "Dynasty", "Dynasty+", "AE Score", "Games", "Age", "Ht", "Wt"]);
+    expect(within(rowFor("Wide One")).getByText("WR · State")).toBeTruthy();
+    // The legends, the help lines and the weight sliders wait behind Key and Tools.
+    expect(screen.queryByRole("list", { name: "Grade tiers" })).toBeNull();
+    expect(screen.queryByRole("slider", { name: "Draft weight" })).toBeNull();
+    expect(screen.queryByText(/AE Score true spread:/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Key" }));
+    expect(screen.getByRole("list", { name: "Grade tiers" })).toBeTruthy();
+    expect(screen.getByText(/AE Score true spread:/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+    expect(screen.getByRole("slider", { name: "Draft weight" })).toBeTruthy();
+  });
+
+  it("Expanded adds every column, and the choice is remembered", () => {
+    const first = bare();
+    fireEvent.click(screen.getByRole("button", { name: "Expanded" }));
+    expect(headerLabels()).toEqual(expect.arrayContaining(["School", "Snaps", "40", "Role", "SAE", "cSAE"]));
+    expect(within(rowFor("Wide One")).queryByText("WR · State")).toBeNull();
+    first.unmount();
+    render(
+      <BigBoard
+        prospects={PROSPECTS} loading={false} onSelectProspect={vi.fn()} onUpdateRank={vi.fn()} onUpdateOverallRank={vi.fn()}
+        onUpdateGrade={vi.fn()} onUpdateDraftRound={vi.fn(async () => true)} draftYearFilter={null} setDraftYearFilter={vi.fn()}
+        games={[]} rbPlays={[]} qbPlays={[]} tePlays={[]} loadPositionPlays={vi.fn()}
+      />,
+    );
+    expect(headerLabels()).toContain("School");
+  });
+
+  it("Columns hides a whole band", () => {
+    bare();
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Grades" }));
+    expect(headerLabels()).not.toContain("Pre");
+    expect(headerLabels()).toContain("Dynasty");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Grades" }));
+    expect(headerLabels()).toContain("Pre");
+  });
+
+  it("a name opens his page, without starting a rank or grade edit", () => {
+    const onSelectProspect = vi.fn();
+    bare({ onSelectProspect });
+    fireEvent.click(screen.getByRole("button", { name: "Tight One" }));
+    expect(onSelectProspect).toHaveBeenCalledTimes(1);
+    expect(onSelectProspect.mock.calls[0][0]).toMatchObject({ id: "te1" });
+    expect(screen.queryByTitle("0 removes his rank")).toBeNull();
+  });
+
+  it("Post-draft and back keeps the position that was open", () => {
+    bare();
+    fireEvent.click(screen.getByRole("button", { name: /^TE/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Post-draft" }));
+    expect(screen.queryByRole("button", { name: "Key" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Board" }));
+    expect(screen.getByRole("button", { name: /^TE/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(names()).toEqual(["Tight OneTE · State", "Tight TwoTE · State"]);
+  });
+});
 
 describe("BigBoard PFF columns", () => {
   // Wide One: two charted games, both imported, with a current 2025 aggregate.
@@ -172,7 +259,7 @@ describe("BigBoard PFF columns", () => {
 
   it("shows a position tab's key PFF numbers over the charted games, rates from the sums", () => {
     renderBoard(PROSPECTS, undefined, { pffTotals: new Map([["wr1", current]]) });
-    fireEvent.click(screen.getByRole("tab", { name: /^WR/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^WR/ }));
     const labels = ["Grade", "YPRR", "TPRR", "Tgt Share", "aDOT", "Drop%"];
     const at = headerLabels().indexOf("Grade");
     expect(headerLabels().slice(at, at + labels.length)).toEqual(labels);
@@ -189,7 +276,7 @@ describe("BigBoard PFF columns", () => {
 
   it("blanks the grade, and says why, while a game link changed since the import", () => {
     renderBoard(PROSPECTS, undefined, { pffTotals: new Map([["wr1", stale]]) });
-    fireEvent.click(screen.getByRole("tab", { name: /^WR/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^WR/ }));
     const grade = within(rowFor("Wide One")).getAllByRole("cell")[headerLabels().indexOf("Grade")];
     expect(grade.textContent).toBe("—");
     expect(grade.getAttribute("title")).toMatch(/out of date/);
@@ -198,7 +285,7 @@ describe("BigBoard PFF columns", () => {
 
   it("sorts a PFF column best-first on the first click", () => {
     renderBoard(PROSPECTS, undefined, { pffTotals: new Map([["wr1", current]]) });
-    fireEvent.click(screen.getByRole("tab", { name: /^WR/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^WR/ }));
     fireEvent.click(screen.getByRole("columnheader", { name: /^YPRR/ }));
     expect(names()[0]).toBe("Wide One");
   });
@@ -223,15 +310,15 @@ describe("BigBoard Above Exp columns", () => {
 
   it("narrows to the tab's own metrics on a position tab", () => {
     renderBoard();
-    fireEvent.click(screen.getByRole("tab", { name: /^TE/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^TE/ }));
     expect(headerLabels().filter((l) => AE_LABELS.includes(l))).toEqual(["TE-SAER", "TE-SAEB"]);
-    fireEvent.click(screen.getByRole("tab", { name: /^WR/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^WR/ }));
     expect(headerLabels().filter((l) => AE_LABELS.includes(l))).toEqual(["SAE", "cSAE"]);
   });
 
   it("adds the QB breakdown to the QB tab, under its own header band", () => {
     renderBoard();
-    fireEvent.click(screen.getByRole("tab", { name: /^QB/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^QB/ }));
     const cols = ["AAE", "Outside", "Inside", "Deep", "Intermediate", "Short"];
     const at = headerLabels().indexOf("AAE");
     expect(headerLabels().slice(at, at + cols.length)).toEqual(cols);
@@ -245,7 +332,7 @@ describe("BigBoard Above Exp columns", () => {
 
   it("adds the RB breakdown to the RB tab", () => {
     renderBoard();
-    fireEvent.click(screen.getByRole("tab", { name: /^RB/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^RB/ }));
     const cols = ["SRAE", "Outside", "Inside", "Zone", "Man Gap"];
     const at = headerLabels().indexOf("SRAE");
     expect(headerLabels().slice(at, at + cols.length)).toEqual(cols);
@@ -294,17 +381,19 @@ describe("BigBoard AE Score", () => {
   const scoreOf = (name: string) => cell(name, "AE Score");
   const scoreCell = (name: string) => within(rowFor(name)).getAllByRole("cell")[headerLabels().indexOf("AE Score")];
 
-  it("sits in its own Composite band before the Above Exp metrics, on every tab", () => {
+  it("sits in its own Composite band after the grades and the round, on every tab", () => {
     renderBoard();
     const labels = headerLabels();
+    // R18's order: the grades, the round and the three scores first, then the counts and the bio.
+    expect(labels.indexOf("Dynasty")).toBe(labels.indexOf("Round") + 1);
+    expect(labels.slice(labels.indexOf("Dynasty"), labels.indexOf("Dynasty") + 3)).toEqual(["Dynasty", "Dynasty+", "AE Score"]);
+    expect(labels.indexOf("Games")).toBe(labels.indexOf("AE Score") + 1);
     expect(labels.indexOf("40")).toBe(labels.indexOf("Wt") + 1);
-    expect(labels.indexOf("AE Score")).toBe(labels.indexOf("40") + 1);
-    expect(labels.slice(labels.indexOf("AE Score"), labels.indexOf("AE Score") + 3)).toEqual(["AE Score", "Dynasty", "Dynasty+"]);
-    expect(labels.indexOf("Role")).toBe(labels.indexOf("Dynasty+") + 1);
+    expect(labels.indexOf("Role")).toBe(labels.indexOf("40") + 1);
     expect(labels.indexOf("AAE")).toBe(labels.indexOf("Role") + 1);
     expect(within(screen.getAllByRole("row")[0]).getAllByRole("columnheader").map((h) => h.textContent))
       .toContain("Composite");
-    fireEvent.click(screen.getByRole("tab", { name: /^TE/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^TE/ }));
     expect(headerLabels()).toContain("AE Score");
   });
 
@@ -364,7 +453,7 @@ describe("BigBoard sample dot", () => {
     renderBoard();
     expect(headerLabels().slice(1, 4)).toEqual(["OVR", "Smp", "Name"]);
     for (const tab of ["QB", "RB", "WR", "TE"]) {
-      fireEvent.click(screen.getByRole("tab", { name: new RegExp(`^${tab}`) }));
+      fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${tab}`) }));
       expect(headerLabels().slice(1, 4)).toEqual(["POS", "Smp", "Name"]);
     }
   });
@@ -391,7 +480,7 @@ describe("BigBoard sample dot", () => {
       .toContain("Full: QB 180 throws · RB 100 runs · WR 160 routes · TE 140 routes.");
     const legend = screen.getByRole("list", { name: "Sample size" });
     expect(within(legend).getAllByRole("listitem").map((li) => li.textContent))
-      .toEqual(["Smp (sample charted):", "Full", "50–99.9%", "25–49.9%", "Under 25%"]);
+      .toEqual(["Full", "50–99.9%", "25–49.9%", "Under 25%"]);
   });
 
   it("sorts fullest-first on the first click", () => {
@@ -429,13 +518,14 @@ describe("BigBoard charted counts", () => {
   };
   const counts = (name: string) => ["Games", "Snaps", "Thr/Run/Rt"].map((l) => cell(name, l));
 
-  it("sits between the name and the Pre grade on every tab, under its own band", () => {
+  it("sits right after the three scores on every tab, under its own band", () => {
     renderBoard();
-    expect(headerLabels().slice(3, 8)).toEqual(["Name", "Games", "Snaps", "Thr/Run/Rt", "Pre"]);
+    const around = () => { const labels = headerLabels(); const at = labels.indexOf("Games"); return labels.slice(at - 1, at + 3); };
+    expect(around()).toEqual(["AE Score", "Games", "Snaps", "Thr/Run/Rt"]);
     expect(within(screen.getAllByRole("row")[0]).getAllByRole("columnheader").map((h) => h.textContent)).toContain("Charted");
     for (const [tab, label] of [["QB", "Throws"], ["RB", "Runs"], ["WR", "Routes"], ["TE", "Routes"]]) {
-      fireEvent.click(screen.getByRole("tab", { name: new RegExp(`^${tab}`) }));
-      expect(headerLabels().slice(3, 8)).toEqual(["Name", "Games", "Snaps", label, "Pre"]);
+      fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${tab}`) }));
+      expect(around()).toEqual(["AE Score", "Games", "Snaps", label]);
     }
   });
 
@@ -761,7 +851,9 @@ describe("BigBoard saves the draft board's scores", () => {
       onUpdateDraftRound: vi.fn(async () => true), draftYearFilter: null, setDraftYearFilter: vi.fn(),
       games: [], rbPlays: [], qbPlays: [], tePlays: [], loadPositionPlays: vi.fn(), scoresReady: true, onSaveBoardScores: save,
     };
+    showEveryColumn();
     const { rerender } = render(<BigBoard prospects={BOARD} {...props} />);
+    openPanels();
     await vi.advanceTimersByTimeAsync(1000);
     expect(save).toHaveBeenCalledTimes(1);
     // The same scores again (e.g. the hub reloaded): still unsaved, so they go again.
@@ -934,7 +1026,7 @@ describe("BigBoard has no trait grades (removed 2026-11-09)", () => {
         games={games as never} rbPlays={[]} qbPlays={[]} tePlays={[]} loadPositionPlays={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByRole("tab", { name: /^QB/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^QB/ }));
     expect(screen.queryByRole("columnheader", { name: "Traits (your grades)" })).toBeNull();
     expect(headerLabels()).not.toContain("Arm");
     expect(screen.queryByRole("button", { name: "With traits" })).toBeNull();
@@ -1044,7 +1136,7 @@ describe("BigBoard Post-Draft tab", () => {
       draftPicks: [pick(5, "Wide One", "Wide Receiver", "Jets"), pick(40, "Quarter One", "Quarterback", "Jets")],
       onApplyDraftResults: apply,
     });
-    fireEvent.click(screen.getByRole("tab", { name: "Post-Draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Post-draft" }));
     expect(screen.getByRole("heading", { name: "Changes from the draft (2)" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Apply all" }));
     expect(apply).toHaveBeenCalledWith([
@@ -1057,7 +1149,7 @@ describe("BigBoard Post-Draft tab", () => {
     renderBoard([...PROSPECTS.map((p) => (p.id === "qb1" ? { ...p, draft_round: 2, draft_pick: 40, draft_team: "Jets" } : p)), ...POOL], undefined, {
       draftPicks: [pick(5, "Somebody Else", "Quarterback", "Jets"), pick(40, "Quarter One", "Quarterback", "Jets")],
     });
-    fireEvent.click(screen.getByRole("tab", { name: "Post-Draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Post-draft" }));
     const row = screen.getByRole("cell", { name: "Quarter One" }).closest("tr")!;
     const cell = [...row.querySelectorAll("td")].find((td) => td.title.startsWith("Rookie competition"))!;
     expect(cell.title).toMatch(/Rookie competition: Somebody Else \(QB, pick 5, −0\.\d\d\)/);
@@ -1075,7 +1167,7 @@ describe("BigBoard Post-Draft tab", () => {
     renderBoard([...PROSPECTS.map((p) => (p.id === "wr1" ? { ...p, draft_round: 1, draft_pick: 5, draft_team: "Jets", landing_inputs: { pff } } : p)), ...POOL], undefined, {
       onSaveLandingInputs: save,
     });
-    fireEvent.click(screen.getByRole("tab", { name: "Post-Draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Post-draft" }));
     const vets = screen.getByRole("combobox", { name: "Vets ahead for Wide One" }) as HTMLSelectElement;
     expect(vets.value).toBe("");
     expect(vets.options[0].textContent).toBe("Auto: 1");
@@ -1176,7 +1268,9 @@ describe("BigBoard Pre grade mirrors the Dynasty Score", () => {
     };
     // A birthday, so the Age slider moves his Dynasty Score.
     const board = BOARD.map((p) => (p.id === "qb1" ? { ...p, birthday: "2006-06-01" } : p));
+    showEveryColumn();
     const { rerender } = render(<BigBoard prospects={board} {...props} />);
+    openPanels();
     await vi.advanceTimersByTimeAsync(1000);
     rerender(<BigBoard prospects={[...board]} {...props} />);
     await vi.advanceTimersByTimeAsync(1000);
@@ -1272,7 +1366,7 @@ describe("BigBoard Realign ranks", () => {
   it("re-ranks only the position on a position tab", async () => {
     const set = vi.fn<SetFn>(async () => true);
     renderBoard(BOARD, undefined, { onSetRanks: set });
-    fireEvent.click(screen.getByRole("tab", { name: /^QB/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^QB/ }));
     fireEvent.click(button("By Dynasty"));
     expect(confirm.mock.calls[0][0]).toMatch(/^Realign the 2027 QBs by Dynasty\?\n\nPosition rank only: OVR stays as it is\./);
     await vi.waitFor(() => expect(set).toHaveBeenCalledTimes(1));
@@ -1323,7 +1417,7 @@ describe("BigBoard rank 0 removes the rank", () => {
     const set = vi.fn<SetFn>(async () => true);
     const update = vi.fn(async () => {});
     renderBoard(PROSPECTS, undefined, { onSetRanks: set, onUpdateRank: update });
-    fireEvent.click(screen.getByRole("tab", { name: /^WR/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^WR/ }));
     typeRank("#1", "0");
     await vi.waitFor(() => expect(set).toHaveBeenCalledTimes(1));
     expect(Object.fromEntries(set.mock.calls[0][0])).toEqual({

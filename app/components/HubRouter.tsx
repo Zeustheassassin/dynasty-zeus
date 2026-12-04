@@ -13,7 +13,7 @@ import ManagementHub from "../../components/ManagementHub";
 import GamedayHub from "../../components/GamedayHub";
 import TodoHub from "../../components/TodoHub";
 import ErrorBoundary from "../../components/ErrorBoundary";
-import type { AlertsFeedTab, DataHubTab, GamedayHubTab, TodoView } from "../hooks/useHubRouting";
+import type { AlertsFeedTab, DataHubTab, TodoView } from "../hooks/useHubRouting";
 import type { TodoDoneMark } from "../hooks/useTodoDone";
 import type { WaiverFocus } from "../../lib/helpers/waiverWatch";
 import type { ActionAppTab, ActionItem, ActionKind, DoneRecord, LeagueStepSession } from "../../lib/helpers/actionQueue";
@@ -22,7 +22,7 @@ import type {
   SleeperNFLState, SleeperUser, SleeperDraft, SleeperDraftPick,
   AugmentedPick, LeagueOverviewEntry,
   LeagueMateView, CommittedSimsByLeague, CachedSimRow, RookieBoardPlayer,
-  GamedayMatchup, GamedayDashboardEntry,
+  GamedayDashboardEntry,
   TradeAttempt, TradeAttemptStatus, FcTrendEntry, PredictedPick, DraftPoolRanks,
   LeagueHubTab, ProjectionRow, SimulationTeamRow, SimRunState,
   LeagueMgmtData, LeagueSafeLinks,
@@ -196,16 +196,8 @@ interface HubRouterProps {
 
   // Gameday Hub
   gamedayWeek: number;
-  gamedayMatchupCards: GamedayMatchup[];
-  loadingGamedayMatchups: boolean;
-  selectedGamedayMatchup: GamedayMatchup | null;
-  setSelectedGamedayMatchupId: (id: number | null) => void;
-  onRefreshGamedaySnapshot: () => void;
-  gamedayMatchupsUpdatedAt: number | null;
   gamedayDashboardUpdatedAt: number | null;
   gamedayLive: boolean;
-  gamedayHubTab: GamedayHubTab;
-  setGamedayHubTab: (tab: GamedayHubTab) => void;
   gamedayDashboardEntries: GamedayDashboardEntry[];
   loadingGamedayDashboard: boolean;
   onRefreshGamedayDashboard: () => void;
@@ -280,6 +272,8 @@ interface HubRouterProps {
 
   /** A prospect the search opens on Scouting (R17). */
   scoutingProspectRequest: { id: string } | null;
+  /** Opens a prospect's page in Scouting from another screen (a name on Draft's Rookie Big Board). */
+  openScoutingProspect: (prospectId: string) => void;
   onScoutingProspectTaken: () => void;
 
   // Settings & Upkeep (site revamp R17; its tab rides in the address)
@@ -353,9 +347,8 @@ export function HubRouter({
   loadRoster, loadRedraftValues, loadUserTrades,
   saveSimulationToSupabase, handleRunAllSims, refreshDraftBoard,
   openPlayer, playerPageRequest, onPlayerPageTaken, setCalcOpponentRosterId, setTradeHubSection,
-  gamedayWeek, gamedayMatchupCards, loadingGamedayMatchups, selectedGamedayMatchup,
-  setSelectedGamedayMatchupId, onRefreshGamedaySnapshot, gamedayMatchupsUpdatedAt, gamedayDashboardUpdatedAt, gamedayLive,
-  gamedayHubTab, setGamedayHubTab, gamedayDashboardEntries, loadingGamedayDashboard, onRefreshGamedayDashboard,
+  gamedayWeek, gamedayDashboardUpdatedAt, gamedayLive,
+  gamedayDashboardEntries, loadingGamedayDashboard, onRefreshGamedayDashboard,
   shares, totalLeagues, loadingAllLeagueData,
   setDataHubTab,
   redraftError,
@@ -373,7 +366,7 @@ export function HubRouter({
   onRefreshDirection, leagueUpdating,
   playerStats, fcTrendData,
   mgmtHubTab, setMgmtHubTab, mgmtOpen, setMgmtOpen, openManagement, leagueMgmtData, scoutingTab, setScoutingTab,
-  settingsTab, setSettingsTab, openReportCard, settingsUid, scoutingProspectRequest, onScoutingProspectTaken,
+  settingsTab, setSettingsTab, openReportCard, settingsUid, scoutingProspectRequest, onScoutingProspectTaken, openScoutingProspect,
   paidBook, paymentsStatus, payoutRules, seasonMoney, saveLeagueSettings, setPaid, savePayoutRules, saveWinnings, savePayoutMark,
   moneyTodoItems,
   leagueBylaws, saveLeagueBylaws,
@@ -604,25 +597,13 @@ export function HubRouter({
         {mainTab === "GAMEDAY_HUB" && (
           <ErrorBoundary label="Gameday Hub">
           <GamedayHub
-            leagues={leagues}
-            loadRoster={loadRoster}
-            gamedayHubTab={gamedayHubTab}
-            setGamedayHubTab={setGamedayHubTab}
             gamedayWeek={gamedayWeek}
-            gamedayMatchupCards={gamedayMatchupCards}
-            loadingGamedayMatchups={loadingGamedayMatchups}
-            selectedGamedayMatchup={selectedGamedayMatchup}
-            setSelectedGamedayMatchupId={setSelectedGamedayMatchupId}
-            onRefreshGamedaySnapshot={onRefreshGamedaySnapshot}
-            gamedayMatchupsUpdatedAt={gamedayMatchupsUpdatedAt}
             gamedayDashboardUpdatedAt={gamedayDashboardUpdatedAt}
             gamedayLive={gamedayLive}
             openPlayer={openPlayer}
             gamedayDashboardEntries={gamedayDashboardEntries}
             loadingGamedayDashboard={loadingGamedayDashboard}
             onRefreshGamedayDashboard={onRefreshGamedayDashboard}
-            committedSimsByLeague={committedSimsByLeague}
-            leagueSimCache={leagueSimCache}
             lineupProjections={lineupProjections}
             scheduleByTeam={scheduleByTeam}
             todoItems={todoItems}
@@ -690,6 +671,7 @@ export function HubRouter({
     leagues={leagues}
     nflState={nflState}
     onOpenScouting={openScoutingHub}
+    onOpenProspect={openScoutingProspect}
     leagueOverviewData={leagueOverviewData}
     draftBoardProspects={draftBoardProspects}
     onOpenLiveDraft={onOpenLiveDraft}

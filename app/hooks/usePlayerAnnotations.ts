@@ -26,7 +26,7 @@ const IGNORE_OWNER_UNTIL = "2999-12-31T00:00:00.000Z";
 const IGNORED_OWNERS_SYNCED_KEY = "ignoredOwnerIdsSynced_v1";
 
 // League notes, player notes and the player profile panel retired with the site revamp's R3 (2026-12-02); their
-// tables (league_notes, player_notes) are left for R18's drops.
+// tables (league_notes, player_notes) were dropped in R18 (migration 131).
 export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
   const [ignoredOwnerIds, setIgnoredOwnerIds] = useState<string[]>(() =>
     getLocalStorageItem<string[]>("ignoredOwnerIds", [])

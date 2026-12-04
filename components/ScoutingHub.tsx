@@ -5,6 +5,9 @@
 // ============================================================
 import Tabs from "./ui/Tabs";
 import Segmented from "./ui/Segmented";
+import { buttonClass } from "./ui/Button";
+import { useRememberedState } from "../lib/hooks/useRememberedState";
+import { ScoutingNavContext, prospectPlace, type ScoutingNav } from "./scouting/shared/ScoutingNav";
 import { useVisitTab } from "../lib/hooks/useVisitTab";
 import { SCOUTING_TABS, type ScoutingTab } from "../lib/siteNav";
 import { Fragment, useState, useEffect, useMemo, useCallback, useRef } from "react";
@@ -335,6 +338,14 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
   const [pendingProspect, setPendingProspect] = useState<Prospect | null>(null);
   // With pendingProspect: open his board on Chart Game with this game picked (Unwatched tab).
   const [pendingGameId, setPendingGameId] = useState<string | null>(null);
+  // The tab a prospect's board was opened from (the Big Board, Chart Next, Analysis, Unwatched): his board's Back
+  // returns there. Cleared when the tab or the position is changed by hand.
+  const [returnTab, setReturnTab] = useState<HubTab | null>(null);
+  // The prospect whose page is open (his board tells the hub through ScoutingNav): the hub's title, class counts
+  // and tab rows step aside while it is, so his page starts at the top (site revamp R18).
+  const [openedProspect, setOpenedProspect] = useState<Prospect | null>(null);
+  // The class-by-position grid of charting counts is closed until asked for (one line sums the class instead).
+  const [countsOpen, setCountsOpen] = useRememberedState<boolean>("scouting:class-counts-open", false);
   const [prospects, setProspects] = useState<Prospect[]>([]);
   // The search's prospect (R17), taken once the prospects are on hand.
   const [takenProspectRequest, setTakenProspectRequest] = useState<{ id: string } | null>(null);
@@ -1060,16 +1071,31 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
   const openGame = useCallback((p: Prospect, gameId: string) => {
     setPendingProspect(p);
     setPendingGameId(gameId);
+    setReturnTab(tab !== "prospects" ? tab : null);
     setPositionTab(p.position as PositionTab);
     setTab("prospects");
-  }, [setPositionTab, setTab]);
-  // Chart Next tab → his board.
+  }, [setPositionTab, setTab, tab]);
+  // Big Board, Chart Next or Analysis → his board.
   const openProspect = useCallback((p: Prospect) => {
     setPendingProspect(p);
     setPendingGameId(null);
+    setReturnTab(tab !== "prospects" ? tab : null);
     setPositionTab(p.position as PositionTab);
     setTab("prospects");
-  }, [setPositionTab, setTab]);
+  }, [setPositionTab, setTab, tab]);
+  // The previous / next buttons on his page: another prospect's page in its place (Back still returns to where
+  // the first one was opened from).
+  const stepProspect = useCallback((p: Prospect) => {
+    setPendingProspect(p);
+    setPendingGameId(null);
+    setPositionTab(p.position as PositionTab);
+  }, [setPositionTab]);
+  // His board's Back: to the tab he was opened from, when there was one.
+  const onProspectClosed = useCallback(() => {
+    if (!returnTab) return;
+    setReturnTab(null);
+    setTab(returnTab);
+  }, [returnTab, setTab]);
   const onNavigated = useCallback(() => {
     setPendingProspect(null);
     setPendingGameId(null);
@@ -1121,12 +1147,45 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     [prospectsWithStats, chartedGames, snapsByProspect],
   );
 
+  // One line for the class in view (the class picked, else the class being scouted): its prospects by position.
+  // The full class-by-position grid opens from "Charting by class".
+  const classSummary = useMemo(() => {
+    if (headerBreakdown.length === 0) return null;
+    const want = draftYearFilter ?? scoutingClassYear(dueNow);
+    const row = headerBreakdown.find((r) => r.year === want) ?? headerBreakdown[0];
+    const total = row.positions.reduce((n, r) => n + r.prospects, 0);
+    return `${row.year} class · ${total.toLocaleString()} ${total === 1 ? "prospect" : "prospects"} · ${row.positions.map((r) => `${r.pos} ${r.prospects}`).join(" · ")}`;
+  }, [headerBreakdown, draftYearFilter, dueNow]);
+
+  // What a prospect's page reads from the hub (ScoutingNav.tsx).
+  const backLabel = returnTab ? hubTabs.find((t) => t.key === returnTab)?.label ?? "Back" : "Prospects";
+  const scoutingNav = useMemo<ScoutingNav>(() => ({
+    backLabel,
+    setOpen: setOpenedProspect,
+    place: (p) => prospectPlace(prospectsWithStats, p),
+    step: stepProspect,
+  }), [backLabel, prospectsWithStats, stepProspect]);
+
   // A prospect's Overview page: the Big Board's inputs, so its AE Score,
   // Dynasty and percentiles match the board's (useProspectScores).
   const overviewData = useMemo<OverviewData>(() => ({
     prospects: prospectsWithStats, games, rbPlays, qbPlays, tePlays,
     gameRouteCells, gradingData, pffTotals, draftPicks, loadPositionPlays, scoresReady, playsLoaded,
   }), [prospectsWithStats, games, rbPlays, qbPlays, tePlays, gameRouteCells, gradingData, pffTotals, draftPicks, loadPositionPlays, scoresReady, playsLoaded]);
+
+  // The position picker, at the start of the Prospects list's toolbar (site revamp R18: it was a tab row of its
+  // own). Each position's count is for the class picked.
+  const positionPicker = (
+    <Segmented
+      label="Position"
+      value={positionTab}
+      onChange={(pos) => { setReturnTab(null); setPositionTab(pos); }}
+      options={POSITION_TABS.map((pos) => {
+        const n = prospectsWithStats.filter((p) => p.position === pos && (draftYearFilter == null || p.draft_class_year === draftYearFilter)).length;
+        return { id: pos, label: <span title={`${n} ${POSITION_LABELS[pos]} ${n === 1 ? "prospect" : "prospects"}`}>{pos} <span className="font-normal text-ink-3">{n}</span></span> };
+      })}
+    />
+  );
 
   // Shared props for all position hubs
   const hubProps = {
@@ -1140,6 +1199,8 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     navigateToProspect: pendingProspect,
     navigateToGameId: pendingGameId,
     onNavigated,
+    onProspectClosed,
+    positionPicker,
     // League-wide (all charted prospects at that position) data — used by the
     // "Charts" tab's percentile-tiered radar (H1). WRHub ignores these extra
     // props since route_stats already lives on prospectsWithStats.
@@ -1158,13 +1219,34 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     readyGrades,
   };
 
+  // A prospect's page is open: his board draws the breadcrumb and his card, and the hub's own top goes.
+  const pageOpen = tab === "prospects" && openedProspect != null;
+
   return (
     <div className="w-full px-4 py-6 text-white sm:px-6 lg:px-8">
-      <h1 className="font-display text-[36px] font-bold uppercase leading-none tracking-[0.02em] text-ink">Scouting</h1>
+      {!pageOpen && (
+      <>
+      <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
+        <h1 className="font-display text-[36px] font-bold uppercase leading-none tracking-[0.02em] text-ink">Scouting</h1>
+        <span className="flex-1" />
+        {classSummary && <span className="text-[13px] tabular-nums text-ink-2">{classSummary}</span>}
+        {headerBreakdown.length > 0 && (
+          <button
+            type="button"
+            aria-expanded={countsOpen}
+            aria-controls="scouting-class-counts"
+            onClick={() => setCountsOpen((open) => !open)}
+            className={`${buttonClass("secondary")} ${countsOpen ? "bg-selected" : ""}`}
+          >
+            Charting by class
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={`transition-transform ${countsOpen ? "rotate-180" : ""}`}><path d="M6 9l6 6 6-6" /></svg>
+          </button>
+        )}
+      </div>
               {/* One colour key, then a class × position grid of bare numbers.
                   Wider than a phone: it scrolls sideways there (as the tab bar
                   does) instead of widening the page. */}
-              {headerBreakdown.length > 0 && (<section aria-label="Charting by class" className="mt-4 rounded-[14px] border border-line bg-card px-4 py-3">
+              {countsOpen && headerBreakdown.length > 0 && (<section id="scouting-class-counts" aria-label="Charting by class" className="mt-4 rounded-[14px] border border-line bg-card px-4 py-3">
                 <div className="mb-1.5 flex flex-wrap gap-x-1.5 text-[12px] font-medium">
                   {HEADER_KEY.map((k, i) => (
                     <span key={k.label} title={k.hint}>
@@ -1218,7 +1300,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
         label="Scouting"
         className="mb-5 mt-4"
         active={tab}
-        onSelect={setTab}
+        onSelect={(t) => { setReturnTab(null); setTab(t); }}
         tabs={hubTabs.map((t) => ({
           id: t.key,
           label: t.label,
@@ -1230,20 +1312,15 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
             : undefined,
         }))}
       />
+      </>
+      )}
 
       {/* Content */}
+      <ScoutingNavContext.Provider value={scoutingNav}>
       <div>
         {tab === "prospects" && (
           <>
-            {/* Position sub-tabs */}
-            <Tabs
-              small
-              label="Positions"
-              className="mb-5"
-              active={positionTab}
-              onSelect={setPositionTab}
-              tabs={POSITION_TABS.map((pos) => ({ id: pos, label: POSITION_LABELS[pos], short: pos }))}
-            />
+            {/* The position picker sits at the start of the list's toolbar (hubProps.positionPicker). */}
 
             {positionTab === "WR" && <WRHub {...hubProps} wrModel={wrModel} />}
             {positionTab === "RB" && <RBHub {...hubProps} />}
@@ -1256,7 +1333,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
           <BigBoard
             prospects={prospectsWithStats}
             loading={loading}
-            onSelectProspect={(p) => { setPositionTab(p.position as PositionTab); setTab("prospects"); }}
+            onSelectProspect={openProspect}
             onUpdateRank={handleUpdateRank}
             onUpdateOverallRank={handleUpdateOverallRank}
             onUpdateGrade={handleUpdateGrade}
@@ -1346,11 +1423,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
             dueCount={dueCount}
             onOpenDueNow={() => setTab("due_now")}
             playsReady={scoresReady}
-            onSelectProspect={(p) => {
-              setPendingProspect(p);
-              setPositionTab(p.position as PositionTab);
-              setTab("prospects");
-            }}
+            onSelectProspect={openProspect}
           />
         )}
 
@@ -1406,6 +1479,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
           />
         )}
       </div>
+      </ScoutingNavContext.Provider>
     </div>
   );
 }

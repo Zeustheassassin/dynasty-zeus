@@ -473,16 +473,6 @@ export function matchRpPlayers(seasons: readonly RpSeason[], candidates: readonl
 
 // ── Percentiles (the user's 11/29 point: compare in percentiles, not raw rates) ──
 
-/** The sorted values of one number over the given player-seasons (nulls dropped). */
-export function rpValues(seasons: readonly RpSeason[], pick: (s: RpSeason) => number | null | undefined): number[] {
-  const out: number[] = [];
-  for (const s of seasons) {
-    const v = pick(s);
-    if (v != null && Number.isFinite(v)) out.push(v);
-  }
-  return out.sort((a, b) => a - b);
-}
-
 /** Where `x` falls among sorted values, 0–100 (ties count half). Null with no values. */
 export function percentileOf(sorted: readonly number[], x: number): number | null {
   if (sorted.length === 0) return null;

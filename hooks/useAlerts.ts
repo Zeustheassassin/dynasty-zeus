@@ -47,7 +47,7 @@ function dedupeAlerts(alerts: AlertsCenterItem[]): AlertsCenterItem[] {
  * useAlerts
  *
  * Manages dashboard alerts and dismissed alert IDs (the watchlist retired with the site revamp's R3,
- * 2026-12-02; its table is left for R18's drops).
+ * 2026-12-02; its table was dropped in R18, migration 131).
  * Persists to localStorage (scoped by user ID) and syncs with Supabase
  * when the user is logged in.
  *

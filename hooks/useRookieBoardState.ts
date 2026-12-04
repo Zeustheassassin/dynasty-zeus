@@ -6,7 +6,6 @@ import { getFcValuesRaw } from "../lib/fcValuesStore";
 import { logger } from "../lib/logger";
 import { sleeperApi } from "../lib/sleeperApi";
 import { rookieMarketPool, sortRookiePool } from "../lib/helpers/rookiePool";
-import { fcClassValues, fcValueFor } from "../lib/helpers/draftBoard";
 import type { RookieBoardPlayer } from "../lib/types";
 
 const log = logger("hooks/useRookieBoardState");
@@ -19,8 +18,9 @@ const log = logger("hooks/useRookieBoardState");
 // (2026-10-09): the Draft Hub's Rookie Big Board lists the user's Scouting
 // prospects in the Big Board's OVR order instead
 // (components/draftHub/RookieBigBoard.tsx), so nothing here is dragged, added
-// or renamed any more. Orders and overrides saved before then (keyed to the
-// 2026 class) still apply. Stage 4 dropped the upstream Google Sheet (a
+// or renamed any more. An order saved before then (keyed to the 2026 class)
+// still applies; the added rookies and name edits of that time
+// (rookie_board_overrides: one 2026 name edit) went with R18. Stage 4 dropped the upstream Google Sheet (a
 // 2026-only list) and adds the user's board prospects to this pool in
 // useAppState; positional value stage 8 (2026-11-28) keeps it to the class's
 // rookies (Sleeper's ADP list holds veterans too).
@@ -32,18 +32,6 @@ export const ROOKIE_YEAR = String(BASE_YEAR);
 export const ROOKIE_BOARD_VERSION = `${ROOKIE_YEAR}_sf_v5`;
 export const ROOKIE_BOARD_RESET_KEY = `rookieBoardReset_${ROOKIE_BOARD_VERSION}`;
 
-interface RookieAddition {
-  name: string;
-  position: string;
-}
-
-interface UserRookieOverrides {
-  added: RookieAddition[];
-  nameEdits: Record<string, string>; // normalized old name → corrected name
-}
-
-const EMPTY_OVERRIDES: UserRookieOverrides = { added: [], nameEdits: {} };
-
 // The order the user last saved (rookie_board, signed in), or none: then
 // FantasyCalc's.
 type OrderSource =
@@ -51,32 +39,11 @@ type OrderSource =
   | { kind: "none" };
 
 /**
- * The market pool with the user's saved name edits and added rookies (only
- * from before Stage 3, for the 2026 class), in their saved order when there
- * is one (rookies not in it after, by FC value then ADP).
+ * The market pool in the user's saved order when there is one (rookies not in
+ * it after, by FC value then ADP).
  */
-function buildBoard(
-  market: readonly RookieBoardPlayer[],
-  fcRaw: readonly unknown[],
-  orderSource: OrderSource,
-  overrides: UserRookieOverrides,
-): RookieBoardPlayer[] {
-  const pool = market.map((r) => {
-    const corrected = overrides.nameEdits[normalizeRookieName(r.name)];
-    return corrected ? { ...r, name: corrected } : r;
-  });
-  const nameSet = new Set(pool.map((r) => normalizeRookieName(r.name)));
-  const fcByName = overrides.added.length ? fcClassValues(fcRaw, Number(ROOKIE_YEAR)) : null;
-  for (const added of overrides.added) {
-    const key = normalizeRookieName(added.name);
-    if (!key || nameSet.has(key)) continue;
-    nameSet.add(key);
-    pool.push({
-      player_id: null, name: added.name, position: added.position, team: "",
-      adp: Number.MAX_SAFE_INTEGER, fcValue: fcByName ? fcValueFor(added.name, added.position, fcByName) : 0,
-    });
-  }
-  const canonicalBoard = sortRookiePool(pool);
+function buildBoard(market: readonly RookieBoardPlayer[], orderSource: OrderSource): RookieBoardPlayer[] {
+  const canonicalBoard = sortRookiePool([...market]);
 
   if (orderSource.kind === "none") return canonicalBoard;
 
@@ -101,7 +68,7 @@ export function useRookieBoardState(supabaseUser: { id: string } | null): UseRoo
   const userId = supabaseUser?.id ?? null;
 
   // Fetch Sleeper ADP, FantasyCalc values and, signed in, the saved
-  // order and overrides. Runs on mount and on login / logout.
+  // order. Runs on mount and on login / logout.
   useEffect(() => {
     let cancelled = false;
 
@@ -117,43 +84,24 @@ export function useRookieBoardState(supabaseUser: { id: string } | null): UseRoo
       const fcList: unknown[] = Array.isArray(fcRaw) ? fcRaw : [];
       const market = rookieMarketPool(Array.isArray(adpResponse) ? adpResponse : [], fcList, Number(ROOKIE_YEAR));
 
-      // 2. Signed in: the saved order and overrides. A failed read falls back
-      //    to FantasyCalc's order and no overrides.
+      // 2. Signed in: the saved order. A failed read falls back to FantasyCalc's order.
       let orderSource: OrderSource = { kind: "none" };
-      let overrides: UserRookieOverrides = EMPTY_OVERRIDES;
       if (userId) {
-        const [order, saved] = await Promise.all([
-          supabase
-            .from("rookie_board")
-            .select("players")
-            .eq("user_id", userId)
-            .eq("year", ROOKIE_BOARD_VERSION)
-            .maybeSingle(),
-          supabase
-            .from("rookie_board_overrides")
-            .select("added,name_edits")
-            .eq("user_id", userId)
-            .eq("year", ROOKIE_BOARD_VERSION)
-            .maybeSingle(),
-        ]);
+        const order = await supabase
+          .from("rookie_board")
+          .select("players")
+          .eq("user_id", userId)
+          .eq("year", ROOKIE_BOARD_VERSION)
+          .maybeSingle();
         if (order.error) {
           log.warn("rookie_board load failed", { err: order.error.message });
         } else if (Array.isArray(order.data?.players) && order.data.players.length > 0) {
           orderSource = { kind: "saved", names: order.data.players as string[] };
         }
-        if (saved.error) {
-          log.warn("rookie_board_overrides load failed", { err: saved.error.message });
-        } else if (saved.data) {
-          overrides = {
-            added: Array.isArray(saved.data.added) ? (saved.data.added as RookieAddition[]) : [],
-            nameEdits: (saved.data.name_edits && typeof saved.data.name_edits === "object")
-              ? (saved.data.name_edits as Record<string, string>) : {},
-          };
-        }
       }
 
       if (cancelled) return;
-      setRookies(buildBoard(market, fcList, orderSource, overrides));
+      setRookies(buildBoard(market, orderSource));
     };
 
     load().catch((e: unknown) => {

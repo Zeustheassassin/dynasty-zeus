@@ -3,9 +3,8 @@
 // ============================================================
 // Payments live in league_payments (migration 128): one row per league
 // (chain id), season and owner, the account's own dues under the owner id
-// "me". They replace the paid_<year> columns of league_management and
-// commissioner_payments, which are still read when the table isn't there yet
-// (paidBookFromLegacy).
+// "me". They replaced the paid_<year> columns of league_management and the
+// commissioner_payments table, both dropped in R18 (migration 131).
 //
 // What an owner owes in a league, by the league's own rules (the Management
 // screen's switches):
@@ -31,7 +30,7 @@
 // and an acquired pick traded on is not either (the owner still holds their
 // own for that season).
 // ============================================================
-import { rehomeLeagueRows, type LeagueChainIndex } from "../../leagueChain";
+import type { LeagueChainIndex } from "../../leagueChain";
 import type { SleeperRoster, SleeperTradedPick } from "../../types";
 
 /** The owner id the account's own dues are stored under, in every league. */
@@ -74,42 +73,6 @@ export function paidBookFromRows(rows: readonly PaymentRow[], index: LeagueChain
     if (seen != null && seen > at) continue;
     savedAt.set(cell, at);
     ((book[leagueId] ??= {})[String(row.owner_id)] ??= {})[season] = row.paid === true;
-  }
-  return book;
-}
-
-/** A row of league_management or commissioner_payments as saved: a league id and its paid_<year> columns. */
-export type LegacyPaidRow = Record<string, unknown>;
-
-function legacySeasons(row: LegacyPaidRow): Record<number, boolean> {
-  const out: Record<number, boolean> = {};
-  for (const [k, v] of Object.entries(row)) {
-    if (!k.startsWith("paid_")) continue;
-    const season = Number(k.slice(5));
-    if (Number.isInteger(season)) out[season] = v === true;
-  }
-  return out;
-}
-
-/**
- * The paid book from the old columns, for an account whose league_payments table isn't there yet. Rows are read
- * through the league chain as they always were (the newest season's row wins); the account's own row in a league
- * it runs is its league row.
- */
-export function paidBookFromLegacy(
-  mgmtRows: readonly LegacyPaidRow[],
-  commRows: readonly LegacyPaidRow[],
-  index: LeagueChainIndex,
-  mySleeperId: string | null,
-): PaidBook {
-  const book: PaidBook = {};
-  for (const row of rehomeLeagueRows(commRows, index, { oldestFirst: true })) {
-    const owner = String(row.owner_id ?? "");
-    if (!owner || owner === mySleeperId) continue;
-    (book[String(row.league_id)] ??= {})[owner] = legacySeasons(row);
-  }
-  for (const row of rehomeLeagueRows(mgmtRows, index, { oldestFirst: true })) {
-    (book[String(row.league_id)] ??= {})[SELF_OWNER] = legacySeasons(row);
   }
   return book;
 }

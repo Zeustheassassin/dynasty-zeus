@@ -18,7 +18,6 @@
 import { OPPONENT_TEAMS, TIER_SEASONS, type TierCode } from "./opponentTierData";
 
 export type OpponentTier = TierCode;
-export const OPPONENT_TIERS: readonly OpponentTier[] = ["P4", "G5", "FCS"];
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 

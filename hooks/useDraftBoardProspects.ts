@@ -14,9 +14,6 @@ const NO_ROWS: DraftBoardProspect[] = [];
 
 export interface DraftBoardProspectsState {
   rows: DraftBoardProspect[];
-  /** The board for this class has loaded or failed (or there's no user). No reader since the site revamp's R6
-   *  moved the saved sims to the server (R18 can drop it). */
-  settled: boolean;
 }
 
 /**
@@ -34,7 +31,6 @@ export function useDraftBoardProspects(
 ): DraftBoardProspectsState {
   const { classYear, ready } = useDraftBoardClass(nflState);
   const [loaded, setLoaded] = useState<{ key: string; rows: DraftBoardProspect[] } | null>(null);
-  const [failedKey, setFailedKey] = useState<string | null>(null);
   const key = userId && ready ? `${userId}|${classYear}` : null;
 
   useEffect(() => {
@@ -48,15 +44,14 @@ export function useDraftBoardProspects(
       .in("position", [...DRAFT_BOARD_POSITIONS])
       .then(({ data, error }) => {
         if (cancelled) return;
-        if (error) { log.warn("draft board load failed", { err: error.message }); setFailedKey(key); return; }
+        if (error) { log.warn("draft board load failed", { err: error.message }); return; }
         setLoaded({ key, rows: sortDraftBoard((data ?? []) as DraftBoardProspect[]) });
       }, (e: unknown) => {
         log.warn("draft board load failed", { err: String(e) });
-        if (!cancelled) setFailedKey(key);
       });
     return () => { cancelled = true; };
   }, [key, userId, classYear, active]);
 
   const rows = loaded && loaded.key === key ? loaded.rows : NO_ROWS;
-  return { rows, settled: !userId || (key != null && (loaded?.key === key || failedKey === key)) };
+  return { rows };
 }

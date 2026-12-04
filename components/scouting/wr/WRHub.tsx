@@ -1,78 +1,40 @@
 "use client";
-import { useState, useEffect, startTransition } from "react";
 import dynamic from "next/dynamic";
-import Tabs from "../../ui/Tabs";
-import type { OverviewData } from "../overview/ProspectOverview";
-import type { Prospect, ProspectWithStats } from "../../../lib/types";
+import type { ProspectWithStats } from "../../../lib/types";
 import type { WRDifficultyModel } from "../../../lib/scouting/aggregateMerge";
+import { PositionHubViews, useOpenProspect, type PositionHubProps } from "../shared/PositionHub";
+import type { ProspectNumberColumn, ProspectRateColumn } from "../shared/ProspectsTable";
 
-const ProspectList     = dynamic(() => import("./ProspectList"), { ssr: false });
 const PlayerChartingBoard = dynamic(() => import("./PlayerChartingBoard"), { ssr: false });
-const ProspectRosterSheet = dynamic(() => import("../ProspectRosterSheet"), { ssr: false });
 
-export interface WRHubProps {
-  prospectsWithStats: ProspectWithStats[];
-  loading: boolean;
-  onAddProspect: (data: Omit<Prospect, "id" | "user_id" | "created_at" | "updated_at">) => Promise<void>;
-  onDataChanged: () => void;
-  draftYearFilter: number | null;
-  setDraftYearFilter: (y: number | null) => void;
-  navigateToProspect?: Prospect | null;
-  /** With navigateToProspect: open his board on Chart Game with this game picked (Unwatched tab). */
-  navigateToGameId?: string | null;
-  onNavigated?: () => void;
-  /** ScoutingHub's data for the board's Overview page (scores, percentiles). */
-  overviewData: OverviewData;
+export interface WRHubProps extends PositionHubProps {
   /** The league WR model, for the charting board's per-game SAE badges. */
   wrModel: WRDifficultyModel;
-  /** Charted games per prospect (the list's "6/8G"); null = unknown, logged only. */
-  chartedGames: ReadonlyMap<string, number> | null;
-  /** Ready-to-chart prospects' PFF grades (lib/scouting/readyToChart.ts), for the Rank sort. */
-  readyGrades: ReadonlyMap<string, number | null> | null;
 }
 
-type HubView = "list" | "roster";
+// The list's own columns: routes charted, and how often he was open against each coverage.
+const WR_NUMBERS: ProspectNumberColumn[] = [
+  { id: "routes", label: "Routes", title: "Routes charted", read: (p) => p.total_routes },
+];
+const openVs = (cov: "man" | "press" | "zone", label: string): ProspectRateColumn => ({
+  id: `open_${cov}`, label, title: `Open rate against ${label.toLowerCase()} coverage: routes open of routes run`,
+  read: (p: ProspectWithStats) => { const c = p.coverage_stats?.[cov]; return c ? { made: c.open, count: c.count } : null; },
+});
+const WR_RATES: ProspectRateColumn[] = [openVs("man", "Man"), openVs("press", "Press"), openVs("zone", "Zone")];
 
-export default function WRHub({
-  prospectsWithStats,
-  loading,
-  onAddProspect,
-  onDataChanged,
-  draftYearFilter,
-  setDraftYearFilter,
-  navigateToProspect,
-  navigateToGameId,
-  onNavigated,
-  overviewData,
-  wrModel,
-  chartedGames,
-  readyGrades,
-}: WRHubProps) {
-  const [selectedProspect, setSelectedProspect] = useState<Prospect | null>(null);
-  // The game his board opens on (Unwatched tab); null = the board's usual start.
-  const [startGameId, setStartGameId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (navigateToProspect) {
-      startTransition(() => {
-        setSelectedProspect(navigateToProspect);
-        setStartGameId(navigateToGameId ?? null);
-      });
-      onNavigated?.();
-    }
-  }, [navigateToProspect, navigateToGameId, onNavigated]);
-  const [hubView, setHubView] = useState<HubView>("list");
-
+export default function WRHub(props: WRHubProps) {
+  const { prospectsWithStats, onDataChanged, overviewData, wrModel } = props;
+  const page = useOpenProspect(props);
   const wrProspects = prospectsWithStats.filter((p) => p.position === "WR");
 
-  if (selectedProspect) {
+  if (page.selected) {
     return (
       <PlayerChartingBoard
         // A fresh board per prospect, so jumping straight to another one re-reads where he lines up.
-        key={selectedProspect.id}
-        prospect={selectedProspect}
-        initialGameId={startGameId}
-        onBack={() => { setSelectedProspect(null); setStartGameId(null); }} // the board reloads the hub on unmount if it wrote anything
+        key={page.selected.id}
+        prospect={page.selected}
+        initialGameId={page.startGameId}
+        onBack={page.close}
         onDataChanged={onDataChanged}
         overviewData={overviewData}
         allProspects={prospectsWithStats}
@@ -81,40 +43,5 @@ export default function WRHub({
     );
   }
 
-  return (
-    <div>
-      {/* Inner tab bar: the one tab style (site revamp R16) */}
-      <Tabs
-        small
-        label="Prospects or their data"
-        className="mb-5"
-        active={hubView}
-        onSelect={(v) => { if (v === "list" && hubView === "roster") onDataChanged(); setHubView(v); }}
-        tabs={[{ id: "list" as HubView, label: "Prospects" }, { id: "roster" as HubView, label: "Prospect Data" }]}
-      />
-
-      {hubView === "list" && (
-        <ProspectList
-          prospects={wrProspects}
-          chartedGames={chartedGames}
-          readyGrades={readyGrades}
-          loading={loading}
-          onSelectProspect={setSelectedProspect}
-          onAddProspect={onAddProspect}
-          onDataChanged={onDataChanged}
-          draftYearFilter={draftYearFilter}
-          setDraftYearFilter={setDraftYearFilter}
-        />
-      )}
-
-      {hubView === "roster" && (
-        <ProspectRosterSheet
-          prospects={wrProspects}
-          rolePos="WR"
-          overviewData={overviewData}
-          onDataChanged={onDataChanged}
-        />
-      )}
-    </div>
-  );
+  return <PositionHubViews position="WR" rolePos="WR" prospects={wrProspects} numbers={WR_NUMBERS} rates={WR_RATES} hub={props} onSelectProspect={page.open} />;
 }

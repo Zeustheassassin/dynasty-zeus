@@ -49,12 +49,6 @@ export function isReserveEligible(
   return false;
 }
 
-export const severityStyles = {
-  high: "border-red-700/70 bg-red-950/40 text-red-200",
-  medium: "border-amber-700/70 bg-amber-950/40 text-amber-200",
-  low: "border-slate-700 bg-slate-900 text-slate-200",
-};
-
 export { POS_COLOR } from "../../lib/uiTheme";
 
 // Listed, but not hurt. A healthy scratch stays on the Injury Report (a

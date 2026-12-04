@@ -59,7 +59,7 @@ const board = () => render(
 );
 const projOf = (name: string) => {
   const row = screen.getByText(name).closest("div.grid") as HTMLElement;
-  return [...row.querySelectorAll("span")].find((s) => s.className.includes("text-sky-300") && s.className.includes("font-mono"))!;
+  return row.querySelector('[data-col="proj"]') as HTMLElement;
 };
 
 describe("the Rookie Big Board's Proj column", () => {

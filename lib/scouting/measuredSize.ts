@@ -50,7 +50,6 @@ export const SIZE_SOURCES: readonly { key: SizeSource; label: string; short: str
  */
 export const PASTE_SOURCES = [...SIZE_SOURCES.filter((s) => s.key !== "combine"), SIZE_SOURCES[0]];
 
-export const isSizeSource = (s: unknown): s is SizeSource => SIZE_SOURCES.some((x) => x.key === s);
 export const sizeSourceInfo = (s: SizeSource | null | undefined) => SIZE_SOURCES.find((x) => x.key === s) ?? null;
 
 /** Plausible measured heights and weights; anything outside is read as not a size. */

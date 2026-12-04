@@ -32,8 +32,6 @@ const DRAFT_HUB_SECTIONS = DRAFT_SECTIONS;
 type DraftHubSection = DraftSection;
 const ALERTS_FEED_TABS = ["alerts", "transactions", "waivers", "injury"] as const;
 export type AlertsFeedTab = typeof ALERTS_FEED_TABS[number];
-const GAMEDAY_HUB_TABS = ["BOARD", "DASHBOARD", "MATCHUPS"] as const;
-export type GamedayHubTab = typeof GAMEDAY_HUB_TABS[number];
 // To-Do (12/03): one tab per kind of chore (lib/helpers/actionQueue.ts TODO_SECTIONS), then Waiver Watch.
 const TODO_VIEWS = [...TODO_SECTIONS, "WAIVER_WATCH"] as const;
 export type TodoView = typeof TODO_VIEWS[number];
@@ -48,7 +46,7 @@ const TAB_SPECS: Partial<Record<MainTab, { allowed: readonly string[]; fallback:
   DATA_HUB: { allowed: DATA_HUB_TABS, fallback: "MY_PLAYERS" },
   DRAFT: { allowed: DRAFT_HUB_SECTIONS, fallback: "BOARD" },
   ALERTS: { allowed: ALERTS_FEED_TABS, fallback: "alerts" },
-  GAMEDAY_HUB: { allowed: GAMEDAY_HUB_TABS, fallback: "BOARD" },
+  // Gameday is one screen since R18 took its two older tabs out: an old `tab=dashboard` address just opens it.
   TODO: { allowed: TODO_VIEWS, fallback: "LINEUP" },
   // R11: the Management screen's tabs are in the address too, with the league opened on it (`open=<league id>`).
   MANAGEMENT_HUB: { allowed: MGMT_HUB_TABS, fallback: "MY_MONEY" },
@@ -206,7 +204,6 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   const [dataHubTab, setDataHubTab] = useState<DataHubTab>("MY_PLAYERS");
   const [draftHubSection, setDraftHubSection] = useState<DraftHubSection>("BOARD");
   const [alertsFeedTab, setAlertsFeedTab] = useState<AlertsFeedTab>("alerts");
-  const [gamedayHubTab, setGamedayHubTab] = useState<GamedayHubTab>("BOARD");
   const [todoView, setTodoView] = useState<TodoView>("LINEUP");
   const [mgmtHubTab, setMgmtHubTab] = useState<MgmtHubTab>("MY_MONEY");
   /** The league opened on the Management screen (its row on My money, its card on Commissioner). */
@@ -218,7 +215,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   // Declared before the effects that remember tabs and write the address, so it reads both first.
   const restoredRef = useRef<{
     trade: TradeHubSection; league: LeagueHubTab; data: DataHubTab; draft: DraftHubSection;
-    alerts: AlertsFeedTab; gameday: GamedayHubTab; todo: TodoView; mgmt: MgmtHubTab; scouting: ScoutingTab;
+    alerts: AlertsFeedTab; todo: TodoView; mgmt: MgmtHubTab; scouting: ScoutingTab;
     settings: SettingsTab;
   } | null>(null);
   useEffect(() => {
@@ -236,7 +233,6 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
         data: initialTab(boot, "DATA_HUB", DATA_HUB_TABS, "MY_PLAYERS"),
         draft: initialTab(boot, "DRAFT", DRAFT_HUB_SECTIONS, "BOARD"),
         alerts: initialTab(boot, "ALERTS", ALERTS_FEED_TABS, "alerts"),
-        gameday: initialTab(boot, "GAMEDAY_HUB", GAMEDAY_HUB_TABS, "BOARD"),
         todo: initialTab<TodoView>(boot, "TODO", TODO_VIEWS, "LINEUP"),
         mgmt: initialTab(boot, "MANAGEMENT_HUB", MGMT_HUB_TABS, "MY_MONEY"),
         scouting: initialTab<ScoutingTab>(boot, "SCOUTING_HUB", SCOUTING_TABS, "prospects"),
@@ -252,7 +248,6 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
       setDataHubTab(tabs.data);
       setDraftHubSection(tabs.draft);
       setAlertsFeedTab(tabs.alerts);
-      setGamedayHubTab(tabs.gameday);
       setTodoView(tabs.todo);
       setMgmtHubTab(tabs.mgmt);
       if (boot.mgmtOpen) setMgmtOpen(boot.mgmtOpen);
@@ -274,7 +269,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
 
   const subTabs: Partial<Record<MainTab, string>> = {
     TRADE_HUB: tradeHubSection, LEAGUES: leagueHubTab, DATA_HUB: dataHubTab, DRAFT: draftHubSection,
-    ALERTS: alertsFeedTab, GAMEDAY_HUB: gamedayHubTab, TODO: todoView, MANAGEMENT_HUB: mgmtHubTab,
+    ALERTS: alertsFeedTab, TODO: todoView, MANAGEMENT_HUB: mgmtHubTab,
     SCOUTING_HUB: scoutingTab, SETTINGS: settingsTab,
   };
   const currentSubTab = subTabs[mainTab] ?? null;
@@ -285,7 +280,6 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   useEffect(() => { rememberTab("DATA_HUB", dataHubTab); }, [dataHubTab]);
   useEffect(() => { rememberTab("DRAFT", draftHubSection); }, [draftHubSection]);
   useEffect(() => { rememberTab("ALERTS", alertsFeedTab); }, [alertsFeedTab]);
-  useEffect(() => { rememberTab("GAMEDAY_HUB", gamedayHubTab); }, [gamedayHubTab]);
   useEffect(() => { rememberTab("TODO", todoView); }, [todoView]);
   useEffect(() => { rememberTab("MANAGEMENT_HUB", mgmtHubTab); }, [mgmtHubTab]);
   useEffect(() => { rememberTab("SCOUTING_HUB", scoutingTab); }, [scoutingTab]);
@@ -345,7 +339,6 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
           case "DATA_HUB": setDataHubTab(tab as DataHubTab); break;
           case "DRAFT": setDraftHubSection(tab as DraftHubSection); break;
           case "ALERTS": setAlertsFeedTab(tab as AlertsFeedTab); break;
-          case "GAMEDAY_HUB": setGamedayHubTab(tab as GamedayHubTab); break;
           case "TODO": setTodoView(tab as TodoView); break;
           case "MANAGEMENT_HUB": setMgmtHubTab(tab as MgmtHubTab); break;
           case "SCOUTING_HUB": setScoutingTab(tab as ScoutingTab); break;
@@ -366,7 +359,6 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
     dataHubTab, setDataHubTab,
     draftHubSection, setDraftHubSection,
     alertsFeedTab, setAlertsFeedTab,
-    gamedayHubTab, setGamedayHubTab,
     todoView, setTodoView,
     mgmtHubTab, setMgmtHubTab,
     mgmtOpen, setMgmtOpen,
