@@ -8,7 +8,7 @@ import { TODO_SECTIONS } from "../../lib/helpers/actionQueue";
 import {
   buildRouteSearch, continuesVisit, parseRoute, rememberTab, rememberedTab, startVisit, tabFromSlug, tabSlug, touchVisit,
   MGMT_HUB_TABS, type MgmtHubTab, SCOUTING_TABS, type ScoutingTab, DRAFT_SECTIONS, type DraftSection,
-  SETTINGS_TABS, type SettingsTab,
+  SETTINGS_TABS, type SettingsTab, GAMEDAY_TABS, type GamedayTab,
 } from "../../lib/siteNav";
 
 // Allowed values for each screen's tab, so a stored or linked value that no longer exists
@@ -46,7 +46,9 @@ const TAB_SPECS: Partial<Record<MainTab, { allowed: readonly string[]; fallback:
   DATA_HUB: { allowed: DATA_HUB_TABS, fallback: "MY_PLAYERS" },
   DRAFT: { allowed: DRAFT_HUB_SECTIONS, fallback: "BOARD" },
   ALERTS: { allowed: ALERTS_FEED_TABS, fallback: "alerts" },
-  // Gameday is one screen since R18 took its two older tabs out: an old `tab=dashboard` address just opens it.
+  // F3 (2026-12-04): the board and the League tab. R18 took the two older tabs out; an old `tab=dashboard` address
+  // opens the board, and an old `tab=matchups` (League Matchups) the League tab (LEGACY_TABS).
+  GAMEDAY_HUB: { allowed: GAMEDAY_TABS, fallback: "BOARD" },
   TODO: { allowed: TODO_VIEWS, fallback: "LINEUP" },
   // R11: the Management screen's tabs are in the address too, with the league opened on it (`open=<league id>`).
   MANAGEMENT_HUB: { allowed: MGMT_HUB_TABS, fallback: "MY_MONEY" },
@@ -127,6 +129,10 @@ const LEGACY_TABS: Partial<Record<MainTab, Record<string, { hub: MainTab; tab: s
   DATA_HUB: {
     "my-shares": { hub: "DATA_HUB", tab: "MY_PLAYERS" },
     "roster-check": { hub: "DATA_HUB", tab: "MY_PLAYERS" },
+  },
+  // F3: the old League Matchups tab (gone in R18) is the League tab.
+  GAMEDAY_HUB: {
+    matchups: { hub: "GAMEDAY_HUB", tab: "LEAGUE" },
   },
   // 12/03: To-Do's By league / By player became one tab per kind of chore.
   TODO: {
@@ -210,13 +216,14 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   const [mgmtOpen, setMgmtOpen] = useState<string | null>(null);
   const [scoutingTab, setScoutingTab] = useState<ScoutingTab>("prospects");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("SETTINGS");
+  const [gamedayTab, setGamedayTab] = useState<GamedayTab>("BOARD");
   const bootRef = useRef<Boot | null>(null);
 
   // Declared before the effects that remember tabs and write the address, so it reads both first.
   const restoredRef = useRef<{
     trade: TradeHubSection; league: LeagueHubTab; data: DataHubTab; draft: DraftHubSection;
     alerts: AlertsFeedTab; todo: TodoView; mgmt: MgmtHubTab; scouting: ScoutingTab;
-    settings: SettingsTab;
+    settings: SettingsTab; gameday: GamedayTab;
   } | null>(null);
   useEffect(() => {
     const first = bootRef.current === null;
@@ -237,6 +244,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
         mgmt: initialTab(boot, "MANAGEMENT_HUB", MGMT_HUB_TABS, "MY_MONEY"),
         scouting: initialTab<ScoutingTab>(boot, "SCOUTING_HUB", SCOUTING_TABS, "prospects"),
         settings: initialTab<SettingsTab>(boot, "SETTINGS", SETTINGS_TABS, "SETTINGS"),
+        gameday: initialTab<GamedayTab>(boot, "GAMEDAY_HUB", GAMEDAY_TABS, "BOARD"),
       };
       restoredRef.current = tabs;
       /* eslint-disable react-hooks/set-state-in-effect -- restoring the visit after hydration: the
@@ -253,6 +261,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
       if (boot.mgmtOpen) setMgmtOpen(boot.mgmtOpen);
       setScoutingTab(tabs.scouting);
       setSettingsTab(tabs.settings);
+      setGamedayTab(tabs.gameday);
       /* eslint-enable react-hooks/set-state-in-effect */
     } else if (first) {
       // A new visit forgets the last visit's tabs.
@@ -270,7 +279,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   const subTabs: Partial<Record<MainTab, string>> = {
     TRADE_HUB: tradeHubSection, LEAGUES: leagueHubTab, DATA_HUB: dataHubTab, DRAFT: draftHubSection,
     ALERTS: alertsFeedTab, TODO: todoView, MANAGEMENT_HUB: mgmtHubTab,
-    SCOUTING_HUB: scoutingTab, SETTINGS: settingsTab,
+    SCOUTING_HUB: scoutingTab, SETTINGS: settingsTab, GAMEDAY_HUB: gamedayTab,
   };
   const currentSubTab = subTabs[mainTab] ?? null;
 
@@ -284,6 +293,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
   useEffect(() => { rememberTab("MANAGEMENT_HUB", mgmtHubTab); }, [mgmtHubTab]);
   useEffect(() => { rememberTab("SCOUTING_HUB", scoutingTab); }, [scoutingTab]);
   useEffect(() => { rememberTab("SETTINGS", settingsTab); }, [settingsTab]);
+  useEffect(() => { rememberTab("GAMEDAY_HUB", gamedayTab); }, [gamedayTab]);
 
   // State -> address bar. After Back / Forward the state matches the address already, so
   // nothing is written; anything that differs within the settle window (the popped entry
@@ -343,6 +353,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
           case "MANAGEMENT_HUB": setMgmtHubTab(tab as MgmtHubTab); break;
           case "SCOUTING_HUB": setScoutingTab(tab as ScoutingTab); break;
           case "SETTINGS": setSettingsTab(tab as SettingsTab); break;
+          case "GAMEDAY_HUB": setGamedayTab(tab as GamedayTab); break;
         }
       }
       if (route.league) onLeagueRef.current?.(route.league);
@@ -364,6 +375,7 @@ export function useHubRouting(options: UseHubRoutingOptions = {}) {
     mgmtOpen, setMgmtOpen,
     scoutingTab, setScoutingTab,
     settingsTab, setSettingsTab,
+    gamedayTab, setGamedayTab,
     getBootLeagueId,
   };
 }

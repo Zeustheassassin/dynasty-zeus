@@ -323,6 +323,31 @@ describe("useHubRouting — the Management screen", () => {
     expect(result.current.scoutingTab).toBe("chart_next");
   });
 
+  it("writes Gameday's tab and Back walks it; old Dashboard / League Matchups links open the board / League tab (F3)", () => {
+    const { result } = renderHook(() => useHubRouting());
+    later();
+    act(() => result.current.setMainTab("GAMEDAY_HUB"));
+    expect(params().get("page")).toBe("gameday");
+    expect(params().get("tab")).toBe("board");
+    later();
+    const before = window.history.length;
+    act(() => result.current.setGamedayTab("LEAGUE"));
+    expect(params().get("tab")).toBe("league");
+    expect(window.history.length).toBe(before + 1);
+    act(() => { popTo("page=gameday&tab=board"); });
+    expect(result.current.gamedayTab).toBe("BOARD");
+    act(() => { popTo("page=gameday&tab=matchups"); });
+    expect(result.current.gamedayTab).toBe("LEAGUE");
+
+    cleanup();
+    window.sessionStorage.clear();
+    continuingVisit();
+    setUrl("page=gameday&tab=dashboard");
+    const old = renderHook(() => useHubRouting());
+    expect(old.result.current.mainTab).toBe("GAMEDAY_HUB");
+    expect(old.result.current.gamedayTab).toBe("BOARD");
+  });
+
   it("restores the Scouting tab on a reload within the visit, and an unknown one falls back", () => {
     continuingVisit();
     setUrl("page=scouting&tab=big-board");

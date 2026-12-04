@@ -1,25 +1,26 @@
 "use client";
 // ============================================================
-// Gameday (site revamp R15b, the R0 Gameday board): the user's matchup in every league on one screen.
+// Gameday's board tab (site revamp R15b, the R0 Gameday board): the user's matchup in every league on one screen.
 //   - five counts: Winning, Close, Losing, Not started, Projected week;
 //   - Before the late games: the lineup fixes still open (To-Do's lineup kinds, same rows and Done marks as Home);
 //   - one scoreboard, closest games first; a row opens to both starting lineups, and to both benches from there.
-// The old Gameday Dashboard and League Matchups screens went in R18 (2026-12-03); the benches they held are here.
+// The old Gameday Dashboard and League Matchups screens went in R18 (2026-12-03); the benches they held are here, and
+// F3 (2026-12-04) brought back one league's every matchup as the League tab (GamedayLeagueTab.tsx).
 // Scores come from the cross-league dashboard read (useGamedayDashboard), polled while games are live.
 // ============================================================
 import React, { useMemo, useState } from "react";
-import type { GamedayDashboardEntry, GamedayLineupRow, GamedayReserveRow, GamedayTeamView, TeamGameState } from "../../lib/types";
+import type { GamedayDashboardEntry, TeamGameState } from "../../lib/types";
 import {
   LINEUP_KINDS, splitActionsByState, type ActionItem, type DoneRecord, type TodoSection,
 } from "../../lib/helpers/actionQueue";
 import type { TodoDoneMark } from "../../app/hooks/useTodoDone";
 import {
-  anyGameStarted, BOARD_STATE_LABEL, buildGamedayBoard, liveGameCount, starterPhase, type BoardGame, type BoardState,
+  anyGameStarted, BOARD_STATE_LABEL, buildGamedayBoard, liveGameCount, type BoardGame, type BoardState,
 } from "../../lib/helpers/gamedayBoard";
-import { lineupSlotLabel } from "../../lib/helpers/lineup";
 import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import TodoRow from "../Home/TodoRow";
 import LiveStamp from "./LiveStamp";
+import { Chevron, CountCard, OpenedMatchup, pts, stillToPlay } from "./parts";
 
 /** Scoreboard rows before "Show all". */
 export const BOARD_ROWS = 12;
@@ -33,129 +34,16 @@ const STATE_CLASS: Record<BoardState, string> = {
   notStarted: "text-ink-3",
 };
 
-const pts = (n: number) => n.toFixed(1);
-
-function Chevron({ open }: { open: boolean }) {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-      aria-hidden="true" className={`shrink-0 text-ink-3 transition-transform ${open ? "rotate-180" : ""}`}>
-      <path d="M6 9l6 6 6-6" />
-    </svg>
-  );
-}
-
-function CountCard({ label, value, tone }: { label: string; value: string | number; tone?: string }) {
-  return (
-    <div className="flex flex-col gap-2.5 rounded-[14px] border border-line bg-card px-[18px] py-4">
-      <span className="text-[12px] font-semibold uppercase tracking-[.08em] text-ink-3">{label}</span>
-      <span className={`font-display text-[38px] font-semibold leading-none tabular-nums ${tone ?? ""}`}>{value}</span>
-    </div>
-  );
-}
-
-/** "2 live · 3 to play", "Done", or "No starters left" style read of the user's side. */
-function stillToPlay(team: GamedayTeamView): string {
-  const parts: string[] = [];
-  if (team.liveStarters > 0) parts.push(`${team.liveStarters} live`);
-  if (team.upcomingStarters > 0) parts.push(`${team.upcomingStarters} to play`);
-  return parts.length ? parts.join(" · ") : "Done";
-}
-
 const winText = (g: BoardGame) => (g.final ? "Final" : g.win != null ? `${Math.round(g.win * 100)}%` : "—");
 
-/** A bench or taxi player: the starters' row, his position where a starter shows his slot. */
-function ReserveRows({ label, rows, openPlayer }: { label: string; rows: GamedayReserveRow[]; openPlayer: (id: string) => void }) {
-  if (rows.length === 0) return null;
-  return (
-    <>
-      <div className="border-t border-line pb-1.5 pt-3 text-[12px] font-semibold uppercase tracking-[.08em] text-ink-3">{label}</div>
-      {rows.map((row, i) => {
-        const started = row.gameState === "Live" || row.gameState === "Final";
-        return (
-          <div key={`${label}-${row.playerId || i}`} className="grid grid-cols-[44px_minmax(0,1fr)_52px] items-center gap-x-2.5 border-t border-line py-2 text-[13px] sm:grid-cols-[48px_minmax(0,1fr)_auto_52px]">
-            <span className="text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3">{row.player?.position ?? ""}</span>
-            <span className="min-w-0">
-              {row.player ? (
-                <button type="button" onClick={() => openPlayer(row.playerId)} className="block max-w-full truncate text-left text-ink-2 hover:text-white">
-                  {row.player.full_name}
-                </button>
-              ) : (
-                <span className="text-ink-3">Unknown player</span>
-              )}
-              {row.player && (
-                <span className={`block truncate text-[12px] sm:hidden ${row.gameState === "Live" ? "font-semibold text-ink" : "text-ink-3"}`}>{starterPhase(row)}</span>
-              )}
-            </span>
-            <span className={`hidden max-w-[150px] truncate text-[12px] sm:block ${row.gameState === "Live" ? "font-semibold text-ink" : "text-ink-3"}`}>
-              {row.player ? starterPhase(row) : ""}
-            </span>
-            <span className="text-right tabular-nums text-ink-2" title={started ? `Projected final ${pts(row.projectedFinal)}` : `Projected ${pts(row.projectedFinal)}`}>
-              {started ? pts(row.actualPoints) : <span className="text-ink-3">{row.player && row.gameState !== "No game" ? pts(row.projectedFinal) : "–"}</span>}
-            </span>
-          </div>
-        );
-      })}
-    </>
-  );
-}
-
-function LineupCard({ title, team, openPlayer, benches }: { title: string; team: GamedayTeamView; openPlayer: (id: string) => void; benches: boolean }) {
-  return (
-    <div className="rounded-[14px] border border-line bg-card px-[18px] py-4">
-      <div className="mb-2.5 flex items-baseline gap-3">
-        <span className="min-w-0 flex-1 truncate font-semibold">{title}</span>
-        <span className="font-display text-[22px] font-semibold tabular-nums">{pts(team.actualPoints)}</span>
-        <span className="text-[12px] text-ink-3">proj {team.projectedFinal.toFixed(0)}</span>
-      </div>
-      {team.starterRows.map((row: GamedayLineupRow, i) => {
-        const started = row.gameState === "Live" || row.gameState === "Final";
-        return (
-          <div key={`${row.slot}-${row.playerId || i}`} className="grid grid-cols-[44px_minmax(0,1fr)_52px] items-center gap-x-2.5 border-t border-line py-2 text-[13px] sm:grid-cols-[48px_minmax(0,1fr)_auto_52px]">
-            <span className="text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3">{lineupSlotLabel(row.slot)}</span>
-            <span className="min-w-0">
-              {row.player ? (
-                <button type="button" onClick={() => openPlayer(row.playerId)} className="block max-w-full truncate text-left hover:text-white">
-                  {row.player.full_name}
-                </button>
-              ) : (
-                <span className="text-ink-3">Empty</span>
-              )}
-              {/* Phone: the game under the name, so the name keeps its room. */}
-              {row.player && (
-                <span className={`block truncate text-[12px] sm:hidden ${row.gameState === "Live" ? "font-semibold text-ink" : "text-ink-3"}`}>{starterPhase(row)}</span>
-              )}
-            </span>
-            <span className={`hidden max-w-[150px] truncate text-[12px] sm:block ${row.gameState === "Live" ? "font-semibold text-ink" : "text-ink-3"}`}>
-              {row.player ? starterPhase(row) : ""}
-            </span>
-            <span className="text-right font-semibold tabular-nums" title={started ? `Projected final ${pts(row.projectedFinal)}` : `Projected ${pts(row.projectedFinal)}`}>
-              {started ? pts(row.actualPoints) : <span className="font-normal text-ink-3">{row.player && row.gameState !== "No game" ? pts(row.projectedFinal) : "–"}</span>}
-            </span>
-          </div>
-        );
-      })}
-      {benches && (
-        <>
-          <ReserveRows label="Bench" rows={team.benchRows} openPlayer={openPlayer} />
-          <ReserveRows label="Taxi" rows={team.taxiRows} openPlayer={openPlayer} />
-          {team.benchRows.length === 0 && team.taxiRows.length === 0 && (
-            <p className="border-t border-line pt-3 text-[12px] text-ink-3">No bench players.</p>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
-function ScoreRow({ game, open, onToggle, openPlayer }: {
+function ScoreRow({ game, open, onToggle, openPlayer, onOpenLeague }: {
   game: BoardGame;
   open: boolean;
   onToggle: () => void;
   openPlayer: (id: string) => void;
+  onOpenLeague: (leagueId: string) => void;
 }) {
   const { league, my, opp, state } = game;
-  // Both benches, under both lineups (the old one-league matchup screen held them until R18).
-  const [benches, setBenches] = useState(false);
   const stateLabel = BOARD_STATE_LABEL[state];
   return (
     <div className="border-t border-line">
@@ -190,15 +78,12 @@ function ScoreRow({ game, open, onToggle, openPlayer }: {
         </span>
       </button>
       {open && (
-        <div className="border-t border-line bg-ground p-5">
-          <div className="grid gap-3.5 [grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))]">
-            <LineupCard title="You" team={my} openPlayer={openPlayer} benches={benches} />
-            <LineupCard title={opp.ownerName} team={opp} openPlayer={openPlayer} benches={benches} />
-          </div>
-          <button type="button" aria-expanded={benches} onClick={() => setBenches((v) => !v)} className="mt-3 text-[13px] font-semibold text-ink-2 hover:text-white">
-            {benches ? "Hide the benches" : "Show the benches"}
+        // Both benches open under both lineups (the old one-league matchup screen held them until R18).
+        <OpenedMatchup titleA="You" a={my} titleB={opp.ownerName} b={opp} openPlayer={openPlayer}>
+          <button type="button" onClick={() => onOpenLeague(league.league_id)} className="text-[13px] font-semibold text-ink-2 hover:text-white">
+            Every matchup in {league.name} →
           </button>
-        </div>
+        </OpenedMatchup>
       )}
     </div>
   );
@@ -221,12 +106,14 @@ export interface GamedayBoardProps {
   /** Leagues the user runs (a crown on their fixes). */
   commissionerOf: (leagueId: string) => boolean;
   openPlayer: (id: string) => void;
+  /** Gameday's League tab for one league (an opened row's "Every matchup in ..."). */
+  onOpenLeague: (leagueId: string) => void;
   now: number;
 }
 
 function GamedayBoard({
   week, entries, loading, updatedAt, live, onRefresh, scheduleByTeam, todoItems, todoDone, onMarkDone, onUndoDone,
-  onOpenTodo, commissionerOf, openPlayer, now,
+  onOpenTodo, commissionerOf, openPlayer, onOpenLeague, now,
 }: GamedayBoardProps) {
   useRefreshSpot({
     id: "gameday-board",
@@ -287,8 +174,7 @@ function GamedayBoard({
 
   return (
     <div>
-      <h1 className="font-display text-[36px] font-bold uppercase leading-none tracking-[.02em]">Gameday</h1>
-      <p className="mt-2 flex flex-wrap items-center gap-x-3 text-[14px] text-ink-3">
+      <p className="flex flex-wrap items-center gap-x-3 text-[14px] text-ink-3">
         <span>{subline}</span>
         <LiveStamp updatedAt={updatedAt} live={live} />
       </p>
@@ -353,6 +239,7 @@ function GamedayBoard({
                 open={openId === game.league.league_id}
                 onToggle={() => setOpenId((prev) => (prev === game.league.league_id ? null : game.league.league_id))}
                 openPlayer={openPlayer}
+                onOpenLeague={onOpenLeague}
               />
             ))}
             {board.games.length > BOARD_ROWS && (

@@ -40,7 +40,8 @@ import type { LiveDraftOrderView } from "../../hooks/useLiveDraftLeagueOrder";
 import type { DraftPredictionView } from "../../lib/helpers/draftPrediction";
 import type { DraftBoardProspect } from "../../lib/helpers/draftBoard";
 import type { MgmtHubTab, PaymentsStatus, UseManagementStateReturn } from "../../hooks/useManagementState";
-import type { ScoutingTab, SettingsTab } from "../../lib/siteNav";
+import type { GamedayTab, ScoutingTab, SettingsTab } from "../../lib/siteNav";
+import type { GamedayLeagueView } from "../../lib/helpers/gameday";
 import type { ReportCardTarget } from "../../components/settings/ReportCardsPanel";
 import type { PaidBook } from "../../lib/helpers/money/dues";
 import type { SimOdds } from "../../lib/helpers/direction/appDirections";
@@ -199,6 +200,11 @@ interface HubRouterProps {
   gamedayDashboardUpdatedAt: number | null;
   gamedayLive: boolean;
   gamedayDashboardEntries: GamedayDashboardEntry[];
+  /** Gameday's tab (F3: the board or one league's every matchup; in the address). */
+  gamedayTab: GamedayTab;
+  setGamedayTab: (tab: GamedayTab) => void;
+  /** The selected league's every matchup, scored while the League tab is open (null otherwise). */
+  gamedayLeagueView: GamedayLeagueView | null;
   loadingGamedayDashboard: boolean;
   onRefreshGamedayDashboard: () => void;
   shares: Record<string, ShareEntry>;
@@ -349,6 +355,7 @@ export function HubRouter({
   openPlayer, playerPageRequest, onPlayerPageTaken, setCalcOpponentRosterId, setTradeHubSection,
   gamedayWeek, gamedayDashboardUpdatedAt, gamedayLive,
   gamedayDashboardEntries, loadingGamedayDashboard, onRefreshGamedayDashboard,
+  gamedayTab, setGamedayTab, gamedayLeagueView,
   shares, totalLeagues, loadingAllLeagueData,
   setDataHubTab,
   redraftError,
@@ -600,6 +607,11 @@ export function HubRouter({
             gamedayWeek={gamedayWeek}
             gamedayDashboardUpdatedAt={gamedayDashboardUpdatedAt}
             gamedayLive={gamedayLive}
+            tab={gamedayTab}
+            setTab={setGamedayTab}
+            leagueView={gamedayLeagueView}
+            selectedLeagueId={selectedLeague?.league_id ?? null}
+            onSwitchLeague={onSwitchLeague}
             openPlayer={openPlayer}
             gamedayDashboardEntries={gamedayDashboardEntries}
             loadingGamedayDashboard={loadingGamedayDashboard}

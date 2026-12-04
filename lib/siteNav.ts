@@ -119,6 +119,11 @@ export type MgmtHubTab = typeof MGMT_HUB_TABS[number];
 export const SCOUTING_TABS = ["prospects", "big_board", "chart_next", "due_now", "analysis", "compare", "recruits", "pff_links", "sleeper_links", "unwatched"] as const;
 export type ScoutingTab = typeof SCOUTING_TABS[number];
 
+/** Gameday's tabs (F3, 2026-12-04): the board of the user's matchups, and one league's every matchup
+ *  (`?page=gameday&tab=league&league=<id>`, the league being the selected one). */
+export const GAMEDAY_TABS = ["BOARD", "LEAGUE"] as const;
+export type GamedayTab = typeof GAMEDAY_TABS[number];
+
 /** The Draft screen's tabs. Site revamp R14a (2026-12-03): Draft History and Historical Boards & Drafts are one
  *  History tab (an old `tab=historical` link opens it), shown in the tab row outside Weeks 1–17. */
 export const DRAFT_SECTIONS = ["BOARD", "ALL_DRAFTS", "BIG_BOARD", "HISTORY", "FORMATS"] as const;

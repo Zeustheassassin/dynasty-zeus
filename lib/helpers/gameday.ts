@@ -506,20 +506,64 @@ export function buildGamedayDashboardEntries(
 
     const scopedMatchups = matchups.filter((m) => Number(m.matchup_id) === Number(myEntry.matchup_id));
 
-    const userMap: Record<string, string> = {};
-    rosters.forEach((r) => {
-      const u = users.find((lu) => lu.user_id === r.owner_id);
-      if (u) {
-        userMap[r.roster_id] = u.display_name;
-        userMap[r.owner_id] = u.display_name;
-      }
-    });
-
+    const userMap = ownerNamesOf(rosters, users);
     const [matchup] = buildGamedayMatchups(league, rosters, scopedMatchups, week, players, projectionData, userMap, scheduleByTeam, liveStatsByPlayerId, model);
     const myTeam = matchup?.teams.find((t) => t.rosterId === myRoster.roster_id) ?? null;
     const oppTeam = matchup?.teams.find((t) => t.rosterId !== myRoster.roster_id) ?? null;
     return { league, myTeam, oppTeam, ...mine, error: false };
   });
+}
+
+/** Each owner's display name, by owner id and by roster id (buildGamedayMatchups' lookup). */
+function ownerNamesOf(rosters: SleeperRoster[], users: SleeperUser[]): Record<string | number, string> {
+  const names: Record<string | number, string> = {};
+  rosters.forEach((r) => {
+    const u = users.find((lu) => lu.user_id === r.owner_id);
+    if (u) {
+      names[r.roster_id] = u.display_name;
+      names[r.owner_id] = u.display_name;
+    }
+  });
+  return names;
+}
+
+/** One league's week on Gameday's League tab (F3, 2026-12-04): every matchup, scored the way the user's own is. */
+export interface GamedayLeagueView {
+  league: SleeperLeague;
+  matchups: GamedayMatchup[];
+  /** The user's roster here (null: the user has none, e.g. a league they only watch). */
+  myRosterId: number | null;
+  /** Each roster's record off Sleeper (through last week), by roster id. */
+  records: Record<number, { wins: number; losses: number; ties: number }>;
+}
+
+/**
+ * The League tab's read of one league, from the raw data the Gameday board already fetched (useGamedayDashboard
+ * holds every league's rosters, owners and full matchup list), so it costs no Sleeper call of its own. Null when the
+ * league isn't in that data or its read failed.
+ */
+export function buildGamedayLeagueView(
+  raw: readonly GamedayDashboardRaw[],
+  leagueId: string | null | undefined,
+  user: Pick<SleeperUser, "user_id"> | null | undefined,
+  week: number,
+  players: Record<string, SleeperPlayer>,
+  projectionData: ProjectionRow[],
+  scheduleByTeam: Record<string, TeamGameState>,
+  liveStatsByPlayerId: Record<string, StatLine> = {},
+  model: GamedayModelInputs | null = null
+): GamedayLeagueView | null {
+  if (!leagueId || !week) return null;
+  const item = raw.find((r) => r.league.league_id === leagueId);
+  if (!item || item.error) return null;
+  const { league, rosters, users, matchups } = item;
+  const myRoster = user?.user_id ? rosters.find((r) => r.owner_id === user.user_id) : undefined;
+  const records: GamedayLeagueView["records"] = {};
+  for (const r of rosters) {
+    records[r.roster_id] = { wins: r.settings?.wins ?? 0, losses: r.settings?.losses ?? 0, ties: r.settings?.ties ?? 0 };
+  }
+  const built = buildGamedayMatchups(league, rosters, matchups, week, players, projectionData, ownerNamesOf(rosters, users), scheduleByTeam, liveStatsByPlayerId, model);
+  return { league, matchups: built, myRosterId: myRoster?.roster_id ?? null, records };
 }
 
 /**

@@ -188,6 +188,53 @@ describe("useGamedayDashboard", () => {
     expect(getLeagueMatchups.mock.calls.length).toBe(fetchesAfterLoad);
   });
 
+  it("scores one league's every matchup for the League tab, from the data already fetched (F3)", async () => {
+    const league = mkLeague("A");
+    const rosters = [mkRoster(1, "me"), mkRoster(2, "them"), mkRoster(3, "x"), mkRoster(4, "y")];
+    rosters[2].settings = { ...rosters[2].settings, wins: 7, losses: 5 };
+    getLeagueRosters.mockResolvedValue(rosters);
+    getLeagueUsers.mockResolvedValue([mkUser("me", "Me"), mkUser("them", "Them"), mkUser("x", "Xavier"), mkUser("y", "Yolanda")]);
+    getLeagueMatchups.mockResolvedValue([mkMatchup(1, 1, 10), mkMatchup(1, 2, 20), mkMatchup(2, 3, 30), mkMatchup(2, 4, 40)]);
+
+    let leagueViewId: string | null = null;
+    const { result, rerender } = renderHook(() => useGamedayDashboard({ ...noInputs, leagueViewId }));
+    await act(async () => { await result.current.loadGamedayDashboard([league], me, 1); });
+    await waitFor(() => expect(result.current.gamedayDashboardEntries).toHaveLength(1));
+    // Not scored until the tab asks for it.
+    expect(result.current.gamedayLeagueView).toBeNull();
+    const fetches = getLeagueMatchups.mock.calls.length;
+
+    leagueViewId = "A";
+    rerender();
+    const view = result.current.gamedayLeagueView;
+    expect(view?.league.league_id).toBe("A");
+    expect(view?.myRosterId).toBe(1);
+    expect(view?.matchups).toHaveLength(2);
+    expect(view?.matchups.flatMap((m) => m.teams.map((t) => t.ownerName)).sort()).toEqual(["Me", "Them", "Xavier", "Yolanda"]);
+    expect(view?.records[3]).toEqual({ wins: 7, losses: 5, ties: 0 });
+    expect(getLeagueMatchups.mock.calls.length).toBe(fetches);
+
+    // A league that isn't on the board: nothing to show.
+    leagueViewId = "Z";
+    rerender();
+    expect(result.current.gamedayLeagueView).toBeNull();
+  });
+
+  it("re-reads a whole league's matchups on the live refresh, so the League tab moves too", async () => {
+    const league = mkLeague("A");
+    getLeagueRosters.mockResolvedValue([mkRoster(1, "me"), mkRoster(2, "them"), mkRoster(3, "x"), mkRoster(4, "y")]);
+    getLeagueUsers.mockResolvedValue([]);
+    getLeagueMatchups.mockResolvedValue([mkMatchup(1, 1, 10), mkMatchup(1, 2, 20), mkMatchup(2, 3, 30), mkMatchup(2, 4, 40)]);
+    const { result } = renderHook(() => useGamedayDashboard({ ...noInputs, leagueViewId: "A" }));
+    await act(async () => { await result.current.loadGamedayDashboard([league], me, 1); });
+    await waitFor(() => expect(result.current.gamedayLeagueView?.matchups).toHaveLength(2));
+
+    getLeagueMatchups.mockResolvedValue([mkMatchup(1, 1, 10), mkMatchup(1, 2, 20), mkMatchup(2, 3, 55), mkMatchup(2, 4, 40)]);
+    await act(async () => { await result.current.refreshGamedayDashboardMatchups(["A"], 1); });
+    const third = result.current.gamedayLeagueView?.matchups.flatMap((m) => m.teams).find((t) => t.rosterId === 3);
+    expect(third?.actualPoints).toBe(55);
+  });
+
   describe("loadGamedayDashboard — concurrency cap", () => {
     // Sept 22 code-review 50-league-scalability finding, Tier 1 #1: loadGamedayDashboard
     // fanned out every league at once (3 concurrent Sleeper calls each). Mirrors

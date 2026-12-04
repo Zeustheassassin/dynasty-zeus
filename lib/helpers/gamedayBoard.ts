@@ -9,7 +9,7 @@
 // ============================================================
 import { GAMEDAY_CLOSE_MARGIN, getGamedayResultStatus } from "./gameday";
 import { formatDayTime } from "./formatting";
-import type { GamedayDashboardEntry, GamedayTeamView, SleeperLeague, TeamGameState } from "../types";
+import type { GamedayDashboardEntry, GamedayMatchup, GamedayTeamView, SleeperLeague, TeamGameState } from "../types";
 
 /** A win chance this close to 50% (either way) is a Close game (the R0 board's rule). */
 export const BOARD_CLOSE_BAND = 0.1;
@@ -115,6 +115,95 @@ export function buildGamedayBoard(entries: readonly GamedayDashboardEntry[]): Ga
     else projected.ties += 1;
   }
   return { games, counts, projected, noMatchup, failed };
+}
+
+// ── The League tab (F3, 2026-12-04) ──────────────────────────────
+// The user: "Just show whats happening for the whole league." Every matchup in one league, in the board's style.
+
+export type LeagueGameState = "live" | "close" | "final" | "notStarted";
+
+export const LEAGUE_STATE_LABEL: Record<LeagueGameState, string> = {
+  live: "Live", close: "Close", final: "Final", notStarted: "Not started",
+};
+
+export interface LeagueGame {
+  matchupId: number;
+  /** The user's team first in their own matchup; otherwise the lower roster id first, so live scores never swap
+   *  the two lines over. */
+  a: GamedayTeamView;
+  b: GamedayTeamView;
+  /** Team a's chance to win, 0-1 (1 / 0 / 0.5 once final); null while there's nothing to predict from. */
+  winA: number | null;
+  state: LeagueGameState;
+  final: boolean;
+  started: boolean;
+  /** The user's own matchup: pinned first, and read as the board reads it (Winning / Losing ...). */
+  mine: boolean;
+  /** For the user's own matchup, the board's read of it. */
+  myState: BoardState | null;
+}
+
+export interface LeagueBoard {
+  /** The user's matchup first, then games under way (closest first), then not started (closest first), then finals. */
+  games: LeagueGame[];
+  /** Each game in one bucket: Close is a game under way within the close band, Live the rest under way. */
+  counts: Record<LeagueGameState, number>;
+  /** The week's top score so far (null before anyone has a point). */
+  high: { ownerName: string; points: number; mine: boolean } | null;
+}
+
+const gameCloseness = (g: LeagueGame): number =>
+  g.winA != null ? Math.abs(g.winA - 0.5) : Math.min(0.5, Math.abs(g.a.projectedFinal - g.b.projectedFinal) / 50);
+
+const STATE_RANK: Record<LeagueGameState, number> = { close: 0, live: 0, notStarted: 1, final: 2 };
+
+/** One league's week, every matchup read the board's way. Matchups without two teams (an odd-sized league's bye)
+ *  are left out. */
+export function buildLeagueBoard(
+  league: SleeperLeague,
+  matchups: readonly GamedayMatchup[],
+  myRosterId: number | null,
+): LeagueBoard {
+  const games: LeagueGame[] = [];
+  for (const m of matchups) {
+    if (m.teams.length !== 2) continue;
+    const [first, second] = [...m.teams].sort((x, y) => {
+      if (myRosterId != null && (x.rosterId === myRosterId) !== (y.rosterId === myRosterId)) return x.rosterId === myRosterId ? -1 : 1;
+      return x.rosterId - y.rosterId;
+    });
+    const mine = myRosterId != null && first.rosterId === myRosterId;
+    const read = boardGameOf(league, first, second);
+    let state: LeagueGameState;
+    if (read.final) state = "final";
+    else if (!read.started) state = "notStarted";
+    else state = read.state === "close" ? "close" : "live";
+    games.push({
+      matchupId: m.matchupId, a: first, b: second, winA: read.win, state, final: read.final, started: read.started,
+      mine, myState: mine ? read.state : null,
+    });
+  }
+  games.sort((x, y) => {
+    if (x.mine !== y.mine) return x.mine ? -1 : 1;
+    const rank = STATE_RANK[x.state] - STATE_RANK[y.state];
+    if (rank !== 0) return rank;
+    if (x.state !== "final") {
+      const diff = gameCloseness(x) - gameCloseness(y);
+      if (diff !== 0) return diff;
+    }
+    return x.matchupId - y.matchupId;
+  });
+
+  const counts: Record<LeagueGameState, number> = { live: 0, close: 0, final: 0, notStarted: 0 };
+  let high: LeagueBoard["high"] = null;
+  for (const g of games) {
+    counts[g.state] += 1;
+    for (const team of [g.a, g.b]) {
+      if (team.actualPoints > 0 && (high == null || team.actualPoints > high.points)) {
+        high = { ownerName: team.ownerName, points: team.actualPoints, mine: myRosterId != null && team.rosterId === myRosterId };
+      }
+    }
+  }
+  return { games, counts, high };
 }
 
 /** NFL games in progress now, from the scoreboard (each game is two teams). */

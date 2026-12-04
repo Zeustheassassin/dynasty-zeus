@@ -1,7 +1,7 @@
 "use client";
 import { useState, useCallback, useMemo, useRef } from "react";
 import { sleeperApi } from "../../lib/sleeperApi";
-import { buildGamedayDashboardEntries } from "../../lib/helpers";
+import { buildGamedayDashboardEntries, buildGamedayLeagueView, type GamedayLeagueView } from "../../lib/helpers";
 import { withConcurrency } from "../../lib/concurrency";
 import { GAMEDAY_DASHBOARD_CONCURRENCY } from "../../lib/constants";
 import type { StatLine } from "../../lib/helpers/gamedayLive";
@@ -20,6 +20,9 @@ export interface GamedayDashboardInputs {
   liveStatsByPlayerId?: Record<string, StatLine>;
   /** Stage 12: the model's simulated games when the lineup tools use the model (null: the consensus). */
   model?: GamedayModelInputs | null;
+  /** The league Gameday's League tab shows (F3): every matchup in it is scored, from the data already fetched.
+   *  Null when the tab isn't open, so nothing extra is scored. */
+  leagueViewId?: string | null;
 }
 
 // Stable empty default so an omitted `liveStatsByPlayerId` doesn't bust the memo every render.
@@ -34,7 +37,7 @@ const NO_LIVE_STATS: Record<string, StatLine> = {};
 // The fetched data is stored raw and the scored entries are derived from it
 // with the *current* players/projections/scoreboard, so a live scoreboard
 // update re-scores every card without another round of Sleeper requests.
-export function useGamedayDashboard({ user, players, projectionData, scheduleByTeam, liveStatsByPlayerId = NO_LIVE_STATS, model = null }: GamedayDashboardInputs) {
+export function useGamedayDashboard({ user, players, projectionData, scheduleByTeam, liveStatsByPlayerId = NO_LIVE_STATS, model = null, leagueViewId = null }: GamedayDashboardInputs) {
   const [rawEntries, setRawEntries] = useState<GamedayDashboardRaw[]>([]);
   const [loadingGamedayDashboard, setLoadingGamedayDashboard] = useState(false);
   const [gamedayDashboardWeek, setGamedayDashboardWeek] = useState<number | null>(null);
@@ -48,6 +51,17 @@ export function useGamedayDashboard({ user, players, projectionData, scheduleByT
         : []
     ),
     [rawEntries, user, gamedayDashboardWeek, players, projectionData, scheduleByTeam, liveStatsByPlayerId, model]
+  );
+
+  // The League tab (F3): one league's every matchup. The same raw rows hold every matchup in each league (the full
+  // matchup list is fetched, the dashboard just keeps the user's), and the live refresh re-pulls that full list.
+  const gamedayLeagueView = useMemo(
+    (): GamedayLeagueView | null => (
+      gamedayDashboardWeek && leagueViewId
+        ? buildGamedayLeagueView(rawEntries, leagueViewId, user, gamedayDashboardWeek, players, projectionData, scheduleByTeam, liveStatsByPlayerId, model)
+        : null
+    ),
+    [rawEntries, leagueViewId, user, gamedayDashboardWeek, players, projectionData, scheduleByTeam, liveStatsByPlayerId, model]
   );
 
   /** Full load: rosters + users + matchups for every league. `bypass` only skips
@@ -111,6 +125,7 @@ export function useGamedayDashboard({ user, players, projectionData, scheduleByT
 
   return {
     gamedayDashboardEntries,
+    gamedayLeagueView,
     loadingGamedayDashboard,
     gamedayDashboardWeek,
     gamedayDashboardUpdatedAt,

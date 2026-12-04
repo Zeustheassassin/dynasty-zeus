@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
-  anyGameStarted, boardGameOf, buildGamedayBoard, liveGameCount, starterPhase, BOARD_CLOSE_BAND,
+  anyGameStarted, boardGameOf, buildGamedayBoard, buildLeagueBoard, liveGameCount, starterPhase, BOARD_CLOSE_BAND,
 } from "@/lib/helpers/gamedayBoard";
-import type { GamedayDashboardEntry, GamedayTeamView, SleeperLeague, TeamGameState } from "@/lib/types";
+import type { GamedayDashboardEntry, GamedayMatchup, GamedayTeamView, SleeperLeague, TeamGameState } from "@/lib/types";
 
 // Site revamp R15b: the Gameday board's counts and order.
 
@@ -101,5 +101,48 @@ describe("schedule reads", () => {
     expect(starterPhase({ gameState: "No game", gameDetail: "", kickoffAt: null })).toBe("Bye");
     expect(starterPhase({ gameState: "Upcoming", gameDetail: "", kickoffAt: null })).toBe("Upcoming");
     expect(starterPhase({ gameState: "Upcoming", gameDetail: "", kickoffAt: Date.UTC(2026, 11, 6, 21, 25) })).toMatch(/Sun/);
+  });
+});
+
+describe("buildLeagueBoard (F3: the League tab)", () => {
+  const lg = league("L", "The League");
+  const m = (matchupId: number, a: GamedayTeamView, b: GamedayTeamView): GamedayMatchup => ({ matchupId, teams: [a, b], sortKickoff: 0 });
+  const matchups = [
+    m(1, team(4, 100, 30, { done: 6, upcoming: 3 }), team(3, 40, 30, { done: 6, upcoming: 3 })), // under way, one-sided
+    m(2, team(5, 90, 0, { done: 9, name: "Ann" }), team(6, 120, 0, { done: 9, name: "Bo" })), // final
+    m(3, team(7, 0, 110, { upcoming: 9 }), team(8, 0, 100, { upcoming: 9 })), // not started
+    m(4, team(9, 50, 50, { done: 4, upcoming: 5, sd: 20 }), team(10, 51, 50, { done: 4, upcoming: 5, sd: 20 })), // coin flip
+    m(5, team(2, 0, 100, { upcoming: 9, name: "Them" }), team(1, 0, 95, { upcoming: 9, name: "Me" })), // mine, not started
+  ];
+
+  it("puts the user's game first with the user on top, then games under way (closest first), not started, finals", () => {
+    const board = buildLeagueBoard(lg, matchups, 1);
+    expect(board.games.map((g) => g.matchupId)).toEqual([5, 4, 1, 3, 2]);
+    const mine = board.games[0];
+    expect(mine.mine).toBe(true);
+    expect(mine.a.rosterId).toBe(1);
+    expect(mine.myState).toBe("notStarted");
+    expect(board.games[1].mine).toBe(false);
+    expect(board.games[1].myState).toBeNull();
+  });
+
+  it("keeps each row's two teams in roster order whatever the score, so live scores never swap the lines", () => {
+    const board = buildLeagueBoard(lg, matchups, 1);
+    const oneSided = board.games.find((g) => g.matchupId === 1)!;
+    expect([oneSided.a.rosterId, oneSided.b.rosterId]).toEqual([3, 4]);
+    expect(oneSided.winA).toBeLessThan(0.5);
+  });
+
+  it("buckets every game once (Close is a game under way near even), and finds the high score", () => {
+    const board = buildLeagueBoard(lg, matchups, 1);
+    expect(board.counts).toEqual({ live: 1, close: 1, final: 1, notStarted: 2 });
+    expect(board.high).toEqual({ ownerName: "Bo", points: 120, mine: false });
+  });
+
+  it("no user roster: no pinned game; no points yet: no high score; a one-team matchup is left out", () => {
+    const board = buildLeagueBoard(lg, [matchups[2], { matchupId: 9, teams: [team(11, 0, 90, { upcoming: 9 })], sortKickoff: 0 }], null);
+    expect(board.games.map((g) => g.matchupId)).toEqual([3]);
+    expect(board.games[0].mine).toBe(false);
+    expect(board.high).toBeNull();
   });
 });

@@ -213,13 +213,14 @@ export function useAppState() {
     mgmtOpen, setMgmtOpen,
     scoutingTab, setScoutingTab,
     settingsTab, setSettingsTab,
+    gamedayTab, setGamedayTab,
     getBootLeagueId,
   } = useHubRouting({ leagueId: selectedLeague?.league_id ?? null, onLeagueFromHistory });
   // How often each screen is opened (R1; migration 124), listed on Settings & Upkeep → Upkeep (R17).
   useScreenVisits(supabaseUser?.id, mainTab, ({
     TRADE_HUB: tradeHubSection, LEAGUES: leagueHubTab, DATA_HUB: dataHubTab, DRAFT: draftHubSection,
     ALERTS: alertsFeedTab, TODO: todoView, MANAGEMENT_HUB: mgmtHubTab,
-    SCOUTING_HUB: scoutingTab, SETTINGS: settingsTab,
+    SCOUTING_HUB: scoutingTab, SETTINGS: settingsTab, GAMEDAY_HUB: gamedayTab,
   } as Partial<Record<MainTab, string>>)[mainTab] ?? null);
   // A prospect found by the search (R17): Scouting opens his board once its prospects have loaded.
   const [scoutingProspectRequest, setScoutingProspectRequest] = useState<{ id: string } | null>(null);
@@ -436,10 +437,12 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
   // Declared after useSleeperUser (needs `user`) and useProjections/useNflSchedule
   // (needs their live output): the scored dashboard cards are derived from raw
   // fetched data + the *current* scoreboard, not baked at fetch time.
+  // Gameday's League tab (F3) shows the selected league's every matchup; it is scored only while that tab is open.
+  const gamedayLeagueViewId = mainTab === "GAMEDAY_HUB" && gamedayTab === "LEAGUE" ? selectedLeague?.league_id ?? null : null;
   const {
-    gamedayDashboardEntries, loadingGamedayDashboard, gamedayDashboardWeek, gamedayDashboardUpdatedAt,
+    gamedayDashboardEntries, gamedayLeagueView, loadingGamedayDashboard, gamedayDashboardWeek, gamedayDashboardUpdatedAt,
     loadGamedayDashboard, refreshGamedayDashboardMatchups,
-  } = useGamedayDashboard({ user, players: gamedayPlayers, projectionData: lineupProjectionData, scheduleByTeam, liveStatsByPlayerId, model: gamedayModel });
+  } = useGamedayDashboard({ user, players: gamedayPlayers, projectionData: lineupProjectionData, scheduleByTeam, liveStatsByPlayerId, model: gamedayModel, leagueViewId: gamedayLeagueViewId });
 
   const {
     leagueOverviewData,
@@ -1458,12 +1461,26 @@ leagueFromHistoryRef.current = (leagueId: string) => {
 
   // Cross-league: one request per league, so poll slower and only leagues that
   // actually have a live starter (either side) — see POLL_LIVE_DASHBOARD_MS.
+  // The League tab's league (F3) joins them while any matchup in it is live, the user's or not: the same one
+  // request re-reads the league's whole matchup list.
+  const leagueViewLiveId = gamedayLeagueView?.matchups.some((m) => m.teams.some((t) => t.liveStarters > 0))
+    ? gamedayLeagueView.league.league_id
+    : null;
   const liveDashboardLeagueIds = useMemo(
-    () => gamedayDashboardEntries
-      .filter((entry) => (entry.myTeam?.liveStarters ?? 0) + (entry.oppTeam?.liveStarters ?? 0) > 0)
-      .map((entry) => entry.league.league_id),
-    [gamedayDashboardEntries]
+    () => {
+      const ids = gamedayDashboardEntries
+        .filter((entry) => (entry.myTeam?.liveStarters ?? 0) + (entry.oppTeam?.liveStarters ?? 0) > 0)
+        .map((entry) => entry.league.league_id);
+      return leagueViewLiveId && !ids.includes(leagueViewLiveId) ? [...ids, leagueViewLiveId] : ids;
+    },
+    [gamedayDashboardEntries, leagueViewLiveId]
   );
+  // The live polls above only re-read leagues where the user's own game is live, so another league's matchups can be
+  // as old as the board's last full load: opening the League tab (or another league on it) re-reads that one league.
+  useEffect(() => {
+    if (!gamedayLeagueViewId || !gamedayWeek || gamedayDashboardWeek !== gamedayWeek) return;
+    refreshGamedayDashboardMatchups([gamedayLeagueViewId], gamedayWeek);
+  }, [gamedayLeagueViewId, gamedayWeek, gamedayDashboardWeek, refreshGamedayDashboardMatchups]);
   useVisibilityPolling(
     () => refreshGamedayDashboardMatchups(liveDashboardLeagueIds, gamedayWeek),
     gamedayHubActive ? gamedayPollPlan.dashboardMs : null
@@ -3645,6 +3662,7 @@ const leagueUpdating = updatingLeagueRosters
     setTradeHubSection,
     gamedayWeek,
     gamedayDashboardEntries, loadingGamedayDashboard, onRefreshGamedayDashboard,
+    gamedayTab, setGamedayTab, gamedayLeagueView,
     gamedayDashboardUpdatedAt, gamedayLive,
     shares,
     totalLeagues,
