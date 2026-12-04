@@ -1,5 +1,5 @@
 "use client";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import StatsTableShell, { StatRow, ColDef, MinFilterDef } from "./StatsTableShell";
 
 /** The column groups the table's Core view shows (site revamp R16); Expanded shows every column. */
@@ -27,6 +27,8 @@ interface Props {
   pffTotals?: Map<string, PffTotals>;
   /** Per-prospect game-context fields (contextCols.ts). */
   contextExtras?: Map<string, Record<string, number | null>>;
+  /** The start of the table's toolbar (Analysis hands down the class picker). */
+  toolbarStart?: ReactNode;
 }
 
 
@@ -227,7 +229,7 @@ export function buildRBStatRows(prospects: Prospect[], games: ScoutingGame[], rb
 // "Min …" boxes beside the search bar — hide prospects below a sample size.
 const RB_MIN_FILTERS: MinFilterDef[] = [{ key: "runs", label: "Runs" }];
 
-export default function RBStatsTable({ prospects, games, rbPlays, loading, draftYearFilter, onSelectProspect, pffTotals, contextExtras }: Props) {
+export default function RBStatsTable({ prospects, games, rbPlays, loading, draftYearFilter, onSelectProspect, pffTotals, contextExtras, toolbarStart }: Props) {
   const prospectMap = useMemo(() => new Map(prospects.map((p) => [p.id, p])), [prospects]);
   const tags = useMemo(() => tagValuesFor({ games, rbPlays }), [games, rbPlays]);
   const rows = useMemo(() => buildRBStatRows(prospects, games, rbPlays, pffTotals, tags, contextExtras), [prospects, games, rbPlays, pffTotals, tags, contextExtras]);
@@ -243,6 +245,7 @@ export default function RBStatsTable({ prospects, games, rbPlays, loading, draft
       defaultSortDir="desc"
       loading={loading}
       draftYearFilter={draftYearFilter}
+      toolbarStart={toolbarStart}
       onNameClick={onSelectProspect ? (id) => { const p = prospectMap.get(id); if (p) onSelectProspect(p); } : undefined}
     />
   );

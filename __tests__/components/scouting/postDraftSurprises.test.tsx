@@ -181,3 +181,37 @@ describe("Post-Draft → Surprise picks: both sides", () => {
     ]);
   });
 });
+
+// Follow-up F4 (2026-12-04): Post-draft draws its own card. The Big Board's Board / Post-draft switch is handed
+// in as the start of its toolbar, and the page's explanation sits behind "How it works".
+describe("Post-Draft → its toolbar card", () => {
+  const tab = (prospects: Prospect[]) =>
+    render(<PostDraftTab prospects={prospects} draftPicks={[]} dynasty={new Map()} weights={DEFAULT_DYNASTY_WEIGHTS}
+      roleFits={new Map()} standings={new Map()} toolbarStart={<button type="button">Back to the board</button>} />);
+
+  it("starts its toolbar with what the Big Board hands in, then the class and the two loads", () => {
+    tab(PROSPECTS);
+    const card = screen.getByRole("region", { name: "Post-draft" });
+    const names = within(card).getAllByRole("button").map((b) => b.textContent);
+    expect(names).toEqual(["Back to the board", "2027", "Load 2027 draft results", "Load NFL rooms (PFF)", "How it works"]);
+    expect(within(card).getByText("No 2027 picks stored yet.")).toBeTruthy();
+  });
+
+  it("keeps the explanation closed until How it works is tapped", () => {
+    tab(PROSPECTS);
+    expect(screen.queryByText(/After a draft: load its results/)).toBeNull();
+    const how = screen.getByRole("button", { name: "How it works" });
+    expect(how.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(how);
+    expect(how.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(/After a draft: load its results/)).toBeTruthy();
+    fireEvent.click(how);
+    expect(screen.queryByText(/After a draft: load its results/)).toBeNull();
+  });
+
+  it("still shows the way back to the board when no class is on the board", () => {
+    tab([]);
+    expect(screen.getByRole("button", { name: "Back to the board" })).toBeTruthy();
+    expect(screen.getByText("No 2027+ class on the board yet.")).toBeTruthy();
+  });
+});

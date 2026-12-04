@@ -8,6 +8,7 @@
 
 import { useMemo, useState } from "react";
 import ClassPicker from "../shared/ClassPicker";
+import { BLURB, CARD, CARD_PART, HEAD_ROW, NOTICE_BAD, NOTICE_PLAIN, NOTICE_WARN, ROW, SectionCard, SUBTITLE, TABLE, TABLE_BOX, TD, TH, TOOLBAR } from "../shared/look";
 import type { Prospect } from "../../../lib/types";
 import {
   buildReportCard, reportCardClasses, REPORT_YEARS, FINISH_MIN_GAMES, PAIR_MIN_GAP, CALL_MIN_GAP, MIN_POSITION_N,
@@ -18,12 +19,12 @@ import { ROOKIE_MODEL } from "../../../hooks/useRookieProjections";
 import { formatGrade, gradeTier } from "../../../lib/scouting/prospectGrade";
 import { TIER_META } from "../../../lib/draft/playerTier";
 
-const th = "px-2 py-1 text-left font-medium text-slate-500 whitespace-nowrap";
-const td = "px-2 py-1 whitespace-nowrap text-slate-300";
+const th = TH;
+const td = `${TD} whitespace-nowrap`;
 const num = (v: number | null | undefined, dp = 2) => (v == null ? "—" : v.toFixed(dp));
 const signed = (v: number, dp = 0) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(dp)}`;
 const pct = (a: number, b: number) => (b > 0 ? `${Math.round((100 * a) / b)}%` : "—");
-const rColor = (r: number | null) => (r == null ? "text-slate-500" : r >= 0.3 ? "text-emerald-400" : r >= 0.1 ? "text-emerald-300/80" : r <= -0.1 ? "text-red-400" : "text-slate-300");
+const rColor = (r: number | null) => (r == null ? "text-ink-3" : r >= 0.3 ? "font-semibold text-good" : r >= 0.1 ? "text-good/80" : r <= -0.1 ? "text-bad" : "");
 
 type SortKey = "ovr" | "name" | "pick" | "dynasty" | "points" | "over" | "hit";
 
@@ -33,21 +34,21 @@ interface Props {
 }
 
 function seasonCell(s: PlayerSeason | null, started: boolean, pos: string) {
-  if (!started) return <span className="text-slate-600">—</span>;
-  if (!s) return <span className="text-slate-500">0 g</span>;
+  if (!started) return <span className="text-ink-3">—</span>;
+  if (!s) return <span className="text-ink-3">0 g</span>;
   return (
     <span title={`${s.games} games, ${s.points.toFixed(1)} points${s.finish != null ? `, ${pos}${s.finish} by points a game` : ""}${s.partial ? " (season under way)" : ""}`}>
-      {s.games} g · {s.ppg.toFixed(1)}{s.finish != null && <span className="text-slate-400"> · {pos}{s.finish}</span>}
+      {s.games} g · {s.ppg.toFixed(1)}{s.finish != null && <span className="text-ink-2"> · {pos}{s.finish}</span>}
     </span>
   );
 }
 
 function RaterTable({ raters }: { raters: RaterGrade[] }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="min-w-full text-xs">
+    <div className={TABLE_BOX}>
+      <table className={TABLE}>
         <thead>
-          <tr>
+          <tr className={HEAD_ROW}>
             <th className={th}>Score</th>
             <th className={`${th} text-right`}>Players</th>
             <th className={`${th} text-right`} title="Spearman rank correlation with NFL points so far, within each position (n-weighted)">Order vs points</th>
@@ -60,14 +61,14 @@ function RaterTable({ raters }: { raters: RaterGrade[] }) {
             const byPos = Object.entries(g.byPos).map(([pos, v]) => `${pos} ${v!.n}: ${v!.r == null ? `under ${MIN_POSITION_N}` : `${v!.r.toFixed(2)} / ${num(v!.rPick)}`}`).join(" · ");
             const isDraft = g.rater.key === "draft";
             return (
-              <tr key={g.rater.key} className={`border-t border-slate-800 ${isDraft ? "bg-slate-800/40" : ""}`}>
-                <td className={td} title={g.rater.detail}>{g.rater.label}{isDraft && <span className="ml-1 text-slate-500">(the bar)</span>}</td>
+              <tr key={g.rater.key} className={`${ROW} ${isDraft ? "bg-raised" : ""}`}>
+                <td className={td} title={g.rater.detail}>{g.rater.label}{isDraft && <span className="ml-1 text-ink-3">(the bar)</span>}</td>
                 <td className={`${td} text-right`}>{g.n}</td>
                 <td className={`${td} text-right ${rColor(g.r)}`} title={byPos}>{num(g.r)}</td>
                 <td className={`${td} text-right ${rColor(g.rPick)}`} title={byPos}>{num(g.rPick)}</td>
                 <td className={`${td} text-right`}>
-                  {isDraft ? <span className="text-slate-500">—</span> : g.pairs === 0 ? <span className="text-slate-500">none</span> : (
-                    <span className={g.won / g.pairs >= 0.5 ? "text-emerald-400" : "text-amber-300"}>{g.won} of {g.pairs} ({pct(g.won, g.pairs)})</span>
+                  {isDraft ? <span className="text-ink-3">—</span> : g.pairs === 0 ? <span className="text-ink-3">none</span> : (
+                    <span className={g.won / g.pairs >= 0.5 ? "text-good" : "text-gold"}>{g.won} of {g.pairs} ({pct(g.won, g.pairs)})</span>
                   )}
                 </td>
               </tr>
@@ -81,15 +82,15 @@ function RaterTable({ raters }: { raters: RaterGrade[] }) {
 
 function CallList({ title, calls, higher, onOpen }: { title: string; calls: BoardCall[]; higher: boolean; onOpen: (id: string) => void }) {
   return (
-    <div className="min-w-[18rem] flex-1">
-      <h4 className="mb-1 font-medium text-slate-300">{title}</h4>
-      {calls.length === 0 ? <p className="text-slate-500">None {CALL_MIN_GAP}+ places apart.</p> : (
-        <ul className="space-y-1">
+    <div>
+      <h4 className={SUBTITLE}>{title}</h4>
+      {calls.length === 0 ? <p className="mt-1.5 text-ink-3">None {CALL_MIN_GAP}+ places apart.</p> : (
+        <ul className="mt-1.5 space-y-1.5">
           {calls.map(({ player: c, gap, right }) => (
             <li key={c.id} className="flex flex-wrap items-baseline gap-x-2">
-              <button type="button" className="font-medium text-slate-100 hover:underline" onClick={() => onOpen(c.id)}>{c.name}</button>
-              <span className="text-slate-500">{c.pos} · yours {c.pos}{c.boardRank}, drafted {c.pos}{c.draftRank} ({c.pick == null ? "undrafted" : `pick ${c.pick}`}) · {higher ? "+" : "−"}{Math.abs(gap)}</span>
-              <span className={right ? "text-emerald-400" : "text-red-400"}>
+              <button type="button" className="font-semibold text-ink underline-offset-2 hover:underline" onClick={() => onOpen(c.id)}>{c.name}</button>
+              <span className="text-ink-3">{c.pos} · yours {c.pos}{c.boardRank}, drafted {c.pos}{c.draftRank} ({c.pick == null ? "undrafted" : `pick ${c.pick}`}) · {higher ? "+" : "−"}{Math.abs(gap)}</span>
+              <span className={right ? "text-good" : "text-bad"}>
                 {signed(c.overPick)} vs his pick · {right ? "your way" : "the draft's way"}
               </span>
             </li>
@@ -137,64 +138,69 @@ export default function ReportCardTab({ prospects, onSelectProspect }: Props) {
   }, [card, sort]);
 
   const header = (key: SortKey, label: string, title?: string, right = false) => (
-    <th className={`${th} ${right ? "text-right" : ""} cursor-pointer select-none hover:text-slate-300`} title={title} aria-sort={sort.key === key ? (sort.desc ? "descending" : "ascending") : "none"}
+    <th className={`${th} ${right ? "text-right" : ""} cursor-pointer select-none hover:text-white`} title={title} aria-sort={sort.key === key ? (sort.desc ? "descending" : "ascending") : "none"}
       onClick={() => setSort((s) => ({ key, desc: s.key === key ? !s.desc : key === "points" || key === "over" || key === "hit" || key === "dynasty" }))}>
       {label}{sort.key === key ? (sort.desc ? " ↓" : " ↑") : ""}
     </th>
   );
 
   if (classes.length === 0) {
-    return <p className="text-sm text-slate-500">No drafted class to grade yet: a class gets a report card once its NFL draft is over and its picks are applied (Post-Draft tab).</p>;
+    return <p className={`${CARD} px-4 py-12 text-center text-[14px] text-ink-3`}>No drafted class to grade yet: a class gets a report card once its NFL draft is over and its picks are applied (Post-Draft tab).</p>;
   }
 
   return (
-    <div className="space-y-5 text-xs">
-      <div className="flex flex-wrap items-center gap-3">
-        {classYear != null && <ClassPicker requireOne years={classes} value={classYear} onChange={setPicked} />}
-        <label className="ml-2 flex items-center gap-1.5 text-slate-400">
-          <input type="checkbox" checked={draftedOnly} onChange={(e) => setDraftedOnly(e.target.checked)} />
-          Drafted players only
-        </label>
-      </div>
-
-      {load.missing && (
-        <p className="rounded border border-amber-800 bg-amber-950/30 px-3 py-1.5 text-amber-300">
-          Run supabase/migrations/121_scouting_report_card.sql in the Supabase SQL editor: the report card reads the NFL seasons through it.
-        </p>
-      )}
-      {load.error && <p className="rounded border border-red-800 bg-red-900/30 px-3 py-1.5 text-red-300" role="alert">The NFL seasons couldn&apos;t be read: {load.error}</p>}
-      {load.loading && <p className="text-slate-500">Reading the NFL seasons…</p>}
-
-      {card && (
-        <>
-          <section aria-label="Status">
-            <p className={`font-semibold ${card.status.final ? "text-emerald-400" : "text-slate-200"}`}>{card.classYear} class · {card.status.label}</p>
-            <p className="mt-0.5 max-w-4xl text-slate-500">
+    <div className="space-y-4 text-[13px] text-ink-2">
+      {/* One card: the class, the Drafted only switch, then where the class stands. */}
+      <section aria-label="Status" className={CARD}>
+        <div className={TOOLBAR}>
+          {classYear != null && <ClassPicker requireOne years={classes} value={classYear} onChange={setPicked} />}
+          <label className="flex min-h-11 cursor-pointer items-center gap-2 text-[13px] text-ink-2 sm:min-h-0">
+            <input type="checkbox" className="size-4 accent-gold" checked={draftedOnly} onChange={(e) => setDraftedOnly(e.target.checked)} />
+            Drafted players only
+          </label>
+        </div>
+        {(load.missing || load.error || load.loading) && (
+          <div className={`${CARD_PART} space-y-2`}>
+            {load.missing && (
+              <p className={NOTICE_WARN}>
+                Run supabase/migrations/121_scouting_report_card.sql in the Supabase SQL editor: the report card reads the NFL seasons through it.
+              </p>
+            )}
+            {load.error && <p className={NOTICE_BAD} role="alert">The NFL seasons couldn&apos;t be read: {load.error}</p>}
+            {load.loading && <p className="text-ink-3">Reading the NFL seasons…</p>}
+          </div>
+        )}
+        {card && (
+          <div className={CARD_PART}>
+            <p className={`text-[16px] font-semibold ${card.status.final ? "text-good" : "text-ink"}`}>{card.classYear} class · {card.status.label}</p>
+            <p className={`mt-1 max-w-4xl ${BLURB}`}>
               {card.players.length} players graded{card.unlinked > 0 ? ` (${card.unlinked} with no Sleeper link, counted as 0 points)` : ""}. Points are default scoring, Sleeper&apos;s weekly lines; a hit is a top-12 QB / TE or top-24 RB / WR finish by points a game with {FINISH_MIN_GAMES}+ games, in his first {REPORT_YEARS} seasons.
             </p>
             {card.fromRecord < card.players.length && (
-              <p className="mt-1 max-w-4xl rounded border border-slate-700 bg-slate-800/50 px-3 py-1.5 text-slate-300">
+              <p className={`mt-2.5 max-w-4xl ${NOTICE_PLAIN}`}>
                 {card.fromRecord === 0
                   ? `The ${card.classYear} class has no draft-eve record (it was drafted before the record existed), so its scores are read as they stand today. It was also charted after its draft, so this is a reading, not a fair test of the board (F15). From the 2027 class on, the board is frozen at round 1.`
                   : `${card.players.length - card.fromRecord} of ${card.players.length} have no draft-eve record and are read as they stand today.`}
               </p>
             )}
-          </section>
+          </div>
+        )}
+      </section>
 
-          <section aria-label="The board against the draft">
-            <h3 className="mb-1 text-sm font-semibold text-slate-200">The board against the draft</h3>
-            <p className="mb-2 max-w-4xl text-slate-500">
-              Capital buys playing time, so in year 1 raw points lean toward the draft order; &ldquo;beats his pick&rdquo; asks what each score knows beyond it. Within a position; hover a number for each position&apos;s (order / beats his pick).
-            </p>
+      {card && (
+        <>
+          <SectionCard
+            title="The board against the draft" label="The board against the draft"
+            note={<>Capital buys playing time, so in year 1 raw points lean toward the draft order; &ldquo;beats his pick&rdquo; asks what each score knows beyond it. Within a position; hover a number for each position&apos;s (order / beats his pick).</>}
+          >
             <RaterTable raters={card.raters} />
-          </section>
+          </SectionCard>
 
-          <section aria-label="By Pre grade tier">
-            <h3 className="mb-1 text-sm font-semibold text-slate-200">By Pre grade tier</h3>
-            <div className="overflow-x-auto">
-              <table className="min-w-full">
+          <SectionCard title="By Pre grade tier" label="By Pre grade tier">
+            <div className={TABLE_BOX}>
+              <table className={TABLE}>
                 <thead>
-                  <tr>
+                  <tr className={HEAD_ROW}>
                     <th className={th}>Tier</th>
                     <th className={`${th} text-right`}>Players</th>
                     <th className={`${th} text-right`}>Hits so far</th>
@@ -205,35 +211,35 @@ export default function ReportCardTab({ prospects, onSelectProspect }: Props) {
                 </thead>
                 <tbody>
                   {card.tiers.map((t) => (
-                    <tr key={t.label} className="border-t border-slate-800">
+                    <tr key={t.label} className={ROW}>
                       <td className={`${td} ${t.text}`}>{t.label}</td>
                       <td className={`${td} text-right`}>{t.n}</td>
                       <td className={`${td} text-right`}>{t.hits}</td>
                       <td className={`${td} text-right`}>{t.expectedHits.toFixed(1)}</td>
                       <td className={`${td} text-right`}>{t.points.toFixed(1)}</td>
-                      <td className={`${td} text-right`}>{t.expected.toFixed(1)} <span className={t.points >= t.expected ? "text-emerald-400" : "text-red-400"}>({signed(t.points - t.expected)})</span></td>
+                      <td className={`${td} text-right`}>{t.expected.toFixed(1)} <span className={t.points >= t.expected ? "text-good" : "text-bad"}>({signed(t.points - t.expected)})</span></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          </section>
+          </SectionCard>
 
-          <section aria-label="Your biggest calls">
-            <h3 className="mb-1 text-sm font-semibold text-slate-200">Your biggest calls</h3>
-            <p className="mb-2 max-w-4xl text-slate-500">Places at his position within the graded class: yours by Dynasty (else OVR), the draft&apos;s by pick. A call goes your way when he&apos;s over his pick (you had him higher) or under it (you had him lower){card.status.final ? "" : ", so far"}.</p>
-            <div className="flex flex-wrap gap-6">
+          <SectionCard
+            title="Your biggest calls" label="Your biggest calls"
+            note={<>Places at his position within the graded class: yours by Dynasty (else OVR), the draft&apos;s by pick. A call goes your way when he&apos;s over his pick (you had him higher) or under it (you had him lower){card.status.final ? "" : ", so far"}.</>}
+          >
+            <div className={`${CARD_PART} grid gap-x-8 gap-y-5 [grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr))]`}>
               <CallList title="You had him higher" calls={card.calls.higher} higher onOpen={open} />
               <CallList title="You had him lower" calls={card.calls.lower} higher={false} onOpen={open} />
             </div>
-          </section>
+          </SectionCard>
 
-          <section aria-label="Players">
-            <h3 className="mb-1 text-sm font-semibold text-slate-200">Players</h3>
-            <div className="overflow-x-auto">
-              <table className="min-w-full">
+          <SectionCard title="Players" count={`${rows.length}`} label="Players">
+            <div className={TABLE_BOX}>
+              <table className={TABLE}>
                 <thead>
-                  <tr>
+                  <tr className={HEAD_ROW}>
                     {header("ovr", "OVR")}
                     {header("name", "Player")}
                     {header("pick", "Drafted")}
@@ -252,35 +258,35 @@ export default function ReportCardTab({ prospects, onSelectProspect }: Props) {
                     const tier = gradeTier(c.board.pre);
                     const dh = c.sleeperId ? load.data?.tiers[`${card.classYear}_${c.sleeperId}`] : undefined;
                     return (
-                      <tr key={c.id} className="border-t border-slate-800">
+                      <tr key={c.id} className={ROW}>
                         <td className={td}>{c.board.ovr ?? "—"}</td>
                         <td className={td}>
-                          <button type="button" className="text-slate-100 hover:underline" onClick={() => open(c.id)}>{c.name}</button>
-                          <span className="ml-1 text-slate-500">{c.pos}{c.team ? ` · ${c.team}` : ""}</span>
-                          {!c.sleeperId && <span className="ml-1 text-amber-400" title="No Sleeper link: his NFL seasons can't be read (counted as 0)">no link</span>}
+                          <button type="button" className="font-semibold text-ink underline-offset-2 hover:underline" onClick={() => open(c.id)}>{c.name}</button>
+                          <span className="ml-1 text-ink-3">{c.pos}{c.team ? ` · ${c.team}` : ""}</span>
+                          {!c.sleeperId && <span className="ml-1 text-gold" title="No Sleeper link: his NFL seasons can't be read (counted as 0)">no link</span>}
                         </td>
                         <td className={td} title={c.pickEstimated ? "Only his round was saved: the middle of the round" : undefined}>
                           {c.pick == null ? "Undrafted" : `${c.round != null ? `R${c.round} · ` : ""}${c.pickEstimated ? "~" : ""}${c.pick}`}
                         </td>
                         <td className={`${td} text-right`}>{num(c.board.dynasty)}</td>
-                        <td className={`${td} ${tier?.text ?? "text-slate-500"}`} title={tier?.label}>{formatGrade(c.board.pre)}</td>
+                        <td className={`${td} ${tier?.text ?? "text-ink-3"}`} title={tier?.label}>{formatGrade(c.board.pre)}</td>
                         {card.status.seasons.map((s, k) => <td key={s} className={td}>{seasonCell(c.seasons[k], k < card.status.started, c.pos)}</td>)}
                         <td className={`${td} text-right`}>{c.points.toFixed(1)}</td>
-                        <td className={`${td} text-right ${c.overPick >= 0 ? "text-emerald-400" : "text-red-400"}`} title={`His pick says ${c.expected.toFixed(1)} so far`}>{signed(c.overPick, 1)}</td>
+                        <td className={`${td} text-right ${c.overPick >= 0 ? "text-good" : "text-bad"}`} title={`His pick says ${c.expected.toFixed(1)} so far`}>{signed(c.overPick, 1)}</td>
                         <td className={`${td} text-right`}>{Math.round(100 * c.hitChance)}%</td>
-                        <td className={td}>{c.hit ? <span className="text-emerald-400" title={`Best finish ${c.pos}${c.bestFinish}`}>✓ {c.pos}{c.bestFinish}</span> : <span className="text-slate-600">—</span>}</td>
-                        <td className={td}>{dh ? <span className={TIER_META[dh].text} title={TIER_META[dh].label}>{TIER_META[dh].glyph}</span> : <span className="text-slate-600">—</span>}</td>
+                        <td className={td}>{c.hit ? <span className="text-good" title={`Best finish ${c.pos}${c.bestFinish}`}>✓ {c.pos}{c.bestFinish}</span> : <span className="text-ink-3">—</span>}</td>
+                        <td className={td}>{dh ? <span className={TIER_META[dh].text} title={TIER_META[dh].label}>{TIER_META[dh].glyph}</span> : <span className="text-ink-3">—</span>}</td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
             </div>
-          </section>
+          </SectionCard>
 
-          <details className="max-w-4xl text-slate-400">
-            <summary className="cursor-pointer text-slate-300">How this is graded</summary>
-            <ul className="mt-1.5 list-disc space-y-1 pl-5">
+          <details className={`${CARD} px-4 py-3.5 text-ink-3`}>
+            <summary className="cursor-pointer text-[14px] font-semibold text-ink">How this is graded</summary>
+            <ul className="mt-2 max-w-4xl list-disc space-y-1.5 pl-5 leading-relaxed">
               <li>The board: what it said going into the draft. Each prospect&apos;s OVR, position rank, Pre grade, consensus rank, Dynasty, Dynasty+ and AE Score are copied on every save until round 1 (the fourth Thursday of April, 8 pm ET), then frozen. A class drafted before that record existed is read as it stands today.</li>
               <li>The bar: his draft pick. The rookie model (fitted on the {ROOKIE_MODEL.trainedOn[0]}–{ROOKIE_MODEL.trainedOn[ROOKIE_MODEL.trainedOn.length - 1]} classes) gives what a player taken there, at his age, scores in each of his first three seasons and his chance of a hit. A season under way counts the share of its 18 weeks that are in; only his round saved = the middle of the round; undrafted = past the last pick.</li>
               <li>Order vs points: Spearman rank correlation between a score and NFL points so far, position by position (a position needs {MIN_POSITION_N}+ players), weighted by players. Beats his pick: the same against points over his pick.</li>

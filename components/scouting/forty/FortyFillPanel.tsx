@@ -9,7 +9,7 @@ import { PROJECTED_FROM } from "../../../lib/scouting/fortyFill";
 import { STATUS_CLASSES } from "../../../lib/uiTheme";
 import type { FortyFillSummary, UseFortyFillReturn } from "./useFortyFill";
 
-const btn = "rounded border border-slate-700 px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
+const btn = buttonClass("secondary", "sm");
 
 function ChangeRow({ c, on, onToggle }: { c: FortyChange; on: boolean; onToggle: () => void }) {
   const to = c.kind === "combine"
@@ -17,15 +17,15 @@ function ChangeRow({ c, on, onToggle }: { c: FortyChange; on: boolean; onToggle:
     : `~${c.time.toFixed(2)} projected`;
   return (
     <li>
-      <label className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1 hover:bg-slate-800/60">
-        <input type="checkbox" checked={on} onChange={onToggle} className="mt-0.5 accent-sky-500" />
+      <label className="flex cursor-pointer items-start gap-2.5 rounded-[7px] px-2 py-1.5 hover:bg-raised">
+        <input type="checkbox" checked={on} onChange={onToggle} className="mt-0.5 size-4 accent-gold" />
         <span className="min-w-0 flex-1">
-          <span className="font-medium text-white">{c.name}</span>{" "}
-          <span className="text-slate-500">{c.from}</span>
-          <span className="text-slate-500" aria-hidden="true"> → </span>
+          <span className="font-semibold text-ink">{c.name}</span>{" "}
+          <span className="text-ink-3">{c.from}</span>
+          <span className="text-ink-3" aria-hidden="true"> → </span>
           <span className="sr-only"> to </span>
-          <span className={c.kind === "combine" ? "text-white" : "text-slate-300"}>{to}</span>
-          <span className={`ml-1.5 rounded border px-1 text-[12px] font-semibold ${c.kind === "combine" ? STATUS_CLASSES.good : "border-slate-700 bg-slate-800/60 text-slate-400"}`}>
+          <span className={c.kind === "combine" ? "text-ink" : "text-ink-2"}>{to}</span>
+          <span className={`ml-1.5 rounded border px-1 text-[12px] font-semibold ${c.kind === "combine" ? STATUS_CLASSES.good : "border-line-strong text-ink-3"}`}>
             {c.kind === "combine" ? "official" : PROJECTED_FROM}
           </span>
           {c.note && (
@@ -41,29 +41,29 @@ function ChangeRow({ c, on, onToggle }: { c: FortyChange; on: boolean; onToggle:
 
 function Sources({ s }: { s: FortyFillSummary }) {
   return (
-    <div className="space-y-1 text-slate-400">
+    <div className="space-y-1 text-ink-2">
       {s.years.map((y) => (
         <p key={y.year}>
-          <span className="text-slate-300">{y.year}:</span>{" "}
+          <span className="text-ink-2">{y.year}:</span>{" "}
           {y.combineError
-            ? <span className="text-red-400">combine not read ({y.combineError})</span>
+            ? <span className="text-bad">combine not read ({y.combineError})</span>
             : y.combine == null ? "the combine isn't out yet (it's in the data by early March of the draft year)" : `combine ${y.combine} matched`}
           {" · "}
           {y.projectedError
-            ? <span className="text-red-400">{PROJECTED_FROM} not read ({y.projectedError})</span>
+            ? <span className="text-bad">{PROJECTED_FROM} not read ({y.projectedError})</span>
             : `${PROJECTED_FROM} ${y.projected} matched`}
         </p>
       ))}
       {s.notFound.length > 0 && (
         <details>
-          <summary className="cursor-pointer text-slate-300">
+          <summary className="cursor-pointer text-ink-2">
             No 40 from either source ({s.notFound.length}): {PROJECTED_FROM} projects only the players it ranks, and the combine
             has only the invitees who ran. A name spelled differently lands here too. Type a pro-day time in Edit Bio.
           </summary>
           <p className="mt-1 pl-3">{s.notFound.map((p) => `${p.name} (${p.year})`).join(", ")}</p>
         </details>
       )}
-      <p className="text-slate-500">
+      <p className="text-ink-3">
         Official combine times count in the RB speed floor until the class is drafted. Projected times only show (greyed, with ~) until a real 40 is in.
       </p>
     </div>
@@ -75,12 +75,12 @@ export default function FortyFillPanel({ fill }: { fill: UseFortyFillReturn }) {
   if (phase === "idle" && !error) return null;
 
   return (
-    <section aria-label="Fill 40s" className="mb-3 space-y-2 rounded-lg border border-slate-700 bg-slate-900/60 p-3 text-xs">
-      {error && <p className="text-red-400" role="alert">{error}</p>}
+    <section aria-label="Fill 40s" className="space-y-2.5 border-t border-line bg-ground/60 px-4 py-4 text-[13px] text-ink-2">
+      {error && <p className="text-bad" role="alert">{error}</p>}
 
       {(phase === "reading" || phase === "saving") && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-slate-300" aria-live="polite">
+          <span className="text-ink-2" aria-live="polite">
             {phase === "saving" ? "Saving…" : `Reading 40s${progress ? ` for ${progress}` : ""}…`}
           </span>
           {phase === "reading" && <button onClick={fill.cancel} className={btn}>Stop</button>}
@@ -90,7 +90,7 @@ export default function FortyFillPanel({ fill }: { fill: UseFortyFillReturn }) {
       {phase === "review" && summary && (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold text-slate-200">
+            <span className="font-semibold text-ink">
               {changes.length > 0
                 ? `${changes.length} change${changes.length === 1 ? "" : "s"}. Ticked ones are saved.`
                 : "Nothing new: every 40 the sources have is already on file."}
@@ -103,7 +103,7 @@ export default function FortyFillPanel({ fill }: { fill: UseFortyFillReturn }) {
             )}
           </div>
           {changes.length > 0 && (
-            <ul className="max-h-80 overflow-y-auto rounded border border-slate-800 bg-slate-950/60 p-1">
+            <ul className="max-h-80 overflow-y-auto rounded-[9px] border border-line bg-card p-1">
               {changes.map((c) => (
                 <ChangeRow key={c.key} c={c} on={selected.has(c.key)} onToggle={() => fill.toggle(c.key)} />
               ))}
@@ -120,15 +120,15 @@ export default function FortyFillPanel({ fill }: { fill: UseFortyFillReturn }) {
                 Save {selected.size} change{selected.size === 1 ? "" : "s"}
               </button>
             )}
-            <button onClick={fill.close} className={btn + " py-1"}>{changes.length > 0 ? "Cancel" : "Close"}</button>
+            <button onClick={fill.close} className={btn}>{changes.length > 0 ? "Cancel" : "Close"}</button>
           </div>
         </>
       )}
 
       {phase === "done" && summary && (
         <>
-          <p className="font-semibold text-slate-200">Saved {summary.saved} change{summary.saved === 1 ? "" : "s"}.</p>
-          <button onClick={fill.close} className={btn + " py-1"}>Close</button>
+          <p className="font-semibold text-ink">Saved {summary.saved} change{summary.saved === 1 ? "" : "s"}.</p>
+          <button onClick={fill.close} className={btn}>Close</button>
         </>
       )}
 

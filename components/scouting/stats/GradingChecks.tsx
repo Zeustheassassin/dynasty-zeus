@@ -24,6 +24,7 @@ import {
 import { FIELD_TIME_MODIFIERS, MIN_POOL, type CompositePos } from "../../../lib/scouting/aeComposite";
 import type { ProspectGameRouteCellsRow } from "../../../lib/scouting/aggregateMerge";
 import GameContextChecks from "./GameContextChecks";
+import { CARD, HEAD_ROW, ROW, SectionCard, TABLE, TABLE_BOX, TD, TH } from "../shared/look";
 import { chanceP } from "../../../lib/scouting/dueNow";
 import { useGradingDue, type ChanceView } from "./useGradingDue";
 
@@ -46,17 +47,15 @@ interface Props {
 
 const NO_CALENDAR: readonly never[] = [];
 
-const th = "px-2 py-1 text-left font-medium text-slate-500 whitespace-nowrap";
-const td = "px-2 py-1 whitespace-nowrap text-slate-300";
+const th = TH;
+const td = `${TD} whitespace-nowrap`;
 const signed = (v: number, dp = 2) => `${v >= 0 ? "+" : ""}${v.toFixed(dp)}`;
 
 function Section({ title, note, children }: { title: string; note: string; children: ReactNode }) {
   return (
-    <section className="mb-6">
-      <h3 className="text-sm font-semibold text-slate-200 mb-1">{title}</h3>
-      <p className="text-xs text-slate-500 mb-2 max-w-3xl">{note}</p>
-      <div className="overflow-x-auto rounded border border-slate-800">{children}</div>
-    </section>
+    <SectionCard title={title} note={note} label={title}>
+      <div className={TABLE_BOX}>{children}</div>
+    </SectionCard>
   );
 }
 
@@ -68,20 +67,20 @@ function barStatus(
   kind: ChanceKind, m: ModelCheck, column: string, enabled: boolean, short: string | null,
   t: TagTestResult | undefined, chance: ChanceView,
 ): { text: string; tone: string } {
-  if (enabled) return { text: "On", tone: "text-emerald-400" };
-  if (!t) return { text: `Off: needs ${short}`, tone: "text-slate-500" };
-  if (!t.improves) return { text: "Test: no gain, stays off", tone: "text-slate-500" };
-  if (!clearsFolds(t)) return { text: "Test: better in too few folds, stays off", tone: "text-slate-500" };
+  if (enabled) return { text: "On", tone: "text-good" };
+  if (!t) return { text: `Off: needs ${short}`, tone: "text-ink-3" };
+  if (!t.improves) return { text: "Test: no gain, stays off", tone: "text-ink-3" };
+  if (!clearsFolds(t)) return { text: "Test: better in too few folds, stays off", tone: "text-ink-3" };
   const r = chance.results.get(chanceId(kind, m.key, column));
   if (!r) {
     // Never read as clearing the bar without a result.
-    return chance.state === "loading" ? { text: "Chance check waits for the plays", tone: "text-slate-500" }
-      : chance.state === "running" ? { text: "Checking against chance…", tone: "text-slate-400" }
-      : { text: "Chance check didn't run: stays off", tone: "text-slate-500" };
+    return chance.state === "loading" ? { text: "Chance check waits for the plays", tone: "text-ink-3" }
+      : chance.state === "running" ? { text: "Checking against chance…", tone: "text-ink-2" }
+      : { text: "Chance check didn't run: stays off", tone: "text-ink-3" };
   }
   return r.passes
-    ? { text: `Clears the bar (p ${chanceP(r)}): can be switched on`, tone: "text-amber-300" }
-    : { text: `Within chance (p ${chanceP(r)}): stays off`, tone: "text-slate-500" };
+    ? { text: `Clears the bar (p ${chanceP(r)}): can be switched on`, tone: "text-gold" }
+    : { text: `Within chance (p ${chanceP(r)}): stays off`, tone: "text-ink-3" };
 }
 
 const lossText = (t: TagTestResult | undefined) =>
@@ -96,7 +95,7 @@ function TagRows({ m, chance }: { m: ModelCheck; chance: ChanceView }) {
         const on = Object.entries(r.onPlays).map(([b, n]) => (b === "on" ? `${n}` : `${b.toUpperCase()} ${n}`)).join(" · ");
         const status = barStatus("tag", m, r.column, r.enabled, r.short, t, chance);
         return (
-          <tr key={`${m.key}-${r.column}`} className="border-t border-slate-800/60">
+          <tr key={`${m.key}-${r.column}`} className={ROW}>
             <td className={td}>{m.label}</td>
             <td className={td}>{r.label}</td>
             <td className={`${td} text-right`}>{r.taggedPlays}</td>
@@ -123,15 +122,15 @@ function SubRouteRows({ m, chance }: { m: ModelCheck; chance: ChanceView }) {
         const status = barStatus("sub_route", m, r.id, r.enabled, r.short, t, chance);
         const toFull = `${Math.min(100, Math.round((100 * r.reps) / SUB_ROUTE_FULL_REPS))}%`;
         return (
-          <tr key={`${m.key}-${r.id}`} className="border-t border-slate-800/60">
+          <tr key={`${m.key}-${r.id}`} className={ROW}>
             <td className={td}>{m.label}</td>
             <td className={td}>{r.label}</td>
             <td className={`${td} text-right`}>{Math.round(r.reps)}</td>
             <td className={`${td} text-right`}>{r.prospects}</td>
             <td className={`${td} text-right`}>{rate(r.wins, r.reps)} vs {rate(r.restWins, r.restReps)} ({Math.round(r.restReps)})</td>
             <td className={`${td} text-right`}>
-              <span className="inline-block w-16 h-1.5 bg-slate-800 rounded align-middle mr-1.5" aria-hidden>
-                <span className="block h-1.5 bg-sky-500 rounded" style={{ width: toFull }} />
+              <span className="mr-1.5 inline-block h-1.5 w-16 overflow-hidden rounded-full bg-selected align-middle" aria-hidden>
+                <span className="block h-1.5 rounded-full bg-ink-2" style={{ width: toFull }} />
               </span>
               {toFull}
             </td>
@@ -160,7 +159,7 @@ function ComponentRows({ pos, checks }: { pos: CompositePos; checks: ComponentCh
           : spread?.ready ? (fieldTime ? "Counting (field time)" : "Counting")
           : `Waits: ${spread?.qualified ?? 0}/${MIN_POOL} prospects`;
         return (
-          <tr key={r.def.key} className="border-t border-slate-800/60">
+          <tr key={r.def.key} className={ROW}>
             <td className={td}>{pos}</td>
             <td className={td} title={r.def.description}>{r.def.label}</td>
             <td className={td}>{source}</td>
@@ -170,7 +169,7 @@ function ComponentRows({ pos, checks }: { pos: CompositePos; checks: ComponentCh
             <td className={`${td} text-right`}>{spread?.tau != null ? `±${formatRate(r.def, spread.tau)}` : "—"}</td>
             <td className={`${td} text-right`}>{medianTrust != null ? `${Math.round(medianTrust * 100)}%` : "—"}</td>
             <td className={`${td} text-right`}>{r.context?.opponent === "sp" && r.context.fit ? "Opp. defense SP+ (Game context below)" : r.measured ? `G5 ${formatRate(r.def, r.effects.G5 * r.def.scale)} (${r.tierProspects} players)` : `not yet (${r.tierProspects} players)`}</td>
-            <td className={`${td} ${status.startsWith("Counting") ? "text-emerald-400" : "text-slate-500"}`}>{status}</td>
+            <td className={`${td} ${status.startsWith("Counting") ? "text-good" : "text-ink-3"}`}>{status}</td>
           </tr>
         );
       })}
@@ -185,12 +184,12 @@ export default function GradingChecks({
   const { report, chance: chanceView } = useGradingDue({
     prospects, games, qbPlays, rbPlays, tePlays, gameRouteCells, gradingData, playsReady, dueCalendar: NO_CALENDAR, dueMarks: null,
   });
-  if (loading) return <p className="text-sm text-slate-500">Loading…</p>;
+  if (loading) return <p className={`${CARD} px-4 py-12 text-center text-[14px] text-ink-3`}>Loading…</p>;
   const POS: CompositePos[] = ["QB", "RB", "WR", "TE"];
   return (
-    <div className="text-xs">
+    <div className="space-y-4">
       {onOpenDueNow && (
-        <p className="mb-5 text-[13px] text-ink-3">
+        <p className="text-[13px] text-ink-3">
           The re-checks that come due by date or once the data is there are on the{" "}
           <button type="button" onClick={onOpenDueNow} className="font-semibold text-ink-2 underline-offset-2 hover:text-white hover:underline">
             Due now tab{dueCount > 0 ? ` (${dueCount} due)` : ""}
@@ -203,8 +202,8 @@ export default function GradingChecks({
         title="Difficulty tags (tag correction)"
         note={`Each tag can only change how a TAGGED play is judged, on top of today's model; old plays are always judged as before. A tag stays off until there are enough tagged plays to test it held out by prospect, on top of everything already on. It's switched on only if it clears the bar: lower held-out log loss with it, in most of the folds, and a chance check (at most ${Math.round(CHANCE_P_MAX * 100)}% of ${CHANCE_SHUFFLES} runs with the tag shuffled across the tagged plays do as well, p ≤ ${CHANCE_LINE}). The chance check runs here in the background and is kept until the data changes.`}
       >
-        <table className="min-w-full">
-          <thead><tr>
+        <table className={TABLE}>
+          <thead><tr className={HEAD_ROW}>
             <th className={th}>Model</th><th className={th}>Tag</th><th className={`${th} text-right`}>Tagged plays</th>
             <th className={`${th} text-right`}>With tag</th><th className={`${th} text-right`}>Prospects</th>
             <th className={`${th} text-right`}>Held-out loss (without → with tag)</th><th className={`${th} text-right`}>Effect (log-odds)</th><th className={th}>Status</th>
@@ -217,8 +216,8 @@ export default function GradingChecks({
         title="Sub-routes"
         note={`Each sub-route is graded as its route until it's switched on; then it's judged against its own expected rate, and the rest of its route family's split routes are re-balanced so the family's total doesn't move (older, unsplit routes never do). One at a time, each once it clears the same bar as a tag (better held out, in most folds, and a chance check with its label shuffled across its family's split routes), or at 500 routes. The test can run from ${SUB_ROUTE_TEST_MIN_REPS} routes by ${SUB_ROUTE_TEST_MIN_PROSPECTS} prospects (with ${SUB_ROUTE_TEST_MIN_REPS} of the family's other split routes to compare): a big gap passes early, a small one (~8 pts) needs about ${SUB_ROUTE_FULL_REPS} routes from ${SUB_ROUTE_FULL_PROSPECTS} prospects, the bar shown. WR routes need migration 089.`}
       >
-        <table className="min-w-full">
-          <thead><tr>
+        <table className={TABLE}>
+          <thead><tr className={HEAD_ROW}>
             <th className={th}>Model</th><th className={th}>Sub-route</th><th className={`${th} text-right`}>Routes</th>
             <th className={`${th} text-right`}>Prospects</th><th className={`${th} text-right`}>Won vs rest of family</th>
             <th className={`${th} text-right`}>To {SUB_ROUTE_FULL_REPS}</th>
@@ -227,7 +226,7 @@ export default function GradingChecks({
           <tbody>
             {report.models.map((m) => <SubRouteRows key={m.key} m={m} chance={chanceView} />)}
             {report.models.every((m) => m.subRoutes.length === 0) && (
-              <tr><td className={`${td} text-slate-500`} colSpan={8}>No sub-routes on tagged routes yet.</td></tr>
+              <tr><td className={`${td} text-ink-3`} colSpan={8}>No sub-routes on tagged routes yet.</td></tr>
             )}
           </tbody>
         </table>
@@ -237,13 +236,13 @@ export default function GradingChecks({
         title="Garbage time"
         note={`Should garbage-time plays count less in a prospect's sample? Tested held out by game once ${GT_MIN_PROSPECTS} prospects have ${GT_MIN_GARBAGE_PLAYS}+ tagged garbage-time plays and 2+ tagged games: the weight (0 = leave out, 1 = in full) that best predicts his other games wins.`}
       >
-        <table className="min-w-full">
-          <thead><tr>
+        <table className={TABLE}>
+          <thead><tr className={HEAD_ROW}>
             <th className={th}>Model</th><th className={`${th} text-right`}>Garbage-time plays</th><th className={`${th} text-right`}>Prospects</th>
             <th className={`${th} text-right`}>Best weight</th><th className={`${th} text-right`}>In use</th>
           </tr></thead>
           <tbody>{report.models.map((m) => (
-            <tr key={m.key} className="border-t border-slate-800/60">
+            <tr key={m.key} className={ROW}>
               <td className={td}>{m.label}</td>
               <td className={`${td} text-right`}>{m.garbage.garbagePlays}</td>
               <td className={`${td} text-right`}>{m.garbage.prospects}/{GT_MIN_PROSPECTS}</td>
@@ -258,19 +257,19 @@ export default function GradingChecks({
         title="Era scale check"
         note={`Average residual (actual − expected, pts; ±2 SE) of each era's plays under each model. If the tagged era drifts from the in-app one (beyond 2 SE, with ${ERA_CHECK_MIN_TAGGED}+ tagged plays), re-center it (RECENTER_TAGGED). Imported plays use the old press definition and whole-game WR import, so they're shown for reference.`}
       >
-        <table className="min-w-full">
-          <thead><tr>
+        <table className={TABLE}>
+          <thead><tr className={HEAD_ROW}>
             <th className={th}>Model</th><th className={`${th} text-right`}>Imported</th><th className={`${th} text-right`}>In-app</th>
             <th className={`${th} text-right`}>Tagged</th><th className={`${th} text-right`}>Tagged − in-app</th><th className={th}>Status</th>
           </tr></thead>
           <tbody>{report.models.map((m) => (
-            <tr key={m.key} className="border-t border-slate-800/60">
+            <tr key={m.key} className={ROW}>
               <td className={td}>{m.label}</td>
               <td className={`${td} text-right`}>{eraCell(m.eras.imported)}</td>
               <td className={`${td} text-right`}>{eraCell(m.eras.in_app)}</td>
               <td className={`${td} text-right`}>{eraCell(m.eras.tagged)}</td>
               <td className={`${td} text-right`}>{m.drift.drift != null ? `${signed(m.drift.drift, 1)} ±${(2 * (m.drift.se ?? 0)).toFixed(1)}` : "—"}</td>
-              <td className={`${td} ${m.drift.flagged ? "text-amber-300" : "text-slate-500"}`}>
+              <td className={`${td} ${m.drift.flagged ? "text-gold" : "text-ink-3"}`}>
                 {m.recentered ? "Re-centered" : m.drift.flagged ? "Drifted: re-center" : m.drift.enough ? "Level" : `Waits: ${m.eras.tagged?.n ?? 0}/${ERA_CHECK_MIN_TAGGED} tagged plays`}
               </td>
             </tr>
@@ -282,8 +281,8 @@ export default function GradingChecks({
         title="AE Score components"
         note={`Each counts only for prospects who have it, weighted by weight × his trust, so a player without one keeps his score as it was. A component joins once ${MIN_POOL} prospects clear its floor. Spread = the true spread across the pool (at least ${COMPONENT_SPREAD_FLOOR} × the observed spread, your call); trust = the median prospect's share of his number taken as real. Opponent = the lift a G5 opponent gives, measured within players and taken out.`}
       >
-        <table className="min-w-full">
-          <thead><tr>
+        <table className={TABLE}>
+          <thead><tr className={HEAD_ROW}>
             <th className={th}>Pos</th><th className={th}>Component</th><th className={th}>Source</th><th className={`${th} text-right`}>Weight</th>
             <th className={`${th} text-right`}>Prospects</th><th className={`${th} text-right`}>Pool</th><th className={`${th} text-right`}>Spread</th>
             <th className={`${th} text-right`}>Trust</th><th className={`${th} text-right`}>Opponent</th><th className={th}>Status</th>

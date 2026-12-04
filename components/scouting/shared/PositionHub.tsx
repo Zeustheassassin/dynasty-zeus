@@ -99,12 +99,8 @@ export function PositionHubViews({
   );
 
   if (view === "roster") {
-    return (
-      <div>
-        <div className="mb-4 flex flex-wrap items-center gap-2.5">{toolbar}</div>
-        <ProspectRosterSheet prospects={prospects} rolePos={rolePos} overviewData={hub.overviewData} onDataChanged={hub.onDataChanged} />
-      </div>
-    );
+    // The sheet draws the same card as the list, with this toolbar at its start (follow-up F4).
+    return <ProspectRosterSheet prospects={prospects} rolePos={rolePos} overviewData={hub.overviewData} onDataChanged={hub.onDataChanged} toolbarStart={toolbar} />;
   }
   return (
     <ProspectsTable

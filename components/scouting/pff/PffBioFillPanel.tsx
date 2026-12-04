@@ -19,7 +19,7 @@ const RUNNING: Partial<Record<BioFillPhase, string>> = {
   saving: "Saving",
 };
 
-const btn = "rounded border border-slate-700 px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
+const btn = buttonClass("secondary", "sm");
 
 function show(field: BioField, v: string | number | null): string {
   if (v == null || v === "") return "blank";
@@ -30,15 +30,15 @@ function show(field: BioField, v: string | number | null): string {
 function ChangeRow({ c, on, onToggle }: { c: BioChange; on: boolean; onToggle: () => void }) {
   return (
     <li>
-      <label className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1 hover:bg-slate-800/60">
-        <input type="checkbox" checked={on} onChange={onToggle} className="mt-0.5 accent-sky-500" />
+      <label className="flex cursor-pointer items-start gap-2.5 rounded-[7px] px-2 py-1.5 hover:bg-raised">
+        <input type="checkbox" checked={on} onChange={onToggle} className="mt-0.5 size-4 accent-gold" />
         <span className="min-w-0 flex-1">
-          <span className="font-medium text-white">{c.name}</span>{" "}
-          <span className="text-slate-400">{FIELD_LABEL[c.field]}</span>{" "}
-          <span className="text-slate-500">{show(c.field, c.from)}</span>
-          <span className="text-slate-500" aria-hidden="true"> → </span>
+          <span className="font-semibold text-ink">{c.name}</span>{" "}
+          <span className="text-ink-2">{FIELD_LABEL[c.field]}</span>{" "}
+          <span className="text-ink-3">{show(c.field, c.from)}</span>
+          <span className="text-ink-3" aria-hidden="true"> → </span>
           <span className="sr-only"> to </span>
-          <span className="text-white">{show(c.field, c.to)}</span>
+          <span className="text-ink">{show(c.field, c.to)}</span>
           {c.kind === "fill" && (
             <span className={`ml-1.5 rounded border px-1 text-[12px] font-semibold ${STATUS_CLASSES.good}`}>new</span>
           )}
@@ -58,27 +58,27 @@ function ChangeRow({ c, on, onToggle }: { c: BioChange; on: boolean; onToggle: (
 
 function Notes({ s }: { s: BioFillSummary }) {
   return (
-    <div className="space-y-1 text-slate-400">
+    <div className="space-y-1 text-ink-2">
       {s.linked > 0 && <p>Linked {s.linked} new prospect{s.linked === 1 ? "" : "s"} to PFF.</p>}
       {s.measuredKept.length > 0 && (
         <p>
-          <span className="text-slate-300">Measured size kept ({s.measuredKept.length}), PFF lists another:</span>{" "}
+          <span className="text-ink-2">Measured size kept ({s.measuredKept.length}), PFF lists another:</span>{" "}
           {s.measuredKept.map((p) => p.name).join(", ")}
         </p>
       )}
       {s.noBirthday.length > 0 && (
         <p>
-          <span className="text-slate-300">No birthday on file or in PFF ({s.noBirthday.length}), to fill by hand:</span>{" "}
+          <span className="text-ink-2">No birthday on file or in PFF ({s.noBirthday.length}), to fill by hand:</span>{" "}
           {s.noBirthday.map((p) => p.name).join(", ")}
         </p>
       )}
       {s.skipped.length > 0 && (
         <details>
-          <summary className="cursor-pointer text-slate-300">
+          <summary className="cursor-pointer text-ink-2">
             PFF not read for {s.skipped.length} (not linked yet, or the link needs a look in PFF Links)
           </summary>
           <ul className="mt-1 space-y-0.5 pl-3">
-            {s.skipped.map((p) => <li key={p.id}><span className="text-slate-300">{p.name}</span>: {p.why}</li>)}
+            {s.skipped.map((p) => <li key={p.id}><span className="text-ink-2">{p.name}</span>: {p.why}</li>)}
           </ul>
         </details>
       )}
@@ -92,12 +92,12 @@ export default function PffBioFillPanel({ fill }: { fill: UsePffBioFillReturn })
   const running = RUNNING[phase];
 
   return (
-    <section aria-label="Fill from PFF" className="mb-3 space-y-2 rounded-lg border border-slate-700 bg-slate-900/60 p-3 text-xs">
-      {error && <p className="text-red-400" role="alert">{error}</p>}
+    <section aria-label="Fill from PFF" className="space-y-2.5 border-t border-line bg-ground/60 px-4 py-4 text-[13px] text-ink-2">
+      {error && <p className="text-bad" role="alert">{error}</p>}
 
       {running && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-slate-300" aria-live="polite">
+          <span className="text-ink-2" aria-live="polite">
             {running}
             {progress && progress.total > 0 && ` ${progress.done} / ${progress.total}`}
             {progress && progress.failed > 0 && ` · ${progress.failed} failed`}
@@ -110,7 +110,7 @@ export default function PffBioFillPanel({ fill }: { fill: UsePffBioFillReturn })
       {phase === "review" && summary && (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold text-slate-200">
+            <span className="font-semibold text-ink">
               {changes.length > 0
                 ? `PFF has ${changes.length} change${changes.length === 1 ? "" : "s"}. Ticked ones are saved.`
                 : summary.read > 0
@@ -125,7 +125,7 @@ export default function PffBioFillPanel({ fill }: { fill: UsePffBioFillReturn })
             )}
           </div>
           {changes.length > 0 && (
-            <ul className="max-h-80 overflow-y-auto rounded border border-slate-800 bg-slate-950/60 p-1">
+            <ul className="max-h-80 overflow-y-auto rounded-[9px] border border-line bg-card p-1">
               {changes.map((c) => (
                 <ChangeRow key={c.key} c={c} on={selected.has(c.key)} onToggle={() => fill.toggle(c.key)} />
               ))}
@@ -142,16 +142,16 @@ export default function PffBioFillPanel({ fill }: { fill: UsePffBioFillReturn })
                 Save {selected.size} change{selected.size === 1 ? "" : "s"}
               </button>
             )}
-            <button onClick={fill.close} className={btn + " py-1"}>{changes.length > 0 ? "Cancel" : "Close"}</button>
+            <button onClick={fill.close} className={btn}>{changes.length > 0 ? "Cancel" : "Close"}</button>
           </div>
         </>
       )}
 
       {phase === "done" && summary && (
         <>
-          <p className="font-semibold text-slate-200">Saved {summary.saved} change{summary.saved === 1 ? "" : "s"}.</p>
+          <p className="font-semibold text-ink">Saved {summary.saved} change{summary.saved === 1 ? "" : "s"}.</p>
           <Notes s={summary} />
-          <button onClick={fill.close} className={btn + " py-1"}>Close</button>
+          <button onClick={fill.close} className={btn}>Close</button>
         </>
       )}
 

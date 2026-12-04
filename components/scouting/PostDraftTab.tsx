@@ -13,9 +13,10 @@
 // Classes from LANDING_FIRST_CLASS only: the 2026 class is left out (the
 // user's call).
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { buttonClass } from "../ui/Button";
 import ClassPicker from "./shared/ClassPicker";
+import { BLURB, CARD, CARD_PART, FIELD_SM, HEAD_ROW, ROW, SectionCard, SUBTITLE, TABLE, TABLE_BOX, TD, TH, TOOLBAR } from "./shared/look";
 import { UNDRAFTED_ROUND, draftRoundLabel, nflDraftSlotLabel } from "../../lib/draftRound";
 import { logger } from "../../lib/logger";
 import {
@@ -42,6 +43,8 @@ import { ContractOutlookSection } from "./ContractOutlookSection";
 
 const log = logger("PostDraftTab");
 const SKILL = new Set(["QB", "RB", "WR", "TE"]);
+/** A line in a card's list. */
+const LIST_ROW = "border-b border-line last:border-b-0";
 
 interface Props {
   prospects: readonly Prospect[];
@@ -61,6 +64,8 @@ interface Props {
   samples?: ReadonlyMap<string, SampleSize>;
   /** Every play has loaded, so the samples are whole (BigBoard scoresReady). */
   samplesReady?: boolean;
+  /** The start of the toolbar: the Big Board's Board / Post-draft switch. */
+  toolbarStart?: ReactNode;
 }
 
 const slot = (round: number | null, pick: number | null, team: string | null) =>
@@ -77,19 +82,19 @@ function boardNote(b: BoardLeftover, paired: boolean): { text: string; tone: str
     const s = b.signed;
     return {
       text: `signed: ${s.team ?? "team unknown"} (UDFA${s.released ? ", released" : ""}${s.byHand ? ", paired by hand" : ""})${marked ? " · marked undrafted" : ""}`,
-      tone: "text-teal-300",
+      tone: "text-ink-2",
     };
   }
-  if (paired) return { text: "in a likely pair above", tone: "text-amber-300" };
-  if (marked) return { text: "marked undrafted", tone: "text-slate-500" };
-  if (b.draft_round != null) return { text: `${draftRoundLabel(b.draft_round)} round set, but no pick in the draft is his`, tone: "text-amber-300" };
+  if (paired) return { text: "in a likely pair above", tone: "text-gold" };
+  if (marked) return { text: "marked undrafted", tone: "text-ink-3" };
+  if (b.draft_round != null) return { text: `${draftRoundLabel(b.draft_round)} round set, but no pick in the draft is his`, tone: "text-gold" };
   return null;
 }
 
 const sgn2 = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`;
 const isRoomPos = (pos: string): pos is RoomPos => pos === "QB" || pos === "RB" || pos === "WR" || pos === "TE";
 const dateOf = (iso: string) => iso.slice(0, 10);
-const SELECT_CLS = "bg-slate-900 border border-slate-700 rounded text-slate-200 text-xs px-1 py-0.5 focus:outline-none focus:border-teal-500 disabled:opacity-50";
+const SELECT_CLS = FIELD_SM;
 
 /** A room in a line: "vets ahead 2 (Smith 90.5 (88%), …) · QB Hurts 78.2 · pass-heavy". */
 function snapshotSummary(snap: TeamSnapshot, pos: RoomPos, classYear: number): string {
@@ -130,13 +135,13 @@ function QbGradeInput({ value, suggested, onSave, label, disabled }: {
         if (e.key === "Enter") (e.target as HTMLInputElement).blur();
         if (e.key === "Escape") { setDraft(shown); (e.target as HTMLInputElement).blur(); }
       }}
-      className={`w-14 ${SELECT_CLS} placeholder:text-slate-500`} />
+      className={`w-16 ${SELECT_CLS}`} />
   );
 }
 
 export default function PostDraftTab({
   prospects, draftPicks, dynasty, weights, roleFits, standings, onReloadDraftPicks, onApplyDraftResults, onUpdateWillPlayPost,
-  onSaveLandingInputs, samples, samplesReady = false,
+  onSaveLandingInputs, samples, samplesReady = false, toolbarStart,
 }: Props) {
   const thisYear = new Date().getFullYear();
   const years = useMemo(
@@ -147,6 +152,8 @@ export default function PostDraftTab({
   const shown = year ?? years[0] ?? null;
 
   const [busy, setBusy] = useState(false);
+  // The page's explanation, behind "How it works".
+  const [helpOpen, setHelpOpen] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Every team's room as last loaded from PFF (not saved until "Save rooms").
@@ -335,120 +342,138 @@ export default function PostDraftTab({
   }
 
   if (shown == null) {
-    return <p className="text-sm text-slate-500 text-center py-12">No {LANDING_FIRST_CLASS}+ class on the board yet.</p>;
+    return (
+      <section aria-label="Post-draft" className={CARD}>
+        {toolbarStart && <div className={TOOLBAR}>{toolbarStart}</div>}
+        <p className={`px-4 py-12 text-center text-[14px] text-ink-3 ${toolbarStart ? "border-t border-line" : ""}`}>No {LANDING_FIRST_CLASS}+ class on the board yet.</p>
+      </section>
+    );
   }
 
   return (
-    <div className="max-w-6xl mx-auto space-y-4 text-sm">
-      <p className="text-xs text-slate-400 text-center">
-        After a draft: load its results, apply them to your prospects (round, pick, team), then set each drafted
-        player&apos;s Will Play (Post), the role he&apos;ll play. Dynasty+ counts rookie competition (the players at his position his
-        team drafted ahead of him; WRs and Move TEs count against each other) and role standing (his rank among his class&apos;s
-        players at that role; blank = his best role bucket). Then load every team&apos;s room from PFF (its depth chart today, with
-        last season&apos;s grades) and save each player&apos;s: it suggests his vets ahead, path by year 2, QB and offense, and
-        anything you enter wins. Load the rooms soon after the draft; a saved room never changes. The {LANDING_FIRST_CLASS - 1} class is left out.
-      </p>
-
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        <ClassPicker requireOne years={years} value={shown} onChange={(y) => { setYear(y); setStatus(null); setError(null); }} />
-        <button onClick={() => { void load(); }} disabled={busy || shown > thisYear}
-          className={buttonClass("primary", "sm")}>
-          {busy ? "Working…" : `Load ${shown} draft results`}
-        </button>
-        <button onClick={() => { void loadRooms(); }} disabled={busy || shown > thisYear}
-          title="Every team's QB / RB / WR / TE room on PFF's depth chart today, with last season's grades and pass rates (about 35 PFF reads)"
-          className={buttonClass("secondary", "sm")}>
-          Load NFL rooms (PFF)
-        </button>
-      </div>
-
-      <p className="text-xs text-center text-slate-500" aria-live="polite">
-        {shown > thisYear
-          ? `The ${shown} draft is in late April ${shown}.`
-          : yearPicks.length
-            ? `${yearPicks.length} picks stored (${boardPicks} QB/RB/WR/TE)${complete ? "" : ", not the whole draft yet"}.`
-            : `No ${shown} picks stored yet.`}
-        {status && <span className="text-teal-400"> {status}</span>}
-        {error && <span className="text-red-400"> {error}</span>}
-      </p>
+    <div className="space-y-4">
+      {/* One card: Board / Post-draft (the Big Board's switch), the class, the two loads, and what is stored. */}
+      <section aria-label="Post-draft" className={CARD}>
+        <div className={TOOLBAR}>
+          {toolbarStart}
+          <ClassPicker requireOne years={years} value={shown} onChange={(y) => { setYear(y); setStatus(null); setError(null); }} />
+          <button type="button" onClick={() => { void load(); }} disabled={busy || shown > thisYear}
+            className={buttonClass("primary")}>
+            {busy ? "Working…" : `Load ${shown} draft results`}
+          </button>
+          <button type="button" onClick={() => { void loadRooms(); }} disabled={busy || shown > thisYear}
+            title="Every team's QB / RB / WR / TE room on PFF's depth chart today, with last season's grades and pass rates (about 35 PFF reads)"
+            className={buttonClass("secondary")}>
+            Load NFL rooms (PFF)
+          </button>
+          <span className="flex-1" />
+          <button type="button" aria-expanded={helpOpen} onClick={() => setHelpOpen((o) => !o)}
+            className={`${buttonClass("secondary")} ${helpOpen ? "bg-selected" : ""}`}>
+            How it works
+          </button>
+        </div>
+        {helpOpen && (
+          <p className={`${CARD_PART} max-w-5xl ${BLURB}`}>
+            After a draft: load its results, apply them to your prospects (round, pick, team), then set each drafted
+            player&apos;s Will Play (Post), the role he&apos;ll play. Dynasty+ counts rookie competition (the players at his position his
+            team drafted ahead of him; WRs and Move TEs count against each other) and role standing (his rank among his class&apos;s
+            players at that role; blank = his best role bucket). Then load every team&apos;s room from PFF (its depth chart today, with
+            last season&apos;s grades) and save each player&apos;s: it suggests his vets ahead, path by year 2, QB and offense, and
+            anything you enter wins. Load the rooms soon after the draft; a saved room never changes. The {LANDING_FIRST_CLASS - 1} class is left out.
+          </p>
+        )}
+        <p className="border-t border-line px-4 py-3 text-[13px] text-ink-3" aria-live="polite">
+          {shown > thisYear
+            ? `The ${shown} draft is in late April ${shown}.`
+            : yearPicks.length
+              ? `${yearPicks.length} picks stored (${boardPicks} QB/RB/WR/TE)${complete ? "" : ", not the whole draft yet"}.`
+              : `No ${shown} picks stored yet.`}
+          {status && <span className="text-good"> {status}</span>}
+          {error && <span className="text-bad"> {error}</span>}
+        </p>
+      </section>
 
       {changes.length > 0 && (
-        <section aria-labelledby="pd-changes" className="border border-slate-800 rounded p-3">
-          <div className="flex items-center justify-between mb-2">
-            <h3 id="pd-changes" className="font-semibold text-slate-200">Changes from the draft ({changes.length})</h3>
-            <button onClick={() => { void apply(changes.map((c) => c.update), "Draft results"); }} disabled={busy || !onApplyDraftResults}
+        <SectionCard
+          id="pd-changes" title={`Changes from the draft (${changes.length})`}
+          action={(
+            <button type="button" onClick={() => { void apply(changes.map((c) => c.update), "Draft results"); }} disabled={busy || !onApplyDraftResults}
               className={buttonClass("primary", "sm")}>Apply all</button>
-          </div>
-          <ul className="space-y-0.5 text-xs">
+          )}
+        >
+          <ul className="border-t border-line text-[13px]">
             {changes.map(({ p, update }) => (
-              <li key={p.id} className="flex flex-wrap gap-x-2">
-                <span className="text-slate-200">{p.name}</span>
-                <span className="text-slate-500">{p.position} · {p.school}</span>
-                <span className="text-slate-500">{slot(p.draft_round, p.draft_pick, p.draft_team)} →</span>
-                <span className="text-teal-300">{slot(update.draft_round, update.draft_pick, update.draft_team)}</span>
+              <li key={p.id} className={`flex flex-wrap items-baseline gap-x-2 px-4 py-2 ${LIST_ROW}`}>
+                <span className="font-semibold text-ink">{p.name}</span>
+                <span className="text-ink-3">{p.position} · {p.school}</span>
+                <span className="text-ink-3">{slot(p.draft_round, p.draft_pick, p.draft_team)} →</span>
+                <span className="font-medium text-ink">{slot(update.draft_round, update.draft_pick, update.draft_team)}</span>
               </li>
             ))}
           </ul>
-        </section>
+        </SectionCard>
       )}
 
       {shown <= thisYear && surprises && check && (
-        <section aria-labelledby="pd-surprises" className="border border-slate-800 rounded p-3 space-y-3">
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-              <h3 id="pd-surprises" className="font-semibold text-slate-200">Surprise picks ({check.unmatched.length + thin.length})</h3>
-            </div>
-            <p className="text-xs text-slate-500">
+        <SectionCard
+          id="pd-surprises" title={`Surprise picks (${check.unmatched.length + thin.length})`}
+          note={(
+            <>
               Drafted{udfaRows ? " and undrafted" : ""} QB / RB / WR / TE your board can&apos;t speak for yet (not on it for {shown}, or under a
               quarter sample), beside your {shown} players no pick went to, so a name that just didn&apos;t match shows up.
               {" "}{surprises.drafted} drafted{udfaRows ? `, ${surprises.udfa} undrafted signings` : " (reading the undrafted signings…)"}.
               {!surprises.samplesChecked && " Thin samples show once every play has loaded."}
-            </p>
-          </div>
+            </>
+          )}
+        >
           {surprises.drafted + surprises.udfa === 0 ? (
-            <p className="text-xs text-slate-400">Load the {shown} draft results first.</p>
+            <p className={`${CARD_PART} text-[13px] text-ink-2`}>Load the {shown} draft results first.</p>
           ) : (
             <>
               {pairs.length > 0 && (
-                <div>
-                  <h4 className="text-xs font-semibold text-amber-300">Likely the same player ({pairs.length})</h4>
-                  <p className="text-[12px] text-slate-500 mb-1">
-                    A drafted or signed name beside an unmatched one on your board. Same player saves the pick on him (round, pick, team;
-                    for a signing, undrafted at that team), and he holds it from then on. Not him sets the pair aside until you leave the tab.
-                  </p>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs">
+                <div className="border-t border-line">
+                  <div className="px-4 pb-2 pt-3.5">
+                    <h4 className="text-[14px] font-semibold text-gold">Likely the same player ({pairs.length})</h4>
+                    <p className={`mt-1 max-w-4xl ${BLURB}`}>
+                      A drafted or signed name beside an unmatched one on your board. Same player saves the pick on him (round, pick, team;
+                      for a signing, undrafted at that team), and he holds it from then on. Not him sets the pair aside until you leave the tab.
+                    </p>
+                  </div>
+                  <div className={TABLE_BOX}>
+                    <table className={TABLE}>
                       <thead>
-                        <tr className="text-slate-500 text-left">
-                          <th scope="col" className="px-2 py-1 font-medium">Draft</th>
-                          <th scope="col" className="px-2 py-1 font-medium">Your board</th>
-                          <th scope="col" className="px-2 py-1 font-medium">Why</th>
-                          <th scope="col" className="px-2 py-1"><span className="sr-only">Actions</span></th>
+                        <tr className={HEAD_ROW}>
+                          <th scope="col" className={TH}>Draft</th>
+                          <th scope="col" className={TH}>Your board</th>
+                          <th scope="col" className={TH}>Why</th>
+                          <th scope="col" className={TH}><span className="sr-only">Actions</span></th>
                         </tr>
                       </thead>
                       <tbody>
                         {pairs.map((pr) => (
-                          <tr key={pr.key} className="border-t border-slate-800">
-                            <td className="px-2 py-1">
-                              <span className="text-slate-400 whitespace-nowrap">{slotText(pr.draft)}</span>{" "}
-                              <span className="text-slate-200">{pr.draft.name}</span>{" "}
-                              <span className="text-slate-500">{pr.draft.position}{pr.draft.college ? ` · ${pr.draft.college}` : ""}</span>
+                          <tr key={pr.key} className={ROW}>
+                            <td className={TD}>
+                              <span className="whitespace-nowrap text-ink-3">{slotText(pr.draft)}</span>{" "}
+                              <span className="font-semibold text-ink">{pr.draft.name}</span>{" "}
+                              <span className="text-ink-3">{pr.draft.position}{pr.draft.college ? ` · ${pr.draft.college}` : ""}</span>
                             </td>
-                            <td className="px-2 py-1">
-                              <span className="text-slate-200">{pr.board.name}</span>{" "}
-                              <span className="text-slate-500">
+                            <td className={TD}>
+                              <span className="font-semibold text-ink">{pr.board.name}</span>{" "}
+                              <span className="text-ink-3">
                                 {pr.board.position}{pr.board.school ? ` · ${pr.board.school}` : ""}{pr.board.overall_rank != null ? ` · OVR ${pr.board.overall_rank}` : ""}
                                 {pr.board.draft_round === UNDRAFTED_ROUND ? " · marked undrafted" : ""}
                               </span>
                             </td>
-                            <td className="px-2 py-1 text-slate-300">{pairWhyText(pr.why)}</td>
-                            <td className="px-2 py-1 whitespace-nowrap text-right space-x-1">
-                              <button onClick={() => { void samePlayer(pr); }} disabled={busy || !onApplyDraftResults}
-                                aria-label={`${pr.board.name} is ${pr.draft.name}: save ${slotText(pr.draft)}`}
-                                className={buttonClass("secondary", "sm")}>Same player</button>
-                              <button onClick={() => setNotHim((prev) => new Set(prev).add(pr.key))}
-                                aria-label={`${pr.board.name} isn't ${pr.draft.name}`}
-                                className="px-2 py-0.5 rounded text-xs font-medium bg-slate-700 text-slate-200 hover:bg-slate-600">Not him</button>
+                            <td className={TD}>{pairWhyText(pr.why)}</td>
+                            <td className={`${TD} whitespace-nowrap text-right`}>
+                              <span className="inline-flex gap-2">
+                                <button type="button" onClick={() => { void samePlayer(pr); }} disabled={busy || !onApplyDraftResults}
+                                  aria-label={`${pr.board.name} is ${pr.draft.name}: save ${slotText(pr.draft)}`}
+                                  className={buttonClass("secondary", "sm")}>Same player</button>
+                                <button type="button" onClick={() => setNotHim((prev) => new Set(prev).add(pr.key))}
+                                  aria-label={`${pr.board.name} isn't ${pr.draft.name}`}
+                                  className={buttonClass("ghost", "sm")}>Not him</button>
+                              </span>
                             </td>
                           </tr>
                         ))}
@@ -458,54 +483,55 @@ export default function PostDraftTab({
                 </div>
               )}
 
-              <div className="grid gap-3 md:grid-cols-2">
+              <div className={`${CARD_PART} grid gap-x-8 gap-y-5 md:grid-cols-2`}>
                 <div>
-                  <h4 className="text-xs font-semibold text-slate-300 mb-1">
+                  <h4 className={SUBTITLE}>
                     Drafted{udfaRows ? " or signed" : ""}, not on your {shown} board ({check.unmatched.length})
                   </h4>
                   {check.unmatched.length === 0 ? (
-                    <p className="text-xs text-slate-500">None: every one matched a prospect.</p>
+                    <p className="mt-1.5 text-[13px] text-ink-3">None: every one matched a prospect.</p>
                   ) : (
-                    <ul className="max-h-96 overflow-y-auto space-y-0.5 text-xs pr-1" aria-label={`Drafted, not on your ${shown} board`}>
+                    <ul className="mt-2 max-h-96 space-y-1.5 overflow-y-auto pr-1 text-[13px]" aria-label={`Drafted, not on your ${shown} board`}>
                       {check.unmatched.map((r) => (
                         <li key={r.key} className="flex flex-wrap gap-x-2">
-                          <span className="text-slate-400 whitespace-nowrap">{slotText(r)}</span>
-                          <span className="text-slate-200">{r.name}</span>
-                          <span className="text-slate-500">{r.position}{r.college ? ` · ${r.college}` : ""}</span>
-                          <span className={r.why === "off_board" ? "text-red-300" : "text-slate-300"}>{surpriseWhyText(r, sampleText)}</span>
+                          <span className="whitespace-nowrap text-ink-3">{slotText(r)}</span>
+                          <span className="font-medium text-ink">{r.name}</span>
+                          <span className="text-ink-3">{r.position}{r.college ? ` · ${r.college}` : ""}</span>
+                          <span className={r.why === "off_board" ? "text-bad" : "text-ink-2"}>{surpriseWhyText(r, sampleText)}</span>
                         </li>
                       ))}
                     </ul>
                   )}
                 </div>
                 <div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                    <h4 className="text-xs font-semibold text-slate-300">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className={SUBTITLE}>
                       On your {shown} board, {check.complete ? "not drafted" : "no pick yet"} ({check.board.length})
                     </h4>
                     {check.complete && (
                       <button
+                        type="button"
                         onClick={() => { void apply(rest.map((r) => ({ id: r.id, draft_round: UNDRAFTED_ROUND, draft_pick: null, draft_team: r.draft_team })), "Undrafted"); }}
                         disabled={busy || !onApplyDraftResults || rest.length === 0}
                         title="Every one here with no round set, as undrafted, at the team of the signing his name matches. Those in a likely pair with a drafted pick are left for you."
-                        className="px-2 py-0.5 rounded text-xs font-medium bg-slate-700 text-white hover:bg-slate-600 disabled:opacity-40">
+                        className={buttonClass("secondary", "sm")}>
                         Mark the rest undrafted ({rest.length})
                       </button>
                     )}
                   </div>
                   {!check.complete ? (
-                    <p className="text-xs text-slate-500">They show here once the draft is finished (round 7 loaded).</p>
+                    <p className="mt-1.5 text-[13px] text-ink-3">They show here once the draft is finished (round 7 loaded).</p>
                   ) : check.board.length === 0 ? (
-                    <p className="text-xs text-slate-500">None: every one holds a pick.</p>
+                    <p className="mt-1.5 text-[13px] text-ink-3">None: every one holds a pick.</p>
                   ) : (
-                    <ul className="max-h-96 overflow-y-auto space-y-0.5 text-xs pr-1" aria-label={`On your ${shown} board, not drafted`}>
+                    <ul className="mt-2 max-h-96 space-y-1.5 overflow-y-auto pr-1 text-[13px]" aria-label={`On your ${shown} board, not drafted`}>
                       {check.board.map((b) => {
                         const note = boardNote(b, paired.has(b.id));
                         return (
                           <li key={b.id} className="flex flex-wrap gap-x-2">
-                            <span className="text-slate-500 tabular-nums w-7 text-right" title="OVR rank">{b.overall_rank ?? "—"}</span>
-                            <span className="text-slate-200">{b.name}</span>
-                            <span className="text-slate-500">{b.position}{b.school ? ` · ${b.school}` : ""}</span>
+                            <span className="w-7 text-right tabular-nums text-ink-3" title="OVR rank">{b.overall_rank ?? "—"}</span>
+                            <span className="font-medium text-ink">{b.name}</span>
+                            <span className="text-ink-3">{b.position}{b.school ? ` · ${b.school}` : ""}</span>
                             {note && <span className={note.tone}>{note.text}</span>}
                           </li>
                         );
@@ -516,15 +542,15 @@ export default function PostDraftTab({
               </div>
 
               {thin.length > 0 && (
-                <div>
-                  <h4 className="text-xs font-semibold text-slate-300 mb-1">On your board, under a quarter sample ({thin.length})</h4>
-                  <ul className="space-y-0.5 text-xs" aria-label={`On your ${shown} board, under a quarter sample`}>
+                <div className={CARD_PART}>
+                  <h4 className={SUBTITLE}>On your board, under a quarter sample ({thin.length})</h4>
+                  <ul className="mt-2 space-y-1.5 text-[13px]" aria-label={`On your ${shown} board, under a quarter sample`}>
                     {thin.map((r) => (
                       <li key={r.key} className="flex flex-wrap gap-x-2">
-                        <span className="text-slate-400 whitespace-nowrap">{slotText(r)}</span>
-                        <span className="text-slate-200">{r.name}</span>
-                        <span className="text-slate-500">{r.position}{r.college ? ` · ${r.college}` : ""}</span>
-                        <span className="text-amber-300">{surpriseWhyText(r, sampleText)}</span>
+                        <span className="whitespace-nowrap text-ink-3">{slotText(r)}</span>
+                        <span className="font-medium text-ink">{r.name}</span>
+                        <span className="text-ink-3">{r.position}{r.college ? ` · ${r.college}` : ""}</span>
+                        <span className="text-gold">{surpriseWhyText(r, sampleText)}</span>
                       </li>
                     ))}
                   </ul>
@@ -532,44 +558,44 @@ export default function PostDraftTab({
               )}
             </>
           )}
-        </section>
+        </SectionCard>
       )}
 
       {roomRows && rooms && (
-        <section aria-labelledby="pd-rooms" className="border border-slate-800 rounded p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <h3 id="pd-rooms" className="font-semibold text-slate-200">
-              Team rooms from PFF <span className="text-slate-500 font-normal">(depth charts {dateOf(rooms.asOf)}, grades from {rooms.season})</span>
-            </h3>
-            <div className="flex gap-2">
-              <button onClick={() => { void saveRooms(roomRows.fresh, "Rooms"); }} disabled={busy || !onSaveLandingInputs || roomRows.fresh.length === 0}
+        <SectionCard
+          id="pd-rooms" title="Team rooms from PFF"
+          count={`depth charts ${dateOf(rooms.asOf)}, grades from ${rooms.season}`}
+          action={(
+            <>
+              <button type="button" onClick={() => { void saveRooms(roomRows.fresh, "Rooms"); }} disabled={busy || !onSaveLandingInputs || roomRows.fresh.length === 0}
                 className={buttonClass("primary", "sm")}>Save rooms ({roomRows.fresh.length})</button>
               {roomRows.replace.length > 0 && (
-                <button onClick={() => { void saveRooms(roomRows.replace, "Rooms replaced"); }} disabled={busy || !onSaveLandingInputs}
+                <button type="button" onClick={() => { void saveRooms(roomRows.replace, "Rooms replaced"); }} disabled={busy || !onSaveLandingInputs}
                   title="Replace the rooms already saved for these players with today's"
-                  className="px-3 py-1 rounded text-xs font-medium bg-slate-700 text-white hover:bg-slate-600 disabled:opacity-40">Replace saved ({roomRows.replace.length})</button>
+                  className={buttonClass("secondary", "sm")}>Replace saved ({roomRows.replace.length})</button>
               )}
-            </div>
-          </div>
-          {inSeason && (
-            <p className="text-xs text-amber-400 mb-1">
-              The {shown} season has started: today&apos;s depth charts show how the rookies have played. Replace a saved room only if you mean to.
-            </p>
+            </>
           )}
-          <ul className="space-y-0.5 text-xs">
+          note={inSeason ? (
+            <span className="text-gold">
+              The {shown} season has started: today&apos;s depth charts show how the rookies have played. Replace a saved room only if you mean to.
+            </span>
+          ) : undefined}
+        >
+          <ul className="border-t border-line text-[13px]">
             {[...roomRows.fresh, ...roomRows.replace].map(({ p, snap }) => (
-              <li key={p.id} className="flex flex-wrap gap-x-2">
-                <span className="text-slate-200">{p.name}</span>
-                <span className="text-slate-500">{p.position} · {snap.team}</span>
-                <span className="text-slate-300">{snapshotSummary(snap, p.position as RoomPos, p.draft_class_year)}</span>
-                {p.landing_inputs?.pff?.teamId === snap.teamId && <span className="text-slate-500">(saved {dateOf(p.landing_inputs.pff.asOf)})</span>}
+              <li key={p.id} className={`flex flex-wrap items-baseline gap-x-2 px-4 py-2 ${LIST_ROW}`}>
+                <span className="font-semibold text-ink">{p.name}</span>
+                <span className="text-ink-3">{p.position} · {snap.team}</span>
+                <span className="text-ink-2">{snapshotSummary(snap, p.position as RoomPos, p.draft_class_year)}</span>
+                {p.landing_inputs?.pff?.teamId === snap.teamId && <span className="text-ink-3">(saved {dateOf(p.landing_inputs.pff.asOf)})</span>}
               </li>
             ))}
           </ul>
           {roomRows.noTeam.length > 0 && (
-            <p className="text-xs text-slate-500 mt-1">No room (no NFL team set, or its depth chart wasn&apos;t read): {roomRows.noTeam.map((p) => p.name).join(", ")}</p>
+            <p className="border-t border-line px-4 py-3 text-[13px] text-ink-3">No room (no NFL team set, or its depth chart wasn&apos;t read): {roomRows.noTeam.map((p) => p.name).join(", ")}</p>
           )}
-        </section>
+        </SectionCard>
       )}
 
       {drafted.length > 0 && (
@@ -577,26 +603,25 @@ export default function PostDraftTab({
           onSave={onSaveLandingInputs ? (rows, what) => { void savePatches(rows, what); } : undefined} />
       )}
 
-      <section aria-labelledby="pd-drafted">
-        <h3 id="pd-drafted" className="font-semibold text-slate-200 mb-2">Drafted ({drafted.length})</h3>
+      <SectionCard id="pd-drafted" title={`Drafted (${drafted.length})`}>
         {drafted.length === 0 ? (
-          <p className="text-xs text-slate-500">Nobody in the {shown} class has a round set yet.</p>
+          <p className={`${CARD_PART} text-[13px] text-ink-3`}>Nobody in the {shown} class has a round set yet.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="text-slate-500">
-                <tr>
-                  <th scope="col" className="text-left px-2 py-1">Player</th>
-                  <th scope="col" className="text-left px-2 py-1">Pos</th>
-                  <th scope="col" className="text-left px-2 py-1">Drafted</th>
-                  <th scope="col" className="text-left px-2 py-1" title="The role bucket he'll play on his NFL team. Blank = his best role bucket (Should Play).">Will Play (Post)</th>
-                  <th scope="col" className="text-left px-2 py-1" title="His rank at that role among his class's players who play it (this counts), and across every 2027+ class (shown only). Weighted by the Role slider.">Role standing</th>
-                  <th scope="col" className="text-left px-2 py-1" title="Rookie competition: the players at his position (WRs and Move TEs count against each other) his team drafted ahead of him, and the cost. Landing slider.">Rookies ahead</th>
-                  <th scope="col" className="text-left px-2 py-1" title="Established veterans at his position he has to pass: regulars graded above their position's bottom quarter last season. Auto = the count from his saved room. Landing slider.">Vets ahead</th>
-                  <th scope="col" className="text-left px-2 py-1" title="Does the way open, stay the same, or close by his second season? Auto opens when a veteran ahead will be past his prime (or, ahead of a QB, is a bridge). Landing slider.">Path Y2</th>
-                  <th scope="col" className="text-left px-2 py-1" title="His starting QB's passing grade last season (not for a QB). Blank = the depth chart's first QB, from his saved room. Offense slider.">QB</th>
-                  <th scope="col" className="text-left px-2 py-1" title="Pass-heavy / balanced / run-heavy. Auto from last season's pass rate over expectation (±3%). Offense slider.">Offense</th>
-                  <th scope="col" className="text-right px-2 py-1">Dynasty+</th>
+          <div className={TABLE_BOX}>
+            <table className={TABLE}>
+              <thead>
+                <tr className={HEAD_ROW}>
+                  <th scope="col" className={TH}>Player</th>
+                  <th scope="col" className={TH}>Pos</th>
+                  <th scope="col" className={TH}>Drafted</th>
+                  <th scope="col" className={TH} title="The role bucket he'll play on his NFL team. Blank = his best role bucket (Should Play).">Will Play (Post)</th>
+                  <th scope="col" className={TH} title="His rank at that role among his class's players who play it (this counts), and across every 2027+ class (shown only). Weighted by the Role slider.">Role standing</th>
+                  <th scope="col" className={TH} title="Rookie competition: the players at his position (WRs and Move TEs count against each other) his team drafted ahead of him, and the cost. Landing slider.">Rookies ahead</th>
+                  <th scope="col" className={TH} title="Established veterans at his position he has to pass: regulars graded above their position's bottom quarter last season. Auto = the count from his saved room. Landing slider.">Vets ahead</th>
+                  <th scope="col" className={TH} title="Does the way open, stay the same, or close by his second season? Auto opens when a veteran ahead will be past his prime (or, ahead of a QB, is a bridge). Landing slider.">Path Y2</th>
+                  <th scope="col" className={TH} title="His starting QB's passing grade last season (not for a QB). Blank = the depth chart's first QB, from his saved room. Offense slider.">QB</th>
+                  <th scope="col" className={TH} title="Pass-heavy / balanced / run-heavy. Auto from last season's pass rate over expectation (±3%). Offense slider.">Offense</th>
+                  <th scope="col" className={`${TH} text-right`}>Dynasty+</th>
                 </tr>
               </thead>
               <tbody>
@@ -608,41 +633,41 @@ export default function PostDraftTab({
                   const fit = roleFits.get(p.id);
                   const t = team.get(p.id) ?? null;
                   return (
-                    <tr key={p.id} className="border-t border-slate-800">
-                      <td className="px-2 py-1 text-slate-200 whitespace-nowrap">{p.name}</td>
-                      <td className="px-2 py-1 text-slate-400">{p.position}</td>
-                      <td className="px-2 py-1 text-slate-300 whitespace-nowrap">
+                    <tr key={p.id} className={ROW}>
+                      <td className={`${TD} whitespace-nowrap font-semibold text-ink`}>{p.name}</td>
+                      <td className={`${TD} text-ink-3`}>{p.position}</td>
+                      <td className={`${TD} whitespace-nowrap`}>
                         {p.draft_round === UNDRAFTED_ROUND ? "Undrafted" : `${draftRoundLabel(p.draft_round!)}${p.draft_pick ? ` #${p.draft_pick}` : ""}`}
                         {p.draft_team ? ` · ${p.draft_team}` : ""}
                       </td>
-                      <td className="px-2 py-1">
+                      <td className={TD}>
                         <WillPlayPostSelect pos={p.position as RolePos} value={p.will_play_post ?? ""}
                           onChange={(v) => { void saveWillPlay(p, v); }} disabled={!onUpdateWillPlayPost}
                           ariaLabel={`Will Play (Post) for ${p.name}`}
-                          className="bg-slate-900 border border-slate-700 rounded text-slate-200 text-xs px-1 py-0.5 focus:outline-none focus:border-teal-500 disabled:opacity-50" />
+                          className={SELECT_CLS} />
                         {!p.will_play_post?.trim() && fit && (
-                          <span className="block text-[12px] text-slate-500">best: {roleInfo(fit.best).label}</span>
+                          <span className="mt-0.5 block text-[12px] text-ink-3">best: {roleInfo(fit.best).label}</span>
                         )}
                       </td>
-                      <td className="px-2 py-1 text-slate-300 whitespace-nowrap"
+                      <td className={`${TD} whitespace-nowrap`}
                         title={st ? `${roleStandingText(st, p.draft_class_year)}\n${standingPoolText(st, p.draft_class_year, p.id)}` : "No role fit yet (not enough tape)"}>
                         {st ? (
                           <>
                             {roleInfo(st.role).label} {st.pct}% · {poolRankText(st.inClass)}
-                            <span className="text-slate-500"> ({poolRankText(st.allClasses)} all)</span>
-                            <span className={`ml-1 font-semibold ${st.value > 0 ? "text-emerald-400" : st.value < 0 ? "text-red-400" : "text-slate-500"}`}>
+                            <span className="text-ink-3"> ({poolRankText(st.allClasses)} all)</span>
+                            <span className={`ml-1 font-semibold ${st.value > 0 ? "text-good" : st.value < 0 ? "text-bad" : "text-ink-3"}`}>
                               {sgn2(weights.role * st.value)}
                             </span>
                           </>
                         ) : "—"}
                       </td>
-                      <td className="px-2 py-1 text-slate-400 whitespace-nowrap" title={comp}>
+                      <td className={`${TD} whitespace-nowrap`} title={comp}>
                         {competition ? `${competition.competitors.length} · ${sgn2(weights.landing * competition.value)}` : "—"}
                       </td>
                       {t ? (
                         <TeamCells p={p} t={t} weights={weights} disabled={!onSaveLandingInputs} onSave={(patch) => { void saveEntry(p, patch); }} />
-                      ) : <td colSpan={4} className="px-2 py-1 text-slate-600">—</td>}
-                      <td className={`px-2 py-1 text-right font-semibold ${d?.plus == null ? "text-slate-600" : d.plus >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                      ) : <td colSpan={4} className={`${TD} text-ink-3`}>—</td>}
+                      <td className={`${TD} text-right font-display text-[18px] font-semibold tabular-nums ${d?.plus == null ? "text-ink-3" : d.plus >= 0 ? "text-good" : "text-bad"}`}>
                         {d?.plus == null ? "—" : `${d.plus >= 0 ? "+" : ""}${d.plus.toFixed(2)}`}
                       </td>
                     </tr>
@@ -652,7 +677,7 @@ export default function PostDraftTab({
             </table>
           </div>
         )}
-      </section>
+      </SectionCard>
     </div>
   );
 }
@@ -677,11 +702,11 @@ function TeamCells({ p, t, weights, disabled, onSave }: {
   const roomTitle = snap
     ? `${snap.team}, depth chart ${dateOf(snap.asOf)}, ${snap.season} grades:\n${snap.room.map(snapPlayerText).join("\n") || "no veterans at his position"}${snap.bar ? `\nEstablished = 40%+ of snaps and ${snap.bar.regular.toFixed(1)}+ (or 15%+ and ${snap.bar.star.toFixed(1)}+).` : ""}${ONE_STARTER[pos] ? "\nThe first on the depth chart counts at 40%+ of snaps whatever his grade (one starting spot)." : ""}`
     : t.stale ? "The saved room is for another team: load the rooms and save his again." : "No room saved yet: load the NFL rooms and save them.";
-  const tone = (v: number) => (v > 0 ? "text-emerald-400" : v < 0 ? "text-red-400" : "text-slate-500");
+  const tone = (v: number) => (v > 0 ? "text-good" : v < 0 ? "text-bad" : "text-ink-3");
   const val = (v: number) => <span className={`ml-1 ${tone(v)}`}>{sgn2(v)}</span>;
   return (
     <>
-      <td className="px-2 py-1 whitespace-nowrap" title={`${vetsAheadLine(t, weights.landing)}\n${roomTitle}`}>
+      <td className={`${TD} whitespace-nowrap`} title={`${vetsAheadLine(t, weights.landing)}\n${roomTitle}`}>
         <select className={SELECT_CLS} value={saved?.vetsAhead ?? ""} disabled={disabled} aria-label={`Vets ahead for ${p.name}`}
           onChange={(e) => onSave({ vetsAhead: e.target.value === "" ? null : Number(e.target.value) })}>
           <option value="">{autoVets}</option>
@@ -689,7 +714,7 @@ function TeamCells({ p, t, weights, disabled, onSave }: {
         </select>
         {val(weights.landing * t.values.pecking)}
       </td>
-      <td className="px-2 py-1 whitespace-nowrap" title={pathLine(t, weights.landing)}>
+      <td className={`${TD} whitespace-nowrap`} title={pathLine(t, weights.landing)}>
         <select className={SELECT_CLS} value={saved?.path ?? ""} disabled={disabled} aria-label={`Path by year 2 for ${p.name}`}
           onChange={(e) => onSave({ path: e.target.value === "" ? null : (e.target.value as LandingSaved["path"]) })}>
           <option value="">{autoPath}</option>
@@ -697,8 +722,8 @@ function TeamCells({ p, t, weights, disabled, onSave }: {
         </select>
         {val(weights.landing * t.values.path)}
       </td>
-      <td className="px-2 py-1 whitespace-nowrap" title={qbLine(t, weights.offense) ?? "Not for a QB: vets ahead and the path say whether he plays."}>
-        {pos === "QB" ? <span className="text-slate-600">n/a</span> : (
+      <td className={`${TD} whitespace-nowrap`} title={qbLine(t, weights.offense) ?? "Not for a QB: vets ahead and the path say whether he plays."}>
+        {pos === "QB" ? <span className="text-ink-3">n/a</span> : (
           <>
             <QbGradeInput value={saved?.qbGrade ?? null} suggested={pffQb} disabled={disabled} label={`QB grade for ${p.name}`}
               onSave={(v) => onSave({ qbGrade: v })} />
@@ -706,7 +731,7 @@ function TeamCells({ p, t, weights, disabled, onSave }: {
           </>
         )}
       </td>
-      <td className="px-2 py-1 whitespace-nowrap" title={offenseLine(t, weights.offense)}>
+      <td className={`${TD} whitespace-nowrap`} title={offenseLine(t, weights.offense)}>
         <select className={SELECT_CLS} value={saved?.offense ?? ""} disabled={disabled} aria-label={`Offense for ${p.name}`}
           onChange={(e) => onSave({ offense: e.target.value === "" ? null : (e.target.value as LandingSaved["offense"]) })}>
           <option value="">{autoLean}</option>

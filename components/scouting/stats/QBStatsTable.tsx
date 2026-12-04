@@ -1,5 +1,5 @@
 "use client";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import StatsTableShell, { StatRow, ColDef, MinFilterDef } from "./StatsTableShell";
 
 /** The column groups the table's Core view shows (site revamp R16); Expanded shows every column. */
@@ -27,6 +27,8 @@ interface Props {
   pffTotals?: Map<string, PffTotals>;
   /** Per-prospect game-context fields (contextCols.ts). */
   contextExtras?: Map<string, Record<string, number | null>>;
+  /** The start of the table's toolbar (Analysis hands down the class picker). */
+  toolbarStart?: ReactNode;
 }
 
 const DEPTH_ZONES: QBDepthZone[] = [
@@ -368,7 +370,7 @@ export function buildQBStatRows(prospects: Prospect[], games: ScoutingGame[], qb
 // "Min …" boxes beside the search bar — hide prospects below a sample size.
 const QB_MIN_FILTERS: MinFilterDef[] = [{ key: "throws", label: "Throws" }];
 
-export default function QBStatsTable({ prospects, games, qbPlays, loading, draftYearFilter, onSelectProspect, pffTotals, contextExtras }: Props) {
+export default function QBStatsTable({ prospects, games, qbPlays, loading, draftYearFilter, onSelectProspect, pffTotals, contextExtras, toolbarStart }: Props) {
   const prospectMap = useMemo(() => new Map(prospects.map((p) => [p.id, p])), [prospects]);
   const tags = useMemo(() => tagValuesFor({ games, qbPlays }), [games, qbPlays]);
   const rows = useMemo(() => buildQBStatRows(prospects, games, qbPlays, pffTotals, tags, contextExtras), [prospects, games, qbPlays, pffTotals, tags, contextExtras]);
@@ -384,6 +386,7 @@ export default function QBStatsTable({ prospects, games, qbPlays, loading, draft
       defaultSortDir="desc"
       loading={loading}
       draftYearFilter={draftYearFilter}
+      toolbarStart={toolbarStart}
       onNameClick={onSelectProspect ? (id) => { const p = prospectMap.get(id); if (p) onSelectProspect(p); } : undefined}
     />
   );

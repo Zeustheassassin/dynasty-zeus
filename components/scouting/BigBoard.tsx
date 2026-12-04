@@ -1638,21 +1638,44 @@ export default function BigBoard({
   const panelText = "mt-1 text-[13px] leading-relaxed text-ink-3";
   const toolbarButton = (open: boolean) => `${buttonClass("secondary")} ${open ? "bg-selected" : ""}`;
 
+  // Board or Post-draft: the first thing in the toolbar of whichever is open (follow-up F4: Post-draft draws its
+  // own card with this switch at its start, where it used to sit under an empty Big Board card).
+  const boardSwitch = (
+    <Segmented
+      label="Board or post-draft"
+      value={boardTab === "post" ? "post" : "board"}
+      onChange={(v) => selectTab(v === "post" ? "post" : lastPositionTab)}
+      options={[{ id: "board", label: "Board" }, { id: "post", label: "Post-draft" }]}
+    />
+  );
+
   return (
     <div>
-      {/* One card: the toolbar, what Tools / Key / Columns open, then the board (the mock-up the user approved
-          2026-12-03). The two legends, the help lines and the weight sliders that used to sit above the table are
-          behind Key and Tools. */}
+      {/* Post-draft loads a class's NFL draft results, sets each drafted player's Will Play (Post), and shows
+          Dynasty+ rookie competition and role standing. */}
+      {boardTab === "post" ? (
+        <PostDraftTab
+          toolbarStart={boardSwitch}
+          prospects={prospects}
+          draftPicks={draftPicks ?? []}
+          dynasty={dynasty}
+          weights={weights}
+          roleFits={roleFits}
+          standings={standings}
+          onReloadDraftPicks={onReloadDraftPicks}
+          onApplyDraftResults={onApplyDraftResults}
+          onUpdateWillPlayPost={onUpdateWillPlayPost}
+          onSaveLandingInputs={onSaveLandingInputs}
+          samples={samples}
+          samplesReady={scoresReady}
+        />
+      ) : (
+      /* One card: the toolbar, what Tools / Key / Columns open, then the board (the mock-up the user approved
+         2026-12-03). The two legends, the help lines and the weight sliders that used to sit above the table are
+         behind Key and Tools. */
       <section aria-label="Big Board" className="rounded-[14px] border border-line bg-card">
         <div className="flex flex-wrap items-center gap-2.5 px-4 py-3.5">
-          <Segmented
-            label="Board or post-draft"
-            value={boardTab === "post" ? "post" : "board"}
-            onChange={(v) => selectTab(v === "post" ? "post" : lastPositionTab)}
-            options={[{ id: "board", label: "Board" }, { id: "post", label: "Post-draft" }]}
-          />
-          {boardTab !== "post" && (
-            <>
+          {boardSwitch}
               <Segmented
                 label="Position"
                 value={boardTab}
@@ -1680,12 +1703,8 @@ export default function BigBoard({
               <button type="button" aria-expanded={columnsOpen} onClick={() => setColumnsOpen((o) => !o)} className={toolbarButton(columnsOpen)}>Columns</button>
               <button type="button" aria-expanded={toolsOpen} onClick={() => setToolsOpen((o) => !o)} className={toolbarButton(toolsOpen)}>Tools</button>
               <button type="button" aria-expanded={keyOpen} onClick={() => setKeyOpen((o) => !o)} className={toolbarButton(keyOpen)}>Key</button>
-            </>
-          )}
         </div>
 
-        {boardTab !== "post" && (
-          <>
             {columnsOpen && (
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line px-4 py-3 text-[13px] text-ink-2">
                 <span className="text-[12px] font-semibold uppercase tracking-[.08em] text-ink-3">Show</span>
@@ -1896,31 +1915,9 @@ export default function BigBoard({
             ) : (
               renderStandardTable()
             )}
-          </>
-        )}
       </section>
-      {rulesPos && <ScoreRulesDialog pos={rulesPos} weights={weights} onClose={() => setRulesPos(null)} />}
-
-      {/* Post-draft loads a class's NFL draft results, sets each drafted player's Will Play (Post), and shows
-          Dynasty+ rookie competition and role standing. */}
-      {boardTab === "post" && (
-        <div className="mt-4">
-          <PostDraftTab
-            prospects={prospects}
-            draftPicks={draftPicks ?? []}
-            dynasty={dynasty}
-            weights={weights}
-            roleFits={roleFits}
-            standings={standings}
-            onReloadDraftPicks={onReloadDraftPicks}
-            onApplyDraftResults={onApplyDraftResults}
-            onUpdateWillPlayPost={onUpdateWillPlayPost}
-            onSaveLandingInputs={onSaveLandingInputs}
-            samples={samples}
-            samplesReady={scoresReady}
-          />
-        </div>
       )}
+      {rulesPos && <ScoreRulesDialog pos={rulesPos} weights={weights} onClose={() => setRulesPos(null)} />}
     </div>
   );
 }

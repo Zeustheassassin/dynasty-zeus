@@ -1,5 +1,5 @@
 "use client";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import StatsTableShell, { StatRow, ColDef, MinFilterDef } from "./StatsTableShell";
 
 /** The column groups the table's Core view shows (site revamp R16); Expanded shows every column. */
@@ -24,6 +24,8 @@ interface Props {
   contextExtras?: Map<string, Record<string, number | null>>;
   /** Tagged WR routes per game (migration 064), for the tag-only stats. */
   routeTagCells?: readonly ProspectGameRouteTagCellsRow[];
+  /** The start of the table's toolbar (Analysis hands down the class picker). */
+  toolbarStart?: ReactNode;
 }
 
 const ROUTE_LABELS: Record<string, string> = {
@@ -242,7 +244,7 @@ export function buildWRStatRows(prospectsWithStats: ProspectWithStats[], pff?: M
 // "Min …" boxes beside the search bar — hide prospects below a sample size.
 const WR_MIN_FILTERS: MinFilterDef[] = [{ key: "routes", label: "Routes" }];
 
-export default function WRStatsTable({ prospectsWithStats, loading, draftYearFilter, onSelectProspect, pffTotals, routeTagCells, contextExtras }: Props) {
+export default function WRStatsTable({ prospectsWithStats, loading, draftYearFilter, onSelectProspect, pffTotals, routeTagCells, contextExtras, toolbarStart }: Props) {
   const prospectMap = useMemo(() => new Map(prospectsWithStats.map((p) => [p.id, p])), [prospectsWithStats]);
   const tags = useMemo(() => tagValuesFor({ games: [], wrTagRows: routeTagCells ?? [] }), [routeTagCells]);
   const rows = useMemo(() => buildWRStatRows(prospectsWithStats, pffTotals, tags, contextExtras), [prospectsWithStats, pffTotals, tags, contextExtras]);
@@ -258,6 +260,7 @@ export default function WRStatsTable({ prospectsWithStats, loading, draftYearFil
       defaultSortDir="desc"
       loading={loading}
       draftYearFilter={draftYearFilter}
+      toolbarStart={toolbarStart}
       onNameClick={onSelectProspect ? (id) => { const p = prospectMap.get(id); if (p) onSelectProspect(p); } : undefined}
     />
   );

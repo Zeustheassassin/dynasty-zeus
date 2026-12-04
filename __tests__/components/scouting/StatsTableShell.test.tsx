@@ -150,3 +150,23 @@ describe("QB Throws column", () => {
     expect(row.throws).toBe(4);
   });
 });
+
+// Follow-up F4 (2026-12-04): the table is one card; Analysis hands the class picker in as the start of its toolbar.
+describe("StatsTableShell toolbar", () => {
+  it("draws what it is handed first in the card's toolbar, and marks the sorted column", () => {
+    render(<StatsTableShell tableId="toolbar" cols={COLS} rows={ROWS} defaultSortKey="routes" toolbarStart={<button type="button">Class 2027</button>} />);
+    const card = screen.getByRole("region", { name: "Stats table" });
+    expect(within(card).getAllByRole("button")[0].textContent).toBe("Class 2027");
+    expect(within(card).getByRole("columnheader", { name: "Routes↓" }).getAttribute("aria-sort")).toBe("descending");
+    expect(within(card).getByRole("columnheader", { name: "Blocks" }).getAttribute("aria-sort")).toBeNull();
+  });
+
+  it("says why the table is empty: nothing charted, or nothing matching", () => {
+    const { unmount } = render(<StatsTableShell tableId="empty-a" cols={COLS} rows={[]} />);
+    expect(screen.getByText("No charted stats yet.")).toBeTruthy();
+    unmount();
+    render(<StatsTableShell tableId="empty-b" cols={COLS} rows={ROWS} />);
+    fireEvent.change(screen.getByLabelText("Search players"), { target: { value: "zzz" } });
+    expect(screen.getByText("No players match.")).toBeTruthy();
+  });
+});

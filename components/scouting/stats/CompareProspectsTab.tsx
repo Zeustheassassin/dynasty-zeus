@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import Tabs from "../../ui/Tabs";
+import { buttonClass } from "../../ui/Button";
+import { CARD, FIELD, LABEL } from "../shared/look";
 import type { Prospect, ProspectWithStats, ScoutingGame, RBPlay, QBPlay, TEPlay } from "../../../lib/types";
 import { fmtVal, type ColDef, type StatRow } from "./StatsTableShell";
 import { RB_STAT_COLS, buildRBStatRows } from "./RBStatsTable";
@@ -64,38 +66,39 @@ function ProspectPicker({
 
   if (prospect) {
     return (
-      <div className="bg-slate-900 rounded-xl border border-slate-800 p-3 flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-3 px-4 py-3.5">
         <div className="min-w-0">
-          <p className="text-[12px] text-slate-500 uppercase tracking-wider">{label}</p>
-          <p className="text-sm font-semibold text-white truncate">{prospect.name}</p>
-          <p className="text-[12px] text-slate-500">{prospect.school} · {prospect.draft_class_year}</p>
+          <p className={LABEL}>{label}</p>
+          <p className="mt-0.5 truncate text-[16px] font-semibold text-ink">{prospect.name}</p>
+          <p className="truncate text-[12px] text-ink-3">{prospect.school || "No school"} · {prospect.draft_class_year}</p>
         </div>
-        <button onClick={() => onSelect(null)} className="text-xs text-slate-500 hover:text-white shrink-0">Change</button>
+        <button type="button" onClick={() => onSelect(null)} className={`shrink-0 ${buttonClass("secondary", "sm")}`}>Change</button>
       </div>
     );
   }
 
   return (
-    <div className="bg-slate-900 rounded-xl border border-slate-800 p-3">
-      <p className="text-[12px] text-slate-500 uppercase tracking-wider mb-1.5">{label}</p>
+    <div className="px-4 py-3.5">
+      <p className={LABEL}>{label}</p>
       <input
         type="text"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search prospect..."
-        className="w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+        placeholder="Search prospect"
+        className={`mt-1.5 w-full ${FIELD}`}
         aria-label={`Search for ${label.toLowerCase()}`}
       />
       {results.length > 0 && (
-        <ul className="mt-1.5 divide-y divide-slate-800 border border-slate-800 rounded overflow-hidden max-h-56 overflow-y-auto">
+        <ul className="mt-2 max-h-64 overflow-y-auto rounded-[9px] border border-line">
           {results.map((p) => (
-            <li key={p.id}>
+            <li key={p.id} className="border-b border-line last:border-b-0">
               <button
+                type="button"
                 onClick={() => { onSelect(p); setQuery(""); }}
-                className="w-full text-left px-2 py-1.5 text-xs text-slate-200 hover:bg-slate-800 flex items-center justify-between gap-2"
+                className="flex min-h-11 w-full items-center justify-between gap-2 px-3 text-left text-[13px] text-ink hover:bg-raised sm:min-h-9"
               >
-                <span className="truncate">{p.name}</span>
-                <span className="text-slate-500 shrink-0">{p.school} · {p.draft_class_year}</span>
+                <span className="truncate font-medium">{p.name}</span>
+                <span className="shrink-0 text-[12px] text-ink-3">{p.school} · {p.draft_class_year}</span>
               </button>
             </li>
           ))}
@@ -158,75 +161,80 @@ export default function CompareProspectsTab({
   }, [cols]);
 
   return (
-    <div className="max-w-3xl mx-auto space-y-4">
-      <Tabs small label="Compare positions" active={position} onSelect={handlePositionChange}
+    <div className="mx-auto max-w-4xl">
+      <Tabs small label="Compare positions" className="mb-4" active={position} onSelect={handlePositionChange}
         tabs={POSITIONS.map((pos) => ({ id: pos, label: POSITION_LABELS[pos], short: pos }))} />
 
-      <div className="grid grid-cols-2 gap-3">
-        <ProspectPicker label="Prospect A" prospect={prospectA} onSelect={setProspectA} options={positionProspects} excludeId={prospectB?.id} />
-        <ProspectPicker label="Prospect B" prospect={prospectB} onSelect={setProspectB} options={positionProspects} excludeId={prospectA?.id} />
-      </div>
-
-      {loading && <p className="text-center text-xs text-slate-600 py-8">Loading stats...</p>}
-
-      {!loading && rowA && rowB && (
-        <div className="bg-slate-900 rounded-xl border border-slate-800 overflow-hidden">
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center border-b border-slate-800 bg-slate-950/60 p-3">
-            <span className="text-left text-sm font-bold text-white truncate">{prospectA!.name}</span>
-            <span className="text-xs text-slate-600 px-3">vs</span>
-            <span className="text-right text-sm font-bold text-white truncate">{prospectB!.name}</span>
-          </div>
-          <div className="max-h-[60vh] overflow-y-auto divide-y divide-slate-800/60">
-            {groups.map(([group, groupCols]) => (
-              <div key={group}>
-                <div className="px-3 py-1 bg-slate-900/60 text-[12px] font-semibold uppercase tracking-wide text-slate-500">
-                  {group}
-                </div>
-                {groupCols.map((c) => {
-                  const va = rowA[c.key];
-                  const vb = rowB[c.key];
-                  // Counts sit on the inner edge of each side, next to the label.
-                  const ca = countsText(rowA, c);
-                  const cb = countsText(rowB, c);
-                  const numA = typeof va === "number" && !isNaN(va) ? va : null;
-                  const numB = typeof vb === "number" && !isNaN(vb) ? vb : null;
-                  let betterSide: "a" | "b" | null = null;
-                  if (c.colorDir && numA != null && numB != null && numA !== numB) {
-                    betterSide = (numA > numB) === (c.colorDir === 1) ? "a" : "b";
-                  }
-                  return (
-                    <div key={c.key} className="grid grid-cols-[1fr_auto_1fr] items-center px-3 py-1.5 text-sm">
-                      <div
-                        className={`text-left ${betterSide === "a" ? "font-bold text-emerald-400" : "text-slate-300"}`}
-                        title={c.titleKey && typeof rowA[c.titleKey] === "string" ? (rowA[c.titleKey] as string) : undefined}
-                      >
-                        {fmtVal(va, c.fmt)}
-                        {ca && <span className="ml-1.5 text-[12px] font-normal tabular-nums text-slate-500">{ca}</span>}
-                      </div>
-                      <div className="text-[12px] text-slate-600 px-3 text-center whitespace-nowrap" title={c.tooltip ?? c.label}>
-                        {c.label}
-                      </div>
-                      <div
-                        className={`text-right ${betterSide === "b" ? "font-bold text-emerald-400" : "text-slate-300"}`}
-                        title={c.titleKey && typeof rowB[c.titleKey] === "string" ? (rowB[c.titleKey] as string) : undefined}
-                      >
-                        {cb && <span className="mr-1.5 text-[12px] font-normal tabular-nums text-slate-500">{cb}</span>}
-                        {fmtVal(vb, c.fmt)}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
+      {/* One card: the two prospects side by side, then their numbers group by group. */}
+      <section aria-label={`Compare ${POSITION_LABELS[position]}s`} className={CARD}>
+        <div className="grid grid-cols-1 sm:grid-cols-2">
+          <ProspectPicker label="Prospect A" prospect={prospectA} onSelect={setProspectA} options={positionProspects} excludeId={prospectB?.id} />
+          <div className="border-t border-line sm:border-l sm:border-t-0">
+            <ProspectPicker label="Prospect B" prospect={prospectB} onSelect={setProspectB} options={positionProspects} excludeId={prospectA?.id} />
           </div>
         </div>
-      )}
 
-      {!loading && (!rowA || !rowB) && (
-        <p className="text-center text-xs text-slate-600 py-8">
-          Select two {position} prospects above to compare their charted stats.
-        </p>
-      )}
+        {loading && <p className="border-t border-line px-4 py-12 text-center text-[14px] text-ink-3">Loading stats…</p>}
+
+        {!loading && rowA && rowB && (
+          <div className="border-t border-line">
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center border-b border-line bg-raised px-4 py-2.5">
+              <span className="truncate text-left text-[14px] font-semibold text-ink">{prospectA!.name}</span>
+              <span className="px-3 text-[12px] uppercase tracking-[.08em] text-ink-3">vs</span>
+              <span className="truncate text-right text-[14px] font-semibold text-ink">{prospectB!.name}</span>
+            </div>
+            <div className="max-h-[65vh] overflow-y-auto">
+              {groups.map(([group, groupCols]) => (
+                <div key={group}>
+                  <div className={`border-b border-line px-4 pb-1.5 pt-3 ${LABEL}`}>
+                    {group}
+                  </div>
+                  {groupCols.map((c) => {
+                    const va = rowA[c.key];
+                    const vb = rowB[c.key];
+                    // Counts sit on the inner edge of each side, next to the label.
+                    const ca = countsText(rowA, c);
+                    const cb = countsText(rowB, c);
+                    const numA = typeof va === "number" && !isNaN(va) ? va : null;
+                    const numB = typeof vb === "number" && !isNaN(vb) ? vb : null;
+                    let betterSide: "a" | "b" | null = null;
+                    if (c.colorDir && numA != null && numB != null && numA !== numB) {
+                      betterSide = (numA > numB) === (c.colorDir === 1) ? "a" : "b";
+                    }
+                    return (
+                      <div key={c.key} className="grid grid-cols-[1fr_auto_1fr] items-center border-b border-line px-4 py-2 text-[14px] tabular-nums hover:bg-raised">
+                        <div
+                          className={`text-left ${betterSide === "a" ? "font-semibold text-good" : "text-ink-2"}`}
+                          title={c.titleKey && typeof rowA[c.titleKey] === "string" ? (rowA[c.titleKey] as string) : undefined}
+                        >
+                          {fmtVal(va, c.fmt)}
+                          {ca && <span className="ml-1.5 text-[12px] font-normal tabular-nums text-ink-3">{ca}</span>}
+                        </div>
+                        <div className="whitespace-nowrap px-3 text-center text-[12px] text-ink-3" title={c.tooltip ?? c.label}>
+                          {c.label}
+                        </div>
+                        <div
+                          className={`text-right ${betterSide === "b" ? "font-semibold text-good" : "text-ink-2"}`}
+                          title={c.titleKey && typeof rowB[c.titleKey] === "string" ? (rowB[c.titleKey] as string) : undefined}
+                        >
+                          {cb && <span className="mr-1.5 text-[12px] font-normal tabular-nums text-ink-3">{cb}</span>}
+                          {fmtVal(vb, c.fmt)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {!loading && (!rowA || !rowB) && (
+          <p className="border-t border-line px-4 py-12 text-center text-[14px] text-ink-3">
+            Select two {position} prospects above to compare their charted stats.
+          </p>
+        )}
+      </section>
     </div>
   );
 }

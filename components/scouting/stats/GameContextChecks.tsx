@@ -22,6 +22,8 @@ import { MIN_SEASON_GAMES } from "../../../lib/pff/teamUnits";
 import { CONTEXT_TEST_MIN_PROSPECTS, PERMUTATION_P, PERMUTATIONS } from "../../../lib/scouting/contextEffects";
 import { FLAG_TEST_MIN_PROSPECTS } from "../../../lib/scouting/gameFlags";
 import type { CompositePos } from "../../../lib/scouting/aeComposite";
+import { buttonClass } from "../../ui/Button";
+import { HEAD_ROW, ROW, SectionCard, TABLE, TABLE_BOX, TD, TH } from "../shared/look";
 
 interface Props {
   prospects: Prospect[];
@@ -33,19 +35,17 @@ interface Props {
   gradingData: GradingData;
 }
 
-const th = "px-2 py-1 text-left font-medium text-slate-500 whitespace-nowrap";
-const td = "px-2 py-1 whitespace-nowrap text-slate-300";
+const th = TH;
+const td = `${TD} whitespace-nowrap`;
 const pct = (x: number | null) => (x == null ? "—" : `${x >= 0 ? "+" : ""}${(x * 100).toFixed(2)}%`);
 const pv = (p: number | null | undefined) => (p == null ? "" : ` · p ${p.toFixed(3)}`);
 const POS: CompositePos[] = ["QB", "RB", "WR", "TE"];
 
 function Section({ title, note, children }: { title: string; note: ReactNode; children: ReactNode }) {
   return (
-    <section className="mb-6">
-      <h3 className="text-sm font-semibold text-slate-200 mb-1">{title}</h3>
-      <div className="text-xs text-slate-500 mb-2 max-w-3xl">{note}</div>
-      <div className="overflow-x-auto rounded border border-slate-800">{children}</div>
-    </section>
+    <SectionCard title={title} note={note} label={title}>
+      <div className={TABLE_BOX}>{children}</div>
+    </SectionCard>
   );
 }
 
@@ -64,8 +64,8 @@ const effects = (c: ContextCheck) => effectText(c.applied);
 /** Green when it beats its base held out (and, once run, the chance check). */
 function unitTone(u: UnitCheck, p: number | null | undefined): string {
   if (!u.beatsBase || (u.improvement ?? 0) <= 0) return "";
-  if (p == null) return "text-emerald-300/70";
-  return p <= PERMUTATION_P ? "text-emerald-300 font-semibold" : "";
+  if (p == null) return "text-good/70";
+  return p <= PERMUTATION_P ? "font-semibold text-good" : "";
 }
 
 export default function GameContextChecks(props: Props) {
@@ -106,7 +106,7 @@ export default function GameContextChecks(props: Props) {
 
   const cov = report.coverage;
   return (
-    <div>
+    <div className="space-y-4">
       <Section
         title="Game context"
         note={
@@ -123,24 +123,25 @@ export default function GameContextChecks(props: Props) {
           </>
         }
       >
-        <div className="flex flex-wrap items-center gap-2 px-2 py-1.5 border-b border-slate-800">
+        <div className="flex flex-wrap items-center gap-2.5 border-b border-line px-4 py-3 text-[13px]">
           <button
+            type="button"
             onClick={() => void runChance()}
             disabled={running != null}
-            className="rounded border border-slate-700 px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40"
+            className={buttonClass("secondary", "sm")}
           >
             {running ? "Running…" : "Run the chance checks"}
           </button>
           {running && (
             <>
-              <span className="text-slate-400" aria-live="polite">Testing {running}…</span>
-              <button onClick={() => { cancel.current = true; }} className="rounded border border-slate-700 px-2 py-0.5 text-[12px] text-slate-300">Stop</button>
+              <span className="text-ink-2" aria-live="polite">Testing {running}…</span>
+              <button type="button" onClick={() => { cancel.current = true; }} className={buttonClass("ghost", "sm")}>Stop</button>
             </>
           )}
-          <span className="text-slate-600">Takes a few seconds.</span>
+          <span className="text-ink-3">Takes a few seconds.</span>
         </div>
-        <table className="min-w-full text-xs">
-          <thead><tr>
+        <table className={TABLE}>
+          <thead><tr className={HEAD_ROW}>
             <th className={th}>Pos</th><th className={th}>Metric</th><th className={`${th} text-right`}>Prospects</th>
             <th className={`${th} text-right`}>Tiers</th><th className={`${th} text-right`}>Opp. D SP+</th>
             <th className={`${th} text-right`}>+ Weather</th><th className={`${th} text-right`}>+ Cast (shown only)</th>
@@ -150,18 +151,18 @@ export default function GameContextChecks(props: Props) {
             {POS.flatMap((pos) => report.metrics.filter((c) => c.pos === pos)).map((c) => {
               const p = pvals.get(c.key);
               return (
-                <tr key={c.key} className="border-t border-slate-800/60">
+                <tr key={c.key} className={ROW}>
                   <td className={td}>{c.pos}</td>
                   <td className={td}>{c.label}</td>
                   <td className={`${td} text-right`}>{c.testable ? c.prospects : `${c.prospects}/${CONTEXT_TEST_MIN_PROSPECTS}`}</td>
                   <td className={`${td} text-right`}>{pct(c.tier)}</td>
-                  <td className={`${td} text-right ${c.spBeatsTier && (c.sp ?? 0) > 0 ? "text-emerald-300" : ""}`} title={c.spBeatsTier ? "Beats the tiers held out" : "Doesn't beat the tiers held out"}>
+                  <td className={`${td} text-right ${c.spBeatsTier && (c.sp ?? 0) > 0 ? "text-good" : ""}`} title={c.spBeatsTier ? "Beats the tiers held out" : "Doesn't beat the tiers held out"}>
                     {pct(c.sp)}{pv(p?.sp)}
                   </td>
                   <td className={`${td} text-right`}>{pct(c.weather)}{pv(p?.weather)}</td>
-                  <td className={`${td} text-right text-slate-400`} title={c.castLabel}>{pct(c.cast)}{pv(p?.cast)}</td>
-                  <td className={`${td} ${c.opponent === "sp" || c.weatherOn ? "text-emerald-400" : "text-slate-500"}`}>{inUse(c)}</td>
-                  <td className={`${td} text-slate-400`}>{effects(c)}</td>
+                  <td className={`${td} text-right text-ink-3`} title={c.castLabel}>{pct(c.cast)}{pv(p?.cast)}</td>
+                  <td className={`${td} ${c.opponent === "sp" || c.weatherOn ? "text-good" : "text-ink-3"}`}>{inUse(c)}</td>
+                  <td className={`${td} text-ink-2`}>{effects(c)}</td>
                 </tr>
               );
             })}
@@ -184,8 +185,8 @@ export default function GameContextChecks(props: Props) {
           </p>
         }
       >
-        <table className="min-w-full text-xs">
-          <thead><tr>
+        <table className={TABLE}>
+          <thead><tr className={HEAD_ROW}>
             <th className={th}>Pos</th><th className={th}>Metric</th><th className={th}>Input</th><th className={th}>On top of</th>
             <th className={`${th} text-right`}>Prospects / games</th><th className={`${th} text-right`}>Held out</th>
             <th className={`${th} text-right`}>Instead of SP+</th><th className={th}>Effect (fit on all)</th>
@@ -194,19 +195,19 @@ export default function GameContextChecks(props: Props) {
             {report.units.map((u) => {
               const p = unitP.get(u.id);
               return (
-                <tr key={u.id} className="border-t border-slate-800/60">
+                <tr key={u.id} className={ROW}>
                   <td className={td}>{u.pos}</td>
                   <td className={td}>{u.label}</td>
                   <td className={td}>{u.inputLabel}</td>
-                  <td className={`${td} text-slate-500`}>{u.base}</td>
+                  <td className={`${td} text-ink-3`}>{u.base}</td>
                   <td className={`${td} text-right`}>{u.testable ? `${u.prospects} / ${u.games}` : `${u.prospects}/${CONTEXT_TEST_MIN_PROSPECTS}`}</td>
                   <td className={`${td} text-right ${unitTone(u, p)}`} title={u.beatsBase ? "Lower held-out error overall and in most folds" : "Doesn't beat the base held out"}>
                     {pct(u.improvement)}{pv(p)}
                   </td>
-                  <td className={`${td} text-right ${u.replace?.beatsSp ? "text-emerald-300" : "text-slate-400"}`} title={u.replace ? (u.replace.beatsSp ? "Beats SP+ held out" : "Doesn't beat SP+ held out") : "Not judged against SP+"}>
+                  <td className={`${td} text-right ${u.replace?.beatsSp ? "text-good" : "text-ink-2"}`} title={u.replace ? (u.replace.beatsSp ? "Beats SP+ held out" : "Doesn't beat SP+ held out") : "Not judged against SP+"}>
                     {u.replace ? `${pct(u.replace.improvement)} vs ${pct(u.replace.sp)}` : "—"}
                   </td>
-                  <td className={`${td} text-slate-400`}>{effectText(u.effects)}</td>
+                  <td className={`${td} text-ink-2`}>{effectText(u.effects)}</td>
                 </tr>
               );
             })}
@@ -218,13 +219,13 @@ export default function GameContextChecks(props: Props) {
         title="Left early and played hurt"
         note={`Should a game he left early, or played hurt, count less? Tested per headline AE once ${FLAG_TEST_MIN_PROSPECTS} prospects have a flagged game and 2+ others: the weight (0 = leave out, 1 = in full) that best predicts his other games. In use now: left early ×${report.leftEarlyWeight}, played hurt ×${report.playedHurtWeight}.`}
       >
-        <table className="min-w-full text-xs">
-          <thead><tr>
+        <table className={TABLE}>
+          <thead><tr className={HEAD_ROW}>
             <th className={th}>Metric</th><th className={`${th} text-right`}>Left early: games / prospects</th><th className={`${th} text-right`}>Best weight</th>
             <th className={`${th} text-right`}>Played hurt: games / prospects</th><th className={`${th} text-right`}>Best weight</th>
           </tr></thead>
           <tbody>{report.flags.map((f) => (
-            <tr key={f.key} className="border-t border-slate-800/60">
+            <tr key={f.key} className={ROW}>
               <td className={td}>{f.label}</td>
               <td className={`${td} text-right`}>{f.leftEarly.flaggedGames} / {f.leftEarly.prospects}</td>
               <td className={`${td} text-right`}>{f.leftEarly.best ?? `waits (${f.leftEarly.prospects}/${FLAG_TEST_MIN_PROSPECTS})`}</td>

@@ -2,11 +2,13 @@
 // The Analysis tables (WR / RB / QB / TE). Site revamp R16: a Core / Expanded switch (Core shows the column groups
 // the table names in `coreGroups`, Expanded every column; the user, S-4: "core and expanded views; my choice of
 // columns"), and the sort, the view and the Min boxes are remembered on this device per table (V-11), like the
-// site's other tables (components/ui/DataTable.tsx).
-import { useRef, useCallback, useState, useEffect, useMemo } from "react";
+// site's other tables (components/ui/DataTable.tsx). Follow-up F4 (2026-12-04): one card with the toolbar in it,
+// in the site's look (no striping; a hairline between column groups; the League row on the raised grey).
+import { useRef, useCallback, useState, useEffect, useMemo, type ReactNode } from "react";
 import Segmented, { SEARCH_CLASS } from "../../ui/Segmented";
 import Note from "../../ui/Note";
 import { useRememberedState } from "../../../lib/hooks/useRememberedState";
+import { CARD, LABEL, TOOLBAR } from "../shared/look";
 
 export interface StatRow {
   id: string;
@@ -60,6 +62,8 @@ interface Props {
   draftYearFilter?: number | null;
   onNameClick?: (id: string) => void;
   minFilters?: MinFilterDef[];
+  /** The start of the card's toolbar (the class picker). */
+  toolbarStart?: ReactNode;
 }
 
 export function fmtVal(val: number | string | null, f?: ColDef["fmt"]): string {
@@ -87,7 +91,7 @@ interface Memory {
 const NO_MEMORY: Memory = { sort: null, view: "core", mins: {} };
 
 export default function StatsTableShell({
-  tableId, coreGroups, cols: allCols, rows, defaultSortKey, defaultSortDir = "desc", loading, draftYearFilter, onNameClick, minFilters,
+  tableId, coreGroups, cols: allCols, rows, defaultSortKey, defaultSortDir = "desc", loading, draftYearFilter, onNameClick, minFilters, toolbarStart,
 }: Props) {
   const [memory, setMemory] = useRememberedState<Memory>(`table:${tableId}`, NO_MEMORY);
   const hasViews = !!coreGroups && allCols.some((c) => !c.sticky && !coreGroups.includes(c.group));
@@ -240,11 +244,11 @@ export default function StatsTableShell({
     if (!range || range.max === range.min || typeof avg !== "number") return "";
     const span = range.max - range.min;
     const delta = ((val - avg) / span) * c.colorDir;
-    if (delta >= 0.2) return "text-emerald-400";
-    if (delta >= 0.05) return "text-emerald-300";
-    if (delta <= -0.2) return "text-red-400";
-    if (delta <= -0.05) return "text-red-300";
-    return "text-slate-200";
+    if (delta >= 0.2) return "font-semibold text-good";
+    if (delta >= 0.05) return "text-good/80";
+    if (delta <= -0.2) return "font-semibold text-bad";
+    if (delta <= -0.05) return "text-bad/80";
+    return "text-ink-2";
   }
 
   function handleSort(key: string) {
@@ -272,38 +276,31 @@ export default function StatsTableShell({
   }, [declaredWidth, cols, rows]);
   const totalWidth = actualWidth;
 
-  // Group separator + alternating tint helpers
+  // A hairline before each column group after the first.
   function groupSepClass(key: string): string {
     if (!firstInGroupKeys.has(key)) return "";
-    const gIdx = groupIndexByKey[key];
-    if (gIdx === 0) return ""; // no separator before Identity group
-    return "border-l-2 border-slate-600";
+    return groupIndexByKey[key] === 0 ? "" : "border-l border-line-strong";
   }
 
-  function thGroupClass(group: string, isFirst: boolean, gIdx: number): string {
-    const sep = isFirst && gIdx > 0 ? "border-l-2 border-slate-600" : "";
-    const tint = gIdx % 2 === 1 ? "bg-slate-900/80" : "bg-slate-950";
-    return `px-2 py-1 text-center text-xs font-semibold uppercase tracking-wide ${
-      group === "Raw" ? "text-slate-500" : "text-slate-400"
-    } ${sep} ${tint}`;
-  }
+  const SCROLLBAR = "overflow-x-auto [&::-webkit-scrollbar]:h-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded [&::-webkit-scrollbar-thumb]:bg-line-strong hover:[&::-webkit-scrollbar-thumb]:bg-ink-3";
 
   return (
-    <div className="space-y-2">
-      {/* Search bar — wraps on a phone, where search + the Min boxes + the
-          count don't fit one line (TE has two Min boxes). */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+    <section aria-label="Stats table" className={CARD}>
+      {/* The toolbar wraps on a phone, where the class, search, the Min boxes and the count don't fit one line
+          (TE has two Min boxes). */}
+      <div className={TOOLBAR}>
+        {toolbarStart}
         <input
           type="text"
-          placeholder="Search player..."
+          placeholder="Search player"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className={`${SEARCH_CLASS} w-52`}
+          className={`${SEARCH_CLASS} w-48`}
           aria-label="Search players"
         />
         {minFilters?.map((f) => (
-          <label key={f.key} className="flex items-center gap-1.5 text-xs text-slate-400 whitespace-nowrap">
-            Min {f.label}
+          <label key={f.key} className="flex items-center gap-2 whitespace-nowrap">
+            <span className={LABEL}>Min {f.label}</span>
             <input
               type="number"
               min={0}
@@ -316,9 +313,10 @@ export default function StatsTableShell({
             />
           </label>
         ))}
-        <span className="text-xs text-slate-500 whitespace-nowrap">{sorted.length} player{sorted.length !== 1 ? "s" : ""}</span>
+        <span className="flex-1" />
+        <span className="whitespace-nowrap text-[13px] text-ink-3">{sorted.length} player{sorted.length !== 1 ? "s" : ""}</span>
         {hasViews && (
-          <span className="ml-auto inline-flex items-center gap-1.5">
+          <span className="inline-flex items-center gap-1.5">
             <Segmented
               label="Columns"
               value={view}
@@ -330,24 +328,17 @@ export default function StatsTableShell({
         )}
       </div>
 
-      {/* Top scrollbar — proxy that scrolls the middle table div via syncScroll.
-          Thin styling matches the bottom proxy so only one visual bar shows on
-          each side; the middle div hides its own native scrollbar below. */}
-      <div
-        ref={topRef}
-        className="overflow-x-auto [&::-webkit-scrollbar]:h-2 [&::-webkit-scrollbar-track]:bg-slate-900 [&::-webkit-scrollbar-thumb]:bg-slate-600 [&::-webkit-scrollbar-thumb]:rounded hover:[&::-webkit-scrollbar-thumb]:bg-slate-400"
-        aria-hidden="true"
-      >
+      {/* Top scrollbar: a proxy that scrolls the table's box through syncScroll, so a wide table can be moved
+          sideways without going to its foot. The table's own scrollbar is hidden; the two proxies are the bars. */}
+      <div ref={topRef} className={`border-t border-line ${SCROLLBAR}`} aria-hidden="true">
         <div style={{ width: totalWidth, height: 1 }} />
       </div>
 
-      {/* Table — native scrollbar hidden so the only visible bars are the
-          top + bottom proxies, all kept in sync. */}
       <div
         ref={midRef}
-        className="overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="relative overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        <table className="border-collapse text-xs" style={{ minWidth: totalWidth }}>
+        <table className="border-collapse text-[13px]" style={{ minWidth: totalWidth }}>
           <thead>
             {/* Group header row */}
             <tr>
@@ -355,84 +346,71 @@ export default function StatsTableShell({
                 <th
                   key={group}
                   colSpan={span}
-                  className={thGroupClass(group, true, gi)}
+                  className={`px-2.5 pb-1 pt-2.5 text-left text-[12px] font-semibold uppercase tracking-[.08em] text-ink-3 ${gi > 0 ? "border-l border-line-strong" : ""}`}
                 >
                   {group === "Identity" ? "" : group}
                 </th>
               ))}
             </tr>
             {/* Column header row */}
-            <tr className="border-y border-slate-700">
-              {cols.map((c) => {
-                const gIdx = groupIndexByKey[c.key];
-                const bgClass = gIdx % 2 === 1 ? "bg-slate-900" : "bg-slate-950";
-                return (
-                  <th
-                    key={c.key}
-                    onClick={() => handleSort(c.key)}
-                    title={c.tooltip ?? c.label}
-                    style={{ minWidth: c.width ?? 72 }}
-                    className={[
-                      "px-2 py-1.5 text-left font-medium whitespace-nowrap cursor-pointer select-none transition",
-                      sortKey === c.key ? "text-white" : "text-slate-400 hover:text-slate-200",
-                      c.sticky ? `sticky left-0 z-20 ${bgClass} shadow-[2px_0_4px_rgba(0,0,0,0.5)]` : bgClass,
-                      groupSepClass(c.key),
-                    ].join(" ")}
-                  >
-                    {c.label}
-                    {sortKey === c.key && (
-                      <span className="ml-0.5 text-gold">{sortDir === "asc" ? "↑" : "↓"}</span>
-                    )}
-                  </th>
-                );
-              })}
+            <tr className="border-b border-line">
+              {cols.map((c) => (
+                <th
+                  key={c.key}
+                  onClick={() => handleSort(c.key)}
+                  title={c.tooltip ?? c.label}
+                  aria-sort={sortKey === c.key ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
+                  style={{ minWidth: c.width ?? 72 }}
+                  className={[
+                    "cursor-pointer select-none whitespace-nowrap px-2.5 py-2 text-left text-[12px] font-semibold transition",
+                    sortKey === c.key ? "text-ink" : "text-ink-3 hover:text-white",
+                    c.sticky ? "sticky left-0 z-20 bg-card" : "",
+                    groupSepClass(c.key),
+                  ].join(" ")}
+                >
+                  {c.label}
+                  {sortKey === c.key && (sortDir === "asc" ? "↑" : "↓")}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={cols.length} className="px-4 py-10 text-center text-slate-500">
-                  Loading stats...
+                <td colSpan={cols.length} className="px-4 py-12 text-center text-[14px] text-ink-3">
+                  Loading stats…
                 </td>
               </tr>
             )}
             {!loading && sorted.length === 0 && (
               <tr>
-                <td colSpan={cols.length} className="px-4 py-10 text-center text-slate-500">
-                  No data
+                <td colSpan={cols.length} className="px-4 py-12 text-center text-[14px] text-ink-3">
+                  {rows.length === 0 ? "No charted stats yet." : "No players match."}
                 </td>
               </tr>
             )}
-            {!loading && sorted.map((row, ri) => (
-              <tr
-                key={row.id}
-                className={ri % 2 === 0 ? "hover:bg-slate-700/30" : "hover:bg-slate-700/30"}
-              >
+            {!loading && sorted.map((row) => (
+              <tr key={row.id} className="group">
                 {cols.map((c) => {
                   const rawVal = row[c.key];
                   const display = fmtVal(rawVal, c.fmt);
                   const color = typeof rawVal === "number" ? cellColor(c, rawVal) : "";
-                  const gIdx = groupIndexByKey[c.key];
                   const cellTitle = c.titleKey ? row[c.titleKey] : null;
-                  const baseBg = ri % 2 === 0
-                    ? (gIdx % 2 === 1 ? "bg-slate-800/40" : "bg-slate-900/40")
-                    : (gIdx % 2 === 1 ? "bg-slate-800/20" : "bg-slate-900/10");
                   return (
                     <td
                       key={c.key}
                       title={typeof cellTitle === "string" ? cellTitle : undefined}
                       className={[
-                        "px-2 py-1.5 whitespace-nowrap",
-                        c.sticky
-                          ? "sticky left-0 z-10 bg-slate-900 shadow-[2px_0_4px_rgba(0,0,0,0.5)] font-medium text-white"
-                          : `${baseBg} ${color || "text-slate-300"}`,
+                        "whitespace-nowrap border-b border-line px-2.5 py-2 tabular-nums group-hover:bg-raised",
+                        c.sticky ? "sticky left-0 z-10 bg-card font-semibold text-ink" : color || "text-ink-2",
                         groupSepClass(c.key),
                       ].join(" ")}
                     >
                       {c.sticky && onNameClick ? (
                         <button
+                          type="button"
                           onClick={() => onNameClick(row.id)}
-                          className="text-left hover:text-blue-400 transition-colors"
+                          className="text-left underline-offset-2 hover:underline focus-visible:underline"
                         >
                           {display}
                         </button>
@@ -447,7 +425,7 @@ export default function StatsTableShell({
           {/* League totals footer */}
           {!loading && rows.length > 0 && (
             <tfoot>
-              <tr className="border-t-2 border-blue-800/60">
+              <tr>
                 {cols.map((c) => {
                   const val = leagueTotals[c.key];
                   const isName = c.sticky;
@@ -458,22 +436,18 @@ export default function StatsTableShell({
                     ? "—"
                     : fmtVal(val, c.fmt);
                   const label = isCount && !isName ? "total" : "";
-                  const gIdx = groupIndexByKey[c.key];
-                  const bgClass = gIdx % 2 === 1 ? "bg-slate-900/80" : "bg-slate-900/60";
                   return (
                     <td
                       key={c.key}
                       title={label}
                       className={[
-                        "px-2 py-2 whitespace-nowrap font-semibold",
-                        c.sticky
-                          ? "sticky left-0 z-10 bg-slate-900 text-blue-300 shadow-[2px_0_4px_rgba(0,0,0,0.5)]"
-                          : `${bgClass} text-blue-300/80`,
+                        "whitespace-nowrap border-t border-line-strong bg-raised px-2.5 py-2.5 font-semibold tabular-nums",
+                        c.sticky ? "sticky left-0 z-10 text-ink" : "text-ink-2",
                         groupSepClass(c.key),
                       ].join(" ")}
                     >
                       {display}
-                      {label && <span className="ml-0.5 text-blue-400/40 text-[12px]">Σ</span>}
+                      {label && <span className="ml-0.5 text-[12px] font-normal text-ink-3">Σ</span>}
                     </td>
                   );
                 })}
@@ -483,14 +457,10 @@ export default function StatsTableShell({
         </table>
       </div>
 
-      {/* Bottom scrollbar — same thin styling as the top proxy. */}
-      <div
-        ref={botRef}
-        className="overflow-x-auto [&::-webkit-scrollbar]:h-2 [&::-webkit-scrollbar-track]:bg-slate-900 [&::-webkit-scrollbar-thumb]:bg-slate-600 [&::-webkit-scrollbar-thumb]:rounded hover:[&::-webkit-scrollbar-thumb]:bg-slate-400"
-        aria-hidden="true"
-      >
+      {/* Bottom scrollbar: the same proxy, inside the card's rounded foot. */}
+      <div ref={botRef} className={`mx-2 mb-1 ${SCROLLBAR}`} aria-hidden="true">
         <div style={{ width: totalWidth, height: 1 }} />
       </div>
-    </div>
+    </section>
   );
 }

@@ -1,8 +1,9 @@
 "use client";
 import { useConfirm, useNotice } from "../../lib/ConfirmContext";
 import { buttonClass } from "../ui/Button";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import ClassPicker from "./shared/ClassPicker";
+import { BLURB, CARD, SUBTITLE, TOOLBAR } from "./shared/look";
 import { supabase } from "../../lib/supabaseclient";
 import { lookupConference } from "../../lib/scouting/schoolConferences";
 import { classYearOptionsWith } from "../../lib/helpers/season";
@@ -145,17 +146,19 @@ function RosterRow({ p, fit, fitsReady, sizes, rank, onRankCommit, onDataChanged
   }
 
   // No w-full — width comes from `size` attribute (text/number) or browser default (date/select).
-  const inp = "bg-transparent text-white text-xs px-1 py-0.5 focus:outline-none focus:bg-slate-800/80 rounded";
+  const inp = "h-8 rounded-[7px] border border-transparent bg-transparent px-1.5 text-[13px] text-ink hover:border-line-strong focus:border-ink-3 focus:bg-ground focus:outline-none";
   // Same as `inp` plus spinner-button removal so number inputs aren't padded by browser-default arrows.
-  const inpNum = "bg-transparent text-white text-xs px-1 py-0.5 focus:outline-none focus:bg-slate-800/80 rounded [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none";
-  const sel = "bg-slate-950 text-white text-xs px-1 py-0.5 focus:outline-none focus:bg-slate-800 rounded cursor-pointer";
-  const inpFull = "w-full bg-transparent text-white text-xs px-1 py-0.5 focus:outline-none focus:bg-slate-800/80 rounded min-w-0";
-  const tdShrink = "py-1 px-1.5 whitespace-nowrap";
+  const inpNum = `${inp} w-14 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`;
+  const sel = "h-8 cursor-pointer rounded-[7px] border border-transparent bg-card px-1 text-[13px] text-ink hover:border-line-strong focus:border-ink-3 focus:bg-ground focus:outline-none group-hover:bg-raised";
+  const inpFull = `${inp} w-full min-w-[12rem]`;
+  const tdShrink = "whitespace-nowrap border-b border-line px-1.5 py-1 group-hover:bg-raised";
+  // A read-only cell: lined up with the text inside the boxes beside it.
+  const tdText = "whitespace-nowrap border-b border-line px-3 py-1 text-[13px] group-hover:bg-raised";
 
   return (
-    <tr className={`border-b border-slate-800/60 hover:bg-slate-900/40 transition ${saving ? "opacity-50" : ""}`}>
-      {/* Name — sticky */}
-      <td className="py-2 px-3 text-sm font-medium text-white whitespace-nowrap sticky left-0 bg-slate-950 z-10 border-r border-slate-800">
+    <tr className={`group transition ${saving ? "opacity-50" : ""}`}>
+      {/* Name: stays in view while the sheet scrolls sideways */}
+      <td title={p.name} className="sticky left-0 z-10 max-w-[10rem] truncate whitespace-nowrap border-b border-r border-line bg-card px-4 py-2 text-[14px] font-semibold text-ink group-hover:bg-raised sm:max-w-none">
         {p.name}
       </td>
 
@@ -194,7 +197,7 @@ function RosterRow({ p, fit, fitsReady, sizes, rank, onRankCommit, onDataChanged
           <button type="button" onClick={backToListed}
             title={`${measuredNote} Click to put the listed size back.`}
             aria-label={`${measuredNote} Put the listed size back`}
-            className="ml-0.5 rounded border border-violet-800 bg-violet-950/60 px-1 text-[12px] font-semibold text-violet-300 hover:border-violet-500">
+            className="ml-0.5 rounded-[6px] border border-hue-violet/40 bg-hue-violet/[.12] px-1.5 py-0.5 text-[12px] font-semibold text-hue-violet hover:border-hue-violet">
             {measured}
           </button>
         )}
@@ -204,8 +207,8 @@ function RosterRow({ p, fit, fitsReady, sizes, rank, onRankCommit, onDataChanged
       {(() => {
         const f = fortyDisplay(p);
         return (
-          <td className={`${tdShrink} text-xs ${f?.projected ? "text-slate-600 italic" : "text-slate-300"}`} title={f?.title}>
-            {f?.text ?? <span className="text-slate-700">—</span>}
+          <td className={`${tdText} tabular-nums ${f?.projected ? "italic text-ink-3" : "text-ink-2"}`} title={f?.title}>
+            {f?.text ?? <span className="text-ink-3">—</span>}
           </td>
         );
       })()}
@@ -266,7 +269,7 @@ function RosterRow({ p, fit, fitsReady, sizes, rank, onRankCommit, onDataChanged
       </td>
 
       {/* Watch Score: read only, copied from the sheet (re-imported on request). */}
-      <td className={`${tdShrink} text-right text-xs tabular-nums text-slate-300`}>
+      <td className={`${tdText} text-right tabular-nums text-ink-2`}>
         {formatWatchScore(p.watch_score)}
       </td>
 
@@ -280,12 +283,12 @@ function RosterRow({ p, fit, fitsReady, sizes, rank, onRankCommit, onDataChanged
       </td>
 
       {/* Should Play: his best role bucket, read only (2026-11-10). */}
-      <td className={`${tdShrink} text-xs px-2`}>
+      <td className={tdText}>
         <ShouldPlayText fit={fit} ready={fitsReady} earlier={p.should_play} />
       </td>
 
-      {/* Notes — elastic, fills remaining width */}
-      <td className="py-1 px-1.5">
+      {/* Notes: takes the width that is left */}
+      <td className="border-b border-line px-1.5 py-1 group-hover:bg-raised">
         <input className={inpFull} value={local.charting_notes}
           onChange={(e) => setLocal((l) => ({ ...l, charting_notes: e.target.value }))}
           onBlur={() => saveFields({ charting_notes: local.charting_notes })} />
@@ -303,13 +306,15 @@ interface Props {
   /** ScoutingHub's data, for the role buckets (RB / QB / TE load their plays here). */
   overviewData: OverviewData;
   onDataChanged?: () => void;
+  /** The toolbar's left end: the position picker, then List / Data sheet (the hub's). */
+  toolbarStart?: ReactNode;
 }
 
 // Shrink-to-content: width: 1px + white-space: nowrap forces the column to its content width.
-const thShrink = "text-left py-2 px-2 font-medium whitespace-nowrap";
+const thShrink = "whitespace-nowrap border-b border-line px-2.5 py-2.5 text-left text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3";
 const shrinkStyle = { width: "1px" } as const;
 
-export default function ProspectRosterSheet({ prospects, rolePos, overviewData, onDataChanged }: Props) {
+export default function ProspectRosterSheet({ prospects, rolePos, overviewData, onDataChanged, toolbarStart }: Props) {
   const confirm = useConfirm();
   const notice = useNotice();
   const { fits, ready: fitsReady } = usePositionRoleFits(rolePos, overviewData);
@@ -317,6 +322,8 @@ export default function ProspectRosterSheet({ prospects, rolePos, overviewData, 
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [yearFilter, setYearFilter] = useState<number | null>(null);
   const [bulkSaving, setBulkSaving] = useState(false);
+  // The four fills (PFF, 40s, measured sizes, conferences) sit behind Fill, each with what it does written out.
+  const [fillOpen, setFillOpen] = useState(false);
   // Optimistic overrides for personal_rank after a reorder. Lives in the parent
   // so all rows share one source of truth (each RosterRow keeps its own local
   // copy of its other fields and never re-syncs from props, so rank can't live
@@ -485,138 +492,123 @@ export default function ProspectRosterSheet({ prospects, rolePos, overviewData, 
     return sortDir === "asc" ? " ↑" : " ↓";
   }
 
-  if (prospects.length === 0) {
-    return (
-      <div className="text-slate-500 text-sm text-center py-12">
-        No prospects added yet.
-      </div>
-    );
-  }
+  const sortHead = (k: SortKey, label: string, title?: string) => (
+    <button type="button" onClick={() => toggleSort(k)} title={title}
+      className={`uppercase tracking-[.06em] hover:text-white ${sortKey === k ? "text-ink" : "text-ink-3"}`}>
+      {label}{sortIndicator(k)}
+    </button>
+  );
+  const shownCount = filteredSorted.length;
 
   return (
-    <div>
-      {/* Class filter + bulk actions */}
-      <div className="flex flex-wrap items-center gap-2 mb-3">
+    <section aria-label={`${rolePos} data sheet`} className={CARD}>
+      <div className={TOOLBAR}>
+        {toolbarStart}
         <ClassPicker years={years} value={yearFilter} onChange={setYearFilter} />
-        <button
-          onClick={() => fill.start(filteredSorted)}
-          disabled={fillBusy || filteredSorted.length === 0}
-          className={`ml-auto ${buttonClass("secondary", "sm")}`}
-          title={`Height, weight (unless measured), birthday and Eligible Thru from PFF for the ${filteredSorted.length} prospect(s) shown. New prospects are linked to PFF first. You review every change before it's saved.`}
-        >
-          {fillBusy ? "Filling…" : "Fill from PFF"}
-        </button>
-        <button
-          onClick={() => forty.start(filteredSorted, rolePos)}
-          disabled={fortyBusy || filteredSorted.length === 0}
-          className={buttonClass("secondary", "sm")}
-          title={`40 times for the ${filteredSorted.length} ${rolePos}(s) shown: the combine's official times and weigh-ins once that class's combine is out (early March of its draft year; they count in the RB speed floor), and WalterFootball's projections for the players it ranks (shown only, never counted). You review every change before it's saved.`}
-        >
-          {fortyBusy ? "Reading 40s…" : "Fill 40s"}
-        </button>
-        <button
-          onClick={size.open}
-          disabled={sizeBusy || sizePool.length === 0}
-          className="px-3 py-1 rounded text-xs font-medium bg-violet-700 hover:bg-violet-600 disabled:opacity-50 text-white transition"
-          title={`Measured heights and weights for every QB, RB, WR and TE in the ${sizeClasses} class(es): the combine from nflverse, or a pasted Senior Bowl / Shrine Bowl / pro day / all-star list. They replace the listed size (the combine, then the latest measurement, outrank the rest), and Fill from PFF leaves them alone. You review every change before it's saved.`}
-        >
-          {sizeBusy ? "Reading sizes…" : "Measured sizes"}
-        </button>
-        <button
-          onClick={autofillConferences}
-          disabled={bulkSaving}
-          className="px-3 py-1 rounded text-xs font-medium bg-amber-700 hover:bg-amber-600 disabled:opacity-50 text-white transition"
-          title="Overwrite Conference for every prospect whose school is recognized in the school→conference map."
-        >
-          {bulkSaving ? "Updating…" : "Auto-fill Conferences"}
+        <span className="flex-1" />
+        <span className="text-[13px] text-ink-3">{shownCount} {shownCount === 1 ? "prospect" : "prospects"}</span>
+        <button type="button" aria-expanded={fillOpen} onClick={() => setFillOpen((o) => !o)}
+          className={`${buttonClass("secondary")} ${fillOpen ? "bg-selected" : ""}`}>
+          Fill
         </button>
       </div>
+
+      {fillOpen && (
+        <div className="grid gap-x-8 gap-y-5 border-t border-line px-4 py-4 [grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))]">
+          <div>
+            <h3 className={SUBTITLE}>From PFF</h3>
+            <p className={`mt-1 ${BLURB}`}>
+              Height, weight (unless measured), birthday and Eligible Thru for the {shownCount} shown. New prospects are linked to PFF first.
+              You review every change before it&apos;s saved.
+            </p>
+            <button type="button" onClick={() => fill.start(filteredSorted)} disabled={fillBusy || shownCount === 0}
+              className={`mt-2 ${buttonClass("secondary", "sm")}`}>
+              {fillBusy ? "Filling…" : "Fill from PFF"}
+            </button>
+          </div>
+          <div>
+            <h3 className={SUBTITLE}>40 times</h3>
+            <p className={`mt-1 ${BLURB}`}>
+              For the {shownCount} {rolePos}{shownCount === 1 ? "" : "s"} shown: the combine&apos;s official times and weigh-ins once that class&apos;s combine is out (early March of its
+              draft year; they count in the RB speed floor), and WalterFootball&apos;s projections for the players it ranks (shown only, never counted).
+            </p>
+            <button type="button" onClick={() => forty.start(filteredSorted, rolePos)} disabled={fortyBusy || shownCount === 0}
+              className={`mt-2 ${buttonClass("secondary", "sm")}`}>
+              {fortyBusy ? "Reading 40s…" : "Fill 40s"}
+            </button>
+          </div>
+          <div>
+            <h3 className={SUBTITLE}>Measured sizes</h3>
+            <p className={`mt-1 ${BLURB}`}>
+              Measured heights and weights for every QB, RB, WR and TE in the {sizeClasses} class(es): the combine from nflverse, or a pasted
+              Senior Bowl / Shrine Bowl / pro day / all-star list. They replace the listed size, and Fill from PFF leaves them alone.
+            </p>
+            <button type="button" onClick={size.open} disabled={sizeBusy || sizePool.length === 0}
+              className={`mt-2 ${buttonClass("secondary", "sm")}`}>
+              {sizeBusy ? "Reading sizes…" : "Measured sizes"}
+            </button>
+          </div>
+          <div>
+            <h3 className={SUBTITLE}>Conferences</h3>
+            <p className={`mt-1 ${BLURB}`}>
+              Overwrite Conference for every prospect whose school is in the school → conference map. Asks first.
+            </p>
+            <button type="button" onClick={autofillConferences} disabled={bulkSaving}
+              className={`mt-2 ${buttonClass("secondary", "sm")}`}>
+              {bulkSaving ? "Updating…" : "Auto-fill Conferences"}
+            </button>
+          </div>
+        </div>
+      )}
 
       <PffBioFillPanel fill={fill} />
       <FortyFillPanel fill={forty} />
       <SizeFillPanel fill={size} pool={sizePool} classes={sizeClasses} />
 
       {rankError && (
-        <p className="text-red-400 text-xs mb-3" role="alert">{rankError}</p>
+        <p className="border-t border-line px-4 py-3 text-[13px] text-bad" role="alert">{rankError}</p>
       )}
 
-      <div className="overflow-x-auto rounded-lg border border-slate-800">
-        <table className="text-sm border-collapse w-full">
+      {prospects.length === 0 ? (
+        <p className="border-t border-line px-4 py-12 text-center text-[14px] text-ink-3">No prospects added yet.</p>
+      ) : (
+      <div className="relative overflow-x-auto border-t border-line">
+        <table className="w-full border-collapse text-[13px]">
           <thead>
-            <tr className="bg-slate-900 text-xs text-slate-500 border-b border-slate-700">
+            <tr>
               <th
-                className="text-left py-2 px-3 font-medium whitespace-nowrap sticky left-0 bg-slate-900 z-10 border-r border-slate-800"
+                scope="col"
+                className={`${thShrink} sticky left-0 z-10 border-r bg-card px-4`}
                 style={shrinkStyle}
+                aria-sort={sortKey === "name" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
               >
-                <button
-                  onClick={() => toggleSort("name")}
-                  className="text-slate-300 hover:text-white transition"
-                >
-                  Name{sortIndicator("name")}
-                </button>
+                {sortHead("name", "Name")}
               </th>
-              <th className={thShrink} style={shrinkStyle}>School</th>
-              <th className={thShrink} style={shrinkStyle}>Conf</th>
-              <th className={thShrink} style={shrinkStyle}>Height</th>
-              <th className={thShrink} style={shrinkStyle}>Weight</th>
-              <th className={thShrink} style={shrinkStyle}
+              <th scope="col" className={thShrink} style={shrinkStyle}>School</th>
+              <th scope="col" className={thShrink} style={shrinkStyle}>Conf</th>
+              <th scope="col" className={thShrink} style={shrinkStyle}>Height</th>
+              <th scope="col" className={thShrink} style={shrinkStyle}>Weight</th>
+              <th scope="col" className={thShrink} style={shrinkStyle}
                 title="40-yard dash, read only: type it in Edit Bio, or Fill 40s. PD = pro day. ~ = projected, shown only (the speed floor counts real 40s)">40</th>
-              <th className={thShrink} style={shrinkStyle}>Birthday</th>
-              <th className={thShrink} style={shrinkStyle}>
-                <button
-                  onClick={() => toggleSort("draft_class_year")}
-                  className="text-slate-500 hover:text-white transition"
-                >
-                  Projected Draft Year{sortIndicator("draft_class_year")}
-                </button>
+              <th scope="col" className={thShrink} style={shrinkStyle}>Birthday</th>
+              <th scope="col" className={thShrink} style={shrinkStyle}>{sortHead("draft_class_year", "Draft year", "Projected draft year")}</th>
+              <th scope="col" className={thShrink} style={shrinkStyle}>
+                {sortHead("eligible_thru_year", "Eligible thru", "The last draft he can enter: the year his college eligibility runs out (from PFF via Fill from PFF, or set by hand)")}
               </th>
-              <th className={thShrink} style={shrinkStyle}>
-                <button
-                  onClick={() => toggleSort("eligible_thru_year")}
-                  className="text-slate-500 hover:text-white transition"
-                  title="The last draft he can enter: the year his college eligibility runs out (from PFF via Fill from PFF, or set by hand)"
-                >
-                  Eligible Thru{sortIndicator("eligible_thru_year")}
-                </button>
+              <th scope="col" className={thShrink} style={shrinkStyle}>Charting</th>
+              <th scope="col" className={thShrink} style={shrinkStyle}>
+                {sortHead("focus", "Focus", "Focus Tag: charting priority (first filled from your 2027 Scouting Board sheet; edit it here)")}
               </th>
-              <th className={thShrink} style={shrinkStyle}>Charting</th>
-              <th className={thShrink} style={shrinkStyle}>
-                <button
-                  onClick={() => toggleSort("focus")}
-                  className="text-slate-500 hover:text-white transition"
-                  title="Focus Tag: charting priority (first filled from your 2027 Scouting Board sheet; edit it here)"
-                >
-                  Focus{sortIndicator("focus")}
-                </button>
+              <th scope="col" className={thShrink} style={shrinkStyle}>
+                {sortHead("watch", "Watch score", "Watch Score from your 2027 Scouting Board sheet. Sorts by its Watch Rank: highest score (watch first) at the top.")}
               </th>
-              <th className={thShrink} style={shrinkStyle}>
-                <button
-                  onClick={() => toggleSort("watch")}
-                  className="text-slate-500 hover:text-white transition"
-                  title="Watch Score from your 2027 Scouting Board sheet. Sorts by its Watch Rank: highest score (watch first) at the top."
-                >
-                  Watch Score{sortIndicator("watch")}
-                </button>
-              </th>
-              <th className={thShrink} style={shrinkStyle}>
-                <button
-                  onClick={() => toggleSort("personal_rank")}
-                  className="text-slate-500 hover:text-white transition"
-                >
-                  Rank{sortIndicator("personal_rank")}
-                </button>
-              </th>
-              <th className={thShrink} style={shrinkStyle} title="His best role bucket from the charting (read only; the Big Board's Role column)">Should Play</th>
-              {/* Notes — width 100% claims all remaining space, forcing other columns to shrink to content */}
-              <th
-                className="text-left py-2 px-2 font-medium whitespace-nowrap"
-                style={{ width: "100%" }}
-              >
-                Notes
-              </th>
+              <th scope="col" className={thShrink} style={shrinkStyle}>{sortHead("personal_rank", "Rank")}</th>
+              <th scope="col" className={thShrink} style={shrinkStyle} title="His best role bucket from the charting (read only; the Big Board's Role column)">Should play</th>
+              {/* Notes: width 100% claims the space that is left, so the other columns shrink to their content */}
+              <th scope="col" className={thShrink} style={{ width: "100%" }}>Notes</th>
             </tr>
           </thead>
-          <tbody className="bg-slate-950">
+          <tbody>
             {filteredSorted.map((p) => (
               <RosterRow
                 key={p.id}
@@ -632,6 +624,7 @@ export default function ProspectRosterSheet({ prospects, rolePos, overviewData, 
           </tbody>
         </table>
       </div>
-    </div>
+      )}
+    </section>
   );
 }

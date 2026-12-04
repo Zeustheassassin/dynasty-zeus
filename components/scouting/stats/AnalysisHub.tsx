@@ -100,23 +100,22 @@ export default function AnalysisHub({
     return [...years].sort((a, b) => a - b);
   }, [prospects]);
 
+  // The class filter sits at the start of each position table's toolbar (follow-up F4). The Grading checks read
+  // every class and the report card picks its own drafted class, so neither shows it.
+  const classPicker = <ClassPicker years={DRAFT_YEARS} value={draftYearFilter} onChange={setDraftYearFilter} />;
+
   return (
     <div>
-      {/* Position tabs + filter row */}
       <Tabs
         small
         label="Analysis"
-        className="mb-4"
+        className="mb-3"
         active={posTab}
         onSelect={setPosTab}
         tabs={POSITION_TABS.map((pos) => ({ id: pos, label: POSITION_LABELS[pos], short: SHORT[pos] }))}
       />
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        {/* What the table shows */}
-        <p className="min-w-0 flex-1 basis-80 text-[13px] text-ink-3">{POSITION_DESCRIPTIONS[posTab]}</p>
-        {/* Draft year filter (the report card picks its own drafted class) */}
-        {posTab !== "Report" && <ClassPicker years={DRAFT_YEARS} value={draftYearFilter} onChange={setDraftYearFilter} />}
-      </div>
+      {/* What the tab shows */}
+      <p className="mb-4 max-w-5xl text-[13px] leading-relaxed text-ink-3">{POSITION_DESCRIPTIONS[posTab]}</p>
 
       {/* Stats table */}
       {posTab === "WR" && (
@@ -127,6 +126,7 @@ export default function AnalysisHub({
           onSelectProspect={onSelectProspect}
           pffTotals={pffTotals}
           contextExtras={contextExtras}
+          toolbarStart={classPicker}
           routeTagCells={gradingData.routeTagCells}
         />
       )}
@@ -140,6 +140,7 @@ export default function AnalysisHub({
           onSelectProspect={onSelectProspect}
           pffTotals={pffTotals}
           contextExtras={contextExtras}
+          toolbarStart={classPicker}
         />
       )}
       {posTab === "QB" && (
@@ -152,6 +153,7 @@ export default function AnalysisHub({
           onSelectProspect={onSelectProspect}
           pffTotals={pffTotals}
           contextExtras={contextExtras}
+          toolbarStart={classPicker}
         />
       )}
       {posTab === "TE" && (
@@ -164,6 +166,7 @@ export default function AnalysisHub({
           onSelectProspect={onSelectProspect}
           pffTotals={pffTotals}
           contextExtras={contextExtras}
+          toolbarStart={classPicker}
         />
       )}
       {posTab === "Grading" && (

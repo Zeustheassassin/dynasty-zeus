@@ -7,6 +7,7 @@
 
 import { useMemo } from "react";
 import { buttonClass } from "../ui/Button";
+import { CARD_PART, SectionCard } from "./shared/look";
 import { useContractSituation } from "../../hooks/useContractSituation";
 import { contractPathHint, sameName, type ContractPathHint, type PlayerSituation } from "../../lib/contractSituation";
 import { nflTeamId } from "../../lib/nflDraft";
@@ -44,52 +45,53 @@ export function ContractOutlookSection({ classYear, drafted, team, busy, onSave 
   }, [situation, overrides, drafted, team, classYear, year2]);
 
   const changed = rows.filter((r) => r.changed);
-  const header = <h3 id="pd-contracts" className="font-semibold text-slate-200">Contract outlook for {year2} (year 2)</h3>;
+  const title = `Contract outlook for ${year2} (year 2)`;
 
   if (!situation) {
     return (
-      <section aria-labelledby="pd-contracts" className="border border-slate-800 rounded p-3 text-xs">
-        {header}
-        <p className="text-slate-500 mt-1">{error ? `Contracts didn't load: ${error}` : loading ? "Loading contracts…" : "—"}</p>
-      </section>
+      <SectionCard id="pd-contracts" title={title}>
+        <p className={`${CARD_PART} text-[13px] text-ink-3`}>{error ? `Contracts didn't load: ${error}` : loading ? "Loading contracts…" : "—"}</p>
+      </SectionCard>
     );
   }
   if (situation.season !== year2) {
     return (
-      <section aria-labelledby="pd-contracts" className="border border-slate-800 rounded p-3 text-xs">
-        {header}
-        <p className="text-slate-500 mt-1">
+      <SectionCard id="pd-contracts" title={title}>
+        <p className={`${CARD_PART} text-[13px] text-ink-3`}>
           The contract outlook looks at the {situation.season} season right now; it reaches {year2} once the {classYear} draft is done (May {classYear}).
         </p>
-      </section>
+      </SectionCard>
     );
   }
 
   return (
-    <section aria-labelledby="pd-contracts" className="border border-slate-800 rounded p-3 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-        {header}
-        <button onClick={() => onSave?.(changed.map(({ p, hint }) => ({ p, patch: { contract: hint } })), "Contract outlooks")}
+    <SectionCard
+      id="pd-contracts" title={title}
+      action={(
+        <button type="button" onClick={() => onSave?.(changed.map(({ p, hint }) => ({ p, patch: { contract: hint } })), "Contract outlooks")}
           disabled={busy || !onSave || changed.length === 0}
           className={buttonClass("primary", "sm")}>
           Save contract outlooks ({changed.length})
         </button>
-      </div>
-      <p className="text-slate-500 mb-1">
-        Path by year 2 from his team&apos;s contracts: a vet ahead who&apos;s a likely cut or likely gone opens it; a team in the top quarter
-        of the league for adding a day 1–2 pick or an invested veteran at his position closes it. A suggestion only: your Path entry wins.
-      </p>
-      <ul className="space-y-0.5">
+      )}
+      note={(
+        <>
+          Path by year 2 from his team&apos;s contracts: a vet ahead who&apos;s a likely cut or likely gone opens it; a team in the top quarter
+          of the league for adding a day 1–2 pick or an invested veteran at his position closes it. A suggestion only: your Path entry wins.
+        </>
+      )}
+    >
+      <ul className="border-t border-line text-[13px]">
         {rows.map(({ p, hint, saved, changed: c }) => (
-          <li key={p.id} className="flex flex-wrap gap-x-2">
-            <span className="text-slate-200">{p.name}</span>
-            <span className="text-slate-500">{p.position} · {p.draft_team}</span>
-            <span className={hint ? "text-slate-300" : "text-slate-500"}>{hint ? `${PATH_LABEL[hint.call]}: ${hint.why}` : "no contract signal"}</span>
-            {c && saved && <span className="text-amber-400">(saved: {PATH_LABEL[saved.call]})</span>}
-            {!c && saved && <span className="text-slate-500">(saved)</span>}
+          <li key={p.id} className="flex flex-wrap items-baseline gap-x-2 border-b border-line px-4 py-2 last:border-b-0">
+            <span className="font-semibold text-ink">{p.name}</span>
+            <span className="text-ink-3">{p.position} · {p.draft_team}</span>
+            <span className={hint ? "text-ink-2" : "text-ink-3"}>{hint ? `${PATH_LABEL[hint.call]}: ${hint.why}` : "no contract signal"}</span>
+            {c && saved && <span className="text-gold">(saved: {PATH_LABEL[saved.call]})</span>}
+            {!c && saved && <span className="text-ink-3">(saved)</span>}
           </li>
         ))}
       </ul>
-    </section>
+    </SectionCard>
   );
 }
