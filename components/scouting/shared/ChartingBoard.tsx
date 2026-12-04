@@ -21,6 +21,7 @@ import { measuredTitle } from "../../../lib/scouting/measuredSize";
 import { focusTagDef } from "../../../lib/scouting/focusTag";
 import { buttonClass } from "../../ui/Button";
 import { useScoutingNav } from "./ScoutingNav";
+import { CARD, CARD_PART, FIELD, LABEL, TITLE } from "./look";
 
 /** A chip in the header card: his ranks, grades, round and focus tag. */
 const HEADER_CHIP = "inline-flex h-[24px] items-center whitespace-nowrap rounded-md border border-line-strong px-2 text-[12px] font-semibold text-ink-2";
@@ -104,24 +105,16 @@ function bioInputValue(key: string, type: string, raw: string): string | number 
 /** Remembers whether the Chart Game tab's games list is collapsed (for split-screen charting). */
 const GAMES_COLLAPSED_KEY = "chartingGamesCollapsed";
 
-const ACCENT = {
-  // Every board green since 2026-12-03 (the user: keep the scouting boards consistent). The tab row uses the site's
-  // one tab style since R16; the choices made on a board stay green.
-  blue: {
-    addBtn:       "bg-green-700 hover:bg-green-600",
-    gameSelected: "bg-green-900/30 border-green-700",
-    playCount:    "text-green-400",
-    saveBtn:      "bg-green-700 hover:bg-green-600",
-    focusBorder:  "focus:border-green-500",
-  },
-  green: {
-    addBtn:       "bg-green-700 hover:bg-green-600",
-    gameSelected: "bg-green-900/30 border-green-700",
-    playCount:    "text-green-400",
-    saveBtn:      "bg-green-700 hover:bg-green-600",
-    focusBorder:  "focus:border-green-500",
-  },
-} as const;
+// Every board green since 2026-12-03 (the user: keep the scouting boards consistent): the game being charted is
+// the choice made in the games list, so it keeps the green tint (f02a8c9). The rest is the site's look (F5).
+const GAME_SELECTED = "bg-green-900/30 shadow-[inset_3px_0_0_0_var(--color-green-700)]";
+
+/** A bio field's label, over its box. */
+const BIO_LABEL = `mb-1.5 block ${LABEL}`;
+/** A bio box: the site's field, full width. */
+const BIO_FIELD = `${FIELD} w-full`;
+/** A read-only bio value (Should Play, a mirrored Pre-Draft Grade). */
+const BIO_READ = "flex h-11 w-full items-center rounded-[9px] border border-line bg-card px-3 text-[13px] sm:h-[34px]";
 
 /**
  * One scout-grade field. Holds the user's raw keystrokes locally and only hands
@@ -130,20 +123,19 @@ const ACCENT = {
  * decimal point as it is typed. Normalising (clamp + round to one decimal)
  * happens on blur so the box shows exactly what will be saved.
  */
-function GradeInput({ label, value, focusBorder, onChange }: {
+function GradeInput({ label, value, onChange }: {
   label: string;
   value: number | null;
-  focusBorder: string;
   onChange: (g: number | null) => void;
 }) {
   const [raw, setRaw] = useState<string | null>(null);
   const shown = raw ?? (value != null ? `${value}` : "");
   return (
     <div>
-      <label className="block text-xs text-slate-500 mb-1">{label}</label>
+      <label className={BIO_LABEL}>{label}</label>
       <input type="text" inputMode="decimal" placeholder="e.g. 88.6"
         aria-label={`${label} (${GRADE_MIN}-${GRADE_MAX})`}
-        className={`w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm focus:outline-none ${focusBorder}`}
+        className={BIO_FIELD}
         value={shown}
         onChange={(e) => {
           setRaw(e.target.value);
@@ -161,22 +153,21 @@ function GradeInput({ label, value, focusBorder, onChange }: {
  * The 40-yard dash box. Same local-raw-state reason as GradeInput: a
  * half-typed "4." mustn't be written upward or eaten. Blur shows what saves.
  */
-function FortyInput({ value, projected, focusBorder, onChange }: {
+function FortyInput({ value, projected, onChange }: {
   value: number | null;
   /** A projection on file (Fill 40s), shown as the placeholder; it never counts. */
   projected: number | null;
-  focusBorder: string;
   onChange: (t: number | null) => void;
 }) {
   const [raw, setRaw] = useState<string | null>(null);
   const shown = raw ?? (value != null ? Number(value).toFixed(2) : "");
   return (
     <div>
-      <label className="block text-xs text-slate-500 mb-1">40 Time</label>
+      <label className={BIO_LABEL}>40 Time</label>
       <input type="text" inputMode="decimal" placeholder={projected != null ? `proj ${Number(projected).toFixed(2)}` : "e.g. 4.52"}
         title={projected != null ? "The placeholder is a projection (Fill 40s): it doesn't count. Type his real 40 here." : undefined}
         aria-label={`40 Time in seconds (${FORTY_MIN.toFixed(2)}-${FORTY_MAX.toFixed(2)})`}
-        className={`w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm focus:outline-none ${focusBorder}`}
+        className={BIO_FIELD}
         value={shown}
         onChange={(e) => {
           setRaw(e.target.value);
@@ -199,7 +190,6 @@ export default function ChartingBoard({
   sampleSwitch, onSetCountInSample, sampleError,
 }: ChartingBoardProps) {
   const confirm = useConfirm();
-  const a = ACCENT[config.accentColor];
   // The hub's navigation (ScoutingNav.tsx): where Back goes, his place among his position's prospects, and the
   // hub's own title and tab rows stepping aside while his page is open.
   const nav = useScoutingNav();
@@ -331,16 +321,26 @@ export default function ChartingBoard({
         </div>
       </section>
 
-      {/* Bio edit panel */}
+      {/* Edit Bio: one card, the site's fields, Save as the card's one gold button (follow-up F5). */}
       {editBio && (
-        <div className="p-4 bg-slate-900 border border-slate-700 rounded-lg">
+        <section aria-labelledby="bio-edit-title" className={CARD}>
+          <div className="flex flex-wrap items-center gap-3 px-4 py-3.5">
+            <h3 id="bio-edit-title" className={TITLE}>Edit bio</h3>
+            <span className="ml-auto flex items-center gap-2">
+              <button type="button" onClick={onToggleEditBio} className={buttonClass("ghost")}>Cancel</button>
+              <button type="button" onClick={onSaveBio} disabled={savingBio} className={buttonClass("primary")}>
+                {savingBio ? "Saving…" : "Save"}
+              </button>
+            </span>
+          </div>
           {/* Measured size (migration 108): where his height / weight came from. */}
           {measuredTitle(prospect) && (
-            <p className="mb-3 text-xs text-violet-300">
+            <p className="-mt-1 px-4 pb-3 text-[13px] text-ink-3">
               {measuredTitle(prospect)} A height or weight typed here is saved as a correction to it. To go back to the listed size, use the chip after his weight on Prospect Data.
             </p>
           )}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+          <div className={`${CARD_PART} space-y-4`}>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             {([
               { label: "Name",          key: "name" as const,          type: "text",   placeholder: "First Last" },
               { label: "Jersey #",      key: "jersey_number" as const, type: "text",   placeholder: "26" },
@@ -351,40 +351,40 @@ export default function ChartingBoard({
               { label: "Personal Rank", key: "personal_rank" as const, type: "number", placeholder: "1" },
             ] as const).map((f) => (
               <div key={f.key}>
-                <label className="block text-xs text-slate-500 mb-1">{f.label}</label>
-                <input type={f.type} placeholder={f.placeholder}
+                <label htmlFor={`bio-${f.key}`} className={BIO_LABEL}>{f.label}</label>
+                <input id={`bio-${f.key}`} type={f.type} placeholder={f.placeholder}
                   inputMode={f.key === "jersey_number" ? "numeric" : undefined}
-                  className={`w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm focus:outline-none ${a.focusBorder}`}
+                  className={BIO_FIELD}
                   value={(bio[f.key] as string | number | null | undefined) ?? ""}
                   onChange={(e) => onBioChange({ [f.key]: bioInputValue(f.key, f.type, e.target.value) })}
                 />
               </div>
             ))}
-            <FortyInput value={bio.forty_time ?? null} projected={prospect.forty_projected ?? null} focusBorder={a.focusBorder}
+            <FortyInput value={bio.forty_time ?? null} projected={prospect.forty_projected ?? null}
               onChange={(t) => onBioChange(t == null
                 ? { forty_time: null, forty_source: null, forty_weight: null }
                 : { forty_time: t, forty_source: bio.forty_source ?? "combine" })} />
             <div>
-              <label htmlFor="bio-forty-source" className="block text-xs text-slate-500 mb-1">40 Run At</label>
+              <label htmlFor="bio-forty-source" className={BIO_LABEL}>40 Run At</label>
               <select id="bio-forty-source" disabled={bio.forty_time == null}
                 title={`If he ran at both, use the combine's (laser-timed). A pro day is hand-timed and counts +${PRO_DAY_ADJUST.toFixed(2)}.`}
-                className={`w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm focus:outline-none disabled:opacity-50 ${a.focusBorder}`}
+                className={BIO_FIELD}
                 value={bio.forty_source ?? "combine"} onChange={(e) => onBioChange({ forty_source: e.target.value as FortySource })}>
                 {(Object.keys(FORTY_SOURCE_LABEL) as FortySource[]).map((s) => <option key={s} value={s}>{FORTY_SOURCE_LABEL[s]}</option>)}
               </select>
             </div>
             <div>
-              <label htmlFor="bio-forty-weight" className="block text-xs text-slate-500 mb-1">Weighed (lbs)</label>
+              <label htmlFor="bio-forty-weight" className={BIO_LABEL}>Weighed (lbs)</label>
               <input id="bio-forty-weight" type="number" min={FORTY_WEIGHT_MIN} max={FORTY_WEIGHT_MAX} disabled={bio.forty_time == null}
                 placeholder={bio.weight != null ? `bio ${bio.weight}` : "e.g. 212"}
                 title="His weigh-in where he ran the 40: Speed Score is set on it, and bio weights run heavy. Blank = his bio weight."
-                className={`w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm focus:outline-none disabled:opacity-50 ${a.focusBorder}`}
+                className={BIO_FIELD}
                 value={bio.forty_weight ?? ""}
                 onChange={(e) => onBioChange({ forty_weight: e.target.value ? Math.round(Number(e.target.value)) : null })} />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Projected Draft Year</label>
-              <select className={`w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm focus:outline-none ${a.focusBorder}`}
+              <label htmlFor="bio-class-year" className={BIO_LABEL}>Projected Draft Year</label>
+              <select id="bio-class-year" className={BIO_FIELD}
                 value={bio.draft_class_year ?? BASE_YEAR} onChange={(e) => onBioChange({ draft_class_year: Number(e.target.value) })}>
                 {classYearOptionsWith(bio.draft_class_year).map((y) => <option key={y}>{y}</option>)}
               </select>
@@ -393,55 +393,51 @@ export default function ChartingBoard({
                 is retired: hidden, its saved answers kept. Will Play (Post) picks a
                 role bucket; Dynasty+ ranks his role standing there. */}
             <div>
-              <span className="block text-xs text-slate-500 mb-1">Should Play</span>
-              <ShouldPlayField prospect={prospect} pos={config.rolePos} data={overviewData}
-                className="w-full px-2 py-1.5 bg-slate-900 border border-slate-800 rounded text-sm" />
+              <span className={BIO_LABEL}>Should Play</span>
+              <ShouldPlayField prospect={prospect} pos={config.rolePos} data={overviewData} className={BIO_READ} />
             </div>
             <div>
-              <label htmlFor="bio-will-play-post" className="block text-xs text-slate-500 mb-1">Will Play (Post)</label>
+              <label htmlFor="bio-will-play-post" className={BIO_LABEL}>Will Play (Post)</label>
               <WillPlayPostSelect id="bio-will-play-post" pos={config.rolePos} value={bio.will_play_post ?? ""}
                 onChange={(v) => onBioChange({ will_play_post: v })}
-                className={`w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm focus:outline-none ${a.focusBorder}`} />
+                className={BIO_FIELD} />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Charting Status</label>
-              <select className={`w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm focus:outline-none ${a.focusBorder}`}
+              <label htmlFor="bio-charting-status" className={BIO_LABEL}>Charting Status</label>
+              <select id="bio-charting-status" className={BIO_FIELD}
                 value={bio.charting_decision ?? "pending"} title={FULLY_CHARTED_HINT} onChange={(e) => onBioChange({ charting_decision: e.target.value as ChartingDecision })}>
                 {CHARTING_DECISIONS.map((d) => <option key={d.value} value={d.value} disabled={d.value === "fully_charted"}>{d.label}</option>)}
               </select>
             </div>
           </div>
-          <div className="mb-3">
-            <label className="block text-xs text-slate-500 mb-1">Charting Notes</label>
-            <textarea rows={2}
-              className={`w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm focus:outline-none ${a.focusBorder} resize-none`}
+          <div>
+            <label htmlFor="bio-charting-notes" className={BIO_LABEL}>Charting Notes</label>
+            <textarea id="bio-charting-notes" rows={2}
+              className={`${FIELD} !h-auto w-full resize-none py-2`}
               value={bio.charting_notes ?? ""} onChange={(e) => onBioChange({ charting_notes: e.target.value })} />
           </div>
-          {/* Scout grades — 1.0–100.0, one decimal (e.g. 88.6). Blank = ungraded. */}
-          <div className="grid grid-cols-2 gap-3 mb-3">
+          {/* Scout grades — 1.0–100.0, one decimal (e.g. 88.6). Blank = ungraded. Then where he was drafted. */}
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
             {preGradeIsMirrored(prospect) ? (
               // Mirrors the Dynasty Score (the Big Board writes it): shown,
               // not typed over.
               <div>
-                <span className="block text-xs text-slate-500 mb-1">Pre-Draft Grade</span>
-                <div className="w-full px-2 py-1.5 bg-slate-900 border border-slate-800 rounded text-sm"
+                <span className={BIO_LABEL}>Pre-Draft Grade</span>
+                <div className={BIO_READ}
                   title={`Mirrors the Dynasty Score on a curve (${dynastyGradeCurveText()}); the Big Board keeps it up to date`}>
                   <span className={`font-semibold ${gradeColor(prospect.pre_draft_grade)}`}>{formatGrade(prospect.pre_draft_grade)}</span>
-                  <span className="text-xs text-slate-500"> · mirrors Dynasty</span>
+                  <span className="ml-1 text-[12px] text-ink-3"> · mirrors Dynasty</span>
                 </div>
               </div>
             ) : (
-              <GradeInput label="Pre-Draft Grade" value={bio.pre_draft_grade ?? null} focusBorder={a.focusBorder}
+              <GradeInput label="Pre-Draft Grade" value={bio.pre_draft_grade ?? null}
                 onChange={(g) => onBioChange({ pre_draft_grade: g })} />
             )}
-            <GradeInput label="Post-Draft Grade" value={bio.post_draft_grade ?? null} focusBorder={a.focusBorder}
+            <GradeInput label="Post-Draft Grade" value={bio.post_draft_grade ?? null}
               onChange={(g) => onBioChange({ post_draft_grade: g })} />
-          </div>
-          <div className="grid grid-cols-3 gap-3 mb-3">
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Draft Round</label>
-              <select
-                className={`w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm focus:outline-none ${a.focusBorder}`}
+              <label htmlFor="bio-draft-round" className={BIO_LABEL}>Draft Round</label>
+              <select id="bio-draft-round" className={BIO_FIELD}
                 value={bio.draft_round ?? ""}
                 onChange={(e) => onBioChange({ draft_round: e.target.value ? Number(e.target.value) : null })}>
                 <option value="">—</option>
@@ -449,25 +445,22 @@ export default function ChartingBoard({
               </select>
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Draft Pick #</label>
-              <input type="number" min={1} placeholder="e.g. 14"
-                className={`w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm focus:outline-none ${a.focusBorder}`}
+              <label htmlFor="bio-draft-pick" className={BIO_LABEL}>Draft Pick #</label>
+              <input id="bio-draft-pick" type="number" min={1} placeholder="e.g. 14"
+                className={BIO_FIELD}
                 value={bio.draft_pick ?? ""}
                 onChange={(e) => onBioChange({ draft_pick: e.target.value ? Number(e.target.value) : null })} />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Draft Team</label>
-              <input type="text" placeholder="e.g. NYG"
-                className={`w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm focus:outline-none ${a.focusBorder}`}
+              <label htmlFor="bio-draft-team" className={BIO_LABEL}>Draft Team</label>
+              <input id="bio-draft-team" type="text" placeholder="e.g. NYG"
+                className={BIO_FIELD}
                 value={bio.draft_team ?? ""}
                 onChange={(e) => onBioChange({ draft_team: e.target.value || null })} />
             </div>
           </div>
-          <button onClick={onSaveBio} disabled={savingBio}
-            className={`px-4 py-2 ${a.saveBtn} disabled:opacity-50 text-white text-sm rounded font-medium transition`}>
-            {savingBio ? "Saving…" : "Save"}
-          </button>
-        </div>
+          </div>
+        </section>
       )}
 
       {/* Tab bar: the one tab style (site revamp R16). Five tabs are wider than a phone: the bar scrolls sideways
@@ -490,68 +483,72 @@ export default function ChartingBoard({
       {/* Production tab */}
       {tab === "production" && <ProspectProduction prospectId={prospect.id} data={overviewData} />}
 
-      {/* Chart Game tab */}
+      {/* Chart Game tab: the games list in a card on the left, the logger in a card beside it (follow-up F5). */}
       {tab === "chart" && (
-        <div className={gamesCollapsed ? "flex gap-3" : "grid grid-cols-1 md:grid-cols-3 gap-4"}>
+        <div className={gamesCollapsed ? "flex gap-3" : "grid grid-cols-1 items-start gap-4 md:grid-cols-3"}>
           {/* Game list sidebar. Collapses to a thin rail so the logger gets the
               full width when charting in split screen. */}
           {gamesCollapsed ? (
-            <button onClick={() => setGamesCollapsed(false)}
+            <button type="button" onClick={() => setGamesCollapsed(false)}
               title="Show games" aria-label="Show games list" aria-expanded={false}
-              className="self-start flex-shrink-0 flex flex-col items-center gap-2 px-1.5 py-2 bg-slate-900 border border-slate-800 hover:border-slate-600 rounded-lg text-slate-400 hover:text-white transition">
-              <span aria-hidden="true" className="text-sm leading-none">»</span>
-              <span className="text-xs [writing-mode:vertical-rl]">Games ({games.length})</span>
+              className={`${CARD} flex flex-shrink-0 flex-col items-center gap-2 self-start px-1.5 py-3 text-ink-3 transition hover:border-line-strong hover:text-ink`}>
+              <span aria-hidden="true" className="text-[14px] leading-none">»</span>
+              <span className="text-[12px] font-semibold [writing-mode:vertical-rl]">Games ({games.length})</span>
             </button>
           ) : (
-          <div className="md:col-span-1">
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="text-sm font-medium text-slate-300">Games ({games.length})</span>
-              <div className="flex items-center gap-1">
-                <button onClick={onToggleAddGame} className={`px-2 py-1 ${a.addBtn} text-white text-xs rounded transition`}>+ Add</button>
-                <button onClick={() => setGamesCollapsed(true)}
+          <section aria-labelledby="board-games-title" className={`${CARD} md:col-span-1`}>
+            <div className="flex items-center gap-2 px-4 py-3">
+              <h3 id="board-games-title" className={TITLE}>Games <span className="text-[13px] font-normal text-ink-3">{games.length}</span></h3>
+              <span className="ml-auto flex items-center gap-1.5">
+                <button type="button" onClick={onToggleAddGame} aria-expanded={showAddGame} className={buttonClass("secondary", "sm")}>+ Add</button>
+                <button type="button" onClick={() => setGamesCollapsed(true)}
                   title="Hide games" aria-label="Hide games list" aria-expanded={true}
-                  className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs rounded transition">«</button>
-              </div>
+                  className={buttonClass("ghost", "sm")}>«</button>
+              </span>
             </div>
             {showAddGame && (
-              <div className="mb-3 p-3 bg-slate-900 border border-slate-700 rounded-lg space-y-2">
-                <select className="w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm"
+              <div className="space-y-2 border-t border-line bg-ground/60 px-4 py-3">
+                <select aria-label="Season" className={`${FIELD} w-full`}
                   value={newGame.year} onChange={(e) => onNewGameChange({ year: Number(e.target.value) })}>
                   {FILM_YEARS.map((y) => <option key={y}>{y}</option>)}
                 </select>
-                <input className="w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm placeholder-slate-500"
+                <input aria-label="Opponent" className={`${FIELD} w-full`}
                   placeholder="Opponent" value={newGame.opponent} onChange={(e) => onNewGameChange({ opponent: e.target.value })} />
-                <select className="w-full px-2 py-1.5 bg-slate-800 border border-slate-700 rounded text-white text-sm"
+                <select aria-label="Game type" className={`${FIELD} w-full`}
                   value={newGame.type} onChange={(e) => onNewGameChange({ type: e.target.value })}>
                   {GAME_TYPES.map((t) => <option key={t}>{t}</option>)}
                 </select>
                 <div className="flex gap-2">
-                  <button onClick={onAddGame} disabled={savingGame || !newGame.opponent.trim()}
-                    className={`flex-1 py-1.5 ${a.addBtn} disabled:opacity-50 text-white text-sm rounded transition`}>
+                  <button type="button" onClick={onAddGame} disabled={savingGame || !newGame.opponent.trim()}
+                    className={`${buttonClass("primary")} flex-1`}>
                     {savingGame ? "…" : "Add Game"}
                   </button>
-                  <button onClick={onToggleAddGame} className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-white text-sm rounded transition">✕</button>
+                  <button type="button" onClick={onToggleAddGame} aria-label="Close add game" className={buttonClass("ghost")}>✕</button>
                 </div>
-                {gameError && <p className="text-red-400 text-xs">{gameError}</p>}
+                {gameError && <p className="text-[13px] text-bad">{gameError}</p>}
               </div>
             )}
             {sampleSwitch && !loading && (
-              <SampleSwitchPanel sw={sampleSwitch} games={games} onSet={onSetCountInSample} error={sampleError} />
+              <div className="border-t border-line">
+                <SampleSwitchPanel sw={sampleSwitch} games={games} onSet={onSetCountInSample} error={sampleError} />
+              </div>
             )}
-            <div className="space-y-1">
+            <div className="border-t border-line">
               {loading ? (
-                <div className="text-slate-500 text-xs py-4 text-center">Loading…</div>
+                <div className="py-6 text-center text-[13px] text-ink-3">Loading…</div>
               ) : games.length === 0 ? (
-                <div className="text-slate-500 text-xs py-4 text-center">No games added yet.</div>
+                <div className="py-6 text-center text-[13px] text-ink-3">No games added yet.</div>
               ) : (
                 games.map((g) => (
+                  // Two lines: the game and its buttons, then its numbers (a sidebar row is too narrow for both).
                   <div key={g.id}
-                    className={`flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer border transition ${
-                      selectedGameId === g.id ? a.gameSelected : "bg-slate-900 border-slate-800 hover:border-slate-600"
+                    className={`cursor-pointer border-b border-line px-4 py-2.5 transition last:border-b-0 last:rounded-b-[14px] ${
+                      selectedGameId === g.id ? GAME_SELECTED : "hover:bg-raised"
                     }${countsInSample(g) ? "" : " opacity-70"}`}
                     onClick={() => editingGameId !== g.id && onSelectGame(g.id)}
                   >
-                    <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1">
                       {editingGameId === g.id ? (
                         <div
                           className="flex items-center gap-1"
@@ -564,40 +561,41 @@ export default function ChartingBoard({
                         >
                           <input
                             type="number"
+                            aria-label="Season"
                             min={1900}
                             max={2100}
                             value={editGameYear}
                             onChange={(e) => setEditGameYear(parseInt(e.target.value, 10) || g.season_year)}
                             onKeyDown={(e) => { if (e.key === "Enter") commitGameEdit(g.id); if (e.key === "Escape") setEditingGameId(null); }}
-                            className="w-14 px-1 py-0.5 bg-slate-800 border border-blue-500 rounded text-white text-xs focus:outline-none text-center"
+                            className="h-8 w-16 rounded-[7px] border border-ink-3 bg-ground px-1 text-center text-[13px] text-ink focus:outline-none"
                           />
                           <input
                             autoFocus
+                            aria-label="Opponent"
                             value={editGameOpponent}
                             onChange={(e) => setEditGameOpponent(e.target.value)}
                             onKeyDown={(e) => { if (e.key === "Enter") commitGameEdit(g.id); if (e.key === "Escape") setEditingGameId(null); }}
-                            className="flex-1 min-w-0 px-1.5 py-0.5 bg-slate-800 border border-blue-500 rounded text-white text-xs focus:outline-none"
+                            className="h-8 min-w-0 flex-1 rounded-[7px] border border-ink-3 bg-ground px-2 text-[13px] text-ink focus:outline-none"
                           />
                         </div>
                       ) : (
                         <>
-                          <div className="text-xs font-medium text-white truncate">{g.season_year} {g.opponent}</div>
-                          <div className="text-xs text-slate-500 capitalize">{g.game_type}</div>
+                          <div className={`truncate text-[13px] font-semibold ${selectedGameId === g.id ? "text-white" : "text-ink"}`}>{g.season_year} {g.opponent}</div>
+                          <div className="text-[12px] capitalize text-ink-3">{g.game_type}</div>
                         </>
                       )}
                     </div>
                     {sampleSwitch && editingGameId !== g.id && (
                       <GameSampleToggle game={g} sw={sampleSwitch} ready={sampleReady} onSet={onSetCountInSample} />
                     )}
-                    {renderGameBadge
-                      ? <div className="flex-shrink-0">{renderGameBadge(g)}</div>
-                      : <div className={`text-xs ${a.playCount} flex-shrink-0`}>{gamePlayCounts[g.id] ?? 0}pl</div>
-                    }
+                    {!renderGameBadge && <div className="flex-shrink-0 text-[12px] tabular-nums text-ink-2">{gamePlayCounts[g.id] ?? 0}pl</div>}
                     {editingGameId !== g.id && (
-                      <button onClick={(e) => { e.stopPropagation(); openGameEdit(g); }}
-                        className="text-slate-600 hover:text-blue-400 text-xs px-1 flex-shrink-0" title="Edit game">✎</button>
+                      <button type="button" onClick={(e) => { e.stopPropagation(); openGameEdit(g); }}
+                        aria-label={`Edit game ${g.season_year} ${g.opponent}`}
+                        className="grid h-7 w-6 flex-shrink-0 place-items-center rounded-[7px] text-[12px] text-ink-3 hover:bg-raised hover:text-ink" title="Edit game">✎</button>
                     )}
                     <button
+                      type="button"
                       onClick={async (e) => {
                         e.stopPropagation();
                         const count = gamePlayCounts[g.id] ?? 0;
@@ -611,16 +609,18 @@ export default function ChartingBoard({
                       }}
                       title="Delete game"
                       aria-label={`Delete game ${g.season_year} ${g.opponent}`}
-                      className="text-slate-600 hover:text-red-400 text-xs px-1 flex-shrink-0">✕</button>
+                      className="grid h-7 w-6 flex-shrink-0 place-items-center rounded-[7px] text-[12px] text-ink-3 hover:bg-raised hover:text-bad">✕</button>
+                  </div>
+                  {renderGameBadge && <div className="mt-1.5">{renderGameBadge(g)}</div>}
                   </div>
                 ))
               )}
             </div>
-          </div>
+          </section>
           )}
 
           {/* Position-specific play logger */}
-          <div className={gamesCollapsed ? "flex-1 min-w-0" : "md:col-span-2"}>
+          <div className={gamesCollapsed ? "min-w-0 flex-1" : "md:col-span-2"}>
             {renderPlayLogger(selectedGame)}
           </div>
         </div>

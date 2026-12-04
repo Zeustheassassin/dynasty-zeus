@@ -1,28 +1,27 @@
 "use client";
+import { SectionCard } from "./shared/look";
 
 interface Props {
   totalPlays: number;
   notes: string[];
 }
 
+/** A charting board's play notes, in the order they were logged (Breakdown, last). */
 export default function PlayerNotesList({ totalPlays, notes }: Props) {
   return (
-    <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-      <div className="text-sm font-semibold text-slate-200 mb-3">
-        Play Notes
-        <span className="ml-2 text-xs font-normal text-slate-500">
-          {notes.length} {notes.length === 1 ? "note" : "notes"} across {totalPlays} {totalPlays === 1 ? "play" : "plays"}
-        </span>
+    <SectionCard id="board-play-notes" title="Play Notes"
+      count={`${notes.length} ${notes.length === 1 ? "note" : "notes"} across ${totalPlays} ${totalPlays === 1 ? "play" : "plays"}`}>
+      <div className="border-t border-line px-4 py-4">
+        {notes.length === 0 ? (
+          <p className="text-[13px] text-ink-3">No play notes recorded yet.</p>
+        ) : (
+          <ol className="list-inside list-decimal space-y-1.5 text-[14px] text-ink-2 marker:text-ink-3">
+            {notes.map((note, i) => (
+              <li key={i} className="leading-relaxed">{note}</li>
+            ))}
+          </ol>
+        )}
       </div>
-      {notes.length === 0 ? (
-        <p className="text-xs text-slate-600">No play notes recorded yet.</p>
-      ) : (
-        <ol className="space-y-1.5 list-decimal list-inside text-sm text-slate-300">
-          {notes.map((note, i) => (
-            <li key={i} className="leading-relaxed">{note}</li>
-          ))}
-        </ol>
-      )}
-    </div>
+    </SectionCard>
   );
 }

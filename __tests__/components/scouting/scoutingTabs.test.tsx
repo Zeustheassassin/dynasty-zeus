@@ -100,7 +100,8 @@ describe("the Scouting tab row (R16)", () => {
   it("opens Due now from Analysis → Grading checks", async () => {
     await showHub();
     fireEvent.click(screen.getByRole("tab", { name: "Analysis" }));
-    fireEvent.click(await screen.findByRole("tab", { name: /Grading checks/ }));
+    // Analysis loads lazily: under a full, busy run its tabs can take over the default second (F5, 2026-12-04).
+    fireEvent.click(await screen.findByRole("tab", { name: /Grading checks/ }, { timeout: 5000 }));
     fireEvent.click(await screen.findByRole("button", { name: /^Due now tab/ }, { timeout: 5000 }));
     await waitFor(() => expect(selected()).toContain("Due now"));
     expect(await screen.findByRole("region", { name: "Due now" }, { timeout: 5000 })).toBeTruthy();

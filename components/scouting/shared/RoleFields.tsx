@@ -21,13 +21,13 @@ export function ShouldPlayText({ fit, ready, earlier, className = "" }: {
   const old = earlier?.trim() ? `\nYour earlier hand-picked answer (no longer used): ${earlier.trim()}` : "";
   if (!fit) {
     return (
-      <span className={`text-slate-500 ${className}`} title={(ready ? "Not enough tape for a role yet." : "Loading the plays…") + old}>
+      <span className={`text-ink-3 ${className}`} title={(ready ? "Not enough tape for a role yet." : "Loading the plays…") + old}>
         {ready ? "—" : "…"}
       </span>
     );
   }
   return (
-    <span className={`text-slate-200 ${className}`} title={`Should Play = his best role bucket (read only).\n${roleFitTooltip(fit)}${old}`}>
+    <span className={`text-ink ${className}`} title={`Should Play = his best role bucket (read only).\n${roleFitTooltip(fit)}${old}`}>
       {roleLabel(fit)}
     </span>
   );

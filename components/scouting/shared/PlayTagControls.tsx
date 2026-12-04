@@ -2,10 +2,11 @@
 import { isTaggedPlay, type PlayTagSpec, type TagPosition, type TagStep } from "../../../lib/scouting/playEra";
 import { tagBadges, tagForced, tagOptions, toggleTag, visibleTags, type PlayFacts } from "../../../lib/scouting/playTags";
 import type { PlayTags } from "./hooks/usePlayTags";
+import { Choice } from "./boardParts";
+import { LABEL } from "./look";
 
-// Every board: a choice made is green (the user, 2026-12-03: "anything selected should be green").
-const ACTIVE = { blue: "bg-green-700 text-white", green: "bg-green-700 text-white" } as const;
-const IDLE = "bg-slate-800 text-slate-400 hover:bg-slate-700";
+// Every board: a choice made is green (the user, 2026-12-03: "anything selected should be green"); the buttons are
+// boardParts.tsx's Choice (follow-up F5). `accent` is kept for the callers; both accents are green.
 
 interface Props {
   tags: PlayTags;
@@ -16,7 +17,7 @@ interface Props {
    *  heading of their own; absent = the Tags row after the play (lib/scouting/playEra.ts). */
   step?: TagStep;
   accent: "blue" | "green";
-  /** Full-height (h-10) buttons, to match a logger whose other buttons are h-10. */
+  /** Full-height (40px) buttons, to match a logger whose other buttons are; otherwise the dense 36px. */
   tall?: boolean;
 }
 
@@ -27,11 +28,11 @@ interface Props {
  * tags that apply to the play show. While editing a play charted before the
  * tags, nothing shows (its tags are never written).
  */
-export default function PlayTagControls({ tags, facts, part, step, accent, tall = false }: Props) {
-  const height = tall ? "h-10" : "py-1.5";
+export default function PlayTagControls({ tags, facts, part, step, tall = false }: Props) {
+  const dense = !tall;
   if (tags.editingUntagged) {
     return part === "situation" ? (
-      <div className="px-3 py-1.5 rounded bg-slate-900 border border-slate-800 text-xs text-slate-500">
+      <div className="rounded-[9px] border border-line-strong bg-raised px-3 py-2 text-[13px] text-ink-3">
         Charted before per-play tags. Saving this edit leaves its tags blank.
       </div>
     ) : null;
@@ -52,59 +53,54 @@ export default function PlayTagControls({ tags, facts, part, step, accent, tall 
     const on = forced || tags.values[spec.column] === true;
     const note = spec.forced?.note ?? (spec.onWith ? "on with High, Low, In front or Behind" : "");
     return (
-      <button key={spec.column} type="button" aria-pressed={on} disabled={forced}
+      <Choice key={spec.column} on={on} dense={dense} disabled={forced}
         onClick={() => { for (const [column, value] of Object.entries(toggleTag(spec, !on))) tags.set(column, value); }}
         title={forced ? `${spec.label}: ${note}`
-          : spec.entry === "sticky" ? `${spec.label}: stays on for the next play until you turn it off` : spec.label}
-        className={`flex-1 whitespace-nowrap px-3 ${height} rounded text-xs font-medium transition ${on ? ACTIVE[accent] : IDLE} ${forced ? "cursor-default" : ""}`}>
+          : spec.entry === "sticky" ? `${spec.label}: stays on for the next play until you turn it off` : spec.label}>
         {spec.label}
-      </button>
+      </Choice>
     );
   };
 
   return (
     <div className="space-y-2">
       {!step && (
-        <div className="text-xs text-slate-500">
+        <div className={LABEL}>
           {part === "situation" ? "Situation" : "Tags"}
-          {sticky.length > 0 && <span className="text-slate-600"> · {sticky.join(" and ")} stay on for the next play</span>}
+          {sticky.length > 0 && <span className="ml-2 text-[12px] font-normal normal-case tracking-normal"> {sticky.join(" and ")} stay on for the next play</span>}
         </div>
       )}
       {groups.map((group) => (
         <div key={group} role="group" aria-label={group} className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs mr-1 text-slate-500">{group}</span>
+          <span className="mr-1 text-[13px] text-ink-3">{group}</span>
           {toggles.filter((s) => s.group === group).map(toggle)}
         </div>
       ))}
       {loose.length > 0 && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5">
           {loose.map(toggle)}
         </div>
       )}
       {pickers.map((spec) => (
-        <TagPicker key={spec.column} spec={spec} tags={tags} accent={accent} height={height} />
+        <TagPicker key={spec.column} spec={spec} tags={tags} dense={dense} />
       ))}
     </div>
   );
 }
 
-function TagPicker({ spec, tags, accent, height }: { spec: PlayTagSpec; tags: PlayTags; accent: "blue" | "green"; height: string }) {
+function TagPicker({ spec, tags, dense }: { spec: PlayTagSpec; tags: PlayTags; dense: boolean }) {
   const value = tags.values[spec.column] ?? null;
   const unpicked = spec.required && value == null;
   return (
     <div role="group" aria-label={spec.label} className="flex flex-wrap items-center gap-1.5">
-      <span className={`text-xs mr-1 ${unpicked ? "text-amber-400" : "text-slate-500"}`}>{spec.label}</span>
-      {tagOptions(spec).map((opt) => {
-        const on = value === opt.value;
-        return (
-          <button key={String(opt.value)} type="button" aria-pressed={on}
-            onClick={() => tags.set(spec.column, opt.value)}
-            className={`flex-1 whitespace-nowrap px-3 ${height} rounded text-xs font-medium transition ${on ? ACTIVE[accent] : IDLE} ${unpicked ? "ring-1 ring-amber-500/70" : ""}`}>
-            {opt.label}
-          </button>
-        );
-      })}
-      {unpicked && <span className="text-[12px] text-amber-400">pick one to log</span>}
+      <span className={`mr-1 text-[13px] ${unpicked ? "text-gold" : "text-ink-3"}`}>{spec.label}</span>
+      {tagOptions(spec).map((opt) => (
+        <Choice key={String(opt.value)} on={value === opt.value} dense={dense} needed={unpicked}
+          onClick={() => tags.set(spec.column, opt.value)}>
+          {opt.label}
+        </Choice>
+      ))}
+      {unpicked && <span className="text-[12px] text-gold">pick one to log</span>}
     </div>
   );
 }
@@ -117,10 +113,10 @@ function TagPicker({ spec, tags, accent, height }: { spec: PlayTagSpec; tags: Pl
 export function PlayTagBadges({ play, position }: { play: object; position: TagPosition }) {
   if (!isTaggedPlay(play, position)) return null;
   return (
-    <span className="flex items-center gap-2 min-w-0 overflow-hidden whitespace-nowrap">
-      <span className="text-sky-500" title="Charted with per-play tags" aria-label="Tagged play">•</span>
+    <span className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap">
+      <span className="text-ink-3" title="Charted with per-play tags" aria-label="Tagged play">•</span>
       {tagBadges(play, position).map((b) => (
-        <span key={b.column} className="text-sky-300" title={b.title}>{b.text}</span>
+        <span key={b.column} className="text-ink" title={b.title}>{b.text}</span>
       ))}
     </span>
   );

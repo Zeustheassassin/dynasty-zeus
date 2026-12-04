@@ -72,7 +72,8 @@ async function openBoard() {
 }
 
 const button = (name: string) => screen.getByRole("button", { name });
-const on = (name: string) => !button(name).className.includes("bg-slate-800");
+// Every logger choice says whether it's on (boardParts.tsx Choice, follow-up F5).
+const on = (name: string) => button(name).getAttribute("aria-pressed") === "true";
 const queryButton = (name: string) => screen.queryByRole("button", { name });
 
 function expectFreshDropback() {

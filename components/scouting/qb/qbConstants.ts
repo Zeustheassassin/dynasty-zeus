@@ -15,6 +15,7 @@ import type {
   QBIntType,
   QBTouch,
 } from "../../../lib/types";
+import type { ChoiceTone } from "../shared/boardParts";
 
 // The QB board's fresh play (the user, 2026-11-26, stage 4 of the scouting
 // plan): it opens on, and every reset returns to, Shotgun / Pass / 1st Option /
@@ -63,10 +64,10 @@ export const SNAP_POSITIONS: { key: QBSnapPosition; label: string }[] = [
   { key: "under_center", label: "Under Center" },
 ];
 
-export const PLAY_TYPES: { key: QBPlayType; label: string; color: string }[] = [
-  { key: "run",  label: "Run",  color: "bg-green-700" },
-  { key: "rpo",  label: "RPO",  color: "bg-green-700" },
-  { key: "pass", label: "Pass", color: "bg-green-700" },
+export const PLAY_TYPES: { key: QBPlayType; label: string }[] = [
+  { key: "run",  label: "Run" },
+  { key: "rpo",  label: "RPO" },
+  { key: "pass", label: "Pass" },
 ];
 
 export const TIMINGS: { key: QBTiming; label: string }[] = [
@@ -79,13 +80,15 @@ export const TIMINGS: { key: QBTiming; label: string }[] = [
   { key: "throw_away",    label: "Throw Away" },
 ];
 
-export const ACCURACIES: { key: QBAccuracy; label: string; active: string }[] = [
-  { key: "on_target",   label: "On Target",   active: "bg-green-700" },
-  { key: "high",        label: "High",        active: "bg-red-600" },
-  { key: "low",         label: "Low",         active: "bg-red-600" },
-  { key: "in_front",    label: "In Front",    active: "bg-red-600" },
-  { key: "behind",      label: "Behind",      active: "bg-red-600" },
-  { key: "tipped_ball", label: "Tipped Ball", active: "bg-amber-500 !text-slate-950" },
+// The logger's colour once picked (boardParts.tsx Choice, f02a8c9's rule): on target green, a miss red, a tipped
+// ball yellow.
+export const ACCURACIES: { key: QBAccuracy; label: string; tone: ChoiceTone }[] = [
+  { key: "on_target",   label: "On Target",   tone: "good" },
+  { key: "high",        label: "High",        tone: "bad" },
+  { key: "low",         label: "Low",         tone: "bad" },
+  { key: "in_front",    label: "In Front",    tone: "bad" },
+  { key: "behind",      label: "Behind",      tone: "bad" },
+  { key: "tipped_ball", label: "Tipped Ball", tone: "mid" },
 ];
 
 export const PLATFORMS: { key: QBPlatform; label: string }[] = [
@@ -109,11 +112,12 @@ export const PLATFORM_BREAKDOWN: { key: PlatformBreakdownKey; label: string }[] 
   { key: "on_the_run_cross_body",  label: "On the Run — Cross Body" },
 ];
 
-export const PRESSURES: { key: QBPressure; label: string; active: string }[] = [
-  { key: "clean",      label: "Clean Pocket",   active: "bg-green-700" },
-  { key: "mid",        label: "Mid Pressure",   active: "bg-amber-500 !text-slate-950" },
-  { key: "backside",   label: "Backside Pressure",  active: "bg-amber-500 !text-slate-950" },
-  { key: "front_side", label: "Front Side Pressure", active: "bg-amber-500 !text-slate-950" },
+// Clean green, any pressure yellow (f02a8c9).
+export const PRESSURES: { key: QBPressure; label: string; tone: ChoiceTone }[] = [
+  { key: "clean",      label: "Clean Pocket",        tone: "good" },
+  { key: "mid",        label: "Mid Pressure",        tone: "mid" },
+  { key: "backside",   label: "Backside Pressure",   tone: "mid" },
+  { key: "front_side", label: "Front Side Pressure", tone: "mid" },
 ];
 
 export const PRESSURE_HANDLINGS: { key: QBPressureHandling; label: string }[] = [
@@ -143,9 +147,10 @@ export const DEPTH_ROWS: { label: string; short: string; depths: { loc: string; 
   ]},
 ];
 
+/** On-target % against its lines (unchanged): 65+ green, 50+ gold, under red. */
 export function onTargetColor(p: number | null): string {
-  if (p === null) return "text-slate-600";
-  if (p >= 65) return "text-emerald-400";
-  if (p >= 50) return "text-amber-400";
-  return "text-red-400";
+  if (p === null) return "text-ink-3";
+  if (p >= 65) return "text-good";
+  if (p >= 50) return "text-gold";
+  return "text-bad";
 }

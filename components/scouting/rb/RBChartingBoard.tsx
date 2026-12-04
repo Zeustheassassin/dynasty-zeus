@@ -13,6 +13,11 @@ import { usePffGameLog } from "../pff/usePffGameLog";
 import { useGameContextLog } from "../context/useGameContextLog";
 import GameContextPanel from "../context/GameContextPanel";
 import { PffLogBar, PffLogCells, PffLogFooter, PffLogHeaders } from "../pff/PffGameLogColumns";
+import {
+  BoardEmpty, Choice, ChoicePair, ChoiceRow, LogRow, LoggerCard, LoggerNote, LoggerPanel, PlayList, PlayRowActions,
+  StatTiles, SubRowName, playRowClass, signed,
+} from "../shared/boardParts";
+import { BLURB, HEAD_ROW, LABEL, ROW, SectionCard, TABLE, TABLE_BOX, TD, TH } from "../shared/look";
 import type { ChartingBoardConfig } from "../shared/ChartingBoard";
 import { useChartingState } from "../shared/hooks/useChartingState";
 import { usePlayTags } from "../shared/hooks/usePlayTags";
@@ -122,31 +127,31 @@ function mergeRunTypeStats(a: RunTypeStat, b: RunTypeStat): RunTypeStat {
   };
 }
 
+// Success against his lines, unchanged from the board's first look (follow-up F5 kept them): 55%+ green, 40%+ gold,
+// under red; with a loaded box or an unblocked defender, 50%+ green, else red.
+const sucTone = (v: number | null) => v === null ? "text-ink-3" : v >= 55 ? "text-good" : v >= 40 ? "text-gold" : "text-bad";
+const hardTone = (v: number | null) => v === null ? "text-ink-3" : v >= 50 ? "text-good" : "text-bad";
+
 function StatRow({ label, s, indent }: { label: string; s: RunTypeStat; indent?: boolean }) {
-  const successColor = s.successPct !== null
-    ? s.successPct >= 55 ? "text-emerald-400" : s.successPct >= 40 ? "text-amber-400" : "text-red-400"
-    : "text-slate-600";
   return (
-    <tr className="border-b border-slate-800/60 hover:bg-slate-800/30">
-      <td className={`py-2 pr-2 text-sm font-medium ${indent ? "pl-5 text-slate-400 text-xs" : "text-white"}`}>
-        {indent && <span className="text-slate-600 mr-1">↳</span>}{label}
-      </td>
-      <td className="py-2 px-2 text-right text-sm text-blue-400">{s.attempts || "—"}</td>
-      <td className={`py-2 px-2 text-right text-sm font-semibold ${successColor}`}>
+    <tr className={ROW}>
+      <td className={TD}>{indent ? <SubRowName>{label}</SubRowName> : <span className="font-semibold text-ink">{label}</span>}</td>
+      <td className={`${TD} text-right tabular-nums`}>{s.attempts || "—"}</td>
+      <td className={`${TD} text-right font-semibold tabular-nums ${sucTone(s.successPct)}`}>
         {s.successPct !== null ? `${s.successPct}%` : "—"}
       </td>
-      <td className="py-2 px-2 text-right text-xs text-slate-400">
+      <td className={`${TD} text-right tabular-nums`}>
         {s.loadedBox > 0 ? `${s.loadedBox}` : "—"}
-        {s.loadedBoxPct !== null && <span className="text-slate-600 ml-1">({s.loadedBoxPct}%)</span>}
+        {s.loadedBoxPct !== null && <span className="ml-1 text-ink-3">({s.loadedBoxPct}%)</span>}
       </td>
-      <td className={`py-2 px-2 text-right text-xs font-medium ${s.loadedBoxSuccessPct !== null ? (s.loadedBoxSuccessPct >= 50 ? "text-emerald-400" : "text-red-400") : "text-slate-600"}`}>
+      <td className={`${TD} text-right font-semibold tabular-nums ${hardTone(s.loadedBoxSuccessPct)}`}>
         {s.loadedBoxSuccessPct !== null ? `${s.loadedBoxSuccessPct}%` : "—"}
       </td>
-      <td className="py-2 px-2 text-right text-xs text-slate-400">
+      <td className={`${TD} text-right tabular-nums`}>
         {s.unblocked > 0 ? `${s.unblocked}` : "—"}
-        {s.unblockedPct !== null && <span className="text-slate-600 ml-1">({s.unblockedPct}%)</span>}
+        {s.unblockedPct !== null && <span className="ml-1 text-ink-3">({s.unblockedPct}%)</span>}
       </td>
-      <td className={`py-2 pl-2 text-right text-xs font-medium ${s.unblockedSuccessPct !== null ? (s.unblockedSuccessPct >= 50 ? "text-emerald-400" : "text-red-400") : "text-slate-600"}`}>
+      <td className={`${TD} text-right font-semibold tabular-nums ${hardTone(s.unblockedSuccessPct)}`}>
         {s.unblockedSuccessPct !== null ? `${s.unblockedSuccessPct}%` : "—"}
       </td>
     </tr>
@@ -582,117 +587,107 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
       renderGameBadge={(g) => {
         const rs = gameStats[g.id];
         const hasStats = !!rs && RUN_TYPE_KEYS.some((k) => rs[k].count > 0);
-        const srae = perGameSrae[g.id] ?? null;
+        const srae = signed(perGameSrae[g.id] ?? null);
         return (
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             {hasStats && (
-              <div className="hidden md:flex items-center gap-3 text-[12px] whitespace-nowrap">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 whitespace-nowrap text-[12px]">
                 {RUN_TYPE_LABELS.map(({ key, label }) => {
                   const s = rs![key];
                   return (
                     <div key={key} className="flex flex-col items-center">
-                      <span className="text-slate-500">
-                        {label} <span className="text-slate-300 font-medium">
+                      <span className="text-ink-3">
+                        {label} <span className="font-semibold text-ink-2">
                           {s.count > 0 ? `${Math.round((s.success / s.count) * 100)}%` : "—"}
                         </span>
                       </span>
-                      <span className="text-slate-600">{s.count > 0 ? `${s.success}/${s.count}` : "—"}</span>
+                      <span className="tabular-nums text-ink-3">{s.count > 0 ? `${s.success}/${s.count}` : "—"}</span>
                     </div>
                   );
                 })}
               </div>
             )}
-            <div className={`text-[12px] font-semibold whitespace-nowrap flex-shrink-0 ${srae == null ? "text-slate-600" : srae >= 0 ? "text-emerald-400" : "text-red-400"}`}>
-              SRAE {srae == null ? "—" : `${srae >= 0 ? "+" : ""}${srae.toFixed(1)}`}
+            <div className={`flex-shrink-0 whitespace-nowrap text-[12px] font-semibold ${srae.tone === "good" ? "text-good" : srae.tone === "bad" ? "text-bad" : "text-ink-3"}`}>
+              SRAE {srae.text}
             </div>
-            <div className="text-xs text-green-400 flex-shrink-0">{gamePlayCounts[g.id] ?? 0}pl</div>
+            <div className="flex-shrink-0 text-[12px] tabular-nums text-ink-2">{gamePlayCounts[g.id] ?? 0}pl</div>
           </div>
         );
       }}
       renderHeaderStats={() => (
         <>
           <div>{stats.totalPlays} plays · {sampleGameCount} games</div>
-          <div className="text-green-400">{stats.runAttempts} runs · {stats.routeAttempts} routes</div>
+          <div className="text-ink-2">{stats.runAttempts} runs · {stats.routeAttempts} routes</div>
         </>
       )}
       renderBreakdown={() => (
-        <div className="space-y-5">
+        <div className="space-y-4">
           {loading ? (
-            <div className="text-slate-500 text-sm text-center py-8">Loading…</div>
+            <BoardEmpty>Loading…</BoardEmpty>
           ) : stats.totalPlays === 0 ? (
-            <div className="text-slate-500 text-sm text-center py-8">
-              No plays charted yet. Go to &quot;Chart Game&quot; to start logging.
-            </div>
+            <BoardEmpty>No plays charted yet. Go to &quot;Chart Game&quot; to start logging.</BoardEmpty>
           ) : (
             <>
-              {/* Summary cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                {[
-                  { label: "Total Plays",  value: stats.totalPlays,        color: "text-blue-400" },
-                  { label: "Run Attempts", value: stats.runAttempts,       color: "text-green-400" },
-                  { label: "Pass Block",   value: stats.passBlockAttempts, color: "text-purple-400" },
-                  { label: "Run Block",    value: stats.runBlockAttempts,  color: "text-orange-400" },
-                  { label: "Decoy",        value: stats.decoyAttempts,     color: "text-amber-500" },
-                  { label: "Routes",       value: stats.routeAttempts,     color: "text-blue-300" },
-                  { label: "Open",         value: stats.routeOpen,         color: "text-emerald-300" },
-                  { label: "Targeted",     value: stats.routeTargets,      color: "text-amber-400" },
-                  { label: "Catches",      value: stats.routeCatches,      color: "text-emerald-400" },
-                  { label: "Games",        value: games.length,            color: "text-slate-300" },
-                ].map((s) => (
-                  <div key={s.label} className="p-3 bg-slate-900 rounded-lg border border-slate-800">
-                    <div className="text-xs text-slate-500 mb-1">{s.label}</div>
-                    <div className={`text-xl font-bold ${s.color}`}>{s.value}</div>
-                  </div>
-                ))}
-              </div>
+              <StatTiles label="His charting in numbers" stats={[
+                { label: "Total Plays", value: stats.totalPlays },
+                { label: "Run Attempts", value: stats.runAttempts },
+                { label: "Pass Block", value: stats.passBlockAttempts },
+                { label: "Run Block", value: stats.runBlockAttempts },
+                { label: "Decoy", value: stats.decoyAttempts },
+                { label: "Games", value: games.length },
+              ]} />
+              {stats.routeAttempts > 0 && (
+                <StatTiles label="His routes" stats={[
+                  { label: "Routes", value: stats.routeAttempts },
+                  { label: "Open", value: stats.routeOpen },
+                  { label: "Targeted", value: stats.routeTargets },
+                  { label: "Catches", value: stats.routeCatches },
+                ]} />
+              )}
 
-              {/* Formation breakdown */}
-              <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-                <div className="text-xs text-slate-500 mb-3">Formation Breakdown</div>
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-800 text-xs text-slate-600">
-                      <th className="text-left pb-1.5 pr-3">Formation</th>
-                      <th className="text-right pb-1.5 px-2">Att</th>
-                      <th className="text-right pb-1.5 px-2">Suc</th>
-                      <th className="text-right pb-1.5 pl-2">Suc%</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/60">
-                    {FORMATIONS.map(({ key, label }) => {
-                      const f = stats.formationStats[key];
-                      const color = f.successPct !== null
-                        ? f.successPct >= 55 ? "text-emerald-400" : f.successPct >= 40 ? "text-amber-400" : "text-red-400"
-                        : "text-slate-600";
-                      return (
-                        <tr key={key} className="hover:bg-slate-800/30">
-                          <td className="py-2 pr-3 text-white font-medium">{label}</td>
-                          <td className="py-2 px-2 text-right text-blue-400">{f.attempts || "—"}</td>
-                          <td className="py-2 px-2 text-right text-slate-300">{f.successes || "—"}</td>
-                          <td className={`py-2 pl-2 text-right font-semibold ${color}`}>
-                            {f.successPct !== null ? `${f.successPct}%` : "—"}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Run type matrix */}
-              <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-                <div className="text-xs text-slate-500 mb-3">Run Type Breakdown</div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm min-w-[620px]">
+              <SectionCard id="rb-formation" title="Formation Breakdown" note="Run plays only. Success 55%+ green, 40%+ gold, under 40% red.">
+                <div className={TABLE_BOX}>
+                  <table className={TABLE}>
                     <thead>
-                      <tr className="border-b border-slate-800 text-xs text-slate-600">
-                        <th className="text-left pb-1.5 pr-2">Run Type</th>
-                        <th className="text-right pb-1.5 px-2">Att</th>
-                        <th className="text-right pb-1.5 px-2">Suc%</th>
-                        <th className="text-right pb-1.5 px-2 text-teal-600">LB (n%)</th>
-                        <th className="text-right pb-1.5 px-2 text-teal-600">LB Suc%</th>
-                        <th className="text-right pb-1.5 px-2 text-orange-700">UB (n%)</th>
-                        <th className="text-right pb-1.5 pl-2 text-orange-700">UB Suc%</th>
+                      <tr className={HEAD_ROW}>
+                        <th className={TH}>Formation</th>
+                        <th className={`${TH} text-right`}>Att</th>
+                        <th className={`${TH} text-right`}>Suc</th>
+                        <th className={`${TH} text-right`}>Suc%</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {FORMATIONS.map(({ key, label }) => {
+                        const f = stats.formationStats[key];
+                        return (
+                          <tr key={key} className={ROW}>
+                            <td className={`${TD} font-semibold text-ink`}>{label}</td>
+                            <td className={`${TD} text-right tabular-nums`}>{f.attempts || "—"}</td>
+                            <td className={`${TD} text-right tabular-nums`}>{f.successes || "—"}</td>
+                            <td className={`${TD} text-right font-semibold tabular-nums ${sucTone(f.successPct)}`}>
+                              {f.successPct !== null ? `${f.successPct}%` : "—"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </SectionCard>
+
+              <SectionCard id="rb-run-types" title="Run Type Breakdown"
+                note="LB = Loaded Box · UB = Unblocked Defender · Suc% = success / attempts. With a loaded box or an unblocked defender, 50%+ is green.">
+                <div className={TABLE_BOX}>
+                  <table className={`${TABLE} min-w-[620px]`}>
+                    <thead>
+                      <tr className={HEAD_ROW}>
+                        <th className={TH}>Run Type</th>
+                        <th className={`${TH} text-right`}>Att</th>
+                        <th className={`${TH} text-right`}>Suc%</th>
+                        <th className={`${TH} border-l border-line text-right`}>LB (n%)</th>
+                        <th className={`${TH} text-right`}>LB Suc%</th>
+                        <th className={`${TH} border-l border-line text-right`}>UB (n%)</th>
+                        <th className={`${TH} text-right`}>UB Suc%</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -706,95 +701,89 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                       <StatRow label="Run Block"       s={stats.runTypes.runBlock} />
                     </tbody>
                   </table>
-                  <div className="mt-2 flex gap-4 text-[12px] text-slate-600">
-                    <span><span className="text-teal-600">LB</span> = Loaded Box</span>
-                    <span><span className="text-orange-700">UB</span> = Unblocked Defender</span>
-                    <span>Suc% = success / attempts</span>
-                  </div>
                 </div>
-              </div>
+              </SectionCard>
 
               {/* Route Type Breakdown */}
               {stats.routeAttempts > 0 && (
-                <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-                  <div className="text-xs text-slate-500 mb-3">Route Type Breakdown</div>
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-slate-800 text-xs text-slate-600">
-                        <th className="text-left pb-1.5 pr-2">Route</th>
-                        <th className="text-right pb-1.5 px-2">Routes</th>
-                        <th className="text-right pb-1.5 px-2 text-emerald-600">Open</th>
-                        <th className="text-right pb-1.5 px-2 text-amber-600">Targeted</th>
-                        <th className="text-right pb-1.5 pl-2 text-blue-400">Catches</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/60">
-                      {ROUTE_TYPES.map(({ key, label }) => {
-                        const r = stats.routeByType[key];
-                        const catchPct = r.targets > 0 ? ((r.catches / r.targets) * 100).toFixed(0) : null;
-                        // Tree routes saved in this bucket (data collection only), then "Not split".
-                        const subRows = [
-                          ...r.tree.map((t) => ({ key: t.key, label: t.label, row: t })),
-                          ...(r.unsplit ? [{ key: "unsplit", label: "Not split", row: r.unsplit }] : []),
-                        ];
-                        return (
-                          <Fragment key={key}>
-                          <tr className="hover:bg-slate-800/30">
-                            <td className="py-2 pr-2 text-sm font-medium text-white">{label}</td>
-                            <td className="py-2 px-2 text-right text-sm text-blue-400">{r.routes || "—"}</td>
-                            <td className="py-2 px-2 text-right text-sm text-emerald-400">{r.open > 0 ? r.open : "—"}</td>
-                            <td className="py-2 px-2 text-right text-sm text-amber-400">{r.targets > 0 ? r.targets : "—"}</td>
-                            <td className="py-2 pl-2 text-right text-sm">
-                              {r.catches > 0 ? (
-                                <span className="text-blue-400 font-semibold">
-                                  {r.catches}
-                                  {catchPct !== null && <span className="text-slate-500 font-normal ml-1">({catchPct}%)</span>}
-                                </span>
-                              ) : "—"}
-                            </td>
-                          </tr>
-                          {subRows.map(({ key: sk, label: sl, row }) => (
-                            <tr key={`${key}-${sk}`} className="hover:bg-slate-800/30 text-xs text-slate-400">
-                              <td className="py-1 pr-2 pl-4 whitespace-nowrap">
-                                <span className="text-slate-600 mr-1" aria-hidden="true">↳</span>{sl}
+                <SectionCard id="rb-routes" title="Route Type Breakdown" note="Each bucket, with the tree routes saved in it under it.">
+                  <div className={TABLE_BOX}>
+                    <table className={TABLE}>
+                      <thead>
+                        <tr className={HEAD_ROW}>
+                          <th className={TH}>Route</th>
+                          <th className={`${TH} text-right`}>Routes</th>
+                          <th className={`${TH} text-right`}>Open</th>
+                          <th className={`${TH} text-right`}>Targeted</th>
+                          <th className={`${TH} text-right`}>Catches</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {ROUTE_TYPES.map(({ key, label }) => {
+                          const r = stats.routeByType[key];
+                          const catchPct = r.targets > 0 ? ((r.catches / r.targets) * 100).toFixed(0) : null;
+                          // Tree routes saved in this bucket (data collection only), then "Not split".
+                          const subRows = [
+                            ...r.tree.map((t) => ({ key: t.key, label: t.label, row: t })),
+                            ...(r.unsplit ? [{ key: "unsplit", label: "Not split", row: r.unsplit }] : []),
+                          ];
+                          return (
+                            <Fragment key={key}>
+                            <tr className={ROW}>
+                              <td className={`${TD} font-semibold text-ink`}>{label}</td>
+                              <td className={`${TD} text-right tabular-nums`}>{r.routes || "—"}</td>
+                              <td className={`${TD} text-right tabular-nums`}>{r.open > 0 ? r.open : "—"}</td>
+                              <td className={`${TD} text-right tabular-nums`}>{r.targets > 0 ? r.targets : "—"}</td>
+                              <td className={`${TD} text-right tabular-nums`}>
+                                {r.catches > 0 ? (
+                                  <span className="font-semibold text-ink">
+                                    {r.catches}
+                                    {catchPct !== null && <span className="ml-1 font-normal text-ink-3">({catchPct}%)</span>}
+                                  </span>
+                                ) : "—"}
                               </td>
-                              <td className="py-1 px-2 text-right">{row.routes}</td>
-                              <td className="py-1 px-2 text-right">{row.open || "—"}</td>
-                              <td className="py-1 px-2 text-right">{row.targets || "—"}</td>
-                              <td className="py-1 pl-2 text-right">{row.catches || "—"}</td>
                             </tr>
-                          ))}
-                          </Fragment>
-                        );
-                      })}
-                      {/* Total row */}
-                      <tr className="border-t border-slate-700 text-xs text-slate-500 font-medium">
-                        <td className="pt-2 pr-2">Total</td>
-                        <td className="pt-2 px-2 text-right text-blue-400">{stats.routeAttempts}</td>
-                        <td className="pt-2 px-2 text-right text-emerald-400">{stats.routeOpen > 0 ? stats.routeOpen : "—"}</td>
-                        <td className="pt-2 px-2 text-right text-amber-400">{stats.routeTargets > 0 ? stats.routeTargets : "—"}</td>
-                        <td className="pt-2 pl-2 text-right text-blue-400">{stats.routeCatches > 0 ? stats.routeCatches : "—"}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
+                            {subRows.map(({ key: sk, label: sl, row }) => (
+                              <tr key={`${key}-${sk}`} className={ROW}>
+                                <td className={TD}><SubRowName>{sl}</SubRowName></td>
+                                <td className={`${TD} text-right tabular-nums`}>{row.routes}</td>
+                                <td className={`${TD} text-right tabular-nums`}>{row.open || "—"}</td>
+                                <td className={`${TD} text-right tabular-nums`}>{row.targets || "—"}</td>
+                                <td className={`${TD} text-right tabular-nums`}>{row.catches || "—"}</td>
+                              </tr>
+                            ))}
+                            </Fragment>
+                          );
+                        })}
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t border-line-strong font-semibold text-ink">
+                          <td className={TD}>Total</td>
+                          <td className={`${TD} text-right tabular-nums`}>{stats.routeAttempts}</td>
+                          <td className={`${TD} text-right tabular-nums`}>{stats.routeOpen > 0 ? stats.routeOpen : "—"}</td>
+                          <td className={`${TD} text-right tabular-nums`}>{stats.routeTargets > 0 ? stats.routeTargets : "—"}</td>
+                          <td className={`${TD} text-right tabular-nums`}>{stats.routeCatches > 0 ? stats.routeCatches : "—"}</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                </SectionCard>
               )}
 
               {/* Play outcome flag */}
               {stats.runAttempts > 0 && (
-                <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-                  <div className="text-xs text-slate-500 mb-3">Play Outcome Flags <span className="text-slate-700">(% of {stats.runAttempts} run attempts)</span></div>
-                  <div className="grid grid-cols-3 gap-3">
-                    <div className="p-3 bg-slate-800/50 rounded-lg text-center">
-                      <div className="text-xs text-slate-500 mb-1">Run Stuff</div>
-                      <div className="text-xl font-bold text-red-400">{stats.flags.runStuff.count}</div>
-                      <div className="text-xs text-slate-500 mt-0.5">{stats.flags.runStuff.pct !== null ? `${stats.flags.runStuff.pct}%` : "—"}</div>
+                <SectionCard id="rb-flags" title="Play Outcome Flags" count={`% of ${stats.runAttempts} run attempts`}>
+                  <div className="flex flex-wrap items-center gap-x-8 gap-y-3 border-t border-line px-4 py-4">
+                    <div>
+                      <div className={LABEL}>Run Stuff</div>
+                      <div className="mt-1 font-display text-[28px] font-bold leading-none tabular-nums text-ink">{stats.flags.runStuff.count}</div>
+                      <div className="mt-1 text-[12px] text-ink-3">{stats.flags.runStuff.pct !== null ? `${stats.flags.runStuff.pct}%` : "—"}</div>
                     </div>
-                    <div className="col-span-2 p-3 text-xs text-slate-500 self-center">
+                    <p className={`max-w-xl ${BLURB}`}>
                       Broken tackles and explosive runs come from PFF (missed tackles, 10+ and 15+ yard runs): see the PFF columns on the Games tab.
-                    </div>
+                    </p>
                   </div>
-                </div>
+                </SectionCard>
               )}
 
               {/* Play Notes */}
@@ -808,240 +797,143 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
       )}
       renderPlayLogger={(sg) => (
         !sg ? (
-          <div className="text-slate-500 text-sm text-center py-12">Select or add a game to start logging plays.</div>
+          <BoardEmpty>Select or add a game to start logging plays.</BoardEmpty>
         ) : (
-          <div className="space-y-4">
-            <div className="text-sm font-medium text-slate-300">
-              Logging: <span className="text-white">{sg.season_year} vs {sg.opponent}</span>
-              <span className="ml-2 text-green-400 text-xs">{gamePlays.length} plays</span>
-            </div>
-
+          <LoggerCard game={sg} meta={`${gamePlays.length} plays`}>
             {/* The user's charting order (2026-10-23): situation, alignment, play type, what he did, what happened. */}
             <PlayTagControls tags={tags} facts={tagFacts} part="situation" accent="green" />
 
             {/* Alignment: formation, and split out wide (every play, RB by default) */}
-            <div className="flex flex-wrap gap-4">
-              <div className="flex-1 whitespace-nowrap">
-                <div className="text-xs text-slate-500 mb-2">Formation</div>
-                <div className="flex gap-2">
-                  {FORMATIONS.map((f) => (
-                    <button key={f.key} onClick={() => setFormation(f.key)}
-                      className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition ${formation === f.key ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="flex-1 whitespace-nowrap">
-                <div className="text-xs text-slate-500 mb-2">Aligned at Snap</div>
-                <div className="flex gap-2">
-                  <button onClick={() => pickAlignment(false)} aria-pressed={!alignedAsWr}
-                    className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition ${!alignedAsWr ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                    RB
-                  </button>
-                  <button onClick={() => pickAlignment(true)} aria-pressed={alignedAsWr}
-                    className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition ${alignedAsWr ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                    WR Split Out
-                  </button>
-                </div>
-              </div>
-            </div>
+            <ChoicePair>
+              <ChoiceRow label="Formation" wrap={false}>
+                {FORMATIONS.map((f) => (
+                  <Choice key={f.key} on={formation === f.key} onClick={() => setFormation(f.key)}>{f.label}</Choice>
+                ))}
+              </ChoiceRow>
+              <ChoiceRow label="Aligned at Snap" wrap={false}>
+                <Choice on={!alignedAsWr} onClick={() => pickAlignment(false)}>RB</Choice>
+                <Choice on={alignedAsWr} onClick={() => pickAlignment(true)}>WR Split Out</Choice>
+              </ChoiceRow>
+            </ChoicePair>
 
             {/* Play Type: run plays and pass plays in their own boxes, one click either way */}
             <div>
-              <div className="text-xs text-slate-500 mb-2">Play Type</div>
-              <div className="space-y-2">
-                <div className="p-2 bg-slate-900 border border-slate-800 rounded-lg space-y-2">
-                  <div className="text-xs text-green-500/80 font-medium uppercase tracking-wider">Run Play</div>
+              <div className={`mb-2 ${LABEL}`}>Play Type</div>
+              <div className="grid grid-cols-1 gap-2 lg:grid-cols-[2fr_1fr]">
+                <div className="space-y-2 rounded-[12px] border border-line bg-ground/60 p-2.5">
+                  <div className="text-[12px] font-semibold text-ink-2">Run Play</div>
                   <div className="flex flex-wrap gap-2">
-                    <div className="flex-1 min-w-[10rem]">
-                      <div className="text-[12px] text-slate-600 mb-1 font-medium uppercase tracking-wider">Man Gap</div>
-                      <div className="flex gap-2">
+                    <div className="min-w-[10rem] flex-1">
+                      <div className="mb-1 text-[12px] text-ink-3">Man Gap</div>
+                      <div className="flex gap-1.5">
                         {(["outside_man_gap", "inside_man_gap"] as RBRunType[]).map((rt) => (
-                          <button key={rt} onClick={() => pickRunType(rt)}
-                            className={`flex-1 py-2 rounded text-xs font-medium transition ${runType === rt ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                          <Choice key={rt} dense on={runType === rt} onClick={() => pickRunType(rt)}>
                             {rt === "outside_man_gap" ? "Outside" : "Inside"}
-                          </button>
+                          </Choice>
                         ))}
                       </div>
                     </div>
-                    <div className="flex-1 min-w-[10rem]">
-                      <div className="text-[12px] text-slate-600 mb-1 font-medium uppercase tracking-wider">Zone</div>
-                      <div className="flex gap-2">
+                    <div className="min-w-[10rem] flex-1">
+                      <div className="mb-1 text-[12px] text-ink-3">Zone</div>
+                      <div className="flex gap-1.5">
                         {(["outside_zone", "inside_zone"] as RBRunType[]).map((rt) => (
-                          <button key={rt} onClick={() => pickRunType(rt)}
-                            className={`flex-1 py-2 rounded text-xs font-medium transition ${runType === rt ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                          <Choice key={rt} dense on={runType === rt} onClick={() => pickRunType(rt)}>
                             {rt === "outside_zone" ? "Outside" : "Inside"}
-                          </button>
+                          </Choice>
                         ))}
                       </div>
                     </div>
                   </div>
-                  <button onClick={() => pickRunType("run_block")}
-                    className={`w-full py-2 rounded text-sm font-medium transition ${runType === "run_block" ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                    Run Block
-                  </button>
+                  <Choice dense on={runType === "run_block"} className="w-full" onClick={() => pickRunType("run_block")}>Run Block</Choice>
                 </div>
-                <div className="p-2 bg-slate-900 border border-slate-800 rounded-lg space-y-2">
-                  <div className="text-xs text-blue-400/80 font-medium uppercase tracking-wider">Pass Play</div>
-                  <div className="flex gap-2">
-                    <button onClick={pickRouteRun}
-                      className={`flex-1 py-2 rounded text-sm font-medium transition ${runType === "route" ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                      Route Run
-                    </button>
-                    <button onClick={() => pickRunType("pass_block")}
-                      className={`flex-1 py-2 rounded text-sm font-medium transition ${runType === "pass_block" ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                      Pass Block
-                    </button>
+                <div className="flex flex-col gap-2 rounded-[12px] border border-line bg-ground/60 p-2.5">
+                  <div className="text-[12px] font-semibold text-ink-2">Pass Play</div>
+                  <div className="flex gap-1.5">
+                    <Choice dense on={runType === "route"} onClick={pickRouteRun}>Route Run</Choice>
+                    <Choice dense on={runType === "pass_block"} onClick={() => pickRunType("pass_block")}>Pass Block</Choice>
                   </div>
                 </div>
-                <button onClick={() => pickRunType("decoy")}
-                  className={`w-full py-2 rounded text-sm font-medium transition ${runType === "decoy" ? "bg-amber-500 text-slate-950" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                  Decoy
-                </button>
               </div>
+              <Choice dense on={runType === "decoy"} tone="mid" className="mt-2 w-full" onClick={() => pickRunType("decoy")}>Decoy</Choice>
             </div>
 
             {/* Route play UI */}
             {runType === "route" ? (
-              <div className="space-y-3 p-3 bg-slate-900/60 rounded-lg border border-blue-900/50">
-                <div className="text-xs text-blue-400 font-medium">Route Run Options</div>
+              <LoggerPanel title="Route Run Options">
                 {/* The route off the WR / TE tree: the backfield routes, or every route split out wide. */}
                 <div>
-                  <div className="text-xs text-slate-500 mb-2">
-                    Route <span className="text-slate-600">{alignedAsWr ? "· split out wide: full route tree" : "· from the backfield"}</span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
+                  <ChoiceRow label="Route" hint={alignedAsWr ? "split out wide: full route tree" : "from the backfield"}>
                     {(alignedAsWr ? TREE_ROUTES : RB_BACKFIELD_ROUTES).map((rt) => (
-                      <button key={rt} onClick={() => pickTreeRoute(rt)}
-                        className={`flex-1 whitespace-nowrap px-3 py-1.5 rounded text-xs font-medium transition ${routeDetail === rt ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                      <Choice key={rt} dense on={routeDetail === rt} onClick={() => pickTreeRoute(rt)}>
                         {ROUTE_LABELS[rt]}
-                      </button>
+                      </Choice>
                     ))}
-                  </div>
+                  </ChoiceRow>
                   <RouteVariantPicker route={routeDetail} variant={variant} board="RB" accent="green" />
                   {!routeDetail && rbRouteType && (
-                    <div className="mt-2 text-[12px] text-slate-500">
+                    <div className="mt-2 text-[12px] text-ink-3">
                       Charted before the route tree as {ROUTE_TYPES.find((r) => r.key === rbRouteType)?.label}. Pick a route to replace it, or leave it.
                     </div>
                   )}
                 </div>
-                <div className="flex flex-wrap gap-4">
-                  <div className="flex-1 whitespace-nowrap">
-                    <div className="text-xs text-slate-500 mb-2">Open on Play?</div>
-                    <div className="flex gap-1.5">
-                      <button onClick={() => setRbWasOpen(true)}
-                        className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${rbWasOpen ? "bg-green-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                        Yes
-                      </button>
-                      <button onClick={() => setRbWasOpen(false)}
-                        className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${!rbWasOpen ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                        No
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex-1 whitespace-nowrap">
-                    <div className="text-xs text-slate-500 mb-2">Targeted?</div>
-                    <div className="flex gap-1.5">
-                      <button onClick={() => setRbTargeted(true)}
-                        className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${rbTargeted ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                        Yes
-                      </button>
-                      <button onClick={() => { setRbTargeted(false); setRbOutcome(null); }}
-                        className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${!rbTargeted ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                        No
-                      </button>
-                    </div>
-                  </div>
+                <ChoicePair three={rbTargeted}>
+                  <ChoiceRow label="Open on Play?" wrap={false}>
+                    <Choice on={rbWasOpen} onClick={() => setRbWasOpen(true)}>Yes</Choice>
+                    <Choice on={!rbWasOpen} tone="bad" onClick={() => setRbWasOpen(false)}>No</Choice>
+                  </ChoiceRow>
+                  <ChoiceRow label="Targeted?" wrap={false}>
+                    <Choice on={rbTargeted} onClick={() => setRbTargeted(true)}>Yes</Choice>
+                    <Choice on={!rbTargeted} tone="bad" onClick={() => { setRbTargeted(false); setRbOutcome(null); }}>No</Choice>
+                  </ChoiceRow>
                   {rbTargeted && (
-                    <div className="flex-1 whitespace-nowrap">
-                      <div className="text-xs text-slate-500 mb-2">Outcome</div>
-                      <div className="flex gap-1.5">
-                        <button onClick={() => setRbOutcome("caught")}
-                          className={`flex-1 whitespace-nowrap px-4 h-9 rounded text-xs font-bold transition ${rbOutcome === "caught" ? "bg-green-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                          Caught ✓
-                        </button>
-                        <button onClick={() => setRbOutcome("drop")}
-                          className={`flex-1 whitespace-nowrap px-4 h-9 rounded text-xs font-bold transition ${rbOutcome === "drop" ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                          Drop ✗
-                        </button>
-                        <button onClick={() => setRbOutcome("incomplete")}
-                          className={`flex-1 whitespace-nowrap px-4 h-9 rounded text-xs font-bold transition ${rbOutcome === "incomplete" ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                          Incomplete
-                        </button>
-                      </div>
-                    </div>
+                    <ChoiceRow label="Outcome" wrap={false} needed={rbOutcome === null}>
+                      <Choice on={rbOutcome === "caught"} onClick={() => setRbOutcome("caught")}>Caught ✓</Choice>
+                      <Choice on={rbOutcome === "drop"} tone="bad" onClick={() => setRbOutcome("drop")}>Drop ✗</Choice>
+                      <Choice on={rbOutcome === "incomplete"} tone="bad" onClick={() => setRbOutcome("incomplete")}>Incomplete</Choice>
+                    </ChoiceRow>
                   )}
-                </div>
+                </ChoicePair>
                 <PlayTagControls tags={tags} facts={tagFacts} part="play" step="catch" accent="green" />
-              </div>
+              </LoggerPanel>
             ) : runType === "pass_block" || runType === "run_block" ? (
               /* Pass Block / Run Block — Success/Fail, then why a pass block was lost */
               <div className="space-y-3">
-                <div>
-                  <div className="text-xs text-slate-500 mb-2">Result</div>
-                  <div className="flex gap-3">
-                    <button onClick={() => setSuccess(true)}
-                      className={`flex-1 py-3 rounded-lg text-sm font-bold transition ${success === true ? "bg-green-600 text-white ring-2 ring-green-400" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                      ✓ SUCCESS
-                    </button>
-                    <button onClick={() => setSuccess(false)}
-                      className={`flex-1 py-3 rounded-lg text-sm font-bold transition ${success === false ? "bg-red-600 text-white ring-2 ring-red-400" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                      ✗ FAIL
-                    </button>
-                  </div>
-                </div>
+                <ChoiceRow label="Result" wrap={false} needed={success === null}>
+                  <Choice on={success === true} className="!h-12" onClick={() => setSuccess(true)}>✓ SUCCESS</Choice>
+                  <Choice on={success === false} tone="bad" className="!h-12" onClick={() => setSuccess(false)}>✗ FAIL</Choice>
+                </ChoiceRow>
                 <PlayTagControls tags={tags} facts={tagFacts} part="play" step="block" accent="green" />
               </div>
             ) : runType === "decoy" ? (
-              <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-700/50 text-xs text-slate-500">
-                Decoy — no additional options. Click Log Play to record.
-              </div>
+              <LoggerNote>Decoy — no additional options. Click Log Play to record.</LoggerNote>
             ) : (
               <>
                 {/* Context toggles — run plays only */}
-                <div className="flex flex-wrap gap-3">
-                  <div className="flex-1 whitespace-nowrap">
-                    <div className="text-xs text-slate-500 mb-2">Loaded Box?</div>
-                    <div className="flex gap-1.5">
-                      <button onClick={() => setLoadedBox(true)} className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${loadedBox ? "bg-amber-500 text-slate-950" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Yes</button>
-                      <button onClick={() => setLoadedBox(false)} className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${!loadedBox ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>No</button>
-                    </div>
-                  </div>
-                  <div className="flex-1 whitespace-nowrap">
-                    <div className="text-xs text-slate-500 mb-2">Unblocked Defender?</div>
-                    <div className="flex gap-1.5">
-                      <button onClick={() => setUnblockedDefender(true)} className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${unblockedDefender ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>Yes</button>
-                      <button onClick={() => setUnblockedDefender(false)} className={`flex-1 whitespace-nowrap px-3 h-9 rounded text-xs font-medium transition ${!unblockedDefender ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>No</button>
-                    </div>
-                  </div>
-                </div>
+                <ChoicePair>
+                  <ChoiceRow label="Loaded Box?" wrap={false}>
+                    <Choice on={loadedBox} tone="mid" onClick={() => setLoadedBox(true)}>Yes</Choice>
+                    <Choice on={!loadedBox} onClick={() => setLoadedBox(false)}>No</Choice>
+                  </ChoiceRow>
+                  <ChoiceRow label="Unblocked Defender?" wrap={false}>
+                    <Choice on={unblockedDefender} tone="bad" onClick={() => setUnblockedDefender(true)}>Yes</Choice>
+                    <Choice on={!unblockedDefender} onClick={() => setUnblockedDefender(false)}>No</Choice>
+                  </ChoiceRow>
+                </ChoicePair>
 
                 {/* Success / Fail */}
-                <div>
-                  <div className="text-xs text-slate-500 mb-2">Result</div>
-                  <div className="flex gap-3">
-                    <button onClick={() => { setSuccess(true); setRunStuff(false); }}
-                      className={`flex-1 py-3 rounded-lg text-sm font-bold transition ${success === true ? "bg-green-600 text-white ring-2 ring-green-400" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                      ✓ SUCCESS
-                    </button>
-                    <button onClick={() => setSuccess(false)}
-                      className={`flex-1 py-3 rounded-lg text-sm font-bold transition ${success === false ? "bg-red-600 text-white ring-2 ring-red-400" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                      ✗ FAIL
-                    </button>
-                  </div>
-                </div>
+                <ChoiceRow label="Result" wrap={false} needed={success === null}>
+                  <Choice on={success === true} className="!h-12" onClick={() => { setSuccess(true); setRunStuff(false); }}>✓ SUCCESS</Choice>
+                  <Choice on={success === false} tone="bad" className="!h-12" onClick={() => setSuccess(false)}>✗ FAIL</Choice>
+                </ChoiceRow>
 
                 {/* Post-play flags, then the carry's tags (hit behind the line, missed read) */}
                 <div className="space-y-2">
-                  <div className="text-xs text-slate-500">Play Flags <span className="text-slate-700">(select if yes)</span></div>
-                  <div className="flex gap-2">
+                  <ChoiceRow label="Play Flags" hint="select if yes" wrap={false}>
                     {/* A stuffed run is always a Fail (the user, 2026-11-19): checking it flips the result. */}
-                    <button onClick={() => { if (!runStuff) setSuccess(false); setRunStuff(!runStuff); }} aria-pressed={runStuff}
-                      className={`flex-1 py-2 rounded text-xs font-medium transition ${runStuff ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                    <Choice on={runStuff} tone="bad" dense onClick={() => { if (!runStuff) setSuccess(false); setRunStuff(!runStuff); }}>
                       Run Stuff
-                    </button>
-                  </div>
+                    </Choice>
+                  </ChoiceRow>
                   <PlayTagControls tags={tags} facts={tagFacts} part="play" step="run" accent="green" />
                 </div>
               </>
@@ -1049,169 +941,131 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
 
             <PlayTagControls tags={tags} facts={tagFacts} part="play" accent="green" />
 
-            {/* Notes + log */}
-            {editingPlayId && (
-              <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-900/30 border border-amber-700/50 rounded text-xs text-amber-300">
-                <span>✎</span>
-                <span>Editing play — make changes above then save</span>
-                <button onClick={resetPlayForm} className="ml-auto text-amber-400 hover:text-white transition">Cancel</button>
-              </div>
-            )}
-            <div className="flex gap-2">
-              <input className="flex-1 px-3 py-2 bg-slate-800 border border-slate-700 rounded text-white text-sm placeholder-slate-500 focus:outline-none focus:border-green-500"
-                placeholder="Play note (optional)" value={playNotes} onChange={(e) => setPlayNotes(e.target.value)} />
-              {editingPlayId ? (
-                <button onClick={saveEditedPlay}
-                  disabled={savingPlay || (runType !== "route" && runType !== "decoy" && success === null) || (runType === "route" && rbTargeted && rbOutcome === null) || tagsMissing || variantMissing}
-                  className="px-5 py-2 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-sm rounded font-medium transition whitespace-nowrap">
-                  {savingPlay ? "…" : "Save Edit"}
-                </button>
-              ) : (
-                <button onClick={logPlay}
-                  disabled={savingPlay || (runType !== "route" && runType !== "decoy" && success === null) || (runType === "route" && rbTargeted && rbOutcome === null) || tagsMissing || variantMissing}
-                  className="px-5 py-2 bg-green-700 hover:bg-green-600 disabled:opacity-50 text-white text-sm rounded font-medium transition">
-                  {savingPlay ? "…" : "Log Play"}
-                </button>
-              )}
-            </div>
-            {playError && <p className="text-red-400 text-xs">{playError}</p>}
+            <LogRow editing={editingPlayId !== null} onCancelEdit={resetPlayForm} note={playNotes} onNote={setPlayNotes}
+              saving={savingPlay} onLog={logPlay} onSaveEdit={saveEditedPlay} error={playError}
+              disabled={savingPlay || (runType !== "route" && runType !== "decoy" && success === null) || (runType === "route" && rbTargeted && rbOutcome === null) || tagsMissing || variantMissing} />
 
             {/* Recent plays */}
             {gamePlays.length > 0 && (
-              <div>
-                <div className="text-xs text-slate-500 mb-2">Plays This Game ({gamePlays.length})</div>
-                <div className="max-h-48 overflow-y-auto space-y-1 pr-1">
-                  {[...gamePlays].reverse().map((pl, i) => {
-                    const rtLabel: Record<RBRunType, string> = {
-                      outside_man_gap: "OG", inside_man_gap: "IG",
-                      outside_zone: "OZ", inside_zone: "IZ",
-                      pass_block: "PB", run_block: "RB", decoy: "DCY", route: "Route",
-                    };
-                    const fLabel: Record<RBFormation, string> = { gun: "Gun", pistol: "Pst", under_center: "UC" };
-                    const isRoute = pl.run_type === "route";
-                    return (
-                      <div key={pl.id} className={`flex items-center gap-2 px-3 py-1.5 rounded text-xs transition ${
-                        editingPlayId === pl.id
-                          ? "bg-amber-900/40 border border-amber-700/60"
-                          : "bg-slate-900 border border-transparent"
-                      }`}>
-                        <span className="text-slate-500 w-5 flex-shrink-0">{gamePlays.length - i}</span>
-                        <span className="text-slate-400">{fLabel[pl.formation]}</span>
-                        {pl.aligned_as_wr && <span className="text-blue-300" title="Split out wide">WR</span>}
-                        <span className={`font-medium ${isRoute ? "text-blue-400" : "text-white"}`}>{rtLabel[pl.run_type]}</span>
-                        {isRoute ? (
-                          <>
-                            {pl.route_detail ? (
-                              <>
-                                <span className="text-blue-300" title={`Saved as ${ROUTE_TYPES.find((r) => r.key === pl.route_type)?.label ?? "no bucket"}`}>
-                                  {ROUTE_LABELS[pl.route_detail]}
-                                </span>
-                                <RouteVariantMark route={pl.route_detail} variant={pl.route_variant} />
-                              </>
-                            ) : pl.route_type && (
-                              <span className="text-blue-300 text-[12px]">
-                                {ROUTE_TYPES.find((r) => r.key === pl.route_type)?.short}
+              <PlayList count={gamePlays.length}>
+                {[...gamePlays].reverse().map((pl, i) => {
+                  const rtLabel: Record<RBRunType, string> = {
+                    outside_man_gap: "OG", inside_man_gap: "IG",
+                    outside_zone: "OZ", inside_zone: "IZ",
+                    pass_block: "PB", run_block: "RB", decoy: "DCY", route: "Route",
+                  };
+                  const fLabel: Record<RBFormation, string> = { gun: "Gun", pistol: "Pst", under_center: "UC" };
+                  const isRoute = pl.run_type === "route";
+                  return (
+                    <div key={pl.id} className={playRowClass(editingPlayId === pl.id)}>
+                      <span className="w-5 flex-shrink-0 tabular-nums text-ink-3">{gamePlays.length - i}</span>
+                      <span>{fLabel[pl.formation]}</span>
+                      {pl.aligned_as_wr && <span className="text-ink-3" title="Split out wide">WR</span>}
+                      <span className="font-semibold text-ink">{rtLabel[pl.run_type]}</span>
+                      {isRoute ? (
+                        <>
+                          {pl.route_detail ? (
+                            <>
+                              <span className="text-ink" title={`Saved as ${ROUTE_TYPES.find((r) => r.key === pl.route_type)?.label ?? "no bucket"}`}>
+                                {ROUTE_LABELS[pl.route_detail]}
                               </span>
-                            )}
-                            {pl.was_open && <span className="text-emerald-300">Open</span>}
-                            {pl.targeted
-                              ? pl.success === true ? <span className="text-emerald-400">✓</span>
-                                : pl.success === false ? <span className="text-red-400">Drop</span>
-                                : <span className="text-slate-400">Inc</span>
-                              : <span className="text-slate-600">—</span>}
-                          </>
-                        ) : (
-                          <>
-                            {pl.loaded_box && <span className="text-teal-400">LB</span>}
-                            {pl.unblocked_defender && <span className="text-orange-400">UB</span>}
-                            <span className={pl.success ? "text-emerald-400" : "text-red-400"}>{pl.success ? "✓" : "✗"}</span>
-                            {pl.broken_tackle && <span className="text-amber-400">BT</span>}
-                            {pl.explosive_play && <span className="text-emerald-300">EXP</span>}
-                            {pl.run_stuff && <span className="text-red-300">STF</span>}
-                          </>
-                        )}
-                        <PlayTagBadges play={pl} position="RB" />
-                        {pl.play_notes && <span className="text-slate-500 truncate">{pl.play_notes}</span>}
-                        <div className="ml-auto flex items-center gap-1.5 flex-shrink-0">
-                          <button
-                            onClick={() => editingPlayId === pl.id ? resetPlayForm() : startEditPlay(pl)}
-                            className={`px-2 py-0.5 rounded text-xs transition ${editingPlayId === pl.id ? "text-amber-400 hover:text-white" : "text-slate-600 hover:text-amber-400"}`}
-                          >✎</button>
-                          <button onClick={() => deletePlay(pl.id)} className="text-slate-700 hover:text-red-400">✕</button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+                              <RouteVariantMark route={pl.route_detail} variant={pl.route_variant} />
+                            </>
+                          ) : pl.route_type && (
+                            <span className="text-[12px] text-ink">
+                              {ROUTE_TYPES.find((r) => r.key === pl.route_type)?.short}
+                            </span>
+                          )}
+                          {pl.was_open && <span className="text-good">Open</span>}
+                          {pl.targeted
+                            ? pl.success === true ? <span className="text-good">✓</span>
+                              : pl.success === false ? <span className="text-bad">Drop</span>
+                              : <span>Inc</span>
+                            : <span className="text-ink-3">—</span>}
+                        </>
+                      ) : (
+                        <>
+                          {pl.loaded_box && <span className="text-gold">LB</span>}
+                          {pl.unblocked_defender && <span className="text-bad">UB</span>}
+                          <span className={pl.success ? "text-good" : "text-bad"}>{pl.success ? "✓" : "✗"}</span>
+                          {pl.broken_tackle && <span>BT</span>}
+                          {pl.explosive_play && <span className="text-good">EXP</span>}
+                          {pl.run_stuff && <span className="text-bad">STF</span>}
+                        </>
+                      )}
+                      <PlayTagBadges play={pl} position="RB" />
+                      {pl.play_notes && <span className="truncate text-ink-3">{pl.play_notes}</span>}
+                      <PlayRowActions n={gamePlays.length - i} editing={editingPlayId === pl.id}
+                        onEdit={() => editingPlayId === pl.id ? resetPlayForm() : startEditPlay(pl)} onDelete={() => deletePlay(pl.id)} />
+                    </div>
+                  );
+                })}
+              </PlayList>
             )}
-          </div>
+          </LoggerCard>
         )
       )}
       renderGamesTable={() => (
-        <div>
-          {loading ? (
-            <div className="text-slate-500 text-sm text-center py-8">Loading…</div>
-          ) : games.length === 0 ? (
-            <div className="text-slate-500 text-sm text-center py-8">No games charted yet.</div>
-          ) : (
-            <div>
-            <PffLogBar log={pff} gameCount={games.length} />
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-slate-800 text-left text-xs text-slate-500">
-                    <th className="pb-2 pr-4">Season</th>
-                    <th className="pb-2 pr-4">Opponent</th>
-                    <th className="pb-2 pr-4">Type</th>
-                    <th className="pb-2 pr-4 text-right">Plays</th>
-                    <th className="pb-2 pr-4 text-right">Run Att</th>
-                    <th className="pb-2 pr-4 text-right">Routes</th>
-                    <th className="pb-2 pr-4 text-right">Suc%</th>
-                    <PffLogHeaders pos="RB" />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-900">
-                  {games.map((g) => {
-                    const gPlays = plays.filter((p) => p.game_id === g.id);
-                    const runs = gPlays.filter(isRunPlay);
-                    const routes = gPlays.filter((p) => p.run_type === "route");
-                    const suc = runs.filter((p) => p.success === true).length;
-                    const sucPct = runs.length > 0 ? ((suc / runs.length) * 100).toFixed(0) : null;
-                    return (
-                      <tr key={g.id} className="hover:bg-slate-900/50 transition">
-                        <td className="py-2 pr-4 text-slate-300">{g.season_year}</td>
-                        <td className="py-2 pr-4 text-white font-medium">{g.opponent}<SetAsideMark game={g} /></td>
-                        <td className="py-2 pr-4 text-slate-400 capitalize">{g.game_type}</td>
-                        <td className="py-2 pr-4 text-right text-blue-400">{gPlays.length}</td>
-                        <td className="py-2 pr-4 text-right text-green-400">{runs.length}</td>
-                        {routes.length > 0
-                          ? <td className="py-2 pr-4 text-right text-blue-300">{routes.length} routes</td>
-                          : <td className="py-2 pr-4 text-right text-slate-700">—</td>}
-                        <td className={`py-2 pr-4 text-right font-medium ${sucPct !== null ? (parseInt(sucPct) >= 55 ? "text-emerald-400" : parseInt(sucPct) >= 40 ? "text-amber-400" : "text-red-400") : "text-slate-600"}`}>
-                          {sucPct !== null ? `${sucPct}%` : "—"}
-                        </td>
-                        <PffLogCells pos="RB" row={pff.rowFor(g)} whyEmpty={pff.whyEmpty(g)} />
-                      </tr>
-                    );
-                  })}
-                </tbody>
-                <tfoot>
-                  <tr className="border-t border-slate-700 text-xs text-slate-500 font-medium">
-                    <td colSpan={3} className="pt-2"><SampleTotalLabel games={games} /></td>
-                    <td className="pt-2 text-right text-blue-400">{stats.totalPlays}</td>
-                    <td className="pt-2 text-right text-green-400">{stats.runAttempts}</td>
-                    <td className="pt-2 pr-4 text-right text-slate-400">—</td>
-                    <td className="pt-2 pr-4" />
-                    <PffLogFooter pos="RB" totals={pff.totals} />
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
+        loading ? (
+          <BoardEmpty>Loading…</BoardEmpty>
+        ) : games.length === 0 ? (
+          <BoardEmpty>No games charted yet.</BoardEmpty>
+        ) : (
+          <div className="space-y-4">
+            <SectionCard id="rb-games" title="Games" count={games.length} note={<PffLogBar log={pff} gameCount={games.length} />}>
+              <div className={TABLE_BOX}>
+                <table className={TABLE}>
+                  <thead>
+                    <tr className={HEAD_ROW}>
+                      <th className={TH}>Season</th>
+                      <th className={TH}>Opponent</th>
+                      <th className={TH}>Type</th>
+                      <th className={`${TH} text-right`}>Plays</th>
+                      <th className={`${TH} text-right`}>Run Att</th>
+                      <th className={`${TH} text-right`}>Routes</th>
+                      <th className={`${TH} text-right`}>Suc%</th>
+                      <PffLogHeaders pos="RB" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {games.map((g) => {
+                      const gPlays = plays.filter((p) => p.game_id === g.id);
+                      const runs = gPlays.filter(isRunPlay);
+                      const routes = gPlays.filter((p) => p.run_type === "route");
+                      const suc = runs.filter((p) => p.success === true).length;
+                      const sucPct = runs.length > 0 ? Number(((suc / runs.length) * 100).toFixed(0)) : null;
+                      return (
+                        <tr key={g.id} className={ROW}>
+                          <td className={`${TD} tabular-nums`}>{g.season_year}</td>
+                          <td className={`${TD} font-semibold text-ink`}>{g.opponent}<SetAsideMark game={g} /></td>
+                          <td className={`${TD} capitalize text-ink-3`}>{g.game_type}</td>
+                          <td className={`${TD} text-right tabular-nums`}>{gPlays.length}</td>
+                          <td className={`${TD} text-right tabular-nums`}>{runs.length}</td>
+                          <td className={`${TD} text-right tabular-nums ${routes.length > 0 ? "" : "text-ink-3"}`}>{routes.length > 0 ? routes.length : "—"}</td>
+                          <td className={`${TD} text-right font-semibold tabular-nums ${sucTone(sucPct)}`}>
+                            {sucPct !== null ? `${sucPct}%` : "—"}
+                          </td>
+                          <PffLogCells pos="RB" row={pff.rowFor(g)} whyEmpty={pff.whyEmpty(g)} />
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-line-strong font-semibold text-ink">
+                      <td colSpan={3} className={TD}><SampleTotalLabel games={games} /></td>
+                      <td className={`${TD} text-right tabular-nums`}>{stats.totalPlays}</td>
+                      <td className={`${TD} text-right tabular-nums`}>{stats.runAttempts}</td>
+                      <td className={`${TD} text-right tabular-nums`}>{stats.routeAttempts || "—"}</td>
+                      <td className={TD} />
+                      <PffLogFooter pos="RB" totals={pff.totals} />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </SectionCard>
             <GameContextPanel position={"RB"} games={games} log={gameContext} />
-            </div>
-          )}
-        </div>
+          </div>
+        )
       )}
       renderCharts={() => (
         <RBPlayerCharts prospect={prospect} allProspects={allProspects} allGames={allGames} leaguePlays={leaguePlays} />

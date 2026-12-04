@@ -12,6 +12,11 @@ import { usePffGameLog } from "../pff/usePffGameLog";
 import { useGameContextLog } from "../context/useGameContextLog";
 import GameContextPanel from "../context/GameContextPanel";
 import { PffLogBar, PffLogCells, PffLogFooter, PffLogHeaders } from "../pff/PffGameLogColumns";
+import {
+  BoardEmpty, Choice, ChoicePair, ChoiceRow, LogRow, LoggerCard, LoggerPanel, PlayList, PlayRowActions, playRowClass,
+  signed, type ChoiceTone,
+} from "../shared/boardParts";
+import { HEAD_ROW, LABEL, ROW, SectionCard, TABLE, TABLE_BOX, TD, TH } from "../shared/look";
 import type { ChartingBoardConfig } from "../shared/ChartingBoard";
 import { useChartingState } from "../shared/hooks/useChartingState";
 import { usePlayTags } from "../shared/hooks/usePlayTags";
@@ -492,30 +497,30 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
       renderGameBadge={(g) => {
         const zs = gameStats[g.id];
         const hasStats = !!zs && (["short", "mid", "deep"] as const).some((k) => zs[k].count > 0);
-        const aae = perGameAae[g.id] ?? null;
+        const aae = signed(perGameAae[g.id] ?? null);
         return (
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             {hasStats && (
-              <div className="hidden md:flex items-center gap-3 text-[12px] whitespace-nowrap">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 whitespace-nowrap text-[12px]">
                 {(["short", "mid", "deep"] as const).map((zone) => {
                   const s = zs![zone];
                   return (
                     <div key={zone} className="flex flex-col items-center">
-                      <span className="text-slate-500 capitalize">
-                        {zone} <span className="text-slate-300 font-medium">
+                      <span className="capitalize text-ink-3">
+                        {zone} <span className="font-semibold text-ink-2">
                           {s.count > 0 ? `${Math.round((s.onTarget / s.count) * 100)}%` : "—"}
                         </span>
                       </span>
-                      <span className="text-slate-600">{s.count > 0 ? `${s.onTarget}/${s.count}` : "—"}</span>
+                      <span className="tabular-nums text-ink-3">{s.count > 0 ? `${s.onTarget}/${s.count}` : "—"}</span>
                     </div>
                   );
                 })}
               </div>
             )}
-            <div className={`text-[12px] font-semibold whitespace-nowrap flex-shrink-0 ${aae == null ? "text-slate-600" : aae >= 0 ? "text-emerald-400" : "text-red-400"}`}>
-              AAE {aae == null ? "—" : `${aae >= 0 ? "+" : ""}${aae.toFixed(1)}`}
+            <div className={`flex-shrink-0 whitespace-nowrap text-[12px] font-semibold ${aae.tone === "good" ? "text-good" : aae.tone === "bad" ? "text-bad" : "text-ink-3"}`}>
+              AAE {aae.text}
             </div>
-            <div className="text-xs text-blue-400 flex-shrink-0">{gamePlayCounts[g.id] ?? 0}pl</div>
+            <div className="flex-shrink-0 text-[12px] tabular-nums text-ink-2">{gamePlayCounts[g.id] ?? 0}pl</div>
           </div>
         );
       }}
@@ -539,161 +544,113 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
       )}
       renderPlayLogger={(sg) => (
         !sg ? (
-          <div className="text-slate-500 text-sm text-center py-12">Select or add a game to start logging plays.</div>
+          <BoardEmpty>Select or add a game to start logging plays.</BoardEmpty>
         ) : (
-          <div className="space-y-4">
-            <div className="text-sm font-medium text-slate-300">
-              Logging: <span className="text-white">{sg.season_year} vs {sg.opponent}</span>
-              <span className="ml-2 text-blue-400 text-xs">{gamePlays.length} plays</span>
-            </div>
-
+          <LoggerCard game={sg} meta={`${gamePlays.length} plays`}>
             {/* The user's charting order (2026-10-23): situation, alignment (snap), play type,
                 the read and the pocket, where the ball went, then what happened. */}
             <PlayTagControls tags={tags} facts={tagFacts} part="situation" accent="blue" />
 
-            {/* 1. Snap Position */}
-            <div>
-              <div className="text-xs text-slate-500 mb-2">Snap Position</div>
-              <div className="flex gap-2">
+            {/* 1. Snap Position, 2. Play Type */}
+            <ChoicePair>
+              <ChoiceRow label="Snap Position" wrap={false}>
                 {SNAP_POSITIONS.map(({ key, label }) => (
-                  <button key={key} onClick={() => setSnapPos(key)}
-                    className={`flex-1 py-2 rounded text-sm font-medium transition ${snapPos === key ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                    {label}
-                  </button>
+                  <Choice key={key} on={snapPos === key} onClick={() => setSnapPos(key)}>{label}</Choice>
                 ))}
-              </div>
-            </div>
-
-            {/* 2. Play Type */}
-            <div>
-              <div className="text-xs text-slate-500 mb-2">Play Type</div>
-              <div className="flex gap-2">
-                {PLAY_TYPES.map(({ key, label, color }) => (
-                  <button key={key} onClick={() => handlePlayTypeChange(key)}
-                    className={`flex-1 py-2 rounded text-sm font-bold transition ${playType === key ? `${color} text-white` : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                    {label}
-                  </button>
+              </ChoiceRow>
+              <ChoiceRow label="Play Type" wrap={false}>
+                {PLAY_TYPES.map(({ key, label }) => (
+                  <Choice key={key} on={playType === key} onClick={() => handlePlayTypeChange(key)}>{label}</Choice>
                 ))}
-              </div>
-              <div className="mt-2">
-                <PlayTagControls tags={tags} facts={tagFacts} part="play" step="playType" accent="blue" />
-              </div>
-            </div>
+              </ChoiceRow>
+            </ChoicePair>
+            <PlayTagControls tags={tags} facts={tagFacts} part="play" step="playType" accent="blue" />
 
             {/* 3. Timing — only for RPO / Pass */}
             {needPassFields && (
-              <div>
-                <div className="text-xs text-slate-500 mb-2">Timing</div>
-                <div className="flex flex-wrap gap-2">
+              <div className="space-y-2">
+                <ChoiceRow label="Timing" needed={timing === null}>
                   {TIMINGS.map(({ key, label }) => (
-                    <button key={key} onClick={() => handleTimingChange(key)}
-                      className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition ${
-                        timing === key
-                          ? key === "sack" ? "bg-red-600 text-white" : key === "throw_away" || key === "scramble" ? "bg-amber-500 text-slate-950" : "bg-green-700 text-white"
-                          : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-                      }`}>
+                    <Choice key={key} on={timing === key}
+                      tone={key === "sack" ? "bad" : key === "throw_away" || key === "scramble" ? "mid" : "good"}
+                      onClick={() => handleTimingChange(key)}>
                       {label}
-                    </button>
+                    </Choice>
                   ))}
-                </div>
-                <div className="mt-2">
-                  <PlayTagControls tags={tags} facts={tagFacts} part="play" step="read" accent="blue" />
-                </div>
+                </ChoiceRow>
+                <PlayTagControls tags={tags} facts={tagFacts} part="play" step="read" accent="blue" />
               </div>
             )}
 
             {/* 4. Pressure — required for every pass/rpo timing */}
             {needPressureFields && (
-              <div className="space-y-3 p-4 bg-slate-900/60 rounded-lg border border-amber-900/40">
-                <div>
-                  <div className="text-xs text-slate-500 mb-2">Pressure</div>
-                  <div className="flex flex-wrap gap-2">
-                    {PRESSURES.map(({ key, label, active }) => (
-                      <button key={key} onClick={() => handlePressureChange(key)}
-                        className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition ${pressure === key ? `${active} text-white` : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              <LoggerPanel title="Pocket">
+                <ChoiceRow label="Pressure" needed={pressure === null}>
+                  {PRESSURES.map(({ key, label, tone }) => (
+                    <Choice key={key} on={pressure === key} tone={tone} onClick={() => handlePressureChange(key)}>{label}</Choice>
+                  ))}
+                </ChoiceRow>
                 {needPressureHandling && (
-                  <div>
-                    <div className="text-xs text-slate-500 mb-2">Pressure Handling</div>
-                    <div className="flex flex-wrap gap-2">
-                      {PRESSURE_HANDLINGS.map(({ key, label }) => (
-                        <button key={key} onClick={() => setPressureHandling((h) => h === key ? null : key)}
-                          className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition ${pressureHandling === key ? (key === "backpedal" ? "bg-red-600 text-white" : key === "step_up" ? "bg-green-700 text-white" : "bg-amber-500 text-slate-950") : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                  <ChoiceRow label="Pressure Handling" needed={pressureHandling === null}>
+                    {PRESSURE_HANDLINGS.map(({ key, label }) => (
+                      <Choice key={key} on={pressureHandling === key}
+                        tone={key === "backpedal" ? "bad" : key === "step_up" ? "good" : "mid"}
+                        onClick={() => setPressureHandling((h) => h === key ? null : key)}>
+                        {label}
+                      </Choice>
+                    ))}
+                  </ChoiceRow>
                 )}
                 <PlayTagControls tags={tags} facts={tagFacts} part="play" step="pressure" accent="blue" />
-              </div>
+              </LoggerPanel>
             )}
 
             {/* 5-8. Throw details — only when timing is set and not scramble */}
             {needThrowFields && (
-              <div className="space-y-4 p-4 bg-slate-900/60 rounded-lg border border-blue-900/40">
+              <LoggerPanel title="The throw">
                 {/* Target Position */}
-                <div>
-                  <div className="text-xs text-slate-500 mb-2">Target Position</div>
-                  <div className="flex gap-2">
-                    {(["rb", "wr", "te"] as QBTargetPos[]).map((pos) => (
-                      <button
-                        key={pos}
-                        onClick={() => setTargetPos((p) => p === pos ? null : pos)}
-                        className={`flex-1 whitespace-nowrap px-6 py-2 rounded text-sm font-semibold uppercase transition ${
-                          targetPos === pos ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-                        }`}
-                      >
-                        {pos.toUpperCase()}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <ChoiceRow label="Target Position" wrap={false}>
+                  {(["rb", "wr", "te"] as QBTargetPos[]).map((pos) => (
+                    <Choice key={pos} on={targetPos === pos} onClick={() => setTargetPos((p) => p === pos ? null : pos)}>
+                      {pos.toUpperCase()}
+                    </Choice>
+                  ))}
+                </ChoiceRow>
 
                 {/* Route Type */}
                 <div>
-                  <div className="text-xs text-slate-500 mb-2">Route Type</div>
-                  <div className="flex flex-wrap gap-1.5">
+                  <ChoiceRow label="Route Type" needed={routeType === null}>
                     {ROUTE_TYPES.map((rt) => (
-                      <button key={rt} onClick={() => { const next = routeType === rt ? null : rt; variant.pickRoute(next, routeType); setRouteType(next); }}
-                        className={`flex-1 whitespace-nowrap px-3 py-1.5 rounded text-xs font-medium capitalize transition ${routeType === rt ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
+                      <Choice key={rt} dense on={routeType === rt} className="capitalize"
+                        onClick={() => { const next = routeType === rt ? null : rt; variant.pickRoute(next, routeType); setRouteType(next); }}>
                         {rt}
-                      </button>
+                      </Choice>
                     ))}
-                  </div>
+                  </ChoiceRow>
                   <RouteVariantPicker route={routeType} variant={variant} board="QB" accent="blue" />
                 </div>
 
                 {/* Depth / Location 3×3 grid */}
                 <div>
-                  <div className="text-xs text-slate-500 mb-2">Depth / Location</div>
-                  <table className="w-full text-xs">
+                  <div className={`mb-2 ${LABEL} ${depthZone === null ? "!text-gold" : ""}`}>Depth / Location</div>
+                  <table className="w-full border-separate border-spacing-1 text-[13px]">
                     <thead>
                       <tr>
-                        <th className="w-px pr-2 pb-1 text-slate-700 font-normal text-left" />
+                        <th className="w-px" />
                         {["Left", "Center", "Right"].map((l) => (
-                          <th key={l} className="px-1 pb-1 text-slate-500 font-medium text-center">{l}</th>
+                          <th key={l} className="pb-0.5 text-center text-[12px] font-semibold text-ink-3">{l}</th>
                         ))}
                       </tr>
                     </thead>
                     <tbody>
                       {DEPTH_ROWS.map(({ label, depths }) => (
                         <tr key={label}>
-                          <td className="pr-2 py-1 text-slate-500 whitespace-nowrap text-right">{label}</td>
+                          <td className="whitespace-nowrap pr-2 text-right text-[12px] text-ink-3">{label}</td>
                           {depths.map(({ key, loc }) => (
-                            <td key={key} className="px-1 py-1">
-                              <button
-                                onClick={() => setDepthZone((d) => d === key ? null : key)}
-                                className={`w-full py-2 px-3 rounded text-xs font-medium transition whitespace-nowrap ${
-                                  depthZone === key ? "bg-green-700 text-white ring-1 ring-green-400" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-                                }`}
-                              >
+                            <td key={key}>
+                              <Choice dense on={depthZone === key} className="w-full" onClick={() => setDepthZone((d) => d === key ? null : key)}>
                                 {loc}
-                              </button>
+                              </Choice>
                             </td>
                           ))}
                         </tr>
@@ -703,310 +660,213 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                 </div>
 
                 {/* Platform */}
-                <div>
-                  <div className="text-xs text-slate-500 mb-2">Platform</div>
-                  <div className="flex flex-wrap gap-2">
+                <div className="space-y-3">
+                  <ChoiceRow label="Platform" needed={platform === null}>
                     {PLATFORMS.map(({ key, label }) => (
-                      <button key={key} onClick={() => handlePlatformChange(key)}
-                        className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition ${platform === key ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                        {label}
-                      </button>
+                      <Choice key={key} on={platform === key} onClick={() => handlePlatformChange(key)}>{label}</Choice>
                     ))}
-                  </div>
+                  </ChoiceRow>
                   {needPlatformSide && (
-                    <div className="mt-3">
-                      <div className="text-xs text-slate-500 mb-2">Run Direction</div>
-                      <div className="flex gap-2">
-                        {PLATFORM_SIDES.map(({ key, label }) => (
-                          <button key={key} onClick={() => setPlatformSide((s) => s === key ? null : key)}
-                            className={`flex-1 whitespace-nowrap px-4 py-1.5 rounded text-xs font-medium transition ${platformSide === key ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                    <ChoiceRow label="Run Direction" wrap={false} needed={platformSide === null}>
+                      {PLATFORM_SIDES.map(({ key, label }) => (
+                        <Choice key={key} dense on={platformSide === key} onClick={() => setPlatformSide((s) => s === key ? null : key)}>{label}</Choice>
+                      ))}
+                    </ChoiceRow>
                   )}
                 </div>
 
                 {/* Accuracy */}
-                <div>
-                  <div className="text-xs text-slate-500 mb-2">Accuracy</div>
-                  <div className="flex flex-wrap gap-2">
-                    {ACCURACIES.map(({ key, label, active }) => (
-                      <button key={key} onClick={() => setAccuracy((a) => a === key ? null : key)}
-                        className={`flex-1 whitespace-nowrap px-4 py-2 rounded text-sm font-medium transition ${accuracy === key ? `${active} text-white` : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <ChoiceRow label="Accuracy" needed={accuracy === null}>
+                  {ACCURACIES.map(({ key, label, tone }) => (
+                    <Choice key={key} on={accuracy === key} tone={tone} onClick={() => setAccuracy((a) => a === key ? null : key)}>{label}</Choice>
+                  ))}
+                </ChoiceRow>
 
                 {/* Touch — feathered vs fastball read. Defaults to "correct";
                     flip to "incorrect" when the velocity didn't fit the throw. */}
-                <div>
-                  <div className="text-xs text-slate-500 mb-2">Touch</div>
-                  <div className="flex gap-2">
-                    {([
-                      { key: "correct",   label: "Correct",   cls: "bg-emerald-600" },
-                      { key: "incorrect", label: "Incorrect", cls: "bg-red-700" },
-                    ] as { key: QBTouch; label: string; cls: string }[]).map(({ key, label, cls }) => (
-                      <button key={key} onClick={() => setTouch(key)}
-                        className={`flex-1 whitespace-nowrap px-5 py-2 rounded text-sm font-medium transition ${touch === key ? `${cls} text-white` : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <ChoiceRow label="Touch" wrap={false}>
+                  {([
+                    { key: "correct",   label: "Correct",   tone: "good" },
+                    { key: "incorrect", label: "Incorrect", tone: "bad" },
+                  ] as { key: QBTouch; label: string; tone: ChoiceTone }[]).map(({ key, label, tone }) => (
+                    <Choice key={key} on={touch === key} tone={tone} onClick={() => setTouch(key)}>{label}</Choice>
+                  ))}
+                </ChoiceRow>
 
                 <PlayTagControls tags={tags} facts={tagFacts} part="play" step="throw" accent="blue" />
 
                 {/* Completion */}
-                <div>
-                  <div className="text-xs text-slate-500 mb-2">Result</div>
-                  <div className="flex gap-2 flex-wrap">
+                <div className="space-y-3">
+                  <ChoiceRow label="Result">
                     {([
-                      { key: "caught",       label: "Caught",       cls: "bg-green-700" },
-                      { key: "incomplete",   label: "Incomplete",   cls: "bg-red-600" },
-                      { key: "interception", label: "Interception", cls: "bg-red-600" },
-                    ] as { key: QBCompletion; label: string; cls: string }[]).map(({ key, label, cls }) => (
-                      <button
-                        key={key}
+                      { key: "caught",       label: "Caught",       tone: "good" },
+                      { key: "incomplete",   label: "Incomplete",   tone: "bad" },
+                      { key: "interception", label: "Interception", tone: "bad" },
+                    ] as { key: QBCompletion; label: string; tone: ChoiceTone }[]).map(({ key, label, tone }) => (
+                      <Choice key={key} on={completion === key} tone={tone}
                         onClick={() => {
                           setCompletion((c) => c === key ? null : key);
                           if (key !== "interception") setIntType(null);
-                        }}
-                        className={`flex-1 whitespace-nowrap px-5 py-2 rounded text-sm font-semibold transition ${
-                          completion === key ? `${cls} text-white` : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-                        }`}
-                      >
+                        }}>
                         {label}
-                      </button>
+                      </Choice>
                     ))}
-                  </div>
+                  </ChoiceRow>
                   {/* INT sub-type */}
                   {completion === "interception" && (
-                    <div className="mt-3">
-                      <div className="text-xs text-slate-500 mb-2">INT Type</div>
-                      <div className="flex gap-2 flex-wrap">
+                    <div className="space-y-3 border-l-2 border-line-strong pl-3">
+                      <ChoiceRow label="INT Type">
                         {INT_TYPES.map(({ key, label }) => (
-                          <button
-                            key={key}
-                            onClick={() => { setIntType((t) => t === key ? null : key); setIntReceiverFault(false); }}
-                            className={`flex-1 whitespace-nowrap px-4 py-1.5 rounded text-xs font-medium transition ${
-                              intType === key ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-                            }`}
-                          >
+                          <Choice key={key} dense on={intType === key} tone="bad"
+                            onClick={() => { setIntType((t) => t === key ? null : key); setIntReceiverFault(false); }}>
                             {label}
-                          </button>
+                          </Choice>
                         ))}
-                      </div>
+                      </ChoiceRow>
                       {/* Tipped pick: was it the receiver's fault? A record only */}
                       {intType === "tipped" && (
-                        <div className="mt-3">
-                          <div className="text-xs text-slate-500 mb-2">
-                            {(targetPos ?? "wr").toUpperCase()} Fault
-                            <span className="text-slate-600 ml-2">for the record; doesn&apos;t change any grade</span>
-                          </div>
-                          <div className="flex gap-2">
-                            {([
-                              { value: true,  label: "Yes", cls: "bg-emerald-700" },
-                              { value: false, label: "No",  cls: "bg-orange-700" },
-                            ]).map(({ value, label, cls }) => (
-                              <button
-                                key={label}
-                                onClick={() => setIntReceiverFault(value)}
-                                aria-pressed={intReceiverFault === value}
-                                className={`flex-1 whitespace-nowrap px-4 py-1.5 rounded text-xs font-medium transition ${
-                                  intReceiverFault === value ? `${cls} text-white` : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-                                }`}
-                              >
-                                {label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
+                        <ChoiceRow label={`${(targetPos ?? "wr").toUpperCase()} Fault`} hint="for the record; doesn't change any grade" wrap={false}>
+                          {([
+                            { value: true,  label: "Yes", tone: "good" },
+                            { value: false, label: "No",  tone: "bad" },
+                          ] as { value: boolean; label: string; tone: ChoiceTone }[]).map(({ value, label, tone }) => (
+                            <Choice key={label} dense on={intReceiverFault === value} tone={tone} onClick={() => setIntReceiverFault(value)}>
+                              {label}
+                            </Choice>
+                          ))}
+                        </ChoiceRow>
                       )}
                     </div>
                   )}
                 </div>
 
                 {/* Coverage */}
-                <div>
-                  <div className="text-xs text-slate-500 mb-2">Coverage</div>
-                  <div className="flex gap-2">
-                    {(["man", "zone"] as const).map((cvg) => (
-                      <button key={cvg} onClick={() => setCoverage((c) => c === cvg ? null : cvg)}
-                        className={`flex-1 whitespace-nowrap px-6 py-2 rounded text-sm font-medium capitalize transition ${coverage === cvg ? "bg-green-700 text-white" : "bg-slate-800 text-slate-400 hover:bg-slate-700"}`}>
-                        {cvg}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
+                <ChoiceRow label="Coverage" wrap={false} needed={coverage === null}>
+                  {(["man", "zone"] as const).map((cvg) => (
+                    <Choice key={cvg} on={coverage === cvg} className="capitalize" onClick={() => setCoverage((c) => c === cvg ? null : cvg)}>
+                      {cvg}
+                    </Choice>
+                  ))}
+                </ChoiceRow>
+              </LoggerPanel>
             )}
 
             <PlayTagControls tags={tags} facts={tagFacts} part="play" accent="blue" />
 
-            {/* Notes + Log / Save */}
-            {editingPlayId && (
-              <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-900/30 border border-amber-700/50 rounded text-xs text-amber-300">
-                <span>✎</span>
-                <span>Editing play — make changes above then save</span>
-                <button onClick={resetForm} className="ml-auto text-amber-400 hover:text-white transition">Cancel</button>
-              </div>
-            )}
-            <div className="flex gap-2">
-              <input
-                className="flex-1 px-3 py-2 bg-slate-800 border border-slate-700 rounded text-white text-sm placeholder-slate-500 focus:outline-none focus:border-blue-500"
-                placeholder="Play note (optional)"
-                value={playNotes}
-                onChange={(e) => setPlayNotes(e.target.value)}
-              />
-              {editingPlayId ? (
-                <button onClick={saveEditedPlay} disabled={!canLog}
-                  className="px-5 py-2 bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white text-sm rounded font-medium transition whitespace-nowrap">
-                  {savingPlay ? "…" : "Save Edit"}
-                </button>
-              ) : (
-                <button onClick={logPlay} disabled={!canLog}
-                  className="px-5 py-2 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white text-sm rounded font-medium transition whitespace-nowrap">
-                  {savingPlay ? "…" : "Log Play"}
-                </button>
-              )}
-            </div>
-            {playError && <p className="text-red-400 text-xs">{playError}</p>}
+            <LogRow editing={editingPlayId !== null} onCancelEdit={resetForm} note={playNotes} onNote={setPlayNotes}
+              saving={savingPlay} onLog={logPlay} onSaveEdit={saveEditedPlay} error={playError}
+              disabled={!canLog} />
 
             {/* Logged plays for this game */}
             {gamePlays.length > 0 && (
-              <div>
-                <div className="text-xs text-slate-500 mb-2">Plays This Game ({gamePlays.length})</div>
-                <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
-                  {[...gamePlays].reverse().map((pl, i) => (
-                    <div key={pl.id} className={`flex items-center gap-2 px-3 py-1.5 rounded text-xs transition ${
-                      editingPlayId === pl.id
-                        ? "bg-amber-900/40 border border-amber-700/60"
-                        : "bg-slate-900 border border-transparent"
-                    }`}>
-                      <span className="text-slate-500 w-5 flex-shrink-0">{gamePlays.length - i}</span>
-                      <span className="text-slate-500 font-medium">{SNAP_SHORT[pl.snap_position]}</span>
-                      <span className={`font-bold ${pl.play_type === "run" ? "text-emerald-400" : pl.play_type === "rpo" ? "text-amber-400" : "text-blue-400"}`}>
-                        {PLAY_SHORT[pl.play_type]}
+              <PlayList count={gamePlays.length}>
+                {[...gamePlays].reverse().map((pl, i) => (
+                  <div key={pl.id} className={playRowClass(editingPlayId === pl.id)}>
+                    <span className="w-5 flex-shrink-0 tabular-nums text-ink-3">{gamePlays.length - i}</span>
+                    <span className="font-semibold text-ink-3">{SNAP_SHORT[pl.snap_position]}</span>
+                    <span className="font-bold text-ink">{PLAY_SHORT[pl.play_type]}</span>
+                    {pl.timing && (
+                      <span className={pl.timing === "sack" ? "text-bad" : pl.timing === "scramble" ? "text-gold" : undefined}>
+                        {TIMING_SHORT[pl.timing]}
                       </span>
-                      {pl.timing && (
-                        <span className={pl.timing === "scramble" ? "text-orange-400" : "text-slate-400"}>
-                          {TIMING_SHORT[pl.timing]}
-                        </span>
-                      )}
-                      {pl.accuracy && (
-                        <span className={
-                          pl.accuracy === "on_target" ? "text-emerald-400"
-                          : pl.accuracy === "tipped_ball" ? "text-amber-400"
-                          : "text-red-400"
-                        }>
-                          {ACC_SHORT[pl.accuracy]}
-                        </span>
-                      )}
-                      {pl.target_pos && <span className="text-cyan-400 font-semibold uppercase">{pl.target_pos}</span>}
-                      {pl.completion === "caught"       && <span className="text-emerald-400 font-bold">C</span>}
-                      {pl.completion === "incomplete"   && <span className="text-slate-400 font-bold">INC</span>}
-                      {pl.completion === "interception" && (
-                        <span className="text-red-400 font-bold">
-                          INT{intTypeShort(pl.int_type) ? ` (${intTypeShort(pl.int_type)})` : ""}
-                        </span>
-                      )}
-                      {pl.int_receiver_fault && (
-                        <span className="text-emerald-400">{(pl.target_pos ?? "wr").toUpperCase()} fault</span>
-                      )}
-                      {pl.depth_zone && <span className="text-blue-300">{DEPTH_SHORT[pl.depth_zone]}</span>}
-                      {pl.route_type && <span className="text-slate-300 capitalize">{pl.route_type}</span>}
-                      <RouteVariantMark route={pl.route_type} variant={pl.route_variant} />
-                      {pl.coverage && <span className="text-purple-400 capitalize">{pl.coverage}</span>}
-                      <PlayTagBadges play={pl} position="QB" />
-                      {pl.play_notes && <span className="text-slate-500 truncate">{pl.play_notes}</span>}
-                      <div className="ml-auto flex items-center gap-1.5 flex-shrink-0">
-                        <button
-                          onClick={() => editingPlayId === pl.id ? resetForm() : startEditPlay(pl)}
-                          className={`px-2 py-0.5 rounded text-xs transition ${
-                            editingPlayId === pl.id
-                              ? "text-amber-400 hover:text-white"
-                              : "text-slate-600 hover:text-amber-400"
-                          }`}
-                        >
-                          ✎
-                        </button>
-                        <button onClick={() => deletePlay(pl.id)} className="text-slate-600 hover:text-red-400">✕</button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+                    )}
+                    {pl.accuracy && (
+                      <span className={
+                        pl.accuracy === "on_target" ? "text-good"
+                        : pl.accuracy === "tipped_ball" ? "text-gold"
+                        : "text-bad"
+                      }>
+                        {ACC_SHORT[pl.accuracy]}
+                      </span>
+                    )}
+                    {pl.target_pos && <span className="font-semibold uppercase text-ink">{pl.target_pos}</span>}
+                    {pl.completion === "caught"       && <span className="font-bold text-good">C</span>}
+                    {pl.completion === "incomplete"   && <span className="font-bold">INC</span>}
+                    {pl.completion === "interception" && (
+                      <span className="font-bold text-bad">
+                        INT{intTypeShort(pl.int_type) ? ` (${intTypeShort(pl.int_type)})` : ""}
+                      </span>
+                    )}
+                    {pl.int_receiver_fault && (
+                      <span className="text-good">{(pl.target_pos ?? "wr").toUpperCase()} fault</span>
+                    )}
+                    {pl.depth_zone && <span>{DEPTH_SHORT[pl.depth_zone]}</span>}
+                    {pl.route_type && <span className="capitalize text-ink">{pl.route_type}</span>}
+                    <RouteVariantMark route={pl.route_type} variant={pl.route_variant} />
+                    {pl.coverage && <span className="capitalize text-ink-3">{pl.coverage}</span>}
+                    <PlayTagBadges play={pl} position="QB" />
+                    {pl.play_notes && <span className="truncate text-ink-3">{pl.play_notes}</span>}
+                    <PlayRowActions n={gamePlays.length - i} editing={editingPlayId === pl.id}
+                      onEdit={() => editingPlayId === pl.id ? resetForm() : startEditPlay(pl)} onDelete={() => deletePlay(pl.id)} />
+                  </div>
+                ))}
+              </PlayList>
             )}
-          </div>
+          </LoggerCard>
         )
       )}
       renderGamesTable={() => (
-        <div>
-          {loading ? (
-            <div className="text-slate-500 text-sm text-center py-8">Loading…</div>
-          ) : games.length === 0 ? (
-            <div className="text-slate-500 text-sm text-center py-8">No games charted yet.</div>
-          ) : (
-            <div>
-            <PffLogBar log={pff} gameCount={games.length} />
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-slate-800 text-left text-xs text-slate-500">
-                    <th className="pb-2 pr-4">Season</th>
-                    <th className="pb-2 pr-4">Opponent</th>
-                    <th className="pb-2 pr-4">Type</th>
-                    <th className="pb-2 pr-4 text-right">Plays</th>
-                    <th className="pb-2 pr-4 text-right">Throws</th>
-                    <th className="pb-2 pr-4 text-right">On-Target%</th>
-                    <PffLogHeaders pos="QB" />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-900">
-                  {games.map((g) => {
-                    const gp       = plays.filter((p) => p.game_id === g.id);
-                    // Match the aggregate `thrownPlays` filter — sacks and throw-aways
-                    // have null accuracy and would otherwise drag on-target% down.
-                    const thrown   = gp.filter((p) => p.play_type !== "run" && p.timing !== "scramble" && p.timing !== "sack" && p.timing !== "throw_away");
-                    const graded   = thrown.filter((p) => p.accuracy !== "tipped_ball");
-                    const onTgt    = graded.filter((p) => p.accuracy === "on_target").length;
-                    const otPct    = pct(onTgt, graded.length);
-                    return (
-                      <tr key={g.id} className="hover:bg-slate-900/50 transition">
-                        <td className="py-2 pr-4 text-slate-300">{g.season_year}</td>
-                        <td className="py-2 pr-4 text-white font-medium">{g.opponent}<SetAsideMark game={g} /></td>
-                        <td className="py-2 pr-4 text-slate-400 capitalize">{g.game_type}</td>
-                        <td className="py-2 pr-4 text-right text-blue-400">{gp.length}</td>
-                        <td className="py-2 pr-4 text-right text-slate-300">{thrown.length}</td>
-                        <td className={`py-2 pr-4 text-right font-medium ${onTargetColor(otPct)}`}>
-                          {fmtPct(otPct)}
-                        </td>
-                        <PffLogCells pos="QB" row={pff.rowFor(g)} whyEmpty={pff.whyEmpty(g)} />
-                      </tr>
-                    );
-                  })}
-                </tbody>
-                <tfoot>
-                  <tr className="border-t border-slate-700 text-xs text-slate-500 font-medium">
-                    <td colSpan={3} className="pt-2"><SampleTotalLabel games={games} /></td>
-                    <td className="pt-2 text-right text-blue-400">{headerStats.totalPlays}</td>
-                    <td className="pt-2 text-right text-slate-300">{headerStats.thrown}</td>
-                    <td className={`pt-2 pr-4 text-right font-medium ${onTargetColor(headerStats.onTargetPct)}`}>
-                      {fmtPct(headerStats.onTargetPct)}
-                    </td>
-                    <PffLogFooter pos="QB" totals={pff.totals} />
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
+        loading ? (
+          <BoardEmpty>Loading…</BoardEmpty>
+        ) : games.length === 0 ? (
+          <BoardEmpty>No games charted yet.</BoardEmpty>
+        ) : (
+          <div className="space-y-4">
+            <SectionCard id="qb-games" title="Games" count={games.length} note={<PffLogBar log={pff} gameCount={games.length} />}>
+              <div className={TABLE_BOX}>
+                <table className={TABLE}>
+                  <thead>
+                    <tr className={HEAD_ROW}>
+                      <th className={TH}>Season</th>
+                      <th className={TH}>Opponent</th>
+                      <th className={TH}>Type</th>
+                      <th className={`${TH} text-right`}>Plays</th>
+                      <th className={`${TH} text-right`}>Throws</th>
+                      <th className={`${TH} text-right`}>On-Target%</th>
+                      <PffLogHeaders pos="QB" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {games.map((g) => {
+                      const gp       = plays.filter((p) => p.game_id === g.id);
+                      // Match the aggregate `thrownPlays` filter — sacks and throw-aways
+                      // have null accuracy and would otherwise drag on-target% down.
+                      const thrown   = gp.filter((p) => p.play_type !== "run" && p.timing !== "scramble" && p.timing !== "sack" && p.timing !== "throw_away");
+                      const graded   = thrown.filter((p) => p.accuracy !== "tipped_ball");
+                      const onTgt    = graded.filter((p) => p.accuracy === "on_target").length;
+                      const otPct    = pct(onTgt, graded.length);
+                      return (
+                        <tr key={g.id} className={ROW}>
+                          <td className={`${TD} tabular-nums`}>{g.season_year}</td>
+                          <td className={`${TD} font-semibold text-ink`}>{g.opponent}<SetAsideMark game={g} /></td>
+                          <td className={`${TD} capitalize text-ink-3`}>{g.game_type}</td>
+                          <td className={`${TD} text-right tabular-nums`}>{gp.length}</td>
+                          <td className={`${TD} text-right tabular-nums`}>{thrown.length}</td>
+                          <td className={`${TD} text-right font-semibold tabular-nums ${onTargetColor(otPct)}`}>
+                            {fmtPct(otPct)}
+                          </td>
+                          <PffLogCells pos="QB" row={pff.rowFor(g)} whyEmpty={pff.whyEmpty(g)} />
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-line-strong font-semibold text-ink">
+                      <td colSpan={3} className={TD}><SampleTotalLabel games={games} /></td>
+                      <td className={`${TD} text-right tabular-nums`}>{headerStats.totalPlays}</td>
+                      <td className={`${TD} text-right tabular-nums`}>{headerStats.thrown}</td>
+                      <td className={`${TD} text-right tabular-nums ${onTargetColor(headerStats.onTargetPct)}`}>
+                        {fmtPct(headerStats.onTargetPct)}
+                      </td>
+                      <PffLogFooter pos="QB" totals={pff.totals} />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </SectionCard>
             <GameContextPanel position={"QB"} games={games} log={gameContext} />
-            </div>
-          )}
-        </div>
+          </div>
+        )
       )}
       renderCharts={() => (
         <QBPlayerCharts prospect={prospect} allProspects={allProspects} allGames={allGames} leaguePlays={leaguePlays} />

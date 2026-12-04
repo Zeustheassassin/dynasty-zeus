@@ -104,7 +104,7 @@ export default function TEPlayerCharts({ prospect, allProspects, allGames, leagu
 
   if (!hasAnyData) {
     return (
-      <div className="text-slate-500 text-sm text-center py-12">
+      <div className="rounded-[14px] border border-line bg-card py-10 text-center text-[13px] text-ink-3">
         No routes charted yet — charts will appear once plays are logged.
       </div>
     );
@@ -113,7 +113,7 @@ export default function TEPlayerCharts({ prospect, allProspects, allGames, leagu
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap gap-6 justify-center">
-        <div className="bg-slate-950 border border-slate-700 rounded-xl overflow-hidden w-full sm:w-[370px]">
+        <div className="overflow-hidden rounded-[14px] border border-line bg-card w-full sm:w-[370px]">
           <RadarCardHeader
             title="Open% by Route"
             name={prospect.name}
@@ -122,7 +122,7 @@ export default function TEPlayerCharts({ prospect, allProspects, allGames, leagu
           />
           <RadarChartSVG spokes={routeSpokes} maxPct={100} />
         </div>
-        <div className="bg-slate-950 border border-slate-700 rounded-xl overflow-hidden w-full sm:w-[370px]">
+        <div className="overflow-hidden rounded-[14px] border border-line bg-card w-full sm:w-[370px]">
           <RadarCardHeader
             title="Open% by Positioning"
             name={prospect.name}
@@ -134,7 +134,7 @@ export default function TEPlayerCharts({ prospect, allProspects, allGames, leagu
       </div>
 
       <RadarTierLegend noDataLabel={`< ${MIN_ROUTES_FOR_TIER} routes`} />
-      <p className="text-center text-[12px] text-slate-600">
+      <p className="text-center text-[12px] text-ink-3">
         Percentiles vs {chartedCount} charted TE prospects · all years
       </p>
     </div>

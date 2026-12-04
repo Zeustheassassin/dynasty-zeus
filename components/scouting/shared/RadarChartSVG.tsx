@@ -121,11 +121,11 @@ export function RadarCardHeader({ title, name, school, draftYear }: {
         <div className="text-base font-black text-white leading-tight">
           {first} <span className="text-yellow-400">{last}</span>
         </div>
-        <div className="text-[12px] text-slate-400 tracking-[0.1em] uppercase mt-0.5">
+        <div className="text-[12px] text-ink-3 tracking-[0.1em] uppercase mt-0.5">
           {school} · {draftYear}
         </div>
       </div>
-      <div className="absolute top-3 right-4 text-[12px] font-bold tracking-widest text-slate-600 uppercase">
+      <div className="absolute top-3 right-4 text-[12px] font-bold tracking-widest text-ink-3 uppercase">
         Draft Prospect
       </div>
     </div>
@@ -134,7 +134,7 @@ export function RadarCardHeader({ title, name, school, draftYear }: {
 
 export function RadarTierLegend({ noDataLabel }: { noDataLabel: string }) {
   return (
-    <div className="flex flex-wrap justify-center gap-6 text-xs text-slate-400">
+    <div className="flex flex-wrap justify-center gap-6 text-[12px] text-ink-3">
       {(["top", "mid", "bot", "none"] as RadarTier[]).map((t) => (
         <span key={t} className="flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: RADAR_TIER_COLOR[t] }} />

@@ -58,7 +58,7 @@ describe("Games tab: game context", () => {
     cleanup();
     render(<GameContextPanel position="TE" games={g} log={log({ contexts: new Map([["r", ctx("r", { units: units({ oppGames: 2, oppFull: false }) })]]) })} />);
     const cell = screen.getByText("Cov 68/66/58 · F7 65 · MT 15.7%");
-    expect(cell.className).toContain("text-slate-600");
+    expect(cell.className).toContain("text-ink-3"); // greyed: too few games behind it (F5: the site's grey)
     expect(cell.getAttribute("title")).toContain("(2 games charted)");
   });
 

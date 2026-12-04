@@ -1,5 +1,5 @@
 "use client";
-import { Fragment, useMemo } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 import type {
   QBPlay,
   QBSnapPosition,
@@ -17,6 +17,8 @@ import { pct, fmtPct } from "../shared/chartingTypes";
 import { computeQBAAEBreakdown } from "../../../lib/scouting/aboveExpected";
 import { countsInSample } from "../../../lib/scouting/sampleGames";
 import PlayerNotesList from "../PlayerNotesList";
+import { BoardEmpty, StatTiles, SubRowName } from "../shared/boardParts";
+import { BLURB, HEAD_ROW, ROW, SectionCard, TABLE, TABLE_BOX, TD, TH } from "../shared/look";
 import {
   SNAP_POSITIONS,
   PLAY_TYPES,
@@ -226,431 +228,282 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
   }, [plays]);
 
   if (loading) {
-    return <div className="text-slate-500 text-sm text-center py-8">Loading…</div>;
+    return <BoardEmpty>Loading…</BoardEmpty>;
   }
   if (stats.totalPlays === 0) {
-    return (
-      <div className="text-slate-500 text-sm text-center py-8">
-        No plays charted yet. Go to &quot;Chart Game&quot; to start logging.
-      </div>
-    );
+    return <BoardEmpty>No plays charted yet. Go to &quot;Chart Game&quot; to start logging.</BoardEmpty>;
   }
 
+  const ot = (v: number | null, extra?: ReactNode) => (
+    <span className={`font-semibold ${onTargetColor(v)}`}>{fmtPct(v)} on target{extra}</span>
+  );
+
   return (
-    <div className="space-y-5">
-      {/* Summary cards */}
-      <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
-        {[
-          { label: "Total Plays",  value: stats.totalPlays,  color: "text-blue-400" },
-          { label: "Runs",         value: stats.runPlays,    color: "text-emerald-400" },
-          { label: "Pass/RPO",     value: stats.passRpo,     color: "text-amber-400" },
-          { label: "Throws",       value: stats.thrown,      color: "text-blue-300" },
-          { label: "Scrambles",    value: stats.scrambles,   color: "text-orange-400" },
-          { label: "Games",        value: gamesCount,        color: "text-slate-300" },
-        ].map((s) => (
-          <div key={s.label} className="p-3 bg-slate-900 rounded-lg border border-slate-800">
-            <div className="text-xs text-slate-500 mb-1">{s.label}</div>
-            <div className={`text-xl font-bold ${s.color}`}>{s.value}</div>
-          </div>
-        ))}
-      </div>
+    <div className="space-y-4">
+      {/* Summary */}
+      <StatTiles label="His charting in numbers" stats={[
+        { label: "Total Plays", value: stats.totalPlays },
+        { label: "Runs", value: stats.runPlays },
+        { label: "Pass/RPO", value: stats.passRpo },
+        { label: "Throws", value: stats.thrown },
+        { label: "Scrambles", value: stats.scrambles },
+        { label: "Games", value: gamesCount },
+      ]} />
 
       {/* Snap Position + Play Type side by side */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-          <div className="text-xs text-slate-500 mb-3">Snap Position</div>
-          <div className="space-y-2">
-            {SNAP_POSITIONS.map(({ key, label }) => {
-              const n = stats.snapCounts[key];
-              const p2 = pct(n, stats.totalPlays);
-              return (
-                <div key={key} className="flex items-center gap-2">
-                  <span className="text-xs text-slate-400 w-24 flex-shrink-0">{label}</span>
-                  <div className="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
-                    <div className="h-full bg-blue-600 rounded-full" style={{ width: `${p2 ?? 0}%` }} />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {([
+          { id: "qb-snap", title: "Snap Position", rows: SNAP_POSITIONS.map(({ key, label }) => ({ key, label, n: stats.snapCounts[key] })) },
+          { id: "qb-play-type", title: "Play Type", rows: PLAY_TYPES.map(({ key, label }) => ({ key, label, n: stats.typeCounts[key] })) },
+        ]).map((box) => (
+          <SectionCard key={box.id} id={box.id} title={box.title}>
+            <div className="space-y-2.5 border-t border-line px-4 py-4">
+              {box.rows.map(({ key, label, n }) => {
+                const p2 = pct(n, stats.totalPlays);
+                return (
+                  <div key={key} className="flex items-center gap-3 text-[13px]">
+                    <span className="w-24 flex-shrink-0 text-ink-2">{label}</span>
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-selected">
+                      <div className="h-full rounded-full bg-ink-3" style={{ width: `${p2 ?? 0}%` }} />
+                    </div>
+                    <span className="w-20 flex-shrink-0 text-right tabular-nums text-ink">
+                      {n} <span className="text-ink-3">({fmtPct(p2)})</span>
+                    </span>
                   </div>
-                  <span className="text-xs text-slate-300 w-16 text-right flex-shrink-0">
-                    {n} <span className="text-slate-600">({fmtPct(p2)})</span>
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-          <div className="text-xs text-slate-500 mb-3">Play Type</div>
-          <div className="space-y-2">
-            {PLAY_TYPES.map(({ key, label }) => {
-              const n = stats.typeCounts[key];
-              const p2 = pct(n, stats.totalPlays);
-              const barColor = key === "run" ? "bg-emerald-600" : key === "rpo" ? "bg-amber-600" : "bg-blue-600";
-              return (
-                <div key={key} className="flex items-center gap-2">
-                  <span className="text-xs text-slate-400 w-10 flex-shrink-0">{label}</span>
-                  <div className="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
-                    <div className={`h-full ${barColor} rounded-full`} style={{ width: `${p2 ?? 0}%` }} />
-                  </div>
-                  <span className="text-xs text-slate-300 w-16 text-right flex-shrink-0">
-                    {n} <span className="text-slate-600">({fmtPct(p2)})</span>
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+                );
+              })}
+            </div>
+          </SectionCard>
+        ))}
       </div>
 
       {/* Timing */}
       {stats.passRpo > 0 && (
-        <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-          <div className="text-xs text-slate-500 mb-3">Timing <span className="text-slate-700">({stats.passRpo} pass/RPO plays)</span></div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {TIMINGS.map(({ key, label }) => {
-              const n = stats.timingCounts[key];
-              const p2 = pct(n, stats.passRpo);
-              const color = key === "sack" ? "text-red-400" : key === "throw_away" ? "text-amber-400" : key === "scramble" ? "text-orange-400" : "text-blue-300";
-              return (
-                <div key={key} className="p-3 bg-slate-800/50 rounded-lg text-center">
-                  <div className="text-xs text-slate-500 mb-1">{label}</div>
-                  <div className={`text-xl font-bold ${color}`}>{n}</div>
-                  <div className="text-xs text-slate-600 mt-0.5">{fmtPct(p2)}</div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <SectionCard id="qb-timing" title="Timing" count={`${stats.passRpo} pass/RPO plays`}>
+          <StatTiles inCard label="Timing" stats={TIMINGS.map(({ key, label }) => ({
+            label, value: stats.timingCounts[key], tone: key === "sack" && stats.timingCounts[key] > 0 ? "bad" as const : null,
+            note: fmtPct(pct(stats.timingCounts[key], stats.passRpo)),
+          }))} />
+        </SectionCard>
       )}
 
       {/* Accuracy + Catch% */}
       {stats.thrown > 0 && (
-        <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-          <div className="text-xs text-slate-500 mb-3 flex flex-wrap items-center gap-3">
-            <span>
-              Accuracy <span className="text-slate-700">({stats.graded} graded throws)</span>
-              {stats.accCounts.tipped_ball > 0 && (
-                <span className="text-amber-500/80 ml-2">+ {stats.accCounts.tipped_ball} tipped</span>
+        <SectionCard id="qb-accuracy" title="Accuracy"
+          count={<>{stats.graded} graded throws{stats.accCounts.tipped_ball > 0 && <> + {stats.accCounts.tipped_ball} tipped</>}</>}
+          note={
+            <span className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
+              {stats.onTargetPct !== null && (
+                <span className={`font-semibold ${onTargetColor(stats.onTargetPct)}`}>{stats.onTargetPct}% on target</span>
+              )}
+              {stats.compTracked > 0 && (
+                <span className={`font-semibold ${stats.catchPct !== null && stats.catchPct >= 60 ? "text-good" : stats.catchPct !== null && stats.catchPct >= 50 ? "text-gold" : "text-bad"}`}>
+                  {fmtPct(stats.catchPct)} catch rate
+                  <span className="ml-1 font-normal text-ink-3">({stats.compTracked} tracked)</span>
+                </span>
+              )}
+              {stats.touchTracked > 0 && (
+                <span className={`font-semibold ${stats.touchPct !== null && stats.touchPct >= 80 ? "text-good" : stats.touchPct !== null && stats.touchPct >= 65 ? "text-gold" : "text-bad"}`}>
+                  {fmtPct(stats.touchPct)} touch
+                  <span className="ml-1 font-normal text-ink-3">({stats.touchCorrect}/{stats.touchTracked} correct)</span>
+                </span>
+              )}
+              {stats.intPlays > 0 && (
+                <span className="font-semibold text-bad">
+                  {stats.intPlays} INT{stats.intPlays !== 1 ? "s" : ""}
+                  {stats.intPct !== null && <span className="ml-1 font-normal">({stats.intPct}%)</span>}
+                </span>
               )}
             </span>
-            {stats.onTargetPct !== null && (
-              <span className={`font-semibold ${onTargetColor(stats.onTargetPct)}`}>
-                {stats.onTargetPct}% on target
-              </span>
-            )}
-            {stats.compTracked > 0 && (
-              <span className={`font-semibold ${stats.catchPct !== null && stats.catchPct >= 60 ? "text-emerald-400" : stats.catchPct !== null && stats.catchPct >= 50 ? "text-amber-400" : "text-red-400"}`}>
-                {fmtPct(stats.catchPct)} catch rate
-                <span className="text-slate-600 font-normal ml-1">({stats.compTracked} tracked)</span>
-              </span>
-            )}
-            {stats.touchTracked > 0 && (
-              <span className={`font-semibold ${stats.touchPct !== null && stats.touchPct >= 80 ? "text-emerald-400" : stats.touchPct !== null && stats.touchPct >= 65 ? "text-amber-400" : "text-red-400"}`}>
-                {fmtPct(stats.touchPct)} touch
-                <span className="text-slate-600 font-normal ml-1">({stats.touchCorrect}/{stats.touchTracked} correct)</span>
-              </span>
-            )}
-            {stats.intPlays > 0 && (
-              <span className="font-semibold text-red-400">
-                {stats.intPlays} INT{stats.intPlays !== 1 ? "s" : ""}
-                {stats.intPct !== null && <span className="text-red-400/70 font-normal ml-1">({stats.intPct}%)</span>}
-              </span>
-            )}
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-            {ACCURACIES.filter(({ key }) => key !== "tipped_ball").map(({ key, label }) => {
-              const n = stats.accCounts[key];
-              const p2 = pct(n, stats.graded);
-              const color = key === "on_target" ? "text-emerald-400" : "text-red-400";
-              return (
-                <div key={key} className="p-3 bg-slate-800/50 rounded-lg text-center">
-                  <div className="text-xs text-slate-500 mb-1">{label}</div>
-                  <div className={`text-xl font-bold ${color}`}>{n}</div>
-                  <div className="text-xs text-slate-600 mt-0.5">{fmtPct(p2)}</div>
-                </div>
-              );
-            })}
-          </div>
+          }>
+          <StatTiles inCard label="Accuracy" stats={ACCURACIES.filter(({ key }) => key !== "tipped_ball").map(({ key, label }) => ({
+            label, value: stats.accCounts[key], tone: key === "on_target" ? "good" as const : "bad" as const,
+            note: fmtPct(pct(stats.accCounts[key], stats.graded)),
+          }))} />
 
           {(stats.depthTierTotals.short + stats.depthTierTotals.mid + stats.depthTierTotals.deep) > 0 && (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="text-slate-500">
-                    <th className="text-left font-medium pb-1.5 pr-3">By Depth</th>
-                    {(["short", "mid", "deep"] as const).map((tier) => (
-                      <th key={tier} className="text-right font-medium pb-1.5 pl-3">
-                        <span className="capitalize">{tier === "short" ? "Short (U10)" : tier === "mid" ? "Mid (10–20)" : "Deep (20+)"}</span>
-                        <span className="ml-1.5 text-slate-700 font-normal">{stats.depthTierTotals[tier]}</span>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60">
-                  {ACCURACIES.filter(({ key }) => key !== "tipped_ball").map(({ key, label }) => {
-                    const row = stats.accByDepth[key as Exclude<QBAccuracy, "tipped_ball">];
-                    const isOnTarget = key === "on_target";
-                    return (
-                      <tr key={key}>
-                        <td className={`py-1.5 pr-3 ${isOnTarget ? "text-emerald-400" : "text-slate-400"}`}>{label}</td>
-                        {(["short", "mid", "deep"] as const).map((tier) => {
-                          const n = row[tier];
-                          const denom = stats.depthTierTotals[tier];
-                          const p2 = pct(n, denom);
-                          const cellColor =
-                            n === 0 ? "text-slate-700" :
-                            isOnTarget ? "text-emerald-400" :
-                            "text-red-400";
-                          return (
-                            <td key={tier} className={`py-1.5 pl-3 text-right font-mono ${cellColor}`}>
-                              {n}
-                              {n > 0 && (
-                                <span className="text-slate-600 font-normal ml-1">({fmtPct(p2)})</span>
-                              )}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-              <p className="text-[12px] text-slate-600 mt-1.5">Percentages are within each depth tier — e.g., 30% high in &quot;Mid&quot; means 30% of mid-depth throws were high.</p>
-            </div>
+            <>
+              <div className={TABLE_BOX}>
+                <table className={TABLE}>
+                  <thead>
+                    <tr className={HEAD_ROW}>
+                      <th className={TH}>By Depth</th>
+                      {(["short", "mid", "deep"] as const).map((tier) => (
+                        <th key={tier} className={`${TH} text-right`}>
+                          {tier === "short" ? "Short (U10)" : tier === "mid" ? "Mid (10–20)" : "Deep (20+)"}
+                          <span className="ml-1.5 font-normal normal-case tracking-normal">{stats.depthTierTotals[tier]}</span>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ACCURACIES.filter(({ key }) => key !== "tipped_ball").map(({ key, label }) => {
+                      const row = stats.accByDepth[key as Exclude<QBAccuracy, "tipped_ball">];
+                      const isOnTarget = key === "on_target";
+                      return (
+                        <tr key={key} className={ROW}>
+                          <td className={`${TD} font-semibold ${isOnTarget ? "text-good" : "text-ink"}`}>{label}</td>
+                          {(["short", "mid", "deep"] as const).map((tier) => {
+                            const n = row[tier];
+                            const p2 = pct(n, stats.depthTierTotals[tier]);
+                            return (
+                              <td key={tier} className={`${TD} text-right tabular-nums ${n === 0 ? "text-ink-3" : isOnTarget ? "text-good" : "text-bad"}`}>
+                                {n}
+                                {n > 0 && <span className="ml-1 font-normal text-ink-3">({fmtPct(p2)})</span>}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <p className={`border-t border-line px-4 py-2.5 ${BLURB}`}>Percentages are within each depth tier — e.g., 30% high in &quot;Mid&quot; means 30% of mid-depth throws were high.</p>
+            </>
           )}
 
           {stats.compTracked > 0 && (
-            <div className="mt-3 space-y-2">
-              {/* Two by two on a phone: four side by side widened the page past 390 px. */}
-              <div className="grid grid-cols-2 sm:flex gap-3">
-                <div className="flex-1 p-2.5 bg-emerald-900/20 border border-emerald-800/40 rounded-lg flex items-center justify-between">
-                  <span className="text-xs text-slate-400">Caught</span>
-                  <span className="text-sm font-bold text-emerald-400">{stats.caughtPlays} <span className="text-xs font-normal text-slate-500">/ {stats.compTracked}</span></span>
-                </div>
-                <div className="flex-1 p-2.5 bg-slate-800/50 rounded-lg flex items-center justify-between">
-                  <span className="text-xs text-slate-400">Incomplete</span>
-                  <span className="text-sm font-bold text-slate-300">{stats.incompletePlays}</span>
-                </div>
-                <div className="flex-1 p-2.5 bg-red-900/20 border border-red-800/40 rounded-lg flex items-center justify-between">
-                  <span className="text-xs text-slate-400">INT</span>
-                  <span className="text-sm font-bold text-red-400">{stats.intPlays}</span>
-                </div>
-                <div className="flex-1 p-2.5 bg-slate-800/50 rounded-lg flex items-center justify-between">
-                  <span className="text-xs text-slate-400">Catch%</span>
-                  <span className={`text-sm font-bold ${onTargetColor(stats.catchPct)}`}>{fmtPct(stats.catchPct)}</span>
-                </div>
-              </div>
+            <>
+              <StatTiles inCard label="Results" stats={[
+                { label: "Caught", value: stats.caughtPlays, tone: "good", note: `of ${stats.compTracked}` },
+                { label: "Incomplete", value: stats.incompletePlays },
+                { label: "INT", value: stats.intPlays, tone: stats.intPlays > 0 ? "bad" : null },
+                { label: "Catch%", value: <span className={onTargetColor(stats.catchPct)}>{fmtPct(stats.catchPct)}</span> },
+              ]} />
               {stats.intPlays > 0 && (
-                <div className="grid grid-cols-2 sm:flex gap-2">
-                  {INT_TYPES.map(({ key, label }) => {
-                    const n = stats.intTypeCounts[key];
-                    return (
-                      <div key={key} className="flex-1 p-2 bg-orange-900/20 border border-orange-800/30 rounded text-center">
-                        <div className="text-xs text-slate-500 mb-0.5">{label}</div>
-                        <div className="text-sm font-bold text-orange-300">{n || "—"}</div>
-                        {key === "tipped" && stats.intReceiverFault > 0 && (
-                          <div className="text-[12px] text-emerald-400/80">{stats.intReceiverFault} receiver&apos;s fault</div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                <StatTiles inCard label="Interceptions by type" stats={INT_TYPES.map(({ key, label }) => ({
+                  label, value: stats.intTypeCounts[key] || "—",
+                  note: key === "tipped" && stats.intReceiverFault > 0 ? <span className="text-good">{stats.intReceiverFault} receiver&apos;s fault</span> : undefined,
+                }))} />
               )}
-            </div>
+            </>
           )}
-        </div>
+        </SectionCard>
       )}
 
       {/* Platform breakdown */}
       {stats.platformCharted > 0 && (
-        <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-          <div className="text-xs text-slate-500 mb-3 flex flex-wrap items-baseline gap-3">
-            <span>
-              Platform <span className="text-slate-700">({stats.platformCharted} of {stats.graded} graded throws charted)</span>
-            </span>
-            {stats.platformMissing > 0 && (
-              <span className="text-amber-500/70 text-[12px]">{stats.platformMissing} missing platform data</span>
-            )}
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {PLATFORM_BREAKDOWN.map(({ key, label }) => {
-              const b = stats.platformBreakdown[key];
-              const sharePct = pct(b.n, stats.graded);
-              const otPct = pct(b.ot, b.n);
-              return (
-                <div key={key} className="p-3 bg-slate-800/50 rounded-lg text-center">
-                  <div className="text-xs text-slate-500 mb-1">{label}</div>
-                  <div className="text-xl font-bold text-blue-300">{b.n}</div>
-                  <div className="text-xs text-slate-600 mt-0.5">{fmtPct(sharePct)} of throws</div>
-                  <div className={`text-xs font-semibold mt-1 ${onTargetColor(otPct)}`}>{fmtPct(otPct)} on target</div>
-                </div>
-              );
-            })}
-          </div>
-          <p className="text-[12px] text-slate-600 mt-3">
-            Share % uses all {stats.graded} graded throws as the denominator, so the four buckets may sum to less than 100% when older plays lack platform data. On-target % is within each bucket.
-          </p>
-        </div>
+        <SectionCard id="qb-platform" title="Platform"
+          count={<>{stats.platformCharted} of {stats.graded} graded throws charted{stats.platformMissing > 0 && <span className="text-gold"> · {stats.platformMissing} missing platform data</span>}</>}
+          note={`Share % uses all ${stats.graded} graded throws as the denominator, so the four buckets may sum to less than 100% when older plays lack platform data. On-target % is within each bucket.`}>
+          <StatTiles inCard label="Platform" stats={PLATFORM_BREAKDOWN.map(({ key, label }) => {
+            const b = stats.platformBreakdown[key];
+            return {
+              label, value: b.n,
+              note: <>{fmtPct(pct(b.n, stats.graded))} of throws<br />{ot(pct(b.ot, b.n))}</>,
+            };
+          })} />
+        </SectionCard>
       )}
 
       {/* Pressure breakdown */}
       {stats.pressureCharted > 0 && (
-        <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-          <div className="text-xs text-slate-500 mb-3 flex flex-wrap items-baseline gap-3">
-            <span>
-              Pressure <span className="text-slate-700">({stats.pressureCharted} of {stats.passRpo} pass/RPO plays charted)</span>
-            </span>
-            {stats.pressureMissing > 0 && (
-              <span className="text-amber-500/70 text-[12px]">{stats.pressureMissing} missing pressure data</span>
-            )}
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {PRESSURES.map(({ key, label }) => {
-              const b = stats.pressureBreakdown[key];
-              const sharePct = pct(b.total, stats.passRpo);
-              const otPct = pct(b.onTarget, b.gradedThrows);
-              const titleColor = key === "clean" ? "text-emerald-300" : "text-amber-300";
-              return (
-                <div key={key} className="p-3 bg-slate-800/50 rounded-lg">
-                  <div className="text-xs text-slate-500 mb-1 text-center">{label}</div>
-                  <div className={`text-xl font-bold text-center ${titleColor}`}>{b.total}</div>
-                  <div className="text-xs text-slate-600 mt-0.5 text-center">{fmtPct(sharePct)} of pass/RPO</div>
-                  <div className={`text-xs font-semibold mt-2 text-center ${onTargetColor(otPct)}`}>
-                    {fmtPct(otPct)} on target
-                    <span className="block text-slate-600 font-normal text-[12px]">({b.gradedThrows} graded)</span>
-                  </div>
-                  <div className="mt-2 pt-2 border-t border-slate-700/40 grid grid-cols-3 gap-1 text-[12px] text-center">
-                    <div>
-                      <div className="text-slate-500">Sacks</div>
-                      <div className="text-red-400 font-semibold">{b.sacks}</div>
-                    </div>
-                    <div>
-                      <div className="text-slate-500">T.A.</div>
-                      <div className="text-amber-400 font-semibold">{b.throwAways}</div>
-                    </div>
-                    <div>
-                      <div className="text-slate-500">Scr.</div>
-                      <div className="text-orange-400 font-semibold">{b.scrambles}</div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          <p className="text-[12px] text-slate-600 mt-3">
-            Share % uses all {stats.passRpo} pass/RPO plays as the denominator. On-target % is within each pressure bucket, computed from graded throws only (sacks, throw-aways, scrambles, and tipped balls excluded).
-          </p>
-        </div>
+        <SectionCard id="qb-pressure" title="Pressure"
+          count={<>{stats.pressureCharted} of {stats.passRpo} pass/RPO plays charted{stats.pressureMissing > 0 && <span className="text-gold"> · {stats.pressureMissing} missing pressure data</span>}</>}
+          note={`Share % uses all ${stats.passRpo} pass/RPO plays as the denominator. On-target % is within each pressure bucket, computed from graded throws only (sacks, throw-aways, scrambles, and tipped balls excluded).`}>
+          <StatTiles inCard label="Pressure" stats={PRESSURES.map(({ key, label }) => {
+            const b = stats.pressureBreakdown[key];
+            return {
+              label, value: b.total,
+              note: (
+                <>
+                  {fmtPct(pct(b.total, stats.passRpo))} of pass/RPO<br />
+                  {ot(pct(b.onTarget, b.gradedThrows), <span className="font-normal text-ink-3"> ({b.gradedThrows} graded)</span>)}<br />
+                  <span className={b.sacks > 0 ? "text-bad" : undefined}>{b.sacks} sacks</span> · {b.throwAways} T.A. · {b.scrambles} scr.
+                </>
+              ),
+            };
+          })} />
+        </SectionCard>
       )}
 
       {/* Pressure Handling breakdown */}
       {stats.handlingCharted > 0 && (
-        <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-          <div className="text-xs text-slate-500 mb-3 flex flex-wrap items-baseline gap-3">
-            <span>
-              Pressure Handling <span className="text-slate-700">({stats.handlingCharted} of {stats.pressuredPlaysCount} pressured plays charted)</span>
-            </span>
-            {stats.handlingMissing > 0 && (
-              <span className="text-amber-500/70 text-[12px]">{stats.handlingMissing} missing handling data</span>
-            )}
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {PRESSURE_HANDLINGS.map(({ key, label }) => {
-              const b = stats.handlingBreakdown[key];
-              const sharePct = pct(b.total, stats.handlingCharted);
-              const otPct = pct(b.onTarget, b.gradedThrows);
-              return (
-                <div key={key} className="p-3 bg-slate-800/50 rounded-lg text-center">
-                  <div className="text-xs text-slate-500 mb-1">{label}</div>
-                  <div className="text-xl font-bold text-amber-300">{b.total}</div>
-                  <div className="text-xs text-slate-600 mt-0.5">{fmtPct(sharePct)} of handled</div>
-                  <div className={`text-xs font-semibold mt-1 ${onTargetColor(otPct)}`}>
-                    {fmtPct(otPct)} on target
-                    <span className="block text-slate-600 font-normal text-[12px]">({b.gradedThrows} graded)</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          <p className="text-[12px] text-slate-600 mt-3">
-            Only pressured plays are included (Clean Pocket excluded). Share % is within charted-handling plays so the buckets sum to 100%. On-target % is within each bucket, graded throws only.
-          </p>
-        </div>
+        <SectionCard id="qb-handling" title="Pressure Handling"
+          count={<>{stats.handlingCharted} of {stats.pressuredPlaysCount} pressured plays charted{stats.handlingMissing > 0 && <span className="text-gold"> · {stats.handlingMissing} missing handling data</span>}</>}
+          note="Only pressured plays are included (Clean Pocket excluded). Share % is within charted-handling plays so the buckets sum to 100%. On-target % is within each bucket, graded throws only.">
+          <StatTiles inCard label="Pressure handling" stats={PRESSURE_HANDLINGS.map(({ key, label }) => {
+            const b = stats.handlingBreakdown[key];
+            return {
+              label, value: b.total,
+              note: <>{fmtPct(pct(b.total, stats.handlingCharted))} of handled<br />{ot(pct(b.onTarget, b.gradedThrows), <span className="font-normal text-ink-3"> ({b.gradedThrows} graded)</span>)}</>,
+            };
+          })} />
+        </SectionCard>
       )}
 
       {/* Per-Dimension AAE Breakdown */}
       {stats.graded > 0 && (
-        <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-          <div className="text-xs text-slate-500 mb-3 flex flex-wrap items-baseline gap-3">
-            <span>AAE Breakdown <span className="text-slate-700">— vs league baseline, by dimension</span></span>
-            {aaeBreakdown.total !== null ? (
-              <span className={`text-sm font-bold ${aaeBreakdown.total > 0 ? "text-emerald-400" : aaeBreakdown.total < 0 ? "text-red-400" : "text-slate-400"}`}>
-                {aaeBreakdown.total > 0 ? "+" : ""}{aaeBreakdown.total.toFixed(2)} pp
-              </span>
-            ) : (
-              <span className="text-xs text-slate-600">no comparable league data yet</span>
-            )}
-            <span className="text-xs text-slate-600 ml-auto">{aaeBreakdown.ratedPasses} graded throws</span>
+        <SectionCard id="qb-aae" title="AAE Breakdown" count={`vs league baseline, by dimension · ${aaeBreakdown.ratedPasses} graded throws`}
+          action={aaeBreakdown.total !== null ? (
+            <span className={`font-display text-[22px] font-bold tabular-nums ${aaeBreakdown.total > 0 ? "text-good" : aaeBreakdown.total < 0 ? "text-bad" : "text-ink-2"}`}>
+              {aaeBreakdown.total > 0 ? "+" : ""}{aaeBreakdown.total.toFixed(2)} pp
+            </span>
+          ) : (
+            <span className="text-[13px] text-ink-3">no comparable league data yet</span>
+          )}
+          note="Each dimension compares this QB's on-target% to the league baseline weighted by his mix in that dimension. Null (&quot;—&quot;) means no plays had that dimension filled, or no league plays exist yet for those buckets. The overall AAE up top judges each throw against throws like it: a league model stacks every tag on the play (including Pressure Handling, which has no row of its own), so a deep ball thrown cross-body under pressure is expected to be harder than any one of those alone. It isn't simply the mean of these rows.">
+          <div className={TABLE_BOX}>
+            <table className={TABLE}>
+              <thead>
+                <tr className={HEAD_ROW}>
+                  <th className={TH}>Dimension</th>
+                  <th className={`${TH} text-right`}>AAE</th>
+                  <th className={`${TH} text-right`}>Plays</th>
+                </tr>
+              </thead>
+              <tbody>
+                {aaeBreakdown.dims.map(({ key, label, aae, n }) => {
+                  const isLowN = n > 0 && n < 5;
+                  return (
+                    <tr key={key} className={ROW}>
+                      <td className={`${TD} text-ink`}>{label}</td>
+                      <td className={`${TD} text-right font-semibold tabular-nums ${aae === null ? "text-ink-3" : aae > 0 ? "text-good" : aae < 0 ? "text-bad" : "text-ink-2"}`}>
+                        {aae === null ? "—" : `${aae > 0 ? "+" : ""}${aae.toFixed(1)} pp`}
+                      </td>
+                      <td className={`${TD} text-right tabular-nums ${isLowN ? "text-gold" : "text-ink-3"}`} title={isLowN ? "Low sample — interpret cautiously" : undefined}>
+                        {n}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            {aaeBreakdown.dims.map(({ key, label, aae, n }) => {
-              const isLowN = n > 0 && n < 5;
-              const color =
-                aae === null ? "text-slate-600" :
-                aae > 0 ? "text-emerald-400" :
-                aae < 0 ? "text-red-400" :
-                "text-slate-400";
-              return (
-                <div key={key} className="p-3 bg-slate-800/50 rounded-lg flex items-baseline justify-between gap-2">
-                  <span className="text-xs text-slate-400">{label}</span>
-                  <div className="flex items-baseline gap-2">
-                    <span className={`text-sm font-bold ${color}`}>
-                      {aae === null ? "—" : `${aae > 0 ? "+" : ""}${aae.toFixed(1)} pp`}
-                    </span>
-                    <span className={`text-[12px] ${isLowN ? "text-amber-500/70" : "text-slate-600"}`} title={isLowN ? "Low sample — interpret cautiously" : undefined}>
-                      {n}p
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          <p className="text-[12px] text-slate-600 mt-3">
-            Each dimension compares this QB&apos;s on-target% to the league baseline weighted by his mix in that dimension. Null (&quot;—&quot;) means no plays had that dimension filled, or no league plays exist yet for those buckets. The overall AAE up top judges each throw against throws like it: a league model stacks every tag on the play (including Pressure Handling, which has no row of its own), so a deep ball thrown cross-body under pressure is expected to be harder than any one of those alone. It isn&apos;t simply the mean of these rows.
-          </p>
-        </div>
+        </SectionCard>
       )}
 
       {/* Depth Zone Grid */}
       {stats.thrown > 0 && (
-        <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-          <div className="text-xs text-slate-500 mb-3">Accuracy by Depth &amp; Location <span className="text-slate-700">— Att · On-Target%</span></div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs min-w-[320px]">
+        <SectionCard id="qb-depth" title="Accuracy by Depth & Location" note="Att · On-Target%">
+          <div className={TABLE_BOX}>
+            <table className={`${TABLE} min-w-[320px]`}>
               <thead>
-                <tr className="text-slate-600">
-                  <th className="text-left pb-2 pr-2 font-medium">Depth</th>
+                <tr className={HEAD_ROW}>
+                  <th className={TH}>Depth</th>
                   {["Left", "Center", "Right"].map((l) => (
-                    <th key={l} className="text-center pb-2 px-2 font-medium">{l}</th>
+                    <th key={l} className={`${TH} text-center`}>{l}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
                 {DEPTH_ROWS.map(({ label, depths }) => (
-                  <tr key={label} className="border-t border-slate-800">
-                    <td className="py-2 pr-2 text-slate-500 whitespace-nowrap">{label}</td>
+                  <tr key={label} className={ROW}>
+                    <td className={`${TD} whitespace-nowrap text-ink`}>{label}</td>
                     {depths.map(({ key }) => {
                       const z = stats.zoneStats[key];
                       return (
-                        <td key={key} className="py-2 px-2 text-center">
+                        <td key={key} className={`${TD} text-center`}>
                           {z.count > 0 ? (
                             <div>
-                              <div className="text-slate-400">{z.count} att</div>
-                              <div className={`font-semibold ${onTargetColor(z.onTargetPct)}`}>
+                              <div className="tabular-nums text-ink-3">{z.count} att</div>
+                              <div className={`font-semibold tabular-nums ${onTargetColor(z.onTargetPct)}`}>
                                 {fmtPct(z.onTargetPct)}
                               </div>
                             </div>
                           ) : (
-                            <span className="text-slate-700">—</span>
+                            <span className="text-ink-3">—</span>
                           )}
                         </td>
                       );
@@ -660,27 +513,26 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
               </tbody>
             </table>
           </div>
-        </div>
+        </SectionCard>
       )}
 
       {/* Route Type × Coverage accuracy */}
       {Object.keys(stats.routeStats).length > 0 && (
-        <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-          <div className="text-xs text-slate-500 mb-3">Accuracy by Route Type &amp; Coverage <span className="text-slate-700">— Att · On-Target%</span></div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs min-w-[500px]">
+        <SectionCard id="qb-routes" title="Accuracy by Route Type & Coverage" note="Att · On-Target%. M = Man coverage, Z = Zone coverage, OT% = on-target percentage.">
+          <div className={TABLE_BOX}>
+            <table className={`${TABLE} min-w-[500px]`}>
               <thead>
-                <tr className="border-b border-slate-800 text-slate-600">
-                  <th className="text-left pb-1.5 pr-3 font-medium">Route</th>
-                  <th className="text-right pb-1.5 px-2">Total</th>
-                  <th className="text-right pb-1.5 px-2">OT%</th>
-                  <th className="text-right pb-1.5 px-2 text-purple-500">Man</th>
-                  <th className="text-right pb-1.5 px-2 text-purple-500">M OT%</th>
-                  <th className="text-right pb-1.5 px-2 text-teal-500">Zone</th>
-                  <th className="text-right pb-1.5 pl-2 text-teal-500">Z OT%</th>
+                <tr className={HEAD_ROW}>
+                  <th className={TH}>Route</th>
+                  <th className={`${TH} text-right`}>Total</th>
+                  <th className={`${TH} text-right`}>OT%</th>
+                  <th className={`${TH} border-l border-line text-right`}>Man</th>
+                  <th className={`${TH} text-right`}>M OT%</th>
+                  <th className={`${TH} border-l border-line text-right`}>Zone</th>
+                  <th className={`${TH} text-right`}>Z OT%</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody>
                 {ROUTE_TYPES
                   .filter((rt) => stats.routeStats[rt])
                   .sort((a, b) => (stats.routeStats[b]?.total ?? 0) - (stats.routeStats[a]?.total ?? 0))
@@ -691,33 +543,24 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
                     const zoneOTPct = pct(rs.zoneOT, rs.zone);
                     return (
                       <Fragment key={rt}>
-                      <tr className="hover:bg-slate-800/40">
-                        <td className="py-1.5 pr-3 text-white font-medium capitalize">{rt}</td>
-                        <td className="py-1.5 px-2 text-right text-blue-400">{rs.total}</td>
-                        <td className={`py-1.5 px-2 text-right font-semibold ${onTargetColor(otPct)}`}>
-                          {fmtPct(otPct)}
-                        </td>
-                        <td className="py-1.5 px-2 text-right text-slate-400">{rs.man || "—"}</td>
-                        <td className={`py-1.5 px-2 text-right ${onTargetColor(manOTPct)}`}>
-                          {rs.man > 0 ? fmtPct(manOTPct) : "—"}
-                        </td>
-                        <td className="py-1.5 px-2 text-right text-slate-400">{rs.zone || "—"}</td>
-                        <td className={`py-1.5 pl-2 text-right ${onTargetColor(zoneOTPct)}`}>
-                          {rs.zone > 0 ? fmtPct(zoneOTPct) : "—"}
-                        </td>
+                      <tr className={ROW}>
+                        <td className={`${TD} font-semibold capitalize text-ink`}>{rt}</td>
+                        <td className={`${TD} text-right tabular-nums`}>{rs.total}</td>
+                        <td className={`${TD} text-right font-semibold tabular-nums ${onTargetColor(otPct)}`}>{fmtPct(otPct)}</td>
+                        <td className={`${TD} text-right tabular-nums`}>{rs.man || "—"}</td>
+                        <td className={`${TD} text-right tabular-nums ${onTargetColor(manOTPct)}`}>{rs.man > 0 ? fmtPct(manOTPct) : "—"}</td>
+                        <td className={`${TD} text-right tabular-nums`}>{rs.zone || "—"}</td>
+                        <td className={`${TD} text-right tabular-nums ${onTargetColor(zoneOTPct)}`}>{rs.zone > 0 ? fmtPct(zoneOTPct) : "—"}</td>
                       </tr>
                       {rs.subs.map((sub) => (
-                        <tr key={`${rt}-${sub.key}`} className="hover:bg-slate-800/40 text-slate-400">
-                          <td className="py-1 pr-3 pl-5 whitespace-nowrap">
-                            <span className="text-slate-600 mr-1" aria-hidden="true">↳</span>{sub.label}
-                            {sub.yards && <span className="ml-1 text-[12px] text-slate-600">{sub.yards}</span>}
-                          </td>
-                          <td className="py-1 px-2 text-right">{sub.total}</td>
-                          <td className="py-1 px-2 text-right">{fmtPct(pct(sub.onTarget, sub.total))}</td>
-                          <td className="py-1 px-2 text-right">{sub.man || "—"}</td>
-                          <td className="py-1 px-2 text-right">{sub.man > 0 ? fmtPct(pct(sub.manOT, sub.man)) : "—"}</td>
-                          <td className="py-1 px-2 text-right">{sub.zone || "—"}</td>
-                          <td className="py-1 pl-2 text-right">{sub.zone > 0 ? fmtPct(pct(sub.zoneOT, sub.zone)) : "—"}</td>
+                        <tr key={`${rt}-${sub.key}`} className={ROW}>
+                          <td className={TD}><SubRowName extra={sub.yards}>{sub.label}</SubRowName></td>
+                          <td className={`${TD} text-right tabular-nums`}>{sub.total}</td>
+                          <td className={`${TD} text-right tabular-nums`}>{fmtPct(pct(sub.onTarget, sub.total))}</td>
+                          <td className={`${TD} text-right tabular-nums`}>{sub.man || "—"}</td>
+                          <td className={`${TD} text-right tabular-nums`}>{sub.man > 0 ? fmtPct(pct(sub.manOT, sub.man)) : "—"}</td>
+                          <td className={`${TD} text-right tabular-nums`}>{sub.zone || "—"}</td>
+                          <td className={`${TD} text-right tabular-nums`}>{sub.zone > 0 ? fmtPct(pct(sub.zoneOT, sub.zone)) : "—"}</td>
                         </tr>
                       ))}
                       </Fragment>
@@ -725,39 +568,40 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
                   })}
               </tbody>
             </table>
-            <div className="mt-2 flex gap-4 text-[12px] text-slate-600">
-              <span><span className="text-purple-500">M</span> = Man coverage</span>
-              <span><span className="text-teal-500">Z</span> = Zone coverage</span>
-              <span>OT% = on-target percentage</span>
-            </div>
           </div>
-        </div>
+        </SectionCard>
       )}
 
       {/* Coverage summary */}
       {stats.thrown > 0 && (stats.cvgStats.man.count > 0 || stats.cvgStats.zone.count > 0) && (
-        <div className="p-4 bg-slate-900 rounded-lg border border-slate-800">
-          <div className="text-xs text-slate-500 mb-3">Accuracy by Coverage</div>
-          <div className="grid grid-cols-2 gap-4">
-            {(["man", "zone"] as const).map((cvg) => {
-              const c = stats.cvgStats[cvg];
-              const otPct = pct(c.onTarget, c.count);
-              return (
-                <div key={cvg} className="p-3 bg-slate-800/50 rounded-lg">
-                  <div className="text-xs text-slate-400 font-medium mb-2 capitalize">vs. {cvg}</div>
-                  <div className="space-y-1 text-xs">
-                    <div className="flex justify-between"><span className="text-slate-500">Throws</span><span className="text-slate-300">{c.count}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-500">On Target</span><span className="text-emerald-300">{c.onTarget || "—"}</span></div>
-                    <div className="flex justify-between border-t border-slate-700 pt-1">
-                      <span className="text-slate-500">On Target%</span>
-                      <span className={`font-semibold ${onTargetColor(otPct)}`}>{fmtPct(otPct)}</span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+        <SectionCard id="qb-coverage" title="Accuracy by Coverage">
+          <div className={TABLE_BOX}>
+            <table className={TABLE}>
+              <thead>
+                <tr className={HEAD_ROW}>
+                  <th className={TH}>Coverage</th>
+                  <th className={`${TH} text-right`}>Throws</th>
+                  <th className={`${TH} text-right`}>On Target</th>
+                  <th className={`${TH} text-right`}>On Target%</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(["man", "zone"] as const).map((cvg) => {
+                  const c = stats.cvgStats[cvg];
+                  const otPct = pct(c.onTarget, c.count);
+                  return (
+                    <tr key={cvg} className={ROW}>
+                      <td className={`${TD} font-semibold capitalize text-ink`}>vs. {cvg}</td>
+                      <td className={`${TD} text-right tabular-nums`}>{c.count}</td>
+                      <td className={`${TD} text-right tabular-nums`}>{c.onTarget || "—"}</td>
+                      <td className={`${TD} text-right font-semibold tabular-nums ${onTargetColor(otPct)}`}>{fmtPct(otPct)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-        </div>
+        </SectionCard>
       )}
 
       {/* Play Notes */}

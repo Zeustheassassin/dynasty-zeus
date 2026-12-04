@@ -8,6 +8,8 @@ import type { ScoutingGame } from "../../../lib/types";
 import {
   SAMPLE_UNIT, countInSampleReady, countsInSample, isImportedGame, showsSampleSwitch, type SampleSwitch,
 } from "../../../lib/scouting/sampleGames";
+import { buttonClass } from "../../ui/Button";
+import { NOTICE_WARN } from "./look";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -33,40 +35,40 @@ export function SampleSwitchPanel({ sw, games, onSet, error }: PanelProps) {
   const onIds = imported.filter(countsInSample).map((g) => g.id);
   const canSet = ready && onSet != null;
   return (
-    <div className="mb-2 p-2.5 bg-slate-900 border border-slate-700 rounded-lg text-xs space-y-1.5">
-      <div className="text-slate-300">
-        <span className="font-medium">Imported games</span>{" "}
-        <span className="text-slate-400">{plural(sw.importedGames, "game")} · {plays(sw.importedPlays, sw)}</span>
-        {sw.setAsideGames > 0 && <span className="text-amber-300"> · {sw.setAsideGames} set aside</span>}
+    <div className="space-y-1.5 border-b border-line px-4 py-3 text-[13px]">
+      <div className="text-ink-2">
+        <span className="font-semibold text-ink">Imported games</span>{" "}
+        <span>{plural(sw.importedGames, "game")} · {plays(sw.importedPlays, sw)}</span>
+        {sw.setAsideGames > 0 && <span className="text-gold"> · {sw.setAsideGames} set aside</span>}
       </div>
-      <div className="text-slate-500">
-        In the app: <span className={sw.open ? "text-emerald-400" : "text-slate-300"}>{plays(sw.inAppPlays, sw)}</span>
+      <div className="text-ink-3">
+        In the app: <span className={sw.open ? "text-good" : "text-ink-2"}>{plays(sw.inAppPlays, sw)}</span>
         {sw.open ? ` (half a sample is ${sw.half}).` : `. Count in sample opens at ${sw.half} (half a sample).`}
       </div>
       {!ready ? (
-        <div className="text-amber-300">Count in sample needs migration 107.</div>
+        <div className="text-gold">Count in sample needs migration 107.</div>
       ) : (sw.open || offIds.length > 0) && (
         <>
           <div className="flex flex-wrap gap-1.5">
             {sw.open && onIds.length > 0 && (
               <button type="button" disabled={!canSet} onClick={() => onSet?.(onIds, false)}
-                className="px-2 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-amber-200 rounded transition">
+                className={buttonClass("secondary", "sm")}>
                 Set all aside
               </button>
             )}
             {offIds.length > 0 && (
               <button type="button" disabled={!canSet} onClick={() => onSet?.(offIds, true)}
-                className="px-2 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-emerald-300 rounded transition">
+                className={buttonClass("secondary", "sm")}>
                 Count all
               </button>
             )}
           </div>
-          <div className="text-slate-500">
+          <div className="text-ink-3">
             Set aside: out of his sample, stats and grades. The league models keep the plays.
           </div>
         </>
       )}
-      {error && <p role="alert" className="text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-bad">{error}</p>}
     </div>
   );
 }
@@ -86,7 +88,7 @@ export function GameSampleToggle({ game, sw, ready, onSet }: ToggleProps) {
   if (!showsSampleSwitch(game, sw)) {
     return (
       <span title={`Imported before May 1, 2026 (old press definition), ${plays(n, sw)}. Count in sample opens at ${sw.half} ${SAMPLE_UNIT[sw.pos]} in the app (he has ${sw.inAppPlays}).`}
-        className="px-1.5 py-0.5 rounded border border-slate-700 text-[12px] text-slate-500 flex-shrink-0">
+        className="flex-shrink-0 rounded-md border border-line-strong px-1.5 py-0.5 text-[12px] text-ink-3">
         Imported
       </span>
     );
@@ -99,8 +101,8 @@ export function GameSampleToggle({ game, sw, ready, onSet }: ToggleProps) {
         ? `Imported game, ${plays(n, sw)}, counting in his sample. Click to set it aside (the league models keep it).`
         : `Imported game, ${plays(n, sw)}, set aside: not in his sample. Click to count it again.`}
       aria-label={`${on ? "Set aside" : "Count"} imported game ${label}`}
-      className={`px-1.5 py-0.5 rounded border text-[12px] flex-shrink-0 transition disabled:opacity-50 ${
-        on ? "border-emerald-700 text-emerald-300 hover:bg-emerald-950" : "border-amber-700 text-amber-300 hover:bg-amber-950"
+      className={`flex-shrink-0 rounded-md border px-1.5 py-0.5 text-[12px] font-semibold transition disabled:opacity-50 ${
+        on ? "border-good/50 text-good hover:bg-good/10" : "border-gold/50 text-gold hover:bg-gold/10"
       }`}>
       {on ? "In sample" : "Set aside"}
     </button>
@@ -111,7 +113,7 @@ export function GameSampleToggle({ game, sw, ready, onSet }: ToggleProps) {
 export function SetAsideNote({ sw }: { sw: SampleSwitch | null | undefined }) {
   if (!sw || sw.setAsideGames === 0) return null;
   return (
-    <div className="px-3 py-2 bg-amber-950/40 border border-amber-800/60 rounded-lg text-xs text-amber-200">
+    <div className={NOTICE_WARN}>
       {plural(sw.setAsideGames, "imported game")} ({plays(sw.setAsidePlays, sw)}) set aside: his numbers here leave
       {sw.setAsideGames === 1 ? " it" : " them"} out, the league models keep {sw.setAsideGames === 1 ? "it" : "them"}.
       Switch {sw.setAsideGames === 1 ? "it" : "them"} back on in Chart Game.
@@ -124,7 +126,7 @@ export function SetAsideMark({ game }: { game: ScoutingGame }) {
   if (countsInSample(game)) return null;
   return (
     <span title="Imported game set aside: not in his sample (Chart Game switches it back on)."
-      className="ml-1.5 px-1 py-0.5 rounded border border-amber-800 text-[12px] font-normal text-amber-300">
+      className="ml-1.5 rounded-md border border-gold/50 px-1 py-0.5 text-[12px] font-normal text-gold">
       set aside
     </span>
   );
