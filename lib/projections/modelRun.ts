@@ -349,6 +349,8 @@ export interface PlayerAvailability {
   /** What wasn't counted because his team's game statuses weren't posted yet (LiveWeekInput.reportAsOf): Sleeper's
    *  mid-week Questionable, his practice line, or both. */
   held?: { tag: boolean; practice: PracticeCode | null };
+  /** The other QB of a swap: the QB (gsis) he starts behind. One QB plays, so his chance is what that QB's leaves. */
+  behind?: string;
 }
 
 export interface LiveWeek {
@@ -592,10 +594,14 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
       for (const [id, c] of candidates) {
         if (currentTeam(id, team) !== team) continue;
         const call = calls?.get(id);
-        const ownTier: DepthTier = tierFor(id, c.pos, ctx.nflversePos.get(id) ?? c.pos, g.gameId, team, chart, ctx.starters);
+        // His tier is the chart's. No game id: nflverse lists a QB for a game before it's played (the team's last
+        // starter, carried forward), and tierFor would read that as "who started" (see the one-QB note below).
+        const ownTier: DepthTier = tierFor(id, c.pos, ctx.nflversePos.get(id) ?? c.pos, null, team, chart, ctx.starters);
         const role = call?.roleOf && c.pos !== "QB" ? call.roleOf.gsis : null;
         const tier: DepthTier = role ? roleTier(role, chart) ?? ownTier : ownTier;
-        const res = availabilityWithCall(id, c.pos, team, g.gameId, chart?.get(id)?.tier === 1, c.why);
+        // A QB's chance always reads as a starter's: the fit only ever saw the QB who starts (fit-availability.ts), so
+        // its `backup` term is the other positions'.
+        const res = availabilityWithCall(id, c.pos, team, g.gameId, c.pos === "QB" || chart?.get(id)?.tier === 1, c.why);
         if ("out" in res) {
           ruledOut.push({ id, team, pos: c.pos, why: res.out });
           continue;
@@ -606,20 +612,38 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
       }
       // One QB: the starter. The backtest suits up a backup only when he played (an injury, a blowout); live,
       // a backup who played last week (filling in) would split the dropbacks with a starter who's back.
+      //
+      // Who starts (follow-up F1, 2026-12-04): the chart's first QB who can play, at his own chance; an uncertain
+      // one swaps with the chart's next. Until then the run read nflverse's QB for the game ahead as the starter
+      // and a fill-in's chance as a backup's: with Herbert back at practice after one missed game, Uiagalelei
+      // (who started it) got 84% and Herbert the 16% left over, his own report never read; Rattler, the only
+      // healthy QB New Orleans had, got 84% too. On 2025 (ESPN's daily charts, the ones the live run reads;
+      // scripts/model/qb-starter-measure.ts) the run's QB started 93.8% of team-games that way and 98.0% this
+      // way (Brier 0.094 → 0.035); with the chart of three days before kickoff, 93.6% → 97.5%. The older weekly
+      // chart files (2022–2024) go stale and do better with the last starter (92.7% vs 90.4%): not what runs live.
       const qbOrder = (id: string) => chart?.get(id)?.order ?? 99;
       const nextQb = (skip: ReadonlySet<string>) => [...(chart ?? [])].filter(([, c]) => c.pos === "QB").sort((a, b) => a[1].order - b[1].order)
         .map(([id]) => id).find((id) => !skip.has(id) && currentTeam(id, team) === team && !ruledOut.some((r) => r.id === id && r.team === team)
           && calls?.get(id)?.play !== "sits"
           && !(model ? sleeperHardOut(dirOf(id)?.injury_status) || (!input.ahead && reportCode(reportOf(input.report.get(id))?.report_status) === "Out")
             : isRuledOut(dirOf(id)?.injury_status, reportOf(input.report.get(id))?.report_status)));
-      if (!players.some((p) => p.pos === "QB")) {
-        const next = nextQb(new Set());
-        if (next) {
+      // The chart's QB1 is out: the chart's next QB who can play starts, whether or not he played the last game
+      // (2025 week 11, Giants: Dart out, Winston second on the chart and starting, Wilson the one who had come in).
+      // One who didn't play it reads his own report with no games missed (a backup isn't back from anything).
+      if (!players.some((p) => p.pos === "QB" && p.tier === 1)) {
+        for (let next = nextQb(new Set()); next && !players.some((p) => p.id === next); next = nextQb(new Set())) {
+          const res = availabilityWithCall(next, "QB", team, g.gameId, true, "last");
+          if ("out" in res) {
+            ruledOut.push({ id: next, team, pos: "QB", why: res.out }); // nextQb skips him from here on
+            continue;
+          }
           players.push({ id: next, pos: "QB", tier: 1 });
-          chances.set(next, { p: model ? (input.inactives?.teams.has(team) ? model.active.starter : 1) : 1, usage: 1, input: null, post: !!input.inactives?.teams.has(team) });
+          chances.set(next, res.a);
           added.push({ id: next, team, why: "chart" });
+          break;
         }
       }
+      // Nobody on the chart: the QB highest on it among those who played, else the one who played most recently.
       promoteStartingQb(players, chart, (id) => lastBefore(id)?.order ?? 0);
       // The user's call that a QB plays: he's the starter (one QB plays), whoever the chart has.
       const calledQb = players.find((p) => p.pos === "QB" && calls?.get(p.id)?.play === "plays");
@@ -630,7 +654,7 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
       let swap: { backup: string } | null = null;
       if (model && starter && starterP < mixSure) {
         const inList = players.filter((p) => p.pos === "QB" && p !== starter).sort((a, b) => qbOrder(a.id) - qbOrder(b.id))[0]?.id;
-        const backup = inList ?? nextQb(new Set([starter.id]));
+        const backup = nextQb(new Set([starter.id])) ?? inList;
         if (backup) swap = { backup };
       }
       for (let i = players.length - 1; i >= 0; i--) {
@@ -638,6 +662,7 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
         if (p.pos !== "QB" || p === starter) continue;
         players.splice(i, 1);
         if (swap?.backup === p.id) continue;
+        chances.delete(p.id); // no row, so no chance: the one he had was his as the starter
         ruledOut.push({ id: p.id, team, pos: "QB", why: calledQb && p !== calledQb ? "your call: another QB starts" : "backup QB" });
       }
       if (swap && starter) {
@@ -648,7 +673,7 @@ export function liveTeamGames(ctx: ModelContext, input: LiveWeekInput): LiveWeek
           players.splice(players.indexOf(starter), 1, backupEntry);
           flips.push({ id: starter.id, chance: starterP, drop: [swap.backup], add: [{ ...starter, tier: 1 }] });
         }
-        chances.set(swap.backup, { p: 1 - starterP, usage: 1, input: null, post: false });
+        chances.set(swap.backup, { p: 1 - starterP, usage: 1, input: null, post: false, behind: starter.id });
       }
       // The other uncertain players: in the base at 50%+ (a flip sits him), out of it under 50% (a flip plays him).
       const ranked = players.filter((p) => p.pos !== "QB" && (chances.get(p.id)?.p ?? 1) < mixSure)
@@ -757,11 +782,13 @@ export interface RowAvailability {
   missed: number;
   /** Read after the inactives were out. */
   post: boolean;
+  /** The other QB of a swap: the QB (gsis) he starts behind (PlayerAvailability.behind). */
+  behind?: string;
 }
 
 const rowAvailability = (a: PlayerAvailability | undefined): RowAvailability | null => a ? {
   p: Math.round(a.p * 1000) / 1000, usage: Math.round(a.usage * 1000) / 1000, report: a.input?.report ?? null, practice: a.input?.practice ?? null,
-  injury: a.input?.injury ?? null, missed: a.input?.missed ?? 0, post: a.post,
+  injury: a.input?.injury ?? null, missed: a.input?.missed ?? 0, post: a.post, ...(a.behind ? { behind: a.behind } : {}),
 } : null;
 
 export interface TeamRunSummary {
@@ -925,6 +952,8 @@ export function projectWeek(
           if (u && avail.usage !== 1) reasons.push(u);
           // A full practice held back isn't worth a line; a tag or a missed / limited practice is.
           if (avail.held && (avail.held.tag || (avail.held.practice != null && avail.held.practice !== "FP"))) reasons.push(heldReportLine(avail.held));
+        } else if (avail?.behind) {
+          reasons.push(`One QB plays: he starts only if ${ctx.nameOf.get(avail.behind) ?? "the starter"} doesn't (${pctText(avail.p)}); his line is his as the starter`);
         } else if (avail?.post) reasons.push("Active (the inactives are out)");
         const rookieLine = ctx.rookies?.has(p.id) ? rookieFactorLine(ctx.rookies.get(p.id) ?? null, p.week, rookieFactorOf(p)) : null;
         if (rookieLine) reasons.push(rookieLine);

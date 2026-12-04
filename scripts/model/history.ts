@@ -14,7 +14,18 @@ import { isReportPosition, type PoolDepth, type ReportPosition } from "../../lib
 import { PFF_ROLE_REPORTS, type PffRoleRow } from "../../lib/projections/pffRoles";
 import type { PffPlayerGameRow } from "../../lib/pff/nflGameRows";
 
-export const MODEL_DATA = path.resolve(__dirname, "../../.model-data");
+/** A git-ignored file or folder of the checkout: here, else the nearest one above it. A git worktree
+ *  (.claude/worktrees/<name>) has none of its own, so its scripts read the main checkout's. */
+function checkoutPath(name: string): string {
+  const own = path.resolve(__dirname, "../..", name);
+  for (let dir = path.dirname(own); ; dir = path.dirname(dir)) {
+    const at = path.join(dir, name);
+    if (fs.existsSync(at)) return at;
+    if (path.dirname(dir) === dir) return own;
+  }
+}
+
+export const MODEL_DATA = checkoutPath(".model-data");
 export const NFLVERSE_DIR = path.join(MODEL_DATA, "nflverse");
 export const ROTOWIRE_DIR = path.join(MODEL_DATA, "rotowire");
 export const BACKTEST_DIR = path.join(MODEL_DATA, "backtest");
@@ -173,7 +184,7 @@ export function depthArg(args: readonly string[]): PoolDepth | null {
 
 /** SUPABASE_DB_URL from .env.local (never printed). */
 export function dbUrl(): string {
-  const env = fs.readFileSync(path.resolve(__dirname, "../../.env.local"), "utf8");
+  const env = fs.readFileSync(checkoutPath(".env.local"), "utf8");
   const m = /^SUPABASE_DB_URL=(.*)$/m.exec(env);
   if (!m) throw new Error("SUPABASE_DB_URL not in .env.local");
   return m[1].trim().replace(/^["']|["']$/g, "");

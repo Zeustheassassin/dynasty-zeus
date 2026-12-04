@@ -201,6 +201,91 @@ describe("liveTeamGames", () => {
   });
 });
 
+// Follow-up F1 (2026-12-04). Week 13's saved rows gave three fill-ins 84% and the other QB the 16% left over: nflverse
+// lists a QB for a game before it's played (the team's last starter, carried forward) and the run read him as the
+// starter, then read his chance as a backup's (a term the fit only has for the other positions). Herbert, back at
+// practice in full after one missed game, got 16%.
+describe("who starts at QB (follow-up F1)", () => {
+  const FULL = "Full Participation in Practice";
+  const qbGame = (id: string, snaps: number): PlayerGameRow => ({
+    season: S, week: 2, gsis_id: id, game_id: "2026_02_KC_LV", team: "KC", opponent: "LV", position: "QB", name: id,
+    sleeper_id: `s-${id}`, offense_snaps: snaps, offense_pct: snaps / 60, st_snaps: 0, stats: LINES.QB.stats, usage: LINES.QB.usage!,
+  });
+  const qbChart = charts([entry("KC-QB2", "QB", 2), entry("KC-QB3", "QB", 3)]);
+  const room = (over: Record<string, Partial<DirectoryPlayer>> = {}) =>
+    ({ ...directory(), "s-KC-QB2": { team: "KC" }, "s-KC-QB3": { team: "KC" }, ...over }) as Record<string, DirectoryPlayer>;
+  const kcQbs = (live: ReturnType<typeof liveTeamGames>) => live.toProject.find((g) => g.team === "KC")!.players.filter((p) => p.pos === "QB").map((p) => p.id);
+  const healthyStarter = (live: ReturnType<typeof liveTeamGames>) => live.availability!.players.get("LV-QB")!.p;
+
+  describe("the chart's QB1 back from a missed game, with the fill-in listed for the game ahead", () => {
+    // KC's QB missed week 2 and QB2 started it; nflverse carries QB2 forward as the week-3 QB.
+    const listed = GAMES.map((g) => (g.week === 3 ? { ...g, home_qb_gsis: "KC-QB2", home_qb_name: "KC-QB2" } : g));
+    const ctx = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs({ games: listed, rows: playerRows({ skip: ["KC-QB@2"], extra: [qbGame("KC-QB2", 60)] }), charts: qbChart }));
+    const back = new Map<string, ReportDetail>([["KC-QB", { report_status: null, practice_status: FULL, practice_primary: "Concussion", team: "KC" }]]);
+    const WEDNESDAY = Date.parse("2026-09-23T20:00:00Z"); // week 3 kicks off Sunday 2026-09-27 17:00Z
+
+    it("reads his own report: a full practice and no status on the final report, and he's the one QB", () => {
+      const live = liveTeamGames(ctx, { week: 3, games: WEEK3, directory: room(), availability: AVAILABILITY_MODEL, report: back });
+      expect(kcQbs(live)).toEqual(["KC-QB"]);
+      const qb = live.availability!.players.get("KC-QB")!;
+      expect(qb.input).toMatchObject({ starter: true, report: null, practice: "FP", injury: "concussion", missed: 1 });
+      expect(qb.p).toBeGreaterThan(0.9);
+      expect(live.ruledOut).toContainEqual({ id: "KC-QB2", team: "KC", pos: "QB", why: "backup QB" });
+      expect(live.availability!.players.has("KC-QB2")).toBe(false);
+      // The team layer reads his profile, not the listed fill-in's.
+      expect(withLiveStarters(ctx, live.toProject).changed).toContainEqual({ gameId: "2026_03_LV_KC", team: "KC", from: "KC-QB2", to: "KC-QB" });
+    });
+
+    it("mid-week he's the likelier starter off a missed game, and the fill-in gets what his chance leaves, with the reason", () => {
+      const live = liveTeamGames(ctx, { week: 3, games: WEEK3, directory: room(), availability: AVAILABILITY_MODEL, report: back, reportAsOf: WEDNESDAY });
+      expect(kcQbs(live)).toEqual(["KC-QB"]);
+      const p = live.availability!.players.get("KC-QB")!.p;
+      expect(p).toBeGreaterThan(0.6);
+      expect(p).toBeLessThan(0.9);
+      expect(live.availability!.players.get("KC-QB2")).toMatchObject({ behind: "KC-QB", input: null });
+      expect(live.availability!.players.get("KC-QB2")!.p).toBeCloseTo(1 - p, 10);
+      const week = projectWeek(ctx, live.toProject, { reasons: true, availability: live.availability });
+      const fillIn = week.players.find((x) => x.gsis === "KC-QB2")!;
+      expect(fillIn.availability).toMatchObject({ behind: "KC-QB" });
+      expect(fillIn.reasons).toContain(`One QB plays: he starts only if KC-QB doesn't (${Math.round((1 - p) * 100)}%); his line is his as the starter`);
+      expect(week.players.find((x) => x.gsis === "KC-QB")!.availability?.behind).toBeUndefined();
+    });
+  });
+
+  it("a fill-in for a QB1 who's out reads as the starter he is: a healthy starter's chance, no second QB", () => {
+    // KC's QB went on IR after week 1; QB2 started week 2.
+    const ctx = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs({ rows: playerRows({ skip: ["KC-QB@2"], extra: [qbGame("KC-QB2", 60)] }), charts: qbChart }));
+    const live = liveTeamGames(ctx, { week: 3, games: WEEK3, directory: room({ "s-KC-QB": { team: "KC", injury_status: "IR" } }), availability: AVAILABILITY_MODEL, report: new Map() });
+    expect(kcQbs(live)).toEqual(["KC-QB2"]);
+    expect(live.availability!.players.get("KC-QB2")!.p).toBeCloseTo(healthyStarter(live), 10);
+    expect(live.availability!.players.has("KC-QB3")).toBe(false);
+    expect(live.availability!.games.find((g) => g.game.team === "KC")!.flips).toEqual([]);
+  });
+
+  describe("the chart's QB1 out, the third QB the one who came in last game", () => {
+    // KC's QB started week 2 and left it; QB3 finished it. The week-3 chart has QB2 next.
+    const ctx = prepareModel(TEAM_MODEL, PLAYER_MODEL, inputs({ rows: playerRows({ extra: [qbGame("KC-QB3", 20)] }), charts: qbChart }));
+    const out = room({ "s-KC-QB": { team: "KC", injury_status: "Out" } });
+
+    it("starts the chart's next QB, who reads his own report with no games missed", () => {
+      const live = liveTeamGames(ctx, { week: 3, games: WEEK3, directory: out, availability: AVAILABILITY_MODEL, report: new Map() });
+      expect(kcQbs(live)).toEqual(["KC-QB2"]);
+      expect(live.availability!.players.get("KC-QB2")!.input).toMatchObject({ starter: true, missed: 0 });
+      expect(live.availability!.players.get("KC-QB2")!.p).toBeCloseTo(healthyStarter(live), 10);
+      expect(live.added).toContainEqual({ id: "KC-QB2", team: "KC", why: "chart" });
+      expect(live.ruledOut).toContainEqual({ id: "KC-QB3", team: "KC", pos: "QB", why: "backup QB" });
+    });
+
+    it("moves on to the QB after him when the report has him Doubtful", () => {
+      const live = liveTeamGames(ctx, {
+        week: 3, games: WEEK3, directory: out, availability: AVAILABILITY_MODEL, report: new Map([["KC-QB2", { report_status: "Doubtful", team: "KC" }]]),
+      });
+      expect(kcQbs(live)).toEqual(["KC-QB3"]);
+      expect(live.ruledOut).toContainEqual(expect.objectContaining({ id: "KC-QB2", why: expect.stringMatching(/^Doubtful: plays/) }));
+    });
+  });
+});
+
 describe("liveTeamGames + projectWeek with the availability model (stage 9)", () => {
   const LIMITED = "Limited Participation in Practice";
   const DNP = "Did Not Participate In Practice";

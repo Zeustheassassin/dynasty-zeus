@@ -89,7 +89,8 @@ export function injuryGroup(text: string | null | undefined): InjuryGroup | null
 
 export interface AvailabilityInput {
   pos: ModelPosition;
-  /** Depth tier 1 (a starter on the week's chart). */
+  /** Depth tier 1 (a starter on the week's chart). Always true for a QB: the fit's QB rows are the QB who starts, so
+   *  the `backup` terms are the other positions' (the live run reads a fill-in QB as the starter he is). */
   starter: boolean;
   /** The final game status on the week's injury report. */
   report: ReportCode | null;
