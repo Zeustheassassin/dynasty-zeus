@@ -489,6 +489,7 @@ function TradeFinder({
                 A piece under {GENERATOR_MODEL.minPiece.toLocaleString()} in value is never offered or asked for, and a trade whose bigger side is under {GENERATOR_MODEL.minPackage.toLocaleString()} is left out.
                 {myDirection && myDirection.lane !== "push" && myDirection.targetYear > engine.season && ` Your team is built for ${myDirection.targetYear}, so an aging player is never asked for: a quarterback from ${LATE_AGE.QB}, a running back from ${LATE_AGE.RB}, a receiver or tight end from ${LATE_AGE.WR}, and anyone younger who is unlikely to still start that season.`}
                 {" "}A player {GENERATOR_MODEL.youth.maxAge} or younger whose price hasn’t fallen {Math.round(GENERATOR_MODEL.youth.fall * 100)}% in 30 days, and a first-round NFL pick in his first two seasons, is read as a pick is, by you and by him{myDirection && myDirection.lane !== "push" ? `; a first-round quarterback in his first two seasons leaves your team only for ${Math.round(GENERATOR_MODEL.cornerstonePremium * 100)}% over that` : ""}. Owners hold such a young player {Math.round(GENERATOR_MODEL.youth.premium * 100)}% over his market price, so the lowball line and your own line read the edge at that price.
+                {GENERATOR_MODEL.qbRoom.rule && engine.slots.filter((slot) => slot === "QB" || slot === "SUPER_FLEX").length >= 2 && ` In a league that starts two quarterbacks, no offer leaves a team, yours or his, holding a ${ordinalWord(GENERATOR_MODEL.qbRoom.full + 1)} capable one (among the league’s ${GENERATOR_MODEL.qbRoom.capableRank} most valuable) unless one goes back, a third unless he is elite or a cheap starter, or fewer than ${GENERATOR_MODEL.qbRoom.starterPerTeam} starters when it had more.`}
               </p>
               <p className="mt-1 text-[12px] text-slate-600">
                 {dues
@@ -502,5 +503,8 @@ function TradeFinder({
     </div>
   );
 }
+
+/** "fourth" for 4 (the QB room's line in words). */
+const ordinalWord = (n: number): string => ["zeroth", "first", "second", "third", "fourth", "fifth", "sixth"][n] ?? `${n}th`;
 
 export default React.memo(TradeFinder);

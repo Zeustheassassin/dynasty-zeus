@@ -29,6 +29,14 @@
     "premium": 0.15,
     "fall": 0.15
   },
+  "qbRoom": {
+    "rule": true,
+    "capableRank": 32,
+    "starterPerTeam": 2,
+    "full": 3,
+    "eliteRank": 4,
+    "cheap": 2000
+  },
   "window": {
     "rule": true,
     "share": 0.25

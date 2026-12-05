@@ -6,7 +6,7 @@ import { appLeagueDirections, type AppDirectionInput } from "@/lib/helpers/direc
 import { appValueEngine } from "@/lib/helpers/valueEngine/appEngine";
 import type { EngineAsset, PlayerAsset, TradeInput } from "@/lib/helpers/valueEngine/engine";
 import {
-  buildTradeBoard, heldYoung, readOffer, seenEdge, seenShare, withoutAnswerRules, youngShare, GENERATOR_MODEL,
+  buildTradeBoard, heldYoung, qbCountOf, qbRoomBreak, qbRoomOf, readOffer, seenEdge, seenShare, withoutAnswerRules, youngShare, GENERATOR_MODEL, NO_QBS,
   type BoardInput, type GeneratorModel,
 } from "@/lib/helpers/generator/tradeBoard";
 import { cornerstoneTopUp, gainContext, isCornerstone, timeProfile, SELLER_WEIGHTS } from "@/lib/helpers/generator/tradeGain";
@@ -132,6 +132,87 @@ describe("young players as owners hold them (stage A)", () => {
     for (const t of [...board.trades, ...board.pool]) {
       expect(t.seenEdge).toBeLessThanOrEqual(LOOSE.maxBehind + 1e-9);
       expect(t.seenEdge).toBeGreaterThanOrEqual(-LOOSE.userBehind.base - 1e-9);
+    }
+  });
+});
+
+describe("the quarterback room (stage B)", () => {
+  const rule = GENERATOR_MODEL.qbRoom;
+  const qbs = (capable: number, starters = capable, okThird = 0) => ({ capable, starters, okThird });
+  const none = qbs(0);
+
+  it("ships on: the league's 32 most valuable capable, 2 starters a team, a full room at 3, elite the top 4, cheap at 2,000", () => {
+    expect(rule).toEqual({ rule: true, capableRank: 32, starterPerTeam: 2, full: 3, eliteRank: 4, cheap: 2000 });
+    expect(withoutAnswerRules(GENERATOR_MODEL).qbRoom.rule).toBe(false);
+  });
+  it("adds none to a full room unless one goes back", () => {
+    expect(qbRoomBreak(qbs(3), none, qbs(1), rule)).toBe("full");
+    expect(qbRoomBreak(qbs(3), none, qbs(1, 1, 1), rule)).toBe("full");
+    expect(qbRoomBreak(qbs(4), none, qbs(1), rule)).toBe("full");
+    // A swap keeps the count.
+    expect(qbRoomBreak(qbs(3), qbs(1), qbs(1), rule)).toBeNull();
+    expect(qbRoomBreak(qbs(3), qbs(1), qbs(2), rule)).toBe("full");
+  });
+  it("lets a room of two add a third only when he is elite or cheap", () => {
+    expect(qbRoomBreak(qbs(2), none, qbs(1), rule)).toBe("third");
+    expect(qbRoomBreak(qbs(2), none, qbs(1, 1, 1), rule)).toBeNull();
+    // One to three: the one past the second has to be elite or cheap.
+    expect(qbRoomBreak(qbs(1), none, qbs(2), rule)).toBe("third");
+    expect(qbRoomBreak(qbs(1), none, qbs(2, 2, 1), rule)).toBeNull();
+    expect(qbRoomBreak(qbs(1), none, qbs(1), rule)).toBeNull();
+    expect(qbRoomBreak(qbs(0), none, qbs(2), rule)).toBeNull();
+  });
+  it("leaves no team under two starters and fewer than it had", () => {
+    expect(qbRoomBreak(qbs(3, 2), qbs(1, 1), none, rule)).toBe("short");
+    expect(qbRoomBreak(qbs(3, 3), qbs(1, 1), none, rule)).toBeNull();
+    // Already under two: what it has stays, more comes freely.
+    expect(qbRoomBreak(qbs(1, 1), qbs(1, 1), none, rule)).toBe("short");
+    expect(qbRoomBreak(qbs(2, 1), qbs(1, 0), none, rule)).toBeNull();
+    expect(qbRoomBreak(qbs(2, 2), qbs(1, 1), qbs(1, 1), rule)).toBeNull();
+    expect(qbRoomBreak(qbs(2, 2), qbs(1, 1), qbs(1, 0), rule)).toBe("short");
+  });
+  it("ranks the league's rostered quarterbacks, and reads nothing in a league that starts one", () => {
+    const b = build();
+    const room = qbRoomOf(b.engine, b.rosters, GENERATOR_MODEL)!;
+    expect(room).not.toBeNull();
+    expect(room.teams).toBe(6);
+    // 18 rostered QBs in six teams: fewer than 32, so every one is capable; the top 12 are starters; the top 4 elite.
+    const ranked = b.rosters.flatMap((r) => r.players).map((id) => player(b, id)).filter((a) => a.pos === "QB").sort((x, y) => y.market - x.market);
+    expect(ranked.length).toBe(18);
+    expect(room.cuts.capable).toBe(0);
+    expect(room.cuts.starter).toBe(ranked[11].market);
+    expect(room.cuts.elite).toBe(ranked[3].market);
+    expect(room.of(ranked[0])).toEqual({ capable: 1, starters: 1, okThird: 1 });
+    expect(room.of(ranked[17]).starters).toBe(0);
+    expect(room.of(player(b, "WR1g"))).toEqual(NO_QBS);
+    // A rookie the model doesn't read as starting this season isn't a starter; a veteran under the line still is.
+    expect(room.of({ ...ranked[0], yearsExp: 0, tier: 0 }).starters).toBe(0);
+    expect(room.of({ ...ranked[0], yearsExp: 0, tier: 1 }).starters).toBe(1);
+    expect(room.of({ ...ranked[0], yearsExp: 8, tier: 0 }).starters).toBe(1);
+    expect(room.roster(1)).toEqual(qbCountOf(room, b.engine.team(1)!.players.map((id) => player(b, id))));
+    expect(qbRoomOf(b.engine, b.rosters, withoutAnswerRules(GENERATOR_MODEL))).toBeNull();
+    const oneQb = { ...b.engine, slots: b.engine.slots.filter((slot) => slot !== "SUPER_FLEX") };
+    expect(qbRoomOf(oneQb, b.rosters, GENERATOR_MODEL)).toBeNull();
+  });
+  it("cuts an offer that breaks either room, on the board and in readOffer, with the counts in words", () => {
+    const b = build();
+    const me = 1, him = 2;
+    // Team 1 holds three QBs: asking for one of team 2's three without sending one back fills its room.
+    const trade: TradeInput = { a: { rosterId: me, players: ["WR1g"], picks: [] }, b: { rosterId: him, players: ["QB2c"], picks: [] } };
+    const on = readOffer(input(b, me), trade)!, off = readOffer(input(b, me, { model: withoutAnswerRules(LOOSE) }), trade)!;
+    expect(on.qbRoom?.mine).toBe("full");
+    expect(on.trips).toContain("qbRoom");
+    expect(off.trips).not.toContain("qbRoom");
+    expect(off.qbRoom).toBeNull();
+    expect(whyText("qbRoom", on, input(b, me))).toMatch(/^You hold 3 quarterbacks among the league's 32 most valuable already: this adds another without sending one back\./);
+    // No rosters given: the rule can't rank the league, so it reads nothing.
+    expect(readOffer({ ...input(b, me), rosters: undefined }, trade)!.qbRoom).toBeNull();
+    const board = buildTradeBoard(input(b, me));
+    expect(board.stats.rejected.qbRoom ?? 0).toBeGreaterThan(0);
+    const room = qbRoomOf(b.engine, b.rosters, LOOSE)!;
+    for (const t of [...board.trades, ...board.pool]) {
+      expect(qbRoomBreak(room.roster(me), qbCountOf(room, t.give), qbCountOf(room, t.get), LOOSE.qbRoom)).toBeNull();
+      expect(qbRoomBreak(room.roster(t.partnerRosterId), qbCountOf(room, t.get), qbCountOf(room, t.give), LOOSE.qbRoom)).toBeNull();
     }
   });
 });

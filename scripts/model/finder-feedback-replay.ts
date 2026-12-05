@@ -130,23 +130,26 @@ const newTrips = (r: Row) => (r.now && r.was ? r.now.trips.filter((t) => !r.was!
 /** Stopped at the prices the user saw: the edge lines as shipped cut the saved offer (it was shown, so before them
  *  it passed). */
 const sawStopped = (r: Row) => r.saw.trips.length > 0;
-const either = (r: Row) => sawStopped(r) || stopped(r);
+/** A cut on today's read that the model without the answer rules didn't make, whatever else the offer trips (the
+ *  offline prices trip other cuts on many offers, so "stopped" alone undercounts what a new rule catches). */
+const newCut = (r: Row) => newTrips(r).length > 0;
+const either = (r: Row) => sawStopped(r) || newCut(r);
 const rebuilt = out.filter((r) => r.was && r.now);
 const lines: string[] = [];
 lines.push("# Would the generator still show them? The \"Makes no sense\" answers, replayed", "",
   "Two reads of every answered offer:", "",
   "- **At the prices you saw.** The pieces as saved with the answer (each one's price and age; a 30-day trend or a pick's slot from today's offline read where the answer predates saving them), and the two edge lines as shipped (the lowball line and your own line, at owners' prices), plus stage 0's rule (no pick as the main piece back for a team trying to win, or past a later window: farPick), which most of the first answers came before. The offer was on the board, so before those rules it passed them.",
   `- **On today's offline read.** The offer rebuilt on its league as the offline data has it (${out.length - rebuilt.length} could not be: ${[...new Set(out.filter((r) => r.why).map((r) => r.why))].join("; ") || "–"}) and read the generator's way twice, the rules written from the answers off and on. The offline prices are FantasyCalc's plain 12-team Superflex values up to the last fetch, not the app's league-adjusted ones, so many offers trip a cut even before the new rules; those can't speak to them.`, "",
-  `**Stopped at the prices you saw: ${out.filter(sawStopped).length} of ${out.length}. Stopped on today's read: ${rebuilt.filter(stopped).length} of ${rebuilt.length} (${rebuilt.filter((r) => r.was!.trips.length > 0).length} already cut before the new rules). By either: ${out.filter(either).length} of ${out.length}.**`, "");
+  `**Stopped at the prices you saw: ${out.filter(sawStopped).length} of ${out.length}. A new cut on today's read: ${rebuilt.filter(newCut).length} of ${rebuilt.length} (stopped outright, nothing else tripped before: ${rebuilt.filter(stopped).length}). By either: ${out.filter(either).length} of ${out.length}.**`, "");
 
 const reasonList = [...new Set(out.flatMap((r) => r.reasons))];
 const count = (reason: string) => out.filter((r) => r.reasons.includes(reason)).length;
-lines.push("| Reason | Answers | Stopped at the prices you saw | Stopped on today's read (of those rebuilt and not already cut) | By either | Not stopped | The cuts that stop them |", "| --- | --- | --- | --- | --- | --- | --- |");
+lines.push("| Reason | Answers | Stopped at the prices you saw | A new cut on today's read | By either | Not stopped | The cuts that stop them |", "| --- | --- | --- | --- | --- | --- | --- |");
 for (const reason of reasonList.sort((x, y) => count(y) - count(x) || x.localeCompare(y))) {
-  const of = out.filter((r) => r.reasons.includes(reason)), open = of.filter((r) => r.was && r.now && r.was.trips.length === 0);
+  const of = out.filter((r) => r.reasons.includes(reason)), ok = of.filter((r) => r.was && r.now);
   const trips = new Map<string, number>();
-  for (const r of of) for (const t of new Set([...r.saw.trips.map((x) => `${x} (saw)`), ...(stopped(r) ? newTrips(r) : [])])) trips.set(t, (trips.get(t) ?? 0) + 1);
-  lines.push(`| ${reason} | ${of.length} | ${of.filter(sawStopped).length} | ${open.filter(stopped).length} of ${open.length} | ${of.filter(either).length} | ${of.length - of.filter(either).length} | ${[...trips].sort((x, y) => y[1] - x[1]).map(([t, n]) => `${t} ${n}`).join(", ") || "–"} |`);
+  for (const r of of) for (const t of new Set([...r.saw.trips.map((x) => `${x} (saw)`), ...newTrips(r)])) trips.set(t, (trips.get(t) ?? 0) + 1);
+  lines.push(`| ${reason} | ${of.length} | ${of.filter(sawStopped).length} | ${ok.filter(newCut).length} of ${ok.length} | ${of.filter(either).length} | ${of.length - of.filter(either).length} | ${[...trips].sort((x, y) => y[1] - x[1]).map(([t, n]) => `${t} ${n}`).join(", ") || "–"} |`);
 }
 lines.push("");
 
@@ -162,7 +165,7 @@ const describe = (r: Row): string[] => {
   const o = r.now, w = r.was;
   return [...head,
     `  - Today's read: give ${o.read.a.gives.map(name).join(" + ")} for ${o.read.a.gets.map(name).join(" + ")}; market edge ${pct(o.read.a.market.edge)}, at owners' prices ${pct(o.seenEdge)}; worth ${int(w.gain.total)} → ${int(o.gain.total)} to the user (bar ${int(o.bars.gain)}), ${int(w.theirs.total)} → ${int(o.theirs.total)} to him (bar ${int(o.bars.theirs)}); young-player part ${int(w.gain.cornerstone)} → ${int(o.gain.cornerstone)}`,
-    `  - Cuts on today's read before: ${w.trips.join(", ") || "none"}; now: ${o.trips.join(", ") || "none"}`,
+    `  - Cuts on today's read before: ${w.trips.join(", ") || "none"}; now: ${o.trips.join(", ") || "none"}${o.qbRoom ? `; QB room (capable / starters): you ${o.qbRoom.mineBefore.capable}/${o.qbRoom.mineBefore.starters} → ${o.qbRoom.mineBefore.capable - o.qbRoom.gives.capable + o.qbRoom.gets.capable}/${o.qbRoom.mineBefore.starters - o.qbRoom.gives.starters + o.qbRoom.gets.starters}${o.qbRoom.mine ? ` (${o.qbRoom.mine})` : ""}, him ${o.qbRoom.hisBefore.capable}/${o.qbRoom.hisBefore.starters} → ${o.qbRoom.hisBefore.capable - o.qbRoom.gets.capable + o.qbRoom.gives.capable}/${o.qbRoom.hisBefore.starters - o.qbRoom.gets.starters + o.qbRoom.gives.starters}${o.qbRoom.his ? ` (${o.qbRoom.his})` : ""}` : ""}`,
   ];
 };
 lines.push("## Stopped (either read)", "", ...out.filter(either).flatMap(describe), "");
@@ -171,5 +174,5 @@ lines.push("## Not stopped", "", ...out.filter((r) => !either(r)).flatMap(descri
 fs.mkdirSync(BACKTEST_DIR, { recursive: true });
 const report = path.join(BACKTEST_DIR, "finder-feedback-replay.md");
 fs.writeFileSync(report, lines.join("\n") + "\n");
-console.log(`stopped: at the prices seen ${out.filter(sawStopped).length}, on today's read ${rebuilt.filter(stopped).length}, either ${out.filter(either).length} of ${out.length}`);
+console.log(`stopped: at the prices seen ${out.filter(sawStopped).length}, a new cut on today's read ${rebuilt.filter(newCut).length}, either ${out.filter(either).length} of ${out.length}`);
 console.log(`report: ${report}`);

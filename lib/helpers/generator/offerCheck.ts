@@ -28,7 +28,7 @@ import { ACCEPT_MODEL } from "../acceptance/acceptanceModel";
 import { pickKeyOf, type EngineAsset, type TradeInput, type TradeSideInput } from "../valueEngine/engine";
 import type { DirectionPick } from "../direction/pickSlots";
 import {
-  bestPiece, buildTradeBoard, heldYoung, lateVetWhy, offerContext, pastWindow, pieceKey, readOffer, tradeFingerprint, tradeLook, winsSoon, GENERATOR_MODEL, PRICED_STEP, LATE_AGE,
+  bestPiece, buildTradeBoard, heldYoung, lateVetWhy, type QbCount, type QbRoomWhy, offerContext, pastWindow, pieceKey, readOffer, tradeFingerprint, tradeLook, winsSoon, GENERATOR_MODEL, PRICED_STEP, LATE_AGE,
   type BoardInput, type BoardTrade, type GeneratorModel, type LateVetWhy, type OfferRead, type RejectReason, type TradeBoard,
 } from "./tradeBoard";
 import { isCornerstone } from "./tradeGain";
@@ -81,6 +81,7 @@ export const CUT_TEXT: Readonly<Record<RejectReason, string>> = {
   tweak: "were an offer he turned down with only your picks changed",
   laterPick: "gave one of your picks for a pick from a later draft, in a league where your picks fill the taxi squad",
   farPick: "brought back, as the main piece, a pick your team's window has no use for",
+  qbRoom: "left a quarterback room too full or too thin, yours or his",
 };
 
 /** A board's most common cuts, most first ("unread" left out: it isn't a reason). */
@@ -93,7 +94,7 @@ export function topCuts(board: TradeBoard, n = 3): { code: RejectReason; count: 
 }
 
 /** The order a "don't send" verdict names its first reason in: what he would think first, then what the user would. */
-const SEND_ORDER: readonly RejectReason[] = ["tweak", "senseless", "theirGain", "lowball", "userBehind", "farPick", "gain", "lateVet", "laterPick", "priced", "small", "chance"];
+const SEND_ORDER: readonly RejectReason[] = ["tweak", "senseless", "theirGain", "lowball", "userBehind", "qbRoom", "farPick", "gain", "lateVet", "laterPick", "priced", "small", "chance"];
 const SEND_HEADLINE: Partial<Record<RejectReason, string>> = {
   senseless: "Makes no sense for him",
   theirGain: "Nothing in it for him",
@@ -105,10 +106,13 @@ const SEND_HEADLINE: Partial<Record<RejectReason, string>> = {
   tweak: "Nearly the offer he turned down",
   laterPick: "A pick you need for a later one",
   farPick: "A pick your window has no use for",
+  qbRoom: "The quarterback room says no",
   small: "Too small to matter",
   chance: "Long shot",
 };
 /** The cuts that matter when the other owner made the offer: what it does for the user's team. */
+/** Not the quarterback room: an offer the user got can be worth taking and moving on, and the gain already reads a
+ *  fourth QB as spare and a lost starter as lost points. The room rules what the Finder builds and what he sends. */
 const RECEIVED_CUTS: readonly RejectReason[] = ["gain", "userBehind", "lateVet"];
 
 const POSITION_WORD: Readonly<Record<string, string>> = { QB: "quarterback", RB: "running back", WR: "receiver", TE: "tight end" };
@@ -159,6 +163,24 @@ function ownersNote(o: OfferRead, model: GeneratorModel): string {
   return ` (${held}on the market alone, ${o.read.a.market.edge >= 0 ? "you +" : "him +"}${pct(o.read.a.market.edge)})`;
 }
 
+/** What a trade does to one quarterback room, in a sentence (tradeBoard.ts qbRoomBreak). `out` / `inn`: what that
+ *  team gives and gets. */
+export function qbRoomText(why: QbRoomWhy, you: boolean, before: QbCount, out: QbCount, inn: QbCount, starterRank: number, model: GeneratorModel): string {
+  const rule = model.qbRoom;
+  const holds = you ? "You hold" : "He holds", whom = you ? "you" : "him";
+  const qbs = (n: number) => `${n} quarterback${n === 1 ? "" : "s"}`;
+  switch (why) {
+    case "full":
+      return `${holds} ${qbs(before.capable)} among the league's ${rule.capableRank} most valuable already: this adds ${inn.capable - out.capable > 1 ? `${inn.capable - out.capable} more` : "another"} without sending one back.`;
+    case "third":
+      return `${holds} ${qbs(before.capable)} among the league's ${rule.capableRank} most valuable: a third has to be elite (a top-${rule.eliteRank} QB) or a cheap starter (${rule.cheap.toLocaleString("en-US")} or less on the market).`;
+    case "short": {
+      const after = before.starters - out.starters + inn.starters;
+      return `This leaves ${whom} with ${after === 0 ? "no quarterback" : qbs(after)} among the league's ${starterRank} most valuable (${rule.starterPerTeam} a team), in a league that starts two.`;
+    }
+  }
+}
+
 /** One cut in plain words, with the numbers behind it. */
 export function whyText(code: RejectReason, o: OfferRead, base: BoardBaseInput): string {
   const model = base.model ?? GENERATOR_MODEL, accept = base.acceptModel ?? ACCEPT_MODEL;
@@ -206,6 +228,14 @@ export function whyText(code: RejectReason, o: OfferRead, base: BoardBaseInput):
     }
     case "laterPick":
       return "This league's taxi squad takes rookies only, so your picks are how you fill it: one of them is not given for a pick from a later draft.";
+    case "qbRoom": {
+      const q = o.qbRoom;
+      if (!q) return "";
+      const lines: string[] = [];
+      if (q.mine) lines.push(qbRoomText(q.mine, true, q.mineBefore, q.gives, q.gets, q.starterRank, model));
+      if (q.his) lines.push(qbRoomText(q.his, false, q.hisBefore, q.gets, q.gives, q.starterRank, model));
+      return lines.join(" ");
+    }
     default:
       return "";
   }

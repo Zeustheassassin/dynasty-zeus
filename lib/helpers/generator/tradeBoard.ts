@@ -112,7 +112,7 @@ import {
 } from "../acceptance/acceptanceModel";
 import type { DirectionPick } from "../direction/pickSlots";
 import { assetTiming } from "../priceTiming/priceTiming";
-import { pickKeyOf, TARGET_START_CHANCE, type EngineAsset, type SideRead, type TradeInput, type TradeRead, type ValueEngine } from "../valueEngine/engine";
+import { pickKeyOf, TARGET_START_CHANCE, type EngineAsset, type PlayerAsset, type SideRead, type TradeInput, type TradeRead, type ValueEngine } from "../valueEngine/engine";
 import { AGE_MID } from "../../projections/nextSeason";
 import { crunchBodies, cutLine, cutShift, rosterCutCost, CRUNCH_MIN_PACKAGE, type CutLine, type RosterCrunchRead } from "./rosterCuts";
 import type { ModelPosition } from "../../projections/playerLayer";
@@ -172,6 +172,14 @@ export interface GeneratorModel {
    *  seenShare). `rule` off: neither, and only cornerstones get the top-up. The three numbers are calls from the
    *  answers, not fits. */
   youth: { rule: boolean; maxAge: number; premium: number; fall: number };
+  /** The quarterback room, both teams' (stage B of the 2026-12-04 answers plan, qbRoomBreak), in a league that starts
+   *  two quarterbacks (Superflex or 2QB) only. "Capable": among the league's `capableRank` most valuable rostered
+   *  QBs; "a starter": among its `starterPerTeam` × teams most valuable (the user's "top 20ish") and not a rookie
+   *  sitting this season. No offer leaves a
+   *  team holding more capable QBs than it had once it holds `full`, unless every one past the second is elite (among
+   *  the `eliteRank` most valuable) or cheap (market at most `cheap`); and none leaves a team under `starterPerTeam`
+   *  starters and fewer than it had. `rule` off: neither. */
+  qbRoom: { rule: boolean; capableRank: number; starterPerTeam: number; full: number; eliteRank: number; cheap: number };
   /** Picks the user's window has no use for (pastWindow; the user, 2026-12-04: "i want it harsh as to not see pick
    *  swaps or production swaps on picks past the projected window"). On the user's side such a pick they get (any
    *  pick for a team trying to win; one that drafts after the season a later window opens in for any other) counts
@@ -206,7 +214,7 @@ export const GENERATOR_MODEL = generatorJson as unknown as GeneratorModel;
 /** The model with every rule written from the user's "Makes no sense" answers (the 2026-12-04 answers plan) turned
  *  off: the "before" of the offline checks (fit-generator.ts --before, finder-feedback-replay.ts). */
 export function withoutAnswerRules(model: GeneratorModel): GeneratorModel {
-  return { ...model, youth: { ...model.youth, rule: false } };
+  return { ...model, youth: { ...model.youth, rule: false }, qbRoom: { ...model.qbRoom, rule: false } };
 }
 
 /** What one owner said he wants or has put up (site revamp R8, ../owners/ownerWants.ts), as the generator reads it. */
@@ -381,7 +389,7 @@ export interface BoardTrade {
 
 export type RejectReason =
   | "lowball" | "userBehind" | "chance" | "gain" | "theirGain" | "senseless" | "lateVet" | "longShot" | "skipped" | "unread" | "small" | "priced"
-  | "tweak" | "laterPick" | "farPick";
+  | "tweak" | "laterPick" | "farPick" | "qbRoom";
 
 /** After a decline over the price, the next offer for the same pieces has to be worth this much more to him. */
 export const PRICED_STEP = 0.05;
@@ -470,6 +478,8 @@ interface Piece {
   market: number;
   /** The price owners pay for it (market × seenShare). */
   seen: number;
+  /** Its part of a quarterback count (QbRoom.of; NO_QBS for anything but a capable QB, or with the rule off). */
+  qb: QbCount;
   /** Price × the move expected over the next two months (0 with no date given). */
   timing: number;
   /** Price × the slot premium (0 for a player, and with no draft read). */
@@ -488,6 +498,8 @@ interface Side {
   even: number;
   /** The package at the even exponent at owners' prices (Piece.seen). */
   seen: number;
+  /** The side's quarterbacks (QbCount). */
+  qb: QbCount;
   accept: AcceptSide;
   players: number;
   /** The pieces' coming price moves added up, as value. */
@@ -509,6 +521,7 @@ function sidesOf(pieces: readonly Piece[], max: 1 | 2 | 3, pairPool: number, tri
       pieces: list, keys: list.map((p) => p.key),
       even: packageAt(list.map((p) => p.market), k),
       seen: packageAt(list.map((p) => p.seen), k),
+      qb: list.reduce((sum, p) => addQbs(sum, p.qb), NO_QBS),
       accept: acceptSide(list.map((p) => p.accept), acceptK),
       players: list.filter((p) => p.playerId != null).length,
       timing: list.reduce((s, p) => s + p.timing, 0),
@@ -637,6 +650,90 @@ export function youngShare(asset: EngineAsset, youth: GeneratorModel["youth"]): 
  */
 export function seenShare(asset: EngineAsset, model: GeneratorModel): number {
   return 1 + model.youth.premium * youngShare(asset, model.youth);
+}
+
+// ── The quarterback room ─────────────────────────────────────
+
+/** Quarterbacks on one side of a trade, or on a roster: capable ones, starters, and capable ones that are elite or
+ *  cheap (the only kind a team with two may add as a third). */
+export interface QbCount { capable: number; starters: number; okThird: number }
+export const NO_QBS: QbCount = { capable: 0, starters: 0, okThird: 0 };
+
+export interface QbRoom {
+  /** One piece's part of a count (NO_QBS for anything but a capable quarterback). */
+  of: (asset: EngineAsset) => QbCount;
+  /** A roster's quarterbacks as it stands. */
+  roster: (rosterId: number) => QbCount;
+  /** The market prices the three lines sit at: the last capable QB, the last starter, the last elite one. */
+  cuts: { capable: number; starter: number; elite: number };
+  teams: number;
+}
+
+const addQbs = (a: QbCount, b: QbCount): QbCount => ({ capable: a.capable + b.capable, starters: a.starters + b.starters, okThird: a.okThird + b.okThird });
+export const qbCountOf = (room: QbRoom, assets: readonly EngineAsset[]): QbCount => assets.reduce((sum, a) => addQbs(sum, room.of(a)), NO_QBS);
+
+/**
+ * The league's quarterbacks ranked by market price, from its rosters (stage B of the 2026-12-04 answers plan). Null
+ * when the rule is off or the league starts one quarterback (all of the user's leagues are Superflex or 2QB, so a
+ * one-QB league is never read).
+ */
+export function qbRoomOf(engine: ValueEngine, rosters: BoardInput["rosters"], model: GeneratorModel): QbRoom | null {
+  const rule = model.qbRoom;
+  if (!rule.rule) return null;
+  const twoQb = engine.slots.filter((slot) => slot === "QB" || slot === "SUPER_FLEX").length >= 2;
+  if (!twoQb || rosters.length === 0) return null;
+  const prices: number[] = [];
+  for (const r of rosters) for (const id of r.players ?? []) { const a = engine.player(id); if (a?.pos === "QB" && a.market > 0) prices.push(a.market); }
+  prices.sort((x, y) => y - x);
+  const at = (rank: number) => (prices.length >= rank ? prices[rank - 1] : 0);
+  const teams = rosters.length;
+  const cuts = { capable: at(rule.capableRank), starter: at(rule.starterPerTeam * teams), elite: at(rule.eliteRank) };
+  const of = (asset: EngineAsset): QbCount => {
+    if (asset.kind !== "player" || asset.pos !== "QB" || !(asset.market > 0) || asset.market < cuts.capable) return NO_QBS;
+    // A starter is priced like one and isn't a rookie sitting this season: the replay's first run counted Fernando
+    // Mendoza (a first-year QB the model doesn't read as a starter), and the user's own count of "top 20ish" QBs left
+    // him out. A veteran the model reads under the starter line (tier 0: Lamar Jackson after missed games, Baker
+    // Mayfield) still counts: that read is a thin fantasy line, not his job.
+    const sitting = asset.yearsExp === 0 && asset.tier !== 1 && asset.tier !== 2;
+    return { capable: 1, starters: asset.market >= cuts.starter && !sitting ? 1 : 0, okThird: asset.market >= cuts.elite || asset.market <= rule.cheap ? 1 : 0 };
+  };
+  const counts = new Map<number, QbCount>();
+  const roster = (rosterId: number): QbCount => {
+    let hit = counts.get(rosterId);
+    if (!hit) {
+      hit = qbCountOf({ of, roster: () => NO_QBS, cuts, teams }, (engine.team(rosterId)?.players ?? []).map((id) => engine.player(id)).filter((a): a is PlayerAsset => !!a));
+      counts.set(rosterId, hit);
+    }
+    return hit;
+  };
+  return { of, roster, cuts, teams };
+}
+
+export type QbRoomWhy = "full" | "third" | "short";
+
+/**
+ * What a trade does to one team's quarterback room, by the user's standing rule (2026-11-04: "3 capable QBs = add
+ * none unless one goes back; 2 = only a super elite one or a cheap starter") and the first "Makes no sense" answers
+ * (2026-12-04: 4 "I have too many QBs already" on a Build team handed Bryce Young and Tyler Shough, or Justin Herbert;
+ * 5 "this leaves me with one top-20ish QB, and this is Superflex" on a rebuild sending C.J. Stroud away; 2 "they're
+ * pushing and this leaves them weak at QB"). `before`: the roster's count; `out` / `inn`: the sides it gives and gets.
+ *
+ *   full    it already holds `full` capable QBs and ends with more
+ *   third   it ends with `full` or more, more than it had, and not every one past the second it adds is elite or cheap
+ *   short   it ends with fewer than `starterPerTeam` starters, and fewer than it had
+ *
+ * Null: the room is fine. A swap that keeps the counts is always fine.
+ */
+export function qbRoomBreak(before: QbCount, out: QbCount, inn: QbCount, rule: GeneratorModel["qbRoom"]): QbRoomWhy | null {
+  const capable = before.capable - out.capable + inn.capable;
+  const starters = before.starters - out.starters + inn.starters;
+  if (starters < rule.starterPerTeam && starters < before.starters) return "short";
+  if (capable > before.capable && capable >= rule.full) {
+    if (before.capable >= rule.full) return "full";
+    // Only the ones past the second need to be elite or cheap.
+    if (inn.okThird < capable - (rule.full - 1)) return "third";
+  }
+  return null;
 }
 
 /** The user's edge on a trade at owners' prices (seenShare), best piece weighted at the engine's exponent. */
@@ -776,6 +873,8 @@ export function startTradeBoard(input: BoardInput): BoardRun {
   const stats: TradeBoard["stats"] = { partners: 0, considered: 0, read: 0, passed: 0, engineReads: 0, rejected: {} };
   const reject = (why: RejectReason, n = 1) => { stats.rejected[why] = (stats.rejected[why] ?? 0) + n; };
 
+  // The quarterback room, both teams' (null in a one-QB league or with the rule off).
+  const qbRoom = qbRoomOf(engine, input.rosters, model);
   const owned = new Map<number, DirectionPick[]>();
   for (const p of input.picks) {
     const id = Number(p.owner_id);
@@ -787,12 +886,12 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     for (const id of engine.team(rosterId)?.players ?? []) {
       const asset = engine.player(id);
       if (!asset || asset.market < model.minPiece) continue;
-      out.push({ key: asset.id, asset, market: asset.market, seen: asset.market * seenShare(asset, model), timing: timingOf(asset), slot: 0, moves: movesOf(asset), accept: { value: asset.market, pick: false, position: asset.pos }, playerId: id, pick: null });
+      out.push({ key: asset.id, asset, market: asset.market, seen: asset.market * seenShare(asset, model), qb: qbRoom ? qbRoom.of(asset) : NO_QBS, timing: timingOf(asset), slot: 0, moves: movesOf(asset), accept: { value: asset.market, pick: false, position: asset.pos }, playerId: id, pick: null });
     }
     for (const p of owned.get(rosterId) ?? []) {
       const asset = engine.pick(p);
       if (asset.market < model.minPiece) continue;
-      out.push({ key: pieceKey(asset), asset, market: asset.market, seen: asset.market * seenShare(asset, model), timing: timingOf(asset), slot: slotOf(asset), moves: movesOf(asset), accept: { value: asset.market, pick: true, position: null }, playerId: null, pick: p });
+      out.push({ key: pieceKey(asset), asset, market: asset.market, seen: asset.market * seenShare(asset, model), qb: NO_QBS, timing: timingOf(asset), slot: slotOf(asset), moves: movesOf(asset), accept: { value: asset.market, pick: true, position: null }, playerId: null, pick: p });
     }
     return out;
   };
@@ -894,6 +993,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     const myLine = cutLine(engine, myRosterId, input.crunch?.(myRosterId)), hisLine = cutLine(engine, partnerId, input.crunch?.(partnerId));
     const bodiesOf = (side: Side, line: CutLine | null) => (line ? crunchBodies(side.pieces.map((p) => p.asset), line.draftSeason) : 0);
     const loose = Math.max(model.userBehind.base, pushing ? model.userBehind.cap : 0);
+    const myQbs = qbRoom?.roster(myRosterId) ?? null, hisQbs = qbRoom?.roster(partnerId) ?? null;
     const found: Candidate[] = [];
     for (const ask of askSides) {
       const asked = sumOf(ask);
@@ -912,6 +1012,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         const out = (why: RejectReason) => { reject(why); if (input.probe && key === input.probe) probe = why; };
         if (win?.main) { out("farPick"); continue; }
         if (input.taxiRookies && laterPick(give, ask)) { out("laterPick"); continue; }
+        if (qbRoom && (qbRoomBreak(myQbs!, give.qb, ask.qb, model.qbRoom) || qbRoomBreak(hisQbs!, ask.qb, give.qb, model.qbRoom))) { out("qbRoom"); continue; }
         // Both edge lines at owners' prices (seenShare): a young player costs more than his market price.
         const userEdge = (ask.seen - give.seen) / Math.max(give.seen, ask.seen);
         if (-userEdge < -model.maxBehind) { out("lowball"); continue; }
@@ -1070,6 +1171,16 @@ export type OfferRead = {
   tweakAt: number | null;
   /** The user's edge at owners' prices (seenEdge): what the lowball line and the user's own line read. */
   seenEdge: number;
+  /** What the trade does to each team's quarterback room (qbRoomBreak: null = fine), with the counts behind it. Null
+   *  when the rule is off, the league starts one QB, or no rosters were given. */
+  qbRoom: {
+    mine: QbRoomWhy | null; his: QbRoomWhy | null;
+    mineBefore: QbCount; hisBefore: QbCount;
+    /** The user's side: the QBs he gives and the ones he gets. */
+    gives: QbCount; gets: QbCount;
+    /** How many of the league's QBs count as starters (QbRoom: starterPerTeam × teams). */
+    starterRank: number;
+  } | null;
 };
 
 export type OfferInput = Pick<BoardInput, "engine" | "owner" | "wants" | "young" | "shift" | "openSpots" | "crunch" | "profile" | "model" | "acceptModel" | "priced" | "tweak" | "taxiRookies" | "at" | "dues" | "slot"> & { rosters?: BoardInput["rosters"]; picks?: BoardInput["picks"] };
@@ -1171,5 +1282,17 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   const tweakAt = input.tweak?.(trade.b.rosterId, read.a.gives.map(pieceKey), read.b.gives.map(pieceKey)) ?? null;
   if (tweakAt != null) trips.push("tweak");
   if (input.taxiRookies && givesForLaterPick(read.a.gives, read.a.gets)) trips.push("laterPick");
-  return { read, chance, gain, theirs, score: Math.pow(chance, model.chancePower) * gain.total, trips, bars, wants, tweakAt, seenEdge: edge };
+  // The quarterback room, both teams' (needs the league's rosters to rank its QBs).
+  const room = input.rosters ? qbRoomOf(engine, input.rosters, model) : null;
+  let qbRoom: OfferRead["qbRoom"] = null;
+  if (room) {
+    const gives = qbCountOf(room, read.a.gives), gets = qbCountOf(room, read.a.gets);
+    const mineBefore = room.roster(trade.a.rosterId), hisBefore = room.roster(trade.b.rosterId);
+    qbRoom = {
+      mine: qbRoomBreak(mineBefore, gives, gets, model.qbRoom), his: qbRoomBreak(hisBefore, gets, gives, model.qbRoom),
+      mineBefore, hisBefore, gives, gets, starterRank: model.qbRoom.starterPerTeam * room.teams,
+    };
+    if (qbRoom.mine || qbRoom.his) trips.push("qbRoom");
+  }
+  return { read, chance, gain, theirs, score: Math.pow(chance, model.chancePower) * gain.total, trips, bars, wants, tweakAt, seenEdge: edge, qbRoom };
 }
