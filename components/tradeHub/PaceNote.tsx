@@ -16,7 +16,11 @@ export function PaceNote({ pace }: { pace?: SendPace | null }) {
       className={`mt-0.5 text-[12px] tabular-nums ${limit ? "text-amber-300" : "text-ink-3"}`}
       title={`Offers you sent him, every league you share. Your limits: ${SEND_LIMITS.map((l) => `${l.max} in ${l.days} days`).join(", ")}.`}
     >
-      Sent him {text}{limit ? `. ${limit}` : ""}
+      {/* Each count kept whole, so a phone's narrow column breaks the line between them, never inside one. */}
+      {text.split(" · ").map((part, i) => (
+        <span key={i}>{i > 0 ? " · " : ""}<span className="whitespace-nowrap">{i === 0 ? `Sent him ${part}` : part}</span></span>
+      ))}
+      {limit ? `. ${limit}` : ""}
     </div>
   );
 }
