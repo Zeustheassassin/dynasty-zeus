@@ -5,7 +5,8 @@ import { describe, it, expect } from "vitest";
 import { appHorizons, appLeagueDirections, appSlotCurve, type AppDirectionInput, type DirectionOutlook } from "@/lib/helpers/direction/appDirections";
 import { applyLaneOverride } from "@/lib/helpers/direction/teamDirection";
 import { appValueEngine } from "@/lib/helpers/valueEngine/appEngine";
-import { pickKeyOf, type ValueEngine } from "@/lib/helpers/valueEngine/engine";
+import { pickKeyOf, TANK_CUSHION, type ValueEngine } from "@/lib/helpers/valueEngine/engine";
+import { gainContext, sideGain, timeProfile, SELLER_WEIGHTS } from "@/lib/helpers/generator/tradeGain";
 import { VALUE_ENGINE_MODEL } from "@/lib/helpers/valueEngine/model";
 import { packageValue } from "@/lib/helpers/valueEngine/packageValue";
 import type { NextSeasonRow, RosRow } from "@/lib/projections/outlook";
@@ -239,5 +240,170 @@ describe("the engine on the model's saves", () => {
     const inp = input([1.3, 1.1, 0.9, 0.6]);
     const directions = appLeagueDirections(inp)!;
     expect(appValueEngine({ ...inp, outlook: modelOutlook([1.3, 1.1, 0.9, 0.6]), directions })).toBeNull();
+  });
+});
+
+// ── The race for the first pick ──────────────────────────────
+// The user, 2026-12-04: "when i am tanking the computer truely trys to drop as many points as possible but in reality
+// all i need to be is 1 point less than 11th place to get the 1.01 pick".
+
+describe("the race for the first pick", () => {
+  const LEVEL = [1.3, 1.1, 0.9, 0.6];
+  // Weeks 11 to 17 are ahead and the fantasy playoffs start in week 15: four regular-season weeks of seven.
+  const REG = 4, SPAN = 7, CUSHION = TANK_CUSHION * Math.sqrt(REG);
+  /** The league on the model's saves with each roster's Max PF so far (Sleeper's `ppts`). Team 4 is the tanking one;
+   *  with the fixture's playoff odds (90 / 70 / 30 / 4) only team 3 can still miss the playoffs beside it. */
+  function race(ppts: number[] | null, opts: { outlook?: DirectionOutlook; week?: number; playoff?: number[] } = {}) {
+    const inp = input(LEVEL, opts.outlook ?? modelOutlook(LEVEL), opts.week ?? 10);
+    if (opts.playoff) inp.sim = { odds: new Map(inp.rosters.map((r, i) => [Number(r.roster_id), { playoff: opts.playoff![i], title: [50, 35, 14, 1][i] }])) };
+    const rosters = ppts ? inp.rosters.map((r, i) => ({ ...r, settings: { ppts: Math.floor(ppts[i]), ppts_decimal: Math.round((ppts[i] % 1) * 100) } })) : inp.rosters;
+    const directions = appLeagueDirections(inp)!;
+    return { engine: appValueEngine({ ...inp, rosters, directions })!, directions };
+  }
+  // Team 4 lets its best quarterback go for nothing: fewer points now. And team 1's best for its last tight end: more.
+  const shed: Parameters<ValueEngine["readTrade"]>[0] = { a: { rosterId: 1, players: [], picks: [] }, b: { rosterId: 4, players: ["QB40"], picks: [] } };
+  const add: Parameters<ValueEngine["readTrade"]>[0] = { a: { rosterId: 1, players: ["QB10"], picks: [] }, b: { rosterId: 4, players: ["TE46"], picks: [] } };
+  /** How far team 4 projects under team 3 over the four weeks left when all are level so far (about 97 points). */
+  const LEAD = race([1000, 1000, 1000, 1000]).engine.readTrade(shed)!.b.race!.under!;
+
+  it("leaves the race unread without Max PF on the rosters: every point counts, as before", () => {
+    const { engine, directions } = race(null);
+    expect(directions.teams.get(4)!.tank).toBe(true);
+    const read = engine.readTrade(shed)!;
+    expect(read.b.race).toBeNull();
+    expect(read.b.now).toBeLessThan(-1);
+    const w = read.b.direction!.weights;
+    expect(read.b.weighted).toBeCloseTo((-w[0] * read.b.now + w[1] * read.b.lineup.years[1] + w[2] * read.b.lineup.years[2]) / 100, 9);
+  });
+
+  it("counts nothing for fewer points when the team already projects last by the cushion", () => {
+    const { engine } = race([1000, 1000, 1000, 1000]);
+    const read = engine.readTrade(shed)!;
+    const r = read.b.race!;
+    expect(r.weeks).toBe(REG);
+    expect(r.cushion).toBeCloseTo(CUSHION, 9);
+    // Level with everyone so far and the weakest lineup by far over the four weeks left: last by more than the cushion.
+    expect(r).toMatchObject({ teams: 2, place: 1, over: null });
+    expect(r.under!).toBeGreaterThan(r.cushion);
+    // The team over it is the lowest one that can still miss the playoffs (team 3, at 30%).
+    expect(r.under!).toBeCloseTo(REG * (engine.team(3)!.lineup.ros! - engine.team(4)!.lineup.ros!), 6);
+    expect(read.b.now).toBeLessThan(-1);
+    expect(r.now).toBe(0);
+    // Its other seasons still count; this season's fewer points add nothing.
+    expect(read.b.weighted).toBeCloseTo((read.b.direction!.weights[1] * read.b.lineup.years[1] + read.b.direction!.weights[2] * read.b.lineup.years[2]) / 100, 9);
+    expect(sideGain(read.b, timeProfile(SELLER_WEIGHTS, true), gainContext(engine)).seasons[0]).toBeCloseTo(0, 9);
+  });
+
+  it("lets a team that is safely last add points up to its room, and counts only what is past it", () => {
+    const { engine } = race([1000, 1000, 1000, 1000]);
+    const read = engine.readTrade(add)!;
+    const r = read.b.race!;
+    const room = r.under! - r.cushion;
+    expect(room).toBeGreaterThan(0);
+    const moved = REG * read.b.lineup.ros!;
+    expect(moved).toBeGreaterThan(room);
+    expect(r.now).toBeCloseTo((moved - room) / SPAN, 6);
+    expect(r.now).toBeLessThan(read.b.now);
+    // Far enough under everyone, the same points cost nothing at all, and nothing is flagged.
+    const deep = race([1000, 1000, 1000, 700]).engine.readTrade(add)!;
+    expect(deep.b.race!.now).toBe(0);
+    expect(deep.b.flags.some((f) => f.code === "tankPoints")).toBe(false);
+    expect(read.b.flags.some((f) => f.code === "tankPoints")).toBe(r.now >= 1);
+  });
+
+  it("counts nothing for a team too far over the next one down to get under it", () => {
+    // 600 points up on the fixture's level: about 500 over team 3 with four weeks to play.
+    const { engine } = race([1000, 1000, 1000, 1600]);
+    for (const trade of [shed, add]) {
+      const read = engine.readTrade(trade)!;
+      const r = read.b.race!;
+      expect(r).toMatchObject({ teams: 2, place: 2, under: null });
+      expect(r.over!).toBeCloseTo(600 - LEAD, 6);
+      expect(Math.abs(read.b.now)).toBeGreaterThan(1);
+      expect(r.now).toBe(0);
+    }
+    const read = engine.readTrade(shed)!;
+    expect(sideGain(read.b, timeProfile(SELLER_WEIGHTS, true), gainContext(engine)).seasons[0]).toBeCloseTo(0, 9);
+  });
+
+  it("counts fewer points in full within the cushion of the next team down, in the regular-season weeks only", () => {
+    // 20 points over team 3: the trade takes team 4 just under it.
+    const { engine } = race([1000, 1000, 1000, 1000 + LEAD + 20]);
+    const read = engine.readTrade(shed)!;
+    const r = read.b.race!;
+    expect(r.place).toBe(2);
+    expect(r.over!).toBeCloseTo(20, 1);
+    // Every week has the same line here: four of the seven weeks left move Max PF.
+    expect(r.now).toBeCloseTo((REG / SPAN) * read.b.now, 6);
+    const ctx = gainContext(engine);
+    expect(sideGain(read.b, timeProfile(SELLER_WEIGHTS, true), ctx).seasons[0]).toBeGreaterThan(0);
+    // The same team not read as tanking: the whole change counts, the usual way round.
+    expect(sideGain(read.b, timeProfile(SELLER_WEIGHTS, false), ctx).seasons[0]).toBeLessThan(0);
+  });
+
+  it("counts fewer points only up to the cushion", () => {
+    // Last by 10 short of the cushion: the trade sheds more than that, and only those points count.
+    const { engine } = race([1000, 1000, 1000, 1000 + LEAD - CUSHION + 10]);
+    const read = engine.readTrade(shed)!;
+    const r = read.b.race!;
+    const toGo = r.cushion - r.under!;
+    expect(r.place).toBe(1);
+    expect(toGo).toBeCloseTo(10, 1);
+    expect(-REG * read.b.lineup.ros!).toBeGreaterThan(toGo);
+    expect(r.now).toBeCloseTo(-toGo / SPAN, 6);
+  });
+
+  it("reads the other team's points too when it is the one to get under", () => {
+    // Team 4 sends its best quarterback to team 3: team 3's Max PF goes up as team 4's goes down.
+    const { engine } = race([1000, 1000, 1000, 1000 + LEAD + 20]);
+    const toRival = engine.readTrade({ a: { rosterId: 3, players: [], picks: [] }, b: { rosterId: 4, players: ["QB40"], picks: [] } })!;
+    const moved = REG * toRival.b.lineup.ros!, rivalMoved = REG * toRival.a.lineup.ros!;
+    expect(rivalMoved).toBeGreaterThan(0);
+    expect(toRival.b.race!.now).toBeCloseTo((moved - rivalMoved) / SPAN, 6);
+  });
+
+  it("counts a place for each team the points can change the order with", () => {
+    // Team 2 can miss the playoffs here too. Team 4 projects 20 over team 3 and 20 under team 2.
+    const level = race([1000, 1000, 1000, 1000], { playoff: [90, 40, 30, 4] }).engine;
+    const reg = (id: number) => REG * level.team(id)!.lineup.ros!;
+    const ppts = [1000, 2000 + 20 - reg(2), 2000 - 20 - reg(3), 2000 - reg(4)];
+    const { engine } = race(ppts, { playoff: [90, 40, 30, 4] });
+    const read = engine.readTrade(shed)!;
+    const r = read.b.race!;
+    expect(r).toMatchObject({ teams: 3, place: 2 });
+    expect(r.over!).toBeCloseTo(20, 1);
+    expect(r.under!).toBeCloseTo(20, 1);
+    // Fewer points pull it under team 3 and further under team 2: both count, as far as each cushion goes.
+    const moved = REG * read.b.lineup.ros!;
+    expect(r.now).toBeCloseTo((2 * moved) / SPAN, 6);
+    // More points the other way: over team 3 for longer, and closer to team 2.
+    const up = engine.readTrade(add)!.b;
+    expect(up.race!.now).toBeGreaterThan(0);
+    expect(up.race!.now).toBeLessThanOrEqual((2 * 2 * CUSHION) / SPAN + 1e-9);
+  });
+
+  it("counts nothing once the regular season is over: Max PF is set", () => {
+    const outlook = modelOutlook(LEVEL);
+    const late = { ...outlook, ros: outlook.ros.map((r) => ({ ...r, weeks: r.weeks.filter((w) => w.w >= 15) })) };
+    const { engine } = race([1000, 1000, 1000, 1000 + LEAD + 20], { outlook: late, week: 15 });
+    for (const trade of [shed, add]) {
+      const read = engine.readTrade(trade)!;
+      expect(read.b.race!.weeks).toBe(0);
+      expect(Math.abs(read.b.now)).toBeGreaterThan(1);
+      expect(read.b.race!.now).toBe(0);
+    }
+  });
+
+  it("reads the coming season out of season: the lineups over its regular-season weeks, nothing banked", () => {
+    // Last season's Max PF is still on the rosters; it isn't read. Every team is in the race: no odds for a season not begun.
+    const { engine, directions } = race([1000, 1000, 1000, 9000], { week: 0 });
+    expect(engine.mode).toBe("next");
+    expect(directions.teams.get(4)!.tank).toBe(true);
+    const read = engine.readTrade(shed)!;
+    const r = read.b.race!;
+    expect(r).toMatchObject({ weeks: 14, teams: 4, place: 1, over: null });
+    expect(r.under!).toBeCloseTo(14 * (engine.team(3)!.lineup.years[0] - engine.team(4)!.lineup.years[0]), 6);
+    expect(r.under!).toBeGreaterThan(r.cushion);
+    expect(r.now).toBe(0);
   });
 });

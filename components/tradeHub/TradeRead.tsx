@@ -12,6 +12,7 @@
 import { Card } from "../ui/Card";
 import { DirectionBadge } from "../shared/DirectionCard";
 import { directionShort } from "../../lib/helpers/direction/teamDirection";
+import { tankRaceText } from "../../lib/helpers/generator/tradeGain";
 import type { EngineAsset, SideRead, ValueEngine } from "../../lib/helpers/valueEngine/engine";
 import type { AugmentedPick } from "../../lib/types";
 
@@ -67,7 +68,7 @@ function AssetLine({ asset, side, engine }: { asset: EngineAsset; side: SideRead
   );
 }
 
-function Side({ title, side, engine }: { title: string; side: SideRead; engine: ValueEngine }) {
+function Side({ title, side, engine, you = false }: { title: string; side: SideRead; engine: ValueEngine; you?: boolean }) {
   const d = side.direction;
   const [s0, s1, s2] = engine.seasons;
   const inSeason = side.lineup.ros != null;
@@ -91,9 +92,10 @@ function Side({ title, side, engine }: { title: string; side: SideRead; engine: 
         <span className="text-slate-500"> · </span>
         <span className={tone(side.lineup.years[2])}>{signed(side.lineup.years[2])}</span>
       </Row>
-      <Row label="Weighted for this team's direction" title={d ? `Each season's change × how much that season counts for this team (${d.weights.join(" / ")}%).${d.tank ? " This season's points count against a team better off scoring fewer." : ""}` : undefined}>
+      <Row label="Weighted for this team's direction" title={d ? `Each season's change × how much that season counts for this team (${d.weights.join(" / ")}%).${d.tank ? " This season's points count against a team better off scoring fewer, as far as they move it toward last place in Max PF and no further." : ""}` : undefined}>
         <span className={tone(side.weighted)}>{signed(side.weighted, 2)}</span>
       </Row>
+      {d?.tank && side.race && <p className="mt-1 text-xs text-slate-400">{tankRaceText(side.race, you)}</p>}
       {side.title && (
         <Row label="Title odds this season (a guide)" title="The team's odds moved by its change in lineup points; the Simulator preview is the full answer.">
           {pctText(side.title.before)} → <span className={tone(side.title.after - side.title.before, 0.2)}>{pctText(side.title.after)}</span>
@@ -132,7 +134,7 @@ export default function TradeRead({ engine, myRosterId, oppRosterId, give, recei
         </span>
       </div>
       <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
-        <Side title="You" side={read.a} engine={engine} />
+        <Side title="You" side={read.a} engine={engine} you />
         <Side title={oppName} side={read.b} engine={engine} />
       </div>
       {behind && read.a.market.evenUp > 0 && (

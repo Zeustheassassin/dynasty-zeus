@@ -72,9 +72,12 @@
 //     have to pay for years that picks are traded from … which just isn't
 //     worth it to me"): a pick more than a year out costs the owner who
 //     gives it the dues of every season he would have to pay ahead, once a
-//     season. Only his own 1st or 2nd counts (duesPickSeasons; the user,
-//     2026-12-03: the same rule Management reads who owes by), not a later
-//     round and not a pick he got from another team. A price too, and on the
+//     season. Only his own picks count, never one he got from another team:
+//     a 1st or 2nd in a league the user runs (duesPickSeasons; the user,
+//     2026-12-03: the same rule Management reads who owes by), a pick of
+//     any round in a league they don't (the user, 2026-12-04: "in leagues
+//     i dont commish you need to pay for the year even if you trade a 4th
+//     round pick"; LeagueDues.rounds). A price too, and on the
 //     user's side only: stage 28a counted
 //     the other owner's at half ("it deters some owners, not all"), and
 //     stage 27b measured it on the user's own offers (owners said yes to 12
@@ -276,13 +279,16 @@ export interface BoardInput {
 export interface LeagueDues {
   perSeason: number;
   paid?: (season: number) => boolean;
+  /** An owner's own picks in rounds 1 to this make him pay (../money/dues.ts pickDuesRounds: a 1st or 2nd in a
+   *  league the user runs, any round in one they don't). Absent: PICK_DUES_ROUNDS. */
+  rounds?: number;
 }
 
 /**
  * The seasons of dues an owner would have to pay ahead to give these picks (`pickSeasons`: duesPickSeasons, his own
- * 1sts and 2nds only): every season from `first` (the first one a traded pick makes him pay for: the season after
- * next) to the latest pick's, less the ones he has paid and the ones he must have paid already because a 1st or 2nd
- * of his own from that season or a later one is on another roster.
+ * picks in the rounds the league's rule reads): every season from `first` (the first one a traded pick makes him pay
+ * for: the season after next) to the latest pick's, less the ones he has paid and the ones he must have paid already
+ * because such a pick of his own from that season or a later one is on another roster.
  */
 export function duesSeasons(pickSeasons: readonly number[], first: number, tradedThrough: number, paid?: (season: number) => boolean): number[] {
   const last = pickSeasons.reduce((m, s) => Math.max(m, s), 0);
@@ -293,20 +299,21 @@ export function duesSeasons(pickSeasons: readonly number[], first: number, trade
 
 /**
  * The seasons of the picks in a side that make the roster giving them pay dues ahead: its own picks in rounds 1 to
- * PICK_DUES_ROUNDS, the same rule the Management screen reads who owes by (lib/helpers/money/dues.ts; the user,
- * 2026-12-03: "make it when they traded a 1st and 2nd for both"). A later-round pick, or one acquired from another
- * team and traded on, costs no dues.
+ * `rounds` (LeagueDues.rounds), the same rule the Management screen reads who owes by (lib/helpers/money/dues.ts). In
+ * a league the user runs that is a 1st or 2nd (the user, 2026-12-03: "make it when they traded a 1st and 2nd for
+ * both") and a later round costs nothing; in one they don't, any round (the user, 2026-12-04). A pick acquired from
+ * another team and traded on costs no dues in either.
  */
-export function duesPickSeasons(assets: readonly EngineAsset[], rosterId: number): number[] {
-  return assets.flatMap((a) => (a.kind === "pick" && a.round >= 1 && a.round <= PICK_DUES_ROUNDS && Number(a.rosterId) === rosterId ? [a.season] : []));
+export function duesPickSeasons(assets: readonly EngineAsset[], rosterId: number, rounds: number = PICK_DUES_ROUNDS): number[] {
+  return assets.flatMap((a) => (a.kind === "pick" && a.round >= 1 && a.round <= rounds && Number(a.rosterId) === rosterId ? [a.season] : []));
 }
 
-/** The latest season one of this roster's own 1sts or 2nds (rounds 1 to PICK_DUES_ROUNDS) sits on another roster (0: none). */
-export function ownPicksTradedThrough(picks: readonly DirectionPick[], rosterId: number): number {
+/** The latest season one of this roster's own picks in rounds 1 to `rounds` sits on another roster (0: none). */
+export function ownPicksTradedThrough(picks: readonly DirectionPick[], rosterId: number, rounds: number = PICK_DUES_ROUNDS): number {
   let out = 0;
   for (const p of picks) {
     const round = Number(p.round);
-    if (Number(p.roster_id) === rosterId && Number(p.owner_id) !== rosterId && round >= 1 && round <= PICK_DUES_ROUNDS) out = Math.max(out, Number(p.season));
+    if (Number(p.roster_id) === rosterId && Number(p.owner_id) !== rosterId && round >= 1 && round <= rounds) out = Math.max(out, Number(p.season));
   }
   return out;
 }
@@ -488,10 +495,14 @@ export const tradeLook = (partnerRosterId: number, give: readonly EngineAsset[],
 const quantile = (sorted: readonly number[], q: number): number =>
   sorted.length ? sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(q * (sorted.length - 1))))] : 0;
 
-function purposeOf(gain: GainRead, tank: boolean): TradePurpose {
+export function purposeOf(gain: GainRead, tank: boolean): TradePurpose {
   const parts: Array<[TradePurpose, number]> = [
-    [tank ? "tank" : "now", gain.seasons[0]], ["next", gain.seasons[1]], ["later", gain.seasons[2] + gain.later - gain.window], ["value", gain.resale + gain.timing + gain.slot],
+    ["next", gain.seasons[1]], ["later", gain.seasons[2] + gain.later - gain.window], ["value", gain.resale + gain.timing + gain.slot],
   ];
+  // "Fewer points now" only when fewer points are worth something to the team: one that is safely last in Max PF,
+  // or too far from the next team down, gets nothing for them (the engine's race for the first pick), and an offer
+  // whose worth is somewhere else isn't for that.
+  if (!tank || gain.seasons[0] >= 1) parts.unshift([tank ? "tank" : "now", gain.seasons[0]]);
   parts.sort((a, b) => b[1] - a[1]);
   return parts[0][0];
 }
@@ -650,9 +661,9 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     if (!input.dues || !(input.dues.perSeason > 0)) return 0;
     let hit = duesCache.get(side);
     if (hit == null) {
-      const seasons = duesPickSeasons(side.pieces.map((p) => p.asset), rosterId);
+      const seasons = duesPickSeasons(side.pieces.map((p) => p.asset), rosterId, input.dues.rounds);
       let through = tradedThrough.get(rosterId);
-      if (through == null) { through = ownPicksTradedThrough(input.picks, rosterId); tradedThrough.set(rosterId, through); }
+      if (through == null) { through = ownPicksTradedThrough(input.picks, rosterId, input.dues.rounds); tradedThrough.set(rosterId, through); }
       const mine = rosterId === myRosterId;
       hit = duesSeasons(seasons, duesFirst, through, mine ? input.dues.paid : undefined).length * input.dues.perSeason * (mine ? 1 : model.dues.otherShare);
       duesCache.set(side, hit);
@@ -1005,8 +1016,8 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   // League dues paid ahead for the picks each side gives.
   const duesFor = (assets: readonly EngineAsset[], rosterId: number, mine: boolean): number => {
     if (!input.dues || !(input.dues.perSeason > 0)) return 0;
-    const seasons = duesPickSeasons(assets, rosterId);
-    const through = ownPicksTradedThrough(input.picks ?? [], rosterId);
+    const seasons = duesPickSeasons(assets, rosterId, input.dues.rounds);
+    const through = ownPicksTradedThrough(input.picks ?? [], rosterId, input.dues.rounds);
     return duesSeasons(seasons, engine.season + model.dues.fromYearsOut, through, mine ? input.dues.paid : undefined).length * input.dues.perSeason * (mine ? 1 : model.dues.otherShare);
   };
   // Picks past the user's window, as the board reads them: each one's read to the user's team moved by itself, and

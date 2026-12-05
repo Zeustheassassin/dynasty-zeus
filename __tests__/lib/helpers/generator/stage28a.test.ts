@@ -5,14 +5,14 @@ import { describe, it, expect } from "vitest";
 import { appLeagueDirections, type AppDirectionInput } from "@/lib/helpers/direction/appDirections";
 import { appValueEngine } from "@/lib/helpers/valueEngine/appEngine";
 import type { EngineAsset, PlayerAsset, TradeInput, ValueEngine } from "@/lib/helpers/valueEngine/engine";
-import { PICK_DUES_ROUNDS } from "@/lib/helpers/money/dues";
+import { PICK_DUES_ANY_ROUND, PICK_DUES_ROUNDS } from "@/lib/helpers/money/dues";
 import {
   buildTradeBoard, cornerstonePremium, duesPickSeasons, duesSeasons, isLateVet, lateVetWhy, ownPicksTradedThrough, readOffer, GENERATOR_MODEL, LATE_AGE,
   type BoardInput, type GeneratorModel,
 } from "@/lib/helpers/generator/tradeBoard";
 import { cornerstoneTopUp, gainContext, isCornerstone, ownProfile, timeProfile, SELLER_WEIGHTS, BUYER_WEIGHTS } from "@/lib/helpers/generator/tradeGain";
 import { checkOffer, lateVetText, passesBoard, payModel, targetBlock, whoPaysMost, whyText, type BoardBaseInput } from "@/lib/helpers/generator/offerCheck";
-import { duesAmount, leagueDues, seasonList } from "@/lib/helpers/generator/leagueDues";
+import { duesAmount, duesPicksText, leagueDues, seasonList } from "@/lib/helpers/generator/leagueDues";
 import { attemptTrade, isReceivedVerdict, receivedVerdict, tradeStillStands, waitingOffers } from "@/lib/helpers/generator/offerLoop";
 import type { LeagueMgmtRow, TradeAttempt } from "@/lib/types";
 
@@ -203,6 +203,28 @@ describe("league dues paid ahead (the user, 2026-12-02)", () => {
     const giving = (from: number): TradeInput => ({ a: { rosterId: 3, players: [], picks: [pickOf(b, 2029, 1, from)] }, b: { rosterId: 6, players: ["WR6g"], picks: [] } });
     expect(readOffer(input(b, 3, { dues }), giving(5))!.gain.dues).toBe(0);
     expect(readOffer(input(b, 3, { dues }), giving(3))!.gain.dues).toBe(3000);
+  });
+
+  it("counts the giver's own pick of any round in a league the user doesn't run (the user, 2026-12-04)", () => {
+    const pick = (season: number, round: number, rosterId: number) => ({ kind: "pick", season, round, rosterId }) as unknown as EngineAsset;
+    const side = [pick(2029, 4, 3), pick(2028, 3, 3), pick(2029, 4, 5)];
+    expect(duesPickSeasons(side, 3)).toEqual([]);
+    expect(duesPickSeasons(side, 3, PICK_DUES_ANY_ROUND)).toEqual([2029, 2028]);
+    // Still his own only: roster 5's 4th traded on by roster 3 costs roster 3 nothing.
+    expect(duesPickSeasons([pick(2029, 4, 5)], 3, PICK_DUES_ANY_ROUND)).toEqual([]);
+    // A 3rd of his own on another roster means that season is already paid for there.
+    const b = build({ traded: [[2028, 2, 3, 1]] });
+    const picks = [...b.picks, { season: 2029, round: 3, roster_id: 3, owner_id: 1 }];
+    expect(ownPicksTradedThrough(picks, 3)).toBe(2028);
+    expect(ownPicksTradedThrough(picks, 3, PICK_DUES_ANY_ROUND)).toBe(2029);
+    // The Management row decides which: the "You run this league" switch.
+    const row = (commissioner: boolean): LeagueMgmtRow => ({ commissioner, year_in_advance: true, picks_traded: true, offseason_budget: false, amount: "25" });
+    expect(leagueDues(row(true))!.rounds).toBe(PICK_DUES_ROUNDS);
+    expect(leagueDues(row(false))!.rounds).toBe(PICK_DUES_ANY_ROUND);
+    expect(leagueDues(null)!.rounds).toBe(PICK_DUES_ANY_ROUND);
+    expect(duesPicksText(leagueDues(row(true)))).toBe("your own 1st or 2nd");
+    expect(duesPicksText(leagueDues(row(false)))).toBe("any of your own picks");
+    expect(duesPicksText({})).toBe("your own 1st or 2nd");
   });
 
   it("reads the Management Hub's row: the rule, the amount and the paid years", () => {

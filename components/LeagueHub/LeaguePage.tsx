@@ -164,7 +164,8 @@ export default function LeaguePage(props: LeaguePageProps) {
   const mgmt = leagueId ? leagueMgmtData[leagueId] ?? null : null;
   const runs = !!mgmt?.commissioner;
   // This league's money as the Management screen reads it (lib/helpers/money): what every owner has to have paid
-  // (the season in play, a year ahead where the league collects one, a season whose 1st or 2nd they traded) and
+  // (the season in play, a year ahead where the league collects one, a season whose pick they traded: a 1st or 2nd
+  // in a league the user runs, any round in one they don't) and
   // what is still owed. Read from the selected league's own rosters, with the overview's traded picks.
   const overviewEntry = leagueId ? leagueOverviewData[leagueId] : undefined;
   const money = useMemo(() => {

@@ -17,7 +17,25 @@
 //                 both teams.
 //   weighted      those changes × how much each season counts for the team
 //                 (Direction's weights, D5). For a tanking team this
-//                 season's points count against it (reverse Max PF).
+//                 season's points count against it (reverse Max PF), but
+//                 only as far as they move it toward last place: see the
+//                 race below.
+//   race          the race for the first pick (2026-12-04; the user: "when
+//                 i am tanking the computer truely trys to drop as many
+//                 points as possible but in reality all i need to be is 1
+//                 point less than 11th place to get the 1.01 pick"). The
+//                 teams that miss the playoffs draft in reverse order of
+//                 Max PF over the regular season, so this season's points
+//                 matter to a tanking team only where they can change that
+//                 order: within a cushion of another team's Max PF. A team
+//                 that projects last by the cushion gains nothing from
+//                 fewer points and loses nothing from more until they eat
+//                 it; a team a long way over the next one down gains
+//                 nothing either (it can't get there). Each team's Max PF
+//                 so far (Sleeper's `ppts`) plus its expected lineup over
+//                 the regular-season weeks left, against every other team
+//                 that can still miss the playoffs. Nothing counts once the
+//                 regular season is over.
 //   title         the season in play: the team's title odds × e^(beta × its
 //                 change in lineup points ÷ the league's average lineup),
 //                 the league's odds made to add up again. A guide; the
@@ -61,6 +79,18 @@ export const SPIKE_RATIO = 0.7;
 export const PLAYOFF_WEIGHT = 2;
 /** Points a week this season from which a gain is worth flagging on a team better off without them. */
 export const TANK_POINTS_FLAG = 1;
+/**
+ * The cushion in the race for the first pick: a team is "safely under" another when it projects under it in Max PF
+ * by this many points for each regular-season week left, the weeks added the way independent weeks add (× √weeks:
+ * 30 with one week to play, 42 with two, 112 before a 14-week season); safely over it by the same; and in between,
+ * its chance of finishing under runs in a straight line (even when the two project level). 30 is about how far
+ * apart two teams' weekly Max PF land from their projections (each about 21 points a week), so a team at the
+ * cushion really finishes under the other about five times in six. A call, not a fit: the user's words were "1
+ * point less", said of the final standings.
+ */
+export const TANK_CUSHION = 30;
+/** A team at or over these playoff odds isn't in the race for the first pick: it won't draft with the teams that miss. */
+export const RACE_PLAYOFF_ODDS = 50;
 /** Under this chance of starting in the season a team is built for, a starter is the wrong main piece for it. */
 export const TARGET_START_CHANCE = 0.4;
 /** A fading starter: under FADING_CHANCE of still being one FADING_SEASONS seasons from now. */
@@ -144,6 +174,29 @@ export interface TradeInput { a: TradeSideInput; b: TradeSideInput }
 export type SideFlagCode = "tankPoints" | "mainEmpty" | "mainLate" | "roster" | "noLine";
 export interface SideFlag { code: SideFlagCode; text: string }
 
+/** Where a team stands in the race for the first pick (reverse Max PF among the teams that miss the playoffs), and
+ *  what a trade does to it. Points are regular-season totals, not points a week, except `now`. */
+export interface TankRace {
+  /** Regular-season weeks still to play: the weeks Max PF still moves in (0: the order is set). */
+  weeks: number;
+  /** How far under (or over) another team is safely so (TANK_CUSHION × √weeks). */
+  cushion: number;
+  /** The teams in the race, this one included: the ones that can still miss the playoffs. */
+  teams: number;
+  /** Where the team projects among them by Max PF, before the trade: 1 = the lowest (the first pick). */
+  place: number;
+  /** How far it projects over the next team down, and under the next team up, before the trade (null: no such
+   *  team: it projects lowest, or highest). */
+  over: number | null;
+  under: number | null;
+  /** The part of the trade's change this season that still moves the team's draft slot, in points a week on
+   *  `SideRead.now`'s scale: under 0 = a better slot, over 0 = a worse one. The change in how many of the others it
+   *  should finish under (each one's chance: 1 from the cushion under it, 0 from the cushion over it, a straight
+   *  line between), a whole place counting as the two cushions of points it takes. 0 for a team that is safely
+   *  under or over every other team before and after, however many points move. */
+  now: number;
+}
+
 export interface SideRead {
   rosterId: number;
   direction: TeamDirection | null;
@@ -155,6 +208,9 @@ export interface SideRead {
   before: LineupRead;
   /** This season's change as the team counts it: a live team's fantasy-playoff weeks count PLAYOFF_WEIGHT times. */
   now: number;
+  /** The race for the first pick, read for a team this season's points count against (TankRace). Null or absent: the
+   *  race can't be read (no Max PF for the rosters, or no weekly lines), and every point counts as before. */
+  race?: TankRace | null;
   /** The lineup changes × how much each season counts for this team, points a week. */
   weighted: number;
   /** Title odds this season, percent (a guide). Null when the league has no reading. */
@@ -174,7 +230,9 @@ export interface EngineInput {
   /** The league's starting slots the model can fill (teamOutlook.ts modelLineupSlots). */
   slots: readonly string[];
   scoring: Record<string, number>;
-  rosters: readonly { roster_id: number | string; players?: readonly string[] | null }[];
+  /** `settings`: Sleeper's Max PF to date (`ppts` + `ppts_decimal` hundredths), read in season for the race for the
+   *  first pick. A roster without it (a test, a league built by hand) leaves the race unread. */
+  rosters: readonly { roster_id: number | string; players?: readonly string[] | null; settings?: { ppts?: number | null; ppts_decimal?: number | null } | null }[];
   /** Every owned pick in the league. */
   picks: readonly DirectionPick[];
   directions: LeagueDirections;
@@ -240,7 +298,10 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
   const mode = directions.mode, season = directions.season;
   const nextSeason = mode === "ros" ? season + 1 : season;
   const playoffWeeks = input.playoffWeeks ?? PLAYOFF_WEEKS;
-  const rosters = input.rosters.map((r) => ({ id: Number(r.roster_id), players: [...(r.players ?? [])] }));
+  const rosters = input.rosters.map((r) => ({
+    id: Number(r.roster_id), players: [...(r.players ?? [])],
+    maxPf: r.settings?.ppts != null && Number.isFinite(Number(r.settings.ppts)) ? Number(r.settings.ppts) + (Number(r.settings.ppts_decimal) || 0) / 100 : null,
+  }));
   const n = rosters.length;
   const usingModel = horizons.source === "model" && !!input.outlook && input.outlook.next.length > 0;
   const dirCurve: DirectionModel["slotCurve"] = curve.map((c) => ({ par: c.par }));
@@ -526,6 +587,77 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
     return (weight ? total / weight : 0) + adds0;
   };
 
+  // ── The race for the first pick (see the header) ──
+  // In season: Max PF so far + the expected lineup in each regular-season week left. Out of season: the coming
+  // season's lineup over its regular-season weeks, nothing banked. `span` puts a change in regular-season points on
+  // `now`'s scale (points a week over everything left of the season, the fantasy-playoff weeks included: those
+  // weeks don't move Max PF, so a point shed in them counts for nothing).
+  interface Race { weeks: number; span: number; cushion: number; points: (byPeriod: readonly number[], adds0: number) => number; teams: { id: number; proj: number; rival: boolean }[] }
+  let raceRead: Race | null | undefined;
+  const raceOf = (): Race | null => {
+    if (raceRead !== undefined) return raceRead;
+    raceRead = null;
+    const firstPlayoffWeek = playoffWeeks.length ? Math.min(...playoffWeeks) : PLAYOFF_WEEKS[0];
+    const idx: number[] = [];
+    let weeks = 0, span = 0, perIndex = 1;
+    if (mode === "ros") {
+      if (!hasWeeks || rosters.some((r) => r.maxPf == null)) return null;
+      periods.forEach((p, i) => {
+        if (p.year !== 0) return;
+        span++;
+        if (p.week != null && p.week < firstPlayoffWeek) idx.push(i);
+      });
+      weeks = idx.length;
+    } else {
+      periods.forEach((p, i) => { if (p.year === 0) idx.push(i); });
+      if (idx.length !== 1) return null;
+      weeks = Math.max(0, firstPlayoffWeek - 1); perIndex = weeks; span = SEASON_WEEKS;
+    }
+    if (!(span > 0)) return null;
+    const points = (byPeriod: readonly number[], adds0: number): number => {
+      let total = 0;
+      for (const i of idx) total += byPeriod[i];
+      return perIndex * total + weeks * adds0;
+    };
+    const teams: Race["teams"] = [];
+    for (const r of rosters) {
+      const base = baseOf(r.id);
+      if (!base) return null;
+      const odds = mode === "ros" ? directions.teams.get(r.id)?.playoffOdds ?? null : null;
+      teams.push({ id: r.id, proj: (mode === "ros" ? r.maxPf ?? 0 : 0) + points(base.byPeriod, base.adds[0]), rival: odds == null || odds < RACE_PLAYOFF_ODDS });
+    }
+    raceRead = { weeks, span, cushion: TANK_CUSHION * Math.sqrt(weeks), points, teams };
+    return raceRead;
+  };
+  /** One team's race before and after a trade with `otherId` (whose own points move too: it may be the team to get under). */
+  const tankRace = (
+    rosterId: number, base: Base, next: { byPeriod: number[]; adds: [number, number, number] },
+    otherId: number, otherBase: Base, otherNext: { byPeriod: number[]; adds: [number, number, number] }
+  ): TankRace | null => {
+    const race = raceOf();
+    const mine = race?.teams.find((t) => t.id === rosterId);
+    if (!race || !mine) return null;
+    const moved = race.points(next.byPeriod, next.adds[0]) - race.points(base.byPeriod, base.adds[0]);
+    const otherMoved = race.points(otherNext.byPeriod, otherNext.adds[0]) - race.points(otherBase.byPeriod, otherBase.adds[0]);
+    const c = race.cushion;
+    // The chance of finishing under a team it projects `d` points over (under 0: under it).
+    const chance = (d: number): number => (c > 0 ? Math.min(1, Math.max(0, (c - d) / (2 * c))) : d < 0 ? 1 : 0);
+    let under0 = 0, under1 = 0, rivals = 0, place = 1;
+    let over: number | null = null, under: number | null = null;
+    for (const t of race.teams) {
+      if (t.id === rosterId || !t.rival) continue;
+      rivals++;
+      const d0 = mine.proj - t.proj, d1 = d0 + moved - (t.id === otherId ? otherMoved : 0);
+      under0 += chance(d0); under1 += chance(d1);
+      if (d0 > 0) { place++; if (over == null || d0 < over) over = d0; }
+      else if (under == null || -d0 < under) under = -d0;
+    }
+    if (rivals === 0) return null;
+    // Places lost (over 0) or gained, each as the two cushions of points a place takes, on `now`'s scale.
+    const now = race.weeks > 0 ? ((under0 - under1) * 2 * c) / race.span : 0;
+    return { weeks: race.weeks, cushion: c, teams: rivals + 1, place, over, under, now };
+  };
+
   const readTrade = (trade: TradeInput): TradeRead | null => {
     const baseA = baseOf(trade.a.rosterId), baseB = baseOf(trade.b.rosterId);
     if (!baseA || !baseB || trade.a.rosterId === trade.b.rosterId) return null;
@@ -562,7 +694,8 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
 
     const side = (
       rosterId: number, direction: TeamDirection | null, base: Base, next: { byPeriod: number[]; adds: [number, number, number]; lineup: LineupRead },
-      gives: EngineAsset[], gets: EngineAsset[], givesInput: TradeSideInput, getsInput: TradeSideInput
+      gives: EngineAsset[], gets: EngineAsset[], givesInput: TradeSideInput, getsInput: TradeSideInput,
+      otherId: number, otherBase: Base, otherNext: { byPeriod: number[]; adds: [number, number, number] }
     ): SideRead => {
       const delta: LineupRead = {
         years: [0, 1, 2].map((y) => next.lineup.years[y] - base.lineup.years[y]) as [number, number, number],
@@ -572,8 +705,11 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
       const weights = direction?.weights ?? ([34, 33, 33] as const);
       const alive = !!direction && !direction.slim && !direction.tank;
       const now = year0Change(base.byPeriod, next.byPeriod, next.adds[0] - base.adds[0], alive);
-      // A tanking team is better off with fewer points this season: the same weight, the other way.
-      const weighted = ((direction?.tank ? -1 : 1) * weights[0] * now + weights[1] * delta.years[1] + weights[2] * delta.years[2]) / 100;
+      // A tanking team is better off with fewer points this season: the same weight, the other way, for the part of
+      // the change that still moves its draft slot (all of it when the race can't be read).
+      const race = tankRace(rosterId, base, next, otherId, otherBase, otherNext);
+      const against = race ? race.now : now;
+      const weighted = ((direction?.tank ? -against : now) * weights[0] + weights[1] * delta.years[1] + weights[2] * delta.years[2]) / 100;
       // Players at the model's value (the market's where it has none). Picks at the market's: the rookie model's
       // range has no star in it, so its pick values run under the market's for every round past the first, and
       // counting them here would call every pick sold a win.
@@ -586,8 +722,10 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
       let senseless: string | null = null;
       const main = [...gets].sort((x, y) => y.market - x.market)[0] ?? null;
       const target = direction ? `${direction.targetYear}${direction.targetOpen ? " or later" : ""}` : "";
-      if (direction?.tank && now >= TANK_POINTS_FLAG) {
-        flags.push({ code: "tankPoints", text: `Adds ${now.toFixed(1)} points a week this season to a team better off scoring fewer (reverse Max PF sets the draft order)` });
+      if (direction?.tank && against >= TANK_POINTS_FLAG) {
+        flags.push({ code: "tankPoints", text: race
+          ? `Adds ${now.toFixed(1)} points a week this season to a team better off scoring fewer: enough to cost it ground in the draft order (the lowest Max PF drafts first)`
+          : `Adds ${now.toFixed(1)} points a week this season to a team better off scoring fewer (reverse Max PF sets the draft order)` });
       }
       if (main?.kind === "player") {
         if (main.flags.some((f) => f.code === "empty" || f.code === "spike")) {
@@ -612,15 +750,15 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
       return {
         rosterId, direction, gives, gets,
         market: marketRead(gives.map((a) => a.market), gets.map((a) => a.market), model.packageK),
-        lineup: delta, before: base.lineup, now, weighted,
+        lineup: delta, before: base.lineup, now, race, weighted,
         title: before != null && afterTitle != null ? { before, after: afterTitle } : null,
         model: { gives: modelGives, gets: modelGets, edge: modelGets - modelGives, covered },
         rosterDelta, flags, senseless,
       };
     };
     return {
-      a: side(trade.a.rosterId, dirA, baseA, afterA, aGives, bGives, trade.a, trade.b),
-      b: side(trade.b.rosterId, dirB, baseB, afterB, bGives, aGives, trade.b, trade.a),
+      a: side(trade.a.rosterId, dirA, baseA, afterA, aGives, bGives, trade.a, trade.b, trade.b.rosterId, baseB, afterB),
+      b: side(trade.b.rosterId, dirB, baseB, afterB, bGives, aGives, trade.b, trade.a, trade.a.rosterId, baseA, afterA),
       k: model.packageK,
     };
   };

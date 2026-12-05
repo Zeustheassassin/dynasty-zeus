@@ -39,6 +39,9 @@ export function pickMarketAt(
 }
 
 export interface AppEngineInput extends AppDirectionInput {
+  /** The league's rosters, as Direction reads them. Sleeper's own rows also carry Max PF to date (`settings.ppts`):
+   *  the engine reads the race for the first pick from it (engine.ts TankRace). */
+  rosters: readonly { roster_id: number | string; players?: readonly string[] | null; settings?: { ppts?: number | null; ppts_decimal?: number | null } | null }[];
   /** The league's Direction, built from the same inputs (appLeagueDirections). */
   directions: LeagueDirections;
   /** The market's 30-day change by player (FantasyCalc's trend). */

@@ -9,7 +9,11 @@
 //            one season = 17 × the model's value per point). A team built to
 //            win now counts this season most; a seller counts the last of the
 //            three most; a tanking team counts this season's points against
-//            itself (reverse Max PF sets the draft order).
+//            itself (reverse Max PF sets the draft order), but only where
+//            they can change that order (2026-12-04, the engine's race for
+//            the first pick, SideRead.race: a team that already projects
+//            last by a cushion gains nothing from fewer points, and neither
+//            does one too far over the next team down to get under it).
 //   later    what the pieces are worth past those three seasons (a player's
 //            later seasons by the model, a pick's price beyond what it adds
 //            inside them), counted at the same rate the team counts the third
@@ -70,10 +74,11 @@
 // ============================================================
 
 import { VALUE_DECAY } from "../../projections/modelValue";
+import { ordinal } from "../math";
 import { pickLineupSlots } from "../lineup";
 import type { ModelPosition } from "../../projections/playerLayer";
 import type { TeamDirection } from "../direction/teamDirection";
-import type { EngineAsset, PlayerAsset, SideRead, ValueEngine } from "../valueEngine/engine";
+import type { EngineAsset, PlayerAsset, SideRead, TankRace, ValueEngine } from "../valueEngine/engine";
 
 const SEASON_WEEKS = 17;
 /** The weights at which a team reads value the way the model does (Direction's Dynasty weights, D5). */
@@ -113,7 +118,7 @@ export const isCornerstone = (asset: EngineAsset): asset is PlayerAsset =>
 export interface TimeProfile {
   /** How much each of the three seasons counts, as fractions that add up to 1. */
   weights: readonly [number, number, number];
-  /** This season's points count against the team. */
+  /** This season's points count against the team, as far as they move its draft slot (SideRead.race). */
   tank: boolean;
   /** Each season's weight next to the neutral team's, and the same for value past the three, made to add up to the
    *  neutral team's total: the profile moves value between seasons, it doesn't add any. */
@@ -288,8 +293,9 @@ export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext,
   const d = [side.now, side.lineup.years[1], side.lineup.years[2]];
   const neutral0 = NEUTRAL_WEIGHTS[0];
   const rate = (y: 0 | 1 | 2) => ctx.pointValue * (NEUTRAL_WEIGHTS[y] / neutral0) * profile.season[y];
+  // A tanking team: only the part of this season's change that still moves its draft slot counts, and against it.
   const seasons: [number, number, number] = [
-    (profile.tank ? -1 : 1) * rate(0) * d[0],
+    rate(0) * (profile.tank ? -(side.race ? side.race.now : d[0]) : d[0]),
     rate(1) * d[1],
     rate(2) * d[2],
   ];
@@ -301,6 +307,32 @@ export function sideGain(side: SideRead, profile: TimeProfile, ctx: GainContext,
   const resale = (opts.resaleShare ?? RESALE_SHARE) * (side.market.gets - side.market.gives);
   const dropCost = opts.dropCost ?? 0, fit = opts.fit ?? 0, stance = opts.stance ?? 0, timing = opts.timing ?? 0, cornerstone = opts.cornerstone ?? 0, dues = opts.dues ?? 0, slot = opts.slot ?? 0, window = opts.window ?? 0;
   return { total: lineup + later + resale + fit + stance + timing + cornerstone + slot - dropCost - dues - window, seasons, lineup, later, resale, fit, dropCost, stance, timing, cornerstone, slot, dues, window };
+}
+
+/**
+ * The race for the first pick in a sentence, for a team this season's points count against (SideRead.race; the cards
+ * and the Calculator's read show it). `you`: the user's own team. Null with no race read.
+ */
+export function tankRaceText(race: TankRace | null | undefined, you: boolean): string | null {
+  if (!race) return null;
+  const pts = (x: number) => Math.round(Math.abs(x)).toLocaleString("en-US");
+  const who = you ? "You" : "This team", it = you ? "you" : "it";
+  if (race.weeks === 0) return "The regular season is over, so Max PF and the draft order are set: points this season count for nothing either way.";
+  const left = `${race.weeks} regular-season week${race.weeks === 1 ? "" : "s"} to play`;
+  const s = you ? "" : "s";
+  if (race.over == null) {
+    // Nobody projects under it.
+    const by = race.under ?? 0;
+    if (by >= race.cushion) {
+      const room = pts(by - race.cushion);
+      return race.now > 0
+        ? `${who} already project${s} last in Max PF by ${pts(by)} points with ${left}. This adds more than the ${room} ${it} could add and stay safely there.`
+        : `${who} already project${s} last in Max PF by ${pts(by)} points with ${left}: fewer points add nothing, and ${it} could add ${room} and stay safely there.`;
+    }
+    return `${who} project${s} last in Max PF by only ${pts(by)} points with ${left}: fewer points count until ${it} ${you ? "are" : "is"} ${pts(race.cushion)} under the next team (${pts(race.cushion - by)} to go), and for nothing past that.`;
+  }
+  const up = race.under != null ? ` and ${pts(race.under)} under the next one up` : "";
+  return `${who} project${s} ${ordinal(race.place)}-lowest of ${race.teams} in Max PF with ${left}: ${pts(race.over)} points over the next team down${up}. This season's points count only within ${pts(race.cushion)} points of a team, either way: past that they can't change the draft order.`;
 }
 
 /**

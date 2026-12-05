@@ -48,7 +48,7 @@ export interface Built {
   directions: LeagueDirections;
   engine: ValueEngine;
   picks: DirectionPick[];
-  rosters: Array<{ roster_id: number; players: string[] }>;
+  rosters: Array<{ roster_id: number; players: string[]; settings?: { ppts?: number | null; ppts_decimal?: number | null } | null }>;
   /** The market value of the 32nd most valuable QB that day. */
   qbCut: number;
 }
@@ -82,7 +82,11 @@ export function loadGeneratorData() {
 
   /** Saved odds, FantasyCalc's values that day, the model's lines of today. */
   function buildAt(lg: LeagueHistory, at: number): Built | null {
-    const rosters = [...lg.rostersAt(at)].map(([rid, set]) => ({ roster_id: rid, players: [...set].filter((id) => directory[id]) }));
+    // Max PF as the league file has it, for the race for the first pick: only for a read at or after the day the
+    // file was fetched (an earlier day's Max PF isn't saved, and without it the engine leaves the race unread).
+    const current = at >= Date.parse(lg.file.fetchedAt);
+    const settingsOf = new Map(lg.file.rosters.map((r) => [Number(r.roster_id), r.settings ?? null]));
+    const rosters = [...lg.rostersAt(at)].map(([rid, set]) => ({ roster_id: rid, players: [...set].filter((id) => directory[id]), ...(current ? { settings: settingsOf.get(rid) ?? null } : {}) }));
     if (rosters.length < 8) return null;
     const odds: SimOdds["odds"] = new Map();
     let week = 0;

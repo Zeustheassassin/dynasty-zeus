@@ -6,7 +6,8 @@
 //
 //   myDues       the user's own dues owed in a league (the season in play, a
 //                year ahead where the league collects one, a season whose
-//                1st or 2nd they traded): one item a league. Only where the
+//                pick they traded: a 1st or 2nd in a league they run, any
+//                round in one they don't): one item a league. Only where the
 //                Management screen has the league's dues as more than $0, so a
 //                free league or one never filled in doesn't nag.
 //   commDues     in a league the user runs: owners who owe, one item a league
@@ -26,7 +27,7 @@ import type { ActionItem } from "../actionQueue";
 import type { LeagueMgmtData, LeagueOverviewEntry, SleeperLeague } from "../../types";
 import type { OwnerLineupWeek } from "../owners/ownerBook";
 import { duesAmount } from "../generator/leagueDues";
-import { dueReasonText, leagueOwnerDues, seasonWords, type OwnerDues, type PaidBook } from "./dues";
+import { dueReasonText, leagueOwnerDues, pickDuesRounds, seasonWords, type OwnerDues, type PaidBook } from "./dues";
 import { money } from "./payouts";
 
 export interface MoneyActionsInput {
@@ -72,7 +73,7 @@ export function moneyActions(input: MoneyActionsInput): ActionItem[] {
       rosters: entry.rosters,
       tradedPicks: entry.tradedPicks,
       names: entry.userMap ?? {},
-      rules: { yearInAdvance: row.year_in_advance === true, pickRule: row.picks_traded === true },
+      rules: { yearInAdvance: row.year_in_advance === true, pickRule: row.picks_traded === true, pickRounds: pickDuesRounds(row.commissioner) },
       paid: input.paid[leagueId],
       window: input.window,
       myUserId: input.myUserId,

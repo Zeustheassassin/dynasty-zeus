@@ -45,6 +45,8 @@ import {
   activeStance, stanceDaysLeft, STANCE_LABEL, type PlayerStances, type Stance,
 } from "../../lib/helpers/generator/stances";
 import { GENERATOR_MODEL, LATE_AGE, type BoardInput, type BoardTrade, type RejectReason } from "../../lib/helpers/generator/tradeBoard";
+import { duesPicksText } from "../../lib/helpers/generator/leagueDues";
+import { PICK_DUES_ROUNDS } from "../../lib/helpers/money/dues";
 import { CUT_TEXT } from "../../lib/helpers/generator/offerCheck";
 import { TWEAK_DAYS } from "../../lib/helpers/generator/offerMemory";
 import { snapshotOfTrade, type FeedbackEntry } from "../../lib/helpers/generator/noSense";
@@ -490,7 +492,7 @@ function TradeFinder({
               </p>
               <p className="mt-1 text-[12px] text-slate-600">
                 {dues
-                  ? `League dues: giving your own 1st or 2nd from ${engine.season + GENERATOR_MODEL.dues.fromYearsOut} or later costs you the dues you would pay ahead, once a season; a later round, or a pick you got from another team, costs nothing ($${dues.amount}${dues.known ? "" : ", assumed"} a season here, counted as ${dues.perSeason.toLocaleString("en-US")}). A season you have marked paid in the Management Hub costs nothing. ${GENERATOR_MODEL.dues.otherShare > 0 ? `Another owner’s dues count at ${Math.round(GENERATOR_MODEL.dues.otherShare * 100)}% when he is asked for one.` : "Nothing is counted for the other owner: asked for a pick that far out, owners have said yes as often as to any other offer."}`
+                  ? `League dues: giving ${duesPicksText(dues)} from ${engine.season + GENERATOR_MODEL.dues.fromYearsOut} or later costs you the dues you would pay ahead, once a season; ${dues.rounds > PICK_DUES_ROUNDS ? "any round counts in a league you don’t run, and a pick you got from another team costs nothing" : "a later round, or a pick you got from another team, costs nothing"} ($${dues.amount}${dues.known ? "" : ", assumed"} a season here, counted as ${dues.perSeason.toLocaleString("en-US")}). A season you have marked paid in the Management Hub costs nothing. ${GENERATOR_MODEL.dues.otherShare > 0 ? `Another owner’s dues count at ${Math.round(GENERATOR_MODEL.dues.otherShare * 100)}% when he is asked for one.` : "Nothing is counted for the other owner: asked for a pick that far out, owners have said yes as often as to any other offer."}`
                   : mgmt !== undefined ? "League dues: the Management Hub has no rule on dues for traded picks in this league (Picks Traded is unticked), so far-out picks cost nothing extra." : ""}
               </p>
             </details>

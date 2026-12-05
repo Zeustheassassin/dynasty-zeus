@@ -1,6 +1,6 @@
 "use client";
 // Format, bylaws and money on the one-league page (site revamp R5; the money rebuilt in R11): the league's format read
-// from Sleeper, the user's dues by season with what is owed and why (a traded 1st or 2nd named), who owes in a league
+// from Sleeper, the user's dues by season with what is owed and why (a traded pick named), who owes in a league
 // the user runs, the payout rules and the user's winnings, the bylaws and the LeagueSafe link. Each is edited on the
 // Management screen, which opens on this league.
 import { Label } from "./Bars";
@@ -132,7 +132,7 @@ export default function FormatSection({
         {myPickLines.map((line) => <p key={line} className="mt-2 text-[13px] font-semibold text-bad">{line}.</p>)}
         <p className="mt-2 text-[13px] text-ink-3">
           {duesText(mgmt?.amount) ? `${duesText(mgmt?.amount)} a season` : "Dues not entered"}
-          {mgmt ? ` · ${mgmt.year_in_advance ? "collects a year ahead · " : ""}${mgmt.picks_traded ? "trading a 1st or 2nd means paying that season" : "trading picks costs no dues"}` : ""}
+          {mgmt ? ` · ${mgmt.year_in_advance ? "collects a year ahead · " : ""}${mgmt.picks_traded ? (mgmt.commissioner ? "trading a 1st or 2nd means paying that season" : "trading a pick of any round means paying that season") : "trading picks costs no dues"}` : ""}
           {onOpenManagement && <> · <button type="button" onClick={() => onOpenManagement("MY_MONEY")} className={link}>Mark paid or edit</button></>}
         </p>
       </div>

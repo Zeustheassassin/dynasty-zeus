@@ -35,6 +35,22 @@ describe("moneyActions", () => {
     expect(mine[0].detail).toContain("2028: traded your 2028 1st");
   });
 
+  it("counts a traded pick of any round in a league the user doesn't run, and only a 1st or 2nd in one they do", () => {
+    const late = {
+      ...overview,
+      L1: { ...overview.L1, tradedPicks: [pick(2029, 4, 1, 3)] },
+      L2: { ...overview.L2, tradedPicks: [pick(2029, 4, 2, 1)] },
+    } as unknown as Record<string, LeagueOverviewEntry>;
+    const mine = moneyActions({ ...input, leagueOverviewData: late }).filter((i) => i.kind === "myDues");
+    expect(mine.map((i) => i.key)).toEqual(["myDues:L2:2029"]);
+    expect(mine[0].detail).toContain("2029: traded your 2029 4th");
+    const views = leagueMoneyViews({
+      leagues: [L1, L2], settings: mgmt, defaults: row(), paid, winnings: {}, leagueOverviewData: late, window: WINDOW, myUserId: "me",
+    });
+    expect(views.find((v) => v.leagueId === "L1")!.owed.map((d) => d.season)).toEqual([]);
+    expect(views.find((v) => v.leagueId === "L2")!.owed.map((d) => d.season)).toEqual([2029]);
+  });
+
   it("names who owes in a league the user runs, and only there", () => {
     const comm = moneyActions(input).filter((i) => i.kind === "commDues");
     expect(comm).toHaveLength(1);

@@ -33,7 +33,7 @@ import {
   buildTradeBoard, pieceKey, readOffer, rookieOnlyTaxi, tradeFingerprint, tradeLook, GENERATOR_MODEL, PURPOSE_LABEL,
   type BoardInput, type BoardOwner, type BoardTrade, type GeneratorModel,
 } from "../../lib/helpers/generator/tradeBoard";
-import { gainContext, isCornerstone, otherProfile, sideGain, timeProfile, NEUTRAL_WEIGHTS, type TimeProfile } from "../../lib/helpers/generator/tradeGain";
+import { gainContext, isCornerstone, otherProfile, sideGain, tankRaceText, timeProfile, NEUTRAL_WEIGHTS, type TimeProfile } from "../../lib/helpers/generator/tradeGain";
 import { lateVetWhy, tradeFit, LATE_AGE } from "../../lib/helpers/generator/tradeBoard";
 import type { EngineAsset, SideRead, TradeInput, ValueEngine } from "../../lib/helpers/valueEngine/engine";
 import { VALUE_ENGINE_MODEL } from "../../lib/helpers/valueEngine/model";
@@ -311,12 +311,15 @@ const duesFor = (leagueId: string, m: GeneratorModel = model): BoardInput["dues"
       board.trades.length ? pct(median(board.trades.map((t) => t.chance)), 1) : "–", board.trades.length ? int(median(board.trades.map((t) => t.gain.total))) : "–", int(ms)]);
     boards.push(`### ${lg.file.league.name} (${d ? `${d.label}, ${d.lane}${d.tank ? ", tanking" : ""}, built for ${d.targetYear}${d.targetOpen ? " or later" : ""}` : "no Direction"}${rookieOnlyTaxi(lg.file.league) ? ", rookie-only taxi" : ""})`, "",
       `Cut on the way: ${Object.entries(board.stats.rejected).map(([w, n]) => `${w} ${int(n ?? 0)}`).join(", ")}.`, "");
+    // The race for the first pick, for a team this season's points count against (the same for every offer).
+    const myRace = d?.tank ? board.trades[0]?.read.a.race ?? null : null;
+    if (myRace) boards.push(`The race for the first pick: ${tankRaceText({ ...myRace, now: 0 }, true)}`, "");
     board.trades.forEach((t, i) => {
       const od = b.engine.team(t.partnerRosterId)?.direction;
       boards.push(`${i + 1}. **To ${lg.ownerName(t.partnerRosterId)}** (${od ? `${od.label}, likely ${od.tanking ? "seller" : od.likely}` : "?"}) · ${t.shape} · ${PURPOSE_LABEL[t.purpose]} · chance ${pct(t.chance, 1)}${t.longShot ? " (long shot)" : ""}`,
         `   - You give: ${t.give.map(name).join(" + ")}`,
         `   - You get: ${t.get.map(name).join(" + ")}`,
-        `   - Worth to you ${signed(t.gain.total)} (lineup ${signed(t.gain.seasons[0])} / ${signed(t.gain.seasons[1])} / ${signed(t.gain.seasons[2])}, later ${signed(t.gain.later)}, floor ${signed(t.gain.fit)}, market ${signed(t.gain.resale)}${Math.abs(t.gain.cornerstone) >= 1 ? `, cornerstone ${signed(t.gain.cornerstone)}` : ""}${t.gain.window >= 1 ? `, past-window picks −${int(t.gain.window)}` : ""}); to him ${signed(t.theirs.total)} (lineup ${signed(t.theirs.lineup)}, later ${signed(t.theirs.later)}, floor ${signed(t.theirs.fit)}, market ${signed(t.theirs.resale)}${Math.abs(t.theirs.cornerstone) >= 1 ? `, cornerstone ${signed(t.theirs.cornerstone)}` : ""}). Market: you ${pct(t.read.a.market.edge, 1)}. Lineup points a week: you ${num(t.read.a.now)} now, ${num(t.read.a.lineup.years[1])} next, ${num(t.read.a.lineup.years[2])} after; him ${num(t.read.b.now)} / ${num(t.read.b.lineup.years[1])} / ${num(t.read.b.lineup.years[2])}.`,
+        `   - Worth to you ${signed(t.gain.total)} (lineup ${signed(t.gain.seasons[0])} / ${signed(t.gain.seasons[1])} / ${signed(t.gain.seasons[2])}, later ${signed(t.gain.later)}, floor ${signed(t.gain.fit)}, market ${signed(t.gain.resale)}${Math.abs(t.gain.cornerstone) >= 1 ? `, cornerstone ${signed(t.gain.cornerstone)}` : ""}${t.gain.window >= 1 ? `, past-window picks −${int(t.gain.window)}` : ""}); to him ${signed(t.theirs.total)} (lineup ${signed(t.theirs.lineup)}, later ${signed(t.theirs.later)}, floor ${signed(t.theirs.fit)}, market ${signed(t.theirs.resale)}${Math.abs(t.theirs.cornerstone) >= 1 ? `, cornerstone ${signed(t.theirs.cornerstone)}` : ""}). Market: you ${pct(t.read.a.market.edge, 1)}. Lineup points a week: you ${num(t.read.a.now)} now${d?.tank && t.read.a.race ? ` (${num(t.read.a.race.now)} of it moves your draft slot)` : ""}, ${num(t.read.a.lineup.years[1])} next, ${num(t.read.a.lineup.years[2])} after; him ${num(t.read.b.now)} / ${num(t.read.b.lineup.years[1])} / ${num(t.read.b.lineup.years[2])}.`,
         `   - Why he might: ${t.accept.reasons.slice(0, 3).map((r) => `${r.text} (×${r.factor.toFixed(2)})`).join("; ") || "nothing stands out"}`);
     });
     boards.push("");

@@ -9,7 +9,7 @@
 import type { LeagueOverviewEntry, SleeperLeague } from "../../types";
 import { duesAmount } from "../generator/leagueDues";
 import { getSleeperLeagueOrder } from "../leagueOrder";
-import { SELF_OWNER, dueSeasons, leagueOwnerDues, owedSeasons, type DueSeason, type OwnerDues, type PaidBook } from "./dues";
+import { SELF_OWNER, dueSeasons, leagueOwnerDues, owedSeasons, pickDuesRounds, type DueSeason, type OwnerDues, type PaidBook } from "./dues";
 import { moneyLine, type MoneyLine } from "./payouts";
 
 /** A league's saved switches, as the views read them (hooks/useManagementState.ts LeagueSettings). */
@@ -77,7 +77,8 @@ export function leagueMoneyViews(input: LeagueMoneyInput): LeagueMoneyView[] {
         commitment_status: row?.commitment_status ?? input.defaults.commitment_status,
       };
       const season = Number(league.season);
-      const rules = { yearInAdvance: settings.year_in_advance, pickRule: settings.picks_traded };
+      // A league the user doesn't run makes an owner pay for a traded pick of any round; their own, for a 1st or 2nd.
+      const rules = { yearInAdvance: settings.year_in_advance, pickRule: settings.picks_traded, pickRounds: pickDuesRounds(settings.commissioner) };
       const entry = input.leagueOverviewData[leagueId];
       const leaguePaid = input.paid[leagueId];
       const allOwners = entry?.rosters?.length

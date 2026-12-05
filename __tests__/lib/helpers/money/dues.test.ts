@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
-  SELF_OWNER, dueReasonText, dueSeasons, duesSummary, leagueOfChain, leagueOwnerDues, ownerKey, owedSeasons,
-  paidBookFromRows, paidFields, pickDuesLines, seasonWords, tradedOwnPicks,
+  PICK_DUES_ANY_ROUND, PICK_DUES_ROUNDS, SELF_OWNER, dueReasonText, dueSeasons, duesSummary, leagueOfChain, leagueOwnerDues, ownerKey, owedSeasons,
+  paidBookFromRows, paidFields, pickDuesLines, pickDuesRounds, seasonWords, tradedOwnPicks,
 } from "@/lib/helpers/money/dues";
 import { buildLeagueChainIndex } from "@/lib/leagueChain";
 import type { SleeperLeague, SleeperRoster, SleeperTradedPick } from "@/lib/types";
@@ -87,6 +87,18 @@ describe("tradedOwnPicks", () => {
     expect(tradedOwnPicks(undefined, 2026).size).toBe(0);
     expect(tradedOwnPicks(null, 2026).size).toBe(0);
   });
+
+  it("reads every round in a league the user doesn't run (the user, 2026-12-04: even a 4th)", () => {
+    expect(pickDuesRounds(true)).toBe(PICK_DUES_ROUNDS);
+    expect(pickDuesRounds(false)).toBe(PICK_DUES_ANY_ROUND);
+    // A league never saved reads as one the user doesn't run.
+    expect(pickDuesRounds(undefined)).toBe(PICK_DUES_ANY_ROUND);
+    const picks = [pick(2028, 4, 1, 2), pick(2029, 3, 1, 2), pick(2028, 4, 5, 1)];
+    expect(tradedOwnPicks(picks, 2026, pickDuesRounds(true)).get(1)).toBeUndefined();
+    expect(tradedOwnPicks(picks, 2026, pickDuesRounds(false)).get(1)).toEqual([{ season: 2028, round: 4, to: 2 }, { season: 2029, round: 3, to: 2 }]);
+    // Still only an owner's own pick: roster 1 holding roster 5's 4th owes nothing for it.
+    expect(tradedOwnPicks(picks, 2026, pickDuesRounds(false)).get(5)).toEqual([{ season: 2028, round: 4, to: 1 }]);
+  });
 });
 
 describe("dueSeasons", () => {
@@ -171,6 +183,14 @@ describe("leagueOwnerDues", () => {
     expect(pickDuesLines(sam)).toEqual(["Sam traded their 2029 2nd-round pick: owes 2029 dues"]);
     expect(pickDuesLines(mine)).toEqual(["You traded your 2028 1st-round pick: you owe 2028 dues"]);
     expect(pickDuesLines(alex)).toEqual([]); // owes a year ahead, no pick behind it
+  });
+
+  it("owes a traded 4th's season only where the rule reads every round", () => {
+    const late = { ...input, tradedPicks: [pick(2029, 4, 1, 3)] };
+    expect(leagueOwnerDues(late)[0].owed.map((d) => d.season)).toEqual([]);
+    const [mine] = leagueOwnerDues({ ...late, rules: { ...late.rules, pickRounds: pickDuesRounds(false) } });
+    expect(mine.owed.map((d) => d.season)).toEqual([2029]);
+    expect(pickDuesLines(mine)).toEqual(["You traded your 2029 4th-round pick: you owe 2029 dues"]);
   });
 
   it("drops the pick line once the season is marked paid", () => {

@@ -12,7 +12,7 @@ import { useState } from "react";
 import { usePlayers } from "../../lib/PlayersContext";
 import { oneIn } from "../../lib/helpers/acceptance/acceptanceModel";
 import { PURPOSE_LABEL, type BoardTrade } from "../../lib/helpers/generator/tradeBoard";
-import type { GainRead } from "../../lib/helpers/generator/tradeGain";
+import { tankRaceText, type GainRead } from "../../lib/helpers/generator/tradeGain";
 import { activeStance, MY_STANCES, THEIR_STANCES, type PlayerStances, type Stance } from "../../lib/helpers/generator/stances";
 import type { EngineAsset, PickAsset, SideRead, ValueEngine } from "../../lib/helpers/valueEngine/engine";
 import type { LeagueSimulation } from "../../lib/types";
@@ -24,7 +24,7 @@ import { TimingChip, TimingNotes } from "./PriceTiming";
 import { SlotChip, SlotNotes } from "./DraftNight";
 import { AskedTap } from "./AskedTap";
 import { duesPickSeasons, duesSeasons, ownPicksTradedThrough, GENERATOR_MODEL, type LeagueDues } from "../../lib/helpers/generator/tradeBoard";
-import { seasonList } from "../../lib/helpers/generator/leagueDues";
+import { duesPicksText, seasonList } from "../../lib/helpers/generator/leagueDues";
 import type { NoSenseAnswer, NoSensePlayer } from "../../lib/helpers/generator/noSense";
 import NoSensePanel from "./NoSensePanel";
 import { PRICE_TIMING } from "../../lib/helpers/priceTiming/priceTiming";
@@ -158,16 +158,16 @@ const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "timin
   { key: "slot", label: "Your board at the pick", title: "A pick of the class being drafted is worth the player it brings. By your Rookie Big Board against the market's order: who should still be there when the pick comes up, and what your board says he is worth next to what the market's own pick there is. At most 50% over the pick's price and 25% under, what you get less what you give, on your side only." },
   { key: "cornerstone", label: "A young cornerstone, read as a pick is", title: "A first-round NFL pick in his first two seasons counts to a team at least as a pick of his price does: his whole value at the rate the team counts later seasons. Plus for the ones the team gets, minus for the ones it gives; and a team that isn't pushing lets a cornerstone quarterback go only for a quarter more." },
   { key: "dropCost", label: "Roster cuts", title: "Room for the players: with no open spot today, the cheapest player it would cut. And the Roster Crunch (next season, IR back and the next draft's picks in): a player taken on makes the cut after the ones already due, one sent out saves the last of them. The crunch counts a quarter in week 1, rising to all of it at the trade deadline and after." },
-  { key: "dues", label: "League dues paid ahead", title: "Giving your own 1st or 2nd from more than a year out means paying that season's dues now, and every season before it. A later round, or a pick you got from another team, costs nothing. Counted once a season, on your side only: asked for a pick that far out, other owners have said yes as often as to any other offer." },
+  { key: "dues", label: "League dues paid ahead", title: "Giving your own pick from more than a year out means paying that season's dues now, and every season before it: a 1st or 2nd in a league you run, a pick of any round in one you don't. A pick you got from another team costs nothing. Counted once a season, on your side only: asked for a pick that far out, other owners have said yes as often as to any other offer." },
 ];
 
-function GainBreakdown({ title, gain, seasons, tank }: { title: string; gain: GainRead; seasons: readonly [number, number, number]; tank: boolean }) {
+function GainBreakdown({ title, gain, seasons, tank, race }: { title: string; gain: GainRead; seasons: readonly [number, number, number]; tank: boolean; race?: string | null }) {
   return (
     <div className="min-w-0">
       <div className="mb-1 text-[12px] font-bold uppercase tracking-widest text-slate-500">{title}</div>
       <ul className="space-y-0.5 text-[12px]">
         {gain.seasons.map((v, i) => (
-          <li key={seasons[i]} className="flex justify-between gap-2" title={i === 0 && tank ? "This team is better off scoring fewer points this season, so points now count against it." : "The change in lineup points a week that season, turned into value at the rate this team counts the season."}>
+          <li key={seasons[i]} className="flex justify-between gap-2" title={i === 0 && tank ? `This team is better off scoring fewer points this season (the lowest Max PF drafts first), so points now count against it, as far as they move it toward last place and no further.${race ? ` ${race}` : ""}` : "The change in lineup points a week that season, turned into value at the rate this team counts the season."}>
             <span className="text-slate-400">Lineup points, {seasons[i]}</span>
             <span className={`tabular-nums ${tone(v, 20)}`}>{signedNum(v)}</span>
           </li>
@@ -197,8 +197,9 @@ function LineupRow({ label, side }: { label: string; side: SideRead }) {
     <tr>
       <th scope="row" className="max-w-[7rem] truncate py-0.5 pr-2 text-left font-normal text-slate-400">{label}</th>
       {side.lineup.years.map((v, i) => (
-        // For a team better off scoring less this season, more points now is the bad direction.
-        <td key={i} className={`py-0.5 text-right tabular-nums ${tone(i === 0 && tank ? -v : v)}`}>{signed(v)}</td>
+        // For a team better off scoring less this season, more points now is the bad direction, for the part of them
+        // that still moves its draft slot (the race for the first pick): none of it for a team safely last.
+        <td key={i} className={`py-0.5 text-right tabular-nums ${tone(i === 0 && tank ? -(side.race ? side.race.now : v) : v)}`}>{signed(v)}</td>
       ))}
     </tr>
   );
@@ -230,13 +231,17 @@ export default function BoardCard({
 
   // The seasons of dues the user would pay ahead for the picks he gives (the gain already counts them).
   const duesYears = dues && trade.gain.dues > 0
-    ? duesSeasons(duesPickSeasons(trade.give, myRosterId), engine.season + GENERATOR_MODEL.dues.fromYearsOut, ownPicksTradedThrough(picks ?? [], myRosterId), dues.paid)
+    ? duesSeasons(duesPickSeasons(trade.give, myRosterId, dues.rounds), engine.season + GENERATOR_MODEL.dues.fromYearsOut, ownPicksTradedThrough(picks ?? [], myRosterId, dues.rounds), dues.paid)
     : [];
 
+  const raceMine = tankRaceText(read.a.race, true);
   // What the numbers alone would hide: the engine's notes on the user's side, and on the players coming back.
   const notes: string[] = [
-    ...(duesYears.length > 0 ? [`Giving your own 1st or 2nd that far out means paying your ${seasonList(duesYears)} dues now: counted as −${num(trade.gain.dues)}`] : []),
+    ...(duesYears.length > 0 ? [`Giving ${duesPicksText(dues)} that far out means paying your ${seasonList(duesYears)} dues now: counted as −${num(trade.gain.dues)}`] : []),
     ...(trade.gain.window > 1 && mine ? [`A pick here drafts after ${mine.targetYear}, the season your team is built for: counted at ${Math.round(GENERATOR_MODEL.window.share * 100)}% (−${num(trade.gain.window)})`] : []),
+    // The race for the first pick, when the trade moves this season's points for a team better off without them (the
+    // engine's own flag says it when the trade adds more than the team has room for).
+    ...(mine?.tank && raceMine && Math.abs(read.a.now) >= 0.5 && !read.a.flags.some((f) => f.code === "tankPoints") ? [raceMine] : []),
     ...read.a.flags.map((f) => f.text),
     ...trade.get.flatMap((a) => (a.kind === "player" ? a.flags.map((f) => `${a.name}: ${f.text}`) : [])),
   ].slice(0, 4);
@@ -395,8 +400,8 @@ export default function BoardCard({
             </ul>
           )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <GainBreakdown title="To you" gain={trade.gain} seasons={[s0, s1, s2]} tank={!!mine?.tank} />
-            <GainBreakdown title={`To ${oppName}`} gain={trade.theirs} seasons={[s0, s1, s2]} tank={!!his && (his.tank || his.tanking)} />
+            <GainBreakdown title="To you" gain={trade.gain} seasons={[s0, s1, s2]} tank={!!mine?.tank} race={raceMine} />
+            <GainBreakdown title={`To ${oppName}`} gain={trade.theirs} seasons={[s0, s1, s2]} tank={!!his && (his.tank || his.tanking)} race={tankRaceText(read.b.race, false)} />
           </div>
         </div>
       </details>

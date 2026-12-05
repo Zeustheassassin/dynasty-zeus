@@ -33,6 +33,16 @@
 // ../money/dues.ts), the rule the Management screen reads who owes by. Until
 // then any pick given counted here, own or acquired, any round.
 //
+// That is the user's rule in the leagues they run. The user, 2026-12-04: "in
+// leagues i dont commish you need to pay for the year even if you trade a 4th
+// round pick for the ones ticked pay for picks im just not as strict in
+// mine". So `rounds` follows the row's `commissioner` switch (pickDuesRounds):
+// a 1st or 2nd where the user runs the league, the giver's own pick of any
+// round where they don't. A league with no row reads as one they don't run.
+// Still only the giver's own picks: one got from another team and traded on
+// leaves his own for that season where it was (this file's reading; the user
+// spoke of rounds, not of whose pick).
+//
 // The other owner's side ("it also will deter other owners sometimes") was
 // counted at half in stage 28a and is not counted since stage 27b: on the
 // user's own offers an owner asked for a pick two or more seasons out said
@@ -42,6 +52,7 @@
 // ============================================================
 
 import type { LeagueMgmtRow } from "../../types";
+import { pickDuesRounds, PICK_DUES_ROUNDS } from "../money/dues";
 import { GENERATOR_MODEL, type GeneratorModel, type LeagueDues } from "./tradeBoard";
 
 /** "$25", "25.00", "25 / yr" → 25. Null when the cell holds no number. */
@@ -53,7 +64,7 @@ export function duesAmount(raw: string | null | undefined): number | null {
 }
 
 /** What the league's dues come to for the generator. Null: the league has no rule on dues for traded picks. */
-export function leagueDues(row: LeagueMgmtRow | null | undefined, model: GeneratorModel = GENERATOR_MODEL): (LeagueDues & { amount: number; known: boolean }) | null {
+export function leagueDues(row: LeagueMgmtRow | null | undefined, model: GeneratorModel = GENERATOR_MODEL): (LeagueDues & { amount: number; known: boolean; rounds: number }) | null {
   if (row && row.picks_traded === false) return null;
   const read = duesAmount(row?.amount);
   const amount = read ?? model.dues.amount;
@@ -61,10 +72,16 @@ export function leagueDues(row: LeagueMgmtRow | null | undefined, model: Generat
   return {
     perSeason: Math.round(model.dues.perDollar * amount),
     paid: (season) => row?.[`paid_${season}`] === true,
+    rounds: pickDuesRounds(row?.commissioner),
     amount,
     known: read != null,
   };
 }
+
+/** The picks a league's rule reads, in words: "your own 1st or 2nd" where the user runs the league, "any of your own
+ *  picks" where they don't. */
+export const duesPicksText = (dues: Pick<LeagueDues, "rounds"> | null | undefined): string =>
+  ((dues?.rounds ?? PICK_DUES_ROUNDS) > PICK_DUES_ROUNDS ? "any of your own picks" : "your own 1st or 2nd");
 
 /** "2028" / "2028 and 2029" / "2028, 2029 and 2030". */
 export function seasonList(seasons: readonly number[]): string {

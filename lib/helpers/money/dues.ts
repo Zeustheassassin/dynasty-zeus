@@ -19,7 +19,13 @@
 //                             their 2029 2nd Round Pick, they owe dues on
 //                             2029"; (G-3) "when someone trades a first or 2nd
 //                             in my league in years they haven't paid for I
-//                             make them pay for it".
+//                             make them pay for it". That is the user's own
+//                             rule, in the leagues they run. In a league they
+//                             don't run a pick of ANY round counts (the user,
+//                             2026-12-04: "in leagues i dont commish you need
+//                             to pay for the year even if you trade a 4th
+//                             round pick … im just not as strict in mine"):
+//                             pickDuesRounds.
 //
 // A season is owed until it is marked paid. Only the four seasons the
 // Management screen tracks count (getPaymentYears): Sleeper trades picks three
@@ -36,8 +42,19 @@ import type { SleeperRoster, SleeperTradedPick } from "../../types";
 /** The owner id the account's own dues are stored under, in every league. */
 export const SELF_OWNER = "me";
 
-/** Trading an own pick in rounds 1 to this makes its season's dues owed (the user: "a first or 2nd"). */
+/** Trading an own pick in rounds 1 to this makes its season's dues owed in a league the user runs (the user: "a
+ *  first or 2nd"). */
 export const PICK_DUES_ROUNDS = 2;
+/** The same in a league the user doesn't run: every round (no rookie draft is this long). */
+export const PICK_DUES_ANY_ROUND = 99;
+
+/**
+ * The rounds whose trade makes that season's dues owed, by who runs the league (the Management screen's "You run
+ * this league" switch): rounds 1 to PICK_DUES_ROUNDS where the user does, every round where they don't. A league
+ * never saved reads as one the user doesn't run, the switch's own default.
+ */
+export const pickDuesRounds = (commissioner: boolean | null | undefined): number =>
+  (commissioner === true ? PICK_DUES_ROUNDS : PICK_DUES_ANY_ROUND);
 
 // ── Who has paid ─────────────────────────────────────────────
 
@@ -94,8 +111,10 @@ export function ownerKey(ownerId: string, mySleeperId: string | null | undefined
 export interface DuesRules {
   /** The league collects the season after the one in play too. */
   yearInAdvance: boolean;
-  /** Trading an own 1st or 2nd means paying that pick's season. */
+  /** Trading an own pick means paying that pick's season. */
   pickRule: boolean;
+  /** Which of an owner's own picks that rule reads: rounds 1 to this (pickDuesRounds). Absent: PICK_DUES_ROUNDS. */
+  pickRounds?: number;
 }
 
 export type DueReason =
@@ -111,7 +130,7 @@ export interface DueSeason {
 const ORDINAL = ["", "1st", "2nd", "3rd", "4th", "5th", "6th", "7th"];
 export const roundName = (round: number) => ORDINAL[round] ?? `round ${round}`;
 
-/** Each roster's own early-round picks that sit on another roster, for seasons after the league's. */
+/** Each roster's own picks in rounds 1 to `rounds` that sit on another roster, for seasons after the league's. */
 export function tradedOwnPicks(
   tradedPicks: readonly SleeperTradedPick[] | null | undefined,
   leagueSeason: number,
@@ -198,7 +217,7 @@ export function leagueOwnerDues(input: {
   window: readonly number[];
   myUserId: string | null | undefined;
 }): OwnerDues[] {
-  const traded = tradedOwnPicks(input.tradedPicks, input.leagueSeason);
+  const traded = tradedOwnPicks(input.tradedPicks, input.leagueSeason, input.rules.pickRounds ?? PICK_DUES_ROUNDS);
   const out: OwnerDues[] = [];
   for (const roster of [...input.rosters].sort((a, b) => Number(a.roster_id) - Number(b.roster_id))) {
     if (!roster.owner_id) continue;
