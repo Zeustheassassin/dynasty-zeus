@@ -238,7 +238,7 @@ export default function BoardCard({
   // What the numbers alone would hide: the engine's notes on the user's side, and on the players coming back.
   const notes: string[] = [
     ...(duesYears.length > 0 ? [`Giving ${duesPicksText(dues)} that far out means paying your ${seasonList(duesYears)} dues now: counted as −${num(trade.gain.dues)}`] : []),
-    ...(trade.gain.window > 1 && mine ? [`A pick here drafts after ${mine.targetYear}, the season your team is built for: counted at ${Math.round(GENERATOR_MODEL.window.share * 100)}% (−${num(trade.gain.window)})`] : []),
+    ...(trade.gain.window > 1 && mine ? [`A pick coming back is one your window has no use for (your team is built for ${mine.targetYear}): counted at ${Math.round(GENERATOR_MODEL.window.share * 100)}% (−${num(trade.gain.window)})`] : []),
     // The race for the first pick, when the trade moves this season's points for a team better off without them (the
     // engine's own flag says it when the trade adds more than the team has room for).
     ...(mine?.tank && raceMine && Math.abs(read.a.now) >= 0.5 && !read.a.flags.some((f) => f.code === "tankPoints") ? [raceMine] : []),

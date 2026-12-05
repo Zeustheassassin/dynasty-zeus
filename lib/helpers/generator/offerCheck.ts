@@ -28,7 +28,7 @@ import { ACCEPT_MODEL } from "../acceptance/acceptanceModel";
 import { pickKeyOf, type EngineAsset, type TradeInput, type TradeSideInput } from "../valueEngine/engine";
 import type { DirectionPick } from "../direction/pickSlots";
 import {
-  bestPiece, buildTradeBoard, lateVetWhy, offerContext, pieceKey, readOffer, tradeFingerprint, tradeLook, GENERATOR_MODEL, PRICED_STEP, LATE_AGE,
+  bestPiece, buildTradeBoard, lateVetWhy, offerContext, pastWindow, pieceKey, readOffer, tradeFingerprint, tradeLook, winsSoon, GENERATOR_MODEL, PRICED_STEP, LATE_AGE,
   type BoardInput, type BoardTrade, type GeneratorModel, type LateVetWhy, type OfferRead, type RejectReason, type TradeBoard,
 } from "./tradeBoard";
 import { isCornerstone } from "./tradeGain";
@@ -80,7 +80,7 @@ export const CUT_TEXT: Readonly<Record<RejectReason, string>> = {
   priced: "weren't a better offer after he said no over the price",
   tweak: "were an offer he turned down with only your picks changed",
   laterPick: "gave one of your picks for a pick from a later draft, in a league where your picks fill the taxi squad",
-  farPick: "brought back, as the main piece, a pick that drafts after the season your team is built for",
+  farPick: "brought back, as the main piece, a pick your team's window has no use for",
 };
 
 /** A board's most common cuts, most first ("unread" left out: it isn't a reason). */
@@ -104,7 +104,7 @@ const SEND_HEADLINE: Partial<Record<RejectReason, string>> = {
   priced: "Not better than the offer he turned down",
   tweak: "Nearly the offer he turned down",
   laterPick: "A pick you need for a later one",
-  farPick: "A pick that lands after your window",
+  farPick: "A pick your window has no use for",
   small: "Too small to matter",
   chance: "Long shot",
 };
@@ -133,13 +133,16 @@ function lateLines(o: OfferRead, engine: BoardBaseInput["engine"]): string[] {
 }
 
 /** The picks past the user's window in what they get, as a sentence for the gain's line ("" with none). */
-function windowNote(o: OfferRead, model: GeneratorModel): string {
+function windowNote(o: OfferRead, model: GeneratorModel, engine: BoardBaseInput["engine"]): string {
   if (!(o.gain.window > 1)) return "";
   const dir = o.read.a.direction;
   if (!dir) return "";
-  const late = o.read.a.gets.flatMap((a) => (a.kind === "pick" && a.season > dir.targetYear ? [a.season] : []));
+  const late = o.read.a.gets.flatMap((a) => (a.kind === "pick" && pastWindow(engine, a, dir) ? [a.season] : []));
   const seasons = [...new Set(late)].sort((x, y) => x - y);
-  return ` That counts the ${seasons.join(" and ")} pick${late.length === 1 ? "" : "s"} you get at ${Math.round(model.window.share * 100)}%: ${late.length === 1 ? "it drafts" : "they draft"} after ${dir.targetYear}, the season your team is built for (−${num(o.gain.window)}).`;
+  const why = winsSoon(dir)
+    ? `a pick scores no points for a team built to win in ${dir.targetYear}`
+    : `${late.length === 1 ? "it drafts" : "they draft"} after ${dir.targetYear}, the season your team is built for`;
+  return ` That counts the ${seasons.join(" and ")} pick${late.length === 1 ? "" : "s"} you get at ${Math.round(model.window.share * 100)}%: ${why} (−${num(o.gain.window)}).`;
 }
 
 /** The cornerstones the user would give, by name (the gain already counts them: tradeGain.ts isCornerstone). */
@@ -161,12 +164,15 @@ export function whyText(code: RejectReason, o: OfferRead, base: BoardBaseInput):
       const note = kept.length > 0
         ? ` That counts ${kept.join(" and ")} as a young cornerstone (a first-round pick in his first two seasons): read at least as a pick is${!bars.pushing && model.cornerstonePremium > 0 ? `, and a quarterback goes only for ${Math.round(model.cornerstonePremium * 100)}% over that` : ""} (${signed(o.gain.cornerstone)}).`
         : "";
-      return `Worth ${signed(o.gain.total)} to your team by its direction; an offer needs ${num(bars.gain)}.${note}${windowNote(o, model)}`;
+      return `Worth ${signed(o.gain.total)} to your team by its direction; an offer needs ${num(bars.gain)}.${note}${windowNote(o, model, base.engine)}`;
     }
     case "farPick": {
       const main = bestPiece(o.read.a.gets);
-      const target = o.read.a.direction?.targetYear;
-      return `The main piece you get is a ${main?.kind === "pick" ? main.season : "later"} pick, and your team is built for ${target ?? "an earlier season"}: a pick that drafts after that isn't taken as the main return, and counts for ${Math.round(model.window.share * 100)}% of what it would to a team with no window in sight.`;
+      const dir = o.read.a.direction;
+      const target = dir?.targetYear;
+      const share = Math.round(model.window.share * 100);
+      if (winsSoon(dir)) return `The main piece you get is a ${main?.kind === "pick" ? main.season : ""} pick, and your team is built to win in ${target}: a pick scores no points in time for that, so it isn't taken as the main return, and counts for ${share}% of what it would to a team with no window in sight.`;
+      return `The main piece you get is a ${main?.kind === "pick" ? main.season : "later"} pick, and your team is built for ${target ?? "an earlier season"}: a pick that drafts after that isn't taken as the main return, and counts for ${share}% of what it would to a team with no window in sight.`;
     }
     case "small":
       return `The bigger side is worth ${num(bars.big)} on the market: under ${num(model.minPackage)} it is a waiver-wire swap.`;

@@ -40,8 +40,10 @@
 //   dues     the league dues a team would have to pay ahead to give a pick
 //            more than a year out (stage 28a, ./leagueDues.ts): a cost.
 //   window   the user's side only (2026-12-04, tradeBoard.ts pastWindow): a
-//            pick the user gets that drafts after the season their team is
-//            built for is marked down to a share of what it reads as. A
+//            pick the user gets that their window has no use for (any pick
+//            for a team trying to win, since that evening; one that drafts after
+//            the season a later window opens in for any other) is marked
+//            down to a share of what it reads as. A
 //            cost. `later` counts a pick's price past the three seasons at
 //            the rate the team counts its third season, whatever year the
 //            pick drafts in, so a team built for next season read a 2029

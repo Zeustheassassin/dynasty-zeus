@@ -157,11 +157,12 @@ export interface GeneratorModel {
    *  cornerstone, not for sale for picks). 0 = none (other owners' trades). A stance the user set on him takes its
    *  place. */
   cornerstonePremium: number;
-  /** Picks past the user's window (pastWindow; the user, 2026-12-04: "i want it harsh as to not see pick swaps or
-   *  production swaps on picks past the projected window"). On the user's side a pick they get that drafts after the
-   *  season their team is built for counts at `share` of what it reads as (GainRead.window), and no offer brings one
-   *  back as its best piece (the "farPick" cut). `rule` off: neither (other owners' trades). `share` is a call from
-   *  his "essentially minimal value", not a fit. Picks the user gives are read as before. */
+  /** Picks the user's window has no use for (pastWindow; the user, 2026-12-04: "i want it harsh as to not see pick
+   *  swaps or production swaps on picks past the projected window"). On the user's side such a pick they get (any
+   *  pick for a team trying to win; one that drafts after the season a later window opens in for any other) counts
+   *  at `share` of what it reads as (GainRead.window), and no offer brings one back as its best piece (the "farPick"
+   *  cut). `rule` off: neither (other owners' trades). `share` is a call from his "essentially minimal value", not a
+   *  fit. Picks the user gives are read as before. */
   window: { rule: boolean; share: number };
   /** League dues paid ahead: what a season of dues counts for in value (`perDollar` × the league's dues, `amount`
    *  when the league's aren't known), from how many seasons out a traded pick makes an owner pay (`fromYearsOut`: 2 =
@@ -393,15 +394,34 @@ export const rookieOnlyTaxi = (league: { settings?: { taxi_slots?: number | null
   Number(league?.settings?.taxi_slots ?? 0) > 0 && league?.settings?.taxi_allow_vets !== 1;
 
 /**
- * A pick that drafts after the season the team is built for (the user's rule of 2026-12-04, in his words on
- * GeneratorModel.window and tradeGain.ts "window"). It follows the window, not the lane: a team whose window opens
- * in 2027 reads 2028 and 2029 picks as past it, one whose window opens in 2028 only 2029's. Never for a team
- * whose window is open now (built for the season in play: its picks land inside the window, and he named no rule
- * for it), nor for one whose window isn't in sight (`targetOpen`, "2028 or later": "some of these rebuilds are 2-3
- * years off so those should still show a 2029 pick from a hold the value standpoint").
+ * A team trying to win: pushing for this season, or built for the next one (the Build lane). To it no pick scores
+ * points in time, whatever year it drafts in. From the user's first "Makes no sense" answers (2026-12-04, late): 10 of 20
+ * were "I'm pushing: picks don't score points" or "Wrong timeline" on an offer that sent a starter for picks, in a
+ * league pushing for 2026 (two young backs for a 2028 and a 2029 first) and in one built for 2027 (Trevor Lawrence
+ * and a back for two 2027 firsts). The rule written earlier that day had left both alone: a team whose window is open now, and a
+ * pick that drafts in the season a team is built for. He had said why the day before: "a pick also usually doesnt
+ * hit for a contender for a few years its rare that a player pops off as a rookie". Not the Retool lane: no answer
+ * came from one, and its own rule is to get younger.
+ */
+export const winsSoon = (direction: SideRead["direction"]): boolean => !!direction && (direction.lane === "push" || direction.lane === "build");
+
+/** The window rule has something to say about this team's picks (pastWindow). */
+export function windowApplies(engine: ValueEngine, direction: SideRead["direction"]): boolean {
+  return !!direction && (winsSoon(direction) || (!direction.targetOpen && direction.targetYear > engine.season));
+}
+
+/**
+ * A pick the team's window has no use for. A team trying to win (winsSoon): any pick. Any other team whose window
+ * opens later and is in sight: a pick that drafts after the season it is built for (the user's first rule of 2026-12-04,
+ * in his words on GeneratorModel.window and tradeGain.ts "window"), so a rebuild built for 2028 reads only 2029's
+ * as past it ("if it looks like my window will open in 2028 then 2029 picks so hold a discount"). Never for a team
+ * whose window isn't in sight (`targetOpen`, "2028 or later": "some of these rebuilds are 2-3 years off so those
+ * should still show a 2029 pick from a hold the value standpoint"), nor for a Retool team.
  */
 export function pastWindow(engine: ValueEngine, asset: EngineAsset, direction: SideRead["direction"]): boolean {
-  return asset.kind === "pick" && !!direction && !direction.targetOpen && direction.targetYear > engine.season && asset.season > direction.targetYear;
+  if (asset.kind !== "pick" || !direction) return false;
+  if (winsSoon(direction)) return true;
+  return !direction.targetOpen && direction.targetYear > engine.season && asset.season > direction.targetYear;
 }
 
 /** The most valuable piece of a side on the market (null for an empty side). */
@@ -644,7 +664,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
   const pushing = me?.direction?.lane === "push";
   // Picks past the user's window: marked down on the user's side, and never the best piece coming back.
   const myDirection = me?.direction ?? null;
-  const windowRule = model.window.rule && !!myDirection && !myDirection.targetOpen && myDirection.targetYear > engine.season;
+  const windowRule = model.window.rule && windowApplies(engine, myDirection);
   // Letting a cornerstone quarterback go: what it costs a team that isn't pushing, by side (0 with none in it).
   const premiums = new Map<Side, number>();
   const premiumOf = (side: Side): number => {
@@ -1023,7 +1043,7 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   // Picks past the user's window, as the board reads them: each one's read to the user's team moved by itself, and
   // the market's half of it, less the share that still counts.
   const myDirection = me?.direction ?? null;
-  const windowRule = model.window.rule && !!myDirection && !myDirection.targetOpen && myDirection.targetYear > engine.season;
+  const windowRule = model.window.rule && windowApplies(engine, myDirection);
   let windowCost = 0;
   if (windowRule) {
     for (const a of read.a.gets) {

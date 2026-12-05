@@ -6,7 +6,7 @@ import { acceptChance, acceptFeatures, acceptSide, chanceOf, featuresFromSides, 
 import { appLeagueDirections, type AppDirectionInput } from "@/lib/helpers/direction/appDirections";
 import { applyLaneOverride, type TeamDirection } from "@/lib/helpers/direction/teamDirection";
 import {
-  bestPiece, buildTradeBoard, givesForLaterPick, isLateVet, pastWindow, pieceKey, readOffer, rookieOnlyTaxi, startTradeBoard, tradeFingerprint, tradeFit, tradeLook, GENERATOR_MODEL,
+  bestPiece, buildTradeBoard, givesForLaterPick, isLateVet, pastWindow, pieceKey, readOffer, rookieOnlyTaxi, startTradeBoard, tradeFingerprint, tradeFit, tradeLook, windowApplies, winsSoon, GENERATOR_MODEL,
   type BoardInput, type GeneratorModel,
 } from "@/lib/helpers/generator/tradeBoard";
 import {
@@ -396,10 +396,11 @@ describe("any offer read the generator's way", () => {
 // Picks past the user's window (2026-12-04): a team built for a later season counts a pick that drafts after that
 // season at a share of what it reads as, and never takes one as the best piece coming back.
 describe("picks that draft after the season the user's team is built for", () => {
-  // Team 3 with the user's own call on it, Build: built for 2027, so the league's 2028 picks are past its window.
+  // Team 3 as a rebuild whose window opens in 2027: the league's 2028 picks are past its window, its 2027 picks not.
+  // (A team trying to win has no use for any pick: the next block.)
   const { L, inp, directions } = build();
   const teams = new Map(directions.teams);
-  teams.set(3, applyLaneOverride(directions.teams.get(3)!, "build", null));
+  teams.set(3, { ...applyLaneOverride(directions.teams.get(3)!, "build", null), lane: "sell" });
   const engine = appValueEngine({ ...inp, directions: { ...directions, teams } })!;
   const mine = engine.team(3)!.direction!;
   const pick = (season: number, rosterId: number, round = 1) => L.picks.find((p) => p.season === season && p.roster_id === rosterId && p.round === round)!;
@@ -408,7 +409,12 @@ describe("picks that draft after the season the user's team is built for", () =>
   const forPick = (season: number, round = 1) => ({ a: { rosterId: 3, players: ["WR3g"], picks: [] }, b: { rosterId: 4, players: [], picks: [pick(season, 4, round)] } });
 
   it("follows the window: after the target season, and only for a window that opens later and is in sight", () => {
-    expect(mine).toMatchObject({ lane: "build", targetYear: 2027, targetOpen: false });
+    expect(mine).toMatchObject({ lane: "sell", targetYear: 2027, targetOpen: false });
+    expect(winsSoon(mine)).toBe(false);
+    expect(windowApplies(engine, mine)).toBe(true);
+    expect(windowApplies(engine, { ...mine, targetOpen: true })).toBe(false);
+    expect(windowApplies(engine, { ...mine, lane: "retool", targetYear: engine.season })).toBe(false);
+    expect(windowApplies(engine, null)).toBe(false);
     const late = engine.pick(pick(2028, 4)), inWindow = engine.pick(pick(2027, 4));
     expect(pastWindow(engine, late, mine)).toBe(true);
     expect(pastWindow(engine, inWindow, mine)).toBe(false);
@@ -489,6 +495,59 @@ describe("picks that draft after the season the user's team is built for", () =>
     const farBoard = buildTradeBoard(boardInput(far, L, 3, { model: wide(LOOSE) }));
     expect(farBoard.stats.rejected.farPick ?? 0).toBe(0);
     for (const t of farBoard.trades) expect(t.gain.window).toBe(0);
+  });
+});
+
+// A team trying to win (2026-12-04, late, from the user's first "Makes no sense" answers): pushing for this season or built
+// for the next one, it has no use for any pick coming back, whatever year it drafts in.
+describe("picks coming back to a team trying to win", () => {
+  const { L, inp, directions } = build();
+  const pick = (season: number, rosterId: number, round = 1) => L.picks.find((p) => p.season === season && p.roster_id === rosterId && p.round === round)!;
+  const engineFor = (lane: "push" | "build" | "retool") => {
+    const teams = new Map(directions.teams);
+    teams.set(3, applyLaneOverride(directions.teams.get(3)!, lane, null));
+    return appValueEngine({ ...inp, directions: { ...directions, teams } })!;
+  };
+  const forPick = (season: number) => ({ a: { rosterId: 3, players: ["WR3g"], picks: [] }, b: { rosterId: 4, players: [], picks: [pick(season, 4)] } });
+  const owner = () => ({ deals: 0, capableQbs: 2 });
+  const wide: GeneratorModel = { ...LOOSE, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 }, limit: 400, pool: 0 };
+
+  it("reads every pick as one its window has no use for, and never takes one as the main return", () => {
+    for (const lane of ["push", "build"] as const) {
+      const engine = engineFor(lane);
+      const mine = engine.team(3)!.direction!;
+      expect(mine.lane).toBe(lane);
+      expect(winsSoon(mine)).toBe(true);
+      expect(windowApplies(engine, mine)).toBe(true);
+      for (const season of [2027, 2028]) expect(pastWindow(engine, engine.pick(pick(season, 4)), mine)).toBe(true);
+      expect(pastWindow(engine, engine.player("QB4a")!, mine)).toBe(false);
+      // The pick of the very next draft too: it scores nothing in the season the team is built for.
+      const read = readOffer({ engine, owner, model: LOOSE }, forPick(2027))!;
+      expect(read.trips).toContain("farPick");
+      expect(read.gain.window).toBeGreaterThan(0);
+      const board = buildTradeBoard(boardInput(engine, L, 3, { model: wide }));
+      expect(board.trades.length).toBeGreaterThan(0);
+      expect(board.trades.some((t) => bestPiece(t.get)!.kind === "pick")).toBe(false);
+      expect(board.stats.rejected.farPick ?? 0).toBeGreaterThan(0);
+      // A pick beside a better player still rides along, marked down; the picks the team gives are read as before.
+      for (const t of board.trades) expect(t.gain.window > 0).toBe(t.get.some((a) => a.kind === "pick"));
+    }
+  });
+
+  it("leaves a Retool team's picks alone, and says why in the verdict", () => {
+    const retool = engineFor("retool");
+    const dir = retool.team(3)!.direction!;
+    expect(winsSoon(dir)).toBe(false);
+    expect(readOffer({ engine: retool, owner, model: LOOSE }, forPick(2027))!.gain.window).toBe(0);
+    const engine = engineFor("build");
+    const base = boardInput(engine, L, 3);
+    const check = checkOffer(base, forPick(2027), "me")!;
+    expect(check.kind).toBe("dont");
+    const far = check.why.find((w) => w.code === "farPick")!.text;
+    expect(far).toContain("a 2027 pick");
+    expect(far).toContain("built to win in 2027");
+    expect(far).toContain("scores no points");
+    expect(whyText("gain", check.offer, base)).toContain("a pick scores no points for a team built to win in 2027");
   });
 });
 
