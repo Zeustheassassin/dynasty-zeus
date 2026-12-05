@@ -26,6 +26,7 @@ import type { AnnotatedTrade } from "../hooks/useUserTrades";
 import type { PlayerStances, Stance } from "../lib/helpers/generator/stances";
 import { activeOwnerHold, type OwnerHold, type OwnerHolds } from "../lib/helpers/generator/holds";
 import { OwnerHoldPicker } from "./shared/OwnerHoldPicker";
+import { sendPace, type OwnerOf } from "../lib/helpers/generator/sendPace";
 import type { OfferFrom } from "../lib/helpers/generator/offerCheck";
 import type { TradeHubSection } from "../app/hooks/useHubRouting";
 import { usePlayers } from "../lib/PlayersContext";
@@ -281,6 +282,14 @@ function TradeHub({
     setFinderTargetOppRosterId(finderOwnerRequest.rosterId);
   }
   const [allSearch, setAllSearch] = useState<PlayerSearch | null>(null);
+  // How many offers the user has sent each owner lately, every league the two share (sendPace.ts): at a limit the
+  // Finder shows one offer to him at a time, and every card to him says how many went out.
+  const ownerOf = useCallback<OwnerOf>((lid, rosterId) => {
+    const list = lid === leagueId ? rosters : leagueOverviewData?.[lid]?.rosters;
+    return list?.find((r) => Number(r.roster_id) === Number(rosterId))?.owner_id ?? null;
+  }, [leagueId, rosters, leagueOverviewData]);
+  // Read on the screen's clock: an offer sent since it opened counts as sent today.
+  const paceOf = useMemo(() => sendPace(log, ownerOf, now), [log, ownerOf, now]);
   const allLeagues = useAllLeagueBoards({
     enabled: tradeHubSection === "FIND" && finderScope === "ALL",
     leagues,
@@ -292,6 +301,7 @@ function TradeHub({
     discards: discardedTrades,
     stances: playerStances,
     ownerHolds,
+    paceOf,
     ignoredOwnerIds,
     mgmt: leagueMgmtData,
     nflState,
@@ -413,6 +423,8 @@ function TradeHub({
                     onNoSense={noSenseFromAll}
                     onOpen={(o) => openLeague(o.leagueId, o)}
                     onOpenLeague={(id) => openLeague(id)}
+                    paceOf={paceOf}
+                    ownerOf={ownerOf}
                   />
                 ) : (
                   <TradeFinder
@@ -433,6 +445,7 @@ function TradeHub({
                     onSetPlayerStance={onSetPlayerStance}
                     ownerHolds={ownerHolds}
                     onSetOwnerHold={setHold}
+                    paceOf={paceOf}
                     ownerFacts={acceptance.owner}
                     onRefreshDirection={onRefreshDirection}
                     leagueUpdating={leagueUpdating}

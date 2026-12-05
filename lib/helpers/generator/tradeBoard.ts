@@ -322,6 +322,10 @@ export interface BoardInput {
   skip?: ReadonlySet<string>;
   /** Only these owners. */
   partners?: readonly number[];
+  /** At most this many offers to an owner on the board, when under the model's cap (./sendPace.ts: an owner the user
+   *  has sent offers to at a limit gets one). Absent or undefined for an owner: the model's cap. Like every cap, it
+   *  doesn't count when the user chose that one owner. */
+  partnerCap?: (rosterId: number) => number | undefined;
   /** Every offer gives / asks for these pieces (the Calculator's target mode). */
   mustGive?: readonly string[];
   mustGet?: readonly string[];
@@ -1278,7 +1282,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
       // The same offer to the eye (a pick swapped for its twin) is dropped, not kept behind the board.
       if (looks.has(look)) continue;
       const fits = shown.length < limit
-        && (perPartner.get(s.partnerRosterId) ?? 0) < partnerCap
+        && (perPartner.get(s.partnerRosterId) ?? 0) < (oneOwner ? partnerCap : Math.min(partnerCap, input.partnerCap?.(s.partnerRosterId) ?? Infinity))
         && (askSets.get(askSet) ?? 0) < sameAskCap
         && s.ask.keys.every((key) => mustGet.has(key) || (asked.get(`${s.partnerRosterId}|${key}`) ?? 0) < askedCap)
         && s.give.keys.every((key) => mustGive.has(key) || (given.get(key) ?? 0) < model.caps.given);

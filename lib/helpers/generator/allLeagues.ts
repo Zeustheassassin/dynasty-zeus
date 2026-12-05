@@ -34,6 +34,7 @@ import { leagueDues } from "./leagueDues";
 import { offerMemory, type OfferMemory } from "./offerMemory";
 import { keptPlayers, lowPlayers, stanceShift, type PlayerStances } from "./stances";
 import { leagueLastWeek, type OwnerHolds } from "./holds";
+import { AT_LIMIT_OFFERS, type SendPace } from "./sendPace";
 import { tradeWindow } from "./tradeWindow";
 import { rookieOnlyTaxi, type BoardInput, type BoardTrade, type TradePurpose } from "./tradeBoard";
 import { pickIsUsed, pickShare, type LeagueDraftNight } from "../draftNight/draftNight";
@@ -68,6 +69,8 @@ export interface AllLeagueContext {
   discards: LeagueExpiringBlocks;
   /** Each owner's hold on one of his players, league by league (./holds.ts). Absent: none. */
   ownerHolds?: OwnerHolds;
+  /** How many offers the user has sent an owner lately (./sendPace.ts): at a limit, one offer to him. Absent: none read. */
+  paceOf?: (leagueId: string, rosterId: number) => SendPace;
   ignoredOwnerIds: readonly string[];
   /** The Management Hub's rows by league (undefined: not read, no dues counted). */
   mgmt?: Readonly<Record<string, LeagueMgmtRow>> | null;
@@ -178,6 +181,7 @@ export function leagueBoardSetup(src: LeagueSource, ctx: AllLeagueContext): Leag
     skip: memory.skip, avoid: memory.avoid, avoidGive: memory.avoidGive, priced: memory.priced, tweak: memory.tweak,
     taxiRookies: rookieOnlyTaxi(league),
     partners,
+    partnerCap: ctx.paceOf ? (rosterId) => (ctx.paceOf!(leagueId, rosterId).limit ? AT_LIMIT_OFFERS : undefined) : undefined,
   };
   return {
     kind: "ready", input, engine, memory, ownerName,

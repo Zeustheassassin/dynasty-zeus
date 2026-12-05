@@ -256,6 +256,22 @@ describe("the board", () => {
     expect(Math.max(...given.values())).toBeLessThanOrEqual(LOOSE.caps.given);
     expect(new Set(board.trades.map((t) => tradeLook(t.partnerRosterId, t.give, t.get))).size).toBe(board.trades.length);
   });
+  it("shows an owner the user has sent offers to at a limit one offer, not three, unless he is the one owner chosen", () => {
+    const wideOpen = boardInput(engine, L, 3, { model: { ...LOOSE, limit: 999 } });
+    const open = buildTradeBoard(wideOpen);
+    const counts = new Map<number, number>();
+    for (const t of open.trades) counts.set(t.partnerRosterId, (counts.get(t.partnerRosterId) ?? 0) + 1);
+    const busy = [...counts].find(([, n]) => n > 1)?.[0];
+    expect(busy).toBeDefined();
+    const capped = buildTradeBoard({ ...wideOpen, partnerCap: (id) => (id === busy ? 1 : undefined) });
+    expect(capped.trades.filter((t) => t.partnerRosterId === busy).length).toBe(1);
+    // Never off the board, and the best of his offers is the one kept.
+    expect(capped.trades.find((t) => t.partnerRosterId === busy)?.key).toBe(open.trades.find((t) => t.partnerRosterId === busy)?.key);
+    // The others keep theirs (a freed cap on a piece he gave can let one more of theirs in).
+    for (const [id, n] of counts) if (id !== busy) expect(capped.trades.filter((t) => t.partnerRosterId === id).length).toBeGreaterThanOrEqual(n);
+    const chosen = buildTradeBoard({ ...wideOpen, partners: [busy!], partnerCap: () => 1 });
+    expect(chosen.trades.length).toBeGreaterThan(1);
+  });
   it("doesn't hold its caps against what the user asked for: one owner, a piece to get, a piece to give", () => {
     const wideOpen = boardInput(engine, L, 3, { model: { ...LOOSE, limit: 999 } });
     // One owner chosen: more offers to him than the cap on offers to one owner.

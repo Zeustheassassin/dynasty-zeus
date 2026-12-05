@@ -18,6 +18,8 @@ import type { EngineAsset, PickAsset, SideRead, ValueEngine } from "../../lib/he
 import type { LeagueSimulation } from "../../lib/types";
 import { DirectionBadge } from "../shared/DirectionCard";
 import { StancePicker } from "../shared/StancePicker";
+import { PaceNote } from "./PaceNote";
+import type { SendPace } from "../../lib/helpers/generator/sendPace";
 import { OwnerHoldPicker } from "../shared/OwnerHoldPicker";
 import type { OwnerHold, OwnerHoldEntry } from "../../lib/helpers/generator/holds";
 import { ContractChips, TradeContractNote } from "../contracts/ContractSituation";
@@ -55,6 +57,8 @@ export interface BoardCardProps {
   standing?: string;
   /** What he has said he wants or put up (the R8 notes), in a line. */
   wants?: string | null;
+  /** How many offers the user has sent him lately, every league they share (lib/helpers/generator/sendPace.ts). */
+  pace?: SendPace | null;
   myRosterId: number;
   /** A pick as the league names it ("2027 1.04", "2028 Rd 2 (via Sam)"). */
   pickLabel: (asset: PickAsset, holderRosterId: number) => string;
@@ -224,7 +228,7 @@ function LineupRow({ label, side }: { label: string; side: SideRead }) {
 }
 
 export default function BoardCard({
-  trade, engine, oppName, standing, wants, myRosterId, pickLabel, stances, onSetStance, ownerHoldOf, onSetOwnerHold, onOpenPlayer, onOpenRoster,
+  trade, engine, oppName, standing, wants, pace, myRosterId, pickLabel, stances, onSetStance, ownerHoldOf, onSetOwnerHold, onOpenPlayer, onOpenRoster,
   onOpenInCalculator, onSent, onDiscard, onNoSense, sent, at, teams, previewTradeSimulation, asked, onToggleAsked, dues, picks,
 }: BoardCardProps) {
   const [why, setWhy] = useState(false);
@@ -295,6 +299,7 @@ export default function BoardCard({
           </div>
           {standing && <div className="mt-1 text-[12px] text-ink-2 tabular-nums">{standing}</div>}
           {wants && <div className="mt-0.5 text-[12px] text-ink-3">{wants}</div>}
+          <PaceNote pace={pace} />
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <span className="rounded-full border border-violet-800 bg-violet-950/30 px-2 py-0.5 text-[12px] font-semibold text-violet-300" title="The biggest part of what this trade is worth to your team.">
               {PURPOSE_LABEL[trade.purpose]}

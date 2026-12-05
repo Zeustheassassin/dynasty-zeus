@@ -30,6 +30,7 @@ import { startTradeBoard } from "../lib/helpers/generator/tradeBoard";
 import { offerMemory, type OfferMemory } from "../lib/helpers/generator/offerMemory";
 import { keptPlayers, lowPlayers } from "../lib/helpers/generator/stances";
 import { leagueLastWeek, type OwnerHolds } from "../lib/helpers/generator/holds";
+import type { SendPace } from "../lib/helpers/generator/sendPace";
 import {
   ALL_LEAGUES_FRESH_MS, ALL_LEAGUES_KEEP, boardIsFresh, draftStamp, leagueBoardSetup, offerOf,
   type AllLeagueContext, type AllLeagueOffer, type LeagueBoardSummary, type LeagueSource,
@@ -64,6 +65,8 @@ export interface AllLeagueBoardsArgs {
   stances: PlayerStances;
   /** Each owner's hold on one of his players, league by league (lib/helpers/generator/holds.ts). */
   ownerHolds?: OwnerHolds;
+  /** How many offers the user has sent an owner lately (lib/helpers/generator/sendPace.ts). */
+  paceOf?: (leagueId: string, rosterId: number) => SendPace;
   ignoredOwnerIds: readonly string[];
   mgmt?: LeagueMgmtData;
   nflState?: { week: number; season_type: string; season: string } | null;
@@ -161,11 +164,11 @@ export function useAllLeagueBoards(args: AllLeagueBoardsArgs): AllLeagueBoards {
     sim: (leagueId, rosterIds) => newestSim(rosterIds, oddsFromSaved(args.leagueSimCache[leagueId], args.committedSimsByLeague[leagueId]), shared?.[leagueId]),
     lane: (leagueId) => activeDirectionLane(directionLanes[leagueId]),
     trend30, draftPicks, deals: args.deals,
-    stances: args.stances, attempts: args.attempts, discards: args.discards, ownerHolds: args.ownerHolds, ignoredOwnerIds: args.ignoredOwnerIds,
+    stances: args.stances, attempts: args.attempts, discards: args.discards, ownerHolds: args.ownerHolds, paceOf: args.paceOf, ignoredOwnerIds: args.ignoredOwnerIds,
     mgmt: args.mgmt, nflState: args.nflState, now: 0,
     night: (leagueId) => nights.get(leagueId) ?? null,
   }), [nights, waiting, players, rawFcValues, rawRedraftValues, pickFcValues, outlook, week, season, args.leagueSimCache, args.committedSimsByLeague, shared,
-    directionLanes, trend30, draftPicks, args.deals, args.stances, args.attempts, args.discards, args.ownerHolds, args.ignoredOwnerIds, args.mgmt, args.nflState]);
+    directionLanes, trend30, draftPicks, args.deals, args.stances, args.attempts, args.discards, args.ownerHolds, args.paceOf, args.ignoredOwnerIds, args.mgmt, args.nflState]);
   const ctxRef = useRef<AllLeagueContext | null>(ctx);
   const sourcesRef = useRef(sources);
   // Declared before the runs below, so a run started in the same commit reads this render's inputs.

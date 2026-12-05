@@ -47,6 +47,7 @@ import type { PickAsset } from "../../lib/helpers/valueEngine/engine";
 import {
   activeStance, isHoldStance, keptPlayers, lowPlayers, stanceDaysLeft, STANCE_LABEL, type PlayerStances, type Stance,
 } from "../../lib/helpers/generator/stances";
+import { AT_LIMIT_OFFERS, type SendPace } from "../../lib/helpers/generator/sendPace";
 import { activeOwnerHold, holdDaysLeft, OWNER_HOLD_LABEL, type OwnerHold, type OwnerHolds } from "../../lib/helpers/generator/holds";
 import { GENERATOR_MODEL, LATE_AGE, type BoardInput, type BoardTrade, type RejectReason } from "../../lib/helpers/generator/tradeBoard";
 import { duesPicksText } from "../../lib/helpers/generator/leagueDues";
@@ -85,6 +86,8 @@ interface TradeFinderProps {
   /** Each owner's hold on one of his players, league by league, and the setter for this league (holds.ts). */
   ownerHolds: OwnerHolds;
   onSetOwnerHold: (rosterId: number, playerId: string, hold: OwnerHold | null) => void;
+  /** How many offers the user has sent an owner lately (sendPace.ts): at a limit, one offer to him on the board. */
+  paceOf?: (leagueId: string, rosterId: number) => SendPace;
   /** What the acceptance model knows of an owner (hooks/useAcceptance.ts): the same facts the saved prediction uses. */
   ownerFacts: UseAcceptance["owner"];
   onMarkAttempted: (attempt: Omit<TradeAttempt, "id" | "user_id" | "attempted_at" | "resolved_at">) => Promise<void>;
@@ -127,7 +130,7 @@ interface TradeFinderProps {
 
 function TradeFinder({
   allPicks, user, loadingCalcValues, fcTrendData, nflState, ignoredOwnerIds,
-  attempts, discardedTrades, discardFinderTrade, onNoSense, playerStances, onSetPlayerStance, ownerHolds, onSetOwnerHold, ownerFacts,
+  attempts, discardedTrades, discardFinderTrade, onNoSense, playerStances, onSetPlayerStance, ownerHolds, onSetOwnerHold, paceOf, ownerFacts,
   onMarkAttempted, onRefreshDirection, leagueUpdating,
   finderTargetOppRosterId, setFinderTargetOppRosterId, finderPinnedPlayerId, setFinderPinnedPlayerId,
   finderTargetPlayerId, setFinderTargetPlayerId,
@@ -174,8 +177,10 @@ function TradeFinder({
       mustGive: finderPinnedPlayerId && mine.has(finderPinnedPlayerId) ? [finderPinnedPlayerId] : undefined,
       mustGet: finderTargetPlayerId && !mine.has(finderTargetPlayerId) ? [finderTargetPlayerId] : undefined,
       moves: onlyDraftPicks && draftSeason != null ? (asset) => asset.kind === "pick" && asset.season === draftSeason : undefined,
+      // An owner the user has sent offers to at a limit (3 in 7 days, 5 in 14, 10 in 31) gets one offer, not three.
+      partnerCap: paceOf ? (rosterId) => (paceOf(leagueId, rosterId).limit ? AT_LIMIT_OFFERS : undefined) : undefined,
     };
-  }, [baseInput, tradeWin.open, myRoster, allPartners, finderTargetOppRosterId, finderPinnedPlayerId, finderTargetPlayerId, onlyDraftPicks, draftSeason]);
+  }, [baseInput, tradeWin.open, myRoster, allPartners, finderTargetOppRosterId, finderPinnedPlayerId, finderTargetPlayerId, onlyDraftPicks, draftSeason, paceOf, leagueId]);
 
   const { board, progress, ms } = useTradeBoard(input, leagueId);
 
@@ -482,6 +487,7 @@ function TradeFinder({
               oppName={ownerName(trade.partnerRosterId)}
               standing={partnerLine(partnerFacts(rosters, trade.partnerRosterId, trade.read.b.direction))}
               wants={wantsLine?.(trade.partnerRosterId) ?? null}
+              pace={paceOf?.(leagueId, trade.partnerRosterId) ?? null}
               myRosterId={myRosterId}
               pickLabel={pickLabel}
               stances={playerStances}

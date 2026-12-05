@@ -21,6 +21,8 @@ import { Card } from "../ui/Card";
 import { chancePct } from "./BoardCard";
 import { partnerLine } from "../../lib/helpers/generator/partnerFacts";
 import { FinderSearchInput } from "./FinderSearch";
+import { PaceNote } from "./PaceNote";
+import type { OwnerOf, SendPace } from "../../lib/helpers/generator/sendPace";
 import type { PlayerWithValue } from "./shared";
 
 const signed = (x: number): string => `${x >= 0 ? "+" : "−"}${Math.abs(Math.round(x)).toLocaleString("en-US")}`;
@@ -32,8 +34,8 @@ const ago = (ms: number): string => {
   return h < 36 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
 };
 
-function OfferRow({ offer, sent, onSent, onDiscard, onNoSense, onOpen, showLeague = true }: {
-  offer: AllLeagueOffer; sent: boolean;
+function OfferRow({ offer, sent, onSent, onDiscard, onNoSense, onOpen, showLeague = true, pace }: {
+  offer: AllLeagueOffer; sent: boolean; pace?: SendPace | null;
   onSent: (o: AllLeagueOffer) => void; onDiscard: (o: AllLeagueOffer) => void; onOpen: (o: AllLeagueOffer) => void;
   onNoSense: (o: AllLeagueOffer, answers: NoSenseAnswer[]) => void;
   showLeague?: boolean;
@@ -72,6 +74,7 @@ function OfferRow({ offer, sent, onSent, onDiscard, onNoSense, onOpen, showLeagu
           <div className="mt-1.5 text-[12px] text-ink-3">
             {PURPOSE_LABEL[offer.purpose]} · {offer.shape}{offer.longShot ? " · long shot, big gain" : ""}{offer.fits && offer.fits.length > 0 ? ` · meets their ask: ${offer.fits.join(", ")}` : ""}
           </div>
+          <PaceNote pace={pace} />
         </div>
         <div className="shrink-0 text-right">
           <div className="font-display text-[34px] font-semibold leading-none tabular-nums text-ink">{chancePct(offer.chance)}</div>
@@ -134,9 +137,13 @@ export interface AllLeaguesBoardProps {
   onNoSense: (offer: AllLeagueOffer, answers: NoSenseAnswer[]) => void;
   onOpen: (offer: AllLeagueOffer) => void;
   onOpenLeague: (leagueId: string) => void;
+  /** How many offers the user has sent an owner lately, and who owns a roster (lib/helpers/generator/sendPace.ts): a
+   *  row says it, and an owner at a limit has one row in the list across every league. */
+  paceOf?: (leagueId: string, rosterId: number) => SendPace;
+  ownerOf?: OwnerOf;
 }
 
-function AllLeaguesBoard({ state, search, setSearch, leagueOverviewData, userId, onSent, onDiscard, onNoSense, onOpen, onOpenLeague }: AllLeaguesBoardProps) {
+function AllLeaguesBoard({ state, search, setSearch, leagueOverviewData, userId, onSent, onDiscard, onNoSense, onOpen, onOpenLeague, paceOf, ownerOf }: AllLeaguesBoardProps) {
   const players = usePlayers();
   const { rawFcValues } = useValues();
   const [sentKeys, setSentKeys] = useState<Set<string>>(() => new Set());
@@ -164,7 +171,19 @@ function AllLeaguesBoard({ state, search, setSearch, leagueOverviewData, userId,
     return { buyable: list(theirs), mine: list(own) };
   }, [leagueOverviewData, userId, players, rawFcValues]);
 
-  const merged = useMemo(() => mergeAllLeagues(state.boards, { hidden: (o) => !sentKeys.has(rowKey(o)) && state.hidden(o) }), [state, sentKeys]);
+  const merged = useMemo(() => {
+    const list = mergeAllLeagues(state.boards, { hidden: (o) => !sentKeys.has(rowKey(o)) && state.hidden(o) });
+    if (!paceOf || !ownerOf) return list;
+    // An owner at a limit (sendPace.ts) has one row across every league, the best one.
+    const seen = new Set<string>();
+    return list.filter((o) => {
+      if (sentKeys.has(rowKey(o)) || !paceOf(o.leagueId, o.partnerRosterId).limit) return true;
+      const who = ownerOf(o.leagueId, o.partnerRosterId) ?? `${o.leagueId}:${o.partnerRosterId}`;
+      if (seen.has(who)) return false;
+      seen.add(who);
+      return true;
+    });
+  }, [state, sentKeys, paceOf, ownerOf]);
   const built = state.boards.filter((b) => !b.closed && !b.unread);
   const closed = state.boards.filter((b) => b.closed !== undefined && b.closed !== null);
   const oldest = state.boards.length ? Math.min(...state.boards.map((b) => b.builtAt)) : null;
@@ -175,7 +194,7 @@ function AllLeaguesBoard({ state, search, setSearch, leagueOverviewData, userId,
     await onSent(o);
     setSentKeys((prev) => new Set(prev).add(rowKey(o)));
   };
-  const rowProps = (o: AllLeagueOffer) => ({ offer: o, sent: sentKeys.has(rowKey(o)), onSent: send, onDiscard, onNoSense, onOpen });
+  const rowProps = (o: AllLeagueOffer) => ({ offer: o, sent: sentKeys.has(rowKey(o)), onSent: send, onDiscard, onNoSense, onOpen, pace: paceOf?.(o.leagueId, o.partnerRosterId) ?? null });
 
   return (
     <div className="space-y-4">
