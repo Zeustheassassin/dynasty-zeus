@@ -118,7 +118,10 @@ export function loadGeneratorData() {
     };
     const directions = appLeagueDirections(input);
     if (!directions) return null;
-    const engine = appValueEngine({ ...input, directions, playoffWeekStart: lg.file.league.settings?.playoff_week_start, draftPicks });
+    // FantasyCalc's 30-day trend as the app reads it: the price that day less the price 30 days before.
+    const trend30: Record<string, number> = {};
+    for (const r of rosters) for (const id of r.players) { const before = market.dyn(id, at - 30 * DAY); if (before > 0) trend30[id] = market.dyn(id, at) - before; }
+    const engine = appValueEngine({ ...input, directions, playoffWeekStart: lg.file.league.settings?.playoff_week_start, draftPicks, trend30 });
     if (!engine) return null;
     return { lg, at, directions, engine, picks: picks.map((p) => ({ ...p, slot: p.slot ?? null })), rosters, qbCut: market.positionCut("QB", 32, at) };
   }

@@ -140,6 +140,11 @@ export interface FeedbackPiece {
   tier?: number | null;
   season?: number;
   round?: number;
+  /** A player's market move over the last 30 days as a share of where he was (PlayerAsset.trend; saved since
+   *  2026-12-05). */
+  trend?: number | null;
+  /** A pick's expected place in its round (SlotRead.slot; saved since 2026-12-05). */
+  slot?: number | null;
 }
 
 /** What the generator knew when it showed the offer. The full card's read (`parts`, the directions in full) is there
@@ -186,8 +191,8 @@ const r4 = (x: number): number => Math.round(x * 10_000) / 10_000;
 
 const pieceOfAsset = (a: EngineAsset, label: (a: Extract<EngineAsset, { kind: "pick" }>) => string): FeedbackPiece =>
   a.kind === "player"
-    ? { kind: "player", id: a.id, name: a.name, market: r0(a.market), pos: a.pos, age: a.age, yearsExp: a.yearsExp ?? null, tier: a.tier ?? null }
-    : { kind: "pick", id: a.key, name: label(a), market: r0(a.market), season: a.season, round: a.round };
+    ? { kind: "player", id: a.id, name: a.name, market: r0(a.market), pos: a.pos, age: a.age, yearsExp: a.yearsExp ?? null, tier: a.tier ?? null, trend: a.trend != null ? Math.round(a.trend * 1000) / 1000 : null }
+    : { kind: "pick", id: a.key, name: label(a), market: r0(a.market), season: a.season, round: a.round, slot: a.slot ? Math.round(a.slot.slot * 10) / 10 : null };
 
 const partsOf = (g: GainRead): NonNullable<FeedbackSnapshot["parts"]> => ({
   now: r0(g.seasons[0]), next: r0(g.seasons[1]), after: r0(g.seasons[2]), later: r0(g.later), resale: r0(g.resale), fit: r0(g.fit),

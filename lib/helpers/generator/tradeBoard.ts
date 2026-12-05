@@ -49,6 +49,14 @@
 //   • the user comes out behind on the market by more than the user's own
 //     rule allows (5%; a team with a real title shot up to 5% more per title
 //     point gained, 25% at most: the answers on 8.2 and 8.4)
+//   • both of those lines read the edge at owners' prices, not the market's
+//     (seenShare, stage A of the 2026-12-04 answers plan): a player 24 or
+//     under who isn't falling on the market is held 15% over his price, one
+//     of 25 half that. Every such young player is also read by both teams at
+//     least as a pick of his price is (heldYoung: the cornerstone top-up,
+//     widened). From the first 50 "Makes no sense" answers: the user gave a
+//     22- or 23-year-old at an even market edge in 12 of 14 "giving up way
+//     too much"
 //   • the chance of a yes is under half a typical offer's; or under a
 //     typical offer's without a gain in the top fifth
 //   • the trade is worth too little to the user to be worth an offer
@@ -157,6 +165,13 @@ export interface GeneratorModel {
    *  cornerstone, not for sale for picks). 0 = none (other owners' trades). A stance the user set on him takes its
    *  place. */
   cornerstonePremium: number;
+  /** Young players as owners hold them (stage A of the 2026-12-04 answers plan, heldYoung): a player `maxAge` or
+   *  younger whose price hasn't fallen `fall` or more in 30 days is read by every team at least as a pick of his
+   *  price is (the cornerstone top-up, widened from first-round picks in their first two seasons), and at `premium`
+   *  over his market price wherever the generator reads the market's edge (the lowball line and the user's own line:
+   *  seenShare). `rule` off: neither, and only cornerstones get the top-up. The three numbers are calls from the
+   *  answers, not fits. */
+  youth: { rule: boolean; maxAge: number; premium: number; fall: number };
   /** Picks the user's window has no use for (pastWindow; the user, 2026-12-04: "i want it harsh as to not see pick
    *  swaps or production swaps on picks past the projected window"). On the user's side such a pick they get (any
    *  pick for a team trying to win; one that drafts after the season a later window opens in for any other) counts
@@ -187,6 +202,12 @@ export interface GeneratorModel {
 }
 
 export const GENERATOR_MODEL = generatorJson as unknown as GeneratorModel;
+
+/** The model with every rule written from the user's "Makes no sense" answers (the 2026-12-04 answers plan) turned
+ *  off: the "before" of the offline checks (fit-generator.ts --before, finder-feedback-replay.ts). */
+export function withoutAnswerRules(model: GeneratorModel): GeneratorModel {
+  return { ...model, youth: { ...model.youth, rule: false } };
+}
 
 /** What one owner said he wants or has put up (site revamp R8, ../owners/ownerWants.ts), as the generator reads it. */
 export interface BoardWants {
@@ -349,6 +370,8 @@ export interface BoardTrade {
   theirs: GainRead;
   /** chance^chancePower × gain: the board's order. */
   score: number;
+  /** The user's edge at owners' prices (seenEdge): what the lowball line and the user's own line read. */
+  seenEdge: number;
   purpose: TradePurpose;
   /** "2 for 1": what the user gives for what the user gets. */
   shape: string;
@@ -445,6 +468,8 @@ interface Piece {
   key: string;
   asset: EngineAsset;
   market: number;
+  /** The price owners pay for it (market × seenShare). */
+  seen: number;
   /** Price × the move expected over the next two months (0 with no date given). */
   timing: number;
   /** Price × the slot premium (0 for a player, and with no draft read). */
@@ -461,6 +486,8 @@ interface Side {
   keys: string[];
   /** The package at the even exponent (the engine's) and as the acceptance model reads it. */
   even: number;
+  /** The package at the even exponent at owners' prices (Piece.seen). */
+  seen: number;
   accept: AcceptSide;
   players: number;
   /** The pieces' coming price moves added up, as value. */
@@ -481,6 +508,7 @@ function sidesOf(pieces: readonly Piece[], max: 1 | 2 | 3, pairPool: number, tri
     out.push({
       pieces: list, keys: list.map((p) => p.key),
       even: packageAt(list.map((p) => p.market), k),
+      seen: packageAt(list.map((p) => p.seen), k),
       accept: acceptSide(list.map((p) => p.accept), acceptK),
       players: list.filter((p) => p.playerId != null).length,
       timing: list.reduce((s, p) => s + p.timing, 0),
@@ -575,6 +603,49 @@ export function lateVetWhy(engine: ValueEngine, asset: EngineAsset, direction: S
 export const isLateVet = (engine: ValueEngine, asset: EngineAsset, direction: SideRead["direction"]): boolean =>
   lateVetWhy(engine, asset, direction) != null;
 
+// ── How owners price a piece, next to the market ────────────
+
+/**
+ * A young player as owners hold him (stage A of the 2026-12-04 answers plan): `youth.maxAge` or younger, and his price
+ * not down `youth.fall` or more over the last 30 days. From the user's first 50 "Makes no sense" answers: in 12 of the
+ * 14 "giving up way too much" the youngest player the user gave was 22 or 23 (Malachi Fields, Eli Raridon, Denzel
+ * Boston, Antonio Williams, Quinshon Judkins), at an even market edge, 7 of them for a pick; and about half the
+ * "they're giving up way too much" asked an owner for a player of 21 to 24 at the market's price (Jeremiyah Love,
+ * Carnell Tate, Kenyon Sadiq, Ashton Jeanty, Tyler Warren). The user: "why am i trading a 22 year old wr when i am
+ * rebuilding". A player falling on the market is read like anyone else: the user, 2026-12-04, "unless the young
+ * player is on a true decline of value trend". No trend read (null) counts as not falling.
+ */
+export function heldYoung(asset: EngineAsset, youth: GeneratorModel["youth"]): boolean {
+  return youngShare(asset, youth) === 1;
+}
+
+/** How much of the youth premium a player carries: all of it when held young (heldYoung), half a year past
+ *  `youth.maxAge` (so a 25-year-old given for a 24-year-old doesn't read as a bargain: the first replay of the
+ *  answers had C.J. Stroud at 25 for Cam Ward at 24 reading in the user's favour), none from there or when falling. */
+export function youngShare(asset: EngineAsset, youth: GeneratorModel["youth"]): number {
+  if (!youth.rule || asset.kind !== "player" || asset.age == null || asset.age > youth.maxAge + 1) return 0;
+  if (asset.trend != null && asset.trend <= -youth.fall) return 0;
+  return asset.age <= youth.maxAge ? 1 : 0.5;
+}
+
+/**
+ * What owners pay for a piece as a share of the market's price: a young player at up to `youth.premium` over it
+ * (youngShare), and anything else at the market's. The lowball line and the user's own line read the edge at these
+ * prices (the user, 2026-12-04: "SOme of stage C for the record is just the perception of the players i guess vs the
+ * true perception of picks"). Nothing else does: the acceptance model was fitted on the market's prices, and the
+ * gain reads use.
+ */
+export function seenShare(asset: EngineAsset, model: GeneratorModel): number {
+  return 1 + model.youth.premium * youngShare(asset, model.youth);
+}
+
+/** The user's edge on a trade at owners' prices (seenShare), best piece weighted at the engine's exponent. */
+export function seenEdge(gives: readonly EngineAsset[], gets: readonly EngineAsset[], model: GeneratorModel, k: number): number {
+  const at = (assets: readonly EngineAsset[]) => packageAt(assets.map((a) => a.market * seenShare(a, model)), k);
+  const out = at(gives), back = at(gets);
+  return (back - out) / Math.max(out, back, 1);
+}
+
 // ── The resale floor, and each piece by itself ───────────────
 
 /**
@@ -634,8 +705,9 @@ function laterPick(give: Side, ask: Side): boolean {
   return last > first;
 }
 
-interface Candidate { give: Side; ask: Side; chance: number; score: number; key: string }
-interface Scored { partnerRosterId: number; give: Side; ask: Side; read: TradeRead; chance: number; gain: GainRead; theirs: GainRead; score: number; key: string }
+/** `edge`: the user's edge at owners' prices (seenEdge). */
+interface Candidate { give: Side; ask: Side; chance: number; score: number; key: string; edge: number }
+interface Scored { partnerRosterId: number; give: Side; ask: Side; read: TradeRead; chance: number; gain: GainRead; theirs: GainRead; score: number; key: string; edge: number }
 
 export interface BoardRun {
   /** The owners to read, in roster order. */
@@ -715,12 +787,12 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     for (const id of engine.team(rosterId)?.players ?? []) {
       const asset = engine.player(id);
       if (!asset || asset.market < model.minPiece) continue;
-      out.push({ key: asset.id, asset, market: asset.market, timing: timingOf(asset), slot: 0, moves: movesOf(asset), accept: { value: asset.market, pick: false, position: asset.pos }, playerId: id, pick: null });
+      out.push({ key: asset.id, asset, market: asset.market, seen: asset.market * seenShare(asset, model), timing: timingOf(asset), slot: 0, moves: movesOf(asset), accept: { value: asset.market, pick: false, position: asset.pos }, playerId: id, pick: null });
     }
     for (const p of owned.get(rosterId) ?? []) {
       const asset = engine.pick(p);
       if (asset.market < model.minPiece) continue;
-      out.push({ key: pieceKey(asset), asset, market: asset.market, timing: timingOf(asset), slot: slotOf(asset), moves: movesOf(asset), accept: { value: asset.market, pick: true, position: null }, playerId: null, pick: p });
+      out.push({ key: pieceKey(asset), asset, market: asset.market, seen: asset.market * seenShare(asset, model), timing: timingOf(asset), slot: slotOf(asset), moves: movesOf(asset), accept: { value: asset.market, pick: true, position: null }, playerId: null, pick: p });
     }
     return out;
   };
@@ -774,14 +846,18 @@ export function startTradeBoard(input: BoardInput): BoardRun {
       const move = sideInput(0, [p]);
       return pieceWorth(engine, ctx, myRosterId, partnerId, myProfile, hisProfile, { players: move.players, picks: move.picks }, fromMe, model.floorShare);
     };
-    // `ka` / `kb`: a young cornerstone's top-up to the user's read of him and to this owner's (0 for anyone else).
+    // `ka` / `kb`: a young cornerstone's or a held young player's top-up to the user's read of him and to this
+    // owner's (0 for anyone else).
     type Worth = { a: number; b: number; ka: number; kb: number };
     const worth = new Map<string, Worth>();
-    const withKeep = (p: Piece, w: { a: number; b: number }, fromMe: boolean): Worth => ({
-      ...w,
-      ka: cornerstoneTopUp(p.asset, fromMe ? -w.a : w.a, myProfile, ctx),
-      kb: cornerstoneTopUp(p.asset, fromMe ? w.b : -w.b, hisProfile, ctx),
-    });
+    const withKeep = (p: Piece, w: { a: number; b: number }, fromMe: boolean): Worth => {
+      const young = heldYoung(p.asset, model.youth);
+      return {
+        ...w,
+        ka: cornerstoneTopUp(p.asset, fromMe ? -w.a : w.a, myProfile, ctx, young),
+        kb: cornerstoneTopUp(p.asset, fromMe ? w.b : -w.b, hisProfile, ctx, young),
+      };
+    };
     for (const p of new Set(offerSides.flatMap((side) => side.pieces))) worth.set(p.key, withKeep(p, single(p, true), true));
     for (const p of his) worth.set(p.key, withKeep(p, single(p, false), false));
     // A side added up from its pieces, one at a time: what moving it is worth to each team.
@@ -836,7 +912,8 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         const out = (why: RejectReason) => { reject(why); if (input.probe && key === input.probe) probe = why; };
         if (win?.main) { out("farPick"); continue; }
         if (input.taxiRookies && laterPick(give, ask)) { out("laterPick"); continue; }
-        const userEdge = (ask.even - give.even) / big;
+        // Both edge lines at owners' prices (seenShare): a young player costs more than his market price.
+        const userEdge = (ask.seen - give.seen) / Math.max(give.seen, ask.seen);
         if (-userEdge < -model.maxBehind) { out("lowball"); continue; }
         if (userEdge < -loose) { out("userBehind"); continue; }
         const chance = liftedChance(chanceOf(featuresFromSides(give.accept, ask.accept, owner.deals, owner.capableQbs), acceptModel), wants ? liftOf(give, ask) : 1);
@@ -852,7 +929,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         if (input.skip?.has(key)) { out("skipped"); continue; }
         if (input.tweak && input.tweak(partnerId, give.keys, ask.keys) != null) { out("tweak"); continue; }
         if (input.probe && key === input.probe) probe = "unread";
-        found.push({ give, ask, chance, score: scoreOf(chance, gain), key: key || tradeFingerprint(partnerId, give.keys, ask.keys) });
+        found.push({ give, ask, chance, score: scoreOf(chance, gain), key: key || tradeFingerprint(partnerId, give.keys, ask.keys), edge: userEdge });
       }
     }
     found.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
@@ -900,9 +977,9 @@ export function startTradeBoard(input: BoardInput): BoardRun {
       const allowed = pushing
         ? Math.min(model.userBehind.cap, model.userBehind.base + model.userBehind.perTitlePoint * Math.max(0, titleGain))
         : model.userBehind.base;
-      if (read.a.market.edge < -allowed) { reject("userBehind"); continue; }
+      if (c.edge < -allowed) { reject("userBehind"); continue; }
       if (model.lateVetRule && !pushing && read.a.flags.some((f) => f.code === "mainLate")) { reject("lateVet"); continue; }
-      scored.push({ partnerRosterId: partnerId, give: c.give, ask: c.ask, read, chance: c.chance, gain, theirs, score: scoreOf(c.chance, gain.total), key: c.key });
+      scored.push({ partnerRosterId: partnerId, give: c.give, ask: c.ask, read, chance: c.chance, gain, theirs, score: scoreOf(c.chance, gain.total), key: c.key, edge: c.edge });
     }
   };
 
@@ -954,7 +1031,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         key: s.key, partnerRosterId: s.partnerRosterId,
         give: giveAssets, get: getAssets,
         input: { a: sideInput(myRosterId, s.give.pieces), b: sideInput(s.partnerRosterId, s.ask.pieces) },
-        read: s.read, chance: liftedChance(accept.chance, wants?.lift), accept, wants, facts, gain: s.gain, theirs: s.theirs, score: s.score,
+        read: s.read, chance: liftedChance(accept.chance, wants?.lift), accept, wants, facts, gain: s.gain, theirs: s.theirs, score: s.score, seenEdge: s.edge,
         purpose: purposeOf(s.gain, myProfile.tank), shape: `${s.give.pieces.length} for ${s.ask.pieces.length}`,
         longShot: s.chance < base,
       };
@@ -991,6 +1068,8 @@ export type OfferRead = {
   wants: WantsLift | null;
   /** When he turned down this offer but for the user's picks (the "tweak" trip; ms, null without it). */
   tweakAt: number | null;
+  /** The user's edge at owners' prices (seenEdge): what the lowball line and the user's own line read. */
+  seenEdge: number;
 };
 
 export type OfferInput = Pick<BoardInput, "engine" | "owner" | "wants" | "young" | "shift" | "openSpots" | "crunch" | "profile" | "model" | "acceptModel" | "priced" | "tweak" | "taxiRookies" | "at" | "dues" | "slot"> & { rosters?: BoardInput["rosters"]; picks?: BoardInput["picks"] };
@@ -1019,13 +1098,15 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   const timingShare = input.at == null ? 0 : pushing ? model.timingShare.push : model.timingShare.other;
   const timingSum = (assets: readonly EngineAsset[]): number => assets.reduce((s, a) => s + a.market * assetTiming(a, input.at!, input.rosters?.length ?? null).change, 0);
   const slotSum = (assets: readonly EngineAsset[]): number => assets.reduce((s, a) => s + a.market * (input.slot?.(a) || 0), 0);
-  // Young cornerstones: each one moved by himself gives both teams' own read of him, and the top-up from there.
+  // Young cornerstones and held young players: each one moved by himself gives both teams' own read of him, and the
+  // top-up from there.
   let keepMine = 0, keepHis = 0;
   const keepOf = (assets: readonly EngineAsset[], fromMe: boolean) => {
     for (const a of assets) {
-      if (!isCornerstone(a)) continue;
+      const young = heldYoung(a, model.youth);
+      if (a.kind !== "player" || (!young && !isCornerstone(a))) continue;
       const w = pieceWorth(engine, ctx, trade.a.rosterId, trade.b.rosterId, myProfile, hisProfile, { players: [a.id], picks: [] }, fromMe, model.floorShare);
-      const ka = cornerstoneTopUp(a, fromMe ? -w.a : w.a, myProfile, ctx), kb = cornerstoneTopUp(a, fromMe ? w.b : -w.b, hisProfile, ctx);
+      const ka = cornerstoneTopUp(a, fromMe ? -w.a : w.a, myProfile, ctx, young), kb = cornerstoneTopUp(a, fromMe ? w.b : -w.b, hisProfile, ctx, young);
       keepMine += fromMe ? -ka : ka;
       keepHis += fromMe ? kb : -kb;
     }
@@ -1072,8 +1153,9 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   const allowed = pushing ? Math.min(model.userBehind.cap, model.userBehind.base + model.userBehind.perTitlePoint * Math.max(0, titleGain)) : model.userBehind.base;
   const bars: OfferBars = { big, gain: Math.max(model.minGain, model.minGainShare * big), theirs: model.theirFloorShare * big, allowedBehind: allowed, pushing };
   const trips: RejectReason[] = [];
-  if (read.b.market.edge < -model.maxBehind) trips.push("lowball");
-  if (read.a.market.edge < -allowed) trips.push("userBehind");
+  const edge = seenEdge(read.a.gives, read.a.gets, model, engine.k);
+  if (edge > model.maxBehind) trips.push("lowball");
+  if (edge < -allowed) trips.push("userBehind");
   if (chance < model.minChanceShare * acceptModel.base.rate) trips.push("chance");
   if (gain.total < bars.gain) trips.push("gain");
   const myLine = cutLine(engine, trade.a.rosterId, input.crunch?.(trade.a.rosterId));
@@ -1089,5 +1171,5 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   const tweakAt = input.tweak?.(trade.b.rosterId, read.a.gives.map(pieceKey), read.b.gives.map(pieceKey)) ?? null;
   if (tweakAt != null) trips.push("tweak");
   if (input.taxiRookies && givesForLaterPick(read.a.gives, read.a.gets)) trips.push("laterPick");
-  return { read, chance, gain, theirs, score: Math.pow(chance, model.chancePower) * gain.total, trips, bars, wants, tweakAt };
+  return { read, chance, gain, theirs, score: Math.pow(chance, model.chancePower) * gain.total, trips, bars, wants, tweakAt, seenEdge: edge };
 }

@@ -158,7 +158,7 @@ describe("young cornerstones (the user on Fernando Mendoza)", () => {
     // The why-not line names him.
     const strict = input(b, 5, { model: { ...GENERATOR_MODEL, lateVetRule: false } });
     const check = checkOffer(strict, trade, "me")!;
-    if (check.offer.trips.includes("gain")) expect(whyText("gain", check.offer, strict)).toMatch(/QB5a as a young cornerstone/);
+    if (check.offer.trips.includes("gain")) expect(whyText("gain", check.offer, strict)).toMatch(/QB5a as a young player/);
   });
 
   it("counts on the other owner's side too, with no premium", () => {
@@ -306,8 +306,8 @@ describe("who pays most, the market's question", () => {
       const same = all.filter((x) => x.partnerRosterId === t.partnerRosterId);
       expect(Math.max(...same.map((x) => x.read.a.market.gets))).toBe(t.read.a.market.gets);
       expect(typeof passesBoard(base, t)).toBe("boolean");
-      // He is never asked past the lowball line, whatever the chance.
-      expect(t.read.b.market.edge).toBeGreaterThanOrEqual(-GENERATOR_MODEL.maxBehind - 1e-9);
+      // He is never asked past the lowball line (at owners' prices), whatever the chance.
+      expect(-t.seenEdge).toBeGreaterThanOrEqual(-GENERATOR_MODEL.maxBehind - 1e-9);
     }
     for (let i = 1; i < rows.length; i++) expect(rows[i - 1].read.a.market.gets).toBeGreaterThanOrEqual(rows[i].read.a.market.gets);
   });

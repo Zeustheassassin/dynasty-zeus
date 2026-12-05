@@ -288,11 +288,11 @@ describe("the board", () => {
       }
     }
   });
-  it("never asks the other owner to come out further behind on the market than the lowball cut, nor the user than the user's own rule", () => {
+  it("never asks the other owner to come out further behind at owners' prices than the lowball cut, nor the user than the user's own rule", () => {
     const pushing = engine.team(3)!.direction!.lane === "push";
     for (const t of [...board.trades, ...board.pool]) {
-      expect(t.read.b.market.edge).toBeGreaterThanOrEqual(-LOOSE.maxBehind - 1e-9);
-      expect(t.read.a.market.edge).toBeGreaterThanOrEqual(-(pushing ? LOOSE.userBehind.cap : LOOSE.userBehind.base) - 1e-9);
+      expect(-t.seenEdge).toBeGreaterThanOrEqual(-LOOSE.maxBehind - 1e-9);
+      expect(t.seenEdge).toBeGreaterThanOrEqual(-(pushing ? LOOSE.userBehind.cap : LOOSE.userBehind.base) - 1e-9);
     }
   });
 });
@@ -730,7 +730,7 @@ describe("price timing on the user's side (stage 27)", () => {
       const expected = timingOfSide(t.get, AUGUST) - timingOfSide(t.give, AUGUST);
       expect(t.gain.timing).toBeCloseTo(expected, 6);
       const g = t.gain;
-      expect(g.total).toBeCloseTo(g.lineup + g.later + g.resale + g.fit + g.stance + g.timing - g.dropCost, 6);
+      expect(g.total).toBeCloseTo(g.lineup + g.later + g.resale + g.fit + g.stance + g.timing + g.cornerstone - g.dropCost, 6);
     }
     // A pick coming in during a buy window adds to the gain.
     const buying = withPick.find((t) => t.get.some((a) => a.kind === "pick" && a.season > 2026) && !t.give.some((a) => a.kind === "pick"));

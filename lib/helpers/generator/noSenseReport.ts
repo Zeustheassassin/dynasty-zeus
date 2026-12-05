@@ -28,7 +28,7 @@ export interface FeedbackRecord {
 
 /** The generator's check a reason is about, and where to look first (null: it has no such check). */
 export const REASON_POINTS_AT: Readonly<Record<string, { check: string; look: string | null }>> = {
-  "me.overpay": { check: "How far behind on the market the user may come out", look: "generator.json userBehind (base 5%); the edge column below" },
+  "me.overpay": { check: "How far behind the user may come out, at owners' prices", look: "generator.json userBehind (base 5%) and youth (a player 24 or under held 15% over the market: tradeBoard.ts seenShare); the edge column below is the market's" },
   "me.pushPicks": { check: "A pushing team's read of picks", look: "Contender weights 50 / 30 / 20 and the market's half (RESALE_SHARE); there is no rule against picks as the return for a team that is pushing" },
   "me.pushWeak": { check: "Positional depth after the trade", look: null },
   "me.noRoom": { check: "Roster room", look: "dropCost and the Roster Crunch (rosterCuts.ts); openSpots" },
@@ -40,9 +40,9 @@ export const REASON_POINTS_AT: Readonly<Record<string, { check: string; look: st
   "me.injuredContending": { check: "Injuries", look: null },
   "me.rebuildGivingPicks": { check: "A rebuilding team giving picks", look: "league dues are the only cost on a pick given; there is no rule for the lane" },
   "me.dontNeed": { check: "Positional need", look: "the bench floor (FLOOR_SHARE 0.65): a player outside the best lineup still counts for 65%" },
-  "me.fitsTimeline": { check: "Players the team is built around", look: "the cornerstone rule covers only a first-round NFL pick in his first two seasons (CORNERSTONE_YEARS, CORNERSTONE_PICK); the named players' ages below" },
+  "me.fitsTimeline": { check: "Players the team is built around", look: "a player 24 or under not falling on the market is read as a pick is (tradeBoard.ts heldYoung, generator.json youth); the named players' ages below" },
   "me.timeline": { check: "How the team counts the seasons", look: "Direction's weights for the lane (teamDirection.ts YEAR_WEIGHTS)" },
-  "them.overpay": { check: "The lowball line", look: "generator.json maxBehind (14%)" },
+  "them.overpay": { check: "The lowball line, at owners' prices", look: "generator.json maxBehind (14%) and youth (premium 15%); the edge column below is the market's" },
   "them.pushPicks": { check: "How a buyer reads picks", look: "BUYER_WEIGHTS 50 / 30 / 20 and theirFloorShare" },
   "them.pushWeak": { check: "His positional depth after the trade", look: null },
   "them.farPicks": { check: "Picks past his window", look: "the window rule is on the user's side only" },

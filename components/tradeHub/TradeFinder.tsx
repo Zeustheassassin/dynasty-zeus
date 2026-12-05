@@ -488,7 +488,7 @@ function TradeFinder({
               <p className="mt-1 text-[12px] text-slate-600">
                 A piece under {GENERATOR_MODEL.minPiece.toLocaleString()} in value is never offered or asked for, and a trade whose bigger side is under {GENERATOR_MODEL.minPackage.toLocaleString()} is left out.
                 {myDirection && myDirection.lane !== "push" && myDirection.targetYear > engine.season && ` Your team is built for ${myDirection.targetYear}, so an aging player is never asked for: a quarterback from ${LATE_AGE.QB}, a running back from ${LATE_AGE.RB}, a receiver or tight end from ${LATE_AGE.WR}, and anyone younger who is unlikely to still start that season.`}
-                {" "}A first-round NFL pick in his first two seasons is read as a pick is{myDirection && myDirection.lane !== "push" ? `, and a quarterback among them leaves your team only for ${Math.round(GENERATOR_MODEL.cornerstonePremium * 100)}% over that` : ""}.
+                {" "}A player {GENERATOR_MODEL.youth.maxAge} or younger whose price hasn’t fallen {Math.round(GENERATOR_MODEL.youth.fall * 100)}% in 30 days, and a first-round NFL pick in his first two seasons, is read as a pick is, by you and by him{myDirection && myDirection.lane !== "push" ? `; a first-round quarterback in his first two seasons leaves your team only for ${Math.round(GENERATOR_MODEL.cornerstonePremium * 100)}% over that` : ""}. Owners hold such a young player {Math.round(GENERATOR_MODEL.youth.premium * 100)}% over his market price, so the lowball line and your own line read the edge at that price.
               </p>
               <p className="mt-1 text-[12px] text-slate-600">
                 {dues

@@ -139,8 +139,8 @@ describe("the offer as it stood", () => {
       parts: { now: -447, next: -369, after: 390, later: 4166, resale: 113, fit: -1486, timing: 12, window: 800, dues: 0 },
       theirParts: { lineup: 2082, later: -3088, resale: -113, fit: 1498 },
     });
-    expect(snap.give[0]).toEqual({ kind: "player", id: "p1", name: "Al Vet", market: 3400, pos: "WR", age: 28, yearsExp: 6, tier: 1 });
-    expect(snap.get[0]).toEqual({ kind: "pick", id: "2029-1-4", name: "2029 Rd 1 of 4", market: 2300, season: 2029, round: 1 });
+    expect(snap.give[0]).toEqual({ kind: "player", id: "p1", name: "Al Vet", market: 3400, pos: "WR", age: 28, yearsExp: 6, tier: 1, trend: null });
+    expect(snap.get[0]).toEqual({ kind: "pick", id: "2029-1-4", name: "2029 Rd 1 of 4", market: 2300, season: 2029, round: 1, slot: null });
   });
 });
 

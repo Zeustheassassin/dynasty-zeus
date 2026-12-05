@@ -23,6 +23,12 @@
   "theirFloorShare": 0.03,
   "lateVetRule": true,
   "cornerstonePremium": 0.25,
+  "youth": {
+    "rule": true,
+    "maxAge": 24,
+    "premium": 0.15,
+    "fall": 0.15
+  },
   "window": {
     "rule": true,
     "share": 0.25

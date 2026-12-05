@@ -28,7 +28,7 @@ import { ACCEPT_MODEL } from "../acceptance/acceptanceModel";
 import { pickKeyOf, type EngineAsset, type TradeInput, type TradeSideInput } from "../valueEngine/engine";
 import type { DirectionPick } from "../direction/pickSlots";
 import {
-  bestPiece, buildTradeBoard, lateVetWhy, offerContext, pastWindow, pieceKey, readOffer, tradeFingerprint, tradeLook, winsSoon, GENERATOR_MODEL, PRICED_STEP, LATE_AGE,
+  bestPiece, buildTradeBoard, heldYoung, lateVetWhy, offerContext, pastWindow, pieceKey, readOffer, tradeFingerprint, tradeLook, winsSoon, GENERATOR_MODEL, PRICED_STEP, LATE_AGE,
   type BoardInput, type BoardTrade, type GeneratorModel, type LateVetWhy, type OfferRead, type RejectReason, type TradeBoard,
 } from "./tradeBoard";
 import { isCornerstone } from "./tradeGain";
@@ -145,8 +145,19 @@ function windowNote(o: OfferRead, model: GeneratorModel, engine: BoardBaseInput[
   return ` That counts the ${seasons.join(" and ")} pick${late.length === 1 ? "" : "s"} you get at ${Math.round(model.window.share * 100)}%: ${why} (−${num(o.gain.window)}).`;
 }
 
-/** The cornerstones the user would give, by name (the gain already counts them: tradeGain.ts isCornerstone). */
-const cornerstonesGiven = (o: OfferRead): string[] => o.read.a.gives.filter(isCornerstone).map((a) => a.name);
+/** The young players the user would give, by name (the gain already counts them: tradeGain.ts isCornerstone,
+ *  tradeBoard.ts heldYoung). */
+const cornerstonesGiven = (o: OfferRead, model: GeneratorModel): string[] =>
+  o.read.a.gives.flatMap((a) => (a.kind === "player" && (isCornerstone(a) || heldYoung(a, model.youth)) ? [a.name] : []));
+
+/** Where owners' prices differ from the market's on an offer: the young players held over it, and the market's own edge
+ *  ("" when they read the same). */
+function ownersNote(o: OfferRead, model: GeneratorModel): string {
+  if (Math.abs(o.seenEdge - o.read.a.market.edge) < 0.005) return "";
+  const young = [...o.read.a.gives, ...o.read.a.gets].flatMap((a) => (a.kind === "player" && heldYoung(a, model.youth) ? [a.name] : []));
+  const held = young.length > 0 ? `${young.join(" and ")} held ${Math.round(model.youth.premium * 100)}% over the market as ${young.length === 1 ? "a young player" : "young players"}; ` : "";
+  return ` (${held}on the market alone, ${o.read.a.market.edge >= 0 ? "you +" : "him +"}${pct(o.read.a.market.edge)})`;
+}
 
 /** One cut in plain words, with the numbers behind it. */
 export function whyText(code: RejectReason, o: OfferRead, base: BoardBaseInput): string {
@@ -154,15 +165,15 @@ export function whyText(code: RejectReason, o: OfferRead, base: BoardBaseInput):
   const { bars } = o;
   switch (code) {
     case "lowball":
-      return `He would come out ${pct(o.read.b.market.edge)} behind on the market, best piece weighted. In 3 of 4 accepted offers the other owner came out no more than ${pct(model.maxBehind)} behind.`;
+      return `He would come out ${pct(o.seenEdge)} behind at owners' prices, best piece weighted${ownersNote(o, model)}. In 3 of 4 accepted offers the other owner came out no more than ${pct(model.maxBehind)} behind.`;
     case "userBehind":
-      return `You would come out ${pct(o.read.a.market.edge)} behind on the market; your line is ${pct(bars.allowedBehind)}${bars.pushing ? " (it widens as a trade adds title odds)" : ""}.`;
+      return `You would come out ${pct(o.seenEdge)} behind at owners' prices${ownersNote(o, model)}; your line is ${pct(bars.allowedBehind)}${bars.pushing ? " (it widens as a trade adds title odds)" : ""}.`;
     case "chance":
       return `A ${chancePct(o.chance)} chance of a yes is under half of a typical offer of yours (${chancePct(accept.base.rate)}).`;
     case "gain": {
-      const kept = o.gain.cornerstone < -1 ? cornerstonesGiven(o) : [];
+      const kept = o.gain.cornerstone < -1 ? cornerstonesGiven(o, model) : [];
       const note = kept.length > 0
-        ? ` That counts ${kept.join(" and ")} as a young cornerstone (a first-round pick in his first two seasons): read at least as a pick is${!bars.pushing && model.cornerstonePremium > 0 ? `, and a quarterback goes only for ${Math.round(model.cornerstonePremium * 100)}% over that` : ""} (${signed(o.gain.cornerstone)}).`
+        ? ` That counts ${kept.join(" and ")} as ${kept.length === 1 ? "a young player" : "young players"}: read at least as a pick is${!bars.pushing && model.cornerstonePremium > 0 ? `, and a first-round quarterback in his first two seasons goes only for ${Math.round(model.cornerstonePremium * 100)}% over that` : ""} (${signed(o.gain.cornerstone)}).`
         : "";
       return `Worth ${signed(o.gain.total)} to your team by its direction; an offer needs ${num(bars.gain)}.${note}${windowNote(o, model, base.engine)}`;
     }

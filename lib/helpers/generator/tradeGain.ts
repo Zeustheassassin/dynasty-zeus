@@ -27,7 +27,9 @@
 //            in less what goes out, counted at the share the user's lane
 //            allows. The other owner isn't read as timing the market.
 //   cornerstone  a first-round NFL pick in his first two seasons is read at
-//            least as a pick is (isCornerstone, stage 28a): the top-up for
+//            least as a pick is (isCornerstone, stage 28a), and since stage A
+//            of the 2026-12-04 answers plan any player 24 or under who isn't
+//            falling on the market (tradeBoard.ts heldYoung): the top-up for
 //            the ones a team gets, less the ones it gives; and what letting
 //            a cornerstone quarterback go costs a user's team that isn't
 //            pushing.
@@ -341,10 +343,12 @@ export function tankRaceText(race: TankRace | null | undefined, you: boolean): s
  * How much more a cornerstone counts to a team than his own read says. `own`: what moving him by himself reads as to
  * the team (lineup points, value past them and depth), as the size of the move: what getting him adds, or what
  * giving him costs. The top-up takes that to his whole value at the team's rate for later seasons, and is 0 when
- * the team already reads him that high (a team pushing for this season, for which he starts).
+ * the team already reads him that high (a team pushing for this season, for which he starts). `young`: the player is
+ * one owners hold as young (tradeBoard.ts heldYoung, stage A of the 2026-12-04 answers plan), read the same way
+ * whatever round he was drafted in.
  */
-export function cornerstoneTopUp(asset: EngineAsset, own: number, profile: TimeProfile, ctx: GainContext): number {
-  if (!isCornerstone(asset)) return 0;
+export function cornerstoneTopUp(asset: EngineAsset, own: number, profile: TimeProfile, ctx: GainContext, young = false): number {
+  if (asset.kind !== "player" || (!young && !isCornerstone(asset))) return 0;
   return Math.max(0, ctx.worthOf(asset) * profile.later - own);
 }
 

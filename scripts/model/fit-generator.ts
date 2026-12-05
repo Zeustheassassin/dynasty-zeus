@@ -2,7 +2,7 @@
 // Offline: the trade generator against what really happened (stage 24 of the
 // 2026-11-30 Trade Finder rework plan).
 // ============================================================
-//   npx jiti scripts/model/fit-generator.ts [--quick] [--boards]
+//   npx jiti scripts/model/fit-generator.ts [--quick] [--boards] [--before]
 //
 // Reads what stages 19–21 saved (.model-data/finder, .model-data/direction,
 // FantasyCalc's history) and builds every league through the app's own path
@@ -23,14 +23,18 @@
 // --quick skips section 2's read of every completed trade this season
 // (about two minutes) and leaves generator.json alone. --boards also skips
 // section 3 (several minutes) and writes generator-boards-2026.md instead:
-// the user's boards after a change to a cut, in under a minute.
+// the user's boards after a change to a cut, in under a minute. --before
+// (with --boards) reads them with the rules written from the "Makes no sense"
+// answers off (tradeBoard.ts withoutAnswerRules) and writes
+// generator-boards-2026-before.md: the two side by side are the before and
+// after of a stage of the 2026-12-04 answers plan.
 // ============================================================
 
 import fs from "node:fs";
 import path from "node:path";
 import { ACCEPT_MODEL, packageAt } from "../../lib/helpers/acceptance/acceptanceModel";
 import {
-  buildTradeBoard, pieceKey, readOffer, rookieOnlyTaxi, tradeFingerprint, tradeLook, GENERATOR_MODEL, PURPOSE_LABEL,
+  buildTradeBoard, pieceKey, readOffer, rookieOnlyTaxi, tradeFingerprint, tradeLook, withoutAnswerRules, GENERATOR_MODEL, PURPOSE_LABEL,
   type BoardInput, type BoardOwner, type BoardTrade, type GeneratorModel,
 } from "../../lib/helpers/generator/tradeBoard";
 import { gainContext, isCornerstone, otherProfile, sideGain, tankRaceText, timeProfile, NEUTRAL_WEIGHTS, type TimeProfile } from "../../lib/helpers/generator/tradeGain";
@@ -45,6 +49,7 @@ import { loadGeneratorData, type Built } from "./generatorData";
 import { BACKTEST_DIR } from "./history";
 
 const BOARDS_ONLY = process.argv.includes("--boards");
+const BEFORE = BOARDS_ONLY && process.argv.includes("--before");
 const QUICK = BOARDS_ONLY || process.argv.includes("--quick");
 const RECENT_DAYS = 35;
 /** The lowball cut sits at this percentile of the accepting owner's market edge over every accepted offer. */
@@ -123,7 +128,7 @@ say("# The trade generator: the check against what really happened", "",
 
 const reals = data.recentTrades(now, RECENT_DAYS);
 console.log(`${reals.length} completed trades of the last ${RECENT_DAYS} days read`);
-const model: GeneratorModel = { ...GENERATOR_MODEL };
+const model: GeneratorModel = BEFORE ? withoutAnswerRules(GENERATOR_MODEL) : { ...GENERATOR_MODEL };
 
 // ── 1. The gain measure ──────────────────────────────────────
 
@@ -319,7 +324,7 @@ const duesFor = (leagueId: string, m: GeneratorModel = model): BoardInput["dues"
       boards.push(`${i + 1}. **To ${lg.ownerName(t.partnerRosterId)}** (${od ? `${od.label}, likely ${od.tanking ? "seller" : od.likely}` : "?"}) · ${t.shape} · ${PURPOSE_LABEL[t.purpose]} · chance ${pct(t.chance, 1)}${t.longShot ? " (long shot)" : ""}`,
         `   - You give: ${t.give.map(name).join(" + ")}`,
         `   - You get: ${t.get.map(name).join(" + ")}`,
-        `   - Worth to you ${signed(t.gain.total)} (lineup ${signed(t.gain.seasons[0])} / ${signed(t.gain.seasons[1])} / ${signed(t.gain.seasons[2])}, later ${signed(t.gain.later)}, floor ${signed(t.gain.fit)}, market ${signed(t.gain.resale)}${Math.abs(t.gain.cornerstone) >= 1 ? `, cornerstone ${signed(t.gain.cornerstone)}` : ""}${t.gain.window >= 1 ? `, past-window picks −${int(t.gain.window)}` : ""}); to him ${signed(t.theirs.total)} (lineup ${signed(t.theirs.lineup)}, later ${signed(t.theirs.later)}, floor ${signed(t.theirs.fit)}, market ${signed(t.theirs.resale)}${Math.abs(t.theirs.cornerstone) >= 1 ? `, cornerstone ${signed(t.theirs.cornerstone)}` : ""}). Market: you ${pct(t.read.a.market.edge, 1)}. Lineup points a week: you ${num(t.read.a.now)} now${d?.tank && t.read.a.race ? ` (${num(t.read.a.race.now)} of it moves your draft slot)` : ""}, ${num(t.read.a.lineup.years[1])} next, ${num(t.read.a.lineup.years[2])} after; him ${num(t.read.b.now)} / ${num(t.read.b.lineup.years[1])} / ${num(t.read.b.lineup.years[2])}.`,
+        `   - Worth to you ${signed(t.gain.total)} (lineup ${signed(t.gain.seasons[0])} / ${signed(t.gain.seasons[1])} / ${signed(t.gain.seasons[2])}, later ${signed(t.gain.later)}, floor ${signed(t.gain.fit)}, market ${signed(t.gain.resale)}${Math.abs(t.gain.cornerstone) >= 1 ? `, cornerstone ${signed(t.gain.cornerstone)}` : ""}${t.gain.window >= 1 ? `, past-window picks −${int(t.gain.window)}` : ""}); to him ${signed(t.theirs.total)} (lineup ${signed(t.theirs.lineup)}, later ${signed(t.theirs.later)}, floor ${signed(t.theirs.fit)}, market ${signed(t.theirs.resale)}${Math.abs(t.theirs.cornerstone) >= 1 ? `, cornerstone ${signed(t.theirs.cornerstone)}` : ""}). Market: you ${pct(t.read.a.market.edge, 1)}${Math.abs(t.seenEdge - t.read.a.market.edge) >= 0.005 ? `, at owners' prices ${pct(t.seenEdge, 1)}` : ""}. Lineup points a week: you ${num(t.read.a.now)} now${d?.tank && t.read.a.race ? ` (${num(t.read.a.race.now)} of it moves your draft slot)` : ""}, ${num(t.read.a.lineup.years[1])} next, ${num(t.read.a.lineup.years[2])} after; him ${num(t.read.b.now)} / ${num(t.read.b.lineup.years[1])} / ${num(t.read.b.lineup.years[2])}.`,
         `   - Why he might: ${t.accept.reasons.slice(0, 3).map((r) => `${r.text} (×${r.factor.toFixed(2)})`).join("; ") || "nothing stands out"}`);
     });
     boards.push("");
@@ -453,6 +458,6 @@ if (!QUICK) {
   console.log(`model: ${MODEL_FILE}`);
 }
 fs.mkdirSync(BACKTEST_DIR, { recursive: true });
-const report = path.join(BACKTEST_DIR, BOARDS_ONLY ? "generator-boards-2026.md" : "generator-fit-2026.md");
+const report = path.join(BACKTEST_DIR, BOARDS_ONLY ? (BEFORE ? "generator-boards-2026-before.md" : "generator-boards-2026.md") : "generator-fit-2026.md");
 fs.writeFileSync(report, out.join("\n"));
 console.log(`report: ${report}`);

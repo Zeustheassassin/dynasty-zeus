@@ -147,6 +147,9 @@ function PieceRow({
   );
 }
 
+/** What "owners' prices" means on a card (tradeBoard.ts seenShare). */
+const OWNERS_PRICES_TITLE = `What owners actually pay, next to the market's price: a player ${GENERATOR_MODEL.youth.maxAge} or younger whose price hasn't fallen ${Math.round(GENERATOR_MODEL.youth.fall * 100)}% in 30 days is held ${Math.round(GENERATOR_MODEL.youth.premium * 100)}% over it. The lowball line and your own line on what you give up read this edge.`;
+
 const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "timing" | "slot" | "cornerstone" | "dropCost" | "dues"; label: string; title: string }[] = [
   { key: "later", label: "Value past those seasons", title: "What the pieces are worth after the three seasons, in less out, at the rate this team counts later seasons." },
   { key: "resale", label: "Market edge, at half", title: "The two packages at the market's price, best piece weighted: what the pieces could be turned back into. Counted at half." },
@@ -156,7 +159,7 @@ const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "timin
     ? "Which way the market's price of each piece moved over the next two months from this point of the year, in one season of prices: what you get less what you give, counted at half (and at half again for a team pushing for this season). An early read."
     : `Which way the market's price of each piece moved over the next two months from this point of the year, on average over ${PRICE_TIMING.seasons.length} seasons of prices: what you get less what you give, counted at the share of an average move that came back in a season left out of the fit (and at half again for a team pushing for this season).` },
   { key: "slot", label: "Your board at the pick", title: "A pick of the class being drafted is worth the player it brings. By your Rookie Big Board against the market's order: who should still be there when the pick comes up, and what your board says he is worth next to what the market's own pick there is. At most 50% over the pick's price and 25% under, what you get less what you give, on your side only." },
-  { key: "cornerstone", label: "A young cornerstone, read as a pick is", title: "A first-round NFL pick in his first two seasons counts to a team at least as a pick of his price does: his whole value at the rate the team counts later seasons. Plus for the ones the team gets, minus for the ones it gives; and a team that isn't pushing lets a cornerstone quarterback go only for a quarter more." },
+  { key: "cornerstone", label: "A young player, read as a pick is", title: `A player ${GENERATOR_MODEL.youth.maxAge} or younger whose price hasn't fallen ${Math.round(GENERATOR_MODEL.youth.fall * 100)}% in 30 days, and a first-round NFL pick in his first two seasons, counts to a team at least as a pick of his price does: his whole value at the rate the team counts later seasons. Plus for the ones the team gets, minus for the ones it gives; and a team that isn't pushing lets a first-round quarterback in his first two seasons go only for a quarter more.` },
   { key: "dropCost", label: "Roster cuts", title: "Room for the players: with no open spot today, the cheapest player it would cut. And the Roster Crunch (next season, IR back and the next draft's picks in): a player taken on makes the cut after the ones already due, one sent out saves the last of them. The crunch counts a quarter in week 1, rising to all of it at the trade deadline and after." },
   { key: "dues", label: "League dues paid ahead", title: "Giving your own pick from more than a year out means paying that season's dues now, and every season before it: a 1st or 2nd in a league you run, a pick of any round in one you don't. A pick you got from another team costs nothing. Counted once a season, on your side only: asked for a pick that far out, other owners have said yes as often as to any other offer." },
 ];
@@ -330,6 +333,12 @@ export default function BoardCard({
             <span className={tone(market.edge, 0.005)}>({market.edge > 0 ? "you" : market.edge < 0 ? "him" : "even"}{market.edge !== 0 ? ` +${Math.abs(Math.round(market.edge * 100))}%` : ""})</span>
           </span>
         </div>
+        {trade.seenEdge != null && Math.abs(trade.seenEdge - market.edge) >= 0.005 && (
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[12px]" title={OWNERS_PRICES_TITLE}>
+            <span className="text-slate-400">At owners’ prices</span>
+            <span className={`tabular-nums ${tone(trade.seenEdge, 0.005)}`}>{trade.seenEdge > 0 ? "you" : trade.seenEdge < 0 ? "him" : "even"}{Math.round(trade.seenEdge * 100) !== 0 ? ` +${Math.abs(Math.round(trade.seenEdge * 100))}%` : ""}</span>
+          </div>
+        )}
         <table className="w-full text-[12px]">
           <thead>
             <tr className="text-slate-500">

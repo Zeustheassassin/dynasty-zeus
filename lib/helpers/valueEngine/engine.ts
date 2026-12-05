@@ -130,6 +130,9 @@ export interface PlayerAsset {
   backup?: boolean;
   /** A rookie's chance of a top season within three years. */
   hit: number | null;
+  /** The market's move over the last 30 days as a share of where he was (−0.2 = a fifth off his price; FantasyCalc's
+   *  trend). Absent or null: no trend read. */
+  trend?: number | null;
   flags: AssetFlag[];
 }
 
@@ -475,7 +478,9 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
       model: modelValue, modelRedraft: mv && values && values.redraftScale > 0 ? mv.redraft : null,
       perWeek: [yearOf(id, 0), yearOf(id, 1), yearOf(id, 2)],
       tier, seasonsLeft: tier != null && p ? seasonsLeft(model, p.pos, tier, baseAge(id)) : null, backup,
-      hit: row?.rookie?.hit ?? null, flags,
+      hit: row?.rookie?.hit ?? null,
+      trend: input.trend30 && market - trend > 0 ? trend / (market - trend) : null,
+      flags,
     };
     playerCache.set(id, asset);
     return asset;
