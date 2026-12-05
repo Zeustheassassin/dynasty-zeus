@@ -289,6 +289,36 @@ describe("league dues paid ahead (the user, 2026-12-02)", () => {
       expect(again.theirs.dues).toBe(t.theirs.dues);
     }
   });
+
+  it("pays no dues ahead at all in a league that grades D or worse (the user, 2026-12-05: an automatic check)", () => {
+    const row: LeagueMgmtRow = { commissioner: false, year_in_advance: true, picks_traded: true, offseason_budget: false, amount: "25", paid_2028: true };
+    expect(leagueDues(row, GENERATOR_MODEL, "D")!.weak).toBe(true);
+    expect(leagueDues(row, GENERATOR_MODEL, "F")!.weak).toBe(true);
+    expect(leagueDues(row, GENERATOR_MODEL, "C")!.weak).toBe(false);
+    // Too new to grade, or no rule on dues for traded picks: no wall.
+    expect(leagueDues(row, GENERATOR_MODEL, null)!.weak).toBe(false);
+    expect(leagueDues({ ...row, picks_traded: false }, GENERATOR_MODEL, "F")).toBeNull();
+    expect(leagueDues(row, { ...GENERATOR_MODEL, duesWall: { ...GENERATOR_MODEL.duesWall, rule: false } }, "F")!.weak).toBe(false);
+
+    const b = build();
+    const wide = { ...LOOSE, limit: 999, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 } };
+    const owesAhead = (t: { gain: { dues: number } }) => t.gain.dues > 0;
+    const priced = buildTradeBoard({ ...input(b, 3, { model: wide, dues: { perSeason: 1 } }) });
+    const walled = buildTradeBoard({ ...input(b, 3, { model: wide, dues: { perSeason: 1, weak: true, grade: "D" } }) });
+    expect(priced.trades.some(owesAhead)).toBe(true);
+    expect(walled.trades.some(owesAhead)).toBe(false);
+    expect(walled.stats.rejected.duesWall).toBeGreaterThan(0);
+    // A pick from a season already paid, or next season's, still goes: only dues paid ahead are walled.
+    expect(walled.trades.some((t) => t.give.some((a) => a.kind === "pick"))).toBe(true);
+    // The read says so, and in words.
+    const far: TradeInput = { a: { rosterId: 3, players: [], picks: [pickOf(b, 2029, 1, 3)] }, b: { rosterId: 5, players: ["WR5g"], picks: [] } };
+    const base = input(b, 3, { model: wide, dues: { perSeason: 1, weak: true, grade: "D" } });
+    const read = readOffer(base, far)!;
+    expect(read.trips).toContain("duesWall");
+    expect(readOffer(input(b, 3, { model: wide, dues: { perSeason: 1 } }), far)!.trips).not.toContain("duesWall");
+    expect(whyText("duesWall", read, base)).toContain("grades D");
+    expect(whyText("duesWall", read, base)).toContain("2029");
+  });
 });
 
 describe("who pays most, the market's question", () => {

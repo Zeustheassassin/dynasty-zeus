@@ -230,6 +230,11 @@ export interface GeneratorModel {
    *  the season after next), and the share of it counted on the other owner's side (0 since stage 27b: measured on
    *  the user's offers, an owner asked for a far pick says yes as often as to anything else). The rest are calls. */
   dues: { perDollar: number; amount: number; fromYearsOut: number; otherShare: number };
+  /** Dues ahead in a weak league (the user's answer "I'd have to pay years ahead, and this league grades D or worse",
+   *  2026-12-05: "was supposed to be an automatic check"): in a league whose activity grade (everything on record,
+   *  lib/helpers/owners/ownerBook.ts) is one of `grades`, no offer has the user pay a season of dues ahead
+   *  (LeagueDues.weak). A league with no dues rule, or one too new to grade, has none. `rule` off: none. */
+  duesWall: { rule: boolean; grades: string[] };
   /** Offers read in full per owner, and how many of them may ask for the same pieces. */
   perPartner: number;
   perAsk: number;
@@ -256,6 +261,7 @@ export function withoutAnswerRules(model: GeneratorModel): GeneratorModel {
     ...model, maxBehind: PRE_ANSWERS_MAX_BEHIND,
     youth: { ...model.youth, rule: false }, qbRoom: { ...model.qbRoom, rule: false }, latePick: { ...model.latePick, rule: false },
     posNeed: { ...model.posNeed, rule: false }, sellerVet: { ...model.sellerVet, rule: false },
+    duesWall: { ...model.duesWall, rule: false },
   };
 }
 
@@ -366,6 +372,11 @@ export interface LeagueDues {
   /** An owner's own picks in rounds 1 to this make him pay (../money/dues.ts pickDuesRounds: a 1st or 2nd in a
    *  league the user runs, any round in one they don't). Absent: PICK_DUES_ROUNDS. */
   rounds?: number;
+  /** The league grades low enough (GeneratorModel.duesWall) that the user pays no dues ahead in it: an offer that
+   *  would have him pay a season ahead is cut (`duesWall`), not just priced. */
+  weak?: boolean;
+  /** The league's activity grade it was read with (null: too little to grade). */
+  grade?: string | null;
 }
 
 /**
@@ -443,7 +454,7 @@ export interface BoardTrade {
 
 export type RejectReason =
   | "lowball" | "userBehind" | "chance" | "gain" | "theirGain" | "senseless" | "lateVet" | "longShot" | "skipped" | "unread" | "small" | "priced"
-  | "tweak" | "laterPick" | "farPick" | "qbRoom" | "lateForYoung" | "posNeed" | "sellerVet";
+  | "tweak" | "laterPick" | "farPick" | "qbRoom" | "lateForYoung" | "posNeed" | "sellerVet" | "duesWall";
 
 /** After a decline over the price, the next offer for the same pieces has to be worth this much more to him. */
 export const PRICED_STEP = 0.05;
@@ -1163,6 +1174,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     });
     // What a team selling or tanking won't take (null: he isn't one, or the rule is off).
     const hisSelling = !!model.sellerVet?.rule && sellingTeam(him.direction);
+    const duesWall = !!model.duesWall?.rule && !!input.dues?.weak;
     const found: Candidate[] = [];
     for (const ask of askSides) {
       const asked = sumOf(ask);
@@ -1192,6 +1204,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         const chance = liftedChance(chanceOf(featuresFromSides(give.accept, ask.accept, owner.deals, owner.capableQbs), acceptModel), wants ? liftOf(give, ask) : 1);
         if (chance < minChance) { out("chance"); continue; }
         if (turnedDown != null && give.even < turnedDown * (1 + PRICED_STEP)) { out("priced"); continue; }
+        if (duesWall && duesOf(give, myRosterId) > 0) { out("duesWall"); continue; }
         const resale = RESALE_SHARE * (ask.even - give.even);
         const gain = asked.a + given.a + resale + stanceOf(ask) - stanceOf(give) + timingShare * (ask.timing - give.timing) + (ask.slot - give.slot) + keepMine(give, ask) - duesOf(give, myRosterId)
           - cutShift(myLine, myBodies) - (win?.cost ?? 0);
@@ -1457,6 +1470,7 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   if (input.taxiRookies && givesForLaterPick(read.a.gives, read.a.gets)) trips.push("laterPick");
   if (lateForYoung(read.a.gives, read.a.gets, model, teams) || lateForYoung(read.a.gets, read.a.gives, model, teams)) trips.push("lateForYoung");
   if (sellerVetWhy(read.a.gives, him?.direction ?? null, model.sellerVet)) trips.push("sellerVet");
+  if (model.duesWall?.rule && input.dues?.weak && gain.dues > 0) trips.push("duesWall");
   if (unneededAt(engine, trade.a.rosterId, read.a.gets, read.a.gives, model.posNeed) || unneededAt(engine, trade.b.rosterId, read.a.gives, read.a.gets, model.posNeed)) trips.push("posNeed");
   // The quarterback room, both teams' (needs the league's rosters to rank its QBs).
   const room = input.rosters ? qbRoomOf(engine, input.rosters, model) : null;

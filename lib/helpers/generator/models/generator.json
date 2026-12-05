@@ -62,6 +62,10 @@
     "fromYearsOut": 2,
     "otherShare": 0
   },
+  "duesWall": {
+    "rule": true,
+    "grades": ["D", "F"]
+  },
   "perPartner": 40,
   "perAsk": 3,
   "pairPool": {

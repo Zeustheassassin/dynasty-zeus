@@ -85,6 +85,7 @@ export const CUT_TEXT: Readonly<Record<RejectReason, string>> = {
   lateForYoung: "gave a young player for a late pick (the back half of the 2nd round or later), yours or his",
   posNeed: "brought a tight end to a team already set there, yours or his",
   sellerVet: "sent a second-contract running back, or a main piece of 26 or older, to an owner who is selling",
+  duesWall: "had you pay league dues ahead in a league that grades D or worse",
 };
 
 /** A board's most common cuts, most first ("unread" left out: it isn't a reason). */
@@ -97,7 +98,7 @@ export function topCuts(board: TradeBoard, n = 3): { code: RejectReason; count: 
 }
 
 /** The order a "don't send" verdict names its first reason in: what he would think first, then what the user would. */
-const SEND_ORDER: readonly RejectReason[] = ["tweak", "senseless", "theirGain", "lowball", "userBehind", "qbRoom", "sellerVet", "posNeed", "lateForYoung", "farPick", "gain", "lateVet", "laterPick", "priced", "small", "chance"];
+const SEND_ORDER: readonly RejectReason[] = ["tweak", "senseless", "theirGain", "lowball", "userBehind", "qbRoom", "sellerVet", "posNeed", "lateForYoung", "farPick", "duesWall", "gain", "lateVet", "laterPick", "priced", "small", "chance"];
 const SEND_HEADLINE: Partial<Record<RejectReason, string>> = {
   senseless: "Makes no sense for him",
   theirGain: "Nothing in it for him",
@@ -113,6 +114,7 @@ const SEND_HEADLINE: Partial<Record<RejectReason, string>> = {
   lateForYoung: "A young player for a late pick",
   posNeed: "He doesn't need that position",
   sellerVet: "Wrong timeline for a seller",
+  duesWall: "Dues ahead in a weak league",
   small: "Too small to matter",
   chance: "Long shot",
 };
@@ -207,6 +209,11 @@ export function whyText(code: RejectReason, o: OfferRead, base: BoardBaseInput):
         ? ` That counts ${kept.join(" and ")} as ${kept.length === 1 ? "a young player" : "young players"}: read at least as a pick is${!bars.pushing && model.cornerstonePremium > 0 ? `, and a first-round quarterback in his first two seasons goes only for ${Math.round(model.cornerstonePremium * 100)}% over that` : ""} (${signed(o.gain.cornerstone)}).`
         : "";
       return `Worth ${signed(o.gain.total)} to your team by its direction; an offer needs ${num(bars.gain)}.${note}${windowNote(o, model, base.engine)}`;
+    }
+    case "duesWall": {
+      const picks = o.read.a.gives.filter((a) => a.kind === "pick").map((a) => (a.kind === "pick" ? a.season : "")).filter(Boolean);
+      const seasons = [...new Set(picks)].sort().join(" and ");
+      return `Giving your ${seasons ? `${seasons} ` : ""}pick${picks.length === 1 ? "" : "s"} has you pay this league's dues ahead for a season you haven't paid, and the league grades ${base.dues?.grade ?? "D or worse"} on activity: in a league that may not last, no dues are paid ahead.`;
     }
     case "farPick": {
       const main = bestPiece(o.read.a.gets);

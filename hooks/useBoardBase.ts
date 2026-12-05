@@ -43,6 +43,9 @@ export interface BoardBaseArgs {
   /** The Management Hub's row for the league on screen (dues, paid years, the rule on dues for traded picks).
    *  Undefined = not handed in: no dues are read. Null = the league has no row: the rule is assumed. */
   mgmt?: LeagueMgmtRow | null;
+  /** The league's activity grade, everything on record (null: too little to grade, or not read): at D or F no offer
+   *  has the user pay dues ahead (leagueDues.ts). */
+  leagueGrade?: string | null;
   /** Every roster's Roster Crunch with its weight for the week (lib/helpers/generator/rosterCuts.ts leagueCrunch). */
   crunch?: BoardBaseInput["crunch"] | null;
 }
@@ -66,7 +69,7 @@ export interface BoardBase {
   lastWeek: number;
 }
 
-export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerHolds, ownerFacts, ignoredOwnerIds, mgmt, crunch }: BoardBaseArgs): BoardBase {
+export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerHolds, ownerFacts, ignoredOwnerIds, mgmt, leagueGrade, crunch }: BoardBaseArgs): BoardBase {
   const players = usePlayers();
   const { selectedLeague, rosters } = useLeague();
   const { myRoster } = useMyRoster();
@@ -74,7 +77,7 @@ export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades,
   const leagueId = selectedLeague?.league_id ? String(selectedLeague.league_id) : "";
   const myRosterId = myRoster ? Number(myRoster.roster_id) : null;
   const [now] = useState(() => Date.now());
-  const dues = useMemo(() => (mgmt === undefined ? null : leagueDues(mgmt)), [mgmt]);
+  const dues = useMemo(() => (mgmt === undefined ? null : leagueDues(mgmt, undefined, leagueGrade ?? null)), [mgmt, leagueGrade]);
   // The league's rookie draft, read for the user (draft night, stage 29): the slot premium on this class's picks.
   const night = useLeagueDraftNight(leagueId);
 

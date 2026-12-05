@@ -115,6 +115,8 @@ interface TradeFinderProps {
   setCalcSearchB: (s: string) => void;
   /** The Management Hub's row for the league (dues for traded picks). Undefined: not read. */
   mgmt?: LeagueMgmtRow | null;
+  /** The league's activity grade, everything on record (null: too little to grade): D or F = no dues paid ahead. */
+  leagueGrade?: string | null;
   /** "He asked about him" taps on the user's pieces. */
   asks?: AskedTaps;
   /** What an owner has said he wants or put up (the R8 notes), in a line for his card. */
@@ -136,7 +138,7 @@ function TradeFinder({
   finderTargetPlayerId, setFinderTargetPlayerId,
   openPlayer, setViewRosterRosterId, setTradeHubSection,
   setCalcOpponentRosterId, setCalcGive, setCalcReceive, setCalcGivePicks, setCalcReceivePicks, setCalcSearchA, setCalcSearchB,
-  mgmt, asks, wantsLine, onShowCalculator, crunch,
+  mgmt, leagueGrade, asks, wantsLine, onShowCalculator, crunch,
 }: TradeFinderProps) {
   // The top bar's refresh (site revamp R2): the old "Update league" button.
   useRefreshSpot({
@@ -152,7 +154,7 @@ function TradeFinder({
   const { selectedLeagueDirections, setDirectionLane, previewTradeSimulation } = useValues();
   // The engine, the user's roster, the owners, stances and the offer log's memory: the Calculator reads the same.
   const { engine, input: baseInput, memory, partners: allPartners, ignored: ignoredInLeague, leagueId, myRosterId, now, dues } = useBoardBase({
-    allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerHolds, ownerFacts, ignoredOwnerIds, mgmt, crunch,
+    allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerHolds, ownerFacts, ignoredOwnerIds, mgmt, leagueGrade, crunch,
   });
   // Draft night (stage 29): the league's rookie draft, and the switch that keeps the board to offers moving one of
   // this class's picks.
@@ -548,7 +550,7 @@ function TradeFinder({
               </p>
               <p className="mt-1 text-[12px] text-slate-600">
                 {dues
-                  ? `League dues: giving ${duesPicksText(dues)} from ${engine.season + GENERATOR_MODEL.dues.fromYearsOut} or later costs you the dues you would pay ahead, once a season; ${dues.rounds > PICK_DUES_ROUNDS ? "any round counts in a league you don’t run, and a pick you got from another team costs nothing" : "a later round, or a pick you got from another team, costs nothing"} ($${dues.amount}${dues.known ? "" : ", assumed"} a season here, counted as ${dues.perSeason.toLocaleString("en-US")}). A season you have marked paid in the Management Hub costs nothing. ${GENERATOR_MODEL.dues.otherShare > 0 ? `Another owner’s dues count at ${Math.round(GENERATOR_MODEL.dues.otherShare * 100)}% when he is asked for one.` : "Nothing is counted for the other owner: asked for a pick that far out, owners have said yes as often as to any other offer."}`
+                  ? `League dues: giving ${duesPicksText(dues)} from ${engine.season + GENERATOR_MODEL.dues.fromYearsOut} or later costs you the dues you would pay ahead, once a season; ${dues.rounds > PICK_DUES_ROUNDS ? "any round counts in a league you don’t run, and a pick you got from another team costs nothing" : "a later round, or a pick you got from another team, costs nothing"} ($${dues.amount}${dues.known ? "" : ", assumed"} a season here, counted as ${dues.perSeason.toLocaleString("en-US")}). A season you have marked paid in the Management Hub costs nothing. ${GENERATOR_MODEL.dues.otherShare > 0 ? `Another owner’s dues count at ${Math.round(GENERATOR_MODEL.dues.otherShare * 100)}% when he is asked for one.` : "Nothing is counted for the other owner: asked for a pick that far out, owners have said yes as often as to any other offer."}${dues.weak ? ` This league grades ${dues.grade} on activity, so no offer here has you pay dues ahead at all.` : ""}`
                   : mgmt !== undefined ? "League dues: the Management Hub has no rule on dues for traded picks in this league (Picks Traded is unticked), so far-out picks cost nothing extra." : ""}
               </p>
             </details>

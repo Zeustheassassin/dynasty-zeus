@@ -51,7 +51,7 @@ export const REASON_POINTS_AT: Readonly<Record<string, { check: string; look: st
   "them.tooManyQbs": { check: "His quarterback count in Superflex", look: "the quarterback room (tradeBoard.ts qbRoomBreak, generator.json qbRoom: 3 capable = add none, 2 = only elite or cheap, never under 2 starters), on his side too" },
   "them.dontNeed": { check: "His positional need", look: "at TE: the positional need rule on his side (tradeBoard.ts unneededAt, generator.json posNeed); elsewhere the bench floor (FLOOR_SHARE)" },
   "them.timeline": { check: "How owners in his spot count the seasons", look: "otherProfile: by playoff odds (buyer / seller / either); for a seller, the seller rule (sellerVetWhy: no RB 26+, no main piece 26+)" },
-  "overall.duesBadLeague": { check: "League dues, and the league's grade", look: "leagueDues.ts counts dues; the league's grade is not read by the Finder" },
+  "overall.duesBadLeague": { check: "League dues, and the league's grade", look: "the weak-league dues wall (leagueDues.ts, generator.json duesWall: no dues paid ahead where the league grades D or F, 2026-12-05); a league too new to grade has none" },
   "overall.losingJob": { check: "A player's hold on his job", look: "nothing but the Avoid stance the answer sets (Job at risk before 2026-12-05)" },
 };
 

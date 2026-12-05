@@ -69,6 +69,8 @@ export interface AllLeagueBoardsArgs {
   paceOf?: (leagueId: string, rosterId: number) => SendPace;
   ignoredOwnerIds: readonly string[];
   mgmt?: LeagueMgmtData;
+  /** A league's activity grade, everything on record (null: too little to grade): D or F = no dues paid ahead. */
+  gradeOf?: (leagueId: string) => string | null;
   nflState?: { week: number; season_type: string; season: string } | null;
   fcTrendData?: readonly FcTrendEntry[] | null;
   /** Completed trades between an owner and the user (the owner book), null while the trades are read. */
@@ -165,10 +167,10 @@ export function useAllLeagueBoards(args: AllLeagueBoardsArgs): AllLeagueBoards {
     lane: (leagueId) => activeDirectionLane(directionLanes[leagueId]),
     trend30, draftPicks, deals: args.deals,
     stances: args.stances, attempts: args.attempts, discards: args.discards, ownerHolds: args.ownerHolds, paceOf: args.paceOf, ignoredOwnerIds: args.ignoredOwnerIds,
-    mgmt: args.mgmt, nflState: args.nflState, now: 0,
+    mgmt: args.mgmt, gradeOf: args.gradeOf, nflState: args.nflState, now: 0,
     night: (leagueId) => nights.get(leagueId) ?? null,
   }), [nights, waiting, players, rawFcValues, rawRedraftValues, pickFcValues, outlook, week, season, args.leagueSimCache, args.committedSimsByLeague, shared,
-    directionLanes, trend30, draftPicks, args.deals, args.stances, args.attempts, args.discards, args.ownerHolds, args.paceOf, args.ignoredOwnerIds, args.mgmt, args.nflState]);
+    directionLanes, trend30, draftPicks, args.deals, args.stances, args.attempts, args.discards, args.ownerHolds, args.paceOf, args.ignoredOwnerIds, args.mgmt, args.gradeOf, args.nflState]);
   const ctxRef = useRef<AllLeagueContext | null>(ctx);
   const sourcesRef = useRef(sources);
   // Declared before the runs below, so a run started in the same commit reads this render's inputs.

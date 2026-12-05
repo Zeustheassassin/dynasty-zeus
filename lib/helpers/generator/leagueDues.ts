@@ -49,6 +49,14 @@
 // yes at least as often as to any other offer (scripts/model/fit-acceptance.ts,
 // "A pick two or more seasons out"). The share is generator.json's
 // `dues.otherShare`.
+//
+// In a weak league the price becomes a wall (the user, 2026-12-05, on the
+// "Makes no sense" reason "I'd have to pay years ahead, and this league
+// grades D or worse": "was supposed to be an automatic check"): where the
+// league's activity grade, everything on record, is D or F
+// (generator.json `duesWall.grades`), no offer the Finder builds has the
+// user pay a season of dues ahead (LeagueDues.weak, the `duesWall` cut). A
+// league too new to grade, or one without the rule, has no wall.
 // ============================================================
 
 import type { LeagueMgmtRow } from "../../types";
@@ -63,8 +71,9 @@ export function duesAmount(raw: string | null | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** What the league's dues come to for the generator. Null: the league has no rule on dues for traded picks. */
-export function leagueDues(row: LeagueMgmtRow | null | undefined, model: GeneratorModel = GENERATOR_MODEL): (LeagueDues & { amount: number; known: boolean; rounds: number }) | null {
+/** What the league's dues come to for the generator. Null: the league has no rule on dues for traded picks. `grade`:
+ *  the league's activity grade, everything on record (null: too little to grade, or not read). */
+export function leagueDues(row: LeagueMgmtRow | null | undefined, model: GeneratorModel = GENERATOR_MODEL, grade: string | null = null): (LeagueDues & { amount: number; known: boolean; rounds: number; grade: string | null }) | null {
   if (row && row.picks_traded === false) return null;
   const read = duesAmount(row?.amount);
   const amount = read ?? model.dues.amount;
@@ -75,6 +84,8 @@ export function leagueDues(row: LeagueMgmtRow | null | undefined, model: Generat
     rounds: pickDuesRounds(row?.commissioner),
     amount,
     known: read != null,
+    weak: !!model.duesWall?.rule && grade != null && model.duesWall.grades.includes(grade),
+    grade,
   };
 }
 

@@ -41,7 +41,7 @@ import WaitingOffers from "./tradeHub/WaitingOffers";
 import PickValuesTab from "./draft/PickValuesTab";
 import type { AskedTaps } from "./tradeHub/AskedTap";
 import { useAuth } from "../lib/AuthContext";
-import { useOwnerAsks } from "../hooks/useOwnerBook";
+import { useLeagueActivity, useOwnerAsks } from "../hooks/useOwnerBook";
 import { useLeagueWants } from "../hooks/useLeagueWants";
 import { useAcceptance } from "../hooks/useAcceptance";
 import { useBoardBase } from "../hooks/useBoardBase";
@@ -215,6 +215,10 @@ function TradeHub({
   const crunch = useMemo(() => leagueCrunch(leagueOverviewData?.[leagueId], players as Record<string, SleeperPlayer>, nflState), [leagueOverviewData, leagueId, players, nflState]);
   // The league's dues as the Management Hub has them (null: no row, the rule is assumed; undefined: not handed in).
   const mgmt = leagueMgmtData && leagueId ? leagueMgmtData[leagueId] ?? null : undefined;
+  // Each league's activity grade (everything on record): in a D or F league no offer has the user pay dues ahead.
+  const activity = useLeagueActivity(supabaseUser?.id, leagueOverviewData ?? NO_OVERVIEW);
+  const gradeOf = useCallback((id: string): string | null => activity[id]?.grade ?? null, [activity]);
+  const leagueGrade = leagueId ? gradeOf(leagueId) : null;
 
   // "He asked about him": the hand-noted owner asks, held here so a tap on a Finder card or in the Calculator counts
   // at once.
@@ -304,6 +308,7 @@ function TradeHub({
     paceOf,
     ignoredOwnerIds,
     mgmt: leagueMgmtData,
+    gradeOf,
     nflState,
     fcTrendData,
     deals: acceptance.dealsIn,
@@ -338,7 +343,7 @@ function TradeHub({
   const waiting = useMemo(() => log.filter((a) => a.initiated_by === "THEM" && a.status === "PENDING")
     .sort((x, y) => Date.parse(y.attempted_at) - Date.parse(x.attempted_at)), [log]);
   const { input: boardBase, myRosterId, lastWeek } = useBoardBase({
-    allPicks, fcTrendData, attempts: log, discardedTrades, playerStances, ownerHolds, ownerFacts: acceptance.owner, ignoredOwnerIds, mgmt, crunch,
+    allPicks, fcTrendData, attempts: log, discardedTrades, playerStances, ownerHolds, ownerFacts: acceptance.owner, ignoredOwnerIds, mgmt, leagueGrade, crunch,
   });
   const setHold = useCallback((rosterId: number, playerId: string, hold: OwnerHold | null) => {
     if (leagueId) onSetOwnerHold(leagueId, rosterId, playerId, hold, lastWeek);
@@ -464,6 +469,7 @@ function TradeHub({
                     setCalcSearchA={setCalcSearchA}
                     setCalcSearchB={setCalcSearchB}
                     mgmt={mgmt}
+                    leagueGrade={leagueGrade}
                     asks={asks}
                     wantsLine={wantsLine}
                     onShowCalculator={showCalculator}
@@ -509,6 +515,7 @@ function TradeHub({
                   calcFrom={calcFrom}
                   setCalcFrom={setCalcFrom}
                   mgmt={mgmt}
+                  leagueGrade={leagueGrade}
                   counterNote={calcCounterNote}
                   onClearCounterNote={clearCounterNote}
                   asks={asks}

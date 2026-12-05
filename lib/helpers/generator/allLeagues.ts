@@ -74,6 +74,9 @@ export interface AllLeagueContext {
   ignoredOwnerIds: readonly string[];
   /** The Management Hub's rows by league (undefined: not read, no dues counted). */
   mgmt?: Readonly<Record<string, LeagueMgmtRow>> | null;
+  /** A league's activity grade, everything on record (null: too little to grade). A D or F league gets no offer that
+   *  has the user pay dues ahead (leagueDues.ts). Absent: none read. */
+  gradeOf?: (leagueId: string) => string | null;
   nflState?: { week: number; season_type: string; season: string } | null;
   /** A league's rookie draft, read for the user (draft night, stage 29): the slot premium on its picks, and the picks
    *  already made. Absent: no draft is read. */
@@ -177,7 +180,7 @@ export function leagueBoardSetup(src: LeagueSource, ctx: AllLeagueContext): Leag
     keep: keptPlayers(ctx.stances, ctx.now),
     noAsk: lowPlayers(ctx.stances, ctx.now),
     at: ctx.now,
-    dues: ctx.mgmt === undefined ? undefined : leagueDues(ctx.mgmt?.[leagueId] ?? null),
+    dues: ctx.mgmt === undefined ? undefined : leagueDues(ctx.mgmt?.[leagueId] ?? null, undefined, ctx.gradeOf?.(leagueId) ?? null),
     skip: memory.skip, avoid: memory.avoid, avoidGive: memory.avoidGive, priced: memory.priced, tweak: memory.tweak,
     taxiRookies: rookieOnlyTaxi(league),
     partners,

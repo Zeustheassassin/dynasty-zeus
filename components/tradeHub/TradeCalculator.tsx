@@ -97,6 +97,8 @@ interface TradeCalculatorProps {
   setCalcFrom: (from: OfferFrom) => void;
   /** The Management Hub's row for the league (dues for traded picks). Undefined: not read. */
   mgmt?: LeagueMgmtRow | null;
+  /** The league's activity grade, everything on record: D or F = no dues paid ahead (leagueDues.ts). */
+  leagueGrade?: string | null;
   /** His counter being entered (opened from History), and how the note is cleared. */
   counterNote?: string | null;
   onClearCounterNote?: () => void;
@@ -212,7 +214,7 @@ function TradeCalculator({
   openPlayer,
   ignoredOwnerIds, toggleIgnoredOwner, fcTrendData, readAcceptance,
   attempts, discardedTrades, playerStances, ownerHolds, ownerFacts, calcFrom, setCalcFrom,
-  mgmt, counterNote, onClearCounterNote, asks, leagues, onSwitchLeague, crunch,
+  mgmt, leagueGrade, counterNote, onClearCounterNote, asks, leagues, onSwitchLeague, crunch,
 }: TradeCalculatorProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
@@ -220,7 +222,7 @@ function TradeCalculator({
   // The Finder's engine and generator input: one read of a trade on every screen.
   const { engine: valueEngine, input: boardBase, partners: boardPartners, leagueId } = useBoardBase({
     allPicks, fcTrendData, attempts: attempts ?? NO_ATTEMPTS, discardedTrades: discardedTrades ?? NO_DISCARDS,
-    playerStances: playerStances ?? NO_STANCES, ownerHolds, ownerFacts: ownerFacts ?? NO_OWNER, ignoredOwnerIds, mgmt, crunch,
+    playerStances: playerStances ?? NO_STANCES, ownerHolds, ownerFacts: ownerFacts ?? NO_OWNER, ignoredOwnerIds, mgmt, leagueGrade, crunch,
   });
   const pickByKey = useMemo(() => new Map(allPicks.map((p) => [calcPickKey(p), p])), [allPicks]);
   const pickKey = calcPickKey;
