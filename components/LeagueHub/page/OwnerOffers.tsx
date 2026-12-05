@@ -25,6 +25,7 @@ import type { LeagueWantsRead } from "../../../hooks/useLeagueWants";
 import { offerAttempt, offerOf, type AllLeagueOffer, type OfferPiece } from "../../../lib/helpers/generator/allLeagues";
 import { leagueCrunch } from "../../../lib/helpers/generator/rosterCuts";
 import type { PlayerStances } from "../../../lib/helpers/generator/stances";
+import type { OwnerHolds } from "../../../lib/helpers/generator/holds";
 import { tradeWindow } from "../../../lib/helpers/generator/tradeWindow";
 import type { BoardInput } from "../../../lib/helpers/generator/tradeBoard";
 import type {
@@ -42,6 +43,8 @@ export interface OwnerOffersArgs {
   attempts: readonly TradeAttempt[];
   discardedTrades: LeagueExpiringBlocks;
   playerStances: PlayerStances;
+  /** Each owner's hold on one of his players, league by league (holds.ts): a held player isn't asked for. */
+  ownerHolds?: OwnerHolds;
   ignoredOwnerIds: readonly string[];
   /** The Management screen's row for the league (null: none, the dues rule is assumed). */
   mgmt: LeagueMgmtRow | null;
@@ -80,7 +83,7 @@ export default function OwnerOffers({ rosterId, args }: { rosterId: number; args
   );
   const { input: base, memory, ignored, myRosterId } = useBoardBase({
     allPicks: args.allPicks, fcTrendData: args.fcTrendData, attempts: args.attempts, discardedTrades: args.discardedTrades,
-    playerStances: args.playerStances, ownerFacts: acceptance.owner, ignoredOwnerIds: args.ignoredOwnerIds, mgmt: args.mgmt, crunch,
+    playerStances: args.playerStances, ownerHolds: args.ownerHolds, ownerFacts: acceptance.owner, ignoredOwnerIds: args.ignoredOwnerIds, mgmt: args.mgmt, crunch,
   });
   const win = useMemo(() => tradeWindow(selectedLeague, args.nflState as Parameters<typeof tradeWindow>[1]), [selectedLeague, args.nflState]);
   const isIgnored = ignored.some((r) => Number(r.roster_id) === rosterId);

@@ -15,7 +15,7 @@ const fixture = vi.hoisted(() => ({ players: {} as Record<string, { position: st
 vi.mock("@/lib/PlayersContext", () => ({ usePlayers: () => fixture.players }));
 vi.mock("@/components/contracts/ContractSituation", () => ({ ContractChips: () => null, TradeContractNote: () => null }));
 
-import BoardCard from "@/components/tradeHub/BoardCard";
+import BoardCard, { type BoardCardProps } from "@/components/tradeHub/BoardCard";
 import type { PriceTimingModel } from "@/lib/helpers/priceTiming/priceTiming";
 import PriceWindows, { TimingChip, TimingNotes } from "@/components/tradeHub/PriceTiming";
 import DeclineReasonTaps from "@/components/tradeHub/DeclineReasonTaps";
@@ -62,10 +62,14 @@ describe("BoardCard", () => {
     onSetStance: vi.fn(), onOpenPlayer: vi.fn(), onOpenRoster: vi.fn(), onOpenInCalculator: vi.fn(),
     onSent: vi.fn(async () => {}), onDiscard: vi.fn(), previewTradeSimulation: vi.fn(() => null),
   });
-  const card = (h: ReturnType<typeof handlers>, extra: { sent?: boolean; at?: number; stances?: Record<string, { stance: "want" | "avoid" | "selling" | "keep"; until: string }> } = {}) => render(
+  const card = (h: ReturnType<typeof handlers>, extra: {
+    sent?: boolean; at?: number; stances?: Record<string, { stance: "want" | "avoid" | "selling" | "keep"; until: string }>;
+    onSetOwnerHold?: BoardCardProps["onSetOwnerHold"]; ownerHoldOf?: BoardCardProps["ownerHoldOf"];
+  } = {}) => render(
     <BoardCard
       trade={trade} engine={engine} oppName="Sam" myRosterId={3} at={extra.at ?? Date.UTC(2026, 11, 20)} teams={6}
-      pickLabel={(a) => `${a.season} Rd ${a.round}`} stances={extra.stances ?? {}} sent={extra.sent ?? false} {...h}
+      pickLabel={(a) => `${a.season} Rd ${a.round}`} stances={extra.stances ?? {}} sent={extra.sent ?? false}
+      onSetOwnerHold={extra.onSetOwnerHold} ownerHoldOf={extra.ownerHoldOf} {...h}
     />
   );
 
@@ -113,14 +117,27 @@ describe("BoardCard", () => {
     if (!mine || mine.kind !== "player" || !his || his.kind !== "player") return;
     card(h, { stances: { [his.id]: { stance: "want", until: STANCE_NO_END } } });
     const mySelect = screen.getByLabelText(`Your stance on ${mine.name}`) as HTMLSelectElement;
-    expect([...mySelect.options].map((o) => o.value)).toEqual(["", "keep", "selling", "want", "avoid", "risk"]);
+    expect([...mySelect.options].map((o) => o.value)).toEqual(["", "keep", "selling", "hold30", "holdseason", "holddraft", "holdnext", "want", "avoid", "low", "risk"]);
     fireEvent.change(mySelect, { target: { value: "keep" } });
     expect(h.onSetStance).toHaveBeenCalledWith(mine.id, "keep");
     const hisSelect = screen.getByLabelText(`Your stance on ${his.name}`) as HTMLSelectElement;
-    expect([...hisSelect.options].map((o) => o.value)).toEqual(["", "want", "avoid", "risk"]);
+    expect([...hisSelect.options].map((o) => o.value)).toEqual(["", "want", "avoid", "low", "risk"]);
     expect(hisSelect.value).toBe("want");
     fireEvent.change(hisSelect, { target: { value: "" } });
     expect(h.onSetStance).toHaveBeenCalledWith(his.id, null);
+  });
+
+  it("sets the owner's hold on his player, not on the user's (holds.ts)", () => {
+    const h = handlers();
+    const onSetOwnerHold = vi.fn();
+    const mine = trade.give.find((a) => a.kind === "player"), his = trade.get.find((a) => a.kind === "player");
+    if (!mine || mine.kind !== "player" || !his || his.kind !== "player") return;
+    card(h, { onSetOwnerHold, ownerHoldOf: () => null });
+    expect(screen.queryByLabelText(new RegExp(`hold on ${mine.name}$`))).toBeNull();
+    const select = screen.getByLabelText(new RegExp(`hold on ${his.name}$`)) as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual(["", "now", "season", "draft", "never"]);
+    fireEvent.change(select, { target: { value: "draft" } });
+    expect(onSetOwnerHold).toHaveBeenCalledWith(trade.partnerRosterId, his.id, "draft");
   });
 
   it("says why an offer makes no sense from the card: the menu opens under it, and saving hands back the offer and the reasons", () => {

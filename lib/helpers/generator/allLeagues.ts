@@ -32,7 +32,8 @@ import { YOUNG_YEARS, type EngineAsset, type ValueEngine } from "../valueEngine/
 import { toPrediction, type AcceptPrediction } from "../acceptance/acceptanceModel";
 import { leagueDues } from "./leagueDues";
 import { offerMemory, type OfferMemory } from "./offerMemory";
-import { riskPlayers, stanceShift, type PlayerStances } from "./stances";
+import { keptPlayers, lowPlayers, stanceShift, type PlayerStances } from "./stances";
+import { leagueLastWeek, type OwnerHolds } from "./holds";
 import { tradeWindow } from "./tradeWindow";
 import { rookieOnlyTaxi, type BoardInput, type BoardTrade, type TradePurpose } from "./tradeBoard";
 import { pickIsUsed, pickShare, type LeagueDraftNight } from "../draftNight/draftNight";
@@ -65,6 +66,8 @@ export interface AllLeagueContext {
   stances: PlayerStances;
   attempts: readonly TradeAttempt[];
   discards: LeagueExpiringBlocks;
+  /** Each owner's hold on one of his players, league by league (./holds.ts). Absent: none. */
+  ownerHolds?: OwnerHolds;
   ignoredOwnerIds: readonly string[];
   /** The Management Hub's rows by league (undefined: not read, no dues counted). */
   mgmt?: Readonly<Record<string, LeagueMgmtRow>> | null;
@@ -129,7 +132,10 @@ export function leagueBoardSetup(src: LeagueSource, ctx: AllLeagueContext): Leag
   });
   if (!engine) return { kind: "unread" };
 
-  const memory = offerMemory({ leagueId, attempts: ctx.attempts, discards: ctx.discards[leagueId] ?? null, k: engine.k, now: ctx.now });
+  const memory = offerMemory({
+    leagueId, attempts: ctx.attempts, discards: ctx.discards[leagueId] ?? null, k: engine.k,
+    lastWeek: leagueLastWeek(league), ownerHolds: ctx.ownerHolds?.[leagueId] ?? null, now: ctx.now,
+  });
   const cut = qbCut(ctx.players, dynasty);
   let dealsKnown = true;
   const owner = (rosterId: number) => {
@@ -165,7 +171,8 @@ export function leagueBoardSetup(src: LeagueSource, ctx: AllLeagueContext): Leag
     openSpots: (rosterId) => open.get(rosterId) ?? null,
     crunch: leagueCrunch({ league, rosters, tradedPicks: src.tradedPicks, drafts: src.drafts }, ctx.players as Record<string, SleeperPlayer>, ctx.nflState) ?? undefined,
     shift: stanceShift(ctx.stances, myPlayers, ctx.now),
-    keep: riskPlayers(ctx.stances, ctx.now),
+    keep: keptPlayers(ctx.stances, ctx.now),
+    noAsk: lowPlayers(ctx.stances, ctx.now),
     at: ctx.now,
     dues: ctx.mgmt === undefined ? undefined : leagueDues(ctx.mgmt?.[leagueId] ?? null),
     skip: memory.skip, avoid: memory.avoid, avoidGive: memory.avoidGive, priced: memory.priced, tweak: memory.tweak,

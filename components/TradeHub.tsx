@@ -24,6 +24,8 @@ import type {
 } from "../lib/types";
 import type { AnnotatedTrade } from "../hooks/useUserTrades";
 import type { PlayerStances, Stance } from "../lib/helpers/generator/stances";
+import { activeOwnerHold, type OwnerHold, type OwnerHolds } from "../lib/helpers/generator/holds";
+import { OwnerHoldPicker } from "./shared/OwnerHoldPicker";
 import type { OfferFrom } from "../lib/helpers/generator/offerCheck";
 import type { TradeHubSection } from "../app/hooks/useHubRouting";
 import { usePlayers } from "../lib/PlayersContext";
@@ -77,6 +79,9 @@ interface TradeHubProps {
   /** The user's stance on players (Want / Avoid / Selling / Keep), every league. */
   playerStances: PlayerStances;
   onSetPlayerStance: (playerId: string, stance: Stance | null) => void;
+  /** Each owner's hold on one of his players, league by league (lib/helpers/generator/holds.ts). */
+  ownerHolds: OwnerHolds;
+  onSetOwnerHold: (leagueId: string, rosterId: number, playerId: string, hold: OwnerHold | null, lastWeek?: number) => void;
   openPlayer: (id: string) => void;
   loadUserTrades: (ownerId: string, bypass?: boolean) => void;
   tradeHubData: AnnotatedTrade[] | null;
@@ -118,7 +123,7 @@ function TradeHub({
   user, allPicks: leaguePicks,
   calcOpponentRosterId, setCalcOpponentRosterId,
   loadingCalcValues,
-  discardedTrades, discardFinderTrade, playerStances, onSetPlayerStance,
+  discardedTrades, discardFinderTrade, playerStances, onSetPlayerStance, ownerHolds, onSetOwnerHold,
   openPlayer, loadUserTrades,
   tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId,
   tradeAttempts,
@@ -286,6 +291,7 @@ function TradeHub({
     attempts: log,
     discards: discardedTrades,
     stances: playerStances,
+    ownerHolds,
     ignoredOwnerIds,
     mgmt: leagueMgmtData,
     nflState,
@@ -321,9 +327,12 @@ function TradeHub({
   // Offers sent to the user that still wait, every league; the selected league's are read by its engine.
   const waiting = useMemo(() => log.filter((a) => a.initiated_by === "THEM" && a.status === "PENDING")
     .sort((x, y) => Date.parse(y.attempted_at) - Date.parse(x.attempted_at)), [log]);
-  const { input: boardBase, myRosterId } = useBoardBase({
-    allPicks, fcTrendData, attempts: log, discardedTrades, playerStances, ownerFacts: acceptance.owner, ignoredOwnerIds, mgmt, crunch,
+  const { input: boardBase, myRosterId, lastWeek } = useBoardBase({
+    allPicks, fcTrendData, attempts: log, discardedTrades, playerStances, ownerHolds, ownerFacts: acceptance.owner, ignoredOwnerIds, mgmt, crunch,
   });
+  const setHold = useCallback((rosterId: number, playerId: string, hold: OwnerHold | null) => {
+    if (leagueId) onSetOwnerHold(leagueId, rosterId, playerId, hold, lastWeek);
+  }, [leagueId, onSetOwnerHold, lastWeek]);
 
   const myPickRosterId = rosters.find((r) => r.owner_id === user?.user_id)?.roster_id;
 
@@ -422,6 +431,8 @@ function TradeHub({
                     onNoSense={noSense}
                     playerStances={playerStances}
                     onSetPlayerStance={onSetPlayerStance}
+                    ownerHolds={ownerHolds}
+                    onSetOwnerHold={setHold}
                     ownerFacts={acceptance.owner}
                     onRefreshDirection={onRefreshDirection}
                     leagueUpdating={leagueUpdating}
@@ -480,6 +491,7 @@ function TradeHub({
                   attempts={log}
                   discardedTrades={discardedTrades}
                   playerStances={playerStances}
+                  ownerHolds={ownerHolds}
                   ownerFacts={acceptance.owner}
                   calcFrom={calcFrom}
                   setCalcFrom={setCalcFrom}
@@ -568,12 +580,23 @@ function TradeHub({
               <div className="flex-1 space-y-1 overflow-y-auto px-4 py-3">
                 {rosterPlayers.length === 0 && <p className="py-4 text-center text-[13px] text-ink-3">No players found</p>}
                 {rosterPlayers.map(({ pid, p, val }) => (
-                  <div key={pid} className="flex items-center justify-between rounded-lg bg-raised px-3 py-2">
+                  <div key={pid} className="flex items-center justify-between gap-2 rounded-lg bg-raised px-3 py-2">
                     <div className="flex min-w-0 items-center gap-2">
                       <button onClick={() => openPlayer(pid)} className="truncate text-left text-sm text-ink transition hover:underline">{p?.full_name ?? pid}</button>
                       {p && <span className="shrink-0 text-[12px] text-ink-3">{p.position}{p.team ? ` · ${p.team}` : ""}{p.age ? ` · ${p.age}` : ""}</span>}
                     </div>
-                    <span className="ml-2 shrink-0 text-[12px] tabular-nums text-ink-2">{val > 0 ? val.toLocaleString() : "—"}</span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      {leagueId && viewRosterRosterId !== myPickRosterId && (
+                        <OwnerHoldPicker
+                          entry={activeOwnerHold(ownerHolds[leagueId], viewRosterRosterId, pid, now)}
+                          onChange={(hold) => setHold(viewRosterRosterId, pid, hold)}
+                          playerName={p?.full_name ?? pid}
+                          ownerName={ownerName}
+                          now={now}
+                        />
+                      )}
+                      <span className="text-[12px] tabular-nums text-ink-2">{val > 0 ? val.toLocaleString() : "—"}</span>
+                    </span>
                   </div>
                 ))}
               </div>

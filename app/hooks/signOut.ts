@@ -19,12 +19,12 @@ type Annotations = ReturnType<typeof usePlayerAnnotations>;
 export function createSignOut({
   setSupabaseUser, setDashboardAlerts, setDismissedAlertIds,
   setLoginEmail, setLoginPassword, setLoginLoading, setResetLoading, setShowLoginPassword, setSupabaseError, setSupabaseMessage,
-  setPlayerStances, setDiscardedTrades, setDirectionLanes, setLineupAvailabilityOverrides, setPickValueOverrides,
+  setPlayerStances, setDiscardedTrades, setDirectionLanes, setOwnerHolds, setLineupAvailabilityOverrides, setPickValueOverrides,
   alertStorageKey, alertSnapshotStorageKey, dismissedAlertStorageKey, alertStoreScope,
   disconnectSleeper,
 }: Pick<Auth, "setSupabaseUser" | "setLoginEmail" | "setLoginPassword" | "setLoginLoading" | "setResetLoading" | "setShowLoginPassword" | "setSupabaseError" | "setSupabaseMessage">
   & Pick<Alerts, "setDashboardAlerts" | "setDismissedAlertIds" | "alertStorageKey" | "dismissedAlertStorageKey" | "alertStoreScope">
-  & Pick<Annotations, "setPlayerStances" | "setDiscardedTrades" | "setDirectionLanes" | "setLineupAvailabilityOverrides">
+  & Pick<Annotations, "setPlayerStances" | "setDiscardedTrades" | "setDirectionLanes" | "setOwnerHolds" | "setLineupAvailabilityOverrides">
   & Pick<ReturnType<typeof usePickValueOverrides>, "setPickValueOverrides">
   & Pick<ReturnType<typeof useSleeperUser>, "disconnectSleeper">
   & {
@@ -53,6 +53,7 @@ export function createSignOut({
       setPlayerStances({});
       setDiscardedTrades({});
       setDirectionLanes({});
+      setOwnerHolds({});
       setLineupAvailabilityOverrides({});
       setPickValueOverrides({});
       // Clear localStorage user-specific data so next user starts fresh (shared-
@@ -73,6 +74,7 @@ export function createSignOut({
       removeLocalStorageItem("noInterestPlayers_v1");
       removeLocalStorageItem("discardedFinderTrades_v1");
       removeLocalStorageItem("playerStances_v1");
+      removeLocalStorageItem("ownerHolds_v1");
       removeLocalStorageItem("lineupAvailability_v1");
       removeLocalStorageItem("ignoredOwnerIds");
       removeLocalStorageItem("ignoredOwnerIdsSynced_v1");

@@ -6,19 +6,23 @@
 // ============================================================
 // The timers, by the reason the user tapped when an offer came back with a
 // no (the 11/30 call on 12.4; the old Finder's decline memory, "Never Accept"
-// tags and 28-day window are gone):
+// tags and 28-day window are gone). Every one of them since 2026-12-05 is the
+// same hold: 30 days, or until the league's fantasy playoffs are over if that
+// comes first (./holds.ts declineHoldUntil; the user: "if someone rejects a
+// trade it should only be held out of the finder for 30 days and or until the
+// season roles over. So if it's like week 14 then right when the playoffs
+// end"). It was 60 days for the first three and the picks tweak.
 //
-//   he won't sell him        that piece of his isn't asked for, 60 days
-//   he doesn't want my guy   that piece of the user's isn't offered to him,
-//                            60 days
+//   he won't sell him        that piece of his isn't asked for (for longer,
+//                            the user sets the owner's hold on the player:
+//                            holds.ts OwnerHold, read here as `avoid` too)
+//   he doesn't want my guy   that piece of the user's isn't offered to him
 //   the price                the same pieces of his only come back in a
-//                            better offer (PRICED_STEP in tradeBoard.ts), 60
-//                            days
-//   no reason, no answer,    the same offer isn't shown again for 30 days
+//                            better offer (PRICED_STEP in tradeBoard.ts)
+//   no reason, no answer,    the same offer isn't shown again
 //   or a counter
 //   a no or no answer to an  the same offer with only the user's picks
-//   offer with picks in it   changed for ones no better isn't shown for 60
-//                            days (`tweak`; the user, 2026-12-04: he sends a
+//   offer with picks in it   changed for ones no better isn't shown (`tweak`; the user, 2026-12-04: he sends a
 //                            2028 2nd for a player and it is declined, "they
 //                            probably wont take a different 2028 2nd or a
 //                            2029 2nd or a 2029 3rd so stop suggesting it
@@ -39,13 +43,14 @@
 import type { TradeAttempt } from "../../types";
 import { packageAt } from "../acceptance/acceptanceModel";
 import { tradeFingerprint } from "./tradeBoard";
+import { activeOwnerHold, declineHoldUntil, DECLINE_HOLD_DAYS, DEFAULT_LAST_WEEK, type OwnerHoldEntry } from "./holds";
 
-const DAY = 24 * 60 * 60 * 1000;
-export const WONT_SELL_DAYS = 60;
-export const DONT_WANT_DAYS = 60;
-export const PRICE_DAYS = 60;
-export const NO_REASON_DAYS = 30;
-export const TWEAK_DAYS = 60;
+/** Each decline timer, at most (the league's fantasy season ending sooner cuts it short: holds.ts declineHoldUntil). */
+export const WONT_SELL_DAYS = DECLINE_HOLD_DAYS;
+export const DONT_WANT_DAYS = DECLINE_HOLD_DAYS;
+export const PRICE_DAYS = DECLINE_HOLD_DAYS;
+export const NO_REASON_DAYS = DECLINE_HOLD_DAYS;
+export const TWEAK_DAYS = DECLINE_HOLD_DAYS;
 
 const isPickKey = (key: string): boolean => key.startsWith("pick:");
 /** A pick piece's round (`pick:<season>-<round>-<roster>`). */
@@ -120,7 +125,7 @@ export interface OfferMemory {
    *  off its timer). */
   tweak: (partnerRosterId: number, giveKeys: readonly string[], askKeys: readonly string[]) => number | null;
   /** What is held back right now, for the screen's note. */
-  counts: { out: number; quiet: number; discarded: number; wontSell: number; dontWant: number; priced: number; tweaks: number };
+  counts: { out: number; quiet: number; discarded: number; wontSell: number; dontWant: number; priced: number; tweaks: number; ownerHolds: number };
 }
 
 export interface OfferMemoryInput {
@@ -131,6 +136,10 @@ export interface OfferMemoryInput {
   discards?: Readonly<Record<string, string>> | null;
   /** The even exponent the packages are priced at (the engine's `k`). */
   k: number;
+  /** The league's last fantasy week (holds.ts leagueLastWeek): a decline's hold ends with the season at the latest. */
+  lastWeek?: number;
+  /** The owners' holds on their players in this league ("<roster>:<player>" → the hold; holds.ts). */
+  ownerHolds?: Readonly<Record<string, OwnerHoldEntry>> | null;
   now?: number;
 }
 
@@ -141,10 +150,12 @@ export function offerMemory(input: OfferMemoryInput): OfferMemory {
   const priced = new Map<string, number>();
   /** tweakKey → the picks (rounds, earliest first) of each offer he turned down, and when. */
   const turned = new Map<string, { rounds: number[]; at: number }[]>();
-  const counts = { out: 0, quiet: 0, discarded: 0, wontSell: 0, dontWant: 0, priced: 0, tweaks: 0 };
-  const within = (iso: string | null | undefined, days: number): boolean => {
+  const counts = { out: 0, quiet: 0, discarded: 0, wontSell: 0, dontWant: 0, priced: 0, tweaks: 0, ownerHolds: 0 };
+  const lastWeek = input.lastWeek ?? DEFAULT_LAST_WEEK;
+  // A decline is held 30 days, or to the end of the league's fantasy season if that is sooner.
+  const held = (iso: string | null | undefined): boolean => {
     const t = iso ? Date.parse(iso) : NaN;
-    return Number.isFinite(t) && now - t < days * DAY;
+    return Number.isFinite(t) && now < declineHoldUntil(t, lastWeek);
   };
 
   for (const a of input.attempts) {
@@ -161,7 +172,7 @@ export function offerMemory(input: OfferMemoryInput): OfferMemory {
     if (a.status === "ACCEPTED" || a.initiated_by !== "ME") continue;
     const answered = a.resolved_at ?? a.attempted_at;
     // Whatever the reason: the same offer with other picks no better is the same offer to him.
-    if (a.status !== "COUNTERED" && (a.give_picks ?? []).length > 0 && within(answered, TWEAK_DAYS)) {
+    if (a.status !== "COUNTERED" && (a.give_picks ?? []).length > 0 && held(answered)) {
       const { give, get } = attemptPieceKeys(a);
       const key = tweakKey(partner, give, get);
       const list = turned.get(key) ?? [];
@@ -171,9 +182,9 @@ export function offerMemory(input: OfferMemoryInput): OfferMemory {
     }
     const reasons = a.status === "DECLINED" ? parseDeclineReasons(a.counter_details) : null;
     if (reasons && hasReasons(reasons)) {
-      if (within(answered, WONT_SELL_DAYS)) for (const key of reasons.wontSell) wontSell.add(`${partner}|${key}`);
-      if (within(answered, DONT_WANT_DAYS)) for (const key of reasons.dontWant) dontWant.add(`${partner}|${key}`);
-      if (reasons.price && within(answered, PRICE_DAYS)) {
+      if (held(answered)) for (const key of reasons.wontSell) wontSell.add(`${partner}|${key}`);
+      if (held(answered)) for (const key of reasons.dontWant) dontWant.add(`${partner}|${key}`);
+      if (reasons.price && held(answered)) {
         const { get } = attemptPieceKeys(a);
         const gave = packageAt([...a.give_players, ...a.give_picks].map((p) => Number(p.value) || 0), input.k);
         const key = askSetKey(partner, get);
@@ -184,10 +195,15 @@ export function offerMemory(input: OfferMemoryInput): OfferMemory {
       // A reason about a piece already keeps the offer off the board (one of its pieces is held back).
       continue;
     }
-    if (within(answered, NO_REASON_DAYS)) { skip.add(attemptFingerprint(a)); counts.quiet++; }
+    if (held(answered)) { skip.add(attemptFingerprint(a)); counts.quiet++; }
   }
   for (const [fingerprint, until] of Object.entries(input.discards ?? {})) {
     if (Date.parse(until) > now) { skip.add(fingerprint); counts.discarded++; }
+  }
+  const holds = input.ownerHolds ?? null;
+  for (const key of Object.keys(holds ?? {})) {
+    const [roster, player] = key.split(":");
+    if (activeOwnerHold(holds, Number(roster), player, now)) counts.ownerHolds++;
   }
   counts.wontSell = wontSell.size;
   counts.dontWant = dontWant.size;
@@ -195,7 +211,7 @@ export function offerMemory(input: OfferMemoryInput): OfferMemory {
 
   return {
     skip,
-    avoid: (partner, key) => wontSell.has(`${partner}|${key}`),
+    avoid: (partner, key) => wontSell.has(`${partner}|${key}`) || (counts.ownerHolds > 0 && !key.startsWith("pick:") && activeOwnerHold(holds, partner, key, now) != null),
     avoidGive: (partner, key) => dontWant.has(`${partner}|${key}`),
     priced: (partner, askKeys) => priced.get(askSetKey(partner, askKeys)) ?? null,
     tweak: (partner, giveKeys, askKeys) => {

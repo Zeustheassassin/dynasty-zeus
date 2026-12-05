@@ -30,7 +30,9 @@
 // generator-boards-2026-before.md: the two side by side are the before and
 // after of a stage of the 2026-12-04 answers plan. --max-behind (with
 // --boards) reads them at another lowball line and writes
-// generator-boards-2026-mb<percent>.md.
+// generator-boards-2026-mb<percent>.md. --off posNeed,sellerVet (with
+// --boards) turns only those rules off: one stage's before, written to
+// generator-boards-2026-off-<names>.md.
 // ============================================================
 
 import fs from "node:fs";
@@ -134,6 +136,13 @@ const reals = data.recentTrades(now, RECENT_DAYS);
 console.log(`${reals.length} completed trades of the last ${RECENT_DAYS} days read`);
 const model: GeneratorModel = BEFORE ? withoutAnswerRules(GENERATOR_MODEL) : { ...GENERATOR_MODEL };
 if (MAX_BEHIND != null && Number.isFinite(MAX_BEHIND)) model.maxBehind = MAX_BEHIND;
+// --off posNeed,sellerVet (with --boards): those rules off, the rest as shipped: one stage's before.
+const OFF = process.argv.includes("--off") ? process.argv[process.argv.indexOf("--off") + 1].split(",").filter(Boolean) : [];
+for (const name of OFF) {
+  const rule = (model as unknown as Record<string, unknown>)[name];
+  if (rule && typeof rule === "object" && "rule" in rule) (model as unknown as Record<string, unknown>)[name] = { ...rule, rule: false };
+  else throw new Error(`--off ${name}: not a rule of generator.json`);
+}
 
 // ── 1. The gain measure ──────────────────────────────────────
 
@@ -466,7 +475,7 @@ if (!QUICK) {
 }
 fs.mkdirSync(BACKTEST_DIR, { recursive: true });
 const report = path.join(BACKTEST_DIR, BOARDS_ONLY
-  ? (BEFORE ? "generator-boards-2026-before.md" : MAX_BEHIND != null ? `generator-boards-2026-mb${Math.round(MAX_BEHIND * 100)}.md` : "generator-boards-2026.md")
+  ? (BEFORE ? "generator-boards-2026-before.md" : OFF.length > 0 ? `generator-boards-2026-off-${OFF.join("-")}.md` : MAX_BEHIND != null ? `generator-boards-2026-mb${Math.round(MAX_BEHIND * 100)}.md` : "generator-boards-2026.md")
   : "generator-fit-2026.md");
 fs.writeFileSync(report, out.join("\n"));
 console.log(`report: ${report}`);

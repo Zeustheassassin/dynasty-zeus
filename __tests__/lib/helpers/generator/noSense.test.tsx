@@ -24,7 +24,7 @@ import {
   NO_SENSE_DAYS, NO_SENSE_REASONS, NO_SENSE_SIDES, type FeedbackEntry, type FeedbackSnapshot, type NoSenseAnswer,
 } from "@/lib/helpers/generator/noSense";
 import {
-  activeStance, riskPlayers, seasonEnd, stanceKind, stanceOfKind, stanceShift, stanceUntil, MY_STANCES, STANCE_LABEL, STANCE_SHIFT, THEIR_STANCES,
+  activeStance, keptPlayers, seasonEnd, stanceKind, stanceOfKind, stanceShift, stanceUntil, MY_STANCES, STANCE_LABEL, STANCE_SHIFT, THEIR_STANCES,
   type PlayerStances,
 } from "@/lib/helpers/generator/stances";
 import { GENERATOR_MODEL, type BoardTrade } from "@/lib/helpers/generator/tradeBoard";
@@ -277,8 +277,8 @@ describe("the Job at risk stance", () => {
     expect(shift(asset("p1"))).toBe(STANCE_SHIFT.risk);
     expect(STANCE_SHIFT.risk).toBe(0.5);
     // On the user's own roster he is left out of what the board offers; one that has run out isn't.
-    expect([...riskPlayers(stances, NOW)]).toEqual(["p1"]);
-    expect(riskPlayers(null).size).toBe(0);
+    expect([...keptPlayers(stances, NOW)]).toEqual(["p1"]);
+    expect(keptPlayers(null).size).toBe(0);
     expect(activeStance(stances, "p3", NOW)).toBeNull();
   });
 });

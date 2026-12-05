@@ -28,7 +28,7 @@ import { ACCEPT_MODEL } from "../acceptance/acceptanceModel";
 import { pickKeyOf, type EngineAsset, type TradeInput, type TradeSideInput } from "../valueEngine/engine";
 import type { DirectionPick } from "../direction/pickSlots";
 import {
-  bestPiece, buildTradeBoard, heldYoung, lateForYoung, lateShare, lateVetWhy, type QbCount, type QbRoomWhy, offerContext, pastWindow, pieceKey, readOffer, tradeFingerprint, tradeLook, winsSoon, GENERATOR_MODEL, PRICED_STEP, LATE_AGE,
+  bestPiece, buildTradeBoard, heldYoung, lateForYoung, sellerVetWhy, slotsAt, unneededAt, lateShare, lateVetWhy, type QbCount, type QbRoomWhy, offerContext, pastWindow, pieceKey, readOffer, tradeFingerprint, tradeLook, winsSoon, GENERATOR_MODEL, PRICED_STEP, LATE_AGE,
   type BoardInput, type BoardTrade, type GeneratorModel, type LateVetWhy, type OfferRead, type RejectReason, type TradeBoard,
 } from "./tradeBoard";
 import { isCornerstone } from "./tradeGain";
@@ -83,6 +83,8 @@ export const CUT_TEXT: Readonly<Record<RejectReason, string>> = {
   farPick: "brought back, as the main piece, a pick your team's window has no use for",
   qbRoom: "left a quarterback room too full or too thin, yours or his",
   lateForYoung: "gave a young player for a late pick (the back half of the 2nd round or later), yours or his",
+  posNeed: "brought a tight end to a team already set there, yours or his",
+  sellerVet: "sent a second-contract running back, or a main piece of 26 or older, to an owner who is selling",
 };
 
 /** A board's most common cuts, most first ("unread" left out: it isn't a reason). */
@@ -95,7 +97,7 @@ export function topCuts(board: TradeBoard, n = 3): { code: RejectReason; count: 
 }
 
 /** The order a "don't send" verdict names its first reason in: what he would think first, then what the user would. */
-const SEND_ORDER: readonly RejectReason[] = ["tweak", "senseless", "theirGain", "lowball", "userBehind", "qbRoom", "lateForYoung", "farPick", "gain", "lateVet", "laterPick", "priced", "small", "chance"];
+const SEND_ORDER: readonly RejectReason[] = ["tweak", "senseless", "theirGain", "lowball", "userBehind", "qbRoom", "sellerVet", "posNeed", "lateForYoung", "farPick", "gain", "lateVet", "laterPick", "priced", "small", "chance"];
 const SEND_HEADLINE: Partial<Record<RejectReason, string>> = {
   senseless: "Makes no sense for him",
   theirGain: "Nothing in it for him",
@@ -109,6 +111,8 @@ const SEND_HEADLINE: Partial<Record<RejectReason, string>> = {
   farPick: "A pick your window has no use for",
   qbRoom: "The quarterback room says no",
   lateForYoung: "A young player for a late pick",
+  posNeed: "He doesn't need that position",
+  sellerVet: "Wrong timeline for a seller",
   small: "Too small to matter",
   chance: "Long shot",
 };
@@ -246,6 +250,27 @@ export function whyText(code: RejectReason, o: OfferRead, base: BoardBaseInput):
       one(o.read.a.gives, o.read.a.gets, true);
       one(o.read.a.gets, o.read.a.gives, false);
       return lines.join(" ");
+    }
+    case "posNeed": {
+      const lines: string[] = [];
+      const one = (rosterId: number, gets: readonly EngineAsset[], gives: readonly EngineAsset[], you: boolean) => {
+        const p = unneededAt(base.engine, rosterId, gets, gives, model.posNeed);
+        if (!p) return;
+        const n = slotsAt(base.engine.slots, p.pos);
+        lines.push(`${you ? "You already hold" : "He already holds"} ${n === 1 ? "a" : n} ${POSITION_WORD[p.pos] ?? p.pos}${n === 1 ? "" : "s"} worth at least ${p.name}'s price, as many as the league starts: ${p.name} would only play flex or sit, and none of that position goes back.`);
+      };
+      one(o.read.a.rosterId, o.read.a.gets, o.read.a.gives, true);
+      one(o.read.b.rosterId, o.read.a.gives, o.read.a.gets, false);
+      return lines.join(" ");
+    }
+    case "sellerVet": {
+      const why = sellerVetWhy(o.read.a.gives, o.read.b.direction, model.sellerVet);
+      if (why === "rb") {
+        const rb = o.read.a.gives.find((a) => a.kind === "player" && a.pos === "RB" && a.age != null && a.age >= model.sellerVet.rbAge);
+        return `His team is selling, and ${rb?.kind === "player" ? `${rb.name} is a ${rb.age}-year-old running back` : "a running back in it is on his second contract"}: an owner selling doesn't take a second-contract running back.`;
+      }
+      const main = bestPiece(o.read.a.gives);
+      return `His team is selling, and the main piece he gets${main?.kind === "player" ? `, ${main.name}, is ${main.age}` : " is 26 or older"}: an owner selling wants younger players or picks back.`;
     }
     case "qbRoom": {
       const q = o.qbRoom;

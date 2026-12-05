@@ -9,6 +9,7 @@ import { chainLeagueIds } from "@/lib/leagueChain";
 import { addDays, DIRECTION_LANE_DAYS, TRADE_DISCARD_DAYS } from "@/lib/helpers/dispositions";
 import { lineupWeekKey } from "@/lib/helpers/lineupAvailability";
 import { STANCE_KIND_PREFIX, STANCE_LEAGUE, stanceKind, stanceUntil, type PlayerStances, type Stance } from "@/lib/helpers/generator/stances";
+import { OWNER_HOLD_KIND_PREFIX, ownerHoldKey, ownerHoldKind, ownerHoldUntil, type OwnerHold, type OwnerHolds } from "@/lib/helpers/generator/holds";
 import type {
   LeagueExpiringBlocks,
   LineupAvailabilityOverride,
@@ -40,6 +41,11 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
   // league_id "ALL", kind STANCE_<stance>): player id -> stance + when it stops applying. See stances.ts.
   const [playerStances, setPlayerStances] = useState<PlayerStances>(() =>
     getLocalStorageItem<PlayerStances>("playerStances_v1", {})
+  );
+  // Each owner's hold on one of his players, league by league (finder_temp_blocks kind OWNER_HOLD_<hold>, block_key
+  // "<roster>:<player>"): leagueId -> that key -> the hold and when it stops applying. See holds.ts.
+  const [ownerHolds, setOwnerHolds] = useState<OwnerHolds>(() =>
+    getLocalStorageItem<OwnerHolds>("ownerHolds_v1", {})
   );
   // The user's own call on a league's direction (kind DIRECTION_LANE): leagueId -> lane -> ISO expires_at.
   const [directionLanes, setDirectionLanes] = useState<LeagueExpiringBlocks>(() =>
@@ -175,6 +181,36 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
       .then(() => {}, (err: unknown) => log.error("player stance save failed", { err: String(err) }));
   }, []);
 
+  // Sets (or clears, when hold is null) an owner's hold on one of his players in a league: the Finder doesn't ask him
+  // for that player while it holds (holds.ts). One hold per player: the earlier row is removed first, under every
+  // season of the league, then the new one saved. `lastWeek`: the league's last fantasy week (a "this season" hold
+  // ends with its playoffs).
+  const setOwnerHold = useCallback((leagueId: string, rosterId: number, playerId: string, hold: OwnerHold | null, lastWeek?: number) => {
+    const sbUser = supabaseUserRef.current;
+    const key = ownerHoldKey(rosterId, playerId);
+    const until = hold ? ownerHoldUntil(hold, Date.now(), lastWeek) : null;
+    setOwnerHolds((prev) => {
+      const league = { ...(prev[leagueId] ?? {}) };
+      if (hold && until) league[key] = { hold, until };
+      else delete league[key];
+      const updated = { ...prev, [leagueId]: league };
+      setLocalStorageItem("ownerHolds_v1", updated);
+      return updated;
+    });
+    if (!sbUser) return;
+    supabase.from("finder_temp_blocks").delete()
+      .eq("user_id", sbUser.id).in("league_id", chainLeagueIds(getLeagueChainIndex(), leagueId)).like("kind", `${OWNER_HOLD_KIND_PREFIX}%`).eq("block_key", key)
+      .then(({ error }) => {
+        if (error) { log.error("owner hold clear failed", { err: error.message }); return; }
+        if (!hold || !until) return;
+        return supabase.from("finder_temp_blocks")
+          .upsert({ user_id: sbUser.id, league_id: leagueId, kind: ownerHoldKind(hold), block_key: key, expires_at: until },
+                  { onConflict: "user_id,league_id,kind,block_key" })
+          .then(({ error: saveError }) => { if (saveError) log.error("owner hold save failed", { err: saveError.message }); });
+      })
+      .then(() => {}, (err: unknown) => log.error("owner hold save failed", { err: String(err) }));
+  }, []);
+
   // Sets the lane the user wants for a league for DIRECTION_LANE_DAYS (null: back to the app's own read). One lane
   // per league: the league's earlier choice is removed first, then the new one saved.
   const setDirectionLane = useCallback((leagueId: string, lane: string | null) => {
@@ -253,6 +289,9 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
     playerStances,
     setPlayerStances,
     setPlayerStance,
+    ownerHolds,
+    setOwnerHolds,
+    setOwnerHold,
     lineupAvailabilityOverrides,
     setLineupAvailabilityOverrides,
     setLineupAvailabilityOverride,

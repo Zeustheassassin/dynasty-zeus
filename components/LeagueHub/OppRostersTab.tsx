@@ -6,6 +6,8 @@ import { CURRENT_YEAR, rankAgainstLeague } from "../../lib/helpers";
 import { pickDispositionKey } from "../../lib/helpers/dispositions";
 import { activeStance, THEIR_STANCES, type PlayerStances, type Stance } from "../../lib/helpers/generator/stances";
 import { StancePicker } from "../shared/StancePicker";
+import { OwnerHoldPicker } from "../shared/OwnerHoldPicker";
+import { activeOwnerHold, type OwnerHold, type OwnerHoldEntry } from "../../lib/helpers/generator/holds";
 import { ContractChips } from "../contracts/ContractSituation";
 import { PlayerName } from "../../lib/PlayerCardContext";
 import type { SleeperUser, SleeperTradedPick, SleeperPlayer } from "../../lib/types";
@@ -25,6 +27,11 @@ interface OppRostersTabProps {
   onSetPlayerStance?: (playerId: string, stance: Stance | null) => void;
   /** Inside the League page (site revamp R5): the owner is chosen there, so the picker here is left out. */
   embedded?: boolean;
+  /** This league's owner holds ("<roster>:<player>" → hold; holds.ts) and the setter. Absent: no hold picker. */
+  ownerHolds?: Readonly<Record<string, OwnerHoldEntry>>;
+  onSetOwnerHold?: (rosterId: number, playerId: string, hold: OwnerHold | null) => void;
+  /** The page's clock (days left on a hold). */
+  now?: number;
 }
 
 function OppRostersTab({
@@ -35,6 +42,9 @@ function OppRostersTab({
   playerStances,
   onSetPlayerStance,
   embedded = false,
+  ownerHolds,
+  onSetOwnerHold,
+  now = 0,
 }: OppRostersTabProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
@@ -172,14 +182,25 @@ function OppRostersTab({
                             {ROLE_LABEL[p.role] ?? ""}
                             <ContractChips sleeperId={p.player_id} compact />
                           </span>
-                          {onSetPlayerStance && (
-                            <StancePicker
-                              entry={activeStance(playerStances, p.player_id)}
-                              options={THEIR_STANCES}
-                              onChange={(stance) => onSetPlayerStance(p.player_id, stance)}
-                              playerName={p.full_name}
-                            />
-                          )}
+                          <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                            {onSetPlayerStance && (
+                              <StancePicker
+                                entry={activeStance(playerStances, p.player_id)}
+                                options={THEIR_STANCES}
+                                onChange={(stance) => onSetPlayerStance(p.player_id, stance)}
+                                playerName={p.full_name}
+                              />
+                            )}
+                            {onSetOwnerHold && oppRoster && (
+                              <OwnerHoldPicker
+                                entry={activeOwnerHold(ownerHolds, Number(oppRoster.roster_id), p.player_id, now)}
+                                onChange={(hold) => onSetOwnerHold(Number(oppRoster.roster_id), p.player_id, hold)}
+                                playerName={p.full_name}
+                                ownerName={users[oppRoster.owner_id] ?? undefined}
+                                now={now}
+                              />
+                            )}
+                          </span>
                         </div>
                       </div>
                     ))

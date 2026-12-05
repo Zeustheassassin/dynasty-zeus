@@ -117,6 +117,7 @@ export function useAppState() {
     discardedTrades, setDiscardedTrades, discardFinderTrade,
     directionLanes, setDirectionLanes, setDirectionLane,
     playerStances, setPlayerStances, setPlayerStance,
+    ownerHolds, setOwnerHolds, setOwnerHold,
     lineupAvailabilityOverrides, setLineupAvailabilityOverrides, setLineupAvailabilityOverride,
   } = usePlayerAnnotations(supabaseUser);
   const { pickValueOverrides, setPickValueOverrides, savePickValueOverrides } = usePickValueOverrides(supabaseUser);
@@ -432,14 +433,14 @@ const loadRosterRef = useRef<((league: SleeperLeague, opts?: { fresh?: boolean }
 // calls, this class's consensus), and the Sleeper link saved for the server's crons: app/hooks/useAccountData.ts.
 const { consensusCurrentYear } = useAccountData({
   supabaseUser, user, leagueChain, historicalSnapshotRef, setSupabaseMessage,
-  setPickValueOverrides, setLineupAvailabilityOverrides, setPlayerStances, setDiscardedTrades, setDirectionLanes, syncIgnoredOwners,
+  setPickValueOverrides, setLineupAvailabilityOverrides, setPlayerStances, setDiscardedTrades, setDirectionLanes, setOwnerHolds, syncIgnoredOwners,
 });
 
 // Sign-out, and everything it clears from memory and from this device: app/hooks/signOut.ts.
 const signOut = createSignOut({
   setSupabaseUser, setDashboardAlerts, setDismissedAlertIds,
   setLoginEmail, setLoginPassword, setLoginLoading, setResetLoading, setShowLoginPassword, setSupabaseError, setSupabaseMessage,
-  setPlayerStances, setDiscardedTrades, setDirectionLanes, setLineupAvailabilityOverrides, setPickValueOverrides,
+  setPlayerStances, setDiscardedTrades, setDirectionLanes, setOwnerHolds, setLineupAvailabilityOverrides, setPickValueOverrides,
   alertStorageKey, alertSnapshotStorageKey, dismissedAlertStorageKey, alertStoreScope,
   disconnectSleeper,
 });
@@ -1200,6 +1201,8 @@ const leagueUpdating = updatingLeagueRosters
     discardFinderTrade,
     playerStances,
     setPlayerStance,
+    ownerHolds,
+    setOwnerHold,
     tradeHubData,
     loadingTradeHub,
     tradeHubError,

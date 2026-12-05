@@ -16,7 +16,10 @@ import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 //   • one owner, a player of the user's every offer gives, a player every
 //     offer asks for
 //   • a stance on any player, in every league (Want / Avoid / Selling / Keep:
-//     a price, not a wall; lib/helpers/generator/stances.ts)
+//     a price, not a wall; lib/helpers/generator/stances.ts), the user's own
+//     holds and "lower than market" list (walls: never offered, never asked
+//     for), and an owner's hold on one of his players in this league
+//     (lib/helpers/generator/holds.ts), all listed in one panel
 //   • "I sent this" (one tap: the offer is logged with the model's chance)
 //     and Discard (14 days)
 //
@@ -42,8 +45,9 @@ import { useTradeBoard } from "../../hooks/useTradeBoard";
 import type { UseAcceptance } from "../../hooks/useAcceptance";
 import type { PickAsset } from "../../lib/helpers/valueEngine/engine";
 import {
-  activeStance, stanceDaysLeft, STANCE_LABEL, type PlayerStances, type Stance,
+  activeStance, isHoldStance, keptPlayers, lowPlayers, stanceDaysLeft, STANCE_LABEL, type PlayerStances, type Stance,
 } from "../../lib/helpers/generator/stances";
+import { activeOwnerHold, holdDaysLeft, OWNER_HOLD_LABEL, type OwnerHold, type OwnerHolds } from "../../lib/helpers/generator/holds";
 import { GENERATOR_MODEL, LATE_AGE, type BoardInput, type BoardTrade, type RejectReason } from "../../lib/helpers/generator/tradeBoard";
 import { duesPicksText } from "../../lib/helpers/generator/leagueDues";
 import { PICK_DUES_ROUNDS } from "../../lib/helpers/money/dues";
@@ -78,6 +82,9 @@ interface TradeFinderProps {
   /** The user's stance on players, every league. */
   playerStances: PlayerStances;
   onSetPlayerStance: (playerId: string, stance: Stance | null) => void;
+  /** Each owner's hold on one of his players, league by league, and the setter for this league (holds.ts). */
+  ownerHolds: OwnerHolds;
+  onSetOwnerHold: (rosterId: number, playerId: string, hold: OwnerHold | null) => void;
   /** What the acceptance model knows of an owner (hooks/useAcceptance.ts): the same facts the saved prediction uses. */
   ownerFacts: UseAcceptance["owner"];
   onMarkAttempted: (attempt: Omit<TradeAttempt, "id" | "user_id" | "attempted_at" | "resolved_at">) => Promise<void>;
@@ -120,7 +127,7 @@ interface TradeFinderProps {
 
 function TradeFinder({
   allPicks, user, loadingCalcValues, fcTrendData, nflState, ignoredOwnerIds,
-  attempts, discardedTrades, discardFinderTrade, onNoSense, playerStances, onSetPlayerStance, ownerFacts,
+  attempts, discardedTrades, discardFinderTrade, onNoSense, playerStances, onSetPlayerStance, ownerHolds, onSetOwnerHold, ownerFacts,
   onMarkAttempted, onRefreshDirection, leagueUpdating,
   finderTargetOppRosterId, setFinderTargetOppRosterId, finderPinnedPlayerId, setFinderPinnedPlayerId,
   finderTargetPlayerId, setFinderTargetPlayerId,
@@ -142,7 +149,7 @@ function TradeFinder({
   const { selectedLeagueDirections, setDirectionLane, previewTradeSimulation } = useValues();
   // The engine, the user's roster, the owners, stances and the offer log's memory: the Calculator reads the same.
   const { engine, input: baseInput, memory, partners: allPartners, ignored: ignoredInLeague, leagueId, myRosterId, now, dues } = useBoardBase({
-    allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerFacts, ignoredOwnerIds, mgmt, crunch,
+    allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerHolds, ownerFacts, ignoredOwnerIds, mgmt, crunch,
   });
   // Draft night (stage 29): the league's rookie draft, and the switch that keeps the board to offers moving one of
   // this class's picks.
@@ -196,6 +203,23 @@ function TradeFinder({
     }
     return out.sort((a, b) => a.stance.localeCompare(b.stance) || a.name.localeCompare(b.name));
   }, [playerStances, players, now]);
+  // The three lists the Finder leaves alone, apart from the price stances: the user's holds (and Job at risk), the
+  // "lower than market" list, and the owners' holds in this league.
+  const holdList = stanceList.filter((s) => isHoldStance(s.stance) || s.stance === "risk");
+  const lowList = stanceList.filter((s) => s.stance === "low");
+  const priceList = stanceList.filter((s) => !isHoldStance(s.stance) && s.stance !== "risk" && s.stance !== "low");
+  const ownerHoldList = useMemo(() => {
+    const out: { rosterId: number; id: string; name: string; hold: OwnerHold; days: number | null }[] = [];
+    const league = ownerHolds[leagueId] ?? {};
+    for (const key of Object.keys(league)) {
+      const [roster, id] = key.split(":");
+      const entry = activeOwnerHold(league, Number(roster), id, now);
+      if (entry) out.push({ rosterId: Number(roster), id, name: players[id]?.full_name ?? id, hold: entry.hold, days: holdDaysLeft(entry.until, now) });
+    }
+    return out.sort((a, b) => a.rosterId - b.rosterId || a.name.localeCompare(b.name));
+  }, [ownerHolds, leagueId, players, now]);
+  // A hold or a list set on a card takes the offers it touches off the board at once (the board is rebuilt behind).
+  const marks = useMemo(() => ({ kept: keptPlayers(playerStances, now), low: lowPlayers(playerStances, now) }), [playerStances, now]);
 
   const pickLabel = useCallback((asset: PickAsset, holderRosterId: number): string => enginePickLabel(asset, holderRosterId, ownerName), [ownerName]);
 
@@ -208,7 +232,11 @@ function TradeFinder({
   // An offer logged or discarded a moment ago leaves at once; the board behind it is rebuilt in the background.
   const sentHere = sentLog.filter((s) => s.leagueId === leagueId);
   const sentKeys = new Set(sentHere.map((s) => s.key));
-  const shown = (board?.trades ?? []).filter((t) => sentKeys.has(t.key) || !memory.skip.has(t.key));
+  const shown = (board?.trades ?? []).filter((t) => sentKeys.has(t.key) || (
+    !memory.skip.has(t.key)
+    && !t.give.some((a) => a.kind === "player" && marks.kept.has(a.id))
+    && !t.get.some((a) => a.kind === "player" && (marks.low.has(a.id) || memory.avoid(t.partnerRosterId, a.id)))
+  ));
 
   const toAttempt = (trade: BoardTrade): Omit<TradeAttempt, "id" | "user_id" | "attempted_at" | "resolved_at"> => {
     // The engine's own prices: the saved prediction is then the chance on the card (HANDOFF §23, stage 24).
@@ -240,7 +268,7 @@ function TradeFinder({
   const cuts = board
     ? (Object.entries(board.stats.rejected) as [RejectReason, number][]).filter(([why, n]) => n > 0 && why !== "unread").sort((a, b) => b[1] - a[1])
     : [];
-  const held = memory.counts.wontSell + memory.counts.dontWant + memory.counts.priced;
+  const held = memory.counts.wontSell + memory.counts.dontWant + memory.counts.priced + memory.counts.ownerHolds;
 
   return (
     <div className="space-y-4">
@@ -308,29 +336,44 @@ function TradeFinder({
         {/* The league's rookie draft: the user's picks left, who should be there, what each is worth to them */}
         <DraftNightStrip onlyPicks={onlyDraftPicks} setOnlyPicks={setOnlyDraftPicks} />
 
-        {/* The user's stances, every league */}
-        {stanceList.length > 0 && (
-          <details className="group rounded-lg border border-slate-700/60 bg-slate-800/40 px-3 py-2">
+        {/* What the Finder leaves alone, and the user's price stances */}
+        {(stanceList.length > 0 || ownerHoldList.length > 0) && (
+          <details open className="group rounded-lg border border-slate-700/60 bg-slate-800/40 px-3 py-2">
             <summary className="flex cursor-pointer select-none list-none items-center gap-1 text-[12px] font-semibold text-slate-300">
               <span className="inline-block transition-transform group-open:rotate-90">&#9656;</span>
-              Your stances on players ({stanceList.length}), every league
+              Holds and lists: {[
+                holdList.length > 0 ? `${holdList.length} of yours not offered` : null,
+                lowList.length > 0 ? `${lowList.length} lower than market` : null,
+                ownerHoldList.length > 0 ? `${ownerHoldList.length} held by owners here` : null,
+                priceList.length > 0 ? `${priceList.length} price stance${priceList.length === 1 ? "" : "s"}` : null,
+              ].filter(Boolean).join(" · ")}
             </summary>
             <p className="mt-2 text-[12px] text-slate-500">
-              A stance moves what a player is worth to you on the board; it never hides him. Set one on any card or roster row. Avoid runs out by itself.
+              The Finder doesn’t build offers around these; an offer someone sends you is still read on the Calculator and in History. Tap a name to take it off.
             </p>
-            <ul className="mt-2 flex flex-wrap gap-1.5">
-              {stanceList.map((s) => (
-                <li key={s.id}>
-                  <button
-                    onClick={() => onSetPlayerStance(s.id, null)}
-                    title="Take this stance off"
-                    className="flex items-center gap-1 rounded-full border border-slate-600 bg-slate-900/60 px-2 py-0.5 text-[12px] text-slate-200 transition hover:border-red-600 hover:text-red-300"
-                  >
-                    <span className="font-semibold">{STANCE_LABEL[s.stance]}</span> {s.name}{s.days != null ? ` · ${s.days}d` : ""} <span aria-hidden="true">✕</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            {([
+              { title: "Not offered, every league (your holds)", hint: "The Finder, the All leagues list and the Calculator’s suggestions never give these players. Set on your roster rows or a card’s stance menu.", items: holdList.map((s) => ({ key: s.id, label: STANCE_LABEL[s.stance], name: s.name, days: s.days, off: () => onSetPlayerStance(s.id, null) })) },
+              { title: "Never asked for, every league (lower than market)", hint: "The Finder never asks any owner for these players, unless you name one in the search above.", items: lowList.map((s) => ({ key: s.id, label: STANCE_LABEL[s.stance], name: s.name, days: s.days, off: () => onSetPlayerStance(s.id, null) })) },
+              { title: `Held by their owners, ${selectedLeague.name} only`, hint: "The Finder never asks that owner for that player here while the hold lasts. Set on a card or an owner’s roster.", items: ownerHoldList.map((h) => ({ key: `${h.rosterId}:${h.id}`, label: OWNER_HOLD_LABEL[h.hold], name: `${h.name} (${ownerName(h.rosterId)})`, days: h.days, off: () => onSetOwnerHold(h.rosterId, h.id, null) })) },
+              { title: "Price stances, every league", hint: "A stance moves what a player is worth to you on the board; it never hides him. Avoid runs out by itself.", items: priceList.map((s) => ({ key: s.id, label: STANCE_LABEL[s.stance], name: s.name, days: s.days, off: () => onSetPlayerStance(s.id, null) })) },
+            ]).filter((g) => g.items.length > 0).map((g) => (
+              <div key={g.title} className="mt-2">
+                <div className="text-[12px] font-semibold text-slate-300" title={g.hint}>{g.title}</div>
+                <ul className="mt-1 flex flex-wrap gap-1.5">
+                  {g.items.map((it) => (
+                    <li key={it.key}>
+                      <button
+                        onClick={it.off}
+                        title="Take this off"
+                        className="flex items-center gap-1 rounded-full border border-slate-600 bg-slate-900/60 px-2 py-0.5 text-[12px] text-slate-200 transition hover:border-red-600 hover:text-red-300"
+                      >
+                        <span className="font-semibold">{it.label}</span> {it.name}{it.days != null ? ` · ${it.days}d` : ""} <span aria-hidden="true">✕</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
           </details>
         )}
       </Card>
@@ -396,9 +439,10 @@ function TradeFinder({
                 {held + memory.counts.quiet + memory.counts.discarded + memory.counts.tweaks > 0 && (
                   <> Held back by your log: {[
                     memory.counts.wontSell > 0 ? `${memory.counts.wontSell} piece${memory.counts.wontSell === 1 ? "" : "s"} an owner won’t sell` : null,
+                    memory.counts.ownerHolds > 0 ? `${memory.counts.ownerHolds} player${memory.counts.ownerHolds === 1 ? "" : "s"} an owner holds` : null,
                     memory.counts.dontWant > 0 ? `${memory.counts.dontWant} of yours an owner doesn’t want` : null,
                     memory.counts.priced > 0 ? `${memory.counts.priced} ask${memory.counts.priced === 1 ? "" : "s"} waiting on a better offer` : null,
-                    memory.counts.quiet > 0 ? `${memory.counts.quiet} offer${memory.counts.quiet === 1 ? "" : "s"} answered in the last 30 days` : null,
+                    memory.counts.quiet > 0 ? `${memory.counts.quiet} offer${memory.counts.quiet === 1 ? "" : "s"} answered lately (held 30 days, or to the playoffs’ end)` : null,
                     memory.counts.tweaks > 0 ? `${memory.counts.tweaks} turned-down offer${memory.counts.tweaks === 1 ? "" : "s"} not sent again with other picks for ${TWEAK_DAYS} days` : null,
                     memory.counts.discarded > 0 ? `${memory.counts.discarded} discarded` : null,
                   ].filter(Boolean).join(", ")}.</>
@@ -442,6 +486,8 @@ function TradeFinder({
               pickLabel={pickLabel}
               stances={playerStances}
               onSetStance={onSetPlayerStance}
+              ownerHoldOf={(rosterId, playerId) => activeOwnerHold(ownerHolds[leagueId], rosterId, playerId, now)}
+              onSetOwnerHold={onSetOwnerHold}
               onOpenPlayer={openPlayer}
               onOpenRoster={setViewRosterRosterId}
               onOpenInCalculator={openInCalculator}

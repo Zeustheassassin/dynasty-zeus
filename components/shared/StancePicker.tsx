@@ -16,6 +16,11 @@ const STANCE_TONE: Readonly<Record<Stance, string>> = {
   selling: "text-orange-300 border-orange-800",
   keep: "text-sky-300 border-sky-800",
   risk: "text-amber-300 border-amber-800",
+  hold30: "text-sky-300 border-sky-700",
+  holdseason: "text-sky-300 border-sky-700",
+  holddraft: "text-sky-300 border-sky-700",
+  holdnext: "text-sky-300 border-sky-700",
+  low: "text-rose-300 border-rose-800",
 };
 
 interface StancePickerProps {

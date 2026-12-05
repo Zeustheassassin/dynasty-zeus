@@ -77,7 +77,7 @@ describe("offerMemory", () => {
       expect(m.counts.quiet).toBe(1);
     }
   });
-  it("after a no or no answer to an offer with picks in it, holds back the same offer with picks no better for 60 days", () => {
+  it("after a no or no answer to an offer with picks in it, holds back the same offer with picks no better for 30 days", () => {
     // The offer: mine1 and a 2027 2nd for his1, answered three days ago.
     const at = NOW - 3 * DAY;
     for (const status of ["DECLINED", "NO_RESPONSE", "SEEN_NO_ANSWER"] as const) {
@@ -95,7 +95,7 @@ describe("offerMemory", () => {
       expect(m.tweak(5, ["mine1", "pick:2028-2-3"], ["his1"])).toBeNull();
       expect(m.counts.tweaks).toBe(1);
     }
-    // A counter is still being talked over; an offer with no picks in it is the 30-day rule's; after 60 days it is over.
+    // A counter is still being talked over; an offer with no picks in it is the plain no-reason rule's; after 30 days it is over.
     expect(memory([attempt({ status: "COUNTERED" })]).tweak(4, ["mine1", "pick:2028-2-3"], ["his1"])).toBeNull();
     expect(memory([attempt({ give_picks: [] })]).tweak(4, ["mine1"], ["his1"])).toBeNull();
     expect(memory([attempt({ resolved_at: ago(TWEAK_DAYS + 1) })]).tweak(4, ["mine1", "pick:2028-2-3"], ["his1"])).toBeNull();
@@ -108,7 +108,7 @@ describe("offerMemory", () => {
     expect(two.tweak(4, ["mine1", "pick:2028-2-3"], ["his1"])).toBe(at);
     expect(two.tweak(4, ["mine1", "pick:2028-2-3", "pick:2028-2-5"], ["his1"])).toBeNull();
   });
-  it("holds back the piece he won't sell and the piece of the user's he doesn't want, for that owner only, 60 days", () => {
+  it("holds back the piece he won't sell and the piece of the user's he doesn't want, for that owner only, 30 days", () => {
     const reasons = encodeDeclineReasons({ v: 1, wontSell: ["his1"], dontWant: ["pick:2027-2-3"], price: false });
     const m = memory([attempt({ counter_details: reasons })]);
     expect(m.avoid(4, "his1")).toBe(true);

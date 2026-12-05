@@ -28,8 +28,19 @@
 //            season does (seasonEnd): the user asked for "the rest of the
 //            season".
 //
-// Keep and Selling say nothing about a player on another roster: there the
-// read stands. The multipliers are calls, not fits (no offer has been
+//   Holds    on the user's own roster (2026-12-05, ./holds.ts): no interest
+//            in trading him for 30 days (hold30), this season (holdseason:
+//            to the end of its fantasy playoffs), until round 3 of the next
+//            NFL draft is over (holddraft), or until the next NFL season
+//            starts (holdnext). The Finder never offers him, in any league
+//            (BoardInput.keep); in an offer someone else sends he costs what
+//            a Keep does, so only a clear overpay reads as worth taking.
+//   Lower than market  (low) the user is well under the public on him: the
+//            Finder never asks for him, in any league (BoardInput.noAsk), and
+//            he counts for 40% less to the user wherever he is. No end.
+//
+// Keep, Selling and the holds say nothing about a player on another roster:
+// there the read stands. The multipliers are calls, not fits (no offer has been
 // logged with a stance yet).
 //
 // Saved in finder_temp_blocks (no migration: the table has no rule on
@@ -38,8 +49,13 @@
 // ============================================================
 
 import type { EngineAsset } from "../valueEngine/engine";
+import { afterDraftRound3, fantasySeasonEnd, nextSeasonStart, HOLD_NOW_DAYS } from "./holds";
 
-export type Stance = "want" | "avoid" | "selling" | "keep" | "risk";
+export type Stance = "want" | "avoid" | "selling" | "keep" | "risk" | "hold30" | "holdseason" | "holddraft" | "holdnext" | "low";
+/** The user's holds on his own players: never offered by the Finder while they hold. */
+export const HOLD_STANCES: readonly Stance[] = ["hold30", "holdseason", "holddraft", "holdnext"];
+export const isHoldStance = (s: Stance): boolean => HOLD_STANCES.includes(s);
+const ALL_STANCES: readonly Stance[] = ["want", "avoid", "selling", "keep", "risk", "hold30", "holdseason", "holddraft", "holdnext", "low"];
 
 export interface StanceEntry {
   stance: Stance;
@@ -50,7 +66,10 @@ export interface StanceEntry {
 /** Player id → the user's stance on him. */
 export type PlayerStances = Record<string, StanceEntry>;
 
-export const STANCE_SHIFT: Readonly<Record<Stance, number>> = { want: 1.25, avoid: 0.6, selling: 0.8, keep: 1.4, risk: 0.5 };
+export const STANCE_SHIFT: Readonly<Record<Stance, number>> = {
+  want: 1.25, avoid: 0.6, selling: 0.8, keep: 1.4, risk: 0.5,
+  hold30: 1.4, holdseason: 1.4, holddraft: 1.4, holdnext: 1.4, low: 0.6,
+};
 export const AVOID_DAYS = 60;
 /** The league_id stance rows are saved under: one stance covers every league. */
 export const STANCE_LEAGUE = "ALL";
@@ -58,23 +77,32 @@ export const STANCE_KIND_PREFIX = "STANCE_";
 /** "No end": the column needs a date. */
 export const STANCE_NO_END = "2099-12-31T00:00:00.000Z";
 
-export const STANCE_LABEL: Readonly<Record<Stance, string>> = { want: "Want", avoid: "Avoid", selling: "Selling", keep: "Keep", risk: "Job at risk" };
+export const STANCE_LABEL: Readonly<Record<Stance, string>> = {
+  want: "Want", avoid: "Avoid", selling: "Selling", keep: "Keep", risk: "Job at risk",
+  hold30: "Not trading: 30 days", holdseason: "Not trading: this season", holddraft: "Not trading: till after the draft",
+  holdnext: "Not trading: till next season", low: "Lower than market",
+};
 export const STANCE_HINT: Readonly<Record<Stance, string>> = {
   want: "Worth more to you than his price says, in every league: asked for more readily, given up less readily.",
   avoid: `Worth less to you than his price says, in every league, for ${AVOID_DAYS} days: rarely asked for, moved on readily.`,
   selling: "On your rosters: you would let him go for a little less than the read says.",
   keep: "On your rosters: he only goes in an offer that pays well over the read.",
   risk: "Close to losing his job: worth half to you in every league until the season ends, and left out of what the Finder offers from your rosters.",
+  hold30: `No interest in trading him for ${HOLD_NOW_DAYS} days: the Finder never offers him, in any league. An offer someone sends you still reads, at a Keep's price.`,
+  holdseason: "No interest in trading him this season: the Finder never offers him, in any league, until the fantasy season's playoffs are over. An offer someone sends you still reads, at a Keep's price.",
+  holddraft: "No interest in trading him until after the NFL draft: the Finder never offers him, in any league, until round 3 of the draft is over. An offer someone sends you still reads, at a Keep's price.",
+  holdnext: "No interest in trading him until the next NFL season starts: the Finder never offers him, in any league, until opening week. An offer someone sends you still reads, at a Keep's price.",
+  low: "You are well under the market on him: the Finder never asks for him, in any league, and he counts for 40% less to you (an offer that sends him to you, or takes him off your hands, reads that way). No end.",
 };
 /** The stances offered for a player on the user's roster, and for one on another roster. */
-export const MY_STANCES: readonly Stance[] = ["keep", "selling", "want", "avoid", "risk"];
-export const THEIR_STANCES: readonly Stance[] = ["want", "avoid", "risk"];
+export const MY_STANCES: readonly Stance[] = ["keep", "selling", "hold30", "holdseason", "holddraft", "holdnext", "want", "avoid", "low", "risk"];
+export const THEIR_STANCES: readonly Stance[] = ["want", "avoid", "low", "risk"];
 
 export const stanceKind = (stance: Stance): string => `${STANCE_KIND_PREFIX}${stance.toUpperCase()}`;
 export function stanceOfKind(kind: string): Stance | null {
   if (!kind.startsWith(STANCE_KIND_PREFIX)) return null;
   const s = kind.slice(STANCE_KIND_PREFIX.length).toLowerCase();
-  return s === "want" || s === "avoid" || s === "selling" || s === "keep" || s === "risk" ? s : null;
+  return (ALL_STANCES as readonly string[]).includes(s) ? (s as Stance) : null;
 }
 
 /** When the season in play is over for a mark that lasts "the rest of the season": the next February 15 (UTC), after
@@ -86,14 +114,33 @@ export function seasonEnd(now: number = Date.now()): string {
 }
 
 /** When a stance set now stops applying. */
-export const stanceUntil = (stance: Stance, now: number = Date.now()): string =>
-  stance === "avoid" ? new Date(now + AVOID_DAYS * 24 * 60 * 60 * 1000).toISOString() : stance === "risk" ? seasonEnd(now) : STANCE_NO_END;
+export function stanceUntil(stance: Stance, now: number = Date.now()): string {
+  const iso = (t: number) => new Date(t).toISOString();
+  switch (stance) {
+    case "avoid": return iso(now + AVOID_DAYS * 24 * 60 * 60 * 1000);
+    case "risk": return seasonEnd(now);
+    case "hold30": return iso(now + HOLD_NOW_DAYS * 24 * 60 * 60 * 1000);
+    case "holdseason": return iso(fantasySeasonEnd(now));
+    case "holddraft": return iso(afterDraftRound3(now));
+    case "holdnext": return iso(nextSeasonStart(now));
+    default: return STANCE_NO_END;
+  }
+}
 
-/** The players marked Job at risk while it holds: on the user's own roster they are left out of what the board
- *  offers (BoardInput.keep). */
-export function riskPlayers(stances: PlayerStances | null | undefined, now: number = Date.now()): Set<string> {
+/** The players the Finder never offers from the user's rosters while the stance holds (BoardInput.keep): Job at risk
+ *  and the user's holds. */
+export function keptPlayers(stances: PlayerStances | null | undefined, now: number = Date.now()): Set<string> {
   const out = new Set<string>();
-  for (const id of Object.keys(stances ?? {})) if (activeStance(stances, id, now)?.stance === "risk") out.add(id);
+  for (const id of Object.keys(stances ?? {})) {
+    const s = activeStance(stances, id, now)?.stance;
+    if (s === "risk" || (s && isHoldStance(s))) out.add(id);
+  }
+  return out;
+}
+/** The players the Finder never asks for, from any roster (BoardInput.noAsk): the "lower than market" list. */
+export function lowPlayers(stances: PlayerStances | null | undefined, now: number = Date.now()): Set<string> {
+  const out = new Set<string>();
+  for (const id of Object.keys(stances ?? {})) if (activeStance(stances, id, now)?.stance === "low") out.add(id);
   return out;
 }
 
@@ -128,7 +175,7 @@ export function stanceShift(
     if (asset.kind !== "player") return 1;
     const stance = live.get(asset.id);
     if (!stance) return 1;
-    if ((stance === "keep" || stance === "selling") && !mine.has(asset.id)) return 1;
+    if ((stance === "keep" || stance === "selling" || isHoldStance(stance)) && !mine.has(asset.id)) return 1;
     return STANCE_SHIFT[stance];
   };
 }

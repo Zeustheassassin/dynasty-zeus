@@ -43,6 +43,15 @@
     "third": 0.5,
     "fourth": 0.35
   },
+  "posNeed": {
+    "rule": true,
+    "positions": ["TE"]
+  },
+  "sellerVet": {
+    "rule": true,
+    "rbAge": 26,
+    "mainAge": 26
+  },
   "window": {
     "rule": true,
     "share": 0.25

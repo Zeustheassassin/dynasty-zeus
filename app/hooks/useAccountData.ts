@@ -4,6 +4,7 @@ import { supabase } from "../../lib/supabaseclient";
 import { logger } from "../../lib/logger";
 import { cleanPickValueOverrides, CURRENT_YEAR, lineupWeekKey } from "../../lib/helpers";
 import { stanceOfKind, STANCE_LEAGUE, type PlayerStances } from "../../lib/helpers/generator/stances";
+import { ownerHoldOfKind, type OwnerHolds } from "../../lib/helpers/generator/holds";
 import { rehomeLeagueRows } from "../../lib/leagueChain";
 import { setLocalStorageItem } from "@/lib/hooks/useLocalStorage";
 import type { useLeagueChain } from "../../hooks/useLeagueChain";
@@ -27,9 +28,9 @@ type Annotations = ReturnType<typeof usePlayerAnnotations>;
  */
 export function useAccountData({
   supabaseUser, user, leagueChain, historicalSnapshotRef, setSupabaseMessage,
-  setPickValueOverrides, setLineupAvailabilityOverrides, setPlayerStances, setDiscardedTrades, setDirectionLanes, syncIgnoredOwners,
+  setPickValueOverrides, setLineupAvailabilityOverrides, setPlayerStances, setDiscardedTrades, setDirectionLanes, setOwnerHolds, syncIgnoredOwners,
 }: Pick<Auth, "supabaseUser" | "setSupabaseMessage">
-  & Pick<Annotations, "setLineupAvailabilityOverrides" | "setPlayerStances" | "setDiscardedTrades" | "setDirectionLanes" | "syncIgnoredOwners">
+  & Pick<Annotations, "setLineupAvailabilityOverrides" | "setPlayerStances" | "setDiscardedTrades" | "setDirectionLanes" | "setOwnerHolds" | "syncIgnoredOwners">
   & Pick<ReturnType<typeof usePickValueOverrides>, "setPickValueOverrides">
   & {
     user: ReturnType<typeof useSleeperUser>["user"];
@@ -144,14 +145,22 @@ export function useAccountData({
           .filter((row) => row.kind === IGNORE_OWNER_KIND && row.league_id === STANCE_LEAGUE)
           .map((row) => String(row.block_key)));
         const laneMap: LeagueExpiringBlocks = {};
+        const holdMap: OwnerHolds = {};
         if (data && data.length > 0) {
           const tradeMap: LeagueExpiringBlocks = {};
           // Rows saved under a league's earlier season come back under the league as it is now, oldest season first.
           const rows = rehomeLeagueRows(data as { league_id: string; kind: string; block_key: string; expires_at: string }[], leagueChain, { oldestFirst: true });
           rows.forEach((row) => {
             // Owner asks (the Trade Hub's Owners tab) are read by useOwnerBook, stances above; nothing else is read.
-            if (row.kind !== "TRADE_DISCARD" && row.kind !== "DIRECTION_LANE") return;
             const lid = String(row.league_id);
+            // An owner's hold on one of his players (holds.ts): the newest season's row wins.
+            const hold = ownerHoldOfKind(String(row.kind));
+            if (hold) {
+              if (!holdMap[lid]) holdMap[lid] = {};
+              holdMap[lid][String(row.block_key)] = { hold, until: row.expires_at };
+              return;
+            }
+            if (row.kind !== "TRADE_DISCARD" && row.kind !== "DIRECTION_LANE") return;
             if (row.kind === "DIRECTION_LANE") {
               // One lane per league: the newest season's row is the league's lane.
               laneMap[lid] = { [String(row.block_key)]: row.expires_at };
@@ -173,10 +182,13 @@ export function useAccountData({
         // taken back here too (site revamp R6; until then a lane cleared elsewhere stayed on this device).
         setDirectionLanes(laneMap);
         setLocalStorageItem("directionLanes_v1", laneMap);
+        // The owners' holds: the account's replace this device's, so one taken off elsewhere comes off here too.
+        setOwnerHolds(holdMap);
+        setLocalStorageItem("ownerHolds_v1", holdMap);
       });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- leagueChain.key stands for the index; supabaseUser by id
-  }, [supabaseUser?.id, leagueChain.key, leagueChain.settled, setPlayerStances, setDiscardedTrades, setDirectionLanes, syncIgnoredOwners]);
+  }, [supabaseUser?.id, leagueChain.key, leagueChain.settled, setPlayerStances, setDiscardedTrades, setDirectionLanes, setOwnerHolds, syncIgnoredOwners]);
 
   // Load network consensus draft data for the current draft year. Drives
   // predictedDraftPicks once draftCount >= CONSENSUS_MIN_DRAFTS; until then

@@ -20,7 +20,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { bestPiece, lateForYoung, pastWindow, readOffer, rookieOnlyTaxi, seenEdge, withoutAnswerRules, GENERATOR_MODEL, type BoardInput, type GeneratorModel, type OfferRead } from "../../lib/helpers/generator/tradeBoard";
+import { bestPiece, lateForYoung, pastWindow, sellerVetWhy, readOffer, rookieOnlyTaxi, seenEdge, withoutAnswerRules, GENERATOR_MODEL, type BoardInput, type GeneratorModel, type OfferRead } from "../../lib/helpers/generator/tradeBoard";
 import { leagueDues } from "../../lib/helpers/generator/leagueDues";
 import { type FeedbackRecord } from "../../lib/helpers/generator/noSenseReport";
 import { reasonId } from "../../lib/helpers/generator/noSense";
@@ -65,7 +65,7 @@ function sawOf(rec: FeedbackRecord, b: Built | null, allowed: number): Saw {
   const asAsset = (p: FeedbackPiece): EngineAsset => {
     if (p.kind === "player") {
       const live = b?.engine.player(p.id) ?? null;
-      return { ...(live ?? {}), kind: "player", id: p.id, name: p.name, age: p.age ?? live?.age ?? null, market: p.market, trend: p.trend !== undefined ? p.trend : live?.trend ?? null } as EngineAsset;
+      return { ...(live ?? {}), kind: "player", id: p.id, name: p.name, pos: p.pos ?? live?.pos, age: p.age ?? live?.age ?? null, market: p.market, trend: p.trend !== undefined ? p.trend : live?.trend ?? null } as EngineAsset;
     }
     const pick = b?.picks.find((x) => pickKeyOf(x) === p.id);
     const live = pick && b ? b.engine.pick(pick) : null;
@@ -79,6 +79,9 @@ function sawOf(rec: FeedbackRecord, b: Built | null, allowed: number): Saw {
   if (seen > after.maxBehind) trips.push("lowball");
   if (seen < -allowed) trips.push("userBehind");
   if (lateForYoung(gives, gets, after, teams) || lateForYoung(gets, gives, after, teams)) trips.push("lateForYoung");
+  // Stage E: the other owner as the answer saved him (likely seller, tanking).
+  const him = rec.offer.him;
+  if (him && sellerVetWhy(gives, { likely: him.likely ?? "either", tanking: !!him.tanking, tank: false } as SideRead["direction"], after.sellerVet)) trips.push("sellerVet");
   // Stage 0 (0f8a126, the first answers): no pick as the main piece back for a team trying to win, or past a later
   // window. Most of the first answers came before it shipped.
   const me = rec.offer.me, main = bestPiece(gets);

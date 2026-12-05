@@ -48,6 +48,7 @@ import type { SimOdds } from "../../lib/helpers/direction/appDirections";
 import type { StandingRow, AnnotatedTransaction } from "../../components/LeagueHub/leagueHubTypes";
 import type { ShareEntry } from "../../components/DataHub/dataHubTypes";
 import type { PlayerStances, Stance } from "../../lib/helpers/generator/stances";
+import type { OwnerHold, OwnerHolds } from "../../lib/helpers/generator/holds";
 
 // ── Hub loading skeleton ───────────────────────────────────────────────────
 function HubSkeleton() {
@@ -254,6 +255,9 @@ interface HubRouterProps {
   /** The user's stance on players (Want / Avoid / Selling / Keep), every league. */
   playerStances: PlayerStances;
   setPlayerStance: (playerId: string, stance: Stance | null) => void;
+  /** Each owner's hold on one of his players, league by league (lib/helpers/generator/holds.ts). */
+  ownerHolds: OwnerHolds;
+  setOwnerHold: (leagueId: string, rosterId: number, playerId: string, hold: OwnerHold | null, lastWeek?: number) => void;
   tradeHubData: AnnotatedTrade[] | null;
   loadingTradeHub: boolean;
   tradeHubError: string | null;
@@ -366,7 +370,7 @@ export function HubRouter({
   topAvailableRookies, boardRookies, myPickList, liveDraftOrderView, draftPredictionView, draftBoardProspects, onOpenLiveDraft,
   tradeHubSection, calcOpponentRosterId,
   selectedLeagueDangerIds,
-  discardedTrades, discardFinderTrade, playerStances, setPlayerStance,
+  discardedTrades, discardFinderTrade, playerStances, setPlayerStance, ownerHolds, setOwnerHold,
   tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId,
   tradeAttempts, loadingTradeAttempts, tradeAttemptsError, tradeAttemptsLeagueId,
   markTradeAttempted, updateAttemptStatus, deleteAttempt, loadTradeAttempts,
@@ -532,6 +536,8 @@ export function HubRouter({
             openFinderForOwner={openFinderForOwner}
             fcTrendData={fcTrendData}
             discardedTrades={discardedTrades}
+            ownerHolds={ownerHolds}
+            onSetOwnerHold={setOwnerHold}
             ignoredOwnerIds={ignoredOwnerIds}
             onMarkAttempted={markTradeAttempted}
             onOpenManagement={openManagement}
@@ -709,6 +715,8 @@ export function HubRouter({
     discardFinderTrade={discardFinderTrade}
     playerStances={playerStances}
     onSetPlayerStance={setPlayerStance}
+    ownerHolds={ownerHolds}
+    onSetOwnerHold={setOwnerHold}
     openPlayer={openPlayer}
     loadUserTrades={loadUserTrades}
     tradeHubData={tradeHubData}

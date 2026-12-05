@@ -17,7 +17,8 @@ import { getRosterSlotSummary } from "../lib/helpers/rosterSlots";
 import { YOUNG_YEARS, type ValueEngine } from "../lib/helpers/valueEngine/engine";
 import { leagueDues } from "../lib/helpers/generator/leagueDues";
 import { offerMemory, type OfferMemory } from "../lib/helpers/generator/offerMemory";
-import { riskPlayers, stanceShift, type PlayerStances } from "../lib/helpers/generator/stances";
+import { keptPlayers, lowPlayers, stanceShift, type PlayerStances } from "../lib/helpers/generator/stances";
+import { leagueLastWeek, type OwnerHolds } from "../lib/helpers/generator/holds";
 import type { BoardBaseInput } from "../lib/helpers/generator/offerCheck";
 import { rookieOnlyTaxi } from "../lib/helpers/generator/tradeBoard";
 import type { UseAcceptance } from "./useAcceptance";
@@ -34,6 +35,8 @@ export interface BoardBaseArgs {
   attempts: readonly TradeAttempt[];
   discardedTrades: LeagueExpiringBlocks;
   playerStances: PlayerStances;
+  /** Each owner's hold on one of his players, league by league (holds.ts): he isn't asked for that player. */
+  ownerHolds?: OwnerHolds;
   /** What the acceptance model knows of an owner (hooks/useAcceptance.ts): the same facts a saved prediction uses. */
   ownerFacts: UseAcceptance["owner"];
   ignoredOwnerIds: readonly string[];
@@ -59,9 +62,11 @@ export interface BoardBase {
   now: number;
   /** The league's dues as the generator counts them (null: no rule on dues for traded picks, or none read). */
   dues: ReturnType<typeof leagueDues>;
+  /** The league's last fantasy week (holds.ts leagueLastWeek): a "this season" hold and a decline's end with it. */
+  lastWeek: number;
 }
 
-export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerFacts, ignoredOwnerIds, mgmt, crunch }: BoardBaseArgs): BoardBase {
+export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades, playerStances, ownerHolds, ownerFacts, ignoredOwnerIds, mgmt, crunch }: BoardBaseArgs): BoardBase {
   const players = usePlayers();
   const { selectedLeague, rosters } = useLeague();
   const { myRoster } = useMyRoster();
@@ -73,9 +78,11 @@ export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades,
   // The league's rookie draft, read for the user (draft night, stage 29): the slot premium on this class's picks.
   const night = useLeagueDraftNight(leagueId);
 
+  const lastWeek = leagueLastWeek(selectedLeague);
+  const leagueHolds = ownerHolds?.[leagueId] ?? null;
   const memory = useMemo(
-    () => offerMemory({ leagueId, attempts, discards: discardedTrades[leagueId] ?? NO_BLOCKS, k: engine?.k ?? 1.45, now }),
-    [leagueId, attempts, discardedTrades, engine?.k, now]
+    () => offerMemory({ leagueId, attempts, discards: discardedTrades[leagueId] ?? NO_BLOCKS, k: engine?.k ?? 1.45, lastWeek, ownerHolds: leagueHolds, now }),
+    [leagueId, attempts, discardedTrades, engine?.k, lastWeek, leagueHolds, now]
   );
 
   const ignored = useMemo(
@@ -105,8 +112,10 @@ export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades,
       // The offseason's cuts too, more of them as the deadline nears (the user's 12/03 ask).
       crunch: crunch ?? undefined,
       shift: stanceShift(playerStances, mine, now),
-      // A player marked Job at risk isn't offered from the user's roster.
-      keep: riskPlayers(playerStances, now),
+      // A player marked Job at risk, or one the user holds (not trading him for now), isn't offered from the user's
+      // roster; one on the "lower than market" list isn't asked for from any roster.
+      keep: keptPlayers(playerStances, now),
+      noAsk: lowPlayers(playerStances, now),
       // The day prices are read on: the coming price moves count on the user's side of every read (price timing).
       at: now,
       // League dues paid ahead for picks more than a year out (the user's rule of 2026-12-02).
@@ -119,5 +128,5 @@ export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades,
     };
   }, [engine, selectedLeague, myRosterId, myRoster, rosters, players, allPicks, ownerFacts, playerStances, now, memory, dues, night, crunch]);
 
-  return { engine, input, memory, partners, ignored, leagueId, myRosterId, now, dues };
+  return { engine, input, memory, partners, ignored, leagueId, myRosterId, now, dues, lastWeek };
 }

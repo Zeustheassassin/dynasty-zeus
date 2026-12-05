@@ -35,6 +35,7 @@ import { checkOffer, type OfferFrom } from "../../lib/helpers/generator/offerChe
 import { receivedVerdict } from "../../lib/helpers/generator/offerLoop";
 import { AskedTap, type AskedTaps } from "./AskedTap";
 import type { PlayerStances } from "../../lib/helpers/generator/stances";
+import type { OwnerHolds } from "../../lib/helpers/generator/holds";
 import OfferVerdict, { OfferFromToggle } from "./OfferVerdict";
 import NearbyOffers from "./NearbyOffers";
 import TargetSearch, { type CalcTarget } from "./TargetSearch";
@@ -88,6 +89,8 @@ interface TradeCalculatorProps {
   attempts?: TradeAttempt[];
   discardedTrades?: LeagueExpiringBlocks;
   playerStances?: PlayerStances;
+  /** Each owner's hold on one of his players, league by league (holds.ts): the counters and searches don't ask for it. */
+  ownerHolds?: OwnerHolds;
   ownerFacts?: UseAcceptance["owner"];
   /** Who made the offer on screen: the user, or the other owner (the received-offer checker). */
   calcFrom: OfferFrom;
@@ -208,7 +211,7 @@ function TradeCalculator({
   onMarkAttempted, sessionMarked, onSessionMark,
   openPlayer,
   ignoredOwnerIds, toggleIgnoredOwner, fcTrendData, readAcceptance,
-  attempts, discardedTrades, playerStances, ownerFacts, calcFrom, setCalcFrom,
+  attempts, discardedTrades, playerStances, ownerHolds, ownerFacts, calcFrom, setCalcFrom,
   mgmt, counterNote, onClearCounterNote, asks, leagues, onSwitchLeague, crunch,
 }: TradeCalculatorProps) {
   const players = usePlayers();
@@ -217,7 +220,7 @@ function TradeCalculator({
   // The Finder's engine and generator input: one read of a trade on every screen.
   const { engine: valueEngine, input: boardBase, partners: boardPartners, leagueId } = useBoardBase({
     allPicks, fcTrendData, attempts: attempts ?? NO_ATTEMPTS, discardedTrades: discardedTrades ?? NO_DISCARDS,
-    playerStances: playerStances ?? NO_STANCES, ownerFacts: ownerFacts ?? NO_OWNER, ignoredOwnerIds, mgmt, crunch,
+    playerStances: playerStances ?? NO_STANCES, ownerHolds, ownerFacts: ownerFacts ?? NO_OWNER, ignoredOwnerIds, mgmt, crunch,
   });
   const pickByKey = useMemo(() => new Map(allPicks.map((p) => [calcPickKey(p), p])), [allPicks]);
   const pickKey = calcPickKey;

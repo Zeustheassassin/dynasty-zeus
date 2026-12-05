@@ -27,7 +27,9 @@ import { activeDirectionLane } from "../lib/helpers/dispositions";
 import { getSleeperLeagueOrder } from "../lib/helpers/leagueOrder";
 import { oddsFromSaved, newestSim } from "../lib/helpers/direction/appDirections";
 import { startTradeBoard } from "../lib/helpers/generator/tradeBoard";
-import { offerMemory } from "../lib/helpers/generator/offerMemory";
+import { offerMemory, type OfferMemory } from "../lib/helpers/generator/offerMemory";
+import { keptPlayers, lowPlayers } from "../lib/helpers/generator/stances";
+import { leagueLastWeek, type OwnerHolds } from "../lib/helpers/generator/holds";
 import {
   ALL_LEAGUES_FRESH_MS, ALL_LEAGUES_KEEP, boardIsFresh, draftStamp, leagueBoardSetup, offerOf,
   type AllLeagueContext, type AllLeagueOffer, type LeagueBoardSummary, type LeagueSource,
@@ -60,6 +62,8 @@ export interface AllLeagueBoardsArgs {
   attempts: readonly TradeAttempt[];
   discards: LeagueExpiringBlocks;
   stances: PlayerStances;
+  /** Each owner's hold on one of his players, league by league (lib/helpers/generator/holds.ts). */
+  ownerHolds?: OwnerHolds;
   ignoredOwnerIds: readonly string[];
   mgmt?: LeagueMgmtData;
   nflState?: { week: number; season_type: string; season: string } | null;
@@ -157,11 +161,11 @@ export function useAllLeagueBoards(args: AllLeagueBoardsArgs): AllLeagueBoards {
     sim: (leagueId, rosterIds) => newestSim(rosterIds, oddsFromSaved(args.leagueSimCache[leagueId], args.committedSimsByLeague[leagueId]), shared?.[leagueId]),
     lane: (leagueId) => activeDirectionLane(directionLanes[leagueId]),
     trend30, draftPicks, deals: args.deals,
-    stances: args.stances, attempts: args.attempts, discards: args.discards, ignoredOwnerIds: args.ignoredOwnerIds,
+    stances: args.stances, attempts: args.attempts, discards: args.discards, ownerHolds: args.ownerHolds, ignoredOwnerIds: args.ignoredOwnerIds,
     mgmt: args.mgmt, nflState: args.nflState, now: 0,
     night: (leagueId) => nights.get(leagueId) ?? null,
   }), [nights, waiting, players, rawFcValues, rawRedraftValues, pickFcValues, outlook, week, season, args.leagueSimCache, args.committedSimsByLeague, shared,
-    directionLanes, trend30, draftPicks, args.deals, args.stances, args.attempts, args.discards, args.ignoredOwnerIds, args.mgmt, args.nflState]);
+    directionLanes, trend30, draftPicks, args.deals, args.stances, args.attempts, args.discards, args.ownerHolds, args.ignoredOwnerIds, args.mgmt, args.nflState]);
   const ctxRef = useRef<AllLeagueContext | null>(ctx);
   const sourcesRef = useRef(sources);
   // Declared before the runs below, so a run started in the same commit reads this render's inputs.
@@ -282,17 +286,28 @@ export function useAllLeagueBoards(args: AllLeagueBoardsArgs): AllLeagueBoards {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, searchKey, buildOne]);
 
-  // What the log holds back now, per league (fresh on every change to the log).
+  // What the log holds back now, per league (fresh on every change to the log), and the holds set since a board was
+  // kept: a player of the user's held or marked Job at risk, one on the "lower than market" list, or one an owner
+  // holds, takes the offers with him off the list at once.
   const memories = useMemo(() => {
-    const out = new Map<string, Set<string>>();
+    const out = new Map<string, OfferMemory>();
     const now = Date.now();
     for (const src of sources) {
       const leagueId = String(src.league.league_id);
-      out.set(leagueId, offerMemory({ leagueId, attempts: args.attempts, discards: args.discards[leagueId] ?? null, k: 1.45, now }).skip);
+      out.set(leagueId, offerMemory({
+        leagueId, attempts: args.attempts, discards: args.discards[leagueId] ?? null, k: 1.45,
+        lastWeek: leagueLastWeek(src.league), ownerHolds: args.ownerHolds?.[leagueId] ?? null, now,
+      }));
     }
     return out;
-  }, [sources, args.attempts, args.discards]);
-  const hidden = useCallback((o: AllLeagueOffer) => memories.get(o.leagueId)?.has(o.key) ?? false, [memories]);
+  }, [sources, args.attempts, args.discards, args.ownerHolds]);
+  const marks = useMemo(() => { const now = Date.now(); return { kept: keptPlayers(args.stances, now), low: lowPlayers(args.stances, now) }; }, [args.stances]);
+  const hidden = useCallback((o: AllLeagueOffer) => {
+    const memory = memories.get(o.leagueId);
+    if (memory?.skip.has(o.key)) return true;
+    if (o.give.some((p) => p.kind === "player" && marks.kept.has(p.id))) return true;
+    return o.get.some((p) => p.kind === "player" && (marks.low.has(p.id) || !!memory?.avoid(o.partnerRosterId, p.id)));
+  }, [memories, marks]);
 
   const boards = useMemo(() => {
     if (!kept) return [];

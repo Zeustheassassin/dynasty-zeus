@@ -66,6 +66,15 @@
 //   • the quarterback room, both teams', in a league that starts two (stage
 //     B, qbRoomBreak): no fourth capable QB unless one goes back, a third
 //     only when elite or cheap, never under two starters when it had more
+//   • positional need, both teams' (stage D, unneededAt): no tight end comes
+//     to a team that already holds as many at least as valuable as the league
+//     starts there, unless one goes back (the user's answers: Kyle Pitts
+//     offered to the owners of Trey McBride, and of Brock Bowers and Colston
+//     Loveland: "they don't need TE")
+//   • an owner selling or tanking (stage E, sellerVetWhy) never gets a running
+//     back of 26 or older (a second contract), nor a return whose best piece
+//     is a player of 26 or older ("they're tanking: they don't want
+//     second-contract running backs", "wrong timeline")
 //   • the chance of a yes is under half a typical offer's; or under a
 //     typical offer's without a gain in the top fifth
 //   • the trade is worth too little to the user to be worth an offer
@@ -204,6 +213,18 @@ export interface GeneratorModel {
    *  cut). `rule` off: neither (other owners' trades). `share` is a call from his "essentially minimal value", not a
    *  fit. Picks the user gives are read as before. */
   window: { rule: boolean; share: number };
+  /** Positional need, both teams' (stage D of the 2026-12-04 answers plan, unneededAt): no offer brings a team a
+   *  player at one of `positions` when it already holds as many at least as valuable there (market) as the league
+   *  starts at the position, unless one of that position goes back. The user's answers: Kyle Pitts offered to owners
+   *  holding Trey McBride, or Brock Bowers and Colston Loveland ("they don't need TE"). `rule` off: none. */
+  posNeed: { rule: boolean; positions: string[] };
+  /** What an owner selling or tanking takes (stage E of the 2026-12-04 answers plan, sellerVetWhy): a team read as a
+   *  likely seller or tanking (otherProfile's sellers) never gets a running back `rbAge` or older (a second contract,
+   *  as any piece), nor a return whose best piece is a player `mainAge` or older. The user's answers: "They're
+   *  tanking: they don't want second-contract running backs" and "wrong timeline" on Kyren Williams, Jonathan Taylor,
+   *  Tyler Allgeier, Javonte Williams, Jordan Love, Trevor Lawrence and Khalil Shakir sent to Stuck teams that sell.
+   *  The other owner's side only (the user's own is the aging-veteran rule). `rule` off: none. */
+  sellerVet: { rule: boolean; rbAge: number; mainAge: number };
   /** League dues paid ahead: what a season of dues counts for in value (`perDollar` × the league's dues, `amount`
    *  when the league's aren't known), from how many seasons out a traded pick makes an owner pay (`fromYearsOut`: 2 =
    *  the season after next), and the share of it counted on the other owner's side (0 since stage 27b: measured on
@@ -234,6 +255,7 @@ export function withoutAnswerRules(model: GeneratorModel): GeneratorModel {
   return {
     ...model, maxBehind: PRE_ANSWERS_MAX_BEHIND,
     youth: { ...model.youth, rule: false }, qbRoom: { ...model.qbRoom, rule: false }, latePick: { ...model.latePick, rule: false },
+    posNeed: { ...model.posNeed, rule: false }, sellerVet: { ...model.sellerVet, rule: false },
   };
 }
 
@@ -274,9 +296,14 @@ export interface BoardInput {
    *  is worth that much more or less to him, a piece given costs him that much more or less (tradeGain.ts
    *  stanceValue). */
   shift?: (asset: EngineAsset) => number;
-  /** The user's pieces that are never offered, by key (pieceKey). */
+  /** The user's pieces that are never offered, by key (pieceKey): Job at risk and the user's holds (stances.ts
+   *  keptPlayers). A piece every offer has to give (`mustGive`) is offered all the same: the user named it. */
   keep?: ReadonlySet<string>;
-  /** His pieces that are not asked for now (he said he won't sell: a decline still on its timer). */
+  /** Players never asked for, from any roster: the user's "lower than market" list (stances.ts lowPlayers). A piece
+   *  every offer has to ask for (`mustGet`) is asked for all the same. */
+  noAsk?: ReadonlySet<string>;
+  /** His pieces that are not asked for now: he said he won't sell (a decline still on its timer), or the user set his
+   *  hold on the player (holds.ts OwnerHold). */
   avoid?: (partnerRosterId: number, key: string) => boolean;
   /** The user's pieces that are not offered to this owner now (he said he doesn't want them). */
   avoidGive?: (partnerRosterId: number, key: string) => boolean;
@@ -412,7 +439,7 @@ export interface BoardTrade {
 
 export type RejectReason =
   | "lowball" | "userBehind" | "chance" | "gain" | "theirGain" | "senseless" | "lateVet" | "longShot" | "skipped" | "unread" | "small" | "priced"
-  | "tweak" | "laterPick" | "farPick" | "qbRoom" | "lateForYoung";
+  | "tweak" | "laterPick" | "farPick" | "qbRoom" | "lateForYoung" | "posNeed" | "sellerVet";
 
 /** After a decline over the price, the next offer for the same pieces has to be worth this much more to him. */
 export const PRICED_STEP = 0.05;
@@ -640,6 +667,54 @@ export function lateVetWhy(engine: ValueEngine, asset: EngineAsset, direction: S
 
 export const isLateVet = (engine: ValueEngine, asset: EngineAsset, direction: SideRead["direction"]): boolean =>
   lateVetWhy(engine, asset, direction) != null;
+
+/** An owner read as selling or tanking: the same owners otherProfile reads with the seller's weights. */
+export const sellingTeam = (direction: SideRead["direction"]): boolean =>
+  !!direction && (direction.tanking || direction.tank || direction.likely === "seller");
+
+/** Why a team selling or tanking wouldn't take this return (stage E of the 2026-12-04 answers plan; GeneratorModel
+ *  sellerVet): "rb", a running back of `rbAge` or older in it (a second contract); "main", its best piece a player of
+ *  `mainAge` or older. Null: fine, the team isn't selling, or the rule is off. `gets`: what comes to that team. */
+export type SellerVetWhy = "rb" | "main";
+export function sellerVetWhy(gets: readonly EngineAsset[], direction: SideRead["direction"], rule: GeneratorModel["sellerVet"]): SellerVetWhy | null {
+  if (!rule?.rule || !sellingTeam(direction)) return null;
+  if (gets.some((a) => a.kind === "player" && a.pos === "RB" && a.age != null && a.age >= rule.rbAge)) return "rb";
+  const main = bestPiece(gets);
+  if (main?.kind === "player" && main.age != null && main.age >= rule.mainAge) return "main";
+  return null;
+}
+
+/** How many of the league's starting slots take only this position. */
+export const slotsAt = (slots: readonly string[], pos: string): number => slots.filter((s) => s === pos).length;
+
+/** How many players a roster holds at a position worth at least `market` (the positional need rule's "as good"). */
+export function heldAtLeast(engine: ValueEngine, rosterId: number, pos: string, market: number, leaving?: ReadonlySet<string>): number {
+  let n = 0;
+  for (const id of engine.team(rosterId)?.players ?? []) {
+    if (leaving?.has(id)) continue;
+    const p = engine.player(id);
+    if (p && p.pos === pos && p.market >= market) n++;
+  }
+  return n;
+}
+
+/**
+ * The positional need rule (stage D of the 2026-12-04 answers plan; GeneratorModel posNeed): the first player coming
+ * to a team at a ruled position where the team, after the trade, still holds as many at least as valuable as the
+ * league starts there. One of that position going back only counts when he is worth at least as much (Pitts for Eli
+ * Raridon and a 2nd leaves Trey McBride's owner set). Null: every one is needed, or the rule is off. `gets` comes to
+ * the team, `gives` leaves it.
+ */
+export function unneededAt(engine: ValueEngine, rosterId: number, gets: readonly EngineAsset[], gives: readonly EngineAsset[], rule: GeneratorModel["posNeed"]): PlayerAsset | null {
+  if (!rule?.rule) return null;
+  const leaving = new Set(gives.flatMap((g) => (g.kind === "player" ? [g.id] : [])));
+  for (const a of gets) {
+    if (a.kind !== "player" || !rule.positions.includes(a.pos)) continue;
+    const n = slotsAt(engine.slots, a.pos);
+    if (n > 0 && heldAtLeast(engine, rosterId, a.pos, a.market, leaving) >= n) return a;
+  }
+  return null;
+}
 
 // ── How owners price a piece, next to the market ────────────
 
@@ -966,8 +1041,9 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     picks: pieces.filter((p) => p.pick != null).map((p) => p.pick!),
   });
 
-  const mine = me ? piecesOf(myRosterId).filter((p) => !input.keep?.has(p.key)) : [];
   const mustGive = input.mustGive ?? [];
+  const mustGet = input.mustGet ?? [];
+  const mine = me ? piecesOf(myRosterId).filter((p) => !input.keep?.has(p.key) || mustGive.includes(p.key)) : [];
   const giveSides = sidesOf(mine, 3, model.pairPool.give, model.triplePool, k, acceptModel.k, model.padShare, mustGive)
     .filter((side) => !input.exactGive || side.keys.length === mustGive.length);
   const scored: Scored[] = [];
@@ -989,11 +1065,12 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     const lateRule = model.lateVetRule && !pushing;
     const his = piecesOf(partnerId).filter((p) => {
       if (input.avoid?.(partnerId, p.key)) return false;
+      if (input.noAsk?.has(p.key) && !mustGet.includes(p.key)) return false;
       // A team that isn't pushing never asks for an aging starter, as the main piece or beside one.
       if (lateRule && isLateVet(engine, p.asset, me.direction)) return false;
       return true;
     });
-    const askSides = sidesOf(his, 2, model.pairPool.ask, 0, k, acceptModel.k, model.padShare, input.mustGet ?? []);
+    const askSides = sidesOf(his, 2, model.pairPool.ask, 0, k, acceptModel.k, model.padShare, mustGet);
     if (askSides.length === 0) return;
     const owner = input.owner(partnerId);
     // What he asked for and what he put up: the lift on an offer that meets either (one set lookup a candidate).
@@ -1059,6 +1136,29 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     const bodiesOf = (side: Side, line: CutLine | null) => (line ? crunchBodies(side.pieces.map((p) => p.asset), line.draftSeason) : 0);
     const loose = Math.max(model.userBehind.base, pushing ? model.userBehind.cap : 0);
     const myQbs = qbRoom?.roster(myRosterId) ?? null, hisQbs = qbRoom?.roster(partnerId) ?? null;
+    // Positional need, both teams': how many the receiving team holds at a ruled position at least as good as a piece,
+    // over what the league starts there (-1: not a ruled piece). Unneeded while that stays at 0 or more once the
+    // players at least as good going back are taken off.
+    const spare = new Map<string, number>();
+    const spareFor = (p: Piece, rosterId: number): number => {
+      if (!model.posNeed?.rule || p.asset.kind !== "player" || !model.posNeed.positions.includes(p.asset.pos)) return -1;
+      const key = `${rosterId}|${p.key}`;
+      let hit = spare.get(key);
+      if (hit == null) {
+        const n = slotsAt(engine.slots, p.asset.pos);
+        hit = n > 0 ? heldAtLeast(engine, rosterId, p.asset.pos, p.asset.market) - n : -1;
+        spare.set(key, hit);
+      }
+      return hit;
+    };
+    const unneeded = (into: Side, back: Side, rosterId: number) => into.pieces.some((p) => {
+      const over = spareFor(p, rosterId);
+      if (over < 0) return false;
+      const pos = (p.asset as PlayerAsset).pos;
+      return over - back.pieces.filter((q) => q.asset.kind === "player" && q.asset.pos === pos && q.market >= p.market).length >= 0;
+    });
+    // What a team selling or tanking won't take (null: he isn't one, or the rule is off).
+    const hisSelling = !!model.sellerVet?.rule && sellingTeam(him.direction);
     const found: Candidate[] = [];
     for (const ask of askSides) {
       const asked = sumOf(ask);
@@ -1079,6 +1179,8 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         if (input.taxiRookies && laterPick(give, ask)) { out("laterPick"); continue; }
         if (qbRoom && (qbRoomBreak(myQbs!, give.qb, ask.qb, model.qbRoom) || qbRoomBreak(hisQbs!, ask.qb, give.qb, model.qbRoom))) { out("qbRoom"); continue; }
         if (model.latePick.rule && (lateForYoung(give.assets, ask.assets, model, teams) || lateForYoung(ask.assets, give.assets, model, teams))) { out("lateForYoung"); continue; }
+        if (hisSelling && sellerVetWhy(give.assets, him.direction, model.sellerVet)) { out("sellerVet"); continue; }
+        if (model.posNeed?.rule && (unneeded(give, ask, partnerId) || unneeded(ask, give, myRosterId))) { out("posNeed"); continue; }
         // Both edge lines at owners' prices (seenShare): a young player costs more than his market price.
         const userEdge = (ask.seen - give.seen) / Math.max(give.seen, ask.seen);
         if (-userEdge < -model.maxBehind) { out("lowball"); continue; }
@@ -1350,6 +1452,8 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   if (tweakAt != null) trips.push("tweak");
   if (input.taxiRookies && givesForLaterPick(read.a.gives, read.a.gets)) trips.push("laterPick");
   if (lateForYoung(read.a.gives, read.a.gets, model, teams) || lateForYoung(read.a.gets, read.a.gives, model, teams)) trips.push("lateForYoung");
+  if (sellerVetWhy(read.a.gives, him?.direction ?? null, model.sellerVet)) trips.push("sellerVet");
+  if (unneededAt(engine, trade.a.rosterId, read.a.gets, read.a.gives, model.posNeed) || unneededAt(engine, trade.b.rosterId, read.a.gives, read.a.gets, model.posNeed)) trips.push("posNeed");
   // The quarterback room, both teams' (needs the league's rosters to rank its QBs).
   const room = input.rosters ? qbRoomOf(engine, input.rosters, model) : null;
   let qbRoom: OfferRead["qbRoom"] = null;

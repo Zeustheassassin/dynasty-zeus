@@ -137,6 +137,9 @@ interface LeagueHubProps {
   discardedTrades?: LeaguePageProps["discardedTrades"];
   ignoredOwnerIds?: LeaguePageProps["ignoredOwnerIds"];
   onMarkAttempted?: LeaguePageProps["onMarkAttempted"];
+  /** Each owner's hold on one of his players, league by league (lib/helpers/generator/holds.ts). */
+  ownerHolds?: LeaguePageProps["ownerHolds"];
+  onSetOwnerHold?: LeaguePageProps["onSetOwnerHold"];
 }
 
 // ── Component ──────────────────────────────────────────────────────────────
@@ -163,7 +166,7 @@ function LeagueHub({
   selectedLeagueId, stepSession, onStepLeague, onEndStepping, onBackToTodo,
   leagueOpen, setLeagueOpen, selectedLeagueOdds, userAvatars, allTradeAttempts, paidBook, payoutRules, seasonMoney, leagueBylaws,
   leagueSafeLinks, openFinderForOwner, onOpenManagement,
-  fcTrendData, discardedTrades, ignoredOwnerIds, onMarkAttempted,
+  fcTrendData, discardedTrades, ignoredOwnerIds, onMarkAttempted, ownerHolds, onSetOwnerHold,
 }: LeagueHubProps) {
   const onePage = leagueHubTab === "LEAGUE";
 
@@ -242,6 +245,8 @@ function LeagueHub({
             discardedTrades={discardedTrades}
             ignoredOwnerIds={ignoredOwnerIds}
             onMarkAttempted={onMarkAttempted}
+            ownerHolds={ownerHolds}
+            onSetOwnerHold={onSetOwnerHold}
           />
         )}
 

@@ -18,6 +18,8 @@ import type { EngineAsset, PickAsset, SideRead, ValueEngine } from "../../lib/he
 import type { LeagueSimulation } from "../../lib/types";
 import { DirectionBadge } from "../shared/DirectionCard";
 import { StancePicker } from "../shared/StancePicker";
+import { OwnerHoldPicker } from "../shared/OwnerHoldPicker";
+import type { OwnerHold, OwnerHoldEntry } from "../../lib/helpers/generator/holds";
 import { ContractChips, TradeContractNote } from "../contracts/ContractSituation";
 import { Card } from "../ui/Card";
 import { TimingChip, TimingNotes } from "./PriceTiming";
@@ -58,6 +60,9 @@ export interface BoardCardProps {
   pickLabel: (asset: PickAsset, holderRosterId: number) => string;
   stances: PlayerStances;
   onSetStance: (playerId: string, stance: Stance | null) => void;
+  /** An owner's hold on one of his players in this league, and the setter (holds.ts; absent: no picker). */
+  ownerHoldOf?: (rosterId: number, playerId: string) => OwnerHoldEntry | null;
+  onSetOwnerHold?: (rosterId: number, playerId: string, hold: OwnerHold | null) => void;
   onOpenPlayer: (playerId: string) => void;
   onOpenRoster: (rosterId: number) => void;
   onOpenInCalculator: (trade: BoardTrade) => void;
@@ -81,11 +86,12 @@ export interface BoardCardProps {
 }
 
 function PieceRow({
-  asset, holderRosterId, mine, pickLabel, stances, onSetStance, onOpenPlayer, at, teams, asked, onToggleAsked, oppName,
+  asset, holderRosterId, mine, pickLabel, stances, onSetStance, ownerHoldOf, onSetOwnerHold, onOpenPlayer, at, teams, asked, onToggleAsked, oppName,
 }: {
   asset: EngineAsset; holderRosterId: number; mine: boolean;
   pickLabel: BoardCardProps["pickLabel"]; stances: PlayerStances;
   onSetStance: BoardCardProps["onSetStance"]; onOpenPlayer: BoardCardProps["onOpenPlayer"];
+  ownerHoldOf?: BoardCardProps["ownerHoldOf"]; onSetOwnerHold?: BoardCardProps["onSetOwnerHold"];
   at: number; teams: number;
   asked?: BoardCardProps["asked"]; onToggleAsked?: BoardCardProps["onToggleAsked"]; oppName: string;
 }) {
@@ -126,13 +132,22 @@ function PieceRow({
         <span className="truncate text-[12px] text-slate-500">{asset.pos}{team ? ` · ${team}` : ""}{asset.age != null ? ` · ${Math.round(asset.age)}` : ""}</span>
         <span className="shrink-0 font-mono text-xs text-slate-400">{num(asset.market)}</span>
       </div>
-      <div className="mt-1 flex items-center justify-between gap-1.5">
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-1.5">
         <StancePicker
           entry={activeStance(stances, asset.id)}
           options={mine ? MY_STANCES : THEIR_STANCES}
           onChange={(stance) => onSetStance(asset.id, stance)}
           playerName={asset.name}
         />
+        {!mine && onSetOwnerHold && (
+          <OwnerHoldPicker
+            entry={ownerHoldOf?.(holderRosterId, asset.id) ?? null}
+            onChange={(hold) => onSetOwnerHold(holderRosterId, asset.id, hold)}
+            playerName={asset.name}
+            ownerName={oppName}
+            now={at}
+          />
+        )}
         {askedTap(asset.id, asset.name)}
         {gap != null && Math.abs(gap) >= 100 && (
           <span
@@ -209,7 +224,7 @@ function LineupRow({ label, side }: { label: string; side: SideRead }) {
 }
 
 export default function BoardCard({
-  trade, engine, oppName, standing, wants, myRosterId, pickLabel, stances, onSetStance, onOpenPlayer, onOpenRoster,
+  trade, engine, oppName, standing, wants, myRosterId, pickLabel, stances, onSetStance, ownerHoldOf, onSetOwnerHold, onOpenPlayer, onOpenRoster,
   onOpenInCalculator, onSent, onDiscard, onNoSense, sent, at, teams, previewTradeSimulation, asked, onToggleAsked, dues, picks,
 }: BoardCardProps) {
   const [why, setWhy] = useState(false);
@@ -317,7 +332,7 @@ export default function BoardCard({
           <div className="mb-1.5 text-[12px] font-bold uppercase tracking-widest text-emerald-400">You get</div>
           <div className="space-y-1">
             {trade.get.map((a) => (
-              <PieceRow key={a.kind === "pick" ? `pick:${a.key}` : a.id} asset={a} holderRosterId={trade.partnerRosterId} mine={false} pickLabel={pickLabel} stances={stances} onSetStance={onSetStance} onOpenPlayer={onOpenPlayer} at={at} teams={teams} oppName={oppName} />
+              <PieceRow key={a.kind === "pick" ? `pick:${a.key}` : a.id} asset={a} holderRosterId={trade.partnerRosterId} mine={false} pickLabel={pickLabel} stances={stances} onSetStance={onSetStance} ownerHoldOf={ownerHoldOf} onSetOwnerHold={onSetOwnerHold} onOpenPlayer={onOpenPlayer} at={at} teams={teams} oppName={oppName} />
             ))}
           </div>
         </div>

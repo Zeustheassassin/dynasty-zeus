@@ -45,6 +45,7 @@ import SimulatorTab from "./SimulatorTab";
 import type { StandingRow, AnnotatedTransaction } from "./leagueHubTypes";
 import type { SimOdds } from "../../lib/helpers/direction/appDirections";
 import type { PlayerStances, Stance } from "../../lib/helpers/generator/stances";
+import { leagueLastWeek, type OwnerHold, type OwnerHolds } from "../../lib/helpers/generator/holds";
 import type { LineupAvailability } from "../../lib/helpers/lineupAvailability";
 import type { LineupProjections } from "../../app/hooks/useLineupProjections";
 import { DEFAULT_LEAGUE_SETTINGS, type MgmtHubTab, type UseManagementStateReturn } from "../../hooks/useManagementState";
@@ -105,6 +106,10 @@ export interface LeaguePageProps {
   discardedTrades?: OwnerOffersArgs["discardedTrades"];
   ignoredOwnerIds?: OwnerOffersArgs["ignoredOwnerIds"];
   onMarkAttempted?: OwnerOffersArgs["onMarkAttempted"];
+  /** Each owner's hold on one of his players, league by league, and its setter (lib/helpers/generator/holds.ts):
+   *  shown on an owner's roster; the inline offers leave a held player alone. */
+  ownerHolds?: OwnerHolds;
+  onSetOwnerHold?: (leagueId: string, rosterId: number, playerId: string, hold: OwnerHold | null, lastWeek?: number) => void;
 }
 
 const NO_NAMES: Record<string, string> = {};
@@ -126,7 +131,7 @@ export default function LeaguePage(props: LeaguePageProps) {
     user, standings, picks, allPicks, freeAgents, nflState, scheduleByTeam, lineupAvailability, lineupProjections,
     lineupProjectionData, leagueLineupStatus, loadingLeagueWeeklyMatchups, onSaveSim, activityTransactions,
     loadingActivity, leagueOverviewData, selectedLeagueMateProfilesView, allTradeAttempts, leagueMgmtData,
-    paidBook, payoutRules, seasonMoney, leagueBylaws, leagueSafeLinks, selectedLeagueOdds, simRun, runSimForLeague, userAvatars, playerStances, onSetPlayerStance,
+    paidBook, payoutRules, seasonMoney, leagueBylaws, leagueSafeLinks, selectedLeagueOdds, simRun, runSimForLeague, userAvatars, playerStances, onSetPlayerStance, ownerHolds, onSetOwnerHold,
     dangerIds, loadRoster, setSelectedLeague, leagueOpen, setLeagueOpen, openFinderForOwner, onOpenManagement, leagues,
     fcTrendData, discardedTrades, ignoredOwnerIds, onMarkAttempted,
   } = props;
@@ -238,11 +243,16 @@ export default function LeaguePage(props: LeaguePageProps) {
   const offersArgs = useMemo<OwnerOffersArgs | undefined>(() => (
     fcTrendData && discardedTrades && ignoredOwnerIds && onMarkAttempted
       ? {
-        allPicks, fcTrendData, attempts: allTradeAttempts, discardedTrades, playerStances, ignoredOwnerIds, mgmt,
+        allPicks, fcTrendData, attempts: allTradeAttempts, discardedTrades, playerStances, ownerHolds, ignoredOwnerIds, mgmt,
         leagueOverviewData, wantsOf: wantsRead.of, nflState, onMarkAttempted,
       }
       : undefined
-  ), [fcTrendData, discardedTrades, ignoredOwnerIds, onMarkAttempted, allPicks, allTradeAttempts, playerStances, mgmt, leagueOverviewData, wantsRead, nflState]);
+  ), [fcTrendData, discardedTrades, ignoredOwnerIds, onMarkAttempted, allPicks, allTradeAttempts, playerStances, ownerHolds, mgmt, leagueOverviewData, wantsRead, nflState]);
+  // An owner's hold on one of his players, set from his roster (the league's last week ends a "this season" hold).
+  const lastWeek = leagueLastWeek(league);
+  const setHold = useMemo(() => (leagueId && onSetOwnerHold
+    ? (rosterId: number, playerId: string, hold: OwnerHold | null) => onSetOwnerHold(leagueId, rosterId, playerId, hold, lastWeek)
+    : undefined), [leagueId, onSetOwnerHold, lastWeek]);
 
   // ── Rosters: this league's crunch, the lineup ──
   const entry = leagueId ? leagueOverviewData[leagueId] : undefined;
@@ -419,7 +429,10 @@ export default function LeaguePage(props: LeaguePageProps) {
           ready={bookReady}
           error={bookError}
           renderRoster={(rid) => (
-            <OppRostersTab user={user} allPicks={allPicks} oppRosterOwnerId={otherOwner(rid)} setOppRosterOwnerId={() => {}} playerStances={playerStances} onSetPlayerStance={onSetPlayerStance} embedded />
+            <OppRostersTab
+              user={user} allPicks={allPicks} oppRosterOwnerId={otherOwner(rid)} setOppRosterOwnerId={() => {}} playerStances={playerStances} onSetPlayerStance={onSetPlayerStance} embedded
+              ownerHolds={leagueId ? ownerHolds?.[leagueId] : undefined} onSetOwnerHold={setHold} now={now}
+            />
           )}
         />
       </Section>
