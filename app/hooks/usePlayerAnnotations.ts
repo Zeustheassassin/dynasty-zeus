@@ -141,10 +141,11 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
 
   // Dismisses one specific Finder-suggested trade (exact give/receive/opponent
   // combination, keyed by its fingerprint) for a fixed window — not user-configurable.
-  const discardFinderTrade = useCallback((leagueId: string, fingerprint: string) => {
+  // `days`: how long it stays away when that isn't a discard's two weeks (an offer the user called senseless).
+  const discardFinderTrade = useCallback((leagueId: string, fingerprint: string, days: number = TRADE_DISCARD_DAYS) => {
     setFinderTempBlock(
       "TRADE_DISCARD", "discardedFinderTrades_v1", setDiscardedTrades,
-      leagueId, fingerprint, addDays(TRADE_DISCARD_DAYS),
+      leagueId, fingerprint, addDays(days),
     );
   }, [setFinderTempBlock]);
 

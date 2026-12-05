@@ -250,7 +250,7 @@ interface HubRouterProps {
   selectedLeagueDangerIds: readonly string[];
   // Offers discarded on the Trade Finder's board (the offer's key, for a fixed window).
   discardedTrades: LeagueExpiringBlocks;
-  discardFinderTrade: (leagueId: string, fingerprint: string) => void;
+  discardFinderTrade: (leagueId: string, fingerprint: string, days?: number) => void;
   /** The user's stance on players (Want / Avoid / Selling / Keep), every league. */
   playerStances: PlayerStances;
   setPlayerStance: (playerId: string, stance: Stance | null) => void;

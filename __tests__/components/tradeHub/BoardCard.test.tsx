@@ -113,14 +113,38 @@ describe("BoardCard", () => {
     if (!mine || mine.kind !== "player" || !his || his.kind !== "player") return;
     card(h, { stances: { [his.id]: { stance: "want", until: STANCE_NO_END } } });
     const mySelect = screen.getByLabelText(`Your stance on ${mine.name}`) as HTMLSelectElement;
-    expect([...mySelect.options].map((o) => o.value)).toEqual(["", "keep", "selling", "want", "avoid"]);
+    expect([...mySelect.options].map((o) => o.value)).toEqual(["", "keep", "selling", "want", "avoid", "risk"]);
     fireEvent.change(mySelect, { target: { value: "keep" } });
     expect(h.onSetStance).toHaveBeenCalledWith(mine.id, "keep");
     const hisSelect = screen.getByLabelText(`Your stance on ${his.name}`) as HTMLSelectElement;
-    expect([...hisSelect.options].map((o) => o.value)).toEqual(["", "want", "avoid"]);
+    expect([...hisSelect.options].map((o) => o.value)).toEqual(["", "want", "avoid", "risk"]);
     expect(hisSelect.value).toBe("want");
     fireEvent.change(hisSelect, { target: { value: "" } });
     expect(h.onSetStance).toHaveBeenCalledWith(his.id, null);
+  });
+
+  it("says why an offer makes no sense from the card: the menu opens under it, and saving hands back the offer and the reasons", () => {
+    // No menu where nothing would save the answer, and none once the offer is logged as sent.
+    card(handlers());
+    expect(screen.queryByRole("button", { name: "Makes no sense…" })).toBeNull();
+    cleanup();
+    const onNoSense = vi.fn();
+    render(
+      <BoardCard
+        trade={trade} engine={engine} oppName="Sam" myRosterId={3} at={Date.UTC(2026, 11, 20)} teams={6}
+        pickLabel={(a) => `${a.season} Rd ${a.round}`} stances={{}} sent={false} {...handlers()} onNoSense={onNoSense}
+      />
+    );
+    const open = screen.getByRole("button", { name: "Makes no sense…" });
+    expect(open.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(open);
+    expect(open.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Makes no sense for Sam")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Wrong timeline", { selector: "fieldset:first-of-type input" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save and hide this offer" }));
+    expect(onNoSense).toHaveBeenCalledWith(trade, [{ side: "me", code: "timeline" }]);
+    // The menu closes; the board takes the card away.
+    expect(screen.queryByRole("button", { name: "Save and hide this offer" })).toBeNull();
   });
 });
 

@@ -25,6 +25,8 @@ import { SlotChip, SlotNotes } from "./DraftNight";
 import { AskedTap } from "./AskedTap";
 import { duesPickSeasons, duesSeasons, ownPicksTradedThrough, GENERATOR_MODEL, type LeagueDues } from "../../lib/helpers/generator/tradeBoard";
 import { seasonList } from "../../lib/helpers/generator/leagueDues";
+import type { NoSenseAnswer, NoSensePlayer } from "../../lib/helpers/generator/noSense";
+import NoSensePanel from "./NoSensePanel";
 import { PRICE_TIMING } from "../../lib/helpers/priceTiming/priceTiming";
 import type { DirectionPick } from "../../lib/helpers/direction/pickSlots";
 
@@ -62,6 +64,8 @@ export interface BoardCardProps {
   /** Logs the offer as sent (one tap). */
   onSent: (trade: BoardTrade) => Promise<void>;
   onDiscard: (trade: BoardTrade) => void;
+  /** Saves why the offer makes no sense and hides it (the "Makes no sense" menu; absent: no menu). */
+  onNoSense?: (trade: BoardTrade, answers: NoSenseAnswer[]) => void;
   /** Already logged as sent from this screen. */
   sent: boolean;
   /** The day the board's prices were read on, and the league's size (price timing). */
@@ -202,8 +206,10 @@ function LineupRow({ label, side }: { label: string; side: SideRead }) {
 
 export default function BoardCard({
   trade, engine, oppName, standing, wants, myRosterId, pickLabel, stances, onSetStance, onOpenPlayer, onOpenRoster,
-  onOpenInCalculator, onSent, onDiscard, sent, at, teams, previewTradeSimulation, asked, onToggleAsked, dues, picks,
+  onOpenInCalculator, onSent, onDiscard, onNoSense, sent, at, teams, previewTradeSimulation, asked, onToggleAsked, dues, picks,
 }: BoardCardProps) {
+  const [why, setWhy] = useState(false);
+  const playersOf = (assets: BoardTrade["give"]): NoSensePlayer[] => assets.flatMap((a) => (a.kind === "player" ? [{ id: a.id, name: a.name, pos: a.pos }] : []));
   const { read, accept } = trade;
   const his = read.b.direction, mine = read.a.direction;
   const [s0, s1, s2] = engine.seasons;
@@ -422,6 +428,17 @@ export default function BoardCard({
         >
           Discard
         </button>
+        {onNoSense && !sent && (
+          <button
+            type="button"
+            aria-expanded={why}
+            onClick={() => setWhy((v) => !v)}
+            title="Say why this offer is wrong: it leaves the board and your answer is saved"
+            className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${why ? "border-amber-500 text-amber-300" : "border-slate-700 text-slate-400 hover:border-amber-500 hover:text-amber-300"}`}
+          >
+            Makes no sense…
+          </button>
+        )}
         <button
           onClick={() => onOpenInCalculator(trade)}
           className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-400 transition hover:border-blue-500 hover:text-blue-400"
@@ -437,6 +454,15 @@ export default function BoardCard({
           </button>
         )}
       </div>
+      {why && onNoSense && (
+        <NoSensePanel
+          give={playersOf(trade.give)}
+          get={playersOf(trade.get)}
+          partnerName={oppName}
+          onCancel={() => setWhy(false)}
+          onSave={(answers) => { setWhy(false); onNoSense(trade, answers); }}
+        />
+      )}
     </Card>
   );
 }

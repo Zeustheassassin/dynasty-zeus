@@ -44,6 +44,8 @@ import { useAcceptance } from "../hooks/useAcceptance";
 import { useBoardBase } from "../hooks/useBoardBase";
 import { useAllLeagueBoards, type PlayerSearch } from "../hooks/useAllLeagueBoards";
 import { offerAttempt, type AllLeagueOffer } from "../lib/helpers/generator/allLeagues";
+import { jobRiskPlayers, snapshotOfOffer, NO_SENSE_DAYS, type FeedbackEntry, type NoSenseAnswer } from "../lib/helpers/generator/noSense";
+import { useFinderFeedback } from "../hooks/useFinderFeedback";
 import { NEED_LABEL } from "../lib/helpers/owners/ownerWants";
 import { noResponseAt, noResponseDays } from "../lib/helpers/acceptance/offerLog";
 import { getSleeperLeagueOrder } from "../lib/helpers/leagueOrder";
@@ -71,7 +73,7 @@ interface TradeHubProps {
   loadingCalcValues: boolean;
   /** Offers discarded on the Finder's board: leagueId → the offer's key → when it stops applying. */
   discardedTrades: LeagueExpiringBlocks;
-  discardFinderTrade: (leagueId: string, fingerprint: string) => void;
+  discardFinderTrade: (leagueId: string, fingerprint: string, days?: number) => void;
   /** The user's stance on players (Want / Avoid / Selling / Keep), every league. */
   playerStances: PlayerStances;
   onSetPlayerStance: (playerId: string, stance: Stance | null) => void;
@@ -301,6 +303,19 @@ function TradeHub({
   }, [leagueId, onSwitchLeague]);
   const sendFromAll = useCallback((o: AllLeagueOffer) => markAttempted(offerAttempt(o)), [markAttempted]);
   const discardFromAll = useCallback((o: AllLeagueOffer) => discardFinderTrade(o.leagueId, o.key), [discardFinderTrade]);
+  // "Makes no sense" on an offer: the answer is saved, a player named as close to losing his job takes the Job at
+  // risk stance (every league, to the season's end), and the offer leaves the board.
+  const { save: saveFeedback, waiting: feedbackWaiting, stuck: feedbackStuck } = useFinderFeedback(supabaseUser?.id ?? null);
+  const noSense = useCallback((entry: FeedbackEntry) => {
+    saveFeedback(entry);
+    for (const id of jobRiskPlayers(entry.answers)) onSetPlayerStance(id, "risk");
+    discardFinderTrade(entry.leagueId, entry.key, NO_SENSE_DAYS);
+  }, [saveFeedback, onSetPlayerStance, discardFinderTrade]);
+  const season = Number(nflState?.season) || null;
+  const noSenseFromAll = useCallback((o: AllLeagueOffer, answers: NoSenseAnswer[]) => noSense({
+    leagueId: o.leagueId, partnerRosterId: o.partnerRosterId, key: o.key, answers,
+    offer: snapshotOfOffer(o, allLeagues.boards.find((b) => b.leagueId === o.leagueId) ?? null, season),
+  }), [noSense, allLeagues.boards, season]);
   const openLeagues = allLeagues.boards.length > 0 ? allLeagues.boards.filter((b) => b.closed == null).length : allLeagues.leagueCount;
 
   // Offers sent to the user that still wait, every league; the selected league's are read by its engine.
@@ -372,6 +387,11 @@ function TradeHub({
                   <h2 className="text-base font-semibold text-ink">Best offers to send</h2>
                   <span className="text-[12px] text-ink-3">Most worth to you first</span>
                 </div>
+                {feedbackStuck && feedbackWaiting > 0 && (
+                  <p className="rounded-[10px] border border-line-strong bg-ground px-3.5 py-2 text-[12px] text-gold" role="status">
+                    {feedbackWaiting} “makes no sense” answer{feedbackWaiting === 1 ? " is" : "s are"} kept on this device and not saved to your account yet. They save on their own once migration 133 has been run in Supabase, or when you are back online.
+                  </p>
+                )}
                 {finderScope === "ALL" ? (
                   <AllLeaguesBoard
                     state={allLeagues}
@@ -381,6 +401,7 @@ function TradeHub({
                     userId={user?.user_id ?? null}
                     onSent={sendFromAll}
                     onDiscard={discardFromAll}
+                    onNoSense={noSenseFromAll}
                     onOpen={(o) => openLeague(o.leagueId, o)}
                     onOpenLeague={(id) => openLeague(id)}
                   />
@@ -398,6 +419,7 @@ function TradeHub({
                     attempts={log}
                     discardedTrades={discardedTrades}
                     discardFinderTrade={discardFinderTrade}
+                    onNoSense={noSense}
                     playerStances={playerStances}
                     onSetPlayerStance={onSetPlayerStance}
                     ownerFacts={acceptance.owner}

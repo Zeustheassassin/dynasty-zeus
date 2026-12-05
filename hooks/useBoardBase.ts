@@ -17,7 +17,7 @@ import { getRosterSlotSummary } from "../lib/helpers/rosterSlots";
 import { YOUNG_YEARS, type ValueEngine } from "../lib/helpers/valueEngine/engine";
 import { leagueDues } from "../lib/helpers/generator/leagueDues";
 import { offerMemory, type OfferMemory } from "../lib/helpers/generator/offerMemory";
-import { stanceShift, type PlayerStances } from "../lib/helpers/generator/stances";
+import { riskPlayers, stanceShift, type PlayerStances } from "../lib/helpers/generator/stances";
 import type { BoardBaseInput } from "../lib/helpers/generator/offerCheck";
 import { rookieOnlyTaxi } from "../lib/helpers/generator/tradeBoard";
 import type { UseAcceptance } from "./useAcceptance";
@@ -105,6 +105,8 @@ export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades,
       // The offseason's cuts too, more of them as the deadline nears (the user's 12/03 ask).
       crunch: crunch ?? undefined,
       shift: stanceShift(playerStances, mine, now),
+      // A player marked Job at risk isn't offered from the user's roster.
+      keep: riskPlayers(playerStances, now),
       // The day prices are read on: the coming price moves count on the user's side of every read (price timing).
       at: now,
       // League dues paid ahead for picks more than a year out (the user's rule of 2026-12-02).

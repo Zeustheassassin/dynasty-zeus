@@ -47,6 +47,7 @@ import {
 import { GENERATOR_MODEL, LATE_AGE, type BoardInput, type BoardTrade, type RejectReason } from "../../lib/helpers/generator/tradeBoard";
 import { CUT_TEXT } from "../../lib/helpers/generator/offerCheck";
 import { TWEAK_DAYS } from "../../lib/helpers/generator/offerMemory";
+import { snapshotOfTrade, type FeedbackEntry } from "../../lib/helpers/generator/noSense";
 import { tradeWindow } from "../../lib/helpers/generator/tradeWindow";
 import { DirectionCard } from "../shared/DirectionCard";
 import { Card } from "../ui/Card";
@@ -71,7 +72,7 @@ interface TradeFinderProps {
   attempts: TradeAttempt[];
   /** Offers discarded on the board: leagueId → the offer's key → when it stops applying. */
   discardedTrades: LeagueExpiringBlocks;
-  discardFinderTrade: (leagueId: string, fingerprint: string) => void;
+  discardFinderTrade: (leagueId: string, fingerprint: string, days?: number) => void;
   /** The user's stance on players, every league. */
   playerStances: PlayerStances;
   onSetPlayerStance: (playerId: string, stance: Stance | null) => void;
@@ -110,12 +111,14 @@ interface TradeFinderProps {
   onShowCalculator?: () => void;
   /** Every roster's Roster Crunch with its weight for the week (rosterCuts.ts leagueCrunch). */
   crunch?: BoardBaseArgs["crunch"];
+  /** Saves why an offer makes no sense and hides it (a card's "Makes no sense" menu; absent: no menu). */
+  onNoSense?: (entry: FeedbackEntry) => void;
 }
 
 
 function TradeFinder({
   allPicks, user, loadingCalcValues, fcTrendData, nflState, ignoredOwnerIds,
-  attempts, discardedTrades, discardFinderTrade, playerStances, onSetPlayerStance, ownerFacts,
+  attempts, discardedTrades, discardFinderTrade, onNoSense, playerStances, onSetPlayerStance, ownerFacts,
   onMarkAttempted, onRefreshDirection, leagueUpdating,
   finderTargetOppRosterId, setFinderTargetOppRosterId, finderPinnedPlayerId, setFinderPinnedPlayerId,
   finderTargetPlayerId, setFinderTargetPlayerId,
@@ -457,6 +460,10 @@ function TradeFinder({
                 }]));
               }}
               onDiscard={(t) => discardFinderTrade(leagueId, t.key)}
+              onNoSense={onNoSense ? (t, answers) => onNoSense({
+                leagueId, partnerRosterId: t.partnerRosterId, key: t.key, answers,
+                offer: snapshotOfTrade(t, { season: engine.season, leagueName: selectedLeague.name, partnerName: ownerName(t.partnerRosterId), pickLabel, myRosterId }),
+              }) : undefined}
               previewTradeSimulation={previewTradeSimulation}
             />
           ))}

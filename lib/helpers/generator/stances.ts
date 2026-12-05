@@ -19,6 +19,15 @@
 //            the read says, so he only goes in an offer that pays for it
 //   Selling  on the user's own roster: giving him up costs a fifth less
 //
+//   Job at risk  close to losing his job (2026-12-04, set from a card's
+//            "Makes no sense" menu or any stance picker): worth half to the
+//            user wherever he is, so he is rarely asked for, and on the
+//            user's own roster he is left out of what the board offers (the
+//            other owner's read can't be marked down, and an offer built on
+//            him is one the user called senseless). It runs out when the
+//            season does (seasonEnd): the user asked for "the rest of the
+//            season".
+//
 // Keep and Selling say nothing about a player on another roster: there the
 // read stands. The multipliers are calls, not fits (no offer has been
 // logged with a stance yet).
@@ -30,7 +39,7 @@
 
 import type { EngineAsset } from "../valueEngine/engine";
 
-export type Stance = "want" | "avoid" | "selling" | "keep";
+export type Stance = "want" | "avoid" | "selling" | "keep" | "risk";
 
 export interface StanceEntry {
   stance: Stance;
@@ -41,7 +50,7 @@ export interface StanceEntry {
 /** Player id → the user's stance on him. */
 export type PlayerStances = Record<string, StanceEntry>;
 
-export const STANCE_SHIFT: Readonly<Record<Stance, number>> = { want: 1.25, avoid: 0.6, selling: 0.8, keep: 1.4 };
+export const STANCE_SHIFT: Readonly<Record<Stance, number>> = { want: 1.25, avoid: 0.6, selling: 0.8, keep: 1.4, risk: 0.5 };
 export const AVOID_DAYS = 60;
 /** The league_id stance rows are saved under: one stance covers every league. */
 export const STANCE_LEAGUE = "ALL";
@@ -49,27 +58,44 @@ export const STANCE_KIND_PREFIX = "STANCE_";
 /** "No end": the column needs a date. */
 export const STANCE_NO_END = "2099-12-31T00:00:00.000Z";
 
-export const STANCE_LABEL: Readonly<Record<Stance, string>> = { want: "Want", avoid: "Avoid", selling: "Selling", keep: "Keep" };
+export const STANCE_LABEL: Readonly<Record<Stance, string>> = { want: "Want", avoid: "Avoid", selling: "Selling", keep: "Keep", risk: "Job at risk" };
 export const STANCE_HINT: Readonly<Record<Stance, string>> = {
   want: "Worth more to you than his price says, in every league: asked for more readily, given up less readily.",
   avoid: `Worth less to you than his price says, in every league, for ${AVOID_DAYS} days: rarely asked for, moved on readily.`,
   selling: "On your rosters: you would let him go for a little less than the read says.",
   keep: "On your rosters: he only goes in an offer that pays well over the read.",
+  risk: "Close to losing his job: worth half to you in every league until the season ends, and left out of what the Finder offers from your rosters.",
 };
 /** The stances offered for a player on the user's roster, and for one on another roster. */
-export const MY_STANCES: readonly Stance[] = ["keep", "selling", "want", "avoid"];
-export const THEIR_STANCES: readonly Stance[] = ["want", "avoid"];
+export const MY_STANCES: readonly Stance[] = ["keep", "selling", "want", "avoid", "risk"];
+export const THEIR_STANCES: readonly Stance[] = ["want", "avoid", "risk"];
 
 export const stanceKind = (stance: Stance): string => `${STANCE_KIND_PREFIX}${stance.toUpperCase()}`;
 export function stanceOfKind(kind: string): Stance | null {
   if (!kind.startsWith(STANCE_KIND_PREFIX)) return null;
   const s = kind.slice(STANCE_KIND_PREFIX.length).toLowerCase();
-  return s === "want" || s === "avoid" || s === "selling" || s === "keep" ? s : null;
+  return s === "want" || s === "avoid" || s === "selling" || s === "keep" || s === "risk" ? s : null;
+}
+
+/** When the season in play is over for a mark that lasts "the rest of the season": the next February 15 (UTC), after
+ *  the Super Bowl and before free agency. */
+export function seasonEnd(now: number = Date.now()): string {
+  const year = new Date(now).getUTCFullYear();
+  const thisYear = Date.UTC(year, 1, 15);
+  return new Date(thisYear > now ? thisYear : Date.UTC(year + 1, 1, 15)).toISOString();
 }
 
 /** When a stance set now stops applying. */
 export const stanceUntil = (stance: Stance, now: number = Date.now()): string =>
-  stance === "avoid" ? new Date(now + AVOID_DAYS * 24 * 60 * 60 * 1000).toISOString() : STANCE_NO_END;
+  stance === "avoid" ? new Date(now + AVOID_DAYS * 24 * 60 * 60 * 1000).toISOString() : stance === "risk" ? seasonEnd(now) : STANCE_NO_END;
+
+/** The players marked Job at risk while it holds: on the user's own roster they are left out of what the board
+ *  offers (BoardInput.keep). */
+export function riskPlayers(stances: PlayerStances | null | undefined, now: number = Date.now()): Set<string> {
+  const out = new Set<string>();
+  for (const id of Object.keys(stances ?? {})) if (activeStance(stances, id, now)?.stance === "risk") out.add(id);
+  return out;
+}
 
 /** The stance on a player while it holds. */
 export function activeStance(stances: PlayerStances | null | undefined, playerId: string, now: number = Date.now()): StanceEntry | null {

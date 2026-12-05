@@ -14,6 +14,8 @@ import { usePlayers } from "../../lib/PlayersContext";
 import { useValues } from "../../lib/ValuesContext";
 import { mergeAllLeagues, ALL_LEAGUES_FRESH_MS, ALL_LEAGUES_PER_LEAGUE, type AllLeagueOffer, type OfferPiece } from "../../lib/helpers/generator/allLeagues";
 import { PURPOSE_LABEL } from "../../lib/helpers/generator/tradeBoard";
+import type { NoSenseAnswer, NoSensePlayer } from "../../lib/helpers/generator/noSense";
+import NoSensePanel from "./NoSensePanel";
 import type { AllLeagueBoards, PlayerSearch } from "../../hooks/useAllLeagueBoards";
 import { Card } from "../ui/Card";
 import { chancePct } from "./BoardCard";
@@ -30,11 +32,14 @@ const ago = (ms: number): string => {
   return h < 36 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
 };
 
-function OfferRow({ offer, sent, onSent, onDiscard, onOpen, showLeague = true }: {
+function OfferRow({ offer, sent, onSent, onDiscard, onNoSense, onOpen, showLeague = true }: {
   offer: AllLeagueOffer; sent: boolean;
   onSent: (o: AllLeagueOffer) => void; onDiscard: (o: AllLeagueOffer) => void; onOpen: (o: AllLeagueOffer) => void;
+  onNoSense: (o: AllLeagueOffer, answers: NoSenseAnswer[]) => void;
   showLeague?: boolean;
 }) {
+  const [why, setWhy] = useState(false);
+  const playersOf = (list: readonly OfferPiece[]): NoSensePlayer[] => list.flatMap((p) => (p.kind === "player" ? [{ id: p.id, name: p.name, pos: p.pos }] : []));
   const oneIn = offer.chance > 0 ? Math.max(1, Math.round(1 / offer.chance)) : null;
   const standing = partnerLine(offer.partner);
   const years = ["This season", "Next", "After"];
@@ -101,8 +106,18 @@ function OfferRow({ offer, sent, onSent, onDiscard, onOpen, showLeague = true }:
         )}
         <button type="button" onClick={() => onOpen(offer)} className="h-[34px] rounded-[9px] border border-line-strong px-3.5 text-[13px] font-semibold text-ink transition hover:border-ink-3">Open in its league</button>
         <span className="flex-1" />
+        {!sent && <button type="button" aria-expanded={why} onClick={() => setWhy((v) => !v)} title="Say why this offer is wrong: it leaves the board and your answer is saved" className={`h-[34px] px-2 text-[13px] font-semibold transition ${why ? "text-gold" : "text-ink-3 hover:text-ink"}`}>Makes no sense…</button>}
         {!sent && <button type="button" onClick={() => onDiscard(offer)} className="h-[34px] px-2 text-[13px] font-semibold text-ink-3 transition hover:text-ink">Discard</button>}
       </div>
+      {why && !sent && (
+        <NoSensePanel
+          give={playersOf(offer.give)}
+          get={playersOf(offer.get)}
+          partnerName={offer.partnerName}
+          onCancel={() => setWhy(false)}
+          onSave={(answers) => { setWhy(false); onNoSense(offer, answers); }}
+        />
+      )}
     </li>
   );
 }
@@ -115,11 +130,13 @@ export interface AllLeaguesBoardProps {
   userId: string | null;
   onSent: (offer: AllLeagueOffer) => Promise<void>;
   onDiscard: (offer: AllLeagueOffer) => void;
+  /** Saves why an offer makes no sense and hides it. */
+  onNoSense: (offer: AllLeagueOffer, answers: NoSenseAnswer[]) => void;
   onOpen: (offer: AllLeagueOffer) => void;
   onOpenLeague: (leagueId: string) => void;
 }
 
-function AllLeaguesBoard({ state, search, setSearch, leagueOverviewData, userId, onSent, onDiscard, onOpen, onOpenLeague }: AllLeaguesBoardProps) {
+function AllLeaguesBoard({ state, search, setSearch, leagueOverviewData, userId, onSent, onDiscard, onNoSense, onOpen, onOpenLeague }: AllLeaguesBoardProps) {
   const players = usePlayers();
   const { rawFcValues } = useValues();
   const [sentKeys, setSentKeys] = useState<Set<string>>(() => new Set());
@@ -158,7 +175,7 @@ function AllLeaguesBoard({ state, search, setSearch, leagueOverviewData, userId,
     await onSent(o);
     setSentKeys((prev) => new Set(prev).add(rowKey(o)));
   };
-  const rowProps = (o: AllLeagueOffer) => ({ offer: o, sent: sentKeys.has(rowKey(o)), onSent: send, onDiscard, onOpen });
+  const rowProps = (o: AllLeagueOffer) => ({ offer: o, sent: sentKeys.has(rowKey(o)), onSent: send, onDiscard, onNoSense, onOpen });
 
   return (
     <div className="space-y-4">
