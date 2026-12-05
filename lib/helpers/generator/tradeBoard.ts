@@ -296,10 +296,10 @@ export interface BoardInput {
    *  is worth that much more or less to him, a piece given costs him that much more or less (tradeGain.ts
    *  stanceValue). */
   shift?: (asset: EngineAsset) => number;
-  /** The user's pieces that are never offered, by key (pieceKey): Job at risk and the user's holds (stances.ts
+  /** The user's pieces that are never offered, by key (pieceKey): Want and the user's holds (stances.ts
    *  keptPlayers). A piece every offer has to give (`mustGive`) is offered all the same: the user named it. */
   keep?: ReadonlySet<string>;
-  /** Players never asked for, from any roster: the user's "lower than market" list (stances.ts lowPlayers). A piece
+  /** Players never asked for, from any roster: Avoid and the user's "lower than market" list (stances.ts lowPlayers). A piece
    *  every offer has to ask for (`mustGet`) is asked for all the same. */
   noAsk?: ReadonlySet<string>;
   /** His pieces that are not asked for now: he said he won't sell (a decline still on its timer), or the user set his
@@ -891,7 +891,7 @@ export function seenEdge(gives: readonly EngineAsset[], gets: readonly EngineAss
 
 /**
  * What letting cornerstone quarterbacks go costs the user's team, as value: `share` of each one's read. A stance
- * the user set on a player (Keep, Selling, Want, Avoid) is his own word on him and takes this rule's place.
+ * the user set on a player (Want, Avoid, Lower than market, a hold) is his own word on him and takes this rule's place.
  */
 export function cornerstonePremium(assets: readonly EngineAsset[], ctx: GainContext, share: number, shift?: (asset: EngineAsset) => number): number {
   let out = 0;

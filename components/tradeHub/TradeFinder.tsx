@@ -15,10 +15,10 @@ import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 //   • the lane (Direction's card: the app's read, or the user's for 30 days)
 //   • one owner, a player of the user's every offer gives, a player every
 //     offer asks for
-//   • a stance on any player, in every league (Want / Avoid / Selling / Keep:
-//     a price, not a wall; lib/helpers/generator/stances.ts), the user's own
-//     holds and "lower than market" list (walls: never offered, never asked
-//     for), and an owner's hold on one of his players in this league
+//   • a stance on any player, in every league (lib/helpers/generator/
+//     stances.ts): Want (15% over, never offered from his rosters), Avoid
+//     (30% under, never asked for), Lower than market (15% under, never
+//     asked for), and the user's own holds (never offered), and an owner's hold on one of his players in this league
 //     (lib/helpers/generator/holds.ts), all listed in one panel
 //   • "I sent this" (one tap: the offer is logged with the model's chance)
 //     and Discard (14 days)
@@ -208,11 +208,12 @@ function TradeFinder({
     }
     return out.sort((a, b) => a.stance.localeCompare(b.stance) || a.name.localeCompare(b.name));
   }, [playerStances, players, now]);
-  // The three lists the Finder leaves alone, apart from the price stances: the user's holds (and Job at risk), the
-  // "lower than market" list, and the owners' holds in this league.
-  const holdList = stanceList.filter((s) => isHoldStance(s.stance) || s.stance === "risk");
+  // The lists the Finder leaves alone: the user's holds, Want (never offered from his rosters), Avoid and "lower than
+  // market" (never asked for), and the owners' holds in this league.
+  const holdList = stanceList.filter((s) => isHoldStance(s.stance));
+  const wantList = stanceList.filter((s) => s.stance === "want");
+  const avoidList = stanceList.filter((s) => s.stance === "avoid");
   const lowList = stanceList.filter((s) => s.stance === "low");
-  const priceList = stanceList.filter((s) => !isHoldStance(s.stance) && s.stance !== "risk" && s.stance !== "low");
   const ownerHoldList = useMemo(() => {
     const out: { rosterId: number; id: string; name: string; hold: OwnerHold; days: number | null }[] = [];
     const league = ownerHolds[leagueId] ?? {};
@@ -347,20 +348,22 @@ function TradeFinder({
             <summary className="flex cursor-pointer select-none list-none items-center gap-1 text-[12px] font-semibold text-slate-300">
               <span className="inline-block transition-transform group-open:rotate-90">&#9656;</span>
               Holds and lists: {[
-                holdList.length > 0 ? `${holdList.length} of yours not offered` : null,
+                holdList.length > 0 ? `${holdList.length} held` : null,
+                wantList.length > 0 ? `${wantList.length} want` : null,
+                avoidList.length > 0 ? `${avoidList.length} avoid` : null,
                 lowList.length > 0 ? `${lowList.length} lower than market` : null,
                 ownerHoldList.length > 0 ? `${ownerHoldList.length} held by owners here` : null,
-                priceList.length > 0 ? `${priceList.length} price stance${priceList.length === 1 ? "" : "s"}` : null,
               ].filter(Boolean).join(" · ")}
             </summary>
             <p className="mt-2 text-[12px] text-slate-500">
               The Finder doesn’t build offers around these; an offer someone sends you is still read on the Calculator and in History. Tap a name to take it off.
             </p>
             {([
-              { title: "Not offered, every league (your holds)", hint: "The Finder, the All leagues list and the Calculator’s suggestions never give these players. Set on your roster rows or a card’s stance menu.", items: holdList.map((s) => ({ key: s.id, label: STANCE_LABEL[s.stance], name: s.name, days: s.days, off: () => onSetPlayerStance(s.id, null) })) },
-              { title: "Never asked for, every league (lower than market)", hint: "The Finder never asks any owner for these players, unless you name one in the search above.", items: lowList.map((s) => ({ key: s.id, label: STANCE_LABEL[s.stance], name: s.name, days: s.days, off: () => onSetPlayerStance(s.id, null) })) },
+              { title: "Your holds: never offered, every league", hint: "The Finder, the All leagues list and the Calculator’s suggestions never give these players. Set on your roster rows or a card’s stance menu.", items: holdList.map((s) => ({ key: s.id, label: STANCE_LABEL[s.stance], name: s.name, days: s.days, off: () => onSetPlayerStance(s.id, null) })) },
+              { title: "Want: bought at 15% over, never offered from your rosters", hint: "Worth 15% more to you in every league: the Finder asks for them more readily and never gives one of yours.", items: wantList.map((s) => ({ key: s.id, label: STANCE_LABEL[s.stance], name: s.name, days: s.days, off: () => onSetPlayerStance(s.id, null) })) },
+              { title: "Avoid: sold at 30% under, never asked for", hint: "Worth 30% less to you in every league: the Finder never asks any owner for them and moves yours on readily. Each runs out by itself.", items: avoidList.map((s) => ({ key: s.id, label: STANCE_LABEL[s.stance], name: s.name, days: s.days, off: () => onSetPlayerStance(s.id, null) })) },
+              { title: "Lower than market: sold at 15% under, never asked for", hint: "Worth 15% less to you in every league: the Finder never asks any owner for them, unless you name one in the search above.", items: lowList.map((s) => ({ key: s.id, label: STANCE_LABEL[s.stance], name: s.name, days: s.days, off: () => onSetPlayerStance(s.id, null) })) },
               { title: `Held by their owners, ${selectedLeague.name} only`, hint: "The Finder never asks that owner for that player here while the hold lasts. Set on a card or an owner’s roster.", items: ownerHoldList.map((h) => ({ key: `${h.rosterId}:${h.id}`, label: OWNER_HOLD_LABEL[h.hold], name: `${h.name} (${ownerName(h.rosterId)})`, days: h.days, off: () => onSetOwnerHold(h.rosterId, h.id, null) })) },
-              { title: "Price stances, every league", hint: "A stance moves what a player is worth to you on the board; it never hides him. Avoid runs out by itself.", items: priceList.map((s) => ({ key: s.id, label: STANCE_LABEL[s.stance], name: s.name, days: s.days, off: () => onSetPlayerStance(s.id, null) })) },
             ]).filter((g) => g.items.length > 0).map((g) => (
               <div key={g.title} className="mt-2">
                 <div className="text-[12px] font-semibold text-slate-300" title={g.hint}>{g.title}</div>

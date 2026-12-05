@@ -8,7 +8,7 @@ import { getLeagueChainIndex } from "@/hooks/useLeagueChain";
 import { chainLeagueIds } from "@/lib/leagueChain";
 import { addDays, DIRECTION_LANE_DAYS, TRADE_DISCARD_DAYS } from "@/lib/helpers/dispositions";
 import { lineupWeekKey } from "@/lib/helpers/lineupAvailability";
-import { STANCE_KIND_PREFIX, STANCE_LEAGUE, stanceKind, stanceUntil, type PlayerStances, type Stance } from "@/lib/helpers/generator/stances";
+import { normalizeStances, STANCE_KIND_PREFIX, STANCE_LEAGUE, stanceKind, stanceUntil, type PlayerStances, type Stance } from "@/lib/helpers/generator/stances";
 import { OWNER_HOLD_KIND_PREFIX, ownerHoldKey, ownerHoldKind, ownerHoldUntil, type OwnerHold, type OwnerHolds } from "@/lib/helpers/generator/holds";
 import type {
   LeagueExpiringBlocks,
@@ -37,10 +37,11 @@ export function usePlayerAnnotations(supabaseUser: SupabaseUser | null) {
   const [discardedTrades, setDiscardedTrades] = useState<LeagueExpiringBlocks>(() =>
     getLocalStorageItem<LeagueExpiringBlocks>("discardedFinderTrades_v1", {})
   );
-  // The user's stance on a player, the same in every league (Want / Avoid / Selling / Keep; finder_temp_blocks
-  // league_id "ALL", kind STANCE_<stance>): player id -> stance + when it stops applying. See stances.ts.
+  // The user's stance on a player, the same in every league (Want / Avoid / Lower than market / the holds;
+  // finder_temp_blocks league_id "ALL", kind STANCE_<stance>): player id -> stance + when it stops applying. See
+  // stances.ts. A device's copy saved before 2026-12-05 is read with Keep as Want, Selling and Job at risk as Avoid.
   const [playerStances, setPlayerStances] = useState<PlayerStances>(() =>
-    getLocalStorageItem<PlayerStances>("playerStances_v1", {})
+    normalizeStances(getLocalStorageItem<PlayerStances>("playerStances_v1", {}))
   );
   // Each owner's hold on one of his players, league by league (finder_temp_blocks kind OWNER_HOLD_<hold>, block_key
   // "<roster>:<player>"): leagueId -> that key -> the hold and when it stops applying. See holds.ts.

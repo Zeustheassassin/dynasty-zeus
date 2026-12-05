@@ -112,8 +112,8 @@ export function useBoardBase({ allPicks, fcTrendData, attempts, discardedTrades,
       // The offseason's cuts too, more of them as the deadline nears (the user's 12/03 ask).
       crunch: crunch ?? undefined,
       shift: stanceShift(playerStances, mine, now),
-      // A player marked Job at risk, or one the user holds (not trading him for now), isn't offered from the user's
-      // roster; one on the "lower than market" list isn't asked for from any roster.
+      // A player the user holds (not trading him for now) or wants isn't offered from the user's roster; one on
+      // Avoid or the "lower than market" list isn't asked for from any roster.
       keep: keptPlayers(playerStances, now),
       noAsk: lowPlayers(playerStances, now),
       // The day prices are read on: the coming price moves count on the user's side of every read (price timing).

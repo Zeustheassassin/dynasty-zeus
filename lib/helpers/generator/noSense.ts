@@ -12,8 +12,8 @@
 //
 // What a pick does today: the offer leaves the board (NO_SENSE_DAYS), the
 // answer is saved (finder_feedback, migration 133), and "close to losing
-// his job" puts the Job at risk stance on that player until the season ends
-// (./stances.ts). Nothing here retunes the generator: most of these reasons
+// his job" puts the Avoid stance on that player (./stances.ts; Job at risk
+// until 2026-12-05, when the user merged it into Avoid). Nothing here retunes the generator: most of these reasons
 // name a check it already has, so each answer is a labelled miss of that
 // check, read in bulk by a session (the user: "if i ran thru the trades
 // tonight and answered like 500 of them ... would it be able to say hey look
@@ -113,7 +113,7 @@ export function cleanAnswers(answers: readonly NoSenseAnswer[]): NoSenseAnswer[]
   return [...out.values()];
 }
 
-/** The players named as close to losing their job (they take the Job at risk stance). */
+/** The players named as close to losing their job (they take the Avoid stance). */
 export const jobRiskPlayers = (answers: readonly NoSenseAnswer[]): string[] =>
   [...new Set(answers.filter((a) => a.side === "overall" && a.code === "losingJob").flatMap((a) => a.players ?? []))];
 

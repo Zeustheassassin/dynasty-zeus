@@ -1,6 +1,6 @@
 "use client";
 // ============================================================
-// The user's stance on a player (Want / Avoid / Selling / Keep), the same in
+// The user's stance on a player (Want / Avoid / Lower than market / the holds), the same in
 // every league: one compact control for trade cards and roster rows (stage
 // 25 of the 2026-11-30 Trade Finder rework plan; lib/helpers/generator/
 // stances.ts holds what each one does). It replaced the per-league tag and
@@ -13,9 +13,6 @@ import {
 const STANCE_TONE: Readonly<Record<Stance, string>> = {
   want: "text-emerald-300 border-emerald-800",
   avoid: "text-red-300 border-red-800",
-  selling: "text-orange-300 border-orange-800",
-  keep: "text-sky-300 border-sky-800",
-  risk: "text-amber-300 border-amber-800",
   hold30: "text-sky-300 border-sky-700",
   holdseason: "text-sky-300 border-sky-700",
   holddraft: "text-sky-300 border-sky-700",
@@ -35,7 +32,7 @@ interface StancePickerProps {
 
 export function StancePicker({ entry, options, onChange, playerName }: StancePickerProps) {
   const current = entry?.stance ?? null;
-  // A stance set where another list applied (Keep, on a player since traded away) still shows, so it can be changed.
+  // A stance set where another list applied (a hold, on a player since traded away) still shows, so it can be changed.
   const shown = current && !options.includes(current) ? [current, ...options] : options;
   const days = entry ? stanceDaysLeft(entry) : null;
   return (

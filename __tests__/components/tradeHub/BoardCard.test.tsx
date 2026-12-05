@@ -63,7 +63,7 @@ describe("BoardCard", () => {
     onSent: vi.fn(async () => {}), onDiscard: vi.fn(), previewTradeSimulation: vi.fn(() => null),
   });
   const card = (h: ReturnType<typeof handlers>, extra: {
-    sent?: boolean; at?: number; stances?: Record<string, { stance: "want" | "avoid" | "selling" | "keep"; until: string }>;
+    sent?: boolean; at?: number; stances?: Record<string, { stance: "want" | "avoid" | "low"; until: string }>;
     onSetOwnerHold?: BoardCardProps["onSetOwnerHold"]; ownerHoldOf?: BoardCardProps["ownerHoldOf"];
   } = {}) => render(
     <BoardCard
@@ -111,17 +111,17 @@ describe("BoardCard", () => {
     expect(button.disabled).toBe(true);
   });
 
-  it("sets a stance from the card: Keep and Selling on the user's player, Want and Avoid on his", () => {
+  it("sets a stance from the card: the holds too on the user's player, Want, Avoid and Lower than market on his", () => {
     const h = handlers();
     const mine = trade.give.find((a) => a.kind === "player"), his = trade.get.find((a) => a.kind === "player");
     if (!mine || mine.kind !== "player" || !his || his.kind !== "player") return;
     card(h, { stances: { [his.id]: { stance: "want", until: STANCE_NO_END } } });
     const mySelect = screen.getByLabelText(`Your stance on ${mine.name}`) as HTMLSelectElement;
-    expect([...mySelect.options].map((o) => o.value)).toEqual(["", "keep", "selling", "hold30", "holdseason", "holddraft", "holdnext", "want", "avoid", "low", "risk"]);
-    fireEvent.change(mySelect, { target: { value: "keep" } });
-    expect(h.onSetStance).toHaveBeenCalledWith(mine.id, "keep");
+    expect([...mySelect.options].map((o) => o.value)).toEqual(["", "hold30", "holdseason", "holddraft", "holdnext", "want", "avoid", "low"]);
+    fireEvent.change(mySelect, { target: { value: "want" } });
+    expect(h.onSetStance).toHaveBeenCalledWith(mine.id, "want");
     const hisSelect = screen.getByLabelText(`Your stance on ${his.name}`) as HTMLSelectElement;
-    expect([...hisSelect.options].map((o) => o.value)).toEqual(["", "want", "avoid", "low", "risk"]);
+    expect([...hisSelect.options].map((o) => o.value)).toEqual(["", "want", "avoid", "low"]);
     expect(hisSelect.value).toBe("want");
     fireEvent.change(hisSelect, { target: { value: "" } });
     expect(h.onSetStance).toHaveBeenCalledWith(his.id, null);
@@ -243,10 +243,10 @@ describe("price timing on the screens (stages 27 and 27b)", () => {
 
 describe("StancePicker", () => {
   it("still shows a stance set where another list applied, so it can be changed", () => {
-    render(<StancePicker entry={{ stance: "keep", until: STANCE_NO_END }} options={["want", "avoid"]} onChange={() => {}} playerName="Old Mine" />);
+    render(<StancePicker entry={{ stance: "hold30", until: STANCE_NO_END }} options={["want", "avoid"]} onChange={() => {}} playerName="Old Mine" />);
     const select = screen.getByLabelText("Your stance on Old Mine") as HTMLSelectElement;
-    expect(select.value).toBe("keep");
-    expect([...select.options].map((o) => o.value)).toEqual(["", "keep", "want", "avoid"]);
+    expect(select.value).toBe("hold30");
+    expect([...select.options].map((o) => o.value)).toEqual(["", "hold30", "want", "avoid"]);
   });
 });
 

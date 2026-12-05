@@ -290,7 +290,7 @@ export function useAllLeagueBoards(args: AllLeagueBoardsArgs): AllLeagueBoards {
   }, [ready, searchKey, buildOne]);
 
   // What the log holds back now, per league (fresh on every change to the log), and the holds set since a board was
-  // kept: a player of the user's held or marked Job at risk, one on the "lower than market" list, or one an owner
+  // kept: a player of the user's held or on Want, one on Avoid or the "lower than market" list, or one an owner
   // holds, takes the offers with him off the list at once.
   const memories = useMemo(() => {
     const out = new Map<string, OfferMemory>();

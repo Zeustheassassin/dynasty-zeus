@@ -77,7 +77,7 @@ interface TradeHubProps {
   /** Offers discarded on the Finder's board: leagueId → the offer's key → when it stops applying. */
   discardedTrades: LeagueExpiringBlocks;
   discardFinderTrade: (leagueId: string, fingerprint: string, days?: number) => void;
-  /** The user's stance on players (Want / Avoid / Selling / Keep), every league. */
+  /** The user's stance on players (Want / Avoid / Lower than market / the holds), every league. */
   playerStances: PlayerStances;
   onSetPlayerStance: (playerId: string, stance: Stance | null) => void;
   /** Each owner's hold on one of his players, league by league (lib/helpers/generator/holds.ts). */
@@ -324,7 +324,7 @@ function TradeHub({
   const { save: saveFeedback, waiting: feedbackWaiting, stuck: feedbackStuck } = useFinderFeedback(supabaseUser?.id ?? null);
   const noSense = useCallback((entry: FeedbackEntry) => {
     saveFeedback(entry);
-    for (const id of jobRiskPlayers(entry.answers)) onSetPlayerStance(id, "risk");
+    for (const id of jobRiskPlayers(entry.answers)) onSetPlayerStance(id, "avoid");
     discardFinderTrade(entry.leagueId, entry.key, NO_SENSE_DAYS);
   }, [saveFeedback, onSetPlayerStance, discardFinderTrade]);
   const season = Number(nflState?.season) || null;

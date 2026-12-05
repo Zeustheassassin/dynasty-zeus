@@ -156,21 +156,21 @@ describe("the user's stance on a player", () => {
   const pick = { kind: "pick", key: "2027-1-4" } as unknown as EngineAsset;
   const stances: PlayerStances = {
     w: { stance: "want", until: STANCE_NO_END }, a: { stance: "avoid", until: new Date(NOW + 10 * DAY).toISOString() },
-    k: { stance: "keep", until: STANCE_NO_END }, s: { stance: "selling", until: STANCE_NO_END },
+    l: { stance: "low", until: STANCE_NO_END }, h: { stance: "holdseason", until: STANCE_NO_END },
     old: { stance: "avoid", until: new Date(NOW - DAY).toISOString() },
   };
-  it("is a price: Want and Avoid everywhere, Keep and Selling only on the user's own roster", () => {
-    const shift = stanceShift(stances, new Set(["k", "s"]), NOW)!;
+  it("is a price: Want, Avoid and Lower than market everywhere, a hold only on the user's own roster", () => {
+    const shift = stanceShift(stances, new Set(["h"]), NOW)!;
     expect(shift(player("w"))).toBe(STANCE_SHIFT.want);
     expect(shift(player("a"))).toBe(STANCE_SHIFT.avoid);
-    expect(shift(player("k"))).toBe(STANCE_SHIFT.keep);
-    expect(shift(player("s"))).toBe(STANCE_SHIFT.selling);
+    expect(shift(player("l"))).toBe(STANCE_SHIFT.low);
+    expect(shift(player("h"))).toBe(STANCE_SHIFT.holdseason);
     expect(shift(player("nobody"))).toBe(1);
     expect(shift(pick)).toBe(1);
-    // The same players on another roster: Keep and Selling say nothing.
+    // The same players on another roster: a hold says nothing.
     const elsewhere = stanceShift(stances, new Set(), NOW)!;
-    expect(elsewhere(player("k"))).toBe(1);
-    expect(elsewhere(player("s"))).toBe(1);
+    expect(elsewhere(player("h"))).toBe(1);
+    expect(elsewhere(player("l"))).toBe(STANCE_SHIFT.low);
     expect(elsewhere(player("w"))).toBe(STANCE_SHIFT.want);
   });
   it("runs out: an Avoid past its date is no stance, and with none left the board is handed nothing", () => {
@@ -182,12 +182,12 @@ describe("the user's stance on a player", () => {
   });
   it("gives Avoid an end and the others none", () => {
     expect(Date.parse(stanceUntil("avoid", NOW)) - NOW).toBe(AVOID_DAYS * DAY);
-    expect(stanceUntil("keep", NOW)).toBe(STANCE_NO_END);
+    expect(stanceUntil("want", NOW)).toBe(STANCE_NO_END);
     expect(stanceDaysLeft(stances.a, NOW)).toBe(10);
-    expect(stanceDaysLeft(stances.k, NOW)).toBeNull();
+    expect(stanceDaysLeft(stances.w, NOW)).toBeNull();
   });
   it("is saved under a kind of its own", () => {
-    for (const s of ["want", "avoid", "selling", "keep"] as const) expect(stanceOfKind(stanceKind(s))).toBe(s);
+    for (const s of ["want", "avoid", "low", "hold30"] as const) expect(stanceOfKind(stanceKind(s))).toBe(s);
     expect(stanceKind("want")).toBe("STANCE_WANT");
     expect(stanceOfKind("TRADE_DISCARD")).toBeNull();
     expect(stanceOfKind("STANCE_OTHER")).toBeNull();

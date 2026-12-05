@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // "Makes no sense" on a Finder offer (2026-12-04): the user's list of reasons, an answer's shape, the offer as it
-// stood, the menu on the card, the save that never drops an answer, and the Job at risk stance.
+// stood, the menu on the card, the save that never drops an answer, and the stance a losing-his-job answer sets (Avoid).
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 
@@ -24,7 +24,7 @@ import {
   NO_SENSE_DAYS, NO_SENSE_REASONS, NO_SENSE_SIDES, type FeedbackEntry, type FeedbackSnapshot, type NoSenseAnswer,
 } from "@/lib/helpers/generator/noSense";
 import {
-  activeStance, keptPlayers, seasonEnd, stanceKind, stanceOfKind, stanceShift, stanceUntil, MY_STANCES, STANCE_LABEL, STANCE_SHIFT, THEIR_STANCES,
+  activeStance, keptPlayers, normalizeStances, stanceKind, stanceOfKind, stanceShift, stanceUntil, MY_STANCES, STANCE_LABEL, STANCE_SHIFT, THEIR_STANCES,
   type PlayerStances,
 } from "@/lib/helpers/generator/stances";
 import { GENERATOR_MODEL, type BoardTrade } from "@/lib/helpers/generator/tradeBoard";
@@ -255,29 +255,34 @@ describe("saving an answer", () => {
   });
 });
 
-describe("the Job at risk stance", () => {
+describe("the losing-his-job answer and the merged stances (2026-12-05)", () => {
   const NOW = Date.parse("2026-12-04T12:00:00Z");
 
-  it("lasts to the season's end: the next February 15", () => {
-    expect(seasonEnd(NOW)).toBe("2027-02-15T00:00:00.000Z");
-    expect(seasonEnd(Date.parse("2027-01-20T00:00:00Z"))).toBe("2027-02-15T00:00:00.000Z");
-    expect(seasonEnd(Date.parse("2027-02-15T00:00:00Z"))).toBe("2028-02-15T00:00:00.000Z");
-    expect(seasonEnd(Date.parse("2027-09-10T00:00:00Z"))).toBe("2028-02-15T00:00:00.000Z");
-    expect(stanceUntil("risk", NOW)).toBe("2027-02-15T00:00:00.000Z");
+  it("reads the retired stances as the ones they merged into: Keep as Want, Selling and Job at risk as Avoid", () => {
+    expect(stanceOfKind("STANCE_KEEP")).toBe("want");
+    expect(stanceOfKind("STANCE_SELLING")).toBe("avoid");
+    expect(stanceOfKind("STANCE_RISK")).toBe("avoid");
+    expect(stanceOfKind(stanceKind("avoid"))).toBe("avoid");
+    const old = { p1: { stance: "risk", until: "2027-02-15T00:00:00.000Z" }, p2: { stance: "keep", until: "2099-12-31T00:00:00.000Z" }, p3: { stance: "bogus", until: "2099-12-31T00:00:00.000Z" } };
+    expect(normalizeStances(old)).toEqual({ p1: { stance: "avoid", until: "2027-02-15T00:00:00.000Z" }, p2: { stance: "want", until: "2099-12-31T00:00:00.000Z" } });
+    expect(normalizeStances(null)).toEqual({});
   });
 
-  it("is saved and read like any stance, offered on every picker, and halves him to the user wherever he is", () => {
-    expect(stanceOfKind(stanceKind("risk"))).toBe("risk");
-    expect(STANCE_LABEL.risk).toBe("Job at risk");
-    expect(MY_STANCES).toContain("risk");
-    expect(THEIR_STANCES).toContain("risk");
-    const stances: PlayerStances = { p1: { stance: "risk", until: stanceUntil("risk", NOW) }, p2: { stance: "keep", until: "2099-12-31T00:00:00.000Z" }, p3: { stance: "risk", until: "2026-12-01T00:00:00.000Z" } };
+  it("offers Want, Avoid and Lower than market everywhere, the holds on the user's own, and nothing retired", () => {
+    expect(THEIR_STANCES).toEqual(["want", "avoid", "low"]);
+    expect(MY_STANCES).toEqual(["hold30", "holdseason", "holddraft", "holdnext", "want", "avoid", "low"]);
+    expect(STANCE_LABEL.avoid).toBe("Avoid");
+    expect(STANCE_SHIFT.want).toBe(1.15);
+    expect(STANCE_SHIFT.low).toBe(0.85);
+    expect(STANCE_SHIFT.avoid).toBe(0.7);
+  });
+
+  it("prices Avoid at 30% under wherever he is, and offers him from the user's roster (only Want and the holds aren't)", () => {
+    const stances: PlayerStances = { p1: { stance: "avoid", until: stanceUntil("avoid", NOW) }, p2: { stance: "want", until: "2099-12-31T00:00:00.000Z" }, p3: { stance: "avoid", until: "2026-12-01T00:00:00.000Z" } };
     const shift = stanceShift(stances, new Set(["p2"]), NOW)!;
     const asset = (id: string) => ({ kind: "player", id }) as unknown as EngineAsset;
-    expect(shift(asset("p1"))).toBe(STANCE_SHIFT.risk);
-    expect(STANCE_SHIFT.risk).toBe(0.5);
-    // On the user's own roster he is left out of what the board offers; one that has run out isn't.
-    expect([...keptPlayers(stances, NOW)]).toEqual(["p1"]);
+    expect(shift(asset("p1"))).toBe(0.7);
+    expect([...keptPlayers(stances, NOW)]).toEqual(["p2"]);
     expect(keptPlayers(null).size).toBe(0);
     expect(activeStance(stances, "p3", NOW)).toBeNull();
   });

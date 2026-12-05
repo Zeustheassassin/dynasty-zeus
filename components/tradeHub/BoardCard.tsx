@@ -173,7 +173,7 @@ const GAIN_PARTS: readonly { key: "later" | "resale" | "fit" | "stance" | "timin
   { key: "later", label: "Value past those seasons", title: "What the pieces are worth after the three seasons, in less out, at the rate this team counts later seasons." },
   { key: "resale", label: "Market edge, at half", title: "The two packages at the market's price, best piece weighted: what the pieces could be turned back into. Counted at half." },
   { key: "fit", label: "Depth that can be traded on", title: "A player the best lineup leaves out still counts for most of his worth. This is the change in that for the whole roster." },
-  { key: "stance", label: "Your stance on the players", title: "Want, Avoid, Selling and Keep move what a player is worth to you. They never change the other owner's side." },
+  { key: "stance", label: "Your stance on the players", title: "Want, Avoid, Lower than market and your holds move what a player is worth to you. They never change the other owner's side." },
   { key: "timing", label: "Price timing", title: PRICE_TIMING.seasons.length < 2
     ? "Which way the market's price of each piece moved over the next two months from this point of the year, in one season of prices: what you get less what you give, counted at half (and at half again for a team pushing for this season). An early read."
     : `Which way the market's price of each piece moved over the next two months from this point of the year, on average over ${PRICE_TIMING.seasons.length} seasons of prices: what you get less what you give, counted at the share of an average move that came back in a season left out of the fit (and at half again for a team pushing for this season).` },

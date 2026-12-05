@@ -123,20 +123,22 @@ describe("the user's own holds and the lower-than-market list", () => {
     expect(stanceUntil("holdnext", now)).toBe("2027-09-09T00:00:00.000Z");
     expect(stanceUntil("low", now)).toBe("2099-12-31T00:00:00.000Z");
   });
-  it("keep a held player of the user's out of what is offered, and a lower-than-market player out of what is asked", () => {
+  it("keep a held or wanted player of the user's out of what is offered, and an avoided or lower-than-market player out of what is asked", () => {
     const stances: PlayerStances = {
-      a: { stance: "hold30", until: iso(now + DAY) }, b: { stance: "risk", until: iso(now + DAY) },
-      c: { stance: "keep", until: HOLD_NO_END }, d: { stance: "low", until: HOLD_NO_END }, e: { stance: "holddraft", until: iso(now - DAY) },
+      a: { stance: "hold30", until: iso(now + DAY) }, b: { stance: "want", until: HOLD_NO_END },
+      c: { stance: "avoid", until: iso(now + DAY) }, d: { stance: "low", until: HOLD_NO_END }, e: { stance: "holddraft", until: iso(now - DAY) },
     };
     expect([...keptPlayers(stances, now)].sort()).toEqual(["a", "b"]);
-    expect([...lowPlayers(stances, now)]).toEqual(["d"]);
-    // In an offer someone sends, a held player of the user's costs what a Keep does; on another roster, nothing.
+    expect([...lowPlayers(stances, now)].sort()).toEqual(["c", "d"]);
+    // In an offer someone sends, a held player of the user's costs 40% over his price; on another roster, nothing.
     const shift = stanceShift(stances, new Set(["a"]), now)!;
     const asset = (id: string) => ({ kind: "player", id } as EngineAsset);
     expect(shift(asset("a"))).toBe(1.4);
     expect(shift(asset("x"))).toBe(1);
     expect(stanceShift(stances, new Set(), now)!(asset("a"))).toBe(1);
-    expect(shift(asset("d"))).toBe(0.6);
+    expect(shift(asset("d"))).toBe(0.85);
+    expect(shift(asset("c"))).toBe(0.7);
+    expect(shift(asset("b"))).toBe(1.15);
   });
 });
 

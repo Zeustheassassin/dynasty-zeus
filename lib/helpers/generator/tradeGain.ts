@@ -168,7 +168,7 @@ export interface GainRead {
   fit: number;
   /** What a dropped player costs when the trade brings more players than the roster has room for. */
   dropCost: number;
-  /** The user's own stance on the pieces (Want / Avoid / Selling / Keep): what he gets counted at his price for
+  /** The user's own stance on the pieces (Want / Avoid / Lower than market / the holds): what he gets counted at his price for
    *  them, less the same for what he gives. 0 for the other owner, and with no stance set. */
   stance: number;
   /** Price timing: the coming two months' price moves of what the user gets, less the same for what he gives, at
@@ -209,7 +209,7 @@ export interface GainContext {
 /**
  * The pieces every gain is built from, once per engine. `young`: a first- or second-year player (the model's value
  * never pulls him under the market's). `shift`: a price multiplier on every read of a piece, both teams' (1 = none).
- * The board doesn't pass it: the user's Want / Avoid / Selling / Keep stances count on his own side only, through
+ * The board doesn't pass it: the user's stances count on his own side only, through
  * `stanceValue` below.
  */
 export function gainContext(engine: ValueEngine, opts: { young?: (id: string) => boolean; shift?: (asset: EngineAsset) => number; modelShare?: number } = {}): GainContext {
