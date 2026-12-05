@@ -59,14 +59,17 @@ async function showHub() {
   const { default: ScoutingHub } = await import("@/components/ScoutingHub");
   return render(<ScoutingHub />);
 }
-const selected = () => screen.getAllByRole("tab", { selected: true }).map((t) => t.textContent);
+// A tab's name without its count badge: Due now carries one whenever a dated check has come due, which depends on
+// the day the test runs ("Due now1" from 2026-12-05).
+const tabName = (t: Element) => (t.textContent ?? "").replace(/\d+$/, "");
+const selected = () => screen.getAllByRole("tab", { selected: true }).map(tabName);
 
 describe("the Scouting tab row (R16)", () => {
   it("has Due now beside Chart Next, and one Recruits tab", async () => {
     await showHub();
     expect(screen.getByRole("heading", { level: 1, name: "Scouting" })).toBeTruthy();
     const row = screen.getByRole("tablist", { name: "Scouting" });
-    const names = Array.from(row.querySelectorAll('[role="tab"]')).map((t) => t.textContent);
+    const names = Array.from(row.querySelectorAll('[role="tab"]')).map(tabName);
     expect(names).toEqual(["Prospects", "Big Board", "Chart Next", "Due now", "Analysis", "Compare", "Recruits", "PFF Links", "Sleeper Links", "Unwatched"]);
     expect(screen.queryByRole("tab", { name: /Recruit Statistics/ })).toBeNull();
   }, 20_000);
