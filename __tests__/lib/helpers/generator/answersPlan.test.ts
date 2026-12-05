@@ -6,7 +6,7 @@ import { appLeagueDirections, type AppDirectionInput } from "@/lib/helpers/direc
 import { appValueEngine } from "@/lib/helpers/valueEngine/appEngine";
 import type { EngineAsset, PlayerAsset, TradeInput } from "@/lib/helpers/valueEngine/engine";
 import {
-  buildTradeBoard, heldYoung, qbCountOf, qbRoomBreak, qbRoomOf, readOffer, seenEdge, seenShare, withoutAnswerRules, youngShare, GENERATOR_MODEL, NO_QBS,
+  buildTradeBoard, heldYoung, isLatePick, lateForYoung, lateShare, qbCountOf, qbRoomBreak, qbRoomOf, readOffer, seenEdge, seenShare, withoutAnswerRules, youngShare, GENERATOR_MODEL, NO_QBS, PRE_ANSWERS_MAX_BEHIND,
   type BoardInput, type GeneratorModel,
 } from "@/lib/helpers/generator/tradeBoard";
 import { cornerstoneTopUp, gainContext, isCornerstone, timeProfile, SELLER_WEIGHTS } from "@/lib/helpers/generator/tradeGain";
@@ -120,7 +120,7 @@ describe("young players as owners hold them (stage A)", () => {
         expect(was.trips.includes("userBehind")).toBe(was.read.a.market.edge < -LOOSE.userBehind.base);
         if (on.trips.includes("userBehind") && !was.trips.includes("userBehind")) {
           caught++;
-          expect(whyText("userBehind", on, input(b, me))).toMatch(/held 15% over the market as a young player; on the market alone/);
+          expect(whyText("userBehind", on, input(b, me))).toMatch(/held 15% over the market as a young player; (a late pick under it; )?on the market alone/);
         }
       }
     }
@@ -214,5 +214,80 @@ describe("the quarterback room (stage B)", () => {
       expect(qbRoomBreak(room.roster(me), qbCountOf(room, t.give), qbCountOf(room, t.get), LOOSE.qbRoom)).toBeNull();
       expect(qbRoomBreak(room.roster(t.partnerRosterId), qbCountOf(room, t.get), qbCountOf(room, t.give), LOOSE.qbRoom)).toBeNull();
     }
+  });
+});
+
+describe("late picks as owners price them (stage C)", () => {
+  const b = build();
+  const late = GENERATOR_MODEL.latePick;
+  const pickAt = (round: number, slot: number | null, season = 2027): EngineAsset => ({
+    ...b.engine.pick(b.picks.find((p) => p.season === season && p.round === Math.min(3, round))!), round,
+    slot: slot == null ? null : { slot, lo: slot, hi: slot, source: "set" as const },
+  });
+
+  it("ships on: the back half of the 2nd at 70%, a 3rd at 50%, a 4th or later at 35%", () => {
+    expect(late).toEqual({ rule: true, back2: 0.7, third: 0.5, fourth: 0.35 });
+    expect(withoutAnswerRules(GENERATOR_MODEL).latePick.rule).toBe(false);
+    // The lowball line: 7% at owners' prices, 14% on the market's before the answers.
+    expect(GENERATOR_MODEL.maxBehind).toBe(0.07);
+    expect(withoutAnswerRules(GENERATOR_MODEL).maxBehind).toBe(PRE_ANSWERS_MAX_BEHIND);
+    expect(PRE_ANSWERS_MAX_BEHIND).toBe(0.14);
+  });
+  it("prices a 1st and the first half of the 2nd at the market's, and the rest under it", () => {
+    expect(lateShare(pickAt(1, 12), late, 12)).toBe(1);
+    expect(lateShare(pickAt(2, 6), late, 12)).toBe(1);
+    expect(lateShare(pickAt(2, 7), late, 12)).toBe(0.7);
+    expect(lateShare(pickAt(2, 12), late, 12)).toBe(0.7);
+    expect(lateShare(pickAt(3, 1), late, 12)).toBe(0.5);
+    expect(lateShare(pickAt(4, 1), late, 12)).toBe(0.35);
+    // In a ten-team league the first half is the top 5.
+    expect(lateShare(pickAt(2, 6), late, 10)).toBe(0.7);
+    // Over the slot range: a quarter at each end, half at the middle.
+    const spread = { ...pickAt(2, 6), slot: { slot: 6, lo: 3, hi: 9, source: "sim" as const } } as EngineAsset;
+    expect(lateShare(spread, late, 12)).toBeCloseTo(0.25 + 0.5 + 0.25 * 0.7, 9);
+    // No slot read: every place alike, half of them late.
+    expect(lateShare(pickAt(2, null), late, 12)).toBeCloseTo(0.85, 9);
+    expect(lateShare(pickAt(2, 12), { ...late, rule: false }, 12)).toBe(1);
+    expect(lateShare(player(b, "WR1g"), late, 12)).toBe(1);
+    expect(seenShare(pickAt(3, 4), GENERATOR_MODEL, 12)).toBe(0.5);
+  });
+  it("calls a pick late for the cut only when it is expected past the first half of the 2nd, or a 3rd or later", () => {
+    expect(isLatePick(pickAt(2, 7), 12)).toBe(true);
+    expect(isLatePick(pickAt(2, 6), 12)).toBe(false);
+    expect(isLatePick(pickAt(2, null), 12)).toBe(false);
+    expect(isLatePick(pickAt(3, null), 12)).toBe(true);
+    expect(isLatePick(pickAt(1, 12), 12)).toBe(false);
+  });
+  it("stops a young player given for a late pick as the main return, unless he is falling", () => {
+    const young = { ...player(b, "WR1g"), age: 22, trend: null } as EngineAsset;
+    const falling = { ...young, trend: -0.3 } as EngineAsset;
+    const old = { ...young, age: 29 } as EngineAsset;
+    expect(lateForYoung([young], [pickAt(2, 9)], GENERATOR_MODEL, 12)).toBe(true);
+    expect(lateForYoung([young], [pickAt(3, 2), pickAt(3, 5)], GENERATOR_MODEL, 12)).toBe(true);
+    expect(lateForYoung([young], [pickAt(2, 3)], GENERATOR_MODEL, 12)).toBe(false);
+    expect(lateForYoung([young], [pickAt(1, 10)], GENERATOR_MODEL, 12)).toBe(false);
+    expect(lateForYoung([falling], [pickAt(2, 9)], GENERATOR_MODEL, 12)).toBe(false);
+    expect(lateForYoung([old], [pickAt(2, 9)], GENERATOR_MODEL, 12)).toBe(false);
+    // A player beside the late pick worth more than it: the pick isn't the main piece.
+    expect(lateForYoung([young], [pickAt(2, 9), { ...old, market: 9000 } as EngineAsset], GENERATOR_MODEL, 12)).toBe(false);
+    expect(lateForYoung([young], [pickAt(2, 9)], withoutAnswerRules(GENERATOR_MODEL), 12)).toBe(false);
+  });
+  it("keeps such offers off a board, either way round, and names them in readOffer", () => {
+    const me = 5;
+    const board = buildTradeBoard(input(b, me));
+    for (const t of [...board.trades, ...board.pool]) {
+      expect(lateForYoung(t.give, t.get, LOOSE, 6)).toBe(false);
+      expect(lateForYoung(t.get, t.give, LOOSE, 6)).toBe(false);
+    }
+    // Team 5 gives a young player for another team's 3rd.
+    const young = b.engine.team(me)!.players.find((id) => heldYoung(player(b, id), LOOSE.youth))!;
+    const third = b.picks.find((p) => p.round === 3 && Number(p.owner_id) === 1)!;
+    const trade: TradeInput = { a: { rosterId: me, players: [young], picks: [] }, b: { rosterId: 1, players: [], picks: [third] } };
+    const on = readOffer(input(b, me), trade)!;
+    expect(on.trips).toContain("lateForYoung");
+    expect(readOffer(input(b, me, { model: withoutAnswerRules(LOOSE) }), trade)!.trips).not.toContain("lateForYoung");
+    const text = whyText("lateForYoung", on, input(b, me));
+    expect(text.startsWith(`You would give ${young} for a 2027 3rd`)).toBe(true);
+    expect(text).toContain("unless he is falling on the market");
   });
 });

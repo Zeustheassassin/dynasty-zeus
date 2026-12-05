@@ -28,7 +28,7 @@ import { ACCEPT_MODEL } from "../acceptance/acceptanceModel";
 import { pickKeyOf, type EngineAsset, type TradeInput, type TradeSideInput } from "../valueEngine/engine";
 import type { DirectionPick } from "../direction/pickSlots";
 import {
-  bestPiece, buildTradeBoard, heldYoung, lateVetWhy, type QbCount, type QbRoomWhy, offerContext, pastWindow, pieceKey, readOffer, tradeFingerprint, tradeLook, winsSoon, GENERATOR_MODEL, PRICED_STEP, LATE_AGE,
+  bestPiece, buildTradeBoard, heldYoung, lateForYoung, lateShare, lateVetWhy, type QbCount, type QbRoomWhy, offerContext, pastWindow, pieceKey, readOffer, tradeFingerprint, tradeLook, winsSoon, GENERATOR_MODEL, PRICED_STEP, LATE_AGE,
   type BoardInput, type BoardTrade, type GeneratorModel, type LateVetWhy, type OfferRead, type RejectReason, type TradeBoard,
 } from "./tradeBoard";
 import { isCornerstone } from "./tradeGain";
@@ -82,6 +82,7 @@ export const CUT_TEXT: Readonly<Record<RejectReason, string>> = {
   laterPick: "gave one of your picks for a pick from a later draft, in a league where your picks fill the taxi squad",
   farPick: "brought back, as the main piece, a pick your team's window has no use for",
   qbRoom: "left a quarterback room too full or too thin, yours or his",
+  lateForYoung: "gave a young player for a late pick (the back half of the 2nd round or later), yours or his",
 };
 
 /** A board's most common cuts, most first ("unread" left out: it isn't a reason). */
@@ -94,7 +95,7 @@ export function topCuts(board: TradeBoard, n = 3): { code: RejectReason; count: 
 }
 
 /** The order a "don't send" verdict names its first reason in: what he would think first, then what the user would. */
-const SEND_ORDER: readonly RejectReason[] = ["tweak", "senseless", "theirGain", "lowball", "userBehind", "qbRoom", "farPick", "gain", "lateVet", "laterPick", "priced", "small", "chance"];
+const SEND_ORDER: readonly RejectReason[] = ["tweak", "senseless", "theirGain", "lowball", "userBehind", "qbRoom", "lateForYoung", "farPick", "gain", "lateVet", "laterPick", "priced", "small", "chance"];
 const SEND_HEADLINE: Partial<Record<RejectReason, string>> = {
   senseless: "Makes no sense for him",
   theirGain: "Nothing in it for him",
@@ -107,6 +108,7 @@ const SEND_HEADLINE: Partial<Record<RejectReason, string>> = {
   laterPick: "A pick you need for a later one",
   farPick: "A pick your window has no use for",
   qbRoom: "The quarterback room says no",
+  lateForYoung: "A young player for a late pick",
   small: "Too small to matter",
   chance: "Long shot",
 };
@@ -154,13 +156,16 @@ function windowNote(o: OfferRead, model: GeneratorModel, engine: BoardBaseInput[
 const cornerstonesGiven = (o: OfferRead, model: GeneratorModel): string[] =>
   o.read.a.gives.flatMap((a) => (a.kind === "player" && (isCornerstone(a) || heldYoung(a, model.youth)) ? [a.name] : []));
 
-/** Where owners' prices differ from the market's on an offer: the young players held over it, and the market's own edge
- *  ("" when they read the same). */
-function ownersNote(o: OfferRead, model: GeneratorModel): string {
+/** Where owners' prices differ from the market's on an offer: the young players held over it, the late picks under it,
+ *  and the market's own edge ("" when they read the same). */
+function ownersNote(o: OfferRead, model: GeneratorModel, teams: number): string {
   if (Math.abs(o.seenEdge - o.read.a.market.edge) < 0.005) return "";
-  const young = [...o.read.a.gives, ...o.read.a.gets].flatMap((a) => (a.kind === "player" && heldYoung(a, model.youth) ? [a.name] : []));
+  const all = [...o.read.a.gives, ...o.read.a.gets];
+  const young = all.flatMap((a) => (a.kind === "player" && heldYoung(a, model.youth) ? [a.name] : []));
+  const late = all.filter((a) => a.kind === "pick" && lateShare(a, model.latePick, teams) < 1).length;
   const held = young.length > 0 ? `${young.join(" and ")} held ${Math.round(model.youth.premium * 100)}% over the market as ${young.length === 1 ? "a young player" : "young players"}; ` : "";
-  return ` (${held}on the market alone, ${o.read.a.market.edge >= 0 ? "you +" : "him +"}${pct(o.read.a.market.edge)})`;
+  const picks = late > 0 ? `${late === 1 ? "a late pick" : `${late} late picks`} under it; ` : "";
+  return ` (${held}${picks}on the market alone, ${o.read.a.market.edge >= 0 ? "you +" : "him +"}${pct(o.read.a.market.edge)})`;
 }
 
 /** What a trade does to one quarterback room, in a sentence (tradeBoard.ts qbRoomBreak). `out` / `inn`: what that
@@ -187,9 +192,9 @@ export function whyText(code: RejectReason, o: OfferRead, base: BoardBaseInput):
   const { bars } = o;
   switch (code) {
     case "lowball":
-      return `He would come out ${pct(o.seenEdge)} behind at owners' prices, best piece weighted${ownersNote(o, model)}. In 3 of 4 accepted offers the other owner came out no more than ${pct(model.maxBehind)} behind.`;
+      return `He would come out ${pct(o.seenEdge)} behind at owners' prices, best piece weighted${ownersNote(o, model, base.rosters.length || 12)}. The line is ${pct(model.maxBehind)} at owners' prices: past it the other owner is giving up too much to say yes.`;
     case "userBehind":
-      return `You would come out ${pct(o.seenEdge)} behind at owners' prices${ownersNote(o, model)}; your line is ${pct(bars.allowedBehind)}${bars.pushing ? " (it widens as a trade adds title odds)" : ""}.`;
+      return `You would come out ${pct(o.seenEdge)} behind at owners' prices${ownersNote(o, model, base.rosters.length || 12)}; your line is ${pct(bars.allowedBehind)}${bars.pushing ? " (it widens as a trade adds title odds)" : ""}.`;
     case "chance":
       return `A ${chancePct(o.chance)} chance of a yes is under half of a typical offer of yours (${chancePct(accept.base.rate)}).`;
     case "gain": {
@@ -228,6 +233,20 @@ export function whyText(code: RejectReason, o: OfferRead, base: BoardBaseInput):
     }
     case "laterPick":
       return "This league's taxi squad takes rookies only, so your picks are how you fill it: one of them is not given for a pick from a later draft.";
+    case "lateForYoung": {
+      const teams = base.rosters.length || 12;
+      const young = (assets: readonly EngineAsset[]) => assets.flatMap((a) => (a.kind === "player" && heldYoung(a, model.youth) ? [a.name] : []));
+      const lines: string[] = [];
+      const one = (gives: readonly EngineAsset[], gets: readonly EngineAsset[], you: boolean) => {
+        if (!lateForYoung(gives, gets, model, teams)) return;
+        const main = bestPiece(gets);
+        const pick = main?.kind === "pick" ? `a ${main.season} ${main.round === 2 ? "2nd" : main.round === 3 ? "3rd" : `${main.round}th`}${main.slot ? ` (around ${main.round}.${String(Math.round(main.slot.slot)).padStart(2, "0")})` : ""}` : "a late pick";
+        lines.push(`${you ? "You" : "He"} would give ${young(gives).join(" and ")} for ${pick} as the main piece back: owners don't trade a young player for a pick past the first half of the 2nd round unless he is falling on the market.`);
+      };
+      one(o.read.a.gives, o.read.a.gets, true);
+      one(o.read.a.gets, o.read.a.gives, false);
+      return lines.join(" ");
+    }
     case "qbRoom": {
       const q = o.qbRoom;
       if (!q) return "";

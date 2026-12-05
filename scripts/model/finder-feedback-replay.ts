@@ -2,7 +2,7 @@
 // Offline: would the generator still show the offers the user said make no
 // sense? (stage A of the 2026-12-04 answers plan, kept for every stage after)
 // ============================================================
-//   npx jiti scripts/model/finder-feedback-replay.ts
+//   npx jiti scripts/model/finder-feedback-replay.ts [--max-behind 0.1]
 //
 // Reads the saved answers (.model-data/finder/feedback.jsonl: run
 // finder-feedback-report.ts first to refresh it), rebuilds each answered
@@ -20,7 +20,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { bestPiece, pastWindow, readOffer, rookieOnlyTaxi, seenEdge, withoutAnswerRules, GENERATOR_MODEL, type BoardInput, type GeneratorModel, type OfferRead } from "../../lib/helpers/generator/tradeBoard";
+import { bestPiece, lateForYoung, pastWindow, readOffer, rookieOnlyTaxi, seenEdge, withoutAnswerRules, GENERATOR_MODEL, type BoardInput, type GeneratorModel, type OfferRead } from "../../lib/helpers/generator/tradeBoard";
 import { leagueDues } from "../../lib/helpers/generator/leagueDues";
 import { type FeedbackRecord } from "../../lib/helpers/generator/noSenseReport";
 import { reasonId } from "../../lib/helpers/generator/noSense";
@@ -46,7 +46,10 @@ const buildOf = (lg: LeagueHistory): Built | null => {
   return built.get(lg.id) ?? null;
 };
 
-const before = withoutAnswerRules(GENERATOR_MODEL), after = GENERATOR_MODEL;
+// --max-behind: the shipped model at another lowball line (the "before" keeps the shipped one).
+const maxArg = process.argv.indexOf("--max-behind");
+const before = withoutAnswerRules(GENERATOR_MODEL);
+const after: GeneratorModel = maxArg >= 0 ? { ...GENERATOR_MODEL, maxBehind: Number(process.argv[maxArg + 1]) } : GENERATOR_MODEL;
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 const int = (x: number) => Math.round(x).toLocaleString("en-US");
 
@@ -69,11 +72,13 @@ function sawOf(rec: FeedbackRecord, b: Built | null, allowed: number): Saw {
     return { ...(live ?? {}), kind: "pick", key: p.id, season: p.season ?? live?.season, round: p.round ?? live?.round, market: p.market, slot: p.slot != null ? { slot: p.slot, lo: p.slot, hi: p.slot, source: "set" } : live?.slot ?? null } as EngineAsset;
   };
   const gives = rec.offer.give.map(asAsset), gets = rec.offer.get.map(asAsset);
-  const edge = (model: GeneratorModel) => seenEdge(gives, gets, model, k);
+  const teams = b?.rosters.length || 12;
+  const edge = (model: GeneratorModel) => seenEdge(gives, gets, model, k, teams);
   const market = edge(withoutAnswerRules(after)), seen = edge(after);
   const trips: string[] = [];
   if (seen > after.maxBehind) trips.push("lowball");
   if (seen < -allowed) trips.push("userBehind");
+  if (lateForYoung(gives, gets, after, teams) || lateForYoung(gets, gives, after, teams)) trips.push("lateForYoung");
   // Stage 0 (0f8a126, the first answers): no pick as the main piece back for a team trying to win, or past a later
   // window. Most of the first answers came before it shipped.
   const me = rec.offer.me, main = bestPiece(gets);

@@ -2,7 +2,7 @@
 // Offline: the trade generator against what really happened (stage 24 of the
 // 2026-11-30 Trade Finder rework plan).
 // ============================================================
-//   npx jiti scripts/model/fit-generator.ts [--quick] [--boards] [--before]
+//   npx jiti scripts/model/fit-generator.ts [--quick] [--boards] [--before] [--max-behind 0.1]
 //
 // Reads what stages 19–21 saved (.model-data/finder, .model-data/direction,
 // FantasyCalc's history) and builds every league through the app's own path
@@ -17,8 +17,9 @@
 //      does it rank them among everything it built for the same two teams
 //   4  the user's leagues today: every board, its size, its shapes, its
 //      chances, and how long it takes
-// Writes lib/helpers/generator/models/generator.json (`maxBehind`, the one
-// measured cut) and .model-data/backtest/generator-fit-2026.md (git-ignored:
+// Writes lib/helpers/generator/models/generator.json (the date; `maxBehind`
+// was the one measured cut until stage C of the 2026-12-04 answers plan made
+// it a call at owners' prices, so section 2 reports it and leaves it) and .model-data/backtest/generator-fit-2026.md (git-ignored:
 // it names leaguemates and prints the user's boards).
 // --quick skips section 2's read of every completed trade this season
 // (about two minutes) and leaves generator.json alone. --boards also skips
@@ -27,7 +28,9 @@
 // (with --boards) reads them with the rules written from the "Makes no sense"
 // answers off (tradeBoard.ts withoutAnswerRules) and writes
 // generator-boards-2026-before.md: the two side by side are the before and
-// after of a stage of the 2026-12-04 answers plan.
+// after of a stage of the 2026-12-04 answers plan. --max-behind (with
+// --boards) reads them at another lowball line and writes
+// generator-boards-2026-mb<percent>.md.
 // ============================================================
 
 import fs from "node:fs";
@@ -50,6 +53,7 @@ import { BACKTEST_DIR } from "./history";
 
 const BOARDS_ONLY = process.argv.includes("--boards");
 const BEFORE = BOARDS_ONLY && process.argv.includes("--before");
+const MAX_BEHIND = BOARDS_ONLY && process.argv.includes("--max-behind") ? Number(process.argv[process.argv.indexOf("--max-behind") + 1]) : null;
 const QUICK = BOARDS_ONLY || process.argv.includes("--quick");
 const RECENT_DAYS = 35;
 /** The lowball cut sits at this percentile of the accepting owner's market edge over every accepted offer. */
@@ -129,6 +133,7 @@ say("# The trade generator: the check against what really happened", "",
 const reals = data.recentTrades(now, RECENT_DAYS);
 console.log(`${reals.length} completed trades of the last ${RECENT_DAYS} days read`);
 const model: GeneratorModel = BEFORE ? withoutAnswerRules(GENERATOR_MODEL) : { ...GENERATOR_MODEL };
+if (MAX_BEHIND != null && Number.isFinite(MAX_BEHIND)) model.maxBehind = MAX_BEHIND;
 
 // ── 1. The gain measure ──────────────────────────────────────
 
@@ -205,14 +210,16 @@ if (!QUICK) {
   const noRows = acc.rows.filter((r) => r.y === 0 && (r.set === "sent" || r.set === "early"));
   const everySent = acc.rows.filter((r) => r.set === "sent" || r.set === "early").map(edgeOf);
   const line = (label: string, xs: number[]) => [label, xs.length, pct(quantile(xs, 0.05), 1), pct(quantile(xs, 0.1), 1), pct(quantile(xs, 0.25), 1), pct(median(xs), 1), pct(quantile(xs, 0.75), 1), pct(quantile(xs, 0.9), 1)];
-  model.maxBehind = Math.max(0.08, Math.min(0.3, Math.round(-quantile(all, LOWBALL_QUANTILE) * 100) / 100));
+  // Measured, not shipped: since stage C of the 2026-12-04 answers plan the line is a call read at owners' prices
+  // (tradeBoard.ts seenEdge), and this measure is on the market's (the accepted offers carry no ages or pick slots).
+  const measured = Math.max(0.08, Math.min(0.3, Math.round(-quantile(all, LOWBALL_QUANTILE) * 100) / 100));
   say("## 2. The lowball cut", "",
     `How far behind on the market the owner who said yes came out (his package ÷ what he gave, best piece weighted at the even exponent ${k}; + = he came out ahead), on every completed trade this season with the proposer known, and the same on every offer the user sent, accepted or not (the offers the acceptance model was fitted on: outside their range its chance is a guess):`, "",
     ...table(["Offers", "Count", "5th", "10th", "25th", "Middle", "75th", "90th"], [
       line("Accepted, between two other owners", others), line("Accepted, the user's", sent), line("Accepted, sent to the user", received), line("Accepted, all", all),
       line("Everything the user sent", everySent),
     ]), "",
-    `The generator never asks an owner to come out more than **${pct(model.maxBehind)}** behind: three accepted offers in four left the owner who said yes better off than that (the 25th percentile of all accepted offers), and it is where the middle half of the user's own sent offers ends, the range the acceptance model was fitted on. Of the user's ${noRows.length} offers that got no yes, ${share(noRows.filter((r) => edgeOf(r) < -model.maxBehind).length, noRows.length)} asked for more than that; of the ${sent.length} accepted, ${sent.filter((e) => e < -model.maxBehind).length}. Inside the wall, his side still has to be worth ${pct(model.theirFloorShare)} of the bigger package to his team with half of any market shortfall counted against it.`, "");
+    `Three accepted offers in four left the owner who said yes better off than **${pct(measured)}** behind on the market (the 25th percentile of all accepted offers; the line was set here until 2026-12-05). The generator now never asks an owner to come out more than **${pct(model.maxBehind)}** behind **at owners' prices** (young players over the market, late picks under it): stage C of the 2026-12-04 answers plan, a call from the user's answers ("they're giving up way too much" on offers 5% to 13% in the user's favour), not this measure. Of the user's ${noRows.length} offers that got no yes, ${share(noRows.filter((r) => edgeOf(r) < -model.maxBehind).length, noRows.length)} asked for more than that; of the ${sent.length} accepted, ${sent.filter((e) => e < -model.maxBehind).length}. Inside the wall, his side still has to be worth ${pct(model.theirFloorShare)} of the bigger package to his team with half of any market shortfall counted against it.`, "");
 } else {
   say("## 2. The lowball cut", "", `(--quick: left at ${pct(model.maxBehind)}.)`, "");
 }
@@ -458,6 +465,8 @@ if (!QUICK) {
   console.log(`model: ${MODEL_FILE}`);
 }
 fs.mkdirSync(BACKTEST_DIR, { recursive: true });
-const report = path.join(BACKTEST_DIR, BOARDS_ONLY ? (BEFORE ? "generator-boards-2026-before.md" : "generator-boards-2026.md") : "generator-fit-2026.md");
+const report = path.join(BACKTEST_DIR, BOARDS_ONLY
+  ? (BEFORE ? "generator-boards-2026-before.md" : MAX_BEHIND != null ? `generator-boards-2026-mb${Math.round(MAX_BEHIND * 100)}.md` : "generator-boards-2026.md")
+  : "generator-fit-2026.md");
 fs.writeFileSync(report, out.join("\n"));
 console.log(`report: ${report}`);

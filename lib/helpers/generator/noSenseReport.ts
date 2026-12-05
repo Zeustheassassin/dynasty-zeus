@@ -28,7 +28,7 @@ export interface FeedbackRecord {
 
 /** The generator's check a reason is about, and where to look first (null: it has no such check). */
 export const REASON_POINTS_AT: Readonly<Record<string, { check: string; look: string | null }>> = {
-  "me.overpay": { check: "How far behind the user may come out, at owners' prices", look: "generator.json userBehind (base 5%) and youth (a player 24 or under held 15% over the market: tradeBoard.ts seenShare); the edge column below is the market's" },
+  "me.overpay": { check: "How far behind the user may come out, at owners' prices", look: "generator.json userBehind (base 5%), youth (a player 24 or under held 15% over the market) and latePick (a pick past 2.06 under it: tradeBoard.ts seenShare, the lateForYoung cut); the edge column below is the market's" },
   "me.pushPicks": { check: "A pushing team's read of picks", look: "Contender weights 50 / 30 / 20 and the market's half (RESALE_SHARE); there is no rule against picks as the return for a team that is pushing" },
   "me.pushWeak": { check: "Positional depth after the trade", look: "at QB only: the quarterback room (tradeBoard.ts qbRoomBreak, generator.json qbRoom: 3 capable = add none, 2 = only elite or cheap, never under 2 starters); no other position is read" },
   "me.noRoom": { check: "Roster room", look: "dropCost and the Roster Crunch (rosterCuts.ts); openSpots" },
@@ -42,7 +42,7 @@ export const REASON_POINTS_AT: Readonly<Record<string, { check: string; look: st
   "me.dontNeed": { check: "Positional need", look: "the bench floor (FLOOR_SHARE 0.65): a player outside the best lineup still counts for 65%" },
   "me.fitsTimeline": { check: "Players the team is built around", look: "a player 24 or under not falling on the market is read as a pick is (tradeBoard.ts heldYoung, generator.json youth); the named players' ages below" },
   "me.timeline": { check: "How the team counts the seasons", look: "Direction's weights for the lane (teamDirection.ts YEAR_WEIGHTS)" },
-  "them.overpay": { check: "The lowball line, at owners' prices", look: "generator.json maxBehind (14%) and youth (premium 15%); the edge column below is the market's" },
+  "them.overpay": { check: "The lowball line, at owners' prices", look: "generator.json maxBehind, youth (premium 15%) and latePick (70% / 50% / 35%); the edge column below is the market's" },
   "them.pushPicks": { check: "How a buyer reads picks", look: "BUYER_WEIGHTS 50 / 30 / 20 and theirFloorShare" },
   "them.pushWeak": { check: "His positional depth after the trade", look: "at QB only: the quarterback room (tradeBoard.ts qbRoomBreak, generator.json qbRoom: 3 capable = add none, 2 = only elite or cheap, never under 2 starters), on his side too; no other position is read" },
   "them.farPicks": { check: "Picks past his window", look: "the window rule is on the user's side only" },

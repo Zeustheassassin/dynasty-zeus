@@ -1,10 +1,10 @@
 {
   "fitted": "2026-12-01",
-  "note": "scripts/model/fit-generator.ts: the generator's cuts; maxBehind is read off this season's accepted offers, the rest are the user's answers and the plan's calls",
+  "note": "scripts/model/fit-generator.ts: the generator's cuts. maxBehind was read off this season's accepted offers (14% on the market) until stage C of the 2026-12-04 answers plan made it a call at owners' prices; the rest are the user's answers and the plan's calls",
   "minPiece": 300,
   "minPackage": 1000,
   "padShare": 0.2,
-  "maxBehind": 0.14,
+  "maxBehind": 0.07,
   "userBehind": {
     "base": 0.05,
     "perTitlePoint": 0.05,
@@ -36,6 +36,12 @@
     "full": 3,
     "eliteRank": 4,
     "cheap": 2000
+  },
+  "latePick": {
+    "rule": true,
+    "back2": 0.7,
+    "third": 0.5,
+    "fourth": 0.35
   },
   "window": {
     "rule": true,

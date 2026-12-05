@@ -41,11 +41,12 @@
 // number in models/generator.json; the old Finder's ~30 scoring terms and
 // its gates are gone, HANDOFF §10 lists each one's fate):
 //
-//   • he is asked to come out further behind on the market than the owner
-//     who said yes did in three accepted offers out of four (no lowball; the
-//     user: "I wouldn't want the embarrassment"). It is also where the
-//     middle half of the user's own sent offers ends, which is the range
-//     the acceptance model was fitted on
+//   • he is asked to come out more than 7% behind at owners' prices (no
+//     lowball; the user: "I wouldn't want the embarrassment"). Until stage C
+//     of the 2026-12-04 answers plan it was 14% on the market's prices, where
+//     the owner who said yes came out in three accepted offers out of four;
+//     the user read offers 5% to 13% in his favour as "they're giving up way
+//     too much"
 //   • the user comes out behind on the market by more than the user's own
 //     rule allows (5%; a team with a real title shot up to 5% more per title
 //     point gained, 25% at most: the answers on 8.2 and 8.4)
@@ -56,7 +57,15 @@
 //     least as a pick of his price is (heldYoung: the cornerstone top-up,
 //     widened). From the first 50 "Makes no sense" answers: the user gave a
 //     22- or 23-year-old at an even market edge in 12 of 14 "giving up way
-//     too much"
+//     too much". A pick past the first half of the 2nd round is priced under
+//     the market there too (stage C, lateShare: 70%, a 3rd 50%, later 35%)
+//   • a young player goes, either way, for a return whose best piece is such
+//     a late pick (stage C, lateForYoung; the user: "guys dont usually trade
+//     younger players etc for back half second round picks and worse unless
+//     the young player is on a true decline of value trend")
+//   • the quarterback room, both teams', in a league that starts two (stage
+//     B, qbRoomBreak): no fourth capable QB unless one goes back, a third
+//     only when elite or cheap, never under two starters when it had more
 //   • the chance of a yes is under half a typical offer's; or under a
 //     typical offer's without a gain in the top fifth
 //   • the trade is worth too little to the user to be worth an offer
@@ -132,7 +141,10 @@ export interface GeneratorModel {
   minPackage: number;
   /** Every piece of a side is worth at least this share of the side's best piece (anything smaller is padding). */
   padShare: number;
-  /** He is never asked to come out further behind than this, as a share of the bigger package at the even exponent. */
+  /** He is never asked to come out further behind than this at owners' prices (seenEdge), as a share of the bigger
+   *  package at the even exponent. Until stage C of the 2026-12-04 answers plan it was 14% on the market's prices, the
+   *  25th percentile of this season's accepted offers (PRE_ANSWERS_MAX_BEHIND); since, 7%, a call from the user's
+   *  answers: half his 18 "they're giving up way too much" came out 5% to 13% in the user's favour. */
   maxBehind: number;
   /** How far behind on the market the user may come out: `base`, and for a team with a real title shot `perTitlePoint`
    *  more per title point the trade adds, up to `cap`. */
@@ -180,6 +192,11 @@ export interface GeneratorModel {
    *  the `eliteRank` most valuable) or cheap (market at most `cheap`); and none leaves a team under `starterPerTeam`
    *  starters and fewer than it had. `rule` off: neither. */
   qbRoom: { rule: boolean; capableRank: number; starterPerTeam: number; full: number; eliteRank: number; cheap: number };
+  /** Late picks as owners price them (stage C of the 2026-12-04 answers plan, lateShare): a pick past the first half
+   *  of the 2nd round counts at `back2` of its market price at owners' prices, a 3rd at `third`, a 4th or later at
+   *  `fourth`; and no team gives a young player (heldYoung) for a return whose best piece is such a pick (the
+   *  "lateForYoung" cut). `rule` off: neither. The three shares are calls from the user's words, not fits. */
+  latePick: { rule: boolean; back2: number; third: number; fourth: number };
   /** Picks the user's window has no use for (pastWindow; the user, 2026-12-04: "i want it harsh as to not see pick
    *  swaps or production swaps on picks past the projected window"). On the user's side such a pick they get (any
    *  pick for a team trying to win; one that drafts after the season a later window opens in for any other) counts
@@ -214,8 +231,14 @@ export const GENERATOR_MODEL = generatorJson as unknown as GeneratorModel;
 /** The model with every rule written from the user's "Makes no sense" answers (the 2026-12-04 answers plan) turned
  *  off: the "before" of the offline checks (fit-generator.ts --before, finder-feedback-replay.ts). */
 export function withoutAnswerRules(model: GeneratorModel): GeneratorModel {
-  return { ...model, youth: { ...model.youth, rule: false }, qbRoom: { ...model.qbRoom, rule: false } };
+  return {
+    ...model, maxBehind: PRE_ANSWERS_MAX_BEHIND,
+    youth: { ...model.youth, rule: false }, qbRoom: { ...model.qbRoom, rule: false }, latePick: { ...model.latePick, rule: false },
+  };
 }
+
+/** The lowball line before the answers plan: the 25th percentile of this season's accepted offers, on the market. */
+export const PRE_ANSWERS_MAX_BEHIND = 0.14;
 
 /** What one owner said he wants or has put up (site revamp R8, ../owners/ownerWants.ts), as the generator reads it. */
 export interface BoardWants {
@@ -389,7 +412,7 @@ export interface BoardTrade {
 
 export type RejectReason =
   | "lowball" | "userBehind" | "chance" | "gain" | "theirGain" | "senseless" | "lateVet" | "longShot" | "skipped" | "unread" | "small" | "priced"
-  | "tweak" | "laterPick" | "farPick" | "qbRoom";
+  | "tweak" | "laterPick" | "farPick" | "qbRoom" | "lateForYoung";
 
 /** After a decline over the price, the next offer for the same pieces has to be worth this much more to him. */
 export const PRICED_STEP = 0.05;
@@ -500,6 +523,7 @@ interface Side {
   seen: number;
   /** The side's quarterbacks (QbCount). */
   qb: QbCount;
+  assets: EngineAsset[];
   accept: AcceptSide;
   players: number;
   /** The pieces' coming price moves added up, as value. */
@@ -522,6 +546,7 @@ function sidesOf(pieces: readonly Piece[], max: 1 | 2 | 3, pairPool: number, tri
       even: packageAt(list.map((p) => p.market), k),
       seen: packageAt(list.map((p) => p.seen), k),
       qb: list.reduce((sum, p) => addQbs(sum, p.qb), NO_QBS),
+      assets: list.map((p) => p.asset),
       accept: acceptSide(list.map((p) => p.accept), acceptK),
       players: list.filter((p) => p.playerId != null).length,
       timing: list.reduce((s, p) => s + p.timing, 0),
@@ -642,14 +667,54 @@ export function youngShare(asset: EngineAsset, youth: GeneratorModel["youth"]): 
 }
 
 /**
- * What owners pay for a piece as a share of the market's price: a young player at up to `youth.premium` over it
- * (youngShare), and anything else at the market's. The lowball line and the user's own line read the edge at these
- * prices (the user, 2026-12-04: "SOme of stage C for the record is just the perception of the players i guess vs the
- * true perception of picks"). Nothing else does: the acceptance model was fitted on the market's prices, and the
- * gain reads use.
+ * A late pick's price at owners' prices, as a share of the market's (stage C of the 2026-12-04 answers plan). The
+ * user, 2026-12-04: "once your past like the top 6 picks in the 2nd round people start to really devalue draftpicks
+ * even tho the market value says different its just a perception". A 1st, and a 2nd in the first half of the round
+ * (the top 6 of 12), count in full; the rest of the 2nd at `back2`, a 3rd at `third`, a 4th or later at `fourth`.
+ * A pick's place is read over its slot range as the engine prices it (a quarter at each end, half at the middle);
+ * with no slot read, over every place in the round alike. `teams`: the league's size (half of it is the first half
+ * of a round).
  */
-export function seenShare(asset: EngineAsset, model: GeneratorModel): number {
-  return 1 + model.youth.premium * youngShare(asset, model.youth);
+export function lateShare(asset: EngineAsset, late: GeneratorModel["latePick"], teams: number): number {
+  if (!late.rule || asset.kind !== "pick") return 1;
+  if (asset.round >= 4) return late.fourth;
+  if (asset.round === 3) return late.third;
+  if (asset.round !== 2) return 1;
+  const at = (place: number) => (place <= teams / 2 ? 1 : late.back2);
+  if (asset.slot) return 0.25 * at(asset.slot.lo) + 0.5 * at(asset.slot.slot) + 0.25 * at(asset.slot.hi);
+  let sum = 0;
+  for (let place = 1; place <= teams; place++) sum += at(place);
+  return sum / Math.max(1, teams);
+}
+
+/** A pick owners don't take for a young player (lateForYoung): a 3rd or later, or a 2nd expected past the first half
+ *  of the round. A 2nd with no slot read isn't one (it is as likely early as late). */
+export function isLatePick(asset: EngineAsset, teams: number): boolean {
+  if (asset.kind !== "pick") return false;
+  if (asset.round >= 3) return true;
+  return asset.round === 2 && !!asset.slot && asset.slot.slot > teams / 2;
+}
+
+/**
+ * A young player given for a late pick (stage C): the side that gives a young player (heldYoung: not falling on the
+ * market) gets back a late pick as its best piece. The user, 2026-12-04: "guys dont usually trade younger players etc
+ * for back half second round picks and worse unless the young player is on a true decline of value trend".
+ */
+export function lateForYoung(gives: readonly EngineAsset[], gets: readonly EngineAsset[], model: GeneratorModel, teams: number): boolean {
+  if (!model.latePick.rule || !gives.some((a) => heldYoung(a, model.youth))) return false;
+  const main = bestPiece(gets);
+  return !!main && isLatePick(main, teams);
+}
+
+/**
+ * What owners pay for a piece as a share of the market's price: a young player at up to `youth.premium` over it
+ * (youngShare), a late pick under it (lateShare), and anything else at the market's. The lowball line and the user's
+ * own line read the edge at these prices (the user, 2026-12-04: "SOme of stage C for the record is just the
+ * perception of the players i guess vs the true perception of picks"). Nothing else does: the acceptance model was
+ * fitted on the market's prices, and the gain reads use. `teams`: the league's size (12 when not known).
+ */
+export function seenShare(asset: EngineAsset, model: GeneratorModel, teams = 12): number {
+  return (1 + model.youth.premium * youngShare(asset, model.youth)) * lateShare(asset, model.latePick, teams);
 }
 
 // ── The quarterback room ─────────────────────────────────────
@@ -737,8 +802,8 @@ export function qbRoomBreak(before: QbCount, out: QbCount, inn: QbCount, rule: G
 }
 
 /** The user's edge on a trade at owners' prices (seenShare), best piece weighted at the engine's exponent. */
-export function seenEdge(gives: readonly EngineAsset[], gets: readonly EngineAsset[], model: GeneratorModel, k: number): number {
-  const at = (assets: readonly EngineAsset[]) => packageAt(assets.map((a) => a.market * seenShare(a, model)), k);
+export function seenEdge(gives: readonly EngineAsset[], gets: readonly EngineAsset[], model: GeneratorModel, k: number, teams = 12): number {
+  const at = (assets: readonly EngineAsset[]) => packageAt(assets.map((a) => a.market * seenShare(a, model, teams)), k);
   const out = at(gives), back = at(gets);
   return (back - out) / Math.max(out, back, 1);
 }
@@ -886,12 +951,12 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     for (const id of engine.team(rosterId)?.players ?? []) {
       const asset = engine.player(id);
       if (!asset || asset.market < model.minPiece) continue;
-      out.push({ key: asset.id, asset, market: asset.market, seen: asset.market * seenShare(asset, model), qb: qbRoom ? qbRoom.of(asset) : NO_QBS, timing: timingOf(asset), slot: 0, moves: movesOf(asset), accept: { value: asset.market, pick: false, position: asset.pos }, playerId: id, pick: null });
+      out.push({ key: asset.id, asset, market: asset.market, seen: asset.market * seenShare(asset, model, teams), qb: qbRoom ? qbRoom.of(asset) : NO_QBS, timing: timingOf(asset), slot: 0, moves: movesOf(asset), accept: { value: asset.market, pick: false, position: asset.pos }, playerId: id, pick: null });
     }
     for (const p of owned.get(rosterId) ?? []) {
       const asset = engine.pick(p);
       if (asset.market < model.minPiece) continue;
-      out.push({ key: pieceKey(asset), asset, market: asset.market, seen: asset.market * seenShare(asset, model), qb: NO_QBS, timing: timingOf(asset), slot: slotOf(asset), moves: movesOf(asset), accept: { value: asset.market, pick: true, position: null }, playerId: null, pick: p });
+      out.push({ key: pieceKey(asset), asset, market: asset.market, seen: asset.market * seenShare(asset, model, teams), qb: NO_QBS, timing: timingOf(asset), slot: slotOf(asset), moves: movesOf(asset), accept: { value: asset.market, pick: true, position: null }, playerId: null, pick: p });
     }
     return out;
   };
@@ -1013,6 +1078,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         if (win?.main) { out("farPick"); continue; }
         if (input.taxiRookies && laterPick(give, ask)) { out("laterPick"); continue; }
         if (qbRoom && (qbRoomBreak(myQbs!, give.qb, ask.qb, model.qbRoom) || qbRoomBreak(hisQbs!, ask.qb, give.qb, model.qbRoom))) { out("qbRoom"); continue; }
+        if (model.latePick.rule && (lateForYoung(give.assets, ask.assets, model, teams) || lateForYoung(ask.assets, give.assets, model, teams))) { out("lateForYoung"); continue; }
         // Both edge lines at owners' prices (seenShare): a young player costs more than his market price.
         const userEdge = (ask.seen - give.seen) / Math.max(give.seen, ask.seen);
         if (-userEdge < -model.maxBehind) { out("lowball"); continue; }
@@ -1264,7 +1330,8 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   const allowed = pushing ? Math.min(model.userBehind.cap, model.userBehind.base + model.userBehind.perTitlePoint * Math.max(0, titleGain)) : model.userBehind.base;
   const bars: OfferBars = { big, gain: Math.max(model.minGain, model.minGainShare * big), theirs: model.theirFloorShare * big, allowedBehind: allowed, pushing };
   const trips: RejectReason[] = [];
-  const edge = seenEdge(read.a.gives, read.a.gets, model, engine.k);
+  const teams = input.rosters?.length || 12;
+  const edge = seenEdge(read.a.gives, read.a.gets, model, engine.k, teams);
   if (edge > model.maxBehind) trips.push("lowball");
   if (edge < -allowed) trips.push("userBehind");
   if (chance < model.minChanceShare * acceptModel.base.rate) trips.push("chance");
@@ -1282,6 +1349,7 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   const tweakAt = input.tweak?.(trade.b.rosterId, read.a.gives.map(pieceKey), read.b.gives.map(pieceKey)) ?? null;
   if (tweakAt != null) trips.push("tweak");
   if (input.taxiRookies && givesForLaterPick(read.a.gives, read.a.gets)) trips.push("laterPick");
+  if (lateForYoung(read.a.gives, read.a.gets, model, teams) || lateForYoung(read.a.gets, read.a.gives, model, teams)) trips.push("lateForYoung");
   // The quarterback room, both teams' (needs the league's rosters to rank its QBs).
   const room = input.rosters ? qbRoomOf(engine, input.rosters, model) : null;
   let qbRoom: OfferRead["qbRoom"] = null;
