@@ -169,7 +169,8 @@ function ownersNote(o: OfferRead, model: GeneratorModel, teams: number): string 
   const all = [...o.read.a.gives, ...o.read.a.gets];
   const young = all.flatMap((a) => (a.kind === "player" && heldYoung(a, model.youth) ? [a.name] : []));
   const late = all.filter((a) => a.kind === "pick" && lateShare(a, model.latePick, teams) < 1).length;
-  const held = young.length > 0 ? `${young.join(" and ")} held ${Math.round(model.youth.premium * 100)}% over the market as ${young.length === 1 ? "a young player" : "young players"}; ` : "";
+  // No young player is named with the premium at nothing (2026-12-05): owners' prices then differ only on late picks.
+  const held = young.length > 0 && model.youth.premium > 0 ? `${young.join(" and ")} held ${Math.round(model.youth.premium * 100)}% over the market as ${young.length === 1 ? "a young player" : "young players"}; ` : "";
   const picks = late > 0 ? `${late === 1 ? "a late pick" : `${late} late picks`} under it; ` : "";
   return ` (${held}${picks}on the market alone, ${o.read.a.market.edge >= 0 ? "you +" : "him +"}${pct(o.read.a.market.edge)})`;
 }

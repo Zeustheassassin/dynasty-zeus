@@ -50,10 +50,14 @@ const player = (b: ReturnType<typeof build>, id: string): PlayerAsset => b.engin
 describe("young players as owners hold them (stage A)", () => {
   const b = build();
   const youth = GENERATOR_MODEL.youth;
+  // The premium on the price lines shipped at 15% and is 0 since 2026-12-05 (completed trades showed owners let young
+  // players go at the market's price). The mechanism is still there for any premium: these read it at the old 15%.
+  const HELD: GeneratorModel = { ...GENERATOR_MODEL, youth: { ...youth, premium: 0.15 } };
+  const LOOSE_HELD: GeneratorModel = { ...LOOSE, youth: { ...youth, premium: 0.15 } };
   const at = (age: number | null, trend: number | null = null): PlayerAsset => ({ ...player(b, "WR1g"), age, trend });
 
-  it("ships on, at 24 and under, a 15% premium, and a fall of 15% in 30 days", () => {
-    expect(youth).toEqual({ rule: true, maxAge: 24, premium: 0.15, fall: 0.15 });
+  it("ships on, at 24 and under and a fall of 15% in 30 days, with no premium on the price lines", () => {
+    expect(youth).toEqual({ rule: true, maxAge: 24, premium: 0, fall: 0.15 });
     expect(withoutAnswerRules(GENERATOR_MODEL).youth.rule).toBe(false);
   });
   it("holds a player of 24 or under in full, one of 25 at half, and none older, falling or unread", () => {
@@ -73,8 +77,10 @@ describe("young players as owners hold them (stage A)", () => {
     const pick = b.engine.pick(b.picks[0]);
     expect(youngShare(pick, youth)).toBe(0);
     expect(seenShare(pick, GENERATOR_MODEL)).toBe(1);
-    expect(seenShare(at(22), GENERATOR_MODEL)).toBeCloseTo(1.15, 9);
-    expect(seenShare(at(25), GENERATOR_MODEL)).toBeCloseTo(1.075, 9);
+    // As shipped a young player is priced at the market's price, like anyone; with a premium, in full at 24 and half at 25.
+    expect(seenShare(at(22), GENERATOR_MODEL)).toBe(1);
+    expect(seenShare(at(22), HELD)).toBeCloseTo(1.15, 9);
+    expect(seenShare(at(25), HELD)).toBeCloseTo(1.075, 9);
   });
   it("reads the engine's 30-day trend as a share of where the player was", () => {
     const id = "WR1g";
@@ -83,12 +89,14 @@ describe("young players as owners hold them (stage A)", () => {
     expect(a.trend).toBeCloseTo(-1000 / (a.market + 1000), 9);
     expect(build().engine.player(id)!.trend ?? null).toBeNull();
   });
-  it("prices the edge at owners' prices: a young player for an older one of the same market price leaves the user behind", () => {
+  it("prices the edge at owners' prices: with a premium a young player for an older one of the same market price leaves the user behind; as shipped it is even", () => {
     const young = at(22), old = { ...at(30), id: "x" } as EngineAsset;
-    const edge = seenEdge([young], [old], GENERATOR_MODEL, b.engine.k);
+    const edge = seenEdge([young], [old], HELD, b.engine.k);
     expect(edge).toBeCloseTo(-0.15 / 1.15, 6);
-    expect(seenEdge([young], [old], withoutAnswerRules(GENERATOR_MODEL), b.engine.k)).toBeCloseTo(0, 9);
-    expect(seenEdge([old], [young], GENERATOR_MODEL, b.engine.k)).toBeCloseTo(0.15 / 1.15, 6);
+    expect(seenEdge([young], [old], withoutAnswerRules(HELD), b.engine.k)).toBeCloseTo(0, 9);
+    expect(seenEdge([old], [young], HELD, b.engine.k)).toBeCloseTo(0.15 / 1.15, 6);
+    expect(seenEdge([young], [old], GENERATOR_MODEL, b.engine.k)).toBeCloseTo(0, 9);
+    expect(seenEdge([old], [young], GENERATOR_MODEL, b.engine.k)).toBeCloseTo(0, 9);
   });
   it("reads a young player at least as a pick of his price, whatever round he was drafted in", () => {
     const ctx = gainContext(b.engine);
@@ -99,9 +107,9 @@ describe("young players as owners hold them (stage A)", () => {
     expect(cornerstoneTopUp(young, 0, seller, ctx, true)).toBeCloseTo(ctx.worthOf(young) * seller.later, 6);
     expect(cornerstoneTopUp(b.engine.pick(b.picks[0]), 0, seller, ctx, true)).toBe(0);
   });
-  it("trips the user's own line on a young player given at the market's price, and only with the rule on", () => {
+  it("with a premium, trips the user's own line on a young player given at the market's price; as shipped it reads the market", () => {
     const me = 5;
-    const off = withoutAnswerRules(LOOSE);
+    const off = withoutAnswerRules(LOOSE_HELD);
     const mine = b.engine.team(me)!.players.map((id) => player(b, id)).filter((a) => heldYoung(a, LOOSE.youth));
     expect(mine.length).toBeGreaterThan(0);
     // Every single piece of every other team: an older player or a pick.
@@ -113,14 +121,19 @@ describe("young players as owners hold them (stage A)", () => {
     for (const a of mine) {
       for (const { him, side } of theirs) {
         const trade: TradeInput = { a: { rosterId: me, players: [a.id], picks: [] }, b: { rosterId: him, ...side } };
-        const on = readOffer(input(b, me), trade)!, was = readOffer(input(b, me, { model: off }), trade)!;
+        const on = readOffer(input(b, me, { model: LOOSE_HELD }), trade)!, was = readOffer(input(b, me, { model: off }), trade)!;
         expect(on.seenEdge).toBeLessThan(on.read.a.market.edge);
+        // As shipped (no premium) a young player for an older one or an early pick is read at the market's edge.
+        const shipped = readOffer(input(b, me), trade)!;
+        if (side.picks.length === 0) expect(shipped.seenEdge).toBeCloseTo(shipped.read.a.market.edge, 9);
         expect(was.seenEdge).toBeCloseTo(was.read.a.market.edge, 9);
         expect(on.trips.includes("userBehind")).toBe(on.seenEdge < -LOOSE.userBehind.base);
         expect(was.trips.includes("userBehind")).toBe(was.read.a.market.edge < -LOOSE.userBehind.base);
         if (on.trips.includes("userBehind") && !was.trips.includes("userBehind")) {
           caught++;
-          expect(whyText("userBehind", on, input(b, me))).toMatch(/held 15% over the market as a young player; (a late pick under it; )?on the market alone/);
+          expect(whyText("userBehind", on, input(b, me, { model: LOOSE_HELD }))).toMatch(/held 15% over the market as a young player; (a late pick under it; )?on the market alone/);
+          // As shipped no young player is named: owners' prices differ from the market's only on late picks.
+          expect(whyText("userBehind", on, input(b, me))).not.toMatch(/held \d+% over the market/);
         }
       }
     }

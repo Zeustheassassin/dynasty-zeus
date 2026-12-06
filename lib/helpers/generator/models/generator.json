@@ -26,7 +26,7 @@
   "youth": {
     "rule": true,
     "maxAge": 24,
-    "premium": 0.15,
+    "premium": 0,
     "fall": 0.15
   },
   "qbRoom": {

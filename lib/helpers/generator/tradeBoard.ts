@@ -191,8 +191,16 @@ export interface GeneratorModel {
    *  younger whose price hasn't fallen `fall` or more in 30 days is read by every team at least as a pick of his
    *  price is (the cornerstone top-up, widened from first-round picks in their first two seasons), and at `premium`
    *  over his market price wherever the generator reads the market's edge (the lowball line and the user's own line:
-   *  seenShare). `rule` off: neither, and only cornerstones get the top-up. The three numbers are calls from the
-   *  answers, not fits. */
+   *  seenShare). `rule` off: neither, and only cornerstones get the top-up. `maxAge` and `fall` are calls from the
+   *  answers, not fits. **`premium` is 0 since 2026-12-05** (it shipped at 0.15, a call): the user, "why does he
+   *  count 15% above that seems extreme espeically since market price already kinda has age etc baked into the
+   *  value", and the measure agreed. In 1,050 completed two-team trades since February 2026 (FantasyCalc's values
+   *  that day, plain sums) an owner who gave a player 24 or under and got none back came out a middle 2.4% behind on
+   *  the market (n 467; 0.8% ahead when he was the best piece given, n 320), and on the user's own 675 answered
+   *  offers one asking for a young player got a yes 13.3% of the time against 15.2% for the rest. With it on, an
+   *  offer that got a young player and gave none ran a middle 8.9% behind on the market, and an offer the user was
+   *  sent that had him 5% ahead read "Counter" because it took Jordyn Tyson. The top-up in the gain, the
+   *  lateForYoung cut and the hurt-rookie hold still guard a young player; the price lines no longer do. */
   youth: { rule: boolean; maxAge: number; premium: number; fall: number };
   /** The quarterback room, both teams' (stage B of the 2026-12-04 answers plan, qbRoomBreak), in a league that starts
    *  two quarterbacks (Superflex or 2QB) only. "Capable": among the league's `capableRank` most valuable rostered
