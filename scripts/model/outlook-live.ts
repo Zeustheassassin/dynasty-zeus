@@ -64,6 +64,8 @@ async function main() {
   const byPff = new Map(ids.filter((i) => i.pff_id != null).map((i) => [i.pff_id!, i.gsis_id]));
   // Draft picks, for players coming off a rookie season (the next-season line reads them).
   const pickOf = new Map(queryJson<{ gsis_id: string; draft_number: number | null }>(url, `select json_agg(i) from (select gsis_id, draft_number from nfl_player_ids where draft_number is not null) i`).map((i) => [i.gsis_id, i.draft_number]));
+  // Rookie seasons, as the cron reads them (who is coming off a rookie year, and this season's early picks).
+  const rookieYearOf = new Map(queryJson<{ gsis_id: string; rookie_year: number | null }>(url, `select json_agg(i) from (select gsis_id, rookie_year from nfl_player_ids where rookie_year is not null) i`).map((i) => [i.gsis_id, i.rookie_year]));
   for (const s of [season - 1, season]) for (const r of loadPffRoleRows(s, byPff)) if (r.team && !covered.has(pffTeamKey(r.season, r.week, r.team))) pffRows.push(r);
   const weather = archiveWeather(games.filter((g) => g.season === season)).byGame;
   console.log(`${rows.length} player-games, ${games.length} games · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
@@ -153,10 +155,16 @@ async function main() {
       const sid = ctx.sleeperOf.get(gsis) ?? null;
       const d = sid ? directory[sid] : null;
       return {
-        sleeperId: sid, name: ctx.nameOf.get(gsis) ?? d?.full_name ?? null, team: d?.team ?? null, age: d?.age ?? null, exp: d?.years_exp ?? null,
+        sleeperId: sid, name: ctx.nameOf.get(gsis) ?? d?.full_name ?? null, team: d?.team ?? null, age: d?.age ?? null,
+        exp: rookieYearOf.get(gsis) != null ? Math.max(0, season - rookieYearOf.get(gsis)!) : d?.years_exp ?? null,
         pick: pickOf.get(gsis) ?? null, reserve: isReserveStatus(d?.injury_status),
       };
     },
+    unplayed: [...rookieYearOf].flatMap(([gsis, year]) => {
+      const pick = pickOf.get(gsis), sid = ctx.sleeperOf.get(gsis);
+      const position = sid ? (directory[sid] as { position?: string | null } | undefined)?.position : null;
+      return year === season && pick != null && pick >= 1 && pick <= 64 && position ? [{ gsis, position }] : [];
+    }),
   });
   console.log(`\nNext season (${season + 1}): ${next.length} veterans · ${((Date.now() - t4) / 1000).toFixed(2)} s · ${(Buffer.byteLength(JSON.stringify(next)) / 1024).toFixed(0)} KB to save`);
   const counts: Record<string, number> = {};
@@ -173,7 +181,8 @@ async function main() {
       console.log(`    ${(r.name ?? r.gsis).slice(0, 22).padEnd(22)} ${(r.team ?? "–").padEnd(4)} ${(r.age == null ? "–" : r.age.toFixed(0)).padStart(3)} ${`${s.basePpg.toFixed(1)} / ${r.baseGames} g`.padStart(13)} ${s.ppg.toFixed(1).padStart(9)} ${s.games.toFixed(1).padStart(6)} ${s.total.toFixed(0).padStart(6)}`);
     }
   }
-  if (PLAYER) for (const r of next.filter((x) => (x.name ?? "").toLowerCase().includes(PLAYER))) console.log(`\n${r.name}: ${r.why.join(" · ")}`);
+  if (PLAYER) for (const r of next.filter((x) => (x.name ?? "").toLowerCase().includes(PLAYER))) { const sum = nextSeasonSummary(r, DEFAULT_SCORING); console.log(`
+${r.name}: next season ${sum.ppg.toFixed(1)} a game × ${sum.games.toFixed(1)} games = ${sum.total.toFixed(0)} · ${r.why.join(" · ")}`); }
   console.log(`\n${((Date.now() - t0) / 1000).toFixed(1)} s in all`);
 }
 

@@ -315,6 +315,9 @@ const NEXT_FEATURE_LABEL: Record<string, string> = {
 };
 export const nextFeatureLabel = (f: string) => NEXT_FEATURE_LABEL[f] ?? f;
 
+/** The positions the next-season fit keeps a draft slot's line for. */
+const rookiePositions = (n: NextSeasonModel) => MODEL_POSITIONS.filter((p) => !!n.pos[p].rookie);
+
 function restOfSeason(a: AvailabilityModel, s: SeasonSimModel): RuleSection {
   const pct = (x: number) => `${Math.round(x * 100)}%`;
   return {
@@ -351,7 +354,8 @@ function nextSeason(n: NextSeasonModel): RuleSection {
     key: "next", title: "Next season (stage 14)",
     note: `${when(n)}. Each stat per game played next season is its own ridge regression per position; expected games is another. Veterans only (4+ games): a rookie's first season is the Rookies section's.`,
     facts: [
-      ["Who gets a line", `${NEXT_MIN_GAMES}+ games this season`],
+      ["Who gets a line", `${NEXT_MIN_GAMES}+ games this season${rookiePositions(n).length ? `; and a rookie taken in rounds 1–2 at ${rookiePositions(n).join(" or ")} with fewer, or none, from his draft slot's line` : ""}`],
+      ...(rookiePositions(n).length ? [["A short rookie year", `${rookiePositions(n).join(" and ")} taken in the first ${n.pos[rookiePositions(n)[0]].rookie!.maxPick} picks: his own games count for games ÷ ${n.pos[rookiePositions(n)[0]].rookie!.full} of each stat, the rest is what second-year players drafted where he was went on to post (a pick above the ${n.pos[rookiePositions(n)[0]].rookie!.topPick ?? 1}th reads as that one). From ${n.pos[rookiePositions(n)[0]].rookie!.full} games on the line is all his own. Quarterbacks and tight ends are read from their own games only: tested, the blend didn't help them`] as [string, string]] : []),
       ["This season's number", `pulled toward the position's average by ${SHRINK_GAMES} games' worth; "late" = his last ${LATE_GAMES} games`],
       ["Middle ages", MODEL_POSITIONS.map((p) => `${p} ${AGE_MID[p]}`).join(", ")],
       ["Everything else on his line", "first downs, sacks, 2-point tries and fumbles follow their parent stat at this season's ratio"],

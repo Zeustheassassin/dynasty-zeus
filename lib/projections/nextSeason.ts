@@ -24,6 +24,11 @@
 //                 rookie who plays an entire season and significantly
 //                 underperforms than one who is drafted in the early rounds
 //                 and plays 4 games due to injury")
+//   draft slot    an early pick (rounds 1-2) at running back or receiver coming
+//                 off his rookie season: his own games count for games ÷ 10
+//                 of each stat, the rest is what second-year players drafted
+//                 where he was went on to post (RookiePrior, 2026-12-05). With
+//                 under four games, or none, that is how he gets a line at all
 // Games: a ridge on this season's games, his points per game (better players
 // keep their jobs), and age; the games he missed while on a reserve list (an
 // injury: measured 2018-2025, a starter who finished the season on one played
@@ -57,8 +62,11 @@ export const AGE_MID: Readonly<Record<ModelPosition, number>> = { QB: 28, RB: 25
 export const SHRINK_GAMES = 3;
 /** His last games of the season read as "late". */
 export const LATE_GAMES = 6;
-/** Under this many games this season he gets no next-season line. */
+/** Under this many games this season he gets no next-season line, unless he is an early pick in his rookie season at
+ *  a position the draft-slot line is fitted for (RookiePrior): then his slot's line stands in for the games he lacks. */
 export const NEXT_MIN_GAMES = 4;
+/** A season with no game played, as a line (an early pick who missed his whole rookie year). */
+export const NO_GAMES: SeasonLine = { games: 0, perGame: {}, late: {} };
 export const SEASON_GAMES = 17;
 /** League-average team targets / designed runs a game: what a vacated share is worth in touches. */
 const TEAM_TARGETS = 33, TEAM_CARRIES = 25;
@@ -120,10 +128,46 @@ const ROUND_2_CAPITAL = 1 - Math.log(64) / Math.log(UNDRAFTED_PICK);
 export const lateness = (pick: number | null | undefined): number => Math.max(0, ROUND_2_CAPITAL - draftCapital(pick)) / ROUND_2_CAPITAL;
 
 
+/**
+ * What second-year players drafted where he was went on to do, per game: `a + b × draftCapital(pick)` for each
+ * projected stat (fitted on every second-year pair). A player coming off his rookie season who was taken in the first
+ * `maxPick` picks is read partly from it: his own games count for games ÷ `full` of his line, all of it from `full`
+ * games on (rookieOwnShare). The user, 2026-12-05, on Jeremiyah Love (pick 3, six games): "it is basing it on a what
+ * looks like really bad rookie season and probably saying hes going to be bad". Measured on rookies who played a full
+ * year, read from their first games only (fit-next-season.ts, "A rookie year cut short"): for rounds 1-2 the line
+ * without the blend ran 1.5 points a game low from four games and 0.9 low from six; for later picks the blend made
+ * the line worse, so it stops at `maxPick`.
+ */
+export interface RookiePrior {
+  full: number;
+  maxPick: number;
+  /** A pick above this one reads as this one. The line is fitted on almost nobody above it (2018-2024: one back and
+   *  two receivers in the top five), and a straight line in draft capital runs away there: it gave a back taken
+   *  third 24 points a game, where Saquon Barkley, Bijan Robinson and Jahmyr Gibbs posted 19 to 21. Absent: no cap. */
+  topPick?: number;
+  stats: Record<string, { a: number; b: number }>;
+}
+
+/** How much of a second-year player's line is his own rookie year (1 = all of it: a late pick, a full season, or a
+ *  model fitted without the prior). */
+export function rookieOwnShare(prior: RookiePrior | null | undefined, games: number, pick: number | null | undefined): number {
+  if (!prior || !(prior.full > 0) || pick == null || !(pick >= 1) || pick > prior.maxPick) return 1;
+  return Math.min(1, Math.max(0, games) / prior.full);
+}
+
+/** His draft slot's line: each projected stat a game, as second-year players drafted where he was went on to post. */
+export function rookiePriorLine(prior: RookiePrior, pos: ModelPosition, pick: number | null | undefined): Record<string, number> {
+  const capital = draftCapital(pick != null && prior.topPick != null ? Math.max(pick, prior.topPick) : pick);
+  return Object.fromEntries(NEXT_COMPONENTS[pos].flatMap((stat) => { const p = prior.stats[stat]; return p ? [[stat, Math.max(0, p.a + p.b * capital)]] : []; }));
+}
+
 export interface NextSeasonModel {
   builtAt: string;
   trainedOn: number[];
   pos: Record<ModelPosition, {
+    /** An early pick coming off his rookie season is read partly from his draft slot's line, by the games behind his
+     *  rookie year (absent on a model fitted before 2026-12-05: no blend). */
+    rookie?: RookiePrior;
     /** The position's average per-game number for each projected stat (what a short season is pulled toward). */
     mean: Record<string, number>;
     stats: Record<string, LinearModel>;
@@ -211,6 +255,20 @@ export function projectNextSeason(model: NextSeasonModel, x: NextSeasonInput): N
     const fit = m.stats[stat];
     if (fit) st[stat] = Math.max(0, predictLinear(fit, nextSeasonFeatures(x, stat, m.mean[stat] ?? 0)));
   }
+  // Coming off his rookie season: his own games count next to what players drafted where he was went on to do. Six
+  // games say less about him than his draft slot does; seventeen say more.
+  // The games he actually played, not their 17-game pace: it is how much there is to read, not how available he was.
+  const own = x.secondYear ? rookieOwnShare(m.rookie, x.cur.games, x.pick) : 1;
+  // How good he is, as the games fit reads it ("better players keep their jobs"): the same blend of the games he
+  // played and his draft slot's line, so one scoreless game doesn't read as a player nobody will keep.
+  let forGames = x;
+  if (own < 1 && m.rookie) {
+    const slot = rookiePriorLine(m.rookie, x.pos, x.pick);
+    for (const stat of NEXT_COMPONENTS[x.pos]) if (slot[stat] != null && st[stat] != null) st[stat] = own * st[stat] + (1 - own) * slot[stat];
+    const perGame = { ...x.cur.perGame };
+    for (const [stat, v] of Object.entries(slot)) perGame[stat] = own * (x.cur.perGame[stat] ?? 0) + (1 - own) * v;
+    forGames = { ...x, cur: { ...x.cur, perGame } };
+  }
   // A line that can happen: catches within targets, completions within attempts.
   if (st.rec != null && st.rec_tgt != null) st.rec = Math.min(st.rec, st.rec_tgt);
   if (st.pass_cmp != null && st.pass_att != null) { st.pass_cmp = Math.min(st.pass_cmp, st.pass_att); st.pass_inc = st.pass_att - st.pass_cmp; }
@@ -229,8 +287,8 @@ export function projectNextSeason(model: NextSeasonModel, x: NextSeasonInput): N
   }
   // Games: never more than the same player would get after playing all of this season. An injury and a high pick
   // both hand back missed games; together they can't make him sturdier than a player who missed none.
-  const healthy: NextSeasonInput = { ...x, reserve: false, cur: { ...x.cur, games: SEASON_GAMES, of: undefined } };
-  const games = Math.max(0, Math.min(SEASON_GAMES, predictLinear(m.games, gamesFeatures(x)), predictLinear(m.games, gamesFeatures(healthy))));
+  const healthy: NextSeasonInput = { ...forGames, reserve: false, cur: { ...forGames.cur, games: SEASON_GAMES, of: undefined } };
+  const games = Math.max(0, Math.min(SEASON_GAMES, predictLinear(m.games, gamesFeatures(forGames)), predictLinear(m.games, gamesFeatures(healthy))));
   return { st, games };
 }
 
@@ -251,7 +309,9 @@ export function nextSeasonRow(
   const line = projectNextSeason(model, x);
   const pts = (s: Record<string, number>) => computeLeagueFpts(s, DEFAULT_SCORING, x.pos);
   const round = (s: Record<string, number>) => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, Math.round(v * 1000) / 1000]).filter(([, v]) => v !== 0)) as Record<string, number>;
+  const own = x.secondYear ? rookieOwnShare(model.pos[x.pos].rookie, x.cur.games, x.pick) : 1;
   const why: string[] = [
+    x.cur.games === 0 ? "This season: no game played" :
     `This season: ${one(pts(x.cur.perGame))} points a game over ${x.cur.games} game${x.cur.games === 1 ? "" : "s"}` +
       (x.cur.games > LATE_GAMES ? `, ${one(pts(x.cur.late))} over his last ${LATE_GAMES}` : ""),
     x.prev ? `Last season: ${one(pts(x.prev.perGame))} a game over ${x.prev.games} games` : "No earlier season to read",
@@ -259,9 +319,13 @@ export function nextSeasonRow(
   const effect = ageEffect(model, x.pos, x.age);
   if (x.age != null) why.push(`Age ${Math.round(x.age)} next September${effect != null && Math.round(x.age) !== AGE_MID[x.pos] ? `: ×${effect.toFixed(2)} next to a ${AGE_MID[x.pos]}-year-old ${x.pos} with the same season` : ""}`);
   if (x.secondYear) {
-    why.push(x.pick != null
-      ? `Coming off his rookie season: pick ${x.pick} of his draft counts beside it (a rookie year is a small sample, and where he was drafted says the rest)`
-      : "Coming off his rookie season (undrafted: nothing beside it to read)");
+    why.push(own < 1
+      ? x.cur.games === 0
+        ? `Coming off a rookie season he missed: the line is what second-year ${x.pos}s drafted near pick ${x.pick} went on to post`
+        : `Coming off his rookie season: ${x.cur.games} game${x.cur.games === 1 ? " is" : "s are"} a small sample, so ${Math.round(own * 100)}% of the line is his own and the rest is what second-year ${x.pos}s drafted near pick ${x.pick} went on to post`
+      : x.pick != null
+        ? `Coming off his rookie season: pick ${x.pick} of his draft counts beside it (a rookie year is a small sample, and where he was drafted says the rest)`
+        : "Coming off his rookie season (undrafted: nothing beside it to read)");
   }
   const rosterLine = roster ? rosterReason(roster.view, roster.lastTeam, roster.season) : null;
   if (rosterLine) why.push(rosterLine);
@@ -322,6 +386,9 @@ export function projectNextSeasonRows(model: NextSeasonModel, input: {
   /** Fraction of a year from today to next September 1. */
   yearsToSeptember: number;
   roster?: NextSeasonRoster;
+  /** This season's rookies taken early who may not have played a game (no game row to find them by): each gets a
+   *  line from his draft slot's where the model has one for his position. One who has played is read from his rows. */
+  unplayed?: readonly { gsis: string; position: string | null | undefined }[];
 }): NextSeasonRow[] {
   const byPlayer = new Map<string, { pos: ModelPosition; cur: PlayerGameRow[]; prev: PlayerGameRow[]; lastTeam: string | null; prevTeam: string | null }>();
   for (const g of input.rows) {
@@ -330,6 +397,10 @@ export function projectNextSeasonRows(model: NextSeasonModel, input: {
     const a = byPlayer.get(g.gsis_id) ?? byPlayer.set(g.gsis_id, { pos, cur: [], prev: [], lastTeam: null, prevTeam: null }).get(g.gsis_id)!;
     (g.season === input.season ? a.cur : a.prev).push(g);
     if (g.season === input.season) { a.pos = pos; a.lastTeam = g.team ?? a.lastTeam; } else a.prevTeam = g.team ?? a.prevTeam;
+  }
+  for (const u of input.unplayed ?? []) {
+    const pos = u.position ? input.modelPosition(u.position) : null;
+    if (pos && !byPlayer.has(u.gsis)) byPlayer.set(u.gsis, { pos, cur: [], prev: [], lastTeam: null, prevTeam: null });
   }
   // Each team's games so far this season (a season in progress is read at its 17-game pace).
   const teamWeeks = new Map<string, Set<number>>();
@@ -342,11 +413,15 @@ export function projectNextSeasonRows(model: NextSeasonModel, input: {
   const moves = shares ? rosterMoves(shares.values(), (s) => views.get(s.gsis)?.team ?? null) : null;
   const out: NextSeasonRow[] = [];
   for (const [gsis, a] of byPlayer) {
-    const cur = seasonLine(a.cur);
-    if (cur && a.lastTeam) cur.of = Math.max(cur.games, teamWeeks.get(a.lastTeam)?.size ?? cur.games);
-    if (!cur || cur.games < NEXT_MIN_GAMES || !MODEL_POSITIONS.includes(a.pos)) continue;
+    if (!MODEL_POSITIONS.includes(a.pos)) continue;
     const who = input.who(gsis);
     if (!who) continue;
+    const played = seasonLine(a.cur);
+    // Too few games for a line of his own: only an early pick in his rookie season gets one, from his draft slot's.
+    if ((!played || played.games < NEXT_MIN_GAMES) && !(who.exp === 0 && rookieOwnShare(model.pos[a.pos]?.rookie, played?.games ?? 0, who.pick) < 1)) continue;
+    const cur: SeasonLine = played ?? { ...NO_GAMES };
+    const curTeam = a.lastTeam ?? who.team;
+    if (curTeam) cur.of = Math.max(cur.games, teamWeeks.get(curTeam)?.size ?? cur.games);
     const base = {
       pos: a.pos, age: who.age == null ? null : who.age + input.yearsToSeptember, secondYear: who.exp === 0, cur, prev: seasonLine(a.prev),
       pick: who.exp === 0 ? who.pick ?? null : null, reserve: who.reserve === true,

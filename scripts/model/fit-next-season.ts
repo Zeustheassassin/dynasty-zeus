@@ -32,12 +32,12 @@ import { computeLeagueFpts, DEFAULT_SCORING } from "../../lib/helpers/scoring";
 import type { PlayerGameRow } from "../../lib/nflverse/ingest";
 import { fitRidge } from "../../lib/projections/linearModel";
 import {
-  AGE_MID, GAMES_FEATURES, gamesFeatures, NEXT_COMPONENTS, NEXT_FEATURES, NEXT_MIN_GAMES, nextSeasonFeatures, projectNextSeason, seasonLine, SEASON_GAMES,
-  type NextSeasonInput, type NextSeasonModel, type SeasonLine,
+  AGE_MID, draftCapital, GAMES_FEATURES, gamesFeatures, NEXT_COMPONENTS, NEXT_FEATURES, NEXT_MIN_GAMES, nextSeasonFeatures, projectNextSeason, seasonLine, SEASON_GAMES,
+  type NextSeasonInput, type NextSeasonModel, type RookiePrior, type SeasonLine,
 } from "../../lib/projections/nextSeason";
 import { rosterMoves, seasonShares, vacatedWork, type Align } from "../../lib/projections/offseason";
 import { pffRoleIndex } from "../../lib/projections/pffRoles";
-import { MODEL_POSITIONS, modelPosition, type ModelPosition } from "../../lib/projections/playerLayer";
+import { MODEL_POSITIONS, modelPosition, playedGame, type ModelPosition } from "../../lib/projections/playerLayer";
 import { BACKTEST_DIR, HISTORY_FROM, loadPffRoleRows, loadPlayerGames, loadPlayerIds, loadRosterStatus, pffIdIndex } from "./history";
 
 const args = process.argv.slice(2);
@@ -51,6 +51,22 @@ const MIN_TOTAL = Number(args.find((a) => a.startsWith("--min-total="))?.slice("
  *  2022 and 2023, −0.25 / +0.29 on 2024 / 2025), so the newest pairs say most about next season. Held out, 2 trims
  *  the lean from +0.35 to +0.26 at the same miss (2.94). */
 const HALF_LIFE = Number(args.find((a) => a.startsWith("--half-life="))?.slice("--half-life=".length) ?? 2);
+/** An early pick's own rookie games count for games ÷ this of his line, the rest his draft slot's (--rookie-full; 0 =
+ *  no blend). Picked on the cut-short test below (--rookie-fulls lists the values it compares). */
+const ROOKIE_FULL = Number(args.find((a) => a.startsWith("--rookie-full="))?.slice("--rookie-full=".length) ?? 10);
+const ROOKIE_KS = (args.find((a) => a.startsWith("--rookie-fulls="))?.slice("--rookie-fulls=".length) ?? "0,6,8,10,12,14,17").split(",").map(Number).filter((k) => k >= 0);
+/** The blend stops after this pick (round 2: lateness() and the rookie model's EARLY_PICK use the same line). */
+const ROOKIE_MAX_PICK = 64;
+/** A pick above this one reads as this one in the draft slot's line (--rookie-top; 1 = no cap): the line is fitted on
+ *  almost nobody above it and runs away there (RookiePrior.topPick). */
+const ROOKIE_TOP_PICK = Number(args.find((a) => a.startsWith("--rookie-top="))?.slice("--rookie-top=".length) ?? 8);
+/** The positions the draft slot's line is kept for (--rookie-pos): where the cut-short test below shows it lowers the
+ *  miss. Measured 2026-12-05 on 2022-2025, rounds 1-2, every cut, no blend → G 10: RB 4.52 → 3.29 (n 18), WR 2.89 →
+ *  2.79 (n 105); QB 3.34 → 3.36 (n 36: nothing gained) and TE 3.04 → 3.59 (n 33: worse), so neither has it. The test
+ *  itself always reads all four. */
+const ROOKIE_POSITIONS = (args.find((a) => a.startsWith("--rookie-pos="))?.slice("--rookie-pos=".length) ?? "RB,WR").split(",").filter(Boolean);
+/** The cut-short test: a full rookie year read as if only its first games had been played. */
+const CUTS = [4, 6, 8] as const;
 const MODEL_FILE = path.resolve(__dirname, "../../lib/projections/models/nextSeason.json");
 const POOL: Record<ModelPosition, number> = { QB: 32, RB: 56, WR: 80, TE: 32 };
 type Vacancy = "overlap" | "plain" | "none";
@@ -86,14 +102,20 @@ async function main() {
   const birth = new Map<string, string>(), rookieYear = new Map<string, number>();
   // His overall draft pick, and his roster status in the last regular-season week he has one (RES = a reserve list).
   const pickOf = new Map<string, number>();
+  // Each player's listed position and name (a rookie who never played has no game row to read them from).
+  const listed = new Map<string, { pos: ModelPosition | null; name: string | null }>();
   const lastStatus = new Map<string, { week: number; status: string }>(); // `${season}|${gsis}`
   const teamNext = new Map<string, string | null>(); // `${season}|${gsis}` → his team going into `season`
+  // A rookie's games in the order he played them (the cut-short test reads the first few).
+  const rookieGames = new Map<string, PlayerGameRow[]>(); // `${season}|${gsis}`
   for (const S of seasons) {
     const rows = loadPlayerGames(S);
     for (const i of loadPlayerIds(S)) {
       if (i.birth_date) birth.set(i.gsis_id, i.birth_date);
       if (i.rookie_year != null) rookieYear.set(i.gsis_id, i.rookie_year);
       if (i.draft_number != null) pickOf.set(i.gsis_id, i.draft_number);
+      const pos = modelPosition(i.position ?? "");
+      if (pos || !listed.has(i.gsis_id)) listed.set(i.gsis_id, { pos, name: i.name ?? null });
     }
     // Teams, shares and alignment: the same function the cron runs live (lib/projections/offseason.ts).
     const shares = seasonShares(rows, S, pff, modelPosition);
@@ -117,6 +139,7 @@ async function main() {
       if (!line || !share) continue;
       if (!teamNext.has(`${S}|${gsis}`)) teamNext.set(`${S}|${gsis}`, list[0].team ?? null);
       all.set(`${S}|${gsis}`, { ...share, season: S, line });
+      if (rookieYear.get(gsis) === S) rookieGames.set(`${S}|${gsis}`, list.filter(playedGame));
     }
   }
 
@@ -151,9 +174,29 @@ async function main() {
       });
     }
   }
+  // Early picks with under NEXT_MIN_GAMES rookie games (none at all included): no pair, and until 2026-12-05 no line.
+  // Each gets one from his draft slot's line and whatever he did play.
+  interface Thin { S: number; gsis: string; pos: ModelPosition; name: string; input: NextSeasonInput; next: SeasonLine | null }
+  const thin: Thin[] = [];
+  for (const [gsis, S] of rookieYear) {
+    const pick = pickOf.get(gsis), pos = listed.get(gsis)?.pos;
+    if (S < seasons[0] || S + 1 > lastTest || pick == null || pick > ROOKIE_MAX_PICK || !pos) continue;
+    const line = all.get(`${S}|${gsis}`)?.line ?? null;
+    if (line && line.games >= NEXT_MIN_GAMES) continue;
+    const b = birth.get(gsis);
+    thin.push({
+      S, gsis, pos, name: listed.get(gsis)?.name ?? gsis, next: all.get(`${S + 1}|${gsis}`)?.line ?? null,
+      input: {
+        pos, age: b ? (Date.parse(`${S + 1}-09-01`) - Date.parse(b)) / (365.25 * 86400_000) : null, secondYear: true,
+        cur: line ?? { games: 0, perGame: {}, late: {} }, prev: null, moved: false, vacTgt: 0, vacCarry: 0, pick,
+        reserve: lastStatus.get(`${S}|${gsis}`)?.status === "RES",
+      },
+    });
+  }
   console.log(`${all.size} player-seasons, ${pairs.length} pairs ${seasons[0]}→${seasons[0] + 1} … ${lastTest - 1}→${lastTest} · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
-  function fit(train: readonly Pair[], vacancy: Vacancy): NextSeasonModel {
+  /** `everyPosition`: keep the draft slot's line for all four positions (the cut-short test reads each). */
+  function fit(train: readonly Pair[], vacancy: Vacancy, everyPosition = false): NextSeasonModel {
     const pos = {} as NextSeasonModel["pos"];
     const newest = Math.max(...train.map((p) => p.S));
     const recency = (p: Pair) => (HALF_LIFE > 0 ? Math.pow(0.5, (newest - p.S) / HALF_LIFE) : 1);
@@ -174,7 +217,21 @@ async function main() {
         list.map((p) => gamesFeatures(p.input[vacancy]).map((v, j) => (drop.includes(GAMES_FEATURES[j]) ? 0 : v))), list.map((p) => p.next?.games ?? 0), LAMBDA, list.map(recency));
       let games = gamesFit([]);
       if (games.beta[games.features.indexOf("sy_capital_missed")] < 0) games = gamesFit(["sy_capital_missed"]);
-      pos[P] = { mean: meanOf, stats, games, curve: [] };
+      // What second-year players went on to do by where they were drafted: each stat a game in year two as a line
+      // on draft capital (weighted least squares over the second-year pairs, by games played and recency).
+      const second = played.filter((p) => p.input[vacancy].secondYear);
+      const prior: RookiePrior = { full: ROOKIE_FULL, maxPick: ROOKIE_MAX_PICK, topPick: ROOKIE_TOP_PICK, stats: {} };
+      for (const stat of NEXT_COMPONENTS[P]) {
+        let sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+        for (const p of second) {
+          const w = recency(p) * p.next!.games, x = draftCapital(p.input[vacancy].pick), y = p.next!.perGame[stat] ?? 0;
+          sw += w; sx += w * x; sy += w * y; sxx += w * x * x; sxy += w * x * y;
+        }
+        const den = sw * sxx - sx * sx;
+        const b = den > 1e-9 ? (sw * sxy - sx * sy) / den : 0;
+        prior.stats[stat] = { a: sw > 0 ? (sy - b * sx) / sw : meanOf[stat], b };
+      }
+      pos[P] = { mean: meanOf, stats, games, curve: [], ...(second.length >= 20 && (everyPosition || ROOKIE_POSITIONS.includes(P)) ? { rookie: prior } : {}) };
     }
     const model: NextSeasonModel = { builtAt: new Date().toISOString(), trainedOn: [...new Set(train.map((p) => p.S + 1))].sort(), pos };
     // The age curve: the average trained-on player's line (so nothing pulls it toward the average) projected at every
@@ -205,6 +262,16 @@ async function main() {
   // marking down every player who had been hurt. Season total, model − real.
   interface Short { T: number; group: string; model: number; real: number }
   const shorts: Short[] = [];
+  // The cut-short test (2026-12-05): every second-year player with 9+ rookie games and 6+ the next season, projected
+  // from his first 4, 6 and 8 rookie games alone and from the whole year, at each blend weight. Points a game.
+  interface Cut { T: number; pos: ModelPosition; early: boolean; cut: number | "full"; real: number; pred: number[] }
+  const cuts: Cut[] = [];
+  // The real short rookie years (4-8 games) and the same blend weights: season totals.
+  const realShort: Array<{ early: boolean; real: number; pred: number[] }> = [];
+  const thinRows: Array<{ T: number; name: string; pos: ModelPosition; pick: number; games: number; reserve: boolean; ppg: number; g: number; realPpg: number; realG: number }> = [];
+  const withK = (m: NextSeasonModel, k: number): NextSeasonModel => ({
+    ...m, pos: Object.fromEntries(MODEL_POSITIONS.map((P) => [P, { ...m.pos[P], ...(m.pos[P].rookie ? { rookie: { ...m.pos[P].rookie!, full: k } } : {}) }])) as NextSeasonModel["pos"],
+  });
   for (let T = firstTest; T <= lastTest; T++) {
     const train = pairs.filter((p) => p.S + 1 < T);
     const test = pairs.filter((p) => p.S + 1 === T);
@@ -235,6 +302,36 @@ async function main() {
       const l = projectNextSeason(models.overlap, x);
       const real = p.next ? pts(p.next.perGame, p.pos) * p.next.games : 0;
       for (const group of groups) shorts.push({ T, group, model: pts(l.st, p.pos) * l.games, real });
+    }
+    // Every round is read with the blend here, so the test can say where it should stop.
+    const everyRound = (m: NextSeasonModel): NextSeasonModel => ({ ...m, pos: Object.fromEntries(MODEL_POSITIONS.map((P) => [P, { ...m.pos[P], ...(m.pos[P].rookie ? { rookie: { ...m.pos[P].rookie!, maxPick: 999 } } : {}) }])) as NextSeasonModel["pos"] });
+    const tested = fit(train, "overlap", true);
+    const byK = ROOKIE_KS.map((k) => everyRound(withK(tested, k)));
+    // The real short rookie years are read as shipped: the positions and rounds the blend is kept for.
+    const shippedK = ROOKIE_KS.map((k) => withK(models.overlap, k));
+    for (const p of test) {
+      const x = p.input.overlap;
+      if (!x.secondYear) continue;
+      const early = x.pick != null && x.pick <= 64;
+      const ppgOf = (input: NextSeasonInput) => byK.map((m) => pts(projectNextSeason(m, input).st, p.pos));
+      if (p.cur.line.games <= 8) {
+        realShort.push({ early, real: p.next ? pts(p.next.perGame, p.pos) * p.next.games : 0, pred: shippedK.map((m) => { const l = projectNextSeason(m, x); return pts(l.st, p.pos) * l.games; }) });
+      }
+      if (!p.next || p.next.games < 6) continue;
+      const real = pts(p.next.perGame, p.pos);
+      cuts.push({ T, pos: p.pos, early, cut: "full", real, pred: ppgOf(x) });
+      const rows = rookieGames.get(`${p.S}|${p.gsis}`) ?? [];
+      if (rows.length < 9) continue;
+      for (const n of CUTS) {
+        const line = seasonLine(rows.slice(0, n));
+        if (line) cuts.push({ T, pos: p.pos, early, cut: n, real, pred: ppgOf({ ...x, cur: line, reserve: false }) });
+      }
+    }
+    for (const t of thin) {
+      // Only where the draft slot's line is kept: no other position gets a line from under four games.
+      if (t.S + 1 !== T || !models.overlap.pos[t.pos].rookie) continue;
+      const l = projectNextSeason(models.overlap, t.input);
+      thinRows.push({ T, name: t.name, pos: t.pos, pick: t.input.pick ?? 0, games: t.input.cur.games, reserve: !!t.input.reserve, ppg: pts(l.st, t.pos), g: l.games, realPpg: t.next ? pts(t.next.perGame, t.pos) : 0, realG: t.next?.games ?? 0 });
     }
     console.log(`test ${T}: trained on ${train.length} pairs, ${test.length} to project`);
   }
@@ -267,6 +364,36 @@ async function main() {
     const list = shorts.filter((x) => x.group === group);
     const lean = mean(list.map((x) => x.model - x.real));
     out.push(`  ${group.padEnd(48)} n ${String(list.length).padStart(4)} · miss ${mae(list.map((x) => x.model - x.real)).toFixed(1)} · lean ${lean >= 0 ? "+" : ""}${lean.toFixed(1)} (model ${mean(list.map((x) => x.model)).toFixed(0)}, real ${mean(list.map((x) => x.real)).toFixed(0)})`);
+  }
+
+  out.push("", `A rookie year cut short (second-year players with 9+ rookie games and 6+ the next season, projected from their first games only; points a game, miss and lean (model − real); an early pick's own games count for games ÷ G of his line, the rest his draft slot's; G 0 = no blend; shipped at G = ${ROOKIE_FULL}, rounds 1–2 only: the later rounds are shown as if it applied to them):`);
+  const kHead = ROOKIE_KS.map((k) => `G ${k}`.padStart(13)).join("");
+  for (const early of [true, false]) {
+    out.push(`  ${early ? "rounds 1–2" : "round 3 on and undrafted"}${" ".repeat(early ? 22 : 8)}${kHead}`);
+    for (const cut of [...CUTS, "full" as const]) {
+      const list = cuts.filter((c) => c.early === early && c.cut === cut);
+      if (list.length === 0) continue;
+      const cell = (j: number) => { const lean = mean(list.map((c) => c.pred[j] - c.real)); return `${mae(list.map((c) => c.pred[j] - c.real)).toFixed(2)} (${lean >= 0 ? "+" : ""}${lean.toFixed(2)})`.padStart(13); };
+      out.push(`    ${(cut === "full" ? "the whole year" : `first ${cut} games`).padEnd(16)} n ${String(list.length).padStart(3)}  ${ROOKIE_KS.map((_, j) => cell(j)).join("")}`);
+    }
+  }
+  for (const P of MODEL_POSITIONS) {
+    const list = cuts.filter((c) => c.pos === P && c.cut !== "full" && c.early);
+    if (list.length === 0) continue;
+    out.push(`  ${P}, rounds 1–2, every cut (n ${list.length}): ${ROOKIE_KS.map((k, j) => `G ${k} ${mae(list.map((c) => c.pred[j] - c.real)).toFixed(2)}`).join(" · ")}`);
+  }
+  out.push(`  The real short rookie years (4–8 games; season total, miss and lean; as shipped: ${ROOKIE_POSITIONS.join(" and ")}, rounds 1–2):`);
+  for (const early of [true, false]) {
+    const list = realShort.filter((r) => r.early === early);
+    if (list.length === 0) continue;
+    out.push(`    ${(early ? "rounds 1–2" : "round 3 on and undrafted").padEnd(26)} n ${String(list.length).padStart(3)} · real ${mean(list.map((r) => r.real)).toFixed(0)} · ${ROOKIE_KS.map((k, j) => { const lean = mean(list.map((r) => r.pred[j] - r.real)); return `G ${k} ${mae(list.map((r) => r.pred[j] - r.real)).toFixed(1)} (${lean >= 0 ? "+" : ""}${lean.toFixed(1)})`; }).join(" · ")}`);
+  }
+
+  out.push("", `Rounds 1–2 with under ${NEXT_MIN_GAMES} rookie games, none included (no line before 2026-12-05; now the draft slot's line with whatever he played, and the games fit read past the seasons it was fitted on):`);
+  for (const r of thinRows) out.push(`    ${r.T} ${r.name.slice(0, 22).padEnd(22)} ${r.pos} pick ${String(r.pick).padStart(2)} · ${r.games} rookie game${r.games === 1 ? " " : "s"}${r.reserve ? " (reserve)" : "          "} · model ${r.ppg.toFixed(1)} a game × ${r.g.toFixed(1)} = ${(r.ppg * r.g).toFixed(0).padStart(3)} · real ${r.realPpg.toFixed(1)} × ${r.realG} = ${(r.realPpg * r.realG).toFixed(0).padStart(3)}`);
+  if (thinRows.length > 0) {
+    const d = thinRows.map((r) => r.ppg * r.g - r.realPpg * r.realG);
+    out.push(`    n ${thinRows.length} · season total: model ${mean(thinRows.map((r) => r.ppg * r.g)).toFixed(0)}, real ${mean(thinRows.map((r) => r.realPpg * r.realG)).toFixed(0)}, miss ${mae(d).toFixed(1)}, lean ${mean(d) >= 0 ? "+" : ""}${mean(d).toFixed(1)} · games: model ${mean(thinRows.map((r) => r.g)).toFixed(1)}, real ${mean(thinRows.map((r) => r.realG)).toFixed(1)}`);
   }
 
   const shipped = fit(pairs, "overlap");

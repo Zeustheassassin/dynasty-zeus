@@ -7,8 +7,8 @@ import path from "node:path";
 import type { PlayerGameRow } from "@/lib/nflverse/ingest";
 import { computeLeagueFpts, DEFAULT_SCORING } from "@/lib/helpers/scoring";
 import {
-  AGE_MID, ageEffect, draftCapital, GAMES_FEATURES, gamesFeatures, isReserveStatus, lateness, fullSeasonGames, NEXT_FEATURES, NEXT_MIN_GAMES, nextSeasonFeatures, nextSeasonRow, projectNextSeason, projectNextSeasonRows,
-  seasonLine, SEASON_GAMES, type NextSeasonInput, type NextSeasonModel, type SeasonLine,
+  AGE_MID, ageEffect, draftCapital, GAMES_FEATURES, gamesFeatures, isReserveStatus, lateness, fullSeasonGames, NEXT_FEATURES, NEXT_MIN_GAMES, nextSeasonFeatures, nextSeasonRow, NO_GAMES, projectNextSeason, projectNextSeasonRows,
+  rookieOwnShare, rookiePriorLine, seasonLine, SEASON_GAMES, type NextSeasonInput, type NextSeasonModel, type RookiePrior, type SeasonLine,
 } from "@/lib/projections/nextSeason";
 import type { RosterFacts } from "@/lib/projections/offseason";
 import { modelPosition } from "@/lib/projections/playerLayer";
@@ -268,12 +268,125 @@ describe("injuries and draft picks", () => {
     }).find((r) => r.gsis === "g1")!;
     const hurtRookie = run({ exp: 0, pick: 3, reserve: true });
     expect(hurtRookie).toMatchObject({ hurt: true, pick: 3 });
-    expect(hurtRookie.why.some((w) => w.includes("pick 3 of his draft"))).toBe(true);
+    // Five games at running back: half the line is his own, half his draft slot's, and the reason says so.
+    expect(hurtRookie.why.some((w) => w.includes("50% of the line is his own") && w.includes("drafted near pick 3"))).toBe(true);
+    // A late pick with the same five games is read from them alone, his pick beside it as before.
+    expect(run({ exp: 0, pick: 150 }).why.some((w) => w.includes("pick 150 of his draft"))).toBe(true);
     expect(hurtRookie.why.some((w) => w.startsWith("On injured reserve"))).toBe(true);
     // A veteran's pick isn't read, and a healthy player carries no mark.
     const vet = run({ exp: 4, pick: 3 });
     expect(vet.pick).toBeUndefined();
     expect(vet.hurt).toBeUndefined();
     expect(hurtRookie.games).toBeGreaterThan(run({ exp: 0, pick: null }).games);
+  });
+});
+
+// The draft slot's line (2026-12-05): an early pick at running back or receiver coming off a short rookie year is read
+// partly from what second-year players drafted where he was went on to post.
+describe("a rookie year too short to read alone", () => {
+  const RB = { rush_att: 13, rush_yd: 45, rush_td: 0.2, rec_tgt: 2.3, rec: 1.8, rec_yd: 6, rec_td: 0.17 };
+  const rb = (st: Record<string, number>) => computeLeagueFpts(st, DEFAULT_SCORING, "RB");
+  const rookie = (over: Partial<NextSeasonInput> = {}) => input({ pos: "RB", age: 22, secondYear: true, prev: null, pick: 3, cur: line(RB, 6), ...over });
+  const without = (model: NextSeasonModel): NextSeasonModel => ({ ...model, pos: Object.fromEntries(Object.entries(model.pos).map(([P, m]) => [P, { ...m, rookie: undefined }])) as NextSeasonModel["pos"] });
+  const prior = MODEL.pos.RB.rookie!;
+
+  it("is fitted for running backs and receivers only, for rounds 1-2, full at ten games", () => {
+    expect(MODEL.pos.RB.rookie).toBeDefined();
+    expect(MODEL.pos.WR.rookie).toBeDefined();
+    expect(MODEL.pos.QB.rookie).toBeUndefined();
+    expect(MODEL.pos.TE.rookie).toBeUndefined();
+    expect(prior).toMatchObject({ full: 10, maxPick: 64, topPick: 8 });
+  });
+
+  it("counts his own games for games ÷ full of the line, all of it from a full sample, for a late pick, or with no prior", () => {
+    expect(rookieOwnShare(prior, 6, 3)).toBeCloseTo(0.6, 9);
+    expect(rookieOwnShare(prior, 4, 40)).toBeCloseTo(0.4, 9);
+    expect(rookieOwnShare(prior, 0, 12)).toBe(0);
+    expect(rookieOwnShare(prior, 10, 3)).toBe(1);
+    expect(rookieOwnShare(prior, 17, 3)).toBe(1);
+    expect(rookieOwnShare(prior, 6, 65)).toBe(1);
+    expect(rookieOwnShare(prior, 6, null)).toBe(1);
+    expect(rookieOwnShare(undefined, 6, 3)).toBe(1);
+    expect(rookieOwnShare({ ...prior, full: 0 }, 6, 3)).toBe(1);
+  });
+
+  it("the slot's line falls with the pick, and a pick above the eighth reads as the eighth", () => {
+    const at = (pick: number, p: RookiePrior = prior) => rb(rookiePriorLine(p, "RB", pick));
+    expect(at(8)).toBeGreaterThan(at(32));
+    expect(at(32)).toBeGreaterThan(at(64));
+    expect(at(1)).toBe(at(8));
+    expect(at(3)).toBe(at(8));
+    // Without the cap the straight line runs away at the top of the draft.
+    expect(at(3, { ...prior, topPick: undefined })).toBeGreaterThan(at(8) + 2);
+    // Where the backs taken near there landed (Saquon Barkley, Bijan Robinson, Jahmyr Gibbs: 19 to 21 a game).
+    expect(at(8)).toBeGreaterThan(17);
+    expect(at(8)).toBeLessThan(23);
+  });
+
+  it("lifts an early pick's line after six quiet games, and leaves the same line from a full year alone", () => {
+    const blended = projectNextSeason(MODEL, rookie()), plain = projectNextSeason(without(MODEL), rookie());
+    expect(rb(blended.st)).toBeGreaterThan(rb(plain.st) + 1.5);
+    // 60% his own, 40% his slot's, stat by stat.
+    const slot = rookiePriorLine(prior, "RB", 3);
+    expect(blended.st.rush_yd).toBeCloseTo(0.6 * plain.st.rush_yd + 0.4 * slot.rush_yd, 6);
+    const full = rookie({ cur: line(RB, 16) });
+    expect(projectNextSeason(MODEL, full).st).toEqual(projectNextSeason(without(MODEL), full).st);
+  });
+
+  it("the fewer the games, the more of the line is his slot's", () => {
+    const at = (games: number) => rb(projectNextSeason(MODEL, rookie({ cur: line(RB, games) })).st);
+    expect(at(2)).toBeGreaterThan(at(4));
+    expect(at(4)).toBeGreaterThan(at(8));
+  });
+
+  it("is not read for a late pick, a veteran, a quarterback or a tight end", () => {
+    const same = (x: NextSeasonInput) => expect(projectNextSeason(MODEL, x).st).toEqual(projectNextSeason(without(MODEL), x).st);
+    same(rookie({ pick: 120 }));
+    same(rookie({ pick: null }));
+    same(rookie({ secondYear: false }));
+    same(input({ pos: "TE", age: 22, secondYear: true, prev: null, pick: 10, cur: line(WR, 5) }));
+    same(input({ pos: "QB", age: 23, secondYear: true, prev: null, pick: 1, cur: line({ pass_att: 30, pass_cmp: 19, pass_yd: 210, pass_td: 1.2, pass_int: 0.8, rush_att: 3, rush_yd: 12 }, 4) }));
+  });
+
+  it("reads how good he is for his expected games from the same blend: one scoreless game isn't a player nobody keeps", () => {
+    const blank = rookie({ pick: 33, reserve: true, cur: line({ rush_att: 1, rush_yd: 0 }, 1) });
+    expect(projectNextSeason(MODEL, blank).games).toBeGreaterThan(projectNextSeason(without(MODEL), blank).games + 1);
+  });
+
+  it("gives an early pick with under four games, or none, a row from his slot's line; nobody else", () => {
+    const game = (gsis: string, week: number, stats: Record<string, number>, position: string) => ({
+      season: 2026, week, gsis_id: gsis, team: "ARI", position, offense_snaps: 40, name: gsis, stats,
+    });
+    const rows = [
+      ...[1, 2].map((week) => game("twoGames", week, RB, "RB")),
+      ...[1, 2].map((week) => game("lateTwo", week, RB, "RB")),
+      ...[1, 2].map((week) => game("vetTwo", week, RB, "RB")),
+      ...[1, 2].map((week) => game("qbTwo", week, { pass_att: 30, pass_cmp: 19, pass_yd: 210, pass_td: 1 }, "QB")),
+      ...Array.from({ length: 12 }, (_, i) => game("mate", i + 1, { rec_tgt: 6, rec: 4, rec_yd: 50 }, "WR")),
+    ] as unknown as Parameters<typeof projectNextSeasonRows>[1]["rows"];
+    const picks: Record<string, { exp: number; pick: number | null }> = {
+      twoGames: { exp: 0, pick: 20 }, lateTwo: { exp: 0, pick: 150 }, vetTwo: { exp: 3, pick: 20 }, qbTwo: { exp: 0, pick: 5 },
+      noGames: { exp: 0, pick: 40 }, noGamesTE: { exp: 0, pick: 12 }, mate: { exp: 4, pick: null },
+    };
+    const out = projectNextSeasonRows(MODEL, {
+      season: 2026, rows, modelPosition, yearsToSeptember: 0.75,
+      who: (gsis) => ({ sleeperId: `s-${gsis}`, name: gsis, team: "ARI", age: 22, reserve: gsis === "noGames", ...picks[gsis] }),
+      unplayed: [{ gsis: "noGames", position: "WR" }, { gsis: "noGamesTE", position: "TE" }, { gsis: "twoGames", position: "RB" }, { gsis: "nobody", position: null }],
+    });
+    expect(out.map((r) => r.gsis).sort()).toEqual(["mate", "noGames", "twoGames"]);
+    const two = out.find((r) => r.gsis === "twoGames")!, none = out.find((r) => r.gsis === "noGames")!;
+    expect(two.baseGames).toBe(2);
+    expect(two.why.join(" ")).toMatch(/2 games are a small sample, so 20% of the line is his own/);
+    expect(rb(two.st)).toBeGreaterThan(8);
+    expect(none.baseGames).toBe(0);
+    expect(none.base).toEqual({});
+    expect(none.why[0]).toBe("This season: no game played");
+    expect(none.why.join(" ")).toMatch(/Coming off a rookie season he missed: the line is what second-year WRs drafted near pick 40 went on to post/);
+    // His whole line is his slot's.
+    const slot = rookiePriorLine(MODEL.pos.WR.rookie!, "WR", 40);
+    expect(none.st.rec_yd).toBeCloseTo(slot.rec_yd, 2);
+    expect(none.games).toBeGreaterThan(0);
+    expect(none).toMatchObject({ hurt: true, pick: 40 });
+    expect(NO_GAMES).toEqual({ games: 0, perGame: {}, late: {} });
   });
 });

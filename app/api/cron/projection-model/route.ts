@@ -81,7 +81,7 @@ import {
 import type { SnapshotMeta, SnapshotRow } from "../../../../lib/projections/snapshotFinals";
 import { projectRestOfSeason } from "../../../../lib/projections/restOfSeason";
 import { isReserveStatus, projectNextSeasonRows, rosterContext, type NextSeasonModel, type NextSeasonRoster } from "../../../../lib/projections/nextSeason";
-import { rookieTeamContext, type RookieModel } from "../../../../lib/projections/rookieModel";
+import { EARLY_PICK, rookieTeamContext, type RookieModel } from "../../../../lib/projections/rookieModel";
 import { allRookieRooms, draftedClass, rookieClassRows, type RookieRooms } from "../../../../lib/projections/rookieClass";
 import rookiesJson from "../../../../lib/projections/models/rookies.json";
 import type { DraftPickRow } from "../../../../lib/nflDraft";
@@ -275,6 +275,11 @@ function outlookBaseSeason(season: number, liveWeek: number | null, now: number)
 }
 
 /** gsis → overall draft pick, for the players the id table has one for. */
+/** gsis → rookie season, from the id table. */
+const rookieYears = (ids: readonly { gsis_id: string; rookie_year?: number | null }[]): Map<string, number | null> =>
+  new Map(ids.filter((i) => i.rookie_year != null).map((i) => [i.gsis_id, i.rookie_year ?? null]));
+/** Seasons he had played before `season` (0 = a rookie in it); null when his rookie season isn't known. */
+const seasonsPlayed = (rookieYear: number | null | undefined, season: number): number | null => (rookieYear == null ? null : Math.max(0, season - rookieYear));
 const draftPicks = (ids: readonly { gsis_id: string; draft_number?: number | null }[]): Map<string, number | null> =>
   new Map(ids.map((i) => [i.gsis_id, i.draft_number ?? null]));
 
@@ -285,6 +290,9 @@ interface NextSeasonSource {
   nameOf: ReadonlyMap<string, string>;
   /** gsis → overall draft pick (nfl_player_ids; read for this season's rookies). */
   pickOf: ReadonlyMap<string, number | null>;
+  /** gsis → his rookie season (nfl_player_ids): who is coming off a rookie year is read from it, as the fit reads it
+   *  (Sleeper's years_exp rolls over in the offseason, months before next season's line stops mattering). */
+  rookieYearOf: ReadonlyMap<string, number | null>;
 }
 
 /** The players whose line was read as "on a reserve list" in the season's last saves (week 18 on). Once the season is
@@ -382,11 +390,17 @@ async function saveNextSeason(
       const sid = src.sleeperOf.get(gsis) ?? null;
       const d = sid && directory ? directory[sid] : null;
       return {
-        sleeperId: sid, name: src.nameOf.get(gsis) ?? d?.full_name ?? null, team: d?.team ?? null, age: d?.age ?? null, exp: d?.years_exp ?? null,
+        sleeperId: sid, name: src.nameOf.get(gsis) ?? d?.full_name ?? null, team: d?.team ?? null, age: d?.age ?? null,
+        exp: seasonsPlayed(src.rookieYearOf.get(gsis), season) ?? d?.years_exp ?? null,
         pick: src.pickOf.get(gsis) ?? null, reserve: isReserveStatus(d?.injury_status) || hurtBefore.has(gsis),
       };
     },
     roster: rosterInput,
+    // This season's early picks, played or not: one who missed the whole year has no game row to be found by.
+    unplayed: [...src.rookieYearOf].flatMap(([gsis, year]) => {
+      const pick = src.pickOf.get(gsis), sid = src.sleeperOf.get(gsis);
+      return year === season && pick != null && pick >= 1 && pick <= EARLY_PICK && sid && directory?.[sid]?.position ? [{ gsis, position: directory[sid].position }] : [];
+    }),
   });
   if (next.length === 0) return { skipped: `no player with a line for ${season + 1} yet` };
   // Stage 16: the incoming class (a failure never stops the veterans' save).
@@ -438,7 +452,7 @@ async function runOffseasonOutlook(db: Admin, season: number, sleeperDirectory: 
     if (g.sleeper_id) sleeperOf.set(g.gsis_id, g.sleeper_id);
     if (g.name) nameOf.set(g.gsis_id, g.name);
   }
-  const next = await saveNextSeason(db, season, 19, new Date().toISOString(), { rows: inputs.rows, pff: inputs.pff, sleeperOf, nameOf, pickOf: draftPicks(inputs.ids) }, directory, Date.now(), preseason);
+  const next = await saveNextSeason(db, season, 19, new Date().toISOString(), { rows: inputs.rows, pff: inputs.pff, sleeperOf, nameOf, pickOf: draftPicks(inputs.ids), rookieYearOf: rookieYears(inputs.ids) }, directory, Date.now(), preseason);
   return { week: 19, season, next };
 }
 
@@ -477,7 +491,7 @@ async function runOutlook(db: Admin, season: number, liveWeek: number | null, co
   }
 
   // Next season: every veteran with 4+ games this season, from this season's and last season's rows.
-  result.next = await saveNextSeason(db, season, week, takenAt, { rows: inputs.rows, pff: inputs.pff, sleeperOf: ctx.sleeperOf, nameOf: ctx.nameOf, pickOf: draftPicks(inputs.ids) }, directory, now, preseason);
+  result.next = await saveNextSeason(db, season, week, takenAt, { rows: inputs.rows, pff: inputs.pff, sleeperOf: ctx.sleeperOf, nameOf: ctx.nameOf, pickOf: draftPicks(inputs.ids), rookieYearOf: rookieYears(inputs.ids) }, directory, now, preseason);
   return result;
 }
 
