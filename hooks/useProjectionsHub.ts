@@ -158,7 +158,8 @@ export function useProjectionsHub(season: number, names: ReadonlyMap<string, str
       try {
         const games = weekGames(index.games, week);
         const graded = index.grades.some((g) => g.week === week) && weekFinished(index.games, week);
-        const live = liveRunsToRead(index.runs, week);
+        // With the week's kickoffs: a game played before the latest morning save keeps its last line before kickoff.
+        const live = liveRunsToRead(index.runs, week, index.games.filter((g) => g.week === week).map((g) => g.kickoff_at));
         const latestRun = live[live.length - 1] ?? null;
         const runInfoP = latestRun
           ? supabase.from("projection_model_runs").select("label, kind, taken_at, inputs, teams").eq("id", latestRun.id).maybeSingle()

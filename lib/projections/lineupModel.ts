@@ -102,9 +102,9 @@ const ms = (iso: string | null | undefined): number | null => {
 
 /**
  * The live saves the week's lines need, oldest first: for each game, the newest save taken before its kickoff (every
- * live save holds all the games still ahead, so that one has the game's last line). Unlike the hub's week view
- * (liveRunsToRead: the latest morning save on), a game played before this morning keeps its line: Thursday's
- * players still have theirs on Sunday.
+ * live save holds all the games still ahead, so that one has the game's last line). A game played before this
+ * morning keeps its line: Thursday's players still have theirs on Sunday (the hub's week view reads the same saves
+ * for those games since 2026-12-06: liveRunsToRead).
  */
 export function coveringRuns(runs: readonly HubRunMeta[], games: readonly { game_id: string; kickoff_at: string | null }[]): HubRunMeta[] {
   const live = runs.filter((r) => r.kind !== "retro").sort((a, b) => (ms(a.taken_at) ?? 0) - (ms(b.taken_at) ?? 0));

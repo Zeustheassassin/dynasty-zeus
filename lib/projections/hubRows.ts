@@ -5,9 +5,11 @@
 // rules on the way to the screen.
 // ============================================================
 // A week ahead (or under way): each player's latest model save (the latest
-// routine save and every save after it; a pre-kickoff save holds only the
-// games still ahead, so a player whose game started keeps his last line
-// before it), and the latest outside save (every source in one save).
+// routine save and every save after it; a save holds only the games still
+// ahead, so a player whose game started keeps his last line before it; a
+// game that kicked off before that routine save is read from the newest
+// save before its kickoff), and the latest outside save (every source in
+// one save).
 // A finished week: projection_week_finals (each source's last save before
 // his kickoff, built by the cron) and Sleeper's real lines.
 // The consensus is the app's blend (blend.ts), rebuilt for the league's
@@ -70,12 +72,25 @@ export interface HubRunMeta {
   taken_at: string;
 }
 
-/** The live model runs a week ahead needs: its latest routine save and every save after it (oldest first). */
-export function liveRunsToRead(runs: readonly HubRunMeta[], week: number): HubRunMeta[] {
+/**
+ * The live model runs a week ahead (or under way) needs, oldest first: its latest routine save and every save after
+ * it, and, for each game that kicked off before that routine save (`kickoffs`: the week's games), the newest save
+ * taken before its kickoff. A save holds only the games still ahead, so Thursday's game isn't in Friday morning's save
+ * and Sunday's games aren't in Monday morning's: their last lines are in those earlier saves (2026-12-06).
+ */
+export function liveRunsToRead(runs: readonly HubRunMeta[], week: number, kickoffs: readonly (string | null)[] = []): HubRunMeta[] {
   const live = runs.filter((r) => r.week === week && r.kind !== "retro").sort((a, b) => Date.parse(a.taken_at) - Date.parse(b.taken_at));
   let start = 0;
   live.forEach((r, i) => { if (r.kind === "routine") start = i; });
-  return live.slice(start);
+  const keep = new Set(live.slice(start).map((r) => r.id));
+  for (const k of kickoffs) {
+    const at = k ? Date.parse(k) : NaN;
+    if (!Number.isFinite(at)) continue;
+    let before: HubRunMeta | null = null;
+    for (const r of live) if (Date.parse(r.taken_at) < at) before = r;
+    if (before) keep.add(before.id);
+  }
+  return live.filter((r) => keep.has(r.id));
 }
 
 /** The outside save to show for a week ahead: the latest one taken before the week's games ended (not a backfill). */
@@ -131,14 +146,30 @@ function playerFor(out: Map<string, HubPlayer>, id: string, base: { name: string
   return p;
 }
 
-/** A week ahead: each player's latest model row (runs oldest first) and the outside save's rows. */
+/**
+ * A week ahead: each player's latest model row (runs oldest first: liveRunsToRead) and the outside save's rows. A save
+ * from before the latest routine one is there only for the games it was the last save before: its rows for any other
+ * game don't count (a player the model dropped before his kickoff doesn't get an older line back).
+ */
 export function upcomingPlayers(
   runsOldestFirst: readonly HubRunMeta[], modelRows: readonly ModelHubRow[], outside: readonly SourceHubRow[], games: WeekGames
 ): HubPlayer[] {
   const order = new Map(runsOldestFirst.map((r, i) => [r.id, i]));
+  let base = 0;
+  runsOldestFirst.forEach((r, i) => { if (r.kind === "routine") base = i; });
+  const takenAt = runsOldestFirst.map((r) => Date.parse(r.taken_at));
+  /** The newest save taken before a kickoff (its index; -1: none, or no kickoff on the row). */
+  const lastBefore = (kickoff: string | null) => {
+    const k = kickoff ? Date.parse(kickoff) : NaN;
+    let at = -1;
+    takenAt.forEach((t, i) => { if (t < k) at = i; });
+    return at;
+  };
   const latest = new Map<string, ModelHubRow>();
   for (const r of modelRows) {
     if (!r.sleeper_id || !order.has(r.run_id)) continue;
+    const i = order.get(r.run_id)!;
+    if (i < base && lastBefore(r.kickoff_at) !== i) continue;
     const prev = latest.get(r.sleeper_id);
     if (!prev || order.get(r.run_id)! > order.get(prev.run_id)!) latest.set(r.sleeper_id, r);
   }

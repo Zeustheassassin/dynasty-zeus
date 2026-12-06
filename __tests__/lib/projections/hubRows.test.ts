@@ -43,6 +43,58 @@ describe("which saves a week ahead reads", () => {
   });
 });
 
+describe("a week under way: every game keeps its last line before kickoff (2026-12-06)", () => {
+  const THU = "2026-12-11T01:15:00Z", EARLY = "2026-12-13T18:00:00Z", LATE = "2026-12-13T21:25:00Z", MON = "2026-12-15T01:15:00Z";
+  const save = (id: string, kind: string, taken_at: string): HubRunMeta => ({ id, week: 14, kind, label: id, taken_at });
+  const week: HubRunMeta[] = [
+    save("thu-am", "routine", "2026-12-10T12:50:00Z"), save("thu-pre", "pre_kickoff", "2026-12-11T00:50:00Z"),
+    save("fri", "routine", "2026-12-11T12:50:00Z"), save("sun", "routine", "2026-12-13T12:50:00Z"),
+    save("sun-pre", "pre_kickoff", "2026-12-13T17:08:00Z"),
+    // Asked for by hand between the early and the late games: it holds only the games still ahead.
+    save("manual", "manual", "2026-12-13T20:15:00Z"),
+  ];
+  const monday = [...week, save("mon", "routine", "2026-12-14T12:50:00Z")];
+  const kickoffs = [THU, EARLY, LATE, MON, null];
+  const at = (kickoff_at: string) => ({ kickoff_at });
+  const rows = [
+    // T played Thursday; E plays early Sunday, L late, M on Monday. D was dropped on Friday, X before the late games.
+    mrow("thu-am", "T", "KC", 3, at(THU)), mrow("thu-pre", "T", "KC", 4, at(THU)),
+    mrow("thu-pre", "E", "BUF", 5, at(EARLY)), mrow("sun", "E", "BUF", 6, at(EARLY)), mrow("sun-pre", "E", "BUF", 7, at(EARLY)),
+    mrow("thu-pre", "L", "SF", 2, at(LATE)), mrow("sun-pre", "L", "SF", 4, at(LATE)), mrow("manual", "L", "SF", 8, at(LATE)),
+    mrow("thu-pre", "D", "BUF", 9, at(EARLY)),
+    mrow("sun", "X", "SF", 9, at(LATE)), mrow("sun-pre", "X", "SF", 9, at(LATE)),
+    mrow("sun-pre", "M", "DAL", 1, at(MON)), mrow("manual", "M", "DAL", 2, at(MON)), mrow("mon", "M", "DAL", 3, at(MON)),
+  ];
+  const lines = (read: HubRunMeta[]) => {
+    const ids = new Set(read.map((r) => r.id));
+    return new Map(upcomingPlayers(read, rows.filter((r) => ids.has(r.run_id)), [], new Map()).map((p) => [p.sleeperId, p.lines.model!.stats.rec]));
+  };
+
+  it("reads the save before Thursday's kickoff beside the latest morning save on", () => {
+    expect(liveRunsToRead(week, 14, kickoffs).map((r) => r.id)).toEqual(["thu-pre", "sun", "sun-pre", "manual"]);
+    expect(liveRunsToRead(week, 14).map((r) => r.id)).toEqual(["sun", "sun-pre", "manual"]);
+    expect(liveRunsToRead(monday, 14, kickoffs).map((r) => r.id)).toEqual(["thu-pre", "sun-pre", "manual", "mon"]);
+  });
+
+  it("a run made after the early games started leaves their lines as they were and moves the late games'", () => {
+    const sunday = lines(liveRunsToRead(week, 14, kickoffs));
+    expect(sunday.get("T")).toBe(4);
+    expect(sunday.get("E")).toBe(7);
+    expect(sunday.get("L")).toBe(8);
+    expect(sunday.get("M")).toBe(2);
+    // Dropped on Friday: Thursday night's save is read for Thursday's game only.
+    expect(sunday.has("D")).toBe(false);
+  });
+
+  it("on Monday morning Sunday's players still have their last line before kickoff", () => {
+    const mon = lines(liveRunsToRead(monday, 14, kickoffs));
+    expect([mon.get("T"), mon.get("E"), mon.get("L"), mon.get("M")]).toEqual([4, 7, 8, 3]);
+    // Out of the last save before his own kickoff: no older line comes back.
+    expect(mon.has("X")).toBe(false);
+    expect(mon.has("D")).toBe(false);
+  });
+});
+
 describe("upcomingPlayers", () => {
   const read = liveRunsToRead(runs, 14);
   const model = [mrow("b", "1", "KC", 5), mrow("c", "1", "KC", 6, { stats_alone: { rec: 5.5, rec_yd: 50 } }), mrow("b", "2", "LV", 3), mrow("a", "9", "KC", 9)];
