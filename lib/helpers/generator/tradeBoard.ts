@@ -213,7 +213,15 @@ export interface GeneratorModel {
   /** Late picks as owners price them (stage C of the 2026-12-04 answers plan, lateShare): a pick past the first half
    *  of the 2nd round counts at `back2` of its market price at owners' prices, a 3rd at `third`, a 4th or later at
    *  `fourth`; and no team gives a young player (heldYoung) for a return whose best piece is such a pick (the
-   *  "lateForYoung" cut). `rule` off: neither. The three shares are calls from the user's words, not fits. */
+   *  "lateForYoung" cut). `rule` off: neither. **The three shares are 1 since 2026-12-05** (they shipped at 0.7 /
+   *  0.5 / 0.35, calls from the user's words). Measured on 862 completed two-team trades with a pick in them since
+   *  February 2026, each side priced the engine's way (packageValue, k 1.45): with no markdown the two sides of a
+   *  typical trade are 16.3% apart; with the shipped shares 19.7%; the shares that fit best are at or over 1 (back
+   *  half of the 2nd 1.25, a 3rd 1.20, a 4th 1.05 on every late pick; as an add-on only 1.30 / 0.95 / 0.90). In
+   *  plain sums an add-on 2nd counts 0.66, a 3rd 0.47 and a 4th 0.29, which is where the calls came from: but that
+   *  is the package math's own best-piece weighting (it does the same to an add-on player), so the shares counted
+   *  it twice. With them on the board gave a 3rd straight up for a 900 player (28% behind on the market) where a
+   *  lone 3rd fetched players worth a third more than itself in real trades. The lateForYoung cut is unchanged. */
   latePick: { rule: boolean; back2: number; third: number; fourth: number };
   /** Picks the user's window has no use for (pastWindow; the user, 2026-12-04: "i want it harsh as to not see pick
    *  swaps or production swaps on picks past the projected window"). On the user's side such a pick they get (any
@@ -840,6 +848,11 @@ export function lateForYoung(gives: readonly EngineAsset[], gets: readonly Engin
 export function seenShare(asset: EngineAsset, model: GeneratorModel, teams = 12): number {
   return (1 + model.youth.premium * youngShare(asset, model.youth)) * lateShare(asset, model.latePick, teams);
 }
+
+/** Whether owners' prices differ from the market's anywhere (a premium on young players, a markdown on late picks).
+ *  Since 2026-12-05 neither is set: the two edge lines read the market's own prices, best piece weighted. */
+export const ownersPricesDiffer = (model: Pick<GeneratorModel, "youth" | "latePick"> = GENERATOR_MODEL): boolean =>
+  (model.youth.rule && model.youth.premium > 0) || (model.latePick.rule && (model.latePick.back2 < 1 || model.latePick.third < 1 || model.latePick.fourth < 1));
 
 // ── The quarterback room ─────────────────────────────────────
 

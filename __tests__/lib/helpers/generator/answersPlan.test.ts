@@ -232,14 +232,18 @@ describe("the quarterback room (stage B)", () => {
 
 describe("late picks as owners price them (stage C)", () => {
   const b = build();
-  const late = GENERATOR_MODEL.latePick;
+  // The shares shipped at 70 / 50 / 35% and are all 100% since 2026-12-05: priced with the engine's own package math,
+  // completed trades balance best with no markdown on a late pick. The mechanism is read here at the old shares.
+  const late = { rule: true, back2: 0.7, third: 0.5, fourth: 0.35 };
+  const PRICED: GeneratorModel = { ...GENERATOR_MODEL, latePick: late };
   const pickAt = (round: number, slot: number | null, season = 2027): EngineAsset => ({
     ...b.engine.pick(b.picks.find((p) => p.season === season && p.round === Math.min(3, round))!), round,
     slot: slot == null ? null : { slot, lo: slot, hi: slot, source: "set" as const },
   });
 
-  it("ships on: the back half of the 2nd at 70%, a 3rd at 50%, a 4th or later at 35%", () => {
-    expect(late).toEqual({ rule: true, back2: 0.7, third: 0.5, fourth: 0.35 });
+  it("ships on, with every late pick at the market's price (the cut on a young player for one is still on)", () => {
+    expect(GENERATOR_MODEL.latePick).toEqual({ rule: true, back2: 1, third: 1, fourth: 1 });
+    for (const [round, slot] of [[2, 7], [2, 12], [3, 1], [4, 1]] as const) expect(lateShare(pickAt(round, slot), GENERATOR_MODEL.latePick, 12)).toBe(1);
     expect(withoutAnswerRules(GENERATOR_MODEL).latePick.rule).toBe(false);
     // The lowball line: 7% at owners' prices, 14% on the market's before the answers.
     expect(GENERATOR_MODEL.maxBehind).toBe(0.07);
@@ -249,20 +253,21 @@ describe("late picks as owners price them (stage C)", () => {
   it("prices a 1st and the first half of the 2nd at the market's, and the rest under it", () => {
     expect(lateShare(pickAt(1, 12), late, 12)).toBe(1);
     expect(lateShare(pickAt(2, 6), late, 12)).toBe(1);
-    expect(lateShare(pickAt(2, 7), late, 12)).toBe(0.7);
-    expect(lateShare(pickAt(2, 12), late, 12)).toBe(0.7);
-    expect(lateShare(pickAt(3, 1), late, 12)).toBe(0.5);
-    expect(lateShare(pickAt(4, 1), late, 12)).toBe(0.35);
+    expect(lateShare(pickAt(2, 7), late, 12)).toBe(late.back2);
+    expect(lateShare(pickAt(2, 12), late, 12)).toBe(late.back2);
+    expect(lateShare(pickAt(3, 1), late, 12)).toBe(late.third);
+    expect(lateShare(pickAt(4, 1), late, 12)).toBe(late.fourth);
     // In a ten-team league the first half is the top 5.
-    expect(lateShare(pickAt(2, 6), late, 10)).toBe(0.7);
+    expect(lateShare(pickAt(2, 6), late, 10)).toBe(late.back2);
     // Over the slot range: a quarter at each end, half at the middle.
     const spread = { ...pickAt(2, 6), slot: { slot: 6, lo: 3, hi: 9, source: "sim" as const } } as EngineAsset;
-    expect(lateShare(spread, late, 12)).toBeCloseTo(0.25 + 0.5 + 0.25 * 0.7, 9);
+    expect(lateShare(spread, late, 12)).toBeCloseTo(0.25 + 0.5 + 0.25 * late.back2, 9);
     // No slot read: every place alike, half of them late.
-    expect(lateShare(pickAt(2, null), late, 12)).toBeCloseTo(0.85, 9);
+    expect(lateShare(pickAt(2, null), late, 12)).toBeCloseTo((1 + late.back2) / 2, 9);
     expect(lateShare(pickAt(2, 12), { ...late, rule: false }, 12)).toBe(1);
     expect(lateShare(player(b, "WR1g"), late, 12)).toBe(1);
-    expect(seenShare(pickAt(3, 4), GENERATOR_MODEL, 12)).toBe(0.5);
+    expect(seenShare(pickAt(3, 4), PRICED, 12)).toBe(0.5);
+    expect(seenShare(pickAt(3, 4), GENERATOR_MODEL, 12)).toBe(1);
   });
   it("calls a pick late for the cut only when it is expected past the first half of the 2nd, or a 3rd or later", () => {
     expect(isLatePick(pickAt(2, 7), 12)).toBe(true);

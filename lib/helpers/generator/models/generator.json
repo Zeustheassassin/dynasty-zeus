@@ -39,9 +39,9 @@
   },
   "latePick": {
     "rule": true,
-    "back2": 0.7,
-    "third": 0.5,
-    "fourth": 0.35
+    "back2": 1,
+    "third": 1,
+    "fourth": 1
   },
   "posNeed": {
     "rule": true,
