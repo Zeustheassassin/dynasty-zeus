@@ -6,8 +6,8 @@ import { DEFAULT_SCORING } from "@/lib/helpers/scoring";
 import { RANGES_MODEL } from "@/lib/projections/rangesModel";
 import {
   accuracyCard, calledGradedWeeks, callsChangedAny, callsGrade, columnMiss, finishedPlayers, hubRanges, latestOutsideSnapshot, liveGradedWeeks, liveRunsToRead,
-  playerWeekRows, pointsFor, projectedShares, sourcesInAllWeeks, upcomingPlayers, weeklyMae,
-  type HubRunMeta, type ModelHubRow, type SourceHubRow, type WeekGrade,
+  playerWeekRows, pointsFor, projectedShares, sourcesInAllWeeks, upcomingPlayers, weeklyMae, weekRuledOut,
+  type HubRuledOut, type HubRunMeta, type ModelHubRow, type SourceHubRow, type WeekGrade,
 } from "@/lib/projections/hubRows";
 import { GRADED_SOURCES } from "@/lib/projections/weekFinals";
 
@@ -57,12 +57,14 @@ describe("a week under way: every game keeps its last line before kickoff (2026-
   const kickoffs = [THU, EARLY, LATE, MON, null];
   const at = (kickoff_at: string) => ({ kickoff_at });
   const rows = [
-    // T played Thursday; E plays early Sunday, L late, M on Monday. D was dropped on Friday, X before the late games.
+    // T played Thursday; E plays early Sunday, L late, M on Monday. D was dropped on Friday; X was ruled out before the
+    // late games (he is in the morning's saves and not in the one made at 2:15), and his teammate Y's line rose.
     mrow("thu-am", "T", "KC", 3, at(THU)), mrow("thu-pre", "T", "KC", 4, at(THU)),
     mrow("thu-pre", "E", "BUF", 5, at(EARLY)), mrow("sun", "E", "BUF", 6, at(EARLY)), mrow("sun-pre", "E", "BUF", 7, at(EARLY)),
     mrow("thu-pre", "L", "SF", 2, at(LATE)), mrow("sun-pre", "L", "SF", 4, at(LATE)), mrow("manual", "L", "SF", 8, at(LATE)),
     mrow("thu-pre", "D", "BUF", 9, at(EARLY)),
     mrow("sun", "X", "SF", 9, at(LATE)), mrow("sun-pre", "X", "SF", 9, at(LATE)),
+    mrow("sun", "Y", "SF", 3, at(LATE)), mrow("sun-pre", "Y", "SF", 3, at(LATE)), mrow("manual", "Y", "SF", 6, at(LATE)),
     mrow("sun-pre", "M", "DAL", 1, at(MON)), mrow("manual", "M", "DAL", 2, at(MON)), mrow("mon", "M", "DAL", 3, at(MON)),
   ];
   const lines = (read: HubRunMeta[]) => {
@@ -84,6 +86,27 @@ describe("a week under way: every game keeps its last line before kickoff (2026-
     expect(sunday.get("M")).toBe(2);
     // Dropped on Friday: Thursday night's save is read for Thursday's game only.
     expect(sunday.has("D")).toBe(false);
+  });
+
+  it("a player ruled out before his game loses his line, and his teammates show the lines projected without him", () => {
+    const before = lines(liveRunsToRead(week.filter((r) => r.id !== "manual"), 14, kickoffs));
+    expect([before.get("X"), before.get("Y")]).toEqual([9, 3]);
+    const after = lines(liveRunsToRead(week, 14, kickoffs));
+    expect(after.has("X")).toBe(false);
+    expect(after.get("Y")).toBe(6);
+  });
+
+  it("lists who the model has out from each team's last save before its kickoff", () => {
+    const out = (id: string, team: string): HubRuledOut => ({ id, team, pos: "WR", why: "inactive", name: id, sleeperId: id });
+    const outs = new Map([
+      ["thu-pre", [out("A", "KC"), out("D", "BUF")]], ["sun-pre", [out("D", "BUF"), out("old", "SF")]], ["manual", [out("old", "SF"), out("X", "SF")]],
+    ]);
+    const read = liveRunsToRead(week, 14, kickoffs);
+    const ids = new Set(read.map((r) => r.id));
+    const listed = weekRuledOut(read, rows.filter((r) => ids.has(r.run_id)), outs).map((o) => `${o.team} ${o.id}`);
+    // Thursday's team from Thursday night, the early game from the save before it, the late game from the run at 2:15.
+    expect(listed).toEqual(["KC A", "BUF D", "SF old", "SF X"]);
+    expect(weekRuledOut(read, [], outs)).toEqual([]);
   });
 
   it("on Monday morning Sunday's players still have their last line before kickoff", () => {

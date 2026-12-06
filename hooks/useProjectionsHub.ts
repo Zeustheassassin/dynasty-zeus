@@ -5,8 +5,8 @@ import { supabase } from "../lib/supabaseclient";
 import { logger } from "../lib/logger";
 import { selectAll } from "../lib/supabasePages";
 import {
-  finishedPlayers, latestOutsideSnapshot, liveRunsToRead, upcomingPlayers,
-  type HubPlayer, type HubRunMeta, type ModelHubRow, type SourceHubRow, type WeekGrade,
+  finishedPlayers, latestOutsideSnapshot, liveRunsToRead, upcomingPlayers, weekRuledOut,
+  type HubPlayer, type HubRuledOut, type HubRunMeta, type ModelHubRow, type SourceHubRow, type WeekGrade,
 } from "../lib/projections/hubRows";
 
 // ============================================================
@@ -33,6 +33,17 @@ async function readModelRows(runIds: string[]): Promise<ModelHubRow[]> {
       .select("run_id, gsis_id, sleeper_id, name, position, team, opponent, game_id, kickoff_at, tier, stats, stats_alone, vegas, pff_behind")
       .in("run_id", runIds).order("run_id").order("gsis_id").range(from, to));
   }
+}
+
+/** Each live save's list of who it left out (inputs.ruledOut); a failed read is an empty list, never a failed week. */
+async function readRuledOut(runIds: string[]): Promise<Map<string, HubRuledOut[]>> {
+  if (runIds.length === 0) return new Map();
+  const { data, error } = await supabase.from("projection_model_runs").select("id, ruled_out:inputs->ruledOut").in("id", runIds);
+  if (error) {
+    log.warn("projection_model_runs ruled-out read failed", { err: error.message });
+    return new Map();
+  }
+  return new Map(((data ?? []) as Array<{ id: string; ruled_out: HubRuledOut[] | null }>).map((r) => [r.id, Array.isArray(r.ruled_out) ? r.ruled_out : []]));
 }
 
 /** The season the model's tables hold now (lib/projections/hubRows.ts; re-exported for the hub's callers). */
@@ -63,7 +74,7 @@ export interface RunInfo {
   taken_at: string;
   inputs: {
     teamGames?: number; players?: number; vegasTeams?: number; pffRead?: number | null; pffBehindTeams?: string[];
-    ruledOut?: Array<{ id: string; team: string; pos: string; why: string; name: string | null; sleeperId: string | null }>;
+    ruledOut?: HubRuledOut[];
     added?: Array<{ id: string; team: string; why: string; name: string | null }>;
     /** Stage 8: the starters the team layer used where nflverse listed another QB. */
     qbStarters?: Array<{ gameId: string; team: string; from: string | null; to: string; fromName: string | null; toName: string | null }>;
@@ -80,8 +91,10 @@ export interface WeekData {
   /** "finished": graded finals + real lines; "ahead": the latest saves. */
   mode: "finished" | "ahead";
   players: HubPlayer[];
-  /** The latest live model save of the week (its counts and who it left out). */
+  /** The latest live model save of the week (its counts, and who it left out of the games still ahead). */
   run: RunInfo | null;
+  /** A week ahead: who the model has out, each team from its covering save (hubRows weekRuledOut). */
+  ruledOut: HubRuledOut[];
   outsideTakenAt: string | null;
 }
 
@@ -166,6 +179,7 @@ export function useProjectionsHub(season: number, names: ReadonlyMap<string, str
           : Promise.resolve({ data: null, error: null });
 
         let players: HubPlayer[];
+        let ruledOut: HubRuledOut[] = [];
         let outsideTakenAt: string | null = null;
         if (graded) {
           const [finals, actuals] = await Promise.all([
@@ -178,18 +192,20 @@ export function useProjectionsHub(season: number, names: ReadonlyMap<string, str
         } else {
           const snap = latestOutsideSnapshot(index.snapshots, week);
           outsideTakenAt = snap?.taken_at ?? null;
-          const [modelRows, outside] = await Promise.all([
+          const [modelRows, outs, outside] = await Promise.all([
             live.length === 0 ? Promise.resolve([] as ModelHubRow[]) : readModelRows(live.map((r) => r.id)),
+            readRuledOut(live.map((r) => r.id)),
             !snap ? Promise.resolve([] as SourceHubRow[]) : selectAll<SourceHubRow>((from, to) =>
               supabase.from("projection_snapshot_rows").select("source, sleeper_id, name, position, team, fpts, stats")
                 .eq("snapshot_id", snap.id).order("id").range(from, to)),
           ]);
           players = upcomingPlayers(live, modelRows, outside, games);
+          ruledOut = weekRuledOut(live, modelRows, outs);
         }
         const { data: run, error: runErr } = await runInfoP;
         if (runErr) log.warn("projection_model_runs read failed", { err: runErr.message });
         if (cancelled) return;
-        setWeekData({ week, mode: graded ? "finished" : "ahead", players, run: (run as RunInfo | null) ?? null, outsideTakenAt });
+        setWeekData({ week, mode: graded ? "finished" : "ahead", players, run: (run as RunInfo | null) ?? null, ruledOut, outsideTakenAt });
         setWeekError(null);
       } catch (err) {
         if (cancelled) return;

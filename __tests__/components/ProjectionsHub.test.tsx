@@ -12,14 +12,17 @@ vi.mock("@/lib/supabaseclient", () => {
   function builder(table: string) {
     const filters: Array<(r: Row) => boolean> = [];
     let single = false;
+    // The one aliased JSON path the hub reads: each save's list of who it left out.
+    let outAlias = false;
     const run = () => {
       if (h.missing.has(table)) return { data: null, error: { message: `relation "public.${table}" does not exist` } };
-      const rows = (h.db[table] ?? []).filter((r) => filters.every((f) => f(r)));
+      const rows = (h.db[table] ?? []).filter((r) => filters.every((f) => f(r)))
+        .map((r) => (outAlias ? { id: r.id, ruled_out: (r.inputs as Row | undefined)?.ruledOut ?? null } : r));
       return single ? { data: rows[0] ?? null, error: null } : { data: rows, error: null };
     };
     let del = false;
     const b: Record<string, unknown> = {
-      select: () => b, order: () => b, range: () => b, limit: () => b, overrideTypes: () => b,
+      select: (cols?: string) => { outAlias = !!cols?.includes("ruled_out:inputs->ruledOut"); return b; }, order: () => b, range: () => b, limit: () => b, overrideTypes: () => b,
       eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return b; },
       in: (c: string, vs: unknown[]) => { filters.push((r) => vs.includes(r[c])); return b; },
       gte: (c: string, v: number) => { filters.push((r) => (r[c] as number) >= v); return b; },

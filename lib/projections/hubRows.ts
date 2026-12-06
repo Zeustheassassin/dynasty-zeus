@@ -4,12 +4,15 @@
 // reads from Supabase in, one row per player out, scored with any league's
 // rules on the way to the screen.
 // ============================================================
-// A week ahead (or under way): each player's latest model save (the latest
-// routine save and every save after it; a save holds only the games still
-// ahead, so a player whose game started keeps his last line before it; a
-// game that kicked off before that routine save is read from the newest
-// save before its kickoff), and the latest outside save (every source in
-// one save).
+// A week ahead (or under way): each team's players from its covering save,
+// the newest save with the team in it (read: the latest routine save and
+// every save after it, and for a game that kicked off before that routine
+// save the newest save before its kickoff). A save holds only the games
+// still ahead, so a team whose game started keeps its last lines before
+// kickoff, and a player ruled out before his game has no line while his
+// teammates show the lines projected without him. Who the model has out is
+// read the same way (weekRuledOut). Beside them, the latest outside save
+// (every source in one save).
 // A finished week: projection_week_finals (each source's last save before
 // his kickoff, built by the cron) and Sleeper's real lines.
 // The consensus is the app's blend (blend.ts), rebuilt for the league's
@@ -147,29 +150,55 @@ function playerFor(out: Map<string, HubPlayer>, id: string, base: { name: string
 }
 
 /**
- * A week ahead: each player's latest model row (runs oldest first: liveRunsToRead) and the outside save's rows. A save
- * from before the latest routine one is there only for the games it was the last save before: its rows for any other
- * game don't count (a player the model dropped before his kickoff doesn't get an older line back).
+ * Each team's covering save among the saves read (runs oldest first): the newest one with a row for the team. A save
+ * holds every game still ahead when it was made, both offenses whole, so that save has the team's last word before its
+ * kickoff: who was projected, and at what line with who else was playing.
+ */
+function teamCover(runsOldestFirst: readonly HubRunMeta[], modelRows: readonly { run_id: string; team: string }[]): { order: Map<string, number>; cover: Map<string, string> } {
+  const order = new Map(runsOldestFirst.map((r, i) => [r.id, i]));
+  const cover = new Map<string, string>();
+  for (const r of modelRows) {
+    if (!order.has(r.run_id)) continue;
+    const prev = cover.get(r.team);
+    if (prev == null || order.get(r.run_id)! > order.get(prev)!) cover.set(r.team, r.run_id);
+  }
+  return { order, cover };
+}
+
+/** A player a live save left out (projection_model_runs.inputs.ruledOut). */
+export interface HubRuledOut {
+  id: string;
+  team: string;
+  pos: string;
+  why: string;
+  name: string | null;
+  sleeperId: string | null;
+}
+
+/**
+ * Who the model has out for the week, team by team: each save's list counts for the teams it is the covering save of
+ * (the latest save alone lists only the games still ahead, so Sunday's early games would drop off it mid-afternoon).
+ */
+export function weekRuledOut(
+  runsOldestFirst: readonly HubRunMeta[], modelRows: readonly { run_id: string; team: string }[], ruledOutByRun: ReadonlyMap<string, readonly HubRuledOut[]>
+): HubRuledOut[] {
+  const { cover } = teamCover(runsOldestFirst, modelRows);
+  return runsOldestFirst.flatMap((run) => (ruledOutByRun.get(run.id) ?? []).filter((o) => cover.get(o.team) === run.id));
+}
+
+/**
+ * A week ahead: each player's model row from his team's covering save (runs oldest first: liveRunsToRead) and the
+ * outside save's rows. A row in an older save doesn't count: a player who is in the morning's save and not in the save
+ * before his kickoff was ruled out in between, and his teammates' lines in that later save are the ones without him.
  */
 export function upcomingPlayers(
   runsOldestFirst: readonly HubRunMeta[], modelRows: readonly ModelHubRow[], outside: readonly SourceHubRow[], games: WeekGames
 ): HubPlayer[] {
-  const order = new Map(runsOldestFirst.map((r, i) => [r.id, i]));
-  let base = 0;
-  runsOldestFirst.forEach((r, i) => { if (r.kind === "routine") base = i; });
-  const takenAt = runsOldestFirst.map((r) => Date.parse(r.taken_at));
-  /** The newest save taken before a kickoff (its index; -1: none, or no kickoff on the row). */
-  const lastBefore = (kickoff: string | null) => {
-    const k = kickoff ? Date.parse(kickoff) : NaN;
-    let at = -1;
-    takenAt.forEach((t, i) => { if (t < k) at = i; });
-    return at;
-  };
+  const { order, cover } = teamCover(runsOldestFirst, modelRows);
   const latest = new Map<string, ModelHubRow>();
   for (const r of modelRows) {
     if (!r.sleeper_id || !order.has(r.run_id)) continue;
-    const i = order.get(r.run_id)!;
-    if (i < base && lastBefore(r.kickoff_at) !== i) continue;
+    if (cover.get(r.team) !== r.run_id) continue;
     const prev = latest.get(r.sleeper_id);
     if (!prev || order.get(r.run_id)! > order.get(prev.run_id)!) latest.set(r.sleeper_id, r);
   }

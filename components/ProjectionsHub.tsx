@@ -158,7 +158,8 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
   };
 
   const run = weekData?.run ?? null;
-  const ruledOut = useMemo(() => run?.inputs.ruledOut ?? [], [run]);
+  // Who the model has out, each team from its covering save (not the latest save alone: it lists only the games still ahead).
+  const ruledOut = useMemo(() => weekData?.ruledOut ?? [], [weekData]);
   const scoringLabel = scoringId === "default" ? "PPR, TE +0.5" : leagues.find((l) => l.league_id === scoringId)?.name ?? "league";
   // Weeks ahead: every game simulated with this scoring (about half a second a week, once per week and scoring).
   const ranges = useMemo(() => (weekData && weekData.mode === "ahead" ? hubRanges(RANGES_MODEL, weekData.players, scoring, BROWSER_SIMS) : null), [weekData, scoring]);
