@@ -21,8 +21,6 @@ import {
   CURRENT_YEAR,
   buildLeaguePickPool, sortOwnerPicks,
   applyPickValueOverrides, userSlotCurveRounds,
-  computeScoringMultipliers,
-  applyScoringMultipliers,
   DEFAULT_SCORING,
   getCurrentNflWeek,
   isDraftBoardDormant,
@@ -68,6 +66,8 @@ import { isLeaving, type DirectionLane } from "../../lib/helpers/direction/teamD
 import { getDangerIdsByLeague } from "../../lib/helpers/rosterCrunch";
 import { useSimulatorState } from "./useSimulatorState";
 import { useSelectedLeagueDirection } from "./useSelectedLeagueDirection";
+import { useDirectionOutlook } from "../../hooks/useLeagueDirections";
+import { leagueValues } from "../../lib/helpers/scoringValue";
 import { useTodoState } from "./useTodoState";
 import { useLeagueMateProfiles } from "./useLeagueMateProfiles";
 import { useLeagueNavigation } from "./useLeagueNavigation";
@@ -721,21 +721,25 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   // no TEP). Falls back to raw calcFcValues when no league is selected.
   // Used by TradeHub and LeagueHub (absolute dynasty rankings in DataHub and
   // DraftHub always use raw calcFcValues).
-  const leagueAdjustedFcValues = useMemo((): Record<string, number> => {
-    const scoring = selectedLeague?.scoring_settings;
-    if (!scoring || Object.keys(calcFcValues).length === 0) return calcFcValues;
-    return applyScoringMultipliers(calcFcValues, computeScoringMultipliers(scoring), players);
-  }, [selectedLeague?.scoring_settings, calcFcValues, players]);
+  // Since 2026-12-05 the adjustment is read player by player from the model's next-season lines under the league's
+  // own scoring (lib/helpers/scoringValue.ts: points per carry, per completion, a tight end's own catches); the flat
+  // per-position multipliers stand in until those lines are in, and where the league's lineup can't be read.
+  const directionOutlook = useDirectionOutlook(currentNflWeek, !!supabaseUser);
+  const valueScoring = selectedLeague?.scoring_settings, valueLineup = selectedLeague?.roster_positions;
+  const valueTeams = Number(selectedLeague?.total_rosters) || rosters.length;
+  const selectedLeagueValues = useMemo(() => leagueValues({
+    dynasty: calcFcValues, redraft: redraftValues, players,
+    league: valueScoring ? { scoring_settings: valueScoring, roster_positions: valueLineup } : null,
+    teams: valueTeams,
+    next: directionOutlook.outlook?.next ?? null,
+  }), [valueScoring, valueLineup, valueTeams, calcFcValues, redraftValues, players, directionOutlook]);
+  const leagueAdjustedFcValues = Object.keys(calcFcValues).length === 0 ? calcFcValues : selectedLeagueValues.dynasty;
 
 
   // ── League-adjusted redraft values ───────────────────────────────────────
   // Applies the same per-position scoring multipliers to raw redraft values
   // so they're consistent with the league-adjusted dynasty values above.
-  const leagueAdjustedRedraftValues = useMemo((): Record<string, number> => {
-    const scoring = selectedLeague?.scoring_settings;
-    if (!scoring || Object.keys(redraftValues).length === 0) return redraftValues;
-    return applyScoringMultipliers(redraftValues, computeScoringMultipliers(scoring), players);
-  }, [selectedLeague?.scoring_settings, redraftValues, players]);
+  const leagueAdjustedRedraftValues = Object.keys(redraftValues).length === 0 ? redraftValues : selectedLeagueValues.redraft;
 
   // ── Win-now values (prediction model stage 15) ───────────────────────────
   // While the model is the wanted source (the lineup tools' one Consensus | Model choice), the Direction grid's
@@ -847,12 +851,12 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   // pieces To-Do reads for every league: app/hooks/useSelectedLeagueDirection.ts.
   const {
     selectedLeagueDirection, selectedLeagueDirectionAdjusted, selectedLeagueDirections, selectedLeagueOdds,
-    directionOutlook, sharedOdds, directionSeason, directionClock,
+    sharedOdds, directionSeason, directionClock,
   } = useSelectedLeagueDirection({
-    supabaseUser, userId: user?.user_id, leagues, selectedLeague, readyLeagueId, rosters, allPicks, players,
+    userId: user?.user_id, leagues, selectedLeague, readyLeagueId, rosters, allPicks, players,
     nflState, currentNflWeek, modelSeason,
     pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionRedraftValues, directionWinNowSource,
-    selectedLeagueSimulation, leagueSimCache, committedSimsByLeague, leagueMateTradeIntel, directionLanes, leavingLeagues,
+    selectedLeagueSimulation, leagueSimCache, committedSimsByLeague, leagueMateTradeIntel, directionLanes, leavingLeagues, directionOutlook,
   });
 
   const selectedLeagueDynamicPickValues = useMemo(

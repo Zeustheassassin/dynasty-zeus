@@ -5,10 +5,9 @@ import { activeDirectionLane } from "../../lib/helpers/dispositions";
 import { appLeagueDirections, newestSim, oddsFromSaved, oddsFromSimulation, type SimOdds } from "../../lib/helpers/direction/appDirections";
 import type { LeagueDirections } from "../../lib/helpers/direction/leagueDirection";
 import { applyLaneOverride, applyLeaving, legacyBucket } from "../../lib/helpers/direction/teamDirection";
-import { useDirectionOutlook, useSharedOdds } from "../../hooks/useLeagueDirections";
+import { useSharedOdds, type DirectionOutlookState } from "../../hooks/useLeagueDirections";
 import type { useLeagueMateIntel } from "../../hooks/useLeagueMateIntel";
 import type { AugmentedPick, RosterDirectionProfile, SleeperLeague, SleeperPlayer, SleeperRoster } from "../../lib/types";
-import type { useAuthState } from "./useAuthState";
 import type { useNflState } from "./useNflState";
 import type { usePlayerAnnotations } from "./usePlayerAnnotations";
 import type { useSimulatorState } from "./useSimulatorState";
@@ -22,12 +21,11 @@ type Sims = ReturnType<typeof useSimulatorState>;
  * 2026-12-04).
  */
 export function useSelectedLeagueDirection({
-  supabaseUser, userId, leagues, selectedLeague, readyLeagueId, rosters, allPicks, players,
+  userId, leagues, selectedLeague, readyLeagueId, rosters, allPicks, players,
   nflState, currentNflWeek, modelSeason,
   pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionRedraftValues, directionWinNowSource,
-  selectedLeagueSimulation, leagueSimCache, committedSimsByLeague, leagueMateTradeIntel, directionLanes, leavingLeagues,
+  selectedLeagueSimulation, leagueSimCache, committedSimsByLeague, leagueMateTradeIntel, directionLanes, leavingLeagues, directionOutlook,
 }: {
-  supabaseUser: ReturnType<typeof useAuthState>["supabaseUser"];
   /** The Sleeper user id (the memos follow the id, not the user object). */
   userId: string | undefined;
   leagues: SleeperLeague[];
@@ -53,6 +51,9 @@ export function useSelectedLeagueDirection({
   directionLanes: ReturnType<typeof usePlayerAnnotations>["directionLanes"];
   /** The leagues the user marked Leaving on the Management screen: only the season in play counts there. */
   leavingLeagues: ReadonlySet<string>;
+  /** The model's two saves (useDirectionOutlook), read once in useAppState: the league's values are priced from the
+   *  same lines (lib/helpers/scoringValue.ts) before Direction reads them. */
+  directionOutlook: DirectionOutlookState;
 }) {
   const selectedLeagueDirection = useMemo((): RosterDirectionProfile | null => {
     if (!selectedLeague || !rosters.length || !userId) return null;
@@ -91,7 +92,6 @@ export function useSelectedLeagueDirection({
   // history when one covers every team, so the label doesn't move with a live re-roll; else the live run), the
   // model's lineup strength for three seasons, picks at their projected slots. The model's saves are always read (no Consensus | Model choice here). The user's own
   // lane call for the league is laid over their team.
-  const directionOutlook = useDirectionOutlook(currentNflWeek, !!supabaseUser);
   const directionSeason = Number(nflState?.season) || modelSeason;
   const directionClock = useMemo(() => ({ week: currentNflWeek, season: directionSeason }), [currentNflWeek, directionSeason]);
   const directionLeagueIds = useMemo(() => leagues.map((l) => l.league_id), [leagues]);
@@ -202,6 +202,6 @@ export function useSelectedLeagueDirection({
 
   return {
     selectedLeagueDirection, selectedLeagueDirectionAdjusted, selectedLeagueDirections, selectedLeagueOdds,
-    directionOutlook, sharedOdds, directionSeason, directionClock,
+    sharedOdds, directionSeason, directionClock,
   };
 }

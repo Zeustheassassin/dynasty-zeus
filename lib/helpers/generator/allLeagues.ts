@@ -23,7 +23,7 @@
 import { leagueCrunch } from "./rosterCuts";
 import { partnerFacts, type PartnerFacts } from "./partnerFacts";
 import type { AugmentedPick, LeagueExpiringBlocks, LeagueMgmtRow, SleeperLeague, SleeperPlayer, SleeperRoster, SleeperDraft, SleeperTradedPick, TradeAttempt } from "../../types";
-import { applyScoringMultipliers, computeScoringMultipliers } from "../scoring";
+import { leagueValues } from "../scoringValue";
 import { getRosterSlotSummary } from "../rosterSlots";
 import { appLeagueDirections, appPicks, type DirectionOutlook, type SimOdds } from "../direction/appDirections";
 import { applyLaneOverride, applyLeaving, isLeaving, type DirectionLane } from "../direction/teamDirection";
@@ -118,9 +118,10 @@ export function leagueBoardSetup(src: LeagueSource, ctx: AllLeagueContext): Leag
   if (rosters.length < 2) return { kind: "unread" };
   // A league with no scoring read keeps the raw prices (useAppState's rule for the league on screen).
   const scoring = league.scoring_settings;
-  const multipliers = scoring ? computeScoringMultipliers(scoring) : null;
-  const dynasty = multipliers ? applyScoringMultipliers(ctx.rawDynasty as Record<string, number>, multipliers, ctx.players) : ctx.rawDynasty;
-  const redraft = multipliers ? applyScoringMultipliers(ctx.rawRedraft as Record<string, number>, multipliers, ctx.players) : ctx.rawRedraft;
+  // Player by player from the model's lines under this league's scoring (../scoringValue.ts), as the league on
+  // screen is read; the flat per-position multipliers when no lines are in.
+  const priced = leagueValues({ dynasty: ctx.rawDynasty, redraft: ctx.rawRedraft, players: ctx.players, league: scoring ? league : null, teams: rosters.length, next: ctx.outlook?.next ?? null });
+  const dynasty = priced.dynasty, redraft = priced.redraft;
   const rosterIds = rosters.map((r) => Number(r.roster_id));
   const base = {
     league, rosters, picks: src.picks, players: ctx.players, outlook: ctx.outlook, week: ctx.week, season: ctx.season,

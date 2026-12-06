@@ -172,6 +172,15 @@ export function getLeagueNumQbs(
  * Computes per-position dynasty value multipliers based on how a league's
  * scoring deviates from the FC baseline (FC_BASELINE_SCORING).
  *
+ * Since 2026-12-05 this is the FALLBACK. Wherever the model's next-season lines
+ * can be read (the league on screen, the All leagues board) values are priced
+ * player by player in ./scoringValue.ts (leagueValues), which reads every
+ * scoring rule the lines carry: this one reads five settings and one catch
+ * count per position, so points per carry or per completion move nothing here
+ * and every tight end gets the same lift. Still used as is where no lines are
+ * in: before the outlook loads, the public roster page, the weekly sim cron,
+ * spy mode and Roster Crunch's cut values.
+ *
  * Returns a Record<position, multiplier> — e.g. { QB: 1.06, TE: 1.14, WR: 0.97 }.
  * Values of 1.0 mean no adjustment needed. Always superflex so QB premium
  * is already embedded in FC values via num_qbs=2.
