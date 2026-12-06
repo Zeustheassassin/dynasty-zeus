@@ -3,13 +3,15 @@
 
 import { describe, it, expect } from "vitest";
 import {
-  applyLaneOverride, CHASING_WEIGHTS, classifyLeague, contendStatus, directionShort, directionText, isSlim, LANE_WEIGHTS,
-  legacyBucket, projectedTitleShares, titleBar, YEAR_WEIGHTS, type DirectionTeamInput, type TeamDirection,
+  applyLaneOverride, applyLeaving, CHASING_WEIGHTS, classifyLeague, contendStatus, directionShort, directionText, isLeaving, isSlim, LANE_WEIGHTS,
+  LEAVING_WEIGHTS, legacyBucket, projectedTitleShares, seasonOver, titleBar, YEAR_WEIGHTS, type DirectionTeamInput, type TeamDirection,
 } from "@/lib/helpers/direction/teamDirection";
 
 const BETAS: [number, number, number] = [12.69, 6.72, 5.52];
 
-/** A 12-team league. Next season teams 1, 2, 4, 5 are far ahead; the season after only 1 and 4. */
+/** A 12-team league. Next season teams 1, 2, 4, 5 are far ahead, 3 and 8 fill out the top half without a title shot
+ *  and the rest trail; the season after only 1 and 4 are ahead. */
+const NEXT: Record<number, number> = { 1: 130, 2: 130, 4: 130, 5: 130, 3: 100, 8: 97 };
 const TITLE = [30, 20, 16, 11, 4, 5, 3, 3, 3, 2, 2, 1];
 const PLAYOFF = [99, 97, 95, 90, 80, 70, 10, 30, 20, 8, 4, 2];
 const league = (patch: (t: DirectionTeamInput, i: number) => Partial<DirectionTeamInput> = () => ({})): DirectionTeamInput[] =>
@@ -17,7 +19,7 @@ const league = (patch: (t: DirectionTeamInput, i: number) => Partial<DirectionTe
     const id = i + 1;
     const base: DirectionTeamInput = {
       rosterId: id,
-      players: [100, [1, 2, 4, 5].includes(id) ? 130 : 95, [1, 4].includes(id) ? 130 : 95],
+      players: [100, NEXT[id] ?? 90, [1, 4].includes(id) ? 130 : 95],
       picks: [0, 0, 0],
       odds: { playoff: PLAYOFF[i], title },
       oldShare: 0.2, fading: [],
@@ -102,8 +104,34 @@ describe("classifyLeague", () => {
     expect(t.label).toBe("Fringe");
     expect(t.lane).toBe("sell");
     expect(t.tank).toBe(true);
-    expect(t.targetOpen).toBe(true);
-    expect(directionShort(t)).toBe("Sell for 2028+");
+    // A rebuild's window is the last of the three seasons at the latest: never "2028 or later".
+    expect(t.targetYear).toBe(2028);
+    expect(t.targetOpen).toBe(false);
+    expect(directionShort(t)).toBe("Sell for 2028");
+    expect(t.actions.join(" ")).not.toMatch(/or later/);
+  });
+  it("no title shot next season but in its top half on a core that isn't old is Rising: close, built for next season", () => {
+    const t = team(d, 8);
+    expect(t.years[1].status).toBe("none");
+    expect(t.years[1].rank).toBe(6);
+    expect(t.label).toBe("Rising");
+    expect(t.close).toBe(true);
+    expect(t.lane).toBe("build");
+    expect(t.targetYear).toBe(2027);
+    expect(t.headline).toMatch(/top half of the league next season/);
+    expect(t.why.join(" ")).toMatch(/one season from competing/);
+    // A real shot next season is Rising without the mark.
+    expect(team(d, 5).close).toBeUndefined();
+    // An old core in the same spot is torn down, not built on.
+    const old = run(league((x) => (x.rosterId === 8 ? { oldShare: 0.6 } : {})));
+    expect(team(old, 8).label).not.toBe("Rising");
+    expect(team(old, 8).lane).toBe("sell");
+  });
+  it("a team within 1% of the top half's last team counts as in it; one further back doesn't", () => {
+    const tie = run(league((x) => (x.rosterId === 9 ? { players: [100, 96.5, 95] } : x.rosterId === 10 ? { players: [100, 95, 95] } : {})));
+    expect(team(tie, 9).years[1].rank).toBe(7);
+    expect(team(tie, 9).label).toBe("Rising");
+    expect(team(tie, 10).label).not.toBe("Rising");
   });
   it("out of the mix: Rebuilding with assets, Stuck without", () => {
     expect(team(d, 7).label).toBe("Rebuilding");
@@ -119,7 +147,10 @@ describe("classifyLeague", () => {
   it("slim playoff odds end this season, whatever the title number says", () => {
     const slim = run(league((t) => (t.rosterId === 3 ? { odds: { playoff: 10, title: 16 } } : {})));
     expect(team(slim, 3).slim).toBe(true);
-    expect(["Fringe", "Rebuilding", "Stuck"]).toContain(team(slim, 3).label);
+    // No shot this season any more; fifth next season, so close: built for next season, and this season's points count against it.
+    expect(team(slim, 3).label).toBe("Rising");
+    expect(team(slim, 3).lane).toBe("build");
+    expect(team(slim, 3).tank).toBe(true);
     // The same odds before week 9 aren't slim yet.
     expect(team(run(league((t) => (t.rosterId === 3 ? { odds: { playoff: 10, title: 16 } } : {})), 6), 3).label).toBe("Last Run");
   });
@@ -181,6 +212,44 @@ describe("applyLaneOverride", () => {
     const twice = applyLaneOverride(applyLaneOverride(team(d, 1), "sell", null), "build", null);
     expect(twice.override?.autoLane).toBe("push");
     expect(twice.targetYear).toBe(2027);
+  });
+});
+
+describe("applyLeaving", () => {
+  const d = run(league());
+  it("reads the Management screen's plan", () => {
+    expect(isLeaving("leaving")).toBe(true);
+    for (const plan of ["staying", "on_fence", "", null, undefined]) expect(isLeaving(plan)).toBe(false);
+  });
+  it("only the season in play counts: push, nothing later weighed, no tanking", () => {
+    const mine = applyLeaving(team(d, 6));
+    expect(mine.leaving).toBe(true);
+    expect(mine.lane).toBe("push");
+    expect(mine.tank).toBe(false);
+    expect(mine.weights).toEqual(LEAVING_WEIGHTS);
+    expect(mine.targetYear).toBe(2026);
+    expect(mine.targetOpen).toBe(false);
+    expect(mine.label).toBe("Fringe");
+    expect(mine.headline).toMatch(/leaving this league after 2026/);
+    expect(mine.why[0]).toMatch(/marked this league Leaving/);
+    expect(mine.why.join(" ")).not.toMatch(/reverse Max PF/);
+    expect(directionShort(mine)).toBe("Push (leaving after 2026)");
+    expect(seasonOver(mine)).toBe(false);
+    expect(applyLeaving(mine)).toBe(mine);
+  });
+  it("with the season all but over for the team there is nothing to trade for", () => {
+    const mine = applyLeaving(team(d, 7));
+    expect(mine.slim).toBe(true);
+    expect(seasonOver(mine)).toBe(true);
+    expect(mine.headline).toMatch(/no trade helps you here/);
+    // Staying, a team whose season is over still has a future to trade for.
+    expect(seasonOver(team(d, 7))).toBe(false);
+    expect(seasonOver(null)).toBe(false);
+  });
+  it("wins over a lane set by hand", () => {
+    const mine = applyLeaving(applyLaneOverride(team(d, 6), "sell", null));
+    expect(mine.lane).toBe("push");
+    expect(mine.weights).toEqual(LEAVING_WEIGHTS);
   });
 });
 

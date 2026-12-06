@@ -46,6 +46,8 @@ interface AppProvidersProps {
   selectedLeagueDirections?: LeagueDirections | null;
   directionLanes?: DirectionLaneChoices;
   setDirectionLane?: (leagueId: string, lane: DirectionLane | null) => void;
+  /** The leagues the user marked Leaving (optional: read-only spy mode has none). */
+  leavingLeagues?: ReadonlySet<string>;
   /** The NFL week (0 outside the regular season) and season Direction is read for. */
   directionClock: { week: number; season: number };
   myRoster: SleeperRoster | null;
@@ -69,6 +71,7 @@ interface AppProvidersProps {
 // Stable defaults so read-only spy mode doesn't hand ValuesProvider a new object every render.
 const NO_OVERRIDES: Record<string, number> = {};
 const NO_LANES: DirectionLaneChoices = {};
+const NO_LEAVING: ReadonlySet<string> = new Set<string>();
 const noop = () => {};
 const NO_VALUES: Record<string, number> = {};
 
@@ -93,6 +96,7 @@ export function AppProviders({
   selectedLeagueDirections = null,
   directionLanes = NO_LANES,
   setDirectionLane = noop,
+  leavingLeagues = NO_LEAVING,
   directionClock,
   myRoster,
   draftNight,
@@ -120,6 +124,7 @@ export function AppProviders({
       selectedLeagueDirections={selectedLeagueDirections}
       directionLanes={directionLanes}
       setDirectionLane={setDirectionLane}
+      leavingLeagues={leavingLeagues}
       directionClock={directionClock}
       previewTradeSimulation={previewTradeSimulation}
     >

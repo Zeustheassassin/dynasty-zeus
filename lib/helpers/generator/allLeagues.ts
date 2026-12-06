@@ -26,7 +26,7 @@ import type { AugmentedPick, LeagueExpiringBlocks, LeagueMgmtRow, SleeperLeague,
 import { applyScoringMultipliers, computeScoringMultipliers } from "../scoring";
 import { getRosterSlotSummary } from "../rosterSlots";
 import { appLeagueDirections, appPicks, type DirectionOutlook, type SimOdds } from "../direction/appDirections";
-import { applyLaneOverride, type DirectionLane } from "../direction/teamDirection";
+import { applyLaneOverride, applyLeaving, isLeaving, type DirectionLane } from "../direction/teamDirection";
 import { appValueEngine } from "../valueEngine/appEngine";
 import { YOUNG_YEARS, type EngineAsset, type ValueEngine } from "../valueEngine/engine";
 import { toPrediction, type AcceptPrediction } from "../acceptance/acceptanceModel";
@@ -132,7 +132,11 @@ export function leagueBoardSetup(src: LeagueSource, ctx: AllLeagueContext): Leag
   if (!directions) return { kind: "unread" };
   const choice = ctx.lane(leagueId);
   const mine = directions.teams.get(myRosterId);
-  if (choice && mine) directions.teams.set(myRosterId, applyLaneOverride(mine, choice.lane, choice.until));
+  if (mine) {
+    const laned = choice ? applyLaneOverride(mine, choice.lane, choice.until) : mine;
+    // A league marked Leaving on the Management screen: only the season in play counts (applyLeaving).
+    directions.teams.set(myRosterId, isLeaving(ctx.mgmt?.[leagueId]?.commitment_status) ? applyLeaving(laned) : laned);
+  }
   const engine = appValueEngine({
     ...base, directions, trend30: ctx.trend30, playoffWeekStart: league.settings?.playoff_week_start, draftPicks: ctx.draftPicks,
   });

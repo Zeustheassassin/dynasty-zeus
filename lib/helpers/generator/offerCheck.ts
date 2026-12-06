@@ -79,13 +79,13 @@ export const CUT_TEXT: Readonly<Record<RejectReason, string>> = {
   small: "were too small to be worth an offer",
   priced: "weren't a better offer after he said no over the price",
   tweak: "were an offer he turned down with only your picks changed",
-  laterPick: "gave one of your picks for a pick from a later draft, in a league where your picks fill the taxi squad",
+  laterPick: "gave one of your picks for a pick from a later draft",
   farPick: "brought back, as the main piece, a pick your team's window has no use for",
   qbRoom: "left a quarterback room too full or too thin, yours or his",
   lateForYoung: "gave a young player for a late pick (the back half of the 2nd round or later), yours or his",
   posNeed: "brought a tight end to a team already set there, yours or his",
   sellerVet: "sent a second-contract running back, or a main piece of 26 or older, to an owner who is selling",
-  duesWall: "had you pay league dues ahead in a league that grades D or worse",
+  duesWall: "had you pay league dues ahead in a league that grades D or worse, or one you are leaving",
 };
 
 /** A board's most common cuts, most first ("unread" left out: it isn't a reason). */
@@ -108,13 +108,13 @@ const SEND_HEADLINE: Partial<Record<RejectReason, string>> = {
   lateVet: "An aging player your team isn't built for",
   priced: "Not better than the offer he turned down",
   tweak: "Nearly the offer he turned down",
-  laterPick: "A pick you need for a later one",
+  laterPick: "A pick for a later pick",
   farPick: "A pick your window has no use for",
   qbRoom: "The quarterback room says no",
   lateForYoung: "A young player for a late pick",
   posNeed: "He doesn't need that position",
   sellerVet: "Wrong timeline for a seller",
-  duesWall: "Dues ahead in a weak league",
+  duesWall: "Dues ahead you shouldn’t pay",
   small: "Too small to matter",
   chance: "Long shot",
 };
@@ -213,6 +213,7 @@ export function whyText(code: RejectReason, o: OfferRead, base: BoardBaseInput):
     case "duesWall": {
       const picks = o.read.a.gives.filter((a) => a.kind === "pick").map((a) => (a.kind === "pick" ? a.season : "")).filter(Boolean);
       const seasons = [...new Set(picks)].sort().join(" and ");
+      if (o.read.a.direction?.leaving) return `Giving your ${seasons ? `${seasons} ` : ""}pick${picks.length === 1 ? "" : "s"} has you pay this league's dues ahead for a season you haven't paid, and you marked the league Leaving: no dues are paid for a season you won't play.`;
       return `Giving your ${seasons ? `${seasons} ` : ""}pick${picks.length === 1 ? "" : "s"} has you pay this league's dues ahead for a season you haven't paid, and the league grades ${base.dues?.grade ?? "D or worse"} on activity: in a league that may not last, no dues are paid ahead.`;
     }
     case "farPick": {
@@ -243,7 +244,9 @@ export function whyText(code: RejectReason, o: OfferRead, base: BoardBaseInput):
       return `He turned this offer down ${when} with other picks of yours in it, and these are no better. The same offer with the picks changed gets the same answer: go back with a better pick, one more piece or a different player.`;
     }
     case "laterPick":
-      return "This league's taxi squad takes rookies only, so your picks are how you fill it: one of them is not given for a pick from a later draft.";
+      return base.taxiRookies
+        ? "This league's taxi squad takes rookies only, so your picks are how you fill it: one of them is not given for a pick from a later draft."
+        : "One of your picks would come back as a pick from a later draft: the same kind of piece, further off. No offer is built on that swap.";
     case "lateForYoung": {
       const teams = base.rosters.length || 12;
       const young = (assets: readonly EngineAsset[]) => assets.flatMap((a) => (a.kind === "player" && heldYoung(a, model.youth) ? [a.name] : []));

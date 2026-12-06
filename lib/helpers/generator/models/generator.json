@@ -56,6 +56,13 @@
     "rule": true,
     "share": 0.25
   },
+  "laterPick": {
+    "rule": true
+  },
+  "hurtRookie": {
+    "rule": true,
+    "maxPick": 64
+  },
   "dues": {
     "perDollar": 60,
     "amount": 25,

@@ -33,7 +33,7 @@ type Mgmt = ReturnType<typeof useManagementState>;
 export function useTodoState({
   supabaseUser, userId, leagues, players, nflState, currentNflWeek, modelSeason,
   leagueOverviewData, leagueOverviewLoaded, leagueLineupStatus, lineupAvailability, scheduleByTeam,
-  committedSimsByLeague, leagueSimCache, directionOutlook, sharedOdds, directionSeason, directionLanes,
+  committedSimsByLeague, leagueSimCache, directionOutlook, sharedOdds, directionSeason, directionLanes, leavingLeagues,
   pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues,
   leagueMgmtData, paidBook, paymentsStatus,
 }: {
@@ -56,6 +56,7 @@ export function useTodoState({
   sharedOdds: ReturnType<typeof useSharedOdds>;
   directionSeason: number;
   directionLanes: ReturnType<typeof usePlayerAnnotations>["directionLanes"];
+  leavingLeagues: ReadonlySet<string>;
   pickFcValues: Record<string, number>;
   leagueAdjustedFcValues: Record<string, number>;
   leagueAdjustedRedraftValues: Record<string, number>;
@@ -95,10 +96,10 @@ export function useTodoState({
     return myDirectionsByLeague({
       leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, shared: sharedOdds,
       outlook: directionOutlook.outlook, week: currentNflWeek, season: directionSeason, players,
-      pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes,
+      pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes, leavingLeagues,
     });
   }, [userId, directionOutlook, sharedOdds, leagueOverviewData, committedSimsByLeague, leagueSimCache, currentNflWeek, directionSeason, players,
-    pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes]);
+    pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes, leavingLeagues]);
   const todoTankingLeagues = useMemo(
     () => new Set(Object.entries(todoDirections).filter(([, d]) => d.tank).map(([leagueId]) => leagueId)),
     [todoDirections]

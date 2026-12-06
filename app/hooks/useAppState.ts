@@ -64,7 +64,7 @@ import { useAlertFeed } from "./useAlertFeed";
 import { usePlayerAnnotations } from "./usePlayerAnnotations";
 import { usePlayersMapLoad } from "./usePlayersMapLoad";
 import { usePickValueOverrides } from "./usePickValueOverrides";
-import { type DirectionLane } from "../../lib/helpers/direction/teamDirection";
+import { isLeaving, type DirectionLane } from "../../lib/helpers/direction/teamDirection";
 import { getDangerIdsByLeague } from "../../lib/helpers/rosterCrunch";
 import { useSimulatorState } from "./useSimulatorState";
 import { useSelectedLeagueDirection } from "./useSelectedLeagueDirection";
@@ -415,6 +415,12 @@ useEffect(() => {
   setLeagues((prev) => prev.filter((l) => !goneIds.has(l.league_id)));
   setSelectedLeague((prev) => (prev && goneIds.has(prev.league_id) ? null : prev));
 }, [leagues, leagueMgmtData, setLeagues]);
+// The leagues marked Leaving: every read of the user's team there counts the season in play and nothing after it.
+const leavingLeagues = useMemo((): ReadonlySet<string> => {
+  const out = new Set<string>();
+  for (const [id, row] of Object.entries(leagueMgmtData)) if (isLeaving(row?.commitment_status)) out.add(id);
+  return out;
+}, [leagueMgmtData]);
 
 // ── ROOKIE BOARD ───────────────────────────────────────────────
 // The market pool behind the live draft (sheet + Sleeper ADP + FC). The Draft
@@ -846,7 +852,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     supabaseUser, userId: user?.user_id, leagues, selectedLeague, readyLeagueId, rosters, allPicks, players,
     nflState, currentNflWeek, modelSeason,
     pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionRedraftValues, directionWinNowSource,
-    selectedLeagueSimulation, leagueSimCache, committedSimsByLeague, leagueMateTradeIntel, directionLanes,
+    selectedLeagueSimulation, leagueSimCache, committedSimsByLeague, leagueMateTradeIntel, directionLanes, leavingLeagues,
   });
 
   const selectedLeagueDynamicPickValues = useMemo(
@@ -879,7 +885,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   } = useTodoState({
     supabaseUser, userId: user?.user_id, leagues, players, nflState, currentNflWeek, modelSeason,
     leagueOverviewData, leagueOverviewLoaded, leagueLineupStatus, lineupAvailability, scheduleByTeam,
-    committedSimsByLeague, leagueSimCache, directionOutlook, sharedOdds, directionSeason, directionLanes,
+    committedSimsByLeague, leagueSimCache, directionOutlook, sharedOdds, directionSeason, directionLanes, leavingLeagues,
     pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues,
     leagueMgmtData, paidBook, paymentsStatus,
   });
@@ -1021,6 +1027,7 @@ const leagueUpdating = updatingLeagueRosters
     selectedLeagueDirections,
     directionLanes,
     setDirectionLane: setDirectionLane as (leagueId: string, lane: DirectionLane | null) => void,
+    leavingLeagues,
     directionClock,
     myRoster: roster,
     previewTradeSimulation,

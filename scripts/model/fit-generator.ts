@@ -48,6 +48,7 @@ import type { EngineAsset, SideRead, TradeInput, ValueEngine } from "../../lib/h
 import { VALUE_ENGINE_MODEL } from "../../lib/helpers/valueEngine/model";
 import { buildAcceptanceData } from "./acceptanceData";
 import { loadLeagueMgmt, loadOffers, txTime, type LeagueHistory, type Tx } from "./finderData";
+import { applyLeaving, isLeaving } from "../../lib/helpers/direction/teamDirection";
 import { leagueDues } from "../../lib/helpers/generator/leagueDues";
 import { PRICE_TIMING } from "../../lib/helpers/priceTiming/priceTiming";
 import { loadGeneratorData, type Built } from "./generatorData";
@@ -306,6 +307,15 @@ if (!BOARDS_ONLY) {
 // the user's Management Hub rows (fetch-finder-data.ts saves them since stage 27b). Without the file, every league
 // is read at the model's own dues with no season marked paid.
 const mgmtRows = loadLeagueMgmt();
+// A league the user marked Leaving: only the season in play counts (applyLeaving), as the app reads it. --stay reads
+// every league as one the user stays in (the before of that rule).
+const STAY = process.argv.includes("--stay");
+const builtFor = (lg: LeagueHistory, rid: number): Built | null => {
+  const b = data.buildAt(lg, now);
+  const mine = b?.directions.teams.get(rid);
+  if (b && mine && !STAY && isLeaving((mgmtRows.get(lg.id) as { commitment_status?: string } | undefined)?.commitment_status)) b.directions.teams.set(rid, applyLeaving(mine));
+  return b;
+};
 const duesFor = (leagueId: string, m: GeneratorModel = model): BoardInput["dues"] =>
   (mgmtRows.size ? leagueDues(mgmtRows.get(leagueId) ?? null, m) : { perSeason: m.dues.perDollar * m.dues.amount });
 
@@ -319,7 +329,7 @@ const duesFor = (leagueId: string, m: GeneratorModel = model): BoardInput["dues"
   const mine = [...leagues.values()].map((lg) => ({ lg, rid: lg.rosterOfUser(userId) })).filter((x): x is { lg: LeagueHistory; rid: number } => x.rid != null)
     .sort((a, b) => a.lg.file.league.name.localeCompare(b.lg.file.league.name));
   for (const { lg, rid } of mine) {
-    const b = data.buildAt(lg, now);
+    const b = builtFor(lg, rid);
     if (!b) continue;
     const t0 = performance.now();
     const board = buildTradeBoard(boardInput(b, rid, { model, dues: duesFor(lg.id) }));
@@ -330,7 +340,7 @@ const duesFor = (leagueId: string, m: GeneratorModel = model): BoardInput["dues"
     const d = b.engine.team(rid)?.direction;
     rows.push([lg.file.league.name, d ? `${d.label} / ${d.lane}` : "–", board.trades.length, board.stats.passed, int(board.stats.considered), board.stats.read,
       board.trades.length ? pct(median(board.trades.map((t) => t.chance)), 1) : "–", board.trades.length ? int(median(board.trades.map((t) => t.gain.total))) : "–", int(ms)]);
-    boards.push(`### ${lg.file.league.name} (${d ? `${d.label}, ${d.lane}${d.tank ? ", tanking" : ""}, built for ${d.targetYear}${d.targetOpen ? " or later" : ""}` : "no Direction"}${rookieOnlyTaxi(lg.file.league) ? ", rookie-only taxi" : ""})`, "",
+    boards.push(`### ${lg.file.league.name} (${d ? `${d.label}, ${d.lane}${d.tank ? ", tanking" : ""}, built for ${d.targetYear}${d.targetOpen ? " or later" : ""}${d.leaving ? `, leaving${d.slim ? " and the season is over: no board" : ""}` : ""}` : "no Direction"}${rookieOnlyTaxi(lg.file.league) ? ", rookie-only taxi" : ""})`, "",
       `Cut on the way: ${Object.entries(board.stats.rejected).map(([w, n]) => `${w} ${int(n ?? 0)}`).join(", ")}.`, "");
     // The race for the first pick, for a team this season's points count against (the same for every offer).
     const myRace = d?.tank ? board.trades[0]?.read.a.race ?? null : null;
@@ -360,7 +370,7 @@ const duesFor = (leagueId: string, m: GeneratorModel = model): BoardInput["dues"
   const picksIn = (list: readonly BoardTrade[]) => list.filter((t) => t.get.some((a) => a.kind === "pick")).length;
   const picksOut = (list: readonly BoardTrade[]) => list.filter((t) => t.give.some((a) => a.kind === "pick")).length;
   const plain: BoardTrade[][] = [];
-  const builds = mine.map(({ lg, rid }) => ({ lg, rid, b: data.buildAt(lg, now) })).filter((x): x is { lg: LeagueHistory; rid: number; b: Built } => !!x.b);
+  const builds = mine.map(({ lg, rid }) => ({ lg, rid, b: builtFor(lg, rid) })).filter((x): x is { lg: LeagueHistory; rid: number; b: Built } => !!x.b);
   for (const { lg, rid, b } of builds) plain.push(buildTradeBoard(boardInput(b, rid, { model, dues: duesFor(lg.id) })).trades);
   const flat = plain.flat();
   timingRows.push(["No date (no timing)", flat.length, "–", "–", "–", picksIn(flat), picksOut(flat)]);

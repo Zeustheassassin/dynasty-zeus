@@ -111,7 +111,11 @@ describe("the verdict on an offer the user is making", () => {
     expect(check.kind).toBe("dont");
     expect(check.why.map((w) => w.code)).toContain("laterPick");
     expect(check.why.find((w) => w.code === "laterPick")!.text).toContain("taxi squad");
-    expect(checkOffer(base(), later, "me")!.why.map((w) => w.code)).not.toContain("laterPick");
+    // Every league since 2026-12-05, in its own words; with that rule off, the taxi leagues only.
+    const any = checkOffer(base(), later, "me")!.why.find((w) => w.code === "laterPick")!;
+    expect(any.text).toContain("from a later draft");
+    expect(any.text).not.toContain("taxi squad");
+    expect(checkOffer(base({}, { ...LOOSE, laterPick: { rule: false } }), later, "me")!.why.map((w) => w.code)).not.toContain("laterPick");
     // An offer he got is his to weigh: the rule is on what the app proposes.
     expect(checkOffer(base({ taxiRookies: true }), later, "them")!.why.map((w) => w.code)).not.toContain("laterPick");
     const trade = buildTradeBoard({ ...base(), partners: [5] } as BoardInput).trades[0];

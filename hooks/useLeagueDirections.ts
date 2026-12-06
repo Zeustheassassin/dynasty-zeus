@@ -30,7 +30,7 @@ import { usePlayers } from "../lib/PlayersContext";
 import { useValues } from "../lib/ValuesContext";
 import { activeDirectionLane } from "../lib/helpers/dispositions";
 import { appLeagueDirections, newestSim, oddsFromSaved, type DirectionOutlook, type SimOdds } from "../lib/helpers/direction/appDirections";
-import { applyLaneOverride, type TeamDirection } from "../lib/helpers/direction/teamDirection";
+import { applyLaneOverride, applyLeaving, type TeamDirection } from "../lib/helpers/direction/teamDirection";
 import type { CachedSimRow, CommittedSimsByLeague, DirectionLaneChoices, LeagueOverviewEntry, SleeperPlayer } from "../lib/types";
 
 const log = logger("hooks/useLeagueDirections");
@@ -139,9 +139,11 @@ export function myDirectionsByLeague(input: {
   leagueAdjustedFcValues: Record<string, number>;
   leagueAdjustedRedraftValues: Record<string, number>;
   directionLanes: DirectionLaneChoices;
+  /** The leagues the user marked Leaving: only the season in play counts there (applyLeaving). */
+  leavingLeagues?: ReadonlySet<string>;
 }): Record<string, TeamDirection> {
   const { leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, shared, outlook, week, season, players,
-    pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes } = input;
+    pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes, leavingLeagues } = input;
   const out: Record<string, TeamDirection> = {};
   for (const [leagueId, entry] of Object.entries(leagueOverviewData)) {
     const rosterId = myRosterIdByLeague[leagueId];
@@ -155,7 +157,8 @@ export function myDirectionsByLeague(input: {
     const mine = directions?.teams.get(Number(rosterId));
     if (!mine) continue;
     const choice = activeDirectionLane(directionLanes[leagueId]);
-    out[leagueId] = choice ? applyLaneOverride(mine, choice.lane, choice.until) : mine;
+    const laned = choice ? applyLaneOverride(mine, choice.lane, choice.until) : mine;
+    out[leagueId] = leavingLeagues?.has(leagueId) ? applyLeaving(laned) : laned;
   }
   return out;
 }
@@ -169,7 +172,7 @@ export function useMyLeagueDirections(input: {
 }): MyLeagueDirections {
   const { leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache } = input;
   const players = usePlayers();
-  const { pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes, directionClock } = useValues();
+  const { pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes, leavingLeagues, directionClock } = useValues();
   const { week, season } = directionClock;
   const { outlook, ready: outlookReady } = useDirectionOutlook(week);
   const leagueIds = useMemo(() => Object.keys(leagueOverviewData), [leagueOverviewData]);
@@ -179,9 +182,9 @@ export function useMyLeagueDirections(input: {
   const byLeague = useMemo(
     () => (ready && shared ? myDirectionsByLeague({
       leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, shared, outlook, week, season, players,
-      pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes,
+      pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes, leavingLeagues,
     }) : {}),
-    [ready, shared, outlook, leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, week, season, players, pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes]
+    [ready, shared, outlook, leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, week, season, players, pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes, leavingLeagues]
   );
 
   return { byLeague, ready };

@@ -65,6 +65,8 @@ import DraftNightStrip from "./DraftNight";
 import { useLeagueDraftNight } from "../../lib/DraftNightContext";
 import type { AskedTaps } from "./AskedTap";
 import { enginePickLabel, type PlayerWithValue } from "./shared";
+import { SHORT_SEASON_GAMES } from "../../lib/projections/modelValue";
+import { seasonOver } from "../../lib/helpers/direction/teamDirection";
 
 const NO_PLAYERS: readonly string[] = [];
 
@@ -290,7 +292,8 @@ function TradeFinder({
             direction={myDirection}
             source={selectedLeagueDirections?.source}
             title="Your team"
-            onChooseLane={leagueId ? (lane) => setDirectionLane(leagueId, lane) : undefined}
+            // A league marked Leaving has one lane: the plan is changed on the Management screen, not here.
+            onChooseLane={leagueId && !myDirection.leaving ? (lane) => setDirectionLane(leagueId, lane) : undefined}
           />
         ) : (
           <p className="text-sm text-slate-400">Reading your team’s direction…</p>
@@ -474,6 +477,11 @@ function TradeFinder({
 
           {board && shown.length === 0 && !progress && (
             <Card>
+              {seasonOver(myDirection) && (
+                <p className="mb-2 text-sm text-amber-300">
+                  You marked this league Leaving and this season is all but over for your team, so no offer is built: anything you got back would be the next owner’s. Staying after all? Change the plan on the Management screen.
+                </p>
+              )}
               <p className="text-sm text-slate-200">
                 No offer passes every cut{pinnedGive ? ` that gives ${pinnedGive.full_name}` : ""}{pinnedGet ? ` that asks for ${pinnedGet.full_name}` : ""}{finderTargetOppRosterId != null ? ` with ${ownerName(finderTargetOppRosterId)}` : ""}.
               </p>
@@ -545,6 +553,8 @@ function TradeFinder({
               <p className="mt-1 text-[12px] text-slate-600">
                 A piece under {GENERATOR_MODEL.minPiece.toLocaleString()} in value is never offered or asked for, and a trade whose bigger side is under {GENERATOR_MODEL.minPackage.toLocaleString()} is left out.
                 {myDirection && myDirection.lane !== "push" && myDirection.targetYear > engine.season && ` Your team is built for ${myDirection.targetYear}, so an aging player is never asked for: a quarterback from ${LATE_AGE.QB}, a running back from ${LATE_AGE.RB}, a receiver or tight end from ${LATE_AGE.WR}, and anyone younger who is unlikely to still start that season.`}
+                {GENERATOR_MODEL.laterPick?.rule && " None of your picks is given for a pick from a later draft."}
+                {GENERATOR_MODEL.hurtRookie?.rule && ` A rookie taken in the first ${GENERATOR_MODEL.hurtRookie.maxPick} picks whose line is built on under ${SHORT_SEASON_GAMES} games, or who has no line yet, is never offered from your roster: the model has too little to judge him on. Pick him above to see offers for him anyway.`}
                 {" "}A player {GENERATOR_MODEL.youth.maxAge} or younger whose price hasn’t fallen {Math.round(GENERATOR_MODEL.youth.fall * 100)}% in 30 days, and a first-round NFL pick in his first two seasons, is read as a pick is, by you and by him{myDirection && myDirection.lane !== "push" ? `; a first-round quarterback in his first two seasons leaves your team only for ${Math.round(GENERATOR_MODEL.cornerstonePremium * 100)}% over that` : ""}. Owners hold such a young player {Math.round(GENERATOR_MODEL.youth.premium * 100)}% over his market price and a pick past the first half of the 2nd round under it ({Math.round(GENERATOR_MODEL.latePick.back2 * 100)}% of its price, a 3rd {Math.round(GENERATOR_MODEL.latePick.third * 100)}%, a 4th or later {Math.round(GENERATOR_MODEL.latePick.fourth * 100)}%), so the lowball line and your own line read the edge at those prices; and no young player goes either way for a return whose main piece is such a pick.
                 {GENERATOR_MODEL.qbRoom.rule && engine.slots.filter((slot) => slot === "QB" || slot === "SUPER_FLEX").length >= 2 && ` In a league that starts two quarterbacks, no offer leaves a team, yours or his, holding a ${ordinalWord(GENERATOR_MODEL.qbRoom.full + 1)} capable one (among the league’s ${GENERATOR_MODEL.qbRoom.capableRank} most valuable) unless one goes back, a third unless he is elite or a cheap starter, or fewer than ${GENERATOR_MODEL.qbRoom.starterPerTeam} starters when it had more.`}
               </p>

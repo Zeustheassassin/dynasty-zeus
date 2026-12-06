@@ -129,6 +129,7 @@ import {
   type AcceptFacts, type AcceptModel, type AcceptPiece, type AcceptRead, type AcceptSide,
 } from "../acceptance/acceptanceModel";
 import type { DirectionPick } from "../direction/pickSlots";
+import { seasonOver } from "../direction/teamDirection";
 import { assetTiming } from "../priceTiming/priceTiming";
 import { pickKeyOf, TARGET_START_CHANCE, type EngineAsset, type PlayerAsset, type SideRead, type TradeInput, type TradeRead, type ValueEngine } from "../valueEngine/engine";
 import { AGE_MID } from "../../projections/nextSeason";
@@ -213,6 +214,21 @@ export interface GeneratorModel {
    *  cut). `rule` off: neither (other owners' trades). `share` is a call from his "essentially minimal value", not a
    *  fit. Picks the user gives are read as before. */
   window: { rule: boolean; share: number };
+  /** A pick for a later pick (the user, 2026-12-05: "the trade finder has a little too many pick for pick moves
+   *  especially like 2027 to 2029 picks"): in every league, no offer gives one of the user's picks and brings back a
+   *  pick from a later draft (givesForLaterPick). Until then only a league with a rookie-only taxi squad had the rule
+   *  (BoardInput.taxiRookies); measured that day on the user's 36 boards, 17 of 354 offers still had the shape, all
+   *  in the other leagues. `rule` off: the taxi leagues only. A pick for a player, or for a pick of the same draft or
+   *  an earlier one, is not touched. */
+  laterPick?: { rule: boolean };
+  /** A rookie the model can't judge yet (unseenRookie): taken in the first `maxPick` picks of the NFL draft, in his
+   *  first season, with a line built on a short season (the engine's "short" flag: under 8 games) or no line at all.
+   *  The Finder never offers one from the user's roster. The user, 2026-12-05, on Jeremiyah Love (pick 3, six games):
+   *  "it is basing it on a what looks like really bad rookie season and probably saying hes going to be bad". Measured
+   *  that day: the model has Love at 8.8 points a week next season where backs the market prices like him are at
+   *  14.5, and held out (2022-2025) it ran 14 points a season low on rounds 1-2 after a 4 to 8 game rookie year
+   *  (n 7). A wall on what the Finder builds, not on a trade the user names or is sent. `rule` off: none. */
+  hurtRookie?: { rule: boolean; maxPick: number };
   /** Positional need, both teams' (stage D of the 2026-12-04 answers plan, unneededAt): no offer brings a team a
    *  player at one of `positions` when it already holds as many at least as valuable there (market) as the league
    *  starts at the position, unless one of that position goes back. The user's answers: Kyle Pitts offered to owners
@@ -524,7 +540,17 @@ export function pastWindow(engine: ValueEngine, asset: EngineAsset, direction: S
 export const bestPiece = (assets: readonly EngineAsset[]): EngineAsset | null =>
   assets.reduce<EngineAsset | null>((best, a) => (!best || a.market > best.market ? a : best), null);
 
-/** One of the picks given comes back as a pick from a later draft (BoardInput.taxiRookies). */
+/** A rookie the model can't judge yet (GeneratorModel.hurtRookie): an early pick in his first season whose line is
+ *  built on a short season, or who has none. */
+export const unseenRookie = (asset: EngineAsset, rule: GeneratorModel["hurtRookie"]): asset is PlayerAsset =>
+  !!rule?.rule && asset.kind === "player" && asset.yearsExp === 0 && asset.draftPick != null && asset.draftPick >= 1 && asset.draftPick <= rule.maxPick
+  && asset.flags.some((f) => f.code === "short" || f.code === "noLine");
+
+/** The pick-for-a-later-pick rule is on for this board: every league (GeneratorModel.laterPick), or a rookie-only
+ *  taxi squad's with that rule off. */
+export const laterPickRule = (model: Pick<GeneratorModel, "laterPick">, taxiRookies: boolean | undefined): boolean => !!model.laterPick?.rule || !!taxiRookies;
+
+/** One of the picks given comes back as a pick from a later draft (laterPickRule). */
 export function givesForLaterPick(gives: readonly EngineAsset[], gets: readonly EngineAsset[]): boolean {
   let first = Infinity, last = -Infinity;
   for (const a of gives) if (a.kind === "pick" && a.season < first) first = a.season;
@@ -989,6 +1015,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
   // Picks past the user's window: marked down on the user's side, and never the best piece coming back.
   const myDirection = me?.direction ?? null;
   const windowRule = model.window.rule && windowApplies(engine, myDirection);
+  const laterRule = laterPickRule(model, input.taxiRookies);
   // Letting a cornerstone quarterback go: what it costs a team that isn't pushing, by side (0 with none in it).
   const premiums = new Map<Side, number>();
   const premiumOf = (side: Side): number => {
@@ -1058,7 +1085,11 @@ export function startTradeBoard(input: BoardInput): BoardRun {
 
   const mustGive = input.mustGive ?? [];
   const mustGet = input.mustGet ?? [];
-  const mine = me ? piecesOf(myRosterId).filter((p) => !input.keep?.has(p.key) || mustGive.includes(p.key)) : [];
+  // Leaving the league with the season all but over for the team: nothing is worth trading for, so nothing is built.
+  // A rookie the model can't judge yet isn't offered either, unless the user named him.
+  const mine = me && !seasonOver(me.direction)
+    ? piecesOf(myRosterId).filter((p) => (!input.keep?.has(p.key) && !unseenRookie(p.asset, model.hurtRookie)) || mustGive.includes(p.key))
+    : [];
   const giveSides = sidesOf(mine, 3, model.pairPool.give, model.triplePool, k, acceptModel.k, model.padShare, mustGive)
     .filter((side) => !input.exactGive || side.keys.length === mustGive.length);
   const scored: Scored[] = [];
@@ -1174,7 +1205,8 @@ export function startTradeBoard(input: BoardInput): BoardRun {
     });
     // What a team selling or tanking won't take (null: he isn't one, or the rule is off).
     const hisSelling = !!model.sellerVet?.rule && sellingTeam(him.direction);
-    const duesWall = !!model.duesWall?.rule && !!input.dues?.weak;
+    // No dues paid ahead in a weak league, nor in one the user is leaving (a season they won't play).
+    const duesWall = (!!model.duesWall?.rule && !!input.dues?.weak) || !!myDirection?.leaving;
     const found: Candidate[] = [];
     for (const ask of askSides) {
       const asked = sumOf(ask);
@@ -1192,7 +1224,7 @@ export function startTradeBoard(input: BoardInput): BoardRun {
         const key = input.probe || input.skip ? tradeFingerprint(partnerId, give.keys, ask.keys) : "";
         const out = (why: RejectReason) => { reject(why); if (input.probe && key === input.probe) probe = why; };
         if (win?.main) { out("farPick"); continue; }
-        if (input.taxiRookies && laterPick(give, ask)) { out("laterPick"); continue; }
+        if (laterRule && laterPick(give, ask)) { out("laterPick"); continue; }
         if (qbRoom && (qbRoomBreak(myQbs!, give.qb, ask.qb, model.qbRoom) || qbRoomBreak(hisQbs!, ask.qb, give.qb, model.qbRoom))) { out("qbRoom"); continue; }
         if (model.latePick.rule && (lateForYoung(give.assets, ask.assets, model, teams) || lateForYoung(ask.assets, give.assets, model, teams))) { out("lateForYoung"); continue; }
         if (hisSelling && sellerVetWhy(give.assets, him.direction, model.sellerVet)) { out("sellerVet"); continue; }
@@ -1467,10 +1499,10 @@ export function readOffer(input: OfferInput, trade: TradeInput, ctx: GainContext
   if (windowRule && mainGet && pastWindow(engine, mainGet, myDirection)) trips.push("farPick");
   const tweakAt = input.tweak?.(trade.b.rosterId, read.a.gives.map(pieceKey), read.b.gives.map(pieceKey)) ?? null;
   if (tweakAt != null) trips.push("tweak");
-  if (input.taxiRookies && givesForLaterPick(read.a.gives, read.a.gets)) trips.push("laterPick");
+  if (laterPickRule(model, input.taxiRookies) && givesForLaterPick(read.a.gives, read.a.gets)) trips.push("laterPick");
   if (lateForYoung(read.a.gives, read.a.gets, model, teams) || lateForYoung(read.a.gets, read.a.gives, model, teams)) trips.push("lateForYoung");
   if (sellerVetWhy(read.a.gives, him?.direction ?? null, model.sellerVet)) trips.push("sellerVet");
-  if (model.duesWall?.rule && input.dues?.weak && gain.dues > 0) trips.push("duesWall");
+  if (((model.duesWall?.rule && input.dues?.weak) || myDirection?.leaving) && gain.dues > 0) trips.push("duesWall");
   if (unneededAt(engine, trade.a.rosterId, read.a.gets, read.a.gives, model.posNeed) || unneededAt(engine, trade.b.rosterId, read.a.gives, read.a.gets, model.posNeed)) trips.push("posNeed");
   // The quarterback room, both teams' (needs the league's rosters to rank its QBs).
   const room = input.rosters ? qbRoomOf(engine, input.rosters, model) : null;

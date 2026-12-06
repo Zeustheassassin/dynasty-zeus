@@ -39,6 +39,9 @@ interface ValuesContextValue {
   /** The user's own call on a league's direction (the "I disagree" tap), and its setter (null lane = clear). */
   directionLanes: DirectionLaneChoices;
   setDirectionLane: (leagueId: string, lane: DirectionLane | null) => void;
+  /** The leagues the user marked Leaving on the Management screen: there only the season in play counts
+   *  (lib/helpers/direction/teamDirection.ts applyLeaving). */
+  leavingLeagues: ReadonlySet<string>;
   /** The NFL week (0 outside the regular season) and season Direction is read for, in every league. */
   directionClock: { week: number; season: number };
   /** On-demand "what if" trade preview — re-runs the simulator with a hypothetical roster
@@ -68,6 +71,7 @@ const ValuesContext = createContext<ValuesContextValue>({
   selectedLeagueDirections: null,
   directionLanes: {},
   setDirectionLane: () => {},
+  leavingLeagues: new Set<string>(),
   directionClock: { week: 0, season: new Date().getUTCFullYear() },
   previewTradeSimulation: () => null,
 });
@@ -89,6 +93,7 @@ export function ValuesProvider({
   selectedLeagueDirections,
   directionLanes,
   setDirectionLane,
+  leavingLeagues,
   directionClock,
   previewTradeSimulation,
 }: ValuesContextValue & { children: React.ReactNode }) {
@@ -112,6 +117,7 @@ export function ValuesProvider({
       selectedLeagueDirections,
       directionLanes,
       setDirectionLane,
+      leavingLeagues,
       directionClock,
       previewTradeSimulation,
     }),
@@ -131,6 +137,7 @@ export function ValuesProvider({
       selectedLeagueDirections,
       directionLanes,
       setDirectionLane,
+      leavingLeagues,
       directionClock,
       previewTradeSimulation,
     ],

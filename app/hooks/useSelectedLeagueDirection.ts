@@ -4,7 +4,7 @@ import { getAdjustedDirectionBucket, getBucketColor, getRosterDirectionProfile }
 import { activeDirectionLane } from "../../lib/helpers/dispositions";
 import { appLeagueDirections, newestSim, oddsFromSaved, oddsFromSimulation, type SimOdds } from "../../lib/helpers/direction/appDirections";
 import type { LeagueDirections } from "../../lib/helpers/direction/leagueDirection";
-import { applyLaneOverride, legacyBucket } from "../../lib/helpers/direction/teamDirection";
+import { applyLaneOverride, applyLeaving, legacyBucket } from "../../lib/helpers/direction/teamDirection";
 import { useDirectionOutlook, useSharedOdds } from "../../hooks/useLeagueDirections";
 import type { useLeagueMateIntel } from "../../hooks/useLeagueMateIntel";
 import type { AugmentedPick, RosterDirectionProfile, SleeperLeague, SleeperPlayer, SleeperRoster } from "../../lib/types";
@@ -25,7 +25,7 @@ export function useSelectedLeagueDirection({
   supabaseUser, userId, leagues, selectedLeague, readyLeagueId, rosters, allPicks, players,
   nflState, currentNflWeek, modelSeason,
   pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionRedraftValues, directionWinNowSource,
-  selectedLeagueSimulation, leagueSimCache, committedSimsByLeague, leagueMateTradeIntel, directionLanes,
+  selectedLeagueSimulation, leagueSimCache, committedSimsByLeague, leagueMateTradeIntel, directionLanes, leavingLeagues,
 }: {
   supabaseUser: ReturnType<typeof useAuthState>["supabaseUser"];
   /** The Sleeper user id (the memos follow the id, not the user object). */
@@ -51,6 +51,8 @@ export function useSelectedLeagueDirection({
   committedSimsByLeague: Sims["committedSimsByLeague"];
   leagueMateTradeIntel: ReturnType<typeof useLeagueMateIntel>["leagueMateTradeIntel"];
   directionLanes: ReturnType<typeof usePlayerAnnotations>["directionLanes"];
+  /** The leagues the user marked Leaving on the Management screen: only the season in play counts there. */
+  leavingLeagues: ReadonlySet<string>;
 }) {
   const selectedLeagueDirection = useMemo((): RosterDirectionProfile | null => {
     if (!selectedLeague || !rosters.length || !userId) return null;
@@ -116,10 +118,13 @@ export function useSelectedLeagueDirection({
     const myRosterId = rosters.find((r) => r.owner_id === userId)?.roster_id;
     const choice = activeDirectionLane(directionLanes[leagueId]);
     const mine = myRosterId != null ? built.teams.get(Number(myRosterId)) : undefined;
-    if (choice && mine) built.teams.set(Number(myRosterId), applyLaneOverride(mine, choice.lane, choice.until));
+    if (mine) {
+      const laned = choice ? applyLaneOverride(mine, choice.lane, choice.until) : mine;
+      built.teams.set(Number(myRosterId), leavingLeagues.has(String(leagueId)) ? applyLeaving(laned) : laned);
+    }
     return built;
   }, [selectedLeague, readyLeagueId, rosters, allPicks, players, directionOutlook, sharedOdds, currentNflWeek, directionSeason, leagueSimCache, committedSimsByLeague,
-    selectedLeagueSimulation, leagueMateTradeIntel, leagueAdjustedFcValues, leagueAdjustedRedraftValues, pickFcValues, directionLanes, userId]);
+    selectedLeagueSimulation, leagueMateTradeIntel, leagueAdjustedFcValues, leagueAdjustedRedraftValues, pickFcValues, directionLanes, leavingLeagues, userId]);
 
   // The selected league's odds for every team, read the way Direction reads them (the newest saved run or shared
   // weekly history that covers every team, else the live run): the League page's Outlook and fact tiles.

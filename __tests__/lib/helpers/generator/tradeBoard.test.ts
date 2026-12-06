@@ -4,9 +4,9 @@
 import { describe, it, expect, vi } from "vitest";
 import { acceptChance, acceptFeatures, acceptSide, chanceOf, featuresFromSides, type AcceptPiece } from "@/lib/helpers/acceptance/acceptanceModel";
 import { appLeagueDirections, type AppDirectionInput } from "@/lib/helpers/direction/appDirections";
-import { applyLaneOverride, type TeamDirection } from "@/lib/helpers/direction/teamDirection";
+import { applyLaneOverride, applyLeaving, type TeamDirection } from "@/lib/helpers/direction/teamDirection";
 import {
-  bestPiece, buildTradeBoard, givesForLaterPick, isLateVet, pastWindow, pieceKey, readOffer, rookieOnlyTaxi, startTradeBoard, tradeFingerprint, tradeFit, tradeLook, windowApplies, winsSoon, GENERATOR_MODEL,
+  bestPiece, buildTradeBoard, givesForLaterPick, isLateVet, pastWindow, pieceKey, readOffer, rookieOnlyTaxi, startTradeBoard, tradeFingerprint, tradeFit, tradeLook, unseenRookie, windowApplies, winsSoon, GENERATOR_MODEL,
   type BoardInput, type GeneratorModel,
 } from "@/lib/helpers/generator/tradeBoard";
 import {
@@ -567,11 +567,14 @@ describe("picks coming back to a team trying to win", () => {
   });
 });
 
-// The user's picks fill a rookie-only taxi squad (2026-12-04): none goes for a pick from a later draft.
-describe("a league whose taxi squad takes rookies only", () => {
+// No pick of the user's goes for a pick from a later draft: in every league since 2026-12-05 (GeneratorModel.laterPick),
+// and with that rule off still where the user's picks fill a rookie-only taxi squad (2026-12-04).
+describe("a pick for a pick from a later draft", () => {
   const { engine, L } = build();
   const pick = (season: number, rosterId: number, round = 1) => L.picks.find((p) => p.season === season && p.roster_id === rosterId && p.round === round)!;
   const input = { engine, owner: () => ({ deals: 0, capableQbs: 2 }), model: LOOSE };
+  /** The every-league rule off: the taxi leagues only, as it was. */
+  const TAXI_ONLY: GeneratorModel = { ...LOOSE, laterPick: { rule: false } };
 
   it("reads the league's setting the way Roster Crunch does", () => {
     expect(rookieOnlyTaxi({ settings: { taxi_slots: 4, taxi_allow_vets: 0 } })).toBe(true);
@@ -585,8 +588,13 @@ describe("a league whose taxi squad takes rookies only", () => {
   it("trips an offer that gives a pick for a pick from a later draft, and no other", () => {
     const later = { a: { rosterId: 3, players: [], picks: [pick(2027, 3)] }, b: { rosterId: 4, players: [], picks: [pick(2028, 4)] } };
     expect(readOffer({ ...input, taxiRookies: true }, later)!.trips).toContain("laterPick");
-    expect(readOffer(input, later)!.trips).not.toContain("laterPick");
-    expect(readOffer({ ...input, taxiRookies: false }, later)!.trips).not.toContain("laterPick");
+    // Every league, whatever its taxi squad takes.
+    expect(readOffer(input, later)!.trips).toContain("laterPick");
+    expect(readOffer({ ...input, taxiRookies: false }, later)!.trips).toContain("laterPick");
+    // With the every-league rule off: only where the picks fill the taxi squad.
+    expect(readOffer({ ...input, model: TAXI_ONLY, taxiRookies: true }, later)!.trips).toContain("laterPick");
+    expect(readOffer({ ...input, model: TAXI_ONLY }, later)!.trips).not.toContain("laterPick");
+    expect(readOffer({ ...input, model: TAXI_ONLY, taxiRookies: false }, later)!.trips).not.toContain("laterPick");
     // With players beside the picks it is still a pick for a later one.
     const beside = { a: { rosterId: 3, players: ["WR3i"], picks: [pick(2027, 3, 2)] }, b: { rosterId: 4, players: ["RB4e"], picks: [pick(2028, 4, 2)] } };
     expect(readOffer({ ...input, taxiRookies: true }, beside)!.trips).toContain("laterPick");
@@ -598,16 +606,96 @@ describe("a league whose taxi squad takes rookies only", () => {
   });
 
   it("keeps every such offer off the board, and only those", () => {
-    const wide: GeneratorModel = { ...LOOSE, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 }, limit: 400, pool: 0 };
+    const wide: GeneratorModel = { ...TAXI_ONLY, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 }, limit: 400, pool: 0 };
     const open = buildTradeBoard(boardInput(engine, L, 3, { model: wide }));
     const taxi = buildTradeBoard(boardInput(engine, L, 3, { model: wide, taxiRookies: true }));
     const laterFor = (t: { give: EngineAsset[]; get: EngineAsset[] }) => givesForLaterPick(t.give, t.get);
+    // The shipped rule: the same board in a league with no taxi squad at all.
+    const every = buildTradeBoard(boardInput(engine, L, 3, { model: { ...wide, laterPick: { rule: true } } }));
+    expect(every.trades.some(laterFor)).toBe(false);
+    expect(every.trades.map((t) => t.key)).toEqual(taxi.trades.map((t) => t.key));
     expect(taxi.trades.some(laterFor)).toBe(false);
     expect(taxi.stats.rejected.laterPick ?? 0).toBeGreaterThan(0);
     expect(open.stats.rejected.laterPick ?? 0).toBe(0);
     // Every other offer the open board shows is still there.
     const kept = new Set(taxi.trades.map((t) => t.key));
     for (const t of open.trades.filter((t) => !laterFor(t))) expect(kept.has(t.key)).toBe(true);
+  });
+});
+
+// A league the user marked Leaving (2026-12-05): only the season in play counts, and when it is over nothing is built.
+describe("a league the user is leaving", () => {
+  /** The league with one team's read set to Leaving before the engine is built, as the app does it. */
+  const leaving = (rosterId: number) => {
+    const { L, inp, directions } = build();
+    directions.teams.set(rosterId, applyLeaving(directions.teams.get(rosterId)!));
+    return { L, engine: appValueEngine({ ...inp, directions })! };
+  };
+
+  it("builds nothing once the season is all but over for the team", () => {
+    const { engine, L } = leaving(6);
+    expect(engine.team(6)!.direction!.slim).toBe(true);
+    const board = buildTradeBoard(boardInput(engine, L, 6));
+    expect(board.trades).toHaveLength(0);
+    expect(board.stats.considered).toBe(0);
+    // Staying, the same team has a board.
+    const stay = build();
+    expect(buildTradeBoard(boardInput(stay.engine, stay.L, 6)).trades.length).toBeGreaterThan(0);
+  });
+
+  it("with the season alive it pushes: no pick is the main piece back, and no dues are paid ahead", () => {
+    const { engine, L } = leaving(3);
+    const mine = engine.team(3)!.direction!;
+    expect(mine.lane).toBe("push");
+    expect(mine.slim).toBe(false);
+    const wide: GeneratorModel = { ...LOOSE, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 }, limit: 400, pool: 0 };
+    const dues = { perSeason: 1500 };
+    const board = buildTradeBoard(boardInput(engine, L, 3, { model: wide, dues }));
+    expect(board.trades.length).toBeGreaterThan(0);
+    for (const t of board.trades) {
+      expect(bestPiece(t.get)!.kind).toBe("player");
+      expect(t.gain.dues).toBe(0);
+    }
+    expect(board.stats.rejected.duesWall ?? 0).toBeGreaterThan(0);
+    // Staying, the same dues are a price, not a wall.
+    const stay = build();
+    expect(buildTradeBoard(boardInput(stay.engine, stay.L, 3, { model: wide, dues })).stats.rejected.duesWall ?? 0).toBe(0);
+  });
+});
+
+// A rookie the model can't judge yet (2026-12-05): an early pick whose line is built on a short season, or who has none.
+describe("a rookie the model can't judge yet", () => {
+  const rule = { rule: true, maxPick: 64 };
+  const rookie = (patch: Record<string, unknown>) => ({ kind: "player", yearsExp: 0, draftPick: 3, flags: [{ code: "short", text: "" }], ...patch }) as unknown as EngineAsset;
+
+  it("is an early pick in his first season with a short season behind his line, or no line", () => {
+    expect(unseenRookie(rookie({}), rule)).toBe(true);
+    expect(unseenRookie(rookie({ flags: [{ code: "noLine", text: "" }] }), rule)).toBe(true);
+    expect(unseenRookie(rookie({ draftPick: 33 }), rule)).toBe(true);
+    expect(unseenRookie(rookie({ draftPick: 65 }), rule)).toBe(false);
+    expect(unseenRookie(rookie({ draftPick: null }), rule)).toBe(false);
+    expect(unseenRookie(rookie({ yearsExp: 1 }), rule)).toBe(false);
+    // A full rookie season is a line the model can read.
+    expect(unseenRookie(rookie({ flags: [] }), rule)).toBe(false);
+    expect(unseenRookie(rookie({}), { ...rule, rule: false })).toBe(false);
+    expect(unseenRookie(rookie({}), undefined)).toBe(false);
+    expect(unseenRookie({ kind: "pick" } as unknown as EngineAsset, rule)).toBe(false);
+  });
+
+  it("is never offered from the user's roster, unless the user names him", () => {
+    const { engine, L } = build();
+    const wide: GeneratorModel = { ...LOOSE, hurtRookie: { rule: false, maxPick: 64 }, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 }, limit: 400, pool: 0 };
+    const open = buildTradeBoard(boardInput(engine, L, 3, { model: wide }));
+    const id = open.trades.flatMap((t) => t.give).find((a) => a.kind === "player")!.id as string;
+    // The same league with that player read as a second-round rookie who played six games (a first-round one is a
+    // cornerstone too, which already makes him dear to give).
+    const hurt: ValueEngine = { ...engine, player: (pid: string) => { const a = engine.player(pid); return a && pid === id ? { ...a, yearsExp: 0, draftPick: 40, flags: [{ code: "short", text: "Only 6 games this season behind his line" }] } : a; } };
+    const gives = (board: ReturnType<typeof buildTradeBoard>) => board.trades.filter((t) => t.give.some((a) => a.kind === "player" && a.id === id)).length;
+    expect(gives(buildTradeBoard(boardInput(hurt, L, 3, { model: wide })))).toBeGreaterThan(0);
+    const held = buildTradeBoard(boardInput(hurt, L, 3, { model: { ...wide, hurtRookie: rule } }));
+    expect(held.trades.length).toBeGreaterThan(0);
+    expect(gives(held)).toBe(0);
+    expect(gives(buildTradeBoard(boardInput(hurt, L, 3, { model: { ...wide, hurtRookie: rule }, mustGive: [id] })))).toBeGreaterThan(0);
   });
 });
 

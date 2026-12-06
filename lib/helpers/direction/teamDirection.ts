@@ -19,7 +19,9 @@
 //                   18% behind a 64% favorite isn't 18% next to 22% and 24%)
 //   labels          Dynasty / Contender / Last Run (a shot this season, by how
 //                   long it lasts: three seasons on a core that isn't old,
-//                   two, or only this one), Rising (no shot now, one next season),
+//                   two, or only this one), Rising (no shot now, one next season;
+//                   or, since 2026-12-05, in next season's top half on a core
+//                   that isn't old: MIX_TIE),
 //                   Fringe (in the playoff mix, no shot now or next season),
 //                   Rebuilding / Stuck (out of the mix, with or without assets)
 //   lane            push, retool (chasing: stay in it, get younger, no
@@ -75,6 +77,18 @@ export const LIKELY_BUYER_ODDS = 60;
 export const LIKELY_SELLER_ODDS = 15;
 /** A team is read as tanking from this many behavior tells (./tankRead.ts). */
 export const TANK_TELLS = 2;
+/**
+ * Close to competing (the user, 2026-12-05: "I usually want to try to be competing after one or max two years of
+ * rebuilding that doesn't mean full competing it just means close at least get up to that fringe or rising level.
+ * I'm like fifth or six in the league with a young roster"). A team with no shot this season that projects in the
+ * top half of the league next season by lineup strength, or within MIX_TIE of the last team in it, on a core that
+ * isn't old, is Rising (built for next season), not a seller. Measured that day on the user's 36 leagues: 8 teams read
+ * "sell for 2028" stood 3rd to 7th next season, six of them first or second in market value (Easy Company: 7th at
+ * 118.0 points a week with the 4th at 120.2, 2nd in market value, 9% of its points from fading players).
+ */
+export const MIX_TIE = 0.01;
+/** The user is leaving the league when the season in play ends: only that season counts (applyLeaving). */
+export const LEAVING_WEIGHTS: readonly [number, number, number] = [100, 0, 0];
 
 /** How much each of the three seasons counts (D5, percent). */
 export const YEAR_WEIGHTS: Readonly<Record<DirectionLabel, readonly [number, number, number]>> = {
@@ -161,10 +175,17 @@ export interface TeamDirection {
   lane: DirectionLane;
   /** This season's points are worth nothing to this team, or less (a worse record is a better draft slot). */
   tank: boolean;
-  /** The season the team is built for. `targetOpen`: it doesn't project to contend in any of the three, so the last
-   *  one stands in ("2028 or later"). */
+  /** The season the team is built for. A rebuild's is never later than the last of the three seasons (the user,
+   *  2026-12-05: one or at most two years of rebuilding; "assuming that some leagues cannot compete until 2029 is a
+   *  little far off"), so `targetOpen` ("2028 or later") is no longer set by the read: it stays for saved snapshots
+   *  and for callers that pin a direction by hand. */
   targetYear: number;
   targetOpen: boolean;
+  /** Rising on the playoff mix, not on a title shot: no real shot next season yet, but in the top half of the league
+   *  by lineup strength (MIX_TIE) on a core that isn't old. */
+  close?: boolean;
+  /** The user is leaving the league when the season in play ends (applyLeaving): nothing after it counts. */
+  leaving?: boolean;
   /** How much each of the three seasons counts, percent. */
   weights: readonly [number, number, number];
   years: [DirectionYear, DirectionYear, DirectionYear];
@@ -232,7 +253,8 @@ function laneOf(label: DirectionLabel, chasing: boolean): DirectionLane {
   return chasing ? "retool" : "push";
 }
 
-function headlineOf(label: DirectionLabel, chasing: boolean, oldCore: boolean): string {
+function headlineOf(label: DirectionLabel, chasing: boolean, oldCore: boolean, close = false): string {
+  if (label === "Rising" && close) return "No real title shot this season, but in the top half of the league next season on a core that isn't old: a piece or two from contending.";
   if (chasing) return "Good enough to be in it, but the favorite is far ahead. Stay competitive and get younger; don't pay up for this season.";
   switch (label) {
     case "Dynasty": return "A real title shot now and for the next two seasons.";
@@ -291,6 +313,9 @@ export function classifyLeague(input: DirectionLeagueInput): Map<number, TeamDir
     return { strength, rank: rankOf(strength), title, favorite: Math.max(...title), source: (k === 0 && hasSim ? "sim" : "projected") as "sim" | "projected" };
   });
   const marketRank = rankOf(teams.map((t) => t.marketValue));
+  // Next season's playoff mix: the top half by lineup strength, and anyone within MIX_TIE of its last team.
+  const half = Math.ceil(n / 2);
+  const mixLine = (1 - MIX_TIE) * ([...perYear[1].strength].sort((a, b) => b - a)[half - 1] ?? 0);
   const favoriteIndex = perYear[0].title.indexOf(perYear[0].favorite);
   const favorite = teams[favoriteIndex];
   const favoriteLasts = contendStatus(perYear[1].title[favoriteIndex], perYear[1].favorite, n) !== "none" && favorite.oldShare < OLD_CORE_SHARE;
@@ -313,13 +338,15 @@ export function classifyLeague(input: DirectionLeagueInput): Map<number, TeamDir
     // Stuck = the bottom third in market value AND the bottom half two seasons out.
     const goodAssets = y3.rank <= Math.ceil(n / 2) || marketRank[i] <= Math.ceil((2 * n) / 3);
 
+    // Close: no title shot next season yet, but in its playoff mix on a core that isn't old.
+    const close = now === "none" && y2.status === "none" && !oldCore && y2.strength > 0 && (y2.rank <= half || y2.strength >= mixLine);
     let label: DirectionLabel;
     if (now !== "none") {
       // By how long the window lasts: three seasons on a core that isn't old, two, or this one.
       const lasts = y2.status !== "none";
       if (lasts && y3.status !== "none" && !oldCore) label = "Dynasty";
       else label = lasts ? "Contender" : "Last Run";
-    } else if (y2.status !== "none") label = "Rising";
+    } else if (y2.status !== "none" || close) label = "Rising";
     else if (inMix) label = "Fringe";
     else label = goodAssets ? "Rebuilding" : "Stuck";
 
@@ -333,14 +360,13 @@ export function classifyLeague(input: DirectionLeagueInput): Map<number, TeamDir
         : y1.rank <= Math.ceil(n / 3) ? "buyer" : y1.rank > Math.ceil((2 * n) / 3) ? "seller" : "either";
     const weights = tanking ? LANE_WEIGHTS.sell : chasing ? CHASING_WEIGHTS : YEAR_WEIGHTS[label];
 
-    // The season it is built for.
-    let targetYear = y1.season, targetOpen = false;
+    // The season it is built for. A rebuild's is the last of the three at the latest, shot in sight or not (the
+    // user's "one or max two years of rebuilding"): a pick that drafts after it is past the window.
+    let targetYear = y1.season;
+    const targetOpen = false;
     if (lane === "build") targetYear = y2.season;
-    else if (lane === "sell") {
-      if (y2.status !== "none") targetYear = y2.season;
-      else { targetYear = y3.season; targetOpen = y3.status === "none"; }
-    }
-    const targetText = targetOpen ? `${targetYear} or later` : String(targetYear);
+    else if (lane === "sell") targetYear = y2.status !== "none" ? y2.season : y3.season;
+    const targetText = String(targetYear);
 
     // Why (D9).
     const why: string[] = [];
@@ -355,6 +381,7 @@ export function classifyLeague(input: DirectionLeagueInput): Map<number, TeamDir
       why.push(`No saved simulation for this league, so this season is read from lineup strength: ${ordinal(y1.rank)} of ${n} (a ${pctText(y1.title)} title share).`);
     }
     why.push(`Next season: ${ordinal(y2.rank)} of ${n} in projected lineup strength (${pctText(y2.title)} title share; the best is ${pctText(y2.favoriteTitle)}).`);
+    if (close && label === "Rising") why.push(`That is the top half of the league without a real title shot yet (the bar is ${pctText(titleBar(n))}), on a core that isn't old: read as one season from competing, not as a seller.`);
     why.push(`${y3.season}: ${ordinal(y3.rank)} of ${n}${y3.fromPicks >= 1 ? `, with ${y3.fromPicks.toFixed(1)} points a week expected from picks` : ""}.`);
     if (oldCore || t.oldShare >= 0.25) {
       why.push(`${Math.round(t.oldShare * 100)}% of this season's lineup points come from players the model has fading within two seasons${t.fading.length ? ` (${nameList(t.fading)})` : ""}.`);
@@ -374,11 +401,11 @@ export function classifyLeague(input: DirectionLeagueInput): Map<number, TeamDir
     if (tank && input.week >= 1) why.push("The draft order is reverse Max PF, so points this season cost draft position.");
 
     out.set(t.rosterId, {
-      rosterId: t.rosterId, n, label, chasing, lane, tank, targetYear, targetOpen, weights, years,
+      rosterId: t.rosterId, n, label, chasing, lane, tank, targetYear, targetOpen, ...(close && label === "Rising" ? { close: true } : {}), weights, years,
       playoffOdds, inMix, slim, oldShare: t.oldShare, oldCore, marketRank: marketRank[i], likely, tanking, tells,
       headline: tanking && laneOf(label, chasing) !== "sell"
         ? "The roster says one thing and the owner's moves say another: treated as a seller."
-        : headlineOf(label, chasing, oldCore),
+        : headlineOf(label, chasing, oldCore, close),
       actions: actionsOf(label, lane, targetText, tank),
       why,
     });
@@ -391,13 +418,11 @@ export function applyLaneOverride(d: TeamDirection, lane: DirectionLane, until: 
   if (lane === d.lane && !d.override) return d;
   const [y1, y2, y3] = d.years;
   const tank = lane === "sell" || (lane === "build" && d.slim);
-  let targetYear = y1.season, targetOpen = false;
+  let targetYear = y1.season;
+  const targetOpen = false;
   if (lane === "build") targetYear = y2.season;
-  else if (lane === "sell") {
-    if (y2.status !== "none") targetYear = y2.season;
-    else { targetYear = y3.season; targetOpen = y3.status === "none"; }
-  }
-  const targetText = targetOpen ? `${targetYear} or later` : String(targetYear);
+  else if (lane === "sell") targetYear = y2.status !== "none" ? y2.season : y3.season;
+  const targetText = String(targetYear);
   const label: DirectionLabel = d.label;
   return {
     ...d, lane, tank, targetYear, targetOpen,
@@ -406,6 +431,43 @@ export function applyLaneOverride(d: TeamDirection, lane: DirectionLane, until: 
     override: { autoLane: d.override?.autoLane ?? d.lane, until },
   };
 }
+
+/** The Management screen's plan for a league that means the user is gone when the season ends. */
+export const isLeaving = (commitment: string | null | undefined): boolean => commitment === "leaving";
+
+/**
+ * A league the user is leaving when the season in play ends (the Management screen's "Leaving at season's end"; the
+ * user, 2026-12-05: "I also need a trade finder to be able to realize when I'm gonna be leaving the league so it does
+ * not have trades tailored to picks and future ... I wanna compete right that year because I'm gonna be gone so there
+ * is no future"). Only the season in play counts: the lane is Push whatever the roster reads as, nothing later is
+ * weighed, a worse record buys nothing (the draft slot is the next owner's), and no pick is taken back as a main
+ * piece (tradeBoard.ts winsSoon). It wins over a lane set by hand: that call was about a future this team no longer
+ * has. When the season is already over for the team (`slim`), no trade helps and the Finder builds none
+ * (tradeBoard.ts `seasonOver`). On the day it was written the user had 11 leagues marked Leaving; their boards sold
+ * for 2028 in nine and built for 2027 in two.
+ */
+export function applyLeaving(d: TeamDirection): TeamDirection {
+  if (d.leaving) return d;
+  const [y1] = d.years;
+  const why = [
+    `You marked this league Leaving: after ${y1.season} this team is someone else's, so only ${y1.season} counts. Change the plan on the Management screen if you are staying.`,
+    ...d.why.filter((line) => !line.startsWith("The draft order is reverse Max PF")),
+  ];
+  return {
+    ...d, leaving: true, lane: "push", tank: false, targetYear: y1.season, targetOpen: false, close: undefined,
+    weights: LEAVING_WEIGHTS,
+    headline: d.slim
+      ? `You are leaving this league and ${y1.season} is all but over for this team: no trade helps you here.`
+      : `You are leaving this league after ${y1.season}: this is the only season that counts.`,
+    actions: d.slim
+      ? ["Nothing to trade for: the picks and young players would be the next owner's"]
+      : ["Turn picks and young players into points this season", "Take no pick back as a main piece: you won't be here to use it", "Don't pay league dues ahead for a pick you give"],
+    why,
+  };
+}
+
+/** Leaving, and the season in play is all but over for the team: there is nothing left to trade for. */
+export const seasonOver = (d: Pick<TeamDirection, "leaving" | "slim"> | null | undefined): boolean => !!d?.leaving && !!d.slim;
 
 // ── Display ──────────────────────────────────────────────────
 
@@ -431,7 +493,8 @@ export const directionColor = (label: DirectionLabel): string => LABEL_COLOR[lab
 export const directionText = (d: Pick<TeamDirection, "label" | "chasing">): string => (d.chasing ? `${d.label} · chasing` : d.label);
 
 /** One short line for a table cell: the lane and the season it aims at. */
-export function directionShort(d: Pick<TeamDirection, "lane" | "targetYear" | "targetOpen" | "tank" | "override">): string {
+export function directionShort(d: Pick<TeamDirection, "lane" | "targetYear" | "targetOpen" | "tank" | "override" | "leaving">): string {
+  if (d.leaving) return `${LANE_LABEL[d.lane]} (leaving after ${d.targetYear})`;
   const target = d.lane === "push" || d.lane === "retool" ? "" : ` for ${d.targetYear}${d.targetOpen ? "+" : ""}`;
   return `${LANE_LABEL[d.lane]}${target}${d.override ? " (your call)" : ""}`;
 }

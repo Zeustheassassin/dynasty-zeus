@@ -32,7 +32,7 @@ export const REASON_POINTS_AT: Readonly<Record<string, { check: string; look: st
   "me.pushPicks": { check: "A pushing team's read of picks", look: "Contender weights 50 / 30 / 20 and the market's half (RESALE_SHARE); there is no rule against picks as the return for a team that is pushing" },
   "me.pushWeak": { check: "Positional depth after the trade", look: "at QB only: the quarterback room (tradeBoard.ts qbRoomBreak, generator.json qbRoom: 3 capable = add none, 2 = only elite or cheap, never under 2 starters); no other position is read" },
   "me.noRoom": { check: "Roster room", look: "dropCost and the Roster Crunch (rosterCuts.ts); openSpots" },
-  "me.farPicks": { check: "Picks past the window", look: "generator.json window (share 0.25) and pastWindow: off for a team whose window is open now or not in sight" },
+  "me.farPicks": { check: "Picks past the window", look: "generator.json window (share 0.25) and pastWindow: off for a Retool team; since 2026-12-05 a rebuild's window is never open, and no pick goes for a later pick (laterPick)" },
   "me.sfOneQb": { check: "The user's quarterback count in Superflex", look: "the quarterback room (tradeBoard.ts qbRoomBreak, generator.json qbRoom: 3 capable = add none, 2 = only elite or cheap, never under 2 starters)" },
   "me.tooManyQbs": { check: "The user's quarterback count in Superflex", look: "the quarterback room (tradeBoard.ts qbRoomBreak, generator.json qbRoom: 3 capable = add none, 2 = only elite or cheap, never under 2 starters)" },
   "me.oldWontStart": { check: "The aging-veteran rule", look: "lateVetRule, LATE_AGE and TARGET_START_CHANCE (40%); the named players' ages below" },

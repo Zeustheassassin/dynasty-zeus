@@ -5,6 +5,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, renderHook, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { appLeagueDirections, type AppDirectionInput } from "@/lib/helpers/direction/appDirections";
 import { appValueEngine } from "@/lib/helpers/valueEngine/appEngine";
+import { applyLaneOverride } from "@/lib/helpers/direction/teamDirection";
 import { buildTradeBoard, GENERATOR_MODEL, type BoardInput, type GeneratorModel } from "@/lib/helpers/generator/tradeBoard";
 import { encodeDeclineReasons, parseDeclineReasons } from "@/lib/helpers/generator/offerMemory";
 import { STANCE_NO_END } from "@/lib/helpers/generator/stances";
@@ -50,7 +51,12 @@ function league() {
   };
   const engine = appValueEngine({ ...inp, directions: appLeagueDirections(inp)! })!;
   const input: BoardInput = { engine, myRosterId: 3, rosters, picks, owner: () => ({ deals: 0, capableQbs: 2 }), model: LOOSE };
-  return { engine, input };
+  // The same league with the user's team set to Sell by hand: since 2026-12-05 the read calls it Rising (top half next
+  // season), and a team built for next season takes no pick back.
+  const sellDirections = appLeagueDirections(inp)!;
+  sellDirections.teams.set(3, applyLaneOverride(sellDirections.teams.get(3)!, "sell", null));
+  const seller: BoardInput = { ...input, engine: appValueEngine({ ...inp, directions: sellDirections })! };
+  return { engine, input, seller };
 }
 
 describe("BoardCard", () => {
@@ -170,7 +176,7 @@ describe("BoardCard", () => {
 vi.mock("@/lib/helpers/priceTiming/models/priceTiming.json", async () => ({ default: (await import("../../fixtures/price-timing-fit.json")).default }));
 
 describe("price timing on the screens (stages 27 and 27b)", () => {
-  const { engine, input } = league();
+  const { engine, input, seller } = league();
   // Late August 2026: in the seasons behind the fit above, future picks went on to rise.
   const AUGUST = Date.UTC(2026, 7, 20), DECEMBER = Date.UTC(2026, 11, 20);
   const pick = engine.pick(input.picks.find((p) => p.season === 2027 && p.round === 1)!);
@@ -225,12 +231,12 @@ describe("price timing on the screens (stages 27 and 27b)", () => {
   });
 
   it("the card carries the timing part of what the trade is worth when a date is given", () => {
-    const dated = buildTradeBoard({ ...input, at: AUGUST, model: { ...LOOSE, limit: 999, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 } } });
+    const dated = buildTradeBoard({ ...seller, at: AUGUST, model: { ...LOOSE, limit: 999, caps: { partner: 999, asked: 999, given: 999, sameAsk: 999 } } });
     const trade = [...dated.trades, ...dated.pool].find((t) => t.get.some((a) => a.kind === "pick") && Math.abs(t.gain.timing) >= 1);
     expect(trade).toBeDefined();
     render(
       <BoardCard
-        trade={trade!} engine={engine} oppName="Sam" myRosterId={3} at={AUGUST} teams={6}
+        trade={trade!} engine={seller.engine} oppName="Sam" myRosterId={3} at={AUGUST} teams={6}
         pickLabel={(a) => `${a.season} Rd ${a.round}`} stances={{}} sent={false}
         onSetStance={vi.fn()} onOpenPlayer={vi.fn()} onOpenRoster={vi.fn()} onOpenInCalculator={vi.fn()}
         onSent={vi.fn(async () => {})} onDiscard={vi.fn()} previewTradeSimulation={vi.fn(() => null)}
