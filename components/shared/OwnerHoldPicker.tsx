@@ -8,6 +8,7 @@
 // his roster.
 // ============================================================
 import { holdDaysLeft, OWNER_HOLD_HINT, OWNER_HOLD_LABEL, OWNER_HOLDS, type OwnerHold, type OwnerHoldEntry } from "../../lib/helpers/generator/holds";
+import { PickerPill } from "./PickerPill";
 
 interface OwnerHoldPickerProps {
   /** His hold on the player while it holds. */
@@ -24,22 +25,24 @@ export function OwnerHoldPicker({ entry, onChange, playerName, ownerName, now }:
   const current = entry?.hold ?? null;
   const days = entry ? holdDaysLeft(entry.until, now) : null;
   const who = ownerName ?? "The owner";
+  const left = days != null ? ` · ${days}d` : "";
   return (
-    <select
+    <PickerPill
       value={current ?? ""}
-      onChange={(e) => onChange(e.target.value ? (e.target.value as OwnerHold) : null)}
-      aria-label={playerName ? `${who}'s hold on ${playerName}` : `${who}'s hold on this player`}
+      onChange={(v) => onChange(v ? (v as OwnerHold) : null)}
+      text={current ? `${OWNER_HOLD_LABEL[current]}${left}` : "His hold"}
+      tone={current ? "set" : "empty"}
+      label={playerName ? `${who}'s hold on ${playerName}` : `${who}'s hold on this player`}
       title={current
         ? `${OWNER_HOLD_HINT[current]}${days != null ? ` ${days} days left.` : ""}`
         : `Mark how ${who} sees this player: the Finder stops asking him for him in this league while it holds`}
-      className={`shrink-0 max-w-full bg-slate-900 border rounded px-1 py-0.5 text-[12px] font-semibold focus:outline-none focus:border-blue-500 ${current ? "text-violet-300 border-violet-800" : "border-slate-700 text-slate-500"}`}
     >
-      <option value="" className="text-slate-400">{current ? "No hold" : "His hold…"}</option>
+      <option value="">{current ? "No hold" : "His hold…"}</option>
       {OWNER_HOLDS.map((h) => (
-        <option key={h} value={h} title={OWNER_HOLD_HINT[h]} className="text-slate-200">
-          {OWNER_HOLD_LABEL[h]}{h === current && days != null ? ` · ${days}d` : ""}
+        <option key={h} value={h} title={OWNER_HOLD_HINT[h]}>
+          {OWNER_HOLD_LABEL[h]}{h === current ? left : ""}
         </option>
       ))}
-    </select>
+    </PickerPill>
   );
 }

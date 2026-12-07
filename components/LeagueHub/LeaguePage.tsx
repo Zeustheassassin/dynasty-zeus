@@ -448,11 +448,12 @@ export default function LeaguePage(props: LeaguePageProps) {
         open={open.has("rosters")}
         onToggle={() => toggle("rosters")}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-5">
-          <span className="text-[13px] text-ink-3">{myRoster?.settings?.team_name ? `${myRoster.settings.team_name}: your` : "Your"} roster and picks. Every other owner&apos;s opens from their row in Owners.</span>
-          {myRoster && <ShareLinkButton path={`/roster/${leagueId}/${myRoster.roster_id}`} title={`${league.name} roster`} label="Share roster" />}
-        </div>
-        <div className="px-3 py-4 sm:px-5">
+        {/* The roster's cards sit on the ground colour, as an open row's panel does (page/Bars.tsx). */}
+        <div className="bg-ground px-3 py-4 sm:px-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 px-1 sm:px-0">
+            <span className="text-[13px] text-ink-3">{myRoster?.settings?.team_name ? `${myRoster.settings.team_name}: your` : "Your"} roster and picks. Every other owner&apos;s opens from their row in Owners.</span>
+            {myRoster && <ShareLinkButton path={`/roster/${leagueId}/${myRoster.roster_id}`} title={`${league.name} roster`} label="Share roster" />}
+          </div>
           <RostersTab
             leagues={leagues}
             user={user}

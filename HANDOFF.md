@@ -245,12 +245,25 @@ Leagues → All leagues → **Roster Crunch** (and, for one league, the League p
 
 - **Files:** [page.tsx](app/roster/[leagueId]/[rosterId]/page.tsx) (server: id validation + link-preview title), [PublicRosterView.tsx](components/PublicRosterView.tsx) (client: loads + renders), [publicRoster.ts](lib/helpers/publicRoster.ts) (pure view model, tested in `__tests__/lib/helpers/publicRoster.test.ts`), [ShareLinkButton.tsx](components/shared/ShareLinkButton.tsx).
 - **Loading:** client-side through the same public proxies the app uses — `sleeperApi` (league, rosters, users, traded picks, drafts), `/api/players`, `getFcValuesRaw(numQbs)` — so it adds no new Sleeper or FantasyCalc path and draws on the same budgets and caches. None of those routes need a login. The roster can trail Sleeper by the rosters proxy window (5 min), same as the app.
-- **Values** are the Rosters tab's: FantasyCalc dynasty for the league's QB format × `computeScoringMultipliers`, via the shared `applyScoringMultipliers` (scoring.ts — useAppState and the sim cron use it too). Ranks come from `getLeaguePositionalBaseline`, the same baseline as the Roster Direction card.
+- **Values** are FantasyCalc dynasty for the league's QB format × `computeScoringMultipliers`, via the shared `applyScoringMultipliers` (scoring.ts; the sim cron uses it too). **They were the Rosters part's until 2026-12-05**, when the app began adjusting a league's values player by player from the model's next-season lines ([scoringValue.ts](lib/helpers/scoringValue.ts)); those lines are read behind sign-in, so this page still uses the flat multipliers and its numbers differ a little from the app's (§23). Ranks come from `getLeaguePositionalBaseline`, the same baseline as the Roster Direction card.
 - **Picks:** `buildLeaguePickPool(…, "perLeague")` + `sortOwnerPicks`. Acquired picks read "via {original owner}", the team's own read "Own". A current-season pick shows its slot ("1.04") only when the original owner is in the draft's `draft_order`; otherwise "1st", because perLeague mode fills a roster-id slot before the order is set and a friend would read it as real.
 - **Link preview:** `generateMetadata` makes the title "{team} · {league}" from three Data-cached Sleeper calls (`fetchSleeperJson`, which takes a budget slot only on a miss). Any failure falls back to a generic title. The page is `noindex`.
 - **Bad links:** an unknown league or roster shows "Roster not found". A malformed id calls `notFound()`, which serves the 404 page with HTTP 200 (the root `loading.tsx` makes every page stream, and Next can't change the status once streaming starts — see the notFound docs).
 - **Share button:** on a touch device it opens the phone's share sheet; on a desktop it copies the link ("Link copied"), with a prompt fallback if the clipboard is blocked. In the User Scout view it shares the scouted user's roster, which is public on Sleeper anyway.
 - **Look (follow-up F6, 2026-12-04):** the site's look, from [PublicPage.tsx](components/shared/PublicPage.tsx) (shared with the shared Big Board): the site's name above a Barlow title, the owner · league line and "Lineup: …" under it, then one card per room with the room's rank in Barlow ("#3 of 12"), value and age, and a hairline row per player (name, Starter / Bench / Taxi / IR, value in grey: values are neither good nor bad, so no green). The picks card groups by year under a small uppercase band. `ShareLinkButton` is the site's outline button (`buttonClass("secondary")`, `size="sm"` in a Tools panel), so the in-app Share roster buttons changed with it.
+- **The cards are the app's (2026-12-06):** `RoomCard`, `RosterRow`, `PicksCard` moved out of this page into [RosterCards.tsx](components/roster/RosterCards.tsx), which the League page's rosters and User Scout are built from as well ("Rosters in one look", below). This page passes a name, a role and a value per player and nothing else.
+
+### Rosters in one look (2026-12-06)
+
+Every roster in the app is drawn from [RosterCards.tsx](components/roster/RosterCards.tsx): the user's own ([RostersTab.tsx](components/LeagueHub/RostersTab.tsx), the League page's Rosters part, `embedded`), another owner's ([OppRostersTab.tsx](components/LeagueHub/OppRostersTab.tsx), inside their row in Owners), both again in User Scout (not embedded, read-only), and the shared page above.
+
+- **The grid** (`ROSTER_GRID`): QB, RB, WR, TE and Picks, five across from 1280px, three from 1024px, two from 640px, one on a phone.
+- **A room** (`RoomCard`): the position, its rank among the league's teams in Barlow ("#3 of 12"; a dash with no rank), total value and average age (`RoomFacts`).
+- **In the app a room is banded by role** (`RoleGroups`: Starters, Bench, IR, Taxi, each with its count; `rosterRole` reads the spot from the Sleeper roster's `starters` / `reserve` / `taxi`), by value inside a band. The shared page lists a room by value with the role under each name.
+- **A player** (`RosterRow`): name and value, then one line for his contract chips, `DangerChip` (on the league's Roster Crunch list) and the pills, which sit at the right and take their own line when the card is too narrow. With nothing to say the line isn't there (`empty:hidden`).
+- **The pills** ([PickerPill.tsx](components/shared/PickerPill.tsx)): the stance ([StancePicker.tsx](components/shared/StancePicker.tsx)) and, on another owner's player, his hold ([OwnerHoldPicker.tsx](components/shared/OwnerHoldPicker.tsx)). The pill is as wide as what it says; the real `<select>` lies over it at opacity 0, so a test or a screen reader finds it by its label as before. Want is green, Avoid and Lower than market red, a hold neutral. The same two components are on a Finder card, the Player card and My Players.
+- **Picks** (`PicksCard`): a band per season; the team's own read "Own", the rest "via {whose it was}"; this season's by slot once there is one, else by round.
+- **Values differ by view, on purpose or by history:** the user's roster shows this league's adjusted values (`leagueAdjustedFcValues`), another owner's the market's (`players[id].value`, with a rank worked out on those), the shared page the flat-multiplier values. None of this was changed on 12/06.
 
 ### Shared Big Board (2026-11-25)
 
@@ -3141,7 +3154,7 @@ The flat config in [eslint.config.mjs](eslint.config.mjs) is minimal: it just sp
 
 Beyond ESLint, TypeScript is strict at the `tsc` step. `tsconfig.json` enables `strict`, plus `noUnusedLocals` and `noUnusedParameters` — so an unused import, variable, or function parameter is a **build/type-check failure**, not a warning. This is the single most common reason a local edit that "looks fine" red-X's in CI.
 
-## 20. Test suite scope (5,014 tests, 411 files)
+## 20. Test suite scope (5,117 tests, 418 files)
 
 Run via PowerShell, from `C:\Users\…` with a capital drive letter: started from a lowercase `c:/…` working directory (the VS Code extension's Bash shell), vitest loads itself twice and every file fails before any test runs with "Cannot read properties of undefined (reading 'config')" (seen 2026-11-17). The suite is [Vitest](vitest.config.mts) in a `jsdom` environment, globbing `**/__tests__/**/*.{ts,tsx}` and `**/*.{test,spec}.{ts,tsx}`. It deliberately covers **pure logic and server routes, not UI rendering**. There are no e2e tests. A handful of narrow component-render tests (via `@testing-library/react`) live under [__tests__/components/](__tests__/components/), each pinning one piece of UI behavior (e.g. the Injury Report panels, the Analysis min filters, the Big Board's Above Exp columns).
 
@@ -3260,6 +3273,11 @@ The remaining files cover the automatic draft snapshots and the on-the-clock pus
 - **No leaguemate-trade alerts feed.** A prior cron wrote one `alerts` row per league-wide trade; it was pure noise (the same trades already appear under the Trades tab) and was removed. See [memory: project_leaguemate_alerts_server_side_april28.md](C:/Users/bstefely.NPCSEALANTS/.claude/projects/c--Users-bstefely-NPCSEALANTS-dynastyzeus-app/memory/project_leaguemate_alerts_server_side_april28.md) for the history.
 
 ## 23. Known open items & time bombs for the next owner
+
+### The shared roster page's values trail the app's (found 2026-12-06)
+
+- Since 2026-12-05 the app adjusts a league's values player by player from the model's next-season lines ([scoringValue.ts](lib/helpers/scoringValue.ts)); the public `/roster/…` page still uses the flat per-position multipliers ([publicRoster.ts](lib/helpers/publicRoster.ts)), because those lines are read behind sign-in. On #4 SF dynasty: C.J. Stroud 5,052 in the app and 4,968 on the link, the TE room 10th and 11th. The 11/08 rule was that the two match. **The user's call:** make the next-season lines readable without a login (then `buildPublicRoster` calls `leagueValues`), or leave the page on the flat multipliers.
+- Another owner's roster on the League page shows the market's values, not this league's adjusted ones, so a player reads one number there and another on the user's roster in the same league. Older than the revamp; not touched.
 
 ### Finder and Direction: leaving, close to competing, the window's end (2026-12-05, evening)
 

@@ -9,15 +9,17 @@
 import {
   STANCE_HINT, STANCE_LABEL, stanceDaysLeft, stanceHintFor, type Stance, type StanceEntry,
 } from "../../lib/helpers/generator/stances";
+import { PickerPill, PILL_TONE } from "./PickerPill";
 
-const STANCE_TONE: Readonly<Record<Stance, string>> = {
-  want: "text-emerald-300 border-emerald-800",
-  avoid: "text-red-300 border-red-800",
-  hold30: "text-sky-300 border-sky-700",
-  holdseason: "text-sky-300 border-sky-700",
-  holddraft: "text-sky-300 border-sky-700",
-  holdnext: "text-sky-300 border-sky-700",
-  low: "text-rose-300 border-rose-800",
+// Want is good for you and Avoid / Lower than market bad (the site's three colours); a hold is neither.
+const STANCE_TONE: Readonly<Record<Stance, keyof typeof PILL_TONE>> = {
+  want: "good",
+  avoid: "bad",
+  low: "bad",
+  hold30: "set",
+  holdseason: "set",
+  holddraft: "set",
+  holdnext: "set",
 };
 
 interface StancePickerProps {
@@ -35,20 +37,22 @@ export function StancePicker({ entry, options, onChange, playerName }: StancePic
   // A stance set where another list applied (a hold, on a player since traded away) still shows, so it can be changed.
   const shown = current && !options.includes(current) ? [current, ...options] : options;
   const days = entry ? stanceDaysLeft(entry) : null;
+  const left = days != null ? ` · ${days}d` : "";
   return (
-    <select
+    <PickerPill
       value={current ?? ""}
-      onChange={(e) => onChange(e.target.value ? (e.target.value as Stance) : null)}
-      aria-label={playerName ? `Your stance on ${playerName}` : "Your stance on this player"}
+      onChange={(v) => onChange(v ? (v as Stance) : null)}
+      text={current ? `${STANCE_LABEL[current]}${left}` : "Stance"}
+      tone={current ? STANCE_TONE[current] : "empty"}
+      label={playerName ? `Your stance on ${playerName}` : "Your stance on this player"}
       title={entry ? stanceHintFor(entry) : "Your stance on this player, in every league"}
-      className={`shrink-0 max-w-full bg-slate-900 border rounded px-1 py-0.5 text-[12px] font-semibold focus:outline-none focus:border-blue-500 ${current ? STANCE_TONE[current] : "border-slate-700 text-slate-500"}`}
     >
-      <option value="" className="text-slate-400">{current ? "No stance" : "Stance…"}</option>
+      <option value="">{current ? "No stance" : "Stance…"}</option>
       {shown.map((s) => (
-        <option key={s} value={s} title={STANCE_HINT[s]} className="text-slate-200">
-          {STANCE_LABEL[s]}{s === current && days != null ? ` · ${days}d` : ""}
+        <option key={s} value={s} title={STANCE_HINT[s]}>
+          {STANCE_LABEL[s]}{s === current ? left : ""}
         </option>
       ))}
-    </select>
+    </PickerPill>
   );
 }

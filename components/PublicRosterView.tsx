@@ -14,6 +14,7 @@ import { ShareLinkButton } from "./shared/ShareLinkButton";
 import { PublicHeader, PublicNotice, PublicPage } from "./shared/PublicPage";
 import { CARD } from "./scouting/shared/look";
 import { buttonClass } from "./ui/Button";
+import { PicksCard, RoomCard, RoomFacts, RosterEmpty, RosterRow, RosterRows, ROSTER_GRID } from "./roster/RosterCards";
 
 const log = logger("components/PublicRosterView");
 
@@ -105,43 +106,6 @@ export default function PublicRosterView({ leagueId, rosterId }: PublicRosterVie
   );
 }
 
-/** One room's card (or the picks'): the title with its rank in the league, then its rows under a hairline each. */
-function RoomCard({ label, title, rank, teamCount, facts, children }: {
-  label: string;
-  title: string;
-  /** 1 = the most value at this position in the league; 0 or less = no rank. */
-  rank?: number;
-  teamCount?: number;
-  facts: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <section aria-label={label} className={`${CARD} flex flex-col`}>
-      <div className="px-4 pb-3 pt-3.5">
-        <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-[16px] font-semibold text-ink">{title}</h2>
-          {rank != null && (
-            <span className="whitespace-nowrap text-[12px] text-ink-3" title={rank > 0 ? `${ordinalRank(rank)} most ${title} value of ${teamCount} teams` : "No rank"}>
-              <span className="font-display text-[22px] font-bold leading-none tabular-nums text-ink">{rank > 0 ? `#${rank}` : "—"}</span>
-              {rank > 0 && teamCount ? <> of {teamCount}</> : null}
-            </span>
-          )}
-        </div>
-        <div className="mt-1 text-[12px] text-ink-3">{facts}</div>
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function ordinalRank(n: number): string {
-  const s = ["th", "st", "nd", "rd"];
-  const v = n % 100;
-  return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
-}
-
-const EMPTY = "border-t border-line px-4 py-3 text-[13px] text-ink-3";
-
 function Roster({ view, leagueId, rosterId }: { view: RosterView; leagueId: string; rosterId: number }) {
   const subtitle = [view.ownerName !== view.teamName ? view.ownerName : "", view.leagueName].filter(Boolean).join(" · ");
   return (
@@ -155,60 +119,33 @@ function Roster({ view, leagueId, rosterId }: { view: RosterView; leagueId: stri
         action={<ShareLinkButton path={`/roster/${leagueId}/${rosterId}`} title={`${view.teamName} · ${view.leagueName}`} />}
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      <div className={ROSTER_GRID}>
         {view.columns.map((col) => (
           <RoomCard
             key={col.pos}
+            heading="h2"
             label={`${col.pos} room`}
             title={col.pos}
             rank={col.rank}
             teamCount={view.teamCount}
-            facts={<>
-              Value <span className="font-medium tabular-nums text-ink-2">{col.totalValue.toLocaleString()}</span>
-              {col.avgAge != null && <> · Age <span className="font-medium tabular-nums text-ink-2">{col.avgAge.toFixed(1)}</span></>}
-            </>}
+            facts={<RoomFacts totalValue={col.totalValue} avgAge={col.avgAge} />}
           >
             {col.players.length === 0 ? (
-              <div className={EMPTY}>No players</div>
+              <RosterEmpty>No players</RosterEmpty>
             ) : (
-              <ol>
+              <RosterRows>
                 {col.players.map((p) => (
-                  <li key={p.id} className="flex min-h-11 items-center justify-between gap-2 border-t border-line px-4 py-1.5">
-                    <span className="min-w-0">
-                      <span className="block truncate text-[13px] font-medium text-ink">{p.name}</span>
-                      <span className="block text-[12px] text-ink-3">{p.role}</span>
-                    </span>
-                    <span className="whitespace-nowrap text-[13px] tabular-nums text-ink-2">{p.value.toLocaleString()}</span>
-                  </li>
+                  <RosterRow key={p.id} name={p.name} role={p.role} value={p.value} />
                 ))}
-              </ol>
+              </RosterRows>
             )}
           </RoomCard>
         ))}
-
-        <RoomCard
-          label="Draft picks"
-          title="Picks"
-          facts={<><span className="font-medium tabular-nums text-ink-2">{view.pickCount}</span> pick{view.pickCount === 1 ? "" : "s"} owned</>}
-        >
-          {view.picksByYear.length === 0 ? (
-            <div className={EMPTY}>No picks</div>
-          ) : (
-            view.picksByYear.map(({ year, picks }) => (
-              <div key={year}>
-                <div className="border-t border-line bg-raised/40 px-4 py-1.5 text-[12px] font-semibold uppercase tracking-[.08em] text-ink-3">{year}</div>
-                <ul>
-                  {picks.map((pick) => (
-                    <li key={pick.key} className="flex min-h-9 items-center justify-between gap-2 border-t border-line px-4 py-1">
-                      <span className="whitespace-nowrap text-[13px] font-medium tabular-nums text-ink">{pick.label}</span>
-                      <span className="truncate text-[12px] text-ink-3">{pick.fromName ? `via ${pick.fromName}` : "Own"}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))
-          )}
-        </RoomCard>
+        <PicksCard
+          heading="h2"
+          count={view.pickCount}
+          years={view.picksByYear.map(({ year, picks }) => ({ year, picks: picks.map((p) => ({ key: p.key, label: p.label, from: p.fromName })) }))}
+        />
       </div>
     </PublicPage>
   );
@@ -221,7 +158,7 @@ function LoadingSkeleton() {
         <div className="h-8 w-56 animate-pulse rounded-[9px] bg-card" />
         <div className="h-3.5 w-64 animate-pulse rounded bg-card" />
       </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      <div className={ROSTER_GRID}>
         {Array.from({ length: 5 }, (_, i) => (
           <div key={i} className={`${CARD} h-72 animate-pulse`} />
         ))}
