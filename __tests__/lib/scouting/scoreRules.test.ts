@@ -94,6 +94,17 @@ describe("scoreRules", () => {
     expect(rule("RB", "offense")!.size).toBe("pass −0.05 · balanced 0 · run +0.05");
   });
 
+  // The user, 2026-12-07: the tape-vs-draft dock, a share on its own slider.
+  it("Dynasty+: the tape-vs-draft gap reads its slider as a share, off at 0", () => {
+    expect(rule("WR", "gap")).toMatchObject({ on: true, size: "−50% of the gap", state: "Gap slider 0.50: 50% of the gap comes off, real pick or projected" });
+    expect(rule("WR", "gap", { ...DEFAULT_DYNASTY_WEIGHTS, gap: 0 })).toMatchObject({ on: false, size: "−0% of the gap", state: "Gap slider 0.00: off" });
+    expect(rule("QB", "gap")!.detail).toContain("(less the QB pre-draft discount)");
+    expect(rule("WR", "gap")!.detail).not.toContain("QB pre-draft");
+    // Listed right under the capital it is measured against.
+    expect(keys("WR").indexOf("gap")).toBe(keys("WR").indexOf("projected") + 1);
+    expect(scoreRules("WR", DEFAULT_DYNASTY_WEIGHTS).find((x) => x.key === "plus")!.note).toContain("less the Gap slider's share of the gap between his tape and his draft capital");
+  });
+
   it("formats signs with a real minus", () => {
     expect([signedText(0.2), signedText(-0.2), signedText(0), signedText(-0.0001)]).toEqual(["+0.20", "−0.20", "0.00", "0.00"]);
   });

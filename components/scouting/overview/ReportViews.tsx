@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import type { ProspectWithStats } from "../../../lib/types";
 import type { CompositePos } from "../../../lib/scouting/aeComposite";
-import { PRIME_END_AGE } from "../../../lib/scouting/dynastyScore";
+import { gapDockLine, PRIME_END_AGE } from "../../../lib/scouting/dynastyScore";
 import { draftCapitalLabel, draftRoundLabel, UNDRAFTED_ROUND } from "../../../lib/draftRound";
 import { landingLines } from "../../../lib/scouting/landingSpot";
 import { teamLandingTotal } from "../../../lib/scouting/teamLanding";
@@ -153,19 +153,22 @@ function ScoreStrip({ p, pos, report }: { p: ProspectWithStats; pos: CompositePo
       : "Age unknown";
     tiles.push(<ScoreTile key="dyn" label="DYNASTY" value={signed(d.dynasty, 2)} tone={toneOf(d.dynasty)} lines={[parts.join(" · ")]}
       title={[`AE Score ${signed(d.aeScore, 2)}`, ageTitle, ...d.flags.map((f) => `Size: ${f.label}`), ...(d.speed ? [`Speed: ${d.speed.label}`] : []), ...(d.lightInside ? [`Red flag: ${d.lightInside.label}`] : []), ...(d.rushing ? [`Rushing: ${d.rushing.label}`] : []), ...(d.qbDiscount ? [`QB pre-draft: ${d.qbDiscount.label}`] : []), "Weighted by the Big Board's Dynasty sliders."].join("\n")} />);
+    // The tape-vs-draft dock (dynastyScore.ts capitalGapDock): on the tile's line when it takes something off, in words in its title.
+    const gapLine = gapDockLine(d, weights);
+    const gapPart = d.gapDock ? [`gap ${signed(d.gapDock, 2)}`] : [];
     tiles.push(d.plus != null && d.draftCapital != null && p.draft_round != null
-      ? <ScoreTile key="plus" label="DYNASTY+" value={signed(d.plus, 2)} tone={toneOf(d.plus)} lines={[`${p.draft_round === UNDRAFTED_ROUND ? "Undrafted" : p.draft_pick ? `pick ${p.draft_pick}` : `${draftRoundLabel(p.draft_round)} rd avg`} capital ${signed(weights.draft * d.draftCapital, 2)}`, ...(d.landing?.competition?.value ? [`competition ${signed(weights.landing * d.landing.competition.value, 2)}`] : []), ...(d.landing?.standing?.value ? [`role standing ${signed(weights.role * d.landing.standing.value, 2)}`] : []), ...(teamLandingTotal(d.landing?.team, weights) ? [`team ${signed(teamLandingTotal(d.landing?.team, weights), 2)}`] : [])]}
-          title={[`Draft capital from the ${draftCapitalLabel(p.draft_round, p.draft_pick, p.position)}, × the Big Board's Draft slider (${weights.draft}).`, ...landingLines(d.landing, p.draft_class_year, weights)].join("\n")} />
+      ? <ScoreTile key="plus" label="DYNASTY+" value={signed(d.plus, 2)} tone={toneOf(d.plus)} lines={[`${p.draft_round === UNDRAFTED_ROUND ? "Undrafted" : p.draft_pick ? `pick ${p.draft_pick}` : `${draftRoundLabel(p.draft_round)} rd avg`} capital ${signed(weights.draft * d.draftCapital, 2)}`, ...gapPart, ...(d.landing?.competition?.value ? [`competition ${signed(weights.landing * d.landing.competition.value, 2)}`] : []), ...(d.landing?.standing?.value ? [`role standing ${signed(weights.role * d.landing.standing.value, 2)}`] : []), ...(teamLandingTotal(d.landing?.team, weights) ? [`team ${signed(teamLandingTotal(d.landing?.team, weights), 2)}`] : [])]}
+          title={[`Draft capital from the ${draftCapitalLabel(p.draft_round, p.draft_pick, p.position)}, × the Big Board's Draft slider (${weights.draft}).`, ...(gapLine ? [gapLine] : []), ...landingLines(d.landing, p.draft_class_year, weights)].join("\n")} />
       : d.plus != null && d.draftCapital != null && d.projected
       // Projected from his consensus big board rank (consensusBoard.ts): capital only until his real pick.
       ? <ScoreTile key="plus" label="DYNASTY+ (PROJ)" value={signed(d.plus, 2)} tone={toneOf(d.plus)}
-          lines={[`consensus #${d.projected.rank} · capital ${signed(weights.draft * d.draftCapital, 2)}`]}
-          title={[`Projected: draft capital from his ${projectedCapitalLabel(d.projected.rank, p.position, p.consensus_at)}, × the Big Board's Draft slider (${weights.draft}).`, "Capital only: the landing spot waits for his real pick, which replaces this."].join("\n")} />
+          lines={[[`consensus #${d.projected.rank}`, `capital ${signed(weights.draft * d.draftCapital, 2)}`, ...gapPart].join(" · ")]}
+          title={[`Projected: draft capital from his ${projectedCapitalLabel(d.projected.rank, p.position, p.consensus_at)}, × the Big Board's Draft slider (${weights.draft}).`, ...(gapLine ? [gapLine] : []), "Capital only: the landing spot waits for his real pick, which replaces this."].join("\n")} />
       : d.plus != null && d.draftCapital != null && d.projectedUndrafted
       // Left off his class's consensus upload: projected undrafted (NC), the user's 2026-11-27 call.
       ? <ScoreTile key="plus" label="DYNASTY+ (NC)" value={signed(d.plus, 2)} tone={toneOf(d.plus)}
-          lines={[`not on consensus · undrafted capital ${signed(weights.draft * d.draftCapital, 2)}`]}
-          title={[`Projected: ${projectedUndraftedLabel(p.consensus_at)}, so the undrafted capital (${signed(d.draftCapital, 2)}) × the Big Board's Draft slider (${weights.draft}).`, "His real round replaces this."].join("\n")} />
+          lines={[["not on consensus", `undrafted capital ${signed(weights.draft * d.draftCapital, 2)}`, ...gapPart].join(" · ")]}
+          title={[`Projected: ${projectedUndraftedLabel(p.consensus_at)}, so the undrafted capital (${signed(d.draftCapital, 2)}) × the Big Board's Draft slider (${weights.draft}).`, ...(gapLine ? [gapLine] : []), "His real round replaces this."].join("\n")} />
       : cs && cs.kind !== "ranked"
       ? <ScoreTile key="plus" label="DYNASTY+" value="—" tone="dim" lines={["not checked against consensus"]}
           title={notOnConsensusTitle(cs, p.draft_class_year)} />

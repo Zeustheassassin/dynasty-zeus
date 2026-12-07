@@ -29,7 +29,7 @@ const CSV = [
 ].join("\n");
 
 const dyn = (dynasty: number): DynastyBreakdown =>
-  ({ aeScore: dynasty, rookieAge: null, window: null, flags: [], speed: null, lightInside: null, rushing: null, qbDiscount: null, dynasty, draftCapital: null, projected: null, projectedUndrafted: false, plus: null });
+  ({ aeScore: dynasty, rookieAge: null, window: null, flags: [], speed: null, lightInside: null, rushing: null, qbDiscount: null, dynasty, draftCapital: null, projected: null, projectedUndrafted: false, gapDock: null, plus: null });
 
 function renderPanel(onSave = vi.fn(async () => null as string | null)) {
   render(
@@ -54,12 +54,12 @@ describe("ConsensusPanel", () => {
     expect(screen.getByText(/To check \(1\)/)).toBeTruthy();
     expect((screen.getByRole("checkbox", { name: "Save Jake Garcia at consensus #1111" }) as HTMLInputElement).checked).toBe(false);
     expect((screen.getByRole("checkbox", { name: "Save Cam Coleman at consensus #19" }) as HTMLInputElement).checked).toBe(true);
-    // Cam Coleman's row: picks 15–23, capital and his Dynasty+ once saved at 2×.
+    // Cam Coleman's row: picks 15–23, capital at 2× and his Dynasty+ once saved (half the gap between the two off).
     const row = screen.getByRole("checkbox", { name: "Save Cam Coleman at consensus #19" }).closest("tr")!;
     const cap = 2 * projectedCapital(19, "WR");
     expect(within(row).getByText("15–23")).toBeTruthy();
     expect(within(row).getByText(`+${cap.toFixed(2)}`)).toBeTruthy();
-    expect(within(row).getByText(`+${(0.5 + cap).toFixed(2)}`)).toBeTruthy();
+    expect(within(row).getByText(`+${(0.5 + cap - 0.5 * (cap - 0.5)).toFixed(2)}`)).toBeTruthy();
     expect(screen.getByText(/#279 Gio Lopez \(2028\)/)).toBeTruthy();
     expect(screen.getByText(/#211 Luke Lindenmeyer \(TE, Nebraska\)/)).toBeTruthy();
     expect(screen.getByText(/Not Listed \(TE\)/)).toBeTruthy();

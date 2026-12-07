@@ -1646,8 +1646,9 @@ export interface BoardScores {
   /** The sample dot (lib/scouting/sampleSize.ts): plays charted (null under the
    *  floor), share of a full sample (0–1) and its tier. */
   sample: { n: number | null; share: number; tier: "full" | "half" | "quarter" | "low" };
-  /** The slider weights the Dynasty scores were taken at. */
-  weights: { age: number; size: number; draft: number };
+  /** The slider weights the Dynasty scores were taken at. `gap` is the tape-vs-draft dock's share (dynastyScore.ts
+   *  capitalGapDock); absent on rows saved before 2026-12-07 = Dynasty+ had no dock. */
+  weights: { age: number; size: number; draft: number; gap?: number };
   saved_at: string;
 }
 

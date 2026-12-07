@@ -8,7 +8,7 @@ const prospect = (id: string, position: string, board_scores: BoardScores | null
   ({ id, name: id, position, board_scores }) as ProspectWithStats;
 
 const dyn = (dynasty: number, plus: number | null, projected: DynastyBreakdown["projected"] = null, projectedUndrafted = false): DynastyBreakdown =>
-  ({ aeScore: dynasty, rookieAge: null, window: null, flags: [], speed: null, lightInside: null, rushing: null, qbDiscount: null, dynasty, draftCapital: null, projected, projectedUndrafted, plus });
+  ({ aeScore: dynasty, rookieAge: null, window: null, flags: [], speed: null, lightInside: null, rushing: null, qbDiscount: null, dynasty, draftCapital: null, projected, projectedUndrafted, gapDock: null, plus });
 
 const sample = (pos: "QB" | "WR", n: number | null, share: number, tier: SampleSize["tier"]): SampleSize =>
   ({ ...SAMPLE_FULL[pos], n, share, tier });
@@ -22,8 +22,11 @@ describe("buildBoardScores", () => {
     expect(m.get("q")).toEqual({
       dynasty: 1.235, plus: 3.988, ae: 0.988,
       sample: { n: 120, share: 0.667, tier: "half" },
-      weights: { age: 1, size: 1, draft: 2 },
+      weights: { age: 1, size: 1, draft: 2, gap: 0.5 },
     });
+    // The Gap slider is saved as the dock reads it (held to 0–1).
+    const over = buildBoardScores(prospects, new Map([["q", dyn(1, 2)]]), samples, { ...DEFAULT_DYNASTY_WEIGHTS, gap: 3 });
+    expect(over.get("q")!.weights.gap).toBe(1);
   });
 
   it("keeps a prospect without an AE Score (null Dynasty) and skips one without a sample dot", () => {
@@ -72,6 +75,8 @@ describe("boardScoresKey", () => {
     // The AE Score (stage 18) counts: a row saved before it had none, so the first visit after rewrites it once.
     expect(boardScoresKey({ ...saved, ae: 0.9 })).not.toBe(boardScoresKey(saved));
     expect(boardScoresKey({ ...saved, weights: { age: 1, size: 1, draft: 2.25 } })).not.toBe(boardScoresKey(saved));
+    // A row saved before the Gap slider (no gap) is rewritten once it has one.
+    expect(boardScoresKey({ ...saved, weights: { age: 1, size: 1, draft: 2, gap: 0.5 } })).not.toBe(boardScoresKey(saved));
     expect(boardScoresKey(null)).toBeNull();
   });
 });

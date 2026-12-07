@@ -45,7 +45,7 @@ import {
   COMPETITION_CAP, COMPETITION_FULL_GAP, COMPETITION_PER_PLAYER, CONSENSUS_WINDOW, DRAFT_CAPITAL, FRAME_NORMS, LANDING_FIRST_CLASS,
   LAST_PICK, NOT_ON_CONSENSUS_CAPITAL, PRIME_END_AGE, QB_DRAFT_CAPITAL, QB_FULL_CAPITAL_LAST, QB_PREDRAFT_SCALE, QB_SLOT_RATES, RB_DRAFT_CAPITAL,
   REFERENCE_ROOKIE_AGE, SIZE_CAP, SIZE_PER_SD, WR_LIGHT_PENALTY, WR_LIGHT_WEIGHT, careerWindowAdjustment, draftCapitalForPick,
-  qbSlotValue, type DynastyWeights,
+  qbSlotValue, gapWeight, type DynastyWeights,
 } from "./dynastyScore";
 import { PRO_DAY_ADJUST, RB_SPEED_FLOOR } from "./speedFloor";
 import { LIGHT_INSIDE } from "./lightInsideFlag";
@@ -89,13 +89,19 @@ const list = (xs: readonly string[]) => (xs.length <= 1 ? xs.join("") : `${xs.sl
 
 const SLIDER_LABEL: Record<keyof DynastyWeights, string> = {
   age: "Age", size: "Size", speed: "Speed", lightInside: "Light Inside", rushing: "QB Rushing",
-  draft: "Draft", landing: "Landing", role: "Role", offense: "Offense",
+  draft: "Draft", gap: "Gap", landing: "Landing", role: "Role", offense: "Offense",
 };
 /** On while the slider is above 0; the state names the slider and its weight. */
 function slider(w: DynastyWeights, key: keyof DynastyWeights, extra?: string): Pick<ScoreRule, "on" | "state"> {
   const v = w[key] ?? 0;
   const head = `${SLIDER_LABEL[key]} slider ${num(v)}×${v > 0 ? "" : ": off"}`;
   return { on: v > 0, state: extra ? `${head}; ${extra}` : head };
+}
+
+/** The Gap slider is a share (0 to 1), not a multiplier: on above 0, read at the weight the dock uses. */
+function gapSlider(w: DynastyWeights): Pick<ScoreRule, "on" | "state"> {
+  const g = gapWeight(w);
+  return { on: g > 0, state: g > 0 ? `${SLIDER_LABEL.gap} slider ${num(g)}: ${pct(g)} of the gap comes off, real pick or projected` : `${SLIDER_LABEL.gap} slider ${num(g)}: off` };
 }
 
 // ── AE Score: the skill pieces ──────────────────────────────────────────────
@@ -481,6 +487,11 @@ function plusSection(pos: CompositePos, w: DynastyWeights): RuleSection {
       detail: `His rank on his class's consensus big board stands in for the pick (#40 → picks 30–50); slots past pick ${LAST_PICK} count as undrafted. Capital only: none of the landing pieces below. Not on the list: projected undrafted, ${signedText(NOT_ON_CONSENSUS_CAPITAL)} (NC); added to his class since the upload: no Dynasty+ until the next one.`,
     },
     {
+      key: "gap", label: "Tape vs draft gap", ...gapSlider(w),
+      size: `−${pct(gapWeight(w))} of the gap`,
+      detail: `The gap between his Dynasty Score${pos === "QB" ? " (less the QB pre-draft discount)" : ""} and his draft capital at the Draft slider's weight: the slider's share of it comes off, whichever of the two is higher, so he ranks high only when both agree. Never a bonus. The landing pieces below are added after it, untouched.`,
+    },
+    {
       key: "competition", label: "Rookie competition", ...slider(w, "landing", landing),
       size: `${signedText(-COMPETITION_PER_PLAYER)} each, capped at ${signedText(-COMPETITION_CAP)}`,
       detail: `Each teammate at his position drafted ahead of him costs up to ${num(COMPETITION_PER_PLAYER, 1)}, in full at a capital gap of ${num(COMPETITION_FULL_GAP, 1)} (about two rounds).${pos === "WR" ? " Move TEs drafted ahead count too." : pos === "TE" ? " For a Move TE, WRs drafted ahead count too." : ""}`,
@@ -517,7 +528,7 @@ function plusSection(pos: CompositePos, w: DynastyWeights): RuleSection {
   return {
     key: "plus",
     title: "Dynasty+",
-    note: `Dynasty+ = Dynasty${pos === "QB" ? " less the QB pre-draft discount" : ""} + each piece × its slider. The landing pieces wait for the real pick.`,
+    note: `Dynasty+ = Dynasty${pos === "QB" ? " less the QB pre-draft discount" : ""} + each piece × its slider, less the Gap slider's share of the gap between his tape and his draft capital. The landing pieces wait for the real pick.`,
     rules,
   };
 }

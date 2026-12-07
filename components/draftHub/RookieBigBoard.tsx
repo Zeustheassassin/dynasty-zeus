@@ -70,7 +70,7 @@ const signed = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
 
 const OVR_TOOLTIP = "OVR: your Scouting Big Board's overall rank for the class. Change it there. Unranked prospects sit below, by Dynasty Score.";
 const DYN_TOOLTIP = "Dynasty Score as of your last Scouting Big Board visit (live, without traits, at the sliders' weights then).";
-const PLUS_TOOLTIP = "Dynasty Score Plus: Dynasty plus draft capital. Shows once the NFL draft round is set on the Scouting Big Board; before that, projected (P) from the consensus big board uploaded there.";
+const PLUS_TOOLTIP = "Dynasty Score Plus: Dynasty plus draft capital, less a share of the gap between the two (the Big Board's Gap slider), so a player ranks high only when tape and draft agree. Shows once the NFL draft round is set on the Scouting Big Board; before that, projected (P) from the consensus big board uploaded there.";
 const FC_TOOLTIP = "FantasyCalc Superflex dynasty value, matched by name to FantasyCalc's rookies of this class. Blank until FantasyCalc lists him.";
 const NO_SCORES = "No saved scores yet: open Scouting → Big Board to save them";
 const PROJ_TOOLTIP = "The projection model's rookie season: points a game he plays × expected games, from his draft pick and the room he joins (before the draft: his place on the consensus big board, no team). Display only: it never moves the board. Hover a row's for the range, hit chance and years 2–3.";
@@ -726,13 +726,15 @@ export default function RookieBigBoard({
           const dynTitle = !s ? NO_SCORES
             : s.dynasty == null ? "Needs an AE Score first (chart more of him in Scouting)"
             : `${DYN_TOOLTIP} Age ×${s.weights.age}, size ×${s.weights.size}.`;
+          // The tape-vs-draft dock the saved Dynasty+ was taken with (absent on rows saved before 2026-12-07: no dock).
+          const gapNote = s?.weights.gap ? ` ${Math.round(s.weights.gap * 100)}% of the gap between his Dynasty Score and that capital is off (Gap slider).` : "";
           const plusTitle = !s ? NO_SCORES
             : s.plus == null ? (s.dynasty == null ? "Needs an AE Score first" : "Shows once the NFL draft round is set, or once his class's consensus big board is uploaded on the Scouting Big Board")
             : s.plus_projected && s.plus_nc
-              ? `Projected Dynasty Score Plus as of your last Big Board visit: not on the consensus big board, so read as going undrafted (draft capital −1 ×${s.weights.draft}). His real pick replaces it.`
+              ? `Projected Dynasty Score Plus as of your last Big Board visit: not on the consensus big board, so read as going undrafted (draft capital −1 ×${s.weights.draft}).${gapNote} His real pick replaces it.`
             : s.plus_projected
-              ? `Projected Dynasty Score Plus as of your last Big Board visit: draft capital ×${s.weights.draft} read from his consensus big board rank (the picks within 25% of it averaged), capital only. His real pick replaces it.`
-              : `Dynasty Score Plus as of your last Big Board visit. Draft capital ×${s.weights.draft}.`;
+              ? `Projected Dynasty Score Plus as of your last Big Board visit: draft capital ×${s.weights.draft} read from his consensus big board rank (the picks within 25% of it averaged), capital only.${gapNote} His real pick replaces it.`
+              : `Dynasty Score Plus as of your last Big Board visit. Draft capital ×${s.weights.draft}.${gapNote}`;
 
           return (
             <div key={p.id}>

@@ -13,7 +13,7 @@ import type { RoleFit } from "@/lib/scouting/roleFit";
 import type { BoardShare, SharedBoardRow } from "@/lib/scouting/sharedBoard";
 import { totalsFor } from "@/lib/pff/totals";
 import { gradeFromDynasty } from "@/lib/scouting/prospectGrade";
-import { NOT_ON_CONSENSUS_CAPITAL, QB_PREDRAFT_SCALE, projectedCapital } from "@/lib/scouting/dynastyScore";
+import { DEFAULT_DYNASTY_WEIGHTS, NOT_ON_CONSENSUS_CAPITAL, QB_PREDRAFT_SCALE, plusBeforeLanding, projectedCapital } from "@/lib/scouting/dynastyScore";
 import { GAME_STAT_KEYS, SEASON_STAT_KEYS, type PffGameRow, type PffSeasonRow } from "@/lib/pff/stats";
 
 // The Big Board's Above Exp group: one column per metric (AAE, SRAE, SAE, cSAE,
@@ -656,8 +656,10 @@ describe("BigBoard Dynasty Score", () => {
     const ae = Number(cell("Quarter One", "AE Score"));
     return { ae, dyn: Number(cell("Quarter One", "Dynasty")), full: Number(cell("Quarter One", "Dynasty")) + (1 - QB_PREDRAFT_SCALE) * ae };
   };
-  // Three cells read at 2 decimals: allow their rounding.
-  const near = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThan(0.0111);
+  // Three cells read at 2 decimals: allow their rounding (the dock takes half the gap between two of them, so half as much again).
+  const near = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThan(0.0161);
+  // Dynasty+ with no landing pieces: his tape, his capital at the Draft slider's weight, and the Gap slider's share of the gap between them off.
+  const plusOf = (tape: number, capital: number, w: { draft: number; gap: number } = DEFAULT_DYNASTY_WEIGHTS) => plusBeforeLanding(tape, capital, w);
 
   it("needs an AE Score, and Plus also needs the draft round", () => {
     renderBoard([...PROSPECTS, ...POOL]);
@@ -677,8 +679,10 @@ describe("BigBoard Dynasty Score", () => {
     const { full } = qbDynasty();
     const text = cell("Quarter One", "Dynasty+")!;
     expect(text).toMatch(/^[+-]\d\.\d\dP$/);
-    near(Number(text.slice(0, -1)), full + 2 * projectedCapital(12, "QB"));
+    near(Number(text.slice(0, -1)), plusOf(full, projectedCapital(12, "QB")));
     const title = scoreCellOf("Quarter One", "Dynasty+").getAttribute("title")!;
+    // The tape-vs-draft dock (the user, 2026-12-07), under the capital it is measured against.
+    expect(title).toMatch(/\nTape vs draft: his tape [+−]\d\.\d\d and his draft capital \+\d\.\d\d are \d\.\d\d apart, and 50% of that comes off \(Gap slider\) → −\d\.\d\d\nCapital only/);
     expect(title).toContain("QB pre-draft discount comes off (the projected pick prices it in)");
     expect(title).toMatch(/Projected: consensus #12 \(Nov 2\d, 2026\), picks 9–15 averaged, on the QB scale → \+/);
     expect(title).toContain("Capital only: the landing spot waits for his real pick");
@@ -698,7 +702,7 @@ describe("BigBoard Dynasty Score", () => {
     const { full } = qbDynasty();
     const text = cell("Quarter One", "Dynasty+")!;
     expect(text).toMatch(/^[+-]\d\.\d\dNC$/);
-    near(Number(text.slice(0, -2)), full + 2 * NOT_ON_CONSENSUS_CAPITAL);
+    near(Number(text.slice(0, -2)), plusOf(full, NOT_ON_CONSENSUS_CAPITAL));
     const title = scoreCellOf("Quarter One", "Dynasty+").getAttribute("title")!;
     expect(title).toContain("QB pre-draft discount comes off (the projected pick prices it in)");
     expect(title).toMatch(/NC: not on the consensus big board of Nov 2\d, 2026: projected undrafted → -2\.00/);
@@ -719,7 +723,7 @@ describe("BigBoard Dynasty Score", () => {
     // The pre-draft discount: 80% of his AE Score counts in Dynasty.
     near(dyn, full - (1 - QB_PREDRAFT_SCALE) * ae);
     // A QB's round 1 with no pick is his tapered curve's average (qbRoundAverage(1) ≈ 0.585), ×2.
-    near(plus, full + 2 * 0.5854);
+    near(plus, plusOf(full, 0.5854));
     const title = scoreCellOf("Quarter One", "Dynasty+").getAttribute("title")!;
     expect(title).toContain("AE Score ");
     expect(title).toContain("Age 22.3 as a rookie");
@@ -733,17 +737,33 @@ describe("BigBoard Dynasty Score", () => {
     const { full } = qbDynasty();
     const plus = Number(cell("Quarter One", "Dynasty+"));
     // Pick 3 sits above the 1st round's middle: 1.0 + 13.5 × 0.0125 = 1.16875, × 2.
-    near(plus, full + 2 * 1.16875);
+    near(plus, plusOf(full, 1.16875));
     expect(scoreCellOf("Quarter One", "Dynasty+").getAttribute("title")).toContain("Drafted: 1st round, pick 3 → +2.34");
   });
 
   it("re-weights from the sliders", () => {
     renderBoard([...PROSPECTS.map((p) => (p.id === "qb1" ? { ...p, draft_round: 8 } : p)), ...POOL]);
     const { full } = qbDynasty();
-    near(Number(cell("Quarter One", "Dynasty+")), full - 2); // Undrafted −2.00 at 2×
+    near(Number(cell("Quarter One", "Dynasty+")), plusOf(full, -1)); // Undrafted −2.00 at 2×, less half the gap to his tape
     fireEvent.change(screen.getByRole("slider", { name: "Draft weight" }), { target: { value: "0.5" } });
-    near(Number(cell("Quarter One", "Dynasty+")), full - 0.5);
+    near(Number(cell("Quarter One", "Dynasty+")), plusOf(full, -1, { draft: 0.5, gap: 0.5 }));
     expect(JSON.parse(localStorage.getItem("dynastyScoreWeights")!)).toMatchObject({ draft: 0.5 });
+  });
+
+  // The user, 2026-12-07: a player ranks high on Dynasty+ only when his tape and his draft capital agree.
+  it("has a Gap slider that stops at 1, defaults to half, and at 0 leaves the plain sum", () => {
+    renderBoard([...PROSPECTS.map((p) => (p.id === "qb1" ? { ...p, draft_round: 8 } : p)), ...POOL]);
+    const gap = screen.getByRole("slider", { name: "Gap weight" }) as HTMLInputElement;
+    expect([gap.min, gap.max, gap.value]).toEqual(["0", "1", "0.5"]);
+    expect((screen.getByRole("slider", { name: "Draft weight" }) as HTMLInputElement).max).toBe("3");
+    const { full } = qbDynasty();
+    expect(scoreCellOf("Quarter One", "Dynasty+").getAttribute("title")).toContain("Tape vs draft: ");
+    fireEvent.change(gap, { target: { value: "0" } });
+    near(Number(cell("Quarter One", "Dynasty+")), full - 2);
+    expect(scoreCellOf("Quarter One", "Dynasty+").getAttribute("title")).not.toContain("Tape vs draft");
+    fireEvent.change(gap, { target: { value: "1" } });
+    near(Number(cell("Quarter One", "Dynasty+")), 2 * Math.min(full, -2)); // only the lower read counts, twice
+    expect(JSON.parse(localStorage.getItem("dynastyScoreWeights")!)).toMatchObject({ gap: 1 });
   });
 
   it("sorts best-first on the first click", () => {
@@ -773,9 +793,9 @@ describe("BigBoard saves the draft board's scores", () => {
     expect(Object.keys(scores).sort()).toEqual(BOARD.map((p) => p.id).sort());
     const qb = scores.qb1;
     expect(qb.dynasty).toBeCloseTo(Number(cell("Quarter One", "Dynasty")), 2);
-    expect(qb.plus).toBeCloseTo(Number(cell("Quarter One", "Dynasty+")), 2);
+    expect(Math.abs(qb.plus! - Number(cell("Quarter One", "Dynasty+")))).toBeLessThan(0.0056); // saved at 3 decimals, shown at 2
     expect(qb.sample).toEqual({ n: 50, share: 0.278, tier: "quarter" }); // 50 of 180 throws
-    expect(qb.weights).toEqual({ age: 1, size: 1, draft: 2 });
+    expect(qb.weights).toEqual({ age: 1, size: 1, draft: 2, gap: 0.5 });
     expect(qb.saved_at).toBe("2026-10-09T12:00:01.000Z");
     // No AE Score (the RB pool is too small): saved with blank Dynasty, for the dot.
     expect(scores.rb1).toMatchObject({ dynasty: null, plus: null, sample: { n: 50, tier: "half" } }); // 50 of 100 runs
@@ -831,11 +851,11 @@ describe("BigBoard saves the draft board's scores", () => {
     expect(save).toHaveBeenCalledTimes(1); // still settling
     await vi.advanceTimersByTimeAsync(500);
     expect(save).toHaveBeenCalledTimes(2);
-    expect(savesOf(save)[1].qb1.weights).toEqual({ age: 1, size: 1, draft: 0.5 });
-    // A QB's round-1 average at 0.5×, on his Dynasty without the pre-draft discount.
+    expect(savesOf(save)[1].qb1.weights).toEqual({ age: 1, size: 1, draft: 0.5, gap: 0.5 });
+    // A QB's round-1 average at 0.5×, on his Dynasty without the pre-draft discount, less half the gap between the two.
     const ae = Number(cell("Quarter One", "AE Score"));
     const { dynasty, plus } = savesOf(save)[1].qb1;
-    expect(Math.abs(plus! - (dynasty! + (1 - QB_PREDRAFT_SCALE) * ae + 0.5 * 0.5854))).toBeLessThan(0.003);
+    expect(Math.abs(plus! - plusBeforeLanding(dynasty! + (1 - QB_PREDRAFT_SCALE) * ae, 0.5854, { draft: 0.5, gap: 0.5 }))).toBeLessThan(0.004);
     // Moved, then left before it settled: saved on the way out.
     fireEvent.change(screen.getByRole("slider", { name: "Draft weight" }), { target: { value: "1" } });
     unmount();

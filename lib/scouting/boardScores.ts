@@ -9,7 +9,7 @@
 // first and float noise between visits doesn't rewrite every row.
 
 import type { BoardScores, ProspectWithStats } from "../types";
-import type { DynastyBreakdown, DynastyWeights } from "./dynastyScore";
+import { gapWeight, type DynastyBreakdown, type DynastyWeights } from "./dynastyScore";
 import type { SampleSize } from "./sampleSize";
 
 /** A row's saved scores, before the save stamps saved_at. */
@@ -43,7 +43,7 @@ export function buildBoardScores(
       ...(d?.plus != null && d.projected ? { plus_projected: true } : {}),
       ...(d?.plus != null && d.projectedUndrafted ? { plus_projected: true, plus_nc: true } : {}),
       sample: { n: s.n, share: round(s.share, 3), tier: s.tier },
-      weights: { age: weights.age, size: weights.size, draft: weights.draft },
+      weights: { age: weights.age, size: weights.size, draft: weights.draft, gap: gapWeight(weights) },
     });
   }
   return out;
@@ -55,7 +55,7 @@ export function boardScoresKey(b: Partial<BoardScoresValue> | null | undefined):
   return [
     b.dynasty ?? null, b.plus ?? null, b.plus_projected ? 1 : 0, b.plus_nc ? 1 : 0, b.ae ?? null,
     b.sample?.n ?? null, b.sample?.share ?? null, b.sample?.tier ?? null,
-    b.weights?.age ?? null, b.weights?.size ?? null, b.weights?.draft ?? null,
+    b.weights?.age ?? null, b.weights?.size ?? null, b.weights?.draft ?? null, b.weights?.gap ?? null,
   ].join("|");
 }
 

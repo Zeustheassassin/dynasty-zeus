@@ -92,7 +92,8 @@ describe("dynastyScores", () => {
     const m = dynastyScores(ps, views, new Map(), DEFAULT_DYNASTY_WEIGHTS);
     expect(m.get("on")!.projected).toEqual({ rank: 40, from: 30, to: 50 });
     expect(m.get("off")!.projectedUndrafted).toBe(true);
-    expect(m.get("off")!.plus).toBeCloseTo(1 - 2, 12);
+    // Tape +1 against the undrafted −2 at 2×: half the 3.0 gap comes off (the Gap slider's default).
+    expect(m.get("off")!.plus).toBeCloseTo(1 - 2 - 0.5 * 3, 12);
     for (const id of ["old", "new", "x28"]) expect([id, m.get(id)!.plus]).toEqual([id, null]);
     // Scored alone, he needs the board's uploads passed in to tell "left off" from "checked by an older upload".
     const alone = dynastyScores([ps[2]], views, new Map(), DEFAULT_DYNASTY_WEIGHTS, { consensusAt: new Map([[2027, at]]) });
@@ -104,9 +105,9 @@ describe("dynastyScores", () => {
     const views = new Map([["a", live(1)], ["k", live(2)]]);
     const m = dynastyScores(ps, views, new Map(), DEFAULT_DYNASTY_WEIGHTS);
     expect([...m.keys()]).toEqual(["a"]);
-    // No age known: Dynasty = the AE Score; Plus adds the 1st round at the default 2× weight.
+    // No age known: Dynasty = the AE Score; Plus adds the 1st round at the default 2× weight, less half the 1.0 gap between the two.
     expect(m.get("a")!.dynasty).toBeCloseTo(1);
-    expect(m.get("a")!.plus).toBeCloseTo(3);
+    expect(m.get("a")!.plus).toBeCloseTo(3 - 0.5);
   });
 
   it("reads an RB's 40 off his row (numeric can arrive as a string; no source = the combine's)", () => {

@@ -13,8 +13,10 @@
 //                        + role weight × role standing
 //                        + offense weight × (QB + pass/run offense)
 //                          (the landing spot, 2027 classes on)
+//                        − gap weight × the gap between his Dynasty Score and his weighted
+//                          draft capital (the tape-vs-draft dock, capitalGapDock below)
 //
-// The weights are the Big Board sliders (age 1, size 1, speed 1, light inside 1, rushing 1, draft 2, landing 1, role 1, offense 1 by default). The pieces below are
+// The weights are the Big Board sliders (age 1, size 1, speed 1, light inside 1, rushing 1, draft 2, gap 0.5, landing 1, role 1, offense 1 by default). The pieces below are
 // from published research (the speed floor from past combine classes' NFL
 // results), not fit on the user's charting: there are no NFL outcomes for
 // these prospects to fit against. Each is scaled to sit alongside an AE Score
@@ -396,7 +398,7 @@ export interface LandingBreakdown {
 }
 
 // ── Weights (the Big Board sliders) ────────────────────────────────────────
-export interface DynastyWeights { age: number; size: number; speed: number; lightInside: number; draft: number; landing: number; role: number; offense: number; rushing: number }
+export interface DynastyWeights { age: number; size: number; speed: number; lightInside: number; draft: number; gap: number; landing: number; role: number; offense: number; rushing: number }
 // Draft defaults to 2 (the user's call, 2026-10-01): at 2× a 1st-rounder gets
 // +2.0 and an undrafted rookie −2.0, so draft capital, the strongest single
 // predictor of a fantasy hit, carries more than the AE Score's ±1.5 spread.
@@ -411,7 +413,62 @@ export interface DynastyWeights { age: number; size: number; speed: number; ligh
 // class is drafted.
 // Light Inside defaults to 1: an RB with the Inside tag on a light frame loses
 // up to 0.5, 0.25 once his class is drafted (lightInsideFlag.ts).
-export const DEFAULT_DYNASTY_WEIGHTS: DynastyWeights = { age: 1, size: 1, speed: 1, lightInside: 1, draft: 2, landing: 1, role: 1, offense: 1, rushing: 1 };
+// Gap defaults to 0.5: half the gap between his tape and his draft capital
+// comes off (capitalGapDock below). Its slider stops at GAP_WEIGHT_MAX.
+export const DEFAULT_DYNASTY_WEIGHTS: DynastyWeights = { age: 1, size: 1, speed: 1, lightInside: 1, draft: 2, gap: 0.5, landing: 1, role: 1, offense: 1, rushing: 1 };
+
+// ── The tape-vs-draft dock (Dynasty Score Plus) ────────────────────────────
+// Dynasty+ adds two reads of one player: the tape (his Dynasty Score, less a
+// QB's pre-draft discount) and the NFL's (draft capital × the Draft slider).
+// Added plainly, the bigger spread wins: at the Draft slider's 2× the capital's
+// spread across a class is about 1.5 times the tape's, so the top of the board
+// was the consensus order. The user's case, 2026-12-07: Cam Coleman, the 2027
+// class's WR22 on tape (Dynasty −0.11) and #19 on the consensus board, read WR4
+// and 7th of 120 overall on Dynasty+, where the user would never take him.
+//
+// Turning the Draft slider down trades one mistake for the other (the user,
+// the same day: "If we are too extreme ... i will find myself over drafting
+// the players i dont like. If we arent extreme enough then i will be over
+// drafting the players i love that consenesus doesnt"): at 1× Coleman reads
+// 17th, and a back at consensus #213 reads 7th.
+//
+// So the two reads have to agree: the gap weight's share of the gap between
+// them comes off. With t the tape and c the weighted capital,
+//   t + c − g × |c − t|  =  (1 + g) × the lower of the two + (1 − g) × the higher
+// At the default 0.5 the lower read counts three times the higher one; at 0 it
+// is the plain sum (Dynasty+ as it was before 2026-12-07); at 1 the higher read
+// adds nothing. Past 1 a better read would lower the score, so the weight is
+// held to GAP_WEIGHT_MAX. On the 2027 class that day, at the default: Coleman
+// 7th → 14th overall (WR4 → WR8), two players the tape likes and the board has
+// past #120 unmoved (19th and 29th), the top six unchanged.
+//
+// Never a bonus. The landing pieces are not part of either read: they are
+// added after it at their own sliders' weights, so a team's room moves every
+// player by the same amount whatever his gap. With the Draft slider at 0 the
+// capital read is 0 for everyone and the dock only stretches the tape's scale
+// (the order is the Dynasty Score's).
+export const GAP_WEIGHT_MAX = 1;
+
+/** The gap weight as the dock reads it: 0 to GAP_WEIGHT_MAX, 0 when it isn't a number. */
+export function gapWeight(w: Pick<DynastyWeights, "gap">): number {
+  const g = w.gap;
+  return typeof g === "number" && Number.isFinite(g) ? Math.max(0, Math.min(GAP_WEIGHT_MAX, g)) : 0;
+}
+
+/**
+ * The tape-vs-draft dock (≤ 0): the gap weight's share of the gap between the
+ * tape read (`tape`: his Dynasty Score less a QB's pre-draft discount) and his
+ * draft capital at the Draft slider's weight. `capital` is before that weight.
+ */
+export function capitalGapDock(tape: number, capital: number, w: Pick<DynastyWeights, "draft" | "gap">): number {
+  const cost = gapWeight(w) * Math.abs(w.draft * capital - tape);
+  return cost === 0 ? 0 : -cost;
+}
+
+/** Dynasty+ before the landing spot: the tape read, his weighted draft capital, and the dock between them. */
+export function plusBeforeLanding(tape: number, capital: number, w: Pick<DynastyWeights, "draft" | "gap">): number {
+  return tape + w.draft * capital + capitalGapDock(tape, capital, w);
+}
 
 // ── QB pre-draft discount ──────────────────────────────────────────────────
 // Before the draft a QB's Dynasty Score counts 80% of his AE Score (the user,
@@ -441,6 +498,23 @@ export function qbPredraftDiscount(pos: CompositePos, aeScore: number, classDraf
 export const WEIGHT_MIN = 0;
 export const WEIGHT_MAX = 3;
 export const WEIGHT_STEP = 0.25;
+/** A slider's top: GAP_WEIGHT_MAX for the gap (a share), WEIGHT_MAX for the rest. */
+export function weightMax(key: keyof DynastyWeights): number {
+  return key === "gap" ? GAP_WEIGHT_MAX : WEIGHT_MAX;
+}
+
+/**
+ * The dock in words, for a tooltip: "Tape vs draft: … → −1.02". Null without a
+ * Dynasty+ or with the Gap slider at 0.
+ */
+export function gapDockLine(d: Pick<DynastyBreakdown, "dynasty" | "qbDiscount" | "draftCapital" | "gapDock">, w: Pick<DynastyWeights, "draft" | "gap">): string | null {
+  if (d.gapDock == null || d.draftCapital == null || gapWeight(w) === 0) return null;
+  const sg = (v: number) => `${v < 0 ? "−" : "+"}${Math.abs(v).toFixed(2)}`;
+  const tape = d.dynasty - (d.qbDiscount?.value ?? 0);
+  const capital = w.draft * d.draftCapital;
+  const gap = Math.abs(capital - tape);
+  return `Tape vs draft: his tape ${sg(tape)} and his draft capital ${sg(capital)} are ${gap.toFixed(2)} apart, and ${Math.round(gapWeight(w) * 100)}% of that comes off (Gap slider) → ${sg(d.gapDock)}`;
+}
 
 export interface DynastyInputs {
   pos: CompositePos;
@@ -492,6 +566,8 @@ export interface DynastyBreakdown {
   projected: { rank: number; from: number; to: number } | null;
   /** draftCapital is NOT_ON_CONSENSUS_CAPITAL: no round set, and his class's consensus upload didn't name him (NC). */
   projectedUndrafted: boolean;
+  /** The tape-vs-draft dock in `plus`, already at the Draft and Gap sliders' weights (≤ 0; capitalGapDock); null without a `plus`. */
+  gapDock: number | null;
   /** Null until a round is set, a consensus rank projects one, or the consensus upload left him off. */
   plus: number | null;
   /** The landing-spot piece of Plus, before its weight; absent when it doesn't apply. */
@@ -529,6 +605,8 @@ export function scoreDynasty(inp: DynastyInputs, w: DynastyWeights): DynastyBrea
       ...(inp.landing.note ? { note: inp.landing.note } : {}),
     };
   }
+  // The QB discount stands in for an unknown pick, so Dynasty+ (which has the pick, real or projected) backs it out.
+  const tape = dynasty - (qbDiscount?.value ?? 0);
   return {
     aeScore: inp.aeScore,
     rookieAge: inp.rookieAge,
@@ -542,8 +620,8 @@ export function scoreDynasty(inp: DynastyInputs, w: DynastyWeights): DynastyBrea
     draftCapital,
     projected,
     projectedUndrafted,
-    // The QB discount stands in for an unknown pick, so Dynasty+ (which has the pick, real or projected) backs it out.
-    plus: draftCapital != null ? dynasty - (qbDiscount?.value ?? 0) + w.draft * draftCapital + landingTotal(landing, w) : null,
+    gapDock: draftCapital != null ? capitalGapDock(tape, draftCapital, w) : null,
+    plus: draftCapital != null ? plusBeforeLanding(tape, draftCapital, w) + landingTotal(landing, w) : null,
     landing,
   };
 }

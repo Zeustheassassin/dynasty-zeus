@@ -8,7 +8,7 @@
 import { useMemo, useState } from "react";
 import { buttonClass } from "../../ui/Button";
 import type { ProspectWithStats } from "../../../lib/types";
-import { projectedPickWindow, type DynastyBreakdown, type DynastyWeights } from "../../../lib/scouting/dynastyScore";
+import { plusBeforeLanding, projectedPickWindow, type DynastyBreakdown, type DynastyWeights } from "../../../lib/scouting/dynastyScore";
 import {
   classConsensusAt, classFromFileName, consensusDayText, consensusRankOf, consensusSaveRanks, parseConsensusCsv,
   projectedCapital, reviewConsensus, type ConsensusMatch, type ConsensusRow,
@@ -108,7 +108,7 @@ export default function ConsensusPanel({ prospects, years, defaultYear, dynasty,
     if (m.drafted) return "his pick";
     const d = dynasty.get(m.prospectId);
     if (!d) return "—";
-    return signed(d.dynasty - (d.qbDiscount?.value ?? 0) + weights.draft * projectedCapital(m.row.rank, m.position));
+    return signed(plusBeforeLanding(d.dynasty - (d.qbDiscount?.value ?? 0), projectedCapital(m.row.rank, m.position), weights));
   };
   const showWas = review?.matches.some((m) => m.was != null) ?? false;
   const toCheck = review?.matches.filter((m) => !m.on) ?? [];
@@ -127,7 +127,7 @@ export default function ConsensusPanel({ prospects, years, defaultYear, dynasty,
             <th className="px-1.5 py-1 text-left font-medium">School</th>
             <th className="px-1.5 py-1 text-right font-medium" title="The picks within 25% of his rank, averaged (past pick 257 = undrafted)">Picks</th>
             <th className="px-1.5 py-1 text-right font-medium" title={`Projected draft capital × the Draft slider (${weights.draft})`}>Capital</th>
-            <th className="px-1.5 py-1 text-right font-medium" title="His Dynasty+ once saved, at the current sliders">Dynasty+</th>
+            <th className="px-1.5 py-1 text-right font-medium" title="His Dynasty+ once saved, at the current sliders (the Gap slider's dock included)">Dynasty+</th>
           </tr>
         </thead>
         <tbody>

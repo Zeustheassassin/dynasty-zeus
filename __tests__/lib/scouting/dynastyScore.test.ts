@@ -5,6 +5,13 @@ import {
   scoreDynasty,
   DRAFT_CAPITAL,
   DEFAULT_DYNASTY_WEIGHTS,
+  GAP_WEIGHT_MAX,
+  WEIGHT_MAX,
+  capitalGapDock,
+  gapDockLine,
+  gapWeight,
+  plusBeforeLanding,
+  weightMax,
   ROUND_MIDDLE_PICK,
   SIZE_CAP,
   WR_LIGHT_PENALTY,
@@ -26,6 +33,7 @@ import {
   projectedCapital,
   projectedPickWindow,
   type DynastyInputs,
+  type DynastyWeights,
 } from "@/lib/scouting/dynastyScore";
 import { UNDRAFTED_ROUND, draftCapitalLabel } from "@/lib/draftRound";
 
@@ -84,21 +92,25 @@ describe("sizeFlags", () => {
   });
 });
 
+// The default weights with the tape-vs-draft dock off: Dynasty+ as the plain sum, so the tests below
+// read one piece at a time. The dock has its own block at the end of this file.
+const PLAIN: DynastyWeights = { ...DEFAULT_DYNASTY_WEIGHTS, gap: 0 };
+
 describe("scoreDynasty", () => {
   const base: DynastyInputs = {
     pos: "RB", aeScore: 0.8, rookieAge: { years: 21, estimated: false }, heightIn: 71, weightLb: 211, draftRound: null, draftPick: null,
   };
 
   it("adds the weighted window and size flags to the AE Score", () => {
-    const d = scoreDynasty({ ...base, weightLb: 190 }, DEFAULT_DYNASTY_WEIGHTS);
+    const d = scoreDynasty({ ...base, weightLb: 190 }, PLAIN);
     const size = ((190 / 71 - 2.97) / 0.135) * 0.1; // 5'11" 190: lean for the frame
     expect(d.dynasty).toBeCloseTo(0.8 + (7 / 6 - 1) + size, 9);
     expect(d.plus).toBeNull();
   });
 
   it("adds draft capital for Plus once a round is set", () => {
-    const r1 = scoreDynasty({ ...base, draftRound: 1 }, DEFAULT_DYNASTY_WEIGHTS);
-    const udfa = scoreDynasty({ ...base, draftRound: 8 }, DEFAULT_DYNASTY_WEIGHTS);
+    const r1 = scoreDynasty({ ...base, draftRound: 1 }, PLAIN);
+    const udfa = scoreDynasty({ ...base, draftRound: 8 }, PLAIN);
     // Draft weight defaults to 2.
     expect(DEFAULT_DYNASTY_WEIGHTS.draft).toBe(2);
     expect(r1.plus).toBeCloseTo(r1.dynasty + 2, 9);
@@ -110,71 +122,71 @@ describe("scoreDynasty", () => {
     const insideTag = { key: "inside" as const, label: "Inside", why: "inside +20 vs outside −4" };
     const d = scoreDynasty(
       { ...base, weightLb: 190, forty: slow, draftRound: 3, heightIn: 70, runSideTag: insideTag },
-      { age: 0, size: 0, speed: 0, lightInside: 0, draft: 0, landing: 0, role: 0, offense: 0, rushing: 0 },
+      { age: 0, size: 0, speed: 0, lightInside: 0, draft: 0, gap: 0, landing: 0, role: 0, offense: 0, rushing: 0 },
     );
     expect(d.dynasty).toBe(0.8);
     expect(d.plus).toBe(0.8);
-    const half = scoreDynasty({ ...base, draftRound: 3 }, { age: 1, size: 1, speed: 1, lightInside: 1, draft: 0.5, landing: 1, role: 1, offense: 1, rushing: 1 });
+    const half = scoreDynasty({ ...base, draftRound: 3 }, { age: 1, size: 1, speed: 1, lightInside: 1, draft: 0.5, gap: 0, landing: 1, role: 1, offense: 1, rushing: 1 });
     expect(half.plus! - half.dynasty).toBeCloseTo(0.5 * RB_DRAFT_CAPITAL[3], 9); // base is an RB
   });
 
   it("takes an RB's speed floor at the Speed slider's weight, into Dynasty and so Dynasty+; none for a WR (2026-11-15)", () => {
     // 4.75 at 211 lb: Speed Score 82.9, all of the floor's −0.7.
     const forty = { time: 4.75, source: "combine" as const };
-    const without = scoreDynasty({ ...base, draftRound: 4 }, DEFAULT_DYNASTY_WEIGHTS);
-    const rb = scoreDynasty({ ...base, draftRound: 4, forty }, DEFAULT_DYNASTY_WEIGHTS);
+    const without = scoreDynasty({ ...base, draftRound: 4 }, PLAIN);
+    const rb = scoreDynasty({ ...base, draftRound: 4, forty }, PLAIN);
     expect(DEFAULT_DYNASTY_WEIGHTS.speed).toBe(1);
     expect(rb.speed!.value).toBeCloseTo(-0.7, 12);
     expect(rb.dynasty - without.dynasty).toBeCloseTo(-0.7, 12);
     expect(rb.plus! - without.plus!).toBeCloseTo(-0.7, 12);
-    const doubled = scoreDynasty({ ...base, forty }, { ...DEFAULT_DYNASTY_WEIGHTS, speed: 2 });
+    const doubled = scoreDynasty({ ...base, forty }, { ...PLAIN, speed: 2 });
     expect(doubled.dynasty - without.dynasty).toBeCloseTo(-1.4, 12);
     // A fast back gets nothing extra; no 40 and a WR's 40 count for nothing.
-    expect(scoreDynasty({ ...base, forty: { time: 4.35, source: "combine" } }, DEFAULT_DYNASTY_WEIGHTS).dynasty).toBeCloseTo(without.dynasty, 12);
+    expect(scoreDynasty({ ...base, forty: { time: 4.35, source: "combine" } }, PLAIN).dynasty).toBeCloseTo(without.dynasty, 12);
     expect(without.speed).toBeNull();
-    const wr = scoreDynasty({ ...base, pos: "WR", forty }, DEFAULT_DYNASTY_WEIGHTS);
+    const wr = scoreDynasty({ ...base, pos: "WR", forty }, PLAIN);
     expect(wr.speed).toBeNull();
-    expect(wr.dynasty).toBeCloseTo(scoreDynasty({ ...base, pos: "WR" }, DEFAULT_DYNASTY_WEIGHTS).dynasty, 12);
+    expect(wr.dynasty).toBeCloseTo(scoreDynasty({ ...base, pos: "WR" }, PLAIN).dynasty, 12);
   });
 
   it("drops the speed floor once his class is drafted, from Dynasty and Dynasty+ (the user, 2026-11-15)", () => {
     const forty = { time: 4.75, source: "combine" as const };
-    const without = scoreDynasty({ ...base, draftRound: 4, classDrafted: true }, DEFAULT_DYNASTY_WEIGHTS);
-    const drafted = scoreDynasty({ ...base, draftRound: 4, forty, classDrafted: true }, DEFAULT_DYNASTY_WEIGHTS);
+    const without = scoreDynasty({ ...base, draftRound: 4, classDrafted: true }, PLAIN);
+    const drafted = scoreDynasty({ ...base, draftRound: 4, forty, classDrafted: true }, PLAIN);
     expect(drafted.speed!.value).toBe(0);
     expect(drafted.speed!.speedScore).toBeCloseTo(82.9, 1);
     expect(drafted.dynasty).toBeCloseTo(without.dynasty, 12);
     expect(drafted.plus!).toBeCloseTo(without.plus!, 12);
     // Before the draft it counts.
-    expect(scoreDynasty({ ...base, draftRound: 4, forty, classDrafted: false }, DEFAULT_DYNASTY_WEIGHTS).dynasty - without.dynasty).toBeCloseTo(-0.7, 12);
+    expect(scoreDynasty({ ...base, draftRound: 4, forty, classDrafted: false }, PLAIN).dynasty - without.dynasty).toBeCloseTo(-0.7, 12);
   });
 
   // 2026-11-19, the user: "I would do the -0.5 and maybe after the draft reduce it to -0.25 I still want it to be penalised".
   it("takes an RB's light-inside red flag at its slider's weight, into Dynasty and Dynasty+; halved once drafted, never off", () => {
     const insideTag = { key: "inside" as const, label: "Inside", why: "inside +20.1 pts on 22 runs vs outside −3.6 pts on 47 runs (SRAE)" };
     const light = { ...base, heightIn: 70, weightLb: 185, draftRound: 3 };
-    const without = scoreDynasty(light, DEFAULT_DYNASTY_WEIGHTS);
-    const flagged = scoreDynasty({ ...light, runSideTag: insideTag }, DEFAULT_DYNASTY_WEIGHTS);
+    const without = scoreDynasty(light, PLAIN);
+    const flagged = scoreDynasty({ ...light, runSideTag: insideTag }, PLAIN);
     expect(DEFAULT_DYNASTY_WEIGHTS.lightInside).toBe(1);
     expect(without.lightInside).toBeNull();
     expect(flagged.lightInside!.value).toBeCloseTo(-0.5, 12);
     expect(flagged.dynasty - without.dynasty).toBeCloseTo(-0.5, 12);
     expect(flagged.plus! - without.plus!).toBeCloseTo(-0.5, 12);
     // The slider scales it; 0 turns it off.
-    expect(scoreDynasty({ ...light, runSideTag: insideTag }, { ...DEFAULT_DYNASTY_WEIGHTS, lightInside: 2 }).dynasty - without.dynasty).toBeCloseTo(-1, 12);
-    expect(scoreDynasty({ ...light, runSideTag: insideTag }, { ...DEFAULT_DYNASTY_WEIGHTS, lightInside: 0 }).dynasty).toBeCloseTo(without.dynasty, 12);
+    expect(scoreDynasty({ ...light, runSideTag: insideTag }, { ...PLAIN, lightInside: 2 }).dynasty - without.dynasty).toBeCloseTo(-1, 12);
+    expect(scoreDynasty({ ...light, runSideTag: insideTag }, { ...PLAIN, lightInside: 0 }).dynasty).toBeCloseTo(without.dynasty, 12);
     // Drafted: −0.25, still on.
-    const drafted = scoreDynasty({ ...light, runSideTag: insideTag, classDrafted: true }, DEFAULT_DYNASTY_WEIGHTS);
-    expect(drafted.dynasty - scoreDynasty({ ...light, classDrafted: true }, DEFAULT_DYNASTY_WEIGHTS).dynasty).toBeCloseTo(-0.25, 12);
+    const drafted = scoreDynasty({ ...light, runSideTag: insideTag, classDrafted: true }, PLAIN);
+    expect(drafted.dynasty - scoreDynasty({ ...light, classDrafted: true }, PLAIN).dynasty).toBeCloseTo(-0.25, 12);
     // A 198 weigh-in clears it; an Outside tag or a WR never gets it.
-    expect(scoreDynasty({ ...light, runSideTag: insideTag, weighInLb: 198 }, DEFAULT_DYNASTY_WEIGHTS).lightInside).toBeNull();
-    expect(scoreDynasty({ ...light, runSideTag: { ...insideTag, key: "outside", label: "Outside" } }, DEFAULT_DYNASTY_WEIGHTS).lightInside).toBeNull();
-    expect(scoreDynasty({ ...light, pos: "WR", runSideTag: insideTag }, DEFAULT_DYNASTY_WEIGHTS).lightInside).toBeNull();
+    expect(scoreDynasty({ ...light, runSideTag: insideTag, weighInLb: 198 }, PLAIN).lightInside).toBeNull();
+    expect(scoreDynasty({ ...light, runSideTag: { ...insideTag, key: "outside", label: "Outside" } }, PLAIN).lightInside).toBeNull();
+    expect(scoreDynasty({ ...light, pos: "WR", runSideTag: insideTag }, PLAIN).lightInside).toBeNull();
   });
 
   it("counts 80% of a QB's AE Score before the draft, and never in Dynasty+ (the user, 2026-11-18)", () => {
     expect(QB_PREDRAFT_SCALE).toBe(0.8);
-    const zero = { ...DEFAULT_DYNASTY_WEIGHTS, age: 0, size: 0, speed: 0, rushing: 0 };
+    const zero = { ...PLAIN, age: 0, size: 0, speed: 0, rushing: 0 };
     const qb = (aeScore: number, extra: Partial<DynastyInputs> = {}) =>
       scoreDynasty({ ...base, pos: "QB", aeScore, ...extra }, zero);
     // A strong QB loses 20% of his edge, a weak one comes 20% back toward 0.
@@ -199,7 +211,7 @@ describe("scoreDynasty", () => {
 
   it("adds a QB's rushing bonus at the Rushing slider's weight, into Dynasty and so Dynasty+, and only for a QB (2026-11-10)", () => {
     const rushing = { value: 0.2, label: "55 rush yds/game" };
-    const w = { ...DEFAULT_DYNASTY_WEIGHTS, rushing: 1.5 };
+    const w = { ...PLAIN, rushing: 1.5 };
     const without = scoreDynasty({ ...base, pos: "QB", draftRound: 2 }, w);
     const qb = scoreDynasty({ ...base, pos: "QB", draftRound: 2, rushing }, w);
     expect(qb.rushing).toEqual(rushing);
@@ -212,7 +224,7 @@ describe("scoreDynasty", () => {
   });
 
   it("treats an unknown age as no adjustment", () => {
-    const d = scoreDynasty({ ...base, rookieAge: null }, DEFAULT_DYNASTY_WEIGHTS);
+    const d = scoreDynasty({ ...base, rookieAge: null }, PLAIN);
     expect(d.window).toBeNull();
     expect(d.dynasty).toBe(0.8);
   });
@@ -225,8 +237,8 @@ describe("scoreDynasty", () => {
   });
 
   it("reads draft capital from the overall pick once one is set", () => {
-    const early = scoreDynasty({ ...base, draftRound: 2, draftPick: 33 }, DEFAULT_DYNASTY_WEIGHTS);
-    const late = scoreDynasty({ ...base, draftRound: 2, draftPick: 64 }, DEFAULT_DYNASTY_WEIGHTS);
+    const early = scoreDynasty({ ...base, draftRound: 2, draftPick: 33 }, PLAIN);
+    const late = scoreDynasty({ ...base, draftRound: 2, draftPick: 64 }, PLAIN);
     expect(early.draftCapital).toBeCloseTo(draftCapitalForPick(33, "RB"), 12);
     expect(early.plus! - late.plus!).toBeCloseTo(2 * (draftCapitalForPick(33, "RB") - draftCapitalForPick(64, "RB")), 9);
     expect(early.plus!).toBeGreaterThan(late.plus!);
@@ -324,7 +336,7 @@ describe("an RB's draft capital (the user, 2026-11-20)", () => {
     expect(draftCapitalAt(8, 300, "RB")).toBe(-1);
     expect(draftCapitalForPick(160, "TE")).toBeCloseTo(draftCapitalForPick(160), 12);
     expect(scoreDynasty({ pos: "RB", aeScore: 0, rookieAge: null, heightIn: null, weightLb: null, draftRound: 6, draftPick: null },
-      DEFAULT_DYNASTY_WEIGHTS).plus).toBeCloseTo(2 * -0.3, 12);
+      PLAIN).plus).toBeCloseTo(2 * -0.3, 12);
   });
 
   it("prices an RB teammate ahead on the RB curve", () => {
@@ -397,7 +409,7 @@ describe("a QB's draft capital", () => {
     const qb = (draftPick: number): DynastyInputs => ({
       pos: "QB", aeScore: 0, rookieAge: null, heightIn: null, weightLb: null, draftRound: 4, draftPick,
     });
-    expect(scoreDynasty(qb(109), DEFAULT_DYNASTY_WEIGHTS).draftCapital).toBeCloseTo(draftCapitalForPick(109, "QB"), 12);
+    expect(scoreDynasty(qb(109), PLAIN).draftCapital).toBeCloseTo(draftCapitalForPick(109, "QB"), 12);
     // A QB taken at 20 ahead of one at 109: on the QB curve they're 0.85 of capital
     // apart (0.17 of the 0.2); on everyone else's, 0.987 apart.
     const ahead = { name: "Ahead", position: "QB" as const, overall: 20, round: 1, moveTe: false };
@@ -469,7 +481,7 @@ describe("projected pick from the consensus board", () => {
   const qb: DynastyInputs = { pos: "QB", aeScore: 1.5, rookieAge: null, heightIn: null, weightLb: null, draftRound: null, draftPick: null };
 
   it("gives Dynasty+ from the rank when no round is set, backing out the QB discount", () => {
-    const d = scoreDynasty({ ...qb, consensusRank: 40 }, DEFAULT_DYNASTY_WEIGHTS);
+    const d = scoreDynasty({ ...qb, consensusRank: 40 }, PLAIN);
     expect(d.projected).toEqual({ rank: 40, from: 30, to: 50 });
     expect(d.draftCapital).toBeCloseTo(projectedCapital(40, "QB"), 12);
     // Dynasty carries the pre-draft discount; Dynasty+ takes it off, as with a real pick.
@@ -479,18 +491,18 @@ describe("projected pick from the consensus board", () => {
 
   it("capital only: landing inputs wait for the real pick", () => {
     const landing = { competitors: [], standing: { value: 0.2 } as never, team: null };
-    const d = scoreDynasty({ ...qb, pos: "WR", consensusRank: 40, landing }, DEFAULT_DYNASTY_WEIGHTS);
+    const d = scoreDynasty({ ...qb, pos: "WR", consensusRank: 40, landing }, PLAIN);
     expect(d.landing).toBeNull();
     expect(d.plus).toBeCloseTo(1.5 + 2 * projectedCapital(40, "WR"), 12);
   });
 
   it("a real round wins over the consensus rank, and no rank means no Dynasty+", () => {
-    const real = scoreDynasty({ ...qb, pos: "WR", consensusRank: 40, draftRound: 1, draftPick: 3 }, DEFAULT_DYNASTY_WEIGHTS);
+    const real = scoreDynasty({ ...qb, pos: "WR", consensusRank: 40, draftRound: 1, draftPick: 3 }, PLAIN);
     expect(real.projected).toBeNull();
     expect(real.draftCapital).toBeCloseTo(draftCapitalForPick(3, "WR"), 12);
-    const none = scoreDynasty({ ...qb, consensusRank: null }, DEFAULT_DYNASTY_WEIGHTS);
+    const none = scoreDynasty({ ...qb, consensusRank: null }, PLAIN);
     expect([none.projected, none.draftCapital, none.plus, none.projectedUndrafted]).toEqual([null, null, null, false]);
-    expect(scoreDynasty({ ...qb, consensusRank: 0 }, DEFAULT_DYNASTY_WEIGHTS).plus).toBeNull();
+    expect(scoreDynasty({ ...qb, consensusRank: 0 }, PLAIN).plus).toBeNull();
   });
 
   // Stage 4 of the 2026-11-27 positional value plan (the user's H-1 call).
@@ -498,22 +510,120 @@ describe("projected pick from the consensus board", () => {
     expect(NOT_ON_CONSENSUS_CAPITAL).toBe(DRAFT_CAPITAL[UNDRAFTED_ROUND]);
     // Where the curve already ends: every slot in a deep rank's window is undrafted.
     expect(projectedCapital(400, "WR")).toBe(NOT_ON_CONSENSUS_CAPITAL);
-    const d = scoreDynasty({ ...qb, notOnConsensus: true }, DEFAULT_DYNASTY_WEIGHTS);
+    const d = scoreDynasty({ ...qb, notOnConsensus: true }, PLAIN);
     expect(d.projectedUndrafted).toBe(true);
     expect(d.projected).toBeNull();
     expect(d.draftCapital).toBe(-1);
     expect(d.plus).toBeCloseTo(1.5 - 2, 12);
     for (const pos of ["RB", "WR", "TE"] as const) {
-      expect(scoreDynasty({ ...qb, pos, notOnConsensus: true }, DEFAULT_DYNASTY_WEIGHTS).plus).toBeCloseTo(1.5 - 2, 12);
+      expect(scoreDynasty({ ...qb, pos, notOnConsensus: true }, PLAIN).plus).toBeCloseTo(1.5 - 2, 12);
     }
   });
 
   it("a real round or a consensus rank wins over not on the list", () => {
-    const real = scoreDynasty({ ...qb, pos: "WR", notOnConsensus: true, draftRound: 2, draftPick: 40 }, DEFAULT_DYNASTY_WEIGHTS);
+    const real = scoreDynasty({ ...qb, pos: "WR", notOnConsensus: true, draftRound: 2, draftPick: 40 }, PLAIN);
     expect(real.projectedUndrafted).toBe(false);
     expect(real.draftCapital).toBeCloseTo(draftCapitalForPick(40, "WR"), 12);
-    const ranked = scoreDynasty({ ...qb, pos: "WR", notOnConsensus: true, consensusRank: 40 }, DEFAULT_DYNASTY_WEIGHTS);
+    const ranked = scoreDynasty({ ...qb, pos: "WR", notOnConsensus: true, consensusRank: 40 }, PLAIN);
     expect(ranked.projectedUndrafted).toBe(false);
     expect(ranked.projected).toEqual({ rank: 40, from: 30, to: 50 });
+  });
+});
+
+// The user, 2026-12-07: Cam Coleman, WR22 on tape and #19 on the consensus board, read WR4 on Dynasty+.
+describe("the tape-vs-draft dock", () => {
+  const D = DEFAULT_DYNASTY_WEIGHTS;
+  const wr: DynastyInputs = { pos: "WR", aeScore: 0.5, rookieAge: null, heightIn: null, weightLb: null, draftRound: null, draftPick: null };
+
+  it("defaults to half the gap, on a slider that stops at 1", () => {
+    expect(D.gap).toBe(0.5);
+    expect(GAP_WEIGHT_MAX).toBe(1);
+    expect(weightMax("gap")).toBe(1);
+    expect(weightMax("draft")).toBe(WEIGHT_MAX);
+    expect(gapWeight({ gap: 0.25 })).toBe(0.25);
+    // Past 1 a better read would lower the score, so the weight is held; a missing or broken one is off.
+    expect(gapWeight({ gap: 3 })).toBe(1);
+    expect(gapWeight({ gap: -1 })).toBe(0);
+    expect(gapWeight({ gap: Number.NaN })).toBe(0);
+    expect(gapWeight({} as never)).toBe(0);
+  });
+
+  it("takes the weight's share of the gap off, whichever read is higher", () => {
+    // Coleman on 2026-12-07: tape −0.109, capital +0.969 (+1.938 at 2×), 2.047 apart: 1.83 → 0.81.
+    expect(capitalGapDock(-0.109, 0.969, D)).toBeCloseTo(-0.5 * (1.938 + 0.109), 12);
+    expect(plusBeforeLanding(-0.109, 0.969, D)).toBeCloseTo(-0.109 + 1.938 - 1.0235, 12);
+    // The other way round (tape +1.36, the board at #125: −0.145, −0.29 at 2×): the same rule.
+    expect(capitalGapDock(1.36, -0.145, D)).toBeCloseTo(-0.5 * (1.36 + 0.29), 12);
+    // The two agree: nothing off (and a plain 0, not −0, for the tooltip's sign).
+    expect(Object.is(capitalGapDock(1, 0.5, D), 0)).toBe(true);
+    // Never a bonus.
+    for (const [t, c] of [[2, 1], [-2, 1], [0, -1], [1.5, 0.2]]) expect(capitalGapDock(t, c, D)).toBeLessThanOrEqual(0);
+  });
+
+  it("is the lower read counted (1 + g) times and the higher (1 − g): the plain sum at 0, only the lower at 1", () => {
+    const at = (gap: number) => plusBeforeLanding(-0.1, 1, { draft: 2, gap });
+    expect(at(0)).toBeCloseTo(-0.1 + 2, 12);
+    expect(at(0.5)).toBeCloseTo(1.5 * -0.1 + 0.5 * 2, 12);
+    expect(at(1)).toBeCloseTo(2 * -0.1, 12);
+    expect(at(3)).toBeCloseTo(at(1), 12);
+    expect(Object.is(capitalGapDock(-0.1, 1, { draft: 2, gap: 0 }), 0)).toBe(true);
+    // The gap is measured at the Draft slider's weight.
+    expect(capitalGapDock(0, 1, { draft: 1, gap: 0.5 })).toBeCloseTo(-0.5, 12);
+    expect(capitalGapDock(0, 1, { draft: 2, gap: 0.5 })).toBeCloseTo(-1, 12);
+  });
+
+  it("puts a player both reads like over one only the draft likes and one only the tape likes", () => {
+    const both = plusBeforeLanding(1, 0.5, D);      // tape +1.0, capital +1.0
+    const draftOnly = plusBeforeLanding(-0.1, 1, D); // tape −0.1, capital +2.0
+    const tapeOnly = plusBeforeLanding(2, -0.1, D);  // tape +2.0, capital −0.2
+    // Added plainly, the first two tie at +1.9 / +2.0 and the third is +1.8.
+    expect(both).toBeCloseTo(2, 12);
+    expect(draftOnly).toBeCloseTo(0.85, 12);
+    expect(tapeOnly).toBeCloseTo(0.7, 12);
+    // A better read never lowers the score.
+    expect(plusBeforeLanding(0, 1, D)).toBeGreaterThan(draftOnly);
+    expect(plusBeforeLanding(-0.1, 1.1, D)).toBeGreaterThan(draftOnly);
+  });
+
+  it("is in Dynasty+ for a projected pick, a real one and a player off the board, and null without one", () => {
+    const none = scoreDynasty(wr, D);
+    expect([none.plus, none.gapDock]).toEqual([null, null]);
+    const projected = scoreDynasty({ ...wr, consensusRank: 40 }, D);
+    const cap = projectedCapital(40, "WR");
+    expect(projected.gapDock).toBeCloseTo(-0.5 * Math.abs(2 * cap - 0.5), 12);
+    expect(projected.plus).toBeCloseTo(0.5 + 2 * cap + projected.gapDock!, 12);
+    const real = scoreDynasty({ ...wr, draftRound: 1, draftPick: 3 }, D);
+    expect(real.plus).toBeCloseTo(plusBeforeLanding(0.5, draftCapitalForPick(3, "WR"), D), 12);
+    // Off the board: tape +0.5 against −2.0, so 1.25 more comes off: −1.5 → −2.75.
+    const nc = scoreDynasty({ ...wr, notOnConsensus: true }, D);
+    expect(nc.gapDock).toBeCloseTo(-1.25, 12);
+    expect(nc.plus).toBeCloseTo(-2.75, 12);
+    // The Gap slider at 0: Dynasty+ as it was before 2026-12-07.
+    expect(scoreDynasty({ ...wr, consensusRank: 40 }, PLAIN).plus).toBeCloseTo(0.5 + 2 * cap, 12);
+    expect(Object.is(scoreDynasty({ ...wr, consensusRank: 40 }, PLAIN).gapDock, 0)).toBe(true);
+  });
+
+  it("reads a QB's tape without the pre-draft discount", () => {
+    const d = scoreDynasty({ ...wr, pos: "QB", aeScore: 1.5, consensusRank: 40 }, D);
+    const cap = projectedCapital(40, "QB");
+    expect(d.dynasty).toBeCloseTo(1.5 * QB_PREDRAFT_SCALE, 12);
+    expect(d.gapDock).toBeCloseTo(-0.5 * Math.abs(2 * cap - 1.5), 12);
+    expect(d.plus).toBeCloseTo(plusBeforeLanding(1.5, cap, D), 12);
+  });
+
+  it("leaves the landing pieces out of the gap: they are added after it at their own weights", () => {
+    const landing = { competitors: [], standing: { value: 0.2 } as never, team: null };
+    const bare = scoreDynasty({ ...wr, draftRound: 1, draftPick: 3 }, D);
+    const landed = scoreDynasty({ ...wr, draftRound: 1, draftPick: 3, landing }, D);
+    expect(landed.gapDock).toBeCloseTo(bare.gapDock!, 12);
+    expect(landed.plus! - bare.plus!).toBeCloseTo(0.2, 12);
+    expect(scoreDynasty({ ...wr, draftRound: 1, draftPick: 3, landing }, { ...D, role: 2 }).plus! - bare.plus!).toBeCloseTo(0.4, 12);
+  });
+
+  it("says so in the tooltip, and nothing with the slider at 0 or no Dynasty+", () => {
+    const d = scoreDynasty({ ...wr, aeScore: -0.109, consensusRank: 19 }, D);
+    expect(gapDockLine(d, D)).toBe("Tape vs draft: his tape −0.11 and his draft capital +1.94 are 2.05 apart, and 50% of that comes off (Gap slider) → −1.02");
+    expect(gapDockLine(scoreDynasty({ ...wr, consensusRank: 19 }, PLAIN), PLAIN)).toBeNull();
+    expect(gapDockLine(scoreDynasty(wr, D), D)).toBeNull();
   });
 });

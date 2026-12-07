@@ -9,7 +9,7 @@ import {
 } from "../../lib/scouting/aeComposite";
 import {
   PRIME_END_AGE, REFERENCE_ROOKIE_AGE, QB_PREDRAFT_SCALE,
-  WEIGHT_MIN, WEIGHT_MAX, WEIGHT_STEP,
+  WEIGHT_MIN, WEIGHT_STEP, weightMax, gapDockLine,
   type DynastyBreakdown, type DynastyWeights,
 } from "../../lib/scouting/dynastyScore";
 import { type ProspectAge } from "../../lib/scouting/prospectAge";
@@ -122,6 +122,7 @@ const WEIGHT_SLIDERS: { key: keyof DynastyWeights; label: string; hint: string }
   { key: "lightInside", label: "Light Inside", hint: `How much an RB's light-inside-runner red flag counts: an RB with the Inside tag (above average on inside runs, below on outside ones) on a light frame (pounds per inch of height, on his weigh-in when there is one) loses up to ${Math.abs(LIGHT_INSIDE.value).toFixed(1)} at 1×, all of it at ${LIGHT_INSIDE.full.toFixed(2)} lb per inch and under, none from ${LIGHT_INSIDE.none.toFixed(2)} (at 5'10": 189 lb and under / 196 and up). Halved to ${Math.abs(LIGHT_INSIDE.draftedValue).toFixed(2)} once his class is drafted. Never a bonus` },
   { key: "rushing", label: "QB Rushing", hint: "How much a QB's rushing counts: rushing yards per game over his PFF full seasons (carries × yards per carry, no TDs), 0 at the college median (26) up to +0.3 at 62+ at 1×, only as much as his passing allows (none in the bottom third of charted QBs, all of it in the top third)" },
   { key: "draft", label: "Draft", hint: "How much draft capital counts in Dynasty Score Plus: by overall pick, or the round's average when no pick is set" },
+  { key: "gap", label: "Gap", hint: "How much a gap between his tape and his draft capital costs in Dynasty Score Plus: this share of the gap between his Dynasty Score and his draft capital (at the Draft slider's weight) comes off, so a player ranks high only when both agree. Never a bonus. 0 = off (the two are simply added); at 1 the higher of the two adds nothing" },
   { key: "landing", label: "Landing", hint: "How much his team's room counts in Dynasty Score Plus (2027 classes on): rookie competition (the players at his position his team drafted ahead of him; WRs and Move TEs count against each other), the established veterans ahead of him, and his path by year 2 (Post-Draft tab)" },
   { key: "role", label: "Role", hint: "How much role standing counts in Dynasty Score Plus (2027 classes on): where he ranks among his class's players at the role he'll play (Will Play (Post), else his best role bucket), up to ±0.25 at 1×" },
   { key: "offense", label: "Offense", hint: "How much his NFL offense counts in Dynasty Score Plus (2027 classes on): his starting QB's passing grade (not for a QB) and pass-heavy / balanced / run-heavy (Post-Draft tab), up to ±0.3 at 1×" },
@@ -1015,19 +1016,24 @@ export default function BigBoard({
     if (d.rushing) lines.push(`Rushing: ${d.rushing.label} → ${signed(weights.rushing * d.rushing.value, 2)}`);
     if (d.qbDiscount) lines.push(`QB pre-draft: ${d.qbDiscount.label} → ${signed(d.qbDiscount.value, 2)}`);
     lines.push(`= Dynasty ${signed(d.dynasty, 2)}`);
+    // The tape-vs-draft dock (dynastyScore.ts capitalGapDock), right under the capital it is measured against.
+    const gapLine = plus ? gapDockLine(d, weights) : null;
     if (plus && d.draftCapital != null && d.projected) {
       if (d.qbDiscount) lines.push(`QB pre-draft discount comes off (the projected pick prices it in) → ${signed(-d.qbDiscount.value, 2)}`);
       lines.push(`Projected: ${projectedCapitalLabel(d.projected.rank, p.position, p.consensus_at)} → ${signed(weights.draft * d.draftCapital, 2)}`);
+      if (gapLine) lines.push(gapLine);
       lines.push("Capital only: the landing spot waits for his real pick, which replaces this");
       lines.push(`= Dynasty+ ${signed(d.plus!, 2)} (projected)`);
     } else if (plus && d.draftCapital != null && d.projectedUndrafted) {
       if (d.qbDiscount) lines.push(`QB pre-draft discount comes off (the projected pick prices it in) → ${signed(-d.qbDiscount.value, 2)}`);
       lines.push(`NC: ${projectedUndraftedLabel(p.consensus_at)} → ${signed(weights.draft * d.draftCapital, 2)}`);
+      if (gapLine) lines.push(gapLine);
       lines.push("His real round replaces this");
       lines.push(`= Dynasty+ ${signed(d.plus!, 2)} (projected undrafted)`);
     } else if (plus && d.draftCapital != null) {
       if (d.qbDiscount) lines.push(`QB pre-draft discount comes off (the pick prices it in) → ${signed(-d.qbDiscount.value, 2)}`);
       lines.push(`Drafted: ${draftCapitalLabel(p.draft_round!, p.draft_pick, p.position)} → ${signed(weights.draft * d.draftCapital, 2)}`);
+      if (gapLine) lines.push(gapLine);
       lines.push(...landingLines(d.landing, p.draft_class_year, weights));
       lines.push(`= Dynasty+ ${signed(d.plus!, 2)}`);
     }
@@ -1803,7 +1809,7 @@ export default function BigBoard({
                       <label key={w.key} className="flex items-center gap-2" title={w.hint}>
                         <span className="w-[84px]">{w.label}</span>
                         <input
-                          type="range" min={WEIGHT_MIN} max={WEIGHT_MAX} step={WEIGHT_STEP}
+                          type="range" min={WEIGHT_MIN} max={weightMax(w.key)} step={WEIGHT_STEP}
                           value={weights[w.key]}
                           onChange={(e) => setWeight(w.key, Number(e.target.value))}
                           aria-label={`${w.label} weight`}
