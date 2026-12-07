@@ -39,7 +39,7 @@ describe("GET /api/next-season-lines", () => {
     expect(h.readNextSeasonSave).toHaveBeenCalledWith(db, hubSeason(new Date()));
   });
 
-  it("answers 503, uncached, where the server has no database key (local dev, previews)", async () => {
+  it("answers 503, uncached, where the server has no database key (local dev)", async () => {
     h.getSupabaseAdmin.mockReturnValue(null);
     const res = await GET(req());
     expect(res.status).toBe(503);

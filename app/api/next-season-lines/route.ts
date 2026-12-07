@@ -37,7 +37,7 @@ export async function GET(req: NextRequest) {
   const rl = await checkRateLimit(req, 30, 60_000, "next-season-lines");
   if (!rl.allowed) return rl.response;
 
-  // No service key (local dev, previews): the page goes on with the flat stand-in.
+  // No service key (local dev): the page goes on with the flat stand-in.
   const db = getSupabaseAdmin();
   if (!db) return apiError("The next-season lines can't be read here: the server has no database key.", 503, "NEXT_LINES_NOT_CONFIGURED");
 
