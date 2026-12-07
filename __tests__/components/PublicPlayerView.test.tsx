@@ -3,7 +3,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
 import PublicPlayerView from "@/components/PublicPlayerView";
 import { countFontSize } from "@/components/scouting/shared/RouteTreeChart";
-import { parseSharedPlayerReport, type SharedPlayerReport, type SharedPlayerView } from "@/lib/scouting/sharedPlayer";
+import { parseSharedPlayerReport, type SharedPlayerReport, type SharedPlayerView, type SharedWRReport } from "@/lib/scouting/sharedPlayer";
 
 // The public, read-only player page (/player/{token}): page 1 the two route trees and success rate vs coverage,
 // page 2 every route against every coverage, each rate with its count (the user's approved mock-up, 2026-12-07).
@@ -18,7 +18,7 @@ const TOKEN = "0123456789abcdef0123456789abcdef";
 const box = (n: number, open: number, tier = "none") => ({ n, open, tier });
 
 // Jeremiah Smith's page as charted on 2026-12-07, three of his routes.
-const REPORT: SharedPlayerReport = parseSharedPlayerReport({
+const REPORT = parseSharedPlayerReport({
   name: "Jeremiah Smith", pos: "WR", school: "Ohio State", classYear: 2027, jersey: "4", ht: "6'4\"", wt: 222,
   games: 7, routes: 208, open: 155, pctile: 88, unmarked: 2,
   routeRows: [
@@ -32,9 +32,9 @@ const REPORT: SharedPlayerReport = parseSharedPlayerReport({
     { key: "press", n: 44, open: 31, pctile: 88 },
     { key: "double", n: 14, open: 6, pctile: null },
   ],
-})!;
+}) as SharedWRReport;
 
-function renderPage(report = REPORT, initialView?: SharedPlayerView) {
+function renderPage(report: SharedPlayerReport = REPORT, initialView?: SharedPlayerView) {
   return render(<PublicPlayerView token={TOKEN} initialView={initialView}
     result={{ status: "ready", player: { report, updatedAt: "2026-12-07T18:00:00Z" } }} />);
 }

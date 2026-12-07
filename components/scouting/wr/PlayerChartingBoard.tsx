@@ -6,8 +6,6 @@ import { logger } from "../../../lib/logger";
 const log = logger("scouting/PlayerChartingBoard");
 import PlayerNotesList from "../PlayerNotesList";
 import PlayerCharts from "./PlayerCharts";
-import PlayerShareControl from "../PlayerShareControl";
-import type { PlayerSharing } from "../shared/hooks/usePlayerShares";
 import type {
   Prospect,
   ProspectWithStats,
@@ -69,11 +67,9 @@ interface Props {
   /** The league WR difficulty model, built by ScoutingHub (the same one the
    *  SAE / cSAE columns use), for the per-game SAE badges. */
   wrModel: WRDifficultyModel;
-  /** The user's shared player pages (/player/{token}): the Charts tab's Share player page button. */
-  playerSharing?: PlayerSharing;
 }
 
-export default function PlayerChartingBoard({ prospect, initialGameId, onBack, onDataChanged, overviewData, allProspects, wrModel, playerSharing }: Props) {
+export default function PlayerChartingBoard({ prospect, initialGameId, onBack, onDataChanged, overviewData, allProspects, wrModel }: Props) {
   const [plays, setPlays] = useState<RoutePlay[]>([]);
 
 
@@ -866,12 +862,7 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
       renderCharts={() => {
         const current = allProspects.find((p) => p.id === prospect.id);
         if (!current) return <BoardEmpty>Loading prospect data…</BoardEmpty>;
-        return (
-          <div className="space-y-6">
-            {playerSharing && <PlayerShareControl prospectId={prospect.id} name={prospect.name} sharing={playerSharing} />}
-            <PlayerCharts prospect={current} allProspects={allProspects} />
-          </div>
-        );
+        return <PlayerCharts prospect={current} allProspects={allProspects} />;
       }}
     />
   );

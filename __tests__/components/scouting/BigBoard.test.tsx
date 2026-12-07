@@ -11,6 +11,8 @@ import { EMPTY_GRADING_DATA } from "@/lib/scouting/aeComponents";
 import type { ProspectWithStats, AEScoreLock, BoardScores } from "@/lib/types";
 import type { RoleFit } from "@/lib/scouting/roleFit";
 import type { BoardShare, SharedBoardRow } from "@/lib/scouting/sharedBoard";
+import type { PlayerSharing } from "@/components/scouting/shared/hooks/usePlayerShares";
+import { parseSharedPlayerReport } from "@/lib/scouting/sharedPlayer";
 import { totalsFor } from "@/lib/pff/totals";
 import { gradeFromDynasty } from "@/lib/scouting/prospectGrade";
 import { DEFAULT_DYNASTY_WEIGHTS, NOT_ON_CONSENSUS_CAPITAL, QB_PREDRAFT_SCALE, plusBeforeLanding, projectedCapital } from "@/lib/scouting/dynastyScore";
@@ -1146,7 +1148,7 @@ describe("Prospect Overview agrees with the Big Board", () => {
   });
 });
 
-describe("Prospect report: score pieces, Production and Print / PDF", () => {
+describe("Prospect report: score pieces, Production and the Share player page button", () => {
   const POOL = Array.from({ length: 10 }, (_, i) => prospect(`pq${i}`, `Pool QB ${i}`, "QB", 10 + i));
   const data = (prospects: ProspectWithStats[]): OverviewData => ({
     prospects, games: [], rbPlays: [], qbPlays: [], tePlays: [], gameRouteCells: null,
@@ -1174,25 +1176,35 @@ describe("Prospect report: score pieces, Production and Print / PDF", () => {
     expect(screen.getByText(/No production numbers for his games yet/)).toBeTruthy();
   });
 
-  it("prints the report on white: Overview, the score pieces and Production, then clears the copy", () => {
-    const print = vi.fn();
-    vi.stubGlobal("print", print);
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 1; });
-    render(<ProspectOverview prospectId="qb1" data={data([...PROSPECTS, ...POOL])} />);
+  it("shares his player page from the Overview's header, where Print / PDF was", () => {
+    const TOKEN = "0123456789abcdef0123456789abcdef";
+    const page = parseSharedPlayerReport({ name: "Quarter One", pos: "QB", throws: 50, onTarget: 40, routeRows: [], situations: [] })!;
+    const sharing = (extra: Partial<PlayerSharing> = {}): PlayerSharing => ({
+      status: "ready", shares: new Map(), reports: new Map([["qb1", page]]), ready: { WR: true, QB: true, RB: true, TE: true },
+      create: vi.fn(async () => TOKEN), ...extra,
+    });
+    const all = [...PROSPECTS, ...POOL];
+    // No sharing handed in: no button, and Print / PDF is gone.
+    render(<ProspectOverview prospectId="qb1" data={data(all)} />);
+    expect(screen.getByText("PLAYER REPORT")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Print / PDF" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Share player page" })).toBeNull();
     expect(document.getElementById("prospect-print-root")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Print / PDF" }));
-    const root = document.getElementById("prospect-print-root")!;
-    expect(root.parentElement).toBe(document.body);
-    expect(print).toHaveBeenCalledTimes(1);
-    expect(within(root).getByText("PLAYER REPORT")).toBeTruthy();
-    expect(within(root).getByText("AE Score, piece by piece")).toBeTruthy();
-    expect(within(root).getByText("PRODUCTION")).toBeTruthy();
-    expect(within(root).queryByRole("button", { name: "Print / PDF" })).toBeNull();
-    expect(root.querySelector("article")!.className).toContain("bg-white");
-    fireEvent(window, new Event("afterprint"));
-    expect(document.getElementById("prospect-print-root")).toBeNull();
-    vi.unstubAllGlobals();
-    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    cleanup();
+    // Not shared yet: the button makes the link.
+    const fresh = sharing();
+    render(<ProspectOverview prospectId="qb1" data={{ ...data(all), playerSharing: fresh }} />);
+    const make = screen.getByRole("button", { name: "Share player page" }) as HTMLButtonElement;
+    expect(make.disabled).toBe(false);
+    expect(make.parentElement?.title).toContain("his throw charts");
+    fireEvent.click(make);
+    expect(fresh.create).toHaveBeenCalledWith("qb1");
+    cleanup();
+    // Already shared: the link, and the page as others see it.
+    const shared = sharing({ shares: new Map([["qb1", { prospectId: "qb1", token: TOKEN, report: page, updatedAt: "2026-12-07T18:00:00Z" }]]) });
+    render(<ProspectOverview prospectId="qb1" data={{ ...data(all), playerSharing: shared }} />);
+    expect(screen.getByRole("button", { name: "Share player page" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "View" }).getAttribute("href")).toBe(`/player/${TOKEN}`);
   });
 });
 

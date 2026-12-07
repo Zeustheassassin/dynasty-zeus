@@ -8,27 +8,32 @@ import { supabase } from "../../../../lib/supabaseclient";
 
 const log = logger("usePlayerShares");
 
-/** The user's shared player pages (/player/{token}, migration 135), as the charting boards read them. */
+/** The user's shared player pages (/player/{token}, migration 135), as the prospect Overview reads them. */
 export interface PlayerSharing {
   /** The user's links: still loading, the table isn't there (migration 135), or loaded. */
   status: "loading" | "missing" | "ready";
   /** Each shared prospect's link, by prospect id. */
   shares: ReadonlyMap<string, PlayerShare>;
-  /** Every WR's page as the app works it out now, by prospect id; null until every input behind it has loaded. */
+  /** Every prospect's page as the app works it out now, by prospect id; null until any position's has loaded. */
   reports: ReadonlyMap<string, SharedPlayerReport> | null;
+  /** Which positions' pages are worked out: a QB's, RB's and TE's need their plays, which load on demand. */
+  ready: PlayerPagesReady;
   /** Save a prospect's page and make its link; resolves with the token, or null if it failed. */
   create: (prospectId: string) => Promise<string | null>;
 }
 
+export type PlayerPagesReady = Readonly<Record<SharedPlayerReport["pos"], boolean>>;
+
 const NO_SHARES: ReadonlyMap<string, PlayerShare> = new Map();
+const NONE_READY: PlayerPagesReady = { WR: false, QB: false, RB: false, TE: false };
 
 /**
  * Loads the user's shared player pages once per visit, makes a new one on request, and keeps every one already
  * shared up to date: whenever Scouting is open and a shared player's page reads differently from what was saved
- * (more routes charted, a game set aside, the pool he's compared with moved), it is saved again. The link itself
- * never changes.
+ * (more plays charted, a game set aside, the pool he's compared with moved), it is saved again. The link itself
+ * never changes. A shared player whose position hasn't loaded has no report here, and his page keeps what it held.
  */
-export function usePlayerShares(reports: ReadonlyMap<string, SharedPlayerReport> | null): PlayerSharing {
+export function usePlayerShares(reports: ReadonlyMap<string, SharedPlayerReport> | null, ready?: PlayerPagesReady): PlayerSharing {
   const [shares, setShares] = useState<ReadonlyMap<string, PlayerShare> | null>(null);
   const [missing, setMissing] = useState(false);
 
@@ -99,7 +104,10 @@ export function usePlayerShares(reports: ReadonlyMap<string, SharedPlayerReport>
   }, [shares, reports, save]);
 
   return useMemo(
-    () => ({ status: missing ? "missing" : shares ? "ready" : "loading", shares: shares ?? NO_SHARES, reports, create }),
-    [missing, shares, reports, create],
+    () => ({
+      status: missing ? "missing" : shares ? "ready" : "loading", shares: shares ?? NO_SHARES, reports, create,
+      ready: ready ?? (reports ? { WR: true, QB: true, RB: true, TE: true } : NONE_READY),
+    }),
+    [missing, shares, reports, create, ready],
   );
 }

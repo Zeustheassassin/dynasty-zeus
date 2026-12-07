@@ -222,6 +222,8 @@ export function wrOverview(p: ProspectWithStats, pff: PffValues, cover: PffCover
 
 const isThrown = (pl: QBPlay) =>
   pl.play_type !== "run" && pl.timing !== "scramble" && pl.timing !== "sack" && pl.timing !== "throw_away";
+/** A throw with its accuracy charted: the pool every on-target rate is over (tipped balls left out). */
+export const isGradedThrow = (pl: QBPlay): boolean => isThrown(pl) && pl.accuracy != null && pl.accuracy !== "tipped_ball";
 
 // Style and pocket (2026-11-10): how he plays, not how well. Past 1st read
 // (charted, the AE Score's reads piece), RPO and play action (charted), and
@@ -301,7 +303,7 @@ function pocketSection(pk: QBPocket): OverviewSection {
 
 export function qbOverview(plays: readonly QBPlay[], pff: PffValues, cover: PffCover | null, games: number, full?: QBFullSeasons | null): OverviewPage {
   const PFF = pffSource(cover);
-  const graded = plays.filter((pl) => isThrown(pl) && pl.accuracy != null && pl.accuracy !== "tipped_ball");
+  const graded = plays.filter(isGradedThrow);
   const onTgt = (list: readonly QBPlay[], key: string, label: string, minN: number, what: string) =>
     rate(key, label, list.filter((pl) => pl.accuracy === "on_target").length, list.length, {
       tone: "chart", dir: 1, minN,

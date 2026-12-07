@@ -4,15 +4,12 @@ import type { ProspectWithStats } from "../../../lib/types";
 import type { WRDifficultyModel } from "../../../lib/scouting/aggregateMerge";
 import { PositionHubViews, useOpenProspect, type PositionHubProps } from "../shared/PositionHub";
 import type { ProspectNumberColumn, ProspectRateColumn } from "../shared/ProspectsTable";
-import type { PlayerSharing } from "../shared/hooks/usePlayerShares";
 
 const PlayerChartingBoard = dynamic(() => import("./PlayerChartingBoard"), { ssr: false });
 
 export interface WRHubProps extends PositionHubProps {
   /** The league WR model, for the charting board's per-game SAE badges. */
   wrModel: WRDifficultyModel;
-  /** The user's shared player pages (/player/{token}), for the board's Charts tab. */
-  playerSharing?: PlayerSharing;
 }
 
 // The list's own columns: routes charted, and how often he was open against each coverage.
@@ -26,7 +23,7 @@ const openVs = (cov: "man" | "press" | "zone", label: string): ProspectRateColum
 const WR_RATES: ProspectRateColumn[] = [openVs("man", "Man"), openVs("press", "Press"), openVs("zone", "Zone")];
 
 export default function WRHub(props: WRHubProps) {
-  const { prospectsWithStats, onDataChanged, overviewData, wrModel, playerSharing } = props;
+  const { prospectsWithStats, onDataChanged, overviewData, wrModel } = props;
   const page = useOpenProspect(props);
   const wrProspects = prospectsWithStats.filter((p) => p.position === "WR");
 
@@ -42,7 +39,6 @@ export default function WRHub(props: WRHubProps) {
         overviewData={overviewData}
         allProspects={prospectsWithStats}
         wrModel={wrModel}
-        playerSharing={playerSharing}
       />
     );
   }

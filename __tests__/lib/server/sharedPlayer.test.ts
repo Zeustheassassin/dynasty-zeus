@@ -39,7 +39,7 @@ describe("loadSharedPlayer", () => {
     expect(r.status).toBe("ready");
     if (r.status !== "ready") return;
     expect(r.player.report).toMatchObject({ name: "Jeremiah Smith", routes: 208, open: 155 });
-    expect(r.player.report.routeRows).toHaveLength(11);
+    expect(r.player.report.pos === "WR" && r.player.report.routeRows).toHaveLength(11);
     expect(r.player.updatedAt).toBe("2026-12-07T18:00:00Z");
   });
 

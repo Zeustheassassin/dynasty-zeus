@@ -49,6 +49,8 @@ import type { OverviewData } from "./scouting/overview/ProspectOverview";
 import { useDraftPicks } from "./scouting/shared/hooks/useDraftPicks";
 import { usePlayerShares } from "./scouting/shared/hooks/usePlayerShares";
 import { buildSharedPlayerReports } from "../lib/scouting/sharedPlayerBuild";
+import { buildSharedQBReports, buildSharedRBReports, buildSharedTEReports } from "../lib/scouting/sharedPlayerPositions";
+import type { SharedPlayerReport } from "../lib/scouting/sharedPlayer";
 import type { DraftResultUpdate } from "../lib/nflDraft";
 import type { LandingSaved } from "../lib/scouting/teamLanding";
 import type { RankUpdate } from "../lib/scouting/realignRanks";
@@ -659,15 +661,52 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     [prospects, routeStatsRows, gameRouteCells, games, samplePlaysByProspect, wrModel, gameAlignment, routeTagCells, pffTotals],
   );
 
-  // Every WR's shared player page (/player/{token}, migration 135) as the app reads it now; null until what it
-  // reads has loaded whole, so a half-loaded hub never rewrites a page already shared. The hook saves a shared
-  // page again whenever it reads differently.
-  const playerReports = useMemo(
+  // Every prospect's shared player page (/player/{token}, migration 135) as the app reads it now. A position's
+  // pages are null until what they read has loaded whole, so a half-loaded hub never rewrites a page already
+  // shared: the WRs' come from the route cells the hub always loads, the QBs', RBs' and TEs' from their plays,
+  // which load on demand. The hook saves a shared page again whenever it reads differently.
+  const wrPlayerReports = useMemo(
     () => (loading || !playerPageInputsOk || !gameRouteCells ? null
       : buildSharedPlayerReports({ prospects: prospectsWithStats, gameCells: gameRouteCells, tagCells: routeTagCells, games })),
     [loading, playerPageInputsOk, prospectsWithStats, gameRouteCells, routeTagCells, games],
   );
-  const playerSharing = usePlayerShares(playerReports);
+  const qbPlayerReports = useMemo(
+    () => (loading || !playsLoaded.QB ? null : buildSharedQBReports({ prospects: prospectsWithStats, plays: qbPlays, games })),
+    [loading, playsLoaded.QB, prospectsWithStats, qbPlays, games],
+  );
+  const rbPlayerReports = useMemo(
+    () => (loading || !playsLoaded.RB ? null : buildSharedRBReports({ prospects: prospectsWithStats, plays: rbPlays, games })),
+    [loading, playsLoaded.RB, prospectsWithStats, rbPlays, games],
+  );
+  const tePlayerReports = useMemo(
+    () => (loading || !playsLoaded.TE ? null : buildSharedTEReports({ prospects: prospectsWithStats, plays: tePlays, games })),
+    [loading, playsLoaded.TE, prospectsWithStats, tePlays, games],
+  );
+  const playerReports = useMemo(() => {
+    if (!wrPlayerReports && !qbPlayerReports && !rbPlayerReports && !tePlayerReports) return null;
+    const out = new Map<string, SharedPlayerReport>();
+    for (const pages of [wrPlayerReports, qbPlayerReports, rbPlayerReports, tePlayerReports]) {
+      if (pages) for (const [id, page] of pages) out.set(id, page);
+    }
+    return out;
+  }, [wrPlayerReports, qbPlayerReports, rbPlayerReports, tePlayerReports]);
+  const playerPagesReady = useMemo(
+    () => ({ WR: wrPlayerReports != null, QB: qbPlayerReports != null, RB: rbPlayerReports != null, TE: tePlayerReports != null }),
+    [wrPlayerReports, qbPlayerReports, rbPlayerReports, tePlayerReports],
+  );
+  const playerSharing = usePlayerShares(playerReports, playerPagesReady);
+  // A QB, RB or TE with a shared page: load his position's plays whenever Scouting is open, so his page is
+  // kept up to date from any tab, not only after a visit to his board.
+  const sharedPlayPositions = useMemo(() => {
+    const out = new Set<"QB" | "RB" | "TE">();
+    for (const s of playerSharing.shares.values()) if (s.report.pos !== "WR") out.add(s.report.pos);
+    return [...out].sort().join(",");
+  }, [playerSharing.shares]);
+  useEffect(() => {
+    for (const pos of sharedPlayPositions.split(",")) {
+      if (pos === "QB" || pos === "RB" || pos === "TE") loadPositionPlays(pos);
+    }
+  }, [sharedPlayPositions, loadPositionPlays]);
 
   async function handleAddProspect(data: Omit<Prospect, "id" | "user_id" | "created_at" | "updated_at">) {
     const { data: { user } } = await supabase.auth.getUser();
@@ -1222,8 +1261,8 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
   // Dynasty and percentiles match the board's (useProspectScores).
   const overviewData = useMemo<OverviewData>(() => ({
     prospects: prospectsWithStats, games, rbPlays, qbPlays, tePlays,
-    gameRouteCells, gradingData, pffTotals, draftPicks, loadPositionPlays, scoresReady, playsLoaded,
-  }), [prospectsWithStats, games, rbPlays, qbPlays, tePlays, gameRouteCells, gradingData, pffTotals, draftPicks, loadPositionPlays, scoresReady, playsLoaded]);
+    gameRouteCells, gradingData, pffTotals, draftPicks, loadPositionPlays, scoresReady, playsLoaded, playerSharing,
+  }), [prospectsWithStats, games, rbPlays, qbPlays, tePlays, gameRouteCells, gradingData, pffTotals, draftPicks, loadPositionPlays, scoresReady, playsLoaded, playerSharing]);
 
   // The position picker, at the start of the Prospects list's toolbar (site revamp R18: it was a tab row of its
   // own). Each position's count is for the class picked.
@@ -1374,7 +1413,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
           <>
             {/* The position picker sits at the start of the list's toolbar (hubProps.positionPicker). */}
 
-            {positionTab === "WR" && <WRHub {...hubProps} wrModel={wrModel} playerSharing={playerSharing} />}
+            {positionTab === "WR" && <WRHub {...hubProps} wrModel={wrModel} />}
             {positionTab === "RB" && <RBHub {...hubProps} />}
             {positionTab === "QB" && <QBHub {...hubProps} />}
             {positionTab === "TE" && <TEHub {...hubProps} />}

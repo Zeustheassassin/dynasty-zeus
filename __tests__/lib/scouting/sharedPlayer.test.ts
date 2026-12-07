@@ -4,7 +4,7 @@ import type { ProspectGameRouteCellsRow, ProspectGameRouteTagCellsRow } from "@/
 import { percentileRanks, wrOverview } from "@/lib/scouting/overviewStats";
 import { buildSharedPlayerReports, routeCountsByProspect } from "@/lib/scouting/sharedPlayerBuild";
 import {
-  COVERAGE_RANK_MIN, parseSharedPlayerReport, sharedPlayerKey, tierOfPctile, SHARED_ROUTES, type SharedPlayerReport,
+  COVERAGE_RANK_MIN, parseSharedPlayerReport, sharedPlayerKey, tierOfPctile, SHARED_ROUTES, type SharedWRReport,
 } from "@/lib/scouting/sharedPlayer";
 
 // The shared player page (/player/{token}, migration 135): a WR's route charts and his success rate against each
@@ -175,7 +175,7 @@ describe("buildSharedPlayerReports", () => {
 });
 
 describe("the saved report", () => {
-  const report = (): SharedPlayerReport =>
+  const report = (): SharedWRReport =>
     buildSharedPlayerReports(pool(1, () => ({ [key("curl", "man")]: [10, 8], [key("nine", "press")]: [6, 2] }))).get("p0")!;
 
   it("comes back from the database as it went in", () => {
@@ -200,8 +200,9 @@ describe("the saved report", () => {
       name: "A", routes: 10, open: 99, pctile: 140, games: -2,
       routeRows: [{ route: "curl", n: 5, open: 9, tier: "purple", cov: { man: { n: 3, open: 2, tier: "top" } } }, { route: "moonshot", n: 4 }, "x"],
       coverage: [{ key: "man", n: 3, open: 2, pctile: 0 }, { key: "blitz", n: 1 }],
-    })!;
-    expect(r).toMatchObject({ routes: 10, open: 10, pctile: 99, games: 0, pos: "", school: "", classYear: null });
+    }) as SharedWRReport;
+    // A page saved before the other positions had one names no position: it is a WR's.
+    expect(r).toMatchObject({ routes: 10, open: 10, pctile: 99, games: 0, pos: "WR", school: "", classYear: null });
     expect(r.routeRows).toHaveLength(SHARED_ROUTES.length);
     expect(r.routeRows.find((x) => x.route === "curl")).toMatchObject({ n: 5, open: 5, tier: "none", cov: { man: { n: 3, open: 2, tier: "top" }, zone: { n: 0, open: 0, tier: "none" } } });
     expect(r.coverage.map((c) => c.key)).toEqual(["man", "zone", "press", "double"]);

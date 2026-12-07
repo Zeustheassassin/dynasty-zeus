@@ -9,6 +9,7 @@ import type { DynastyWeights } from "../../../lib/scouting/dynastyScore";
 import { dynastyScores, isCompositePos, scoreViewsFrom, type ProspectScoresInput, type ScoreView } from "../../../lib/scouting/prospectScores";
 import { roleDynastyScores, type RoleDynasty } from "../../../lib/scouting/roleDynasty";
 import { overviewPagesFor, percentileRanks, type OverviewPage } from "../../../lib/scouting/overviewStats";
+import type { PlayerSharing } from "../shared/hooks/usePlayerShares";
 import { useDynastyWeights, useProspectScores, type UseProspectScoresReturn } from "../shared/hooks/useProspectScores";
 import { productionPage } from "./production";
 
@@ -22,6 +23,8 @@ export interface OverviewData extends ProspectScoresInput {
   scoresReady: boolean;
   /** Which positions' plays have loaded (a position hub waits on its own). */
   playsLoaded?: { RB: boolean; QB: boolean; TE: boolean };
+  /** The user's shared player pages (/player/{token}): the Overview's Share player page button. */
+  playerSharing?: PlayerSharing;
 }
 
 export interface UseProspectReportReturn {

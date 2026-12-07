@@ -80,11 +80,31 @@ describe("usePlayerShares", () => {
     rerender({ reports: new Map([["p1", report(240)]]) });
     await waitFor(() => expect(h.rpc).toHaveBeenCalledTimes(1));
     expect(h.rpc).toHaveBeenCalledWith("save_prospect_share", { p_prospect_id: "p1", p_report: report(240) });
-    await waitFor(() => expect(result.current.shares.get("p1")?.report.routes).toBe(240));
+    await waitFor(() => expect(result.current.shares.get("p1")?.report).toMatchObject({ routes: 240 }));
     // The same page again, and a player with nothing to show any more: no write.
     rerender({ reports: new Map([["p1", report(240)]]) });
     rerender({ reports: new Map() });
     expect(h.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a shared QB's page alone until his position's plays have loaded, then saves what changed", async () => {
+    const qb = (throws: number) => parseSharedPlayerReport({ name: "Arch Manning", pos: "QB", throws, onTarget: 1, routeRows: [], situations: [] }) as SharedPlayerReport;
+    h.select.mockResolvedValueOnce({ data: [saved(208), { prospect_id: "q1", token: TOKEN, report: qb(150), updated_at: "2026-12-07T18:00:00Z" }], error: null });
+    const wrOnly = { WR: true, QB: false, RB: false, TE: false };
+    const all = { WR: true, QB: true, RB: true, TE: true };
+    const { result, rerender } = renderHook(({ reports, ready }) => usePlayerShares(reports, ready), {
+      initialProps: { reports: new Map([["p1", report(208)]]) as ReadonlyMap<string, SharedPlayerReport>, ready: wrOnly },
+    });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    // The QBs' plays haven't loaded: he has no report, and his saved page is not touched.
+    expect(result.current.ready).toEqual(wrOnly);
+    expect(result.current.shares.get("q1")?.report).toMatchObject({ pos: "QB", throws: 150 });
+    expect(h.rpc).not.toHaveBeenCalled();
+    // They load, with more throws charted since.
+    rerender({ reports: new Map([["p1", report(208)], ["q1", qb(178)]]), ready: all });
+    await waitFor(() => expect(h.rpc).toHaveBeenCalledTimes(1));
+    expect(h.rpc).toHaveBeenCalledWith("save_prospect_share", { p_prospect_id: "q1", p_report: qb(178) });
+    expect(result.current.ready).toEqual(all);
   });
 
   it("doesn't retry a refused save until the page changes again", async () => {

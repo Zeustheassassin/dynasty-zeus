@@ -26,7 +26,7 @@ import { computeRadarTier } from "./radarTier";
 import { inSample, setAsideGameIds } from "./sampleGames";
 import {
   CELL_TIER_MIN, OVERALL_RANK_MIN, ROUTE_TIER_MIN, SHARED_COVERAGES, SHARED_ROUTES,
-  type SharedCoverageKey, type SharedPlayerReport, type SharedRouteRow,
+  type SharedCoverageKey, type SharedRouteRow, type SharedWRReport,
 } from "./sharedPlayer";
 
 export interface SharedPlayerInputs {
@@ -129,7 +129,7 @@ function midRank(mine: number, all: readonly number[]): number | null {
  * The shared page of every WR with charted routes (open or not charted on each), by prospect id.
  * A WR whose games only carry counts (a paste import with no open data) has none.
  */
-export function buildSharedPlayerReports(inputs: SharedPlayerInputs): Map<string, SharedPlayerReport> {
+export function buildSharedPlayerReports(inputs: SharedPlayerInputs): Map<string, SharedWRReport> {
   const counts = routeCountsByProspect(inputs);
   const wrs = inputs.prospects.filter((p) => p.position === "WR");
   const pool = wrs.filter((p) => p.has_charted_open_data && (counts.get(p.id)?.total.n ?? 0) > 0);
@@ -155,7 +155,7 @@ export function buildSharedPlayerReports(inputs: SharedPlayerInputs): Map<string
   const ranks = percentileRanks(pages);
   const overallPool = pool.filter((p) => counts.get(p.id)!.total.n >= OVERALL_RANK_MIN).map((p) => rate(counts.get(p.id)!.total));
 
-  const out = new Map<string, SharedPlayerReport>();
+  const out = new Map<string, SharedWRReport>();
   for (const p of pool) {
     const c = counts.get(p.id)!;
     const routeRows: SharedRouteRow[] = SHARED_ROUTES.map((route) => {
@@ -174,7 +174,7 @@ export function buildSharedPlayerReports(inputs: SharedPlayerInputs): Map<string
     });
     out.set(p.id, {
       name: p.name,
-      pos: p.position,
+      pos: "WR",
       school: p.school ?? "",
       classYear: p.draft_class_year ?? null,
       jersey: p.jersey_number || null,

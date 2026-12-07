@@ -2,21 +2,38 @@
 import { useEffect, useRef, useState } from "react";
 import { ShareLinkButton } from "../shared/ShareLinkButton";
 import { buttonClass } from "../ui/Button";
-import { playerSharePath } from "../../lib/scouting/sharedPlayer";
+import { playerSharePath, type SharedPlayerReport } from "../../lib/scouting/sharedPlayer";
 import type { PlayerSharing } from "./shared/hooks/usePlayerShares";
-import { BLURB, CARD } from "./shared/look";
+
+type Pos = SharedPlayerReport["pos"];
 
 interface PlayerShareControlProps {
   prospectId: string;
   name: string;
+  pos: Pos;
   sharing: PlayerSharing;
 }
 
 const BTN = buttonClass("secondary", "md");
 
-/** A prospect's link to his public, read-only player page (/player/{token}): the route charts and his success rate
- *  against each coverage. Sits above the Charts tab's charts on the charting board. */
-export default function PlayerShareControl({ prospectId, name, sharing }: PlayerShareControlProps) {
+/** What a position's page holds, for the button's hover. */
+const HOLDS: Record<Pos, string> = {
+  WR: "his route charts and his success rate against each coverage",
+  QB: "his throw charts and how often he was on target in each situation",
+  RB: "his run charts and his success rate in each situation",
+  TE: "his route charts, his success rate against each coverage and his block win rate",
+};
+/** Why a position has no page for him yet. */
+const NOTHING: Record<Pos, string> = {
+  WR: "no routes charted with open or not marked",
+  QB: "no throws charted with their accuracy marked",
+  RB: "no carries charted",
+  TE: "no routes charted with open or not marked",
+};
+
+/** A prospect's link to his public, read-only player page (/player/{token}): his charts and the counts behind
+ *  every rate, no notes, grades or scores. Sits in the header of the prospect's Overview, where Print / PDF was. */
+export default function PlayerShareControl({ prospectId, name, pos, sharing }: PlayerShareControlProps) {
   const [creating, setCreating] = useState(false);
   const [note, setNote] = useState<{ text: string; failed?: boolean } | null>(null);
   const noteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -59,12 +76,12 @@ export default function PlayerShareControl({ prospectId, name, sharing }: Player
   } else {
     const why = sharing.status === "missing" ? "Sharing needs migration 135 (prospect_shares)"
       : sharing.status === "loading" ? "Loading your shared links…"
-      : sharing.reports == null ? "Waiting for his numbers to finish loading"
-      : !hasPage ? "Nothing to share yet: no routes charted with open or not marked"
+      : !sharing.ready[pos] ? "Waiting for his numbers to finish loading"
+      : !hasPage ? `Nothing to share yet: ${NOTHING[pos]}`
       : null;
     // The reason sits on a wrapper: a disabled button takes no hover, so its own title would never show.
     control = (
-      <span className="inline-flex" title={why ?? "Make a read-only link to his route charts and success rate against each coverage. It stays up to date as you chart."}>
+      <span className="inline-flex" title={why ?? `Make a public, read-only link for friends: ${HOLDS[pos]}, each with the count behind it. No notes, grades or scores. It stays up to date as you chart.`}>
         <button type="button" disabled={why != null || creating} onClick={() => { void create(); }} className={BTN}>
           {creating ? "Making link…" : "Share player page"}
         </button>
@@ -73,15 +90,9 @@ export default function PlayerShareControl({ prospectId, name, sharing }: Player
   }
 
   return (
-    <div className={`${CARD} flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5`}>
-      <span className="inline-flex flex-wrap items-center gap-2">
-        {control}
-        {note && <span role="status" className={`text-[13px] ${note.failed ? "text-bad" : "text-good"}`}>{note.text}</span>}
-      </span>
-      <p className={`min-w-0 flex-1 basis-64 ${BLURB}`}>
-        A public page for friends: his route charts, success rate against each coverage, and every route against every
-        coverage, each with its route count. No notes, grades or scores.
-      </p>
-    </div>
+    <span className="inline-flex flex-wrap items-center justify-end gap-2">
+      {note && <span role="status" className={`text-[13px] ${note.failed ? "text-bad" : "text-good"}`}>{note.text}</span>}
+      {control}
+    </span>
   );
 }

@@ -2,9 +2,10 @@
 import { createContext, useContext } from "react";
 
 /**
- * The prospect report's colours. On screen the report follows the app's dark
- * slate look; the Print / PDF copy renders the same components in LIGHT, a
- * white page like Reception Perception's report.
+ * The prospect report's colours, grids and number sizes: the app's dark slate
+ * look. One theme today; the report's parts read it through useReportTheme, so
+ * a second look (the old Print / PDF copy was a white one, removed 2026-12-07
+ * for the shared player page) is one more theme and a provider.
  */
 export interface ReportTheme {
   card: string;
@@ -71,46 +72,5 @@ export const DARK_REPORT: ReportTheme = {
   },
 };
 
-export const LIGHT_REPORT: ReportTheme = {
-  card: "border-slate-300 bg-white",
-  divider: "border-slate-200",
-  title: "text-slate-900",
-  heading: "text-slate-800",
-  label: "text-slate-600",
-  strong: "text-slate-900",
-  body: "text-slate-800",
-  muted: "text-slate-600",
-  dim: "text-slate-400",
-  track: "bg-slate-200",
-  fill: { chart: "bg-emerald-800", pff: "bg-violet-700" },
-  chip: {
-    good: "border-emerald-300 bg-emerald-50 text-emerald-800",
-    mid: "border-slate-300 bg-slate-100 text-slate-700",
-    low: "border-red-300 bg-red-50 text-red-800",
-  },
-  pos: "text-emerald-700",
-  neg: "text-red-700",
-  tile: "border-slate-200 bg-slate-50",
-  tilePrimary: "border-emerald-700 bg-emerald-50",
-  tilePrimaryLabel: "text-emerald-800",
-  pill: {
-    role: "border-slate-300 bg-slate-100 text-slate-800",
-    grade: "border-slate-300 bg-slate-100 text-slate-800",
-    round: "border-amber-300 bg-amber-50 text-amber-800",
-  },
-  rowRule: "border-slate-200",
-  // A Letter / A4 sheet is ~720 px wide: four big tiles, six mid ones, five
-  // scores and the three-column band to a row, so page 1 reads like the screen.
-  layout: {
-    strip: "grid-cols-[repeat(auto-fit,minmax(115px,1fr))]",
-    lg: "grid-cols-[repeat(auto-fit,minmax(150px,1fr))]",
-    md: "grid-cols-[repeat(auto-fit,minmax(105px,1fr))]",
-    sm: "grid-cols-[repeat(auto-fit,minmax(100px,1fr))]",
-    band: "grid-cols-[repeat(auto-fit,minmax(200px,1fr))]",
-    valueLg: "text-3xl", valueMd: "text-2xl", valueSm: "text-lg", valuePrimary: "text-4xl", valueScore: "text-2xl",
-  },
-};
-
 const ReportThemeContext = createContext<ReportTheme>(DARK_REPORT);
-export const ReportThemeProvider = ReportThemeContext.Provider;
 export const useReportTheme = (): ReportTheme => useContext(ReportThemeContext);
