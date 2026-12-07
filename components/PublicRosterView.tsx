@@ -9,6 +9,8 @@ import {
   type PublicRosterView as RosterView, type PublicRosterPlayerInfo,
 } from "../lib/helpers/publicRoster";
 import { logger } from "../lib/logger";
+import { withRetry } from "../lib/withRetry";
+import type { NextSeasonRow } from "../lib/projections/outlook";
 import type { SleeperLeague } from "../lib/types";
 import { ShareLinkButton } from "./shared/ShareLinkButton";
 import { PublicHeader, PublicNotice, PublicPage } from "./shared/PublicPage";
@@ -35,13 +37,40 @@ async function loadPlayers(): Promise<Record<string, SlimPlayer>> {
   return withFantasyPositions(body.players);
 }
 
+/** The route answered, and not with the lines (no database key on this server, no save yet, a failed read). */
+class LinesUnavailable extends Error {
+  constructor(readonly status: number) { super(`next-season lines ${status}`); }
+}
+
+/**
+ * The model's next-season lines from the public, CDN-cached /api/next-season-lines: the save the app reads behind
+ * sign-in, so the league is priced here as it is on its owner's League page. Null when they can't be read (a dropped
+ * request or a failed read is tried once more): the roster still shows, on the flat stand-in leagueValues falls back
+ * to, as the app does before its own lines load.
+ */
+async function loadNextLines(): Promise<NextSeasonRow[] | null> {
+  try {
+    return await withRetry(async () => {
+      const res = await fetch("/api/next-season-lines");
+      if (!res.ok) throw new LinesUnavailable(res.status);
+      const body: { rows?: NextSeasonRow[] } = await res.json();
+      if (!Array.isArray(body?.rows) || body.rows.length === 0) throw new LinesUnavailable(res.status);
+      return body.rows;
+    }, 2, (err) => !(err instanceof LinesUnavailable) || err.status === 502);
+  } catch (err) {
+    log.warn("next-season lines unavailable: the values are the flat stand-in", { err: String(err) });
+    return null;
+  }
+}
+
 interface PublicRosterViewProps {
   leagueId: string;
   rosterId: number;
 }
 
 /** Read-only roster anyone can open from a shared link — no login, nothing personal. Everything
- *  loads through the app's public proxies (/api/sleeper/*, /api/players, /api/fc-values). */
+ *  loads through the app's public proxies (/api/sleeper/*, /api/players, /api/fc-values) and the model's
+ *  next-season lines (/api/next-season-lines). */
 export default function PublicRosterView({ leagueId, rosterId }: PublicRosterViewProps) {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -55,7 +84,7 @@ export default function PublicRosterView({ leagueId, rosterId }: PublicRosterVie
         const leagueP = sleeperApi.getLeagueInfo(leagueId).then((l) => (leagueResult.value = l));
         // Values depend on the league's QB format, so they start as soon as the league is in.
         const fcP = leagueP.then((l) => (l ? getFcValuesRaw(getLeagueNumQbs(l) === 1 ? 1 : 2, true) : null));
-        const [league, rosters, users, tradedPicks, drafts, players, fcRaw] = await Promise.all([
+        const [league, rosters, users, tradedPicks, drafts, players, fcRaw, next] = await Promise.all([
           leagueP,
           sleeperApi.getLeagueRosters(leagueId),
           sleeperApi.getLeagueUsers(leagueId),
@@ -63,12 +92,14 @@ export default function PublicRosterView({ leagueId, rosterId }: PublicRosterVie
           sleeperApi.getLeagueDrafts(leagueId),
           loadPlayers(),
           fcP,
+          loadNextLines(),
         ]);
         if (cancelled) return;
         if (!league || !fcRaw) { setState({ status: "missing" }); return; }
         const view = buildPublicRoster({
           league, rosters, users, tradedPicks, drafts, players,
           fcValues: fcValuesBySleeperId(fcRaw),
+          next,
           rosterId,
         });
         setState(view ? { status: "ready", view } : { status: "missing" });

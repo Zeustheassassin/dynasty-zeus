@@ -6,6 +6,10 @@ import {
   type BuildPublicRosterInput,
 } from "@/lib/helpers/publicRoster";
 import { CURRENT_YEAR } from "@/lib/helpers/season";
+import { computeScoringMultipliers } from "@/lib/helpers/scoring";
+import { leagueValues, VALUE_BASELINE_SCORING } from "@/lib/helpers/scoringValue";
+import { getLeaguePositionalBaseline, getRosterPositionalStrength } from "@/lib/helpers/direction/baseline";
+import type { NextSeasonRow } from "@/lib/projections/outlook";
 import type { SleeperLeague, SleeperRoster, SleeperUser, SleeperTradedPick, SleeperDraft } from "@/lib/types";
 
 const CY = CURRENT_YEAR;
@@ -64,7 +68,8 @@ const drafts = [
   { season: CY, status: "pre_draft", type: "linear", settings: { rounds: 4 }, draft_order: { u1: 2, u2: 1 } },
 ] as unknown as SleeperDraft[];
 
-const input: BuildPublicRosterInput = { league, rosters, users, tradedPicks, drafts, players, fcValues, rosterId: 1 };
+// No lines read (the route failed, or a server with no database key): leagueValues' flat stand-in.
+const input: BuildPublicRosterInput = { league, rosters, users, tradedPicks, drafts, players, fcValues, next: null, rosterId: 1 };
 
 describe("buildPublicRoster", () => {
   const view = buildPublicRoster(input)!;
@@ -95,7 +100,8 @@ describe("buildPublicRoster", () => {
     expect(names).toHaveLength(7);
   });
 
-  it("applies the league's scoring to values (TE premium)", () => {
+  it("with no lines to read, applies the league's scoring by position (TE premium)", () => {
+    expect(view.valueSource).toBe("position");
     expect(col("TE").players[0].value).toBe(Math.round(1000 * (1 + (0.5 * 55) / 260)));
     expect(col("WR").players[0].value).toBe(4000);
     expect(col("RB").players[2].value).toBe(0);
@@ -128,6 +134,85 @@ describe("buildPublicRoster", () => {
 
   it("returns null for a roster id the league doesn't have", () => {
     expect(buildPublicRoster({ ...input, rosterId: 99 })).toBeNull();
+  });
+});
+
+// League values alignment V3 (2026-12-07): the page prices the league as the app prices the league on screen, from
+// the model's next-season lines. Until then it scaled the market by one number a position, and a shared roster
+// showed other numbers than its owner's League page (C.J. Stroud 4,968 on the link, 5,052 in the app).
+describe("buildPublicRoster with the model's lines", () => {
+  type Pos = "QB" | "RB" | "WR" | "TE";
+  const line = (id: string, pos: Pos, st: Record<string, number>): NextSeasonRow => ({
+    gsis: id, sleeperId: id, name: id, team: "AAA", pos, age: 25, games: 16, st, base: st, baseGames: 16, why: [],
+  } as unknown as NextSeasonRow);
+  // A pool deep enough to fill a 12-team lineup. The first back runs (19 carries, 1.5 catches); the second catches.
+  const lines: NextSeasonRow[] = [];
+  for (let i = 0; i < 30; i++) lines.push(line(`QB${i}`, "QB", { pass_att: 34 - i * 0.3, pass_cmp: 22 - i * 0.2, pass_yd: 255 - i * 4, pass_td: 1.8 - i * 0.03, pass_int: 0.6, rush_att: 3, rush_yd: 15 }));
+  lines.push(line("RBwork", "RB", { rush_att: 19, rush_yd: 85, rush_td: 0.7, rec: 1.5, rec_tgt: 2, rec_yd: 10 }));
+  lines.push(line("RBcatch", "RB", { rush_att: 9, rush_yd: 40, rush_td: 0.3, rec: 5.5, rec_tgt: 7, rec_yd: 43, rec_td: 0.2 }));
+  for (let i = 2; i < 50; i++) lines.push(line(`RB${i}`, "RB", { rush_att: 15 - i * 0.25, rush_yd: 62 - i * 1.1, rush_td: 0.45 - i * 0.007, rec: 2.6 - i * 0.03, rec_tgt: 3.4, rec_yd: 20 - i * 0.3 }));
+  for (let i = 0; i < 60; i++) lines.push(line(`WR${i}`, "WR", { rec: 6 - i * 0.07, rec_tgt: 9, rec_yd: 82 - i * 1.0, rec_td: 0.5 - i * 0.006 }));
+  for (let i = 0; i < 26; i++) lines.push(line(`TE${i}`, "TE", { rec: 4.5 - i * 0.1, rec_tgt: 6, rec_yd: 50 - i * 1.2, rec_td: 0.35 - i * 0.008 }));
+
+  // The market: every modeled player by his rank at his position, except that it has the pass-catching back a
+  // little ahead of the runner.
+  const market: Record<string, number> = {};
+  const linePlayers: BuildPublicRosterInput["players"] = {};
+  const seen: Record<string, number> = {};
+  for (const r of lines) {
+    const n = (seen[r.pos] = (seen[r.pos] ?? 0) + 1);
+    market[r.sleeperId!] = Math.max(300, Math.round(9000 - n * 170));
+    linePlayers[r.sleeperId!] = { full_name: r.sleeperId!, position: r.pos, age: 25 };
+  }
+  market.RBwork = 6000;
+  market.RBcatch = 6200;
+
+  // A quarter point a carry: the flat multipliers don't read it at all.
+  const carryLeague = {
+    league_id: "L2", name: "Carry League", total_rosters: 12,
+    roster_positions: ["QB", "RB", "RB", "WR", "WR", "WR", "TE", "FLEX", "FLEX", "SUPER_FLEX", "BN", "BN"],
+    scoring_settings: { ...VALUE_BASELINE_SCORING, rush_att: 0.25 },
+  } as unknown as SleeperLeague;
+  const lineRosters = [roster(1, "u1", ["RBwork", "QB3", "WR5", "TE2"]), roster(2, "u2", ["RBcatch", "QB1", "WR2", "TE9"])];
+  const withLines: BuildPublicRosterInput = {
+    league: carryLeague, rosters: lineRosters, users, tradedPicks: [], drafts: [], players: linePlayers, fcValues: market, next: lines, rosterId: 1,
+  };
+  // The app's own call for the league on screen (useAppState's selectedLeagueValues).
+  const app = leagueValues({ dynasty: market, redraft: {}, players: linePlayers, league: carryLeague, rosterCount: lineRosters.length, next: lines });
+  const view = buildPublicRoster(withLines)!;
+  const shown = view.columns.flatMap((c) => c.players);
+
+  it("shows each player at the value the app shows for him in this league", () => {
+    expect(app.source).toBe("player");
+    expect(view.valueSource).toBe("player");
+    expect(shown.map((p) => p.id).sort()).toEqual(["QB3", "RBwork", "TE2", "WR5"]);
+    for (const p of shown) expect(p.value, p.id).toBe(app.dynasty[p.id]);
+  });
+
+  it("which the flat multipliers did not: a carry scores here and they left every back at the market's value", () => {
+    expect(computeScoringMultipliers(carryLeague.scoring_settings).RB).toBe(1);
+    expect(app.dynasty.RBwork).toBeGreaterThan(market.RBwork * 1.05);
+    expect(shown.find((p) => p.id === "RBwork")!.value).toBe(app.dynasty.RBwork);
+    const flat = buildPublicRoster({ ...withLines, next: null })!;
+    expect(flat.valueSource).toBe("position");
+    expect(flat.columns.find((c) => c.pos === "RB")!.players[0].value).toBe(market.RBwork);
+  });
+
+  it("ranks each room from those values, as the League page does", () => {
+    const baseline = getLeaguePositionalBaseline({
+      rosters: lineRosters, players: linePlayers as Record<string, { position?: string }>,
+      dynastyValueForPlayer: (id) => app.dynasty[id] ?? 0, positions: ["QB", "RB", "WR", "TE"],
+    });
+    const appRank = new Map(getRosterPositionalStrength(1, baseline).map((s) => [s.pos, s.rank]));
+    for (const c of view.columns) expect(c.rank, c.pos).toBe(appRank.get(c.pos));
+    // The runner's room is first once carries count; at the market's values (and the flat path's) it was second.
+    expect(app.dynasty.RBwork).toBeGreaterThan(app.dynasty.RBcatch);
+    expect(view.columns.find((c) => c.pos === "RB")!.rank).toBe(1);
+    expect(buildPublicRoster({ ...withLines, next: null })!.columns.find((c) => c.pos === "RB")!.rank).toBe(2);
+  });
+
+  it("totals a room on the league's values", () => {
+    for (const c of view.columns) expect(c.totalValue, c.pos).toBe(c.players.reduce((s, p) => s + (app.dynasty[p.id] ?? 0), 0));
   });
 });
 

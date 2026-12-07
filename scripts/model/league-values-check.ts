@@ -22,9 +22,13 @@
 //   raw      FantasyCalc's values as fetched. Until stage V2 (2026-12-07)
 //            another owner's roster on the League page (OppRostersTab read
 //            players[id].value) and the owner book
-//   flat     the per-position multipliers (lib/helpers/scoring.ts): the share
-//            page (through buildPublicRoster itself). Until stage V1
-//            (2026-12-07) also User Scout, the Danger list and the server sim
+//   flat     the per-position multipliers (lib/helpers/scoring.ts). Until
+//            stage V3 (2026-12-07) the share page; until V1 also User Scout,
+//            the Danger list and the server sim. Today only leagueValues'
+//            fallback when it has no lines
+//   share    the share page through buildPublicRoster itself, every team in
+//            every league, with the model's lines (what /api/next-season-lines
+//            serves it since V3) and without them (the page before V3)
 //   app      leagueValues(), the one way a league is priced since V1: the
 //            league on screen, the Finder's all-leagues board, User Scout,
 //            the Danger list (through getRosterCrunch itself) and the server
@@ -270,7 +274,7 @@ async function main() {
       `${lg.rosters.length} teams, ${nonBaseline(lg.league.scoring_settings)}; lineup ${modelLineupSlots(lg.league.roster_positions).join(" ")}; values source: ${lg.app.source}.`, "");
     // The share page through its own code, for the user's team.
     if (lg.myRoster) {
-      const view = buildPublicRoster({ league: lg.league, rosters: lg.rosters, users: [], tradedPicks: lg.tradedPicks, drafts: lg.drafts, players, fcValues: lg.raw as Record<string, number>, rosterId: Number(lg.myRoster.roster_id) });
+      const view = buildPublicRoster({ league: lg.league, rosters: lg.rosters, users: [], tradedPicks: lg.tradedPicks, drafts: lg.drafts, players, fcValues: lg.raw as Record<string, number>, next, rosterId: Number(lg.myRoster.roster_id) });
       const shown = (view?.columns ?? []).flatMap((c) => c.players);
       const appRank = roomRanks(lg, (id) => lg.app.dynasty[id] ?? 0).get(Number(lg.myRoster.roster_id));
       const rawRank = roomRanks(lg, (id) => lg.raw[id] ?? 0).get(Number(lg.myRoster.roster_id));
@@ -279,7 +283,7 @@ async function main() {
         const app = lg.app.dynasty[p.id] ?? 0;
         return !m || Math.abs(p.value - app) > Math.abs(m.share - m.app) ? { name: p.name, share: p.value, app } : m;
       }, null);
-      say(`Share page (buildPublicRoster) for my team: ${differ.length} of ${shown.length} players show a value other than the app's${far ? `; farthest ${far.name} ${int(far.share)} on the link, ${int(far.app)} in the app` : ""}. Share page's values are the flat ones: ${shown.every((p) => p.value === (lg.flat[p.id] ?? 0)) ? "yes" : "NO"}.`,
+      say(`Share page (buildPublicRoster) for my team: ${differ.length} of ${shown.length} players show a value other than the app's${far ? `; farthest ${far.name} ${int(far.share)} on the link, ${int(far.app)} in the app` : ""}. Priced: ${view?.valueSource ?? "–"} (before V3 the flat multipliers: ${shown.filter((p) => (lg.flat[p.id] ?? 0) !== (lg.app.dynasty[p.id] ?? 0)).length} of ${shown.length} of these showed another number).`,
         `Room ranks for my team, share page / another owner's roster screen (raw) / app: ${(view?.columns ?? []).map((c) => `${c.pos} ${c.rank} / ${rawRank?.get(c.pos)} / ${appRank?.get(c.pos)}`).join(", ")}.`, "");
     }
     const d = danger(lg);
@@ -303,6 +307,48 @@ async function main() {
     if (named.length) say(`| *asked for (--also)* | | | | | | | ${others.map(() => "").join(" | ")} |`, ...named.map(row));
     say("");
   });
+
+  // ── V3: the share page, every team in every league ──
+  // buildPublicRoster for every roster, with the lines the page now reads and without them (the page before V3, and
+  // today's page when the lines can't be read), against the app's values and the room ranks worked out on them.
+  {
+    const tally = () => ({ players: 0, differ: 0, rooms: 0, ranks: 0, totals: 0, leagues: 0, far: null as { name: string; league: string; share: number; app: number } | null });
+    const now = tally(), before = tally();
+    let teams = 0, notPlayer = 0;
+    for (const lg of leagues) {
+      const appRanks = roomRanks(lg, (id) => lg.app.dynasty[id] ?? 0);
+      const hit = { now: false, before: false };
+      for (const r of lg.rosters) {
+        teams++;
+        const rosterId = Number(r.roster_id);
+        const build = (lines: typeof next | null) => buildPublicRoster({ league: lg.league, rosters: lg.rosters, users: [], tradedPicks: lg.tradedPicks, drafts: lg.drafts, players, fcValues: lg.raw as Record<string, number>, next: lines, rosterId });
+        const views = [[build(next), now, "now"], [build(null), before, "before"]] as const;
+        if (views[0][0]?.valueSource !== "player") notPlayer++;
+        for (const [view, t, key] of views) {
+          for (const c of view?.columns ?? []) {
+            t.rooms++;
+            if (c.rank !== appRanks.get(rosterId)?.get(c.pos)) { t.ranks++; hit[key] = true; }
+            if (c.totalValue !== c.players.reduce((sum, p) => sum + (lg.app.dynasty[p.id] ?? 0), 0)) t.totals++;
+            for (const p of c.players) {
+              t.players++;
+              const app = lg.app.dynasty[p.id] ?? 0;
+              if (p.value === app) continue;
+              t.differ++; hit[key] = true;
+              if (!t.far || Math.abs(p.value - app) > Math.abs(t.far.share - t.far.app)) t.far = { name: p.name, league: lg.league.name, share: p.value, app };
+            }
+          }
+        }
+      }
+      if (hit.now) now.leagues++;
+      if (hit.before) before.leagues++;
+    }
+    const line = (label: string, t: ReturnType<typeof tally>) => `| ${label} | ${int(t.differ)} of ${int(t.players)} | ${int(t.ranks)} of ${int(t.rooms)} | ${int(t.totals)} of ${int(t.rooms)} | ${t.leagues} of ${leagues.length} | ${t.far ? `${t.far.name} in ${t.far.league}: ${int(t.far.share)} on the link, ${int(t.far.app)} in the app` : "–"} |`;
+    say("## V3: the share page against the app, every team in every league", "",
+      `buildPublicRoster for all ${int(teams)} teams of ${leagues.length} leagues: each player's value, each room's total and each room's rank against the app's values for the league (leagueValues, the League page's) and the room ranks worked out on them. "With the lines" is the page since V3 (it reads the model's next-season lines from /api/next-season-lines); "without" is the page before V3, and today's page when the lines can't be read.`, "",
+      "| The share page | Players at another value than the app's | Room ranks other than the app's | Room totals other than the app's | Leagues with any difference | Farthest |", "| --- | --- | --- | --- | --- | --- |",
+      line("With the lines (V3)", now), line("Without (before V3)", before), "",
+      `Teams the page priced player by player with the lines: ${int(teams - notPlayer)} of ${int(teams)}.`, "");
+  }
 
   // ── D: the selected league's values read for every league ──
   const inList = leagues.map((l) => `'${l.id}'`).join(",");

@@ -9,7 +9,8 @@ import path from "node:path";
 // the share page went on scaling the market by the flat per-position multipliers (lib/helpers/scoring.ts), each with
 // its own copy of the call, and showed other numbers for the same league. This test reads the source: the flat
 // multipliers are leagueValues' fallback and nobody else's. If it fails, the new code should call leagueValues with
-// the league (and the model's next-season lines), not the multipliers.
+// the league (and the model's next-season lines), not the multipliers. The share page was the last one off them
+// (V3: it reads the lines from /api/next-season-lines).
 const ROOT = path.resolve(__dirname, "../../..");
 const FOLDERS = ["app", "components", "hooks", "lib"];
 const FLAT = /\b(computeScoringMultipliers|applyScoringMultipliers)\b/;
@@ -18,8 +19,6 @@ const FLAT = /\b(computeScoringMultipliers|applyScoringMultipliers)\b/;
 const ALLOWED: Record<string, string> = {
   "lib/helpers/scoring.ts": "defines them",
   "lib/helpers/scoringValue.ts": "leagueValues' fallback when no lines can be read",
-  // Stage V3 moves the share page onto leagueValues and takes this line out.
-  "lib/helpers/publicRoster.ts": "the public roster page: the model's lines aren't readable without a login yet",
 };
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
@@ -40,12 +39,12 @@ describe("a league's values have one source", () => {
     .map((file) => path.relative(ROOT, file).split(path.sep).join("/"))
     .sort();
 
-  it("only leagueValues (and the share page, until V3) reaches for the flat per-position multipliers", () => {
+  it("only leagueValues reaches for the flat per-position multipliers", () => {
     expect(users).toEqual(Object.keys(ALLOWED).sort());
   });
 
   it("the screens that used to are on leagueValues", () => {
-    for (const file of ["hooks/useSpyState.ts", "lib/server/simRun.ts", "lib/helpers/generator/allLeagues.ts", "app/hooks/useAppState.ts", "components/LeagueHub/RosterCrunchTab.tsx"]) {
+    for (const file of ["hooks/useSpyState.ts", "lib/server/simRun.ts", "lib/helpers/generator/allLeagues.ts", "app/hooks/useAppState.ts", "components/LeagueHub/RosterCrunchTab.tsx", "lib/helpers/publicRoster.ts"]) {
       expect(code(fs.readFileSync(path.join(ROOT, file), "utf8")), file).toMatch(/\bleagueValues\(/);
     }
   });

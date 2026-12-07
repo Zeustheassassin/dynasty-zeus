@@ -3,15 +3,19 @@
 // ============================================================
 // Pure view model for the read-only roster page a user can send to a friend (no login). It shows
 // one team's QB/RB/WR/TE in value order plus its picks, and NOTHING personal: no dispositions
-// (Core/Pricey/…), no free agents, no scores or records. Values are the same league-adjusted
-// FantasyCalc dynasty values the Rosters tab shows (applyScoringMultipliers), and the position
-// ranks come from the same getLeaguePositionalBaseline the Roster Direction card uses.
+// (Core/Pricey/…), no free agents, no scores or records. Values are the league's own, priced by
+// the same leagueValues call as the League page's rosters (./scoringValue.ts: player by player
+// from the model's next-season lines, which the page reads from /api/next-season-lines; league
+// values alignment V3, 2026-12-07), and the position ranks come from the same
+// getLeaguePositionalBaseline on those values. With no lines to read the values are leagueValues'
+// own fallback, the flat per-position multipliers, which is what this page always showed before.
 // ============================================================
 
 import type {
   SleeperLeague, SleeperRoster, SleeperUser, SleeperTradedPick, SleeperDraft, AugmentedPick,
 } from "../types";
-import { applyScoringMultipliers, computeScoringMultipliers } from "./scoring";
+import type { NextSeasonRow } from "../projections/outlook";
+import { leagueValues, type LeagueValues } from "./scoringValue";
 import { buildLeaguePickPool, sortOwnerPicks } from "./picks";
 import { getLeaguePositionalBaseline, getRosterPositionalStrength } from "./direction/baseline";
 import { getLineupSettings } from "./lineup";
@@ -56,6 +60,8 @@ export interface PublicRosterView {
   columns: PublicRosterColumn[];
   picksByYear: Array<{ year: string; picks: PublicRosterPick[] }>;
   pickCount: number;
+  /** How the values were priced (leagueValues' source): "player" is what the app shows for the league. */
+  valueSource: LeagueValues["source"];
 }
 
 /** The fields of a player-map entry this page reads (the slim /api/players shape satisfies it). */
@@ -107,20 +113,22 @@ export interface BuildPublicRosterInput {
   players: Record<string, PublicRosterPlayerInfo | undefined>;
   /** Raw FantasyCalc dynasty values for the league's QB format (Sleeper ID -> value). */
   fcValues: Record<string, number>;
+  /** The model's next-season lines (the save the app reads), or null when they couldn't be read: the values are then
+   *  the flat stand-in, as in the app before its lines load. */
+  next: readonly NextSeasonRow[] | null;
   rosterId: number;
 }
 
 /** Null when the league has no roster with this id. */
 export function buildPublicRoster(input: BuildPublicRosterInput): PublicRosterView | null {
-  const { league, rosters, users, tradedPicks, drafts, players, fcValues, rosterId } = input;
+  const { league, rosters, users, tradedPicks, drafts, players, fcValues, next, rosterId } = input;
   const roster = rosters.find((r) => Number(r.roster_id) === rosterId);
   if (!roster) return null;
 
-  const values = applyScoringMultipliers(
-    fcValues,
-    computeScoringMultipliers(league.scoring_settings ?? {}),
-    players
-  );
+  // The league priced as the app prices the league on screen (useAppState's selectedLeagueValues): the league as
+  // Sleeper gives it, the rosters read, the same lines. Only the dynasty values are shown here.
+  const priced = leagueValues({ dynasty: fcValues, redraft: {}, players, league, rosterCount: rosters.length, next });
+  const values = priced.dynasty;
   const valueOf = (id: string) => values[id] ?? 0;
 
   const userById = new Map(users.map((u) => [u.user_id, u]));
@@ -190,5 +198,6 @@ export function buildPublicRoster(input: BuildPublicRosterInput): PublicRosterVi
     columns,
     picksByYear,
     pickCount: ownedPicks.length,
+    valueSource: priced.source,
   };
 }
