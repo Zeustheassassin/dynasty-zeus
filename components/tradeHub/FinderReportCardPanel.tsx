@@ -3,7 +3,8 @@
 // The Finder report card on Attempted Trades (stage 28 of the 2026-11-30
 // Trade Finder rework plan): how the chances saved with the user's offers
 // came out, and how often his answer to an offer he got went the app's way.
-// Every league's log. The grading is lib/helpers/generator/finderReportCard.ts.
+// Every league's log, or one league's when the History tab is on its league
+// pill. The grading is lib/helpers/generator/finderReportCard.ts.
 // ============================================================
 import { useMemo } from "react";
 import type { TradeAttempt } from "../../lib/types";
@@ -15,7 +16,7 @@ const one = (x: number): string => (Math.round(x * 10) / 10).toLocaleString("en-
 const VERDICT: Record<VerdictKind, string> = { accept: "Accept", counter: "Counter", decline: "Decline" };
 const ANSWER: Record<ReceivedAnswer, string> = { accepted: "you accepted", countered: "you countered", declined: "you declined" };
 
-export default function FinderReportCardPanel({ attempts }: { attempts: readonly TradeAttempt[] }) {
+export default function FinderReportCardPanel({ attempts, oneLeague = false }: { attempts: readonly TradeAttempt[]; oneLeague?: boolean }) {
   const card = useMemo(() => finderReportCard(attempts), [attempts]);
   const { sent, received } = card;
   if (sent.graded.length + sent.pending + received.graded + received.pending === 0) return null;
@@ -27,7 +28,7 @@ export default function FinderReportCardPanel({ attempts }: { attempts: readonly
         <span className="inline-block transition-transform group-open:rotate-90">&#9656;</span>
         How the app’s calls have done
         <span className="ml-1 font-normal text-slate-500">
-          {sent.graded.length} answered offer{sent.graded.length === 1 ? "" : "s"} of yours{received.graded > 0 ? ` · ${received.graded} you got` : ""}, every league
+          {sent.graded.length} answered offer{sent.graded.length === 1 ? "" : "s"} of yours{received.graded > 0 ? ` · ${received.graded} you got` : ""}, {oneLeague ? "this league" : "every league"}
         </span>
       </summary>
 

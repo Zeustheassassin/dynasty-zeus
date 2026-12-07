@@ -319,24 +319,26 @@ function RostersTab({
                             <div className="flex-1 min-w-0 truncate text-slate-200"><PlayerName id={p.player_id} name={p.full_name} /></div>
                             <span className="text-emerald-400 font-medium whitespace-nowrap">{adjVal(p).toLocaleString()}</span>
                           </div>
-                          <div className="mt-0.5 flex items-center justify-between gap-2">
-                            <span className="text-[12px] text-slate-500 flex flex-wrap items-center gap-1 min-w-0">
+                          {/* The stance picker is as wide as its longest choice: when it doesn't fit beside the chips it
+                              takes the next line, never the chips' room. */}
+                          <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                            <span className="text-[12px] text-slate-500 flex flex-wrap items-center gap-1">
                               {ROLE_LABEL[p.role] ?? ""}
                               <ContractChips sleeperId={p.player_id} compact />
-                            </span>
-                            <span className="flex shrink-0 items-center gap-1">
                               {dangerIds?.includes(p.player_id) && (
-                                <span title="On this league's Roster Crunch list: has to be cut or traded before next season" className="rounded border border-red-800 px-1 py-0.5 text-[12px] font-semibold text-red-300">Danger</span>
+                                <span title="On this league's Roster Crunch list: has to be cut or traded before next season" className="shrink-0 whitespace-nowrap rounded border border-red-800 px-1 text-[12px] font-semibold text-red-300">Danger</span>
                               )}
-                              {onSetPlayerStance && (
+                            </span>
+                            {onSetPlayerStance && (
+                              <span className="ml-auto flex min-w-0 max-w-full items-center">
                                 <StancePicker
                                   entry={activeStance(playerStances, p.player_id)}
                                   options={MY_STANCES}
                                   onChange={(stance) => onSetPlayerStance(p.player_id, stance)}
                                   playerName={p.full_name}
                                 />
-                              )}
-                            </span>
+                              </span>
+                            )}
                           </div>
                         </div>
                       ))

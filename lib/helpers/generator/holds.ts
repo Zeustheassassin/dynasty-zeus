@@ -160,8 +160,10 @@ export function activeOwnerHold(league: Readonly<Record<string, OwnerHoldEntry>>
   return entry && Date.parse(entry.until) > now ? entry : null;
 }
 
-/** Days left on a hold (null: no end). */
+/** Days left on a hold (null: no end). The end is read as a time: the account's copy comes back from the database
+ *  written another way ("2099-12-31T00:00:00+00:00"), which as text sorts before HOLD_NO_END. */
 export function holdDaysLeft(until: string, now: number): number | null {
-  if (until >= HOLD_NO_END) return null;
-  return Math.max(1, Math.ceil((Date.parse(until) - now) / DAY));
+  const at = Date.parse(until);
+  if (!(at < Date.parse(HOLD_NO_END))) return null;
+  return Math.max(1, Math.ceil((at - now) / DAY));
 }

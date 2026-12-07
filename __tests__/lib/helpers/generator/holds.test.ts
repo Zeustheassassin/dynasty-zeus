@@ -82,6 +82,8 @@ describe("an owner's hold on one of his players", () => {
     expect(ownerHoldUntil("draft", now)).toBe("2027-04-24T08:00:00.000Z");
     expect(ownerHoldUntil("never", now)).toBe(HOLD_NO_END);
     expect(holdDaysLeft(HOLD_NO_END, now)).toBeNull();
+    // As the database writes it back.
+    expect(holdDaysLeft("2099-12-31T00:00:00+00:00", now)).toBeNull();
     expect(holdDaysLeft(ownerHoldUntil("now", now), now)).toBe(30);
   });
   it("saves under its own kind", () => {

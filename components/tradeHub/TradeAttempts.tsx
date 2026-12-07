@@ -11,6 +11,9 @@ import { useConfirm } from "../../lib/ConfirmContext";
 //
 // Offers still waiting are listed first (OpenOffers): those sent to the user,
 // then the user's own with when each turns into No Response.
+//
+// Which leagues show is the History tab's call (2026-12-06: its two pills,
+// every league or the selected one); the log's own league list is gone.
 // ============================================================
 import React, { useMemo, useState } from "react";
 import type { TradeAttempt, TradeAttemptStatus } from "../../lib/types";
@@ -82,8 +85,9 @@ function AnswerButton({ attempt, status, active, onUpdate, onOpen }: {
   );
 }
 
-/** Offers still waiting, every league: the ones sent to the user first, then the user's own. */
-export function OpenOffers({ attempts, noResponseDays, now, ...common }: Common & { attempts: readonly TradeAttempt[]; noResponseDays: number; now: number }) {
+/** Offers still waiting, every league: the ones sent to the user first, then the user's own. `oneLeague`: the list
+ *  handed in is one league's (the History tab's league pill), and the card says so. */
+export function OpenOffers({ attempts, noResponseDays, now, oneLeague = false, ...common }: Common & { attempts: readonly TradeAttempt[]; noResponseDays: number; now: number; oneLeague?: boolean }) {
   const open = attempts.filter((a) => a.status === "PENDING" && a.source !== "PREDICTED_DECLINE" && a.source !== "TRADE_LOG");
   const theirs = open.filter((a) => a.initiated_by === "THEM").sort((a, b) => Date.parse(b.attempted_at) - Date.parse(a.attempted_at));
   const mine = open.filter((a) => a.initiated_by === "ME").sort((a, b) => Date.parse(a.attempted_at) - Date.parse(b.attempted_at));
@@ -121,9 +125,9 @@ export function OpenOffers({ attempts, noResponseDays, now, ...common }: Common 
       <div className="flex h-14 items-center gap-2.5 px-5">
         <h2 className="text-base font-semibold text-ink">Open offers</h2>
         {theirs.length > 0 && <span className="min-w-[22px] rounded-full bg-gold px-2 text-center font-display text-sm font-bold leading-[22px] text-ground">{theirs.length}</span>}
-        <span className="ml-auto text-[12px] text-ink-3">Every league · yours turn to No response after {noResponseDays} days</span>
+        <span className="ml-auto text-[12px] text-ink-3">{oneLeague ? "This league" : "Every league"} · yours turn to No response after {noResponseDays} days</span>
       </div>
-      {open.length === 0 && <p className="border-t border-line px-5 py-4 text-sm text-ink-3">Nothing is waiting. Offers you mark as sent, and offers you log as sent to you, show here until they are answered.</p>}
+      {open.length === 0 && <p className="border-t border-line px-5 py-4 text-sm text-ink-3">Nothing is waiting{oneLeague ? " in this league" : ""}. Offers you mark as sent, and offers you log as sent to you, show here until they are answered.</p>}
       {theirs.length > 0 && <div className="border-t border-line px-5 pt-3 text-[12px] font-semibold uppercase tracking-[0.08em] text-gold">Waiting on you</div>}
       <ul>{theirs.map(row)}</ul>
       {mine.length > 0 && <div className="border-t border-line px-5 pt-3 text-[12px] font-semibold uppercase tracking-[0.08em] text-ink-3">Waiting on them</div>}
@@ -135,42 +139,40 @@ export function OpenOffers({ attempts, noResponseDays, now, ...common }: Common 
 interface TradeAttemptsProps extends Common {
   /** The whole offer log, every league. */
   attempts: readonly TradeAttempt[];
-  /** The leagues to filter by, in Sleeper order. */
-  leagues: readonly { league_id: string; name: string }[];
+  /** The one league to show (the History tab's league pill); null: every league. */
+  leagueId: string | null;
   onDeleteAttempt: (id: string) => Promise<void>;
 }
 
-/** Every answered offer, every league, newest first, with filters. */
-function TradeAttempts({ attempts, leagues, leagueName, onUpdateAttemptStatus, onDeleteAttempt, onOpenInCalculator }: TradeAttemptsProps) {
+/** Every answered offer, every league or one, newest first, with filters. */
+function TradeAttempts({ attempts, leagueId, leagueName, onUpdateAttemptStatus, onDeleteAttempt, onOpenInCalculator }: TradeAttemptsProps) {
   const confirm = useConfirm();
-  const [league, setLeague] = useState("");
   const [owner, setOwner] = useState("");
   const [status, setStatus] = useState<TradeAttemptStatus | "">("");
-  const [shown, setShown] = useState(PAGE);
+  // How many rows show: back to one page whenever the league shown changes.
+  const [page, setPage] = useState({ leagueId, shown: PAGE });
+  const shown = page.leagueId === leagueId ? page.shown : PAGE;
+  const setShown = (n: number) => setPage({ leagueId, shown: n });
 
   const list = useMemo(() => attempts
     .filter((a) => a.status !== "PENDING")
-    .filter((a) => !league || a.league_id === league)
+    .filter((a) => !leagueId || String(a.league_id) === leagueId)
     .filter((a) => !owner.trim() || a.partner_name.toLowerCase().includes(owner.trim().toLowerCase()))
     .filter((a) => !status || a.status === status)
-    .sort((a, b) => Date.parse(b.resolved_at ?? b.attempted_at) - Date.parse(a.resolved_at ?? a.attempted_at)), [attempts, league, owner, status]);
+    .sort((a, b) => Date.parse(b.resolved_at ?? b.attempted_at) - Date.parse(a.resolved_at ?? a.attempted_at)), [attempts, leagueId, owner, status]);
 
   const select = "h-[34px] rounded-[9px] border border-line-strong bg-card px-2 text-[13px] text-ink";
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-end gap-2">
         <h2 className="mr-auto text-base font-semibold text-ink">Your offer log <span className="text-sm font-normal text-ink-3">· {list.length} answered</span></h2>
-        <select value={league} onChange={(e) => { setLeague(e.target.value); setShown(PAGE); }} aria-label="League" className={select}>
-          <option value="">Every league</option>
-          {leagues.map((l) => <option key={l.league_id} value={l.league_id}>{l.name}</option>)}
-        </select>
         <select value={status} onChange={(e) => { setStatus(e.target.value as TradeAttemptStatus | ""); setShown(PAGE); }} aria-label="Answer" className={select}>
           <option value="">Any answer</option>
           {ANSWERS.map((s) => <option key={s} value={s}>{STATUS[s].label}</option>)}
         </select>
         <input value={owner} onChange={(e) => { setOwner(e.target.value); setShown(PAGE); }} placeholder="Owner" aria-label="Owner" className={`${select} w-36 placeholder:text-ink-3`} />
       </div>
-      {list.length === 0 && <Card><p className="text-sm text-ink-3">No answered offer matches.</p></Card>}
+      {list.length === 0 && <Card><p className="text-sm text-ink-3">No answered offer{leagueId ? " in this league" : ""} matches.</p></Card>}
       {list.slice(0, shown).map((attempt) => {
         const theirs = attempt.initiated_by === "THEM";
         const saved = attempt.prediction ?? null;
@@ -235,7 +237,7 @@ function TradeAttempts({ attempts, leagues, leagueName, onUpdateAttemptStatus, o
         );
       })}
       {list.length > shown && (
-        <button type="button" onClick={() => setShown((n) => n + PAGE)} className="h-[34px] w-full rounded-[9px] border border-line-strong text-[13px] font-semibold text-ink-2 transition hover:border-ink-3 hover:text-ink">
+        <button type="button" onClick={() => setShown(shown + PAGE)} className="h-[34px] w-full rounded-[9px] border border-line-strong text-[13px] font-semibold text-ink-2 transition hover:border-ink-3 hover:text-ink">
           Show {Math.min(PAGE, list.length - shown)} more of {list.length - shown}
         </button>
       )}

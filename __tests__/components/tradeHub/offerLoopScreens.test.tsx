@@ -35,9 +35,9 @@ beforeEach(() => { db.rows = []; db.error = null; db.calls = []; clearDraftCapit
 afterEach(cleanup);
 
 describe("the offer log (History)", () => {
-  const renderRows = (rows: TradeAttempt[], handlers: { update?: ReturnType<typeof vi.fn>; open?: ReturnType<typeof vi.fn> } = {}) => render(
+  const renderRows = (rows: TradeAttempt[], handlers: { update?: ReturnType<typeof vi.fn>; open?: ReturnType<typeof vi.fn> } = {}, leagueId: string | null = null) => render(
     <TradeAttempts
-      attempts={rows} leagues={[{ league_id: "L1", name: "Home" }]} leagueName={() => "Home"}
+      attempts={rows} leagueId={leagueId} leagueName={(id) => (id === "L2" ? "Away" : "Home")}
       onUpdateAttemptStatus={(handlers.update ?? vi.fn(async () => {})) as never} onDeleteAttempt={vi.fn(async () => {})}
       onOpenInCalculator={handlers.open as never}
     />
@@ -81,6 +81,21 @@ describe("the offer log (History)", () => {
     renderRows([attempt()]);
     expect(screen.getByText(/0 answered/)).toBeTruthy();
   });
+
+  it("shows every league's answered offers, or one league's when History is on its league pill", () => {
+    const rows = [
+      attempt({ status: "DECLINED" }),
+      attempt({ id: "a2", league_id: "L2", partner_name: "Other Olga", status: "DECLINED" }),
+    ];
+    const all = renderRows(rows);
+    expect(screen.getByText(/2 answered/)).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "League" })).toBeNull();
+    all.unmount();
+    renderRows(rows, {}, "L2");
+    expect(screen.getByText(/1 answered/)).toBeTruthy();
+    expect(screen.getByText("Other Olga")).toBeTruthy();
+    expect(screen.queryByText("Busy Bob")).toBeNull();
+  });
 });
 
 describe("open offers (History)", () => {
@@ -93,6 +108,16 @@ describe("open offers (History)", () => {
     expect(screen.getByText("Waiting on you")).toBeTruthy();
     expect(screen.getByText("Waiting on them")).toBeTruthy();
     expect(screen.getByText(/marked No response in 24 hours if not answered/)).toBeTruthy();
+    expect(screen.getByText(/^Every league · yours turn to No response after 2 days/)).toBeTruthy();
+  });
+
+  it("says so when the list is one league's", () => {
+    render(<OpenOffers
+      attempts={[]} noResponseDays={2} now={Date.parse("2026-11-29T12:00:00Z")} leagueName={() => "Home"} oneLeague
+      onUpdateAttemptStatus={vi.fn(async () => {})} onOpenInCalculator={vi.fn()}
+    />);
+    expect(screen.getByText(/^This league · yours turn to No response after 2 days/)).toBeTruthy();
+    expect(screen.getByText(/^Nothing is waiting in this league\./)).toBeTruthy();
   });
 });
 

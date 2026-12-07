@@ -185,6 +185,9 @@ describe("the user's stance on a player", () => {
     expect(stanceUntil("want", NOW)).toBe(STANCE_NO_END);
     expect(stanceDaysLeft(stances.a, NOW)).toBe(10);
     expect(stanceDaysLeft(stances.w, NOW)).toBeNull();
+    // The account's copy of "no end" comes back from the database written another way: still no end, not 26,000 days.
+    expect(stanceDaysLeft({ stance: "want", until: "2099-12-31T00:00:00+00:00" }, NOW)).toBeNull();
+    expect(stanceDaysLeft({ stance: "avoid", until: new Date(NOW + 10 * DAY).toISOString().replace(".000Z", "+00:00") }, NOW)).toBe(10);
   });
   it("is saved under a kind of its own", () => {
     for (const s of ["want", "avoid", "low", "hold30"] as const) expect(stanceOfKind(stanceKind(s))).toBe(s);

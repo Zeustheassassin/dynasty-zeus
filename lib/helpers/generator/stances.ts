@@ -78,10 +78,11 @@ export const STANCE_LABEL: Readonly<Record<Stance, string>> = {
   holdnext: "Not trading: till next season",
 };
 const HELD = "An offer someone sends you still reads, with him at 40% over his price.";
+const AVOID_HINT = "You'd sell him at 30% under his price and won't buy: the Finder never asks for him, in any league, and moves him on readily.";
 export const STANCE_HINT: Readonly<Record<Stance, string>> = {
   want: "You'd buy him at 15% over his price, in every league: the Finder asks for him more readily, and never offers him from your rosters.",
   low: "You're under the market on him: you'd sell at 15% under his price and won't buy at it. The Finder never asks for him, in any league. No end.",
-  avoid: `You'd sell him at 30% under his price and won't buy: the Finder never asks for him, in any league, and moves him on readily. Runs out in ${AVOID_DAYS} days.`,
+  avoid: `${AVOID_HINT} Runs out in ${AVOID_DAYS} days.`,
   hold30: `No interest in trading him for ${HOLD_NOW_DAYS} days: the Finder never offers him, in any league. ${HELD}`,
   holdseason: `No interest in trading him this season: the Finder never offers him, in any league, until the fantasy season's playoffs are over. ${HELD}`,
   holddraft: `No interest in trading him until after the NFL draft: the Finder never offers him, in any league, until round 3 of the draft is over. ${HELD}`,
@@ -146,10 +147,20 @@ export function activeStance(stances: PlayerStances | null | undefined, playerId
   return entry && Date.parse(entry.until) > now ? entry : null;
 }
 
-/** Days left on a stance that runs out (null: no end). */
+/** Days left on a stance that runs out (null: no end). The end is read as a time: the account's copy comes back
+ *  from the database written another way ("2099-12-31T00:00:00+00:00"), which as text sorts before STANCE_NO_END. */
 export function stanceDaysLeft(entry: StanceEntry, now: number = Date.now()): number | null {
-  if (entry.until >= STANCE_NO_END) return null;
-  return Math.max(1, Math.ceil((Date.parse(entry.until) - now) / (24 * 60 * 60 * 1000)));
+  const at = Date.parse(entry.until);
+  if (!(at < Date.parse(STANCE_NO_END))) return null;
+  return Math.max(1, Math.ceil((at - now) / (24 * 60 * 60 * 1000)));
+}
+
+/** A set stance's hint with what is left on it. An Avoid read from a retired stance kept that one's end, which may
+ *  be none. */
+export function stanceHintFor(entry: StanceEntry, now: number = Date.now()): string {
+  const days = stanceDaysLeft(entry, now);
+  if (days != null) return `${STANCE_HINT[entry.stance]} ${days} days left.`;
+  return entry.stance === "avoid" ? `${AVOID_HINT} This one has no end: it was set before Avoid ran out.` : STANCE_HINT[entry.stance];
 }
 
 /**

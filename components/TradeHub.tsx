@@ -9,7 +9,9 @@
 //                   Calculator on the right
 //   History         every league's open offers (waiting on the user, waiting
 //                   on the other owner, with when each turns into No
-//                   response), the whole offer log, and every completed trade
+//                   response), the whole offer log, and every completed trade;
+//                   or the selected league's alone, by the same two pills as
+//                   Find and build (2026-12-06)
 //   Pick Values     moved in from Draft (the user's own values kept)
 // Old links (?tab=finder, calculator, attempts, trade-log; Draft's
 // pick-values) open the tab that holds them now (app/hooks/useHubRouting.ts).
@@ -63,6 +65,36 @@ const NO_OVERVIEW: Record<string, LeagueOverviewEntry> = {};
 const NO_SIMS: CommittedSimsByLeague = {};
 const NO_SIM_CACHE: Record<string, Record<number, CachedSimRow>> = {};
 const NO_ATTEMPTS: TradeAttempt[] = [];
+
+/** Which leagues a tab shows: every one, or the selected league. */
+type LeagueScope = "LEAGUE" | "ALL";
+
+/** The two pills over a tab (every league, or the selected one), with a line on what is showing. `noLeague`: no
+ *  league is selected, so there is none to narrow to. */
+function ScopePills({ scope, onScope, allLabel, leagueLabel, note, noLeague = false }: {
+  scope: LeagueScope; onScope: (scope: LeagueScope) => void; allLabel: string; leagueLabel: string; note: string; noLeague?: boolean;
+}) {
+  const pill = (active: boolean) => `h-[34px] rounded-[9px] border px-3.5 text-[13px] font-semibold transition ${active ? "border-ink-3 bg-selected text-ink" : "border-line-strong text-ink-2 hover:border-ink-3"}`;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <div role="group" aria-label="Which leagues" className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => onScope("ALL")} aria-pressed={scope === "ALL"} className={pill(scope === "ALL")}>{allLabel}</button>
+        <button
+          type="button"
+          onClick={() => onScope("LEAGUE")}
+          aria-pressed={scope === "LEAGUE"}
+          disabled={noLeague}
+          title={noLeague ? "Pick a league in the sidebar to see it alone" : undefined}
+          className={`max-w-[18rem] truncate disabled:cursor-not-allowed disabled:opacity-50 ${pill(scope === "LEAGUE")}`}
+        >
+          {leagueLabel}
+        </button>
+      </div>
+      <span className="flex-1" />
+      <span className="text-[12px] text-ink-3">{note}</span>
+    </div>
+  );
+}
 
 // ── Props ──────────────────────────────────────────────────────────────────
 interface TradeHubProps {
@@ -275,7 +307,7 @@ function TradeHub({
 
   // The board: every league with trading open (the default, R9's T-6), or this league's. The all-leagues run lives
   // here so a build under way carries on while the user looks at another tab.
-  const [finderScope, setFinderScope] = useState<"LEAGUE" | "ALL">("ALL");
+  const [finderScope, setFinderScope] = useState<LeagueScope>("ALL");
   // An owner chosen on the League page: the Finder in that league, on that owner, once per request.
   const [takenOwnerRequest, setTakenOwnerRequest] = useState<number | null>(null);
   if (finderOwnerRequest && finderOwnerRequest.at !== takenOwnerRequest && finderOwnerRequest.leagueId === String(selectedLeague?.league_id ?? "")) {
@@ -349,6 +381,11 @@ function TradeHub({
     if (leagueId) onSetOwnerHold(leagueId, rosterId, playerId, hold, lastWeek);
   }, [leagueId, onSetOwnerHold, lastWeek]);
 
+  // History: every league (the default), or the selected one. The tab's count stays every league's.
+  const [historyScope, setHistoryScope] = useState<LeagueScope>("ALL");
+  const historyLeagueId = historyScope === "LEAGUE" && leagueId ? leagueId : null;
+  const historyLog = useMemo(() => (historyLeagueId ? log.filter((a) => String(a.league_id) === historyLeagueId) : log), [log, historyLeagueId]);
+
   const myPickRosterId = rosters.find((r) => r.owner_id === user?.user_id)?.roster_id;
 
   return (
@@ -369,30 +406,13 @@ function TradeHub({
 
         {tradeHubSection === "FIND" && (
           <>
-            <div className="flex flex-wrap items-center gap-2">
-              <div role="group" aria-label="Which leagues" className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setFinderScope("ALL")}
-                  aria-pressed={finderScope === "ALL"}
-                  className={`h-[34px] rounded-[9px] border px-3.5 text-[13px] font-semibold transition ${finderScope === "ALL" ? "border-ink-3 bg-selected text-ink" : "border-line-strong text-ink-2 hover:border-ink-3"}`}
-                >
-                  All leagues with trading open{openLeagues ? ` · ${openLeagues}` : ""}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFinderScope("LEAGUE")}
-                  aria-pressed={finderScope === "LEAGUE"}
-                  className={`h-[34px] max-w-[18rem] truncate rounded-[9px] border px-3.5 text-[13px] font-semibold transition ${finderScope === "LEAGUE" ? "border-ink-3 bg-selected text-ink" : "border-line-strong text-ink-2 hover:border-ink-3"}`}
-                >
-                  {selectedLeague?.name ?? "This league"}
-                </button>
-              </div>
-              <span className="flex-1" />
-              <span className="text-[12px] text-ink-3">
-                {finderScope === "ALL" ? "Best offers in every league, the most worth to you first" : "This league's board: pick an owner or a player below"}
-              </span>
-            </div>
+            <ScopePills
+              scope={finderScope}
+              onScope={setFinderScope}
+              allLabel={`All leagues with trading open${openLeagues ? ` · ${openLeagues}` : ""}`}
+              leagueLabel={selectedLeague?.name ?? "This league"}
+              note={finderScope === "ALL" ? "Best offers in every league, the most worth to you first" : "This league's board: pick an owner or a player below"}
+            />
 
             <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(360px,1fr)] xl:items-start">
               <div className="min-w-0 space-y-4">
@@ -530,18 +550,27 @@ function TradeHub({
 
         {tradeHubSection === "HISTORY" && (
           <div className="space-y-6">
+            <ScopePills
+              scope={historyLeagueId ? "LEAGUE" : "ALL"}
+              onScope={setHistoryScope}
+              noLeague={!leagueId}
+              allLabel="All leagues"
+              leagueLabel={selectedLeague?.name ?? "This league"}
+              note={historyLeagueId ? "This league's open offers, offer log and completed trades" : "Every league's open offers, offer log and completed trades"}
+            />
             <OpenOffers
-              attempts={log}
+              attempts={historyLog}
               noResponseDays={lapseDays}
               now={now}
               leagueName={leagueName}
               onUpdateAttemptStatus={onUpdateAttemptStatus}
               onOpenInCalculator={openAttempt}
+              oneLeague={historyLeagueId != null}
             />
-            <FinderReportCardPanel attempts={log} />
+            <FinderReportCardPanel attempts={historyLog} oneLeague={historyLeagueId != null} />
             <TradeAttempts
               attempts={log}
-              leagues={orderedLeagues}
+              leagueId={historyLeagueId}
               leagueName={leagueName}
               onUpdateAttemptStatus={onUpdateAttemptStatus}
               onDeleteAttempt={onDeleteAttempt}
@@ -557,7 +586,7 @@ function TradeHub({
               onMarkAttempted={markAttempted}
               uid={supabaseUser?.id ?? null}
               ownerNameOf={ownerNameOf}
-              leagues={orderedLeagues}
+              leagueId={historyLeagueId}
             />
           </div>
         )}

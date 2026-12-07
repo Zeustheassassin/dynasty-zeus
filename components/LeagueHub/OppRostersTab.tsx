@@ -177,12 +177,14 @@ function OppRostersTab({
                           <div className="flex-1 min-w-0 truncate text-slate-200"><PlayerName id={p.player_id} name={p.full_name} /></div>
                           <span className="text-emerald-400 font-medium whitespace-nowrap">{(p.value || 0).toLocaleString()}</span>
                         </div>
-                        <div className="mt-0.5 flex items-center justify-between gap-2">
-                          <span className="text-[12px] text-slate-500 flex flex-wrap items-center gap-1 min-w-0">
+                        {/* The pickers are as wide as their longest choice: when they don't fit beside the chips they
+                            take the next line, never the chips' room. */}
+                        <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                          <span className="text-[12px] text-slate-500 flex flex-wrap items-center gap-1">
                             {ROLE_LABEL[p.role] ?? ""}
                             <ContractChips sleeperId={p.player_id} compact />
                           </span>
-                          <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                          <span className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
                             {onSetPlayerStance && (
                               <StancePicker
                                 entry={activeStance(playerStances, p.player_id)}

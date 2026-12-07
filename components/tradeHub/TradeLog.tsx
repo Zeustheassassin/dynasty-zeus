@@ -3,7 +3,9 @@
 // Completed trades, every league (site revamp R9: the Trade screen's History
 // tab, the full record). The last 30 days come from Sleeper (pick slots
 // resolved); everything older comes from the trades the league-transactions
-// cron keeps (since April 2026). Values are today's.
+// cron keeps (since April 2026). Values are today's. Which leagues show is the
+// History tab's call (2026-12-06: its two pills, every league or the selected
+// one); a trade kept under an earlier season's id counts as its league's.
 // ============================================================
 import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -11,6 +13,8 @@ import { getStoredPickValue, formatRelativeDate } from "../../lib/helpers";
 import type { TradeAttempt, SleeperUser, SleeperTradedPick, AnnotatedTransaction } from "../../lib/types";
 import type { AnnotatedTrade } from "../../hooks/useUserTrades";
 import { fetchCachedUserTrades } from "../../hooks/leagueTransactionsFetch";
+import { useLeagueChainIndex } from "../../hooks/useLeagueChain";
+import { currentLeagueId } from "../../lib/leagueChain";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useValues } from "../../lib/ValuesContext";
 import { logger } from "../../lib/logger";
@@ -32,8 +36,8 @@ interface TradeLogProps {
   uid: string | null;
   /** An owner's name in a league (the kept trades carry owner ids only). */
   ownerNameOf: (leagueId: string, ownerId: string) => string | null;
-  /** The leagues to filter by, in Sleeper order. */
-  leagues: readonly { league_id: string; name: string }[];
+  /** The one league to show (the History tab's league pill); null: every league. */
+  leagueId: string | null;
 }
 
 /** A kept trade in the shape of a fresh one. */
@@ -53,14 +57,16 @@ function fromCache(t: AnnotatedTransaction, me: string, ownerNameOf: TradeLogPro
   };
 }
 
-function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId, user, loadUserTrades, onMarkAttempted, uid, ownerNameOf, leagues }: TradeLogProps) {
+function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId, user, loadUserTrades, onMarkAttempted, uid, ownerNameOf, leagueId }: TradeLogProps) {
   const players = usePlayers();
   const { leagueAdjustedFcValues: calcFcValues, pickFcValues } = useValues();
   const [logged, setLogged] = useState<Set<string>>(new Set());
   const [kept, setKept] = useState<{ me: string; trades: AnnotatedTransaction[] } | null>(null);
   const [keptError, setKeptError] = useState<string | null>(null);
-  const [league, setLeague] = useState("");
-  const [shown, setShown] = useState(PAGE);
+  const chain = useLeagueChainIndex();
+  // How many trades show: back to one page whenever the league shown changes.
+  const [page, setPage] = useState({ leagueId, shown: PAGE });
+  const shown = page.leagueId === leagueId ? page.shown : PAGE;
 
   const me = user?.user_id ?? null;
   const isMyData = tradeHubUserId === me && tradeHubData != null;
@@ -103,8 +109,8 @@ function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId
         if (shaped) byId.set(String(t.transaction_id), shaped);
       }
     }
-    return [...byId.values()].filter((t) => !league || t.leagueId === league).sort((a, b) => Number(b.status_updated ?? b.created) - Number(a.status_updated ?? a.created));
-  }, [isMyData, tradeHubData, kept, me, ownerNameOf, league]);
+    return [...byId.values()].filter((t) => !leagueId || currentLeagueId(chain, String(t.leagueId)) === leagueId).sort((a, b) => Number(b.status_updated ?? b.created) - Number(a.status_updated ?? a.created));
+  }, [isMyData, tradeHubData, kept, me, ownerNameOf, leagueId, chain]);
 
   const val = (pid: string) => (calcFcValues as Record<string, number>)[pid] ?? 0;
   const pickVal = (p: SleeperTradedPick) => {
@@ -118,15 +124,11 @@ function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId
     <section className="space-y-3">
       <div className="flex flex-wrap items-end gap-2">
         <h2 className="mr-auto text-base font-semibold text-ink">Completed trades <span className="text-sm font-normal text-ink-3">· {trades.length}, values today’s</span></h2>
-        <select value={league} onChange={(e) => { setLeague(e.target.value); setShown(PAGE); }} aria-label="League" className="h-[34px] rounded-[9px] border border-line-strong bg-card px-2 text-[13px] text-ink">
-          <option value="">Every league</option>
-          {leagues.map((l) => <option key={l.league_id} value={l.league_id}>{l.name}</option>)}
-        </select>
       </div>
       {loading && <p className="text-sm text-ink-3">{trades.length > 0 ? "Reading the last 30 days from Sleeper…" : "Reading your trades…"}</p>}
       {!loadingTradeHub && tradeHubUserId === me && <ErrorBanner message={tradeHubError} onRetry={() => { if (me) loadUserTrades(me, true); }} />}
       {keptError && <ErrorBanner message={keptError} />}
-      {!loading && trades.length === 0 && <Card><p className="text-sm text-ink-3">No completed trades{league ? " in this league" : ""} on record.</p></Card>}
+      {!loading && trades.length === 0 && <Card><p className="text-sm text-ink-3">No completed trades{leagueId ? " in this league" : ""} on record.</p></Card>}
 
       {trades.slice(0, shown).map((trade, i) => {
         const myRosterId = trade.myRosterId;
@@ -205,7 +207,7 @@ function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId
         );
       })}
       {trades.length > shown && (
-        <button type="button" onClick={() => setShown((n) => n + PAGE)} className="h-[34px] w-full rounded-[9px] border border-line-strong text-[13px] font-semibold text-ink-2 transition hover:border-ink-3 hover:text-ink">
+        <button type="button" onClick={() => setPage({ leagueId, shown: shown + PAGE })} className="h-[34px] w-full rounded-[9px] border border-line-strong text-[13px] font-semibold text-ink-2 transition hover:border-ink-3 hover:text-ink">
           Show {Math.min(PAGE, trades.length - shown)} more of {trades.length - shown}
         </button>
       )}
