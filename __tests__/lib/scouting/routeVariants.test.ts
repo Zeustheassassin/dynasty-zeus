@@ -14,11 +14,11 @@ describe("route sub-routes", () => {
     expect(Object.keys(ROUTE_VARIANTS).sort()).toEqual([...ROUTE_TYPES].sort());
     expect(labels("screen")).toEqual(["WR Screen", "Bubble Screen", "Interior Screen"]);
     expect(labels("flat")).toEqual(["True Flat", "Quick Out"]);
-    expect(labels("slant")).toEqual(["Drag", "Slant Stop", "True Slant"]);
+    expect(labels("slant")).toEqual(["Drag", "Slant Stop", "True Slant", "Square In"]);
     expect(labels("comeback")).toEqual(["Short", "Intermediate", "Deep"]);
-    expect(labels("curl")).toEqual(["Short", "Intermediate", "Deep"]);
+    expect(labels("curl")).toEqual(["Smoke", "Intermediate", "Deep"]);
     expect(labels("out")).toEqual(["Intermediate", "Deep"]);
-    expect(labels("dig")).toEqual(["Short", "Intermediate", "Deep", "Post Dig"]);
+    expect(labels("dig")).toEqual(["Intermediate", "Deep", "Post Dig"]);
     expect(labels("corner")).toEqual(["Short", "Intermediate", "Deep"]);
     expect(labels("post")).toEqual(["Skinny Post", "Intermediate", "Deep", "Post Sit"]);
     expect(labels("nine")).toEqual(["Nine", "Back Shoulder Fade", "Seam Route", "Love of the Game", "Sluggo", "Stop and Go", "Out and Up"]);
@@ -55,9 +55,11 @@ describe("route sub-routes", () => {
   });
 
   it("labels the depths with PFF's bands", () => {
-    const yards = Object.fromEntries(ROUTE_VARIANTS.curl.map((v) => [v.key, v.yards]));
+    const yards = Object.fromEntries(ROUTE_VARIANTS.comeback.map((v) => [v.key, v.yards]));
     expect(yards).toEqual({ short: "0–9", intermediate: "10–19", deep: "20+" });
     expect(routeVariantSpec("dig", "post_dig")?.yards).toBeUndefined();
+    expect(routeVariantSpec("curl", "short")).toMatchObject({ label: "Smoke", short: "Smoke" });
+    expect(routeVariantSpec("curl", "short")?.yards).toBeUndefined();
   });
 
   it("needs a pick only while the sub-route is empty or not the route's, never on an old route left as is", () => {
@@ -107,6 +109,25 @@ describe("route sub-routes", () => {
     expect(fromSql.has("other|out_and_up")).toBe(false);
     expect(fromSql.has("slant|deep_slant")).toBe(false);
     expect(fromSql.has("post|short")).toBe(true);
+    expect(fromSql.has("slant|square_in")).toBe(true);
+    expect(fromSql.has("dig|short")).toBe(false);
+  });
+
+  it("moves Dig's Short to Slant's Square In in 134: the new pair, the plays, then the one guarded delete", () => {
+    const sql = readFileSync(join(process.cwd(), "supabase/migrations/134_short_dig_to_square_in.sql"), "utf8");
+    const code = sql.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n");
+    expect(code).not.toMatch(/\b(DROP|TRUNCATE)\b/);
+    for (const [tbl, col] of [["route_plays", "route_type"], ["te_plays", "route_type"], ["qb_plays", "route_type"], ["rb_plays", "route_detail"]]) {
+      expect(code).toMatch(new RegExp(`UPDATE public\\.${tbl}\\s+SET ${col}\\s+= 'slant', route_variant = 'square_in' WHERE ${col}\\s+= 'dig' AND route_variant = 'short';`));
+    }
+    expect(code.match(/\bUPDATE\b/g)).toHaveLength(4);
+    expect(code.match(/\bDELETE\b/g)).toHaveLength(1);
+    expect(code.indexOf("INSERT INTO public.route_variant_options")).toBeLessThan(code.indexOf("UPDATE"));
+    expect(code.lastIndexOf("UPDATE")).toBeLessThan(code.indexOf("DELETE"));
+    const del = code.slice(code.indexOf("DELETE"), code.indexOf(";", code.indexOf("DELETE")));
+    for (const tbl of ["route_plays", "te_plays", "qb_plays", "rb_plays"]) expect(del).toContain(`NOT EXISTS (SELECT 1 FROM public.${tbl} `);
+    expect(routeVariantSpec("slant", "square_in")).toMatchObject({ label: "Square In" });
+    expect(routeVariantSpec("dig", "short")).toBeNull();
   });
 
   it("merges Deep Slant into Post's Skinny Post in 127: the plays first, then the one guarded delete", () => {

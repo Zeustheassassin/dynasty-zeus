@@ -13,7 +13,9 @@
 // Picking a route starts it on its default sub-route
 // (Other has none, so a pick is required). Depths are PFF's bands, by the
 // user's call: Short 0–9, Intermediate 10–19, Deep 20+ yards (Post's Short
-// is Skinny Post since 2026-12-03, with Slant's old Deep Slant merged in).
+// is Skinny Post since 2026-12-03, with Slant's old Deep Slant merged in;
+// Curl's Short is Smoke and Dig's old Short is Slant's Square In since
+// 2026-12-06).
 //
 // NULL route_variant = charted before sub-routes existed (or a paste import,
 // which writes none). Keys are per route: "short" on a Curl and "short" on
@@ -28,7 +30,7 @@ import type { RouteType } from "../types";
 export type RouteVariant =
   | "wr_screen" | "bubble" | "interior"
   | "true_flat" | "quick_out"
-  | "drag" | "slant_stop" | "true_slant"
+  | "drag" | "slant_stop" | "true_slant" | "square_in"
   | "short" | "intermediate" | "deep"
   | "post_dig" | "post_sit"
   | "nine" | "back_shoulder_fade" | "seam" | "love_of_the_game" | "sluggo" | "stop_and_go"
@@ -69,11 +71,14 @@ export const ROUTE_VARIANTS: Record<RouteType, readonly RouteVariantSpec[]> = {
     { key: "drag",       label: "Drag",       short: "Drag" },
     { key: "slant_stop", label: "Slant Stop", short: "Stop" },
     { key: "true_slant", label: "True Slant", short: "True" },
+    // The user, 2026-12-06: Dig's Short moved here as Square In, with the plays charted as Short Digs (migration 134).
+    { key: "square_in",  label: "Square In",  short: "Square In" },
   ],
   comeback: [SHORT, INTERMEDIATE, DEEP],
-  curl:     [SHORT, INTERMEDIATE, DEEP],
+  // The user, 2026-12-06: Curl's Short reads Smoke (no depth band shown); the key stays "short" (charted plays use it).
+  curl:     [{ key: "short", label: "Smoke", short: "Smoke" }, INTERMEDIATE, DEEP],
   out:      [INTERMEDIATE, DEEP],
-  dig:      [SHORT, INTERMEDIATE, DEEP, { key: "post_dig", label: "Post Dig", short: "Post Dig" }],
+  dig:      [INTERMEDIATE, DEEP, { key: "post_dig", label: "Post Dig", short: "Post Dig" }],
   corner:   [SHORT, INTERMEDIATE, DEEP],
   // The user, 2026-12-03: Deep Slant merged into Post's Short, which reads Skinny Post (no depth band shown); the
   // key stays "short" (charted plays use it). The charted Deep Slants moved here in migration 127.

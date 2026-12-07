@@ -206,7 +206,8 @@ export const ENABLED_TAG_CORRECTIONS: Record<CorrectionKey, readonly string[]> =
 // family anchor keep a wrong offset small, and the user's rule is that every
 // sub-route goes on eventually. Each family's unswitched sub-routes stay
 // pooled as "rest": Nine's Sluggo, Out and Up, Stop and Go; Slant's
-// Slant Stop (Deep Slant merged into Post's Skinny Post on 2026-12-03); Curl's Deep; Other's Wheel, Block and Release,
+// Slant Stop and Square In (Deep Slant merged into Post's Skinny Post on 2026-12-03; Dig's Short moved here as
+// Square In on 2026-12-06); Curl's Deep; Other's Wheel, Block and Release,
 // Texas, Option. TE-SAER unchanged.
 export type SubRouteId = `${string}:${string}`;
 export const SUB_ROUTE_REST = "rest";
