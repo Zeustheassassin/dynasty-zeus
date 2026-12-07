@@ -34,8 +34,11 @@ interface FakeState {
   cachedTrades: unknown[];
   /** league_simulations upserts: the rows of each. */
   accountUpserts: { user_id: string; league_id: string }[][];
-  /** The projection model's next-season save (projection_outlook_runs + _rows) the offseason sims read; null = none. */
+  /** The projection model's next-season save (projection_outlook_runs + _rows): every run prices its leagues from it,
+   *  and the offseason sims read the players' strengths from it; null = none. */
   nextSave: { run: unknown; rows: unknown[] } | null;
+  /** Set: the read of the save's runs fails with this message. */
+  nextSaveError?: string;
 }
 
 let fake: FakeState;
@@ -70,7 +73,9 @@ function makeQueryBuilder(table: string) {
       }
       if (table === "league_simulations") return filteredRead(table, () => ({ data: fake.savedSims, error: null }));
       if (table === "league_transactions_cache") return filteredRead(table, () => ({ data: fake.cachedTrades, error: null }));
-      if (table === "projection_outlook_runs") return filteredRead(table, () => ({ data: fake.nextSave ? [fake.nextSave.run] : [], error: null }));
+      if (table === "projection_outlook_runs") return filteredRead(table, () => (fake.nextSaveError
+        ? { data: null, error: { message: fake.nextSaveError } }
+        : { data: fake.nextSave ? [fake.nextSave.run] : [], error: null }));
       if (table === "projection_outlook_rows") return filteredRead(table, () => ({ data: fake.nextSave?.rows ?? [], error: null }));
       if (table === "prospects") return filteredRead(table, () => ({ data: fake.prospects.rows, error: fake.prospects.error }));
       if (table === "pick_value_overrides") return filteredRead(table, () => ({ data: fake.overrides, error: null }));
@@ -948,6 +953,119 @@ describe("GET which leagues are due (site revamp R6)", () => {
     expect(h.simulateLeague).toHaveBeenCalledTimes(1);
     expect(fake.accountUpserts.map((b) => b[0].user_id).sort()).toEqual(["u1", "u2"]);
     expect(fake.accountUpserts[0][0]).toMatchObject({ league_id: "L-shared", roster_id: 1, playoff_odds: 0.5, title_odds: 0.1, one_oh_one_odds: 2 });
+  });
+});
+
+// League values alignment V1 (2026-12-07): a league's values are priced as the app prices the league on screen
+// (leagueValues: player by player from the model's next-season save), where this run scaled the market by the flat
+// per-position multipliers. The save is read all year for it; in season a run without one still runs.
+describe("GET the league's values (league values alignment V1)", () => {
+  const POS = ["QB", "RB", "WR", "TE"] as const;
+  const COUNT = { QB: 30, RB: 50, WR: 60, TE: 26 };
+  const st = (pos: (typeof POS)[number], i: number): Record<string, number> => (
+    pos === "QB" ? { pass_att: 34 - i * 0.3, pass_cmp: 22 - i * 0.2, pass_yd: 255 - i * 4, pass_td: 1.8 - i * 0.03, pass_int: 0.6, rush_att: 3, rush_yd: 15 }
+      : pos === "RB" ? { rush_att: 15 - i * 0.25, rush_yd: 62 - i * 1.1, rush_td: 0.45 - i * 0.007, rec: 2.6 - i * 0.03, rec_tgt: 3.4, rec_yd: 20 - i * 0.3 }
+        : pos === "WR" ? { rec: 6 - i * 0.07, rec_tgt: 9, rec_yd: 82 - i * 1.0, rec_td: 0.5 - i * 0.006 }
+          : { rec: 6.5 - i * 0.2, rec_tgt: 9, rec_yd: 62 - i * 1.5, rec_td: 0.3 - i * 0.006 });
+  const pool = POS.flatMap((pos) => Array.from({ length: COUNT[pos] }, (_, i) => ({ id: `${pos}${i}`, pos, i })));
+  const saveRows = pool.map((p) => ({
+    gsis_id: `g-${p.id}`, sleeper_id: p.id, name: p.id, position: p.pos, team: "KC",
+    data: { age: 25, games: 16, st: st(p.pos, p.i), base: st(p.pos, p.i), baseGames: 16, why: [] },
+  }));
+  const market = (scale: number) => pool.map((p) => ({ player: { sleeperId: p.id, position: p.pos }, value: Math.max(300, Math.round((9000 - (p.i + 1) * 170) * scale)) }));
+  // 12 teams, half a point more a tight end's catch and 6 points a passing touchdown: the flat multipliers lift
+  // every tight end and every quarterback by one number each.
+  const league = {
+    league_id: "L-1", name: "Dynasty", total_rosters: 12, settings: { taxi_slots: 2, best_ball: 0, playoff_week_start: 15 },
+    roster_positions: ["QB", "RB", "RB", "WR", "WR", "WR", "TE", "FLEX", "FLEX", "SUPER_FLEX", "BN", "BN"],
+    scoring_settings: { pass_yd: 0.04, pass_td: 6, pass_int: -1, rush_yd: 0.1, rush_td: 6, rec: 1, rec_yd: 0.1, rec_td: 6, fum_lost: -2, bonus_rec_te: 0.5 },
+  };
+  const setup = (seasonType: "regular" | "off" = "regular") => {
+    fake.links = { rows: [{ user_id: "u1", sleeper_user_id: "s1" }], error: null };
+    fake.nextSave = { run: { season: 2026, week: 14, taken_at: "2026-12-07T12:00:00.000Z" }, rows: saveRows };
+    route((u) => u.includes("/user/s1/leagues/"), [league]);
+    route((u) => u.includes("/state/nfl"), seasonType === "regular" ? { season_type: "regular", week: 13, season: "2026" } : { season_type: "off", week: 0, season: "2026" });
+    route((u) => u.includes("/rosters"), [{ roster_id: 1, owner_id: "owner1", settings: {} }, { roster_id: 2, owner_id: "owner2", settings: {} }]);
+    route((u) => u.endsWith("/players/nfl"), Object.fromEntries(pool.map((p) => [p.id, { player_id: p.id, full_name: p.id, position: p.pos, team: "KC", years_exp: 4 }])));
+    h.getFcValues.mockImplementation(async (_numQbs: number, isDynasty: boolean) => ({ data: market(isDynasty ? 1 : 0.6), source: "cache", fetchedAt: "2026-12-07T09:00:00.000Z" }));
+    h.simulateLeague.mockReturnValue({
+      rows: [{ rosterId: 1, playoffOdds: 60, titleOdds: 10, expectedWins: 7, avgFinish: 4, finishRange: "3-5" }],
+    });
+  };
+  const run = async () => {
+    const res = await (await loadGET())(makeReq(`Bearer ${SECRET}`));
+    const call = h.simulateLeague.mock.calls[0]?.[0] as { leagueAdjustedFcValues: Record<string, number>; leagueAdjustedRedraftValues: Record<string, number>; offseasonLines: unknown } | undefined;
+    return { res, body: await res.json(), call };
+  };
+  /** What the app shows for this league: the same function, the same inputs. */
+  const appValues = async (next: boolean) => {
+    const { leagueValues } = await import("@/lib/helpers/scoringValue");
+    const { nextRowsFromDb } = await import("@/lib/projections/outlook");
+    const map = (scale: number) => Object.fromEntries(market(scale).map((e) => [e.player.sleeperId, e.value]));
+    return leagueValues({
+      dynasty: map(1), redraft: map(0.6), players: Object.fromEntries(pool.map((p) => [p.id, { position: p.pos }])),
+      league, rosterCount: 2, next: next ? nextRowsFromDb(saveRows as never) : null,
+    });
+  };
+
+  it("in season: reads the next-season save and prices the league player by player, as the app does", async () => {
+    setup();
+    const { body, call } = await run();
+    expect(body.leaguesSimulated).toBe(1);
+    expect(body.leaguesPricedFlat).toBe(0);
+    expect(fake.reads.some((r) => r.table === "projection_outlook_runs")).toBe(true);
+    const app = await appValues(true), flat = await appValues(false);
+    expect(app.source).toBe("player");
+    expect(flat.source).toBe("position");
+    expect(call!.leagueAdjustedFcValues).toEqual(app.dynasty);
+    expect(call!.leagueAdjustedRedraftValues).toEqual(app.redraft);
+    // Not the flat multipliers: one number a position gives every tight end the same lift, the lines don't.
+    expect(call!.leagueAdjustedFcValues).not.toEqual(flat.dynasty);
+    const lifts = (values: Record<string, number>) => new Set(market(1).filter((e) => e.player.position === "TE" && e.value >= 2000)
+      .map((e) => (values[e.player.sleeperId] / e.value).toFixed(2)));
+    expect(lifts(flat.dynasty).size).toBe(1);
+    expect(lifts(call!.leagueAdjustedFcValues).size).toBeGreaterThan(3);
+    // The save prices the values in season; the players' strengths still come from the season's own projections.
+    expect(call!.offseasonLines).toBeNull();
+  });
+
+  it("in season with no save: the run goes on, on the flat multipliers, and says how many leagues", async () => {
+    setup();
+    fake.nextSave = null;
+    const { res, body, call } = await run();
+    expect(res.status).toBe(200);
+    expect(body.ok).toBe(true);
+    expect(body.leaguesSimulated).toBe(1);
+    expect(body.leaguesPricedFlat).toBe(1);
+    expect(call!.leagueAdjustedFcValues).toEqual((await appValues(false)).dynasty);
+    expect(fake.accountUpserts).toHaveLength(1);
+  });
+
+  it("in season with the save unreadable: the same, where outside the season the run stops", async () => {
+    setup();
+    fake.nextSaveError = "permission denied";
+    const inSeason = await run();
+    expect(inSeason.res.status).toBe(200);
+    expect(inSeason.body.leaguesSimulated).toBe(1);
+    expect(inSeason.body.leaguesPricedFlat).toBe(1);
+
+    fetchRoutes = [];
+    h.simulateLeague.mockClear();
+    setup("off");
+    fake.nextSaveError = "permission denied";
+    const off = await run();
+    expect(off.res.status).toBe(502);
+    expect(off.body.error).toMatch(/next-season projections unreadable/);
+    expect(h.simulateLeague).not.toHaveBeenCalled();
+  });
+
+  it("outside the season: the same save prices the values and gives the players' strengths", async () => {
+    setup("off");
+    const { body, call } = await run();
+    expect(body.leaguesSimulated).toBe(1);
+    expect(body.leaguesPricedFlat).toBe(0);
+    expect(call!.leagueAdjustedFcValues).toEqual((await appValues(true)).dynasty);
+    expect((call!.offseasonLines as Map<string, number>).get("QB0")).toBeGreaterThan(0);
   });
 });
 

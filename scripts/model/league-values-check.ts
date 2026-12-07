@@ -18,10 +18,12 @@
 //   raw      FantasyCalc's values as fetched: another owner's roster on the
 //            League page (OppRostersTab, players[id].value), the owner book
 //   flat     the per-position multipliers (lib/helpers/scoring.ts): the share
-//            page (through buildPublicRoster itself), User Scout, the Danger
-//            list (through getRosterCrunch itself), the server sim
-//   app      leagueValues() as useAppState calls it for the league on screen
-//   finder   leagueValues() as the Finder's all-leagues board calls it
+//            page (through buildPublicRoster itself). Until stage V1
+//            (2026-12-07) also User Scout, the Danger list and the server sim
+//   app      leagueValues(), the one way a league is priced since V1: the
+//            league on screen, the Finder's all-leagues board, User Scout,
+//            the Danger list (through getRosterCrunch itself) and the server
+//            sim (its before / after: scripts/model/sim-values-check.ts)
 //   other    another league's `app` values laid over this league: what the
 //            All leagues table and every league's Direction read today (the
 //            context holds only the selected league's values)
@@ -94,7 +96,6 @@ interface Lg {
   rawRedraft: Vals;
   flat: Vals;
   app: LeagueValues;
-  finder: LeagueValues;
   /** Rostered QB / RB / WR / TE the market prices. */
   rostered: string[];
 }
@@ -172,10 +173,8 @@ async function main() {
       league, id, rosters, tradedPicks, drafts, myRoster, numQbs, raw, rawRedraft,
       picks: buildLeaguePickPool(rosters, tradedPicks, drafts, "overview", league.season),
       flat: applyScoringMultipliers(raw as Record<string, number>, computeScoringMultipliers(scoring ?? DEFAULT_SCORING), players),
-      // app/hooks/useAppState.ts selectedLeagueValues
-      app: leagueValues({ dynasty: raw, redraft: rawRedraft, players, league: scoring ? { scoring_settings: scoring, roster_positions: league.roster_positions } : null, teams: Number(league.total_rosters) || rosters.length, next }),
-      // lib/helpers/generator/allLeagues.ts leagueBoardSetup
-      finder: leagueValues({ dynasty: raw, redraft: rawRedraft, players, league: scoring ? league : null, teams: rosters.length, next }),
+      // The one call every caller makes (useAppState, allLeagues.ts, useSpyState, RosterCrunchTab, simRun.ts).
+      app: leagueValues({ dynasty: raw, redraft: rawRedraft, players, league, rosterCount: rosters.length, next }),
       rostered: [...new Set(rosters.flatMap((r) => r.players ?? []))].filter((pid) => isSkillPosition(players[pid]?.position) && (raw[pid] ?? 0) > 0),
     });
   }
@@ -190,16 +189,18 @@ async function main() {
     for (const [rid, byPos] of a) for (const [pos, rank] of byPos) if (b.get(rid)?.get(pos) !== rank) moved++;
     return moved;
   };
-  /** The Danger list as shipped (flat), and the same count on the app's values (rosterCrunch.ts's order). */
+  /** The Danger list as shipped (through getRosterCrunch, on the league's values since V1), the list as it was
+   *  before V1 (the flat multipliers), and an independent sort on the app's values to hold the shipped one against. */
   const danger = (lg: Lg) => {
     if (!lg.myRoster) return null;
-    const crunch = getRosterCrunch(lg.league, lg.myRoster, lg.rosters, lg.tradedPicks, lg.drafts, valued.get(lg.numQbs)!);
+    const crunch = getRosterCrunch(lg.league, lg.myRoster, lg.rosters, lg.tradedPicks, lg.drafts, valued.get(lg.numQbs)!, lg.app.dynasty);
     const shipped = crunch.danger.map((d) => d.playerId);
-    const nameOf = (id: string) => players[id]?.full_name ?? id, v = (id: string) => lg.app.dynasty[id] ?? 0;
-    const onApp = (lg.myRoster.players ?? []).filter((id) => isSkillPosition(players[id]?.position))
+    const nameOf = (id: string) => players[id]?.full_name ?? id;
+    const order = (v: (id: string) => number) => (lg.myRoster!.players ?? []).filter((id) => isSkillPosition(players[id]?.position))
       .sort((a, b) => v(a) - v(b) || nameOf(a).localeCompare(nameOf(b))).slice(0, shipped.length);
-    const flatReproduced = crunch.danger.every((d) => d.value === (lg.flat[d.playerId] ?? 0));
-    return { shipped, onApp, mustCut: crunch.mustCut, flatReproduced };
+    const onFlat = order((id) => lg.flat[id] ?? 0), onApp = order((id) => lg.app.dynasty[id] ?? 0);
+    const onAppValues = shipped.join() === onApp.join() && crunch.danger.every((d) => d.value === (lg.app.dynasty[d.playerId] ?? 0));
+    return { shipped, onFlat, mustCut: crunch.mustCut, onAppValues };
   };
 
   const nonBaseline = (s: Record<string, number> | null | undefined) => {
@@ -212,23 +213,22 @@ async function main() {
   const name = (id: string) => players[id]?.full_name ?? id;
 
   say("## Every league: how far each source sits from the app's values", "",
-    "Over every rostered QB / RB / WR / TE the market prices. `flat` and `raw` columns: median and largest gap to the app's value. Room ranks: how many of the league's position-room ranks (teams × 4) differ from the app's. Danger: names on the user's Danger list that would not be on it at the app's values.", "",
-    "| League | Teams | Scoring vs baseline | Source | flat: median / max | raw: median / max | Room ranks moved: flat / raw | Danger names off | Finder = app |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+    "Over every rostered QB / RB / WR / TE the market prices. `flat` and `raw` columns: median and largest gap to the app's value. Room ranks: how many of the league's position-room ranks (teams × 4) differ from the app's. Danger: names the flat multipliers put on the user's Danger list (the list before V1) that the list, now on the league's values, doesn't carry.", "",
+    "| League | Teams | Scoring vs baseline | Source | flat: median / max | raw: median / max | Room ranks moved: flat / raw | Danger names the flat list had and today's doesn't |", "| --- | --- | --- | --- | --- | --- | --- | --- |");
   const perLeague = new Map<string, { flat: ReturnType<typeof gap>; raw: ReturnType<typeof gap> }>();
-  let dangerLeagues = 0, dangerChanged = 0, flatNotReproduced = 0;
+  let dangerLeagues = 0, dangerChanged = 0, notOnAppValues = 0;
   for (const lg of leagues) {
     const flat = gap(lg.rostered, lg.flat, lg.app.dynasty), raw = gap(lg.rostered, lg.raw, lg.app.dynasty);
     perLeague.set(lg.id, { flat, raw });
     const worst = (g: ReturnType<typeof gap>) => (g.worst ? `${pct(g.worst.d)} ${name(g.worst.id)}` : "–");
     const d = danger(lg);
-    const off = d ? d.shipped.filter((id) => !d.onApp.includes(id)) : [];
-    if (d && d.shipped.length) { dangerLeagues++; if (off.length) dangerChanged++; if (!d.flatReproduced) flatNotReproduced++; }
-    const finderSame = lg.rostered.every((id) => lg.finder.dynasty[id] === lg.app.dynasty[id]) && lg.finder.source === lg.app.source;
+    const off = d ? d.onFlat.filter((id) => !d.shipped.includes(id)) : [];
+    if (d && d.shipped.length) { dangerLeagues++; if (off.length) dangerChanged++; if (!d.onAppValues) notOnAppValues++; }
     const teams = Number(lg.league.total_rosters) === lg.rosters.length ? String(lg.rosters.length) : `${lg.rosters.length} (total_rosters ${lg.league.total_rosters})`;
-    say(`| ${lg.league.name} | ${teams} | ${nonBaseline(lg.league.scoring_settings)} | ${lg.app.source} | ${(flat.median * 100).toFixed(1)}% / ${worst(flat)} | ${(raw.median * 100).toFixed(1)}% / ${worst(raw)} | ${ranksMoved(lg, lg.flat)} / ${ranksMoved(lg, lg.raw)} of ${lg.rosters.length * 4} | ${d ? (d.shipped.length ? `${off.length} of ${d.shipped.length}` : "none listed") : "not my league"} | ${finderSame ? "yes" : "NO"} |`);
+    say(`| ${lg.league.name} | ${teams} | ${nonBaseline(lg.league.scoring_settings)} | ${lg.app.source} | ${(flat.median * 100).toFixed(1)}% / ${worst(flat)} | ${(raw.median * 100).toFixed(1)}% / ${worst(raw)} | ${ranksMoved(lg, lg.flat)} / ${ranksMoved(lg, lg.raw)} of ${lg.rosters.length * 4} | ${d ? (d.shipped.length ? `${off.length} of ${d.shipped.length}` : "none listed") : "not my league"} |`);
   }
   const bySource = (s: string) => leagues.filter((l) => l.app.source === s).length;
-  say("", `Sources: ${bySource("player")} player by player, ${bySource("position")} flat (the model can't fill the format), ${bySource("raw")} raw (no scoring). Danger list: ${dangerChanged} of ${dangerLeagues} leagues with a list would name someone else at the app's values${flatNotReproduced ? `; in ${flatNotReproduced} the shipped list's values were NOT the flat ones (check the reproduction)` : ""}.`, "");
+  say("", `Sources: ${bySource("player")} player by player, ${bySource("position")} flat (the model can't fill the format), ${bySource("raw")} raw (no scoring). Danger list: in ${dangerChanged} of ${dangerLeagues} leagues with a list the flat multipliers named someone today's list doesn't; the shipped list (getRosterCrunch) is the app's values, name for name and number for number, in ${dangerLeagues - notOnAppValues} of ${dangerLeagues}${notOnAppValues ? " (CHECK the ones that aren't)" : ""}.`, "");
 
   // ── The three leagues, player by player ──
   const te = (l: Lg) => Number(l.league.scoring_settings?.bonus_rec_te) || 0;
@@ -268,23 +268,23 @@ async function main() {
     }
     const d = danger(lg);
     if (d && d.shipped.length) {
-      say(`Danger list (must cut ${d.mustCut}, then 2 more), as shipped: ${d.shipped.map(name).join(", ")}.`,
-        `At the app's values: ${d.onApp.map(name).join(", ")}.`, "");
+      say(`Danger list (must cut ${d.mustCut}, then 2 more), as shipped (the league's values): ${d.shipped.map(name).join(", ")}.`,
+        `Before V1 (the flat multipliers): ${d.onFlat.map(name).join(", ")}.`, "");
     }
     const roster = (lg.myRoster?.players ?? []).filter((id) => isSkillPosition(players[id]?.position) && (lg.raw[id] ?? 0) > 0)
       .sort((a, b) => (lg.app.dynasty[b] ?? 0) - (lg.app.dynasty[a] ?? 0)).slice(0, rowCount);
     const movers = lg.rostered.filter((id) => (lg.raw[id] ?? 0) >= 1500 && !roster.includes(id))
       .sort((a, b) => Math.abs((lg.flat[b] ?? 0) - lg.app.dynasty[b]) / lg.app.dynasty[b] - Math.abs((lg.flat[a] ?? 0) - lg.app.dynasty[a]) / lg.app.dynasty[a]).slice(0, 6);
-    say(`| Player | Pos | Raw | Flat | App | Finder | Flat vs app | Raw vs app | ${others.map((o) => `With "${o.league.name}" selected`).join(" | ")} |`, `| --- | --- | --- | --- | --- | --- | --- | --- | ${others.map(() => "---").join(" | ")} |`);
+    say(`| Player | Pos | Raw | Flat | App | Flat vs app | Raw vs app | ${others.map((o) => `With "${o.league.name}" selected`).join(" | ")} |`, `| --- | --- | --- | --- | --- | --- | --- | ${others.map(() => "---").join(" | ")} |`);
     const row = (id: string) => {
       const app = lg.app.dynasty[id] ?? 0, flat = lg.flat[id] ?? 0, raw = lg.raw[id] ?? 0;
-      return `| ${name(id)} | ${players[id]?.position} | ${int(raw)} | ${int(flat)} | ${int(app)} | ${int(lg.finder.dynasty[id] ?? 0)} | ${app ? pct((flat - app) / app) : "–"} | ${app ? pct((raw - app) / app) : "–"} | ${others.map((o) => { const v = o.app.dynasty[id] ?? 0; return `${int(v)} (${app ? pct((v - app) / app) : "–"})`; }).join(" | ")} |`;
+      return `| ${name(id)} | ${players[id]?.position} | ${int(raw)} | ${int(flat)} | ${int(app)} | ${app ? pct((flat - app) / app) : "–"} | ${app ? pct((raw - app) / app) : "–"} | ${others.map((o) => { const v = o.app.dynasty[id] ?? 0; return `${int(v)} (${app ? pct((v - app) / app) : "–"})`; }).join(" | ")} |`;
     };
     for (const id of roster) say(row(id));
-    say(`| *the league's widest flat-to-app gaps (market 1,500+)* | | | | | | | | ${others.map(() => "").join(" | ")} |`);
+    say(`| *the league's widest flat-to-app gaps (market 1,500+)* | | | | | | | ${others.map(() => "").join(" | ")} |`);
     for (const id of movers) say(row(id));
     const named = Object.keys(lg.raw).filter((id) => !roster.includes(id) && !movers.includes(id) && also.some((part) => (players[id]?.full_name ?? "").toLowerCase().includes(part)));
-    if (named.length) say(`| *asked for (--also)* | | | | | | | | ${others.map(() => "").join(" | ")} |`, ...named.map(row));
+    if (named.length) say(`| *asked for (--also)* | | | | | | | ${others.map(() => "").join(" | ")} |`, ...named.map(row));
     say("");
   });
 

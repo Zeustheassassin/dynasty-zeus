@@ -152,6 +152,8 @@ export async function GET(req: NextRequest): Promise<Response> {
       ownBoardTeams: report.ownBoardTeams,
       projectionSource: report.projectionSource,
       projectionSourceReason: report.projectionSourceReason,
+      // Leagues priced by the flat multipliers in place of player-by-player values (0 is the normal answer).
+      leaguesPricedFlat: report.pricedFlat.length,
     }, { status: allSkipped ? 502 : 200 });
   } catch (err) {
     log.error("sims cron could not start", { err: err instanceof Error ? err.message : String(err) });

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   DANGER_CUSHION,
-  getDangerIdsByLeague,
+  getDangerIds,
   getRosterCrunch,
-  playersHaveValues,
+  getRosterCrunchCount,
+  hasValues,
 } from "../../../lib/helpers/rosterCrunch";
 import { ownedPicksByRound } from "../../../lib/helpers/picks";
 import { CURRENT_YEAR } from "../../../lib/helpers/season";
@@ -34,7 +35,10 @@ const mapOf = (...lists: SleeperPlayer[][]): Record<string, SleeperPlayer> =>
 
 const ids = (list: SleeperPlayer[]) => list.map((p) => p.player_id);
 
-// FantasyCalc's own baseline scoring, so every position multiplier is 1 unless a test says otherwise.
+/** The league's values the danger list is handed (leagueValues' dynasty map): here each player's own `value`. */
+const valuesOf = (players: Record<string, SleeperPlayer>): Record<string, number> =>
+  Object.fromEntries(Object.values(players).filter((p) => p.value != null).map((p) => [p.player_id, p.value as number]));
+
 const BASELINE_SCORING = { rec: 1, pass_td: 4 };
 
 const leagueWith = (
@@ -64,7 +68,7 @@ const crunchOf = (
   roster: ReturnType<typeof rosterOf>,
   players: Record<string, SleeperPlayer>,
   tradedPicks: SleeperTradedPick[] = []
-) => getRosterCrunch(league, roster, ROSTERS, tradedPicks, DRAFTS, players, SEASON);
+) => getRosterCrunch(league, roster, ROSTERS, tradedPicks, DRAFTS, players, valuesOf(players), SEASON);
 
 /** Makes roster 1 own exactly `want` picks per round: extras come from other teams' picks, and its
  *  own pick is traded away in a round it should own 0 of. */
@@ -272,9 +276,10 @@ describe("getRosterCrunch: who can be on taxi next season", () => {
   it("doesn't look a year ahead once the draft is in the current season", () => {
     const taxi = squad("t", 4, 1);
     const drafts = [{ season: SEASON, status: "pre_draft", settings: { rounds: 4 } }] as unknown as SleeperDraft[];
+    const players = mapOf(active, ir, taxi);
     const crunch = getRosterCrunch(
       leagueWith(26, { taxi_allow_vets: 0, taxi_years: 1 }),
-      rosterOf(active, ir, taxi), ROSTERS, [], drafts, mapOf(active, ir, taxi), SEASON
+      rosterOf(active, ir, taxi), ROSTERS, [], drafts, players, valuesOf(players), SEASON
     );
     expect(crunch.draftSeason).toBe(SEASON);
     expect(crunch.taxiAgingOff).toEqual([]);
@@ -300,18 +305,42 @@ describe("getRosterCrunch: the danger list", () => {
     expect(crunch.danger.map((d) => d.playerId)).toEqual(["amy", "bob"]);
   });
 
-  it("ranks by the league's scoring: a TE premium lifts a tight end past a cheaper receiver", () => {
+  it("ranks by the league's values it is handed, not the market value on the player map", () => {
+    // On the market the tight end is the cheaper of the two; in this league (a TE premium, say) he is worth more.
     const active = [player("te", 950, 5, "TE"), player("wr", 1000), player("keep", 9000)];
+    const players = mapOf(active);
     const noPicks = [1, 2, 3, 4].map((round) => traded(round, 1, 2));
-    const plain = crunchOf(leagueWith(3, { taxi_slots: 0 }), rosterOf(active, [], []), mapOf(active), noPicks);
-    expect(plain.danger.map((d) => d.playerId)).toEqual(["te", "wr"]);
-    expect(plain.danger[0].value).toBe(950);
-    const tep = crunchOf(
-      leagueWith(3, { taxi_slots: 0 }, { ...BASELINE_SCORING, bonus_rec_te: 0.5 }),
-      rosterOf(active, [], []), mapOf(active), noPicks
-    );
-    expect(tep.danger.map((d) => d.playerId)).toEqual(["wr", "te"]);
-    expect(tep.danger[1].value).toBe(Math.round(950 * (1 + (0.5 * 55) / 260)));
+    const league = leagueWith(3, { taxi_slots: 0 }, { ...BASELINE_SCORING, bonus_rec_te: 0.5 });
+    const crunch = (values: Record<string, number>) =>
+      getRosterCrunch(league, rosterOf(active, [], []), ROSTERS, noPicks, DRAFTS, players, values, SEASON);
+    const market = crunch(valuesOf(players));
+    expect(market.danger.map((d) => d.playerId)).toEqual(["te", "wr"]);
+    expect(market.danger[0].value).toBe(950);
+    const inLeague = crunch({ te: 1180, wr: 960, keep: 9000 });
+    expect(inLeague.danger.map((d) => d.playerId)).toEqual(["wr", "te"]);
+    expect(inLeague.danger.map((d) => d.value)).toEqual([960, 1180]);
+    // The league's scoring isn't read here any more: with the same values a plain league lists the same names.
+    expect(getRosterCrunch(leagueWith(3, { taxi_slots: 0 }), rosterOf(active, [], []), ROSTERS, noPicks, DRAFTS, players, { te: 1180, wr: 960, keep: 9000 }, SEASON).danger)
+      .toEqual(inLeague.danger);
+  });
+
+  it("a player the league's values don't price reads 0 and goes first", () => {
+    const active = [player("priced", 400), player("unpriced", 700), player("keep", 9000)];
+    const players = mapOf(active);
+    const crunch = getRosterCrunch(leagueWith(3, { taxi_slots: 0 }), rosterOf(active, [], []), ROSTERS, [1, 2, 3, 4].map((round) => traded(round, 1, 2)), DRAFTS, players, { priced: 400, keep: 9000 }, SEASON);
+    expect(crunch.danger.map((d) => [d.playerId, d.value])).toEqual([["unpriced", 0], ["priced", 400]]);
+  });
+
+  it("the count alone is the same count, with no names", () => {
+    const active = [player("high", 5000), player("mid", 1000), player("zero", 0)];
+    const ir = [player("hurt", 500)];
+    const taxi = [player("stash", 300, 0)];
+    const players = mapOf(active, ir, taxi);
+    const noPicks = [1, 2, 3, 4].map((round) => traded(round, 1, 2));
+    const league = leagueWith(2, { taxi_slots: 1 });
+    const { danger, ...count } = getRosterCrunch(league, rosterOf(active, ir, taxi), ROSTERS, noPicks, DRAFTS, players, valuesOf(players), SEASON);
+    expect(danger).toHaveLength(4);
+    expect(getRosterCrunchCount(league, rosterOf(active, ir, taxi), ROSTERS, noPicks, DRAFTS, players, SEASON)).toEqual(count);
   });
 
   it("counts a kicker as a body but doesn't list him", () => {
@@ -322,17 +351,18 @@ describe("getRosterCrunch: the danger list", () => {
   });
 });
 
-describe("playersHaveValues", () => {
-  it("is false until a value has merged in", () => {
-    expect(playersHaveValues({})).toBe(false);
-    expect(playersHaveValues({ a: player("a", 0) })).toBe(false);
-    expect(playersHaveValues({ a: player("a", 0), b: player("b", 1) })).toBe(true);
+describe("hasValues", () => {
+  it("is false until a value is in", () => {
+    expect(hasValues({})).toBe(false);
+    expect(hasValues({ a: 0 })).toBe(false);
+    expect(hasValues({ a: 0, b: 1 })).toBe(true);
   });
 });
 
-describe("getDangerIdsByLeague", () => {
+describe("getDangerIds", () => {
   const active = [player("b", 200), player("a", 100), player("c", 300)];
   const players = mapOf(active);
+  const values = valuesOf(players);
   const entry = (overrides: Partial<LeagueOverviewEntry> = {}): LeagueOverviewEntry => ({
     league: leagueWith(3, { taxi_slots: 0 }) as SleeperLeague,
     rosters: [{ ...rosterOf(active, [], []), owner_id: "me" } as unknown as SleeperRoster],
@@ -343,19 +373,24 @@ describe("getDangerIdsByLeague", () => {
     ...overrides,
   });
 
-  it("gives each league's list as sorted ids", () => {
+  it("gives the league's list as sorted ids", () => {
     // 3 fit, nobody has to go, so just the 2 extra names: a (100) and b (200).
-    expect(getDangerIdsByLeague({ L1: entry() }, "me", players)).toEqual({ L1: ["a", "b"] });
+    expect(getDangerIds(entry(), "me", players, values)).toEqual(["a", "b"]);
   });
 
-  it("is empty before values load, or without a user", () => {
-    const noValues = mapOf([player("a", 0), player("b", 0), player("c", 0)]);
-    expect(getDangerIdsByLeague({ L1: entry() }, "me", noValues)).toEqual({});
-    expect(getDangerIdsByLeague({ L1: entry() }, null, players)).toEqual({});
+  it("reads the league's values: another league's prices name other players", () => {
+    expect(getDangerIds(entry(), "me", players, { a: 900, b: 200, c: 300 })).toEqual(["b", "c"]);
   });
 
-  it("skips a league the user has no roster in, or missing its pick data", () => {
-    expect(getDangerIdsByLeague({ L1: entry() }, "someone-else", players)).toEqual({});
-    expect(getDangerIdsByLeague({ L1: entry({ tradedPicks: undefined }) }, "me", players)).toEqual({});
+  it("is empty before the league's values load, without a user, or without the league", () => {
+    expect(getDangerIds(entry(), "me", players, {})).toEqual([]);
+    expect(getDangerIds(entry(), "me", players, { a: 0, b: 0, c: 0 })).toEqual([]);
+    expect(getDangerIds(entry(), null, players, values)).toEqual([]);
+    expect(getDangerIds(undefined, "me", players, values)).toEqual([]);
+  });
+
+  it("is empty for a league the user has no roster in, or one missing its pick data", () => {
+    expect(getDangerIds(entry(), "someone-else", players, values)).toEqual([]);
+    expect(getDangerIds(entry({ tradedPicks: undefined }), "me", players, values)).toEqual([]);
   });
 });

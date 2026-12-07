@@ -259,11 +259,11 @@ export default function LeaguePage(props: LeaguePageProps) {
   const crunch = useMemo((): RosterCrunch | null => {
     if (!league || !myRoster || !entry?.tradedPicks || !entry.drafts) return null;
     try {
-      return getRosterCrunch(league, myRoster, rosters, entry.tradedPicks, entry.drafts, players);
+      return getRosterCrunch(league, myRoster, rosters, entry.tradedPicks, entry.drafts, players, leagueAdjustedFcValues);
     } catch {
       return null;
     }
-  }, [league, myRoster, rosters, entry, players]);
+  }, [league, myRoster, rosters, entry, players, leagueAdjustedFcValues]);
   const slots = useMemo(() => (league && myRoster ? getRosterSlotSummary(league, myRoster, players) : null), [league, myRoster, players]);
   const lineup = leagueId ? leagueLineupStatus[leagueId] : null;
 

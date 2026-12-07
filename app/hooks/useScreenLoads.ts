@@ -214,6 +214,15 @@ export function useScreenLoads({
     }
   }, [onLeaguePage, selectedLeague?.league_id, selectedLeague, loadCalcValues]);
 
+  // Roster Crunch (every league) prices each league from the market's values (lib/helpers/scoringValue.ts
+  // leagueValues); until 2026-12-07 it read the value merged onto the player map, which is always there. League-
+  // independent, like the Draft Hub's load above.
+  useEffect(() => {
+    if (mainTab === "LEAGUES" && leagueHubTab === "ROSTER_CRUNCH") {
+      loadCalcValues(getLeagueNumQbs(selectedLeague));
+    }
+  }, [mainTab, leagueHubTab, selectedLeague, loadCalcValues]);
+
   useEffect(() => {
     if (showsActivity && selectedLeague?.league_id) {
       setActivityTransactions([]);

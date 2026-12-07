@@ -116,11 +116,9 @@ export function leagueBoardSetup(src: LeagueSource, ctx: AllLeagueContext): Leag
   const win = tradeWindow(league, ctx.nflState);
   if (!win.open) return { kind: "closed", deadline: win.deadline };
   if (rosters.length < 2) return { kind: "unread" };
-  // A league with no scoring read keeps the raw prices (useAppState's rule for the league on screen).
-  const scoring = league.scoring_settings;
-  // Player by player from the model's lines under this league's scoring (../scoringValue.ts), as the league on
-  // screen is read; the flat per-position multipliers when no lines are in.
-  const priced = leagueValues({ dynasty: ctx.rawDynasty, redraft: ctx.rawRedraft, players: ctx.players, league: scoring ? league : null, teams: rosters.length, next: ctx.outlook?.next ?? null });
+  // Priced as the league on screen is (../scoringValue.ts leagueValues, the one way a league is priced): player by
+  // player from the model's lines under this league's scoring.
+  const priced = leagueValues({ dynasty: ctx.rawDynasty, redraft: ctx.rawRedraft, players: ctx.players, league, rosterCount: rosters.length, next: ctx.outlook?.next ?? null });
   const dynasty = priced.dynasty, redraft = priced.redraft;
   const rosterIds = rosters.map((r) => Number(r.roster_id));
   const base = {

@@ -18,16 +18,18 @@ import { getLocalStorageItem, setLocalStorageItem } from "../lib/hooks/useLocalS
 import { logger } from "../lib/logger";
 import { sleeperApi } from "../lib/sleeperApi";
 import { loadLiveLeagues } from "../lib/leagueChain";
-import { cachedFetch } from "../lib/clientFetch";
-import { FANTASYCALC_BASE_URL, FC_VALUES_CLIENT_TTL_MS, FC_FETCH_TIMEOUT_MS } from "../lib/constants";
 import { getFcValuesRaw } from "../lib/fcValuesStore";
 import { fetchLeagueCore } from "./leagueCoreFetch";
 import {
   CURRENT_YEAR, buildLeaguePickPool, sortOwnerPicks,
-  computeScoringMultipliers, getRosterDirectionProfile,
+  getRosterDirectionProfile, getLeagueNumQbs,
   getAdjustedDirectionBucket, getBucketColor, fetchFantasyCalcValues,
   isDynastyLeague, getCurrentNflWeek, DEFAULT_SCORING,
 } from "../lib/helpers";
+import { leagueValues } from "../lib/helpers/scoringValue";
+import { hubSeason } from "../lib/projections/hubRows";
+import { nextRowsFromDb, type NextSeasonRow } from "../lib/projections/outlook";
+import { loadOutlook } from "./useOutlook";
 import { simulateLeague } from "../lib/helpers/simulation";
 import { buildStandingRows } from "../lib/helpers/standings";
 import { projectRookiesByRoster } from "../lib/helpers/rookieProjection";
@@ -44,42 +46,33 @@ import type {
 
 const log = logger("hooks/useSpyState");
 
-// FantasyCalc dynasty values for a single league (league-scoped, identity-
-// independent). Mirrors useCalcValues.loadCalcValues but returns the map so
-// the run-all loop can fetch per-league values without shared state. Routed
-// through clientFetch's cachedFetch (Sept 22 code-review Tier 4 finding #12)
-// rather than a raw fetch() — gets bounded retry-with-backoff on 429/5xx plus
-// a short localStorage cache, same TTL as the global FC values client store
-// (FC_VALUES_CLIENT_TTL_MS), so re-selecting a league in the same session
-// doesn't re-hit FantasyCalc. timeoutMs keeps the original per-attempt abort
-// (FC_FETCH_TIMEOUT_MS) the raw fetch() had — a caught error still resolves
-// to {} below, but without it a stalled connection (accepted, never resolves)
-// would hang selectSpyLeague's Promise.all / runAllSpySims' sequential loop
-// forever instead of failing after ~8s. retries:2 (not the cachedFetch default
-// of 3) caps the worst case at ~2*8s+backoff instead of ~3*8s+backoff — still
-// retries once on a transient 429/5xx, but runAllSpySims' sequential per-league
-// loop doesn't compound a full 3-attempt timeout into every league during an
-// actual FantasyCalc outage (both code-review catches, same session).
-async function fetchLeagueCalcValues(leagueId: string): Promise<Record<string, number>> {
-  try {
-    const data = await cachedFetch<{ player?: { sleeperId?: string }; value: number }[]>(
-      `${FANTASYCALC_BASE_URL}/values/current?leagueId=${leagueId}&site=sleeper`,
-      {
-        ttlMs: FC_VALUES_CLIENT_TTL_MS, cacheKey: `fc-league-values:${leagueId}`,
-        timeoutMs: FC_FETCH_TIMEOUT_MS, retries: 2,
-      }
-    );
-    const vals: Record<string, number> = {};
-    data.forEach((entry) => {
-      const sleeperId = entry.player?.sleeperId;
-      if (sleeperId) vals[String(sleeperId)] = entry.value;
-    });
-    return vals;
-  } catch (err) {
-    log.error("fetchLeagueCalcValues failed", { leagueId, err: String(err) });
-    return {};
-  }
+// The market's values for one QB format, as the app reads them for the user's own leagues: the /api/fc-values proxy
+// (lib/fcValuesStore.ts, shared and cached in the tab), dynasty and redraft.
+//
+// Until 2026-12-07 (league values alignment V1) a scouted league was priced from FantasyCalc's own league-scoped
+// values (/values/current?leagueId=…, already bent to the league's settings) and those were then scaled by the flat
+// per-position multipliers: a second adjustment on top of FantasyCalc's, from a different base than the League
+// page's. Measured that day on three of the user's leagues: 411 to 418 of the 420 players both maps price read a
+// different market value on the league-scoped map. A scouted league now starts from the same map as the app and is
+// priced by the same leagueValues (lib/helpers/scoringValue.ts), so scouting a league the user is in shows the
+// numbers the League page shows.
+export interface SpyMarket {
+  dynasty: Record<string, number>;
+  redraft: Record<string, number>;
 }
+const NO_MARKET: SpyMarket = { dynasty: {}, redraft: {} };
+
+function fcMap(data: unknown[]): Record<string, number> {
+  const vals: Record<string, number> = {};
+  (data as { player?: { sleeperId?: string }; value: number }[]).forEach((entry) => {
+    const sleeperId = entry.player?.sleeperId;
+    if (sleeperId) vals[String(sleeperId)] = entry.value;
+  });
+  return vals;
+}
+
+/** The market map a league is priced from: its QB format's. */
+export const qbFormat = (league: SleeperLeague): 1 | 2 => (getLeagueNumQbs(league) === 2 ? 2 : 1);
 
 // Core per-league read-only fetch + derivations (no values, no sim). Mirrors
 // the data-shaping half of useAppState.loadRoster, resolving the focal roster
@@ -164,9 +157,53 @@ export function useSpyState({
   const [targetUser, setTargetUser] = useState<SleeperUser | null>(null);
   const [targetLeagues, setTargetLeagues] = useState<SleeperLeague[]>([]);
 
-  // Global value maps (league-independent) — loaded once.
+  // Pick values (league-independent), loaded once.
   const [pickFcValues, setPickFcValues] = useState<Record<string, number>>({});
-  const [redraftValues, setRedraftValues] = useState<Record<string, number>>({});
+  // The market's dynasty and redraft values by QB format (1 or 2), read once each for the formats the target's
+  // leagues use: awaited where a league's bundle is built, and kept as state for the overview table.
+  const [market, setMarket] = useState<Partial<Record<1 | 2, SpyMarket>>>({});
+  const marketLoads = useRef(new Map<1 | 2, Promise<SpyMarket>>());
+  const loadMarket = useCallback((format: 1 | 2): Promise<SpyMarket> => {
+    let load = marketLoads.current.get(format);
+    if (!load) {
+      load = Promise.all([getFcValuesRaw(format, true), getFcValuesRaw(format, false)])
+        .then(([dynasty, redraft]) => ({ dynasty: fcMap(dynasty), redraft: fcMap(redraft) }));
+      marketLoads.current.set(format, load);
+      load.then(
+        (loaded) => setMarket((prev) => ({ ...prev, [format]: loaded })),
+        (err) => {
+          // Not kept: the next league opened asks again.
+          marketLoads.current.delete(format);
+          log.error("market values load failed", { format, err: String(err) });
+        },
+      );
+    }
+    return load;
+  }, []);
+  // The model's next-season lines, which a league's values are priced from (leagueValues). One read for the hook
+  // (useOutlook's cache is shared with the rest of the app); null when nothing is saved or the read fails, and a
+  // league then reads the flat stand-in, as it does everywhere.
+  const nextLinesLoad = useRef<Promise<readonly NextSeasonRow[] | null> | null>(null);
+  const loadNextLines = useCallback((): Promise<readonly NextSeasonRow[] | null> => {
+    nextLinesLoad.current ??= loadOutlook(hubSeason(), "next")
+      .then((read) => {
+        const rows = nextRowsFromDb(read.rows);
+        if (rows.length === 0) nextLinesLoad.current = null;
+        return rows.length ? rows : null;
+      })
+      .catch((err) => {
+        nextLinesLoad.current = null;
+        log.warn("next-season lines read failed: this league reads the flat stand-in", { err: String(err) });
+        return null;
+      });
+    return nextLinesLoad.current;
+  }, []);
+  /** What a league's bundle is priced from, read before it is built (a failed market read leaves the values empty,
+   *  as a failed FantasyCalc read always has here). */
+  const loadPricing = useCallback(async (league: SleeperLeague) => {
+    const [marketValues, next] = await Promise.all([loadMarket(qbFormat(league)).catch(() => NO_MARKET), loadNextLines()]);
+    return { market: marketValues, next };
+  }, [loadMarket, loadNextLines]);
   // Shares the same persisted seed as the main Season Simulator (simSalt_v1) so
   // odds are stable across reloads and agree with every other simulateLeague call
   // site — see useSimulatorState.ts for the original fix this mirrors.
@@ -212,25 +249,20 @@ export function useSpyState({
   const cancelRef = useRef(false);
   useEffect(() => () => { cancelRef.current = true; }, []);
 
-  // Load global pick + redraft values once on mount.
+  // Load the pick values once on mount.
   useEffect(() => {
     let cancelled = false;
     fetchFantasyCalcValues(2)
       .then(({ pickValues }) => { if (!cancelled) setPickFcValues(pickValues); })
       .catch((err) => log.error("pick values load failed", { err: String(err) }));
-    getFcValuesRaw(2, false)
-      .then((data) => {
-        if (cancelled) return;
-        const vals: Record<string, number> = {};
-        (data as { player?: { sleeperId?: string }; value: number }[]).forEach((e) => {
-          const sid = e.player?.sleeperId;
-          if (sid) vals[String(sid)] = e.value;
-        });
-        setRedraftValues(vals);
-      })
-      .catch((err) => log.error("redraft values load failed", { err: String(err) }));
     return () => { cancelled = true; };
   }, []);
+
+  // The market's values for every QB format the target's leagues use, for the overview table (a league's own bundle
+  // asks for its format itself).
+  useEffect(() => {
+    for (const format of new Set(targetLeagues.map(qbFormat))) loadMarket(format).catch(() => {});
+  }, [targetLeagues, loadMarket]);
 
   // Guards against a stale lookup's result landing after a newer lookup (or a
   // Clear) has already moved on — without it, a slow in-flight lookup's
@@ -282,26 +314,19 @@ export function useSpyState({
     if (targetLeagues.length && targetUser) loadLeagueOverview();
   }, [targetLeagues, targetUser, loadLeagueOverview]);
 
-  // Compute league-adjusted value maps + direction + sim for a league, given
-  // its core data and league-scoped FantasyCalc dynasty values.
+  // Compute the league's value maps + direction + sim, given its core data, the market's values for its QB format
+  // and the model's next-season lines (loadPricing).
   const buildBundle = useCallback((
     league: SleeperLeague,
     core: SpyLeagueCore,
-    calcFcValues: Record<string, number>,
+    pricing: { market: SpyMarket; next: readonly NextSeasonRow[] | null },
   ): SpyLeagueBundle => {
     const scoring = league.scoring_settings;
-    const applyMult = (src: Record<string, number>): Record<string, number> => {
-      if (!scoring || Object.keys(src).length === 0) return src;
-      const multipliers = computeScoringMultipliers(scoring);
-      const adjusted: Record<string, number> = {};
-      for (const [id, value] of Object.entries(src)) {
-        const pos = players[id]?.position ?? "";
-        adjusted[id] = Math.round(value * (multipliers[pos] ?? 1));
-      }
-      return adjusted;
-    };
-    const leagueAdjustedFcValues = applyMult(calcFcValues);
-    const leagueAdjustedRedraftValues = applyMult(redraftValues);
+    const priced = leagueValues({
+      dynasty: pricing.market.dynasty, redraft: pricing.market.redraft, players, league, rosterCount: core.rosters.length, next: pricing.next,
+    });
+    const leagueAdjustedFcValues = priced.dynasty;
+    const leagueAdjustedRedraftValues = priced.redraft;
 
     const myRosterId = core.myRoster?.roster_id;
     let selectedLeagueDirection: RosterDirectionProfile | null = null;
@@ -381,7 +406,7 @@ export function useSpyState({
       selectedLeagueDirectionAdjusted,
       selectedLeagueSimulation,
     };
-  }, [players, redraftValues, pickFcValues, nflState, rookies, projectionData, projectionWeek, playerStats, rawWeeklyProjections, simSalt, simModel]);
+  }, [players, pickFcValues, nflState, rookies, projectionData, projectionWeek, playerStats, rawWeeklyProjections, simSalt, simModel]);
 
   const selectSpyLeague = useCallback(async (league: SleeperLeague) => {
     if (!targetUser) return;
@@ -389,11 +414,11 @@ export function useSpyState({
     setLoadingLeague(true);
     setSpyLeagueBundle(null);
     try {
-      const [core, calcFcValues] = await Promise.all([
+      const [core, pricing] = await Promise.all([
         loadSpyLeagueCore(league, targetUser.user_id, players),
-        fetchLeagueCalcValues(league.league_id),
+        loadPricing(league),
       ]);
-      const bundle = buildBundle(league, core, calcFcValues);
+      const bundle = buildBundle(league, core, pricing);
       setSpyLeagueBundle(bundle);
       // Cache the target's playoff% for the overview table too.
       const myRosterId = core.myRoster?.roster_id;
@@ -405,7 +430,7 @@ export function useSpyState({
     } finally {
       setLoadingLeague(false);
     }
-  }, [targetUser, players, buildBundle, keepLeagueOdds]);
+  }, [targetUser, players, buildBundle, loadPricing, keepLeagueOdds]);
 
   const clearSelectedLeague = useCallback(() => {
     setSelectedSpyLeague(null);
@@ -413,8 +438,8 @@ export function useSpyState({
   }, []);
 
   // Run All Sims — sequential, read-only, persist-nothing. Computes the
-  // target's playoff% for every league. Heavy (per-league FantasyCalc fetch +
-  // full Monte-Carlo sim); only fires on explicit button press.
+  // target's playoff% for every league. Heavy (a full Monte-Carlo sim per
+  // league); only fires on explicit button press.
   const runAllSpySims = useCallback(async () => {
     if (!targetUser || !targetLeagues.length || simRunning) return;
     setSimRunning(true);
@@ -423,12 +448,12 @@ export function useSpyState({
       for (const league of targetLeagues) {
         if (cancelRef.current) break;
         try {
-          const [core, calcFcValues] = await Promise.all([
+          const [core, pricing] = await Promise.all([
             loadSpyLeagueCore(league, targetUser.user_id, players),
-            fetchLeagueCalcValues(league.league_id),
+            loadPricing(league),
           ]);
           if (core.myRoster) {
-            const bundle = buildBundle(league, core, calcFcValues);
+            const bundle = buildBundle(league, core, pricing);
             const odds = bundle.selectedLeagueSimulation?.rowByRosterId.get(Number(core.myRoster.roster_id))?.playoffOdds;
             if (odds != null) setSpyPlayoffByLeague((prev) => ({ ...prev, [league.league_id]: odds }));
             keepLeagueOdds(league.league_id, bundle.selectedLeagueSimulation);
@@ -441,7 +466,7 @@ export function useSpyState({
     } finally {
       setSimRunning(false);
     }
-  }, [targetUser, targetLeagues, simRunning, players, buildBundle, keepLeagueOdds]);
+  }, [targetUser, targetLeagues, simRunning, players, buildBundle, loadPricing, keepLeagueOdds]);
 
   const reset = useCallback(() => {
     lookupSeq.current++; // invalidate any lookup still in flight
@@ -462,7 +487,7 @@ export function useSpyState({
     targetUser, targetLeagues,
     lookup, reset,
     // global values
-    pickFcValues, redraftValues,
+    pickFcValues, market,
     // overview
     leagueOverviewData, loadingLeagueOverview, leagueOverviewLoaded, loadLeagueOverview,
     spyPlayoffByLeague, spyOddsByLeague, simProgress, simRunning, runAllSpySims,

@@ -11,11 +11,12 @@ import Tabs from "./ui/Tabs";
 // ============================================================
 import { useMemo, useState } from "react";
 import { AppProviders } from "../app/providers/AppProviders";
-import { useSpyState } from "../hooks/useSpyState";
+import { qbFormat, useSpyState } from "../hooks/useSpyState";
 import { useDirectionOutlook } from "../hooks/useLeagueDirections";
 import { appLeagueDirections, oddsFromSimulation } from "../lib/helpers/direction/appDirections";
 import { DIRECTION_ORDER, directionShort } from "../lib/helpers/direction/teamDirection";
 import { getCurrentNflWeek } from "../lib/helpers/season";
+import { leagueValues } from "../lib/helpers/scoringValue";
 import { DirectionBadge } from "./shared/DirectionCard";
 import { useLeagueTabState } from "./LeagueHub/hooks/useLeagueTabState";
 import {
@@ -55,6 +56,8 @@ const SPY_TABS: Array<{ id: LeagueHubTab; label: string }> = [
   { id: "SIMULATOR", label: "Season Simulator" },
 ];
 
+const NO_VALUES: Record<string, number> = {};
+
 const GRID =
   "grid grid-cols-[minmax(180px,1.4fr)_minmax(170px,1.1fr)_48px_48px_48px_56px_56px_64px] gap-2 items-center px-1";
 
@@ -68,7 +71,7 @@ export default function UserScoutHub({
 
   const {
     targetUser, targetLeagues, lookup, lookupLoading, lookupError, reset,
-    pickFcValues, redraftValues,
+    pickFcValues, market,
     leagueOverviewData, loadingLeagueOverview, leagueOverviewLoaded,
     spyPlayoffByLeague, spyOddsByLeague, simProgress, simRunning, runAllSpySims,
     selectedSpyLeague, selectSpyLeague, clearSelectedLeague, loadingLeague, spyLeagueBundle,
@@ -106,23 +109,31 @@ export default function UserScoutHub({
         const ownedPicks: AugmentedPick[] = entry.picks || [];
         const myRosterId = lr.find((r) => r.owner_id === targetUser.user_id)?.roster_id;
         if (myRosterId == null) return null;
+        // Each league on its own values (leagueValues, as its drill-down reads them), once the market's values for
+        // its QB format and the model's lines are in. Until then the row shows its standings columns; the Direction
+        // waits, so it never reads one league on another's prices. (Until 2026-12-07: the raw market, every league.)
+        const marketValues = market[qbFormat(league)];
+        const priced = marketValues && directionReady
+          ? leagueValues({ dynasty: marketValues.dynasty, redraft: marketValues.redraft, players, league, rosterCount: lr.length, next: outlook?.next ?? null })
+          : null;
+        const dynastyValue = (id: string) => (priced ? priced.dynasty[id] : undefined) ?? players[id]?.value ?? 0;
         const profile = getRosterDirectionProfile({
           rosterId: myRosterId,
           rosters: lr,
           ownedPicks,
           players,
           pickValues: pickFcValues,
-          redraftValues,
-          dynastyValueForPlayer: (id: string) => players[id]?.value ?? 0,
+          redraftValues: priced?.redraft ?? marketValues?.redraft ?? NO_VALUES,
+          dynastyValueForPlayer: dynastyValue,
         });
         if (!profile) return null;
         const playoffOdds = spyPlayoffByLeague[league.league_id];
         const hasSim = playoffOdds != null;
         const saved = spyOddsByLeague[league.league_id];
-        const direction = directionReady ? appLeagueDirections({
+        const direction = priced ? appLeagueDirections({
           league, rosters: lr, picks: ownedPicks, players, outlook, week, season,
           sim: saved ? { odds: new Map(Object.entries(saved).map(([rid, o]) => [Number(rid), o])) } : null,
-          dynastyValue: (id: string) => players[id]?.value ?? 0, redraftValues, pickValues: pickFcValues,
+          dynastyValue, redraftValues: priced.redraft, pickValues: pickFcValues,
         })?.teams.get(Number(myRosterId)) ?? null : null;
         return {
           league,
@@ -140,7 +151,7 @@ export default function UserScoutHub({
         if (a.dynRank !== b.dynRank) return a.dynRank - b.dynRank;
         return a.league.name.localeCompare(b.league.name);
       });
-  }, [targetUser, targetLeagues, leagueOverviewData, players, pickFcValues, redraftValues, spyPlayoffByLeague, spyOddsByLeague, directionReady, outlook, week, season]);
+  }, [targetUser, targetLeagues, leagueOverviewData, players, pickFcValues, market, spyPlayoffByLeague, spyOddsByLeague, directionReady, outlook, week, season]);
 
   const submit = () => { if (input.trim() && !lookupLoading) lookup(input); };
 

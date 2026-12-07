@@ -17,14 +17,16 @@
 // open spot is enough, since each rookie moves down and frees it for the next.
 //
 // The danger list is strictly lowest value first, whole roster, IR and taxi included, and tags
-// don't move anyone on or off it (user, 11/03). Values are adjusted to each league's scoring, the
-// number the Rosters tab shows: a TE premium or 6-point passing TDs can reorder a list. Being on
-// it overrides Core and Pricey elsewhere: see withDangerTags.
+// don't move anyone on or off it (user, 11/03). Values are the league's own, the number the
+// Rosters tab shows: a TE premium or 6-point passing TDs can reorder a list. Since 2026-12-07 the
+// caller hands them in (./scoringValue.ts leagueValues, the one way a league is priced), where
+// this file used to scale the market's value by the flat per-position multipliers: on the 36
+// leagues that day the flat list named someone else in 5. Being on it overrides Core and Pricey
+// elsewhere: see withDangerTags.
 // ============================================================
 import { ownedPicksByRound, pickSeasonWindow, rookieDraftRoundCount } from "./picks";
 import { isSkillPosition } from "./playerPosition";
 import { getRosterSlotSummary, type SlotFill } from "./rosterSlots";
-import { computeScoringMultipliers } from "./scoring";
 import { CURRENT_YEAR } from "./season";
 import type {
   LeagueOverviewEntry,
@@ -40,7 +42,7 @@ export const DANGER_CUSHION = 2;
 
 export interface DangerPlayer {
   playerId: string;
-  /** League-adjusted FantasyCalc value; 0 = not on FantasyCalc's list at all. */
+  /** The league's value for him (leagueValues); 0 = not on FantasyCalc's list at all. */
   value: number;
   /** One of the DANGER_CUSHION extras rather than a must-cut. */
   cushion: boolean;
@@ -76,16 +78,22 @@ export interface RosterCrunch {
   danger: DangerPlayer[];
 }
 
-export function getRosterCrunch(
-  league: Pick<SleeperLeague, "roster_positions" | "settings" | "scoring_settings"> & { season?: string | null },
-  roster: Pick<SleeperRoster, "roster_id" | "players" | "reserve" | "taxi">,
+/** The count without the names: what has to go, and the room left. No values are read. */
+export type RosterCrunchCount = Omit<RosterCrunch, "danger">;
+
+type CrunchLeague = Pick<SleeperLeague, "roster_positions" | "settings"> & { season?: string | null };
+type CrunchRoster = Pick<SleeperRoster, "roster_id" | "players" | "reserve" | "taxi">;
+
+export function getRosterCrunchCount(
+  league: CrunchLeague,
+  roster: CrunchRoster,
   rosters: Pick<SleeperRoster, "roster_id">[],
   tradedPicks: SleeperTradedPick[],
   drafts: SleeperDraft[],
   players: Record<string, SleeperPlayer>,
   /** Injected for tests. */
   seasonYear: string = CURRENT_YEAR
-): RosterCrunch {
+): RosterCrunchCount {
   const draftSeason = pickSeasonWindow(drafts, league.season)[0];
   const rounds = rookieDraftRoundCount(
     drafts.find((d) => String(d.season) === draftSeason),
@@ -97,7 +105,6 @@ export function getRosterCrunch(
   const { active, ir, taxi } = getRosterSlotSummary(league, roster, players);
   const allPlayers = roster.players ?? [];
   const taxiSet = new Set(roster.taxi ?? []);
-  const reserveSet = new Set(roster.reserve ?? []);
 
   // Experience in the draft's season. Sleeper moves years_exp up itself between seasons, so this
   // only looks ahead while the draft is still in a later season than the current one.
@@ -120,50 +127,67 @@ export function getRosterCrunch(
   const mustCut = Math.max(0, over + (taxiShort > 0 ? 1 : 0));
   const waiverRoomCut = taxiShort > 0 && over + 1 > 0 ? 1 : 0;
 
-  const multipliers = league.scoring_settings ? computeScoringMultipliers(league.scoring_settings) : {};
-  const valueOf = (id: string) =>
-    Math.round((players[id]?.value ?? 0) * (multipliers[players[id]?.position ?? ""] ?? 1));
-  const nameOf = (id: string) => players[id]?.full_name ?? id;
-  const danger = allPlayers
-    .filter((id) => isSkillPosition(players[id]?.position))
-    .sort((a, b) => valueOf(a) - valueOf(b) || nameOf(a).localeCompare(nameOf(b)))
-    .slice(0, mustCut + DANGER_CUSHION)
-    .map((id, index): DangerPlayer => ({
-      playerId: id,
-      value: valueOf(id),
-      cushion: index >= mustCut,
-      where: taxiSet.has(id) ? "TAXI" : reserveSet.has(id) ? "IR" : "ACTIVE",
-    }));
-
   return {
     draftSeason, picksByRound, picks,
     active, ir, taxi,
     rookiesOnly, taxiYearsLimit, taxiAgingOff, taxiFillable, taxiShort, waiverRoomCut,
-    mustCut, danger, room: -(over + (taxiShort > 0 ? 1 : 0)),
+    mustCut, room: -(over + (taxiShort > 0 ? 1 : 0)),
   };
 }
 
-/** False until FantasyCalc values have merged into the player map: before that every player reads
- *  0, and the danger lists would be a roster's alphabetical first names. */
-export function playersHaveValues(players: Record<string, SleeperPlayer>): boolean {
-  return Object.values(players).some((p) => (p?.value ?? 0) > 0);
+/**
+ * The count and the danger list. `values`: this league's dynasty values, as leagueValues prices them (the context's
+ * leagueAdjustedFcValues for the league on screen). Call hasValues first: on an empty map every player reads 0 and
+ * the list would be a roster's alphabetical first names.
+ */
+export function getRosterCrunch(
+  league: CrunchLeague,
+  roster: CrunchRoster,
+  rosters: Pick<SleeperRoster, "roster_id">[],
+  tradedPicks: SleeperTradedPick[],
+  drafts: SleeperDraft[],
+  players: Record<string, SleeperPlayer>,
+  values: Readonly<Record<string, number>>,
+  /** Injected for tests. */
+  seasonYear: string = CURRENT_YEAR
+): RosterCrunch {
+  const count = getRosterCrunchCount(league, roster, rosters, tradedPicks, drafts, players, seasonYear);
+  const taxiSet = new Set(roster.taxi ?? []);
+  const reserveSet = new Set(roster.reserve ?? []);
+  const valueOf = (id: string) => Math.round(values[id] ?? 0);
+  const nameOf = (id: string) => players[id]?.full_name ?? id;
+  const danger = (roster.players ?? [])
+    .filter((id) => isSkillPosition(players[id]?.position))
+    .sort((a, b) => valueOf(a) - valueOf(b) || nameOf(a).localeCompare(nameOf(b)))
+    .slice(0, count.mustCut + DANGER_CUSHION)
+    .map((id, index): DangerPlayer => ({
+      playerId: id,
+      value: valueOf(id),
+      cushion: index >= count.mustCut,
+      where: taxiSet.has(id) ? "TAXI" : reserveSet.has(id) ? "IR" : "ACTIVE",
+    }));
+  return { ...count, danger };
 }
 
-/** Every league's danger list as sorted player ids, ordered by id rather than value so a value
- *  moving inside the list doesn't change the result. Empty until values have loaded. */
-export function getDangerIdsByLeague(
-  leagueOverviewData: Record<string, LeagueOverviewEntry>,
+/** False until the market's values are in: before that every player reads 0 (see getRosterCrunch). */
+export function hasValues(values: Readonly<Record<string, number>>): boolean {
+  for (const id in values) if (values[id] > 0) return true;
+  return false;
+}
+
+/** One league's danger list as sorted player ids, ordered by id rather than value so a value moving inside the list
+ *  doesn't change the result. Empty until the league's values have loaded, without a roster of the user's, or
+ *  without the league's pick data. */
+export function getDangerIds(
+  entry: LeagueOverviewEntry | null | undefined,
   userId: string | null | undefined,
-  players: Record<string, SleeperPlayer>
-): Record<string, string[]> {
-  const out: Record<string, string[]> = {};
-  if (!userId || !playersHaveValues(players)) return out;
-  for (const [leagueId, entry] of Object.entries(leagueOverviewData)) {
-    const roster = entry.rosters.find((r) => r.owner_id === userId);
-    if (!roster || !entry.tradedPicks || !entry.drafts) continue;
-    const { danger } = getRosterCrunch(entry.league, roster, entry.rosters, entry.tradedPicks, entry.drafts, players);
-    out[leagueId] = danger.map((d) => d.playerId).sort();
-  }
-  return out;
+  players: Record<string, SleeperPlayer>,
+  values: Readonly<Record<string, number>>
+): string[] {
+  if (!entry || !userId || !hasValues(values)) return [];
+  const roster = entry.rosters.find((r) => r.owner_id === userId);
+  if (!roster || !entry.tradedPicks || !entry.drafts) return [];
+  const { danger } = getRosterCrunch(entry.league, roster, entry.rosters, entry.tradedPicks, entry.drafts, players, values);
+  return danger.map((d) => d.playerId).sort();
 }
 

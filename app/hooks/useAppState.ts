@@ -63,7 +63,7 @@ import { usePlayerAnnotations } from "./usePlayerAnnotations";
 import { usePlayersMapLoad } from "./usePlayersMapLoad";
 import { usePickValueOverrides } from "./usePickValueOverrides";
 import { isLeaving, type DirectionLane } from "../../lib/helpers/direction/teamDirection";
-import { getDangerIdsByLeague } from "../../lib/helpers/rosterCrunch";
+import { getDangerIds } from "../../lib/helpers/rosterCrunch";
 import { useSimulatorState } from "./useSimulatorState";
 import { useSelectedLeagueDirection } from "./useSelectedLeagueDirection";
 import { useDirectionOutlook } from "../../hooks/useLeagueDirections";
@@ -361,16 +361,6 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
   }, [user, leagues, leagueOverviewData, leagueOverviewLoaded]);
   const loadingAllLeagueData = loadingLeagueOverview && !leagueOverviewLoaded;
 
-  // Each league's Roster Crunch list (players who have to be cut or traded). The overview is re-polled every couple
-  // of minutes, so the lists are compared as a string and only change when someone moves on or off one.
-  const dangerIdsKey = useMemo(
-    () => JSON.stringify(getDangerIdsByLeague(leagueOverviewData, user?.user_id, players)),
-    [leagueOverviewData, user?.user_id, players]
-  );
-  const selectedLeagueDangerIds = useMemo<readonly string[]>(
-    () => (JSON.parse(dangerIdsKey) as Record<string, string[]>)[selectedLeague?.league_id ?? ""] ?? NO_DANGER_IDS,
-    [dangerIdsKey, selectedLeague?.league_id]
-  );
   // Top 20 unrostered players by value in the selected league. Derived here rather than set inside
   // loadRoster so it follows the player map: the saved league is restored as soon as the league
   // list loads (on a cold start that can beat the player map), and the map is re-pulled in the
@@ -726,13 +716,13 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   // per-position multipliers stand in until those lines are in, and where the league's lineup can't be read.
   const directionOutlook = useDirectionOutlook(currentNflWeek, !!supabaseUser);
   const valueScoring = selectedLeague?.scoring_settings, valueLineup = selectedLeague?.roster_positions;
-  const valueTeams = Number(selectedLeague?.total_rosters) || rosters.length;
+  const valueTeams = selectedLeague?.total_rosters, rosterCount = rosters.length;
   const selectedLeagueValues = useMemo(() => leagueValues({
     dynasty: calcFcValues, redraft: redraftValues, players,
-    league: valueScoring ? { scoring_settings: valueScoring, roster_positions: valueLineup } : null,
-    teams: valueTeams,
+    league: { scoring_settings: valueScoring, roster_positions: valueLineup, total_rosters: valueTeams },
+    rosterCount,
     next: directionOutlook.outlook?.next ?? null,
-  }), [valueScoring, valueLineup, valueTeams, calcFcValues, redraftValues, players, directionOutlook]);
+  }), [valueScoring, valueLineup, valueTeams, rosterCount, calcFcValues, redraftValues, players, directionOutlook]);
   const leagueAdjustedFcValues = Object.keys(calcFcValues).length === 0 ? calcFcValues : selectedLeagueValues.dynasty;
 
 
@@ -740,6 +730,19 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   // Applies the same per-position scoring multipliers to raw redraft values
   // so they're consistent with the league-adjusted dynasty values above.
   const leagueAdjustedRedraftValues = Object.keys(redraftValues).length === 0 ? redraftValues : selectedLeagueValues.redraft;
+
+  // The selected league's Roster Crunch list (players who have to be cut or traded), on the league's own values
+  // (leagueAdjustedFcValues: the number the roster shows beside each name). The overview is re-polled every couple
+  // of minutes, so the list is compared as a string and only changes when someone moves on or off it.
+  const dangerEntry = selectedLeague ? leagueOverviewData[selectedLeague.league_id] : undefined;
+  const dangerIdsKey = useMemo(
+    () => getDangerIds(dangerEntry, user?.user_id, players, leagueAdjustedFcValues).join(","),
+    [dangerEntry, user?.user_id, players, leagueAdjustedFcValues]
+  );
+  const selectedLeagueDangerIds = useMemo<readonly string[]>(
+    () => (dangerIdsKey ? dangerIdsKey.split(",") : NO_DANGER_IDS),
+    [dangerIdsKey]
+  );
 
   // ── Win-now values (prediction model stage 15) ───────────────────────────
   // While the model is the wanted source (the lineup tools' one Consensus | Model choice), the Direction grid's

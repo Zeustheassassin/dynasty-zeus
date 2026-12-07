@@ -27,7 +27,7 @@
 
 import type { ValueEngine, EngineAsset } from "../valueEngine/engine";
 import type { SleeperDraft, SleeperPlayer, SleeperRoster, SleeperTradedPick } from "../../types";
-import { getRosterCrunch } from "../rosterCrunch";
+import { getRosterCrunchCount } from "../rosterCrunch";
 
 /** The crunch's weight in week 1 of the regular season; it rises in a line to 1 at the trade deadline. */
 export const CRUNCH_WEIGHT_FROM = 0.25;
@@ -118,7 +118,7 @@ export function cutShift(line: CutLine | null, delta: number): number {
  * crunch can't be: today's open spots only).
  */
 export function leagueCrunch(
-  entry: { league: Parameters<typeof getRosterCrunch>[0] & { settings?: { trade_deadline?: number | null } | null }; rosters: Parameters<typeof getRosterCrunch>[2] & SleeperRoster[]; tradedPicks?: SleeperTradedPick[]; drafts?: SleeperDraft[] } | null | undefined,
+  entry: { league: Parameters<typeof getRosterCrunchCount>[0] & { settings?: { trade_deadline?: number | null } | null }; rosters: Parameters<typeof getRosterCrunchCount>[2] & SleeperRoster[]; tradedPicks?: SleeperTradedPick[]; drafts?: SleeperDraft[] } | null | undefined,
   players: Record<string, SleeperPlayer>,
   nflState: { week?: number | null; season_type?: string | null; season?: string | null } | null | undefined,
 ): ((rosterId: number) => (RosterCrunchRead & { weight: number }) | null) | null {
@@ -127,7 +127,7 @@ export function leagueCrunch(
   const weight = crunchWeight(nflState, Number.isFinite(raw) && raw > 0 && raw < 99 ? raw : null);
   const out = new Map<number, RosterCrunchRead & { weight: number }>();
   for (const r of entry.rosters) {
-    const c = getRosterCrunch(entry.league, r, entry.rosters, entry.tradedPicks, entry.drafts, players);
+    const c = getRosterCrunchCount(entry.league, r, entry.rosters, entry.tradedPicks, entry.drafts, players);
     const draftSeason = Number(c.draftSeason);
     if (Number.isFinite(draftSeason)) out.set(Number(r.roster_id), { room: c.room, draftSeason, weight });
   }

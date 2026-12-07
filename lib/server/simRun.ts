@@ -8,10 +8,14 @@
 // buttons). Moved here from the weekly history cron, which it replaces.
 //
 // It rebuilds the inputs the in-app Simulator reads (rosters, standings, the
-// weekly matchups, league-adjusted FantasyCalc values, Sleeper's
+// weekly matchups, the league's FantasyCalc values, Sleeper's
 // projections and usage, Sleeper's remaining-week projections, this week's
 // scoreboard, and in the offseason a mock rookie draft) and calls the SAME
-// simulateLeague. Each league's result is saved to every account given for
+// simulateLeague. A league's values are priced as the app prices the league
+// on screen (lib/helpers/scoringValue.ts leagueValues: player by player from
+// the model's next-season save, read all year for that since 2026-12-07;
+// until then this file scaled the market by the flat per-position
+// multipliers). Each league's result is saved to every account given for
 // it (league_simulations: the saved odds every screen reads) and, with a
 // service-role client, to the shared week-by-week history
 // (league_simulation_history: the odds chart).
@@ -42,7 +46,7 @@ import { safeFetch, withConcurrency, createPacer } from "../sleeperServer";
 import { getFcValues, type FcRawEntry } from "./fcValues";
 import {
   CURRENT_YEAR, BASE_YEAR,
-  computeScoringMultipliers, applyScoringMultipliers, computeLeagueFpts,
+  computeLeagueFpts,
   getLeagueNumQbs, DEFAULT_SCORING,
   buildLeaguePickPool,
   applyPickValueOverrides, cleanPickValueOverrides, parseFantasyCalcValues,
@@ -54,6 +58,7 @@ import {
 import { parseEspnScoreboard, type EspnEvent } from "../espnScoreboard";
 import { waitForSleeperSlot, type SleeperCallPriority } from "./sleeperBudget";
 import { simulateLeague } from "../helpers/simulation";
+import { leagueValues, type LeagueValues } from "../helpers/scoringValue";
 import { buildStandingRows } from "../helpers/standings";
 import {
   getRegularSeasonWeeks, remainingRegularSeasonWeeks, scoreWeeklyProjections, trimSleeperProjectionWeek,
@@ -471,6 +476,17 @@ export interface SimRunInput {
   owners: SimBoardOwners;
   /** No new league starts once this time has passed (in-flight leagues finish and save). */
   stopStartingAt: number;
+  /** A measuring run (scripts/model/sim-values-check.ts): the same run, read back as well as saved. Never set by the
+   *  cron or the app's route. */
+  measure?: {
+    /** One seed for every league, so two runs differ only in what the script changed between them. */
+    simSalt: number;
+    /** Each league's rows as it finishes, and how its values were priced. */
+    onLeague: (leagueId: string, rows: readonly SimulationTeamRow[], valueSource: LeagueValues["source"]) => void;
+    /** The run as it priced a league before 2026-12-07: no next-season lines in the values, so every league reads
+     *  the flat per-position multipliers. */
+    flatValues?: boolean;
+  };
 }
 
 export interface SimRunReport {
@@ -489,6 +505,9 @@ export interface SimRunReport {
   /** In season, the switch rule's pick; outside it, "model" (the next-season save). */
   projectionSource: SimModelPick["source"];
   projectionSourceReason: string;
+  /** Leagues simulated on the flat per-position multipliers in place of player-by-player values: the next-season
+   *  save couldn't be read (in season the run goes on without it), or the model can't fill the league's lineup. */
+  pricedFlat: string[];
 }
 
 /** A run that can't start: an input every league needs is missing (the message says which). */
@@ -505,7 +524,7 @@ export async function runLeagueSims(input: SimRunInput): Promise<SimRunReport> {
   const isOffseason = currentWeek === 0;
   const report: SimRunReport = {
     simulated: [], skippedNoValues: [], failed: [], notStarted: [], accountRowsWritten: 0, historyRowsWritten: 0, season, currentWeek,
-    ownBoardTeams: 0, projectionSource: "consensus", projectionSourceReason: "offseason",
+    ownBoardTeams: 0, projectionSource: "consensus", projectionSourceReason: "offseason", pricedFlat: [],
   };
   if (!targets.length) return report;
 
@@ -523,23 +542,31 @@ export async function runLeagueSims(input: SimRunInput): Promise<SimRunReport> {
   report.projectionSource = simModelPick.source;
   report.projectionSourceReason = simModelPick.reason;
 
-  // Outside the regular season every player's strength is the projection model's next-season line (the user's call,
-  // 12/02: no sim on market values or Sleeper's empty early-year projections). No save to read = no run: the leagues
-  // keep their last odds, and the in-app Simulator is still there.
+  // The projection model's next-season save, read all year. Every league's values are priced from it (leagueValues),
+  // and outside the regular season it is also every player's strength (the user's call, 12/02: no sim on market
+  // values or Sleeper's empty early-year projections). Outside the season no save to read = no run: the leagues keep
+  // their last odds, and the in-app Simulator is still there. In season the run goes on without it: the players'
+  // strengths don't come from it then, and the values fall back to the flat multipliers (report.pricedFlat).
   let nextSave: NextSeasonSave | null = null;
+  try {
+    nextSave = await readNextSeasonSave(db, hubSeason(new Date()));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (isOffseason) throw new SimInputsUnavailable(`next-season projections unreadable: ${message}`);
+    log.warn("next-season save unreadable: this run's values use the flat multipliers", { err: message });
+  }
   if (isOffseason) {
-    try {
-      nextSave = await readNextSeasonSave(db, hubSeason(new Date()));
-    } catch (err) {
-      throw new SimInputsUnavailable(`next-season projections unreadable: ${err instanceof Error ? err.message : String(err)}`);
-    }
     if (!nextSave?.rows.length) throw new SimInputsUnavailable("no next-season projection save");
     report.projectionSource = "model";
     report.projectionSourceReason = `next-season save of ${nextSave.season} week ${nextSave.week} (${nextSave.rows.length} players, ${nextSave.takenAt})`;
+  } else if (!nextSave?.rows.length) {
+    log.warn("no next-season save: this run's values use the flat multipliers");
   }
+  // The lines a league's values are priced from (null: the flat multipliers).
+  const valueLines = input.measure?.flatValues ? null : nextSave?.rows ?? null;
   const linesByScoring = new Map<string, Map<string, number>>();
   const offseasonLinesFor = (scoring: Record<string, number>): Map<string, number> | null => {
-    if (!nextSave) return null;
+    if (!isOffseason || !nextSave) return null;
     const key = JSON.stringify(scoring);
     let lines = linesByScoring.get(key);
     if (!lines) { lines = nextSeasonLines(nextSave.rows, scoring); linesByScoring.set(key, lines); }
@@ -601,7 +628,7 @@ export async function runLeagueSims(input: SimRunInput): Promise<SimRunReport> {
     fetchCurrentWeekGames(currentWeek),
   ]);
 
-  const simulateOne = async (league: SleeperLeague): Promise<SimulationTeamRow[] | "no values" | null> => {
+  const simulateOne = async (league: SleeperLeague): Promise<{ rows: SimulationTeamRow[]; valueSource: LeagueValues["source"] } | "no values" | null> => {
     const numQbs = getLeagueNumQbs(league);
     const fcDynasty = dynastyByNumQbs[numQbs];
     const fcRedraft = redraftByNumQbs[numQbs];
@@ -612,9 +639,11 @@ export async function runLeagueSims(input: SimRunInput): Promise<SimRunReport> {
     const core = await fetchLeagueCore(league, paced);
     if (!core) return null;
     const scoringSettings = league.scoring_settings ?? DEFAULT_SCORING;
-    const multipliers = computeScoringMultipliers(scoringSettings);
-    const leagueAdjustedFcValues = applyScoringMultipliers(fcDynasty.bySleeperId, multipliers, players);
-    const leagueAdjustedRedraftValues = applyScoringMultipliers(fcRedraft.bySleeperId, multipliers, players);
+    const priced = leagueValues({
+      dynasty: fcDynasty.bySleeperId, redraft: fcRedraft.bySleeperId, players, league, rosterCount: core.rosters.length, next: valueLines,
+    });
+    const leagueAdjustedFcValues = priced.dynasty;
+    const leagueAdjustedRedraftValues = priced.redraft;
 
     // Every regular-season week, played or not: played weeks give the scores, the rest Sleeper's real schedule.
     let leagueWeeklyMatchups: Record<string, { week: number; matchups: SleeperMatchup[] }[]> = {};
@@ -668,25 +697,28 @@ export async function runLeagueSims(input: SimRunInput): Promise<SimRunReport> {
       weeklyProjections: scoreWeeklyProjections(weeklyProjectionWeeks, scoringSettings),
       currentWeekGames,
       // A fresh seed each run: no one browser's saved seed to match.
-      simSalt: Math.floor(Math.random() * 1_000_000),
+      simSalt: input.measure?.simSalt ?? Math.floor(Math.random() * 1_000_000),
       model: simModelPick.model?.forLeague(scoringSettings) ?? null,
       offseasonLines: offseasonLinesFor(scoringSettings),
     });
-    return simulation?.rows?.length ? simulation.rows : null;
+    return simulation?.rows?.length ? { rows: simulation.rows, valueSource: priced.source } : null;
   };
 
   const started = await withConcurrency(
     [...targets],
     async (target) => {
       const leagueId = target.league.league_id;
-      let rows: SimulationTeamRow[] | "no values" | null = null;
+      let result: Awaited<ReturnType<typeof simulateOne>> = null;
       try {
-        rows = await simulateOne(target.league);
+        result = await simulateOne(target.league);
       } catch (err) {
         log.error("league simulation failed", { leagueId, err: err instanceof Error ? err.message : String(err) });
       }
-      if (rows === "no values") { report.skippedNoValues.push(leagueId); return; }
-      if (!rows) { report.failed.push(leagueId); return; }
+      if (result === "no values") { report.skippedNoValues.push(leagueId); return; }
+      if (!result) { report.failed.push(leagueId); return; }
+      const { rows, valueSource } = result;
+      if (valueSource === "position") report.pricedFlat.push(leagueId);
+      input.measure?.onLeague(leagueId, rows, valueSource);
       const computedAt = new Date().toISOString();
       // Saved as each league finishes, so a run cut short keeps every league already done.
       for (const userId of target.userIds) {

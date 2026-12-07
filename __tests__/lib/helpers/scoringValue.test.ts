@@ -45,7 +45,7 @@ function market(rows: readonly NextSeasonRow[]): { values: Record<string, number
 }
 const read = (rows: readonly NextSeasonRow[], extra: Record<string, number>) => {
   const { values, players } = market(rows);
-  return { values, players, out: leagueValues({ dynasty: values, redraft: values, players, league: league(extra), teams: 12, next: rows }) };
+  return { values, players, out: leagueValues({ dynasty: values, redraft: values, players, league: league(extra), rosterCount: 12, next: rows }) };
 };
 
 describe("the baseline", () => {
@@ -164,7 +164,7 @@ describe("when the lines can't be read", () => {
       { next: [], roster_positions: SLOTS },
       { next: rows, roster_positions: ["BN", "BN"] },
     ]) {
-      const out = leagueValues({ dynasty: values, redraft: values, players, league: { scoring_settings: scoring, roster_positions: input.roster_positions }, teams: 12, next: input.next });
+      const out = leagueValues({ dynasty: values, redraft: values, players, league: { scoring_settings: scoring, roster_positions: input.roster_positions }, rosterCount: 12, next: input.next });
       expect(out.source).toBe("position");
       expect(out.dynasty.TEmany).toBe(Math.round(values.TEmany * flat.TE));
       expect(out.dynasty.QB0).toBe(Math.round(values.QB0 * flat.QB));
@@ -173,7 +173,7 @@ describe("when the lines can't be read", () => {
   });
   it("keeps the raw prices for a league with no scoring, and with no league", () => {
     for (const lg of [null, { roster_positions: SLOTS }]) {
-      const out = leagueValues({ dynasty: values, redraft: values, players, league: lg, teams: 12, next: rows });
+      const out = leagueValues({ dynasty: values, redraft: values, players, league: lg, rosterCount: 12, next: rows });
       expect(out.source).toBe("raw");
       expect(out.dynasty).toBe(values);
     }
@@ -182,5 +182,32 @@ describe("when the lines can't be read", () => {
     const lg = { scoring_settings: scoring, roster_positions: SLOTS };
     expect(scoringPar(rows, lg, 12)).toBe(scoringPar(rows, { ...lg }, 12));
     expect(scoringPar(rows, lg, 10)).not.toBe(scoringPar(rows, lg, 12));
+  });
+});
+
+// One rule for every caller (2026-12-07): the league on screen used the league's own team count and the Finder's
+// all-leagues board the rosters it had read.
+describe("the team count", () => {
+  const rows = pool();
+  const { values, players } = market(rows);
+  const lg = { scoring_settings: { ...VALUE_BASELINE_SCORING, bonus_rec_te: 0.5, pass_td: 6 }, roster_positions: SLOTS };
+  const priced = (league: typeof lg & { total_rosters?: number | null }, rosterCount: number) =>
+    leagueValues({ dynasty: values, redraft: values, players, league, rosterCount, next: rows });
+
+  it("is the league's own setting, whatever number of rosters was read", () => {
+    const ten = priced({ ...lg, total_rosters: 10 }, 10);
+    expect(priced({ ...lg, total_rosters: 10 }, 12).dynasty).toEqual(ten.dynasty);
+    expect(priced({ ...lg, total_rosters: 10 }, 0).dynasty).toEqual(ten.dynasty);
+    // And the size matters: the replacement level sits elsewhere in a 12-team league.
+    expect(priced({ ...lg, total_rosters: 12 }, 12).dynasty).not.toEqual(ten.dynasty);
+  });
+  it("is the rosters read when the league carries no count", () => {
+    const ten = priced({ ...lg, total_rosters: 10 }, 10);
+    expect(priced(lg, 10).dynasty).toEqual(ten.dynasty);
+    expect(priced({ ...lg, total_rosters: null }, 10).dynasty).toEqual(ten.dynasty);
+    expect(priced({ ...lg, total_rosters: 0 }, 10).dynasty).toEqual(ten.dynasty);
+  });
+  it("with neither, the flat multipliers stand in", () => {
+    expect(priced(lg, 0).source).toBe("position");
   });
 });

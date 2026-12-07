@@ -182,21 +182,31 @@ export interface LeagueValues {
 }
 
 /**
- * FantasyCalc's dynasty and redraft values as this league's scoring prices them: the "league-adjusted" values the app
- * shows wherever a league is selected. Player by player when the model's next-season lines are in; the flat
- * per-position multipliers until then.
+ * FantasyCalc's dynasty and redraft values as this league's scoring prices them: the "league-adjusted" values.
+ * Player by player when the model's next-season lines are in; the flat per-position multipliers until then.
+ *
+ * The one way a league is priced (2026-12-07, league values alignment V1). Everything that shows or reads one
+ * league's values calls this with the league as Sleeper gives it: the league on screen (useAppState), the Finder's
+ * all-leagues board (generator/allLeagues.ts), User Scout (useSpyState), the Danger list (rosterCrunch.ts, through
+ * the values its callers hand it) and the server's sims (lib/server/simRun.ts). The rules that used to differ by
+ * caller live here: a league with no scoring reads the market's values untouched, and the team count is the
+ * league's own setting, then the rosters read. The flat multipliers (./scoring.ts) are this function's fallback and
+ * nobody else's: __tests__/lib/helpers/leagueValuesOneSource.test.ts fails when another file reaches for them.
  */
 export function leagueValues(input: {
   dynasty: Readonly<Record<string, number>>;
   redraft: Readonly<Record<string, number>>;
   players: Readonly<Record<string, { position?: string | null } | undefined>>;
-  league: LeagueFormat | null | undefined;
-  teams: number;
+  /** The league as Sleeper gives it: its scoring, its lineup and its team count are read. */
+  league: (LeagueFormat & { total_rosters?: number | null }) | null | undefined;
+  /** How many rosters were read for the league: the team count when the league carries none of its own. */
+  rosterCount: number;
   next: readonly NextSeasonRow[] | null | undefined;
 }): LeagueValues {
   const scoring = input.league?.scoring_settings;
   if (!input.league || !scoring) return { dynasty: input.dynasty as Record<string, number>, redraft: input.redraft as Record<string, number>, source: "raw" };
-  const par = scoringPar(input.next, input.league, input.teams);
+  const teams = Number(input.league.total_rosters) || input.rosterCount;
+  const par = scoringPar(input.next, input.league, teams);
   if (!par || par.size === 0) {
     const multipliers = computeScoringMultipliers(scoring);
     const flat = (values: Readonly<Record<string, number>>) => applyScoringMultipliers(values as Record<string, number>, multipliers, input.players as Record<string, { position?: string } | undefined>);

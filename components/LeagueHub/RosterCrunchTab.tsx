@@ -2,8 +2,11 @@
 import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import React, { useEffect, useMemo } from "react";
 import { usePlayers } from "../../lib/PlayersContext";
+import { useValues } from "../../lib/ValuesContext";
+import { useDirectionOutlook } from "../../hooks/useLeagueDirections";
 import { getSleeperLeagueOrder } from "../../lib/helpers/leagueOrder";
-import { DANGER_CUSHION, getRosterCrunch, playersHaveValues, type RosterCrunch } from "../../lib/helpers/rosterCrunch";
+import { DANGER_CUSHION, getRosterCrunch, hasValues, type RosterCrunch } from "../../lib/helpers/rosterCrunch";
+import { leagueValues } from "../../lib/helpers/scoringValue";
 import DataTable, { type Column } from "../ui/DataTable";
 import { Avatar } from "../ui/Media";
 import type {
@@ -73,7 +76,13 @@ function RosterCrunchTab({
   openPlayer,
 }: RosterCrunchTabProps) {
   const players = usePlayers();
-  const hasValues = useMemo(() => playersHaveValues(players ?? {}), [players]);
+  // Each league's list is read on that league's own values (leagueValues, the number its roster shows): the market's
+  // values (the app loads them when this tab opens) and the model's next-season lines. Nothing is listed until both
+  // are in, so a list never shows on the flat stand-in for a moment and then reorders.
+  const { rawFcValues, rawRedraftValues, directionClock } = useValues();
+  const { outlook, ready: linesReady } = useDirectionOutlook(directionClock.week);
+  const marketIn = useMemo(() => hasValues(rawFcValues), [rawFcValues]);
+  const valuesReady = marketIn && linesReady;
   // The top bar's refresh (site revamp R2).
   useRefreshSpot({
     id: "roster-crunch",
@@ -90,20 +99,23 @@ function RosterCrunchTab({
   }, [leagueOverviewLoaded, loadingLeagueOverview, leagues.length, user, loadLeagueOverview]);
 
   const rows = useMemo<Row[]>(() => {
-    if (!user || !players || !hasValues) return [];
+    if (!user || !players || !valuesReady) return [];
     const order = getSleeperLeagueOrder(leagues);
     const result: Row[] = [];
     for (const league of leagues) {
       const entry = leagueOverviewData[league.league_id];
       const myRoster = entry?.rosters.find((r) => r.owner_id === user.user_id);
       if (!myRoster || !entry.tradedPicks || !entry.drafts) continue;
+      const values = leagueValues({
+        dynasty: rawFcValues, redraft: rawRedraftValues, players, league, rosterCount: entry.rosters.length, next: outlook?.next ?? null,
+      }).dynasty;
       result.push({
         league,
-        crunch: getRosterCrunch(league, myRoster, entry.rosters, entry.tradedPicks, entry.drafts, players),
+        crunch: getRosterCrunch(league, myRoster, entry.rosters, entry.tradedPicks, entry.drafts, players, values),
       });
     }
     return result.sort((a, b) => (order.get(a.league.league_id) ?? 0) - (order.get(b.league.league_id) ?? 0));
-  }, [user, players, hasValues, leagues, leagueOverviewData]);
+  }, [user, players, valuesReady, rawFcValues, rawRedraftValues, outlook, leagues, leagueOverviewData]);
 
   const roundColumns = Math.max(0, ...rows.map((row) => row.crunch.picksByRound.length));
   const draftSeasons = new Set(rows.map((row) => row.crunch.draftSeason));
@@ -139,7 +151,7 @@ function RosterCrunchTab({
     },
     {
       id: "danger", label: `In danger (+${DANGER_CUSHION})`, name: "Players in danger", align: "left",
-      note: `Who goes first, lowest value first. Red: must be cut or traded. Grey: the ${DANGER_CUSHION} next names. Everyone listed shows a Danger mark on the league's roster until their value lifts them off the list.`,
+      note: `Who goes first, lowest value first, on each league's own values (its scoring counted). Red: must be cut or traded. Grey: the ${DANGER_CUSHION} next names. Everyone listed shows a Danger mark on the league's roster until their value lifts them off the list.`,
       sortValue: (row) => row.crunch.danger.length,
       render: ({ crunch }) => crunch.danger.length === 0 ? <span className="text-ink-3">–</span> : (
         <span className="flex flex-wrap gap-x-4 gap-y-1 py-1">
@@ -223,7 +235,7 @@ function RosterCrunchTab({
         rowKey={(row) => row.league.league_id}
         columns={columns}
         sortedNote="In your Sleeper order"
-        emptyText={loadingLeagueOverview || !hasValues ? "Loading rosters and values…" : "No rosters loaded yet."}
+        emptyText={loadingLeagueOverview || !valuesReady ? "Loading rosters and values…" : "No rosters loaded yet."}
       />
     </div>
   );
