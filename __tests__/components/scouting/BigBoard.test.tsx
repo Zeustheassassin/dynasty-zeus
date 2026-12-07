@@ -183,7 +183,7 @@ describe("BigBoard layout (R18)", () => {
 
   it("opens on Core: the columns read most, position and school under the name, nothing else above the table", () => {
     bare();
-    expect(headerLabels()).toEqual(["⠿", "OVR", "Smp", "Name", "PosRk", "Pre", "Post", "Round", "Dynasty", "Dynasty+", "AE Score", "Games", "Age", "Ht", "Wt"]);
+    expect(headerLabels()).toEqual(["⠿", "OVR", "Smp", "Name", "PosRk", "PostRk", "Move", "Pre", "Post", "Round", "Dynasty", "Dynasty+", "AE Score", "Games", "Age", "Ht", "Wt"]);
     expect(within(rowFor("Wide One")).getByText("WR · State")).toBeTruthy();
     // The legends, the help lines and the weight sliders wait behind Key and Tools.
     expect(screen.queryByRole("list", { name: "Grade tiers" })).toBeNull();
@@ -770,6 +770,59 @@ describe("BigBoard Dynasty Score", () => {
     renderBoard([...PROSPECTS, ...POOL]);
     fireEvent.click(screen.getByRole("columnheader", { name: "Dynasty" }));
     expect(names()[0]).toBe("Pool QB 9");
+  });
+});
+
+// The user, 2026-12-07: "a post draft rank ... looks at dynasty+ and comes up with that rank on its own", set beside
+// the rank he holds now and sortable both ways.
+describe("BigBoard post-draft rank", () => {
+  const AT = "2026-11-27T18:00:00Z";
+  const POOL = Array.from({ length: 10 }, (_, i) => prospect(`pq${i}`, `Pool QB ${i}`, "QB", 10 + i));
+  // Every QB on the consensus board at the same rank, so each has a (projected) Dynasty+.
+  const BOARD = [...PROSPECTS, ...POOL].map((p) =>
+    p.position === "QB" ? { ...p, consensus_rank: 50, consensus_class: 2027, consensus_at: AT } : p);
+  const qbs = () => names().filter((n) => /^(Quarter|Pool)/.test(n!)) as string[];
+  const byPlus = () => [...qbs()].sort((a, b) => parseFloat(cell(b, "Dynasty+")!) - parseFloat(cell(a, "Dynasty+")!));
+  const moveText = (d: number) => (d > 0 ? `▲${d}` : d < 0 ? `▼${-d}` : "=");
+
+  it("ranks the class by Dynasty+ and shows the move from OVR", () => {
+    renderBoard(BOARD);
+    const order = byPlus();
+    expect(order).toHaveLength(11);
+    order.forEach((n, i) => {
+      expect(cell(n, "PostRk")).toBe(`#${i + 1}`);
+      expect(cell(n, "Move")).toBe(moveText(Number(cell(n, "OVR")!.slice(1)) - (i + 1)));
+    });
+    // No Dynasty+, no post-draft rank and no move.
+    expect(cell("Wide One", "PostRk")).toBe("—");
+    expect(cell("Wide One", "Move")).toBe("—");
+  });
+
+  it("sorts on PostRk (those without one last either way) and on Move, biggest climb first", () => {
+    renderBoard(BOARD);
+    const order = byPlus();
+    fireEvent.click(screen.getByRole("columnheader", { name: "PostRk" }));
+    expect(names().slice(0, order.length)).toEqual(order);
+    fireEvent.click(screen.getByRole("columnheader", { name: "PostRk↑" }));
+    expect(names().slice(0, order.length)).toEqual([...order].reverse());
+    fireEvent.click(screen.getByRole("columnheader", { name: "Move" }));
+    const moves = names().slice(0, order.length).map((n) => {
+      const t = cell(n!, "Move")!;
+      return t === "=" ? 0 : (t[0] === "▲" ? 1 : -1) * Number(t.slice(1));
+    });
+    expect(moves).toEqual([...moves].sort((a, b) => b - a));
+    expect(moves[0]).toBeGreaterThan(0);
+    // Back to the rank he holds now in one click.
+    fireEvent.click(screen.getByRole("columnheader", { name: "OVR" }));
+    expect(names()[0]).toBe("Wide One");
+  });
+
+  it("ranks within the position on a position tab", () => {
+    renderBoard(BOARD);
+    fireEvent.click(screen.getByRole("button", { name: /^QB/ }));
+    const order = byPlus();
+    order.forEach((n, i) => expect(cell(n, "PostRk")).toBe(`#${i + 1}`));
+    expect(screen.getByRole("columnheader", { name: "PostRk" }).getAttribute("title")).toContain("among his class's QBs");
   });
 });
 
