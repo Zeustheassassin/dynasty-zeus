@@ -5,18 +5,23 @@
 // ============================================================
 //   npx jiti scripts/model/league-values-check.ts <sleeper user id>
 //       [--leagues=<id or part of a name>,…] [--rows=14] [--also=Stroud,McBride]
+//       [--directions=<file>]
 //
 //   --leagues  the leagues to print player by player (default: the three below)
 //   --rows     how many of the user's players to list in each
 //   --also     players to add to every table, by part of their name
+//   --directions  write every league's Direction for the user's team, as the
+//              shipped code reads it, to this file as JSON (to hold beside
+//              what a browser shows; it names leagues, so keep it out of git)
 //
 // Since 2026-12-05 the selected league's values are read player by player
 // from the model's next-season lines (lib/helpers/scoringValue.ts
 // leagueValues). Other screens kept what they had. For every dynasty league
 // of the user's this builds, from live data:
 //
-//   raw      FantasyCalc's values as fetched: another owner's roster on the
-//            League page (OppRostersTab, players[id].value), the owner book
+//   raw      FantasyCalc's values as fetched. Until stage V2 (2026-12-07)
+//            another owner's roster on the League page (OppRostersTab read
+//            players[id].value) and the owner book
 //   flat     the per-position multipliers (lib/helpers/scoring.ts): the share
 //            page (through buildPublicRoster itself). Until stage V1
 //            (2026-12-07) also User Scout, the Danger list and the server sim
@@ -25,22 +30,28 @@
 //            the Danger list (through getRosterCrunch itself) and the server
 //            sim (its before / after: scripts/model/sim-values-check.ts)
 //   other    another league's `app` values laid over this league: what the
-//            All leagues table and every league's Direction read today (the
-//            context holds only the selected league's values)
+//            All leagues table and every league's Direction read until V2
+//            (the context held only the selected league's values)
+//
+// The last part (V2) goes through the shipped code: everyLeagueValues and
+// myDirectionsByLeague for every league, another owner's roster before and
+// after, and the owner book (buildOwnerBook on the account's cached trades)
+// on the market's values against each league's own.
 //
 // and prints how far each sits from `app`, then three leagues player by
 // player (the largest TE premium, the plainest scoring, and one the model
 // can't price player by player if there is one). The report also goes to
 // .model-data/backtest/league-values-check.md (git-ignored: it names leagues).
 //
-// Reads: the next-season and rest-of-season saves and the shared sim odds
-// (psql, read-only, SUPABASE_DB_URL in .env.local), the app's own
+// Reads: the next-season and rest-of-season saves, the shared sim odds and
+// the account's cached trades (psql, read-only, SUPABASE_DB_URL in
+// .env.local), the app's own
 // /api/fc-values and /api/players on production, and Sleeper's public API:
 // 1 call for the league list + 3 a league (rosters, traded picks, drafts).
 // ============================================================
 import fs from "node:fs";
 import path from "node:path";
-import { leagueValues, type LeagueValues } from "../../lib/helpers/scoringValue";
+import { everyLeagueValues, leagueValues, type LeagueValues } from "../../lib/helpers/scoringValue";
 import { applyScoringMultipliers, computeScoringMultipliers, getLeagueNumQbs, DEFAULT_SCORING } from "../../lib/helpers/scoring";
 import { buildPublicRoster } from "../../lib/helpers/publicRoster";
 import { getRosterCrunch } from "../../lib/helpers/rosterCrunch";
@@ -54,7 +65,11 @@ import { appLeagueDirections, type DirectionOutlook, type SimOdds } from "../../
 import { modelLineupSlots } from "../../lib/projections/teamOutlook";
 import { nextRowsFromDb, rosRowFromDb, type OutlookDbRow } from "../../lib/projections/outlook";
 import { hubSeason } from "../../lib/projections/hubRows";
-import type { AugmentedPick, SleeperDraft, SleeperLeague, SleeperPlayer, SleeperRoster, SleeperTradedPick } from "../../lib/types";
+import { myDirectionsByLeague } from "../../lib/helpers/direction/myDirections";
+import { buildOwnerBook, type OwnerBook } from "../../lib/helpers/owners/ownerBook";
+import { overviewLeagues, ownerTradesSince, pickValueToday } from "../../lib/helpers/owners/ownerBookInput";
+import { ownerTradesFromRows, type OwnerMoveRow } from "../../lib/helpers/owners/ownerMoves";
+import type { AugmentedPick, LeagueOverviewEntry, SleeperDraft, SleeperLeague, SleeperPlayer, SleeperRoster, SleeperTradedPick } from "../../lib/types";
 import { BACKTEST_DIR, dbUrl, queryJson } from "./history";
 
 const SLEEPER = "https://api.sleeper.app/v1";
@@ -70,6 +85,7 @@ if (!sleeperUserId) {
 }
 const pinned = (flag("leagues") ?? "").split(",").filter(Boolean);
 const rowCount = Number(flag("rows") ?? 14);
+const directionsOut = flag("directions");
 const also = (flag("also") ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 
 type Vals = Readonly<Record<string, number>>;
@@ -154,7 +170,7 @@ async function main() {
   const valued = new Map<number, Record<string, SleeperPlayer>>();
   for (const [n, f] of fcDynasty) valued.set(n, Object.fromEntries(Object.entries(players).map(([id, p]) => [id, { ...p, value: f.vals[id] }])) as Record<string, SleeperPlayer>);
 
-  say("# League values, source by source (V0)", "",
+  say("# League values, source by source", "",
     `Run ${new Date().toISOString()}. Next-season save: ${nextRun.season} week ${nextRun.week}, ${nextRun.taken_at}, ${next.length} players. FantasyCalc (2 QB dynasty) fetched ${fcDynasty.get(2)!.fetchedAt ?? "?"}. NFL week ${week}. ${dynastyLeagues.length} dynasty leagues, QB formats ${formats.join(" / ")}.`, "");
 
   // ── Every league, every source ──
@@ -349,6 +365,140 @@ async function main() {
   }
   say("", `Shared sim odds covered every roster in ${[...own.values()].filter((o) => o.hasSim).length} of ${own.size} leagues (the rest read on lineup strength alone, as the app does without a saved run).`,
     "", "### Where the old profile's bucket or the Direction's label or lane changes", "", ...(detail.length ? detail : ["None."]), "");
+
+  // ── V2 (2026-12-07): the shipped code, each league on its own values ──
+  say("## V2: each league on its own values, through the shipped code", "");
+
+  // Every league priced at once, as useAppState does for ValuesContext's valuesByLeague: from one QB format's maps.
+  const market2 = fcDynasty.get(2)!.vals, redraft2 = fcRedraft.get(2)!.vals;
+  const overviewData = Object.fromEntries(leagues.map((lg) => [lg.id, { league: lg.league, rosters: lg.rosters, picks: lg.picks, userMap: {}, tradedPicks: lg.tradedPicks, drafts: lg.drafts }])) as unknown as Record<string, LeagueOverviewEntry>;
+  const byLeague = everyLeagueValues({ dynasty: market2, redraft: redraft2, players, leagues: overviewData, next });
+  const sameAsApp = leagues.filter((lg) => lg.rostered.every((id) => byLeague[lg.id].dynasty[id] === lg.app.dynasty[id] && (byLeague[lg.id].redraft[id] ?? 0) === (lg.app.redraft[id] ?? 0)));
+  const otherFormat = leagues.filter((lg) => lg.numQbs !== 2);
+  say(`**valuesByLeague** (everyLeagueValues): a league's values there equal the league's own page (\`app\`) for every rostered player in ${sameAsApp.length} of ${leagues.length} leagues. Leagues on another QB format than the maps it is priced from: ${otherFormat.length}${otherFormat.length ? ` (${otherFormat.map((l) => l.league.name).join(", ")}: they are priced from the selected league's format, as on the Finder's all-leagues board)` : ""}.`, "");
+
+  // Every league's Direction through myDirectionsByLeague itself (Home's tiles, the All leagues table, To-Do).
+  const myRosterIdByLeague = Object.fromEntries(mine.map((lg) => [lg.id, Number(lg.myRoster!.roster_id)]));
+  const shipped = myDirectionsByLeague({
+    leagueOverviewData: overviewData, myRosterIdByLeague, committedSimsByLeague: {}, leagueSimCache: {}, shared, outlook, week, season: nflSeason,
+    players: valued.get(2)!, pickFcValues: pickValues, valuesByLeague: byLeague, directionLanes: {},
+  });
+  // --directions: the same reads whole (label, lane, ranks, every line of the text), to diff against the titles of
+  // the All leagues table in a browser.
+  if (directionsOut) fs.writeFileSync(directionsOut, JSON.stringify(Object.fromEntries(mine.map((lg) => [lg.id, { league: lg.league.name, ...shipped[lg.id] }]))));
+  let dirSame = 0, dirRead = 0;
+  const dirOff: string[] = [];
+  for (const lg of mine) {
+    const team = shipped[lg.id];
+    if (!team) continue;
+    dirRead++;
+    const a = own.get(lg.id)!;
+    const text = [team.headline, ...team.actions, ...team.why].join(" | ");
+    if (`${team.label} / ${team.lane}` === a.direction && text === a.text && team.marketRank === a.marketRank) dirSame++;
+    else dirOff.push(lg.league.name);
+  }
+  say(`**Every league's Direction** (myDirectionsByLeague, handed valuesByLeague): the user's team reads as it does on the league's own values (label, lane, market rank and every line of its text) in ${dirSame} of ${dirRead} leagues${dirOff.length ? ` (CHECK: ${dirOff.join(", ")})` : ""}. What it read before, with one league's values laid over the rest, is the table above.`, "");
+
+  // What the All leagues table and Home's tiles should show for each league, to hold beside a browser. The app also
+  // reads the account's own saved runs and lane calls, which this script doesn't have (shared odds only).
+  say("| League | Direction | Lane | Market rank | Rank two seasons out | Playoff odds read |", "| --- | --- | --- | --- | --- | --- |");
+  for (const lg of mine) {
+    const team = shipped[lg.id];
+    if (team) say(`| ${lg.league.name} | ${team.label} | ${team.lane} | ${team.marketRank} | ${team.years[2].rank} | ${team.playoffOdds == null ? "none" : `${team.playoffOdds.toFixed(1)}%`} |`);
+  }
+  say("");
+
+  // Another owner's roster (OppRostersTab): the number beside each player, the order inside a room, each room's rank.
+  let shownPlayers = 0, numberMoved = 0, roomsRead = 0, roomOrderMoved = 0, roomRankMoved = 0, leaguesMoved = 0;
+  let farthest: { name: string; league: string; raw: number; app: number } | null = null;
+  for (const lg of leagues) {
+    const myId = lg.myRoster ? Number(lg.myRoster.roster_id) : null;
+    const before = roomRanks(lg, (id) => lg.raw[id] ?? 0), after = roomRanks(lg, (id) => lg.app.dynasty[id] ?? 0);
+    let moved = false;
+    for (const r of lg.rosters) {
+      if (Number(r.roster_id) === myId) continue;
+      for (const pos of POSITIONS) {
+        const room = (r.players ?? []).filter((id) => players[id]?.position === pos && (lg.raw[id] ?? 0) > 0);
+        if (!room.length) continue;
+        roomsRead++;
+        const order = (v: Vals) => [...room].sort((a, b) => (v[b] ?? 0) - (v[a] ?? 0) || a.localeCompare(b)).join();
+        if (order(lg.raw) !== order(lg.app.dynasty)) { roomOrderMoved++; moved = true; }
+        if (before.get(Number(r.roster_id))?.get(pos) !== after.get(Number(r.roster_id))?.get(pos)) { roomRankMoved++; moved = true; }
+        for (const id of room) {
+          shownPlayers++;
+          const raw = lg.raw[id] ?? 0, app = lg.app.dynasty[id] ?? 0;
+          if (Math.round(raw) !== Math.round(app)) { numberMoved++; moved = true; }
+          if (!farthest || Math.abs(app - raw) > Math.abs(farthest.app - farthest.raw)) farthest = { name: name(id), league: lg.league.name, raw, app };
+        }
+      }
+    }
+    if (moved) leaguesMoved++;
+  }
+  say(`**Another owner's roster** (the market's value before, the league's now), every other team in every league: ${int(numberMoved)} of ${int(shownPlayers)} players show another number; the order inside a room changes in ${int(roomOrderMoved)} of ${int(roomsRead)} rooms and the room's rank in ${int(roomRankMoved)}; something changes in ${leaguesMoved} of ${leagues.length} leagues${farthest ? `. Farthest: ${farthest.name} in ${farthest.league}, ${int(farthest.raw)} before, ${int(farthest.app)} now` : ""}.`, "");
+
+  // The owner book: the account's cached trades, on the market's values for everything against each league's own.
+  // More than one account can be linked to a Sleeper id (the visual QA account is linked to the user's): the one
+  // with the most cached trades is read, so two runs read the same account.
+  const link = q<{ user_id: string }>(`select coalesce(json_agg(r), '[]') from (select l.user_id from user_sleeper_links l where l.sleeper_user_id = '${sleeperUserId!.replace(/[^0-9A-Za-z_]/g, "")}' order by (select count(*) from league_transactions_cache c where c.user_id = l.user_id and c.payload->>'type' = 'trade') desc, l.user_id limit 1) r`)[0];
+  if (!link || !mine.length) {
+    say("**The owner book**: no account linked to this Sleeper id (or no league of the user's): not measured.", "");
+  } else {
+    const now = Date.now();
+    const rows = q<OwnerMoveRow>(`select coalesce(json_agg(r), '[]') from (select transaction_id, league_id, created, payload->'status_updated' as updated, payload->'roster_ids' as rosters, payload->'adds' as adds, payload->'drops' as drops, payload->'draft_picks' as picks, payload->>'creator' as creator, payload->>'status' as status, payload->>'type' as type from league_transactions_cache where user_id = '${link.user_id}' and payload->>'type' = 'trade' and league_id in (${inList}) and created >= ${ownerTradesSince(now)} order by transaction_id) r`);
+    const trades = ownerTradesFromRows(rows);
+    const bookLeagues = overviewLeagues(overviewData);
+    const teamsOf = new Map(bookLeagues.map((l) => [l.leagueId, l.rosters.length]));
+    const odds = (leagueId: string, rosterId: number) => shared[leagueId]?.odds.get(rosterId)?.playoff ?? null;
+    const base = {
+      leagues: bookLeagues, trades, now, players: valued.get(2)!, values: market2 as Record<string, number>, odds, myOwnerId: sleeperUserId,
+      detailLeagues: new Set(mine.map((l) => l.id)),
+      pickValue: (pick: Parameters<typeof pickValueToday>[1], leagueId: string) => pickValueToday(pickValues, pick, teamsOf.get(leagueId) ?? 12),
+    };
+    const onMarket = buildOwnerBook(base);
+    const onLeague = buildOwnerBook({ ...base, leagueValues: Object.fromEntries(leagues.map((lg) => [lg.id, byLeague[lg.id].dynasty])) });
+    // The Owners panel's own lists (page/OwnersSection.tsx): hard to pry (its first six), most likely to move (the
+    // five likeliest of the twenty most valuable that aren't hard to pry).
+    const lists = (book: OwnerBook, leagueId: string, rosterId: number) => {
+      const team = book.team(leagueId, rosterId)!;
+      const likely = [...team.players.values()].filter((m) => !m.hard).sort((a, b) => b.value - a.value).slice(0, 20).sort((a, b) => b.chance - a.chance).slice(0, 5);
+      return { team, hard: team.hardToPry.slice(0, 6).map((m) => m.id), likely: likely.map((m) => m.id) };
+    };
+    let teams = 0, hardSame = 0, hardNames = 0, hardNamesMoved = 0, likelySame = 0, likelyNames = 0, likelyNamesMoved = 0, chances = 0, chanceSum = 0, chanceMax = 0;
+    let sides = 0, letterMoved = 0, bandMoved = 0;
+    const band = (g: string) => (g === "A" || g === "B" ? "ahead" : g === "C" ? "even" : "behind");
+    for (const lg of mine) {
+      for (const r of lg.rosters) {
+        const rid = Number(r.roster_id);
+        const a = lists(onMarket, lg.id, rid), b = lists(onLeague, lg.id, rid);
+        if (!a.team.mine) {
+          teams++;
+          if (a.hard.join() === b.hard.join()) hardSame++;
+          hardNames += b.hard.length; hardNamesMoved += b.hard.filter((id) => !a.hard.includes(id)).length;
+          if (a.likely.join() === b.likely.join()) likelySame++;
+          likelyNames += b.likely.length; likelyNamesMoved += b.likely.filter((id) => !a.likely.includes(id)).length;
+          for (const [id, m] of b.team.players) {
+            const before = a.team.players.get(id);
+            if (!before) continue;
+            const d = Math.abs(m.chance - before.chance) * 100;
+            chances++; chanceSum += d; chanceMax = Math.max(chanceMax, d);
+          }
+        }
+        const after = new Map(b.team.results.trades.map((t) => [`${t.at}|${t.otherRosterId}`, t.grade]));
+        for (const t of a.team.results.trades) {
+          const g = after.get(`${t.at}|${t.otherRosterId}`);
+          if (!g) continue;
+          sides++;
+          if (g !== t.grade) letterMoved++;
+          if (band(g) !== band(t.grade)) bandMoved++;
+        }
+      }
+    }
+    say(`**The owner book** (buildOwnerBook on ${int(trades.length)} cached trades in this season's leagues; a trade kept under a league's earlier season id is left out here, the same on both sides), every league of the user's read as the league on screen, the market's values against each league's own:`,
+      `- Hard to pry (the panel's six names): the same list for ${hardSame} of ${teams} other owners' teams; ${hardNamesMoved} of ${hardNames} names are new.`,
+      `- Most likely to move (the panel's five): the same list, in the same order, for ${likelySame} of ${teams} teams; ${likelyNamesMoved} of ${likelyNames} names are new.`,
+      `- A player's chance to move in 60 days: ${chances ? (chanceSum / chances).toFixed(2) : "0"} points different on average, ${chanceMax.toFixed(1)} at most, over ${int(chances)} players.`,
+      `- How a trade turned out: ${letterMoved} of ${sides} graded sides change letter, ${bandMoved} change between ahead, even and behind.`, "");
+  }
 
   fs.mkdirSync(BACKTEST_DIR, { recursive: true });
   const report = path.join(BACKTEST_DIR, "league-values-check.md");

@@ -8,6 +8,7 @@ import type {
 } from "./types";
 import type { LeagueDirections } from "./helpers/direction/leagueDirection";
 import type { DirectionLane } from "./helpers/direction/teamDirection";
+import type { LeagueValues } from "./helpers/scoringValue";
 
 interface ValuesContextValue {
   leagueAdjustedFcValues: Record<string, number>;
@@ -22,6 +23,13 @@ interface ValuesContextValue {
    *  scoring). Empty until the redraft values load, and in read-only spy mode. */
   rawRedraftValues: Record<string, number>;
   leagueAdjustedRedraftValues: Record<string, number>;
+  /**
+   * Every league's own values, league id → its dynasty and redraft maps (lib/helpers/scoringValue.ts
+   * everyLeagueValues over the League Overview's leagues). What shows or reads many leagues side by side reads each
+   * league here (the All leagues table, every league's Direction, the owner book's trade results); the two maps
+   * above are the league on screen's. Empty until the overview loads, and in read-only spy mode.
+   */
+  valuesByLeague: Readonly<Record<string, LeagueValues>>;
   /** Pick values every consumer should use: FantasyCalc with the user's own values laid over it. */
   pickFcValues: Record<string, number>;
   /** FantasyCalc's pick values alone — the defaults the Pick Values editor shows. */
@@ -60,6 +68,7 @@ const ValuesContext = createContext<ValuesContextValue>({
   rawFcValues: {},
   rawRedraftValues: {},
   leagueAdjustedRedraftValues: {},
+  valuesByLeague: {},
   pickFcValues: {},
   marketPickFcValues: {},
   pickValueOverrides: {},
@@ -82,6 +91,7 @@ export function ValuesProvider({
   rawFcValues,
   rawRedraftValues,
   leagueAdjustedRedraftValues,
+  valuesByLeague,
   pickFcValues,
   marketPickFcValues,
   pickValueOverrides,
@@ -106,6 +116,7 @@ export function ValuesProvider({
       rawFcValues,
       rawRedraftValues,
       leagueAdjustedRedraftValues,
+      valuesByLeague,
       pickFcValues,
       marketPickFcValues,
       pickValueOverrides,
@@ -126,6 +137,7 @@ export function ValuesProvider({
       rawFcValues,
       rawRedraftValues,
       leagueAdjustedRedraftValues,
+      valuesByLeague,
       pickFcValues,
       marketPickFcValues,
       pickValueOverrides,

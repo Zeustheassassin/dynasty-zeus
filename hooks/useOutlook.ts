@@ -107,8 +107,20 @@ function useOutlookKind<Row>(season: number, kind: OutlookKind, enabled: boolean
 /** The rest-of-season save (read the first time `enabled` is true). */
 const rosRowsFromDb = (rows: OutlookDbRow[]): RosRow[] => rows.map(rosRowFromDb);
 export const useRestOfSeason = (season: number, enabled: boolean) => useOutlookKind(season, "ros", enabled, rosRowsFromDb);
+
+// One copy of a read's next-season lines for every screen. loadOutlook hands every caller the same read, and each
+// hook used to map its own copy of the rows; what is worked out once per set of lines (a league's pricing in
+// lib/helpers/scoringValue.ts scoringPar, about 14 ms a league format) was then worked out again by every screen
+// that priced the same leagues (the app's own state, the All leagues screens, the Finder's all-leagues board).
+const sharedNext = new WeakMap<OutlookDbRow[], NextSeasonRow[]>();
+/** A read's next-season lines: the same array for the same read, whoever asks. */
+export function sharedNextRows(rows: OutlookDbRow[]): NextSeasonRow[] {
+  let mapped = sharedNext.get(rows);
+  if (!mapped) { mapped = nextRowsFromDb(rows); sharedNext.set(rows, mapped); }
+  return mapped;
+}
 /** The next-season save. */
-export const useNextSeason = (season: number, enabled: boolean) => useOutlookKind(season, "next", enabled, nextRowsFromDb);
+export const useNextSeason = (season: number, enabled: boolean) => useOutlookKind(season, "next", enabled, sharedNextRows);
 
 export interface ModelOutlook {
   /** The rest-of-season rows (empty outside the regular season). */
@@ -138,7 +150,7 @@ export function useModelOutlook(season: number, inSeason: boolean, enabled: bool
       .then(([ros, next]) => {
         if (cancelled) return;
         setLoaded({ key, value: {
-          ros: (ros?.rows ?? []).map(rosRowFromDb), next: nextRowsFromDb(next.rows), rosRun: ros?.run ?? null, nextRun: next.run, status: "ready",
+          ros: (ros?.rows ?? []).map(rosRowFromDb), next: sharedNextRows(next.rows), rosRun: ros?.run ?? null, nextRun: next.run, status: "ready",
         } });
       })
       .catch((err) => {

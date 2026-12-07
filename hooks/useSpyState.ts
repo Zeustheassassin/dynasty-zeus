@@ -28,8 +28,9 @@ import {
 } from "../lib/helpers";
 import { leagueValues } from "../lib/helpers/scoringValue";
 import { hubSeason } from "../lib/projections/hubRows";
-import { nextRowsFromDb, type NextSeasonRow } from "../lib/projections/outlook";
-import { loadOutlook } from "./useOutlook";
+import type { NextSeasonRow } from "../lib/projections/outlook";
+import { loadOutlook, sharedNextRows } from "./useOutlook";
+import { topFreeAgents } from "../lib/helpers/freeAgents";
 import { simulateLeague } from "../lib/helpers/simulation";
 import { buildStandingRows } from "../lib/helpers/standings";
 import { projectRookiesByRoster } from "../lib/helpers/rookieProjection";
@@ -85,13 +86,11 @@ interface SpyLeagueCore {
   standings: StandingRow[];
   myRoster: SleeperRoster | null;
   draftSettings: SleeperDraft | null;
-  freeAgents: SleeperPlayer[];
 }
 
 async function loadSpyLeagueCore(
   league: SleeperLeague,
   targetUserId: string,
-  players: Record<string, SleeperPlayer>
 ): Promise<SpyLeagueCore> {
   const { rosters, tradedPicks, drafts, userMap: users } = await fetchLeagueCore(
     league.league_id,
@@ -99,13 +98,6 @@ async function loadSpyLeagueCore(
   );
 
   const myRoster = rosters.find((r) => r.owner_id === targetUserId) ?? null;
-
-  const rosteredIds = new Set<string>();
-  rosters.forEach((r) => (r.players || []).forEach((p: string) => rosteredIds.add(p)));
-  const freeAgents = Object.values(players || {})
-    .filter((p) => p && !rosteredIds.has(String(p.player_id)))
-    .sort((a, b) => (b.value || 0) - (a.value || 0))
-    .slice(0, 20);
 
   // Pick pool: shared with useAppState.loadRoster/useLeagueOverview via buildLeaguePickPool —
   // see __tests__/hooks/pickWindowCopies.test.ts for the pinned per-caller behavior.
@@ -116,7 +108,7 @@ async function loadSpyLeagueCore(
 
   const standings: StandingRow[] = buildStandingRows(rosters);
 
-  return { rosters, users, allPicks: tempPicks, picks, standings, myRoster, draftSettings: currentDraft, freeAgents };
+  return { rosters, users, allPicks: tempPicks, picks, standings, myRoster, draftSettings: currentDraft };
 }
 
 // The full prop bundle a drilled-into spy league feeds to AppProviders + tabs.
@@ -187,7 +179,7 @@ export function useSpyState({
   const loadNextLines = useCallback((): Promise<readonly NextSeasonRow[] | null> => {
     nextLinesLoad.current ??= loadOutlook(hubSeason(), "next")
       .then((read) => {
-        const rows = nextRowsFromDb(read.rows);
+        const rows = sharedNextRows(read.rows);
         if (rows.length === 0) nextLinesLoad.current = null;
         return rows.length ? rows : null;
       })
@@ -399,7 +391,8 @@ export function useSpyState({
       picks: core.picks,
       standings: core.standings,
       myRoster: core.myRoster,
-      freeAgents: core.freeAgents,
+      // The twenty the league's own values rate highest (chosen on the market's value until 2026-12-07).
+      freeAgents: topFreeAgents(core.rosters, players, leagueAdjustedFcValues),
       leagueAdjustedFcValues,
       leagueAdjustedRedraftValues,
       selectedLeagueDirection,
@@ -415,7 +408,7 @@ export function useSpyState({
     setSpyLeagueBundle(null);
     try {
       const [core, pricing] = await Promise.all([
-        loadSpyLeagueCore(league, targetUser.user_id, players),
+        loadSpyLeagueCore(league, targetUser.user_id),
         loadPricing(league),
       ]);
       const bundle = buildBundle(league, core, pricing);
@@ -430,7 +423,7 @@ export function useSpyState({
     } finally {
       setLoadingLeague(false);
     }
-  }, [targetUser, players, buildBundle, loadPricing, keepLeagueOdds]);
+  }, [targetUser, buildBundle, loadPricing, keepLeagueOdds]);
 
   const clearSelectedLeague = useCallback(() => {
     setSelectedSpyLeague(null);
@@ -449,7 +442,7 @@ export function useSpyState({
         if (cancelRef.current) break;
         try {
           const [core, pricing] = await Promise.all([
-            loadSpyLeagueCore(league, targetUser.user_id, players),
+            loadSpyLeagueCore(league, targetUser.user_id),
             loadPricing(league),
           ]);
           if (core.myRoster) {
@@ -466,7 +459,7 @@ export function useSpyState({
     } finally {
       setSimRunning(false);
     }
-  }, [targetUser, targetLeagues, simRunning, players, buildBundle, loadPricing, keepLeagueOdds]);
+  }, [targetUser, targetLeagues, simRunning, buildBundle, loadPricing, keepLeagueOdds]);
 
   const reset = useCallback(() => {
     lookupSeq.current++; // invalidate any lookup still in flight

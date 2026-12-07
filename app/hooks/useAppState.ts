@@ -6,6 +6,7 @@ import { logger } from "../../lib/logger";
 
 /** A league with no Roster Crunch list yet (one stable empty list, so readers don't re-render). */
 const NO_DANGER_IDS: readonly string[] = [];
+const NO_LEAGUE_VALUES: Readonly<Record<string, LeagueValues>> = {};
 const log = logger("app/page");
 import { useAuthState } from "./useAuthState";
 import { useHubRouting } from "./useHubRouting";
@@ -67,7 +68,8 @@ import { getDangerIds } from "../../lib/helpers/rosterCrunch";
 import { useSimulatorState } from "./useSimulatorState";
 import { useSelectedLeagueDirection } from "./useSelectedLeagueDirection";
 import { useDirectionOutlook } from "../../hooks/useLeagueDirections";
-import { leagueValues } from "../../lib/helpers/scoringValue";
+import { everyLeagueValues, leagueValues, type LeagueValues } from "../../lib/helpers/scoringValue";
+import { topFreeAgents } from "../../lib/helpers/freeAgents";
 import { useTodoState } from "./useTodoState";
 import { useLeagueMateProfiles } from "./useLeagueMateProfiles";
 import { useLeagueNavigation } from "./useLeagueNavigation";
@@ -361,19 +363,6 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
   }, [user, leagues, leagueOverviewData, leagueOverviewLoaded]);
   const loadingAllLeagueData = loadingLeagueOverview && !leagueOverviewLoaded;
 
-  // Top 20 unrostered players by value in the selected league. Derived here rather than set inside
-  // loadRoster so it follows the player map: the saved league is restored as soon as the league
-  // list loads (on a cold start that can beat the player map), and the map is re-pulled in the
-  // background every ~15 min.
-  const freeAgents = useMemo<SleeperPlayer[]>(() => {
-    if (!rosters.length) return [];
-    const rosteredIds = new Set<string>();
-    rosters.forEach((r) => (r.players || []).forEach((p) => rosteredIds.add(p)));
-    return Object.values(players || {})
-      .filter((p) => p && !rosteredIds.has(String(p.player_id)))
-      .sort((a, b) => (b.value || 0) - (a.value || 0))
-      .slice(0, 20);
-  }, [rosters, players]);
 // ── ALERTS ─────────────────────────────────────────────────────
 const {
   dashboardAlerts, setDashboardAlerts,
@@ -664,7 +653,7 @@ const loadRoster = useCallback(async (league: SleeperLeague, opts?: { fresh?: bo
   setStandings(buildStandingRows(allRosters));
 
   // ── Step 2: Synchronous work derived from rosters ────────────────────────
-  // (Free agents are derived from `rosters` + the player map — see `freeAgents` above.)
+  // (Free agents are derived from `rosters` + the player map — see `freeAgents` below, beside the league's values.)
   const myRoster = allRosters.find((r) => r.owner_id === user?.user_id);
   if (!myRoster) { setReadyLeagueId(league.league_id); return; }
   setRoster(myRoster);
@@ -730,6 +719,29 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   // Applies the same per-position scoring multipliers to raw redraft values
   // so they're consistent with the league-adjusted dynasty values above.
   const leagueAdjustedRedraftValues = Object.keys(redraftValues).length === 0 ? redraftValues : selectedLeagueValues.redraft;
+
+  // ── Every league's own values (league values alignment V2, 2026-12-07) ────
+  // What reads many leagues side by side (every league's Direction on Home, To-Do and the All leagues table, the
+  // owner book's trade results) reads each league on its own values. Until now those laid the two maps above, the
+  // league on screen's, over every league. Priced once here from the same market maps and the same lines as the
+  // league on screen (so a league reads the same number here as on its own page) and shared through ValuesContext.
+  // Nothing is priced until a market map is in: Direction then reads the value on the player map, as it always has.
+  const nextLines = directionOutlook.outlook?.next ?? null;
+  const valuesByLeague = useMemo(
+    () => (Object.keys(calcFcValues).length === 0 && Object.keys(redraftValues).length === 0
+      ? NO_LEAGUE_VALUES
+      : everyLeagueValues({ dynasty: calcFcValues, redraft: redraftValues, players, leagues: leagueOverviewData, next: nextLines })),
+    [calcFcValues, redraftValues, players, leagueOverviewData, nextLines]
+  );
+
+  // Top 20 unrostered players by value in the selected league, on the league's own values (lib/helpers/
+  // freeAgents.ts: the number the list shows beside each name). Derived here rather than set inside loadRoster so it
+  // follows the player map: the saved league is restored as soon as the league list loads (on a cold start that can
+  // beat the player map), and the map is re-pulled in the background every ~15 min.
+  const freeAgents = useMemo<SleeperPlayer[]>(
+    () => topFreeAgents(rosters, players, leagueAdjustedFcValues),
+    [rosters, players, leagueAdjustedFcValues]
+  );
 
   // The selected league's Roster Crunch list (players who have to be cut or traded), on the league's own values
   // (leagueAdjustedFcValues: the number the roster shows beside each name). The overview is re-polled every couple
@@ -893,7 +905,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     supabaseUser, userId: user?.user_id, leagues, players, nflState, currentNflWeek, modelSeason,
     leagueOverviewData, leagueOverviewLoaded, leagueLineupStatus, lineupAvailability, scheduleByTeam,
     committedSimsByLeague, leagueSimCache, directionOutlook, sharedOdds, directionSeason, directionLanes, leavingLeagues,
-    pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues,
+    pickFcValues, valuesByLeague,
     leagueMgmtData, paidBook, paymentsStatus,
   });
 
@@ -1023,6 +1035,7 @@ const leagueUpdating = updatingLeagueRosters
     rawFcValues: calcFcValues,
     rawRedraftValues: redraftValues,
     leagueAdjustedRedraftValues,
+    valuesByLeague,
     pickFcValues,
     marketPickFcValues,
     pickValueOverrides,

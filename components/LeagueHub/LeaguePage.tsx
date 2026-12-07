@@ -139,7 +139,7 @@ export default function LeaguePage(props: LeaguePageProps) {
   const { selectedLeague: league, rosters, users } = useLeague();
   const { myRoster } = useMyRoster();
   const players = usePlayers();
-  const { rawFcValues, leagueAdjustedFcValues, selectedLeagueDirections, selectedLeagueDirection, pickFcValues } = useValues();
+  const { rawFcValues, leagueAdjustedFcValues, valuesByLeague, selectedLeagueDirections, selectedLeagueDirection, pickFcValues } = useValues();
   const leagueId = league?.league_id ? String(league.league_id) : null;
   const uid = supabaseUser?.id ?? null;
   const myRosterId = myRoster?.roster_id != null ? Number(myRoster.roster_id) : null;
@@ -150,14 +150,25 @@ export default function LeaguePage(props: LeaguePageProps) {
   const [now] = useState(() => Date.now());
 
   // ── Owner book: every owner's trades, across the user's leagues ──
+  // What the book reads in one league (this league's owners: who is hard to pry, who is likely to move; and how a
+  // trade turned out, in the league it was made in) is read on that league's own values, the numbers the rosters
+  // under each owner show: this league's are the page's own map, every other league's come from valuesByLeague.
+  // What it reads across leagues (the players an owner holds in several) stays on the market's (league values
+  // alignment V2, 2026-12-07; the book read the market's for everything until then).
   const asksApi = useOwnerAsks(uid);
-  const values = Object.keys(rawFcValues).length ? rawFcValues : leagueAdjustedFcValues;
+  const marketValues = Object.keys(rawFcValues).length ? rawFcValues : leagueAdjustedFcValues;
+  const bookLeagueValues = useMemo(() => {
+    const out: Record<string, Readonly<Record<string, number>>> = {};
+    for (const [id, v] of Object.entries(valuesByLeague)) if (Object.keys(v.dynasty).length > 0) out[id] = v.dynasty;
+    if (leagueId && Object.keys(leagueAdjustedFcValues).length > 0) out[leagueId] = leagueAdjustedFcValues;
+    return out;
+  }, [valuesByLeague, leagueId, leagueAdjustedFcValues]);
   const odds = useCallback((lid: string, rid: number) => (
     lid === leagueId ? selectedLeagueDirections?.teams.get(rid)?.playoffOdds ?? null : null
   ), [leagueId, selectedLeagueDirections]);
   const detail = useMemo(() => (leagueId ? [leagueId] : []), [leagueId]);
   const { book, ready: bookReady, error: bookError } = useOwnerBook({
-    uid, leagueOverviewData, players, values, myOwnerId: myRoster?.owner_id ?? null,
+    uid, leagueOverviewData, players, values: marketValues, leagueValues: bookLeagueValues, myOwnerId: myRoster?.owner_id ?? null,
     attempts: allTradeAttempts, notes: asksApi.notes, odds, detailLeagueIds: detail, pickValues: pickFcValues,
   });
 
@@ -418,7 +429,7 @@ export default function LeaguePage(props: LeaguePageProps) {
           book={book}
           runs={runs}
           players={players}
-          values={values}
+          values={leagueAdjustedFcValues}
           myPlayers={myPlayers}
           asks={asks}
           wantsApi={wantsApi}

@@ -34,8 +34,20 @@ vi.mock("@/lib/supabaseclient", () => {
   return { supabase: { from: () => query() } };
 });
 
-import { clearSharedOddsCache, loadSharedOdds, sharedOddsFromRows } from "@/hooks/useLeagueDirections";
+// Direction itself is stood in for (it is tested where it lives): the stand-in keeps what each league was read with.
+const dir = vi.hoisted(() => ({ calls: [] as Array<{ leagueId: string; dynastyValue: (id: string) => number; redraftValues: Record<string, number> }> }));
+vi.mock("@/lib/helpers/direction/appDirections", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/helpers/direction/appDirections")>()),
+  appLeagueDirections: (input: { league: { league_id: string }; rosters: Array<{ roster_id: number }>; dynastyValue: (id: string) => number; redraftValues: Record<string, number> }) => {
+    dir.calls.push({ leagueId: input.league.league_id, dynastyValue: input.dynastyValue, redraftValues: input.redraftValues });
+    return { teams: new Map(input.rosters.map((r) => [Number(r.roster_id), { label: "Contending", tank: false }])) };
+  },
+}));
+
+import { clearSharedOddsCache, loadSharedOdds, myDirectionsByLeague, sharedOddsFromRows } from "@/hooks/useLeagueDirections";
 import { newestSim, type SimOdds } from "@/lib/helpers/direction/appDirections";
+import type { LeagueValues } from "@/lib/helpers/scoringValue";
+import type { LeagueOverviewEntry, SleeperPlayer } from "@/lib/types";
 
 const row = (league: string, roster: number, week: number, title: number, at = "2026-12-01T09:00:00Z"): Row => ({
   league_id: league, roster_id: roster, season: "2026", week, playoff_odds: 50 + roster, title_odds: title, avg_finish: roster, computed_at: at,
@@ -103,5 +115,43 @@ describe("newestSim", () => {
     const saved = sim(100, [1, 2, 3]);
     expect(newestSim([1, 2, 3], saved, sim(900, [1, 2]))).toBe(saved);
     expect(newestSim([1, 2, 3], null, undefined, sim(900, [1]))).toBeNull();
+  });
+});
+
+// League values alignment V2 (2026-12-07): each league's Direction is read on that league's own values. Until then
+// the league on screen's two maps were handed in and laid over every league.
+describe("myDirectionsByLeague", () => {
+  const entry = (id: string): LeagueOverviewEntry => ({
+    league: { league_id: id, name: id }, rosters: [{ roster_id: 1, owner_id: "me", players: ["p"] }, { roster_id: 2, owner_id: "x", players: [] }],
+    picks: [], userMap: {},
+  } as unknown as LeagueOverviewEntry);
+  const values = (dynasty: Record<string, number>, redraft: Record<string, number>): LeagueValues => ({ dynasty, redraft, source: "player" });
+  const read = (valuesByLeague: Record<string, LeagueValues>) => {
+    dir.calls.length = 0;
+    return myDirectionsByLeague({
+      leagueOverviewData: { A: entry("A"), B: entry("B"), C: entry("C") }, myRosterIdByLeague: { A: 1, B: 1, C: 1 },
+      committedSimsByLeague: {}, leagueSimCache: {}, shared: {}, outlook: null, week: 13, season: 2026,
+      players: { p: { player_id: "p", value: 111 }, q: { player_id: "q", value: 222 } } as unknown as Record<string, SleeperPlayer>,
+      pickFcValues: {}, valuesByLeague, directionLanes: {},
+    });
+  };
+
+  it("reads each league on its own values", () => {
+    const redraftA = { p: 50 }, redraftB = { p: 60 };
+    const out = read({ A: values({ p: 5000 }, redraftA), B: values({ p: 6500 }, redraftB) });
+    expect(Object.keys(out).sort()).toEqual(["A", "B", "C"]);
+    const call = (id: string) => dir.calls.find((c) => c.leagueId === id)!;
+    expect(call("A").dynastyValue("p")).toBe(5000);
+    expect(call("B").dynastyValue("p")).toBe(6500);
+    expect(call("A").redraftValues).toBe(redraftA);
+    expect(call("B").redraftValues).toBe(redraftB);
+  });
+  it("a player a league doesn't price, and a league with no values yet, read the value on the player map", () => {
+    read({ A: values({ p: 5000 }, {}) });
+    const call = (id: string) => dir.calls.find((c) => c.leagueId === id)!;
+    expect(call("A").dynastyValue("q")).toBe(222);
+    expect(call("C").dynastyValue("p")).toBe(111);
+    expect(call("C").redraftValues).toEqual({});
+    expect(call("A").dynastyValue("nobody")).toBe(0);
   });
 });

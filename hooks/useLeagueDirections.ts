@@ -16,9 +16,10 @@
 //   useMyLeagueDirections each league's read from the newer of the user's
 //                         own saved run (league_simulations) and the shared
 //                         week (neither = lineup strength alone), the user's
-//                         own lane call laid over their team. Market values are the selected league's
-//                         scoring-adjusted ones for every league, as these
-//                         two screens always read them.
+//                         own lane call laid over their team. Each league is
+//                         read on its own values (ValuesContext's
+//                         valuesByLeague; until 2026-12-07 the league on
+//                         screen's were laid over every league).
 // ============================================================
 import { useEffect, useMemo, useState } from "react";
 import { useModelOutlook } from "./useOutlook";
@@ -28,10 +29,13 @@ import { logger } from "../lib/logger";
 import { hubSeason } from "../lib/projections/hubRows";
 import { usePlayers } from "../lib/PlayersContext";
 import { useValues } from "../lib/ValuesContext";
-import { activeDirectionLane } from "../lib/helpers/dispositions";
-import { appLeagueDirections, newestSim, oddsFromSaved, type DirectionOutlook, type SimOdds } from "../lib/helpers/direction/appDirections";
-import { applyLaneOverride, applyLeaving, type TeamDirection } from "../lib/helpers/direction/teamDirection";
-import type { CachedSimRow, CommittedSimsByLeague, DirectionLaneChoices, LeagueOverviewEntry, SleeperPlayer } from "../lib/types";
+import type { DirectionOutlook, SimOdds } from "../lib/helpers/direction/appDirections";
+import { myDirectionsByLeague } from "../lib/helpers/direction/myDirections";
+import type { TeamDirection } from "../lib/helpers/direction/teamDirection";
+import type { CachedSimRow, CommittedSimsByLeague, LeagueOverviewEntry } from "../lib/types";
+
+// The pure read behind the hook, kept where a script or the server can import it.
+export { myDirectionsByLeague };
 
 const log = logger("hooks/useLeagueDirections");
 
@@ -122,47 +126,6 @@ export interface MyLeagueDirections {
   ready: boolean;
 }
 
-/** The user's team in every league (pure: the hook below and useAppState's To-Do rules read it). Each league's read
- *  from the newer of the user's own saved run and the shared week (neither = lineup strength alone), the user's own
- *  lane call laid over their team. */
-export function myDirectionsByLeague(input: {
-  leagueOverviewData: Record<string, LeagueOverviewEntry>;
-  myRosterIdByLeague: Record<string, number>;
-  committedSimsByLeague: CommittedSimsByLeague;
-  leagueSimCache: Record<string, Record<number, CachedSimRow>>;
-  shared: Record<string, SimOdds>;
-  outlook: DirectionOutlook | null;
-  week: number;
-  season: number;
-  players: Record<string, SleeperPlayer>;
-  pickFcValues: Record<string, number>;
-  leagueAdjustedFcValues: Record<string, number>;
-  leagueAdjustedRedraftValues: Record<string, number>;
-  directionLanes: DirectionLaneChoices;
-  /** The leagues the user marked Leaving: only the season in play counts there (applyLeaving). */
-  leavingLeagues?: ReadonlySet<string>;
-}): Record<string, TeamDirection> {
-  const { leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, shared, outlook, week, season, players,
-    pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes, leavingLeagues } = input;
-  const out: Record<string, TeamDirection> = {};
-  for (const [leagueId, entry] of Object.entries(leagueOverviewData)) {
-    const rosterId = myRosterIdByLeague[leagueId];
-    if (rosterId == null || !entry.rosters.length) continue;
-    const directions = appLeagueDirections({
-      league: entry.league, rosters: entry.rosters, picks: entry.picks, players, outlook, week, season,
-      sim: newestSim(entry.rosters.map((r) => Number(r.roster_id)), oddsFromSaved(leagueSimCache[leagueId], committedSimsByLeague[leagueId]), shared[leagueId]),
-      dynastyValue: (id) => leagueAdjustedFcValues[id] ?? players[id]?.value ?? 0,
-      redraftValues: leagueAdjustedRedraftValues, pickValues: pickFcValues,
-    });
-    const mine = directions?.teams.get(Number(rosterId));
-    if (!mine) continue;
-    const choice = activeDirectionLane(directionLanes[leagueId]);
-    const laned = choice ? applyLaneOverride(mine, choice.lane, choice.until) : mine;
-    out[leagueId] = leavingLeagues?.has(leagueId) ? applyLeaving(laned) : laned;
-  }
-  return out;
-}
-
 export function useMyLeagueDirections(input: {
   leagueOverviewData: Record<string, LeagueOverviewEntry>;
   /** League id → the user's roster id. */
@@ -172,7 +135,7 @@ export function useMyLeagueDirections(input: {
 }): MyLeagueDirections {
   const { leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache } = input;
   const players = usePlayers();
-  const { pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes, leavingLeagues, directionClock } = useValues();
+  const { pickFcValues, valuesByLeague, directionLanes, leavingLeagues, directionClock } = useValues();
   const { week, season } = directionClock;
   const { outlook, ready: outlookReady } = useDirectionOutlook(week);
   const leagueIds = useMemo(() => Object.keys(leagueOverviewData), [leagueOverviewData]);
@@ -182,9 +145,9 @@ export function useMyLeagueDirections(input: {
   const byLeague = useMemo(
     () => (ready && shared ? myDirectionsByLeague({
       leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, shared, outlook, week, season, players,
-      pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes, leavingLeagues,
+      pickFcValues, valuesByLeague, directionLanes, leavingLeagues,
     }) : {}),
-    [ready, shared, outlook, leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, week, season, players, pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes, leavingLeagues]
+    [ready, shared, outlook, leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, week, season, players, pickFcValues, valuesByLeague, directionLanes, leavingLeagues]
   );
 
   return { byLeague, ready };

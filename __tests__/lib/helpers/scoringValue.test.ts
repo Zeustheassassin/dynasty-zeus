@@ -6,7 +6,7 @@ import { describe, it, expect } from "vitest";
 import type { NextSeasonRow } from "@/lib/projections/outlook";
 import { computeScoringMultipliers, FC_BASELINE_SCORING } from "@/lib/helpers/scoring";
 import {
-  leagueValues, scoringPar, shiftValues, NEIGHBORS, SCORING_SHARE, SHIFT_CEILING, SHIFT_FLOOR, VALUE_BASELINE_SCORING,
+  everyLeagueValues, leagueValues, scoringPar, shiftValues, NEIGHBORS, SCORING_SHARE, SHIFT_CEILING, SHIFT_FLOOR, VALUE_BASELINE_SCORING,
 } from "@/lib/helpers/scoringValue";
 
 type Pos = "QB" | "RB" | "WR" | "TE";
@@ -209,5 +209,35 @@ describe("the team count", () => {
   });
   it("with neither, the flat multipliers stand in", () => {
     expect(priced(lg, 0).source).toBe("position");
+  });
+});
+
+// League values alignment V2 (2026-12-07): what reads many leagues side by side prices each league itself.
+describe("everyLeagueValues", () => {
+  const rows = pool();
+  const { values, players } = market(rows);
+  const tePremium = league({ bonus_rec_te: 1 }), carries = league({ rush_att: 0.25 });
+  const leagues = {
+    A: { league: { ...tePremium, total_rosters: 12 }, rosters: new Array(12).fill({}) },
+    B: { league: carries, rosters: new Array(10).fill({}) },
+    C: { league: null, rosters: [] },
+  };
+  const out = everyLeagueValues({ dynasty: values, redraft: values, players, leagues, next: rows });
+
+  it("prices every league as leagueValues does for that league alone", () => {
+    expect(Object.keys(out).sort()).toEqual(["A", "B", "C"]);
+    expect(out.A).toEqual(leagueValues({ dynasty: values, redraft: values, players, league: leagues.A.league, rosterCount: 12, next: rows }));
+    // B carries no team count of its own: the rosters read for it are its teams.
+    expect(out.B).toEqual(leagueValues({ dynasty: values, redraft: values, players, league: carries, rosterCount: 10, next: rows }));
+    expect(out.B).not.toEqual(leagueValues({ dynasty: values, redraft: values, players, league: carries, rosterCount: 12, next: rows }));
+  });
+  it("gives each league its own numbers, not one league's for all", () => {
+    expect(out.A.dynasty.TEmany).toBeGreaterThan(values.TEmany);
+    expect(out.B.dynasty.TEmany).toBeLessThanOrEqual(values.TEmany);
+    expect(out.B.dynasty.RBwork).toBeGreaterThan(out.A.dynasty.RBwork);
+  });
+  it("a league that can't be read keeps the market's values", () => {
+    expect(out.C.source).toBe("raw");
+    expect(out.C.dynasty).toBe(values);
   });
 });

@@ -6,6 +6,7 @@ import { getMyPlayoffOddsByLeague } from "../../lib/helpers/gameday";
 import { moneyActions } from "../../lib/helpers/money/moneyTodo";
 import { waiverFocusOf, type WaiverFocus } from "../../lib/helpers/waiverWatch";
 import type { TeamDirection } from "../../lib/helpers/direction/teamDirection";
+import type { LeagueValues } from "../../lib/helpers/scoringValue";
 import { withoutKindsOff } from "../../lib/settings/appSettings";
 import { getPaymentYears } from "../../lib/constants";
 import { useAppSettings } from "../../hooks/useAppSettings";
@@ -34,7 +35,7 @@ export function useTodoState({
   supabaseUser, userId, leagues, players, nflState, currentNflWeek, modelSeason,
   leagueOverviewData, leagueOverviewLoaded, leagueLineupStatus, lineupAvailability, scheduleByTeam,
   committedSimsByLeague, leagueSimCache, directionOutlook, sharedOdds, directionSeason, directionLanes, leavingLeagues,
-  pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues,
+  pickFcValues, valuesByLeague,
   leagueMgmtData, paidBook, paymentsStatus,
 }: {
   supabaseUser: ReturnType<typeof useAuthState>["supabaseUser"];
@@ -58,8 +59,8 @@ export function useTodoState({
   directionLanes: ReturnType<typeof usePlayerAnnotations>["directionLanes"];
   leavingLeagues: ReadonlySet<string>;
   pickFcValues: Record<string, number>;
-  leagueAdjustedFcValues: Record<string, number>;
-  leagueAdjustedRedraftValues: Record<string, number>;
+  /** Every league's own values (useAppState's valuesByLeague): each league's Direction is read on its own. */
+  valuesByLeague: Readonly<Record<string, LeagueValues>>;
   leagueMgmtData: Mgmt["leagueMgmtData"];
   paidBook: Mgmt["paidBook"];
   paymentsStatus: Mgmt["paymentsStatus"];
@@ -96,10 +97,10 @@ export function useTodoState({
     return myDirectionsByLeague({
       leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, shared: sharedOdds,
       outlook: directionOutlook.outlook, week: currentNflWeek, season: directionSeason, players,
-      pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes, leavingLeagues,
+      pickFcValues, valuesByLeague, directionLanes, leavingLeagues,
     });
   }, [userId, directionOutlook, sharedOdds, leagueOverviewData, committedSimsByLeague, leagueSimCache, currentNflWeek, directionSeason, players,
-    pickFcValues, leagueAdjustedFcValues, leagueAdjustedRedraftValues, directionLanes, leavingLeagues]);
+    pickFcValues, valuesByLeague, directionLanes, leavingLeagues]);
   const todoTankingLeagues = useMemo(
     () => new Set(Object.entries(todoDirections).filter(([, d]) => d.tank).map(([leagueId]) => leagueId)),
     [todoDirections]

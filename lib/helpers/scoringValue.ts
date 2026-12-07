@@ -188,7 +188,8 @@ export interface LeagueValues {
  * The one way a league is priced (2026-12-07, league values alignment V1). Everything that shows or reads one
  * league's values calls this with the league as Sleeper gives it: the league on screen (useAppState), the Finder's
  * all-leagues board (generator/allLeagues.ts), User Scout (useSpyState), the Danger list (rosterCrunch.ts, through
- * the values its callers hand it) and the server's sims (lib/server/simRun.ts). The rules that used to differ by
+ * the values its callers hand it), the server's sims (lib/server/simRun.ts) and, through everyLeagueValues below,
+ * whatever reads every league at once (ValuesContext's valuesByLeague). The rules that used to differ by
  * caller live here: a league with no scoring reads the market's values untouched, and the team count is the
  * league's own setting, then the rosters read. The flat multipliers (./scoring.ts) are this function's fallback and
  * nobody else's: __tests__/lib/helpers/leagueValuesOneSource.test.ts fails when another file reaches for them.
@@ -217,4 +218,29 @@ export function leagueValues(input: {
     redraft: shiftValues(input.redraft, par, "redraft", input.players),
     source: "player",
   };
+}
+
+/**
+ * Every league's own values at once: league id → its leagueValues, each from the league as Sleeper gives it and the
+ * rosters read for it. For what shows or reads many leagues side by side, each on its own scoring (the All leagues
+ * table, every league's Direction on Home and To-Do, the owner book): until 2026-12-07 those laid the league on
+ * screen's values over every league. The market maps are one QB format's (the caller's), as on the Finder's
+ * all-leagues board.
+ */
+export function everyLeagueValues(input: {
+  dynasty: Readonly<Record<string, number>>;
+  redraft: Readonly<Record<string, number>>;
+  players: Readonly<Record<string, { position?: string | null } | undefined>>;
+  /** League id → the league and its rosters (the League Overview's entries). */
+  leagues: Readonly<Record<string, { league: (LeagueFormat & { total_rosters?: number | null }) | null | undefined; rosters?: readonly unknown[] | null }>>;
+  next: readonly NextSeasonRow[] | null | undefined;
+}): Record<string, LeagueValues> {
+  const out: Record<string, LeagueValues> = {};
+  for (const [leagueId, entry] of Object.entries(input.leagues)) {
+    out[leagueId] = leagueValues({
+      dynasty: input.dynasty, redraft: input.redraft, players: input.players,
+      league: entry.league, rosterCount: entry.rosters?.length ?? 0, next: input.next,
+    });
+  }
+  return out;
 }

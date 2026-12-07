@@ -16,6 +16,7 @@ import type {
 } from "../../lib/types";
 import type { LeagueDirections } from "../../lib/helpers/direction/leagueDirection";
 import type { DirectionLane } from "../../lib/helpers/direction/teamDirection";
+import type { LeagueValues } from "../../lib/helpers/scoringValue";
 
 interface AppProvidersProps {
   supabaseUser: SupabaseUser | null;
@@ -31,6 +32,8 @@ interface AppProvidersProps {
   /** Raw FantasyCalc redraft values (no league scoring): the all-leagues trade board. Optional, as rawFcValues. */
   rawRedraftValues?: Record<string, number>;
   leagueAdjustedRedraftValues: Record<string, number>;
+  /** Every league's own values (ValuesContext's valuesByLeague). Optional: read-only spy mode shows one league. */
+  valuesByLeague?: Readonly<Record<string, LeagueValues>>;
   pickFcValues: Record<string, number>;
   /** FantasyCalc's pick values and the user's own (Draft Hub → Pick Values). Optional for the
    *  same reason as rawFcValues — read-only spy mode never mounts the Draft Hub. */
@@ -74,6 +77,7 @@ const NO_LANES: DirectionLaneChoices = {};
 const NO_LEAVING: ReadonlySet<string> = new Set<string>();
 const noop = () => {};
 const NO_VALUES: Record<string, number> = {};
+const NO_LEAGUE_VALUES: Readonly<Record<string, LeagueValues>> = {};
 
 export function AppProviders({
   supabaseUser,
@@ -85,6 +89,7 @@ export function AppProviders({
   rawFcValues = {},
   rawRedraftValues = NO_VALUES,
   leagueAdjustedRedraftValues,
+  valuesByLeague = NO_LEAGUE_VALUES,
   pickFcValues,
   marketPickFcValues = pickFcValues,
   pickValueOverrides = NO_OVERRIDES,
@@ -113,6 +118,7 @@ export function AppProviders({
       rawFcValues={rawFcValues}
       rawRedraftValues={rawRedraftValues}
       leagueAdjustedRedraftValues={leagueAdjustedRedraftValues}
+      valuesByLeague={valuesByLeague}
       pickFcValues={pickFcValues}
       marketPickFcValues={marketPickFcValues}
       pickValueOverrides={pickValueOverrides}

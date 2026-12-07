@@ -69,6 +69,8 @@ interface OverviewTabProps {
 // isn't leaving the dots any staler than they'd already be getting refreshed to.
 const REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
 
+const NO_VALUES: Readonly<Record<string, number>> = {};
+
 // The W/T/F/S flags' floor: the same 0.5-point noise floor below which the lineup dot stays green.
 const EARLY_LOCK_STAKE_MIN = LINEUP_DELTA_FLOOR;
 const EARLY_LOCK_TAGS: Record<EarlyLockDay, { letter: string; name: string }> = {
@@ -108,11 +110,9 @@ function OverviewTab({
 }: OverviewTabProps) {
   const players = usePlayers();
   const { selectedLeague } = useLeague();
-  const {
-    leagueAdjustedFcValues: calcFcValues,
-    leagueAdjustedRedraftValues: redraftValues,
-    pickFcValues,
-  } = useValues();
+  // Each league's row is read on that league's own values (valuesByLeague); until 2026-12-07 the league on screen's
+  // were laid over every league.
+  const { valuesByLeague, pickFcValues } = useValues();
   const [refreshingRosters, setRefreshingRosters] = React.useState(false);
   const [rosterRefreshProgress, setRosterRefreshProgress] = React.useState<{ done: number; total: number } | null>(null);
   const now = useMinuteClock();
@@ -211,14 +211,15 @@ function OverviewTab({
       losses: myRoster?.settings?.losses ?? 0,
       ties: myRoster?.settings?.ties ?? 0,
     };
+    const dynasty = valuesByLeague[league.league_id]?.dynasty ?? NO_VALUES;
     const profile = getRosterDirectionProfile({
       rosterId: myRosterId,
       rosters: lr,
       ownedPicks,
       players,
       pickValues: pickFcValues,
-      redraftValues,
-      dynastyValueForPlayer: (id: string) => calcFcValues[id] ?? players[id]?.value ?? 0,
+      redraftValues: valuesByLeague[league.league_id]?.redraft ?? NO_VALUES,
+      dynastyValueForPlayer: (id: string) => dynasty[id] ?? players[id]?.value ?? 0,
     });
     if (!profile) return null;
     const committedRow = committedSimsByLeague[league.league_id]?.[Number(myRosterId)];
@@ -283,7 +284,7 @@ function OverviewTab({
     if (a.dynRank !== b.dynRank) return a.dynRank - b.dynRank;
     return a.league.name.localeCompare(b.league.name);
   });
-  }, [leagues, leagueOverviewData, user, calcFcValues, redraftValues, pickFcValues, players, committedSimsByLeague, leagueSimCache, leagueMgmtData, directions]);
+  }, [leagues, leagueOverviewData, user, valuesByLeague, pickFcValues, players, committedSimsByLeague, leagueSimCache, leagueMgmtData, directions]);
 
   const newestRunAt = leagueRows.reduce<number | null>((max, row) => (row.simAt != null && (max == null || row.simAt > max) ? row.simAt : max), null);
 

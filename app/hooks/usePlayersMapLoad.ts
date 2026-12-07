@@ -104,6 +104,17 @@ export function usePlayersMapLoad({ setPlayers, setNflState, setPickFcValues, se
       // Fast path: already loaded this session — skip localStorage and network entirely
       if (_playersInMemory) {
         setPlayers(_playersInMemory);
+        // Pick values and the trend rows are React state too and reset on remount. Until 2026-12-07 this path left
+        // them empty, so after a remount every pick was worth 0 (a rebuilding team's market rank fell from 4th to
+        // 9th of 12): on every reload in dev, where strict mode runs this effect twice and the first run's answer
+        // is dropped. The shared store answers from memory, so this is no extra request.
+        fetchFantasyCalcValues(2)
+          .then(({ pickValues, trendData }) => {
+            if (signal.aborted) return;
+            setPickFcValues(pickValues);
+            setFcTrendData(trendData);
+          })
+          .catch((err) => log.warn("FantasyCalc pick values failed on remount", { err: String(err) }));
         // nflState is React state and resets on remount — reload it from the cached route
         fetch('/api/nfl-state', { signal })
           .then(r => r.json()).then((s) => { if (!signal.aborted) setNflState(s); }).catch(() => {});

@@ -137,6 +137,18 @@ export function useScreenLoads({
     // leagueOverviewLoaded guards against duplicate calls; leagues.length triggers when leagues first load
   }, [mainTab, leagueHubTab, onLeaguePage, leagueOverviewLoaded, leagues.length, loadLeagueOverview, loadNflState, loadRedraftValues]);
 
+  // Every league's own values (useAppState's valuesByLeague: each league's Direction on Home, To-Do and the All
+  // leagues table) are priced from the market's dynasty and redraft values. None of those screens loaded the dynasty
+  // map, so Direction there read the value on the player map, no league's scoring in it, unless another screen had
+  // loaded it first (league values alignment V2, 2026-12-07). Loaded once the overview is in, wherever that is, so
+  // the To-Do list reads the same on every screen; at the selected league's QB format (superflex with none
+  // selected), as the other loads here.
+  useEffect(() => {
+    if (!leagueOverviewLoaded) return;
+    loadCalcValues(getLeagueNumQbs(selectedLeague));
+    loadRedraftValues(selectedLeague ? getLeagueNumQbs(selectedLeague) : undefined);
+  }, [leagueOverviewLoaded, selectedLeague, loadCalcValues, loadRedraftValues]);
+
   // The Trade Hub's value engine reads the market's redraft prices (the selected league's, and every league's on the
   // Finder's All leagues view): load them when the hub opens, as the Dashboard does.
   useEffect(() => {

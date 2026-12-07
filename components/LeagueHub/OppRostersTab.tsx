@@ -1,8 +1,9 @@
 "use client";
-import { memo, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
-import { CURRENT_YEAR, rankAgainstLeague } from "../../lib/helpers";
+import { useValues } from "../../lib/ValuesContext";
+import { CURRENT_YEAR, getLeaguePositionalBaseline, getRosterPositionalStrength } from "../../lib/helpers";
 import { pickDispositionKey } from "../../lib/helpers/dispositions";
 import { activeStance, THEIR_STANCES, type PlayerStances, type Stance } from "../../lib/helpers/generator/stances";
 import { StancePicker } from "../shared/StancePicker";
@@ -51,6 +52,14 @@ function OppRostersTab({
 }: OppRostersTabProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
+  // This league's values, the number the user's own roster shows for the same player (RostersTab's adjVal); until
+  // 2026-12-07 this roster read the market's value off the player map, so a tight end in a TE-premium league read
+  // one number here and another on the user's side, and the room ranks were worked out on the market's values.
+  const { leagueAdjustedFcValues } = useValues();
+  const adjVal = useCallback(
+    (p: { player_id: string; value?: number | null }) => leagueAdjustedFcValues[p.player_id] ?? p.value ?? 0,
+    [leagueAdjustedFcValues]
+  );
 
   const oppRoster = useMemo(
     () => rosters.find((r) => r.owner_id === oppRosterOwnerId),
@@ -70,30 +79,24 @@ function OppRostersTab({
     (Object.keys(g) as Position[]).forEach((pos) => {
       g[pos].sort((a, b) => {
         const rd = ROSTER_ROLE_ORDER[a.role] - ROSTER_ROLE_ORDER[b.role];
-        return rd !== 0 ? rd : (b.value || 0) - (a.value || 0);
+        return rd !== 0 ? rd : adjVal(b) - adjVal(a);
       });
     });
     return g;
-  }, [oppRoster, players]);
+  }, [oppRoster, players, adjVal]);
 
+  // Each room's rank from the same baseline the user's roster reads (the Direction profile's positionRanks:
+  // getLeaguePositionalBaseline on the league's values), so the two rosters' ranks are ranks in one list.
   const positionRankByPos = useMemo(() => {
     const map: Partial<Record<Position, number>> = {};
     if (!oppRoster || !rosters.length || !players) return map;
-    POSITIONS.forEach((pos) => {
-      const totals = rosters.map((r) =>
-        (r.players || []).reduce((s: number, id: string) => {
-          const p = players[id];
-          return p && p.position === pos ? s + (p.value || 0) : s;
-        }, 0)
-      );
-      const oppTotal = (oppRoster.players || []).reduce((s: number, id: string) => {
-        const p = players[id];
-        return p && p.position === pos ? s + (p.value || 0) : s;
-      }, 0);
-      map[pos] = rankAgainstLeague(totals, oppTotal);
+    const baseline = getLeaguePositionalBaseline({
+      rosters, players, positions: [...POSITIONS],
+      dynastyValueForPlayer: (id: string) => leagueAdjustedFcValues[id] ?? players[id]?.value ?? 0,
     });
+    for (const r of getRosterPositionalStrength(Number(oppRoster.roster_id), baseline)) map[r.pos as Position] = r.rank;
     return map;
-  }, [oppRoster, rosters, players]);
+  }, [oppRoster, rosters, players, leagueAdjustedFcValues]);
 
   // The picks card's lines, a band per season: this season's picks by their slot, later ones by their round.
   const oppPicksByYear = useMemo(() => {
@@ -155,7 +158,7 @@ function OppRostersTab({
         <div className={ROSTER_GRID}>
           {POSITIONS.map((pos) => {
             const list = oppGrouped[pos];
-            const totalValue = list.reduce((s, p) => s + (p.value || 0), 0);
+            const totalValue = list.reduce((s, p) => s + adjVal(p), 0);
             const ages = list.map((p) => Number(p.age)).filter((a) => Number.isFinite(a) && a > 0);
             const avgAge = ages.length ? ages.reduce((s, a) => s + a, 0) / ages.length : null;
             return (
@@ -175,7 +178,7 @@ function OppRostersTab({
                       <RosterRow
                         key={p.player_id}
                         name={<PlayerName id={p.player_id} name={p.full_name} />}
-                        value={p.value || 0}
+                        value={adjVal(p)}
                         chips={<ContractChips sleeperId={p.player_id} compact />}
                         controls={(onSetPlayerStance || onSetOwnerHold) && (
                           <>

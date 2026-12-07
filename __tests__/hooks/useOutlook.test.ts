@@ -54,3 +54,20 @@ describe("loadOutlook", () => {
     expect((await loadOutlook(2026, "ros")).run?.week).toBe(13);
   });
 });
+
+// League values alignment V2 (2026-12-07): every screen that prices leagues from the next-season lines gets the same
+// array for the same read, so what is worked out once per set of lines is worked out once, not once a screen.
+describe("sharedNextRows", () => {
+  it("hands every caller the same lines for the same read, and new ones for a new read", async () => {
+    const { sharedNextRows } = await import("@/hooks/useOutlook");
+    db.signedIn = true;
+    const read = await loadOutlook(2026, "next");
+    const first = sharedNextRows(read.rows);
+    expect(first).toHaveLength(1);
+    expect(sharedNextRows((await loadOutlook(2026, "next")).rows)).toBe(first);
+    clearOutlookCache();
+    const again = await loadOutlook(2026, "next");
+    expect(again.rows).not.toBe(read.rows);
+    expect(sharedNextRows(again.rows)).not.toBe(first);
+  });
+});

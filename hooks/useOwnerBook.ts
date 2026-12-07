@@ -27,18 +27,16 @@ import { getLocalStorageItem, setLocalStorageItem } from "../lib/hooks/useLocalS
 import { addDays } from "../lib/helpers/dispositions";
 import { getLeagueChainIndex, useLeagueChainIndex } from "./useLeagueChain";
 import { chainLeagueIds, rehomeLeagueRows } from "../lib/leagueChain";
-import { buildOwnerBook, seasonStart, type LeagueActivity, type OwnerAdd, type OwnerAskKind, type OwnerAskNote, type OwnerBook, type OwnerLeagueInput, type OwnerLineupWeek, type OwnerTrade, type OwnerTradePick, type OwnerPlayerInfo } from "../lib/helpers/owners/ownerBook";
+import { buildOwnerBook, type LeagueActivity, type OwnerAdd, type OwnerAskKind, type OwnerAskNote, type OwnerBook, type OwnerLineupWeek, type OwnerTrade, type OwnerPlayerInfo } from "../lib/helpers/owners/ownerBook";
 import { ownerAddsFromRows, ownerTradesFromRows, type OwnerMoveRow } from "../lib/helpers/owners/ownerMoves";
 import { OWNER_MODEL } from "../lib/helpers/owners/ownerModel";
-import { GRADE_MODEL, type GradePart } from "../lib/helpers/owners/grades";
+import type { GradePart } from "../lib/helpers/owners/grades";
 import { isNeedKey, needDays, NEED_DAYS, type NeedKey } from "../lib/helpers/owners/ownerWants";
 import type { LineupWeekMark } from "../lib/helpers/owners/lineupMarks";
-import { getStoredPickValue } from "../lib/helpers/picks";
-import { pickMarketAt } from "../lib/helpers/valueEngine/appEngine";
+import { overviewLeagues, ownerTradesSince, pickValueToday } from "../lib/helpers/owners/ownerBookInput";
 import type { LeagueOverviewEntry, TradeAttempt } from "../lib/types";
 
 const log = logger("hooks/useOwnerBook");
-const DAY = 86_400_000;
 
 // ── The cached league trades ─────────────────────────────────
 
@@ -46,6 +44,8 @@ const DAY = 86_400_000;
 // (lib/helpers/owners/ownerMoves.ts).
 type TradeRow = OwnerMoveRow;
 export { ownerTradesFromRows, ownerAddsFromRows };
+// What the book is built from, kept where a script or the server can import it.
+export { overviewLeagues, ownerTradesSince, pickValueToday };
 
 export interface OwnerMoves { trades: OwnerTrade[]; adds: OwnerAdd[] }
 
@@ -53,11 +53,6 @@ export const OWNER_TRADES_CACHE_MS = 10 * 60 * 1000;
 const tradesCache = new Map<string, { at: number; promise: Promise<OwnerMoves> }>();
 /** Forget the cached reads (tests). */
 export const clearOwnerTradesCache = () => { tradesCache.clear(); lineupCache.clear(); };
-
-/** Moves from far enough back for the grade's overall window (and so this season's habits and the 180-day appetite read). */
-export function ownerTradesSince(now: number): number {
-  return Math.min(seasonStart(now), now - (OWNER_MODEL.lookbackDays + 10) * DAY, now - GRADE_MODEL.overallDays * DAY);
-}
 
 export function loadOwnerMoves(uid: string, now = Date.now()): Promise<OwnerMoves> {
   // Trades made under a league's earlier season count for the league as it is now (a team keeps its roster id
@@ -170,21 +165,6 @@ export function useLineupWeeks(uid: string | null | undefined): OwnerLineupWeek[
     return () => { cancelled = true; };
   }, [uid, chain.key, chain.settled]);
   return uid && state.uid === uid ? state.weeks : NO_WEEKS;
-}
-
-/** A traded pick's market value today. A pick already used (its season is no longer priced) reads as the same
- *  round of the nearest class that is, at its slot's place in the round (lib/helpers/owners/tradeResults.ts). */
-export function pickValueToday(pickValues: Record<string, number>, pick: OwnerTradePick, teams: number): number {
-  const slot = typeof pick.slot === "string" && pick.slot.includes(".") ? pick.slot : undefined;
-  const direct = getStoredPickValue(pickValues, { season: pick.season, round: pick.round, slot });
-  if (direct > 0) return direct;
-  const place = slot ? Number(slot.split(".")[1]) : NaN;
-  for (let ahead = 1; ahead <= 3; ahead++) {
-    const season = String(Number(pick.season) + ahead);
-    const v = pickMarketAt(pickValues, { season, round: pick.round }, Number.isFinite(place) && place > 0 ? place : null, teams);
-    if (v > 0) return v;
-  }
-  return 0;
 }
 
 // ── Hand-noted asks ──────────────────────────────────────────
@@ -367,26 +347,6 @@ export function useOwnerAsks(uid: string | null | undefined) {
 
 // ── The book ─────────────────────────────────────────────────
 
-/** The League Overview's leagues as the book's input. */
-export function overviewLeagues(data: Record<string, LeagueOverviewEntry>): OwnerLeagueInput[] {
-  return Object.values(data).map(({ league, rosters, userMap, drafts }) => {
-    let startupEnd = 0;
-    for (const d of drafts ?? []) {
-      const rounds = Number(d.settings?.rounds ?? d.rounds ?? 0);
-      if (rounds > 6) startupEnd = Math.max(startupEnd, Number(d.last_picked ?? d.start_time ?? 0));
-    }
-    return {
-      leagueId: String(league.league_id),
-      name: league.name,
-      rosters: rosters.map((r) => ({
-        rosterId: Number(r.roster_id), ownerId: r.owner_id ?? null, coOwners: r.co_owners ?? null, players: (r.players ?? []).map(String),
-      })),
-      names: userMap ?? {},
-      startupEnd,
-    };
-  });
-}
-
 const NO_PLAYERS: Record<string, OwnerPlayerInfo> = {};
 const NO_VALUES: Record<string, number> = {};
 
@@ -428,6 +388,8 @@ export interface UseOwnerBookInput {
   leagueOverviewData: Record<string, LeagueOverviewEntry>;
   players: Record<string, OwnerPlayerInfo>;
   values: Record<string, number>;
+  /** Each league's own dynasty values (ownerBook.ts leagueValues): what belongs to one league is read on them. */
+  leagueValues?: Readonly<Record<string, Readonly<Record<string, number>>>>;
   myOwnerId: string | null | undefined;
   attempts?: readonly TradeAttempt[];
   notes?: readonly OwnerAskNote[];
@@ -442,7 +404,7 @@ export function useOwnerBook(input: UseOwnerBookInput): { book: OwnerBook | null
   // The book's clock is when the trades were read (re-read every OWNER_TRADES_CACHE_MS on a new mount).
   const { trades, adds, ready, error, at } = useOwnerTrades(input.uid);
   const lineupWeeks = useLineupWeeks(input.uid);
-  const { leagueOverviewData, players, values, myOwnerId, attempts, notes, odds, detailLeagueIds, pickValues } = input;
+  const { leagueOverviewData, players, values, leagueValues, myOwnerId, attempts, notes, odds, detailLeagueIds, pickValues } = input;
   const detailKey = (detailLeagueIds ?? []).join(",");
   const book = useMemo(() => {
     if (!ready) return null;
@@ -450,10 +412,10 @@ export function useOwnerBook(input: UseOwnerBookInput): { book: OwnerBook | null
     if (!leagues.length) return null;
     const teamsOf = new Map(leagues.map((l) => [l.leagueId, l.rosters.length]));
     return buildOwnerBook({
-      leagues, trades, adds, lineupWeeks, now: at, players, values, odds, attempts, notes, myOwnerId: myOwnerId ?? null,
+      leagues, trades, adds, lineupWeeks, now: at, players, values, leagueValues, odds, attempts, notes, myOwnerId: myOwnerId ?? null,
       detailLeagues: new Set(detailKey ? detailKey.split(",") : []),
       pickValue: pickValues && Object.keys(pickValues).length ? (pick, leagueId) => pickValueToday(pickValues, pick, teamsOf.get(leagueId) ?? 12) : undefined,
     });
-  }, [ready, trades, adds, lineupWeeks, at, leagueOverviewData, players, values, odds, attempts, notes, myOwnerId, detailKey, pickValues]);
+  }, [ready, trades, adds, lineupWeeks, at, leagueOverviewData, players, values, leagueValues, odds, attempts, notes, myOwnerId, detailKey, pickValues]);
   return { book, ready, error };
 }

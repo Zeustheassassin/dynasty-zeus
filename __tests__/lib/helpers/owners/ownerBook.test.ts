@@ -217,3 +217,70 @@ describe("the record with the user (Finder rework stage 23)", () => {
     expect(w.last).not.toBeNull();
   });
 });
+
+// League values alignment V2 (2026-12-07): what the book reads inside one league is read on that league's own values
+// (the numbers its rosters show), each trade in the league it was made in; what it reads across leagues stays on the
+// market's.
+describe("a league's own values", () => {
+  const leagues = [
+    league("L1", [[1, "me", ["my1", "my2"]], [2, "o2", ["qb1", "rb1", "wr1", "wr2", "te1", "rb2"]], [3, "o3", []]]),
+    league("L2", [[1, "o2", ["rb1", "qb1", "my1"]], [2, "o9", ["wr1"]]]),
+  ];
+  const market = { qb1: 9000, rb1: 7000, wr1: 5000, wr2: 2500, te1: 3000, rb2: 800, my1: 4000, my2: 3000 };
+  // L1 is a TE-premium league: the tight end is worth more than the receiver the market has above him.
+  const inL1 = { ...market, te1: 6000, wr1: 4600 };
+  const input: OwnerBookInput = { leagues, trades: [], now: NOW, players, values: market, myOwnerId: "me", detailLeagues: new Set(["L1"]) };
+
+  it("orders and prices a team's players on the league's values", () => {
+    const onMarket = buildOwnerBook(input).team("L1", 2)!;
+    expect(onMarket.players.get("te1")!.value).toBe(3000);
+    const book = buildOwnerBook({ ...input, leagueValues: { L1: inL1 } });
+    const t = book.team("L1", 2)!;
+    expect(t.players.get("te1")!.value).toBe(6000);
+    expect(t.players.get("wr1")!.value).toBe(4600);
+    // The move chance was worked out from that value and his place on the roster by it (3rd, not 5th).
+    const te = t.players.get("te1")!;
+    const others = [...t.players.values()].filter((m) => m.value > te.value).length;
+    expect(others).toBe(2);
+    expect(te.chance).not.toBe(onMarket.players.get("te1")!.chance);
+  });
+
+  it("a league with no values of its own reads the market's", () => {
+    const book = buildOwnerBook({ ...input, detailLeagues: new Set(["L1", "L2"]), leagueValues: { L1: inL1 } });
+    expect(book.team("L2", 2)!.players.get("wr1")!.value).toBe(5000);
+    expect(book.team("L1", 2)!.players.get("wr1")!.value).toBe(4600);
+  });
+
+  it("grades a trade at the values of the league it was made in", () => {
+    // Roster 2 got the tight end and gave the receiver, 60 days ago, in each league.
+    const swap = (leagueId: string): OwnerTrade => trade(leagueId, 60, leagueId === "L1" ? [2, 3] : [1, 2], {
+      adds: leagueId === "L1" ? { te1: 2, wr1: 3 } : { te1: 1, wr1: 2 },
+    });
+    const book = buildOwnerBook({
+      ...input, trades: [swap("L1"), swap("L2")], pickValue: () => 0, leagueValues: { L1: inL1 },
+    });
+    // In L1 (te1 6,000 for wr1 4,600) the tight end's side is ahead; in L2, on the market's (3,000 for 5,000), behind.
+    expect(book.team("L1", 2)!.results.trades[0].edge).toBeGreaterThan(0);
+    expect(book.team("L1", 3)!.results.trades[0].edge).toBeLessThan(0);
+    expect(book.team("L2", 1)!.results.trades[0].edge).toBeLessThan(0);
+    // The owner's record across the two leagues counts each at its own league's values.
+    const owner = book.owner("o2")!;
+    expect(owner.results.graded).toBe(2);
+    expect(owner.results.ahead).toBe(1);
+    expect(owner.results.behind).toBe(1);
+  });
+
+  it("keeps what is read across leagues on the market's values", () => {
+    // o2 holds qb1 and rb1 in both leagues: the order between two players held equally often is the market's.
+    const flipped = { ...market, qb1: 1000, rb1: 9500 };
+    const book = buildOwnerBook({ ...input, leagueValues: { L1: flipped, L2: flipped } });
+    expect(book.owner("o2")!.guys.map((g) => g.id)).toEqual(["qb1", "rb1"]);
+  });
+
+  it("reads the user's players an owner holds elsewhere on this league's values", () => {
+    // A player this league doesn't price isn't listed; the market alone would list him.
+    expect(buildOwnerBook(input).team("L1", 2)!.minesHeHolds).toEqual([{ id: "my1", held: 1, of: 1 }]);
+    const unpriced = { ...inL1, my1: 0 };
+    expect(buildOwnerBook({ ...input, leagueValues: { L1: unpriced } }).team("L1", 2)!.minesHeHolds).toEqual([]);
+  });
+});

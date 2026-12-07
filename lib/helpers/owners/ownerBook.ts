@@ -87,8 +87,17 @@ export interface OwnerBookInput {
   trades: readonly OwnerTrade[];
   now: number;
   players: Record<string, OwnerPlayerInfo>;
-  /** Market dynasty values (FantasyCalc's, what the fit was built on). */
+  /** Market dynasty values (FantasyCalc's, what the fit was built on): what is read across leagues (the players an
+   *  owner holds in several), and a league's values when `leagueValues` has none for it. */
   values: Record<string, number>;
+  /**
+   * A league's own dynasty values, league id → player → value (lib/helpers/scoringValue.ts leagueValues), where the
+   * caller has them. What belongs to one league is read on that league's: a team's players (their order, each one's
+   * move chance, hard to pry), the user's players an owner holds elsewhere, and how a trade made there turned out.
+   * The League page shows these beside the league's rosters, which are on the same values (league values alignment
+   * V2, 2026-12-07; the book read the market's for everything until then).
+   */
+  leagueValues?: Readonly<Record<string, Readonly<Record<string, number>>>>;
   /** A team's playoff odds, percent, as Direction has them (null = no reading). */
   odds?: (leagueId: string, rosterId: number) => number | null;
   attempts?: readonly TradeAttempt[];
@@ -303,6 +312,8 @@ function addWithUser(into: WithUser, from: WithUser): void {
 
 export function buildOwnerBook(input: OwnerBookInput): OwnerBook {
   const { now, players, values } = input;
+  /** The values a league's own reads are made on: its own where the caller has them, else the market's. */
+  const valuesIn = (leagueId: string): Readonly<Record<string, number>> => input.leagueValues?.[leagueId] ?? values;
   const windowMs = OWNER_MODEL.windowDays * DAY, lookbackMs = OWNER_MODEL.lookbackDays * DAY;
   const tradesBy = new Map<string, OwnerTrade[]>();
   let dataFrom: number | null = null;
@@ -505,13 +516,14 @@ export function buildOwnerBook(input: OwnerBookInput): OwnerBook {
     return w;
   };
 
-  // ── Trade results: every two-team trade 30+ days old, at today's values ──
+  // ── Trade results: every two-team trade 30+ days old, at today's values in the league it was made in ──
   const resultsBy = new Map<string, ResultsRecord>();
   if (input.pickValue && Object.keys(values).length > 0) {
     const pickValue = input.pickValue;
     for (const [lgId, list] of tradesBy) {
+      const here = valuesIn(lgId);
       for (const t of list) {
-        const result = tradeResult(t, { now, playerValue: (id) => Number(values[id] ?? 0), pickValue });
+        const result = tradeResult(t, { now, playerValue: (id) => Number(here[id] ?? 0), pickValue });
         if (!result) continue;
         for (const rid of result.sides.keys()) {
           const key = teamKey(lgId, rid);
@@ -665,7 +677,8 @@ export function buildOwnerBook(input: OwnerBookInput): OwnerBook {
       const minesHeHolds: TeamOwnerRead["minesHeHolds"] = [];
       const others = (owner ? ownerTeams.get(owner) ?? [] : []).filter((t) => t.lg.leagueId !== lg.leagueId);
       if (detail) {
-        const valued = r.players.map((id) => ({ id, value: Number(values[id] ?? 0) })).filter((p) => p.value > 0).sort((a, b) => b.value - a.value);
+        const here = valuesIn(lg.leagueId);
+        const valued = r.players.map((id) => ({ id, value: Number(here[id] ?? 0) })).filter((p) => p.value > 0).sort((a, b) => b.value - a.value);
         const top = valued[0]?.value ?? 1;
         const odds = input.odds?.(lg.leagueId, rid);
         const pace = Number.isFinite(pace60) ? pace60 : 1;
@@ -694,9 +707,9 @@ export function buildOwnerBook(input: OwnerBookInput): OwnerBook {
         if (!mine && myRoster) {
           for (const id of myRoster.players) {
             const held = others.filter((t) => t.players.has(id)).length;
-            if (held > 0 && Number(values[id] ?? 0) > 0) minesHeHolds.push({ id, held, of: others.length });
+            if (held > 0 && Number(here[id] ?? 0) > 0) minesHeHolds.push({ id, held, of: others.length });
           }
-          minesHeHolds.sort((a, b) => b.held - a.held || Number(values[b.id] ?? 0) - Number(values[a.id] ?? 0));
+          minesHeHolds.sort((a, b) => b.held - a.held || Number(here[b.id] ?? 0) - Number(here[a.id] ?? 0));
         }
       }
       const hardToPry = [...movesMap.values()].filter((m) => m.hard).sort((a, b) => b.value - a.value);

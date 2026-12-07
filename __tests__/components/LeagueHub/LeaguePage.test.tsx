@@ -49,8 +49,14 @@ vi.mock("@/lib/LeagueContext", () => ({
   useLeague: () => ({ selectedLeague: LEAGUE, rosters: ROSTERS, users: { 1: "Me", me: "Me", 2: "Busy Bob", o2: "Busy Bob", 3: "Quiet Quentin", o3: "Quiet Quentin" } }),
 }));
 vi.mock("@/lib/RosterContext", () => ({ useMyRoster: () => ({ myRoster: ROSTERS[0] }) }));
+// The market has the quarterback above the back; this league's scoring has the back above him.
+const MARKET = { q1: 8000, r1: 6000, w1: 3000, m1: 4000 };
+const IN_LEAGUE = { q1: 7000, r1: 7600, w1: 3100, m1: 4100 };
 vi.mock("@/lib/ValuesContext", () => ({
-  useValues: () => ({ rawFcValues: { q1: 8000, r1: 6000, w1: 3000, m1: 4000 }, leagueAdjustedFcValues: {}, selectedLeagueDirections: null, selectedLeagueDirection: null }),
+  useValues: () => ({
+    rawFcValues: MARKET, leagueAdjustedFcValues: IN_LEAGUE, valuesByLeague: { L1: { dynasty: IN_LEAGUE, redraft: {}, source: "player" } },
+    selectedLeagueDirections: null, selectedLeagueDirection: null,
+  }),
 }));
 
 import LeaguePage, { type LeaguePageProps } from "@/components/LeagueHub/LeaguePage";
@@ -188,6 +194,15 @@ describe("LeaguePage", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "WR2" }).getAttribute("aria-pressed")).toBe("false"));
     expect(screen.queryByRole("button", { name: "Take Quinn Arm off the block" })).toBeNull();
     expect(db.writes.filter((w) => w.op === "delete").length).toBe(before + 2);
+  });
+
+  it("reads an owner's players on this league's values, the numbers his roster shows (league values alignment V2)", async () => {
+    render(<Page initial={["owners", "owner-2"]} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /Quinn Arm/ })).toBeTruthy());
+    // The pieces he could put on the block, most valuable in this league first: the back, then the quarterback
+    // (the market's order is the other way round).
+    const pieces = screen.getAllByRole("button", { name: /^(QB|RB|WR)?s*(Quinn Arm|Rex Runner|Wes Wideout)/ }).map((b) => b.textContent ?? "");
+    expect(pieces.map((t) => ["Rex Runner", "Quinn Arm", "Wes Wideout"].find((n) => t.includes(n)))).toEqual(["Rex Runner", "Quinn Arm", "Wes Wideout"]);
   });
 
   it("closing Owners folds the owner inside it", async () => {

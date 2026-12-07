@@ -43,7 +43,8 @@ export function appetiteMultiplier(i: AppetiteInput): number {
 }
 
 export interface MoveInput {
-  /** Market dynasty value. */
+  /** Dynasty value: the market's in the fit; in the app his value in the league being read where the caller has it
+   *  (ownerBook.ts leagueValues), which is the market's moved by the league's scoring. */
   value: number;
   /** 1 = the most valuable player on his roster. */
   rank: number;
