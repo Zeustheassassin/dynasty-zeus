@@ -5,27 +5,14 @@
 // re-implementing the SVG math. One spoke = one direction + one 0-100% value;
 // length encodes value relative to maxPct, color encodes percentile tier.
 
-export type RadarTier = "top" | "mid" | "bot" | "none";
+// The tier rule lives in lib/scouting/radarTier.ts (the shared player page reads it too).
+import { computeRadarTier, type RadarTier } from "../../../lib/scouting/radarTier";
+export { computeRadarTier };
+export type { RadarTier };
 
 export const RADAR_TIER_COLOR: Record<RadarTier, string> = {
   top: "#10b981", mid: "#f59e0b", bot: "#ef4444", none: "#64748b",
 };
-
-const MIN_DIST_SIZE = 5;
-
-// Percentile-buckets `value` against `dist` (values for the same metric across
-// every other charted prospect). Needs at least MIN_DIST_SIZE comparables or
-// the spoke renders as "none" (gray, no fill) rather than a misleading tier.
-export function computeRadarTier(value: number, dist: number[]): RadarTier {
-  if (dist.length < MIN_DIST_SIZE) return "none";
-  const sorted = [...dist].sort((a, b) => a - b);
-  const n = sorted.length;
-  const lo = sorted[Math.floor(n / 3)];
-  const hi = sorted[Math.floor((n * 2) / 3)];
-  if (value >= hi) return "top";
-  if (value >= lo) return "mid";
-  return "bot";
-}
 
 export interface RadarSpoke {
   key: string;

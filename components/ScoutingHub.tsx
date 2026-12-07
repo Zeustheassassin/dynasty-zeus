@@ -47,6 +47,8 @@ import { fetchGameContextData, isMissingContextTables } from "./scouting/context
 import { EMPTY_CONTEXT_DATA, type GameContextData } from "../lib/scouting/gameContext";
 import type { OverviewData } from "./scouting/overview/ProspectOverview";
 import { useDraftPicks } from "./scouting/shared/hooks/useDraftPicks";
+import { usePlayerShares } from "./scouting/shared/hooks/usePlayerShares";
+import { buildSharedPlayerReports } from "../lib/scouting/sharedPlayerBuild";
 import type { DraftResultUpdate } from "../lib/nflDraft";
 import type { LandingSaved } from "../lib/scouting/teamLanding";
 import type { RankUpdate } from "../lib/scouting/realignRanks";
@@ -438,6 +440,8 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
   // feeds, but the scores then differ from a full load's, so the Big Board
   // doesn't save the draft board's scores from them.
   const [inputsComplete, setInputsComplete] = useState(false);
+  // What a shared player page reads (prospects, games, route stats, route cells, tagged routes) loaded whole.
+  const [playerPageInputsOk, setPlayerPageInputsOk] = useState(false);
   const { begin: beginLoad, isCurrent: isLoadCurrent } = useLatestRequest();
   const mountedRef = useRef(false);
 
@@ -559,6 +563,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
       setContextData(contextRows);
       setInputsComplete(!(pErr || gErr || rsErr || cellErr || alignErr || gssErr || rbStatsErr || qbStatsErr || teStatsErr
         || pffErr || countErr || tagCellErr || contextErr));
+      setPlayerPageInputsOk(!(pErr || gErr || rsErr || cellErr || tagCellErr));
       setGameSnapStatsRows(gssData ?? []);
       setUnwatchedLoadFailed(Boolean(gErr || gssErr));
       const rbRows = (rbStatsData ?? []) as RbRunTypeRow[];
@@ -576,7 +581,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
       setTeBlockStatsByProspect(new Map(teRows.map((r) => [r.prospect_id, fillBlockStats(r.block_stats_raw)])));
     } catch (e) {
       log.error("loadAll", { msg: String(e) });
-      if (isLoadCurrent(seq)) setInputsComplete(false);
+      if (isLoadCurrent(seq)) { setInputsComplete(false); setPlayerPageInputsOk(false); }
     } finally {
       if (isLoadCurrent(seq)) setLoading(false);
     }
@@ -653,6 +658,16 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
       }, wrModel, gameAlignment, routeTagCells, pffTotals),
     [prospects, routeStatsRows, gameRouteCells, games, samplePlaysByProspect, wrModel, gameAlignment, routeTagCells, pffTotals],
   );
+
+  // Every WR's shared player page (/player/{token}, migration 135) as the app reads it now; null until what it
+  // reads has loaded whole, so a half-loaded hub never rewrites a page already shared. The hook saves a shared
+  // page again whenever it reads differently.
+  const playerReports = useMemo(
+    () => (loading || !playerPageInputsOk || !gameRouteCells ? null
+      : buildSharedPlayerReports({ prospects: prospectsWithStats, gameCells: gameRouteCells, tagCells: routeTagCells, games })),
+    [loading, playerPageInputsOk, prospectsWithStats, gameRouteCells, routeTagCells, games],
+  );
+  const playerSharing = usePlayerShares(playerReports);
 
   async function handleAddProspect(data: Omit<Prospect, "id" | "user_id" | "created_at" | "updated_at">) {
     const { data: { user } } = await supabase.auth.getUser();
@@ -1359,7 +1374,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
           <>
             {/* The position picker sits at the start of the list's toolbar (hubProps.positionPicker). */}
 
-            {positionTab === "WR" && <WRHub {...hubProps} wrModel={wrModel} />}
+            {positionTab === "WR" && <WRHub {...hubProps} wrModel={wrModel} playerSharing={playerSharing} />}
             {positionTab === "RB" && <RBHub {...hubProps} />}
             {positionTab === "QB" && <QBHub {...hubProps} />}
             {positionTab === "TE" && <TEHub {...hubProps} />}

@@ -8,7 +8,7 @@ import { CHARTED_PLAYS } from "../lib/scouting/chartedCounts";
 import { formatGrade, gradeColor, gradeTier, gradeTierRange, GRADE_TIERS } from "../lib/scouting/prospectGrade";
 import { parseHeightInches } from "../lib/scouting/prospectAge";
 import { ShareLinkButton } from "./shared/ShareLinkButton";
-import { PublicHeader, PublicNotice, PublicPage } from "./shared/PublicPage";
+import { PublicHeader, PublicNotice, PublicPage, updatedText } from "./shared/PublicPage";
 import { CARD, CARD_PART, HEAD_ROW, TOOLBAR } from "./scouting/shared/look";
 import { buttonClass } from "./ui/Button";
 
@@ -48,14 +48,6 @@ function sortRows(rows: readonly SharedBoardRow[], key: SortKey, dir: "asc" | "d
       return (dir === "asc" ? c : -c) || a.i - b.i;
     })
     .map(({ r }) => r);
-}
-
-// Same date on the server and in the browser (no hydration mismatch).
-const UPDATED_FMT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" });
-
-function updatedText(iso: string): string | null {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : UPDATED_FMT.format(d);
 }
 
 

@@ -5,6 +5,15 @@
 import type { ReactNode } from "react";
 import { CARD } from "../scouting/shared/look";
 
+// Same date on the server and in the browser (no hydration mismatch).
+const UPDATED_FMT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" });
+
+/** When a shared page's rows were last saved ("Dec 7, 2026"); null for a date that doesn't read. */
+export function updatedText(iso: string): string | null {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : UPDATED_FMT.format(d);
+}
+
 /** The page: the site's ground, the phone's safe areas, the site's name at the top, a footer line. */
 export function PublicPage({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
   return (
