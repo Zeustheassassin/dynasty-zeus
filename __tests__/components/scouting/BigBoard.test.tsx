@@ -778,6 +778,9 @@ describe("BigBoard Dynasty Score", () => {
 // The user, 2026-12-07: "a post draft rank ... looks at dynasty+ and comes up with that rank on its own", set beside
 // the rank he holds now and sortable both ways.
 describe("BigBoard post-draft rank", () => {
+  // Before the 2027 draft: its class reads PostRk (after it ends, PreRk; see the next describe).
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-08T12:00:00Z")); });
+  afterEach(() => { vi.useRealTimers(); });
   const AT = "2026-11-27T18:00:00Z";
   const POOL = Array.from({ length: 10 }, (_, i) => prospect(`pq${i}`, `Pool QB ${i}`, "QB", 10 + i));
   // Every QB on the consensus board at the same rank, so each has a (projected) Dynasty+.
@@ -825,6 +828,34 @@ describe("BigBoard post-draft rank", () => {
     const order = byPlus();
     order.forEach((n, i) => expect(cell(n, "PostRk")).toBe(`#${i + 1}`));
     expect(screen.getByRole("columnheader", { name: "PostRk" }).getAttribute("title")).toContain("among his class's QBs");
+  });
+});
+
+// The user, 2026-12-08: "the PostRk should be PostRk before the Draft starts and then PreRank after the draft ends".
+describe("BigBoard pre-draft rank after the draft", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-08T12:00:00Z")); });
+  afterEach(() => { vi.useRealTimers(); });
+  // A drafted class (2026) with the rank each held at round 1, beside an undrafted one (2027).
+  const drafted = (id: string, name: string, rank: number, ovr: number | null) =>
+    prospect(id, name, "WR", rank, { draft_class_year: 2026, draft_record: ovr == null ? null : { ovr, pos_rank: ovr } });
+  const BOARD = [...PROSPECTS, drafted("d1", "Drafted One", 1, 4), drafted("d2", "Drafted Two", 2, 1), drafted("d3", "Drafted Three", 3, null)];
+
+  it("reads PreRk for a drafted class, and Move as PreRk less the rank now", () => {
+    renderBoard(BOARD, undefined, { draftYearFilter: 2026 });
+    expect(headerLabels()).toContain("PreRk");
+    expect(headerLabels()).not.toContain("PostRk");
+    expect(cell("Drafted One", "PreRk")).toBe("#4");
+    expect(cell("Drafted One", "Move")).toBe("▲3");
+    expect(cell("Drafted Two", "Move")).toBe("▼1");
+    // No draft-eve record (a class drafted before it existed): blank.
+    expect(cell("Drafted Three", "PreRk")).toBe("—");
+    expect(cell("Drafted Three", "Move")).toBe("—");
+  });
+
+  it("names the column for both when the board mixes drafted and undrafted classes", () => {
+    renderBoard(BOARD);
+    expect(headerLabels()).toContain("Post/PreRk");
+    expect(screen.getByRole("columnheader", { name: "Post/PreRk" }).getAttribute("title")).toMatch(/PostRk .*PreRk/s);
   });
 });
 

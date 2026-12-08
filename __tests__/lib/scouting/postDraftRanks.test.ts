@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { postDraftRanks, rankMove } from "@/lib/scouting/postDraftRanks";
+import { compareKind, compareRank, postDraftRanks, rankMove } from "@/lib/scouting/postDraftRanks";
 
 type P = { id: string; name: string; position: string; draft_class_year: number; overall_rank: number | null; personal_rank: number | null };
 const p = (id: string, position: string, ovr: number | null, pos: number | null, year = 2027): P =>
@@ -53,5 +53,37 @@ describe("rankMove", () => {
     expect(rankMove(null, 4)).toBeNull();
     expect(rankMove(0, 4)).toBeNull();
     expect(rankMove(4, undefined)).toBeNull();
+  });
+});
+
+// The user, 2026-12-08: "the PostRk should be PostRk before the Draft starts and then PreRank after the draft ends".
+describe("compareRank", () => {
+  const before = new Date("2027-04-24T22:59:00Z"); // the 2027 draft's last day, a minute before it ends (6 pm Central)
+  const after = new Date("2027-04-24T23:00:00Z");
+  const him = { draft_class_year: 2027, overall_rank: 8, personal_rank: 3, draft_record: { ovr: 12, pos_rank: 5 } };
+  const post = { overall: 5, position: 2 };
+
+  it("switches from PostRk to PreRk when his class's draft is over", () => {
+    expect(compareKind(2027, before)).toBe("post");
+    expect(compareKind(2027, after)).toBe("pre");
+    expect(compareKind(2026, before)).toBe("pre");
+  });
+
+  it("before: the post-draft rank, and the rank now less it", () => {
+    expect(compareRank(him, post, "overall", before)).toEqual({ kind: "post", rank: 5, move: 3 });
+    expect(compareRank(him, post, "position", before)).toEqual({ kind: "post", rank: 2, move: 1 });
+    expect(compareRank(him, undefined, "overall", before)).toEqual({ kind: "post", rank: null, move: null });
+  });
+
+  it("after: the rank he held at round 1, and it less the rank now (up is a climb)", () => {
+    expect(compareRank(him, post, "overall", after)).toEqual({ kind: "pre", rank: 12, move: 4 });
+    expect(compareRank(him, post, "position", after)).toEqual({ kind: "pre", rank: 5, move: 2 });
+    expect(compareRank({ ...him, overall_rank: 20 }, post, "overall", after).move).toBe(-8);
+  });
+
+  it("after: blank without a draft-eve record, or unranked then or now (0 is unranked)", () => {
+    expect(compareRank({ ...him, draft_record: null }, post, "overall", after)).toEqual({ kind: "pre", rank: null, move: null });
+    expect(compareRank({ ...him, draft_record: { ovr: 0 } }, post, "overall", after).rank).toBeNull();
+    expect(compareRank({ ...him, overall_rank: 0 }, post, "overall", after)).toEqual({ kind: "pre", rank: 12, move: null });
   });
 });

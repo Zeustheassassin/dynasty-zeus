@@ -33,7 +33,7 @@ import {
 } from "../../lib/scouting/prospectGrade";
 import { changedPreGrades, mirroredPreGrade } from "../../lib/scouting/preGradeMirror";
 import { realignRanks, type RankUpdate } from "../../lib/scouting/realignRanks";
-import { postDraftRanks, rankMove, type PostDraftRank } from "../../lib/scouting/postDraftRanks";
+import { compareKind, compareRank, postDraftRanks, type CompareKind, type PostDraftRank } from "../../lib/scouting/postDraftRanks";
 import { isUnrankInput, unrankUpdates } from "../../lib/scouting/rankReorder";
 import { fmtVal, type ColDef } from "./stats/StatsTableShell";
 import { pffCols, PFF_ALL_TAB_KEY, PFF_BOARD_KEYS, QB_STYLE_BOARD_COLS } from "./stats/pffCols";
@@ -145,7 +145,7 @@ const STICKY_NAME_TD = "sm:sticky z-10 bg-card group-hover:bg-raised";
 type BandId = "rank" | "postrank" | "grade" | "draft" | "scores" | "charted" | "identity" | "role" | "ae" | "pff" | "style";
 const BAND_NAMES: { id: BandId; label: string }[] = [
   { id: "rank", label: "Other rank" },
-  { id: "postrank", label: "Post-draft rank" },
+  { id: "postrank", label: "Post / pre-draft rank" },
   { id: "grade", label: "Grades" },
   { id: "draft", label: "NFL draft round" },
   { id: "scores", label: "Scores" },
@@ -182,6 +182,8 @@ interface SortContext {
   preGrades: Map<string, number>;
   /** Each prospect's place in his class by Dynasty+ (postDraftRanks.ts); none without a Dynasty+ score. */
   postRanks: Map<string, PostDraftRank>;
+  /** The board's clock, for whether a class's draft is over (PostRk before it, PreRk after; compareRank). */
+  now: Date;
 }
 
 type SortKey =
@@ -283,6 +285,24 @@ interface Props {
   onPositionChange?: (pos: "QB" | "RB" | "WR" | "TE" | null) => void;
 }
 
+/** The rank band's heading for the classes in view: PostRk while their drafts are ahead, PreRk once they are over,
+ *  both when the board mixes the two (Class: All). */
+function compareHeading(kinds: ReadonlySet<CompareKind>) {
+  const post = kinds.has("post") || kinds.size === 0;
+  const pre = kinds.has("pre");
+  const postWords = (scope: string) => `PostRk (a class whose NFL draft is still ahead): his place ${scope} by Dynasty+, worked out here and not saved. Before the draft Dynasty+ prices his projected pick. No Dynasty+ score, no rank`;
+  const preWords = "PreRk (a class whose NFL draft is over): the rank he held when round 1 started (the draft-eve record, frozen then). A class drafted before that record existed (2026) has none";
+  return {
+    label: post && pre ? "Post/PreRk" : pre ? "PreRk" : "PostRk",
+    band: post && pre ? "Post / pre-draft rank" : pre ? "Pre-draft rank" : "Post-draft rank",
+    rankTitle: (scope: string) => [post ? postWords(scope) : null, pre ? preWords : null].filter(Boolean).join(". "),
+    moveTitle: (primary: string) => [
+      post ? `Before the draft: ${primary} less PostRk, how many places Dynasty+ moves him from the rank he holds now` : null,
+      pre ? `After the draft: PreRk less ${primary}, how far you moved him once the picks were in` : null,
+    ].filter(Boolean).join(". ") + ". ▲ climbs, ▼ falls; opens biggest climb first",
+  };
+}
+
 function getSortValue(
   p: ProspectWithStats,
   key: SortKey,
@@ -299,11 +319,11 @@ function getSortValue(
   if (key === "grade_delta") return gradeDelta(pre, p.post_draft_grade) ?? -BIG;
   if (key === "personal_rank") return p.personal_rank ?? BIG;
   if (key === "overall_rank") return p.overall_rank ?? BIG;
-  // Post-draft rank and the move to it; no Dynasty+ (or no rank now) sinks both ways.
-  if (key === "post_overall_rank") return ctx.postRanks.get(p.id)?.overall ?? null;
-  if (key === "post_personal_rank") return ctx.postRanks.get(p.id)?.position ?? null;
-  if (key === "move_overall") return rankMove(p.overall_rank, ctx.postRanks.get(p.id)?.overall);
-  if (key === "move_personal") return rankMove(p.personal_rank, ctx.postRanks.get(p.id)?.position);
+  // PostRk before his class's draft is over, PreRk after, and the move; none (or no rank now) sinks both ways.
+  if (key === "post_overall_rank") return compareRank(p, ctx.postRanks.get(p.id), "overall", ctx.now).rank;
+  if (key === "post_personal_rank") return compareRank(p, ctx.postRanks.get(p.id), "position", ctx.now).rank;
+  if (key === "move_overall") return compareRank(p, ctx.postRanks.get(p.id), "overall", ctx.now).move;
+  if (key === "move_personal") return compareRank(p, ctx.postRanks.get(p.id), "position", ctx.now).move;
   if (key === "name") return p.name;
   // Share of a full sample; a position without one (none charted) sinks both ways.
   if (key === "sample") return ctx.samples.get(p.id)?.share ?? null;
@@ -704,9 +724,12 @@ export default function BigBoard({
     [prospects, dynasty],
   );
 
+  // One clock for the visit: whether a class's draft is over decides PostRk or PreRk (compareRank).
+  const [boardNow] = useState(() => new Date());
+
   const sortCtx = useMemo<SortContext>(
-    () => ({ aeScores: scoreViews, dynasty, ages, roles: roleFits, pff: pffVals, samples, counts, preGrades: mirroredPre, postRanks }),
-    [scoreViews, dynasty, ages, roleFits, pffVals, samples, counts, mirroredPre, postRanks],
+    () => ({ aeScores: scoreViews, dynasty, ages, roles: roleFits, pff: pffVals, samples, counts, preGrades: mirroredPre, postRanks, now: boardNow }),
+    [scoreViews, dynasty, ages, roleFits, pffVals, samples, counts, mirroredPre, postRanks, boardNow],
   );
 
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -1344,17 +1367,20 @@ export default function BigBoard({
     );
   }
 
-  // Post-draft rank: his place in his class by Dynasty+ (overall on All, at his position on a position tab).
+  // PostRk (his place in his class by Dynasty+) until his class's draft is over, then PreRk (the rank he held going
+  // into it); overall on All, at his position on a position tab (compareRank).
+  const compareOf = (p: ProspectWithStats) =>
+    compareRank(p, postRanks.get(p.id), boardTab === "all" ? "overall" : "position", boardNow);
   function postRankCell(p: ProspectWithStats) {
-    const r = postRanks.get(p.id);
-    const v = r ? (boardTab === "all" ? r.overall : r.position) : null;
-    return <td className={`${tdBase} tabular-nums ${v ? "font-semibold text-ink" : "text-ink-3"}`}>{v ? `#${v}` : "—"}</td>;
+    const { kind, rank } = compareOf(p);
+    const title = kind === "post" ? "Post-draft rank: his place by Dynasty+" : "Pre-draft rank: the rank he held when round 1 started";
+    return <td title={title} className={`${tdBase} tabular-nums ${rank ? "font-semibold text-ink" : "text-ink-3"}`}>{rank ? `#${rank}` : "—"}</td>;
   }
 
-  // Move: the rank he holds now less his post-draft rank; up (green) is a climb on Dynasty+.
+  // Move: before the draft, the rank he holds now less PostRk (a climb on Dynasty+); after it, PreRk less the rank
+  // he holds now (how far the user moved him once the picks were in). Up (green) is a climb either way.
   function rankMoveCell(p: ProspectWithStats) {
-    const r = postRanks.get(p.id);
-    const d = boardTab === "all" ? rankMove(p.overall_rank, r?.overall) : rankMove(p.personal_rank, r?.position);
+    const d = compareOf(p).move;
     if (d == null) return <td className={`${tdBase} text-slate-600`}>—</td>;
     const color = d > 0 ? "text-emerald-400" : d < 0 ? "text-red-400" : "text-slate-400";
     return (
@@ -1553,6 +1579,9 @@ export default function BigBoard({
     const postKey: SortKey = isAll ? "post_overall_rank" : "post_personal_rank";
     const moveKey: SortKey = isAll ? "move_overall" : "move_personal";
     const scopeWords = isAll ? "in his class" : `among his class's ${boardTab}s`;
+    const compareHead = compareHeading(
+      new Set((draftYearFilter ? [draftYearFilter] : years).map((y) => compareKind(y, boardNow))),
+    );
     const aeCols = isAll
       ? AE_COLUMNS.filter((c) => !c.breakdown)
       : AE_COLUMNS.filter((c) => c.pos === boardTab);
@@ -1570,9 +1599,9 @@ export default function BigBoard({
         head: th(secondaryLabel, secondaryKey),
         cell: (p) => { const sv = secondaryValue(p); return <td className={`${tdBase} text-ink-3`}>{sv ? `#${sv}` : "—"}</td>; },
       }] },
-      { id: "postrank", band: "Post-draft rank", cols: [
-        { core: true, head: th("PostRk", postKey, `Post-draft rank: his place ${scopeWords} by Dynasty+, worked out here and not saved. Before the draft Dynasty+ prices his projected pick. No Dynasty+ score, no rank`), cell: postRankCell },
-        { core: true, head: th("Move", moveKey, `${primaryLabel} less PostRk: how many places Dynasty+ moves him from the rank he holds now. ▲ climbs, ▼ falls; opens biggest climb first`), cell: rankMoveCell },
+      { id: "postrank", band: compareHead.band, cols: [
+        { core: true, head: th(compareHead.label, postKey, compareHead.rankTitle(scopeWords)), cell: postRankCell },
+        { core: true, head: th("Move", moveKey, compareHead.moveTitle(primaryLabel)), cell: rankMoveCell },
       ] },
       { id: "grade", band: "Grade", cols: [
         { core: true, head: th("Pre", "pre_draft_grade", preGradeTooltip), cell: (p) => gradeCell(p, "pre_draft_grade") },
