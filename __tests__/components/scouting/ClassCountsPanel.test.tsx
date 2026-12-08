@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach } from "vitest";
-import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import ClassCountsPanel from "../../../components/scouting/ClassCountsPanel";
 import type { HubHeaderYear } from "../../../lib/scouting/hubHeaderCounts";
