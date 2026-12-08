@@ -14,16 +14,22 @@ import type {
   QBDepthZone,
   QBIntType,
   QBTouch,
+  QBTargetPos,
+  QBCompletion,
 } from "../../../lib/types";
 import type { ChoiceTone } from "../shared/boardParts";
 
 // The QB board's fresh play (the user, 2026-11-26, stage 4 of the scouting
 // plan): it opens on, and every reset returns to, Shotgun / Pass / 1st Option /
 // Clean Pocket / On Platform / Touch Correct, the most common dropback. The
-// charter changes whatever's off. A Run → Pass / RPO switch fills the timing,
-// pressure and platform back in, and a throw after a sack / scramble / throw-
-// away gets On Platform back (QBChartingBoard handlePlayTypeChange /
-// handleTimingChange). An edit opens on the saved play, not these.
+// throw too since 2026-12-08 (the user: "default to WR U10 Short Center On
+// Target Caught Zone ... and ill change from there"): Target WR, Depth U10
+// Center, On Target, Caught, Zone. Route Type stays blank. The charter changes
+// whatever's off. A Run → Pass / RPO switch fills the timing, pressure,
+// platform and throw back in, and a throw after a sack / scramble / throw-
+// away gets On Platform and the throw back (QBChartingBoard
+// handlePlayTypeChange / handleTimingChange). An edit opens on the saved play,
+// not these.
 export const QB_PLAY_DEFAULTS: {
   snapPosition: QBSnapPosition;
   playType: QBPlayType;
@@ -31,6 +37,11 @@ export const QB_PLAY_DEFAULTS: {
   pressure: QBPressure;
   platform: QBPlatform;
   touch: QBTouch;
+  targetPos: QBTargetPos;
+  depthZone: QBDepthZone;
+  accuracy: QBAccuracy;
+  completion: QBCompletion;
+  coverage: "man" | "zone";
 } = {
   snapPosition: "shotgun",
   playType: "pass",
@@ -38,6 +49,11 @@ export const QB_PLAY_DEFAULTS: {
   pressure: "clean",
   platform: "on_platform",
   touch: "correct",
+  targetPos: "wr",
+  depthZone: "short_center",
+  accuracy: "on_target",
+  completion: "caught",
+  coverage: "zone",
 };
 
 // Interception types: the board's INT Type buttons, the play list's short code

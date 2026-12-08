@@ -103,22 +103,23 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
   // the board mounts; small (~MB-scale at full league) and not in a hot path.
   const [leaguePlays, setLeaguePlays]       = useState<QBPlay[]>([]);
   // A fresh play opens on QB_PLAY_DEFAULTS (Shotgun / Pass / 1st Option / Clean
-  // Pocket / On Platform / Touch Correct); the charter changes whatever's off.
+  // Pocket / On Platform / Touch Correct, and a WR / U10 Center / On Target /
+  // Caught / Zone throw); the charter changes whatever's off.
   const [snapPos, setSnapPos]               = useState<QBSnapPosition>(QB_PLAY_DEFAULTS.snapPosition);
   const [playType, setPlayType]             = useState<QBPlayType>(QB_PLAY_DEFAULTS.playType);
   const [timing, setTiming]                 = useState<QBTiming | null>(QB_PLAY_DEFAULTS.timing);
-  const [accuracy, setAccuracy]             = useState<QBAccuracy | null>(null);
-  const [completion, setCompletion]         = useState<QBCompletion | null>(null);
+  const [accuracy, setAccuracy]             = useState<QBAccuracy | null>(QB_PLAY_DEFAULTS.accuracy);
+  const [completion, setCompletion]         = useState<QBCompletion | null>(QB_PLAY_DEFAULTS.completion);
   const [intType, setIntType]               = useState<QBIntType | null>(null);
   // Tipped-ball INTs only: was it the receiver's fault? A record only (no
   // grade reads it); defaults to No, so the charter only clicks when it was.
   const [intReceiverFault, setIntReceiverFault] = useState(false);
-  const [targetPos, setTargetPos]           = useState<QBTargetPos | null>(null);
-  const [depthZone, setDepthZone]           = useState<QBDepthZone | null>(null);
+  const [targetPos, setTargetPos]           = useState<QBTargetPos | null>(QB_PLAY_DEFAULTS.targetPos);
+  const [depthZone, setDepthZone]           = useState<QBDepthZone | null>(QB_PLAY_DEFAULTS.depthZone);
   const [routeType, setRouteType]           = useState<RouteType | null>(null);
   // The receiver's sub-route under the route (data collection only, lib/scouting/routeVariants.ts).
   const variant = useRouteVariant(null);
-  const [coverage, setCoverage]             = useState<"man" | "zone" | null>(null);
+  const [coverage, setCoverage]             = useState<"man" | "zone" | null>(QB_PLAY_DEFAULTS.coverage);
   const [platform, setPlatform]             = useState<QBPlatform | null>(QB_PLAY_DEFAULTS.platform);
   const [platformSide, setPlatformSide]     = useState<QBPlatformSide | null>(null);
   const [pressure, setPressure]             = useState<QBPressure | null>(QB_PLAY_DEFAULTS.pressure);
@@ -281,21 +282,27 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
     setSnapPos(QB_PLAY_DEFAULTS.snapPosition);
     setPlayType(QB_PLAY_DEFAULTS.playType);
     setTiming(QB_PLAY_DEFAULTS.timing);
-    setAccuracy(null);
-    setCompletion(null);
+    fillThrowDefaults();
     setIntType(null);
     setIntReceiverFault(false);
-    setTargetPos(null);
-    setDepthZone(null);
     setRouteType(null);
     variant.reset(null);
-    setCoverage(null);
     setPlatform(QB_PLAY_DEFAULTS.platform);
     setPlatformSide(null);
     setPressure(QB_PLAY_DEFAULTS.pressure);
     setPressureHandling(null);
     setTouch(QB_PLAY_DEFAULTS.touch);
     setPlayNotes("");
+  }
+
+  // The fresh play's throw (QB_PLAY_DEFAULTS): WR / U10 Center / On Target /
+  // Caught / Zone. Route Type has no default.
+  function fillThrowDefaults() {
+    setTargetPos(QB_PLAY_DEFAULTS.targetPos);
+    setDepthZone(QB_PLAY_DEFAULTS.depthZone);
+    setAccuracy(QB_PLAY_DEFAULTS.accuracy);
+    setCompletion(QB_PLAY_DEFAULTS.completion);
+    setCoverage(QB_PLAY_DEFAULTS.coverage);
   }
 
   function startEditPlay(pl: QBPlay) {
@@ -334,14 +341,17 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
     setPlayType(pt);
     if (crossesRun) {
       setTiming(dropback ? QB_PLAY_DEFAULTS.timing : null);
-      setAccuracy(null);
-      setCompletion(null);
+      if (dropback) fillThrowDefaults();
+      else {
+        setAccuracy(null);
+        setCompletion(null);
+        setTargetPos(null);
+        setDepthZone(null);
+        setCoverage(null);
+      }
       setIntType(null);
-      setTargetPos(null);
-      setDepthZone(null);
       setRouteType(null);
       variant.reset(null);
-      setCoverage(null);
       setPlatform(dropback ? QB_PLAY_DEFAULTS.platform : null);
       setPlatformSide(null);
       setPressure(dropback ? QB_PLAY_DEFAULTS.pressure : null);
@@ -350,15 +360,16 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
   }
 
   function handleTimingChange(t: QBTiming) {
-    // Coming out of a sack / scramble / throw-away (which cleared the platform)
-    // into a throw: the platform starts On Platform again. Between two throw
-    // timings the platform pick stays as it is.
+    // Coming out of a sack / scramble / throw-away (which cleared the platform
+    // and the throw) into a throw: the platform starts On Platform and the
+    // throw on its defaults again. Between two throw timings the picks stay.
     const fromNoThrow = timing === null || noThrowTimings.includes(timing);
     setTiming(t);
     if (!noThrowTimings.includes(t) && fromNoThrow && platform === null) {
       setPlatform(QB_PLAY_DEFAULTS.platform);
       setPlatformSide(null);
     }
+    if (!noThrowTimings.includes(t) && fromNoThrow) fillThrowDefaults();
     if (noThrowTimings.includes(t)) {
       setAccuracy(null);
       setCompletion(null);

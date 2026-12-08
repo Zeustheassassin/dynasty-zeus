@@ -108,7 +108,9 @@ const FINISH: Record<Pos, string[]> = {
   WR: ["Caught ✓#0"],
   TE: ["Curl#0", "Yes#0", "✓ Caught#0", "Movement#0", "✓ Success#0"],
   RB: ["✓ SUCCESS#0", "Caught ✓#0"],
-  QB: ["WR#0", "curl#0", "Left#0", "On Target#0", "man#0", "Step Up#0", "Strong Side#0"],
+  // The QB throw opens on WR / U10 Center / On Target / Caught / Zone (2026-12-08), so clicking those would undo
+  // them: the route, then whatever a path turned off.
+  QB: ["curl#0", "High#0", "man#0", "Left#0", "Step Up#0", "Strong Side#0"],
 };
 
 /** Answers each "pick one to log" row with its first choice. */
