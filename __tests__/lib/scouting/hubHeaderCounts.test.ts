@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { hubHeaderBreakdown, type HubHeaderProspect } from "../../../lib/scouting/hubHeaderCounts";
+import { hubHeaderBreakdown, hubHeaderFocus, type HubHeaderProspect } from "../../../lib/scouting/hubHeaderCounts";
 import type { ChartingDecision } from "../../../lib/types";
 
 // 2026-11-24, the user: the Scouting Hub header as
@@ -49,5 +49,41 @@ describe("hubHeaderBreakdown", () => {
     expect(out.map((y) => y.year)).toEqual([2026, 2028]);
     expect(out[0].positions.map((r) => r.pos)).toEqual(["QB", "RB", "WR", "TE"]);
     expect(out[0].positions[3]).toEqual({ pos: "TE", prospects: 0, full: 0, partial: 0, logged: 0, games: 0, snaps: 0 });
+  });
+});
+
+// 2026-12-08, the user: "make this so it shows whats selected", and for "Only 2027 WRs or only the 2027 class"
+// the type enlarges to fill the space.
+describe("hubHeaderFocus", () => {
+  const breakdown = hubHeaderBreakdown(
+    [prospect("a", "WR", "fully_charted", 2027), prospect("b", "QB", "pending", 2027), prospect("c", "WR", "pending", 2028)],
+    new Map(), new Map(), P,
+  );
+
+  it("nothing picked is the whole grid", () => {
+    expect(hubHeaderFocus(breakdown, null, null)).toEqual({ kind: "all" });
+  });
+
+  it("a class is its four positions, one line each", () => {
+    const f = hubHeaderFocus(breakdown, 2027, null);
+    expect(f).toMatchObject({ kind: "rows", title: "2027 class", by: "position" });
+    if (f.kind !== "rows") throw new Error("rows");
+    expect(f.rows.map((r) => [r.label, r.counts.prospects])).toEqual([["QB", 1], ["RB", 0], ["WR", 1], ["TE", 0]]);
+  });
+
+  it("a position is its classes, one line each", () => {
+    const f = hubHeaderFocus(breakdown, null, "WR");
+    expect(f).toMatchObject({ kind: "rows", title: "WR · every class", by: "class" });
+    if (f.kind !== "rows") throw new Error("rows");
+    expect(f.rows.map((r) => [r.label, r.counts.prospects, r.counts.full])).toEqual([["2027", 1, 1], ["2028", 1, 0]]);
+  });
+
+  it("both is the one cell", () => {
+    expect(hubHeaderFocus(breakdown, 2027, "WR")).toMatchObject({ kind: "one", title: "2027 class · WR", counts: { pos: "WR", prospects: 1, full: 1 } });
+  });
+
+  it("a class with no prospects reads as no class picked", () => {
+    expect(hubHeaderFocus(breakdown, 2031, null)).toEqual({ kind: "all" });
+    expect(hubHeaderFocus(breakdown, 2031, "WR")).toMatchObject({ kind: "rows", by: "class" });
   });
 });

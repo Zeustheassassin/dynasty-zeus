@@ -278,6 +278,9 @@ interface Props {
   /** Save one class's consensus big board ranks ({ prospect id: rank }; migration 109);
    *  resolves to an error message, or null. Without it the Consensus board button doesn't show. */
   onSaveConsensus?: (year: number, ranks: ReadonlyMap<string, number>) => Promise<string | null>;
+  /** The position the board shows (null: every position, or the Post-draft view), for the hub's
+   *  "Charting by class" panel to follow. Told on every change and again on mount. */
+  onPositionChange?: (pos: "QB" | "RB" | "WR" | "TE" | null) => void;
 }
 
 function getSortValue(
@@ -410,6 +413,7 @@ export default function BigBoard({
   onSaveBoardShare,
   onSetShareRedacted,
   onSaveConsensus,
+  onPositionChange,
 }: Props) {
   const confirm = useConfirm();
   // Trigger lazy load of all three position plays the first time the
@@ -468,6 +472,10 @@ export default function BigBoard({
   }, [scoresReady, prospects, liveScores, onLockAEScore]);
 
   const [boardTab, setBoardTab] = useState<BoardTab>("all");
+  // Tell the hub which position is in view (its "Charting by class" panel follows it).
+  useEffect(() => {
+    onPositionChange?.(boardTab === "all" || boardTab === "post" ? null : boardTab);
+  }, [boardTab, onPositionChange]);
   // All board sorts by overall_rank; position boards sort by personal_rank
   const [sortKey, setSortKey] = useState<SortKey>("overall_rank");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");

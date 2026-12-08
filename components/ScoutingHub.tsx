@@ -10,7 +10,7 @@ import { useRememberedState } from "../lib/hooks/useRememberedState";
 import { ScoutingNavContext, prospectPlace, type ScoutingNav } from "./scouting/shared/ScoutingNav";
 import { useVisitTab } from "../lib/hooks/useVisitTab";
 import { SCOUTING_TABS, type ScoutingTab } from "../lib/siteNav";
-import { Fragment, useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import dynamic from "next/dynamic";
 import { supabase } from "../lib/supabaseclient";
 import { logger } from "../lib/logger";
@@ -59,7 +59,8 @@ import {
 } from "../lib/scouting/unwatchedGames";
 import { addGame, deleteGameIfUnwatched } from "../lib/scouting/unwatchedWrites";
 import { readyToChart } from "../lib/scouting/readyToChart";
-import { hubHeaderBreakdown, type HubHeaderCounts } from "../lib/scouting/hubHeaderCounts";
+import { hubHeaderBreakdown } from "../lib/scouting/hubHeaderCounts";
+import ClassCountsPanel from "./scouting/ClassCountsPanel";
 import { parseSharedBoardRows, type BoardShare, type SharedBoardRow } from "../lib/scouting/sharedBoard";
 import { calendarItems, markKey, sleeperLinkItems, slowTapeOpen, type DueMark } from "../lib/scouting/dueNow";
 import { applyConsensusSave } from "../lib/scouting/consensusBoard";
@@ -294,28 +295,8 @@ type RecruitView = typeof RECRUIT_VIEWS[number];
 
 const POSITIONS: PositionTab[] = ["QB", "RB", "WR", "TE"];
 
-// The header's colour key, in the order each cell lists its numbers
-// (Prospects · Full · Partial · Logged · Games · Snaps).
-// Six colours a reader can tell apart (R16: "Games" was violet, which the site's palette had turned the same
-// near-white as "Prospects"; Scouting keeps its own hues for exactly this).
-const HEADER_KEY = [
-  { label: "Prospects", cls: "text-ink", hint: "Prospects in the class" },
-  { label: "Full", cls: "text-good", hint: "Fully Charted (the Big Board's full sample)" },
-  { label: "Partial", cls: "text-gold", hint: "Partial Chart with at least one hand-charted snap" },
-  { label: "Logged", cls: "text-bad", hint: "Partial Chart with logged games but no charted snap yet" },
-  { label: "Games", cls: "text-hue-violet", hint: "Games with at least one charted play" },
-  { label: "Snaps", cls: "text-ink-3", hint: "Charted snaps" },
-] as const;
-
-/** Grid columns per position in the header: its label, the six numbers, and a dot between each pair. */
-const HEADER_GROUP_COLS = 1 + HEADER_KEY.length * 2 - 1;
-
-/** One header cell spelled out, for its tooltip and screen readers. */
-function headerCellTitle(year: number, r: HubHeaderCounts): string {
-  const games = r.games == null ? "charted games unknown" : `${r.games.toLocaleString()} charted games`;
-  return `${year} ${r.pos}: ${r.prospects} prospects · ${r.full} fully charted · ${r.partial} partial · `
-    + `${r.logged} logged only · ${games} · ${r.snaps.toLocaleString()} charted snaps`;
-}
+// The tabs that take the class picker; "Charting by class" follows the class picked on these alone.
+const CLASS_PICKER_TABS: ReadonlySet<HubTab> = new Set<HubTab>(["prospects", "big_board", "chart_next", "analysis", "unwatched"]);
 
 const POSITION_LABELS: Record<PositionTab, string> = {
   QB: "Quarterback",
@@ -396,6 +377,8 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     useState<Map<string, Record<TEBlockKey, TEBlockStat>>>(new Map());
   const [loading, setLoading] = useState(true);
   const [draftYearFilter, setDraftYearFilter] = useState<number | null>(null);
+  // The Big Board's position (null: All, or Post-draft), for "Charting by class" to follow.
+  const [boardPosition, setBoardPosition] = useState<PositionTab | null>(null);
   // The user's shared Big Board links by class year (migration 105); null
   // while loading. boardSharesMissing: the table isn't there yet.
   const [boardShares, setBoardShares] = useState<ReadonlyMap<number, BoardShare> | null>(null);
@@ -1248,6 +1231,11 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     return `${row.year} class · ${total.toLocaleString()} ${total === 1 ? "prospect" : "prospects"} · ${row.positions.map((r) => `${r.pos} ${r.prospects}`).join(" · ")}`;
   }, [headerBreakdown, draftYearFilter, dueNow]);
 
+  // What "Charting by class" shows: the class picked on a tab that has the class picker, and the position the
+  // Prospects list or the Big Board has picked (ClassCountsPanel.tsx).
+  const countsYear = CLASS_PICKER_TABS.has(tab) ? draftYearFilter : null;
+  const countsPos = tab === "prospects" ? positionTab : tab === "big_board" ? boardPosition : null;
+
   // What a prospect's page reads from the hub (ScoutingNav.tsx).
   const backLabel = returnTab ? hubTabs.find((t) => t.key === returnTab)?.label ?? "Back" : "Prospects";
   const scoutingNav = useMemo<ScoutingNav>(() => ({
@@ -1334,57 +1322,10 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
           </button>
         )}
       </div>
-              {/* One colour key, then a class × position grid of bare numbers.
-                  Wider than a phone: it scrolls sideways there (as the tab bar
-                  does) instead of widening the page. */}
-              {countsOpen && headerBreakdown.length > 0 && (<section id="scouting-class-counts" aria-label="Charting by class" className="mt-4 rounded-[14px] border border-line bg-card px-4 py-3">
-                <div className="mb-1.5 flex flex-wrap gap-x-1.5 text-[12px] font-medium">
-                  {HEADER_KEY.map((k, i) => (
-                    <span key={k.label} title={k.hint}>
-                      {i > 0 && <span className="mr-1.5 text-ink-3">·</span>}
-                      <span className={k.cls}>{k.label}</span>
-                    </span>
-                  ))}
-                </div>
-                {/* relative: the cells' screen-reader labels are positioned absolutely, and would otherwise escape this
-                    box's sideways scroll and widen a phone's page. */}
-                <div className="relative overflow-x-auto">
-                  {/* Every number in its own column, so each one lines up down
-                      the classes: the year, then per position (every class
-                      lists all four, zeros included) its label and the six
-                      numbers with a dot column between each pair. */}
-                  <div
-                    className="grid w-max items-baseline gap-y-0.5 text-[12px] tabular-nums"
-                    style={{ gridTemplateColumns: `repeat(${1 + POSITIONS.length * HEADER_GROUP_COLS}, auto)` }}
-                  >
-                    {headerBreakdown.map(({ year, positions }) => (
-                      <Fragment key={year}>
-                        <span className="text-left font-semibold text-ink">{year}</span>
-                        {positions.map((r) => {
-                          const title = headerCellTitle(year, r);
-                          const values = [r.prospects, r.full, r.partial, r.logged, r.games, r.snaps];
-                          return (
-                            <Fragment key={r.pos}>
-                              <span className="pl-6 pr-1.5 text-left font-medium text-ink-2" title={title}>
-                                <span className="sr-only">{title}</span>
-                                <span aria-hidden="true">{r.pos}:</span>
-                              </span>
-                              {values.map((v, i) => (
-                                <Fragment key={HEADER_KEY[i].label}>
-                                  {i > 0 && <span aria-hidden="true" title={title} className="px-1 text-ink-3">·</span>}
-                                  <span aria-hidden="true" title={title} className={`text-right ${HEADER_KEY[i].cls}`}>
-                                    {v == null ? "—" : v.toLocaleString()}
-                                  </span>
-                                </Fragment>
-                              ))}
-                            </Fragment>
-                          );
-                        })}
-                      </Fragment>
-                    ))}
-                  </div>
-                </div>
-              </section>)}
+              {/* The charting counts, following the class and position the tab in view has picked. */}
+              {countsOpen && headerBreakdown.length > 0 && (
+                <ClassCountsPanel id="scouting-class-counts" breakdown={headerBreakdown} year={countsYear} pos={countsPos} />
+              )}
 
       {/* Main tabs: the one tab style (site revamp R2); scrolls sideways on a phone. */}
       <Tabs
@@ -1456,6 +1397,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
             onSaveBoardShare={handleSaveBoardShare}
             onSetShareRedacted={handleSetShareRedacted}
             onSaveConsensus={handleSaveConsensus}
+            onPositionChange={setBoardPosition}
           />
         )}
 

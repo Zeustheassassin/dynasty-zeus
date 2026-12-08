@@ -71,3 +71,38 @@ export function hubHeaderBreakdown(
     }),
   }));
 }
+
+/** What the "Charting by class" panel shows for the class and position picked (the user, 12/08: "make this so it
+ *  shows whats selected"). Nothing picked: the whole grid. A class: its four positions, one line each. A
+ *  position: its classes, one line each. Both: that one cell. A class with no prospects reads as no class picked. */
+export type HubHeaderFocus =
+  | { kind: "all" }
+  | { kind: "rows"; title: string; by: "position" | "class"; rows: { label: string; counts: HubHeaderCounts }[] }
+  | { kind: "one"; title: string; counts: HubHeaderCounts };
+
+export function hubHeaderFocus(
+  breakdown: readonly HubHeaderYear[],
+  year: number | null,
+  pos: string | null,
+): HubHeaderFocus {
+  const row = year == null ? undefined : breakdown.find((r) => r.year === year);
+  if (row && pos) {
+    const counts = row.positions.find((r) => r.pos === pos);
+    if (counts) return { kind: "one", title: `${row.year} class · ${pos}`, counts };
+  }
+  if (row) {
+    return { kind: "rows", title: `${row.year} class`, by: "position", rows: row.positions.map((r) => ({ label: r.pos, counts: r })) };
+  }
+  if (pos && breakdown.some((r) => r.positions.some((c) => c.pos === pos))) {
+    return {
+      kind: "rows",
+      title: `${pos} · every class`,
+      by: "class",
+      rows: breakdown.flatMap((r) => {
+        const counts = r.positions.find((c) => c.pos === pos);
+        return counts ? [{ label: String(r.year), counts }] : [];
+      }),
+    };
+  }
+  return { kind: "all" };
+}
