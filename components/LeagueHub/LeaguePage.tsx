@@ -33,6 +33,8 @@ import { Label, Quiet, Section, SubRow } from "./page/Bars";
 import OutlookSection, { OddsRunLine, outlookRows, outlookSummary } from "./page/OutlookSection";
 import { simInSeason } from "../../lib/helpers/simSchedule";
 import OwnersSection, { ownersSummary, type OwnerLine, type WantsApi } from "./page/OwnersSection";
+import { MyTradeRecordFromBook } from "../tradeHub/MyTradeRecord";
+import { ownerBookLeagueValues } from "../../lib/helpers/owners/myTradeRecord";
 import type { OwnerOffersArgs } from "./page/OwnerOffers";
 import { useLeagueWants } from "../../hooks/useLeagueWants";
 import { blockUntil } from "../../lib/helpers/owners/ownerWants";
@@ -157,12 +159,7 @@ export default function LeaguePage(props: LeaguePageProps) {
   // alignment V2, 2026-12-07; the book read the market's for everything until then).
   const asksApi = useOwnerAsks(uid);
   const marketValues = Object.keys(rawFcValues).length ? rawFcValues : leagueAdjustedFcValues;
-  const bookLeagueValues = useMemo(() => {
-    const out: Record<string, Readonly<Record<string, number>>> = {};
-    for (const [id, v] of Object.entries(valuesByLeague)) if (Object.keys(v.dynasty).length > 0) out[id] = v.dynasty;
-    if (leagueId && Object.keys(leagueAdjustedFcValues).length > 0) out[leagueId] = leagueAdjustedFcValues;
-    return out;
-  }, [valuesByLeague, leagueId, leagueAdjustedFcValues]);
+  const bookLeagueValues = useMemo(() => ownerBookLeagueValues(valuesByLeague, leagueId, leagueAdjustedFcValues), [valuesByLeague, leagueId, leagueAdjustedFcValues]);
   const odds = useCallback((lid: string, rid: number) => (
     lid === leagueId ? selectedLeagueDirections?.teams.get(rid)?.playoffOdds ?? null : null
   ), [leagueId, selectedLeagueDirections]);
@@ -424,6 +421,9 @@ export default function LeaguePage(props: LeaguePageProps) {
       </Section>
 
       <Section id="owners" title="Owners" summary={ownersSummary(ownerLines, runs)} open={open.has("owners")} onToggle={() => toggle("owners")}>
+        {bookReady && !bookError && (
+          <MyTradeRecordFromBook book={book} leagueOverviewData={leagueOverviewData} leagueId={leagueId || null} className="mx-4 mb-3 mt-1 sm:mx-5" />
+        )}
         <OwnersSection
           lines={ownerLines}
           book={book}

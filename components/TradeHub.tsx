@@ -57,6 +57,7 @@ import { getSleeperLeagueOrder } from "../lib/helpers/leagueOrder";
 import { leagueCrunch } from "../lib/helpers/generator/rosterCuts";
 import AllLeaguesBoard from "./tradeHub/AllLeaguesBoard";
 import FinderReportCardPanel from "./tradeHub/FinderReportCardPanel";
+import MyTradeRecord from "./tradeHub/MyTradeRecord";
 import { useLeagueDraftNight } from "../lib/DraftNightContext";
 import { pickIsUsed } from "../lib/helpers/draftNight/draftNight";
 
@@ -574,6 +575,13 @@ function TradeHub({
               onUpdateAttemptStatus={onUpdateAttemptStatus}
               onOpenInCalculator={openAttempt}
               oneLeague={historyLeagueId != null}
+            />
+            <MyTradeRecord
+              uid={supabaseUser?.id ?? null}
+              leagueOverviewData={leagueOverviewData ?? NO_OVERVIEW}
+              myOwnerId={user?.user_id ?? null}
+              selectedLeagueId={leagueId || null}
+              leagueId={historyLeagueId}
             />
             <FinderReportCardPanel attempts={historyLog} oneLeague={historyLeagueId != null} />
             <TradeAttempts

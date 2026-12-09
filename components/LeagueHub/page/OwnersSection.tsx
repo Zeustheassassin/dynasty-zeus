@@ -17,7 +17,7 @@ import OwnerOffers, { type OwnerOffersArgs } from "./OwnerOffers";
 import { OWNER_MODEL } from "../../../lib/helpers/owners/ownerModel";
 import type { GradeWindows, OwnerAsk, OwnerAskKind, OwnerBook, TeamOwnerRead } from "../../../lib/helpers/owners/ownerBook";
 import { GRADE_MODEL, type GradePartKey } from "../../../lib/helpers/owners/grades";
-import type { ResultsRecord } from "../../../lib/helpers/owners/tradeResults";
+import { resultsText } from "../../../lib/helpers/owners/myTradeRecord";
 import { NEED_KEYS, NEED_LABEL, isPickRef, type NeedKey } from "../../../lib/helpers/owners/ownerWants";
 import type { LeagueTeamWants } from "../../../hooks/useLeagueWants";
 import type { TeamDirection } from "../../../lib/helpers/direction/teamDirection";
@@ -300,11 +300,8 @@ export function partDetail(key: GradePartKey, a: GradeWindows): string {
   return `Answered ${w.answered} of ${w.offers} of your offers since ${since}`;
 }
 
-/** How their trades turned out, in one line. */
-export function resultsText(r: ResultsRecord): string {
-  if (!r.graded) return `No trades ${GRADE_MODEL.tradeResult.minDays}+ days old to grade yet`;
-  return `Ahead in ${r.ahead}, even in ${r.even}, behind in ${r.behind} of ${plural(r.graded, "trade")} ${GRADE_MODEL.tradeResult.minDays}+ days old`;
-}
+// How their trades turned out, in one line: lib/helpers/owners/myTradeRecord.ts (the user's own record reads the same).
+export { resultsText };
 
 function GradeParts({ activity }: { activity: GradeWindows }) {
   const overall = activity.overall.read, recent = activity.recent.read;
