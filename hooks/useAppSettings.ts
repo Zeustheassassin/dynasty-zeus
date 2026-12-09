@@ -10,6 +10,12 @@
 // under `todoTankSwapMinGain_v1`). Until migration 130 has run the read fails:
 // the choices stay on this device and the page says so.
 //
+// The Consensus | Model pick was kept on each device until 2026-12-09
+// (`dz.lineup.projectionSource`). A device that holds one hands it to the
+// account once: it fills the device's copy while the account hasn't been read,
+// goes to an account that has no pick of its own (stamped now, so the saved
+// odds are run again on it), and is then removed from the device.
+//
 // A change made while the account's row is still being read wins over the row.
 // Saves go out one at a time, in order, so a quick run of changes can't land
 // out of order.
@@ -17,13 +23,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabaseclient";
 import { logger } from "../lib/logger";
-import { getLocalStorageItem, setLocalStorageItem } from "../lib/hooks/useLocalStorage";
-import { DEFAULT_SETTINGS, isDefaultSettings, normalizeSettings, type AppSettings } from "../lib/settings/appSettings";
+import { getLocalStorageItem, removeLocalStorageItem, setLocalStorageItem } from "../lib/hooks/useLocalStorage";
+import { DEFAULT_SETTINGS, isDefaultSettings, normalizeSettings, withProjectionSource, type AppSettings } from "../lib/settings/appSettings";
+import { isLineupSource, type LineupSource } from "../lib/projections/lineupModel";
 
 const log = logger("hooks/useAppSettings");
 const LOCAL_KEY = "dz:settings_v1";
 /** R15a kept the tanking-swap points on the device under this key; read once into the settings. */
 const LEGACY_TANK_KEY = "todoTankSwapMinGain_v1";
+/** The Consensus | Model pick was kept on the device under this key; handed to the account once, then removed. */
+export const LEGACY_SOURCE_KEY = "dz.lineup.projectionSource";
+
+/** The pick this device still holds from before the account kept it (null: none). */
+function legacySource(): LineupSource | null {
+  const stored = getLocalStorageItem<unknown>(LEGACY_SOURCE_KEY, null);
+  return isLineupSource(stored) ? stored : null;
+}
+const dropLegacySource = () => removeLocalStorageItem(LEGACY_SOURCE_KEY);
+/** The settings with this device's old pick, where they hold none of their own. */
+function withLegacySource(s: AppSettings): AppSettings {
+  const legacy = s.projectionSource == null ? legacySource() : null;
+  return legacy ? withProjectionSource(s, legacy) : s;
+}
 
 /** Where the choices are saved: "account" once the row has been read (or written), "device" when the table isn't
  *  there (migration 130 not run) or the read failed, "loading" before. */
@@ -34,13 +55,15 @@ export interface UseAppSettings {
   saveState: SettingsSaveState;
   /** Change the settings: the function gets the current ones and returns the new ones. */
   updateSettings: (change: (prev: AppSettings) => AppSettings) => void;
+  /** Resolves once every change made so far has been saved to the account (or the save has failed). */
+  whenSaved: () => Promise<void>;
 }
 
 function readLocal(): AppSettings {
   const stored = getLocalStorageItem<unknown>(LOCAL_KEY, null);
-  if (stored !== null) return normalizeSettings(stored);
+  if (stored !== null) return withLegacySource(normalizeSettings(stored));
   const legacyGain = getLocalStorageItem<unknown>(LEGACY_TANK_KEY, null);
-  return normalizeSettings(legacyGain === null ? {} : { tankSwapMinGain: legacyGain });
+  return withLegacySource(normalizeSettings(legacyGain === null ? {} : { tankSwapMinGain: legacyGain }));
 }
 
 export function useAppSettings(uid: string | null | undefined): UseAppSettings {
@@ -103,8 +126,13 @@ export function useAppSettings(uid: string | null | undefined): UseAppSettings {
         // A change made while the row was being read is newer: it has been (or is being) saved over the row.
         if (changesRef.current !== startedAt) return;
         if (data?.settings != null) {
-          apply(normalizeSettings(data.settings));
-          setSaveState("account");
+          // An account with no pick of its own takes the one this device held before the account kept it.
+          const saved = normalizeSettings(data.settings);
+          const next = withLegacySource(saved);
+          apply(next);
+          if (next !== saved) saveToAccount(next);
+          else setSaveState("account");
+          dropLegacySource();
           return;
         }
         // No row yet: this device's copy (a fresh account after a sign-out on this device gets the defaults).
@@ -112,6 +140,7 @@ export function useAppSettings(uid: string | null | undefined): UseAppSettings {
         apply(local);
         if (!isDefaultSettings(local)) saveToAccount(local);
         else setSaveState("account");
+        dropLegacySource();
       }, (err: unknown) => {
         if (cancelled) return;
         log.error("settings read failed", { err: String(err) });
@@ -121,11 +150,16 @@ export function useAppSettings(uid: string | null | undefined): UseAppSettings {
   }, [uid, apply, saveToAccount]);
 
   const updateSettings = useCallback((change: (prev: AppSettings) => AppSettings) => {
-    const next = normalizeSettings(change(settingsRef.current));
+    const prev = settingsRef.current;
+    const next = normalizeSettings(change(prev));
+    // A pick made here is the newest: the one this device held from before must not come back over it.
+    if (next.projectionSource !== prev.projectionSource) dropLegacySource();
     changesRef.current += 1;
     apply(next);
     saveToAccount(next);
   }, [apply, saveToAccount]);
 
-  return useMemo(() => ({ settings, saveState, updateSettings }), [settings, saveState, updateSettings]);
+  const whenSaved = useCallback(() => saveChainRef.current.then(() => undefined, () => undefined), []);
+
+  return useMemo(() => ({ settings, saveState, updateSettings, whenSaved }), [settings, saveState, updateSettings, whenSaved]);
 }

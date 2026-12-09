@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 // useLineupProjections (stage 12): the consensus by default, the model's week read when the user picks it (each game
 // from its newest save, the calls applied), the consensus kept while the model has no save, and the switch rule's
-// verdict read from the graded live weeks.
+// verdict read from the graded live weeks. The pick is the account's since 2026-12-09 (useAppState passes it in from
+// the settings): the hook holds none of its own.
+import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, waitFor, act, cleanup } from "@testing-library/react";
 
@@ -24,6 +26,7 @@ vi.mock("@/lib/supabaseclient", () => {
 });
 
 import { useLineupProjections } from "@/app/hooks/useLineupProjections";
+import type { LineupSource } from "@/lib/projections/lineupModel";
 import type { SleeperPlayer } from "@/lib/types";
 
 const PLAYERS = { s1: { player_id: "s1", full_name: "Wide Out", position: "WR" } } as unknown as Record<string, SleeperPlayer>;
@@ -46,10 +49,15 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const inputs = { season: 2026, week: 13, enabled: true, players: PLAYERS, scoring: null };
+/** The hook with the pick held the way useAppState holds the account's. */
+function useWithPick(base: typeof inputs, first: LineupSource | null = null) {
+  const [choice, setChoice] = useState<LineupSource | null>(first);
+  return useLineupProjections({ ...base, choice, setChoice });
+}
 
 describe("useLineupProjections (stage 12)", () => {
   it("uses the consensus until the user (or the rule) picks the model, then reads the model's week", async () => {
-    const { result } = renderHook(() => useLineupProjections(inputs));
+    const { result } = renderHook(() => useWithPick(inputs));
     expect(result.current.wanted).toBe("consensus");
     expect(result.current.active).toBe("consensus");
     expect(result.current.rows).toEqual([]);
@@ -62,18 +70,19 @@ describe("useLineupProjections (stage 12)", () => {
     expect(result.current.rows).toHaveLength(1);
     expect(result.current.rows[0].model?.pPlay).toBe(0.8);
     expect(result.current.draws?.has("s1")).toBe(true);
-    expect(localStorage.getItem("dz.lineup.projectionSource")).toBe('"model"');
+    expect(result.current.choice).toBe("model");
+    // Nothing is kept on the device any more: the pick is the account's.
+    expect(localStorage.getItem("dz.lineup.projectionSource")).toBeNull();
   });
 
   it("stays on the consensus while the model has no save for the week, and does nothing out of season", async () => {
     h.db.projection_model_runs = [];
-    localStorage.setItem("dz.lineup.projectionSource", '"model"');
-    const { result } = renderHook(() => useLineupProjections(inputs));
+    const { result } = renderHook(() => useWithPick(inputs, "model"));
     await waitFor(() => expect(result.current.modelStatus).toBe("none"), { timeout: 5000 });
     expect(result.current.wanted).toBe("model");
     expect(result.current.active).toBe("consensus");
 
-    const off = renderHook(() => useLineupProjections({ ...inputs, enabled: false }));
+    const off = renderHook(() => useWithPick({ ...inputs, enabled: false }, "model"));
     expect(off.result.current.active).toBe("consensus");
     expect(off.result.current.modelStatus).toBe("off");
   });

@@ -9,6 +9,9 @@
 //   - Otherwise: once a week, after Tuesday's mark (09:00 UTC).
 //   - Either way, again as soon as a trade in the league completes after the
 //     league's last run.
+//   - In season, again when an account of the league changed its Consensus |
+//     Model pick after the league's last run (2026-12-09: the saved odds are
+//     run on the account's pick, lib/server/projectionPicks.ts).
 // The hourly cron (app/api/cron/simulation-history) and the app's catch-up
 // call (POST /api/sims/run) both ask isSimDue. Pure; tested in
 // __tests__/lib/helpers/simSchedule.test.ts.
@@ -32,17 +35,20 @@ export function lastSimMark(now: number, inSeason: boolean): number {
   return mark - daysBack * DAY_MS;
 }
 
-export type SimDueReason = "never" | "schedule" | "trade";
+export type SimDueReason = "never" | "schedule" | "trade" | "source";
 
 /**
  * Why a league's sim should run now, or null when it is up to date.
  * `lastRunAt`: when the account's saved odds for the league were computed (null: never).
  * `lastTradeAt`: when the newest completed trade in the league completed (null: none known).
+ * `sourceAt`: when an account of the league last changed its Consensus | Model pick (null or absent: never, or
+ * outside the regular season, when every run reads the model's next-season save).
  */
-export function simDueReason(input: { lastRunAt: number | null; lastTradeAt: number | null; mark: number }): SimDueReason | null {
-  const { lastRunAt, lastTradeAt, mark } = input;
+export function simDueReason(input: { lastRunAt: number | null; lastTradeAt: number | null; mark: number; sourceAt?: number | null }): SimDueReason | null {
+  const { lastRunAt, lastTradeAt, mark, sourceAt } = input;
   if (lastRunAt == null || !Number.isFinite(lastRunAt)) return "never";
   if (lastTradeAt != null && lastTradeAt > lastRunAt) return "trade";
+  if (sourceAt != null && sourceAt > lastRunAt) return "source";
   if (lastRunAt < mark) return "schedule";
   return null;
 }

@@ -34,6 +34,15 @@ describe("simDueReason", () => {
     expect(simDueReason({ lastRunAt: mark + 30, lastTradeAt: mark + 20, mark })).toBeNull();
     expect(simDueReason({ lastRunAt: mark, lastTradeAt: null, mark })).toBeNull();
   });
+  it("an account changed its Consensus | Model pick after the last run (2026-12-09)", () => {
+    expect(simDueReason({ lastRunAt: mark + 10, lastTradeAt: null, mark, sourceAt: mark + 20 })).toBe("source");
+    // Run since the pick changed: up to date. No pick stamped: as before.
+    expect(simDueReason({ lastRunAt: mark + 30, lastTradeAt: null, mark, sourceAt: mark + 20 })).toBeNull();
+    expect(simDueReason({ lastRunAt: mark + 30, lastTradeAt: null, mark, sourceAt: null })).toBeNull();
+    // A trade is named first; a league never run stays "never".
+    expect(simDueReason({ lastRunAt: mark + 10, lastTradeAt: mark + 15, mark, sourceAt: mark + 20 })).toBe("trade");
+    expect(simDueReason({ lastRunAt: null, lastTradeAt: null, mark, sourceAt: mark + 20 })).toBe("never");
+  });
 });
 
 describe("lastTradeTime", () => {

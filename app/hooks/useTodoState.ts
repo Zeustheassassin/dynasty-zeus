@@ -9,7 +9,7 @@ import type { TeamDirection } from "../../lib/helpers/direction/teamDirection";
 import type { LeagueValues } from "../../lib/helpers/scoringValue";
 import { withoutKindsOff } from "../../lib/settings/appSettings";
 import { getPaymentYears } from "../../lib/constants";
-import { useAppSettings } from "../../hooks/useAppSettings";
+import type { UseAppSettings } from "../../hooks/useAppSettings";
 import { myDirectionsByLeague, type useDirectionOutlook, type useSharedOdds } from "../../hooks/useLeagueDirections";
 import type { useLeagueOverview } from "../../hooks/useLeagueOverview";
 import { useLikedYoungPlayers } from "../../hooks/useLikedYoungPlayers";
@@ -32,13 +32,15 @@ type Mgmt = ReturnType<typeof useManagementState>;
  * Moved whole out of useAppState (follow-up F8, 2026-12-04).
  */
 export function useTodoState({
-  supabaseUser, userId, leagues, players, nflState, currentNflWeek, modelSeason,
+  supabaseUser, appSettings, userId, leagues, players, nflState, currentNflWeek, modelSeason,
   leagueOverviewData, leagueOverviewLoaded, leagueLineupStatus, lineupAvailability, scheduleByTeam,
   committedSimsByLeague, leagueSimCache, directionOutlook, sharedOdds, directionSeason, directionLanes, leavingLeagues,
   pickFcValues, valuesByLeague,
   leagueMgmtData, paidBook, paymentsStatus,
 }: {
   supabaseUser: ReturnType<typeof useAuthState>["supabaseUser"];
+  /** The account's settings (useAppState reads them once: the Consensus | Model pick is in them too). */
+  appSettings: UseAppSettings;
   /** The Sleeper user id (the memos follow the id, not the user object). */
   userId: string | undefined;
   leagues: SleeperLeague[];
@@ -82,7 +84,6 @@ export function useTodoState({
   // league counts as tanking, so nothing is held back.
   // The points live with the other settings since R17 (saved to the account; To-Do's select and the Settings page
   // both change them).
-  const appSettings = useAppSettings(supabaseUser?.id ?? null);
   const { updateSettings } = appSettings;
   const tankSwapMinGain = appSettings.settings.tankSwapMinGain;
   const todoKindsOff = appSettings.settings.todoKindsOff;
@@ -155,7 +156,7 @@ export function useTodoState({
   const [todoFocusPlayerId, setTodoFocusPlayerId] = useState<string | null>(null);
 
   return {
-    modelJumps, appSettings,
+    modelJumps,
     tankSwapMinGain, setTankSwapMinGain, todoTankingLeagues, waiverFocusByLeague, likedYoungPlayers,
     todoItems, moneyTodoItems, todoDone, markTodoDone, undoTodoDone, todoPlayerIds,
     todoFocusPlayerId, setTodoFocusPlayerId,

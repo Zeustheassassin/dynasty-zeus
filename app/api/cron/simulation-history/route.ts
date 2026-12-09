@@ -35,6 +35,7 @@ import { logger } from "../../../../lib/logger";
 import { verifyCron } from "../../../../lib/server/verifyCron";
 import { makePacedFetch, runLeagueSims, savedRunTimes, cachedTradeTimes, type SimTarget } from "../../../../lib/server/simRun";
 import { lastSimMark, simDueReason, simInSeason, type SimDueReason } from "../../../../lib/helpers/simSchedule";
+import { newestPickAt, readProjectionPicks, type ProjectionPick } from "../../../../lib/server/projectionPicks";
 import type { SleeperLeague, SleeperNFLState } from "../../../../lib/types";
 
 const log = logger("cron/simulation-history");
@@ -47,7 +48,7 @@ const CONCURRENCY = 5;
  *  its last run. */
 const TRADE_LOOKBACK_MS = 8 * 24 * 60 * 60 * 1000;
 /** Run order: leagues never run, then those with a new trade, then the schedule's. */
-const DUE_ORDER: Record<SimDueReason, number> = { never: 0, trade: 1, schedule: 2 };
+const DUE_ORDER: Record<SimDueReason, number> = { never: 0, trade: 1, source: 2, schedule: 3 };
 
 export async function GET(req: NextRequest): Promise<Response> {
   const unauthorized = verifyCron(req, log);
@@ -107,11 +108,17 @@ export async function GET(req: NextRequest): Promise<Response> {
     return NextResponse.json({ ok: false, error: "DB read failed" }, { status: 500 });
   }
   const trades = await cachedTradeTimes(supabase, targets.map((t) => t.league.league_id), runStartedAt - TRADE_LOOKBACK_MS);
+  // Each account's Consensus | Model pick: its leagues are run on it, and again once it changes (in season; outside
+  // it every run reads the model's next-season save).
+  const picks = inSeason ? await readProjectionPicks(supabase, [...new Set(targets.flatMap((t) => t.userIds))]) : new Map<string, ProjectionPick>();
   const due = targets
-    .map((t) => ({ t, reason: simDueReason({ lastRunAt: runTimes.get(t.league.league_id) ?? null, lastTradeAt: trades.get(t.league.league_id) ?? null, mark }) }))
+    .map((t) => ({ t, reason: simDueReason({
+      lastRunAt: runTimes.get(t.league.league_id) ?? null, lastTradeAt: trades.get(t.league.league_id) ?? null, mark,
+      sourceAt: newestPickAt(picks, t.userIds),
+    }) }))
     .filter((d): d is { t: SimTarget; reason: SimDueReason } => d.reason != null)
     .sort((a, b) => DUE_ORDER[a.reason] - DUE_ORDER[b.reason]);
-  const dueCounts = { never: 0, trade: 0, schedule: 0 } as Record<SimDueReason, number>;
+  const dueCounts = { never: 0, trade: 0, source: 0, schedule: 0 } as Record<SimDueReason, number>;
   due.forEach((d) => { dueCounts[d.reason]++; });
   if (!due.length) {
     return NextResponse.json({ ok: true, leaguesFound: targets.length, due: 0, inSeason, sleeperCalls: calls() });
@@ -127,6 +134,7 @@ export async function GET(req: NextRequest): Promise<Response> {
       targets: due.map((d) => d.t),
       owners: { userIdBySleeperId, leaguesBySleeperId },
       stopStartingAt: runStartedAt + SIM_HISTORY_CRON_TIME_BUDGET_MS,
+      picks,
     });
     if (report.notStarted.length) {
       log.error("sims cron hit its time budget: the rest run next hour", { simulated: report.simulated.length, notStarted: report.notStarted.length, sleeperCalls: calls() });
@@ -152,6 +160,8 @@ export async function GET(req: NextRequest): Promise<Response> {
       ownBoardTeams: report.ownBoardTeams,
       projectionSource: report.projectionSource,
       projectionSourceReason: report.projectionSourceReason,
+      // League runs by the lines read: an account's Consensus | Model pick, else the rule's (projectionSource).
+      runsBySource: report.runsBySource,
       // Leagues priced by the flat multipliers in place of player-by-player values (0 is the normal answer).
       leaguesPricedFlat: report.pricedFlat.length,
     }, { status: allSkipped ? 502 : 200 });

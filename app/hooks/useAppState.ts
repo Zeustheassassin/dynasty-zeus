@@ -71,6 +71,9 @@ import { useDirectionOutlook } from "../../hooks/useLeagueDirections";
 import { everyLeagueValues, leagueValues, type LeagueValues } from "../../lib/helpers/scoringValue";
 import { topFreeAgents } from "../../lib/helpers/freeAgents";
 import { useTodoState } from "./useTodoState";
+import { useAppSettings } from "../../hooks/useAppSettings";
+import { withProjectionSource } from "../../lib/settings/appSettings";
+import type { LineupSource } from "../../lib/projections/lineupModel";
 import { useLeagueMateProfiles } from "./useLeagueMateProfiles";
 import { useLeagueNavigation } from "./useLeagueNavigation";
 import { sleeperApi } from "../../lib/sleeperApi";
@@ -240,9 +243,26 @@ const { playerStats } = usePlayerStats(nflStatsSeason, nflStatsWeek);
 // because the value is a primitive: dependency arrays compare it by value.
 const currentNflWeek = getCurrentNflWeek(nflState);
 
+// The account's settings (site revamp R17; the To-Do switches, the phone bar, Upkeep's marks) and, since 2026-12-09,
+// its one Consensus | Model pick: the user, "If its set to Model in one location i want it to be model in all
+// locations". Every device reads the pick from the account, and the server's saved sims follow it for the account's
+// leagues (lib/server/simRun.ts), so the saved odds, the in-app Simulator and the trade previews read the same lines.
+const appSettings = useAppSettings(supabaseUser?.id ?? null);
+const { updateSettings: updateAppSettings, whenSaved: appSettingsSaved } = appSettings;
+// A pick changed here re-runs the account's saved sims once it is saved (below, after useSimulatorState).
+const [sourceChangedAt, setSourceChangedAt] = useState<number | null>(null);
+const projectionChoice = appSettings.settings.projectionSource;
+const setProjectionChoice = useCallback((source: LineupSource | null) => {
+  // The pick already held (a second tap on the lit button): nothing to save and no sims to run again.
+  if (source === projectionChoice) return;
+  updateAppSettings((prev) => withProjectionSource(prev, source));
+  setSourceChangedAt(Date.now());
+}, [updateAppSettings, projectionChoice]);
+
 // Stage 12 of the prediction-model plan: which projections the lineup tools read (the Lineup Coach, the Overview
 // dot / To-Do, Gameday). One choice app-wide so they never disagree; the consensus until the user picks the model or
-// the switch rule does. Everything else (Simulator, Data Hub, Trade tools) keeps the consensus `projectionData`.
+// the switch rule does. The Simulator, the trade previews and User Scout follow it (stage 13), and the Data Hub
+// shows the consensus `projectionData` as data.
 const modelSeason = useMemo(() => hubSeason(), []);
 const lineupProjections = useLineupProjections({
   season: modelSeason,
@@ -250,13 +270,16 @@ const lineupProjections = useLineupProjections({
   enabled: currentNflWeek > 0,
   players,
   scoring: selectedLeague?.scoring_settings ?? null,
+  choice: projectionChoice,
+  setChoice: setProjectionChoice,
 });
 const lineupModelActive = lineupProjections.active === "model";
 const lineupProjectionData = lineupModelActive ? lineupProjections.rows : projectionData;
 const lineupProjectionReady = lineupModelActive || projectionLoaded;
 const lineupChanceAt = lineupProjections.chanceAt;
 // Stage 13: the Simulator (the live Simulator, trade previews, User Scout) follows the same choice. The saved odds come
-// from the server's sims, which follow the switch rule (site revamp R6).
+// from the server's sims, which follow the account's pick too since 2026-12-09 (the switch rule for an account that
+// never picked; site revamp R6).
 const { model: simModel } = useSimModel(lineupProjections);
 const gamedayModel = useMemo((): GamedayModelInputs | null => (
   lineupModelActive ? { draws: lineupProjections.draws, chanceAt: lineupChanceAt } : null
@@ -852,6 +875,21 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     leagues,
   });
 
+  // The Consensus | Model pick changed on this device: once it is saved to the account, every league's saved odds are
+  // run again (the server reads the pick), so the odds on Home, the Overview and the Finder's cards are on the lines
+  // just picked. A run already going wins; the leagues it leaves are due on their own (simSchedule.ts "source": the
+  // hourly cron and the app's catch-up), which is also how a pick made on another device gets here.
+  const rerunAllSimsRef = useRef(handleRunAllSims);
+  useEffect(() => { rerunAllSimsRef.current = handleRunAllSims; }, [handleRunAllSims]);
+  const signedIn = !!supabaseUser;
+  useEffect(() => {
+    // Signed out there is no account to save the pick to and no saved odds to run.
+    if (sourceChangedAt == null || !signedIn) return;
+    let cancelled = false;
+    void appSettingsSaved().then(() => { if (!cancelled) rerunAllSimsRef.current(); });
+    return () => { cancelled = true; };
+  }, [sourceChangedAt, appSettingsSaved, signedIn]);
+
   // What the Overview dot, To-Do and Home need loaded this week, and the league's weekly matchups for the Simulator
   // and the trade previews (kept after useSimulatorState, where these effects have always run):
   // app/hooks/useSimDataLoads.ts.
@@ -897,12 +935,12 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   // Every move the user's leagues need made in Sleeper, the money and commissioner chores, the Done marks, and what
   // the list follows (Direction, the model's jumps, the Settings switches): app/hooks/useTodoState.ts.
   const {
-    modelJumps, appSettings,
+    modelJumps,
     tankSwapMinGain, setTankSwapMinGain, todoTankingLeagues, waiverFocusByLeague, likedYoungPlayers,
     todoItems, moneyTodoItems, todoDone, markTodoDone, undoTodoDone, todoPlayerIds,
     todoFocusPlayerId, setTodoFocusPlayerId,
   } = useTodoState({
-    supabaseUser, userId: user?.user_id, leagues, players, nflState, currentNflWeek, modelSeason,
+    supabaseUser, appSettings, userId: user?.user_id, leagues, players, nflState, currentNflWeek, modelSeason,
     leagueOverviewData, leagueOverviewLoaded, leagueLineupStatus, lineupAvailability, scheduleByTeam,
     committedSimsByLeague, leagueSimCache, directionOutlook, sharedOdds, directionSeason, directionLanes, leavingLeagues,
     pickFcValues, valuesByLeague,

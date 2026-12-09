@@ -2,15 +2,21 @@
 // ============================================================
 // Consensus | Model — the lineup tools' projections (stage 12 of the
 // 2026-11-29 prediction-model plan). One choice app-wide (the Lineup Coach,
-// the Overview dot / To-Do, Gameday), kept on this device; until the user
-// picks, the switch rule picks (K4: the model once it matches the consensus
-// over 4 full live weeks, overall and at every position). The line under it
-// says what's in use and how the two have graded on the live weeks.
+// the Overview dot / To-Do, Gameday, the Simulator and its trade previews,
+// User Scout), saved to the account since 2026-12-09 so every device and the
+// server's saved odds follow it (the user: "If its set to Model in one
+// location i want it to be model in all locations"); until the user picks,
+// the switch rule picks (K4: the model once it matches the consensus over 4
+// full live weeks, overall and at every position). The line under it says
+// what's in use and how the two have graded on the live weeks.
 // ============================================================
 import { MATCH_TOLERANCE, MIN_LIVE_WEEKS, type LineupSource, type SwitchVerdict } from "../../lib/projections/lineupModel";
 import type { LineupProjections } from "../../app/hooks/useLineupProjections";
 
 const fmt = (x: number | null | undefined) => (x == null || !Number.isFinite(x) ? "–" : x.toFixed(2));
+
+/** What the pick reaches (the hover text beside the buttons). */
+export const PICK_REACH = "Saved to your account, so it holds on every device. The lineup tools, the Simulator, its trade previews and your leagues' saved odds all read it; changing it re-runs your leagues' sims. The Trade Finder and Direction always read the model.";
 
 /** One line on how the model and the consensus graded on the full live weeks, and what the rule says. */
 export function verdictText(v: SwitchVerdict | null): string {
@@ -53,8 +59,8 @@ export default function ProjectionSourceToggle({ lp, compact = false }: Props) {
             </button>
           ))}
         </div>
-        <span className="text-[12px] text-slate-500">
-          {lp.choice == null ? "default (switch rule)" : "your pick"}
+        <span className="text-[12px] text-slate-500" title={PICK_REACH}>
+          {lp.choice == null ? "default (switch rule)" : "your pick, on every device"}
           {lp.choice != null && (
             <button type="button" onClick={() => lp.setChoice(null)} className="ml-1 underline hover:text-slate-300">use the rule</button>
           )}

@@ -3,8 +3,8 @@
 // Nothing is written to the database or to Sleeper.
 // ============================================================
 //   npx jiti scripts/model/title-guide-measure.ts <sleeper user id>
-//       [--offseason] [--leagues=<how many>] [--trades=<per league>]
-//       [--trials=600] [--seed=20261208] [--report]
+//       [--offseason | --week=<n> | --model] [--leagues=<how many>]
+//       [--trades=<per league>] [--trials=600] [--seed=20261208] [--report]
 //
 //   --offseason  the leagues as the engine reads them outside the regular
 //                season (today's rosters, no week played)
@@ -17,6 +17,11 @@
 //                read (its rest-of-season lines are this week's), so only
 //                the report's last part (the curve on the Simulator's own
 //                change) is filled.
+//   --model      the Simulator on the projection model's lines whatever the
+//                switch rule says (what a device set to Model previews): the
+//                engine and the Simulator then read the same lines, so what
+//                is left between them is not the projections. Kept apart
+//                (sim-on-model.json, not read by fit-title-guide.ts).
 //   --report     no run: read the kept observations again and rewrite the
 //                report
 //
@@ -59,7 +64,7 @@
 // Supabase client signed in as the visual QA test account, production's
 // /api/fc-values and /api/players, Sleeper's public API, ESPN's scoreboard).
 // Kept: .model-data/title-guide/observations[-offseason].json.
-// Report: .model-data/backtest/title-guide-measure[-offseason].md.
+// Report: .model-data/backtest/title-guide-measure[-offseason | -week<n> | -sim-model].md.
 // ============================================================
 import fs from "node:fs";
 import path from "node:path";
@@ -93,10 +98,13 @@ const flag = (name: string) => args.find((a) => a.startsWith(`--${name}=`))?.spl
 const sleeperUserId = args.find((a) => !a.startsWith("--"));
 const OFFSEASON = args.includes("--offseason");
 const REWIND = flag("week") ? Number(flag("week")) : null;
-const TAG = OFFSEASON ? "-offseason" : REWIND != null ? `-week${REWIND}` : "";
+/** The Simulator on the model's lines, whatever the switch rule says (in season only). */
+const SIM_MODEL = args.includes("--model");
+if (SIM_MODEL && (OFFSEASON || REWIND != null)) { console.error("--model is for the season under way: not with --offseason or --week"); process.exit(1); }
+const TAG = OFFSEASON ? "-offseason" : REWIND != null ? `-week${REWIND}` : SIM_MODEL ? "-sim-model" : "";
 const REPORT_ONLY = args.includes("--report");
 if (!sleeperUserId && !REPORT_ONLY) {
-  console.error("usage: npx jiti scripts/model/title-guide-measure.ts <sleeper user id> [--offseason] [--leagues=<how many>] [--trades=<per league>] [--trials=600] [--seed=20261208] [--report]");
+  console.error("usage: npx jiti scripts/model/title-guide-measure.ts <sleeper user id> [--offseason | --week=<n> | --model] [--leagues=<how many>] [--trades=<per league>] [--trials=600] [--seed=20261208] [--report]");
   process.exit(1);
 }
 const leagueCap = Number(flag("leagues") ?? Infinity);
@@ -108,7 +116,8 @@ const MIN_POINTS = 3;
 const TOP_PLAYERS = 12;
 
 const KEPT_DIR = path.join(ROOT, ".model-data", "title-guide");
-const KEPT = path.join(KEPT_DIR, `observations${TAG}.json`);
+// --model is kept under a name fit-title-guide.ts doesn't read (it fits on every observations*.json).
+const KEPT = path.join(KEPT_DIR, SIM_MODEL ? "sim-on-model.json" : `observations${TAG}.json`);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -161,7 +170,7 @@ async function collect(): Promise<Kept> {
   const { appValueEngine } = await import("../../lib/helpers/valueEngine/appEngine");
   const { DIRECTION_MODEL } = await import("../../lib/helpers/direction/leagueDirection");
   const { buildLeaguePickPool, parseFantasyCalcValues } = await import("../../lib/helpers/picks");
-  const { getLeagueNumQbs } = await import("../../lib/helpers/scoring");
+  const { getLeagueNumQbs, DEFAULT_SCORING } = await import("../../lib/helpers/scoring");
   const { isDynastyLeague } = await import("../../lib/helpers/leagueType");
   const { getCurrentNflWeek } = await import("../../lib/helpers/season");
   const { nextRowsFromDb, rosRowFromDb } = await import("../../lib/projections/outlook");
@@ -231,7 +240,18 @@ async function collect(): Promise<Kept> {
     },
   });
   if (report.accountRowsWritten || report.historyRowsWritten) throw new Error("the run wrote rows: it must not");
-  const projection = `${report.projectionSource} (${report.projectionSourceReason})`;
+  // --model: every league's Simulator on the model's lines, as a device set to Model reads them.
+  let forced: import("../../lib/projections/simModel").SimModel | null = null;
+  if (SIM_MODEL) {
+    const { loadSimModelData } = await import("../../lib/projections/simModelData");
+    const { SimModel } = await import("../../lib/projections/simModel");
+    const data = await loadSimModelData(supabase, Number(nflState.season), getCurrentNflWeek(nflState));
+    if (!data) throw new Error("--model: no model save in the Simulator's window");
+    forced = new SimModel(data, { chanceAt: Date.now() });
+  }
+  const projection = forced
+    ? `model (--model: ${forced.size} players with a line${forced.rosSize ? `, rest-of-season lines for ${forced.rosSize}` : ""}; the saved run: ${report.projectionSource})`
+    : `${report.projectionSource} (${report.projectionSourceReason})`;
   console.log(`the run: ${report.simulated.length} simulated, ${report.failed.length} failed; ${projection}; ${Math.round((Date.now() - started) / 1000)}s, ${sleeperCalls} Sleeper calls`);
 
   // ── What Direction and the engine read, as the app reads it ──
@@ -306,7 +326,7 @@ async function collect(): Promise<Kept> {
     const id = league.league_id;
     const rawArgs = inputs.get(id), saved = savedRows.get(id);
     if (!rawArgs || !saved) { console.log(`${league.name}: not simulated, left out`); continue; }
-    const simArgs = setBack(rawArgs);
+    const simArgs = setBack(forced ? { ...rawArgs, model: forced.forLeague(league.scoring_settings ?? DEFAULT_SCORING) } : rawArgs);
     const t0 = Date.now();
     const rosters = simArgs.rosters;
     const impact = { trials: TRIALS, historyRosters: rosters };
@@ -682,7 +702,7 @@ function writeReport(kept: Kept) {
 
   const dir = path.join(ROOT, ".model-data", "backtest");
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `title-guide-measure${kept.offseason ? "-offseason" : kept.rewind != null ? `-week${kept.rewind}` : ""}.md`);
+  const file = path.join(dir, `title-guide-measure${TAG}.md`);
   fs.writeFileSync(file, lines.join("\n") + "\n");
   console.log(lines.join("\n"));
   console.log(`report: ${file}`);

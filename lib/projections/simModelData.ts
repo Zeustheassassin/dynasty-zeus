@@ -120,23 +120,29 @@ export async function loadSwitchVerdict(db: SupabaseClient, season: number): Pro
 }
 
 export interface SimModelPick {
+  /** What the switch rule says to read (null: the consensus). */
   model: SimModel | null;
   source: "consensus" | "model";
   /** Why (the response says it). */
   reason: string;
+  /** The model itself whatever the rule says, for an account that picked Model (2026-12-09). Null: not asked for,
+   *  or no save in the window (that account's leagues then read the consensus, as its devices do). */
+  picked?: SimModel | null;
 }
 
 /**
- * The sim-history cron's projections: the model once the switch rule passes (what every device that never picked
+ * The server sims' projections by the switch rule: the model once the rule passes (what an account that never picked
  * shows), with this week's chances read at `now`; else, or with no save in the window, the consensus.
+ * `alsoPicked`: an account in the run picked Model itself, so the model is read even while the rule says consensus
+ * (`picked`).
  */
-export async function pickSimModel(db: SupabaseClient, season: number, week: number, now: number): Promise<SimModelPick> {
+export async function pickSimModel(db: SupabaseClient, season: number, week: number, now: number, alsoPicked = false): Promise<SimModelPick> {
   const verdict = await loadSwitchVerdict(db, season);
+  const data = verdict.passes || alsoPicked ? await loadSimModelData(db, season, week) : null;
+  const model = data ? new SimModel(data, { chanceAt: now }) : null;
   if (!verdict.passes) {
-    return { model: null, source: "consensus", reason: `switch rule: consensus (${verdict.weeks.length} full live week${verdict.weeks.length === 1 ? "" : "s"}${verdict.behind.length ? `, behind at ${verdict.behind.join(", ")}` : ""})` };
+    return { model: null, picked: model, source: "consensus", reason: `switch rule: consensus (${verdict.weeks.length} full live week${verdict.weeks.length === 1 ? "" : "s"}${verdict.behind.length ? `, behind at ${verdict.behind.join(", ")}` : ""})` };
   }
-  const data = await loadSimModelData(db, season, week);
-  if (!data) return { model: null, source: "consensus", reason: `no model save for weeks ${Math.max(1, week - SIM_LOOKBACK_WEEKS)}–${week + 1}` };
-  const model = new SimModel(data, { chanceAt: now });
-  return { model, source: "model", reason: `switch rule: model (${model.size} players with a line${data.current ? "" : `, none this week`}; rest-of-season lines for ${model.rosSize})` };
+  if (!model || !data) return { model: null, picked: null, source: "consensus", reason: `no model save for weeks ${Math.max(1, week - SIM_LOOKBACK_WEEKS)}–${week + 1}` };
+  return { model, picked: model, source: "model", reason: `switch rule: model (${model.size} players with a line${data.current ? "" : `, none this week`}; rest-of-season lines for ${model.rosSize})` };
 }

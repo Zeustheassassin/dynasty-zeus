@@ -164,6 +164,19 @@ describe("loadSimModelData / pickSimModel", () => {
     expect(pick.source).toBe("consensus");
     expect(pick.model).toBeNull();
     expect(pick.reason).toMatch(/switch rule: consensus/);
+    // Nobody asked for the model itself: it isn't read.
+    expect(pick.picked).toBeNull();
+  });
+
+  it("reads the model for an account that picked it, while the rule still says consensus (2026-12-09)", async () => {
+    const pick = await pickSimModel(fakeDb(tables), 2026, 13, Date.parse("2026-12-08T15:00:00Z"), true);
+    expect(pick.source).toBe("consensus");
+    expect(pick.model).toBeNull();
+    expect(pick.picked).not.toBeNull();
+    expect(pick.picked!.forLeague(DEFAULT_SCORING).currentLine("s1")).toBeGreaterThan(0);
+    // No save in the window: nothing to hand that account either.
+    const none = await pickSimModel(fakeDb({ ...tables, projection_model_runs: [], projection_model_rows: [] }), 2026, 13, Date.parse("2026-12-08T15:00:00Z"), true);
+    expect(none.picked).toBeNull();
   });
 });
 

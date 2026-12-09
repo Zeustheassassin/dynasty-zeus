@@ -39,6 +39,8 @@ interface FakeState {
   nextSave: { run: unknown; rows: unknown[] } | null;
   /** Set: the read of the save's runs fails with this message. */
   nextSaveError?: string;
+  /** The accounts' settings rows (user_settings: user_id, settings): each account's Consensus | Model pick. */
+  userSettings: unknown[];
 }
 
 let fake: FakeState;
@@ -72,6 +74,7 @@ function makeQueryBuilder(table: string) {
         return Promise.resolve({ data: rows, error: fake.links.error });
       }
       if (table === "league_simulations") return filteredRead(table, () => ({ data: fake.savedSims, error: null }));
+      if (table === "user_settings") return filteredRead(table, () => ({ data: fake.userSettings, error: null }));
       if (table === "league_transactions_cache") return filteredRead(table, () => ({ data: fake.cachedTrades, error: null }));
       if (table === "projection_outlook_runs") return filteredRead(table, () => (fake.nextSaveError
         ? { data: null, error: { message: fake.nextSaveError } }
@@ -189,6 +192,7 @@ beforeEach(() => {
   fake = {
     links: { rows: [], error: null }, createClientCalls: 0, historyUpserts: 0, historyUpsertBatchSizes: [],
     prospects: { rows: [], error: null }, overrides: null, reads: [], savedSims: [], cachedTrades: [], accountUpserts: [],
+    userSettings: [],
     // One veteran's next-season line, so offseason runs have a save to read.
     nextSave: {
       run: { season: 2026, week: 18, taken_at: "2026-12-02T12:00:00.000Z" },
@@ -717,6 +721,111 @@ describe("GET projection model (prediction model stage 13)", () => {
   });
 });
 
+// 2026-12-09, the user: "If its set to Model in one location i want it to be model in all locations ... I dont want
+// some to read consensus and some to read Model". The Consensus | Model pick is the account's (user_settings), and
+// the saved odds for an account's leagues are run on it; an account that never picked follows the switch rule.
+describe("GET the accounts' Consensus | Model pick", () => {
+  const league = {
+    league_id: "L-1", name: "Dynasty", settings: { taxi_slots: 2, best_ball: 0, playoff_week_start: 15 },
+    roster_positions: ["QB", "RB", "WR", "TE", "FLEX", "SUPER_FLEX", "BN"],
+    scoring_settings: { rec: 1, rec_yd: 0.1, bonus_rec_te: 0.5 },
+  };
+  const row = (rosterId: number, title: number) => ({ rosterId, playoffOdds: 50, titleOdds: title, expectedWins: 5, avgFinish: 4, finishRange: "3-5" });
+  const picked = (userId: string, source: string, at = "2026-12-01T00:00:00.000Z") => ({ user_id: userId, settings: { projectionSource: source, projectionSourceAt: at } });
+  const setup = (links: { user_id: string; sleeper_user_id: string }[], nflState: unknown = { season_type: "regular", week: 13, season: "2026" }) => {
+    fake.links = { rows: links, error: null };
+    for (const l of links) route((u) => u.includes(`/user/${l.sleeper_user_id}/leagues/`), [league]);
+    route((u) => u.includes("/state/nfl"), nflState);
+    route((u) => u.includes("/rosters"), [{ roster_id: 1, owner_id: "owner1", settings: {} }]);
+    // The model's run reads 30% for the title, the consensus's 10%.
+    h.simulateLeague.mockImplementation((args: { model: unknown }) => ({ rows: [row(1, args.model ? 30 : 10)] }));
+  };
+  const view = { week: 13 };
+  const ruleSaysConsensus = () => {
+    const forLeague = vi.fn(() => view);
+    h.pickSimModel.mockResolvedValue({ model: null, picked: { forLeague }, source: "consensus", reason: "switch rule: consensus (1 full live week, behind at RB, TE)" });
+    return forLeague;
+  };
+
+  it("runs an account's leagues on the model when it picked Model, while the rule still says consensus", async () => {
+    setup([{ user_id: "u1", sleeper_user_id: "s1" }]);
+    fake.userSettings = [picked("u1", "model")];
+    const forLeague = ruleSaysConsensus();
+    const body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
+    // The model is asked for although the rule doesn't pass.
+    expect(h.pickSimModel.mock.calls[0][4]).toBe(true);
+    expect(forLeague).toHaveBeenCalledWith(league.scoring_settings);
+    expect(h.simulateLeague).toHaveBeenCalledTimes(1);
+    expect(h.simulateLeague).toHaveBeenCalledWith(expect.objectContaining({ model: view }));
+    expect(fake.accountUpserts).toHaveLength(1);
+    expect(fake.accountUpserts[0][0]).toMatchObject({ user_id: "u1", league_id: "L-1", title_odds: 30 });
+    expect(body.runsBySource).toEqual({ consensus: 0, model: 1 });
+    // What an account that never picked is run on is still the rule's.
+    expect(body.projectionSource).toBe("consensus");
+  });
+
+  it("an account that never picked follows the rule, and one that picked Consensus keeps it once the rule says model", async () => {
+    setup([{ user_id: "u1", sleeper_user_id: "s1" }]);
+    ruleSaysConsensus();
+    let body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
+    expect(h.pickSimModel.mock.calls[0][4]).toBe(false);
+    expect(h.simulateLeague).toHaveBeenLastCalledWith(expect.objectContaining({ model: null }));
+    expect(body.runsBySource).toEqual({ consensus: 1, model: 0 });
+
+    fake.userSettings = [picked("u1", "consensus")];
+    const forLeague = vi.fn(() => view);
+    h.pickSimModel.mockResolvedValue({ model: { forLeague }, picked: { forLeague }, source: "model", reason: "switch rule: model" });
+    body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
+    expect(h.simulateLeague).toHaveBeenLastCalledWith(expect.objectContaining({ model: null }));
+    expect(body.runsBySource).toEqual({ consensus: 1, model: 0 });
+    expect(body.projectionSource).toBe("model");
+  });
+
+  it("a league whose accounts read different lines is run on each, and each account is saved its own odds", async () => {
+    setup([{ user_id: "u1", sleeper_user_id: "s1" }, { user_id: "u2", sleeper_user_id: "s2" }]);
+    fake.userSettings = [picked("u2", "model")];
+    ruleSaysConsensus();
+    const body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
+    expect(h.simulateLeague).toHaveBeenCalledTimes(2);
+    const savedTo = Object.fromEntries(fake.accountUpserts.map((b) => [b[0].user_id, (b[0] as unknown as { title_odds: number }).title_odds]));
+    expect(savedTo).toEqual({ u1: 10, u2: 30 });
+    expect(body.leaguesSimulated).toBe(1);
+    expect(body.runsBySource).toEqual({ consensus: 1, model: 1 });
+    // The shared week-by-week history keeps one run's odds: the rule's lines when an account reads them.
+    expect(fake.historyUpserts).toBe(1);
+    // The league's Sleeper data is read once for both runs.
+    const urls = (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
+    expect(urls.filter((u) => u.endsWith("/league/L-1/rosters"))).toHaveLength(1);
+  });
+
+  it("a league is due again once an account changed its pick after the league's last run", async () => {
+    setup([{ user_id: "u1", sleeper_user_id: "s1" }]);
+    ruleSaysConsensus();
+    const now = Date.now();
+    fake.savedSims = [{ user_id: "u1", league_id: "L-1", computed_at: new Date(now - 60_000).toISOString() }];
+    // Picked before the last run: up to date.
+    fake.userSettings = [picked("u1", "model", new Date(now - 120_000).toISOString())];
+    let body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
+    expect(body).toMatchObject({ ok: true, due: 0 });
+    expect(h.simulateLeague).not.toHaveBeenCalled();
+    // Picked since: run again, on the pick.
+    fake.userSettings = [picked("u1", "model", new Date(now - 1_000).toISOString())];
+    body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
+    expect(body.dueBecause).toEqual({ never: 0, trade: 0, source: 1, schedule: 0 });
+    expect(h.simulateLeague).toHaveBeenCalledWith(expect.objectContaining({ model: view }));
+  });
+
+  it("outside the season the pick is not read: every run is the model's next-season save", async () => {
+    setup([{ user_id: "u1", sleeper_user_id: "s1" }], { season_type: "off", week: 0, season: "2026" });
+    fake.userSettings = [picked("u1", "consensus", new Date().toISOString())];
+    const body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
+    expect(fake.reads.some((r) => r.table === "user_settings")).toBe(false);
+    expect(h.pickSimModel).not.toHaveBeenCalled();
+    expect(body.projectionSource).toBe("model");
+    expect(body.runsBySource).toEqual({ consensus: 0, model: 0 });
+  });
+});
+
 describe("GET time budget", () => {
   // Sept 22 code-review P1 finding #4: this cron had no TIME_BUDGET_MS guard (unlike
   // league-transactions, fixed in the Sept 21 audit's Batch 7), so a growing unique-league
@@ -927,7 +1036,7 @@ describe("GET which leagues are due (site revamp R6)", () => {
     const body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
     expect(body.leaguesFound).toBe(4);
     expect(body.due).toBe(3);
-    expect(body.dueBecause).toEqual({ never: 1, trade: 1, schedule: 1 });
+    expect(body.dueBecause).toEqual({ never: 1, trade: 1, source: 0, schedule: 1 });
     expect(body.leaguesSimulated).toBe(3);
     expect(fake.accountUpserts.map((b) => b[0].league_id).sort()).toEqual(["L-never", "L-old", "L-traded"]);
   });

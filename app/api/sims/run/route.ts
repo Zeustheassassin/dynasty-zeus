@@ -29,6 +29,7 @@ import { loadLiveLeagues } from "../../../../lib/leagueChain";
 import { SLEEPER_BASE_URL } from "../../../../lib/constants";
 import { logger } from "../../../../lib/logger";
 import { makePacedFetch, runLeagueSims, savedRunTimes, liveTradeTimes, type SimTarget } from "../../../../lib/server/simRun";
+import { newestPickAt, readProjectionPicks, type ProjectionPick } from "../../../../lib/server/projectionPicks";
 import { lastSimMark, simDueReason, simInSeason } from "../../../../lib/helpers/simSchedule";
 import type { SleeperLeague, SleeperNFLState } from "../../../../lib/types";
 
@@ -95,9 +96,12 @@ export async function POST(req: NextRequest): Promise<Response> {
   const nflState = await paced<SleeperNFLState>(`${SLEEPER_BASE_URL}/state/nfl`);
   if (!isValidNflState(nflState)) return apiError("Sleeper's NFL state is unavailable", 502, "NFL_STATE_UNAVAILABLE");
 
+  // The account's Consensus | Model pick: its leagues are run on it, and are due again once it changes (in season).
+  const inSeason = simInSeason(nflState);
+  const picks = inSeason ? await readProjectionPicks(db, [user.id]) : new Map<string, ProjectionPick>();
   let run: SleeperLeague[] = leagues;
   if (!force) {
-    const mark = lastSimMark(startedAt, simInSeason(nflState));
+    const mark = lastSimMark(startedAt, inSeason);
     let runTimes: Map<string, number>;
     try {
       runTimes = await savedRunTimes(db, leagues.map((l) => ({ leagueId: l.league_id, userIds: [user.id] })));
@@ -108,7 +112,10 @@ export async function POST(req: NextRequest): Promise<Response> {
     const trades = await liveTradeTimes(paced, leagues.map((l) => l.league_id), nflState);
     const cronFirst = startedAt < mark + CRON_FIRST_MS;
     run = leagues.filter((l) => {
-      const reason = simDueReason({ lastRunAt: runTimes.get(l.league_id) ?? null, lastTradeAt: trades.get(l.league_id) ?? null, mark });
+      const reason = simDueReason({
+        lastRunAt: runTimes.get(l.league_id) ?? null, lastTradeAt: trades.get(l.league_id) ?? null, mark,
+        sourceAt: newestPickAt(picks, [user.id]),
+      });
       return reason != null && !(reason === "schedule" && cronFirst);
     });
   }
@@ -125,6 +132,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       targets,
       owners: { userIdBySleeperId: new Map([[sleeperUserId, user.id]]), leaguesBySleeperId: new Map([[sleeperUserId, allLeagues]]) },
       stopStartingAt: startedAt + START_BUDGET_MS,
+      picks,
     });
     return Response.json({
       simulated: report.simulated,
@@ -132,7 +140,8 @@ export async function POST(req: NextRequest): Promise<Response> {
       notStarted: report.notStarted,
       due: run.length,
       checked: leagues.length,
-      projectionSource: report.projectionSource,
+      // The lines the account's leagues were run on: its own pick, else the switch rule's.
+      projectionSource: picks.get(user.id)?.source ?? report.projectionSource,
     });
   } catch (err) {
     log.error("sims run could not start", { err: err instanceof Error ? err.message : String(err) });

@@ -5,7 +5,7 @@ import { createContext, useContext } from "react";
 import { DEFAULT_SETTINGS } from "./settings/appSettings";
 import type { UseAppSettings } from "../hooks/useAppSettings";
 
-const FALLBACK: UseAppSettings = { settings: DEFAULT_SETTINGS, saveState: "device", updateSettings: () => {} };
+const FALLBACK: UseAppSettings = { settings: DEFAULT_SETTINGS, saveState: "device", updateSettings: () => {}, whenSaved: () => Promise.resolve() };
 
 export const AppSettingsContext = createContext<UseAppSettings>(FALLBACK);
 

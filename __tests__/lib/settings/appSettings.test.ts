@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  DEFAULT_SETTINGS, TODO_KIND_CHOICES, isDefaultSettings, normalizeSettings, withoutKindsOff,
+  DEFAULT_SETTINGS, TODO_KIND_CHOICES, isDefaultSettings, normalizeSettings, withProjectionSource, withoutKindsOff,
 } from "@/lib/settings/appSettings";
 import { TODO_SECTION_OF, type ActionKind } from "@/lib/helpers/actionQueue";
 import { phoneBarFor } from "@/lib/siteNav";
@@ -38,6 +38,31 @@ describe("normalizeSettings", () => {
     const s = normalizeSettings({ upkeepDone: { "renewals:2027": "2027-02-16T12:00:00.000Z", bad: "not a date", n: 4 } });
     expect(s.upkeepDone).toEqual({ "renewals:2027": "2027-02-16T12:00:00.000Z" });
     expect(isDefaultSettings(s)).toBe(false);
+  });
+
+  // 2026-12-09: the Consensus | Model pick is the account's (the user: "If its set to Model in one location i want
+  // it to be model in all locations").
+  it("keeps the Consensus | Model pick and when it changed; anything else is the switch rule's", () => {
+    const s = normalizeSettings({ projectionSource: "model", projectionSourceAt: "2026-12-09T18:00:00.000Z" });
+    expect(s.projectionSource).toBe("model");
+    expect(s.projectionSourceAt).toBe("2026-12-09T18:00:00.000Z");
+    expect(isDefaultSettings(s)).toBe(false);
+    expect(normalizeSettings({ projectionSource: "consensus" }).projectionSource).toBe("consensus");
+    expect(normalizeSettings({ projectionSource: "blend", projectionSourceAt: "soon" })).toEqual(DEFAULT_SETTINGS);
+    // A row saved before the pick was the account's has neither key.
+    expect(normalizeSettings({ tankSwapMinGain: 5 }).projectionSource).toBeNull();
+  });
+
+  it("stamps a changed pick, and leaves the settings alone when it is the one already held", () => {
+    const at = Date.parse("2026-12-09T18:00:00.000Z");
+    const model = withProjectionSource(DEFAULT_SETTINGS, "model", at);
+    expect(model).toMatchObject({ projectionSource: "model", projectionSourceAt: "2026-12-09T18:00:00.000Z" });
+    expect(withProjectionSource(model, "model", at + 5_000)).toBe(model);
+    // Back to the switch rule's is a change too: the saved odds are due a run on it.
+    const rule = withProjectionSource(model, null, at + 60_000);
+    expect(rule.projectionSource).toBeNull();
+    expect(rule.projectionSourceAt).toBe("2026-12-09T18:01:00.000Z");
+    expect(isDefaultSettings(rule)).toBe(false);
   });
 });
 

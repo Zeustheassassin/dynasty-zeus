@@ -22,10 +22,14 @@
 //
 // Where it reads differently from the in-app Simulator (both are measured
 // choices, see HANDOFF R6):
-//   - In season the projection model follows the switch rule (pickSimModel),
-//     the default of a device that never picked Consensus or Model. Outside
-//     the regular season it is always the model's next-season save (the
-//     in-app Simulator's lines with Model on); with no save it doesn't run.
+//   - In season each league is run on its accounts' Consensus | Model pick
+//     (2026-12-09; the account's setting, ./projectionPicks.ts), the same
+//     lines their lineup tools, in-app Simulator and trade previews read. An
+//     account that never picked follows the switch rule (pickSimModel). A
+//     league whose accounts read different lines is run once on each and
+//     each account is saved its own. Outside the regular season it is always
+//     the model's next-season save (the in-app Simulator's lines with Model
+//     on); with no save it doesn't run.
 //   - The consensus is Sleeper's projections alone; the browser blends four
 //     sources. In season with the model in charge it only fills players the
 //     model has no line for.
@@ -85,6 +89,7 @@ import type {
 import type { PlayerUsage } from "../../hooks/usePlayerStats";
 import { fantasySkillPosition } from "../helpers/playerPosition";
 import { pickSimModel, type SimModelPick } from "../projections/simModelData";
+import { sourceGroups, type ProjectionPick } from "./projectionPicks";
 import { readNextSeasonSave, nextSeasonLines, type NextSeasonSave } from "../projections/nextSeasonSave";
 import { hubSeason } from "../projections/hubRows";
 import { lastTradeTime, type TradeTimeSource } from "../helpers/simSchedule";
@@ -477,6 +482,9 @@ export interface SimRunInput {
   owners: SimBoardOwners;
   /** No new league starts once this time has passed (in-flight leagues finish and save). */
   stopStartingAt: number;
+  /** Each account's Consensus | Model pick (./projectionPicks.ts readProjectionPicks). Absent, or an account not in
+   *  it: the switch rule. Read only in season. */
+  picks?: ReadonlyMap<string, ProjectionPick>;
   /** A measuring run (scripts/model/sim-values-check.ts): the same run, read back as well as saved. Never set by the
    *  cron or the app's route. */
   measure?: {
@@ -506,9 +514,13 @@ export interface SimRunReport {
   season: string;
   currentWeek: number;
   ownBoardTeams: number;
-  /** In season, the switch rule's pick; outside it, "model" (the next-season save). */
+  /** In season, the switch rule's pick (what an account that never picked is run on); outside it, "model" (the
+   *  next-season save). */
   projectionSource: SimModelPick["source"];
   projectionSourceReason: string;
+  /** In season, how many league runs read each set of lines (an account's pick, else the rule's; a league whose
+   *  accounts differ counts once on each). */
+  runsBySource: { consensus: number; model: number };
   /** Leagues simulated on the flat per-position multipliers in place of player-by-player values: the next-season
    *  save couldn't be read (in season the run goes on without it), or the model can't fill the league's lineup. */
   pricedFlat: string[];
@@ -529,15 +541,19 @@ export async function runLeagueSims(input: SimRunInput): Promise<SimRunReport> {
   const report: SimRunReport = {
     simulated: [], skippedNoValues: [], failed: [], notStarted: [], accountRowsWritten: 0, historyRowsWritten: 0, season, currentWeek,
     ownBoardTeams: 0, projectionSource: "consensus", projectionSourceReason: "offseason", pricedFlat: [],
+    runsBySource: { consensus: 0, model: 0 },
   };
   if (!targets.length) return report;
 
-  // In season, the projection model once the switch rule passes (what a device that never picked shows), each
-  // league scoring it with its own scoring. Until then, or on a read error: the consensus.
+  // In season, each league on its accounts' pick: the projection model for an account that picked it, or once the
+  // switch rule passes for one that never picked, each league scoring it with its own scoring. Otherwise, or on a
+  // read error: the consensus.
+  const picks: ReadonlyMap<string, ProjectionPick> = (!isOffseason && input.picks) || new Map();
+  const anyPickedModel = targets.some((t) => t.userIds.some((id) => picks.get(id)?.source === "model"));
   let simModelPick: SimModelPick = { model: null, source: "consensus", reason: "offseason" };
   if (!isOffseason) {
     try {
-      simModelPick = await pickSimModel(db, Number(season), currentWeek, Date.now());
+      simModelPick = await pickSimModel(db, Number(season), currentWeek, Date.now(), anyPickedModel);
     } catch (err) {
       log.warn("projection model read failed: this run uses the consensus", { err: err instanceof Error ? err.message : String(err) });
       simModelPick = { model: null, source: "consensus", reason: "model read failed" };
@@ -632,7 +648,8 @@ export async function runLeagueSims(input: SimRunInput): Promise<SimRunReport> {
     fetchCurrentWeekGames(currentWeek),
   ]);
 
-  const simulateOne = async (league: SleeperLeague): Promise<{ rows: SimulationTeamRow[]; valueSource: LeagueValues["source"] } | "no values" | null> => {
+  /** A league's Simulator input, everything but the lines it is run on (`model` null: the consensus). */
+  const prepareOne = async (league: SleeperLeague): Promise<{ simArgs: SimulateLeagueArgs; valueSource: LeagueValues["source"] } | "no values" | null> => {
     const numQbs = getLeagueNumQbs(league);
     const fcDynasty = dynastyByNumQbs[numQbs];
     const fcRedraft = redraftByNumQbs[numQbs];
@@ -710,46 +727,71 @@ export async function runLeagueSims(input: SimRunInput): Promise<SimRunReport> {
       currentWeekGames,
       // A fresh seed each run: no one browser's saved seed to match.
       simSalt: input.measure?.simSalt ?? Math.floor(Math.random() * 1_000_000),
-      model: simModelPick.model?.forLeague(scoringSettings) ?? null,
+      model: null,
       offseasonLines: offseasonLinesFor(scoringSettings),
       winnersBracket,
     };
-    input.measure?.onInputs?.(league.league_id, simArgs);
-    const simulation = simulateLeague(simArgs);
-    return simulation?.rows?.length ? { rows: simulation.rows, valueSource: priced.source } : null;
+    return { simArgs, valueSource: priced.source };
+  };
+  /** The model for a league run on `source` (null: the consensus; also when Model was picked and no save is in the
+   *  window, as on the account's devices). */
+  const modelFor = (source: SimModelPick["source"], league: SleeperLeague) => {
+    const model = source === "model" ? simModelPick.picked ?? simModelPick.model : null;
+    return model?.forLeague(league.scoring_settings ?? DEFAULT_SCORING) ?? null;
   };
 
   const started = await withConcurrency(
     [...targets],
     async (target) => {
       const leagueId = target.league.league_id;
-      let result: Awaited<ReturnType<typeof simulateOne>> = null;
+      let prepared: Awaited<ReturnType<typeof prepareOne>> = null;
       try {
-        result = await simulateOne(target.league);
+        prepared = await prepareOne(target.league);
       } catch (err) {
         log.error("league simulation failed", { leagueId, err: err instanceof Error ? err.message : String(err) });
       }
-      if (result === "no values") { report.skippedNoValues.push(leagueId); return; }
-      if (!result) { report.failed.push(leagueId); return; }
-      const { rows, valueSource } = result;
+      if (prepared === "no values") { report.skippedNoValues.push(leagueId); return; }
+      if (!prepared) { report.failed.push(leagueId); return; }
+      const { simArgs, valueSource } = prepared;
+      // The league's accounts by the lines they read (one group almost always; outside the season always). Each
+      // group's odds go to its own accounts; the shared history keeps the first group's (the rule's lines when an
+      // account reads them).
+      const groups = isOffseason
+        ? [{ source: simModelPick.source, userIds: [...target.userIds] }]
+        : sourceGroups(target.userIds, picks, simModelPick.source);
+      let saved = false;
+      for (const [index, group] of groups.entries()) {
+        let rows: SimulationTeamRow[] | null = null;
+        try {
+          const args: SimulateLeagueArgs = { ...simArgs, model: isOffseason ? null : modelFor(group.source, target.league) };
+          input.measure?.onInputs?.(leagueId, args);
+          rows = simulateLeague(args)?.rows ?? null;
+        } catch (err) {
+          log.error("league simulation failed", { leagueId, source: group.source, err: err instanceof Error ? err.message : String(err) });
+        }
+        if (!rows?.length) continue;
+        if (!isOffseason) report.runsBySource[group.source]++;
+        input.measure?.onLeague(leagueId, rows, valueSource);
+        const computedAt = new Date().toISOString();
+        // Saved as each league finishes, so a run cut short keeps every league already done.
+        for (const userId of group.userIds) {
+          const { error } = await db.from("league_simulations")
+            .upsert(accountSimRows(userId, leagueId, rows, computedAt), { onConflict: "user_id,league_id,roster_id" });
+          if (error) { log.error("league_simulations upsert failed", { leagueId, err: error.message }); continue; }
+          report.accountRowsWritten += rows.length;
+        }
+        if (historyDb && index === 0) {
+          const written = await writeHistoryRows(historyDb, rows.map((row) => ({
+            league_id: leagueId, roster_id: row.rosterId, season, week: currentWeek,
+            playoff_odds: row.playoffOdds ?? 0, title_odds: row.titleOdds ?? 0, expected_wins: row.expectedWins ?? 0,
+            avg_finish: row.avgFinish ?? 0, finish_range: row.finishRange ?? "", computed_at: computedAt,
+          })));
+          report.historyRowsWritten += written;
+        }
+        saved = true;
+      }
+      if (!saved) { report.failed.push(leagueId); return; }
       if (valueSource === "position") report.pricedFlat.push(leagueId);
-      input.measure?.onLeague(leagueId, rows, valueSource);
-      const computedAt = new Date().toISOString();
-      // Saved as each league finishes, so a run cut short keeps every league already done.
-      for (const userId of target.userIds) {
-        const { error } = await db.from("league_simulations")
-          .upsert(accountSimRows(userId, leagueId, rows, computedAt), { onConflict: "user_id,league_id,roster_id" });
-        if (error) { log.error("league_simulations upsert failed", { leagueId, err: error.message }); continue; }
-        report.accountRowsWritten += rows.length;
-      }
-      if (historyDb) {
-        const written = await writeHistoryRows(historyDb, rows.map((row) => ({
-          league_id: leagueId, roster_id: row.rosterId, season, week: currentWeek,
-          playoff_odds: row.playoffOdds ?? 0, title_odds: row.titleOdds ?? 0, expected_wins: row.expectedWins ?? 0,
-          avg_finish: row.avgFinish ?? 0, finish_range: row.finishRange ?? "", computed_at: computedAt,
-        })));
-        report.historyRowsWritten += written;
-      }
       report.simulated.push(leagueId);
     },
     LEAGUE_CONCURRENCY,

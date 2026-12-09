@@ -1,7 +1,8 @@
 // Tests for POST /api/sims/run (site revamp R6): the account's own season sims on the server. The engine
 // (lib/server/simRun.ts) is mocked here; the cron's test covers it. What this file pins: the session guard (never a
-// client-supplied user id), only the caller's own leagues ever run, the Re-run's forced leagues, and the catch-up's
-// due check (never run, run before the mark, or traded in since its run).
+// client-supplied user id), only the caller's own leagues ever run, the Re-run's forced leagues, the catch-up's
+// due check (never run, run before the mark, traded in since its run, or the account's Consensus | Model pick
+// changed since), and the account's pick handed to the engine.
 
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 
@@ -14,6 +15,9 @@ const h = vi.hoisted(() => ({
   liveTradeTimes: vi.fn(),
   leagues: [] as unknown[],
   nflState: { season_type: "regular", week: 13, season: "2026", leg: 13 } as unknown,
+  /** The account's Consensus | Model pick (user_settings), as the route's reader hands it over. */
+  picks: new Map<string, { source: "model" | "consensus"; at: number | null }>(),
+  readProjectionPicks: vi.fn(),
 }));
 
 vi.mock("../../../lib/rateLimit", () => ({ checkRateLimit: h.checkRateLimit }));
@@ -26,6 +30,10 @@ vi.mock("../../../lib/server/simRun", () => ({
   runLeagueSims: h.runLeagueSims,
   savedRunTimes: h.savedRunTimes,
   liveTradeTimes: h.liveTradeTimes,
+}));
+vi.mock("../../../lib/server/projectionPicks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../lib/server/projectionPicks")>()),
+  readProjectionPicks: h.readProjectionPicks,
 }));
 vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({
@@ -64,6 +72,10 @@ beforeEach(() => {
   h.savedRunTimes.mockReset();
   h.liveTradeTimes.mockReset();
   h.liveTradeTimes.mockResolvedValue(new Map());
+  h.nflState = { season_type: "regular", week: 13, season: "2026", leg: 13 };
+  h.picks = new Map();
+  h.readProjectionPicks.mockReset();
+  h.readProjectionPicks.mockImplementation(async () => h.picks);
 });
 
 describe("POST /api/sims/run", () => {
@@ -121,6 +133,42 @@ describe("POST /api/sims/run", () => {
     const body = await (await POST(req({}))).json();
     expect(h.runLeagueSims).not.toHaveBeenCalled();
     expect(body).toEqual({ simulated: [], failed: [], notStarted: [], due: 0, checked: 3 });
+  });
+
+  // 2026-12-09: the Consensus | Model pick is the account's, and its saved odds are run on it.
+  it("hands the account's pick to the engine and answers with the lines its leagues were run on", async () => {
+    h.picks = new Map([["u1", { source: "consensus" as const, at: 1_000 }]]);
+    h.leagues = [dyn("111")];
+    const body = await (await POST(req({ leagueIds: ["111"], force: true }))).json();
+    expect(h.readProjectionPicks.mock.calls[0][1]).toEqual(["u1"]);
+    expect(h.runLeagueSims.mock.calls[0][0].picks).toBe(h.picks);
+    // The engine's own answer is the switch rule's lines ("model" in this file); the account picked the consensus.
+    expect(body.projectionSource).toBe("consensus");
+  });
+
+  it("catch-up: a league is due once the account changed its pick after the league's last run", async () => {
+    // Mid-afternoon UTC: both leagues were run after the day's mark, so only the pick can make one due.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-02T15:00:00Z"));
+    try {
+      const now = Date.now();
+      h.leagues = [dyn("L-before"), dyn("L-after")];
+      h.picks = new Map([["u1", { source: "model" as const, at: now - 60_000 }]]);
+      h.savedRunTimes.mockResolvedValue(new Map([["L-before", now - 120_000], ["L-after", now - 1_000]]));
+      const body = await (await POST(req({}))).json();
+      expect(ranLeagues()).toEqual(["L-before"]);
+      expect(body).toMatchObject({ due: 1, checked: 2 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("outside the season the pick is not read (every run is the model's next-season save)", async () => {
+    h.nflState = { season_type: "off", week: 0, season: "2026", leg: 0 };
+    h.leagues = [dyn("111")];
+    await POST(req({ leagueIds: ["111"], force: true }));
+    expect(h.readProjectionPicks).not.toHaveBeenCalled();
+    expect(h.runLeagueSims.mock.calls[0][0].picks.size).toBe(0);
   });
 
   it("400 for more leagues than one call runs", async () => {

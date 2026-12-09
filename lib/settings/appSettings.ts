@@ -15,9 +15,19 @@
 //   phoneSlots       the phone bar's two middle slots: Home and Leagues stay
 //                    put, "season" follows the time of year (lib/siteNav.ts).
 //   upkeepDone       Upkeep's Done marks: chore key -> when it was marked.
+//   projectionSource the Consensus | Model switch (the user, 2026-12-09: "If its
+//                    set to Model in one location i want it to be model in all
+//                    locations"). The account's one pick: the lineup tools,
+//                    the Simulator and its trade previews on every device,
+//                    and the server's saved sims for the account's leagues
+//                    (lib/server/simRun.ts). Null = the switch rule's pick.
+//                    Was kept on each device (`dz.lineup.projectionSource`).
+//   projectionSourceAt  when that pick last changed: a league whose saved
+//                    odds are older is due a run (lib/helpers/simSchedule.ts).
 // ============================================================
 import type { ActionKind } from "../helpers/actionQueue";
 import { TANK_SWAP_MIN_GAIN_DEFAULT } from "../helpers/actionQueue";
+import type { LineupSource } from "../projections/lineupModel";
 import type { SectionId } from "../siteNav";
 
 /** A phone bar slot: a fixed section, or "season" (Gameday in season, Draft in draft season, Scouting otherwise). */
@@ -28,6 +38,9 @@ export interface AppSettings {
   tankSwapMinGain: number;
   phoneSlots: [PhoneSlot, PhoneSlot];
   upkeepDone: Record<string, string>;
+  /** The account's Consensus | Model pick (null: the switch rule's), and when it last changed (ISO; null: never). */
+  projectionSource: LineupSource | null;
+  projectionSourceAt: string | null;
 }
 
 export const PHONE_SLOT_CHOICES: readonly PhoneSlot[] = ["season", "trade", "gameday", "draft", "scouting", "players", "management"];
@@ -39,6 +52,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tankSwapMinGain: TANK_SWAP_MIN_GAIN_DEFAULT,
   phoneSlots: DEFAULT_PHONE_SLOTS,
   upkeepDone: {},
+  projectionSource: null,
+  projectionSourceAt: null,
 };
 
 /** Every To-Do kind, grouped the way the To-Do screen's tabs are, with what switching it off drops. */
@@ -70,6 +85,8 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 /** Settings read from storage (the account's row or the device's copy), each value checked; anything off is the default. */
 export function normalizeSettings(raw: unknown): AppSettings {
   if (!isRecord(raw)) return { ...DEFAULT_SETTINGS, phoneSlots: [...DEFAULT_PHONE_SLOTS], upkeepDone: {} };
+  const projectionSource: LineupSource | null = raw.projectionSource === "model" || raw.projectionSource === "consensus" ? raw.projectionSource : null;
+  const projectionSourceAt = typeof raw.projectionSourceAt === "string" && Number.isFinite(Date.parse(raw.projectionSourceAt)) ? raw.projectionSourceAt : null;
   const kinds = Array.isArray(raw.todoKindsOff)
     ? [...new Set(raw.todoKindsOff.filter((k): k is ActionKind => typeof k === "string" && ALL_KINDS.has(k)))]
     : [];
@@ -92,7 +109,13 @@ export function normalizeSettings(raw: unknown): AppSettings {
       if (typeof at === "string" && key.length <= 120 && Number.isFinite(Date.parse(at))) upkeepDone[key] = at;
     }
   }
-  return { todoKindsOff: kinds, tankSwapMinGain, phoneSlots, upkeepDone };
+  return { todoKindsOff: kinds, tankSwapMinGain, phoneSlots, upkeepDone, projectionSource, projectionSourceAt };
+}
+
+/** The settings with the Consensus | Model pick changed (null: back to the switch rule's), stamped `at`. The same
+ *  object back when the pick is the one already held. */
+export function withProjectionSource(s: AppSettings, source: LineupSource | null, at: number = Date.now()): AppSettings {
+  return s.projectionSource === source ? s : { ...s, projectionSource: source, projectionSourceAt: new Date(at).toISOString() };
 }
 
 /** Whether the settings differ from the defaults (a device's copy worth saving to an account that has none). */
@@ -100,7 +123,8 @@ export function isDefaultSettings(s: AppSettings): boolean {
   return s.todoKindsOff.length === 0
     && s.tankSwapMinGain === DEFAULT_SETTINGS.tankSwapMinGain
     && s.phoneSlots[0] === DEFAULT_PHONE_SLOTS[0] && s.phoneSlots[1] === DEFAULT_PHONE_SLOTS[1]
-    && Object.keys(s.upkeepDone).length === 0;
+    && Object.keys(s.upkeepDone).length === 0
+    && s.projectionSource === null && s.projectionSourceAt === null;
 }
 
 /** The To-Do list without the kinds switched off. The same array back when nothing is off. */

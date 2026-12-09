@@ -2,6 +2,7 @@
 // useSimModel (stage 13): the Simulator follows the lineup tools' Consensus | Model choice; with the model it adds the
 // other weeks' lines (next week's saves, the last weeks' retro) to this week's and builds the SimModel each league
 // scores. Off with the consensus; "loading" (Run All Sims waits) until the weeks are read.
+import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, waitFor, act, cleanup } from "@testing-library/react";
 
@@ -28,6 +29,7 @@ vi.mock("@/lib/supabaseclient", () => {
 import { useLineupProjections } from "@/app/hooks/useLineupProjections";
 import { useSimModel } from "@/app/hooks/useSimModel";
 import { DEFAULT_SCORING } from "@/lib/helpers/scoring";
+import type { LineupSource } from "@/lib/projections/lineupModel";
 import type { SleeperPlayer } from "@/lib/types";
 
 const PLAYERS = {
@@ -57,11 +59,16 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const inputs = { season: 2026, week: 13, enabled: true, players: PLAYERS, scoring: null };
+/** The lineup hook with the pick held the way useAppState holds the account's. */
+function useWithPick() {
+  const [choice, setChoice] = useState<LineupSource | null>(null);
+  return useLineupProjections({ ...inputs, choice, setChoice });
+}
 
 describe("useSimModel (stage 13)", () => {
   it("is off with the consensus, and builds the model from this week plus the earlier weeks once the model is picked", async () => {
     const { result } = renderHook(() => {
-      const lp = useLineupProjections(inputs);
+      const lp = useWithPick();
       return { lp, sim: useSimModel(lp) };
     });
     expect(result.current.sim.status).toBe("off");
@@ -85,7 +92,7 @@ describe("useSimModel (stage 13)", () => {
   it("falls back to the consensus (not loading) when the model has no save for the week", async () => {
     h.db.projection_model_runs = [];
     const { result } = renderHook(() => {
-      const lp = useLineupProjections(inputs);
+      const lp = useWithPick();
       return { lp, sim: useSimModel(lp) };
     });
     act(() => result.current.lp.setChoice("model"));

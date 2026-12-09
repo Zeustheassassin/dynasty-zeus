@@ -4,7 +4,9 @@
 // the 2026-11-29 prediction-model plan): the Lineup Coach, the League
 // Overview dot / To-Do and Gameday read the app's consensus or the model,
 // one choice app-wide so they never disagree. The user picks with the toggle
-// (kept on this device); until they do, the switch rule picks (K4: the
+// (saved to the account since 2026-12-09, lib/settings/appSettings.ts
+// `projectionSource`: every device and the server's saved sims follow it;
+// useAppState passes it in); until they do, the switch rule picks (K4: the
 // consensus until the model matches it over full live weeks, overall and at
 // every position; lineupModel.ts switchVerdict).
 // When the model is wanted: the current week's lines, each game from the
@@ -21,11 +23,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../lib/supabaseclient";
 import { logger } from "../../lib/logger";
 import { selectAll } from "../../lib/supabasePages";
-import { useLocalStorage } from "../../lib/hooks/useLocalStorage";
 import { DEFAULT_SCORING } from "../../lib/helpers/scoring";
 import type { HubRunMeta } from "../../lib/projections/hubRows";
 import {
-  coveringRuns, defaultLineupSource, isLineupSource, lastSettleAt, liveChance, modelProjectionRows, modelWeekLines,
+  coveringRuns, defaultLineupSource, lastSettleAt, liveChance, modelProjectionRows, modelWeekLines,
   type LineupSource, type ModelWeek, type RuledOutEntry, type SwitchVerdict,
 } from "../../lib/projections/lineupModel";
 import { WeekDraws } from "../../lib/projections/lineupSim";
@@ -36,7 +37,6 @@ import type { ProjectionRow, SleeperPlayer } from "../../lib/types";
 
 const log = logger("app/hooks/useLineupProjections");
 
-const CHOICE_KEY = "dz.lineup.projectionSource";
 const VERDICT_KEY = "dz.lineup.switchVerdict.v1";
 const VERDICT_TTL_MS = 6 * 60 * 60_000;
 const MODEL_POLL_MS = 10 * 60_000;
@@ -49,7 +49,7 @@ export interface LineupProjections {
   enabled: boolean;
   season: number;
   week: number;
-  /** The user's pick on this device (null: the rule's). */
+  /** The account's pick (null: the rule's). */
   choice: LineupSource | null;
   setChoice: (source: LineupSource | null) => void;
   /** The rule's verdict (null: offseason, or not read yet). */
@@ -77,6 +77,9 @@ interface Inputs {
   players: Readonly<Record<string, SleeperPlayer>>;
   /** The selected league's scoring (null: the default). */
   scoring: Record<string, number> | null;
+  /** The account's Consensus | Model pick (null: the switch rule's) and how the toggle changes it. */
+  choice: LineupSource | null;
+  setChoice: (source: LineupSource | null) => void;
 }
 
 /** The week's simulated games with each line's chance to play at `chanceAt`. */
@@ -115,11 +118,7 @@ async function readRuledOut(runIds: string[]): Promise<Map<string, RuledOutEntry
   return new Map(((data ?? []) as Array<{ id: string; ruled_out: RuledOutEntry[] | null }>).map((r) => [r.id, Array.isArray(r.ruled_out) ? r.ruled_out : []]));
 }
 
-export function useLineupProjections({ season, week, enabled, players, scoring }: Inputs): LineupProjections {
-  const [storedChoice, setStoredChoice] = useLocalStorage<LineupSource | null>(CHOICE_KEY, null);
-  const choice = isLineupSource(storedChoice) ? storedChoice : null;
-  const setChoice = useCallback((s: LineupSource | null) => setStoredChoice(s), [setStoredChoice]);
-
+export function useLineupProjections({ season, week, enabled, players, scoring, choice, setChoice }: Inputs): LineupProjections {
   const [verdict, setVerdict] = useState<SwitchVerdict | null>(null);
   useEffect(() => {
     if (!enabled) return;
