@@ -19,8 +19,9 @@ function weeklyProjectionsKey(season: string, weeks: readonly number[]): string 
 
 /**
  * Sleeper's projections for each week in `weeks` (the season simulator's remaining regular-season
- * weeks), reloaded hourly so injury news reaches the sim the same day. Nothing loads while `weeks`
- * is empty (offseason, or the regular season is over).
+ * weeks and the weeks its playoff rounds are played in: weeklyProjections.ts simProjectionWeeks),
+ * reloaded hourly so injury news reaches the sim the same day. Nothing loads while `weeks` is empty
+ * (offseason, or the regular season is over).
  */
 export function useWeeklyProjections(season: string | null, weeks: readonly number[]): WeeklyProjectionsState {
   const [state, setState] = useState<WeeklyProjectionsState>({ weeklyProjections: {} });

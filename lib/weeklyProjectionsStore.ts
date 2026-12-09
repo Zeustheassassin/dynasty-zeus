@@ -1,7 +1,7 @@
 // ============================================================
 // Shared, in-memory client store for Sleeper's per-week projections, keyed by (season, week).
 // ============================================================
-// The season simulator reads every remaining regular-season week (see
+// The season simulator reads every remaining regular-season week and the playoff rounds' weeks (see
 // lib/helpers/weeklyProjections.ts), for the user's own leagues (useAppState) and for a scouted
 // user's (useSpyState). Same shape as fcValuesStore: an in-flight promise so both callers share
 // one request, and a short in-memory TTL — not cachedFetch's localStorage, since seven trimmed

@@ -12,7 +12,7 @@ import {
   createSeededRandom, randomNormal, buildRoundRobinSchedule,
   average, logisticWinProb, percentileFromCounts, mixSeed,
 } from "./math";
-import { getRegularSeasonWeeks, remainingRegularSeasonWeeks, type ScoredWeeklyProjections } from "./weeklyProjections";
+import { getRegularSeasonWeeks, playoffRoundWeeks, remainingRegularSeasonWeeks, type ScoredWeeklyProjections } from "./weeklyProjections";
 import { gameFractionRemaining, normalCdf } from "./gamedayLive";
 import { pickLineupSlots } from "./lineup";
 import { designationPlay, injuryGroup, reportCode, returnChance, weeklyMissRate } from "../projections/availability";
@@ -92,10 +92,12 @@ export interface SimulateLeagueArgs {
   leagueAdjustedFcValues: Record<string, number>;
   leagueAdjustedRedraftValues: Record<string, number>;
   projectedRookiesByRoster: Map<number, PoolPlayer[]>;
-  /** Sleeper's projections for each remaining regular-season week, scored for this league
-   *  (scoreWeeklyProjections). In-season, when every week left to play is present, they decide who
-   *  is available each week — byes, injury return dates, backups. Null or a missing week falls
-   *  back to the hashed byes and this week's injury designations. */
+  /** Sleeper's projections for each remaining regular-season week and each week a playoff round is
+   *  played in (weeklyProjections.ts simProjectionWeeks), scored for this league
+   *  (scoreWeeklyProjections). In-season, when every regular-season week left to play is present,
+   *  they decide who is available each week — byes, injury return dates, backups. Null or a missing
+   *  regular-season week falls back to the hashed byes and this week's injury designations; a
+   *  missing playoff week leaves that round to the whole team, as before 2026-12-08. */
   weeklyProjections: ScoredWeeklyProjections | null;
   /** The NFL scoreboard for the current week, keyed by team (ESPN, via /api/nfl-scoreboard). With
    *  this week's Sleeper matchups in leagueWeeklyMatchups, games that have kicked off count their
@@ -192,9 +194,24 @@ export function simulateLeague({
   const weeklyMode = remainingWeeks.length > 0 && remainingWeeks.every((week) => !!weeklyProjections?.[week]);
   const projectedToPlay = (playerId: string, week: number): boolean =>
     (weeklyProjections?.[week]?.[playerId] ?? 0) > 0;
-  /** A player's average projection over the remaining weeks he's projected to play. */
+  // The playoff rounds are weeks too (2026-12-08). The team's pool was the players projected in a
+  // remaining REGULAR-season week, and the bracket was played with that pool at full strength. So in
+  // the last regular-season week a player on bye (2026 week 14: Arizona and Dallas) was no part of
+  // the playoff rounds he will play in, nor was one due back from an injury only for the playoffs,
+  // while a fill-in starting this week only played every round. With the playoff weeks' projections
+  // in hand, the pool is everyone projected in any week still to play, rounds included, and each
+  // round is played by who is projected that week (playoffSitters below).
+  const playoffWeeks = weeklyMode ? playoffRoundWeeks(selectedLeague, playoffTeams) : [];
+  /** The week bracket round `round` (0 = the first) is played in; null without its projections. */
+  const playoffWeekOf = (round: number): number | null => {
+    const week = playoffWeeks[round];
+    return week != null && weeklyProjections?.[week] ? week : null;
+  };
+  /** Every week still to play that availability is read for: the regular season's, then the rounds'. */
+  const availabilityWeeks = [...remainingWeeks, ...playoffWeeks.filter((week) => !!weeklyProjections?.[week])];
+  /** A player's average projection over the weeks still to play he's projected in. */
   const averageWeeklyProjection = (playerId: string): number => {
-    const weeks = remainingWeeks.filter((week) => projectedToPlay(playerId, week));
+    const weeks = availabilityWeeks.filter((week) => projectedToPlay(playerId, week));
     return weeks.length ? weeks.reduce((sum, week) => sum + (weeklyProjections?.[week]?.[playerId] ?? 0), 0) / weeks.length : 0;
   };
 
@@ -320,8 +337,9 @@ export function simulateLeague({
         return { id, position: p.position, nflTeam: p.team, score: scorePlayer(id) } as PoolPlayer;
       })
       .filter((p): p is PoolPlayer => p !== null)
-      // Out for every week left (season-ending IR, a backup who won't play): not part of the team.
-      .filter((p) => !weeklyMode || remainingWeeks.some((week) => projectedToPlay(p.id, week)));
+      // Out for every week left, playoff rounds included (season-ending IR, a backup who won't play):
+      // not part of the team.
+      .filter((p) => !weeklyMode || availabilityWeeks.some((week) => projectedToPlay(p.id, week)));
     // Stage 16: on the model, a projected rookie with a rookie-model line reads it (his points a game scaled by
     // his expected games), in the units the pool's other strengths are in; without one he keeps FC ÷ 425.
     const rookieExtras: PoolPlayer[] = simulationMode === "offseason"
@@ -562,6 +580,29 @@ export function simulateLeague({
     return Math.max(0.35, Math.min(1.0, pickBestStarters(pool, out).score / baseRaw));
   };
 
+  // Who sits a playoff round, and the share of its full lineup the team fields without them (see
+  // playoffWeeks above). Known before any dice roll, so read once per team and round.
+  const playoffSittersByRound = new Map<number, Map<number, { ids: Set<string>; ratio: number }>>();
+  const playoffSitters = (rosterId: number, round: number): { ids: Set<string>; ratio: number } | null => {
+    const week = playoffWeekOf(round);
+    if (week == null) return null;
+    let byRoster = playoffSittersByRound.get(round);
+    if (!byRoster) { byRoster = new Map(); playoffSittersByRound.set(round, byRoster); }
+    let sitters = byRoster.get(rosterId);
+    if (!sitters) {
+      const pool = rosterPoolMap.get(rosterId) || [];
+      const ids = new Set(pool.filter((p) => !projectedToPlay(p.id, week)).map((p) => p.id));
+      const baseRaw = rosterBaseScore.get(rosterId) || 1;
+      const ratio = ids.size > 0 ? Math.max(0.35, Math.min(1.0, pickBestStarters(pool, ids).score / baseRaw)) : 1;
+      sitters = { ids, ratio };
+      byRoster.set(rosterId, sitters);
+    }
+    return sitters;
+  };
+  /** A team's strength in bracket round `round`: its lineup's, less whoever sits that week. */
+  const playoffLineupScore = (row: SimulationTeamRow, round: number): number =>
+    row.lineupScore * (round >= 0 ? playoffSitters(row.rosterId, round)?.ratio ?? 1 : 1);
+
   // This week's games already played (2026-10-30). Once a player's NFL game kicks off his points
   // are real: a started starter keeps what he's scored (plus, mid-game, the rest of his projection
   // for the share of the game left), and only the slots still open — starters who haven't played,
@@ -665,8 +706,9 @@ export function simulateLeague({
   /**
    * `drawIndex` (model mode): which simulated NFL week this is, the same for every team in the fantasy week, so
    * players in one NFL game (or one offense) move together across fantasy teams too. Negative (playoffs): drawn here.
+   * `playoffRound`: the bracket round a playoff game (simWeek 0) is played in, for who sits it; it draws no dice.
    */
-  const playMatch = (aRosterId: number, bRosterId: number, simWeek: number, rng: () => number, drawIndex = -1) => {
+  const playMatch = (aRosterId: number, bRosterId: number, simWeek: number, rng: () => number, drawIndex = -1, playoffRound = -1) => {
     const aRow = rowByRosterId.get(aRosterId);
     const bRow = rowByRosterId.get(bRosterId);
     if (!aRow || !bRow) {
@@ -705,6 +747,8 @@ export function simulateLeague({
           unavail.add(p.id);
         }
       });
+      // A playoff round: whoever Sleeper doesn't project that week sits, and the lineup fills around him.
+      if (playoffRound >= 0) playoffSitters(rosterId, playoffRound)?.ids.forEach((id) => unavail.add(id));
       const baseRaw = rosterBaseScore.get(rosterId) || 1;
       const calibration = row.lineupScore / baseRaw;
       const picked = pickBestStarters(pool, unavail, partial?.openSlots ?? lineupSlots);
@@ -790,7 +834,7 @@ export function simulateLeague({
         const ratio = baseWeekly > 0 ? Math.max(0.35, Math.min(1.0, weeklyRaw / baseWeekly)) : 1.0;
         return Math.max(scoreFloor, row.lineupScore * ratio + randomNormal(teamDice(rosterId, simWeek, rng)) * row.weeklyStdDev * 0.82);
       }
-      return Math.max(scoreFloor, row.lineupScore + randomNormal(rng) * row.weeklyStdDev);
+      return Math.max(scoreFloor, playoffLineupScore(row, playoffRound) + randomNormal(rng) * row.weeklyStdDev);
     };
 
     const computeScore = (rosterId: number, row: SimulationTeamRow): WeekScore => {
@@ -857,23 +901,26 @@ export function simulateLeague({
     if (byeTeams > 0 && roundTeams.length > byeTeams) {
       const byes = roundTeams.slice(0, byeTeams);
       const winners = pairRound(roundTeams.slice(byeTeams), seededIds)
-        .map(([high, low]) => playMatch(high, low, 0, rng).winner);
+        .map(([high, low]) => playMatch(high, low, 0, rng, -1, eliminatedByRound.length).winner);
       eliminatedByRound.push(roundTeams.slice(byeTeams).filter((id) => !winners.includes(id)));
       roundTeams = bySeed([...byes, ...winners]);
     }
 
     while (roundTeams.length > 1) {
+      // eliminatedByRound has one entry per round played, so its length is this round's number.
       const winners = pairRound(roundTeams, seededIds)
-        .map(([high, low]) => playMatch(high, low, 0, rng).winner);
+        .map(([high, low]) => playMatch(high, low, 0, rng, -1, eliminatedByRound.length).winner);
       eliminatedByRound.push(roundTeams.filter((id) => !winners.includes(id)));
       roundTeams = bySeed(winners);
     }
 
     const places = [...roundTeams];
-    for (let round = eliminatedByRound.length - 1; round >= 0; round--) {
+    const lastRound = eliminatedByRound.length - 1;
+    for (let round = lastRound; round >= 0; round--) {
       const out = bySeed(eliminatedByRound[round]);
       if (out.length === 2) {
-        const placement = playMatch(out[0], out[1], 0, rng);
+        // A round's two losers play for their place the week after (3rd place in the final's week).
+        const placement = playMatch(out[0], out[1], 0, rng, -1, Math.min(round + 1, lastRound));
         places.push(placement.winner, placement.loser);
       } else {
         places.push(...out);
@@ -883,15 +930,16 @@ export function simulateLeague({
   };
 
   // Impact mode's title odds: each team's exact chance of winning the bracket from a seeding. A
-  // playoff game is two normal draws around lineupScore (playMatch at week 0, no injury rolls), so
-  // the chance of winning one has a closed form, and the same pairings as simulatePlayoffs give the
-  // rest. The score floor is left out: it only matters when both teams are in their low tail.
-  const playoffWinChance = (a: number, b: number): number => {
+  // playoff game is two normal draws around lineupScore, less whoever sits that round (playMatch at
+  // week 0, no injury rolls), so the chance of winning one has a closed form, and the same pairings
+  // as simulatePlayoffs give the rest. The score floor is left out: it only matters when both teams
+  // are in their low tail.
+  const playoffWinChance = (a: number, b: number, round: number): number => {
     const aRow = rowByRosterId.get(a);
     const bRow = rowByRosterId.get(b);
     if (!aRow || !bRow) return 0.5;
     const spread = Math.sqrt(aRow.weeklyStdDev ** 2 + bRow.weeklyStdDev ** 2);
-    return spread > 0 ? normalCdf((aRow.lineupScore - bRow.lineupScore) / spread) : 0.5;
+    return spread > 0 ? normalCdf((playoffLineupScore(aRow, round) - playoffLineupScore(bRow, round)) / spread) : 0.5;
   };
   const titleOddsBySeeding = new Map<string, Map<number, number>>();
   const titleOddsFromSeeding = (seededIds: number[]): Map<number, number> => {
@@ -902,27 +950,28 @@ export function simulateLeague({
     const everyResult = (
       pairs: Array<[number, number]>,
       chance: number,
+      round: number,
       then: (winners: number[], chance: number) => void,
       winners: number[] = [],
     ): void => {
       if (winners.length === pairs.length) { then(winners, chance); return; }
       const [high, low] = pairs[winners.length];
-      const highWins = playoffWinChance(high, low);
-      everyResult(pairs, chance * highWins, then, [...winners, high]);
-      everyResult(pairs, chance * (1 - highWins), then, [...winners, low]);
+      const highWins = playoffWinChance(high, low, round);
+      everyResult(pairs, chance * highWins, round, then, [...winners, high]);
+      everyResult(pairs, chance * (1 - highWins), round, then, [...winners, low]);
     };
-    const playRound = (roundTeams: number[], chance: number): void => {
+    const playRound = (roundTeams: number[], chance: number, round: number): void => {
       if (roundTeams.length <= 1) {
         if (roundTeams.length === 1) odds.set(roundTeams[0], (odds.get(roundTeams[0]) || 0) + chance);
         return;
       }
-      everyResult(pairRound(roundTeams, seededIds), chance, (winners, next) => playRound(winners, next));
+      everyResult(pairRound(roundTeams, seededIds), chance, round, (winners, next) => playRound(winners, next, round + 1));
     };
     if (byeTeams > 0 && seededIds.length > byeTeams) {
       const byes = seededIds.slice(0, byeTeams);
-      everyResult(pairRound(seededIds.slice(byeTeams), seededIds), 1, (winners, next) => playRound([...byes, ...winners], next));
+      everyResult(pairRound(seededIds.slice(byeTeams), seededIds), 1, 0, (winners, next) => playRound([...byes, ...winners], next, 1));
     } else {
-      playRound(seededIds, 1);
+      playRound(seededIds, 1, 0);
     }
     titleOddsBySeeding.set(key, odds);
     return odds;

@@ -32,7 +32,7 @@ import { buildInjuryReport, buildOwnedPlayers } from "../../lib/helpers/ownedPla
 import { useLatestRequest } from "../../hooks/useLatestRequest";
 import { useProjections, EVERY_EXTRA_SOURCE } from "../../hooks/useProjections";
 import { useWeeklyProjections } from "../../hooks/useWeeklyProjections";
-import { getRegularSeasonWeeks, remainingRegularSeasonWeeks, scoreWeeklyProjections } from "../../lib/helpers/weeklyProjections";
+import { scoreWeeklyProjections, simProjectionWeeks as simProjectionWeeksFor } from "../../lib/helpers/weeklyProjections";
 import { useSleeperUser } from "../../hooks/useSleeperUser";
 import { useLeagueChain } from "../../hooks/useLeagueChain";
 import { buildLeagueChainIndex, chainLeagueIds, currentLeagueId, leaguesLeftBehind } from "../../lib/leagueChain";
@@ -785,14 +785,11 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     pickFcValues, leagueAdjustedFcValues, winNow,
   });
   // Sleeper's projections for every regular-season week still to play, through the latest week any
-  // of the user's leagues plays before its playoffs. Loaded whenever it's the regular season, not
+  // of the user's leagues plays before its playoffs, and for the weeks their playoff rounds are
+  // played in (who is back for the bracket). Loaded whenever it's the regular season, not
   // just on the Simulator tab: selectedLeagueSimulation feeds pick values, direction and Trade
   // Finder previews from every tab. Scored for the selected league below.
-  const simProjectionWeeks = useMemo(() => {
-    const lastRegularWeek = leagues.reduce(
-      (max, l) => Math.max(max, getRegularSeasonWeeks(l)), 0);
-    return remainingRegularSeasonWeeks(currentNflWeek, lastRegularWeek);
-  }, [leagues, currentNflWeek]);
+  const simProjectionWeeks = useMemo(() => simProjectionWeeksFor(currentNflWeek, leagues), [leagues, currentNflWeek]);
   const { weeklyProjections: rawWeeklyProjections } =
     useWeeklyProjections(nflState?.season ?? null, simProjectionWeeks);
   const selectedLeagueWeeklyProjections = useMemo(

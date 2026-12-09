@@ -61,7 +61,7 @@ import { simulateLeague, type SimulateLeagueArgs } from "../helpers/simulation";
 import { leagueValues, type LeagueValues } from "../helpers/scoringValue";
 import { buildStandingRows } from "../helpers/standings";
 import {
-  getRegularSeasonWeeks, remainingRegularSeasonWeeks, scoreWeeklyProjections, trimSleeperProjectionWeek,
+  getRegularSeasonWeeks, scoreWeeklyProjections, simProjectionWeeks, trimSleeperProjectionWeek,
   type WeeklyProjectionWeek,
 } from "../helpers/weeklyProjections";
 import { projectRookiesByRoster, rookieDraftDone } from "../helpers/rookieProjection";
@@ -199,7 +199,7 @@ async function fetchWeeklyProjectionWeeks(
       : await paced<RawProjItem[]>(`${SLEEPER_PROJECTIONS_BASE}/${season}/${week}?season_type=regular&${PROJ_POS_PARAMS}`, SLEEPER_PLAYERS_TIMEOUT_MS);
     const trimmed = trimSleeperProjectionWeek(Array.isArray(items) ? items : []);
     if (Object.keys(trimmed).length > 0) out[week] = trimmed;
-    else log.warn("weekly projections missing: leagues fall back to hashed byes", { season, week });
+    else log.warn("weekly projections missing: a regular-season week falls back to hashed byes, a playoff week to the whole team", { season, week });
   }, WEEKLY_MATCHUP_CONCURRENCY);
   return out;
 }
@@ -624,10 +624,10 @@ export async function runLeagueSims(input: SimRunInput): Promise<SimRunReport> {
   };
 
   // Sleeper's projections for every regular-season week still to play, through the latest one any league plays
-  // before its playoffs (byes, injury return dates).
-  const lastRegularWeek = leagues.reduce((max, l) => Math.max(max, getRegularSeasonWeeks(l)), 0);
+  // before its playoffs (byes, injury return dates), and for the weeks their playoff rounds are played in (who is
+  // back for the bracket: a player on bye in the last regular-season week).
   const [weeklyProjectionWeeks, currentWeekGames] = await Promise.all([
-    fetchWeeklyProjectionWeeks(season, remainingRegularSeasonWeeks(currentWeek, lastRegularWeek), projIsSeasonMode ? null : rawProjItems, currentWeek, paced),
+    fetchWeeklyProjectionWeeks(season, simProjectionWeeks(currentWeek, leagues), projIsSeasonMode ? null : rawProjItems, currentWeek, paced),
     fetchCurrentWeekGames(currentWeek),
   ]);
 

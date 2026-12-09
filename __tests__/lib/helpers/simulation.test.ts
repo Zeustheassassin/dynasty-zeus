@@ -1395,6 +1395,88 @@ describe("simulateLeague — playoff brackets", () => {
     });
   });
 
+  // 12/08: a playoff round is played by who Sleeper projects that week. bracketArgs is the last regular-season week
+  // (14) of a league whose playoffs start in week 15, the seeding already settled (three wins between neighbors),
+  // every player worth 15, so a team's title chance is its bracket alone. Roster t's players are 1000 + t × 100 + k;
+  // k = 0 (QB), 2 (RB), 4 (WR) are three of its seven starters.
+  describe("who plays each round", () => {
+    const WEEKS = [14, 15, 16, 17];
+    const three = (t: number) => [0, 2, 4].map((k) => String(1000 + t * 100 + k));
+    /** Every player projected 15 every week, except `ids`, who are projected only in `inWeeks`. */
+    const weekly = (ids: string[], inWeeks: number[], weeks = WEEKS) => {
+      const all = Object.keys(bracketArgs(4).players);
+      return Object.fromEntries(weeks.map((week) => [week, Object.fromEntries(
+        all.filter((id) => !ids.includes(id) || inWeeks.includes(week)).map((id) => [id, 15] as const),
+      )]));
+    };
+    /** `ids` aren't projected in `weeks`' first week: Sleeper's this-week projections don't list them either. */
+    const run = (playoffTeams: number, ids: string[], inWeeks: number[], over: Partial<SimulateLeagueArgs> = {}, weeks = WEEKS) => {
+      const args = bracketArgs(playoffTeams);
+      return {
+        ...args,
+        projectionData: (args.projectionData as { sleeperId: string }[]).filter((p) => !ids.includes(p.sleeperId) || inWeeks.includes(14)) as never,
+        weeklyProjections: weekly(ids, inWeeks, weeks),
+        ...over,
+      };
+    };
+    const exact = (args: SimulateLeagueArgs) => simulateLeague({ ...args, impact: { trials: 50, historyRosters: args.rosters } })!;
+
+    it("a player on bye in the last regular-season week plays in the bracket", () => {
+      const sim = exact(run(4, three(0), [15, 16, 17]));
+      const row = sim.rowByRosterId.get(1)!;
+      // The team is whole (7 starters × 15) and so is its title chance, but this week it fields five.
+      expect(row.lineupScore).toBeCloseTo(105, 6);
+      expect(titleOdds(sim)).toEqual([25, 25, 25, 25, 0, 0, 0, 0, 0, 0]);
+      expect(row.upcomingSchedule[0].week).toBe(14);
+      expect(row.upcomingSchedule[0].projectedPoints).toBeCloseTo(75, 6);
+    });
+
+    it("without the playoff weeks' projections he is still left out of it, as before", () => {
+      const sim = exact(run(4, three(0), [15, 16, 17], {}, [14]));
+      expect(sim.rowByRosterId.get(1)!.lineupScore).toBeCloseTo(75, 6);
+      expect(titleOdds(sim)[0]).toBeLessThan(5);
+    });
+
+    it("a fill-in who only plays this week isn't there for the bracket", () => {
+      const sim = exact(run(4, three(1), [14]));
+      expect(sim.rowByRosterId.get(2)!.lineupScore).toBeCloseTo(105, 6);
+      expect(titleOdds(sim)[1]).toBeLessThan(5);
+      expect(titleOdds(sim).reduce((sum, odds) => sum + odds, 0)).toBeCloseTo(100, 0);
+    });
+
+    it("a player back for the final counts there and not in the round before it", () => {
+      const out = titleOdds(exact(run(4, three(2), [14])))[2];
+      const backForFinal = titleOdds(exact(run(4, three(2), [16])))[2];
+      const healthy = titleOdds(exact(run(4, [], [])))[2];
+      expect(healthy).toBe(25);
+      expect(backForFinal).toBeGreaterThan(out);
+      expect(backForFinal).toBeLessThan(healthy - 10);
+    });
+
+    it("a team with a first-round bye doesn't miss a player who is only out that week", () => {
+      // Six playoff teams: seeds 1 and 2 sit out week 15. Seed 3 plays it, and misses the same absence.
+      expect(titleOdds(exact(run(6, three(0), [14, 16, 17])))[0]).toBe(25);
+      expect(titleOdds(exact(run(6, three(2), [14, 16, 17])))[2]).toBeLessThan(5);
+    });
+
+    it("a round whose week has no projections is played by the whole team", () => {
+      // Week 15 is in hand and week 16 isn't: out in week 15 costs the first round, and the final is read whole.
+      const sim = exact(run(4, three(2), [14, 16], {}, [14, 15]));
+      const odds = titleOdds(sim)[2];
+      expect(odds).toBeGreaterThan(0);
+      expect(odds).toBeLessThan(15);
+    });
+
+    it("playing the brackets out agrees with the exact share", () => {
+      const RUNS = 12; // 3,000 seasons
+      const totals = Array.from({ length: TEAMS }, () => 0);
+      for (let salt = 0; salt < RUNS; salt++) {
+        titleOdds(simulateLeague(run(4, three(2), [16], { simSalt: salt * 47 + 3 }))!).forEach((odds, i) => { totals[i] += odds / RUNS; });
+      }
+      titleOdds(exact(run(4, three(2), [16]))).forEach((odds, i) => expect(Math.abs(totals[i] - odds)).toBeLessThan(3));
+    }, 30000);
+  });
+
   it("7 playoff teams: only the 1 seed sits out the first round", () => {
     const sim = simulateLeague(bracketArgs(7))!;
     expect(sim.rowByRosterId.get(1)!.byeOdds).toBe(100);

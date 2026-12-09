@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  trimSleeperProjectionWeek, scoreWeeklyProjections, remainingRegularSeasonWeeks,
+  trimSleeperProjectionWeek, scoreWeeklyProjections, remainingRegularSeasonWeeks, playoffRoundWeeks, simProjectionWeeks,
 } from "@/lib/helpers/weeklyProjections";
 
 describe("trimSleeperProjectionWeek", () => {
@@ -49,5 +49,52 @@ describe("remainingRegularSeasonWeeks", () => {
   it("is empty in the offseason and once the regular season is over", () => {
     expect(remainingRegularSeasonWeeks(0, 14)).toEqual([]);
     expect(remainingRegularSeasonWeeks(15, 14)).toEqual([]);
+  });
+});
+
+const lg = (playoff_week_start: number | null, playoff_teams: number | null) => ({ settings: { playoff_week_start, playoff_teams } });
+
+describe("playoffRoundWeeks", () => {
+  it("one week a round from the first playoff week, as many rounds as the playoff teams need", () => {
+    expect(playoffRoundWeeks(lg(15, 6))).toEqual([15, 16, 17]);
+    expect(playoffRoundWeeks(lg(15, 8))).toEqual([15, 16, 17]);
+    expect(playoffRoundWeeks(lg(15, 7))).toEqual([15, 16, 17]);
+    expect(playoffRoundWeeks(lg(16, 4))).toEqual([16, 17]);
+    expect(playoffRoundWeeks(lg(14, 2))).toEqual([14]);
+  });
+
+  it("reads three rounds from week 15 when the league doesn't say", () => {
+    expect(playoffRoundWeeks(null)).toEqual([15, 16, 17]);
+    expect(playoffRoundWeeks(lg(null, null))).toEqual([15, 16, 17]);
+  });
+
+  it("takes the caller's count of playoff teams over the league's", () => {
+    expect(playoffRoundWeeks(lg(15, null), 4)).toEqual([15, 16]);
+  });
+
+  it("leaves off a round past the NFL's last week", () => {
+    expect(playoffRoundWeeks(lg(17, 8))).toEqual([17, 18]);
+  });
+});
+
+describe("simProjectionWeeks", () => {
+  it("the regular-season weeks left, then every league's playoff rounds", () => {
+    expect(simProjectionWeeks(14, [lg(15, 6)])).toEqual([14, 15, 16, 17]);
+    expect(simProjectionWeeks(12, [lg(15, 4)])).toEqual([12, 13, 14, 15, 16]);
+  });
+
+  it("covers leagues on different calendars, each week once", () => {
+    expect(simProjectionWeeks(13, [lg(14, 4), lg(15, 6), lg(16, 4)])).toEqual([13, 14, 15, 16, 17]);
+  });
+
+  it("is empty in the offseason and once every league's regular season is over", () => {
+    expect(simProjectionWeeks(0, [lg(15, 6)])).toEqual([]);
+    expect(simProjectionWeeks(15, [lg(15, 6)])).toEqual([]);
+    expect(simProjectionWeeks(14, [])).toEqual([]);
+  });
+
+  it("never asks for a playoff week already played", () => {
+    // One league still in its regular season (through week 15), another whose playoffs began in week 14.
+    expect(simProjectionWeeks(15, [lg(16, 4), lg(14, 6)])).toEqual([15, 16, 17]);
   });
 });

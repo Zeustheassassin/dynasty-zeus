@@ -171,6 +171,52 @@ describe("simulateLeague on the projection model (stage 13)", () => {
     expect(after.rows.map((r) => [r.rosterId, r.playoffOdds, r.titleOdds])).toEqual(before.rows.map((r) => [r.rosterId, r.playoffOdds, r.titleOdds]));
   });
 
+  it("a player on bye in the last regular-season week plays in the playoffs (12/08)", () => {
+    // Week 8 of 8, teams 1 and 2 already in the two-team playoffs (week 9). Team 1's only QB, its best player, is
+    // on bye: no line this week, his newest line for later, and Sleeper projects him in week 9 alone.
+    const ids = Object.keys(fixture().players);
+    const line = (id: string) => (id === "p0" ? 40 : evenLines(id));
+    const base = fakeModel(line, () => false, 8);
+    const model: SimLeagueModel = {
+      ...base,
+      currentLine: (id) => (id === "p0" ? null : base.currentLine(id)),
+      current: (id) => (id === "p0" ? null : base.current(id)),
+    };
+    const week = (noQb: boolean) => Object.fromEntries(ids.filter((id) => !(noQb && id === "p0")).map((id) => [id, 10] as const));
+    const last = (weeklyProjections: SimulateLeagueArgs["weeklyProjections"]) => simulateLeague(args({
+      nflState: { season: "2099", week: 8, season_type: "regular" } as never,
+      projectionWeek: 8,
+      leagueWeeklyMatchups: { 777: [1, 2, 3, 4, 5, 6, 7, 8].map((w) => mk(w, w < 8 ? [100, 100, 100, 100] : [0, 0, 0, 0])) },
+      standings: [7, 6, 1, 0].map((wins, i) => ({ roster_id: i + 1, wins, losses: 7 - wins, fpts: 700, max_pf: 800 })) as never,
+      model, weeklyProjections,
+    }))!;
+    const withPlayoffWeek = last({ 8: week(true), 9: week(false) });
+    const regularOnly = last({ 8: week(true) });
+    const r1 = withPlayoffWeek.rowByRosterId.get(1)!;
+    expect(r1.playoffOdds).toBe(100);
+    // He is part of the team again, and the final is played with him; this week still isn't.
+    expect(r1.lineupScore).toBeGreaterThan(regularOnly.rowByRosterId.get(1)!.lineupScore + 15);
+    expect(r1.titleOdds).toBeGreaterThan(regularOnly.rowByRosterId.get(1)!.titleOdds + 15);
+    expect(r1.upcomingSchedule[0].projectedPoints).toBeLessThan(r1.lineupScore - 15);
+  });
+
+  it("a player out for the playoff week sits the final on the model too (12/08)", () => {
+    const ids = Object.keys(fixture().players);
+    const line = (id: string) => (id === "p0" ? 40 : evenLines(id));
+    const week = (noQb: boolean) => Object.fromEntries(ids.filter((id) => !(noQb && id === "p0")).map((id) => [id, 10] as const));
+    const last = (weeklyProjections: SimulateLeagueArgs["weeklyProjections"]) => simulateLeague(args({
+      nflState: { season: "2099", week: 8, season_type: "regular" } as never,
+      projectionWeek: 8,
+      leagueWeeklyMatchups: { 777: [1, 2, 3, 4, 5, 6, 7, 8].map((w) => mk(w, w < 8 ? [100, 100, 100, 100] : [0, 0, 0, 0])) },
+      standings: [7, 6, 1, 0].map((wins, i) => ({ roster_id: i + 1, wins, losses: 7 - wins, fpts: 700, max_pf: 800 })) as never,
+      model: fakeModel(line, () => false, 8), weeklyProjections,
+    }))!;
+    const healthy = last({ 8: week(false), 9: week(false) });
+    const outForFinal = last({ 8: week(false), 9: week(true) });
+    expect(outForFinal.rowByRosterId.get(1)!.lineupScore).toBeCloseTo(healthy.rowByRosterId.get(1)!.lineupScore, 6);
+    expect(outForFinal.rowByRosterId.get(1)!.titleOdds).toBeLessThan(healthy.rowByRosterId.get(1)!.titleOdds - 15);
+  });
+
   it("counts real points of games already played and draws only the rest", () => {
     // Week 5 under way: team 1's starters all played (locked); everyone else's game hasn't started.
     const f = fixture();

@@ -34,7 +34,7 @@ import { topFreeAgents } from "../lib/helpers/freeAgents";
 import { simulateLeague } from "../lib/helpers/simulation";
 import { buildStandingRows } from "../lib/helpers/standings";
 import { projectRookiesByRoster } from "../lib/helpers/rookieProjection";
-import { getRegularSeasonWeeks, remainingRegularSeasonWeeks, scoreWeeklyProjections } from "../lib/helpers/weeklyProjections";
+import { scoreWeeklyProjections, simProjectionWeeks } from "../lib/helpers/weeklyProjections";
 import { useLeagueOverview } from "./useLeagueOverview";
 import { useWeeklyProjections } from "./useWeeklyProjections";
 import type { PlayerUsage } from "./usePlayerStats";
@@ -211,12 +211,10 @@ export function useSpyState({
     useLeagueOverview(targetLeagues, targetUser);
 
   // Sleeper's remaining-week projections (byes, injury return dates) through the latest regular-season
-  // week any of the target's leagues plays — the same shared store as the user's own sims.
-  const spyProjectionWeeks = useMemo(() => {
-    const lastRegularWeek = targetLeagues.reduce(
-      (max, l) => Math.max(max, getRegularSeasonWeeks(l)), 0);
-    return remainingRegularSeasonWeeks(getCurrentNflWeek(nflState), lastRegularWeek);
-  }, [targetLeagues, nflState]);
+  // week any of the target's leagues plays, and for their playoff rounds' weeks — the same shared
+  // store as the user's own sims.
+  const spyProjectionWeeks = useMemo(
+    () => simProjectionWeeks(getCurrentNflWeek(nflState), targetLeagues), [targetLeagues, nflState]);
   const { weeklyProjections: rawWeeklyProjections } =
     useWeeklyProjections(nflState?.season ?? null, spyProjectionWeeks);
 

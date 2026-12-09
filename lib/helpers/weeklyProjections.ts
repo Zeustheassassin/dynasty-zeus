@@ -90,3 +90,31 @@ export function remainingRegularSeasonWeeks(currentWeek: number, regularSeasonWe
   if (currentWeek <= 0) return [];
   return Array.from({ length: Math.max(regularSeasonWeeks - currentWeek + 1, 0) }, (_, idx) => currentWeek + idx);
 }
+
+/** The last week the NFL plays, and so the last one Sleeper projects. */
+export const LAST_NFL_WEEK = 18;
+
+type PlayoffLeague = { settings?: { playoff_week_start?: number | null; playoff_teams?: number | null } | null } | null | undefined;
+
+/** The week each round of a league's playoff bracket is played in, first round first: one week a
+ *  round from its first playoff week, as many rounds as its playoff teams need (4 teams play two,
+ *  5 to 8 three; three when the count isn't known), the same reading as holds.ts leagueLastWeek.
+ *  A round past the NFL's last week has no games to project and is left off the end. */
+export function playoffRoundWeeks(league: PlayoffLeague, playoffTeams: number = Number(league?.settings?.playoff_teams) || 0): number[] {
+  const first = getRegularSeasonWeeks(league) + 1;
+  const rounds = playoffTeams > 1 ? Math.ceil(Math.log2(playoffTeams)) : playoffTeams === 1 ? 0 : 3;
+  return Array.from({ length: rounds }, (_, round) => first + round).filter((week) => week <= LAST_NFL_WEEK);
+}
+
+/** The weeks whose projections the season simulator reads for `leagues`: every regular-season week
+ *  still to play, through the latest one any of them plays before its playoffs, then every week a
+ *  playoff round of any of them is played in (2026-12-08: a player on bye in the last regular-season
+ *  week, or back from an injury only for the playoffs, plays in the bracket). Empty outside the
+ *  regular season or once every league's is over. */
+export function simProjectionWeeks(currentWeek: number, leagues: readonly PlayoffLeague[]): number[] {
+  const lastRegularWeek = leagues.reduce((max, league) => Math.max(max, getRegularSeasonWeeks(league)), 0);
+  const weeks = new Set(remainingRegularSeasonWeeks(currentWeek, lastRegularWeek));
+  if (weeks.size === 0) return [];
+  leagues.forEach((league) => playoffRoundWeeks(league).forEach((week) => { if (week >= currentWeek) weeks.add(week); }));
+  return [...weeks].sort((a, b) => a - b);
+}
