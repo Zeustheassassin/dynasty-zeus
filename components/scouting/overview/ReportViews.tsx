@@ -145,13 +145,12 @@ function ScoreStrip({ p, pos, report }: { p: ProspectWithStats; pos: CompositePo
       ...(d.speed?.value ? [`speed ${signed(weights.speed * d.speed.value, 2)}`] : []),
       ...(d.lightInside ? [`light inside ${signed(weights.lightInside * d.lightInside.value, 2)}`] : []),
       ...(d.rushing ? [`rushing ${signed(weights.rushing * d.rushing.value, 2)}`] : []),
-      ...(d.qbDiscount ? [`QB pre-draft ${signed(d.qbDiscount.value, 2)}`] : []),
     ];
     const ageTitle = d.rookieAge
       ? `Age ${d.rookieAge.years.toFixed(1)} as a rookie${d.rookieAge.estimated ? " (est. from HS class)" : ""}; ${pos} primes end at ${PRIME_END_AGE[pos]}`
       : "Age unknown";
     tiles.push(<ScoreTile key="dyn" label="DYNASTY" value={signed(d.dynasty, 2)} tone={toneOf(d.dynasty)} lines={[parts.join(" · ")]}
-      title={[`AE Score ${signed(d.aeScore, 2)}`, ageTitle, ...d.flags.map((f) => `Size: ${f.label}`), ...(d.speed ? [`Speed: ${d.speed.label}`] : []), ...(d.lightInside ? [`Red flag: ${d.lightInside.label}`] : []), ...(d.rushing ? [`Rushing: ${d.rushing.label}`] : []), ...(d.qbDiscount ? [`QB pre-draft: ${d.qbDiscount.label}`] : []), "Weighted by the Big Board's Dynasty sliders."].join("\n")} />);
+      title={[`AE Score ${signed(d.aeScore, 2)}`, ageTitle, ...d.flags.map((f) => `Size: ${f.label}`), ...(d.speed ? [`Speed: ${d.speed.label}`] : []), ...(d.lightInside ? [`Red flag: ${d.lightInside.label}`] : []), ...(d.rushing ? [`Rushing: ${d.rushing.label}`] : []), "Weighted by the Big Board's Dynasty sliders."].join("\n")} />);
     // The tape-vs-draft dock (dynastyScore.ts capitalGapDock): on the tile's line when it takes something off, in words in its title.
     const gapLine = gapDockLine(d, weights);
     const gapPart = d.gapDock ? [`gap ${signed(d.gapDock, 2)}`] : [];

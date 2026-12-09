@@ -21,8 +21,6 @@ import {
   rookieCompetition,
   QB_DRAFT_CAPITAL,
   QB_FULL_CAPITAL_LAST,
-  QB_PREDRAFT_SCALE,
-  qbPredraftDiscount,
   QB_SLOT_RATES,
   qbSlotValue,
   RB_DRAFT_CAPITAL,
@@ -184,27 +182,22 @@ describe("scoreDynasty", () => {
     expect(scoreDynasty({ ...light, pos: "WR", runSideTag: insideTag }, PLAIN).lightInside).toBeNull();
   });
 
-  it("counts 80% of a QB's AE Score before the draft, and never in Dynasty+ (the user, 2026-11-18)", () => {
-    expect(QB_PREDRAFT_SCALE).toBe(0.8);
+  it("counts a QB's whole AE Score before the draft too: no pre-draft discount (removed 2026-12-09)", () => {
     const zero = { ...PLAIN, age: 0, size: 0, speed: 0, rushing: 0 };
     const qb = (aeScore: number, extra: Partial<DynastyInputs> = {}) =>
       scoreDynasty({ ...base, pos: "QB", aeScore, ...extra }, zero);
-    // A strong QB loses 20% of his edge, a weak one comes 20% back toward 0.
-    expect(qb(1.65).dynasty).toBeCloseTo(1.32, 12);
-    expect(qb(1.65).qbDiscount!.value).toBeCloseTo(-0.33, 12);
-    expect(qb(-1).dynasty).toBeCloseTo(-0.8, 12);
-    expect(qb(0).qbDiscount).toBeNull();
-    // Off once his class is drafted.
+    // From 2026-11-18 to 12-09 only 80% of it counted before his class was drafted (1.65 read 1.32, −1 read −0.8).
+    expect(qb(1.65).dynasty).toBeCloseTo(1.65, 12);
+    expect(qb(-1).dynasty).toBeCloseTo(-1, 12);
+    expect(qb(1.65)).not.toHaveProperty("qbDiscount");
+    // The same before and after his class is drafted.
     expect(qb(1.65, { classDrafted: true }).dynasty).toBeCloseTo(1.65, 12);
-    expect(qb(1.65, { classDrafted: true }).qbDiscount).toBeNull();
-    // Dynasty+ backs it out, so a pick set before May 1 doesn't stack it with the QB capital curve.
+    // Dynasty+ never carried the discount, so it reads as it did: his tape plus the QB capital curve.
     const early = qb(1.65, { draftRound: 1, draftPick: 3 });
     const drafted = qb(1.65, { draftRound: 1, draftPick: 3, classDrafted: true });
     expect(early.plus!).toBeCloseTo(drafted.plus!, 12);
     expect(early.plus!).toBeCloseTo(1.65 + 2 * draftCapitalForPick(3, "QB"), 12);
-    // Other positions never.
     for (const pos of ["RB", "WR", "TE"] as const) {
-      expect(qbPredraftDiscount(pos, 1.65, false)).toBeNull();
       expect(scoreDynasty({ ...base, pos, aeScore: 1.65 }, zero).dynasty).toBeCloseTo(1.65, 12);
     }
   });
@@ -480,12 +473,11 @@ describe("projected pick from the consensus board", () => {
 
   const qb: DynastyInputs = { pos: "QB", aeScore: 1.5, rookieAge: null, heightIn: null, weightLb: null, draftRound: null, draftPick: null };
 
-  it("gives Dynasty+ from the rank when no round is set, backing out the QB discount", () => {
+  it("gives Dynasty+ from the rank when no round is set, on a QB's whole Dynasty Score", () => {
     const d = scoreDynasty({ ...qb, consensusRank: 40 }, PLAIN);
     expect(d.projected).toEqual({ rank: 40, from: 30, to: 50 });
     expect(d.draftCapital).toBeCloseTo(projectedCapital(40, "QB"), 12);
-    // Dynasty carries the pre-draft discount; Dynasty+ takes it off, as with a real pick.
-    expect(d.dynasty).toBeCloseTo(1.5 * QB_PREDRAFT_SCALE, 12);
+    expect(d.dynasty).toBeCloseTo(1.5, 12);
     expect(d.plus).toBeCloseTo(1.5 + 2 * projectedCapital(40, "QB"), 12);
   });
 
@@ -603,10 +595,10 @@ describe("the tape-vs-draft dock", () => {
     expect(Object.is(scoreDynasty({ ...wr, consensusRank: 40 }, PLAIN).gapDock, 0)).toBe(true);
   });
 
-  it("reads a QB's tape without the pre-draft discount", () => {
+  it("reads a QB's tape as his Dynasty Score, like every position's", () => {
     const d = scoreDynasty({ ...wr, pos: "QB", aeScore: 1.5, consensusRank: 40 }, D);
     const cap = projectedCapital(40, "QB");
-    expect(d.dynasty).toBeCloseTo(1.5 * QB_PREDRAFT_SCALE, 12);
+    expect(d.dynasty).toBeCloseTo(1.5, 12);
     expect(d.gapDock).toBeCloseTo(-0.5 * Math.abs(2 * cap - 1.5), 12);
     expect(d.plus).toBeCloseTo(plusBeforeLanding(1.5, cap, D), 12);
   });

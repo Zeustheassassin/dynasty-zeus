@@ -43,7 +43,7 @@ import { PRESS_REDEFINED_AT } from "./coverageEra";
 import { SAMPLE_FULL_PLAYS } from "./sampleTiers";
 import {
   COMPETITION_CAP, COMPETITION_FULL_GAP, COMPETITION_PER_PLAYER, CONSENSUS_WINDOW, DRAFT_CAPITAL, FRAME_NORMS, LANDING_FIRST_CLASS,
-  LAST_PICK, NOT_ON_CONSENSUS_CAPITAL, PRIME_END_AGE, QB_DRAFT_CAPITAL, QB_FULL_CAPITAL_LAST, QB_PREDRAFT_SCALE, QB_SLOT_RATES, RB_DRAFT_CAPITAL,
+  LAST_PICK, NOT_ON_CONSENSUS_CAPITAL, PRIME_END_AGE, QB_DRAFT_CAPITAL, QB_FULL_CAPITAL_LAST, QB_SLOT_RATES, RB_DRAFT_CAPITAL,
   REFERENCE_ROOKIE_AGE, SIZE_CAP, SIZE_PER_SD, WR_LIGHT_PENALTY, WR_LIGHT_WEIGHT, careerWindowAdjustment, draftCapitalForPick,
   qbSlotValue, gapWeight, type DynastyWeights,
 } from "./dynastyScore";
@@ -440,12 +440,6 @@ function dynastySection(pos: CompositePos, w: DynastyWeights): RuleSection {
       size: `up to ${signedText(RUSH_BONUS_MAX)}`,
       detail: `Rushing yards per game over PFF's full college seasons: 0 at the median (${RUSH_YPG_START}), all of it at ${RUSH_YPG_FULL} (the top 10%), times a passing gate (none in the bottom third of scored QBs by passing, all of it in the top third).`,
     });
-    rules.push({
-      key: "qb_discount", label: "QB pre-draft discount", on: QB_PREDRAFT_SCALE < 1,
-      state: "no slider; off once his class is drafted, and Dynasty+ backs it out",
-      size: `×${QB_PREDRAFT_SCALE} of his AE Score`,
-      detail: `Before the draft ${pct(QB_PREDRAFT_SCALE)} of a QB's AE Score counts: his value swings most on his pick, which Dynasty+ prices in.`,
-    });
   }
   return {
     key: "dynasty",
@@ -489,7 +483,7 @@ function plusSection(pos: CompositePos, w: DynastyWeights): RuleSection {
     {
       key: "gap", label: "Tape vs draft gap", ...gapSlider(w),
       size: `−${pct(gapWeight(w))} of the gap`,
-      detail: `The gap between his Dynasty Score${pos === "QB" ? " (less the QB pre-draft discount)" : ""} and his draft capital at the Draft slider's weight: the slider's share of it comes off, whichever of the two is higher, so he ranks high only when both agree. Never a bonus. The landing pieces below are added after it, untouched.`,
+      detail: `The gap between his Dynasty Score and his draft capital at the Draft slider's weight: the slider's share of it comes off, whichever of the two is higher, so he ranks high only when both agree. Never a bonus. The landing pieces below are added after it, untouched.`,
     },
     {
       key: "competition", label: "Rookie competition", ...slider(w, "landing", landing),
@@ -528,7 +522,7 @@ function plusSection(pos: CompositePos, w: DynastyWeights): RuleSection {
   return {
     key: "plus",
     title: "Dynasty+",
-    note: `Dynasty+ = Dynasty${pos === "QB" ? " less the QB pre-draft discount" : ""} + each piece × its slider, less the Gap slider's share of the gap between his tape and his draft capital. The landing pieces wait for the real pick.`,
+    note: `Dynasty+ = Dynasty + each piece × its slider, less the Gap slider's share of the gap between his tape and his draft capital. The landing pieces wait for the real pick.`,
     rules,
   };
 }

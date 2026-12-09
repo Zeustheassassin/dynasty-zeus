@@ -51,7 +51,9 @@ describe("scoreRules", () => {
   it("shows each position's own pieces and only those", () => {
     expect(rule("RB", "baseline")).toMatchObject({ size: "−0.10", on: true });
     for (const k of ["speed", "light_inside", "run_mix", "frame"]) expect(keys("RB")).toContain(k);
-    for (const k of ["middle", "rushing", "qb_discount"]) expect(keys("QB")).toContain(k);
+    for (const k of ["middle", "rushing"]) expect(keys("QB")).toContain(k);
+    // The QB pre-draft discount was removed 2026-12-09.
+    expect(keys("QB")).not.toContain("qb_discount");
     expect(keys("QB")).not.toContain("frame");
     expect(keys("TE")).not.toContain("frame");
     for (const k of ["alignment", "light_wr", "press_era"]) expect(keys("WR")).toContain(k);
@@ -98,7 +100,7 @@ describe("scoreRules", () => {
   it("Dynasty+: the tape-vs-draft gap reads its slider as a share, off at 0", () => {
     expect(rule("WR", "gap")).toMatchObject({ on: true, size: "−50% of the gap", state: "Gap slider 0.50: 50% of the gap comes off, real pick or projected" });
     expect(rule("WR", "gap", { ...DEFAULT_DYNASTY_WEIGHTS, gap: 0 })).toMatchObject({ on: false, size: "−0% of the gap", state: "Gap slider 0.00: off" });
-    expect(rule("QB", "gap")!.detail).toContain("(less the QB pre-draft discount)");
+    expect(rule("QB", "gap")!.detail).not.toContain("QB pre-draft");
     expect(rule("WR", "gap")!.detail).not.toContain("QB pre-draft");
     // Listed right under the capital it is measured against.
     expect(keys("WR").indexOf("gap")).toBe(keys("WR").indexOf("projected") + 1);

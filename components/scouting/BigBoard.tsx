@@ -8,7 +8,7 @@ import {
   QB_FULL_TRUST, RB_FULL_TRUST, WR_ALL_FULL_TRUST, WR_CORE_FULL_TRUST, POSITION_BASELINE,
 } from "../../lib/scouting/aeComposite";
 import {
-  PRIME_END_AGE, REFERENCE_ROOKIE_AGE, QB_PREDRAFT_SCALE,
+  PRIME_END_AGE, REFERENCE_ROOKIE_AGE,
   WEIGHT_MIN, WEIGHT_STEP, weightMax, gapDockLine,
   type DynastyBreakdown, type DynastyWeights,
 } from "../../lib/scouting/dynastyScore";
@@ -1065,24 +1065,20 @@ export default function BigBoard({
     }
     if (d.lightInside) lines.push(`Red flag: ${d.lightInside.label} → ${signed(weights.lightInside * d.lightInside.value, 2)}`);
     if (d.rushing) lines.push(`Rushing: ${d.rushing.label} → ${signed(weights.rushing * d.rushing.value, 2)}`);
-    if (d.qbDiscount) lines.push(`QB pre-draft: ${d.qbDiscount.label} → ${signed(d.qbDiscount.value, 2)}`);
     lines.push(`= Dynasty ${signed(d.dynasty, 2)}`);
     // The tape-vs-draft dock (dynastyScore.ts capitalGapDock), right under the capital it is measured against.
     const gapLine = plus ? gapDockLine(d, weights) : null;
     if (plus && d.draftCapital != null && d.projected) {
-      if (d.qbDiscount) lines.push(`QB pre-draft discount comes off (the projected pick prices it in) → ${signed(-d.qbDiscount.value, 2)}`);
       lines.push(`Projected: ${projectedCapitalLabel(d.projected.rank, p.position, p.consensus_at)} → ${signed(weights.draft * d.draftCapital, 2)}`);
       if (gapLine) lines.push(gapLine);
       lines.push("Capital only: the landing spot waits for his real pick, which replaces this");
       lines.push(`= Dynasty+ ${signed(d.plus!, 2)} (projected)`);
     } else if (plus && d.draftCapital != null && d.projectedUndrafted) {
-      if (d.qbDiscount) lines.push(`QB pre-draft discount comes off (the projected pick prices it in) → ${signed(-d.qbDiscount.value, 2)}`);
       lines.push(`NC: ${projectedUndraftedLabel(p.consensus_at)} → ${signed(weights.draft * d.draftCapital, 2)}`);
       if (gapLine) lines.push(gapLine);
       lines.push("His real round replaces this");
       lines.push(`= Dynasty+ ${signed(d.plus!, 2)} (projected undrafted)`);
     } else if (plus && d.draftCapital != null) {
-      if (d.qbDiscount) lines.push(`QB pre-draft discount comes off (the pick prices it in) → ${signed(-d.qbDiscount.value, 2)}`);
       lines.push(`Drafted: ${draftCapitalLabel(p.draft_round!, p.draft_pick, p.position)} → ${signed(weights.draft * d.draftCapital, 2)}`);
       if (gapLine) lines.push(gapLine);
       lines.push(...landingLines(d.landing, p.draft_class_year, weights));
@@ -1180,8 +1176,7 @@ export default function BigBoard({
     `age vs a typical ${REFERENCE_ROOKIE_AGE}-year-old rookie; primes end RB ${PRIME_END_AGE.RB}, WR ${PRIME_END_AGE.WR}, ` +
     `TE ${PRIME_END_AGE.TE}, QB ${PRIME_END_AGE.QB}), size (RB and WR pounds per inch of height vs the position's typical, plus WRs under 175 lb), ` +
     `an RB's speed floor (Speed Score under ${RB_SPEED_FLOOR.none}, never a bonus, off once his class is drafted), ` +
-    `an RB's light-inside red flag ⚑ (the Inside tag on a frame under ${LIGHT_INSIDE.none.toFixed(2)} lb per inch, up to ${LIGHT_INSIDE.value}, ${LIGHT_INSIDE.draftedValue} once drafted) and a QB's rushing. Weighted by the sliders. ` +
-    `Before the draft a QB counts ${Math.round(QB_PREDRAFT_SCALE * 100)}% of his AE Score (no slider; off once his class is drafted and never in Dynasty+, where his pick takes over).`;
+    `an RB's light-inside red flag ⚑ (the Inside tag on a frame under ${LIGHT_INSIDE.none.toFixed(2)} lb per inch, up to ${LIGHT_INSIDE.value}, ${LIGHT_INSIDE.draftedValue} once drafted) and a QB's rushing. Weighted by the sliders.`;
   const preGradeTooltip =
     `Pre-draft grade: mirrors the Dynasty Score on a curve (${dynastyGradeCurveText()}, straight lines between) ` +
     "in every class, drafted ones too. Read only while it mirrors. " +

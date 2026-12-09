@@ -15,7 +15,7 @@ import type { PlayerSharing } from "@/components/scouting/shared/hooks/usePlayer
 import { parseSharedPlayerReport } from "@/lib/scouting/sharedPlayer";
 import { totalsFor } from "@/lib/pff/totals";
 import { gradeFromDynasty } from "@/lib/scouting/prospectGrade";
-import { DEFAULT_DYNASTY_WEIGHTS, NOT_ON_CONSENSUS_CAPITAL, QB_PREDRAFT_SCALE, plusBeforeLanding, projectedCapital } from "@/lib/scouting/dynastyScore";
+import { DEFAULT_DYNASTY_WEIGHTS, NOT_ON_CONSENSUS_CAPITAL, plusBeforeLanding, projectedCapital } from "@/lib/scouting/dynastyScore";
 import { GAME_STAT_KEYS, SEASON_STAT_KEYS, type PffGameRow, type PffSeasonRow } from "@/lib/pff/stats";
 
 // The Big Board's Above Exp group: one column per metric (AAE, SRAE, SAE, cSAE,
@@ -652,11 +652,11 @@ describe("BigBoard Dynasty Score", () => {
   const POOL = Array.from({ length: 10 }, (_, i) => prospect(`pq${i}`, `Pool QB ${i}`, "QB", 10 + i));
   const scoreCellOf = (name: string, label: string) =>
     within(rowFor(name)).getAllByRole("cell")[headerLabels().indexOf(label)];
-  // Quarter One's class (2027) isn't drafted yet, so his Dynasty carries the QB pre-draft
-  // discount and Dynasty+ backs it out: Dynasty+ builds on the Dynasty Score without it.
+  // Quarter One's class (2027) isn't drafted yet. No QB pre-draft discount since 2026-12-09: his whole AE Score
+  // counts in Dynasty, and Dynasty+ builds on that Dynasty Score.
   const qbDynasty = () => {
     const ae = Number(cell("Quarter One", "AE Score"));
-    return { ae, dyn: Number(cell("Quarter One", "Dynasty")), full: Number(cell("Quarter One", "Dynasty")) + (1 - QB_PREDRAFT_SCALE) * ae };
+    return { ae, dyn: Number(cell("Quarter One", "Dynasty")), full: Number(cell("Quarter One", "Dynasty")) };
   };
   // Three cells read at 2 decimals: allow their rounding (the dock takes half the gap between two of them, so half as much again).
   const near = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThan(0.0161);
@@ -685,7 +685,7 @@ describe("BigBoard Dynasty Score", () => {
     const title = scoreCellOf("Quarter One", "Dynasty+").getAttribute("title")!;
     // The tape-vs-draft dock (the user, 2026-12-07), under the capital it is measured against.
     expect(title).toMatch(/\nTape vs draft: his tape [+−]\d\.\d\d and his draft capital \+\d\.\d\d are \d\.\d\d apart, and 50% of that comes off \(Gap slider\) → −\d\.\d\d\nCapital only/);
-    expect(title).toContain("QB pre-draft discount comes off (the projected pick prices it in)");
+    expect(title).not.toContain("QB pre-draft");
     expect(title).toMatch(/Projected: consensus #12 \(Nov 2\d, 2026\), picks 9–15 averaged, on the QB scale → \+/);
     expect(title).toContain("Capital only: the landing spot waits for his real pick");
     expect(title).toMatch(/= Dynasty\+ [+-]\d\.\d\d \(projected\)$/);
@@ -706,7 +706,7 @@ describe("BigBoard Dynasty Score", () => {
     expect(text).toMatch(/^[+-]\d\.\d\dNC$/);
     near(Number(text.slice(0, -2)), plusOf(full, NOT_ON_CONSENSUS_CAPITAL));
     const title = scoreCellOf("Quarter One", "Dynasty+").getAttribute("title")!;
-    expect(title).toContain("QB pre-draft discount comes off (the projected pick prices it in)");
+    expect(title).not.toContain("QB pre-draft");
     expect(title).toMatch(/NC: not on the consensus big board of Nov 2\d, 2026: projected undrafted → -2\.00/);
     expect(title).toMatch(/= Dynasty\+ [+-]\d\.\d\d \(projected undrafted\)$/);
     // A 2027 pool QB the upload never saw (added since): not checked, so no Dynasty+.
@@ -722,15 +722,14 @@ describe("BigBoard Dynasty Score", () => {
     // 22.25 as a rookie: a hair under the typical 22-year-old's window → small minus.
     expect(full).toBeLessThan(ae);
     expect(full).toBeGreaterThan(ae - 0.1);
-    // The pre-draft discount: 80% of his AE Score counts in Dynasty.
-    near(dyn, full - (1 - QB_PREDRAFT_SCALE) * ae);
+    // No pre-draft discount: Dynasty is his AE Score and his age, nothing else here.
+    near(dyn, full);
     // A QB's round 1 with no pick is his tapered curve's average (qbRoundAverage(1) ≈ 0.585), ×2.
     near(plus, plusOf(full, 0.5854));
     const title = scoreCellOf("Quarter One", "Dynasty+").getAttribute("title")!;
     expect(title).toContain("AE Score ");
     expect(title).toContain("Age 22.3 as a rookie");
-    expect(title).toContain("QB pre-draft: before the draft 80% of a QB's AE Score counts");
-    expect(title).toContain("QB pre-draft discount comes off (the pick prices it in) → +");
+    expect(title).not.toContain("QB pre-draft");
     expect(title).toContain("Drafted: 1st round (no pick set, the round's average), on the QB scale (QBs fall faster after the top 5 picks) → +1.17");
   });
 
@@ -938,10 +937,9 @@ describe("BigBoard saves the draft board's scores", () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(save).toHaveBeenCalledTimes(2);
     expect(savesOf(save)[1].qb1.weights).toEqual({ age: 1, size: 1, draft: 0.5, gap: 0.5 });
-    // A QB's round-1 average at 0.5×, on his Dynasty without the pre-draft discount, less half the gap between the two.
-    const ae = Number(cell("Quarter One", "AE Score"));
+    // A QB's round-1 average at 0.5×, on his Dynasty, less half the gap between the two.
     const { dynasty, plus } = savesOf(save)[1].qb1;
-    expect(Math.abs(plus! - plusBeforeLanding(dynasty! + (1 - QB_PREDRAFT_SCALE) * ae, 0.5854, { draft: 0.5, gap: 0.5 }))).toBeLessThan(0.004);
+    expect(Math.abs(plus! - plusBeforeLanding(dynasty!, 0.5854, { draft: 0.5, gap: 0.5 }))).toBeLessThan(0.004);
     // Moved, then left before it settled: saved on the way out.
     fireEvent.change(screen.getByRole("slider", { name: "Draft weight" }), { target: { value: "1" } });
     unmount();
@@ -985,7 +983,7 @@ describe("BigBoard drafted classes", () => {
   it("scores a rookie's age as of the rookie season, so years later nothing moves", () => {
     const board = [...PROSPECTS.map((p) => (p.id === "qb1" ? { ...p, birthday: "2005-06-01" } : p)), ...POOL];
     vi.useFakeTimers({ toFake: ["Date"] });
-    // After his class's draft both times, so the QB pre-draft discount is off in each.
+    // After his class's draft both times.
     vi.setSystemTime(new Date("2027-10-01T12:00:00Z"));
     const first = renderBoard(board);
     const then = { dyn: cell("Quarter One", "Dynasty"), age: cell("Quarter One", "Age") };

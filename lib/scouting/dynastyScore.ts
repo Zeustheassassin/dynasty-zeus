@@ -5,8 +5,7 @@
 //                        + speed weight × an RB's speed floor (speedFloor.ts; off once his class is drafted)
 //                        + light inside weight × an RB's light-inside-runner flag (lightInsideFlag.ts; halved once drafted)
 //                        + rushing weight × a QB's rushing bonus (qbRushing.ts)
-//                        + a QB's pre-draft discount (QB_PREDRAFT_SCALE; off once his class is drafted)
-//   Dynasty Score Plus = Dynasty Score, less the QB pre-draft discount (his pick prices that in)
+//   Dynasty Score Plus = Dynasty Score
 //                        + draft weight × draft capital (once a round is set; before that,
 //                          projected from his consensus big board rank, capital only)
 //                        + landing weight × (rookie competition + vets ahead + path by year 2)
@@ -284,8 +283,7 @@ export function draftCapitalAt(round: number | null, pick: number | null, pos?: 
 // 9–15, #100 → 75–125). Picks past LAST_PICK count as going undrafted, so a
 // rank of 220 (165–275) averages in 18 undrafted slots, and from about 343
 // on (257 / 0.75) every slot is. Capital only: no team, role, depth or
-// offense (the landing pieces wait for the real pick). A QB's pre-draft
-// discount comes off as it does for a real pick.
+// offense (the landing pieces wait for the real pick).
 //
 // Not on the list (stage 4 of the 2026-11-27 positional value plan; the
 // user's H-1 call): a prospect his class's last upload checked and didn't name
@@ -418,8 +416,8 @@ export interface DynastyWeights { age: number; size: number; speed: number; ligh
 export const DEFAULT_DYNASTY_WEIGHTS: DynastyWeights = { age: 1, size: 1, speed: 1, lightInside: 1, draft: 2, gap: 0.5, landing: 1, role: 1, offense: 1, rushing: 1 };
 
 // ── The tape-vs-draft dock (Dynasty Score Plus) ────────────────────────────
-// Dynasty+ adds two reads of one player: the tape (his Dynasty Score, less a
-// QB's pre-draft discount) and the NFL's (draft capital × the Draft slider).
+// Dynasty+ adds two reads of one player: the tape (his Dynasty Score) and the
+// NFL's (draft capital × the Draft slider).
 // Added plainly, the bigger spread wins: at the Draft slider's 2× the capital's
 // spread across a class is about 1.5 times the tape's, so the top of the board
 // was the consensus order. The user's case, 2026-12-07: Cam Coleman, the 2027
@@ -457,7 +455,7 @@ export function gapWeight(w: Pick<DynastyWeights, "gap">): number {
 
 /**
  * The tape-vs-draft dock (≤ 0): the gap weight's share of the gap between the
- * tape read (`tape`: his Dynasty Score less a QB's pre-draft discount) and his
+ * tape read (`tape`: his Dynasty Score) and his
  * draft capital at the Draft slider's weight. `capital` is before that weight.
  */
 export function capitalGapDock(tape: number, capital: number, w: Pick<DynastyWeights, "draft" | "gap">): number {
@@ -470,31 +468,13 @@ export function plusBeforeLanding(tape: number, capital: number, w: Pick<Dynasty
   return tape + w.draft * capital + capitalGapDock(tape, capital, w);
 }
 
-// ── QB pre-draft discount ──────────────────────────────────────────────────
-// Before the draft a QB's Dynasty Score counts 80% of his AE Score (the user,
-// 2026-11-18). The AE Score puts every position on its own footing, so the
-// board read the kth-best QB as worth the kth-best WR, and the 2027 top 12
-// carried 4 QBs. A QB's dynasty value swings far more on where he's picked:
-// inside round 1 his capital falls from everyone's at pick 5 to near a
-// 2nd-rounder's by pick 24 (QB_SLOT_RATES). Before the pick is known, trusting
-// his college edge 20% less stands in for that: the top QBs lose 0.20–0.33,
-// middling ones barely move, and below-average ones come up a little toward 0.
-// On the 2027 board the top 12 went from 4 QBs to 3 and the top 36 kept 7.
-// Off once his class is drafted (like the RB speed floor), and never in
-// Dynasty+, where his pick takes over, so it can't stack with the QB curve.
-// No slider: a fixed call, not a weight.
-export const QB_PREDRAFT_SCALE = 0.8;
-
-/** A QB's pre-draft discount, (scale − 1) × his AE Score; null off QB, once his class is drafted, or at 0. */
-export function qbPredraftDiscount(pos: CompositePos, aeScore: number, classDrafted: boolean): { value: number; label: string } | null {
-  if (pos !== "QB" || classDrafted) return null;
-  const value = (QB_PREDRAFT_SCALE - 1) * aeScore;
-  if (value === 0) return null;
-  return {
-    value,
-    label: `before the draft ${Math.round(QB_PREDRAFT_SCALE * 100)}% of a QB's AE Score counts (his value swings most on his pick; Dynasty+ uses the pick instead)`,
-  };
-}
+// No QB pre-draft discount (removed 2026-12-09). From 2026-11-18 a QB's Dynasty
+// Score counted 80% of his AE Score before his class was drafted: the board
+// then read the kth-best QB as worth the kth-best WR and the 2027 top 12
+// carried 4 QBs. The user, 12/09: "QB's look more in line now with more
+// charting". A QB's full AE Score counts again, before the draft and after.
+// Dynasty+ always backed the discount out, so it reads as it did; the round-1
+// taper (QB_SLOT_RATES) stays.
 export const WEIGHT_MIN = 0;
 export const WEIGHT_MAX = 3;
 export const WEIGHT_STEP = 0.25;
@@ -507,10 +487,10 @@ export function weightMax(key: keyof DynastyWeights): number {
  * The dock in words, for a tooltip: "Tape vs draft: … → −1.02". Null without a
  * Dynasty+ or with the Gap slider at 0.
  */
-export function gapDockLine(d: Pick<DynastyBreakdown, "dynasty" | "qbDiscount" | "draftCapital" | "gapDock">, w: Pick<DynastyWeights, "draft" | "gap">): string | null {
+export function gapDockLine(d: Pick<DynastyBreakdown, "dynasty" | "draftCapital" | "gapDock">, w: Pick<DynastyWeights, "draft" | "gap">): string | null {
   if (d.gapDock == null || d.draftCapital == null || gapWeight(w) === 0) return null;
   const sg = (v: number) => `${v < 0 ? "−" : "+"}${Math.abs(v).toFixed(2)}`;
-  const tape = d.dynasty - (d.qbDiscount?.value ?? 0);
+  const tape = d.dynasty;
   const capital = w.draft * d.draftCapital;
   const gap = Math.abs(capital - tape);
   return `Tape vs draft: his tape ${sg(tape)} and his draft capital ${sg(capital)} are ${gap.toFixed(2)} apart, and ${Math.round(gapWeight(w) * 100)}% of that comes off (Gap slider) → ${sg(d.gapDock)}`;
@@ -557,8 +537,6 @@ export interface DynastyBreakdown {
   lightInside: LightInsideFlag | null;
   /** A QB's rushing bonus before the Rushing slider; null without one. */
   rushing: { value: number; label: string } | null;
-  /** A QB's pre-draft discount, already in `dynasty` and backed out of `plus` (no slider); null when it doesn't apply. */
-  qbDiscount: { value: number; label: string } | null;
   dynasty: number;
   /** Before the draft weight; from his pick or round, else projected from his consensus rank (or undrafted, not on it); null with none. */
   draftCapital: number | null;
@@ -584,10 +562,9 @@ export function scoreDynasty(inp: DynastyInputs, w: DynastyWeights): DynastyBrea
     weighInLb: inp.weighInLb, classDrafted: inp.classDrafted ?? false,
   });
   const rushing = inp.pos === "QB" ? inp.rushing ?? null : null;
-  const qbDiscount = qbPredraftDiscount(inp.pos, inp.aeScore, inp.classDrafted ?? false);
   const dynasty = inp.aeScore + w.age * (window ?? 0) + w.size * size + (w.speed ?? 0) * (speed?.value ?? 0)
     + (w.lightInside ?? 0) * (lightInside?.value ?? 0)
-    + (w.rushing ?? 0) * (rushing?.value ?? 0) + (qbDiscount?.value ?? 0);
+    + (w.rushing ?? 0) * (rushing?.value ?? 0);
   const real = draftCapitalAt(inp.draftRound, inp.draftPick, inp.pos);
   // A real round wins; else his consensus rank projects the pick (capital only);
   // else, checked and not on the list, he projects as undrafted (NC).
@@ -605,8 +582,7 @@ export function scoreDynasty(inp: DynastyInputs, w: DynastyWeights): DynastyBrea
       ...(inp.landing.note ? { note: inp.landing.note } : {}),
     };
   }
-  // The QB discount stands in for an unknown pick, so Dynasty+ (which has the pick, real or projected) backs it out.
-  const tape = dynasty - (qbDiscount?.value ?? 0);
+  const tape = dynasty;
   return {
     aeScore: inp.aeScore,
     rookieAge: inp.rookieAge,
@@ -615,7 +591,6 @@ export function scoreDynasty(inp: DynastyInputs, w: DynastyWeights): DynastyBrea
     speed,
     lightInside,
     rushing,
-    qbDiscount,
     dynasty,
     draftCapital,
     projected,

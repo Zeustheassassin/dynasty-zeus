@@ -29,7 +29,7 @@ const CSV = [
 ].join("\n");
 
 const dyn = (dynasty: number): DynastyBreakdown =>
-  ({ aeScore: dynasty, rookieAge: null, window: null, flags: [], speed: null, lightInside: null, rushing: null, qbDiscount: null, dynasty, draftCapital: null, projected: null, projectedUndrafted: false, gapDock: null, plus: null });
+  ({ aeScore: dynasty, rookieAge: null, window: null, flags: [], speed: null, lightInside: null, rushing: null, dynasty, draftCapital: null, projected: null, projectedUndrafted: false, gapDock: null, plus: null });
 
 function renderPanel(onSave = vi.fn(async () => null as string | null)) {
   render(

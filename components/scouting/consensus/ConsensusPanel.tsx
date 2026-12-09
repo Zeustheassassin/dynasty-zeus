@@ -108,7 +108,7 @@ export default function ConsensusPanel({ prospects, years, defaultYear, dynasty,
     if (m.drafted) return "his pick";
     const d = dynasty.get(m.prospectId);
     if (!d) return "—";
-    return signed(plusBeforeLanding(d.dynasty - (d.qbDiscount?.value ?? 0), projectedCapital(m.row.rank, m.position), weights));
+    return signed(plusBeforeLanding(d.dynasty, projectedCapital(m.row.rank, m.position), weights));
   };
   const showWas = review?.matches.some((m) => m.was != null) ?? false;
   const toCheck = review?.matches.filter((m) => !m.on) ?? [];
