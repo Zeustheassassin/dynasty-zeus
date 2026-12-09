@@ -57,7 +57,7 @@ import {
 } from "../constants";
 import { parseEspnScoreboard, type EspnEvent } from "../espnScoreboard";
 import { waitForSleeperSlot, type SleeperCallPriority } from "./sleeperBudget";
-import { simulateLeague } from "../helpers/simulation";
+import { simulateLeague, type SimulateLeagueArgs } from "../helpers/simulation";
 import { leagueValues, type LeagueValues } from "../helpers/scoringValue";
 import { buildStandingRows } from "../helpers/standings";
 import {
@@ -486,6 +486,9 @@ export interface SimRunInput {
     /** The run as it priced a league before 2026-12-07: no next-season lines in the values, so every league reads
      *  the flat per-position multipliers. */
     flatValues?: boolean;
+    /** Each league's exact simulateLeague input, before it runs (scripts/model/title-guide-measure.ts runs the same
+     *  league again with a trade applied). */
+    onInputs?: (leagueId: string, args: SimulateLeagueArgs) => void;
   };
 }
 
@@ -680,7 +683,7 @@ export async function runLeagueSims(input: SimRunInput): Promise<SimRunReport> {
       if (projectedRookiesByRoster.size > 0) report.ownBoardTeams += lists.ownPickLists.size;
     }
 
-    const simulation = simulateLeague({
+    const simArgs: SimulateLeagueArgs = {
       selectedLeague: league,
       rosters: core.rosters,
       players: players as unknown as Record<string, SleeperPlayer>,
@@ -700,7 +703,9 @@ export async function runLeagueSims(input: SimRunInput): Promise<SimRunReport> {
       simSalt: input.measure?.simSalt ?? Math.floor(Math.random() * 1_000_000),
       model: simModelPick.model?.forLeague(scoringSettings) ?? null,
       offseasonLines: offseasonLinesFor(scoringSettings),
-    });
+    };
+    input.measure?.onInputs?.(league.league_id, simArgs);
+    const simulation = simulateLeague(simArgs);
     return simulation?.rows?.length ? { rows: simulation.rows, valueSource: priced.source } : null;
   };
 

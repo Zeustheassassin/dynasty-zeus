@@ -36,9 +36,19 @@
 //                 the regular-season weeks left, against every other team
 //                 that can still miss the playoffs. Nothing counts once the
 //                 regular season is over.
-//   title         the season in play: the team's title odds × e^(beta × its
-//                 change in lineup points ÷ the league's average lineup),
-//                 the league's odds made to add up again. A guide; the
+//   title         the season in play, in two parts (./titleGuide.ts, fitted on
+//                 the Simulator 2026-12-08): the team's playoff odds moved
+//                 by its change over the regular-season weeks left (more
+//                 weeks left, more of a move; none for a team already in or
+//                 out), and its chance of winning the bracket once in moved
+//                 by its change in the fantasy-playoff weeks (less for a
+//                 favorite with a bye than for a team with three close games
+//                 to win) and, while regular-season weeks are left, by the
+//                 seeding they decide, the league's odds made to add up
+//                 again. With no
+//                 saved Simulator odds for the league: the projected title
+//                 share × e^(beta × the change ÷ the league's average
+//                 lineup), as the shares themselves are built. A guide; the
 //                 Simulator preview is the full answer.
 //   model         the projection model's own dynasty value for each player
 //                 (modelValue.ts) and each pick (the rookie its slot should
@@ -66,6 +76,7 @@ import { expectedLineup, type Seat } from "./lineupPoints";
 import { VALUE_ENGINE_MODEL, type StartTier, type ValueEngineModel } from "./model";
 import { marketRead, type MarketRead } from "./packageValue";
 import { seasonsLeft, startChance } from "./seasonsLeft";
+import { titleOddsAfter, TITLE_GUIDE_MODEL, type TitleGuideModel } from "./titleGuide";
 import type { SlotCurvePoint } from "./slotCurve";
 
 const SEASON_WEEKS = 17;
@@ -255,6 +266,11 @@ export interface EngineInput {
   /** The market's 30-day change in a player's value (FantasyCalc's trend). */
   trend30?: (id: string) => number | null | undefined;
   playoffWeeks?: readonly number[];
+  /** The NFL week (0 or absent: no season under way). Read only when the lines carry no weeks (the market stand-in in
+   *  season), for the regular-season weeks left. */
+  week?: number | null;
+  /** The title-odds guide's numbers (./titleGuide.ts). */
+  titleGuide?: TitleGuideModel;
   model?: ValueEngineModel;
   modelValue?: ModelValueModel | null;
   directionModel?: DirectionModel;
@@ -592,6 +608,35 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
     return (weight ? total / weight : 0) + adds0;
   };
 
+  // ── This season's change for the title guide (./titleGuide.ts) ──
+  // The regular-season weeks left move the playoff odds, the fantasy-playoff weeks the chance of winning the bracket.
+  // Lines with no weeks in them (no season under way, or the market stand-in): the season's one change for both.
+  const firstPlayoffWeekOf = (): number => (playoffWeeks.length ? Math.min(...playoffWeeks) : PLAYOFF_WEEKS[0]);
+  const year0Split = (before: readonly number[], after: readonly number[], adds0: number): { regular: number; bracket: number } => {
+    const first = firstPlayoffWeekOf();
+    let regular = 0, regularWeeks = 0, bracket = 0, bracketWeeks = 0;
+    periods.forEach((p, i) => {
+      if (p.year !== 0 || p.week == null) return;
+      if (p.playoff) { bracket += after[i] - before[i]; bracketWeeks++; }
+      else if (p.week < first) { regular += after[i] - before[i]; regularWeeks++; }
+    });
+    const whole = year0Change(before, after, adds0, false);
+    return {
+      regular: regularWeeks ? regular / regularWeeks + adds0 : hasWeeks ? 0 : whole,
+      bracket: bracketWeeks ? bracket / bracketWeeks + adds0 : whole,
+    };
+  };
+  /** Regular-season weeks still to play (the whole regular season before it starts). */
+  const regularWeeksLeft = (): number => {
+    const first = firstPlayoffWeekOf();
+    if (hasWeeks) return periods.filter((p) => p.year === 0 && p.week != null && p.week < first).length;
+    const week = Number(input.week) || 0;
+    return mode === "ros" && week > 0 ? Math.max(0, first - week) : Math.max(0, first - 1);
+  };
+  const titleGuide = input.titleGuide ?? TITLE_GUIDE_MODEL;
+  // The Simulator's odds for every team (title and playoff): the two-part guide. Otherwise the projected shares.
+  const titleFromSim = directions.teams.size > 0 && [...directions.teams.values()].every((t) => t.years[0].titleSource === "sim" && t.playoffOdds != null);
+
   // ── The race for the first pick (see the header) ──
   // In season: Max PF so far + the expected lineup in each regular-season week left. Out of season: the coming
   // season's lineup over its regular-season weeks, nothing banked. `span` puts a change in regular-season points on
@@ -686,7 +731,17 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
     const dirA = directions.teams.get(trade.a.rosterId) ?? null, dirB = directions.teams.get(trade.b.rosterId) ?? null;
     const change0 = (base: Base, next: { byPeriod: number[]; adds: [number, number, number] }) => year0Change(base.byPeriod, next.byPeriod, next.adds[0] - base.adds[0], false);
     const meanStrength = leagueMean();
-    if (meanStrength > 0 && directions.teams.size > 0) {
+    if (meanStrength > 0 && titleFromSim) {
+      const split = new Map<number, { regular: number; bracket: number }>([
+        [trade.a.rosterId, year0Split(baseA.byPeriod, afterA.byPeriod, afterA.adds[0] - baseA.adds[0])],
+        [trade.b.rosterId, year0Split(baseB.byPeriod, afterB.byPeriod, afterB.adds[0] - baseB.adds[0])],
+      ]);
+      const after = titleOddsAfter([...directions.teams].map(([id, t]) => ({
+        id, title: t.years[0].title, playoff: t.playoffOdds ?? 0,
+        regular: (split.get(id)?.regular ?? 0) / meanStrength, bracket: (split.get(id)?.bracket ?? 0) / meanStrength,
+      })), regularWeeksLeft(), titleGuide);
+      for (const [id, v] of after) titleAfter.set(id, v);
+    } else if (meanStrength > 0 && directions.teams.size > 0) {
       const shift = new Map<number, number>([[trade.a.rosterId, change0(baseA, afterA)], [trade.b.rosterId, change0(baseB, afterB)]]);
       let total = 0;
       const raw = new Map<number, number>();

@@ -1,0 +1,30 @@
+{
+  "builtAt": "2026-12-09",
+  "kappa": {
+    "one": 5.03,
+    "power": 0.55
+  },
+  "bracket": {
+    "a": 2.95,
+    "b": 2.5,
+    "floor": 0.02
+  },
+  "seed": 1.25,
+  "notes": {
+    "runs": [
+      "Before the season: 36 leagues, 1712 sides (2026-12-09)",
+      "Set back to week 11: 36 leagues, 1712 sides (2026-12-09)",
+      "Set back to week 4: 36 leagues, 1712 sides (2026-12-09)",
+      "Set back to week 8: 36 leagues, 1712 sides (2026-12-09)",
+      "The season under way: 36 leagues, 1712 sides (2026-12-09)"
+    ],
+    "fittedOn": "the Simulator's own change in lineup points (scripts/model/title-guide-measure.ts, fit-title-guide.ts)",
+    "kappaByWeeksLeft": {
+      "1": 5.8,
+      "4": 10.7,
+      "7": 13.9,
+      "11": 20.1,
+      "14": 20.8
+    }
+  }
+}

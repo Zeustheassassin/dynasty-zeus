@@ -122,6 +122,44 @@ describe("the engine on the market stand-in", () => {
   });
 });
 
+describe("the title guide in the read (titleGuide.ts)", () => {
+  // Team 3 gets team 1's best quarterback for the receiver on its bench: more points this season for team 3, fewer
+  // for team 1.
+  const swap = { a: { rosterId: 3, players: ["WR35"], picks: [] }, b: { rosterId: 1, players: ["QB10"], picks: [] } };
+  const titleAt = (week: number, playoff: number[], title = [50, 35, 14, 1]) => {
+    const inp = input([1.3, 1.1, 0.9, 0.6], null, week);
+    const sim = { odds: new Map(inp.L.rosters.map((r, i) => [r.roster_id, { playoff: playoff[i], title: title[i] }])) };
+    const directions = appLeagueDirections({ ...inp, sim })!;
+    const read = appValueEngine({ ...inp, sim, directions })!.readTrade(swap)!;
+    return read;
+  };
+  it("a team on the line gains more title odds the more regular-season weeks are left", () => {
+    const early = titleAt(3, [90, 70, 30, 4]), late = titleAt(14, [90, 70, 30, 4]);
+    expect(early.a.lineup.years[0]).toBeGreaterThan(0);
+    expect(early.a.lineup.years[0]).toBeCloseTo(late.a.lineup.years[0], 9);
+    expect(early.a.title!.before).toBe(14);
+    expect(late.a.title!.after).toBeGreaterThan(14);
+    expect(early.a.title!.after).toBeGreaterThan(late.a.title!.after);
+  });
+  it("a team already in gains what the bracket gives, and its seeding while regular-season weeks are left", () => {
+    const early = titleAt(3, [100, 100, 100, 0], [50, 35, 15, 0]), late = titleAt(14, [100, 100, 100, 0], [50, 35, 15, 0]);
+    expect(late.a.title!.after).toBeGreaterThan(15);
+    // Its playoff odds can't rise, so the weeks left add only the seeding: less than they add for a team on the line.
+    expect(early.a.title!.after).toBeGreaterThan(late.a.title!.after);
+    const openEarly = titleAt(3, [90, 70, 30, 4], [50, 35, 15, 0]), openLate = titleAt(14, [90, 70, 30, 4], [50, 35, 15, 0]);
+    expect(early.a.title!.after / late.a.title!.after).toBeLessThan(openEarly.a.title!.after / openLate.a.title!.after);
+    expect(early.b.title!.after).toBeLessThan(50);
+  });
+  it("with no saved Simulator odds the projected shares move by the one curve they were built on", () => {
+    const inp = input([1.3, 1.1, 0.9, 0.6]);
+    const directions = appLeagueDirections({ ...inp, sim: null })!;
+    expect(directions.teams.get(3)!.years[0].titleSource).toBe("projected");
+    const read = appValueEngine({ ...inp, sim: null, directions })!.readTrade(swap)!;
+    expect(read.a.title!.after).toBeGreaterThan(read.a.title!.before);
+    expect(read.b.title!.after).toBeLessThan(read.b.title!.before);
+  });
+});
+
 describe("direction in the read", () => {
   it("counts this season's points against a tanking team and for a pushing one", () => {
     const inp = input([1.3, 1.1, 0.9, 0.6]);

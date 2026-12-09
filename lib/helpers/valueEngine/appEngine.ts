@@ -81,6 +81,7 @@ export function appValueEngine(input: AppEngineInput): ValueEngine | null {
     curve: appEngineCurve(input),
     trend30: input.trend30 ? (id) => input.trend30![id] : undefined,
     playoffWeeks,
+    week: input.week,
     modelValue: MODEL_VALUE,
   });
 }
