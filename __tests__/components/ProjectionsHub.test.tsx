@@ -166,6 +166,20 @@ describe("ProjectionsHub", () => {
     expect(await screen.findByRole("row", { name: /Kelce Travis/ })).toBeTruthy();
   });
 
+  it("lists the week's outliers on their own tab, in the report card's scoring, and a graded week's", async () => {
+    renderHub();
+    await screen.findByRole("row", { name: /Kelce Travis/ });
+    fireEvent.click(screen.getByRole("tab", { name: "Outliers" }));
+    // The model 19.0 (6 + 7 + 3 + 3 TE bonus) against the consensus 15.4: 3.6 apart.
+    const row = await screen.findByRole("row", { name: /Kelce Travis/ }, { timeout: 5000 });
+    expect(within(row).getAllByRole("cell").map((c) => c.textContent).slice(1, 4)).toEqual(["19.0", "15.4", "+3.6"]);
+    expect(screen.queryByLabelText("Scoring")).toBeNull();
+    // Week 12 is graded: the retro model within 3 of the consensus on both players.
+    fireEvent.change(screen.getByLabelText("Week"), { target: { value: "12" } });
+    expect(await screen.findByText("No outliers this week.")).toBeTruthy();
+    expect(screen.getByText(/A practice round: week 12/)).toBeTruthy();
+  });
+
   it("opens the model rules", async () => {
     renderHub();
     fireEvent.click(await screen.findByRole("button", { name: "Model rules" }));

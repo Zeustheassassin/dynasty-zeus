@@ -19,6 +19,11 @@ import Tabs from "./ui/Tabs";
 //              consensus's from the same roster, real points, and every
 //              call they split (FaceoffPanel.tsx, hooks/useFaceoff.ts,
 //              migration 132).
+//   Outliers   (2026-12-09) the players the model and the consensus are
+//              furthest apart on: the week picked, the weeks left, and once
+//              a week is final who was closer, with the season's tally for
+//              the February refit (OutliersPanel.tsx,
+//              lib/projections/outliers.ts; no table of its own).
 //   Play-callers  who calls each offense's plays this season, for the user
 //              to check and correct (stage 8, hooks/usePlayCallers.ts,
 //              migration 115); under Players, each offense's weather,
@@ -75,14 +80,18 @@ const RestOfSeasonPanel = dynamic(() => import("./projectionsHub/RestOfSeasonPan
 const NextSeasonPanel = dynamic(() => import("./projectionsHub/NextSeasonPanel"), { ssr: false, loading: tabSkeleton });
 const ReceptionPerceptionPanel = dynamic(() => import("./projectionsHub/ReceptionPerceptionPanel"), { ssr: false, loading: tabSkeleton });
 const FaceoffPanel = dynamic(() => import("./projectionsHub/FaceoffPanel"), { ssr: false, loading: tabSkeleton });
+const OutliersPanel = dynamic(() => import("./projectionsHub/OutliersPanel"), { ssr: false, loading: tabSkeleton });
 
-type HubTab = "PLAYERS" | "ROS" | "NEXT" | "ACCURACY" | "FACEOFF" | "CALLERS" | "RP";
+type HubTab = "PLAYERS" | "ROS" | "NEXT" | "ACCURACY" | "FACEOFF" | "OUTLIERS" | "CALLERS" | "RP";
 const TABS: readonly (readonly [HubTab, string])[] = [
-  ["PLAYERS", "Players"], ["ROS", "Rest of season"], ["NEXT", "Next season"], ["ACCURACY", "Accuracy"], ["FACEOFF", "Face-off"], ["CALLERS", "Play-callers"], ["RP", "Reception Perception"],
+  ["PLAYERS", "Players"], ["ROS", "Rest of season"], ["NEXT", "Next season"], ["ACCURACY", "Accuracy"], ["FACEOFF", "Face-off"], ["OUTLIERS", "Outliers"],
+  ["CALLERS", "Play-callers"], ["RP", "Reception Perception"],
 ];
 const TAB_IDS: readonly HubTab[] = TABS.map(([id]) => id);
 /** Tabs that read the week picked at the top. */
-const WEEK_TABS: readonly HubTab[] = ["PLAYERS", "ACCURACY", "CALLERS"];
+const WEEK_TABS: readonly HubTab[] = ["PLAYERS", "ACCURACY", "OUTLIERS", "CALLERS"];
+/** Tabs with one scoring of their own (no scoring picker). */
+const FIXED_SCORING_TABS: readonly HubTab[] = ["RP", "CALLERS", "FACEOFF", "OUTLIERS"];
 /** The week and scoring pickers: the site's field style. */
 const PICKER = "h-11 rounded-[9px] border border-line-strong bg-ground px-2.5 text-[13px] text-ink focus:border-ink-3 focus:outline-none sm:h-8";
 
@@ -114,7 +123,8 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
   const [tab, setTab] = useVisitTab<HubTab>({ row: "projections" }, TAB_IDS, "PLAYERS");
   // Read the first time its tab opens, then kept (a tab remembered from earlier in the visit is open from the start).
   const [opened, setOpened] = useState<ReadonlySet<HubTab>>(() => new Set([tab]));
-  const restOfSeason = useRestOfSeason(season, opened.has("ROS"));
+  // The Outliers tab compares the same save with Sleeper's lines over the weeks left.
+  const restOfSeason = useRestOfSeason(season, opened.has("ROS") || opened.has("OUTLIERS"));
   const nextSeason = useNextSeason(season, opened.has("NEXT"));
   const faceoff = useFaceoff(season, opened.has("FACEOFF"));
   // The scoring follows the sidebar's league; a pick here is kept until that league changes.
@@ -149,6 +159,8 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
   }, [allLeagueData, scoringId]);
 
   const weeks = useMemo(() => [...new Set((index?.games ?? []).map((g) => g.week))].sort((a, b) => a - b), [index]);
+  // The graded weeks whose games are all final: what the Outliers tab grades and tallies.
+  const finishedGrades = useMemo(() => (index ? index.grades.filter((g) => weekFinished(index.games, g.week)) : []), [index]);
   const weekNote = (w: number) => {
     if (!index) return "";
     if (index.grades.some((g) => g.week === w) && weekFinished(index.games, w)) {
@@ -217,7 +229,7 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
             {weeks.map((w) => <option key={w} value={w}>Week {w}{weekNote(w) ? ` · ${weekNote(w)}` : ""}</option>)}
           </select>
         )}
-        {tab !== "RP" && tab !== "CALLERS" && tab !== "FACEOFF" && (
+        {!FIXED_SCORING_TABS.includes(tab) && (
           <select value={scoringId} onChange={(e) => setScoringId(e.target.value)} aria-label="Scoring" className={`${PICKER} max-w-[16rem]`}>
             <option value="default">PPR, TE +0.5 (default)</option>
             {leagues.map((l) => <option key={l.league_id} value={l.league_id}>{l.name}</option>)}
@@ -296,6 +308,10 @@ export default function ProjectionsHub({ leagues, allLeagueData, players, select
       {tab === "RP" && <ReceptionPerceptionPanel season={season} players={players} onOpenPlayer={openPage} />}
       {tab === "ACCURACY" && index && <AccuracyPanel season={season} grades={index.grades} week={week} />}
       {tab === "FACEOFF" && <FaceoffPanel data={faceoff} selectedLeagueId={selectedLeagueId} onOpenPlayer={openPage} />}
+      {tab === "OUTLIERS" && (
+        <OutliersPanel season={season} week={week} weekData={weekData} grades={finishedGrades} restOfSeason={restOfSeason} names={names} myPlayers={myPlayers}
+          onOpenPlayer={openPage} onPickWeek={setWeek} />
+      )}
       {tab === "CALLERS" && <PlayCallersPanel season={season} week={week} />}
       {rulesOpen && <ModelRulesDialog onClose={() => setRulesOpen(false)} />}
     </div>
