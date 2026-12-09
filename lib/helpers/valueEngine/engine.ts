@@ -175,6 +175,9 @@ export interface LineupRead {
   /** The rest of this season and its fantasy-playoff weeks (null out of season, or with none ahead). */
   ros: number | null;
   playoffs: number | null;
+  /** The regular-season weeks left, the weeks before the first fantasy-playoff week (null out of season, or with
+   *  none left): with `playoffs`, the two changes the title guide reads. */
+  regular: number | null;
 }
 
 export interface TradeSideInput {
@@ -564,7 +567,11 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
       return count ? total / count : null;
     };
     const years = [0, 1, 2].map((y) => (avg((p) => p.year === y) ?? 0) + adds[y]) as [number, number, number];
-    return { years, ros: hasWeeks ? avg((p) => p.week != null) : null, playoffs: hasWeeks ? avg((p) => p.week != null && p.playoff) : null };
+    const first = playoffWeeks.length ? Math.min(...playoffWeeks) : PLAYOFF_WEEKS[0];
+    return {
+      years, ros: hasWeeks ? avg((p) => p.week != null) : null, playoffs: hasWeeks ? avg((p) => p.week != null && p.playoff) : null,
+      regular: hasWeeks ? avg((p) => p.week != null && !p.playoff && p.week < first) : null,
+    };
   };
   const owned = new Map<number, DirectionPick[]>(rosters.map((r) => [r.id, []]));
   for (const p of input.picks) owned.get(Number(p.owner_id))?.push(p);
@@ -761,6 +768,7 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
         years: [0, 1, 2].map((y) => next.lineup.years[y] - base.lineup.years[y]) as [number, number, number],
         ros: next.lineup.ros != null && base.lineup.ros != null ? next.lineup.ros - base.lineup.ros : null,
         playoffs: next.lineup.playoffs != null && base.lineup.playoffs != null ? next.lineup.playoffs - base.lineup.playoffs : null,
+        regular: next.lineup.regular != null && base.lineup.regular != null ? next.lineup.regular - base.lineup.regular : null,
       };
       const weights = direction?.weights ?? ([34, 33, 33] as const);
       const alive = !!direction && !direction.slim && !direction.tank;

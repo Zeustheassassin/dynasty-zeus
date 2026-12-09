@@ -42,7 +42,16 @@
 //   - the Simulator's title and playoff odds before and after;
 //   - the change in lineup points as each reads it: the engine's (expected
 //     lineup over the weeks left, chance to play counted) and the
-//     Simulator's (its best lineup's strength, `lineupScore`).
+//     Simulator's (its best lineup's strength, `lineupScore`);
+//   - since 2026-12-09 (the refit after the bye-week fix), the same change in
+//     the two parts of what is left of the season, as each reads it: the
+//     regular-season weeks left and the playoff rounds. The Simulator's are
+//     simulateLeague's `fielded` (what the team is expected to field a week,
+//     whoever is out that week left out); the engine's are its `regular` and
+//     `playoffs`. `lineupScore` is the full lineup, so it is neither for a
+//     player who plays only some of the weeks: one on bye in the last
+//     regular-season week moves the bracket and not this week's game.
+//     fit-title-guide.ts reads the Simulator's two.
 // So the gap can be split: how much is the curve (beta), how much is the two
 // reading a different change in lineup points.
 //
@@ -110,6 +119,9 @@ interface TeamObs {
   wins: number; losses: number;
   /** The measuring run's no-trade odds and strength. */
   title: number; playoff: number; bye: number; lineupScore: number; sd: number;
+  /** The Simulator's expected points a week before any injury roll (simulateLeague's `fielded`): over the
+   *  regular-season weeks left (null with none left), and in the playoff rounds. */
+  simRegular: number | null; simBracket: number;
   /** A normal run's title odds on the same inputs (250 seasons, one bracket played a season): what a saved run reads. */
   savedTitle: number;
   /** The engine's expected lineup this season, points a week. */
@@ -120,8 +132,12 @@ interface SideObs {
   /** The engine: the change in lineup points this season (the guide's own input), over the weeks left, in the
    *  fantasy-playoff weeks alone, and the guide's title odds. */
   shift: number; ros: number | null; playoffs: number | null; guideBefore: number | null; guideAfter: number | null;
+  /** The engine's change over the regular-season weeks left alone (null out of season, or with none left). */
+  regular: number | null;
   /** The Simulator with the trade. */
   title: number; playoff: number; lineupScore: number; sd: number;
+  /** What it fields with the trade (see TeamObs). */
+  simRegular: number | null; simBracket: number;
 }
 interface TradeObs { give: string; get: string; giveName: string; getName: string; a: SideObs; b: SideObs }
 interface LeagueObs {
@@ -297,6 +313,7 @@ async function collect(): Promise<Kept> {
     // The card's Simulator preview: the league as it stands, in the trade-measuring mode.
     const base = simulateLeague({ ...simArgs, impact });
     if (!base) continue;
+    if (!base.fielded) throw new Error("the measuring run kept no `fielded` read");
     const tradedPicks = (await paced<SleeperTradedPick[]>(`${SLEEPER}/league/${id}/traded_picks`)) ?? [];
     const drafts = (await paced<SleeperDraft[]>(`${SLEEPER}/league/${id}/drafts`)) ?? [];
     const m = market.get(getLeagueNumQbs(league) === 2 ? 2 : 1)!;
@@ -315,6 +332,7 @@ async function collect(): Promise<Kept> {
     const teams: TeamObs[] = base.rows.map((r) => ({
       rosterId: r.rosterId, mine: r.rosterId === myRosterId, name: r.ownerName, wins: r.actualWins, losses: r.actualLosses,
       title: r.titleOdds, playoff: r.playoffOdds, bye: r.byeOdds ?? 0, lineupScore: r.lineupScore, sd: r.weeklyStdDev,
+      simRegular: base.fielded!.get(r.rosterId)?.regular ?? null, simBracket: base.fielded!.get(r.rosterId)?.bracket ?? r.lineupScore,
       savedTitle: REWIND != null ? NaN : saved.find((s) => s.rosterId === r.rosterId)?.titleOdds ?? NaN,
       engineLineup: engine?.team(r.rosterId)?.lineup.years[0] ?? 0,
     }));
@@ -346,8 +364,9 @@ async function collect(): Promise<Kept> {
         const row = after.rowByRosterId.get(rosterId)!;
         return {
           rosterId, shift: r?.lineup.years[0] ?? 0, ros: r?.lineup.ros ?? null, playoffs: r?.lineup.playoffs ?? null,
-          guideBefore: r?.title?.before ?? null, guideAfter: r?.title?.after ?? null,
+          guideBefore: r?.title?.before ?? null, guideAfter: r?.title?.after ?? null, regular: r?.lineup.regular ?? null,
           title: row.titleOdds, playoff: row.playoffOdds, lineupScore: row.lineupScore, sd: row.weeklyStdDev,
+          simRegular: after.fielded?.get(rosterId)?.regular ?? null, simBracket: after.fielded?.get(rosterId)?.bracket ?? row.lineupScore,
         };
       };
       trades.push({ give, get, giveName: players[give]?.full_name ?? give, getName: players[get]?.full_name ?? get, a: side(a, read?.a ?? null), b: side(b, read?.b ?? null) });
@@ -406,7 +425,17 @@ function guideAt(league: LeagueObs, beta: number, shares: ReadonlyMap<number, nu
   return total > 0 ? (100 * mine) / total : 0;
 }
 
+/** The Simulator's change in what a team fields: over the regular-season weeks left (nothing with none left), and
+ *  in the playoff rounds. */
+const simRegularChange = (s: SideObs, t: TeamObs): number => (s.simRegular != null && t.simRegular != null ? s.simRegular - t.simRegular : 0);
+const simBracketChange = (s: SideObs, t: TeamObs): number => s.simBracket - t.simBracket;
+/** The engine's, as its title guide reads them (engine.ts year0Split): with no weeks in its lines the season's one
+ *  change stands for both. */
+const engineRegularChange = (s: SideObs): number => s.regular ?? (s.ros != null ? 0 : s.shift);
+const engineBracketChange = (s: SideObs): number => s.playoffs ?? s.shift;
+
 function writeReport(kept: Kept) {
+  if (kept.leagues.some((l) => l.teams.some((t) => t.simBracket == null))) throw new Error("kept before the two parts were (2026-12-09): run it again");
   const lines: string[] = [];
   const say = (...text: string[]) => { for (const t of text) lines.push(t); };
   /** The parts that read the engine: left out of a --week report. */
@@ -461,11 +490,18 @@ function writeReport(kept: Kept) {
   sayE("## The change in lineup points: the engine against the Simulator", "",
     "The engine: the team's expected lineup over the weeks left of the season, each player's chance to play counted (the card's \"Lineup points a week\"). The Simulator: the strength of its best lineup (`lineupScore`), which its playoff games are drawn around.", "",
     `Every side: the Simulator's change is ${num(pts.slope, 2)} points for each point of the engine's (correlation ${num(pts.r, 2)}). Mean size: the engine's ${num(mean(rows.map((r) => Math.abs(r.side.shift))), 2)}, the Simulator's ${num(mean(rows.map((r) => Math.abs(r.side.lineupScore - r.team.lineupScore))), 2)}; apart by ${num(mean(rows.map((r) => Math.abs(r.side.shift - (r.side.lineupScore - r.team.lineupScore)))), 2)} on average. Of the ${big.length} sides where either reads 2+ points, ${opposite.length} have the two pointing opposite ways.`, "");
-  const playoffRows = rows.filter((r) => r.side.playoffs != null);
-  if (playoffRows.length) {
-    const po = fitLine(playoffRows.map((r) => r.side.playoffs!), playoffRows.map((r) => r.side.lineupScore - r.team.lineupScore));
-    sayE(`Against the engine's change in the fantasy-playoff weeks alone: ${num(po.slope, 2)} a point (correlation ${num(po.r, 2)}).`, "");
-  }
+  // The two parts, each against its own: the weeks the playoff odds are decided in, and the rounds.
+  const partLine = (label: string, list: readonly Row[], engine: (r: Row) => number, sim: (r: Row) => number): string => {
+    if (list.length < 8) return `${label}: too few sides (${list.length}).`;
+    const fit = fitLine(list.map(engine), list.map(sim));
+    const wide = list.filter((r) => Math.abs(engine(r)) >= 2 || Math.abs(sim(r)) >= 2);
+    return `${label} (${list.length} sides): the Simulator's change is ${num(fit.slope, 2)} points for each point of the engine's (correlation ${num(fit.r, 2)}); mean size ${num(mean(list.map((r) => Math.abs(engine(r)))), 2)} against ${num(mean(list.map((r) => Math.abs(sim(r)))), 2)}, apart by ${num(mean(list.map((r) => Math.abs(engine(r) - sim(r)))), 2)} on average; of the ${wide.length} sides where either reads 2+ points, ${wide.filter((r) => engine(r) * sim(r) < 0).length} point opposite ways.`;
+  };
+  sayE("The same in the two parts of what is left of the season (the engine's `regular` and `playoffs`; the Simulator's expected lineup those weeks, whoever is out that week left out):", "",
+    `- ${partLine("The regular-season weeks left", rows.filter((r) => r.side.regular != null && r.team.simRegular != null), (r) => r.side.regular!, (r) => simRegularChange(r.side, r.team))}`,
+    `- ${partLine("The playoff rounds", rows.filter((r) => r.side.playoffs != null), (r) => r.side.playoffs!, (r) => simBracketChange(r.side, r.team))}`, "");
+  const apart = rows.filter((r) => r.team.simRegular != null && Math.abs(simRegularChange(r.side, r.team) - simBracketChange(r.side, r.team)) >= 1);
+  say(`The Simulator's two parts differ by a point a week or more on ${apart.length} of ${rows.length} sides (a player who plays only some of the weeks left: on bye, hurt, back for the playoffs).`, "");
   const league0 = kept.leagues.map((l) => mean(l.teams.map((t) => t.lineupScore)) / mean(l.teams.map((t) => t.engineLineup).filter((x) => x > 0)));
   const cv = kept.leagues.flatMap((l) => l.teams.map((t) => t.sd / t.lineupScore)).filter(Number.isFinite);
   sayE(`The league's average lineup: the Simulator's is ${num(mean(league0), 2)}× the engine's on average. A team's weekly spread in the Simulator: ${num(100 * mean(cv))}% of its lineup (10th ${num(100 * quantile(cv, 0.1))}%, 90th ${num(100 * quantile(cv, 0.9))}%).`, "");
@@ -523,30 +559,35 @@ function writeReport(kept: Kept) {
   // likely the team already is to win it: a + b × ln(1 ÷ bracket chance). Fitted on the Simulator's own change in
   // lineup points: kappa on its playoff odds after the swap, then the bracket's numbers on its title odds.
   type ShareOf = (r: Row, s: SideObs, t: TeamObs) => number;
+  /** The change that moves the playoff odds (the regular-season weeks left) and the one that moves the bracket. */
+  interface Split { regular: ShareOf; bracket: ShareOf }
   const logit = (q: number) => Math.log(q / (1 - q));
   const playoffAt = (q100: number, kappa: number, share: number): number => {
     const q = q100 / 100;
     if (q <= 0.0005 || q >= 0.9995) return q100;
     return 100 / (1 + Math.exp(-(logit(q) + kappa * share)));
   };
-  const twoPart = (league: LeagueObs, a: number, b: number, kappa: number, shares: ReadonlyMap<number, number>, rosterId: number): number => {
+  const twoPart = (league: LeagueObs, a: number, b: number, kappa: number, shares: ReadonlyMap<number, { regular: number; bracket: number }>, rosterId: number): number => {
     let total = 0, mine = 0;
     for (const t of league.teams) {
       let v = 0;
       if (t.playoff > 0 && t.title > 0) {
-        const share = shares.get(t.rosterId) ?? 0;
+        const share = shares.get(t.rosterId) ?? { regular: 0, bracket: 0 };
         const bracket = Math.min(1, t.title / t.playoff);
-        v = playoffAt(t.playoff, kappa, share) * bracket * Math.exp((a + b * Math.log(1 / bracket)) * share);
+        v = playoffAt(t.playoff, kappa, share.regular) * bracket * Math.exp((a + b * Math.log(1 / bracket)) * share.bracket);
       }
       total += v;
       if (t.rosterId === rosterId) mine = v;
     }
     return total > 0 ? (100 * mine) / total : 0;
   };
-  const sharesOf = (r: Row, share: ShareOf) => new Map<number, number>([
-    [r.side.rosterId, share(r, r.side, r.team)],
-    [r.other.rosterId, share(r, r.other, r.league.teams.find((t) => t.rosterId === r.other.rosterId)!)],
-  ]);
+  const sharesOf = (r: Row, split: Split) => {
+    const otherTeam = r.league.teams.find((t) => t.rosterId === r.other.rosterId)!;
+    return new Map<number, { regular: number; bracket: number }>([
+      [r.side.rosterId, { regular: split.regular(r, r.side, r.team), bracket: split.bracket(r, r.side, r.team) }],
+      [r.other.rosterId, { regular: split.regular(r, r.other, otherTeam), bracket: split.bracket(r, r.other, otherTeam) }],
+    ]);
+  };
   const search = (lo: number, hi: number, loss: (x: number) => number): number => {
     for (let it = 0; it < 40; it++) {
       const a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
@@ -555,13 +596,21 @@ function writeReport(kept: Kept) {
     return (lo + hi) / 2;
   };
   const open = (r: Row) => r.team.playoff > 0.5 && r.team.playoff < 99.5;
-  const kappaLoss = (list: readonly Row[], kappa: number, share: ShareOf) =>
-    list.reduce((sum, r) => sum + (playoffAt(r.team.playoff, kappa, share(r, r.side, r.team)) - r.side.playoff) ** 2, 0);
-  const titleLoss = (list: readonly Row[], a: number, b: number, kappa: number, share: ShareOf) =>
-    list.reduce((sum, r) => sum + (twoPart(r.league, a, b, kappa, sharesOf(r, share), r.side.rosterId) - r.side.title) ** 2, 0);
+  const kappaLoss = (list: readonly Row[], kappa: number, split: Split) =>
+    list.reduce((sum, r) => sum + (playoffAt(r.team.playoff, kappa, split.regular(r, r.side, r.team)) - r.side.playoff) ** 2, 0);
+  const titleLoss = (list: readonly Row[], a: number, b: number, kappa: number, split: Split) =>
+    list.reduce((sum, r) => sum + (twoPart(r.league, a, b, kappa, sharesOf(r, split), r.side.rosterId) - r.side.title) ** 2, 0);
+  const simSplit: Split = {
+    regular: (r, s, t) => simRegularChange(s, t) / simMeanOf.get(r.league.id)!,
+    bracket: (r, s, t) => simBracketChange(s, t) / simMeanOf.get(r.league.id)!,
+  };
+  const engineSplit: Split = {
+    regular: (r, s) => engineRegularChange(s) / engineMeanOf.get(r.league.id)!,
+    bracket: (r, s) => engineBracketChange(s) / engineMeanOf.get(r.league.id)!,
+  };
   const off = (loss: number, n: number) => num(Math.sqrt(loss / Math.max(1, n)), 2);
   /** kappa, then the bracket's numbers: one beta (b = 0), or a + b × ln(1 ÷ bracket chance). */
-  const fitTwoPart = (list: readonly Row[], share: ShareOf) => {
+  const fitTwoPart = (list: readonly Row[], share: Split) => {
     const openList = list.filter(open);
     const kappa = openList.length >= 8 ? search(0, 80, (x) => kappaLoss(openList, x, share)) : 0;
     const flat = search(0, 30, (x) => titleLoss(list, x, 0, kappa, share));
@@ -577,23 +626,23 @@ function writeReport(kept: Kept) {
   const byWeeks = [...new Set(kept.leagues.map(weeksLeft))].sort((a, b) => a - b);
   const groups: [string, (r: Row) => boolean][] = [["Every league", () => true], ...(byWeeks.length > 1 ? byWeeks.map((w): [string, (r: Row) => boolean] => [`${w} regular-season week${w === 1 ? "" : "s"} left`, (r) => weeksLeft(r.league) === w]) : [])];
   say("## Two parts: making the playoffs, then winning the bracket", "",
-    `Title odds = playoff odds × the chance of winning the bracket once in. The change in lineup points (a share of the league's average lineup) moves the first on the log-odds scale by kappa × the share, and the second by e^(bracket beta × the share). Fitted on the Simulator's own change: kappa on its playoff odds after the swap (teams not already in or out), then the bracket beta on its title odds, as one number and as a + b × ln(1 ÷ the team's bracket chance). Regular-season weeks left: ${byWeeks.join(", ")}.`, "",
+    `Title odds = playoff odds × the chance of winning the bracket once in. The change in lineup points (a share of the league's average lineup) moves the first on the log-odds scale by kappa × the share, and the second by e^(bracket beta × the share). Fitted on the Simulator's own change, each part on its own weeks (the regular-season weeks left for the playoff odds, the rounds for the bracket): kappa on its playoff odds after the swap (teams not already in or out), then the bracket beta on its title odds, as one number and as a + b × ln(1 ÷ the team's bracket chance). Regular-season weeks left: ${byWeeks.join(", ")}.`, "",
     ...table(["Leagues", "Sides", "Still open", "kappa", "Playoff odds off at it", "…with no change", "Bracket beta", "Title off", "a + b × ln(1 ÷ bracket)", "Title off", `Title off: one beta ${kept.beta}`, "…best one beta"],
       groups.map(([label, test]) => {
         const list = rows.filter(test);
         if (list.length < 8) return [label, list.length, "–", "–", "–", "–", "–", "–", "–", "–", "–", "–"];
-        const f = fitTwoPart(list, simShareOf);
+        const f = fitTwoPart(list, simSplit);
         const bs = bestBeta(list, simShareOf);
         return [label, list.length, f.openList.length, num(f.kappa, 1),
-          f.openList.length ? off(kappaLoss(f.openList, f.kappa, simShareOf), f.openList.length) : "–",
-          f.openList.length ? off(kappaLoss(f.openList, 0, simShareOf), f.openList.length) : "–",
+          f.openList.length ? off(kappaLoss(f.openList, f.kappa, simSplit), f.openList.length) : "–",
+          f.openList.length ? off(kappaLoss(f.openList, 0, simSplit), f.openList.length) : "–",
           num(f.flat, 2), off(f.flatLoss, list.length), `${num(f.lean.a, 2)} + ${num(f.lean.b, 1)}`, off(f.lean.loss, list.length),
           num(rmse(list, kept.beta, simShareOf), 2), `${num(rmse(list, bs, simShareOf), 2)} (beta ${num(bs, 1)})`];
       })), "");
   {
-    const f = fitTwoPart(rows, simShareOf);
+    const f = fitTwoPart(rows, simSplit);
     const be = bestBeta(rows, engineShareOf);
-    sayE(`On the engine's change in lineup points, with the numbers fitted above (kappa ${num(f.kappa, 1)}): title odds off by ${off(titleLoss(rows, f.flat, 0, f.kappa, engineShareOf), rows.length)} with the one bracket beta, ${off(titleLoss(rows, f.lean.a, f.lean.b, f.kappa, engineShareOf), rows.length)} with the leaning one; the guide as shipped ${num(rmse(rows, kept.beta, engineShareOf), 2)}; one beta at its best (${num(be, 1)}) ${num(rmse(rows, be, engineShareOf), 2)}.`, "");
+    sayE(`On the engine's change in lineup points (its own two parts), with the numbers fitted above (kappa ${num(f.kappa, 1)}): title odds off by ${off(titleLoss(rows, f.flat, 0, f.kappa, engineSplit), rows.length)} with the one bracket beta, ${off(titleLoss(rows, f.lean.a, f.lean.b, f.kappa, engineSplit), rows.length)} with the leaning one; the guide as shipped ${num(rmse(rows, kept.beta, engineShareOf), 2)}; one beta at its best (${num(be, 1)}) ${num(rmse(rows, be, engineShareOf), 2)}.`, "");
     const ratio = (r: Row) => (r.team.playoff > 0 ? r.team.title / r.team.playoff : 0);
     const bands: [string, (r: Row) => boolean][] = [
       ["Bracket chance under 10%", (r) => ratio(r) < 0.1], ["10–15%", (r) => ratio(r) >= 0.1 && ratio(r) < 0.15],
@@ -604,9 +653,9 @@ function writeReport(kept: Kept) {
         bands.map(([label, test]) => {
           const list = rows.filter((r) => r.team.playoff >= 50 && test(r));
           if (list.length < 8) return [label, list.length, "–", "–", "–", "–", "–"];
-          const own = search(0, 30, (x) => titleLoss(list, x, 0, f.kappa, simShareOf));
-          return [label, list.length, `${num(100 * mean(list.map(ratio)))}%`, num(own, 2), off(titleLoss(list, own, 0, f.kappa, simShareOf), list.length),
-            off(titleLoss(list, f.flat, 0, f.kappa, simShareOf), list.length), off(titleLoss(list, f.lean.a, f.lean.b, f.kappa, simShareOf), list.length)];
+          const own = search(0, 30, (x) => titleLoss(list, x, 0, f.kappa, simSplit));
+          return [label, list.length, `${num(100 * mean(list.map(ratio)))}%`, num(own, 2), off(titleLoss(list, own, 0, f.kappa, simSplit), list.length),
+            off(titleLoss(list, f.flat, 0, f.kappa, simSplit), list.length), off(titleLoss(list, f.lean.a, f.lean.b, f.kappa, simSplit), list.length)];
         })), "");
     const oddsBands: [string, (r: Row) => boolean][] = [
       ["Playoff odds under 5%", (r) => r.team.playoff < 5], ["5–50%", (r) => r.team.playoff >= 5 && r.team.playoff < 50],
@@ -618,7 +667,7 @@ function writeReport(kept: Kept) {
           const list = rows.filter(test);
           const bs = bestBeta(rows, simShareOf);
           return [label, list.length, num(rmse(list, kept.beta, simShareOf), 2), num(rmse(list, bs, simShareOf), 2),
-            off(titleLoss(list, f.flat, 0, f.kappa, simShareOf), list.length), off(titleLoss(list, f.lean.a, f.lean.b, f.kappa, simShareOf), list.length)];
+            off(titleLoss(list, f.flat, 0, f.kappa, simSplit), list.length), off(titleLoss(list, f.lean.a, f.lean.b, f.kappa, simSplit), list.length)];
         })), "");
   }
 

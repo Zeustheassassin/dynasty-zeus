@@ -25,13 +25,25 @@
 //                  ln(1 ÷ the bracket chance): a team with more games to win,
 //                  or closer ones, moves more; the favorite with a bye less.
 //   seeding        the regular-season weeks left also move the bracket chance
-//                  itself (a better seed, a bye): × e^(`seed` × √weeks left ×
-//                  the change over those weeks).
+//                  itself (a better seed, a bye): × e^(`seed` × √(weeks left −
+//                  1) × the change over those weeks). Nothing in the last
+//                  regular-season week (2026-12-09): by then the seeds are all
+//                  but set. Fitted freely for each number of weeks left, the
+//                  term's whole coefficient read 0.05 with one week left
+//                  (1.2 / 2.6 / 3.9 with 4 / 7 / 11), and no more than 0.2 even
+//                  for a team whose bye was still open. Until the refit it was
+//                  `seed` × √weeks left, 1.25 in the last week: the fit then
+//                  read the full lineup's change for both parts, so the term
+//                  was standing in for the bracket's.
 // The league is then made to add up to what it added up to before.
 //
 // The numbers are fitted by scripts/model/fit-title-guide.ts on the
 // Simulator's own change in lineup points, at five points of a season (before
 // it, weeks 4, 8 and 11 as set-back states, and the last regular-season week).
+// Since 2026-12-09 the fit reads that change in the same two parts the engine
+// hands over here: what a team fields over the regular-season weeks left
+// (`regular`) and in the playoff rounds (`bracket`), simulateLeague's
+// `fielded`. They differ for a player who plays only some of the weeks left.
 // A guide still: the engine and the Simulator read a player's points from
 // different lines, so the card and the Simulator preview differ by that much
 // whatever the curve.
@@ -46,7 +58,7 @@ export interface TitleGuideModel {
   /** The bracket beta: `a` + `b` × ln(1 ÷ the bracket chance), the chance never read under `floor`. */
   bracket: { a: number; b: number; floor: number };
   /** Seeding: what the regular-season weeks left add to the bracket chance itself (a better seed, a bye), per share
-   *  of the league's average lineup × √(weeks left). Absent = none. */
+   *  of the league's average lineup × √(weeks left − 1): nothing in the last week. Absent = none. */
   seed?: number;
   notes?: Record<string, unknown>;
 }
@@ -76,13 +88,21 @@ export function kappaAt(weeksLeft: number, model: TitleGuideModel = TITLE_GUIDE_
   return weeksLeft > 0 ? model.kappa.one * Math.pow(weeksLeft, model.kappa.power) : 0;
 }
 
+/** The seeding term's coefficient on the regular-season change: `seed` × √(weeks left − 1), nothing in the last week. */
+export function seedingAt(weeksLeft: number, model: TitleGuideModel = TITLE_GUIDE_MODEL): number {
+  return weeksLeft > 1 ? (model.seed ?? 0) * Math.sqrt(weeksLeft - 1) : 0;
+}
+
 /**
  * Every team's title odds (percent) after the changes in lineup points, the league adding up to what it did before.
  * `weeksLeft`: regular-season weeks still to play (the whole regular season before it starts).
+ * `seeding`: the seeding term's coefficient, the model's own unless the fit is checking its shape.
  */
-export function titleOddsAfter(teams: readonly TitleGuideTeam[], weeksLeft: number, model: TitleGuideModel = TITLE_GUIDE_MODEL): Map<number, number> {
+export function titleOddsAfter(
+  teams: readonly TitleGuideTeam[], weeksLeft: number, model: TitleGuideModel = TITLE_GUIDE_MODEL, seeding: number = seedingAt(weeksLeft, model),
+): Map<number, number> {
   const kappa = kappaAt(weeksLeft, model);
-  const seed = weeksLeft > 0 ? (model.seed ?? 0) * Math.sqrt(weeksLeft) : 0;
+  const seed = seeding;
   const raw = new Map<number, number>();
   let before = 0, after = 0;
   for (const t of teams) {

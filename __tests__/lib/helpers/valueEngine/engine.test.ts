@@ -223,6 +223,11 @@ describe("the engine on the model's saves", () => {
     expect(team.lineup.playoffs).not.toBeNull();
     // Every week is the same line here, so the playoff weeks average what the rest of the season does.
     expect(team.lineup.playoffs!).toBeCloseTo(team.lineup.ros!, 6);
+    // And so do the regular-season weeks left (weeks 11–14 of the lines here), the title guide's other part.
+    expect(team.lineup.regular!).toBeCloseTo(team.lineup.ros!, 6);
+    const read = engine.readTrade({ a: { rosterId: 1, players: ["QB10"], picks: [] }, b: { rosterId: 4, players: ["QB40"], picks: [] } })!;
+    expect(read.a.lineup.regular!).toBeCloseTo(read.a.lineup.playoffs!, 6);
+    expect(read.a.lineup.regular!).toBeLessThan(0);
     const a = engine.player("QB10")!;
     expect(a.model).not.toBeNull();
     expect(a.tier).not.toBeNull();

@@ -932,6 +932,11 @@ export interface LeagueSimulation {
    *  stands (decided games kept, only the games left played). `round`: the round being played, null once the
    *  final is decided; `champion`: the title winner's roster id once it is. */
   playoffs?: { rounds: number; round: number | null; champion: number | null };
+  /** A trade measurement only (simulateLeague's `impact`): each team's expected points a week, before any injury
+   *  roll, over the regular-season weeks left to play (null with none left) and in the playoff rounds (each round
+   *  counted once, whoever sits that week left out; in the playoffs, the weeks of the games left). `lineupScore`
+   *  is the full lineup; these are what the team fields. What the title guide is fitted on. */
+  fielded?: Map<number, { regular: number | null; bracket: number }>;
 }
 
 export interface PlayerValueSnapshotEntry {

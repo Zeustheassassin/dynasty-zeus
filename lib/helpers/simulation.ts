@@ -1412,6 +1412,32 @@ export function simulateLeague({
     row.upcomingSchedule = row.upcomingSchedule.slice(0, 4);
   });
 
+  // A trade measurement also keeps what each team is expected to score a week in the two parts of what is left of
+  // the season, before any injury roll (2026-12-09). Since the playoff rounds became weeks of their own these are
+  // two numbers for a team with a player who plays only some of the weeks: one on bye in the last regular-season
+  // week moves the bracket and not this week's game, one hurt for the rest of the year the weeks before he went
+  // down in a set-back season. `lineupScore` is neither (the full lineup, everyone in the pool playing). The title
+  // guide is fitted on the two (scripts/model/title-guide-measure.ts, fit-title-guide.ts). Draws no dice.
+  const fielded = impact ? new Map(rows.map((row) => {
+    const pool = rosterPoolMap.get(row.rosterId) || [];
+    const baseRaw = rosterBaseScore.get(row.rosterId) || 1;
+    /** A regular-season week as playMatch reads it before the roll: the lineup less whoever is out that week. */
+    const weekMean = (week: number): number => {
+      const outlook = week === currentWeek ? partialWeekOutlook(row.rosterId, row) : null;
+      if (outlook) return outlook.mean;
+      if (pool.length === 0) return row.lineupScore;
+      const out = new Set(pool.filter((p) => isOutForWeek(p, week)).map((p) => p.id));
+      return row.lineupScore * Math.max(0.35, Math.min(1.0, pickBestStarters(pool, out).score / baseRaw));
+    };
+    const mean = (values: number[]): number | null => (values.length ? values.reduce((sum, v) => sum + v, 0) / values.length : null);
+    const regular = mean(scheduleByWeek.filter((week) => week.week >= simStartWeek).map((week) => weekMean(week.week)));
+    const rounds = playoffTeams > 1 ? Math.ceil(Math.log2(playoffTeams)) : 0;
+    const inBracket = bracket
+      ? mean(bracketWeeksLeft.map((week) => bracketSide(row.rosterId, row, week).mean))
+      : mean(Array.from({ length: rounds }, (_, round) => playoffLineupScore(row, round)));
+    return [row.rosterId, { regular, bracket: inBracket ?? row.lineupScore }] as const;
+  })) : null;
+
   const ranked = [...rows].sort((a, b) => {
     if (b.playoffOdds !== a.playoffOdds) return b.playoffOdds - a.playoffOdds;
     if (b.titleOdds !== a.titleOdds) return b.titleOdds - a.titleOdds;
@@ -1432,6 +1458,7 @@ export function simulateLeague({
     rowByRosterId: new Map(ranked.map((row) => [row.rosterId, row])),
     projectionSource: model ? "model" : "consensus",
     ...(bracket && bracketNow ? { playoffs: { rounds: bracket.rounds, round: bracketNow.round, champion: bracketNow.champion } } : {}),
+    ...(fielded ? { fielded } : {}),
     ...(model ? {
       modelFallbackStarters: [...rosterPoolMap.values()].reduce((n, pool) => {
         const { used } = pickBestStarters(pool, new Set());

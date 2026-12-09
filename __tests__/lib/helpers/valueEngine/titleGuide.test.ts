@@ -2,7 +2,7 @@
 // by the fantasy-playoff weeks, the league adding up again.
 
 import { describe, it, expect } from "vitest";
-import { kappaAt, playoffOddsAfter, titleOddsAfter, TITLE_GUIDE_MODEL, type TitleGuideModel, type TitleGuideTeam } from "@/lib/helpers/valueEngine/titleGuide";
+import { kappaAt, playoffOddsAfter, seedingAt, titleOddsAfter, TITLE_GUIDE_MODEL, type TitleGuideModel, type TitleGuideTeam } from "@/lib/helpers/valueEngine/titleGuide";
 
 const MODEL: TitleGuideModel = { builtAt: "test", kappa: { one: 6, power: 0.5 }, bracket: { a: 5, b: 2, floor: 0.02 } };
 /** Six teams: two in with a bye's worth of odds, two in, one on the line, one out. */
@@ -65,6 +65,19 @@ describe("titleOddsAfter", () => {
     expect(some).toBeGreaterThan(40);
     expect(titleOddsAfter(moved(1, 0.05, 0), 4, seeded).get(1)!).toBeLessThan(some);
     expect(titleOddsAfter(moved(1, 0.05, 0), 0, seeded).get(1)!).toBeCloseTo(40, 9);
+  });
+
+  it("seeding is nothing in the last regular-season week: the seeds are all but set (the refit, 2026-12-09)", () => {
+    const seeded: TitleGuideModel = { ...MODEL, seed: 1 };
+    expect(seedingAt(1, seeded)).toBe(0);
+    expect(seedingAt(0, seeded)).toBe(0);
+    expect(seedingAt(2, seeded)).toBeCloseTo(1, 9);
+    expect(seedingAt(10, seeded)).toBeCloseTo(3, 9);
+    expect(seedingAt(10, MODEL)).toBe(0);
+    // A team already in, one week left: this week's game moves nothing, the playoff weeks still do.
+    expect(titleOddsAfter(moved(1, 0.05, 0), 1, seeded).get(1)!).toBeCloseTo(40, 9);
+    expect(titleOddsAfter(moved(1, 0, 0.05), 1, seeded).get(1)!).toBeGreaterThan(40);
+    expect(titleOddsAfter(moved(1, 0.05, 0), 2, seeded).get(1)!).toBeGreaterThan(40);
   });
   it("a team on the line gains more the more regular-season weeks are left", () => {
     const late = titleOddsAfter(moved(5, 0.05), 1, MODEL).get(5)!;

@@ -45,7 +45,7 @@ describe("sideGain for a team this season's points count against", () => {
   const side = (now: number, r: TankRace | null): SideRead => ({
     rosterId: 1, direction: null, gives: [], gets: [],
     market: { gives: 0, gets: 0 } as SideRead["market"],
-    lineup: { years: [now, 0, 0], ros: now, playoffs: null }, before: { years: [0, 0, 0], ros: 0, playoffs: null },
+    lineup: { years: [now, 0, 0], ros: now, playoffs: null, regular: null }, before: { years: [0, 0, 0], ros: 0, playoffs: null, regular: null },
     now, race: r, weighted: 0, title: null, model: { gives: 0, gets: 0, edge: 0, covered: true }, rosterDelta: 0, flags: [], senseless: null,
   });
   const tank = timeProfile(SELLER_WEIGHTS, true), seller = timeProfile(SELLER_WEIGHTS, false);

@@ -1468,6 +1468,38 @@ describe("simulateLeague — playoff brackets", () => {
       expect(odds).toBeLessThan(15);
     });
 
+    // 12/09: a measurement keeps what each team fields in the two parts of what is left of the season (the title
+    // guide is fitted on them). The full lineup (lineupScore, 105) is neither for a player who plays only some weeks.
+    describe("what a measurement keeps of the two parts (fielded)", () => {
+      it("on bye this week, back for the bracket: the regular-season week is short, the rounds are whole", () => {
+        const sim = exact(run(4, three(0), [15, 16, 17]));
+        expect(sim.fielded!.get(1)!.regular).toBeCloseTo(75, 6);
+        expect(sim.fielded!.get(1)!.bracket).toBeCloseTo(105, 6);
+        expect(sim.fielded!.get(2)!.regular).toBeCloseTo(105, 6);
+        expect(sim.fielded!.get(2)!.bracket).toBeCloseTo(105, 6);
+      });
+
+      it("a fill-in who only plays this week: the week is whole, the rounds are short", () => {
+        const sim = exact(run(4, three(1), [14]));
+        expect(sim.rowByRosterId.get(2)!.lineupScore).toBeCloseTo(105, 6);
+        expect(sim.fielded!.get(2)!.regular).toBeCloseTo(105, 6);
+        expect(sim.fielded!.get(2)!.bracket).toBeCloseTo(75, 6);
+      });
+
+      it("back for the final alone: each round counts once", () => {
+        // Four playoff teams play weeks 15 and 16: short in week 14 and in the first round, whole in the final.
+        const sim = exact(run(4, three(2), [16]));
+        expect(sim.fielded!.get(3)!.regular).toBeCloseTo(75, 6);
+        expect(sim.fielded!.get(3)!.bracket).toBeCloseTo((75 + 105) / 2, 6);
+      });
+
+      it("a normal run keeps none, and it changes no odds", () => {
+        const args = run(4, three(2), [16]);
+        expect(simulateLeague(args)!.fielded).toBeUndefined();
+        expect(titleOdds(exact(args)).reduce((sum, odds) => sum + odds, 0)).toBeCloseTo(100, 0);
+      });
+    });
+
     it("playing the brackets out agrees with the exact share", () => {
       const RUNS = 12; // 3,000 seasons
       const totals = Array.from({ length: TEAMS }, () => 0);
@@ -1508,6 +1540,8 @@ describe("simulateLeague — playoff brackets", () => {
       expect(sim.playoffs).toEqual({ rounds: 3, round: 1, champion: null });
       expect(row(sim, 4).playoffStatus).toBe("alive");
       expect(row(sim, 7).playoffStatus).toBeUndefined();
+      // A measurement's two parts: no regular-season week is left, the bracket is the lineup in the games' weeks.
+      expect(sim.fielded!.get(1)).toEqual({ regular: null, bracket: row(sim, 1).lineupScore });
     });
 
     it("plays the bracket out many more times than a season, and nothing of the regular season again", () => {

@@ -1,15 +1,15 @@
 {
   "builtAt": "2026-12-09",
   "kappa": {
-    "one": 5.03,
+    "one": 5.54,
     "power": 0.55
   },
   "bracket": {
-    "a": 2.95,
+    "a": 4.57,
     "b": 2.5,
     "floor": 0.02
   },
-  "seed": 1.25,
+  "seed": 0.75,
   "notes": {
     "runs": [
       "Before the season: 36 leagues, 1712 sides (2026-12-09)",
@@ -18,13 +18,13 @@
       "Set back to week 8: 36 leagues, 1712 sides (2026-12-09)",
       "The season under way: 36 leagues, 1712 sides (2026-12-09)"
     ],
-    "fittedOn": "the Simulator's own change in lineup points (scripts/model/title-guide-measure.ts, fit-title-guide.ts)",
+    "fittedOn": "the Simulator's own change in lineup points, in two parts: what a team fields over the regular-season weeks left (playoff odds, seeding) and in the playoff rounds (the bracket) (scripts/model/title-guide-measure.ts, fit-title-guide.ts)",
     "kappaByWeeksLeft": {
-      "1": 5.8,
-      "4": 10.7,
-      "7": 13.9,
-      "11": 20.1,
-      "14": 20.8
+      "1": 5.9,
+      "4": 11.9,
+      "7": 15.2,
+      "11": 22.4,
+      "14": 22.3
     }
   }
 }
