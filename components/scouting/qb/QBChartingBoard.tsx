@@ -88,6 +88,9 @@ interface Props {
 const SNAP_SHORT: Record<QBSnapPosition, string> = { shotgun: "SG", pistol: "PS", under_center: "UC" };
 const PLAY_SHORT: Record<QBPlayType, string>     = { run: "RUN", rpo: "RPO", pass: "PASS" };
 const TIMING_SHORT: Record<QBTiming, string>     = { first_option: "1st", second_option: "2nd+", checkdown: "CK", extended_play: "EXT", scramble: "SCR", sack: "SCK", throw_away: "TA" };
+// Pressure and platform (the user, 2026-12-09): the usual pick (Clean Pocket, On Platform) reads muted, the rest stands out.
+const PRESSURE_SHORT: Record<QBPressure, string> = { clean: "CP", mid: "MP", backside: "BSP", front_side: "FSP" };
+const PLATFORM_SHORT: Record<QBPlatform, string> = { on_platform: "OnP", off_platform: "OffP", on_the_run: "OTR" };
 const ACC_SHORT: Record<QBAccuracy, string>      = { on_target: "OT", high: "HI", low: "LO", in_front: "IF", behind: "BH", tipped_ball: "TIP" };
 const DEPTH_SHORT: Record<QBDepthZone, string>   = {
   deep_left: "DL", deep_center: "DC", deep_right: "DR",
@@ -779,6 +782,18 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                     {pl.timing && (
                       <span className={pl.timing === "sack" ? "text-bad" : pl.timing === "scramble" ? "text-gold" : undefined}>
                         {TIMING_SHORT[pl.timing]}
+                      </span>
+                    )}
+                    {pl.pressure && (
+                      <span className={pl.pressure === "clean" ? "text-ink-3" : "text-gold"}
+                        title={PRESSURES.find((p) => p.key === pl.pressure)?.label}>
+                        {PRESSURE_SHORT[pl.pressure]}
+                      </span>
+                    )}
+                    {pl.platform && (
+                      <span className={pl.platform === "on_platform" ? "text-ink-3" : "text-ink"}
+                        title={PLATFORMS.find((p) => p.key === pl.platform)?.label}>
+                        {PLATFORM_SHORT[pl.platform]}
                       </span>
                     )}
                     {pl.accuracy && (
