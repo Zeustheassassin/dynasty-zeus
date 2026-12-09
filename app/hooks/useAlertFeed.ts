@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { supabase } from "../../lib/supabaseclient";
 import { logger } from "../../lib/logger";
 import { nextManUp } from "../../lib/helpers/depthChart";
-import { standingChange, worthKnowing } from "../../lib/helpers/home/worthKnowing";
+import { isStaleStandingAlert, standingChange, worthKnowing } from "../../lib/helpers/home/worthKnowing";
 import type { OwnedPlayerEntry } from "../../lib/helpers/ownedPlayers";
 import { priceWindowAlerts } from "../../lib/helpers/priceTiming/windowNotices";
 import { baseWeeksLabel } from "../../lib/projections/modelJumps";
@@ -266,8 +266,8 @@ export function useAlertFeed({
         }
       }
 
-      // Roster standing (site revamp R13, Home's Worth knowing): he became his team's starter, or a healthy starter
-      // lost the job. One alert a day per move, so a player who goes back and forth alerts each time.
+      // Roster standing (site revamp R13, Home's Worth knowing): he joined his team's starters (the first three at WR),
+      // or a healthy starter left them. One alert a day per move, so a player who goes back and forth alerts each time.
       const standing = standingChange(snapshot.full_name, previous.position ? { ...previous, position: previous.position } : undefined, {
         team: snapshot.team, position: snapshot.position ?? "", depth: snapshot.depth, injury: snapshot.injury, status: snapshot.status,
       });
@@ -548,7 +548,8 @@ export function useAlertFeed({
   const visibleDashboardAlerts = useMemo(
     () =>
       dashboardAlerts
-        .filter((alert) => !dismissedAlertIds.includes(alert.id) && !alert.dismissed)
+        // A roster standing alert the old WR reading raised (a move among the first three receivers) is left out.
+        .filter((alert) => !dismissedAlertIds.includes(alert.id) && !alert.dismissed && !isStaleStandingAlert(alert))
         .sort((a, b) => b.timestamp - a.timestamp),
     [dashboardAlerts, dismissedAlertIds]
   );

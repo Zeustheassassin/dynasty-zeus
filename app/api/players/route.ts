@@ -58,8 +58,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       injury_status: string | null;
       injury_body_part: string | null;
       injury_notes: string | null;
-      /** 1 = starter at his position on his NFL team. Unique per team and position; absent for a
-       *  player Sleeper hasn't placed on the chart. */
+      /** His place in his NFL team's room at his position, one list for the room (the WRs at left,
+       *  right and slot are numbered together, so 1 to 3 all start: lib/helpers/depthChart.ts).
+       *  Unique per team and position; absent for a player Sleeper hasn't placed on the chart. */
       depth_chart_order?: number;
     }
     // Only keep the fields the app actually uses — strips ~90% of the payload.

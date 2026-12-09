@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { alertKindLabel, isWorthAlert, standingChange, worthKnowing, type WorthInput } from "@/lib/helpers/home/worthKnowing";
+import { alertKindLabel, isStaleStandingAlert, isWorthAlert, standingChange, worthKnowing, type WorthInput } from "@/lib/helpers/home/worthKnowing";
 import type { AlertsCenterItem } from "@/lib/types";
 
 const NOW = Date.parse("2026-12-03T20:00:00Z");
@@ -94,10 +94,44 @@ describe("standingChange", () => {
     expect(standingChange("x", undefined, at(1))).toBeNull();
     expect(standingChange("x", at(2, { position: "K" }), at(1, { position: "K" }))).toBeNull();
   });
-  it("a wide receiver's 1 means a starting WR (Sleeper orders the left, right and slot spots)", () => {
-    const wr = (d: number) => at(d, { position: "WR", team: "CAR" });
-    expect(standingChange("Jalen Coker", wr(2), wr(1))?.title).toBe("Jalen Coker is now a starting WR on CAR");
-    expect(standingChange("Jalen Coker", wr(1), wr(2))?.title).toBe("Jalen Coker is no longer a starting WR on CAR");
+  it("the first three receivers all start: a move among them is nothing (Sleeper numbers the whole room)", () => {
+    const wr = (d: number) => at(d, { position: "WR", team: "CLE" });
+    // The user, 2026-12-08: Concepcion went from 1 to 2 behind Boston (the X listed first) and still starts.
+    expect(standingChange("KC Concepcion Jr.", wr(1), wr(2))).toBeNull();
+    expect(standingChange("KC Concepcion Jr.", wr(2), wr(1))).toBeNull();
+    expect(standingChange("x", wr(1), wr(3))).toBeNull();
+    expect(standingChange("x", wr(5), wr(4))).toBeNull();
+  });
+  it("a receiver who joins or leaves the first three", () => {
+    const wr = (d: number, over = {}) => at(d, { position: "WR", team: "CAR", ...over });
+    expect(standingChange("Jalen Coker", wr(4), wr(3))).toEqual({
+      direction: "up", title: "Jalen Coker is now a starting WR on CAR",
+      detail: "Sleeper's depth chart: WR4 to WR3 (the first three start)",
+    });
+    expect(standingChange("Jalen Coker", wr(2), wr(4))).toEqual({
+      direction: "down", title: "Jalen Coker is no longer a starting WR on CAR",
+      detail: "Sleeper's depth chart: WR2 to WR4 (the first three start)",
+    });
+    expect(standingChange("Jalen Coker", wr(3), wr(5, { injury: "Out" }))).toBeNull();
+  });
+});
+
+describe("isStaleStandingAlert", () => {
+  const depth = (from: unknown, to: unknown, position: unknown) =>
+    alert("depth-9-CLE-2-2026-12-08", { playerId: "9", payload: { direction: "down", from, to, position } });
+  it("an alert the old WR reading raised for a move among the first three is stale", () => {
+    expect(isStaleStandingAlert(depth(1, 2, "WR"))).toBe(true);
+    expect(isStaleStandingAlert(depth(2, 1, "WR"))).toBe(true);
+  });
+  it("a real change in who starts is kept", () => {
+    expect(isStaleStandingAlert(depth(3, 4, "WR"))).toBe(false);
+    expect(isStaleStandingAlert(depth(1, 2, "RB"))).toBe(false);
+    expect(isStaleStandingAlert(depth(2, 1, "TE"))).toBe(false);
+  });
+  it("other alerts and ones without the move are kept", () => {
+    expect(isStaleStandingAlert(alert("opp-1-2", { payload: { from: 1, to: 2, position: "WR" } }))).toBe(false);
+    expect(isStaleStandingAlert(depth(null, 2, "WR"))).toBe(false);
+    expect(isStaleStandingAlert(alert("depth-9-x", {}))).toBe(false);
   });
 });
 

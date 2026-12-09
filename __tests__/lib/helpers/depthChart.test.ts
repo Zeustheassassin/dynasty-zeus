@@ -63,6 +63,32 @@ describe("nextManUp", () => {
     expect(nextManUp(players, "rb1")).toBeNull();
   });
 
+  it("a starting receiver goes out: the next receiver past the other two starters moves up, not the WR2", () => {
+    // Sleeper numbers the whole room (Cleveland 2026-12-08: Boston LWR 1, Concepcion SWR 2, Jeudy RWR 3, Bond SWR 4).
+    const wr = (order: number, over: Partial<SleeperPlayer> = {}) => ({ position: "WR", team: "CLE", depth_chart_order: order, ...over });
+    const players = room({
+      boston: wr(1, { injury_status: "Out" }),
+      concepcion: wr(2),
+      jeudy: wr(3),
+      bond: wr(4),
+      wallace: wr(5),
+    });
+    expect(nextManUp(players, "boston")?.[0]).toBe("bond");
+    // Jeudy going out with Boston out already: Bond was starting, so Wallace comes in.
+    expect(nextManUp(players, "jeudy")?.[0]).toBe("wallace");
+    expect(nextManUp(room({ boston: wr(1), concepcion: wr(2), jeudy: wr(3, { injury_status: "Out" }), bond: wr(4) }), "jeudy")?.[0]).toBe("bond");
+    // A receiver hurt ahead of him already: the next healthy one past the starters.
+    expect(nextManUp(room({
+      boston: wr(1, { injury_status: "Out" }), concepcion: wr(2), jeudy: wr(3, { injury_status: "IR" }), bond: wr(4), wallace: wr(5),
+    }), "boston")?.[0]).toBe("wallace");
+    // With Boston out Bond starts, so Bond going out too brings in Wallace.
+    expect(nextManUp(players, "bond")?.[0]).toBe("wallace");
+    // A backup receiver going out (the first three healthy): the one behind him.
+    expect(nextManUp(room({ boston: wr(1), concepcion: wr(2), jeudy: wr(3), bond: wr(4, { injury_status: "Out" }), wallace: wr(5), corley: wr(6) }), "bond")?.[0]).toBe("wallace");
+    // Off the chart once hurt: counted as a starter.
+    expect(nextManUp(room({ star: wr(0, { depth_chart_order: null, injury_status: "IR" }), a: wr(1), b: wr(2), c: wr(3), d: wr(4) }), "star")?.[0]).toBe("c");
+  });
+
   it("nothing for an unknown player or one with no team", () => {
     expect(nextManUp({}, "nobody")).toBeNull();
     expect(nextManUp(room({ fa: { team: null } }), "fa")).toBeNull();

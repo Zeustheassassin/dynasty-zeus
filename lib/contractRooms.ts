@@ -30,9 +30,11 @@ import type { NflContractRow } from "./nflContracts";
 import { contractStatus, contractYearAt, isRealSeason, type ContractStatus } from "./contractStatus";
 import { ROOM_POSITIONS, type RoomPos } from "./nflRooms";
 import { NFL_TEAMS } from "./nflDraft";
+import { DEPTH_CHART_STARTERS } from "./helpers/depthChart";
 
-/** Starting spots per room in 11 personnel: the same count Dynasty+'s vets-ahead reads (lib/scouting/teamLanding.ts). */
-export const STARTING_SPOTS: Record<RoomPos, number> = { QB: 1, RB: 1, WR: 3, TE: 1 };
+/** Starting spots per room in 11 personnel: the same count Dynasty+'s vets-ahead reads (lib/scouting/teamLanding.ts)
+ *  and the depth-chart alerts read (lib/helpers/depthChart.ts, the one table). */
+export const STARTING_SPOTS: Readonly<Record<RoomPos, number>> = DEPTH_CHART_STARTERS;
 /** In the offseason only a team's 51 biggest cap hits count against the cap. */
 export const OFFSEASON_COUNT = 51;
 /** The user's bar for a veteran deal the team has invested in, in today's dollars (2026-11-11: "a TE is
