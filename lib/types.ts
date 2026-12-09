@@ -11,6 +11,7 @@ import type { ReceivedVerdict } from "./helpers/generator/offerLoop";
 import type { RoleFit } from "./scouting/roleFit";
 import type { RouteVariant } from "./scouting/routeVariants";
 import type { LandingSaved } from "./scouting/teamLanding";
+import type { QBTraitGrades } from "./scouting/qbTraits";
 
 // ── Sleeper data shapes ──────────────────────────────────────
 
@@ -1263,6 +1264,11 @@ export interface Prospect {
    *  (migration 059; lib/scouting/scoreLock.ts). Optional: absent before the
    *  migration, and never sent on insert. */
   ae_score_lock?: AEScoreLock | null;
+  /** A QB's seven overall trait grades, 1 (Weak) to 7 (Gold) each (migration
+   *  136; lib/scouting/qbTraits.ts): they move his AE Score. Entered on his
+   *  board's Chart Game tab. Optional: absent before the migration, and never
+   *  sent on insert. Null or a missing key = not graded. */
+  qb_traits?: QBTraitGrades | null;
   /** Scores as of the last Big Board visit, for the draft board (migration 068;
    *  lib/scouting/boardScores.ts). Optional: absent before the migration, and
    *  never sent on insert. */
@@ -1622,6 +1628,8 @@ export interface AEScoreLock {
   alignment?: { label: string; value: number };
   /** A QB's middle-of-the-field adjustment, already in `score` (lib/scouting/middleUsage.ts). */
   middle?: { label: string; value: number };
+  /** A QB's trait grades, already in `score` (lib/scouting/qbTraits.ts). */
+  traits?: { label: string; value: number; graded: number };
   /** The position's baseline shift, already in `score` (aeComposite POSITION_BASELINE). */
   baseline?: number;
   locked_at: string;

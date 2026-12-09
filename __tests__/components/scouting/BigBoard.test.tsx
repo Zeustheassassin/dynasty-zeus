@@ -1629,3 +1629,23 @@ describe("BigBoard shared board (migration 105)", () => {
     expect(screen.getByRole("link", { name: "View" }).getAttribute("href")).toBe(`/board/${TOKEN}`);
   });
 });
+
+// 2026-12-09: a QB's trait grades (qbTraits.ts). A gold count beside his name until all seven are in, only once
+// he has a game logged.
+describe("BigBoard QB trait marker", () => {
+  const all = { toughness: 6, arm_elasticity: 6, creation_capacity: 6, pocket_management: 6, arm_strength: 5, decision_making: 4, processing: 4 };
+  it("marks a charted QB missing grades, not one with none logged, not one fully graded, never another position", () => {
+    const onSelectProspect = vi.fn();
+    renderBoard([
+      prospect("qa", "Quarter A", "QB", 1, { total_games: 2, qb_traits: { arm_strength: 2 } }),
+      prospect("qb", "Quarter B", "QB", 2, { total_games: 0 }),
+      prospect("qc", "Quarter C", "QB", 3, { total_games: 3, qb_traits: all }),
+      prospect("wa", "Wide A", "WR", 4, { total_games: 3 }),
+    ], undefined, { onSelectProspect });
+    const marks = screen.getAllByRole("button", { name: /trait grades entered/ });
+    expect(marks.map((m) => m.getAttribute("aria-label"))).toEqual(["Quarter A: 1 of 7 trait grades entered"]);
+    expect(marks[0].textContent).toBe("T 1/7");
+    fireEvent.click(marks[0]);
+    expect(onSelectProspect).toHaveBeenCalledWith(expect.objectContaining({ id: "qa" }));
+  });
+});

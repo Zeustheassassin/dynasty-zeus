@@ -2132,6 +2132,16 @@ Added 2026-11-10 at the user's request ([middleUsage.ts](lib/scouting/middleUsag
 - **Plumbing:** `liveScoresFrom(prospects, composite, middle)` adds `middleAdjustment` for QBs (`ScoreView.middle` / `AEScoreLock.middle`, `scorePieces` "Middle of the field (10+ yds)", the Big Board tooltip line). `useProspectScores` builds `middleUsage` from `GradingData.pffSeasonDepth` (ScoutingHub, `fetchPffRows`'s `depth`; a failed load, e.g. before 092, only empties it).
 - **Data:** migration 092 `prospect_season_pff_depth` (prospect × season: `zone_attempts` jsonb of PFF's 12 `<side>_<band>_attempts`, `raw` row kept for a field-usage display). `POST /api/pff/import` fills it for QBs, linked games or not: `playerSeasonDepth` (`/v1/player/passing/depth` with no week = the whole season; an empty list for a season he didn't throw) for `depthSeasonsFor` (the five seasons before his class, never past the season under way). Before 092 is applied the import notes it and carries on.
 
+### QB trait grades (AE Score, so Dynasty / Dynasty+ too)
+
+Added 2026-12-09 at the user's request ("I want there to be 7 Traits that effect QB AE Score. ALWAYS"; [qbTraits.ts](lib/scouting/qbTraits.ts)). Seven **overall** grades per QB, not per game (not the per-game trait grades removed 11/09): Toughness, Arm Elasticity, Creation Capacity, Pocket Management, Arm Strength, Decision Making, Processing. Each is one of seven levels, Weak (1) · Below Avg · Avg · Above Avg · Elite · Blue Chip · Gold (7), and each trait has its own value per level, straight from the user's sheet (`QB_TRAIT_VALUES`; Above Avg is 0 on all of them, Arm Strength runs −0.60 to +0.30, Toughness −0.20 to +0.03). The values add up and go onto his AE Score as a level shift after everything else. A trait not graded counts 0, the way the sheet adds them (Rocco Becht, arm strength only, −0.40).
+
+- **Stored:** `prospects.qb_traits` jsonb (migration 136), e.g. `{"arm_strength": 6, "processing": 5}`; `readQBTraits` keeps only known keys with a whole grade 1–7.
+- **Entered:** at the top of a QB's **Chart Game** tab (`QBTraitGradesPanel`, [QBTraitGrades.tsx](components/scouting/qb/QBTraitGrades.tsx)): seven pick lists, each level showing what it's worth; each pick saves on its own (in order, the whole set each time; a failed save puts back the saved grade). Gold while any is blank; a fully graded QB's panel starts folded to one line. His header has a chip, "Traits 3/7" in gold or "Traits +0.39", that opens Chart Game.
+- **Not entered:** the Big Board puts a gold "T 3/7" beside the name of a QB with a game logged and fewer than seven grades (none for a QB with no games: the user, "dont need it for guys i havent done any games on yet"); it opens his page.
+- **Plumbing:** `liveScoresFrom` adds `qbTraitAdjustment(p.qb_traits)` for every QB (`ScoreView.traits` / `AEScoreLock.traits`, `scorePieces` "Trait grades", the Big Board and report AE tooltips, the score rules list). No slider.
+- **On the 2027 board at entry** (the user's 15 grades on the saved board_scores, Dynasty + the trait total): Simmons 3rd → 2nd, Mestemaker 8th → 4th, Manning 27th → 16th, Sorsby 49th → 31st, Chambliss 53rd → 34th, Hoover 38th → 61st, Becht 76th → 98th; QBs in the top 24 by Dynasty 3 → 4, top 36 4 → 6.
+
 ### QB style & pocket profile (shown, not scored)
 
 Added 2026-11-10, stage 3 of the QB plan ([qbStyle.ts](lib/scouting/qbStyle.ts)). How he plays, not how well: nothing here scores except Middle 10+ (the adjustment above) and Past 1st read (the AE Score's reads piece).
@@ -3342,6 +3352,10 @@ The remaining files cover the automatic draft snapshots and the on-the-clock pus
 - **No leaguemate-trade alerts feed.** A prior cron wrote one `alerts` row per league-wide trade; it was pure noise (the same trades already appear under the Trades tab) and was removed. See [memory: project_leaguemate_alerts_server_side_april28.md](C:/Users/bstefely.NPCSEALANTS/.claude/projects/c--Users-bstefely-NPCSEALANTS-dynastyzeus-app/memory/project_leaguemate_alerts_server_side_april28.md) for the history.
 
 ## 23. Known open items & time bombs for the next owner
+
+### QB trait grades: migration 136 and the sheet's 15 QBs (built 2026-12-09)
+
+Migration 136 (`prospects.qb_traits`) has to be run before the code deploys; until then a pick on a QB's Chart Game tab fails ("is migration 136 applied?") and every QB's trait total is 0. The 15 QBs on the user's 12/09 sheet (Simmons through Stockton, 2027 class) are filled once, after it, from a one-off SQL kept outside the repo. Then the next full Big Board load re-saves board_scores with them. Remove this item once done. Section 11's "QB trait grades" has the rule.
 
 ### Title guide calibration: two things left that the curve can't fix (built 2026-12-08)
 

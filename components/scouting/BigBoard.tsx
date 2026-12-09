@@ -19,6 +19,7 @@ import type { LandingSaved } from "../../lib/scouting/teamLanding";
 import { landingLines } from "../../lib/scouting/landingSpot";
 import { PRO_DAY_ADJUST, RB_SPEED_FLOOR, fortyDisplay } from "../../lib/scouting/speedFloor";
 import { LIGHT_INSIDE } from "../../lib/scouting/lightInsideFlag";
+import { QB_TRAIT_KEYS, missingQBTraits } from "../../lib/scouting/qbTraits";
 import PostDraftTab from "./PostDraftTab";
 import { classDraftedBy, makeLock } from "../../lib/scouting/scoreLock";
 import type { ProspectGameRouteCellsRow } from "../../lib/scouting/aggregateMerge";
@@ -486,7 +487,7 @@ export default function BigBoard({
     void (async () => {
       for (const p of toLock) {
         const live = liveScores.get(p.id)!;
-        await onLockAEScore(p.id, makeLock({ score: live.score, components: live.components, alignment: live.alignment, middle: live.middle, baseline: live.baseline }, now));
+        await onLockAEScore(p.id, makeLock({ score: live.score, components: live.components, alignment: live.alignment, middle: live.middle, traits: live.traits, baseline: live.baseline }, now));
       }
     })();
   }, [scoresReady, prospects, liveScores, onLockAEScore]);
@@ -992,12 +993,13 @@ export default function BigBoard({
     }
     if (sc.alignment) lines.push(`Alignment: ${sc.alignment.label} → ${signed(sc.alignment.value, 2)}`);
     if (sc.middle) lines.push(`Middle of the field: ${sc.middle.label} → ${signed(sc.middle.value, 2)}`);
+    if (sc.traits) lines.push(`Trait grades: ${sc.traits.label} → ${signed(sc.traits.value, 2)}`);
     if (sc.baseline) lines.push(`${p.position} baseline: every ${p.position} sits ${Math.abs(sc.baseline).toFixed(1)} ${sc.baseline < 0 ? "lower" : "higher"} → ${signed(sc.baseline, 2)}`);
     const mix = gamesByTier.get(p.id);
     if (mix && p.position !== "QB") lines.push(`Charted opponents: ${mix.P4} P4 · ${mix.G5} G5 · ${mix.FCS} FCS`);
     const sos = defenseFaced.get(p.id);
     if (sos) lines.push(`Opponent defenses: SP+ ${sos.avg.toFixed(1)} allowed per game on average (charted pool ${contextCov.spRef.toFixed(1)}; lower is tougher), ${sos.games} game${sos.games === 1 ? "" : "s"}`);
-    const after = [sc.alignment && "the alignment penalty", sc.middle && "the middle-of-the-field adjustment", sc.baseline && `the ${p.position} baseline`].filter(Boolean).join(" and ");
+    const after = [sc.alignment && "the alignment penalty", sc.middle && "the middle-of-the-field adjustment", sc.traits?.graded && "the trait grades", sc.baseline && `the ${p.position} baseline`].filter(Boolean).join(" and ");
     const head = `${signed(sc.score, 2)} true-talent SDs vs the average charted ${p.position}${after ? `, after ${after}` : ""}`;
     const title = [head, ...lines].join("\n");
     const color = sc.score >= 0 ? "text-emerald-400" : "text-red-400";
@@ -1472,6 +1474,29 @@ export default function BigBoard({
     );
   }
 
+  // ── A QB's trait grades not all in (prospects.qb_traits, qbTraits.ts) ───────
+  // A gold count beside his name until all seven are graded: a blank counts 0 on
+  // his AE Score, so it mustn't pass for a grade. Only once he has a game logged
+  // (the user, 2026-12-09: "dont need it for guys i havent done any games on
+  // yet"). Clicking opens his page.
+  function traitsMark(p: ProspectWithStats) {
+    if (!(p.total_games > 0)) return null;
+    const graded = QB_TRAIT_KEYS.length - missingQBTraits(p.qb_traits).length;
+    if (graded === QB_TRAIT_KEYS.length) return null;
+    return (
+      <button
+        type="button"
+        title={`Trait grades: ${graded} of ${QB_TRAIT_KEYS.length} graded. Grade him at the top of his Chart Game tab.`}
+        aria-label={`${p.name}: ${graded} of ${QB_TRAIT_KEYS.length} trait grades entered`}
+        onClick={(e) => { e.stopPropagation(); onSelectProspect(p); }}
+        onMouseDown={(e) => e.stopPropagation()}
+        className="ml-1 inline-flex flex-shrink-0 items-center rounded border border-gold/50 px-1 text-[11px] font-semibold leading-[16px] tabular-nums text-gold hover:bg-raised"
+      >
+        T {graded}/{QB_TRAIT_KEYS.length}
+      </button>
+    );
+  }
+
   // Shared sticky row cells (drag handle + rank + sample + name)
   function stickyRowCells(p: ProspectWithStats) {
     const isSaving = savingRankId === p.id;
@@ -1516,6 +1541,7 @@ export default function BigBoard({
               {/* Core has no Pos or School column: they sit under the name. */}
               {!expanded && <span className="block truncate text-[12px] text-ink-3">{p.position} · {p.school}</span>}
             </span>
+            {p.position === "QB" && traitsMark(p)}
             {onSetShareRedacted && redactToggle(p)}
           </span>
         </td>

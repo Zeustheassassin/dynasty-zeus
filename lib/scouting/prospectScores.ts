@@ -29,6 +29,7 @@ import type { OpponentTier } from "./opponentTier";
 import { applyOpponentStrength, type OpponentAdjusted } from "./opponentAdjust";
 import { activeLock, classDraftedBy } from "./scoreLock";
 import { alignmentPenalty } from "./alignmentPenalty";
+import { qbTraitAdjustment } from "./qbTraits";
 import { chartedSeasonRows, middleAdjustment, type MiddleUsage } from "./middleUsage";
 import type { RushingBonus } from "./qbRushing";
 import type { RoleFit } from "./roleFit";
@@ -191,6 +192,8 @@ export interface ScoreView {
   alignment?: { label: string; value: number };
   /** A QB's middle-of-the-field adjustment (middleUsage.ts), already in `score`. */
   middle?: { label: string; value: number };
+  /** A QB's trait grades (qbTraits.ts), already in `score`. Every live QB score has one, 0 with nothing graded. */
+  traits?: { label: string; value: number; graded: number };
   /** The position's baseline shift (aeComposite POSITION_BASELINE), already in `score`. */
   baseline?: number;
   /** Set when the value shown IS the draft-day snapshot. */
@@ -252,6 +255,7 @@ export function scorePieces(view: ScoreView, pc: PositionComposite): ScorePiece[
   });
   if (view.alignment) pieces.push({ key: "alignment", label: "One-side alignment", value: view.alignment.label, trust: null, weight: null, add: view.alignment.value });
   if (view.middle) pieces.push({ key: "middle", label: "Middle of the field (10+ yds)", value: view.middle.label, trust: null, weight: null, add: view.middle.value });
+  if (view.traits) pieces.push({ key: "traits", label: "Trait grades", value: view.traits.label, trust: null, weight: null, add: view.traits.value });
   if (view.baseline) pieces.push({ key: "baseline", label: "Position baseline", value: `every ${pc.pos} sits ${Math.abs(view.baseline).toFixed(1)} ${view.baseline < 0 ? "lower" : "higher"}`, trust: null, weight: null, add: view.baseline });
   return pieces;
 }
@@ -274,7 +278,7 @@ export function aeScoreMissingReason(composite: AEComposite, pos: CompositePos):
 /** Live scores, or a drafted class's scores as they stood at the draft (scoreLock.ts). */
 export type ScoreViewMode = "live" | "draft";
 
-/** Live AE Scores from a composite: its score plus a WR's alignment penalty or a QB's middle of the field. */
+/** Live AE Scores from a composite: its score plus a WR's alignment penalty, or a QB's middle of the field and trait grades. */
 export function liveScoresFrom(
   prospects: readonly ProspectWithStats[], composite: AEComposite, middle?: ReadonlyMap<string, MiddleUsage>,
 ): Map<string, ScoreView> {
@@ -285,11 +289,13 @@ export function liveScoresFrom(
     const pc = composite.positions[p.position];
     const alignment = p.position === "WR" ? alignmentPenalty(p) : null;
     const mid = p.position === "QB" ? middleAdjustment(middle?.get(p.id)) : null;
+    const traits = p.position === "QB" ? qbTraitAdjustment(p.qb_traits) : null;
     m.set(p.id, {
-      score: sc.score + (alignment?.value ?? 0) + (mid?.value ?? 0),
+      score: sc.score + (alignment?.value ?? 0) + (mid?.value ?? 0) + (traits?.value ?? 0),
       components: sc.components.map((c) => ({ ...c, tau: pc.metrics.find((x) => x.key === c.key)?.tau ?? 0 })),
       ...(alignment ? { alignment } : {}),
       ...(mid ? { middle: mid } : {}),
+      ...(traits ? { traits } : {}),
       ...(sc.baseline ? { baseline: sc.baseline } : {}),
     });
   }
@@ -310,7 +316,7 @@ export function scoreViewsFrom(
   for (const p of prospects) {
     const lock = activeLock(p, now);
     const snapshot: ScoreView | null = lock
-      ? { score: lock.score, components: lock.components, alignment: lock.alignment, middle: lock.middle, baseline: lock.baseline, lockedAt: lock.locked_at }
+      ? { score: lock.score, components: lock.components, alignment: lock.alignment, middle: lock.middle, traits: lock.traits, baseline: lock.baseline, lockedAt: lock.locked_at }
       : null;
     const sc = live.get(p.id);
     if (snapshot && (mode === "draft" || !sc)) { m.set(p.id, snapshot); continue; }

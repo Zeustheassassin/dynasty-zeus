@@ -6,6 +6,7 @@ import { logger } from "../../../lib/logger";
 
 const log = logger("scouting/qb/QBChartingBoard");
 import ChartingBoard from "../shared/ChartingBoard";
+import { QBTraitGradesPanel, QBTraitsChip, useQBTraits } from "./QBTraitGrades";
 import { SampleTotalLabel, SetAsideMark } from "../shared/SampleSwitch";
 import type { OverviewData } from "../overview/ProspectOverview";
 import { usePffGameLog } from "../pff/usePffGameLog";
@@ -149,6 +150,8 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
   const pff = usePffGameLog(prospect.id, games, cs.markDataDirty);
   // Each charted game's context (opponent defense, weather, cast) and the user's calls (Games tab).
   const gameContext = useGameContextLog(prospect.id, games, cs.setGames, cs.markDataDirty);
+  // His seven overall trait grades (qbTraits.ts): the header chip and the top of Chart Game.
+  const traits = useQBTraits(prospect, cs.markDataDirty);
 
   // Load plays when games change (paginated past the 1000-row PostgREST cap).
   useEffect(() => {
@@ -538,6 +541,8 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
           </div>
         );
       }}
+      headerChips={<QBTraitsChip grades={traits.grades} onOpen={() => onTabChange("chart")} />}
+      chartTop={<QBTraitGradesPanel name={prospect.name} state={traits} />}
       renderHeaderStats={() => (
         <>
           <div>{headerStats.totalPlays} plays · {sampleGameCount} games</div>

@@ -34,6 +34,7 @@ import { ALIGN_FULL, ALIGN_START, SIDE_MAX_PENALTY, SLOT_MAX_PENALTY } from "./a
 import {
   MIDDLE_BONUS_FULL, MIDDLE_BONUS_START, MIDDLE_MAX, MIDDLE_PENALTY_FULL, MIDDLE_PENALTY_START, MIDDLE_POOL_SHARE, MIDDLE_SHRINK_ATTEMPTS,
 } from "./middleUsage";
+import { QB_TRAIT_KEYS, QB_TRAIT_LABEL, QB_TRAIT_LEVELS, QB_TRAIT_VALUES } from "./qbTraits";
 import { RB_PASS_DOWNS, TE_FIELD_TIME, WR_RUN_DOWNS, type FieldTimeDials } from "./fieldTime";
 import { NFL_RUN_MIX, RUN_MIX_PRIOR } from "./runMix";
 import { MIN_P4_REPS, MIN_PROSPECTS, MIN_TIER_REPS, RB_SHARE_OF_WR, SHRINK_REPS } from "./opponentAdjust";
@@ -217,6 +218,14 @@ function addedSection(pos: CompositePos): RuleSection {
       key: "middle", label: "Middle of the field (10+ yds)", size: `${signedText(-MIDDLE_MAX)} to ${signedText(MIDDLE_MAX)}`, on: MIDDLE_MAX > 0,
       detail: `His share of throws past the line that go to the middle at 10+ yards (PFF full seasons, his charted seasons), pulled toward the college pool's ${MIDDLE_POOL_SHARE}% by ${MIDDLE_SHRINK_ATTEMPTS} attempts. `
         + `Under ${MIDDLE_PENALTY_START}% he starts losing, all of it at ${MIDDLE_PENALTY_FULL}%; over ${MIDDLE_BONUS_START}% he starts gaining, all of it at ${MIDDLE_BONUS_FULL}%.`,
+    });
+    const lo = QB_TRAIT_KEYS.reduce((a, k) => a + QB_TRAIT_VALUES[k][0], 0);
+    const hi = QB_TRAIT_KEYS.reduce((a, k) => a + QB_TRAIT_VALUES[k][QB_TRAIT_LEVELS.length - 1], 0);
+    rules.push({
+      key: "traits", label: "Trait grades", size: `${signedText(lo)} to ${signedText(hi)}`, on: true,
+      detail: `Your seven overall grades (${QB_TRAIT_LEVELS.join(", ")}), added up: `
+        + QB_TRAIT_KEYS.map((k) => `${QB_TRAIT_LABEL[k]} ${QB_TRAIT_VALUES[k].map((v) => signedText(v)).join(" / ")}`).join("; ")
+        + `. ${QB_TRAIT_LEVELS[3]} is 0 on every trait, and so is a trait not graded yet. Entered on his Chart Game tab.`,
     });
   }
   if (pos === "WR") {

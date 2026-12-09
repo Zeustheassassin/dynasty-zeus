@@ -243,9 +243,30 @@ describe("scorePieces", () => {
     expect(m.get("p3")!.middle).toBeUndefined();
     const pieces = scorePieces(m.get("p0")!, pc);
     expect(pieces.reduce((s, x) => s + x.add, 0)).toBeCloseTo(m.get("p0")!.score, 10);
-    expect(pieces.at(-1)).toMatchObject({ key: "middle", add: -0.3 });
+    expect(pieces.at(-2)).toMatchObject({ key: "middle", add: -0.3 });
     // Without the PFF rows nothing changes.
     expect(liveScoresFrom([prospect("p0", "QB")], composite).get("p0")!.score).toBe(pc.scores.get("p0")!.score);
+  });
+
+  it("adds a QB's trait grades to his live score, only a QB's, 0 and said so with none graded", () => {
+    const pc = buildPositionComposite("QB", [{ ...primary, key: "aae", label: "AAE", weight: 1 }]);
+    const composite = { positions: { QB: pc, WR: pc }, scores: pc.scores } as unknown as AEComposite;
+    const simmons = { toughness: 6, arm_elasticity: 6, creation_capacity: 5, pocket_management: 3, arm_strength: 6, decision_making: 5, processing: 5 };
+    const m = liveScoresFrom([
+      prospect("p0", "QB", { qb_traits: simmons }),
+      prospect("p1", "QB", { qb_traits: { arm_strength: 2 } }),
+      prospect("p2", "QB"),
+      prospect("p3", "WR", { qb_traits: simmons }),
+    ], composite);
+    expect(m.get("p0")!.traits).toEqual({ label: "all 7 graded", value: 0.39, graded: 7 });
+    expect(m.get("p0")!.score).toBeCloseTo(pc.scores.get("p0")!.score + 0.39, 12);
+    expect(m.get("p1")!.score).toBeCloseTo(pc.scores.get("p1")!.score - 0.4, 12);
+    expect(m.get("p2")!.traits).toEqual({ label: "none graded yet", value: 0, graded: 0 });
+    expect(m.get("p2")!.score).toBe(pc.scores.get("p2")!.score);
+    expect(m.get("p3")!.traits).toBeUndefined();
+    const pieces = scorePieces(m.get("p0")!, pc);
+    expect(pieces.reduce((s, x) => s + x.add, 0)).toBeCloseTo(m.get("p0")!.score, 10);
+    expect(pieces.at(-1)).toMatchObject({ key: "traits", value: "all 7 graded", add: 0.39 });
   });
 
   it("describes each piece: AE sample, per-player weight after trust", () => {

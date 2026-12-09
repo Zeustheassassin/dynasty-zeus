@@ -77,6 +77,10 @@ export interface ChartingBoardProps {
   onSaveBio: () => void;
   // Position-specific content
   renderHeaderStats?: () => React.ReactNode;
+  /** More chips after the header's own (a QB's trait grades). */
+  headerChips?: React.ReactNode;
+  /** The top of the Chart Game tab, over the games list and the logger (a QB's trait grades). */
+  chartTop?: React.ReactNode;
   /** Breakdown, under the AE Score pieces: the position's detail tables. */
   renderBreakdown?: () => React.ReactNode;
   /** Breakdown, last: the position's radar charts. */
@@ -187,7 +191,7 @@ export default function ChartingBoard({
   editBio, bio, savingBio,
   onBack, onTabChange, onSelectGame, onToggleAddGame, onNewGameChange,
   onAddGame, onDeleteGame, onUpdateGame, onToggleEditBio, onBioChange, onSaveBio,
-  renderGameBadge, renderHeaderStats, renderBreakdown, renderCharts, renderPlayLogger, renderGamesTable,
+  renderGameBadge, renderHeaderStats, headerChips, chartTop, renderBreakdown, renderCharts, renderPlayLogger, renderGamesTable,
   sampleSwitch, onSetCountInSample, sampleError,
 }: ChartingBoardProps) {
   const confirm = useConfirm();
@@ -298,6 +302,7 @@ export default function ChartingBoard({
               </span>
             )}
             {focus && <span className={HEADER_CHIP}>{focus.label}</span>}
+            {headerChips}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -496,7 +501,9 @@ export default function ChartingBoard({
       {/* Production tab */}
       {tab === "production" && <ProspectProduction prospectId={prospect.id} data={overviewData} />}
 
-      {/* Chart Game tab: the games list in a card on the left, the logger in a card beside it (follow-up F5). */}
+      {/* Chart Game tab. The tab's own top (a QB's trait grades), then the games list in a card on the left and the logger in a card
+          beside it (follow-up F5). */}
+      {tab === "chart" && chartTop}
       {tab === "chart" && (
         <div className={gamesCollapsed ? "flex gap-3" : "grid grid-cols-1 items-start gap-4 md:grid-cols-3"}>
           {/* Game list sidebar. Collapses to a thin rail so the logger gets the
