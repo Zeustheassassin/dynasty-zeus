@@ -33,6 +33,7 @@ import { getSleeperLeagueOrder } from "../../lib/helpers/leagueOrder";
 import { pickKeyOf, type EngineAsset, type TradeInput } from "../../lib/helpers/valueEngine/engine";
 import { checkOffer, type OfferFrom } from "../../lib/helpers/generator/offerCheck";
 import { receivedVerdict } from "../../lib/helpers/generator/offerLoop";
+import { calcSendSource, calcTradeSignature } from "../../lib/helpers/generator/suggestedOffer";
 import { AskedTap, type AskedTaps } from "./AskedTap";
 import type { PlayerStances } from "../../lib/helpers/generator/stances";
 import type { OwnerHolds } from "../../lib/helpers/generator/holds";
@@ -95,6 +96,10 @@ interface TradeCalculatorProps {
   /** Who made the offer on screen: the user, or the other owner (the received-offer checker). */
   calcFrom: OfferFrom;
   setCalcFrom: (from: OfferFrom) => void;
+  /** The Finder's offer last opened here (suggestedOffer.ts calcTradeSignature), and its setter: sent unchanged, it is
+   *  logged as the Finder's (source FINDER), changed it is the user's own (CALCULATOR). */
+  calcSuggested?: string | null;
+  setCalcSuggested?: (signature: string | null) => void;
   /** The Management Hub's row for the league (dues for traded picks). Undefined: not read. */
   mgmt?: LeagueMgmtRow | null;
   /** The league's activity grade, everything on record: D or F = no dues paid ahead (leagueDues.ts). */
@@ -213,7 +218,7 @@ function TradeCalculator({
   onMarkAttempted, sessionMarked, onSessionMark,
   openPlayer,
   ignoredOwnerIds, toggleIgnoredOwner, fcTrendData, readAcceptance,
-  attempts, discardedTrades, playerStances, ownerHolds, ownerFacts, calcFrom, setCalcFrom,
+  attempts, discardedTrades, playerStances, ownerHolds, ownerFacts, calcFrom, setCalcFrom, calcSuggested, setCalcSuggested,
   mgmt, leagueGrade, counterNote, onClearCounterNote, asks, leagues, onSwitchLeague, crunch,
 }: TradeCalculatorProps) {
   const players = usePlayers();
@@ -269,9 +274,9 @@ function TradeCalculator({
       b: { rosterId: Number(calcOpponentRosterId), players: calcReceive, picks: picksOf(calcReceivePicks) },
     };
   }, [myRosterId, calcOpponentRosterId, calcGive, calcGivePicks, calcReceive, calcReceivePicks, pickByKey]);
-  const tradeSignature = trade
-    ? `${trade.b.rosterId}|${[...calcGive, ...calcGivePicks].sort().join(",")}|${[...calcReceive, ...calcReceivePicks].sort().join(",")}`
-    : "";
+  const tradeSignature = trade ? calcTradeSignature(trade.b.rosterId, [...calcGive, ...calcGivePicks], [...calcReceive, ...calcReceivePicks]) : "";
+  // A Finder offer as it was suggested (the board's card, "Other ways to build it", a counter, a target search).
+  const sendSource = calcSendSource(calcSuggested, tradeSignature);
   const check = useMemo(() => (boardBase && trade ? checkOffer(boardBase, trade, calcFrom) : null), [boardBase, trade, calcFrom]);
 
   const ownerName = useCallback((rosterId: number): string => {
@@ -280,7 +285,7 @@ function TradeCalculator({
   }, [rosters, users]);
   const names = useCallback((assets: readonly EngineAsset[], holder: number) => engineAssetNames(assets, holder, ownerName), [ownerName]);
 
-  const clearTrade = () => { setCalcGive([]); setCalcReceive([]); setCalcGivePicks([]); setCalcReceivePicks([]); onClearCounterNote?.(); };
+  const clearTrade = () => { setCalcGive([]); setCalcReceive([]); setCalcGivePicks([]); setCalcReceivePicks([]); setCalcSuggested?.(null); onClearCounterNote?.(); };
 
   /** An offer from a search, into the Calculator: it is now an offer the user is making. */
   const loadTrade = (t: TradeInput) => {
@@ -292,6 +297,7 @@ function TradeCalculator({
     setCalcSearchA("");
     setCalcSearchB("");
     setCalcFrom("me");
+    setCalcSuggested?.(calcTradeSignature(t.b.rosterId, [...t.a.players, ...t.a.picks.map((p) => pickKeyOf(p))], [...t.b.players, ...t.b.picks.map((p) => pickKeyOf(p))]));
     if (typeof document !== "undefined") document.getElementById("calculator")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
@@ -383,7 +389,8 @@ function TradeCalculator({
     give_picks: calcGivePicks.map((k) => { const p = pickByKey.get(k); return { key: k, label: p ? pickLabel(p) : k, value: getPickValue(k) } as TradeAttemptPick; }),
     receive_players: calcReceive.map((id) => ({ player_id: id, name: players[id]?.full_name || id, position: players[id]?.position || "", value: calcVal(id) } as TradeAttemptAsset)),
     receive_picks: calcReceivePicks.map((k) => { const p = pickByKey.get(k); return { key: k, label: p ? pickLabel(p) : k, value: getPickValue(k) } as TradeAttemptPick; }),
-    source: "CALCULATOR",
+    // An offer the user sends as the Finder suggested it is the Finder's; changed here, or one he got, the Calculator's.
+    source: direction === "ME" ? sendSource : "CALCULATOR",
     initiated_by: direction,
     status: "PENDING",
     counter_details: null,
@@ -576,6 +583,14 @@ function TradeCalculator({
                 {saving === d ? "Saving…" : d === "ME" ? "I sent this" : "They sent this to me"}
               </button>
             )))}
+          {complete && !sessionMarked.has(fingerprint) && calcFrom === "me" && calcSuggested && (
+            <span
+              className="text-[12px] text-ink-3"
+              title="The Finder's report card grades the offers it suggested apart from the ones you built or changed in the Calculator."
+            >
+              {sendSource === "FINDER" ? "The Finder’s offer: logs as the Finder’s" : "Changed from the Finder’s offer: logs as yours"}
+            </span>
+          )}
           <span className="flex-1" />
           <button type="button" onClick={clearTrade} className="h-[34px] px-2 text-[13px] font-semibold text-ink-3 transition hover:text-ink">Clear</button>
         </div>

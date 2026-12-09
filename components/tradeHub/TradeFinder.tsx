@@ -67,6 +67,7 @@ import type { AskedTaps } from "./AskedTap";
 import { enginePickLabel, type PlayerWithValue } from "./shared";
 import { SHORT_SEASON_GAMES } from "../../lib/projections/modelValue";
 import { seasonOver } from "../../lib/helpers/direction/teamDirection";
+import { calcTradeSignature } from "../../lib/helpers/generator/suggestedOffer";
 
 const NO_PLAYERS: readonly string[] = [];
 
@@ -112,6 +113,8 @@ interface TradeFinderProps {
   setCalcGive: React.Dispatch<React.SetStateAction<string[]>>;
   setCalcReceive: React.Dispatch<React.SetStateAction<string[]>>;
   setCalcGivePicks: React.Dispatch<React.SetStateAction<string[]>>;
+  /** Marks the offer opened in the Calculator as the Finder's: sent unchanged from there, it logs as source FINDER. */
+  setCalcSuggested?: (signature: string | null) => void;
   setCalcReceivePicks: React.Dispatch<React.SetStateAction<string[]>>;
   setCalcSearchA: (s: string) => void;
   setCalcSearchB: (s: string) => void;
@@ -139,7 +142,7 @@ function TradeFinder({
   finderTargetOppRosterId, setFinderTargetOppRosterId, finderPinnedPlayerId, setFinderPinnedPlayerId,
   finderTargetPlayerId, setFinderTargetPlayerId,
   openPlayer, setViewRosterRosterId, setTradeHubSection,
-  setCalcOpponentRosterId, setCalcGive, setCalcReceive, setCalcGivePicks, setCalcReceivePicks, setCalcSearchA, setCalcSearchB,
+  setCalcOpponentRosterId, setCalcGive, setCalcReceive, setCalcGivePicks, setCalcReceivePicks, setCalcSearchA, setCalcSearchB, setCalcSuggested,
   mgmt, leagueGrade, asks, wantsLine, onShowCalculator, crunch,
 }: TradeFinderProps) {
   // The top bar's refresh (site revamp R2): the old "Update league" button.
@@ -265,11 +268,14 @@ function TradeFinder({
   };
 
   const openInCalculator = (trade: BoardTrade) => {
+    const givePicks = trade.give.flatMap((a) => (a.kind === "pick" ? [a.key] : []));
+    const getPicks = trade.get.flatMap((a) => (a.kind === "pick" ? [a.key] : []));
     setCalcOpponentRosterId(trade.partnerRosterId);
     setCalcGive(trade.input.a.players.slice());
     setCalcReceive(trade.input.b.players.slice());
-    setCalcGivePicks(trade.give.flatMap((a) => (a.kind === "pick" ? [a.key] : [])));
-    setCalcReceivePicks(trade.get.flatMap((a) => (a.kind === "pick" ? [a.key] : [])));
+    setCalcGivePicks(givePicks);
+    setCalcReceivePicks(getPicks);
+    setCalcSuggested?.(calcTradeSignature(trade.partnerRosterId, [...trade.input.a.players, ...givePicks], [...trade.input.b.players, ...getPicks]));
     setCalcSearchA("");
     setCalcSearchB("");
     onShowCalculator?.();

@@ -189,6 +189,9 @@ function TradeHub({
   const [calcShowAllPlayers, setCalcShowAllPlayers] = useState(false);
   // Who made the offer in the Calculator: the user, or the other owner (the received-offer checker, stage 26).
   const [calcFrom, setCalcFrom] = useState<OfferFrom>("me");
+  // The Finder's offer last opened in the Calculator (lib/helpers/generator/suggestedOffer.ts): sent unchanged, it is
+  // logged as the Finder's.
+  const [calcSuggested, setCalcSuggested] = useState<string | null>(null);
   // The Finder's three filters live here so they hold while the user looks at another tab.
   const [finderPinnedPlayerId, setFinderPinnedPlayerId] = useState<string | null>(null);
   const [finderTargetOppRosterId, setFinderTargetOppRosterId] = useState<number | null>(null);
@@ -290,6 +293,7 @@ function TradeHub({
     setCalcSearchA("");
     setCalcSearchB("");
     setCalcFrom(as === "counter" || attempt.initiated_by === "THEM" ? "them" : "me");
+    setCalcSuggested(null);
     setCalcCounterNote(as === "counter"
       ? `${attempt.partner_name}’s counter to your offer of ${new Date(attempt.attempted_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}. These are that offer’s pieces: change them to what they sent back. The call reads it as an offer you got. Then tap They sent this to log it, or Find a counter to answer it.`
       : null);
@@ -299,6 +303,7 @@ function TradeHub({
   const logReceived = useCallback(() => {
     setCalcGive([]); setCalcReceive([]); setCalcGivePicks([]); setCalcReceivePicks([]);
     setCalcFrom("them");
+    setCalcSuggested(null);
     setCalcCounterNote(null);
     setTradeHubSection("FIND");
     setTimeout(showCalculator, 50);
@@ -488,6 +493,7 @@ function TradeHub({
                     setCalcReceivePicks={setCalcReceivePicks}
                     setCalcSearchA={setCalcSearchA}
                     setCalcSearchB={setCalcSearchB}
+                    setCalcSuggested={setCalcSuggested}
                     mgmt={mgmt}
                     leagueGrade={leagueGrade}
                     asks={asks}
@@ -534,6 +540,8 @@ function TradeHub({
                   ownerFacts={acceptance.owner}
                   calcFrom={calcFrom}
                   setCalcFrom={setCalcFrom}
+                  calcSuggested={calcSuggested}
+                  setCalcSuggested={setCalcSuggested}
                   mgmt={mgmt}
                   leagueGrade={leagueGrade}
                   counterNote={calcCounterNote}
