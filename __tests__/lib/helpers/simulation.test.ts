@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { simulateLeague, buildRostersWithTrade, type SimulateLeagueArgs, type PoolPlayer } from "@/lib/helpers/simulation";
+import { simulateLeague, buildRostersWithTrade, playoffSimCount, type SimulateLeagueArgs, type PoolPlayer } from "@/lib/helpers/simulation";
+import type { BracketMatch } from "@/lib/helpers/money/payouts";
 import type { LeagueSimulation, SleeperMatchup, TeamGameState } from "@/lib/types";
 import { createSeededRandom, mixSeed } from "@/lib/helpers/math";
 
@@ -1475,6 +1476,215 @@ describe("simulateLeague — playoff brackets", () => {
       }
       titleOdds(exact(run(4, three(2), [16]))).forEach((odds, i) => expect(Math.abs(totals[i] - odds)).toBeLessThan(3));
     }, 30000);
+  });
+
+  // 12/09: from a league's first playoff week the run is Sleeper's bracket from where it stands. bracketArgs with
+  // the week moved on: roster 1 is the 1 seed, …, the brackets are Sleeper's own shapes (match 1 is 4 v 5, match 2
+  // is 6 v 3, the two byes wait in matches 3 and 4).
+  describe("in the playoffs, from Sleeper's bracket", () => {
+    const linked = (reseeded = false): BracketMatch[] => [
+      { m: 1, r: 1, w: null, l: null, t1: 4, t2: 5 },
+      { m: 2, r: 1, w: null, l: null, t1: 6, t2: 3 },
+      { m: 3, r: 2, w: null, l: null, t1: 1, t2: null, ...(reseeded ? {} : { t2_from: { w: 1 } }) },
+      { m: 4, r: 2, w: null, l: null, t1: 2, t2: null, ...(reseeded ? {} : { t2_from: { w: 2 } }) },
+      { m: 5, r: 2, p: 5, w: null, l: null, t1: null, t2: null, ...(reseeded ? {} : { t1_from: { l: 1 }, t2_from: { l: 2 } }) },
+      { m: 6, r: 3, p: 1, w: null, l: null, t1: null, t2: null, t1_from: { w: 3 }, t2_from: { w: 4 } },
+      { m: 7, r: 3, p: 3, w: null, l: null, t1: null, t2: null, t1_from: { l: 3 }, t2_from: { l: 4 } },
+    ];
+    const decided = (results: Record<number, [number, number]>, reseeded = false): BracketMatch[] =>
+      linked(reseeded).map((match) => (results[match.m!] ? { ...match, w: results[match.m!][0], l: results[match.m!][1] } : match));
+    const FIRST_ROUND: Record<number, [number, number]> = { 1: [5, 4], 2: [3, 6] };
+    const SEMIS: Record<number, [number, number]> = { ...FIRST_ROUND, 3: [1, 5], 4: [2, 3], 5: [4, 6] };
+    const inWeek = (week: number, winnersBracket: BracketMatch[] | null, over: Partial<SimulateLeagueArgs> = {}, opts: { seedType?: number; strengths?: number[] } = {}) =>
+      bracketArgs(6, { nflState: { week, season_type: "regular" } as never, projectionWeek: week, winnersBracket, ...over }, opts);
+    const exact = (args: SimulateLeagueArgs) => simulateLeague({ ...args, impact: { trials: 50, historyRosters: args.rosters } })!;
+    const row = (sim: LeagueSimulation, rosterId: number) => sim.rowByRosterId.get(rosterId)!;
+
+    it("the first playoff week: the bracket's teams are in, the byes are its byes, every seed has its fair chance", () => {
+      const sim = exact(inWeek(15, linked()));
+      expect(titleOdds(sim)).toEqual([25, 25, 12.5, 12.5, 12.5, 12.5, 0, 0, 0, 0]);
+      expect(sim.rows.map((r) => r.playoffOdds).sort((a, b) => b - a)).toEqual([100, 100, 100, 100, 100, 100, 0, 0, 0, 0]);
+      expect([1, 2, 3, 7].map((id) => row(sim, id).byeOdds)).toEqual([100, 100, 0, 0]);
+      expect(sim.playoffs).toEqual({ rounds: 3, round: 1, champion: null });
+      expect(row(sim, 4).playoffStatus).toBe("alive");
+      expect(row(sim, 7).playoffStatus).toBeUndefined();
+    });
+
+    it("plays the bracket out many more times than a season, and nothing of the regular season again", () => {
+      const sim = simulateLeague(inWeek(15, linked()))!;
+      // The fewer games left, the more brackets: seven games, the semifinals on (five), the last week (two).
+      expect(sim.simCount).toBe(1000);
+      expect([7, 5, 2, 0].map(playoffSimCount)).toEqual([1000, 1400, 3000, 3000]);
+      expect(simulateLeague(inWeek(17, decided(SEMIS)))!.simCount).toBe(3000);
+      // Records are final: expected wins are the real ones, and the finish is the seed.
+      expect(row(sim, 1).expectedWins).toBe(30);
+      expect([1, 2, 3, 4, 5, 6, 7].map((id) => row(sim, id).projectedFinish)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+      [25, 25, 12.5, 12.5, 12.5, 12.5].forEach((expected, i) => expect(Math.abs(titleOdds(sim)[i] - expected)).toBeLessThan(3.5));
+    });
+
+    it("a team knocked out stays out: no title odds in the week after", () => {
+      const sim = exact(inWeek(16, decided(FIRST_ROUND)));
+      expect(titleOdds(sim)).toEqual([25, 25, 25, 0, 25, 0, 0, 0, 0, 0]);
+      expect(sim.playoffs).toEqual({ rounds: 3, round: 2, champion: null });
+      expect([row(sim, 4).playoffStatus, row(sim, 4).playoffOutRound]).toEqual(["out", 1]);
+      expect(row(sim, 5).playoffStatus).toBe("alive");
+      const playedOut = simulateLeague(inWeek(16, decided(FIRST_ROUND)))!;
+      expect(titleOdds(playedOut)[3]).toBe(0);
+      expect(titleOdds(playedOut)[5]).toBe(0);
+      expect(titleOdds(playedOut).reduce((sum, odds) => sum + odds, 0)).toBeCloseTo(100, 0);
+    });
+
+    it("without the bracket the old reading stands: the whole bracket again from the seeding", () => {
+      const sim = exact(inWeek(16, null));
+      expect(titleOdds(sim)).toEqual([25, 25, 12.5, 12.5, 12.5, 12.5, 0, 0, 0, 0]);
+      expect(sim.playoffs).toBeUndefined();
+      // A bracket Sleeper hasn't set (a first round with no teams) is no bracket.
+      const unset = linked().map((match) => (match.r === 1 ? { ...match, t1: null, t2: null } : match));
+      expect(titleOdds(exact(inWeek(16, unset)))).toEqual([25, 25, 12.5, 12.5, 12.5, 12.5, 0, 0, 0, 0]);
+    });
+
+    it("before the playoffs the bracket isn't read: Sleeper fills it in with the seeds as they stand that day", () => {
+      const withBracket = summarize(simulateLeague(bracketArgs(6, { winnersBracket: decided(FIRST_ROUND) }))!);
+      expect(withBracket).toEqual(summarize(simulateLeague(bracketArgs(6))!));
+    });
+
+    it("the final: two teams left, and the third-place game doesn't touch the title", () => {
+      const sim = exact(inWeek(17, decided(SEMIS)));
+      expect(titleOdds(sim)).toEqual([50, 50, 0, 0, 0, 0, 0, 0, 0, 0]);
+      expect(sim.playoffs).toEqual({ rounds: 3, round: 3, champion: null });
+      expect(row(sim, 3).playoffStatus).toBe("out");
+      expect(row(sim, 3).playoffOutRound).toBe(2);
+      // The preview is the bracket's games this week: the final and the game for third.
+      expect(sim.weeklyMatchups.map((w) => [w.week, w.source, w.matchups.map((m) => `${m.aRosterId}v${m.bRosterId}`)])).toEqual([[17, "playoffs", ["1v2", "5v3"]]]);
+      expect(row(sim, 1).currentOpponent).toBe("o2");
+      expect(row(sim, 1).currentWeekWinProb).toBeCloseTo(0.5, 6);
+    });
+
+    it("a stronger finalist is the favorite, and the played-out brackets say the same as the game's own odds", () => {
+      const strengths = [22, 15, 15, 15, 15, 15, 15, 15, 15, 15];
+      const measured = exact(inWeek(17, decided(SEMIS), {}, { strengths }));
+      const sim = simulateLeague(inWeek(17, decided(SEMIS), {}, { strengths }))!;
+      expect(titleOdds(measured)[0]).toBeGreaterThan(70);
+      expect(Math.abs(titleOdds(sim)[0] - titleOdds(measured)[0])).toBeLessThan(4);
+      // This week's odds for the final are the share of the brackets played out that team won: the title odds.
+      expect(row(sim, 1).currentWeekWinProb! * 100).toBeCloseTo(titleOdds(sim)[0], 0);
+    });
+
+    it("the season over: the champion reads 100, and the draft order's back end is settled", () => {
+      const sim = simulateLeague(inWeek(18, decided({ ...SEMIS, 6: [2, 1], 7: [5, 3] })))!;
+      expect(titleOdds(sim)).toEqual([0, 100, 0, 0, 0, 0, 0, 0, 0, 0]);
+      expect(sim.playoffs).toEqual({ rounds: 3, round: null, champion: 2 });
+      expect(row(sim, 2).playoffStatus).toBe("champion");
+      expect(row(sim, 1).playoffStatus).toBe("out");
+      // Ten teams: the champion picks 10th, the runner-up 9th, third place 8th, … sixth place 5th.
+      const slot = (rosterId: number) => row(sim, rosterId).slotProbabilities.findIndex((p) => p === 1);
+      expect([2, 1, 5, 3, 4, 6].map(slot)).toEqual([10, 9, 8, 7, 6, 5]);
+      expect(sim.weeklyMatchups).toEqual([]);
+    });
+
+    it("a round Sleeper hasn't settled yet is decided from that week's scores", () => {
+      // Week 16, the bracket still blank, but week 15's scores are in: 5 beat 4 and 3 beat 6.
+      const week15 = mkMatchups(15, [0, 0, 120, 95, 110, 90, 0, 0, 0, 0]);
+      const sim = exact(inWeek(16, linked(), { leagueWeeklyMatchups: { "1234567890": [week15] } }));
+      expect(titleOdds(sim)).toEqual([25, 25, 25, 0, 25, 0, 0, 0, 0, 0]);
+      expect(sim.playoffs?.round).toBe(2);
+      // Two-week rounds: a week's scores aren't the round's, so nothing is decided from them.
+      const twoWeek = inWeek(16, linked(), { leagueWeeklyMatchups: { "1234567890": [week15] } });
+      const settings = { ...(twoWeek.selectedLeague as { settings: object }).settings, playoff_round_type: 2 };
+      const late = exact({ ...twoWeek, selectedLeague: { ...twoWeek.selectedLeague, settings } as never });
+      expect(titleOdds(late)).toEqual([25, 25, 12.5, 12.5, 12.5, 12.5, 0, 0, 0, 0]);
+    });
+
+    it("re-seeded: the 1 seed draws the worst seed left, so two equal top seeds have the same chance", () => {
+      const strengths = [20, 20, 10, 25, 25, 10, 10, 10, 10, 10];
+      const reseeded = titleOdds(exact(inWeek(15, linked(true), {}, { seedType: 1, strengths })));
+      expect(Math.abs(reseeded[0] - reseeded[1])).toBeLessThanOrEqual(0.1);
+      const fixed = titleOdds(exact(inWeek(15, linked(), {}, { seedType: 0, strengths })));
+      expect(fixed[1] - fixed[0]).toBeGreaterThan(3);
+      [reseeded, fixed].forEach((odds) => expect(odds.reduce((sum, o) => sum + o, 0)).toBeCloseTo(100, 0));
+    });
+
+    describe("each game is played by who is projected that week", () => {
+      const three = (t: number) => [0, 2, 4].map((k) => String(1000 + t * 100 + k));
+      /** Every player projected 15 in weeks 15–17, except `ids`, who are projected only in `inWeeks`. */
+      const weekly = (ids: string[], inWeeks: number[]) => {
+        const all = Object.keys(bracketArgs(6).players);
+        return Object.fromEntries([15, 16, 17].map((week) => [week, Object.fromEntries(
+          all.filter((id) => !ids.includes(id) || inWeeks.includes(week)).map((id) => [id, 15] as const),
+        )]));
+      };
+      const run = (week: number, bracket: BracketMatch[], ids: string[], inWeeks: number[]) => {
+        const args = inWeek(week, bracket);
+        return exact({
+          ...args,
+          projectionData: (args.projectionData as { sleeperId: string }[]).filter((p) => !ids.includes(p.sleeperId) || inWeeks.includes(week)) as never,
+          weeklyProjections: weekly(ids, inWeeks),
+        });
+      };
+
+      it("a bye team missing players only in the week it sits out loses nothing", () => {
+        expect(titleOdds(run(15, linked(), three(0), [16, 17]))[0]).toBe(25);
+      });
+
+      it("missing them in its semifinal costs it the title", () => {
+        const odds = titleOdds(run(15, linked(), three(0), [15, 17]));
+        expect(odds[0]).toBeLessThan(5);
+        expect(odds.reduce((sum, o) => sum + o, 0)).toBeCloseTo(100, 0);
+      });
+
+      it("a first-round team missing players this week is the underdog now and whole again if it gets through", () => {
+        const odds = titleOdds(run(15, linked(), three(3), [16, 17]));
+        expect(odds[3]).toBeGreaterThan(0);
+        expect(odds[3]).toBeLessThan(3);
+        expect(odds[4]).toBeGreaterThan(20);
+      });
+
+      it("a player gone for the rest of the playoffs is off the team", () => {
+        const sim = run(16, decided(FIRST_ROUND), three(0), []);
+        expect(row(sim, 1).lineupScore).toBeCloseTo(75, 6);
+        expect(titleOdds(sim)[0]).toBeLessThan(5);
+      });
+    });
+
+    it("points already scored this week count: a final that is over is settled", () => {
+      // Week 17, the final 1 v 2, every NFL game done: roster 1's starters scored 30 each, roster 2's 10 each.
+      const starters = (t: number) => [0, 2, 3, 4, 5, 7, 1].map((k) => String(1000 + t * 100 + k));
+      const everyone = (t: number) => Array.from({ length: 8 }, (_, k) => String(1000 + t * 100 + k));
+      const entry = (t: number, each: number) => ({
+        matchup_id: 1, roster_id: t + 1, custom_points: null, points: each * 7,
+        starters: starters(t), starters_points: starters(t).map(() => each),
+        players: everyone(t), players_points: Object.fromEntries(everyone(t).map((id) => [id, each])),
+      });
+      const week17 = { week: 17, matchups: [entry(0, 30), entry(1, 10)] as never };
+      const games = { AAA: { kickoffAt: 0, state: "Final" } as TeamGameState };
+      const over = { leagueWeeklyMatchups: { "1234567890": [week17] }, currentWeekGames: games };
+      expect(titleOdds(exact(inWeek(17, decided(SEMIS), over)))).toEqual([100, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+      expect(titleOdds(simulateLeague(inWeek(17, decided(SEMIS), over))!)).toEqual([100, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    });
+
+    it("playing the bracket out agrees with the exact share", () => {
+      const strengths = [18, 15, 12, 20, 16, 14, 10, 10, 10, 10];
+      const measured = titleOdds(exact(inWeek(15, linked(), {}, { strengths })));
+      const sim = titleOdds(simulateLeague(inWeek(15, linked(), {}, { strengths }))!);
+      // These rosters have one bench player for seven starters, so an injury roll is rarely covered and the played-out
+      // games are more spread out than a real league's, which the exact share's spread is fitted to
+      // (BRACKET_SPREAD_SCALE): the two agree on the order and within a few points, not to the point.
+      measured.forEach((odds, i) => expect(Math.abs(sim[i] - odds)).toBeLessThan(7));
+      const order = (odds: number[]) => odds.map((o, i) => [o, i]).sort((a, b) => b[0] - a[0]).slice(0, 3).map(([, i]) => i);
+      expect(order(sim)).toEqual(order(measured));
+      expect(measured.reduce((sum, o) => sum + o, 0)).toBeCloseTo(100, 0);
+    });
+
+    it("a trade measured in the playoffs moves only the teams it touches, on the same dice", () => {
+      const args = inWeek(16, decided(FIRST_ROUND));
+      const impact = { trials: 50, historyRosters: args.rosters };
+      const before = simulateLeague({ ...args, impact })!;
+      // Roster 1 gives two starters to roster 7 (out of the playoffs) for nothing: six players for seven slots.
+      const after = simulateLeague({ ...args, rosters: buildRostersWithTrade(args.rosters, 1, 7, ["1000", "1002"], []), impact })!;
+      expect(titleOdds(after)[0]).toBeLessThan(titleOdds(before)[0]);
+      expect(titleOdds(after)[3]).toBe(0);
+      expect(titleOdds(after).reduce((sum, o) => sum + o, 0)).toBeCloseTo(100, 0);
+    });
   });
 
   it("7 playoff teams: only the 1 seed sits out the first round", () => {

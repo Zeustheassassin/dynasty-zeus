@@ -109,12 +109,24 @@ export function playoffRoundWeeks(league: PlayoffLeague, playoffTeams: number = 
 /** The weeks whose projections the season simulator reads for `leagues`: every regular-season week
  *  still to play, through the latest one any of them plays before its playoffs, then every week a
  *  playoff round of any of them is played in (2026-12-08: a player on bye in the last regular-season
- *  week, or back from an injury only for the playoffs, plays in the bracket). Empty outside the
- *  regular season or once every league's is over. */
+ *  week, or back from an injury only for the playoffs, plays in the bracket). In the playoffs
+ *  themselves (2026-12-09) it is the rounds' weeks still to play: the bracket's games left are played
+ *  by who is projected in them. Empty out of season and once every league's last round is over. */
 export function simProjectionWeeks(currentWeek: number, leagues: readonly PlayoffLeague[]): number[] {
+  if (!(currentWeek > 0)) return [];
   const lastRegularWeek = leagues.reduce((max, league) => Math.max(max, getRegularSeasonWeeks(league)), 0);
   const weeks = new Set(remainingRegularSeasonWeeks(currentWeek, lastRegularWeek));
-  if (weeks.size === 0) return [];
   leagues.forEach((league) => playoffRoundWeeks(league).forEach((week) => { if (week >= currentWeek) weeks.add(week); }));
   return [...weeks].sort((a, b) => a - b);
+}
+
+/** The weeks whose Sleeper matchups a league's sim reads in `currentWeek`: its regular season (the
+ *  schedule and the scores so far), and once it is in its playoffs every playoff week through this
+ *  one, the last round's at most (the scores that decide a round Sleeper hasn't settled yet, the
+ *  points already in this week, and each team's recent form). */
+export function simMatchupWeeks(league: PlayoffLeague, currentWeek: number): number[] {
+  const regular = getRegularSeasonWeeks(league);
+  const lastRound = playoffRoundWeeks(league).pop() ?? regular;
+  const last = Math.max(regular, Math.min(currentWeek, lastRound));
+  return Array.from({ length: last }, (_, idx) => idx + 1);
 }

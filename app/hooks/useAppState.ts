@@ -338,6 +338,7 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
     loadingActivity,
     leagueWeeklyMatchups, setLeagueWeeklyMatchups,
     loadingLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups,
+    leagueWinnersBrackets, setLeagueWinnersBrackets,
     loadActivity,
   } = useActivityState();
 
@@ -845,6 +846,8 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     currentWeekGames,
     simModel,
     offseasonLines,
+    // In the league's playoffs: Sleeper's bracket, so the sim plays only the games left (useSimDataLoads loads it).
+    winnersBracket: selectedLeague ? leagueWinnersBrackets[selectedLeague.league_id] ?? null : null,
     supabaseUser,
     leagues,
   });
@@ -856,7 +859,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     mainTab, leagueHubTab, tradeHubSection, onLeaguePage, showsSim, selectedLeague, currentNflWeek,
     projectionWeek, setProjectionWeek, projectionLoaded, setProjectionLoaded, projectionSources, loadProjections,
     loadRedraftValues, loadNflState, loadSchedule,
-    leagueWeeklyMatchups, setLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups,
+    leagueWeeklyMatchups, setLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups, setLeagueWinnersBrackets,
   });
 
   // The selected league's Direction (the user's team, every team's rebuilt read, the league's odds) and the shared

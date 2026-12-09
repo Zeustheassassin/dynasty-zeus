@@ -119,6 +119,13 @@ export interface BracketMatch {
   l?: number | null;
   /** The place this match decides (1 = the final, 3 = the third-place game). */
   p?: number | null;
+  /** The two teams' roster ids, once known (a first-round match and a bye team from the start). */
+  t1?: number | null;
+  t2?: number | null;
+  /** Where a team comes from when it isn't known yet: the winner (`w`) or loser (`l`) of match `m`. A re-seeded
+   *  bracket leaves its second round with neither a team nor a link (lib/helpers/playoffBracket.ts). */
+  t1_from?: { w?: number; l?: number } | null;
+  t2_from?: { w?: number; l?: number } | null;
 }
 
 /** Final place → roster id, from the placement matches that have been played. */

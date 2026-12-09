@@ -15,6 +15,7 @@ import type { PlayerUsage } from "../../hooks/usePlayerStats";
 import type { ScoredWeeklyProjections } from "../../lib/helpers/weeklyProjections";
 import { DEFAULT_SCORING } from "../../lib/helpers/scoring";
 import type { SimModel } from "../../lib/projections/simModel";
+import type { BracketMatch } from "../../lib/helpers/money/payouts";
 import type {
   SleeperLeague, SleeperRoster, SleeperPlayer, SleeperMatchup, SleeperNFLState,
   CommittedSimsByLeague, CachedSimRow, SimRow, SimulationTeamRow, LeagueSimulation,
@@ -69,6 +70,8 @@ export interface SimulatorCtx {
   simModel?: SimModel | null;
   /** Offseason, with the model wanted: next season's points per game for the selected league (stage 15). */
   offseasonLines?: ReadonlyMap<string, number> | null;
+  /** The selected league's Sleeper bracket once it is in its playoffs (simulateLeague's winnersBracket); null before. */
+  winnersBracket?: readonly BracketMatch[] | null;
   supabaseUser: User | null;
   leagues: SleeperLeague[];
 }
@@ -112,7 +115,7 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
     leagueWeeklyMatchups, standings, users,
     leagueAdjustedFcValues, leagueAdjustedRedraftValues,
     projectedRookiesByRoster, weeklyProjections, currentWeekGames,
-    simModel = null, offseasonLines = null,
+    simModel = null, offseasonLines = null, winnersBracket = null,
     supabaseUser, leagues,
   } = ctx;
 
@@ -254,6 +257,7 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
         simSalt,
         model: leagueModel,
         offseasonLines,
+        winnersBracket,
       }),
     [
       selectedLeague,
@@ -274,6 +278,7 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
       currentWeekGames,
       leagueModel,
       offseasonLines,
+      winnersBracket,
     ]
   );
 
@@ -307,12 +312,13 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
         impact: { trials: TRADE_IMPACT_SEASONS, historyRosters: rosters },
         model: leagueModel,
         offseasonLines,
+        winnersBracket,
       });
     },
     [
       selectedLeague, rosters, players, nflState, projectionData, projectionWeek, playerStats,
       leagueWeeklyMatchups, standings, users, leagueAdjustedFcValues, leagueAdjustedRedraftValues,
-      projectedRookiesByRoster, weeklyProjections, currentWeekGames, simSalt, leagueModel, offseasonLines,
+      projectedRookiesByRoster, weeklyProjections, currentWeekGames, simSalt, leagueModel, offseasonLines, winnersBracket,
     ]
   );
 

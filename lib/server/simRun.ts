@@ -58,10 +58,11 @@ import {
 import { parseEspnScoreboard, type EspnEvent } from "../espnScoreboard";
 import { waitForSleeperSlot, type SleeperCallPriority } from "./sleeperBudget";
 import { simulateLeague, type SimulateLeagueArgs } from "../helpers/simulation";
+import type { BracketMatch } from "../helpers/money/payouts";
 import { leagueValues, type LeagueValues } from "../helpers/scoringValue";
 import { buildStandingRows } from "../helpers/standings";
 import {
-  getRegularSeasonWeeks, scoreWeeklyProjections, simProjectionWeeks, trimSleeperProjectionWeek,
+  getRegularSeasonWeeks, scoreWeeklyProjections, simMatchupWeeks, simProjectionWeeks, trimSleeperProjectionWeek,
   type WeeklyProjectionWeek,
 } from "../helpers/weeklyProjections";
 import { projectRookiesByRoster, rookieDraftDone } from "../helpers/rookieProjection";
@@ -649,14 +650,22 @@ export async function runLeagueSims(input: SimRunInput): Promise<SimRunReport> {
     const leagueAdjustedRedraftValues = priced.redraft;
 
     // Every regular-season week, played or not: played weeks give the scores, the rest Sleeper's real schedule.
+    // In the league's playoffs also the playoff weeks so far, and its bracket: the games decided stay decided and
+    // only the ones left are played (simulateLeague's winnersBracket). A bracket that can't be read leaves the run
+    // to replay the bracket from the final seeding, as before.
     let leagueWeeklyMatchups: Record<string, { week: number; matchups: SleeperMatchup[] }[]> = {};
+    let winnersBracket: BracketMatch[] | null = null;
     if (currentWeek > 0) {
-      const weeks = Array.from({ length: getRegularSeasonWeeks(league) }, (_, i) => i + 1);
-      const results = await withConcurrency(weeks, async (week) => ({
+      const results = await withConcurrency(simMatchupWeeks(league, currentWeek), async (week) => ({
         week,
         matchups: (await paced<SleeperMatchup[]>(`${SLEEPER_BASE_URL}/league/${league.league_id}/matchups/${week}`)) ?? [],
       }), WEEKLY_MATCHUP_CONCURRENCY);
       leagueWeeklyMatchups = { [league.league_id]: results };
+      if (currentWeek > getRegularSeasonWeeks(league)) {
+        const bracket = await paced<BracketMatch[]>(`${SLEEPER_BASE_URL}/league/${league.league_id}/winners_bracket`);
+        winnersBracket = Array.isArray(bracket) ? bracket : null;
+        if (!winnersBracket) log.warn("winners bracket unreadable: the bracket is replayed from the final seeding", { leagueId: league.league_id });
+      }
     }
 
     let projectedRookiesByRoster: ReturnType<typeof projectRookiesByRoster> = new Map();
@@ -703,6 +712,7 @@ export async function runLeagueSims(input: SimRunInput): Promise<SimRunReport> {
       simSalt: input.measure?.simSalt ?? Math.floor(Math.random() * 1_000_000),
       model: simModelPick.model?.forLeague(scoringSettings) ?? null,
       offseasonLines: offseasonLinesFor(scoringSettings),
+      winnersBracket,
     };
     input.measure?.onInputs?.(league.league_id, simArgs);
     const simulation = simulateLeague(simArgs);

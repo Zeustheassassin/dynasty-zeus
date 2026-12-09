@@ -13,6 +13,7 @@ import { Card } from "../ui/Card";
 import ProjectionSourceToggle from "../shared/ProjectionSourceToggle";
 import { MODEL_HIST_MIN_WEEKS, MODEL_HIST_WEIGHT } from "../../lib/helpers/simulation";
 import type { LineupProjections } from "../../app/hooks/useLineupProjections";
+import { playoffStatusText } from "../../lib/helpers/playoffBracket";
 
 /** One line on where the sim's player strengths come from (stage 13). */
 function simSourceText(source: "consensus" | "model" | undefined, fallbackStarters: number | undefined): string | null {
@@ -99,6 +100,8 @@ function SimulatorTab({
             <div className="mt-1 text-sm text-slate-200">
               {selectedLeagueSimulation.simulationMode === "offseason"
                 ? "Offseason mode uses season-long player projections to build optimal lineups, simulate standings, and estimate projected max PF before real schedules exist."
+                : selectedLeagueSimulation.playoffs
+                ? "Playoff mode reads the league's bracket from Sleeper: games already decided are kept, teams knocked out stay out, and only the games left are simulated, each by who is projected to play that week."
                 : "In-season mode blends real results, current schedule, and Monte Carlo rest-of-season sims for projected standings and playoff odds."}
             </div>
             {selectedLeagueSimulation.simulationMode === "in_season" && lineupProjections?.enabled && (
@@ -116,6 +119,10 @@ function SimulatorTab({
                 ? `${selectedLeagueSimulation.simCount} sims - ${selectedLeagueSimulation.regularSeasonWeeks}-week baseline`
                 : loadingLeagueWeeklyMatchups
                 ? "Loading weekly matchup history..."
+                : selectedLeagueSimulation.playoffs
+                ? selectedLeagueSimulation.playoffs.round == null
+                  ? `Week ${selectedLeagueSimulation.currentWeek} - playoffs finished`
+                  : `Week ${selectedLeagueSimulation.currentWeek} - playoff round ${selectedLeagueSimulation.playoffs.round} of ${selectedLeagueSimulation.playoffs.rounds} - ${selectedLeagueSimulation.simCount.toLocaleString()} brackets`
                 : `Week ${selectedLeagueSimulation.currentWeek} - ${selectedLeagueSimulation.weeksPlayed} completed weeks - ${selectedLeagueSimulation.simCount} sims`}
             </div>
             <button
@@ -154,7 +161,8 @@ function SimulatorTab({
                 <div className="min-w-0">
                   <div className={`truncate text-sm font-semibold ${isMe ? "text-blue-300" : "text-white"}`}>{row.ownerName}</div>
                   <div className="text-[12px] text-slate-500">
-                    {row.actualWins}-{row.actualLosses} actual • likely finish {ordinal(row.projectedFinish)}
+                    {row.actualWins}-{row.actualLosses} actual • {selectedLeagueSimulation.playoffs ? "finished" : "likely finish"} {ordinal(row.projectedFinish)}
+                    {playoffStatusText(row) ? ` • ${playoffStatusText(row)}` : ""}
                   </div>
                   {selectedLeagueSimulation.simulationMode !== "offseason" && (
                     <div className="text-[12px] text-slate-600">
@@ -188,6 +196,8 @@ function SimulatorTab({
               <div className="mt-1 text-sm text-slate-200">
                 {selectedLeagueSimulation.simulationMode === "offseason"
                   ? "Generated weekly matchups used for offseason sims."
+                  : selectedLeagueSimulation.playoffs
+                  ? "The bracket's games still to play whose two teams are known."
                   : "Upcoming matchup forecast from the active league schedule."}
               </div>
             </div>

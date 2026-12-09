@@ -78,6 +78,11 @@ export const SLEEPER_WEEKLY_PROJECTIONS_TTL_MS = 60 * 60 * 1000;
  *  Sims always re-fetches them for each league it saves. */
 export const LIVE_WEEK_MATCHUPS_MAX_AGE_MS = 5 * 60 * 1000;
 
+/** How old a league's playoff bracket can get before the app asks Sleeper for it again (a league in its
+ *  playoffs: the Season Simulator plays the bracket from where it stands). It changes only as a round is
+ *  settled, and a round Sleeper hasn't settled yet is decided from that week's scores meanwhile. */
+export const WINNERS_BRACKET_MAX_AGE_MS = 30 * 60 * 1000;
+
 // ── Cache TTLs (seconds, for Next.js revalidate) ──────────────
 /** Sleeper NFL state — refreshed every hour */
 export const NFL_STATE_REVALIDATE_S = 3600;

@@ -34,7 +34,8 @@ import { topFreeAgents } from "../lib/helpers/freeAgents";
 import { simulateLeague } from "../lib/helpers/simulation";
 import { buildStandingRows } from "../lib/helpers/standings";
 import { projectRookiesByRoster } from "../lib/helpers/rookieProjection";
-import { scoreWeeklyProjections, simProjectionWeeks } from "../lib/helpers/weeklyProjections";
+import { getRegularSeasonWeeks, scoreWeeklyProjections, simProjectionWeeks } from "../lib/helpers/weeklyProjections";
+import type { BracketMatch } from "../lib/helpers/money/payouts";
 import { useLeagueOverview } from "./useLeagueOverview";
 import { useWeeklyProjections } from "./useWeeklyProjections";
 import type { PlayerUsage } from "./usePlayerStats";
@@ -86,11 +87,14 @@ interface SpyLeagueCore {
   standings: StandingRow[];
   myRoster: SleeperRoster | null;
   draftSettings: SleeperDraft | null;
+  /** Sleeper's bracket once the league is in its playoffs (the sim plays it from where it stands); null before. */
+  winnersBracket: BracketMatch[] | null;
 }
 
 async function loadSpyLeagueCore(
   league: SleeperLeague,
   targetUserId: string,
+  currentWeek: number,
 ): Promise<SpyLeagueCore> {
   const { rosters, tradedPicks, drafts, userMap: users } = await fetchLeagueCore(
     league.league_id,
@@ -108,7 +112,11 @@ async function loadSpyLeagueCore(
 
   const standings: StandingRow[] = buildStandingRows(rosters);
 
-  return { rosters, users, allPicks: tempPicks, picks, standings, myRoster, draftSettings: currentDraft };
+  const winnersBracket = currentWeek > getRegularSeasonWeeks(league)
+    ? await sleeperApi.getLeagueWinnersBracket(league.league_id)
+    : null;
+
+  return { rosters, users, allPicks: tempPicks, picks, standings, myRoster, draftSettings: currentDraft, winnersBracket };
 }
 
 // The full prop bundle a drilled-into spy league feeds to AppProviders + tabs.
@@ -361,6 +369,7 @@ export function useSpyState({
       currentWeekGames: null,
       simSalt,
       model: simModel ? simModel.forLeague(scoring ?? DEFAULT_SCORING) : null,
+      winnersBracket: core.winnersBracket,
     });
 
     let selectedLeagueDirectionAdjusted: RosterDirectionProfile | null = null;
@@ -406,7 +415,7 @@ export function useSpyState({
     setSpyLeagueBundle(null);
     try {
       const [core, pricing] = await Promise.all([
-        loadSpyLeagueCore(league, targetUser.user_id),
+        loadSpyLeagueCore(league, targetUser.user_id, getCurrentNflWeek(nflState)),
         loadPricing(league),
       ]);
       const bundle = buildBundle(league, core, pricing);
@@ -421,7 +430,7 @@ export function useSpyState({
     } finally {
       setLoadingLeague(false);
     }
-  }, [targetUser, buildBundle, loadPricing, keepLeagueOdds]);
+  }, [targetUser, nflState, buildBundle, loadPricing, keepLeagueOdds]);
 
   const clearSelectedLeague = useCallback(() => {
     setSelectedSpyLeague(null);
@@ -440,7 +449,7 @@ export function useSpyState({
         if (cancelRef.current) break;
         try {
           const [core, pricing] = await Promise.all([
-            loadSpyLeagueCore(league, targetUser.user_id),
+            loadSpyLeagueCore(league, targetUser.user_id, getCurrentNflWeek(nflState)),
             loadPricing(league),
           ]);
           if (core.myRoster) {
@@ -457,7 +466,7 @@ export function useSpyState({
     } finally {
       setSimRunning(false);
     }
-  }, [targetUser, targetLeagues, simRunning, buildBundle, loadPricing, keepLeagueOdds]);
+  }, [targetUser, targetLeagues, nflState, simRunning, buildBundle, loadPricing, keepLeagueOdds]);
 
   const reset = useCallback(() => {
     lookupSeq.current++; // invalidate any lookup still in flight

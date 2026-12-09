@@ -12,7 +12,12 @@ import {
   createSeededRandom, randomNormal, buildRoundRobinSchedule,
   average, logisticWinProb, percentileFromCounts, mixSeed,
 } from "./math";
-import { getRegularSeasonWeeks, playoffRoundWeeks, remainingRegularSeasonWeeks, type ScoredWeeklyProjections } from "./weeklyProjections";
+import { LAST_NFL_WEEK, getRegularSeasonWeeks, playoffRoundWeeks, remainingRegularSeasonWeeks, type ScoredWeeklyProjections } from "./weeklyProjections";
+import {
+  bracketFinal, bracketStanding, bracketTitleOdds, readBracket, settleFromScores, walkBracket, walkPlaces,
+  type BracketGame, type BracketWalk,
+} from "./playoffBracket";
+import type { BracketMatch } from "./money/payouts";
 import { gameFractionRemaining, normalCdf } from "./gamedayLive";
 import { pickLineupSlots } from "./lineup";
 import { designationPlay, injuryGroup, reportCode, returnChance, weeklyMissRate } from "../projections/availability";
@@ -24,7 +29,7 @@ import type { ModelPosition } from "../projections/playerLayer";
 import type { PlayerUsage } from "../../hooks/usePlayerStats";
 import type {
   SleeperLeague, SleeperRoster, SleeperPlayer, SleeperMatchup, SleeperNFLState,
-  SimulationTeamRow, LeagueSimulation, ProjectionRow, StandingRow, TeamGameState,
+  SimulationTeamRow, SimulationDisplayWeek, SimulationWeekMatchup, LeagueSimulation, ProjectionRow, StandingRow, TeamGameState,
 } from "../types";
 
 export type PoolPlayer = { id: string; position: string; nflTeam: string | null; score: number };
@@ -118,7 +123,30 @@ export interface SimulateLeagueArgs {
    *  rookiePoolId from the draft board), his points a game scaled by his expected games (outlook.ts rookieStrength).
    *  Null / omitted: the consensus, as before. */
   offseasonLines?: ReadonlyMap<string, number> | null;
+  /** Sleeper's winners bracket for this league (2026-12-09), read only from the league's first playoff week
+   *  (during the regular season Sleeper already fills it in with the seeds as they stand that day). The games it
+   *  has decided are kept, teams knocked out stay out, and only the games left are played, each in its round's
+   *  week (see "The fantasy playoffs" in simulateLeague). Null, omitted or unreadable: the bracket is replayed
+   *  from the final seeding, as before. */
+  winnersBracket?: readonly BracketMatch[] | null;
 }
+
+/** Brackets played out per run once a league is in its playoffs, by the bracket games still to play. There is no
+ *  regular season left to simulate, so many more fit in the time 250 seasons took, and the fewer games are left
+ *  the more of them: about 7,000 games a run (0.2 s on a real league, the in-app run blocks the page while it
+ *  goes), so 1,000 brackets with a whole six-team bracket to play, 1,400 from the semifinals, 3,000 for the final
+ *  and the third-place game. A final read at 250 moved about 3 points from run to run; at 3,000 it moves under 1. */
+export function playoffSimCount(gamesLeft: number): number {
+  return Math.min(3000, Math.max(1000, Math.round(7000 / Math.max(gamesLeft, 1) / 100) * 100));
+}
+
+/** The spread of a whole bracket week in the closed form (a trade measurement's exact title odds), as a share of the
+ *  team's weeklyStdDev. A played-out week draws 0.82 of it and rolls injuries on top; on real rosters, where a bench
+ *  covers most absences, the two together come to 0.88. Measured 2026-12-09 on the user's 36 leagues read as week 15
+ *  (scripts/model/sim-playoffs-check.ts, 6,000 brackets a league): the favorite's title odds read 47.6 played out
+ *  and 48.9 / 47.5 / 47.1 / 45.1 exact at 0.82 / 0.88 / 0.9 / 1. Model mode keeps the starters' simulated spread
+ *  (not measured: the server's runs were on the consensus that week). */
+export const BRACKET_SPREAD_SCALE = 0.88;
 
 /**
  * Model mode: the weight on a team's weighted past mean (the last 4 weeks count twice), by weeks played. From the
@@ -159,6 +187,7 @@ export function simulateLeague({
   impact,
   model: modelArg,
   offseasonLines,
+  winnersBracket,
 }: SimulateLeagueArgs): LeagueSimulation | null {
   if (!selectedLeague || !rosters.length) return null;
 
@@ -172,16 +201,69 @@ export function simulateLeague({
   // A bracket fills the next power of two, and the top seeds sit out the difference: 6 teams get 2
   // byes, 7 get 1, 8 get none.
   const byeTeams = 2 ** Math.ceil(Math.log2(Math.max(playoffTeams, 1))) - playoffTeams;
-  const simCount = impact?.trials ?? (simulationMode === "offseason" ? 350 : 250);
   const weeklyHistory = (leagueWeeklyMatchups[leagueId] || []) as Array<{ week: number; matchups: SleeperMatchup[] }>;
+
+  // The fantasy playoffs (2026-12-09). From a league's first playoff week no regular-season week is left, and until
+  // now the bracket was replayed from the final seeding with every playoff team still in it, whatever had really
+  // happened: a team knocked out in week 15 still showed title odds in week 16. With Sleeper's bracket in hand
+  // (lib/helpers/playoffBracket.ts) the run is the bracket from where it stands:
+  //  - the playoff teams, their seeds and the byes are the bracket's (playoff odds 100 or 0);
+  //  - a decided game stays decided; one whose week is over but that Sleeper hasn't written the winner of yet is
+  //    decided from that week's scores (one week a round only: playoff_round_type 0);
+  //  - each game left is played as the week its round falls in, the way a regular-season week is: who is projected
+  //    that week, this week's injury designations and the injury roll, and the points already scored in games that
+  //    have kicked off. A round that is late (a two-week round in its second week) is played as this week.
+  // Normal runs play the bracket out playoffSimCount times; a trade measurement reads each team's exact chance.
+  const recordOf = (rosterEntry: SleeperRoster): { wins: number; losses: number; points: number; maxPf: number } => {
+    const standing = standings.find((entry) => Number(entry.roster_id) === Number(rosterEntry.roster_id));
+    return {
+      wins: Number(standing?.wins || rosterEntry.settings?.wins || 0),
+      losses: Number(standing?.losses || rosterEntry.settings?.losses || 0),
+      points: Number(standing?.fpts || rosterEntry.settings?.fpts || 0),
+      maxPf: Number(standing?.max_pf || rosterEntry.settings?.ppts || 0),
+    };
+  };
+  const inPlayoffs = currentWeek > regularSeasonWeeks;
+  const oneWeekRounds = !Number(selectedLeague?.settings?.playoff_round_type || 0);
+  const bracket = (() => {
+    if (!inPlayoffs) return null;
+    const order = rosters
+      .map((entry) => ({ id: Number(entry.roster_id), ...recordOf(entry) }))
+      .sort((a, b) => b.wins - a.wins || b.points - a.points || a.id - b.id)
+      .map((entry) => entry.id);
+    const read = readBracket(winnersBracket, order);
+    if (!read || !oneWeekRounds) return read;
+    return settleFromScores(read, (round, team) => {
+      const week = regularSeasonWeeks + round;
+      if (week >= currentWeek) return null;
+      const entry = weeklyHistory.find((w) => w.week === week)?.matchups?.find((m) => Number(m?.roster_id) === team);
+      const points = Number(entry?.points ?? 0);
+      return points > 0 ? points : null;
+    });
+  })();
+  /** The week a bracket game of `round` (1 = the first) is played as: its round's week, this week when that is
+   *  already past. Null past the NFL's last week: nothing to project, the game is played by the whole team. */
+  const bracketGameWeek = (round: number): number | null => {
+    const week = Math.max(regularSeasonWeeks + round, currentWeek);
+    return week <= LAST_NFL_WEEK ? week : null;
+  };
+  /** Bracket mode: the weeks its undecided games are played in. */
+  const bracketWeeksLeft = bracket
+    ? [...new Set(bracket.games.filter((game) => game.winner == null).map((game) => bracketGameWeek(game.round)))]
+        .filter((week): week is number => week != null).sort((a, b) => a - b)
+    : [];
+  const simCount = impact?.trials ?? (simulationMode === "offseason" ? 350
+    : bracket ? playoffSimCount(bracket.games.filter((game) => game.winner == null).length)
+    : 250);
   const projectionMap = new Map(
     ((projectionWeek === 0 || projectionWeek === currentWeek) ? projectionData : []).map((row) => [String(row.sleeperId), Number(row.fpts || 0)])
   );
   const lineupSlots = (selectedLeague?.roster_positions || []).filter(
     (slot: string) => !["BN", "IR", "TAXI"].includes(slot)
   );
+  // Regular-season weeks only: in the playoffs the weeks loaded run on, and records, all-play and Max PF don't.
   const weeksPlayed = currentWeek > 0
-    ? weeklyHistory.filter((week) => week.week < currentWeek).length
+    ? weeklyHistory.filter((week) => week.week < currentWeek && week.week <= regularSeasonWeeks).length
     : 0;
   const projectionIsSeason = projectionWeek === 0;
 
@@ -191,7 +273,10 @@ export function simulateLeague({
   // projects him to score in it, and one projected for none of them leaves the team's pool.
   // All or nothing: one missing week keeps the hashed byes and this-week-only injury designations.
   const remainingWeeks = remainingRegularSeasonWeeks(currentWeek, regularSeasonWeeks);
-  const weeklyMode = remainingWeeks.length > 0 && remainingWeeks.every((week) => !!weeklyProjections?.[week]);
+  // Bracket mode: the weeks of the games left stand in for the regular season's.
+  const weeklyMode = bracket
+    ? bracketWeeksLeft.length > 0 && bracketWeeksLeft.every((week) => !!weeklyProjections?.[week])
+    : remainingWeeks.length > 0 && remainingWeeks.every((week) => !!weeklyProjections?.[week]);
   const projectedToPlay = (playerId: string, week: number): boolean =>
     (weeklyProjections?.[week]?.[playerId] ?? 0) > 0;
   // The playoff rounds are weeks too (2026-12-08). The team's pool was the players projected in a
@@ -201,14 +286,17 @@ export function simulateLeague({
   // while a fill-in starting this week only played every round. With the playoff weeks' projections
   // in hand, the pool is everyone projected in any week still to play, rounds included, and each
   // round is played by who is projected that week (playoffSitters below).
-  const playoffWeeks = weeklyMode ? playoffRoundWeeks(selectedLeague, playoffTeams) : [];
+  // (Bracket mode plays each round as a real week instead: playBracketGame below.)
+  const playoffWeeks = weeklyMode && !bracket ? playoffRoundWeeks(selectedLeague, playoffTeams) : [];
   /** The week bracket round `round` (0 = the first) is played in; null without its projections. */
   const playoffWeekOf = (round: number): number | null => {
     const week = playoffWeeks[round];
     return week != null && weeklyProjections?.[week] ? week : null;
   };
   /** Every week still to play that availability is read for: the regular season's, then the rounds'. */
-  const availabilityWeeks = [...remainingWeeks, ...playoffWeeks.filter((week) => !!weeklyProjections?.[week])];
+  const availabilityWeeks = bracket
+    ? bracketWeeksLeft
+    : [...remainingWeeks, ...playoffWeeks.filter((week) => !!weeklyProjections?.[week])];
   /** A player's average projection over the weeks still to play he's projected in. */
   const averageWeeklyProjection = (playerId: string): number => {
     const weeks = availabilityWeeks.filter((week) => projectedToPlay(playerId, week));
@@ -437,16 +525,16 @@ export function simulateLeague({
   const rows: SimulationTeamRow[] = rosters.map((rosterEntry) => {
     const pool = rosterPoolMap.get(Number(rosterEntry.roster_id)) || [];
     const strength = buildLineupStrength(pool);
-    const standing = standings.find((entry) => Number(entry.roster_id) === Number(rosterEntry.roster_id));
+    const record = recordOf(rosterEntry);
     const ownerName = users[rosterEntry.owner_id] || `Team ${rosterEntry.roster_id}`;
     return {
       rosterId: Number(rosterEntry.roster_id),
       ownerId: rosterEntry.owner_id,
       ownerName,
-      actualWins: Number(standing?.wins || rosterEntry.settings?.wins || 0),
-      actualLosses: Number(standing?.losses || rosterEntry.settings?.losses || 0),
-      pointsFor: Number(standing?.fpts || rosterEntry.settings?.fpts || 0),
-      maxPf: Number(standing?.max_pf || rosterEntry.settings?.ppts || 0),
+      actualWins: record.wins,
+      actualLosses: record.losses,
+      pointsFor: record.points,
+      maxPf: record.maxPf,
       ...strength,
       projectedMaxPf: 0,
       expectedWins: 0,
@@ -991,7 +1079,7 @@ export function simulateLeague({
 
   if (currentWeek > 0) {
     weeklyHistory
-      .filter((week) => week.week < currentWeek)
+      .filter((week) => week.week < currentWeek && week.week <= regularSeasonWeeks)
       .forEach((week) => {
         const scored = (week.matchups || []).filter((matchup) => matchup?.roster_id);
         scored.forEach((entry) => {
@@ -1005,7 +1093,50 @@ export function simulateLeague({
       });
   }
 
-  const displayWeeks = scheduleByWeek
+  /** Writes one previewed game onto its two teams' rows (their schedule, and this week's opponent and odds). */
+  const pushPreview = (
+    week: number, source: string, aRow: SimulationTeamRow, bRow: SimulationTeamRow,
+    aExpected: number, bExpected: number, aProb: number,
+  ): SimulationWeekMatchup => {
+    const bProb = 1 - aProb;
+    const matchup = {
+      week,
+      source,
+      aRosterId: aRow.rosterId,
+      aName: aRow.ownerName,
+      aWinProb: aProb,
+      aProjected: Math.round(aExpected * 10) / 10,
+      bRosterId: bRow.rosterId,
+      bName: bRow.ownerName,
+      bWinProb: bProb,
+      bProjected: Math.round(bExpected * 10) / 10,
+    };
+    aRow.upcomingSchedule.push({
+      week,
+      opponentRosterId: bRow.rosterId,
+      opponentName: bRow.ownerName,
+      winProb: aProb,
+      projectedPoints: matchup.aProjected,
+      source,
+    });
+    bRow.upcomingSchedule.push({
+      week,
+      opponentRosterId: aRow.rosterId,
+      opponentName: aRow.ownerName,
+      winProb: bProb,
+      projectedPoints: matchup.bProjected,
+      source,
+    });
+    if (week === currentWeek) {
+      aRow.currentWeekWinProb = aProb;
+      bRow.currentWeekWinProb = bProb;
+      aRow.currentOpponent = bRow.ownerName;
+      bRow.currentOpponent = aRow.ownerName;
+    }
+    return matchup;
+  };
+
+  let displayWeeks: SimulationDisplayWeek[] = scheduleByWeek
     .filter((week) => week.week >= (currentWeek || 1))
     .slice(0, 4)
     .map((week) => {
@@ -1035,42 +1166,7 @@ export function simulateLeague({
             ? normalCdf((aExpected - bExpected) / spread)
             : aExpected > bExpected ? 1 : aExpected < bExpected ? 0 : 0.5;
         }
-        const bProb = 1 - aProb;
-        const matchup = {
-          week: week.week,
-          source: week.source,
-          aRosterId,
-          aName: aRow.ownerName,
-          aWinProb: aProb,
-          aProjected: Math.round(aExpected * 10) / 10,
-          bRosterId,
-          bName: bRow.ownerName,
-          bWinProb: bProb,
-          bProjected: Math.round(bExpected * 10) / 10,
-        };
-        aRow.upcomingSchedule.push({
-          week: week.week,
-          opponentRosterId: bRosterId,
-          opponentName: bRow.ownerName,
-          winProb: aProb,
-          projectedPoints: matchup.aProjected,
-          source: week.source,
-        });
-        bRow.upcomingSchedule.push({
-          week: week.week,
-          opponentRosterId: aRosterId,
-          opponentName: aRow.ownerName,
-          winProb: bProb,
-          projectedPoints: matchup.bProjected,
-          source: week.source,
-        });
-        if (week.week === currentWeek) {
-          aRow.currentWeekWinProb = aProb;
-          bRow.currentWeekWinProb = bProb;
-          aRow.currentOpponent = bRow.ownerName;
-          bRow.currentOpponent = aRow.ownerName;
-        }
-        return matchup;
+        return pushPreview(week.week, week.source, aRow, bRow, aExpected, bExpected, aProb);
       }).filter((m): m is NonNullable<typeof m> => m !== null);
       return { week: week.week, source: week.source, matchups };
     });
@@ -1110,6 +1206,62 @@ export function simulateLeague({
 
   const leagueSeed = String(leagueId).split("").reduce((acc, char, idx) => acc + char.charCodeAt(0) * (idx + 1), 0) + simSalt;
   const simStartWeek = currentWeek > 0 ? currentWeek : 1;
+
+  // ── Bracket mode (see "The fantasy playoffs" above) ──
+  const bracketTeams = new Set(bracket?.teams ?? []);
+  const bracketByes = new Set(bracket?.byes ?? []);
+  /** Teams in the playoffs each simulated season: the bracket's once it is read, else the league's setting. */
+  const playoffSpots = bracket ? bracket.teams.length : playoffTeams;
+  /** What a team is expected to score in a bracket game played as `week`, and the spread around it: the points
+   *  already in plus the rest when part of this week is played, else its lineup less whoever sits that week, with
+   *  a whole week's spread (BRACKET_SPREAD_SCALE). */
+  const bracketSide = (rosterId: number, row: SimulationTeamRow, week: number): { mean: number; variance: number } => {
+    const outlook = week === currentWeek ? partialWeekOutlook(rosterId, row) : null;
+    if (outlook) return outlook;
+    const sd = row.weeklyStdDev * (model ? 1 : BRACKET_SPREAD_SCALE);
+    return { mean: row.lineupScore * expectedWeekRatio(rosterId, week), variance: sd * sd };
+  };
+  /** The chance `a` wins a bracket game still to play, in closed form (no injury roll). */
+  const bracketWinChance = (game: BracketGame, a: number, b: number): number => {
+    const aRow = rowByRosterId.get(a);
+    const bRow = rowByRosterId.get(b);
+    if (!aRow || !bRow) return 0.5;
+    const week = bracketGameWeek(game.round);
+    if (week == null) return playoffWinChance(a, b, -1);
+    const aSide = bracketSide(a, aRow, week);
+    const bSide = bracketSide(b, bRow, week);
+    const spread = Math.sqrt(aSide.variance + bSide.variance);
+    return spread > 0
+      ? normalCdf((aSide.mean - bSide.mean) / spread)
+      : aSide.mean > bSide.mean ? 1 : aSide.mean < bSide.mean ? 0 : 0.5;
+  };
+  /** How often each game's first team won across the brackets played out (the preview's odds for a game whose two
+   *  teams are already known: the same seasons the title odds come from). */
+  const bracketTally = new Map<number, { games: number; aWins: number }>();
+  /** Plays the games left of the bracket once: the champion, and every playoff team's final place. */
+  const playBracketOut = (rng: () => number, sim: number): { champion: number | null; places: number[] } => {
+    let result: { champion: number | null; places: number[] } = { champion: null, places: [] };
+    if (!bracket) return result;
+    const final = bracketFinal(bracket);
+    walkBracket(bracket, (game, a, b) => {
+      const week = bracketGameWeek(game.round);
+      // A round's week, played like a regular-season week (model mode: one simulated NFL week for all its games).
+      const winner = week == null
+        ? playMatch(a, b, 0, rng).winner
+        : playMatch(a, b, week, rng, model ? mixSeed(leagueSeed, sim, week) : -1).winner;
+      let tally = bracketTally.get(game.id);
+      if (!tally) { tally = { games: 0, aWins: 0 }; bracketTally.set(game.id, tally); }
+      tally.games += 1;
+      if (winner === a) tally.aWins += 1;
+      return [[winner, 1]];
+    }, (walk: BracketWalk) => {
+      result = { champion: walk.winner.get(final.id) ?? null, places: walkPlaces(bracket, walk) };
+    });
+    return result;
+  };
+  /** A trade measurement's title odds: each team's exact chance from where the bracket stands. */
+  const bracketExactTitle = bracket && impact ? bracketTitleOdds(bracket, bracketWinChance) : null;
+
   for (let sim = 0; sim < simCount; sim++) {
     const rng = createSeededRandom(leagueSeed + sim * 7919 + regularSeasonWeeks * 17);
     impactTrialSeed = mixSeed(leagueSeed, sim);
@@ -1162,20 +1314,32 @@ export function simulateLeague({
         return b.maxPf - a.maxPf;
       });
 
-    const seededIds = simStandings.map((entry) => entry.rosterId);
+    // Bracket mode: the playoff teams are the bracket's, in its seed order, whatever a tiebreak here would say.
+    const standingIds = simStandings.map((entry) => entry.rosterId);
+    const seededIds = bracket ? [...bracket.teams, ...standingIds.filter((id) => !bracketTeams.has(id))] : standingIds;
     seededIds.forEach((rosterId, index) => {
       const stats = simulationStats[rosterId];
       stats.winsSum += winMap.get(rosterId) || 0;
       stats.maxPfSum += maxPfMap.get(rosterId) || 0;
       stats.finishCounts[index + 1] += 1;
     });
-    seededIds.slice(playoffTeams)
+    seededIds.slice(playoffSpots)
       .sort((a, b) => (maxPfMap.get(a) || 0) - (maxPfMap.get(b) || 0))
       .forEach((rosterId, index) => { simulationStats[rosterId].slotCounts[index + 1] += 1; });
-    seededIds.slice(0, playoffTeams).forEach((rosterId, index) => {
+    seededIds.slice(0, playoffSpots).forEach((rosterId, index) => {
       simulationStats[rosterId].playoffCount += 1;
-      if (index < byeTeams) simulationStats[rosterId].byeCount += 1;
+      if (bracket ? bracketByes.has(rosterId) : index < byeTeams) simulationStats[rosterId].byeCount += 1;
     });
+    if (bracket) {
+      const played = playBracketOut(rng, sim);
+      if (bracketExactTitle) {
+        bracketExactTitle.forEach((chance, rosterId) => { simulationStats[rosterId].titleCount += chance; });
+      } else if (played.champion != null) {
+        simulationStats[played.champion].titleCount += 1;
+      }
+      played.places.forEach((rosterId, place) => { simulationStats[rosterId].slotCounts[rosters.length - place] += 1; });
+      continue;
+    }
     const playoffPlaces = simulatePlayoffs(seededIds.slice(0, playoffTeams), rng);
     if (impact) {
       titleOddsFromSeeding(seededIds.slice(0, playoffTeams)).forEach((chance, rosterId) => {
@@ -1185,6 +1349,39 @@ export function simulateLeague({
       simulationStats[playoffPlaces[0]].titleCount += 1;
     }
     playoffPlaces.forEach((rosterId, place) => { simulationStats[rosterId].slotCounts[rosters.length - place] += 1; });
+  }
+
+  // Bracket mode: the preview is the bracket's games whose two teams are known, in the weeks they are played, and
+  // each team reads where it stands (still in, out and in which round, champion).
+  const bracketNow = bracket ? bracketStanding(bracket) : null;
+  if (bracket && bracketNow) {
+    const gameById = new Map(bracket.games.map((game) => [game.id, game]));
+    const teamNow = (slot: BracketGame["a"]): number | null =>
+      slot.kind === "team" ? slot.team
+        : slot.kind === "from" ? (slot.take === "w" ? gameById.get(slot.game)?.winner : gameById.get(slot.game)?.loser) ?? null
+        : null;
+    const byWeek = new Map<number, SimulationWeekMatchup[]>();
+    for (const game of bracket.games) {
+      if (game.winner != null) continue;
+      const week = bracketGameWeek(game.round);
+      const a = teamNow(game.a);
+      const b = teamNow(game.b);
+      const aRow = a != null ? rowByRosterId.get(a) : undefined;
+      const bRow = b != null ? rowByRosterId.get(b) : undefined;
+      if (week == null || a == null || b == null || !aRow || !bRow) continue;
+      const tally = impact ? undefined : bracketTally.get(game.id);
+      const aProb = tally?.games ? tally.aWins / tally.games : bracketWinChance(game, a, b);
+      const matchup = pushPreview(week, "playoffs", aRow, bRow, bracketSide(a, aRow, week).mean, bracketSide(b, bRow, week).mean, aProb);
+      byWeek.set(week, [...(byWeek.get(week) ?? []), matchup]);
+    }
+    displayWeeks = [...byWeek].sort((x, y) => x[0] - y[0]).slice(0, 4)
+      .map(([week, matchups]) => ({ week, source: "playoffs", matchups }));
+    rows.forEach((row) => {
+      if (!bracketTeams.has(row.rosterId)) return;
+      row.playoffStatus = bracketNow.champion === row.rosterId ? "champion" : bracketNow.alive.has(row.rosterId) ? "alive" : "out";
+      const outRound = bracketNow.outRound.get(row.rosterId);
+      if (outRound != null) row.playoffOutRound = outRound;
+    });
   }
 
   rows.forEach((row) => {
@@ -1234,6 +1431,7 @@ export function simulateLeague({
     weeklyMatchups: displayWeeks,
     rowByRosterId: new Map(ranked.map((row) => [row.rosterId, row])),
     projectionSource: model ? "model" : "consensus",
+    ...(bracket && bracketNow ? { playoffs: { rounds: bracket.rounds, round: bracketNow.round, champion: bracketNow.champion } } : {}),
     ...(model ? {
       modelFallbackStarters: [...rosterPoolMap.values()].reduce((n, pool) => {
         const { used } = pickBestStarters(pool, new Set());

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  trimSleeperProjectionWeek, scoreWeeklyProjections, remainingRegularSeasonWeeks, playoffRoundWeeks, simProjectionWeeks,
+  trimSleeperProjectionWeek, scoreWeeklyProjections, remainingRegularSeasonWeeks, playoffRoundWeeks, simProjectionWeeks, simMatchupWeeks,
 } from "@/lib/helpers/weeklyProjections";
 
 describe("trimSleeperProjectionWeek", () => {
@@ -87,14 +87,35 @@ describe("simProjectionWeeks", () => {
     expect(simProjectionWeeks(13, [lg(14, 4), lg(15, 6), lg(16, 4)])).toEqual([13, 14, 15, 16, 17]);
   });
 
-  it("is empty in the offseason and once every league's regular season is over", () => {
+  it("in the playoffs: the rounds' weeks still to play", () => {
+    expect(simProjectionWeeks(15, [lg(15, 6)])).toEqual([15, 16, 17]);
+    expect(simProjectionWeeks(16, [lg(15, 6)])).toEqual([16, 17]);
+    expect(simProjectionWeeks(17, [lg(15, 6), lg(15, 4)])).toEqual([17]);
+  });
+
+  it("is empty in the offseason, with no leagues, and once every league's last round is over", () => {
     expect(simProjectionWeeks(0, [lg(15, 6)])).toEqual([]);
-    expect(simProjectionWeeks(15, [lg(15, 6)])).toEqual([]);
+    expect(simProjectionWeeks(18, [lg(15, 6)])).toEqual([]);
     expect(simProjectionWeeks(14, [])).toEqual([]);
   });
 
   it("never asks for a playoff week already played", () => {
     // One league still in its regular season (through week 15), another whose playoffs began in week 14.
     expect(simProjectionWeeks(15, [lg(16, 4), lg(14, 6)])).toEqual([15, 16, 17]);
+  });
+});
+
+describe("simMatchupWeeks", () => {
+  it("the regular season's weeks until the playoffs start", () => {
+    expect(simMatchupWeeks(lg(15, 6), 0)).toHaveLength(14);
+    expect(simMatchupWeeks(lg(15, 6), 9)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(simMatchupWeeks(lg(15, 6), 14)).toHaveLength(14);
+  });
+
+  it("in the playoffs: the playoff weeks so far too, the last round's at most", () => {
+    expect(simMatchupWeeks(lg(15, 6), 15)).toHaveLength(15);
+    expect(simMatchupWeeks(lg(15, 6), 17).slice(-3)).toEqual([15, 16, 17]);
+    expect(simMatchupWeeks(lg(15, 6), 18)).toHaveLength(17);
+    expect(simMatchupWeeks(lg(15, 4), 18)).toHaveLength(16);
   });
 });

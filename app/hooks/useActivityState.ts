@@ -6,6 +6,7 @@ import type {
   SleeperMatchup,
   AnnotatedTransaction,
 } from "../../lib/types";
+import type { BracketMatch } from "../../lib/helpers/money/payouts";
 
 const log = logger("app/hooks/useActivityState");
 
@@ -14,6 +15,9 @@ export function useActivityState() {
   const [loadingActivity, setLoadingActivity] = useState(false);
   const [leagueWeeklyMatchups, setLeagueWeeklyMatchups] = useState<Record<string, { week: number; matchups: SleeperMatchup[] }[]>>({});
   const [loadingLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups] = useState(false);
+  // Sleeper's winners bracket per league, loaded once a league is in its playoffs (useSimDataLoads): the Season
+  // Simulator plays the bracket from where it really stands.
+  const [leagueWinnersBrackets, setLeagueWinnersBrackets] = useState<Record<string, BracketMatch[]>>({});
 
   const loadActivity = useCallback(async (leagueId: string) => {
     if (!leagueId) return;
@@ -37,6 +41,8 @@ export function useActivityState() {
     setLeagueWeeklyMatchups,
     loadingLeagueWeeklyMatchups,
     setLoadingLeagueWeeklyMatchups,
+    leagueWinnersBrackets,
+    setLeagueWinnersBrackets,
     loadActivity,
   };
 }

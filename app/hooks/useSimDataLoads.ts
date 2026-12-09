@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { getLeagueNumQbs } from "../../lib/helpers";
-import { getRegularSeasonWeeks } from "../../lib/helpers/weeklyProjections";
-import { LIVE_WEEK_MATCHUPS_MAX_AGE_MS } from "../../lib/constants";
+import { getRegularSeasonWeeks, simMatchupWeeks } from "../../lib/helpers/weeklyProjections";
+import { LIVE_WEEK_MATCHUPS_MAX_AGE_MS, WINNERS_BRACKET_MAX_AGE_MS } from "../../lib/constants";
 import { sleeperApi } from "../../lib/sleeperApi";
 import type { useCalcValues } from "../../hooks/useCalcValues";
 import type { EVERY_EXTRA_SOURCE, useProjections } from "../../hooks/useProjections";
@@ -13,22 +13,22 @@ import type { useNflSchedule } from "./useNflSchedule";
 import type { useNflState } from "./useNflState";
 
 /**
- * Two loads that follow the open screen and run after the Simulator's own effects: this week's projections and
- * schedule for the Overview dot, To-Do and Home, and the selected league's weekly matchups (the real schedule and
- * played-week scores) for the Season Simulator and the trade previews. Moved whole out of useAppState, called where
- * the effects sat (follow-up F8, 2026-12-04).
+ * Loads that follow the open screen and run after the Simulator's own effects: this week's projections and
+ * schedule for the Overview dot, To-Do and Home, the selected league's weekly matchups (the real schedule and
+ * played-week scores) for the Season Simulator and the trade previews, and in the league's playoffs its bracket.
+ * Moved whole out of useAppState, called where the effects sat (follow-up F8, 2026-12-04).
  */
 export function useSimDataLoads({
   mainTab, leagueHubTab, tradeHubSection, onLeaguePage, showsSim, selectedLeague, currentNflWeek,
   projectionWeek, setProjectionWeek, projectionLoaded, setProjectionLoaded, projectionSources, loadProjections,
   loadRedraftValues, loadNflState, loadSchedule,
-  leagueWeeklyMatchups, setLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups,
+  leagueWeeklyMatchups, setLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups, setLeagueWinnersBrackets,
 }: Pick<ReturnType<typeof useHubRouting>, "mainTab" | "leagueHubTab" | "tradeHubSection">
   & Pick<ReturnType<typeof useProjections>, "projectionWeek" | "setProjectionWeek" | "projectionLoaded" | "setProjectionLoaded" | "loadProjections">
   & Pick<ReturnType<typeof useCalcValues>, "loadRedraftValues">
   & Pick<ReturnType<typeof useNflState>, "loadNflState">
   & Pick<ReturnType<typeof useNflSchedule>, "loadSchedule">
-  & Pick<ReturnType<typeof useActivityState>, "leagueWeeklyMatchups" | "setLeagueWeeklyMatchups" | "setLoadingLeagueWeeklyMatchups">
+  & Pick<ReturnType<typeof useActivityState>, "leagueWeeklyMatchups" | "setLeagueWeeklyMatchups" | "setLoadingLeagueWeeklyMatchups" | "setLeagueWinnersBrackets">
   & {
     /** The one-league page is open. */
     onLeaguePage: boolean;
@@ -70,10 +70,15 @@ export function useSimDataLoads({
   // already falls back to a generated round-robin for any week Sleeper returns no matchups for, so
   // this is safe pre-draft too.
   // Keyed by league and never cancelled: a load that finishes after a league switch still lands, so
-  // the next visit (or run) reuses it instead of asking Sleeper again — except the regular-season
-  // week being played (2026-10-30): its scores feed the sim's already-played games, so it's
-  // re-fetched when older than LIVE_WEEK_MATCHUPS_MAX_AGE_MS on a Simulator visit.
+  // the next visit (or run) reuses it instead of asking Sleeper again — except the week being
+  // played (2026-10-30): its scores feed the sim's already-played games, so it's re-fetched when
+  // older than LIVE_WEEK_MATCHUPS_MAX_AGE_MS on a Simulator visit. In the league's playoffs the
+  // playoff weeks so far are loaded too (2026-12-09: simMatchupWeeks), this week's the live one.
+  // When the week changes while the app is open, the week that was live is read once more (the copy
+  // in hand can be from the middle of its games, and in the playoffs a round Sleeper hasn't settled
+  // yet is decided from those scores), and so is any week the first load didn't have.
   const weeklyMatchupsInFlightRef = useRef(new Set<string>());
+  const lastLiveWeekRef = useRef<Record<string, number>>({});
   useEffect(() => {
     const leagueId = selectedLeague?.league_id;
     if (!leagueId) return;
@@ -83,22 +88,29 @@ export function useSimDataLoads({
     if (!(showsSim || measuresTrades)) return;
     const inFlight = weeklyMatchupsInFlightRef.current;
     if (inFlight.has(leagueId)) return;
-    const regularSeasonWeeks = getRegularSeasonWeeks(selectedLeague);
-    const liveWeek = currentNflWeek >= 1 && currentNflWeek <= regularSeasonWeeks ? currentNflWeek : 0;
+    const weeks = simMatchupWeeks(selectedLeague, currentNflWeek);
+    const liveWeek = currentNflWeek >= 1 && currentNflWeek <= weeks.length ? currentNflWeek : 0;
     const existing = leagueWeeklyMatchups[leagueId];
     const fetchedAt = liveWeekMatchupsFetchedAt[leagueId];
     const liveWeekStale = liveWeek > 0 && (
       fetchedAt == null
       || Date.now() - fetchedAt > LIVE_WEEK_MATCHUPS_MAX_AGE_MS
     );
-    if (existing && !liveWeekStale) return;
+    const lastLive = lastLiveWeekRef.current[leagueId] ?? 0;
+    const refetch = existing
+      ? [...new Set([
+          ...weeks.filter((week) => !existing.some((w) => w.week === week)),
+          ...(lastLive > 0 && lastLive !== liveWeek ? [lastLive] : []),
+          ...(liveWeekStale ? [liveWeek] : []),
+        ])].filter((week) => week > 0)
+      : [];
+    if (existing && refetch.length === 0) return;
 
     const loadLeagueWeeklyHistory = async () => {
       inFlight.add(leagueId);
       setLoadingLeagueWeeklyMatchups(true);
       try {
         if (!existing) {
-          const weeks = Array.from({ length: regularSeasonWeeks }, (_, idx) => idx + 1);
           const results = await Promise.all(
             weeks.map(async (week) => {
               const data = await sleeperApi.getLeagueMatchups(leagueId, week)
@@ -114,15 +126,23 @@ export function useSimDataLoads({
             [leagueId]: results,
           }));
         } else {
-          const data = await sleeperApi.getLeagueMatchups(leagueId, liveWeek).catch(() => null);
+          const loaded = await Promise.all(refetch.map(async (week) => ({
+            week,
+            data: await sleeperApi.getLeagueMatchups(leagueId, week).catch(() => null),
+          })));
           // A failed refresh keeps the scores already in hand rather than holding a run up.
-          if (Array.isArray(data)) {
+          const fresh = loaded.filter((entry): entry is { week: number; data: SleeperMatchup[] } => Array.isArray(entry.data));
+          if (fresh.length > 0) {
             setLeagueWeeklyMatchups((prev) => ({
               ...prev,
-              [leagueId]: (prev[leagueId] ?? existing).map((w) => (w.week === liveWeek ? { week: liveWeek, matchups: data } : w)),
+              [leagueId]: [
+                ...(prev[leagueId] ?? existing).filter((w) => !fresh.some((entry) => entry.week === w.week)),
+                ...fresh.map((entry) => ({ week: entry.week, matchups: entry.data })),
+              ].sort((x, y) => x.week - y.week),
             }));
           }
         }
+        lastLiveWeekRef.current[leagueId] = liveWeek;
         if (liveWeek > 0) setLiveWeekMatchupsFetchedAt((prev) => ({ ...prev, [leagueId]: Date.now() }));
       } finally {
         inFlight.delete(leagueId);
@@ -132,4 +152,23 @@ export function useSimDataLoads({
 
     loadLeagueWeeklyHistory();
   }, [mainTab, leagueHubTab, showsSim, tradeHubSection, selectedLeague, currentNflWeek, leagueWeeklyMatchups, liveWeekMatchupsFetchedAt, setLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups]);
+
+  // The selected league's playoff bracket, once the league is in its playoffs (2026-12-09). The Season Simulator
+  // plays it from where it really stands: decided games kept, teams knocked out left out (simulateLeague's
+  // winnersBracket). Loaded on every screen, not only the Simulator: its odds feed Direction and the trade previews
+  // everywhere, and without the bracket a team that is out would still read title odds. One small read a league,
+  // asked again when older than WINNERS_BRACKET_MAX_AGE_MS (it changes only as a round is settled).
+  const bracketFetchedAtRef = useRef<Record<string, number>>({});
+  useEffect(() => {
+    const leagueId = selectedLeague?.league_id;
+    if (!leagueId || !(currentNflWeek > getRegularSeasonWeeks(selectedLeague))) return;
+    const fetchedAt = bracketFetchedAtRef.current[leagueId];
+    if (fetchedAt != null && Date.now() - fetchedAt < WINNERS_BRACKET_MAX_AGE_MS) return;
+    bracketFetchedAtRef.current[leagueId] = Date.now();
+    void sleeperApi.getLeagueWinnersBracket(leagueId).then((bracket) => {
+      // A failed read is asked again on the next visit; the bracket in hand (if any) stays.
+      if (!Array.isArray(bracket)) { delete bracketFetchedAtRef.current[leagueId]; return; }
+      setLeagueWinnersBrackets((prev) => ({ ...prev, [leagueId]: bracket }));
+    });
+  }, [mainTab, leagueHubTab, selectedLeague, currentNflWeek, setLeagueWinnersBrackets]);
 }

@@ -49,6 +49,8 @@ export interface SleeperLeagueSettings {
   playoff_teams: number;
   /** 0 = fixed bracket (the 1 seed gets the 4/5 winner), 1 = re-seeded after every round. */
   playoff_seed_type?: number;
+  /** 0 = one week a round; 1 = a two-week championship; 2 = two weeks every round. */
+  playoff_round_type?: number;
   num_teams: number;
   league_average_match?: number; // 1 = teams also play against the weekly league-median score
 
@@ -885,6 +887,11 @@ export interface SimulationTeamRow {
   upcomingSchedule: SimulationUpcomingGame[];
   currentOpponent?: string;
   currentWeekWinProb?: number;
+  /** In the league's playoffs, for a playoff team, off Sleeper's bracket (simulation.ts, 2026-12-09): still able to
+   *  win the title, knocked out of it, or the champion. Absent before the playoffs and for teams that missed them. */
+  playoffStatus?: "alive" | "out" | "champion";
+  /** The bracket round (1 = the first) the team was knocked out of the title in. */
+  playoffOutRound?: number;
 }
 
 export interface SimulationWeekMatchup {
@@ -921,6 +928,10 @@ export interface LeagueSimulation {
   projectionSource?: "consensus" | "model";
   /** Model mode: starters (each team's best lineup) the model has no line for, read from the consensus instead. */
   modelFallbackStarters?: number;
+  /** Set once the league is in its playoffs and Sleeper's bracket was read: the run is the bracket from where it
+   *  stands (decided games kept, only the games left played). `round`: the round being played, null once the
+   *  final is decided; `champion`: the title winner's roster id once it is. */
+  playoffs?: { rounds: number; round: number | null; champion: number | null };
 }
 
 export interface PlayerValueSnapshotEntry {
