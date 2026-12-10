@@ -32,6 +32,7 @@
 import { cachedFetch, fetchJson } from "./clientFetch";
 import { createRequestQueue } from "./requestQueue";
 import {
+  SLEEPER_BASE_URL,
   SLEEPER_PROJECTIONS_BASE,
   SLEEPER_BROWSER_MAX_IN_FLIGHT,
   SLEEPER_BROWSER_BURST,
@@ -368,6 +369,17 @@ async function getRookieBoardADP(year: string): Promise<Record<string, unknown>[
   return result ?? [];
 }
 
+/**
+ * Sleeper's season totals for every player (`/stats/nfl/regular/{season}`: about 1.2 MB, Sleeper's own stat keys and
+ * `gp`), straight from Sleeper like the ADP list above: read once for a saved startup's grade a season on
+ * (startup draft plan S8). Empty when it can't be read.
+ */
+async function getSeasonStats(season: string): Promise<Record<string, Record<string, number | null> | null>> {
+  const url = `${SLEEPER_BASE_URL}/stats/nfl/regular/${encodeURIComponent(season)}`;
+  const result = await getOrNull<Record<string, Record<string, number | null> | null>>(url);
+  return result && typeof result === "object" && !Array.isArray(result) ? result : {};
+}
+
 // ===========================================================================
 // Exported API object
 // ===========================================================================
@@ -391,4 +403,5 @@ export const sleeperApi = {
   getDraftPicksFresh,
   getDraftTradedPicks,
   getRookieBoardADP,
+  getSeasonStats,
 } as const;

@@ -199,7 +199,7 @@ function DraftHub({
           HISTORY (past drafts, Pick Slot Grades, saved boards and drafts: site revamp R14a)
          ══════════════════════════════════════════════════════ */}
       {draftHubSection === "HISTORY" && (
-        <HistoryTab leagues={leagues} user={user} />
+        <HistoryTab leagues={leagues} user={user} nflState={nflState} />
       )}
 
       {/* ══════════════════════════════════════════════════════

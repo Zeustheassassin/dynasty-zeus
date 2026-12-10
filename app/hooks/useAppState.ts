@@ -1084,6 +1084,8 @@ const leagueUpdating = updatingLeagueRosters
 
   // ── Grouped props for render components ──────────────────────────────────
   const draftBannerProps = { onOpenDraft: onOpenDraftBoard, onOpenStartup: onOpenStartupBoard, onOpenTrades: onOpenDraftTrades, onOpenAllDrafts };
+  // Startup draft plan S8: every startup saved on its own (components/StartupAutoSave.tsx).
+  const startupSaveProps = { user, leagues, leagueOverviewData, nflState };
   const providerProps = {
     appSettings,
     draftNight,
@@ -1329,5 +1331,5 @@ const leagueUpdating = updatingLeagueRosters
     finderOwnerRequest,
     openFinderForOwner,
   };
-  return { providerProps, authSectionProps, mainLayoutProps, hubRouterProps, draftBannerProps };
+  return { providerProps, authSectionProps, mainLayoutProps, hubRouterProps, draftBannerProps, startupSaveProps };
 }

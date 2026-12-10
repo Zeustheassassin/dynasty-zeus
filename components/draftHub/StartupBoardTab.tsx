@@ -28,6 +28,14 @@
 // the rookie picks his kickers hold (lib/helpers/startupLive.ts). A kicker
 // pick's row says where the user's own past kicker startups took that kicker
 // (hooks/useKickerStartupHistory.ts).
+//
+// After the draft (S8, 2026-12-10): the Report view reads the startup's picks
+// against this board (lib/helpers/startupReport.ts, drawn by StartupReport.tsx):
+// the user's draft next to every other team's, each pick against what the
+// board had left, and which order the room followed. "Report so far" while the
+// startup is under way; a finished startup opens on it. These are today's
+// values; the copy saved on its own (hooks/useAutoStartupSnapshots.ts →
+// Draft → History → Saved startups) keeps the board as it stood.
 // ============================================================
 import { useCallback, useMemo, useState } from "react";
 import { useAppSettingsContext } from "../../lib/AppSettingsContext";
@@ -42,6 +50,7 @@ import { TIER_STEP, type StartupBoardBest, type StartupBoardRow } from "../../li
 import { myKickerPicks, STARTUP_CLASSES, type StartupClass, type StartupRead } from "../../lib/helpers/startupClass";
 import { startupGrid, startupLineup, type LineupPlayer, type StartupGridCell, type StartupLineup } from "../../lib/helpers/startupLive";
 import { ROOM_SPREAD, STARTUP_DEPTH, type StartupChartPick, type StartupPickModel } from "../../lib/helpers/startupPicks";
+import { reportPicksFromDraft, startupReport } from "../../lib/helpers/startupReport";
 import { PEER_NEIGHBORS, type SleeperAdpKey } from "../../lib/helpers/startupPool";
 import { withStartupCall } from "../../lib/settings/appSettings";
 import type { SleeperLeague, SleeperNFLState, SleeperUser } from "../../lib/types";
@@ -54,6 +63,7 @@ import DataTable, { type Column } from "../ui/DataTable";
 import EmptyState from "../ui/EmptyState";
 import { PlayerPhoto } from "../ui/Media";
 import Segmented, { SEARCH_CLASS } from "../ui/Segmented";
+import StartupReport from "./StartupReport";
 
 interface Props {
   /** The Sleeper user: his rosters in the startup, and his past startups (where rooms take each kicker). */
@@ -70,7 +80,7 @@ interface Props {
 
 type PosFilter = "ALL" | "QB" | "RB" | "WR" | "TE" | "PICK";
 type Show = "left" | "all";
-type View = "board" | "grid" | "team" | "picks";
+type View = "board" | "grid" | "team" | "picks" | "report";
 
 const PAGE = 150;
 /** Tiers listed in the "left by tier" line. */
@@ -402,8 +412,23 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
         : [],
     };
   }, [draft, board, read, myRosterIds, picks, players, selectedLeague]);
-  const [viewPick, setView] = useState<View>("board");
-  const view: View = (viewPick === "grid" && !grid) || (viewPick === "team" && !team) || (viewPick === "picks" && !pickModel) ? "board" : viewPick;
+  // S8: the startup's picks read against this board.
+  const report = useMemo(() => {
+    if (!draft || !board || !pool || !read || rosters.length === 0) return null;
+    const made = reportPicksFromDraft({
+      picks, order, kickers: read.kind === "kickers" ? read.kickers : [], teams: read.teams || teams,
+      nameOf: (id) => players[id]?.full_name ?? undefined, posOf: (id) => players[id]?.position ?? undefined,
+    });
+    if (made.length === 0) return null;
+    return startupReport({
+      rows: board.rows, picks: made, myRosterIds, rosterPositions: selectedLeague?.roster_positions, modelShare: pool.modelShare,
+      teams: rosters.map((r) => ({ rosterId: r.roster_id, name: users[String(r.owner_id ?? "")] || `Team ${r.roster_id}` })),
+    });
+  }, [draft, board, pool, read, rosters, users, picks, order, teams, players, myRosterIds, selectedLeague]);
+  // A finished startup opens on its report; one under way on the board.
+  const [viewPick, setView] = useState<View | null>(null);
+  const wanted: View = viewPick ?? (stage === "done" && report ? "report" : "board");
+  const view: View = (wanted === "grid" && !grid) || (wanted === "team" && !team) || (wanted === "picks" && !pickModel) || (wanted === "report" && !report) ? "board" : wanted;
   const teamName = useCallback(
     (rid: number | null) => (rid == null ? "?" : myRosterIds.has(rid) ? "You" : users[String(rosters.find((r) => r.roster_id === rid)?.owner_id ?? "")] || `Team ${rid}`),
     [myRosterIds, users, rosters],
@@ -622,13 +647,15 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
             </section>
           )}
 
-          {(grid || team || pickModel) && (
+          {(grid || team || pickModel || report) && (
             <Segmented label="View" value={view} onChange={setView}
               options={[
+                ...(report && stage === "done" ? [{ id: "report" as const, label: "Report" }] : []),
                 { id: "board" as const, label: anyTaken ? "Best available" : "The board" },
                 ...(grid ? [{ id: "grid" as const, label: "Draft grid" }] : []),
                 ...(team ? [{ id: "team" as const, label: "Your team" }] : []),
                 ...(pickModel ? [{ id: "picks" as const, label: "Pick values" }] : []),
+                ...(report && stage !== "done" ? [{ id: "report" as const, label: "Report so far" }] : []),
               ]} />
           )}
 
@@ -637,6 +664,15 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
             <PickValues model={pickModel} ordered={!!order} teams={read.teams || teams} teamName={teamName} under={stage === "live"} />
           )}
           {view === "team" && team && <YourTeam lineup={team.lineup} rookiePicks={team.rookiePicks} openPlayer={openPlayer} />}
+          {view === "report" && report && (
+            <section aria-label="Startup report" className="space-y-2">
+              <StartupReport report={report} kickers={kickers} done={stage === "done"} openPlayer={openPlayer} tableId="live" />
+              <p className="text-[12px] text-ink-3">
+                Read on today&apos;s board. This startup is also saved on its own, with the board as it stood the first time the app saw it
+                under way: Draft → History → Saved startups, where the blend is graded against your model and FantasyCalc a season on.
+              </p>
+            </section>
+          )}
 
           {view === "board" && <DataTable
             id="startup-board"

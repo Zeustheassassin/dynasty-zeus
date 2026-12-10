@@ -324,6 +324,8 @@ describe("Startup Board: the league's startup under way", () => {
     render(<Harness night={nightOf([done], PICKS, [row({ status: "complete", group: "done", current: null })])} spies={spies()} />);
     expect(screen.getByText(/The startup is done: 2 picks\./)).toBeTruthy();
     expect(screen.queryByRole("region", { name: "The best three left" })).toBeNull();
+    // S8: a finished startup opens on its report; the board is one tap away.
+    fireEvent.click(within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: "Best available" }));
     expect(within(screen.getByRole("group", { name: "Show" })).getByRole("button", { name: "Everyone" }).getAttribute("aria-pressed")).toBe("true");
     expect(rowOf("Alpha Back").textContent).toContain("Taken");
   });
@@ -470,5 +472,62 @@ describe("Startup Board: pick values (S7)", () => {
   it("a finished startup has no pick left to value", () => {
     render(<Harness night={nightOf([draft({ status: "complete", slot_to_roster_id: { 1: 2, 2: 1 } })], PICKS, [row({ status: "complete", group: "done" })])} user={ME} spies={spies()} />);
     expect(within(screen.getByRole("group", { name: "View" })).queryByRole("button", { name: "Pick values" })).toBeNull();
+  });
+});
+
+describe("Startup Board: the report (S8)", () => {
+  const LIVE = draft({ slot_to_roster_id: { 1: 2, 2: 1 } });
+  const DONE = draft({ status: "complete", slot_to_roster_id: { 1: 2, 2: 1 } });
+  // Bob takes the board's best; the user takes the first kicker (rookie pick 1.01, 8,000 on his Pick Values), then
+  // Bob passes over Bravo Wide (7,000) for Charlie Pass (5,000).
+  const PICKS = { S1: [pick(1, 2, "a", "RB", "Alpha", "Back"), pick(2, 1, "k1", "K", "Kick", "One"), pick(3, 1, "b", "WR", "Bravo", "Wide"), pick(4, 2, "c", "QB", "Charlie", "Pass")] };
+  const ME = { user_id: "me" };
+  const view = () => within(screen.getByRole("group", { name: "View" }));
+  const report = () => within(screen.getByRole("region", { name: "Startup report" }));
+
+  it("a finished startup opens on its report: the user's draft among the teams, his picks against the board", () => {
+    render(<Harness night={nightOf([DONE], PICKS, [row({ status: "complete", group: "done", current: null, myRosterIds: [1] } as never)])} user={ME} spies={spies()} />);
+    expect(view().getByRole("button", { name: "Report" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("table", { name: "Startup board" })).toBeNull();
+    // The user: the 1.01 (8,000) and Bravo Wide (7,000) = 15,000; Bob: Alpha Back (9,000) and Charlie Pass (5,000) = 14,000.
+    expect(report().getByText("Your draft")).toBeTruthy();
+    expect(report().getByText(/of 2 by the blend · 15,000/)).toBeTruthy();
+    expect(report().getByText("2 of 2")).toBeTruthy();
+    const teams = within(report().getByRole("table", { name: "Every team's draft" })).getAllByRole("row").slice(1);
+    expect(teams[0].textContent).toContain("You");
+    expect(teams[0].textContent).toContain("15,000");
+    expect(teams[1].textContent).toContain("14,000");
+    // His picks: the kicker reads as the rookie pick it stands for.
+    const picks = within(report().getByRole("table", { name: "The picks against the board" })).getAllByRole("row").slice(1);
+    expect(picks).toHaveLength(2);
+    expect(picks[0].textContent).toContain("Kick One");
+    expect(picks[0].textContent).toContain("rookie 1.01");
+    expect(picks[0].textContent).toContain("8,000");
+    expect(picks[0].textContent).toContain("Best left");
+    expect(report().getByText(/saved on its own/)).toBeTruthy();
+  });
+
+  it("every pick on request: a pick that passed over the board's best left says who and by how much", () => {
+    render(<Harness night={nightOf([DONE], PICKS, [row({ status: "complete", group: "done", current: null, myRosterIds: [1] } as never)])} user={ME} spies={spies()} />);
+    fireEvent.click(within(report().getByRole("group", { name: "Whose picks" })).getByRole("button", { name: "Every pick (4)" }));
+    const rows = within(report().getByRole("table", { name: "The picks against the board" })).getAllByRole("row").slice(1).filter((tr) => !/^Round \d+$/.test(tr.textContent ?? ""));
+    expect(rows).toHaveLength(4);
+    // Pick 4: Charlie Pass at 5,000 with the 1.02 (6,000) the board's best left.
+    expect(rows[3].textContent).toContain("Charlie Pass");
+    expect(rows[3].textContent).toContain("2nd");
+    expect(rows[3].textContent).toContain("Rookie pick 1.02 · 6,000");
+    expect(rows[3].textContent).toContain("−1,000");
+  });
+
+  it("under way it is the report so far, and the board stays the first view", () => {
+    render(<Harness night={nightOf([LIVE], PICKS, [row({ made: 4, myRosterIds: [1] } as never)])} user={ME} spies={spies()} />);
+    expect(screen.getByRole("table", { name: "Startup board" })).toBeTruthy();
+    fireEvent.click(view().getByRole("button", { name: "Report so far" }));
+    expect(report().getByText("Your draft so far")).toBeTruthy();
+  });
+
+  it("no report before a pick is made, or for a league with no startup", () => {
+    render(<Harness night={nightOf([], {}, [])} user={ME} spies={spies()} />);
+    expect(view().queryByRole("button", { name: /Report/ })).toBeNull();
   });
 });
