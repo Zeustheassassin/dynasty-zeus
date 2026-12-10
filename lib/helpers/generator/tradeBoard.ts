@@ -429,10 +429,10 @@ export function duesSeasons(pickSeasons: readonly number[], first: number, trade
  * `rounds` (LeagueDues.rounds), the same rule the Management screen reads who owes by (lib/helpers/money/dues.ts). In
  * a league the user runs that is a 1st or 2nd (the user, 2026-12-03: "make it when they traded a 1st and 2nd for
  * both") and a later round costs nothing; in one they don't, any round (the user, 2026-12-04). A pick acquired from
- * another team and traded on costs no dues in either.
+ * another team and traded on costs no dues in either. A kicker pick is nobody's own (startup draft plan S3).
  */
 export function duesPickSeasons(assets: readonly EngineAsset[], rosterId: number, rounds: number = PICK_DUES_ROUNDS): number[] {
-  return assets.flatMap((a) => (a.kind === "pick" && a.round >= 1 && a.round <= rounds && Number(a.rosterId) === rosterId ? [a.season] : []));
+  return assets.flatMap((a) => (a.kind === "pick" && !a.kicker && a.round >= 1 && a.round <= rounds && Number(a.rosterId) === rosterId ? [a.season] : []));
 }
 
 /** The latest season one of this roster's own picks in rounds 1 to `rounds` sits on another roster (0: none). */
@@ -440,7 +440,7 @@ export function ownPicksTradedThrough(picks: readonly DirectionPick[], rosterId:
   let out = 0;
   for (const p of picks) {
     const round = Number(p.round);
-    if (Number(p.roster_id) === rosterId && Number(p.owner_id) !== rosterId && round >= 1 && round <= rounds) out = Math.max(out, Number(p.season));
+    if (!p.kicker && Number(p.roster_id) === rosterId && Number(p.owner_id) !== rosterId && round >= 1 && round <= rounds) out = Math.max(out, Number(p.season));
   }
   return out;
 }

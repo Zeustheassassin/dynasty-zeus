@@ -114,8 +114,9 @@ function OppRostersTab({
           })
           .map((pick) => ({
             key: pickDispositionKey(pick),
-            label: (pick.season === CURRENT_YEAR && pick.slot) || `${pick.round}${["th", "st", "nd", "rd"][pick.round] || "th"}`,
+            label: ((pick.season === CURRENT_YEAR || pick.kicker) && pick.slot) || `${pick.round}${["th", "st", "nd", "rd"][pick.round] || "th"}`,
             from: pick.roster_id !== oppRoster.roster_id ? users[pick.roster_id] || null : null,
+            kicker: pick.kicker?.name ?? null,
           })),
       }))
       .filter((g) => g.picks.length > 0);

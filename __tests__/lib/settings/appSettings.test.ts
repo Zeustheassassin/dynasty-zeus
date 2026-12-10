@@ -71,7 +71,8 @@ describe("normalizeSettings", () => {
 describe("startup calls", () => {
   it("keeps a known call for a draft id and drops the rest", () => {
     const s = normalizeSettings({ startupCalls: { "1332557012793315328": "kickers", "42": "rookies", "7": "ownPicks", "8": "auction", "x9": "kickers" } });
-    expect(s.startupCalls).toEqual({ "1332557012793315328": "kickers", "42": "rookies", "7": "ownPicks" });
+    // "ownPicks" was a third kind for a day (S2, 12/10) until the user: "It will be one of the 2".
+    expect(s.startupCalls).toEqual({ "1332557012793315328": "kickers", "42": "rookies" });
     expect(isDefaultSettings(s)).toBe(false);
     expect(normalizeSettings({ startupCalls: ["kickers"] }).startupCalls).toEqual({});
     // A row saved before S2 has no key.
@@ -84,10 +85,10 @@ describe("startup calls", () => {
   });
 
   it("sets and clears one call, and hands the same settings back when nothing changes", () => {
-    const set = withStartupCall(DEFAULT_SETTINGS, "55", "ownPicks");
-    expect(set.startupCalls).toEqual({ "55": "ownPicks" });
+    const set = withStartupCall(DEFAULT_SETTINGS, "55", "rookies");
+    expect(set.startupCalls).toEqual({ "55": "rookies" });
     expect(DEFAULT_SETTINGS.startupCalls).toEqual({});
-    expect(withStartupCall(set, "55", "ownPicks")).toBe(set);
+    expect(withStartupCall(set, "55", "rookies")).toBe(set);
     expect(withStartupCall(DEFAULT_SETTINGS, "55", null)).toBe(DEFAULT_SETTINGS);
     const cleared = withStartupCall(set, "55", null);
     expect(cleared.startupCalls).toEqual({});

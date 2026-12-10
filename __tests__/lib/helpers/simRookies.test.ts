@@ -170,6 +170,24 @@ describe("projectRookiesByRoster with own pick lists", () => {
     expect([ids(m, 1), ids(m, 2), ids(m, 3)]).toEqual([["a", "f"], ["b", "e"], ["c", "d"]]);
   });
 
+  it("kicker picks run 1..N every round whatever the draft's type, with or without a rookie draft (startup plan S3)", () => {
+    // Team 1 holds 1.01 and 2.01 (the kickers it has), team 2 the 1.02 and 2.03, team 3 the 1.03 and 2.02.
+    const kickerPicks: AugmentedPick[] = [
+      ["1.01", 1], ["1.02", 2], ["1.03", 3], ["2.01", 1], ["2.02", 3], ["2.03", 2],
+    ].map(([slot, owner], i) => ({
+      season: "2027", round: Number(String(slot)[0]), roster_id: (i % 3) + 1, owner_id: owner as number, previous_owner_id: owner as number,
+      slot: String(slot), kicker: { n: i + 1, playerId: `k${i + 1}`, name: `Kicker ${i + 1}` },
+    }) as AugmentedPick);
+    for (const draftSettings of [null, draft]) {
+      const m = projectRookiesByRoster({
+        selectedLeague: LEAGUES[0], nflState: offseason, draftSettings, rosters,
+        rookies: pool, allPicks: kickerPicks, leagueAdjustedFcValues: {},
+      });
+      // 2.01 D to team 1, 2.02 E to team 3, 2.03 F to team 2: not the snake's 2.03 first.
+      expect([ids(m, 1), ids(m, 2), ids(m, 3)]).toEqual([["a", "d"], ["b", "f"], ["c", "e"]]);
+    }
+  });
+
   it("a rookie with no Sleeper id keeps his own FC value", () => {
     const m = run(new Map([[1, [rookie("No Id", 2125)]]]));
     expect(m.get(1)![0]).toMatchObject({ id: "rookie_noid", score: 5 });

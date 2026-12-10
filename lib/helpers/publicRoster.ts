@@ -17,6 +17,7 @@ import type {
 import type { NextSeasonRow } from "../projections/outlook";
 import { leagueValues, type LeagueValues } from "./scoringValue";
 import { buildLeaguePickPool, sortOwnerPicks } from "./picks";
+import type { LeagueStartupPicks } from "./kickerPicks";
 import { getLeaguePositionalBaseline, getRosterPositionalStrength } from "./direction/baseline";
 import { getLineupSettings } from "./lineup";
 import { ordinal } from "./math";
@@ -48,6 +49,8 @@ export interface PublicRosterPick {
   label: string;
   /** Display name of the team the pick originally belonged to; null for the team's own pick. */
   fromName: string | null;
+  /** A kicker pick (startup draft plan S3): the kicker who stands for it; null otherwise. */
+  kicker: string | null;
 }
 
 export interface PublicRosterView {
@@ -100,6 +103,7 @@ function roleFor(roster: SleeperRoster, id: string): PublicRosterRole {
  *  roster-id slot for a current-season pick before the draft order is set, which a friend reading
  *  this page would take as the actual slot. Everything else reads "1st"/"2nd"/… */
 function pickLabel(pick: AugmentedPick, hasRealSlot: boolean): string {
+  if (pick.kicker && pick.slot) return pick.slot;
   if (String(pick.season) === CURRENT_YEAR && hasRealSlot && pick.slot) return pick.slot;
   return ordinal(Number(pick.round));
 }
@@ -117,6 +121,8 @@ export interface BuildPublicRosterInput {
    *  the flat stand-in, as in the app before its lines load. */
   next: readonly NextSeasonRow[] | null;
   rosterId: number;
+  /** What the league's startups say about its rookie picks (lib/helpers/kickerPicks.ts); absent: none read. */
+  startup?: LeagueStartupPicks | null;
 }
 
 /** Null when the league has no roster with this id. */
@@ -167,7 +173,7 @@ export function buildPublicRoster(input: BuildPublicRosterInput): PublicRosterVi
     };
   });
 
-  const ownedPicks = sortOwnerPicks(buildLeaguePickPool(rosters, tradedPicks, drafts, "perLeague", league.season, league.settings?.draft_rounds), rosterId);
+  const ownedPicks = sortOwnerPicks(buildLeaguePickPool(rosters, tradedPicks, drafts, "perLeague", league.season, league.settings?.draft_rounds, input.startup), rosterId);
   // Rosters whose current-season slot comes from the real draft order (keyed by owner user id).
   const draftOrder = drafts.find((d) => String(d.season) === CURRENT_YEAR)?.draft_order ?? {};
   const rostersWithRealSlot = new Set(
@@ -185,7 +191,8 @@ export function buildPublicRoster(input: BuildPublicRosterInput): PublicRosterVi
     group.picks.push({
       key: `${year}-${pick.round}-${original}`,
       label: pickLabel(pick, rostersWithRealSlot.has(original)),
-      fromName: original === rosterId ? null : ownerNameByRosterId.get(original) ?? `Team ${original}`,
+      fromName: pick.kicker || original === rosterId ? null : ownerNameByRosterId.get(original) ?? `Team ${original}`,
+      kicker: pick.kicker?.name ?? null,
     });
   }
 

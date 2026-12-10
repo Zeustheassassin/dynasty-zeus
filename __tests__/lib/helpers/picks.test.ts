@@ -15,7 +15,12 @@ import {
   pickBandForSlot,
   slotValueFrom,
   userSlotCurveRounds,
+  pickSeasonWindow,
+  pickViaLabel,
+  sortOwnerPicks,
 } from "@/lib/helpers/picks";
+import type { LeagueStartupPicks } from "@/lib/helpers/kickerPicks";
+import type { SleeperDraft, SleeperRoster, SleeperTradedPick } from "@/lib/types";
 import { CURRENT_YEAR } from "@/lib/helpers/season";
 
 // Fixtures use the same NFL-season-year source the code compares against, so
@@ -38,8 +43,12 @@ describe("getPickValueKey", () => {
     expect(getPickValueKey({ season: CY, round: 1, slot: "7" })).toBe(`${CY}-1`);
   });
 
-  it("returns round-format key for a future-year pick even when slot is set", () => {
-    expect(getPickValueKey({ season: NY, round: 1, slot: "1.03" })).toBe(`${NY}-1`);
+  // Until 2026-12-10 a slot counted only in the current season (no pick outside it carried one). A kicker pick does:
+  // a January startup's picks are next season's by the app's calendar, each at an exact place (startup plan S3).
+  it("returns slot-format key for a pick of any season whose slot is set", () => {
+    expect(getPickValueKey({ season: NY, round: 1, slot: "1.03" })).toBe(`${NY}-1.03`);
+    expect(getPickValueKey({ season: NY, round: 1, slot: "1" })).toBe(`${NY}-1`);
+    expect(getPickValueKey({ season: NY, round: 1 })).toBe(`${NY}-1`);
   });
 
   it("handles numeric season values", () => {
@@ -370,5 +379,91 @@ describe("leaguePickRounds", () => {
     const pool = buildLeaguePickPool(rosters, [], [], "overview", null, 5);
     expect(Math.max(...pool.map((p) => p.round))).toBe(5);
     expect(Math.max(...buildLeaguePickPool(rosters, [], [], "overview").map((p) => p.round))).toBe(4);
+  });
+});
+
+// ── Startups and kicker picks (startup draft plan S3, 2026-12-10) ────
+
+describe("the pick pool in a league with a startup", () => {
+  const Y = (n: number) => String(Number(CY) + n);
+  const rosters = [1, 2, 3, 4].map((id) => ({ roster_id: id, owner_id: `u${id}`, players: [], settings: {} })) as unknown as SleeperRoster[];
+  const startupDraft = (status: string, season = CY) => ({ draft_id: "s", season, status, settings: { rounds: 25, teams: 4 }, draft_order: { u1: 4, u2: 3, u3: 2, u4: 1 } }) as unknown as SleeperDraft;
+  const kicker = (n: number, holder: number, takenBy = holder) => {
+    const round = Math.ceil(n / 4), inRound = n - (round - 1) * 4;
+    return { n, round, inRound, slot: `${round}.0${inRound}`, playerId: `k${n}`, name: `Kicker ${n}`, startupPickNo: 20 + n, startupSlot: "", takenBy, holder, held: "taken" as const };
+  };
+  const live = (season: string, picks: ReturnType<typeof kicker>[]): LeagueStartupPicks =>
+    ({ spent: [], kickerSeasons: [season], live: { season, draftId: "s", teams: 4, rounds: 4, picks }, wantsTrades: false });
+
+  it("a startup that took the rookies retires the season before it is finished; without a read only once it is", () => {
+    const spent: LeagueStartupPicks = { spent: [CY], kickerSeasons: [], live: null, wantsTrades: false };
+    expect(pickSeasonWindow([startupDraft("drafting")], CY)).toEqual([Y(0), Y(1), Y(2)]);
+    expect(pickSeasonWindow([startupDraft("drafting")], CY, spent)).toEqual([Y(1), Y(2), Y(3)]);
+    expect(pickSeasonWindow([startupDraft("pre_draft")], CY, spent)).toEqual([Y(1), Y(2), Y(3)]);
+    expect(pickSeasonWindow([startupDraft("complete")], CY)).toEqual([Y(1), Y(2), Y(3)]);
+  });
+
+  it("a finished kicker startup does not retire the season: the kickers are the rookie draft's picks", () => {
+    const kickers: LeagueStartupPicks = { spent: [], kickerSeasons: [CY], live: null, wantsTrades: false };
+    expect(pickSeasonWindow([startupDraft("complete")], CY, kickers)).toEqual([Y(0), Y(1), Y(2)]);
+    // Once the rookie draft that followed is finished the season is spent, as ever.
+    const rookieDone = { draft_id: "r", season: CY, status: "complete", settings: { rounds: 4 } } as unknown as SleeperDraft;
+    expect(pickSeasonWindow([rookieDone, startupDraft("complete")], CY, kickers)).toEqual([Y(1), Y(2), Y(3)]);
+  });
+
+  it("a season of kicker picks is one pick a kicker taken, at its place, held by who holds the kicker", () => {
+    const startup = live(CY, [kicker(1, 3), kicker(2, 3), kicker(3, 1), kicker(4, 2, 4), kicker(5, 4)]);
+    // Sleeper's own traded picks for that season are of picks it doesn't carry yet: left out. A later season's count.
+    const traded = [
+      { season: CY, round: 1, roster_id: 1, owner_id: 2, previous_owner_id: 1 },
+      { season: Y(1), round: 1, roster_id: 1, owner_id: 2, previous_owner_id: 1 },
+    ] as SleeperTradedPick[];
+    for (const mode of ["perLeague", "overview"] as const) {
+      const pool = buildLeaguePickPool(rosters, traded, [startupDraft("drafting")], mode, CY, 4, startup);
+      const season = pool.filter((p) => p.season === CY);
+      expect(season.map((p) => `${p.slot}:${p.owner_id}`)).toEqual(["1.01:3", "1.02:3", "1.03:1", "1.04:2", "2.01:4"]);
+      expect(season.every((p) => !!p.kicker)).toBe(true);
+      expect(season[3]).toMatchObject({ round: 1, kicker: { n: 4, playerId: "k4", name: "Kicker 4" }, previous_owner_id: 4 });
+      // season-round-roster_id stays one key a pick.
+      expect(new Set(pool.map((p) => `${p.season}-${p.round}-${p.roster_id}`)).size).toBe(pool.length);
+      // The seasons after it are every team's own picks, with Sleeper's trades.
+      expect(pool.filter((p) => p.season === Y(1))).toHaveLength(16);
+      expect(pool.find((p) => p.season === Y(1) && p.round === 1 && p.roster_id === 1)?.owner_id).toBe(2);
+      expect(pool.some((p) => p.season === Y(1) && p.kicker)).toBe(false);
+    }
+  });
+
+  it("before the first kicker the season has no pick, and the startup's order labels nothing", () => {
+    const pool = buildLeaguePickPool(rosters, [], [startupDraft("drafting")], "perLeague", CY, 4, live(CY, []));
+    expect(pool.filter((p) => p.season === CY)).toEqual([]);
+    expect(pool).toHaveLength(32);
+  });
+
+  it("a kicker pick of a season the app's calendar hasn't reached still reads its exact place", () => {
+    // A January startup: the league's season is next year's by CURRENT_YEAR.
+    const pool = buildLeaguePickPool(rosters, [], [startupDraft("drafting", NY)], "perLeague", NY, 4, live(NY, [kicker(2, 3), kicker(6, 1)]));
+    const mine = sortOwnerPicks(pool, 3);
+    expect(mine[0]).toMatchObject({ season: NY, slot: "1.02" });
+    const values = { [`${NY}-1.02`]: 8200, [`${NY}-1`]: 6000, [`${NY}-2.02`]: 2400, [`${NY}-2`]: 2000 };
+    expect(getStoredPickValue(values, mine[0])).toBe(8200);
+    expect(getStoredPickValue(values, pool.find((p) => p.kicker?.n === 6)!)).toBe(2400);
+    // A place nobody priced (a 14-team league's 1.13) falls back to the round.
+    expect(getStoredPickValue(values, { season: NY, round: 1, slot: "1.13" })).toBe(6000);
+  });
+
+  it("the rookie draft's order labels the picks, not the startup's, whichever Sleeper lists first", () => {
+    const rookie = { draft_id: "r", season: CY, status: "pre_draft", type: "linear", settings: { rounds: 4, teams: 4 }, draft_order: { u1: 1, u2: 2, u3: 3, u4: 4 } } as unknown as SleeperDraft;
+    for (const drafts of [[rookie, startupDraft("complete")], [startupDraft("complete"), rookie]]) {
+      const pool = buildLeaguePickPool(rosters, [], drafts, "perLeague", CY, 4, { spent: [], kickerSeasons: [CY], live: null, wantsTrades: false });
+      expect(pool.find((p) => p.season === CY && p.round === 1 && p.roster_id === 1)?.slot).toBe("1.01");
+      expect(pool.find((p) => p.season === CY && p.round === 1 && p.roster_id === 4)?.slot).toBe("1.04");
+    }
+  });
+
+  it("names the kicker in place of a team the pick came from", () => {
+    const name = (id: number) => `Team ${id}`;
+    expect(pickViaLabel({ roster_id: 2, owner_id: 3, kicker: { n: 2, playerId: "k2", name: "Harrison Butker" } }, name)).toBe(" (K Harrison Butker)");
+    expect(pickViaLabel({ roster_id: 2, owner_id: 3 }, name)).toBe(" (via Team 2)");
+    expect(pickViaLabel({ roster_id: 3, owner_id: 3 }, name)).toBe("");
   });
 });

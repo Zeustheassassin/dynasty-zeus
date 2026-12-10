@@ -22,10 +22,17 @@ import PushAlertsCard from "./PushAlertsCard";
 // Kicker picks (S2, 2026-12-10): a startup's last column says what it takes
 // (lib/helpers/startupClass.ts): kickers that stand for the rookie draft's
 // picks (the Nth kicker taken = pick N), rookies of the class (the season's
-// only draft), or neither (a rookie draft on each team's own picks). With
+// only draft); every startup the user is in is one of the two. With
 // kickers: how many are taken, the pick the next one stands for, the user's
 // and which kicker is which pick. A switch sets it by hand, saved to the
 // account (AppSettings.startupCalls).
+//
+// Who holds a kicker pick (S3, 2026-12-10; the user: "If a kicker is traded
+// during the startup assume that the pick follows him"): whoever holds the
+// kicker, as the league's pick pool reads it (lib/helpers/kickerPicks.ts), so
+// "Yours" here and the picks on the league's roster are the same ones. Once
+// the commissioner has put the kicker picks into the rookie draft the cell
+// says the picks are Sleeper's own.
 
 import { useMemo } from "react";
 import { usePlayers } from "../../lib/PlayersContext";
@@ -45,7 +52,8 @@ import { useLeagueDraftNight } from "../../lib/DraftNightContext";
 import { shareText } from "../../lib/helpers/draftNight/draftNight";
 import { useAppSettingsContext } from "../../lib/AppSettingsContext";
 import { withStartupCall } from "../../lib/settings/appSettings";
-import { myKickerPicks, readStartup, STARTUP_CLASSES, isStartupClass, type StartupClass, type StartupRead } from "../../lib/helpers/startupClass";
+import { readStartup, STARTUP_CLASSES, isStartupClass, type StartupClass, type StartupRead } from "../../lib/helpers/startupClass";
+import { kickerHolders } from "../../lib/helpers/kickerPicks";
 
 interface Props {
   user: SleeperUser | null;
@@ -94,34 +102,39 @@ function startupCountsText(counts: readonly number[]): { main: string; rest: str
 /** A startup's later picks listed before "+N more". */
 const STARTUP_PICKS_SHOWN = 4;
 
-const CLASS_LABEL: Record<StartupClass, string> = { kickers: "Kicker picks", rookies: "Rookies", ownPicks: "Own picks" };
+const CLASS_LABEL: Record<StartupClass, string> = { kickers: "Kicker picks", rookies: "Rookies" };
 
 /** The user's kicker picks listed before "+N more". */
 const KICKER_PICKS_SHOWN = 5;
 
+/** Who holds each kicker pick of a startup (kicker number → roster), and whether Sleeper's own picks have taken over. */
+interface StartupHold { holders: ReadonlyMap<number, number>; carried: boolean }
+
 /** What a startup takes, why the app reads it so, the user's kicker picks, and the switch. */
 function StartupCell({
-  read, done, myRosterIds, teamOf, onCall,
+  read, done, myRosterIds, teamOf, onCall, hold,
 }: {
   read: StartupRead;
   done: boolean;
   myRosterIds: readonly number[];
   teamOf: (rosterId: number) => string;
   onCall: (call: StartupClass | null) => void;
+  hold: StartupHold | null;
 }) {
   const slots = read.teams * read.rookieRounds;
   const lastSlot = slots ? `${read.rookieRounds}.${String(read.teams).padStart(2, "0")}` : null;
   const counted = read.kickers.filter((k) => k.slot);
-  const mine = myKickerPicks(read, new Set(myRosterIds));
+  const holderOf = (k: { n: number; takenBy: number }) => hold?.holders.get(k.n) ?? k.takenBy;
+  const myIds = new Set(myRosterIds);
+  const mine = counted.filter((k) => myIds.has(holderOf(k)));
   const shownMine = mine.slice(0, KICKER_PICKS_SHOWN);
   const why = read.call
     ? `Your call${read.call !== read.auto ? `; the picks read ${CLASS_LABEL[read.auto].toLowerCase()}` : ""}`
     : read.basis === "kickers" ? `In the order taken: kicker 1 is 1.01 of the rookie draft, kicker ${read.teams + 1} is 2.01`
       : read.basis === "rookies" ? `${read.rookiesTaken} rookie${read.rookiesTaken === 1 ? "" : "s"} of the class taken`
-        : read.basis === "neither" ? "No kicker and no rookie taken in the first rounds"
           : read.auto === "kickers" ? "Guess until a kicker or rookie goes: before the NFL draft, no K slot"
-            : read.auto === "rookies" ? "Guess until a kicker or rookie goes: after the NFL draft"
-              : "Guess until a rookie goes: before the NFL draft, and the lineup has a K slot";
+            : read.kSlot ? "Guess until a kicker or rookie goes: the lineup has a K slot"
+              : "Guess until a kicker or rookie goes: after the NFL draft";
   return (
     <div className="min-w-0 space-y-0.5">
       {read.kind === "kickers" ? (
@@ -130,7 +143,9 @@ function StartupCell({
             Kickers = rookie picks · {Math.min(counted.length, slots)} of {slots} taken
           </div>
           {!done && read.nextSlot && <div className="text-xs text-slate-300">Next kicker taken = {read.nextSlot}</div>}
-          {mine.length > 0 ? (
+          {hold?.carried ? (
+            <div className="text-xs text-slate-400">The rookie draft has them now: the league&apos;s picks are Sleeper&apos;s own</div>
+          ) : mine.length > 0 ? (
             <div className="text-xs text-emerald-300">
               Yours: {shownMine.map((k) => k.slot).join(", ")}{mine.length > shownMine.length ? ` +${mine.length - shownMine.length} more` : ""}
             </div>
@@ -143,10 +158,8 @@ function StartupCell({
             </div>
           )}
         </>
-      ) : read.kind === "rookies" ? (
-        <div className="text-sm text-slate-200">Rookies taken here: the season&apos;s only draft</div>
       ) : (
-        <div className="text-sm text-slate-200">A rookie draft follows on each team&apos;s own picks</div>
+        <div className="text-sm text-slate-200">Rookies taken here: the season&apos;s only draft</div>
       )}
       <div className="text-[12px] text-slate-500">{why}</div>
       <label className="flex items-center gap-1.5 text-[12px] text-slate-400">
@@ -170,7 +183,7 @@ function StartupCell({
                 <span className="w-9 shrink-0 tabular-nums text-slate-300">{k.slot ?? "none"}</span>
                 <span className="truncate text-slate-200">{k.name}</span>
                 <span className="shrink-0 text-slate-500">
-                  {k.startupSlot} · {teamOf(k.takenBy)}
+                  {k.startupSlot} · {teamOf(k.takenBy)}{k.slot && !hold?.carried && holderOf(k) !== k.takenBy ? ` → ${teamOf(holderOf(k))}` : ""}
                 </span>
               </li>
             ))}
@@ -238,7 +251,7 @@ function myPicksLine(r: MyDraftRow): { main: string; rest: string | null } {
 }
 
 function DraftRow({
-  row, now, best, bestInLeague, onOpen, startupRead, teamOf, onStartupCall,
+  row, now, best, bestInLeague, onOpen, startupRead, startupHold, teamOf, onStartupCall,
 }: {
   row: MyDraftRow;
   now: number;
@@ -247,6 +260,8 @@ function DraftRow({
   onOpen: () => void;
   /** A startup's read of what it takes (S2); null for a rookie draft. */
   startupRead: StartupRead | null;
+  /** Who holds its kicker picks (S3); null for a rookie draft. */
+  startupHold: StartupHold | null;
   teamOf: (rosterId: number) => string;
   onStartupCall: (call: StartupClass | null) => void;
 }) {
@@ -316,7 +331,7 @@ function DraftRow({
             {startup ? "What it takes" : `Best on your board here${bestInLeague ? "" : " (OVR)"}`}
           </div>
           {startup && startupRead ? (
-            <StartupCell read={startupRead} done={row.group === "done"} myRosterIds={row.myRosterIds} teamOf={teamOf} onCall={onStartupCall} />
+            <StartupCell read={startupRead} done={row.group === "done"} myRosterIds={row.myRosterIds} teamOf={teamOf} onCall={onStartupCall} hold={startupHold} />
           ) : !showBest ? (
             <div className="text-sm text-slate-600">—</div>
           ) : startup ? (
@@ -401,6 +416,27 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
     return out;
   }, [check, leagues, leagueOverviewData, startupCalls]);
 
+  // Who holds each kicker pick (S3): as the league's pick pool reads it when it has (it follows a kicker traded and
+  // then dropped); else whoever rosters the kicker, else who took him.
+  const startupHolds = useMemo(() => {
+    const out = new Map<string, StartupHold>();
+    if (!check) return out;
+    for (const d of check.drafts) {
+      const read = startupReads.get(d.draft_id);
+      if (!read || read.kind !== "kickers") continue;
+      const ov = leagueOverviewData[d.league_id];
+      const live = ov?.startup?.live?.draftId === d.draft_id ? ov.startup.live : null;
+      const held = live?.picks ?? kickerHolders(read.kickers, ov?.rosters ?? []);
+      out.set(d.draft_id, {
+        holders: new Map(held.map((k) => [k.n, k.holder])),
+        // Sleeper's own picks have taken over: the pool read it so, or the season's rookie draft is finished.
+        carried: (!!ov?.startup && !ov.startup.live && ov.startup.kickerSeasons.includes(String(d.season)))
+          || (ov?.drafts ?? []).some((x) => String(x.season) === String(d.season) && !isStartupDraft(x) && x.status === "complete"),
+      });
+    }
+    return out;
+  }, [check, startupReads, leagueOverviewData]);
+
   // Each league's order of the board, as Rookie Big Board → Order for shows it; OVR until it can be read.
   const classYear = prospects.length ? prospects[0].draft_class_year : null;
   const curve = useMemo(() => (classYear != null ? pickValueCurve(pickFcValues, classYear) : null), [pickFcValues, classYear]);
@@ -466,7 +502,7 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
             {anyStartup
               ? " A startup counts the picks traded during the draft and opens in Sleeper's draft room. Its last column says"
                 + " what it takes: kickers standing for the rookie draft's picks (the first kicker taken is 1.01), rookies"
-                + " (the season's only draft), or neither; set it by hand where the picks read it wrong."
+                + " (the season's only draft); set it by hand where the picks read it wrong."
               : ""}
           </p>
         </div>
@@ -507,6 +543,7 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
                   bestInLeague={!!board?.inLeague}
                   onOpen={() => onOpenLiveDraft(r.leagueId)}
                   startupRead={startupReads.get(r.draftId) ?? null}
+                  startupHold={startupHolds.get(r.draftId) ?? null}
                   teamOf={(rid) => teamOf(r, rid)}
                   onStartupCall={(call) => updateSettings((prev) => withStartupCall(prev, r.draftId, call))}
                 />

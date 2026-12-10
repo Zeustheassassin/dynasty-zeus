@@ -256,6 +256,8 @@ export function pickLabelOf(asset: Extract<EngineAsset, { kind: "pick" }>, holde
   const base = slot && slot.source === "set"
     ? `${asset.season} ${asset.round}.${String(Math.round(slot.slot)).padStart(2, "0")}`
     : `${asset.season} Rd ${asset.round}`;
+  // A kicker pick came from no team: it names the kicker to trade in Sleeper.
+  if (asset.kicker) return `${base} (K ${asset.kicker})`;
   return Number(asset.rosterId) !== Number(holderRosterId) ? `${base} (via ${ownerName(asset.rosterId)})` : base;
 }
 

@@ -157,6 +157,8 @@ export interface RosterPickLine {
   label: string;
   /** Whose pick it was first; null = the team's own. */
   from: string | null;
+  /** A kicker pick (startup draft plan S3): the kicker who stands for it, shown in place of whose it was. */
+  kicker?: string | null;
 }
 
 /** The team's picks, a band per season. */
@@ -182,7 +184,7 @@ export function PicksCard({ count, years, heading }: {
               {picks.map((pick) => (
                 <li key={pick.key} className="flex min-h-9 items-center justify-between gap-2 border-t border-line px-4 py-1">
                   <span className="whitespace-nowrap text-[13px] font-medium tabular-nums text-ink">{pick.label}</span>
-                  <span className="truncate text-[12px] text-ink-3">{pick.from ? `via ${pick.from}` : "Own"}</span>
+                  <span className="truncate text-[12px] text-ink-3">{pick.kicker ? `K ${pick.kicker}` : pick.from ? `via ${pick.from}` : "Own"}</span>
                 </li>
               ))}
             </ul>

@@ -17,6 +17,7 @@
 // ============================================================
 import React, { useCallback, useMemo, useState } from "react";
 import { getStoredPickValue } from "../../lib/helpers";
+import { pickViaLabel } from "../../lib/helpers/picks";
 import type {
   TradeAttempt, TradeAttemptAsset, TradeAttemptPick, SleeperPlayer, AugmentedPick, SleeperUser, FcTrendEntry, LeagueExpiringBlocks,
   LeagueMgmtRow, LeagueSimulation, SleeperLeague,
@@ -249,9 +250,9 @@ function TradeCalculator({
     return pickInsight(pick)?.expectedValue ?? getStoredPickValue(pickFcValues, pick);
   };
   const nameOfRoster = (rosterId: number) => users[rosterToUser[rosterId]] || `Team ${rosterId}`;
-  /** A pick in full: "2027 1.09", "2028 Rd 1 · Predicted Slot 4 (via Sam)". */
+  /** A pick in full: "2027 1.09", "2028 Rd 1 · Predicted Slot 4 (via Sam)"; a kicker pick, "2027 1.04 (K Butker)". */
   const pickLabel = (p: AugmentedPick) => {
-    const via = p.roster_id !== p.owner_id ? ` (via ${nameOfRoster(p.roster_id)})` : "";
+    const via = pickViaLabel(p, nameOfRoster);
     if (p.slot && p.slot.includes(".")) return `${p.season} ${p.slot}${via}`;
     const dynamic = pickInsight(p);
     return `${p.season} Rd ${p.round}${dynamic ? ` · Predicted Slot ${dynamic.expectedSlot}` : ""}${via}`;
@@ -259,6 +260,7 @@ function TradeCalculator({
   /** A pick as a chip: "2027 1.09", "2028 1st", "2028 2nd · Sam's". */
   const pickChip = (p: AugmentedPick) => {
     const base = p.slot && p.slot.includes(".") ? `${p.season} ${p.slot}` : `${p.season} ${ORDINAL[Number(p.round)] ?? `Rd ${p.round}`}`;
+    if (p.kicker) return `${base} · K ${p.kicker.name}`;
     return p.roster_id !== p.owner_id ? `${base} · ${nameOfRoster(p.roster_id)}’s` : base;
   };
   const playerSub = (p: SleeperPlayer | undefined) => (p ? [p.position, p.team, p.age ? String(p.age) : null].filter(Boolean).join(" · ") : "");

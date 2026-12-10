@@ -6,6 +6,7 @@
 import { CURRENT_YEAR, YEARS, ROUNDS } from "./season";
 import { getFcValuesRaw } from "../fcValuesStore";
 import type { SleeperRoster, SleeperDraft, SleeperTradedPick, AugmentedPick } from "../types";
+import type { LeagueStartupPicks } from "./kickerPicks";
 
 /** Minimal pick shape needed for value key generation (subset of SleeperTradedPick). */
 interface PickLike {
@@ -31,14 +32,13 @@ interface FcEntry {
 }
 
 /** Returns the FantasyCalc pick key for a traded/owned pick.
- *  Current-year picks with known slots use slot format ("2026-1.06");
- *  future picks or unknown slots use round format ("2027-1"). */
+ *  A pick whose slot is set uses slot format ("2026-1.06"); a pick with no slot
+ *  uses round format ("2027-1"). Until 2026-12-10 the slot counted only in the
+ *  current season, which no pick outside it carried; a kicker pick does (startup
+ *  draft plan S3: a January startup's picks are next season's by the app's
+ *  calendar, and each stands for an exact place). */
 export const getPickValueKey = (pick: PickLike): string => {
-  if (
-    pick?.season === CURRENT_YEAR &&
-    pick?.slot &&
-    String(pick.slot).includes(".")
-  ) {
+  if (pick?.slot && String(pick.slot).includes(".")) {
     return `${pick.season}-${pick.slot}`;
   }
   return `${pick?.season}-${pick?.round}`;
@@ -122,11 +122,20 @@ export type PickPoolMode = "perLeague" | "overview";
  *  pattern means rookies were consumed inside the startup itself and no follow-on rookie draft
  *  will fire.
  *
+ *  `startup` (startup draft plan S3, lib/helpers/kickerPicks.ts) says which it was. A startup that
+ *  took the season's rookies retires the season from the start, not only once it is finished: the
+ *  user, 12/09, "if rookies are picked during the startup ... there will only be a singular draft
+ *  for that league that year". A kicker startup never retires it: the kickers are the picks of the
+ *  rookie draft that follows. Without `startup` the rule is the old one.
+ *
  *  `leagueSeason` is the league's own season. A league renewed in January or February is a season
  *  ahead of the current one, and its draft list no longer holds the draft just finished (that sits
  *  under last season's league id), so the window starts at the league's season: it has no picks
  *  for a season before its own. */
-export function pickSeasonWindow(drafts: SleeperDraft[], leagueSeason?: string | null): string[] {
+export function pickSeasonWindow(
+  drafts: SleeperDraft[], leagueSeason?: string | null, startup?: Pick<LeagueStartupPicks, "spent" | "kickerSeasons"> | null,
+): string[] {
+  const kickerSeasons = new Set(startup?.kickerSeasons ?? []);
   const seasonsWithRookieDraft = new Set(
     drafts
       .filter((d) => {
@@ -142,8 +151,11 @@ export function pickSeasonWindow(drafts: SleeperDraft[], leagueSeason?: string |
     const rounds = d.settings?.rounds ?? d.rounds ?? 99;
     const season = String(d.season);
     if (rounds <= 6) completedDraftSeasons.add(season);
-    else if (!seasonsWithRookieDraft.has(season)) completedDraftSeasons.add(season);
+    else if (!seasonsWithRookieDraft.has(season) && !kickerSeasons.has(season)) completedDraftSeasons.add(season);
   });
+  for (const season of startup?.spent ?? []) {
+    if (!seasonsWithRookieDraft.has(season)) completedDraftSeasons.add(season);
+  }
   const ownSeason = Number(leagueSeason);
   const baseYearNum = Math.max(Number(YEARS[0]), Number.isInteger(ownSeason) ? ownSeason : 0);
   const pickYearWindow: string[] = [];
@@ -212,14 +224,38 @@ export function buildLeaguePickPool(
   leagueSeason?: string | null,
   /** The league's `settings.draft_rounds`: its rookie rounds when this season's draft isn't in `drafts`. */
   leagueDraftRounds?: number | null,
+  /** What the league's startups say (lib/helpers/kickerPicks.ts): a season its startup took the rookies of has no
+   *  picks, and a season of live kicker picks is built from them: one pick for each kicker taken, at its exact
+   *  place, held by whoever holds the kicker. */
+  startup?: LeagueStartupPicks | null,
 ): AugmentedPick[] {
-  const pickYearWindow = pickSeasonWindow(drafts, leagueSeason);
-  const currentDraft = drafts.find((d) => d.season === CURRENT_YEAR);
+  const pickYearWindow = pickSeasonWindow(drafts, leagueSeason, startup);
+  // The season's rookie draft, not its startup (Sleeper lists the newest first, so it was the startup's order and
+  // round count until the rookie draft existed).
+  const ofSeason = drafts.filter((d) => d.season === CURRENT_YEAR);
+  const currentDraft = ofSeason.find((d) => rookieSizedRounds(d.settings?.rounds ?? d.rounds) > 0) ?? ofSeason[0];
   const leagueRounds = leaguePickRounds(tradedPicks, currentDraft, leagueDraftRounds);
+  const live = startup?.live ?? null;
 
   const buildRounds = ALL_ROUNDS.filter((round) => round <= leagueRounds);
   const tempPicks: AugmentedPick[] = [];
   pickYearWindow.forEach((year) => {
+    if (live && live.season === year) {
+      // A pick here came from no team: `roster_id` is the roster numbered as its place in the round, which keeps
+      // season-round-roster_id one key a pick, as everywhere else. `kicker` marks it; nothing reads that roster
+      // as where the pick came from (pickViaLabel).
+      const rosterIds = rosters.map((r) => Number(r.roster_id)).sort((a, b) => a - b);
+      live.picks.forEach((k) => {
+        if (k.round > MAX_SUPPORTED_ROUNDS) return;
+        const place = rosterIds[k.inRound - 1] ?? k.inRound;
+        tempPicks.push({
+          season: year, round: k.round, roster_id: place,
+          owner_id: k.holder, previous_owner_id: k.takenBy,
+          slot: k.slot, kicker: { n: k.n, playerId: k.playerId, name: k.name },
+        });
+      });
+      return;
+    }
     rosters.forEach((r) => {
       buildRounds.forEach((round) => {
         tempPicks.push({
@@ -231,6 +267,8 @@ export function buildLeaguePickPool(
   });
 
   tradedPicks.forEach((tp) => {
+    // Sleeper's traded picks for a season of live kicker picks are of picks it doesn't carry yet.
+    if (live && live.season === tp.season) return;
     const match = tempPicks.find(
       (p) => p.season === tp.season && p.round === tp.round && p.roster_id === tp.roster_id
     );
@@ -243,6 +281,7 @@ export function buildLeaguePickPool(
   const totalDraftTeams = rosters.length || Number(currentDraft?.settings?.teams) || 0;
 
   tempPicks.forEach((pick) => {
+    if (pick.kicker) return; // its slot is its own
     if (pick.season === CURRENT_YEAR) {
       const userId = rosterToUser[Number(pick.roster_id)];
       const baseSlot = Number(order[String(userId)] || 0);
@@ -260,6 +299,15 @@ export function buildLeaguePickPool(
   });
 
   return tempPicks;
+}
+
+/** " (via Sam)" for a pick held by a team it didn't come from; for a kicker pick, the kicker who stands for it
+ *  (" (K Harrison Butker)": the player to trade in Sleeper until the commissioner makes it a pick). */
+export function pickViaLabel(
+  pick: Pick<AugmentedPick, "roster_id" | "owner_id" | "kicker">, nameOfRoster: (rosterId: number) => string,
+): string {
+  if (pick.kicker) return ` (K ${pick.kicker.name})`;
+  return pick.roster_id !== pick.owner_id ? ` (via ${nameOfRoster(pick.roster_id)})` : "";
 }
 
 /** Filters a league pick pool down to one owner's picks, sorted by season, round, then slot —

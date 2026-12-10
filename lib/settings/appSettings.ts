@@ -25,7 +25,7 @@
 //   projectionSourceAt  when that pick last changed: a league whose saved
 //                    odds are older is due a run (lib/helpers/simSchedule.ts).
 //   startupCalls     the user's call on what a startup took (startup draft
-//                    plan S2): draft id -> kickers | rookies | ownPicks, over
+//                    plan S2): draft id -> kickers | rookies, over
 //                    what the picks say (lib/helpers/startupClass.ts). No
 //                    entry = the picks' read.
 // ============================================================

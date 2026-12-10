@@ -89,14 +89,17 @@ export function projectRookiesByRoster({
   if (allPicks.length > 0 && !allPicks.some((p) => leagueRosterIds.has(Number(p.owner_id)))) return empty;
 
   const numTeams = rosters.length;
-  const numRounds = Number(draftSettings?.settings?.rounds ?? draftSettings?.rounds ?? 4);
+  // Kicker picks (startup draft plan S3): each is labelled by the place it stands for, so every round runs 1..N
+  // whatever the rookie draft's type, through the last round a kicker stands for.
+  const kickerRounds = allPicks.reduce((max, p) => (p.kicker ? Math.max(max, Number(p.round) || 0) : max), 0);
+  const numRounds = kickerRounds || Number(draftSettings?.settings?.rounds ?? draftSettings?.rounds ?? 4);
   const isSnake = ((draftSettings?.settings?.type ?? draftSettings?.type) || "snake") !== "linear";
   // With the draft order set, a slot's label is its place in the round, already snaked by the pick
   // pool (getDraftRoundSlot: in a 12-team snake the 1.01 team holds 2.12), so every round runs
   // 1..N. Without it the pool labels by roster id, and a snake runs the even rounds back from that.
   // (Until 2026-11-28 the even rounds were reversed either way, so with the order set the 1.01
   // team also picked first in round 2.)
-  const orderSet = Object.values(draftSettings?.draft_order ?? {}).some((v) => Number(v) > 0);
+  const orderSet = kickerRounds > 0 || Object.values(draftSettings?.draft_order ?? {}).some((v) => Number(v) > 0);
 
   // The league's FC value by Sleeper id, else the rookie's own (never a same-named veteran's), else
   // the stand-in until FantasyCalc values him.

@@ -135,6 +135,22 @@ describe("buildPublicRoster", () => {
   it("returns null for a roster id the league doesn't have", () => {
     expect(buildPublicRoster({ ...input, rosterId: 99 })).toBeNull();
   });
+
+  it("a season of kicker picks lists each at its place with the kicker who stands for it (startup plan S3)", () => {
+    const kicker = (n: number, holder: number) => ({
+      n, round: Math.ceil(n / 3), inRound: ((n - 1) % 3) + 1, slot: `${Math.ceil(n / 3)}.0${((n - 1) % 3) + 1}`,
+      playerId: `kick${n}`, name: `Kicker ${n}`, startupPickNo: n, startupSlot: "", takenBy: holder, holder, held: "taken" as const,
+    });
+    const startup = {
+      spent: [], kickerSeasons: [NY], wantsTrades: false,
+      live: { season: NY, draftId: "s", teams: 3, rounds: 4, picks: [kicker(1, 2), kicker(2, 1), kicker(4, 1), kicker(5, 3)] },
+    };
+    const kickerView = buildPublicRoster({ ...input, startup })!;
+    const ny = kickerView.picksByYear.find((g) => g.year === NY)!;
+    // Sleeper's own picks for that season (Bob's 1st, traded in) are not the season's picks yet.
+    expect(ny.picks.map((p) => [p.label, p.fromName, p.kicker])).toEqual([["1.02", null, "Kicker 2"], ["2.01", null, "Kicker 4"]]);
+    expect(kickerView.picksByYear.find((g) => g.year === CY)!.picks.every((p) => p.kicker === null)).toBe(true);
+  });
 });
 
 // League values alignment V3 (2026-12-07): the page prices the league as the app prices the league on screen, from

@@ -111,7 +111,7 @@ function RosterCrunchTab({
       }).dynasty;
       result.push({
         league,
-        crunch: getRosterCrunch(league, myRoster, entry.rosters, entry.tradedPicks, entry.drafts, players, values),
+        crunch: getRosterCrunch(league, myRoster, entry.rosters, entry.tradedPicks, entry.drafts, players, values, undefined, entry.startup),
       });
     }
     return result.sort((a, b) => (order.get(a.league.league_id) ?? 0) - (order.get(b.league.league_id) ?? 0));

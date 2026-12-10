@@ -238,9 +238,13 @@ function OverviewTab({
       ""
     );
     const myOwnFirst = ownedPicks.find(
-      (p) => Number(p.roster_id) === Number(myRosterId) && String(p.season) === earliestSeason && Number(p.round) === 1
+      (p) => !p.kicker && Number(p.roster_id) === Number(myRosterId) && String(p.season) === earliestSeason && Number(p.round) === 1
     );
-    const ownFirst = !!myOwnFirst && Number(myOwnFirst.owner_id) === Number(myRosterId);
+    // A season of kicker picks has no "own" pick: holding any of its 1sts counts.
+    const kickerFirst = ownedPicks.some(
+      (p) => !!p.kicker && Number(p.owner_id) === Number(myRosterId) && String(p.season) === earliestSeason && Number(p.round) === 1
+    );
+    const ownFirst = kickerFirst || (!!myOwnFirst && Number(myOwnFirst.owner_id) === Number(myRosterId));
     const myPicks = ownedPicks.filter((p) => Number(p.owner_id) === Number(myRosterId));
     const totalFirsts = myPicks.filter((p) => Number(p.round) === 1).length;
     const totalSeconds = myPicks.filter((p) => Number(p.round) === 2).length;

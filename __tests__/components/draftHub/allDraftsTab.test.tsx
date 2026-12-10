@@ -331,8 +331,10 @@ describe("All My Drafts: kicker picks", () => {
     await screen.findByRole("combobox", { name: "What this startup takes" });
     const select = within(startupRow()).getByRole("combobox", { name: "What this startup takes" }) as HTMLSelectElement;
     expect(select.value).toBe("");
-    fireEvent.change(select, { target: { value: "ownPicks" } });
-    expect(within(startupRow()).getByText("A rookie draft follows on each team's own picks")).toBeTruthy();
+    // Two choices besides the picks' read: every startup the user is in takes kickers or rookies (12/10).
+    expect(Array.from(select.options).map((o) => o.value)).toEqual(["", "kickers", "rookies"]);
+    fireEvent.change(select, { target: { value: "rookies" } });
+    expect(within(startupRow()).getByText("Rookies taken here: the season's only draft")).toBeTruthy();
     expect(within(startupRow()).getByText("Your call; the picks read kicker picks")).toBeTruthy();
     expect(within(startupRow()).queryByText(/Kickers = rookie picks/)).toBeNull();
     fireEvent.change(select, { target: { value: "" } });

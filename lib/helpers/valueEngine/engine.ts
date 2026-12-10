@@ -155,6 +155,8 @@ export interface PickAsset {
   round: number;
   rosterId: number;
   slot: SlotRead | null;
+  /** A kicker pick: the kicker who stands for it (it came from no team; `rosterId` is its place in the round). */
+  kicker?: string;
   /** The market's price over the slot's range, and at the range's worse and better ends. */
   market: number;
   marketLo: number;
@@ -543,6 +545,7 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
       market: Math.round(market), marketLo: Math.round(read ? priceAt(p, read.hi) : market), marketHi: Math.round(read ? priceAt(p, read.lo) : market),
       model: modelValue, hit: read && curve.length > 0 ? mixed(read, (place) => hitAt(overallOf(round, place))) : null,
       adds: pickAdds(p, read, n, season, dirCurve),
+      ...(p.kicker ? { kicker: p.kicker } : {}),
     };
     pickCache.set(key, asset);
     return asset;

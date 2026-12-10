@@ -24,7 +24,8 @@
 // leagues that day the flat list named someone else in 5. Being on it overrides Core and Pricey
 // elsewhere: see withDangerTags.
 // ============================================================
-import { ownedPicksByRound, pickSeasonWindow, rookieDraftRoundCount } from "./picks";
+import { MAX_SUPPORTED_ROUNDS, ownedPicksByRound, pickSeasonWindow, rookieDraftRoundCount } from "./picks";
+import { seasonRookieDraft, type LeagueStartupPicks } from "./kickerPicks";
 import { isSkillPosition } from "./playerPosition";
 import { getRosterSlotSummary, type SlotFill } from "./rosterSlots";
 import { CURRENT_YEAR } from "./season";
@@ -92,18 +93,26 @@ export function getRosterCrunchCount(
   drafts: SleeperDraft[],
   players: Record<string, SleeperPlayer>,
   /** Injected for tests. */
-  seasonYear: string = CURRENT_YEAR
+  seasonYear: string = CURRENT_YEAR,
+  /** What the league's startups say (lib/helpers/kickerPicks.ts): the next draft is the one after a startup that
+   *  took the rookies, and a season of kicker picks counts the kickers' picks. */
+  startup?: LeagueStartupPicks | null,
 ): RosterCrunchCount {
-  const draftSeason = pickSeasonWindow(drafts, league.season)[0];
-  const rounds = rookieDraftRoundCount(
-    drafts.find((d) => String(d.season) === draftSeason),
+  const draftSeason = pickSeasonWindow(drafts, league.season, startup)[0];
+  const live = startup?.live && startup.live.season === draftSeason ? startup.live : null;
+  const rounds = live ? Math.min(live.rounds, MAX_SUPPORTED_ROUNDS) : rookieDraftRoundCount(
+    seasonRookieDraft(drafts, draftSeason, startup),
     league.settings
   );
-  const picksByRound = ownedPicksByRound(rosters, tradedPicks, draftSeason, rounds, roster.roster_id);
+  const picksByRound = live
+    ? Array.from({ length: rounds }, (_, i) => live.picks.filter((k) => k.round === i + 1 && k.holder === Number(roster.roster_id)).length)
+    : ownedPicksByRound(rosters, tradedPicks, draftSeason, rounds, roster.roster_id);
   const picks = picksByRound.reduce((sum, n) => sum + n, 0);
 
   const { active, ir, taxi } = getRosterSlotSummary(league, roster, players);
-  const allPlayers = roster.players ?? [];
+  // A kicker that stands for a pick is that pick: he isn't counted as a player beside it.
+  const kickerIds = new Set(live?.picks.map((k) => k.playerId) ?? []);
+  const allPlayers = (roster.players ?? []).filter((id) => !kickerIds.has(String(id)));
   const taxiSet = new Set(roster.taxi ?? []);
 
   // Experience in the draft's season. Sleeper moves years_exp up itself between seasons, so this
@@ -149,9 +158,10 @@ export function getRosterCrunch(
   players: Record<string, SleeperPlayer>,
   values: Readonly<Record<string, number>>,
   /** Injected for tests. */
-  seasonYear: string = CURRENT_YEAR
+  seasonYear: string = CURRENT_YEAR,
+  startup?: LeagueStartupPicks | null,
 ): RosterCrunch {
-  const count = getRosterCrunchCount(league, roster, rosters, tradedPicks, drafts, players, seasonYear);
+  const count = getRosterCrunchCount(league, roster, rosters, tradedPicks, drafts, players, seasonYear, startup);
   const taxiSet = new Set(roster.taxi ?? []);
   const reserveSet = new Set(roster.reserve ?? []);
   const valueOf = (id: string) => Math.round(values[id] ?? 0);

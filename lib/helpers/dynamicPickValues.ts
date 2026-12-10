@@ -72,25 +72,8 @@ export function buildDynamicPickValues({
   return Object.fromEntries(
     allPicks.map((pick) => {
       const key = `${pick.season}-${pick.round}-${pick.roster_id}`;
-      const rosterProjection = getProjection(Number(pick.roster_id));
-      const fallback = getStoredPickValue(pickFcValues, pick);
-      if (!rosterProjection) {
-        const midFallback = fallback;
-        const floorValue = Math.round(midFallback * 0.85);
-        const ceilingValue = Math.round(midFallback * 1.15);
-        return [key, {
-          bucket: "mid",
-          label: "Mid outcome most likely",
-          expectedValue: midFallback,
-          expectedSlot: Math.round((totalTeams + 1) / 2),
-          floorValue,
-          ceilingValue,
-          probabilities: { early: 0.2, mid: 0.6, late: 0.2 },
-          likelySlots: [],
-        }];
-      }
-
-      if (String(pick.season) === CURRENT_YEAR && String(pick.slot || "").includes(".")) {
+      const slotSet = String(pick.slot || "").includes(".");
+      const lockedRead = () => {
         const slot = Number(String(pick.slot).split(".")[1] || 0);
         const bucket = bucketForSlot(slot) as "early" | "mid" | "late";
         const exactValue = getStoredPickValue(pickFcValues, pick);
@@ -109,7 +92,29 @@ export function buildDynamicPickValues({
           slotProbabilities: slots.map((currentSlot) => currentSlot === slot ? 1 : 0),
           likelySlots: [{ slot, probability: 1 }],
         }];
+      };
+      // A kicker pick (startup draft plan S3) stands for an exact place whatever the season, and came from no team:
+      // nobody's finish moves it, and `roster_id` names no team to look up.
+      if (pick.kicker && slotSet) return lockedRead();
+      const rosterProjection = getProjection(Number(pick.roster_id));
+      const fallback = getStoredPickValue(pickFcValues, pick);
+      if (!rosterProjection) {
+        const midFallback = fallback;
+        const floorValue = Math.round(midFallback * 0.85);
+        const ceilingValue = Math.round(midFallback * 1.15);
+        return [key, {
+          bucket: "mid",
+          label: "Mid outcome most likely",
+          expectedValue: midFallback,
+          expectedSlot: Math.round((totalTeams + 1) / 2),
+          floorValue,
+          ceilingValue,
+          probabilities: { early: 0.2, mid: 0.6, late: 0.2 },
+          likelySlots: [],
+        }];
       }
+
+      if (String(pick.season) === CURRENT_YEAR && slotSet) return lockedRead();
 
       // A class past the next one is drafted off a later season's finish, not this one's: its slot comes from
       // Direction's projection of that season (each team's lineup strength then, Finder rework stages 20-21).

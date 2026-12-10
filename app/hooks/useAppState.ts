@@ -8,6 +8,9 @@ import { logger } from "../../lib/logger";
 const NO_DANGER_IDS: readonly string[] = [];
 const NO_LEAGUE_VALUES: Readonly<Record<string, LeagueValues>> = {};
 const log = logger("app/page");
+import { fetchLeagueStartup } from "../../hooks/leagueStartupFetch";
+import { seasonRookieDraft } from "../../lib/helpers/kickerPicks";
+import { isStartupDraft } from "../../lib/helpers/myDrafts";
 import { useAuthState } from "./useAuthState";
 import { useHubRouting } from "./useHubRouting";
 import { useScreenLoads } from "./useScreenLoads";
@@ -354,7 +357,7 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
     leagueOverviewError,
     leagueOverviewUpdatedAt,
     loadLeagueOverview,
-  } = useLeagueOverview(leagues, user);
+  } = useLeagueOverview(leagues, user, appSettings.settings.startupCalls);
 
   const {
     activityTransactions, setActivityTransactions,
@@ -496,7 +499,9 @@ const refreshDraftBoard = useCallback(async () => {
     // bypass the drafts cache too so a status flip (drafting → complete) is seen
     // promptly — both the manual "Refresh Board" button and the live poll want fresh.
     const drafts = await sleeperApi.getLeagueDrafts(selectedLeagueRef.current.league_id, true);
-    const currentDraft = drafts[0];
+    // The rookie draft when the league has one, whichever Sleeper lists first (it lists the newest first, so
+    // this was the startup until the rookie draft existed and by position only after).
+    const currentDraft = drafts.find((d) => !isStartupDraft(d)) ?? drafts[0];
     if (!currentDraft) return;
     setDraftId(currentDraft.draft_id);
     setDraftOrder(currentDraft.draft_order || currentDraft.slot_to_roster_id || {});
@@ -626,6 +631,10 @@ useEffect(() => {
 // LOAD LEAGUE 
 // -------------------------
 const { begin: beginLoadRoster, isCurrent: isLoadRosterCurrent } = useLatestRequest();
+// The account's calls on what each startup takes (All My Drafts' "Counts as" switch), read when a league loads.
+const startupCalls = appSettings.settings.startupCalls;
+const startupCallsRef = useRef(startupCalls);
+useEffect(() => { startupCallsRef.current = startupCalls; }, [startupCalls]);
 const loadRoster = useCallback(async (league: SleeperLeague, opts?: { fresh?: boolean }) => {
   // `fresh`: past sleeperApi's browser caches (a pick was just made in this league's rookie draft: draft night).
   const fresh = opts?.fresh === true;
@@ -656,8 +665,14 @@ const loadRoster = useCallback(async (league: SleeperLeague, opts?: { fresh?: bo
     sleeperApi.getLeagueUsers(league.league_id),
   ]);
   if (isStale()) return;
+  // The league's startups (startup draft plan S3, lib/helpers/kickerPicks.ts): a season whose rookies went in the
+  // startup has no picks; one of kicker picks is built from the kickers, each held by whoever holds the kicker.
+  // Unreadable: the picks as Sleeper has them, and the next load asks again.
+  const startup = await fetchLeagueStartup(league, { rosters: allRosters, tradedPicks: tradedPicksData, drafts: draftsData }, startupCallsRef.current)
+    .catch((err: unknown) => { log.warn("startup read failed: the league's picks are Sleeper's own", { err: String(err) }); return null; });
+  if (isStale()) return;
   setRosters(allRosters);
-  setSelectedLeagueRookieDraft(draftsData.find((d) => d.season === CURRENT_YEAR) ?? null);
+  setSelectedLeagueRookieDraft(seasonRookieDraft(draftsData, CURRENT_YEAR, startup));
 
   // ── Owner names + standings (from the league-users call in step 1) ───────
   // Set before the no-roster early return below: the Season Simulator reads
@@ -686,7 +701,7 @@ const loadRoster = useCallback(async (league: SleeperLeague, opts?: { fresh?: bo
   // ── Steps 2/4/6: Pick window, traded-pick ownership, and draft slots ─────
   // Shared with useSpyState/useLeagueOverview via buildLeaguePickPool — see
   // __tests__/hooks/pickWindowCopies.test.ts for the pinned per-caller behavior.
-  const tempPicks = buildLeaguePickPool(allRosters, tradedPicksData, draftsData, "perLeague", league.season, league.settings?.draft_rounds);
+  const tempPicks = buildLeaguePickPool(allRosters, tradedPicksData, draftsData, "perLeague", league.season, league.settings?.draft_rounds, startup);
 
   // ── Step 5: My picks (after trades applied and rounds trimmed) ───────────
   const myPicks = sortOwnerPicks(tempPicks, myRoster.roster_id);
@@ -697,6 +712,17 @@ const loadRoster = useCallback(async (league: SleeperLeague, opts?: { fresh?: bo
   // eslint-disable-next-line react-hooks/exhaustive-deps -- setReadyLeagueId is a stable setter; TDZ prevents adding to deps (useSimulatorState is called after this callback)
 }, [user, beginLoadRoster, isLoadRosterCurrent]);
 loadRosterRef.current = loadRoster;
+// A call changed (All My Drafts' switch, or the account's settings arriving after the first load): the leagues'
+// picks are read again on it.
+const startupCallsKey = JSON.stringify(startupCalls);
+const startupCallsSeenRef = useRef(startupCallsKey);
+useEffect(() => {
+  if (startupCallsSeenRef.current === startupCallsKey) return;
+  startupCallsSeenRef.current = startupCallsKey;
+  void loadLeagueOverview();
+  const league = selectedLeagueRef.current;
+  if (league) void loadRosterRef.current?.(league);
+}, [startupCallsKey, loadLeagueOverview]);
 // Back / Forward to an entry for another league selects it (and saves it as the last one, as the
 // league picker does).
 leagueFromHistoryRef.current = (leagueId: string) => {

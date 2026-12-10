@@ -6,7 +6,9 @@
 // number 14 is 2.02 ... whatever kicker is taken so there is no posted named
 // list. Just the first one drafted". And: "if rookies are picked during the
 // startup and not just pick slots THEN there will only be a singular draft for
-// that league that year". So each startup is one of three:
+// that league that year". So each startup is one of two (the user, 12/10:
+// "I will not be in a startup that doesnt take Kickers or Rookies as a part of
+// it. It will be one of the 2"):
 //
 //   kickers   kickers taken in a league with no K lineup slot: a rookie draft
 //             follows, and the Nth kicker taken is its pick N (1.01, 1.02 ...
@@ -14,8 +16,6 @@
 //             Kickers past teams x the league's rookie rounds stand for nothing.
 //   rookies   rookies of the season's class taken: the startup is the season's
 //             only draft and that season's rookie picks are spent.
-//   ownPicks  neither (my call, to confirm with the user): a rookie draft
-//             follows with each team's own picks.
 //
 // Measured 12/10 on the user's 34 startups since 2024 (Sleeper, read-only):
 //   - 15 took kickers: every one started before the NFL draft, in a league
@@ -33,30 +33,31 @@
 // (nflDraftStart): before it, Sleeper's years_exp 0 is last year's class (Ashton
 // Jeanty at pick 13 of The Colosseum, January 2026; 4 and 5 more in two others).
 //
-// Before a pick says which (no kicker, no rookie, under NEITHER_AFTER_ROUNDS
-// rounds made), the startup's timing does: before the NFL draft in a league
-// with no K slot, kickers; after it, rookies (34 of 34 on the account). The
-// user can set any startup to any of the three (AppSettings.startupCalls).
+// Until a kicker or a rookie is taken, the startup's timing says which: before
+// the NFL draft in a league with no K slot, kickers; after it (or with a K
+// slot, where a kicker is a kicker), rookies (34 of 34 on the account). The
+// user can set any startup to either (AppSettings.startupCalls).
+//
+// Who holds a kicker's pick (the user, 12/10): "If a kicker is traded during
+// the startup assume that the pick follows him". Here it is the team that took
+// him (`takenBy`); lib/helpers/kickerPicks.ts (S3) follows him to whoever holds
+// him, and makes the kickers the league's picks until Sleeper carries them.
 // ============================================================
 
 import type { SleeperDraftPick, SleeperLeague } from "../types";
 import { nflDraftStart } from "./draftClass";
 import { slotLabel, type ListedDraft } from "./myDrafts";
 
-export type StartupClass = "kickers" | "rookies" | "ownPicks";
+export type StartupClass = "kickers" | "rookies";
 
-export const STARTUP_CLASSES: readonly StartupClass[] = ["kickers", "rookies", "ownPicks"];
+export const STARTUP_CLASSES: readonly StartupClass[] = ["kickers", "rookies"];
 
 export const isStartupClass = (x: unknown): x is StartupClass =>
   typeof x === "string" && (STARTUP_CLASSES as readonly string[]).includes(x);
 
-/** Why the startup reads as it does: a kicker taken, a rookie of the class taken, NEITHER_AFTER_ROUNDS rounds with
- *  neither, or (before any of those) the startup's timing against the NFL draft. */
-export type StartupBasis = "kickers" | "rookies" | "neither" | "timing";
-
-/** Rounds made with no kicker and no rookie before the startup reads as one that took neither. The latest first
- *  kicker on the account was pick 28 (round 3), the latest first rookie pick 19. */
-export const NEITHER_AFTER_ROUNDS = 5;
+/** Why the startup reads as it does: a kicker taken, a rookie of the class taken, or (before either) the startup's
+ *  timing against the NFL draft. */
+export type StartupBasis = "kickers" | "rookies" | "timing";
 
 /** A league that doesn't say how many rounds its rookie draft has: four, as 29 of the account's 34 startups' leagues. */
 export const DEFAULT_ROOKIE_ROUNDS = 4;
@@ -162,13 +163,11 @@ export function readStartup(input: StartupReadInput): StartupRead {
   const rookiesTaken = afterNflDraft
     ? made.filter((p) => String(p.metadata?.years_exp ?? "") === "0" && SKILL.has(String(p.metadata?.position ?? ""))).length
     : 0;
-  const roundsMade = teams ? Math.floor(made.length / teams) : 0;
 
   let auto: StartupClass, basis: StartupBasis;
   if (kickers.length) { auto = "kickers"; basis = "kickers"; }
   else if (rookiesTaken) { auto = "rookies"; basis = "rookies"; }
-  else if (roundsMade >= NEITHER_AFTER_ROUNDS) { auto = "ownPicks"; basis = "neither"; }
-  else { auto = afterNflDraft ? "rookies" : kSlot ? "ownPicks" : "kickers"; basis = "timing"; }
+  else { auto = afterNflDraft || kSlot ? "rookies" : "kickers"; basis = "timing"; }
 
   const call = input.call ?? null;
   const kind = call ?? auto;

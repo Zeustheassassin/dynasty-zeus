@@ -60,7 +60,8 @@ import {
   SLEEPER_PLAYERS_TIMEOUT_MS, SLEEPER_REQUEST_TIMEOUT_MS, ESPN_SCOREBOARD_BASE_URL,
 } from "../constants";
 import { parseEspnScoreboard, type EspnEvent } from "../espnScoreboard";
-import { waitForSleeperSlot, type SleeperCallPriority } from "./sleeperBudget";
+import { waitForSleeperSlot, SleeperBudgetTimeoutError, type SleeperCallPriority } from "./sleeperBudget";
+import { readLeagueStartup, seasonRookieDraft } from "../helpers/kickerPicks";
 import { simulateLeague, type SimulateLeagueArgs } from "../helpers/simulation";
 import type { BracketMatch } from "../helpers/money/payouts";
 import { leagueValues, type LeagueValues } from "../helpers/scoringValue";
@@ -82,7 +83,7 @@ import { finishedSeasons, type SeasonLine } from "../helpers/nflSeasonLines";
 import { getSeasonLines } from "./nflSeasonLines";
 import { logger } from "../logger";
 import type {
-  SleeperLeague, SleeperRoster, SleeperUser, SleeperDraft, SleeperTradedPick,
+  SleeperLeague, SleeperRoster, SleeperUser, SleeperDraft, SleeperDraftPick, SleeperTradedPick, SleeperTransaction,
   SleeperMatchup, SleeperNFLState, SleeperPlayer, StandingRow, ProjectionRow,
   RookieBoardPlayer, AugmentedPick, TeamGameState, SimulationTeamRow,
 } from "../types";
@@ -341,12 +342,28 @@ async function fetchLeagueCore(league: SleeperLeague, paced: PacedFetch): Promis
   const userNames: Record<string, string> = {};
   (Array.isArray(users) ? users : []).forEach((u) => { userNames[u.user_id] = u.display_name || u.username || "Team"; });
   const draftList = Array.isArray(drafts) ? drafts : [];
+  const tradedList = Array.isArray(tradedPicks) ? tradedPicks : [];
+  // The league's startups, as the app reads them (startup draft plan S3): the mock rookie draft is made with the
+  // kicker picks while they stand for the season's, and not at all once a startup took the rookies. Read on the
+  // picks alone (an account's own call on a startup isn't read here); unreadable = the picks as Sleeper has them.
+  const startup = await readLeagueStartup(
+    { leagueId: league.league_id, league, drafts: draftList, rosters: rosterList, tradedPicks: tradedList },
+    {
+      draftPicks: (draftId) => paced<SleeperDraftPick[]>(`${SLEEPER_BASE_URL}/draft/${draftId}/picks`),
+      transactions: (leagueId, leg) => paced<SleeperTransaction[]>(`${SLEEPER_BASE_URL}/league/${leagueId}/transactions/${leg}`),
+    },
+  ).catch((err: unknown) => {
+    // A budget timeout stops the run, as for every other call.
+    if (err instanceof SleeperBudgetTimeoutError) throw err;
+    log.warn("startup read failed: the league's picks are Sleeper's own", { leagueId: league.league_id, err: String(err) });
+    return null;
+  });
   // The picks feed only the offseason mock rookie draft: the "perLeague" mode the in-app Simulator's picks come
   // from (every round the league drafts, a pick labelled by its roster when the draft order isn't set).
-  const allPicks = buildLeaguePickPool(rosterList, Array.isArray(tradedPicks) ? tradedPicks : [], draftList, "perLeague", league.season, league.settings?.draft_rounds);
+  const allPicks = buildLeaguePickPool(rosterList, tradedList, draftList, "perLeague", league.season, league.settings?.draft_rounds, startup);
   return {
     rosters: rosterList, userNames, allPicks,
-    draftSettings: draftList.find((d) => d.season === CURRENT_YEAR) ?? null,
+    draftSettings: seasonRookieDraft(draftList, CURRENT_YEAR, startup),
     standings: buildStandingRows(rosterList),
   };
 }

@@ -20,6 +20,8 @@ import { sleeperApi } from "../lib/sleeperApi";
 import { loadLiveLeagues } from "../lib/leagueChain";
 import { getFcValuesRaw } from "../lib/fcValuesStore";
 import { fetchLeagueCore } from "./leagueCoreFetch";
+import { fetchLeagueStartup } from "./leagueStartupFetch";
+import { seasonRookieDraft } from "../lib/helpers/kickerPicks";
 import {
   CURRENT_YEAR, buildLeaguePickPool, sortOwnerPicks,
   getRosterDirectionProfile, getLeagueNumQbs,
@@ -105,8 +107,11 @@ async function loadSpyLeagueCore(
 
   // Pick pool: shared with useAppState.loadRoster/useLeagueOverview via buildLeaguePickPool —
   // see __tests__/hooks/pickWindowCopies.test.ts for the pinned per-caller behavior.
-  const tempPicks = buildLeaguePickPool(rosters, tradedPicks, drafts, "perLeague", league.season, league.settings?.draft_rounds);
-  const currentDraft = drafts.find((d) => d.season === CURRENT_YEAR) ?? null;
+  // The league's startups, as the app reads its own leagues (startup draft plan S3); unreadable = the picks as
+  // Sleeper has them.
+  const startup = await fetchLeagueStartup(league, { rosters, tradedPicks, drafts }).catch(() => null);
+  const tempPicks = buildLeaguePickPool(rosters, tradedPicks, drafts, "perLeague", league.season, league.settings?.draft_rounds, startup);
+  const currentDraft = seasonRookieDraft(drafts, CURRENT_YEAR, startup);
 
   const picks = myRoster ? sortOwnerPicks(tempPicks, myRoster.roster_id) : [];
 

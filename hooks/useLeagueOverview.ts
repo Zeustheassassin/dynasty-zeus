@@ -2,6 +2,9 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { logger } from "../lib/logger";
 import { fetchLeagueCore } from "./leagueCoreFetch";
+import { fetchLeagueStartup } from "./leagueStartupFetch";
+import type { StartupClass } from "../lib/helpers/startupClass";
+import type { LeagueStartupPicks } from "../lib/helpers/kickerPicks";
 import { buildLeaguePickPool } from "../lib/helpers";
 import { withConcurrency } from "../lib/concurrency";
 import { LEAGUE_OVERVIEW_CONCURRENCY, ROSTER_DATA_MAX_AGE_MS } from "../lib/constants";
@@ -32,7 +35,9 @@ export interface UseLeagueOverviewReturn {
 
 export function useLeagueOverview(
   leagues: SleeperLeague[],
-  user: SleeperUserShape | null
+  user: SleeperUserShape | null,
+  /** The account's calls on what each startup takes (AppSettings.startupCalls). */
+  startupCalls?: Readonly<Record<string, StartupClass>> | null,
 ): UseLeagueOverviewReturn {
   const [leagueOverviewData, setLeagueOverviewData] = useState<Record<string, LeagueOverviewEntry>>({});
   const [loadingLeagueOverview, setLoadingLeagueOverview] = useState(false);
@@ -45,6 +50,10 @@ export function useLeagueOverview(
   const userRef = useRef(user);
   useEffect(() => { leaguesRef.current = leagues; }, [leagues]);
   useEffect(() => { userRef.current = user; }, [user]);
+  // Each league's last good startup read, for a pass where it can't be read.
+  const lastStartupRef = useRef(new Map<string, LeagueStartupPicks | null>());
+  const startupCallsRef = useRef(startupCalls);
+  useEffect(() => { startupCallsRef.current = startupCalls; }, [startupCalls]);
   // Monotonic guard so an earlier in-flight load can't overwrite a newer one.
   const overviewSeq = useRef(0);
   // Dedupes calls landing in the same render pass — e.g. the OVERVIEW-tab effect and the
@@ -80,10 +89,19 @@ export function useLeagueOverview(
             // Every round the league's rookie draft has, like the other two callers (it stopped at
             // round 4 until 2026-12-09, so a 5th-round pick was in no all-leagues read); only the
             // slot labels differ — see __tests__/hooks/pickWindowCopies.test.ts.
-            const tempPicks = buildLeaguePickPool(rosters, tradedPicks, drafts, "overview", league.season, league.settings?.draft_rounds);
+            // A league with a startup (startup draft plan S3): a season whose rookies went in the startup has no
+            // picks, and one of kicker picks is built from the kickers. A startup that can't be read this pass
+            // keeps the league's last read of it (the rosters are still this pass's); with none, Sleeper's own picks.
+            const startup = await fetchLeagueStartup(league, { rosters, tradedPicks, drafts }, startupCallsRef.current)
+              .then((read) => { lastStartupRef.current.set(league.league_id, read); return read; })
+              .catch((err: unknown) => {
+                log.warn("startup read failed: the league's last read of it stands", { leagueId: league.league_id, err: String(err) });
+                return lastStartupRef.current.get(league.league_id) ?? null;
+              });
+            const tempPicks = buildLeaguePickPool(rosters, tradedPicks, drafts, "overview", league.season, league.settings?.draft_rounds, startup);
 
             const rostersAsOf = freshRosters ? fetchedAt : fetchedAt - ROSTER_DATA_MAX_AGE_MS;
-            return { league, rosters, picks: tempPicks, userMap, rostersAsOf, tradedPicks, drafts };
+            return { league, rosters, picks: tempPicks, userMap, rostersAsOf, tradedPicks, drafts, startup };
           } catch (err) {
             log.warn("loadLeagueOverview league fetch error", { err: String(err) });
             return null;
@@ -101,8 +119,8 @@ export function useLeagueOverview(
         const byLeague: Record<string, LeagueOverviewEntry> = {};
         results
           .filter((r): r is NonNullable<typeof r> => r !== null)
-          .forEach(({ league, rosters: lr, picks, userMap, rostersAsOf, tradedPicks, drafts }) => {
-            byLeague[league.league_id] = { league, rosters: lr, picks, userMap, rostersAsOf, tradedPicks, drafts };
+          .forEach(({ league, rosters: lr, picks, userMap, rostersAsOf, tradedPicks, drafts, startup }) => {
+            byLeague[league.league_id] = { league, rosters: lr, picks, userMap, rostersAsOf, tradedPicks, drafts, startup };
           });
         // A league that failed this pass (a 429, a blip) keeps its last good entry instead of
         // dropping out. This map now feeds the injury report, Shares and the Dashboard too

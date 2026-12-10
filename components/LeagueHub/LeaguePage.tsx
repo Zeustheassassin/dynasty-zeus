@@ -220,7 +220,9 @@ export default function LeaguePage(props: LeaguePageProps) {
           .sort((a, b) => Number(a.season) - Number(b.season) || Number(a.round) - Number(b.round))
           .map((p) => ({
             ref: `pick:${p.season}-${p.round}-${Number(p.roster_id)}`,
-            label: `${p.season} round ${p.round}${Number(p.roster_id) !== Number(r.roster_id) ? ` (${users?.[String(p.roster_id)] ?? `Team ${p.roster_id}`}'s)` : ""}`,
+            label: p.kicker
+              ? `${p.season} ${p.slot} (K ${p.kicker.name})`
+              : `${p.season} round ${p.round}${Number(p.roster_id) !== Number(r.roster_id) ? ` (${users?.[String(p.roster_id)] ?? `Team ${p.roster_id}`}'s)` : ""}`,
           })),
         wants: wantsRead.of(Number(r.roster_id))?.team ?? null,
       });
@@ -267,7 +269,7 @@ export default function LeaguePage(props: LeaguePageProps) {
   const crunch = useMemo((): RosterCrunch | null => {
     if (!league || !myRoster || !entry?.tradedPicks || !entry.drafts) return null;
     try {
-      return getRosterCrunch(league, myRoster, rosters, entry.tradedPicks, entry.drafts, players, leagueAdjustedFcValues);
+      return getRosterCrunch(league, myRoster, rosters, entry.tradedPicks, entry.drafts, players, leagueAdjustedFcValues, undefined, entry.startup);
     } catch {
       return null;
     }

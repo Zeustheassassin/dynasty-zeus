@@ -29,6 +29,9 @@ export interface DirectionPick {
   owner_id: number | string;
   /** "1.06" once the order is set. */
   slot?: string | null;
+  /** A kicker pick (startup draft plan S3): the kicker's name. Its slot is set and `roster_id` is its place in the
+   *  round, not a team it came from. */
+  kicker?: string | null;
 }
 
 export interface SlotRead {

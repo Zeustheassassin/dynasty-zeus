@@ -71,4 +71,17 @@ describe("buildDynamicPickValues", () => {
     expect(locked.floorValue).toBe(locked.ceilingValue);
     expect(locked.likelySlots).toEqual([{ slot: 2, probability: 1 }]);
   });
+
+  it("locks a kicker pick at its place whatever the season, and reads no team's finish for it (startup plan S3)", () => {
+    // Roster 2 is the simulation's last-place team (slot 1): a pick "from roster 2" would read 9,000 here.
+    const kickerPick = { ...pick(2, NEXT, 1, "1.02"), owner_id: 1, kicker: { n: 2, playerId: "k2", name: "Kicker" } } as AugmentedPick;
+    const out = buildDynamicPickValues({ ...base, selectedLeagueSimulation: simOf({ 1: [0, 0, 1], 2: [0, 1, 0] }), allPicks: [kickerPick] });
+    const locked = out[`${NEXT}-1-2`];
+    expect(locked.expectedValue).toBe(6000);
+    expect(locked.expectedSlot).toBe(2);
+    expect(locked.label).toMatch(/slot locked in$/);
+    // With no row for that roster in the simulation it is still locked, not a mid guess.
+    const bare = buildDynamicPickValues({ ...base, selectedLeagueSimulation: simOf({ 1: [0, 0, 1] }), allPicks: [kickerPick] });
+    expect(bare[`${NEXT}-1-2`]).toMatchObject({ expectedValue: 6000, expectedSlot: 2 });
+  });
 });

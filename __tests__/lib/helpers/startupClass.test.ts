@@ -1,11 +1,11 @@
 import { describe, it, expect } from "vitest";
 import {
-  NEITHER_AFTER_ROUNDS, kickerSlot, myKickerPicks, readStartup, type StartupReadInput,
+  kickerSlot, myKickerPicks, readStartup, type StartupReadInput,
 } from "@/lib/helpers/startupClass";
 import fixture from "../../fixtures/startup-kickers-2026-12-10.json";
 
 // Startup draft plan S2 (2026-12-10): what a startup took (kickers that stand for the rookie draft's picks, rookies of
-// the class, or neither) and each kicker's rookie pick, "Kicker number 1 is 1.01, Kicker number 2 is 1.02, Kicker
+// the class; the user, 12/10: "It will be one of the 2") and each kicker's rookie pick, "Kicker number 1 is 1.01, Kicker number 2 is 1.02, Kicker
 // number 14 is 2.02" (the user, 12/09).
 
 type Row = [number, number, number, string, string];
@@ -94,17 +94,15 @@ describe("readStartup before the picks say", () => {
     expect(readStartup({ draft: draft(FEB), league: NO_K, picks: [] })).toMatchObject({ auto: "kickers", basis: "timing", nextSlot: "1.01" });
     expect(readStartup({ draft: draft(JUNE), league: NO_K, picks: [] })).toMatchObject({ auto: "rookies", basis: "timing", nextSlot: null });
     // A lineup with a K slot: its kickers are kickers.
-    expect(readStartup({ draft: draft(FEB), league: WITH_K, picks: [] })).toMatchObject({ auto: "ownPicks", basis: "timing" });
+    expect(readStartup({ draft: draft(FEB), league: WITH_K, picks: [] })).toMatchObject({ auto: "rookies", basis: "timing" });
     // No start time yet: now.
     expect(readStartup({ draft: draft(null), league: NO_K, picks: [], now: FEB }).auto).toBe("kickers");
     expect(readStartup({ draft: draft(null), league: NO_K, picks: [], now: JUNE }).auto).toBe("rookies");
   });
 
-  it("reads neither only after NEITHER_AFTER_ROUNDS rounds with no kicker and no rookie", () => {
-    const early = readStartup({ draft: draft(FEB), league: NO_K, picks: asPicks(vets(10 * NEITHER_AFTER_ROUNDS - 1)) });
-    expect(early).toMatchObject({ auto: "kickers", basis: "timing" });
-    const late = readStartup({ draft: draft(FEB), league: NO_K, picks: asPicks(vets(10 * NEITHER_AFTER_ROUNDS)) });
-    expect(late).toMatchObject({ auto: "ownPicks", basis: "neither", nextSlot: null });
+  it("stays on the timing however many veterans go first (every startup is one of the two)", () => {
+    expect(readStartup({ draft: draft(FEB), league: NO_K, picks: asPicks(vets(120)) })).toMatchObject({ auto: "kickers", basis: "timing", nextSlot: "1.01" });
+    expect(readStartup({ draft: draft(JUNE), league: NO_K, picks: asPicks(vets(120)) })).toMatchObject({ auto: "rookies", basis: "timing" });
   });
 
   it("one kicker taken makes it a kicker startup, and the next kicker stands for the next pick", () => {
@@ -124,8 +122,8 @@ describe("readStartup before the picks say", () => {
 
   it("the user's call wins over the picks, which are still read", () => {
     const picks = asPicks([[1, 1, 1, "K", "3"]]);
-    const read = readStartup({ draft: draft(FEB), league: NO_K, picks, call: "ownPicks" });
-    expect(read).toMatchObject({ auto: "kickers", call: "ownPicks", kind: "ownPicks", nextSlot: null });
+    const read = readStartup({ draft: draft(FEB), league: NO_K, picks, call: "rookies" });
+    expect(read).toMatchObject({ auto: "kickers", call: "rookies", kind: "rookies", nextSlot: null });
     expect(read.kickers).toHaveLength(1);
     expect(readStartup({ draft: draft(JUNE), league: NO_K, picks: [], call: "kickers" })).toMatchObject({ auto: "rookies", kind: "kickers", nextSlot: "1.01" });
   });

@@ -38,6 +38,7 @@ vi.mock("@/lib/supabaseclient", () => {
 });
 
 import { useLeagueOverview } from "@/hooks/useLeagueOverview";
+import { clearStartupPicksMemo } from "@/lib/helpers/kickerPicks";
 import { useSpyState } from "@/hooks/useSpyState";
 import { useAppState } from "@/app/hooks/useAppState";
 
@@ -52,12 +53,18 @@ const LEAGUE = {
 const rosters = [1, 2, 3, 4].map((id) => ({ roster_id: id, owner_id: `u${id}`, players: [], settings: {} }));
 const leagueUsers = [1, 2, 3, 4].map((id) => ({ user_id: `u${id}`, display_name: `Owner ${id}` }));
 
-interface Draft { season: string; status: string; rounds?: number; settings?: { rounds?: number; teams?: number }; draft_order?: Record<string, number> }
-interface Scenario { drafts: Draft[]; traded?: { season: string; round: number; roster_id: number; owner_id: number }[] }
+interface Draft { season: string; status: string; rounds?: number; settings?: { rounds?: number; teams?: number }; draft_order?: Record<string, number>; draft_id?: string; start_time?: number; type?: string }
+interface Scenario {
+  drafts: Draft[]; traded?: { season: string; round: number; roster_id: number; owner_id: number }[];
+  /** A startup's picks (startup draft plan S3), and who rosters which player now. */
+  startupPicks?: unknown[]; rosterPlayers?: Record<number, string[]>;
+}
 
 function installApi(sc: Scenario) {
   api.impl = {
-    getLeagueRosters: async () => rosters,
+    getLeagueRosters: async () => rosters.map((r) => ({ ...r, players: sc.rosterPlayers?.[r.roster_id] ?? [] })),
+    getDraftPicksFresh: async () => sc.startupPicks ?? [],
+    getLeagueTransactions: async () => [],
     getLeagueTradedPicks: async () => sc.traded ?? [],
     getLeagueDrafts: async () => sc.drafts,
     getLeagueUsers: async () => leagueUsers,
@@ -101,6 +108,7 @@ async function viaLoadRoster(sc: Scenario): Promise<{ all: AugmentedPick[]; mine
 }
 
 beforeEach(() => {
+  clearStartupPicksMemo();
   window.localStorage.clear();
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -245,5 +253,53 @@ describe("pick building — intentional differences between the copies", () => {
       // the traded-in 1st (slot 1.01, from roster 2) sorts ahead of my own 1st (1.03)
       expect(order.slice(0, 2)).toEqual([`${CURRENT_YEAR}-1-1.01`, `${CURRENT_YEAR}-1-1.03`]);
     }
+  });
+});
+
+// ── Startups (startup draft plan S3, 2026-12-10): all three read the league's startup the same way ──────────────
+describe.each(COPIES)("a league with a startup — %s", (_name, run) => {
+  const FEB = Date.UTC(Number(CURRENT_YEAR), 1, 1), JULY = Date.UTC(Number(CURRENT_YEAR), 6, 1);
+  const startup = (status: string, start_time: number): Draft =>
+    ({ draft_id: `s-${status}-${start_time}`, season: CURRENT_YEAR, status, start_time, type: "snake", settings: { rounds: 25, teams: 4 } });
+  // Eight veterans, then kickers taken by rosters 3, 3, 1, 2, 4: the 1.01 to 1.04 and the 2.01 of the rookie draft.
+  const picks = [
+    ...Array.from({ length: 8 }, (_, i) => ({ pick_no: i + 1, round: Math.floor(i / 4) + 1, roster_id: (i % 4) + 1, player_id: `v${i}`, metadata: { position: "RB", years_exp: "3" } })),
+    ...[3, 3, 1, 2, 4].map((rid, i) => ({ pick_no: 9 + i, round: Math.floor((8 + i) / 4) + 1, roster_id: rid, player_id: `k${i + 1}`, metadata: { position: "K", years_exp: "6", first_name: "Kicker", last_name: String(i + 1) } })),
+  ];
+  const thisSeason = (all: AugmentedPick[]) => all.filter((p) => p.season === CURRENT_YEAR).map((p) => `${p.slot}:${p.owner_id}`);
+
+  it("a kicker startup under way: this season's picks are the kickers taken, held by who took them", async () => {
+    const { all, mine } = await run({ drafts: [startup("drafting", FEB)], startupPicks: picks });
+    expect(seasons(all)).toEqual(YEARS);
+    expect(thisSeason(all)).toEqual(["1.01:3", "1.02:3", "1.03:1", "1.04:2", "2.01:4"]);
+    expect(mine.filter((p) => p.season === CURRENT_YEAR).map((p) => [p.slot, p.kicker?.name])).toEqual([["1.03", "Kicker 3"]]);
+    // The seasons after it are every team's own picks.
+    expect(all.filter((p) => p.season === Y(1))).toHaveLength(16);
+  });
+
+  it("the pick follows a kicker to the roster that has him", async () => {
+    const { all } = await run({ drafts: [startup("drafting", FEB)], startupPicks: picks, rosterPlayers: { 1: ["k1", "k3"], 3: ["k2"], 2: ["k4"], 4: ["k5"] } });
+    expect(thisSeason(all)).toEqual(["1.01:1", "1.02:3", "1.03:1", "1.04:2", "2.01:4"]);
+  });
+
+  it("finished, the rookie draft made and each team still on its own picks: still the kickers", async () => {
+    const rookie = rookieDraft(CURRENT_YEAR, "pre_draft", { draft_id: "rookie", type: "linear", draft_order: { u1: 1, u2: 2, u3: 3, u4: 4 } });
+    const { all } = await run({ drafts: [rookie, startup("complete", FEB)], startupPicks: picks });
+    expect(thisSeason(all)).toEqual(["1.01:3", "1.02:3", "1.03:1", "1.04:2", "2.01:4"]);
+  });
+
+  it("the commissioner put the kicker picks into the rookie draft: Sleeper's own picks from then on", async () => {
+    const rookie = rookieDraft(CURRENT_YEAR, "pre_draft", { draft_id: "rookie", type: "linear", draft_order: { u1: 1, u2: 2, u3: 3, u4: 4 } });
+    const traded = [[1, 1, 3], [1, 2, 3], [1, 3, 1], [1, 4, 2], [2, 1, 4]].map(([round, roster_id, owner_id]) => ({ season: CURRENT_YEAR, round, roster_id, owner_id }));
+    const { all } = await run({ drafts: [rookie, startup("complete", FEB)], startupPicks: picks, traded });
+    const season = all.filter((p) => p.season === CURRENT_YEAR);
+    expect(season).toHaveLength(16);
+    expect(season.some((p) => p.kicker)).toBe(false);
+    expect(season.filter((p) => p.round === 1).map((p) => `${p.slot}:${p.owner_id}`).sort()).toEqual(["1.01:3", "1.02:3", "1.03:1", "1.04:2"]);
+  });
+
+  it("a startup after the NFL draft takes the rookies: the season has no picks, before it is finished too", async () => {
+    const { all } = await run({ drafts: [startup("drafting", JULY)], startupPicks: [] });
+    expect(seasons(all)).toEqual([Y(1), Y(2), Y(3)]);
   });
 });

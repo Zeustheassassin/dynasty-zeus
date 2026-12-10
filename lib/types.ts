@@ -269,6 +269,10 @@ export interface SleeperTradedPick {
   slot?: string;
   pick_no?: number;
   resolvedSlot?: string;
+  /** The app's, not Sleeper's: a kicker pick (startup draft plan S3, lib/helpers/kickerPicks.ts): the kicker a team
+   *  holds that stands for this pick of the rookie draft. Its `slot` is exact and its `roster_id` is its place in
+   *  the round, not a team it came from. */
+  kicker?: import("./helpers/kickerPicks").KickerPickTag;
 }
 
 export interface SleeperNFLState {
@@ -492,6 +496,8 @@ export interface LeagueOverviewEntry {
   /** Raw inputs for Roster Crunch, which counts every round the league drafts (`picks` stops at 4). */
   tradedPicks?: SleeperTradedPick[];
   drafts?: SleeperDraft[];
+  /** What the league's startups say about its rookie picks (lib/helpers/kickerPicks.ts); null: it has none to read. */
+  startup?: import("./helpers/kickerPicks").LeagueStartupPicks | null;
 }
 
 // ── League hub ───────────────────────────────────────────────

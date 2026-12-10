@@ -168,8 +168,9 @@ function RostersTab({
           })
           .map((pick) => ({
             key: pickDispositionKey(pick),
-            label: (pick.season === CURRENT_YEAR && pick.slot) || `${pick.round}${["th", "st", "nd", "rd"][pick.round] || "th"}`,
+            label: ((pick.season === CURRENT_YEAR || pick.kicker) && pick.slot) || `${pick.round}${["th", "st", "nd", "rd"][pick.round] || "th"}`,
             from: Number(pick.roster_id) === myRosterId ? null : users[pick.roster_id] || users[pick.owner_id] || "Unknown",
+            kicker: pick.kicker?.name ?? null,
           })),
       }))
       .filter((g) => g.picks.length > 0);

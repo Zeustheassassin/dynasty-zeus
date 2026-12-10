@@ -394,3 +394,34 @@ describe("getDangerIds", () => {
     expect(getDangerIds(entry({ tradedPicks: undefined }), "me", players, values)).toEqual([]);
   });
 });
+
+describe("getRosterCrunchCount in a league with a startup (startup draft plan S3)", () => {
+  const active = squad("a", 20);
+  const kickers = [player("k1", 0, 5, "K"), player("k2", 0, 5, "K")];
+  const players = mapOf(active, kickers);
+  const startup = [{ draft_id: "s", season: SEASON, status: "complete", settings: { rounds: 25, teams: 12 } }] as unknown as SleeperDraft[];
+  const kicker = (n: number, round: number, holder: number, playerId: string) =>
+    ({ n, round, inRound: n, slot: `${round}.0${n}`, playerId, name: playerId, startupPickNo: n, startupSlot: "", takenBy: holder, holder, held: "taken" as const });
+  const live = {
+    spent: [], kickerSeasons: [SEASON], wantsTrades: false,
+    live: { season: SEASON, draftId: "s", teams: 12, rounds: 4, picks: [kicker(1, 1, 1, "k1"), kicker(2, 1, 1, "k2"), kicker(3, 2, 1, "gone"), kicker(4, 1, 2, "x")] },
+  };
+
+  it("counts the kicker picks a roster holds, and a kicker that stands for a pick once, as the pick", () => {
+    const roster = rosterOf([...active, ...kickers], [], []);
+    const c = getRosterCrunchCount(leagueWith(22, { taxi_slots: 0 }), roster, ROSTERS, [], startup, players, SEASON, live);
+    expect(c.draftSeason).toBe(SEASON);
+    expect(c.picksByRound).toEqual([2, 1, 0, 0]);
+    expect(c.picks).toBe(3);
+    // 20 players + 3 picks against 22 spots: 1 to cut. Counting the two kickers as players too would say 3.
+    expect(c.mustCut).toBe(1);
+  });
+
+  it("a startup that took the rookies: the next draft is next season's", () => {
+    const roster = rosterOf(active, [], []);
+    const spent = { spent: [SEASON], kickerSeasons: [], live: null, wantsTrades: false };
+    const drafting = [{ ...startup[0], status: "drafting" }] as unknown as SleeperDraft[];
+    expect(getRosterCrunchCount(leagueWith(22), roster, ROSTERS, [], drafting, players, SEASON, spent).draftSeason).toBe(NEXT_SEASON);
+    expect(getRosterCrunchCount(leagueWith(22), roster, ROSTERS, [], drafting, players, SEASON).draftSeason).toBe(SEASON);
+  });
+});

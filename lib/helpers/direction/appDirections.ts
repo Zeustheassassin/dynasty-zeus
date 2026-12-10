@@ -96,7 +96,7 @@ export interface AppDirectionInput {
   league: { roster_positions?: readonly string[] | null; scoring_settings?: Record<string, number> | null };
   rosters: readonly { roster_id: number | string; players?: readonly string[] | null }[];
   /** Every owned pick in the league. */
-  picks: readonly { season: string | number; round: number; roster_id: number | string; owner_id?: number | string; slot?: string | null }[];
+  picks: readonly { season: string | number; round: number; roster_id: number | string; owner_id?: number | string; slot?: string | null; kicker?: { name: string } | null }[];
   players: Readonly<Record<string, Pick<SleeperPlayer, "position" | "age" | "full_name">>>;
   outlook: DirectionOutlook | null;
   /** The NFL week (0 outside the regular season) and season, as Sleeper reports them. */
@@ -170,7 +170,7 @@ export function appSlotCurve(input: Pick<AppDirectionInput, "league" | "rosters"
 }
 
 export const appPicks = (picks: AppDirectionInput["picks"]): DirectionPick[] =>
-  picks.map((p) => ({ season: p.season, round: Number(p.round), roster_id: p.roster_id, owner_id: p.owner_id ?? p.roster_id, slot: p.slot ?? null }));
+  picks.map((p) => ({ season: p.season, round: Number(p.round), roster_id: p.roster_id, owner_id: p.owner_id ?? p.roster_id, slot: p.slot ?? null, kicker: p.kicker?.name ?? null }));
 
 /** Every team's direction in one league (null: the league has no lineup slots the model can fill, or no rosters). */
 export function appLeagueDirections(input: AppDirectionInput): LeagueDirections | null {

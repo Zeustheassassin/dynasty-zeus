@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { sleeperApi } from "../lib/sleeperApi";
+import { fetchLeagueStartup } from "../hooks/leagueStartupFetch";
 import { getFcValuesRaw } from "../lib/fcValuesStore";
 import { getLeagueNumQbs } from "../lib/helpers/scoring";
 import { withFantasyPositions } from "../lib/helpers/playerPosition";
@@ -96,7 +97,12 @@ export default function PublicRosterView({ leagueId, rosterId }: PublicRosterVie
         ]);
         if (cancelled) return;
         if (!league || !fcRaw) { setState({ status: "missing" }); return; }
+        // The league's startups, as the app reads them (kicker picks, startup draft plan S3); unreadable = the
+        // picks as Sleeper has them.
+        const startup = await fetchLeagueStartup(league, { rosters, tradedPicks, drafts }).catch(() => null);
+        if (cancelled) return;
         const view = buildPublicRoster({
+          startup,
           league, rosters, users, tradedPicks, drafts, players,
           fcValues: fcValuesBySleeperId(fcRaw),
           next,
@@ -175,7 +181,7 @@ function Roster({ view, leagueId, rosterId }: { view: RosterView; leagueId: stri
         <PicksCard
           heading="h2"
           count={view.pickCount}
-          years={view.picksByYear.map(({ year, picks }) => ({ year, picks: picks.map((p) => ({ key: p.key, label: p.label, from: p.fromName })) }))}
+          years={view.picksByYear.map(({ year, picks }) => ({ year, picks: picks.map((p) => ({ key: p.key, label: p.label, from: p.fromName, kicker: p.kicker })) }))}
         />
       </div>
     </PublicPage>

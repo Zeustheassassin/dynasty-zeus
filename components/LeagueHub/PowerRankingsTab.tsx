@@ -1,6 +1,7 @@
 "use client";
 import React, { useMemo } from "react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip } from "recharts";
+import { pickViaLabel } from "../../lib/helpers/picks";
 import { getStoredPickValue, ordinal, valueAtLeastDaysAgo, leagueAdjustRatio, MIN_TREND_AGE_DAYS, isFlexSlot, pickLineupSlots } from "../../lib/helpers";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useLeague } from "../../lib/LeagueContext";
@@ -409,7 +410,7 @@ function PowerRankingsTab({
                 <>
                   <p className="text-[12px] text-slate-600 uppercase tracking-wider pt-1 pb-0.5 pl-1">Picks</p>
                   {allPicks.filter((p) => p.owner_id === prPopup.rosterId).map((p) => {
-                    const via = p.roster_id !== p.owner_id ? ` (via ${prRosterToName[p.roster_id] || `Team ${p.roster_id}`})` : "";
+                    const via = pickViaLabel(p, (rid) => prRosterToName[rid] || `Team ${rid}`);
                     const label = p.slot && String(p.slot).includes(".") ? `${p.season} ${p.slot}` : `${p.season} Rd ${p.round}`;
                     const val = getStoredPickValue(pickFcValues, p);
                     return (
