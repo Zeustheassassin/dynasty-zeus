@@ -264,8 +264,20 @@ describe("the engine on the model's saves", () => {
     inp.L.dynasty["TE16"] = 9000;
     const engine = appValueEngine({ ...inp, directions: appLeagueDirections(inp)! })!;
     expect(engine.player("RB12")!.flags.map((f) => f.code)).toContain("short");
+    expect(engine.player("RB12")!.flags.find((f) => f.code === "short")!.text).toBe("Only 3 games this season behind his line");
     expect(engine.player("WR14")!.flags.map((f) => f.code)).toContain("contract");
     expect(engine.player("TE16")!.flags.map((f) => f.code)).not.toContain("empty");
+  });
+  it("says a lost season for a veteran read from the season before it (startup draft plan M1): a model value, not the market's stand-in", () => {
+    const outlook = modelOutlook([1.3, 1.1, 0.9, 0.6], [], { RB12: { baseGames: 2, lost: true, hurt: true }, WR14: { baseGames: 0, lost: true, hurt: true } });
+    const inp = input([1.3, 1.1, 0.9, 0.6], outlook);
+    const engine = appValueEngine({ ...inp, directions: appLeagueDirections(inp)! })!;
+    const back = engine.player("RB12")!, out = engine.player("WR14")!;
+    expect(back.flags.find((f) => f.code === "short")!.text).toBe("Lost this season to injury (2 games): his line is read from last season, a year on");
+    expect(out.flags.find((f) => f.code === "short")!.text).toBe("Lost this season to injury (no game): his line is read from last season, a year on");
+    expect(back.model).not.toBeNull();
+    expect(back.flags.map((f) => f.code)).not.toContain("noLine");
+    expect(appHorizons(inp).standIn?.has("RB12") ?? false).toBe(false);
   });
   it("builds the league's own pick curve from the next-season save, once per format", () => {
     const outlook = modelOutlook([1.3, 1.1, 0.9, 0.6]);

@@ -35,7 +35,7 @@ import type { TeamLayerModel } from "./teamLayer";
 import { USAGE_CALLS } from "./playerCalls";
 import { AHEAD_BUCKETS, FINISH_CUTS, FINISH_POOL, FINISH_SIMS, PLAYOFF_WEEKS, type SeasonSimModel } from "./outlook";
 import { LAST_WEEK_PLAY, MISS_PAST_CURVE, ROS_MAX_FLIPS, ROS_MIN_PLAY, ROS_MIX_SURE } from "./restOfSeason";
-import { AGE_MID, GAMES_FEATURES, LATE_GAMES, NEXT_COMPONENTS, NEXT_FEATURES, NEXT_MIN_GAMES, SHRINK_GAMES, type NextSeasonModel } from "./nextSeason";
+import { AGE_MID, GAMES_FEATURES, LATE_GAMES, LOST_FULL_MISSED, NEXT_COMPONENTS, NEXT_FEATURES, NEXT_MIN_GAMES, SHRINK_GAMES, type NextSeasonModel } from "./nextSeason";
 import { INJURY_GROUPS } from "./availability";
 import { MODEL_POSITIONS } from "./playerLayer";
 import { computeLeagueFpts, DEFAULT_SCORING } from "../helpers/scoring";
@@ -354,7 +354,8 @@ function nextSeason(n: NextSeasonModel): RuleSection {
     key: "next", title: "Next season (stage 14)",
     note: `${when(n)}. Each stat per game played next season is its own ridge regression per position; expected games is another. Veterans only (4+ games): a rookie's first season is the Rookies section's.`,
     facts: [
-      ["Who gets a line", `${NEXT_MIN_GAMES}+ games this season${rookiePositions(n).length ? `; and a rookie taken in rounds 1–2 at ${rookiePositions(n).join(" or ")} with fewer, or none, from his draft slot's line` : ""}`],
+      ["Who gets a line", `${NEXT_MIN_GAMES}+ games this season${n.lost ? "; a veteran who lost the season to injury, from the season before it" : ""}${rookiePositions(n).length ? `; and a rookie taken in rounds 1–2 at ${rookiePositions(n).join(" or ")} with fewer, or none, from his draft slot's line` : ""}`],
+      ...(n.lost ? [["A lost season", `a veteran on a reserve list with under ${NEXT_MIN_GAMES} games, who has missed ${NEXT_MIN_GAMES} or more of his team's, is read from the season before it (${n.lost.minGames}+ games there), at the age he comes back at. Each stat × what players who lost a season went on to post next to that line: ${MODEL_POSITIONS.map((p) => `${p} ${n.lost!.rate[p].toFixed(2)}`).join(", ")} (from ${MODEL_POSITIONS.map((p) => `${n.lost!.n[p]} ${p}s`).join(", ")}; running backs and receivers are fitted together, quarterbacks and tight ends together). While the season is still being played the markdown counts for his missed games ÷ ${LOST_FULL_MISSED}. His games: the games fit, with the games he did play, last season's line for how good he is, and every missed game an injury`] as [string, string]] : []),
       ...(rookiePositions(n).length ? [["A short rookie year", `${rookiePositions(n).join(" and ")} taken in the first ${n.pos[rookiePositions(n)[0]].rookie!.maxPick} picks: his own games count for games ÷ ${n.pos[rookiePositions(n)[0]].rookie!.full} of each stat, the rest is what second-year players drafted where he was went on to post (a pick above the ${n.pos[rookiePositions(n)[0]].rookie!.topPick ?? 1}th reads as that one). From ${n.pos[rookiePositions(n)[0]].rookie!.full} games on the line is all his own. Quarterbacks and tight ends are read from their own games only: tested, the blend didn't help them`] as [string, string]] : []),
       ["This season's number", `pulled toward the position's average by ${SHRINK_GAMES} games' worth; "late" = his last ${LATE_GAMES} games`],
       ["Middle ages", MODEL_POSITIONS.map((p) => `${p} ${AGE_MID[p]}`).join(", ")],

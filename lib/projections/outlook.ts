@@ -322,6 +322,9 @@ export interface NextSeasonRow {
   /** On a reserve list (injured reserve, PUP) when the line was read: his missed games count as an injury. The
    *  daily run keeps it once the season is over, after Sleeper has cleared the status. */
   hurt?: boolean;
+  /** A veteran who lost this season to injury (nextSeason.ts LostSeason): `base` is the lost season as he played it
+   *  (`baseGames` under 4, or 0), and the line was read from the season before, which is `prev`. */
+  lost?: boolean;
   /** His overall draft pick, on a row coming off a rookie season (read beside a short rookie year). */
   pick?: number | null;
 }
@@ -377,6 +380,8 @@ export const nextRowFromDb = (r: OutlookDbRow): NextSeasonRow => ({
   ...(typeof r.data.behind === "string" ? { behind: r.data.behind } : {}),
   ...(r.data.backup === true ? { backup: true } : {}),
   ...(r.data.prev && typeof r.data.prev === "object" ? { prev: r.data.prev as { ppg: number; games: number } } : {}),
+  ...(r.data.hurt === true ? { hurt: true } : {}),
+  ...(r.data.lost === true ? { lost: true } : {}),
 });
 
 /** nextSeason.ts writes "Last season: 16.8 a game over 14 games" on every row with a season before. */

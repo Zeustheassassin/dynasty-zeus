@@ -174,6 +174,13 @@ async function main() {
   for (const { r, s } of changed.slice(0, 40)) {
     console.log(`    ${(r.status ?? "").padEnd(9)} ${r.pos} ${(r.name ?? r.gsis).slice(0, 22).padEnd(22)} ${(r.from ?? "").padEnd(3)} to ${(r.team ?? "–").padEnd(4)} ${s.basePpg.toFixed(1).padStart(5)} now, ${s.ppg.toFixed(1).padStart(5)} next`);
   }
+  // Veterans who lost the season (startup draft plan M1): read from the season before, with their rank at the position.
+  const lostRows = next.filter((r) => r.lost).map((r) => ({ r, s: nextSeasonSummary(r, DEFAULT_SCORING) })).sort((a, b) => b.s.total - a.s.total);
+  console.log(`\nLost seasons read from ${season - 1}: ${lostRows.length}`);
+  for (const { r, s } of lostRows) {
+    const rank = 1 + next.filter((o) => o.pos === r.pos && nextSeasonSummary(o, DEFAULT_SCORING).total > s.total).length;
+    console.log(`    ${`${r.pos}${rank}`.padEnd(6)} ${(r.name ?? r.gsis).slice(0, 22).padEnd(22)} ${(r.team ?? "–").padEnd(4)} age ${(r.age == null ? "–" : r.age.toFixed(0)).padStart(2)} · ${r.baseGames} g this season · ${r.prev ? `${r.prev.ppg.toFixed(1)} × ${r.prev.games} last season` : "no last season"} · next ${s.ppg.toFixed(1)} × ${s.games.toFixed(1)} = ${s.total.toFixed(0)}`);
+  }
   for (const P of MODEL_POSITIONS) {
     const list = next.filter((r) => r.pos === P).map((r) => ({ r, s: nextSeasonSummary(r, DEFAULT_SCORING) })).sort((a, b) => b.s.total - a.s.total);
     console.log(`\n${P}  ${"player".padEnd(22)} tm   age   this season   next ppg  games  total`);

@@ -95,6 +95,9 @@ export interface PlayerSeasons {
   /** Games this season behind the next-season line (null for a rookie row or without one). */
   baseGames: number | null;
   rookie: boolean;
+  /** He lost this season to injury: `baseGames` is the handful he played and the line is read from the season before
+   *  (nextSeason.ts LostSeason). Absent: not one. */
+  lost?: boolean;
 }
 
 /** Each player's expected points season by season, the league's scoring. Players without a Sleeper id are left out. */
@@ -128,6 +131,7 @@ export function playerSeasons(
     out.set(r.sleeperId, {
       id: r.sleeperId, pos: r.pos, name: r.name ?? prev?.name ?? null, team: r.team ?? prev?.team ?? null, age: r.age,
       ros: prev?.ros ?? null, seasons, nextPpg: s.ppg, nextGames: s.games, baseGames: r.rookie ? null : r.baseGames, rookie: !!r.rookie,
+      ...(r.lost ? { lost: true } : {}),
     });
   }
   return [...out.values()];

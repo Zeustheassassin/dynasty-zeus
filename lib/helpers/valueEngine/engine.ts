@@ -491,7 +491,9 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
       flags.push({ code: "fading", text: `A starter now with a ${pct(inTwo)} chance of still being one in ${nextSeason - 1 + FADING_SEASONS}` });
     }
     if (short && p && market >= EMPTY_FLOOR) {
-      flags.push({ code: "short", text: `Only ${p.baseGames} game${p.baseGames === 1 ? "" : "s"} this season behind his line` });
+      flags.push({ code: "short", text: p.lost
+        ? `Lost this season to injury (${p.baseGames === 0 ? "no game" : `${p.baseGames} game${p.baseGames === 1 ? "" : "s"}`}): his line is read from last season, a year on`
+        : `Only ${p.baseGames} game${p.baseGames === 1 ? "" : "s"} this season behind his line` });
     }
     if (row?.status && CONTRACT_NOTE[row.status]) flags.push({ code: "contract", text: CONTRACT_NOTE[row.status] });
     const asset: PlayerAsset = {

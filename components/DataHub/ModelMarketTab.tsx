@@ -90,7 +90,7 @@ export default function ModelMarketTab({ shares, totalLeagues, currentNflWeek, o
               <button type="button" onClick={() => openPlayer(r.id)} className="min-w-0 truncate text-left font-medium text-ink decoration-ink-3 underline-offset-2 hover:underline">{r.name}</button>
               <span className="text-[12px] text-ink-3">{r.team || "FA"}{r.s?.age != null ? ` · ${Math.floor(r.s.age)}` : ""}</span>
               {r.s?.rookie && <Chip>Rookie</Chip>}
-              {short && <Chip>Short season</Chip>}
+              {short && <Chip>{r.s?.lost ? "Lost season" : "Short season"}</Chip>}
             </span>
           );
         },
@@ -166,7 +166,7 @@ export default function ModelMarketTab({ shares, totalLeagues, currentNflWeek, o
             <li>Seasons after next: next season × what players of his position and age went on to score in those seasons next to their next one, 2014–2025, retirements and lost jobs included (e.g. a 27-year-old RB: {(MODEL_VALUE.pos.RB.later.find((l) => l.age === 27)?.k ?? []).join(" / ")}; WR: {(MODEL_VALUE.pos.WR.later.find((l) => l.age === 27)?.k ?? []).join(" / ")}). Rookies&apos; years 2–3 come from the rookie model.</li>
             <li>Replacement = the best player left once every team fills its starting lineup{repl ? ` (next season: QB ${fmt(repl.QB)}, RB ${fmt(repl.RB)}, WR ${fmt(repl.WR)}, TE ${fmt(repl.TE)} points)` : ""}. Points above it are counted with the season&apos;s spread, so a player projected right at replacement keeps some value and the spread widens each season further out.</li>
             <li>Gaps worth listing: at least 500 and 25% of the larger side, a player either side has at 1,000+. Players the model has no line for (prospects, long absences) have a market rank only.</li>
-            <li>&quot;Short season&quot;: under {SHORT_SEASON_GAMES} games this season. The model carries part of the missed time into next season&apos;s games, less of it when the games were missed on injured reserve (starters hurt that way came back for about two more games the next season than players who simply didn&apos;t play) and less again for a high pick coming off his rookie year. A rookie with under 4 games has no line yet.</li>
+            <li>&quot;Short season&quot;: under {SHORT_SEASON_GAMES} games this season. The model carries part of the missed time into next season&apos;s games, less of it when the games were missed on injured reserve (starters hurt that way came back for about two more games the next season than players who simply didn&apos;t play) and less again for a high pick coming off his rookie year. &quot;Lost season&quot;: a veteran on injured reserve with under 4 games is read from his last season instead, a year on; running backs and receivers who missed a year came back at about three quarters of that line, quarterbacks and tight ends at all of it. A rookie with under 4 games has a line only as an early pick at running back or receiver.</li>
           </ul>
         </details>
       </div>

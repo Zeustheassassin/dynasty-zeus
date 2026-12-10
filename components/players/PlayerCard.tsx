@@ -213,7 +213,7 @@ export default function PlayerCard({
                 </p>
               ) : null}
               {seasons.baseGames != null && seasons.baseGames < SHORT_SEASON_GAMES && (
-                <p className="text-ink-3">Short season: {seasons.baseGames} games this year.</p>
+                <p className="text-ink-3">{seasons.lost ? `Lost season: ${seasons.baseGames} game${seasons.baseGames === 1 ? "" : "s"} this year, on injured reserve. His line is read from last season, a year on.` : `Short season: ${seasons.baseGames} games this year.`}</p>
               )}
               <p className="text-[12px] text-ink-3">{inLeague ? `${selectedLeague.name}'s scoring.` : "PPR, TE +0.5."}</p>
             </>

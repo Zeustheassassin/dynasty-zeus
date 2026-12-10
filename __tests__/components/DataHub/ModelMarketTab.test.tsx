@@ -79,6 +79,13 @@ describe("ModelMarketTab", () => {
     expect(open).toHaveBeenCalledWith("a");
   });
 
+  it("says Lost season for a veteran read from the season before his injury", () => {
+    outlook.state = { ...READY, next: [next("a", 20, 16), { ...next("b", 6, 6, 2), lost: true, hurt: true }, next("c", 9, 16)] };
+    renderTab();
+    expect(screen.getByText("Lost season")).toBeTruthy();
+    expect(screen.queryByText("Short season")).toBeNull();
+  });
+
   it("Buy and Sell list the biggest gaps", () => {
     outlook.state = READY;
     renderTab();

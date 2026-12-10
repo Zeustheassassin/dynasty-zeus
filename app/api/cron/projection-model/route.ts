@@ -299,7 +299,7 @@ interface NextSeasonSource {
  *  over Sleeper clears an injury status long before next season's line stops mattering, so the mark is kept. */
 async function savedHurt(db: Admin, season: number): Promise<Set<string>> {
   const { data, error } = await db.from("projection_outlook_rows").select("gsis_id")
-    .eq("season", season).eq("kind", "next").gte("week", 18).eq("data->>hurt", "true").limit(2000);
+    .eq("season", season).eq("kind", "next").gte("week", 18).eq("data->>hurt", "true").order("taken_at", { ascending: false }).limit(2000);
   if (error) { log.warn("saved reserve marks unreadable", { err: error.message }); return new Set(); }
   return new Set((data ?? []).map((r: { gsis_id: string }) => r.gsis_id));
 }
@@ -421,7 +421,7 @@ async function saveNextSeason(
     roster: { ...roster.summary, assumeGone, preseason, status, notes: roster.notes },
     rookies: rookies.info, rookieRooms: rookies.rooms,
   },
-    next.map((r) => ({ gsis: r.gsis, sleeperId: r.sleeperId, name: r.name, pos: r.pos, team: r.team, data: { age: r.age, games: r.games, st: r.st, base: r.base, baseGames: r.baseGames, why: r.why, status: r.status ?? null, from: r.from ?? null, ...(r.behind ? { behind: r.behind } : {}), ...(r.backup ? { backup: true } : {}), ...(r.prev ? { prev: r.prev } : {}), ...(r.rookie ? { rookie: r.rookie } : {}) } })));
+    next.map((r) => ({ gsis: r.gsis, sleeperId: r.sleeperId, name: r.name, pos: r.pos, team: r.team, data: { age: r.age, games: r.games, st: r.st, base: r.base, baseGames: r.baseGames, why: r.why, status: r.status ?? null, from: r.from ?? null, ...(r.behind ? { behind: r.behind } : {}), ...(r.backup ? { backup: true } : {}), ...(r.prev ? { prev: r.prev } : {}), ...(r.rookie ? { rookie: r.rookie } : {}), ...(r.hurt ? { hurt: true } : {}), ...(r.lost ? { lost: true } : {}) } })));
   return { rows: saved, status, assumeGone, rookies: rookies.rows.length };
 }
 

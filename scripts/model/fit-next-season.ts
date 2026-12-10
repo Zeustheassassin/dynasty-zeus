@@ -32,8 +32,8 @@ import { computeLeagueFpts, DEFAULT_SCORING } from "../../lib/helpers/scoring";
 import type { PlayerGameRow } from "../../lib/nflverse/ingest";
 import { fitRidge } from "../../lib/projections/linearModel";
 import {
-  AGE_MID, draftCapital, GAMES_FEATURES, gamesFeatures, NEXT_COMPONENTS, NEXT_FEATURES, NEXT_MIN_GAMES, nextSeasonFeatures, projectNextSeason, seasonLine, SEASON_GAMES,
-  type NextSeasonInput, type NextSeasonModel, type RookiePrior, type SeasonLine,
+  AGE_MID, draftCapital, GAMES_FEATURES, gamesFeatures, LOST_MIN_GAMES, NEXT_COMPONENTS, NEXT_FEATURES, NEXT_MIN_GAMES, nextSeasonFeatures, projectNextSeason, seasonLine, SEASON_GAMES,
+  type LostSeason, type NextSeasonInput, type NextSeasonModel, type RookiePrior, type SeasonLine,
 } from "../../lib/projections/nextSeason";
 import { rosterMoves, seasonShares, vacatedWork, type Align } from "../../lib/projections/offseason";
 import { pffRoleIndex } from "../../lib/projections/pffRoles";
@@ -65,6 +65,15 @@ const ROOKIE_TOP_PICK = Number(args.find((a) => a.startsWith("--rookie-top="))?.
  *  2.79 (n 105); QB 3.34 → 3.36 (n 36: nothing gained) and TE 3.04 → 3.59 (n 33: worse), so neither has it. The test
  *  itself always reads all four. */
 const ROOKIE_POSITIONS = (args.find((a) => a.startsWith("--rookie-pos="))?.slice("--rookie-pos=".length) ?? "RB,WR").split(",").filter(Boolean);
+/** The lost seasons are read from this season on (the pairs start at HISTORY_FROM; a lost season needs only a
+ *  player's lines and his roster status). */
+const LOST_FROM = 2015;
+/** The lost-season markdown is fitted for these positions together: one alone has too few who came back (5
+ *  quarterbacks since 2016). Running backs and receivers came back at about 0.78 of the line their season before
+ *  pointed to in every fold, quarterbacks and tight ends at about 1. */
+const LOST_GROUPS: readonly (readonly ModelPosition[])[] = [["RB", "WR"], ["QB", "TE"]];
+/** A group with fewer lost seasons that came back than this reads every position's rate (the by-position read). */
+const LOST_MIN_N = 10;
 /** The cut-short test: a full rookie year read as if only its first games had been played. */
 const CUTS = [4, 6, 8] as const;
 const MODEL_FILE = path.resolve(__dirname, "../../lib/projections/models/nextSeason.json");
@@ -99,6 +108,8 @@ async function main() {
 
   // Every player-season.
   const all = new Map<string, PlayerSeason>(); // `${season}|${gsis}`
+  // The seasons before HISTORY_FROM, read only for the lost seasons below (no pair is made from them).
+  const older = new Map<string, PlayerSeason>();
   const birth = new Map<string, string>(), rookieYear = new Map<string, number>();
   // His overall draft pick, and his roster status in the last regular-season week he has one (RES = a reserve list).
   const pickOf = new Map<string, number>();
@@ -108,7 +119,9 @@ async function main() {
   const teamNext = new Map<string, string | null>(); // `${season}|${gsis}` → his team going into `season`
   // A rookie's games in the order he played them (the cut-short test reads the first few).
   const rookieGames = new Map<string, PlayerGameRow[]>(); // `${season}|${gsis}`
-  for (const S of seasons) {
+  const lineSeasons: number[] = [];
+  for (let s = Math.min(LOST_FROM, HISTORY_FROM); s <= lastTest; s++) lineSeasons.push(s);
+  for (const S of lineSeasons) {
     const rows = loadPlayerGames(S);
     for (const i of loadPlayerIds(S)) {
       if (i.birth_date) birth.set(i.gsis_id, i.birth_date);
@@ -138,6 +151,7 @@ async function main() {
       const share = shares.get(gsis);
       if (!line || !share) continue;
       if (!teamNext.has(`${S}|${gsis}`)) teamNext.set(`${S}|${gsis}`, list[0].team ?? null);
+      if (S < HISTORY_FROM) { older.set(`${S}|${gsis}`, { ...share, season: S, line }); continue; }
       all.set(`${S}|${gsis}`, { ...share, season: S, line });
       if (rookieYear.get(gsis) === S) rookieGames.set(`${S}|${gsis}`, list.filter(playedGame));
     }
@@ -193,7 +207,30 @@ async function main() {
       },
     });
   }
-  console.log(`${all.size} player-seasons, ${pairs.length} pairs ${seasons[0]}→${seasons[0] + 1} … ${lastTest - 1}→${lastTest} · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  // Veterans who lost season S (startup draft plan M1, 2026-12-10): LOST_MIN_GAMES+ games in S−1, under
+  // NEXT_MIN_GAMES in S, and on a reserve list in the last week of S that lists him. No pair is made from them
+  // (season S has no line to read), so until M1 they had no next-season line. Read from 2015 on: the class is small.
+  interface Lost {
+    S: number; gsis: string; pos: ModelPosition; name: string; curGames: number; back: PlayerSeason; before: SeasonLine | null; next: SeasonLine | null;
+    age: number | null; moved: boolean; rookieBack: boolean; pick: number | null;
+  }
+  const lost: Lost[] = [];
+  const seasonOf = (S: number, gsis: string) => all.get(`${S}|${gsis}`) ?? older.get(`${S}|${gsis}`) ?? null;
+  for (const b of [...older.values(), ...all.values()]) {
+    const S = b.season + 1;
+    if (S + 1 > lastTest || b.line.games < LOST_MIN_GAMES) continue;
+    const cur = seasonOf(S, b.gsis)?.line ?? null;
+    if (cur && cur.games >= NEXT_MIN_GAMES) continue;
+    const status = lastStatus.get(`${S}|${b.gsis}`)?.status;
+    if (status !== "RES" && status !== "PUP") continue;
+    const bd = birth.get(b.gsis), to = teamNext.get(`${S + 1}|${b.gsis}`) ?? null;
+    lost.push({
+      S, gsis: b.gsis, pos: b.pos, name: listed.get(b.gsis)?.name ?? b.gsis, curGames: cur?.games ?? 0, back: b, before: seasonOf(S - 2, b.gsis)?.line ?? null,
+      next: seasonOf(S + 1, b.gsis)?.line ?? null, age: bd ? (Date.parse(`${S + 1}-09-01`) - Date.parse(bd)) / (365.25 * 86400_000) : null,
+      moved: !!to && to !== b.team, rookieBack: rookieYear.get(b.gsis) === b.season, pick: pickOf.get(b.gsis) ?? null,
+    });
+  }
+  console.log(`${all.size} player-seasons, ${pairs.length} pairs ${seasons[0]}→${seasons[0] + 1} … ${lastTest - 1}→${lastTest}, ${lost.length} lost seasons · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
   /** `everyPosition`: keep the draft slot's line for all four positions (the cut-short test reads each). */
   function fit(train: readonly Pair[], vacancy: Vacancy, everyPosition = false): NextSeasonModel {
@@ -269,6 +306,54 @@ async function main() {
   // The real short rookie years (4-8 games) and the same blend weights: season totals.
   const realShort: Array<{ early: boolean; real: number; pred: number[] }> = [];
   const thinRows: Array<{ T: number; name: string; pos: ModelPosition; pick: number; games: number; reserve: boolean; ppg: number; g: number; realPpg: number; realG: number }> = [];
+  // The lost seasons: the line as the app makes it (projectNextSeason with `lost`), under each way of marking it down.
+  interface LostRow { T: number; l: Lost; real: { ppg: number; games: number } | null; ppg: Record<string, number>; games: Record<string, number>; notes: string }
+  const lostRows: LostRow[] = [];
+  /** `before`: also hand it the season before the one read (the daily run holds two seasons, so the app can't). */
+  const lostInput = (l: Lost, before = false): NextSeasonInput => ({
+    pos: l.pos, age: l.age, secondYear: l.rookieBack, cur: l.back.line, prev: before ? l.before : null, moved: l.moved, vacTgt: 0, vacCarry: 0,
+    pick: l.rookieBack ? l.pick : null, reserve: true, lost: { games: l.curGames, perGame: {} },
+  });
+  const unmarked = (m: NextSeasonModel): NextSeasonModel => ({ ...m, lost: undefined });
+  /** The markdown: what the lost seasons in `train` that came back posted next to the unmarked line, per group. */
+  const lostTerm = (m: NextSeasonModel, train: readonly Lost[], groups: readonly (readonly ModelPosition[])[]): LostSeason => {
+    const plain = unmarked(m);
+    const back = train.filter((l) => l.next && l.next.games >= NEXT_MIN_GAMES).map((l) => ({ l, pred: pts(projectNextSeason(plain, lostInput(l)).st, l.pos), real: pts(l.next!.perGame, l.pos) }));
+    const ratio = (list: typeof back) => {
+      let num = 0, den = 0;
+      for (const b of list) { const w = b.l.next!.games; num += w * b.pred * b.real; den += w * b.pred * b.pred; }
+      return den > 0 ? Math.min(1, num / den) : 1;
+    };
+    const every = ratio(back);
+    const term: LostSeason = { minGames: LOST_MIN_GAMES, rate: { QB: every, RB: every, WR: every, TE: every }, n: { QB: back.length, RB: back.length, WR: back.length, TE: back.length } };
+    for (const group of groups) {
+      const list = back.filter((b) => group.includes(b.l.pos));
+      if (list.length < LOST_MIN_N) continue;
+      for (const P of group) { term.rate[P] = ratio(list); term.n[P] = list.length; }
+    }
+    return term;
+  };
+  const LOST_READS = ["no markdown", "one markdown", "by position", "shipped"] as const;
+  /** Every lost season in `testList`, each markdown fitted on `trainList` only. */
+  const gradeLost = (m: NextSeasonModel, trainList: readonly Lost[], testList: readonly Lost[], T: number, into: LostRow[]) => {
+    const terms: Record<(typeof LOST_READS)[number], LostSeason | undefined> = {
+      "no markdown": undefined, "one markdown": lostTerm(m, trainList, []), "by position": lostTerm(m, trainList, MODEL_POSITIONS.map((P) => [P])), shipped: lostTerm(m, trainList, LOST_GROUPS),
+    };
+    const rates = (term: LostSeason | undefined) => (term ? MODEL_POSITIONS.map((P) => `${P} ${term.rate[P].toFixed(2)}`).join(" ") : "");
+    for (const l of testList) {
+      const shipped = projectNextSeason({ ...m, lost: terms.shipped }, lostInput(l));
+      const ppg: Record<string, number> = { "the season before": pts(l.back.line.perGame, l.pos) };
+      for (const read of LOST_READS) ppg[read] = pts(projectNextSeason({ ...m, lost: terms[read] }, lostInput(l)).st, l.pos);
+      ppg["shipped + the season before that"] = pts(projectNextSeason({ ...m, lost: terms.shipped }, lostInput(l, true)).st, l.pos);
+      into.push({
+        T, l, real: l.next ? { ppg: pts(l.next.perGame, l.pos), games: l.next.games } : null, ppg,
+        // The games fit as it stands (the games he did play, the season before's line, every missed game an injury),
+        // next to the same fit reading the season before as if it were the one just played.
+        games: { shipped: shipped.games, "as the season before": projectNextSeason(unmarked(m), { ...lostInput(l), lost: undefined, reserve: false }).games },
+        notes: `one markdown ${terms["one markdown"]!.rate.RB.toFixed(2)} · by position ${rates(terms["by position"])} · shipped ${rates(terms.shipped)} (${LOST_GROUPS.map((g) => `${g.join("/")} from ${terms.shipped!.n[g[0]]}`).join(", ")})`,
+      });
+    }
+  };
   const withK = (m: NextSeasonModel, k: number): NextSeasonModel => ({
     ...m, pos: Object.fromEntries(MODEL_POSITIONS.map((P) => [P, { ...m.pos[P], ...(m.pos[P].rookie ? { rookie: { ...m.pos[P].rookie!, full: k } } : {}) }])) as NextSeasonModel["pos"],
   });
@@ -327,6 +412,7 @@ async function main() {
         if (line) cuts.push({ T, pos: p.pos, early, cut: n, real, pred: ppgOf({ ...x, cur: line, reserve: false }) });
       }
     }
+    gradeLost(models.overlap, lost.filter((l) => l.S + 1 < T), lost.filter((l) => l.S + 1 === T), T, lostRows);
     for (const t of thin) {
       // Only where the draft slot's line is kept: no other position gets a line from under four games.
       if (t.S + 1 !== T || !models.overlap.pos[t.pos].rookie) continue;
@@ -397,6 +483,43 @@ async function main() {
   }
 
   const shipped = fit(pairs, "overlap");
+  shipped.lost = lostTerm(shipped, lost, LOST_GROUPS);
+  // The same on every lost season since LOST_FROM: the lines from the fit on every pair (none of these players'
+  // return seasons is in a pair: a lost season has no line to pair), each return season's markdown fitted on the others.
+  const lostEvery: LostRow[] = [];
+  for (const T of [...new Set(lost.map((l) => l.S + 1))].sort()) gradeLost(shipped, lost.filter((l) => l.S + 1 !== T), lost.filter((l) => l.S + 1 === T), T, lostEvery);
+
+  const lostTable = (name: string, list: readonly LostRow[]) => {
+    if (list.length === 0) return;
+    const played = list.filter((r) => r.real && r.real.games >= NEXT_MIN_GAMES);
+    const cell = (d: readonly number[]) => (d.length ? `${mae(d).toFixed(d.length && Math.abs(mean(d)) >= 10 ? 1 : 2)} (${mean(d) >= 0 ? "+" : ""}${mean(d).toFixed(Math.abs(mean(d)) >= 10 ? 1 : 2)})` : "–");
+    const realTotal = (r: LostRow) => (r.real ? r.real.ppg * r.real.games : 0);
+    out.push(`  ${name}: n ${list.length} (real ${mean(list.map((r) => r.real?.games ?? 0)).toFixed(1)} games, ${mean(list.map(realTotal)).toFixed(0)} points), ${played.length} back for ${NEXT_MIN_GAMES}+ games (real ${played.length ? mean(played.map((r) => r.real!.ppg)).toFixed(1) : "–"} a game)`);
+    out.push(`      points a game  ${Object.keys(list[0].ppg).map((key) => `${key} ${cell(played.map((r) => r.ppg[key] - r.real!.ppg))}`).join(" · ")}`);
+    out.push(`      games          ${Object.keys(list[0].games).map((key) => `${key} ${cell(list.map((r) => r.games[key] - (r.real?.games ?? 0)))}`).join(" · ")}`);
+    out.push(`      season total   ${LOST_READS.map((read) => `${read} ${cell(list.map((r) => r.ppg[read] * r.games.shipped - realTotal(r)))}`).join(" · ")} · no markdown, games as the season before ${cell(list.map((r) => r.ppg["no markdown"] * r.games["as the season before"] - realTotal(r)))} · the season before's total ${cell(list.map((r) => r.ppg["the season before"] * r.l.back.line.games - realTotal(r)))} · no line ${cell(list.map((r) => -realTotal(r)))}`);
+  };
+  const lostTables = (rows: readonly LostRow[]) => {
+    lostTable("all", rows);
+    for (const floor of [6, 8, 12]) lostTable(`${floor}+ points a game the season before`, rows.filter((r) => r.ppg["the season before"] >= floor));
+    const strong = rows.filter((r) => r.ppg["the season before"] >= 8);
+    for (const [name, lo, hi] of [["27 and under at his return", 0, 28], ["28–30", 28, 31], ["31 and over", 31, 99]] as const) lostTable(`8+ points a game, ${name}`, strong.filter((r) => r.l.age != null && r.l.age >= lo && r.l.age < hi));
+    for (const P of MODEL_POSITIONS) lostTable(`8+ points a game, ${P}`, strong.filter((r) => r.l.pos === P));
+    lostTable("8+ points a game, no game in the lost season", strong.filter((r) => r.l.curGames === 0));
+    lostTable("8+ points a game, 1–3 games in it", strong.filter((r) => r.l.curGames > 0));
+    out.push("    The markdown each return season was read with:");
+    for (const T of [...new Set(rows.map((r) => r.T))].sort()) out.push(`      ${T}: ${rows.find((r) => r.T === T)!.notes}`);
+  };
+  out.push("", `Veterans who lost a season (${LOST_MIN_GAMES}+ games the season before, under ${NEXT_MIN_GAMES} in it, on a reserve list at its end; no line before 2026-12-10). The line is the season before read by the fit as the season just played, at the age he comes back at, × a markdown; games are the games fit with the games he did play, the season before's line and every missed game an injury. Miss and lean (model − real); the markdown is "shipped" = ${LOST_GROUPS.map((g) => g.join(" and ")).join(" together, ")} together.`);
+  out.push(`  Shipped (fit on every lost season ${Math.min(...lost.map((l) => l.S))}–${Math.max(...lost.map((l) => l.S))}, n ${lost.length}): ${MODEL_POSITIONS.map((P) => `${P} ×${shipped.lost!.rate[P].toFixed(3)} (from ${shipped.lost!.n[P]})`).join(" · ")}`);
+  out.push("", `  Held out, rolling (returns ${firstTest}–${lastTest}: the lines from the fit on earlier pairs, the markdown from earlier lost seasons):`);
+  lostTables(lostRows);
+  out.push("    The 8+ points a game ones:");
+  for (const r of lostRows.filter((x) => x.ppg["the season before"] >= 8)) {
+    out.push(`      ${r.T} ${r.l.name.slice(0, 22).padEnd(22)} ${r.l.pos} age ${r.l.age?.toFixed(0) ?? " ?"} · ${r.l.curGames} g in the lost season · before ${r.ppg["the season before"].toFixed(1)} × ${r.l.back.line.games} · model ${r.ppg.shipped.toFixed(1)} × ${r.games.shipped.toFixed(1)} = ${(r.ppg.shipped * r.games.shipped).toFixed(0)} · real ${r.real ? `${r.real.ppg.toFixed(1)} × ${r.real.games} = ${(r.real.ppg * r.real.games).toFixed(0)}` : "never played"}`);
+  }
+  out.push("", `  Every lost season (returns ${Math.min(...lost.map((l) => l.S + 1))}–${lastTest}: the lines from the fit on every pair, each return season's markdown from the other seasons):`);
+  lostTables(lostEvery);
   out.push("", `Age curves (fit on every pair; next season's points per game for the same season's line at each age ÷ the same at the middle age, and in brackets ÷ his season before; middle ages ${MODEL_POSITIONS.map((P) => `${P} ${AGE_MID[P]}`).join(", ")}):`);
   for (const P of MODEL_POSITIONS) out.push(`  ${P}  ${shipped.pos[P].curve.filter((c) => c.age % 2 === 0 || c.age === 21).map((c) => `${c.age}: ${c.mult.toFixed(2)} [${c.step.toFixed(2)}]`).join("  ")}`);
   out.push("", "Vacated work's weight (fit on every pair; the stat's change per touch a game opened up at his spots):");

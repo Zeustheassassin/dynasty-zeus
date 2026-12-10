@@ -7,10 +7,12 @@ import path from "node:path";
 import type { PlayerGameRow } from "@/lib/nflverse/ingest";
 import { computeLeagueFpts, DEFAULT_SCORING } from "@/lib/helpers/scoring";
 import {
-  AGE_MID, ageEffect, draftCapital, GAMES_FEATURES, gamesFeatures, isReserveStatus, lateness, fullSeasonGames, NEXT_FEATURES, NEXT_MIN_GAMES, nextSeasonFeatures, nextSeasonRow, NO_GAMES, projectNextSeason, projectNextSeasonRows,
+  AGE_MID, ageEffect, draftCapital, GAMES_FEATURES, gamesFeatures, isReserveStatus, lateness, fullSeasonGames, LOST_FULL_MISSED, LOST_MIN_GAMES, lostRate, NEXT_FEATURES, NEXT_MIN_GAMES, nextSeasonFeatures, nextSeasonRow, NO_GAMES, projectNextSeason, projectNextSeasonRows,
   rookieOwnShare, rookiePriorLine, seasonLine, SEASON_GAMES, type NextSeasonInput, type NextSeasonModel, type RookiePrior, type SeasonLine,
 } from "@/lib/projections/nextSeason";
 import type { RosterFacts } from "@/lib/projections/offseason";
+import { nextRowFromDb, twoSeasonPpg } from "@/lib/projections/outlook";
+import { playerSeasons } from "@/lib/projections/modelValue";
 import { modelPosition } from "@/lib/projections/playerLayer";
 
 const MODEL = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../lib/projections/models/nextSeason.json"), "utf8")) as NextSeasonModel;
@@ -388,5 +390,172 @@ describe("a rookie year too short to read alone", () => {
     expect(none.games).toBeGreaterThan(0);
     expect(none).toMatchObject({ hurt: true, pick: 40 });
     expect(NO_GAMES).toEqual({ games: 0, perGame: {}, late: {} });
+  });
+});
+
+// A veteran who lost the season (startup draft plan M1, 2026-12-10): read from the season before it, marked down by
+// what players who missed a year went on to post, his games from the games fit.
+describe("a lost season", () => {
+  const RB = { rush_att: 16, rush_yd: 72, rush_td: 0.6, rec_tgt: 3.5, rec: 2.8, rec_yd: 22, rec_td: 0.1, rush_fd: 4 };
+  const rb = (st: Record<string, number>) => computeLeagueFpts(st, DEFAULT_SCORING, "RB");
+  const lostInput = (over: Partial<NextSeasonInput> = {}): NextSeasonInput => input({ pos: "RB", age: 27, cur: line(RB, 16), prev: null, reserve: true, lost: { games: 1, perGame: { rush_att: 9, rush_yd: 30 } }, ...over });
+  const lost = MODEL.lost!;
+
+  it("ships a markdown for running backs and receivers, fitted together, and next to none for quarterbacks and tight ends", () => {
+    expect(lost.minGames).toBe(LOST_MIN_GAMES);
+    expect(lost.rate.RB).toBe(lost.rate.WR);
+    expect(lost.rate.QB).toBe(lost.rate.TE);
+    expect(lost.rate.RB).toBeGreaterThan(0.65);
+    expect(lost.rate.RB).toBeLessThan(0.9);
+    expect(lost.rate.QB).toBeGreaterThan(0.95);
+    expect(lost.rate.QB).toBeLessThanOrEqual(1);
+    expect(lost.n.RB).toBeGreaterThanOrEqual(40);
+  });
+
+  it("the markdown is whole once fourteen games are missed and a share of it before, and 1 with no fit or no lost season", () => {
+    expect(LOST_FULL_MISSED).toBe(SEASON_GAMES - NEXT_MIN_GAMES + 1);
+    expect(lostRate(lost, "RB", { games: 0, perGame: {} })).toBeCloseTo(lost.rate.RB, 9);
+    expect(lostRate(lost, "RB", { games: 3, perGame: {} })).toBeCloseTo(lost.rate.RB, 9);
+    // Three weeks into injured reserve: 7 of 14.
+    expect(lostRate(lost, "RB", { games: 1, of: 8, perGame: {} })).toBeCloseTo(1 - (1 - lost.rate.RB) / 2, 9);
+    expect(lostRate(lost, "RB", { games: 2, of: 2, perGame: {} })).toBe(1);
+    expect(lostRate(undefined, "RB", { games: 0, perGame: {} })).toBe(1);
+    expect(lostRate(lost, "RB", null)).toBe(1);
+  });
+
+  it("reads the season before as the fit reads any season, each stat times the markdown", () => {
+    const x = lostInput();
+    const back = projectNextSeason(MODEL, x), asIs = projectNextSeason(MODEL, { ...x, lost: undefined, reserve: false });
+    for (const stat of ["rush_att", "rush_yd", "rush_td", "rec", "rec_yd"]) expect(back.st[stat]).toBeCloseTo(lost.rate.RB * asIs.st[stat], 9);
+    // The stats that follow a parent keep last season's ratio.
+    expect(back.st.rush_fd / back.st.rush_att).toBeCloseTo(RB.rush_fd / RB.rush_att, 9);
+    expect(rb(back.st)).toBeCloseTo(lost.rate.RB * rb(asIs.st), 6);
+    // A quarterback or tight end keeps nearly all of it.
+    const te = lostInput({ pos: "TE", cur: line(WR, 16) });
+    expect(pts(projectNextSeason(MODEL, te).st) / pts(projectNextSeason(MODEL, { ...te, lost: undefined, reserve: false }).st)).toBeCloseTo(lost.rate.TE, 6);
+    // A model fitted before the markdown existed changes nothing per game.
+    expect(projectNextSeason({ ...MODEL, lost: undefined }, x).st).toEqual(asIs.st);
+  });
+
+  it("expects fewer games than the season before alone would say, more for a better or younger player, never more than a healthy one", () => {
+    const x = lostInput();
+    const back = projectNextSeason(MODEL, x).games, asIs = projectNextSeason(MODEL, { ...x, lost: undefined, reserve: false }).games;
+    expect(back).toBeGreaterThan(3);
+    expect(back).toBeLessThan(asIs);
+    const scrub = Object.fromEntries(Object.entries(RB).map(([k, v]) => [k, v / 3]));
+    expect(projectNextSeason(MODEL, lostInput({ cur: line(scrub, 16) })).games).toBeLessThan(back);
+    expect(projectNextSeason(MODEL, lostInput({ age: 32 })).games).toBeLessThan(projectNextSeason(MODEL, lostInput({ age: 24 })).games);
+    // The games fit is the one any hurt starter gets: the games he played, last season's line, every missed game an injury.
+    const games = projectNextSeason(MODEL, { ...x, lost: undefined, secondYear: false, pick: null, reserve: true, prev: x.cur, cur: { games: 1, perGame: RB, late: RB } }).games;
+    expect(back).toBeCloseTo(games, 9);
+  });
+
+  it("the row says what happened: this season as he played it, last season the one read, and why", () => {
+    const row = nextSeasonRow(MODEL, lostInput({ age: 29.4 }), { gsis: "g", sleeperId: "s", name: "A Back", team: "CLE" });
+    expect(row).toMatchObject({ lost: true, hurt: true, baseGames: 1, base: { rush_att: 9, rush_yd: 30 }, prev: { games: 16 } });
+    expect(row.prev!.ppg).toBeCloseTo(rb(RB), 1);
+    expect(row.why[0]).toBe("This season: 1 game, then injured reserve: too few to read");
+    expect(row.why[1]).toMatch(/^Last season: \d+\.\d a game over 16 games: his line is read from it, a year on$/);
+    expect(row.why[2]).toMatch(/^A lost season: ×0\.\d\d on every stat, what RBs who missed a season went on to post/);
+    expect(row.why.some((w) => w.startsWith("On injured reserve"))).toBe(false);
+    expect(row.why[row.why.length - 1]).toMatch(/^Expected games: \d+\.\d of 17 \(1 of his team's games this season, how good he was last season, his age, the injury\)$/);
+    const none = nextSeasonRow(MODEL, lostInput({ pos: "TE", cur: line(WR, 14), lost: { games: 0, of: 12, perGame: {} } }), { gsis: "g", sleeperId: "s", name: "A Tight End", team: "CLE" });
+    expect(none.why[0]).toBe("This season: no game played, on injured reserve");
+    expect(none.why[2]).toMatch(/^A lost season: ×0\.\d\d|^A lost season: no markdown/);
+    expect(none.why[none.why.length - 1]).toMatch(/0 of his team's 12 games so far/);
+    expect(none).toMatchObject({ baseGames: 0, base: {} });
+    // His rookie year the one read: the pick is said beside it.
+    expect(nextSeasonRow(MODEL, lostInput({ secondYear: true, pick: 20 }), { gsis: "g", sleeperId: "s", name: "A", team: "CLE" }).why.join(" ")).toMatch(/Last season was his rookie year: pick 20 of his draft counts beside it/);
+  });
+
+  it("is kept through a save: the marks, and a quarterback's two seasons for who starts", () => {
+    const QB = { pass_att: 34, pass_cmp: 22, pass_yd: 250, pass_td: 1.7, pass_int: 0.6, rush_att: 4, rush_yd: 20 };
+    const row = nextSeasonRow(MODEL, lostInput({ pos: "QB", cur: line(QB, 15), lost: { games: 0, perGame: {} } }), { gsis: "g", sleeperId: "s", name: "A Passer", team: "CLE" });
+    const read = nextRowFromDb({ gsis_id: "g", sleeper_id: "s", name: "A Passer", position: "QB", team: "CLE", data: { ...row } as unknown as Record<string, unknown> });
+    expect(read).toMatchObject({ lost: true, hurt: true, baseGames: 0 });
+    // No game this season: his two-season number is last season's, so the fill-in doesn't outrank him.
+    expect(twoSeasonPpg(read)).toBeCloseTo(row.prev!.ppg, 6);
+    const seasons = playerSeasons([], [read], DEFAULT_SCORING, null)[0];
+    expect(seasons).toMatchObject({ lost: true, baseGames: 0 });
+  });
+
+  describe("who gets one", () => {
+    const game = (gsis: string, season: number, week: number, team: string, stats: Record<string, number>, position = "RB") => ({
+      season, week, gsis_id: gsis, game_id: `${season}_${week}_${team}`, team, opponent: "LV", position, name: gsis, sleeper_id: `s-${gsis}`, offense_snaps: 40, offense_pct: 0.7, st_snaps: 0, stats, usage: {},
+    }) as PlayerGameRow;
+    const season25 = (gsis: string, games: number, team = "CLE") => Array.from({ length: games }, (_, i) => game(gsis, 2025, i + 1, team, RB));
+    const mate = (weeks: number, team = "CLE") => Array.from({ length: weeks }, (_, i) => game(`mate-${team}`, 2026, i + 1, team, WR, "WR"));
+    const run = (rows: PlayerGameRow[], who: Record<string, { reserve?: boolean; exp?: number; team?: string | null; pick?: number | null }>, roster?: Parameters<typeof projectNextSeasonRows>[1]["roster"], model = MODEL) =>
+      projectNextSeasonRows(model, {
+        season: 2026, rows, modelPosition, yearsToSeptember: 0.75, roster,
+        who: (gsis) => ({ sleeperId: `s-${gsis}`, name: gsis, team: "CLE", age: 26, exp: 4, ...who[gsis] }),
+      });
+    const ids = (out: { gsis: string; lost?: boolean }[]) => out.filter((r) => r.lost).map((r) => r.gsis).sort();
+
+    it("a veteran on a reserve list with under four games and a real season before; nobody else", () => {
+      const rows = [
+        ...mate(13),
+        ...season25("lostTwo", 16), game("lostTwo", 2026, 1, "CLE", RB), game("lostTwo", 2026, 2, "CLE", RB),
+        ...season25("lostNone", 12),
+        ...season25("healthy", 16), game("healthy", 2026, 1, "CLE", RB),
+        ...season25("thinBefore", LOST_MIN_GAMES - 1),
+        ...season25("fourGames", 16), ...[1, 2, 3, 4].map((w) => game("fourGames", 2026, w, "CLE", RB)),
+        game("noBefore", 2026, 1, "CLE", RB),
+      ];
+      const who = { lostTwo: { reserve: true }, lostNone: { reserve: true }, healthy: {}, thinBefore: { reserve: true }, fourGames: { reserve: true }, noBefore: { reserve: true } };
+      const out = run(rows, who);
+      expect(ids(out)).toEqual(["lostNone", "lostTwo"]);
+      // Not on a reserve list, too thin a season before, or no season before: no line, as before.
+      expect(out.map((r) => r.gsis).sort()).toEqual(["fourGames", "lostNone", "lostTwo", "mate-CLE"]);
+      const two = out.find((r) => r.gsis === "lostTwo")!, none = out.find((r) => r.gsis === "lostNone")!;
+      expect(two).toMatchObject({ baseGames: 2, hurt: true, prev: { games: 16 }, team: "CLE" });
+      expect(none).toMatchObject({ baseGames: 0, base: {}, prev: { games: 12 } });
+      // Two of his team's thirteen games: eleven missed, most of the markdown.
+      expect(two.why.join(" ")).toMatch(/2 of his team's 13 games so far/);
+      expect(rb(two.st)).toBeGreaterThan(0.6 * rb(RB));
+      expect(rb(two.st)).toBeLessThan(rb(RB));
+      // Four games on a reserve list is a short season of his own, read as before.
+      expect(out.find((r) => r.gsis === "fourGames")).toMatchObject({ baseGames: 4, hurt: true });
+      expect(out.find((r) => r.gsis === "fourGames")!.lost).toBeUndefined();
+      // A model fitted before the markdown: nobody is read from the season before.
+      expect(ids(run(rows, who, undefined, { ...MODEL, lost: undefined }))).toEqual([]);
+    });
+
+    it("waits until he has missed four of his team's games: before that nobody has a line", () => {
+      const rows = [...season25("early", 16), game("early", 2026, 1, "CLE", RB)];
+      expect(ids(run([...rows, ...mate(4)], { early: { reserve: true } }))).toEqual([]);
+      expect(ids(run([...rows, ...mate(5)], { early: { reserve: true } }))).toEqual(["early"]);
+      // No game of his own this season: his team's weeks are read from Sleeper's team for him.
+      expect(ids(run([...season25("out", 16), ...mate(3)], { out: { reserve: true } }))).toEqual([]);
+      expect(ids(run([...season25("out", 16), ...mate(4)], { out: { reserve: true } }))).toEqual(["out"]);
+    });
+
+    it("reads a new team since the season his line comes from, and his rookie year when that was it", () => {
+      const rows = [...mate(17), ...mate(17, "DEN"), ...season25("moved", 16, "DEN"), ...season25("stayed", 16), ...season25("soph", 16)];
+      const out = run(rows, { moved: { reserve: true }, stayed: { reserve: true }, soph: { reserve: true, exp: 1, pick: 40 } });
+      expect(out.find((r) => r.gsis === "moved")!.why).toContain("Changed teams");
+      expect(out.find((r) => r.gsis === "stayed")!.why).not.toContain("Changed teams");
+      expect(out.find((r) => r.gsis === "soph")).toMatchObject({ lost: true, pick: 40 });
+      expect(out.find((r) => r.gsis === "stayed")!.pick).toBeUndefined();
+      // The season over: the whole markdown, and no "so far".
+      expect(out.find((r) => r.gsis === "stayed")!.why.join(" ")).toMatch(/0 of his team's games this season/);
+    });
+
+    it("follows next season's rosters: gone with no team in the preseason or retired, a new team's line when he moved", () => {
+      const rows = [...mate(17), ...mate(17, "DEN"), ...season25("signed", 16), ...season25("unsigned", 16), ...season25("retired", 16), ...season25("traded", 16)];
+      const facts: Record<string, RosterFacts> = {
+        signed: { teamNow: "CLE", read: null, call: null }, unsigned: { teamNow: null, read: null, call: null },
+        retired: { teamNow: null, read: null, call: null, inactive: true }, traded: { teamNow: "DEN", read: null, call: null },
+      };
+      const who = Object.fromEntries(Object.keys(facts).map((k) => [k, { reserve: true, team: facts[k].teamNow ?? null }]));
+      const roster = (preseason: boolean): Parameters<typeof projectNextSeasonRows>[1]["roster"] => ({ pff: null, facts: (gsis) => facts[gsis] ?? { teamNow: undefined, read: null, call: null }, clock: { assumeGone: false, preseason } });
+      const spring = run(rows, who, roster(false));
+      expect(ids(spring)).toEqual(["signed", "traded", "unsigned"]);
+      expect(spring.find((r) => r.gsis === "traded")).toMatchObject({ team: "DEN", status: "moved", from: "CLE" });
+      expect(spring.find((r) => r.gsis === "traded")!.why).toContain("Changed teams: CLE to DEN");
+      expect(spring.find((r) => r.gsis === "unsigned")).toMatchObject({ team: null, status: "freeAgent" });
+      expect(spring.find((r) => r.gsis === "signed")).toMatchObject({ team: "CLE", status: "same" });
+      expect(ids(run(rows, who, roster(true)))).toEqual(["signed", "traded"]);
+    });
   });
 });

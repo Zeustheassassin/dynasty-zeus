@@ -78,7 +78,7 @@ export default function NextSeasonPanel({ data, season, scoring, scoringLabel, m
         case "base": return x.row.rookie ? null : x.s.basePpg;
         case "ppg": return x.s.ppg;
         case "games": return x.s.games;
-        case "change": return x.row.rookie ? null : x.s.ppg - x.s.basePpg;
+        case "change": return x.row.rookie || x.row.lost ? null : x.s.ppg - x.s.basePpg;
         default: return x.s.total;
       }
     };
@@ -119,7 +119,7 @@ export default function NextSeasonPanel({ data, season, scoring, scoringLabel, m
   return (
     <div className="space-y-3">
       <p className="text-xs text-slate-400">
-        {baseSeason + 1}, saved {when(data.run.taken_at)}{through != null ? ` from weeks 1–${through} of ${baseSeason}` : ""} · scoring: {scoringLabel}. Veterans with 4+ games in {baseSeason}, on the team
+        {baseSeason + 1}, saved {when(data.run.taken_at)}{through != null ? ` from weeks 1–${through} of ${baseSeason}` : ""} · scoring: {scoringLabel}. Veterans with 4+ games in {baseSeason} (one on injured reserve with fewer is read from {baseSeason - 1}, marked Lost season), on the team
         Sleeper has them on today: both seasons&apos; per-game numbers, his late-season role, his age next September, and the work that opened up or closed around him
         (players who left his team, veterans who arrived). {rosterInfo?.assumeGone
           ? "A deal that ended with the season and that the Contracts tab reads as leaving counts as gone until he re-signs; your stays / goes calls win."
@@ -167,6 +167,8 @@ export default function NextSeasonPanel({ data, season, scoring, scoringLabel, m
             {visible.slice(0, shown).map(({ row, s, posRank }) => {
               const isOpen = open === row.gsis;
               const change = s.ppg - s.basePpg;
+              // Nothing to compare a line with: a rookie has no season, and a lost one is a handful of games or none.
+              const noChange = !!row.rookie || !!row.lost;
               return (
                 <React.Fragment key={row.gsis}>
                   <tr className={`border-t border-slate-800 hover:bg-slate-800/40 cursor-pointer ${isOpen ? "bg-slate-800/40" : ""}`}
@@ -186,13 +188,19 @@ export default function NextSeasonPanel({ data, season, scoring, scoringLabel, m
                             Rookie · {row.rookie.pick == null ? "UDFA" : `${row.rookie.projected ? "proj " : ""}#${row.rookie.pick}`}
                           </span>
                         )}
+                        {row.lost && (
+                          <span className="text-[12px] px-1.5 py-0.5 rounded border border-amber-700 text-amber-300 whitespace-nowrap"
+                            title={`On injured reserve with ${row.baseGames === 0 ? "no game" : `${row.baseGames} game${row.baseGames === 1 ? "" : "s"}`} this season: his line is read from last season${row.prev ? ` (${row.prev.ppg.toFixed(1)} a game over ${row.prev.games} games, default scoring)` : ""}, a year on.`}>
+                            Lost season
+                          </span>
+                        )}
                         {row.sleeperId != null && myPlayers.has(row.sleeperId) && <span className="text-[12px] text-emerald-400" title="On your roster">●</span>}
                       </div>
                     </td>
                     <td className="text-right px-2 py-1.5 tabular-nums text-slate-400">{row.age == null ? "–" : Math.round(row.age)}</td>
                     <td className="text-right px-2 py-1.5 tabular-nums text-slate-400 hidden md:table-cell whitespace-nowrap">{row.rookie ? "–" : <>{s.basePpg.toFixed(1)} <span className="text-slate-600">· {row.baseGames} g</span></>}</td>
                     <td className="text-right px-2 py-1.5 tabular-nums text-sky-300 font-semibold">{s.ppg.toFixed(1)}</td>
-                    <td className={`text-right px-2 py-1.5 tabular-nums ${row.rookie ? "text-slate-600" : change >= 1 ? "text-emerald-400" : change <= -1 ? "text-red-400" : "text-slate-400"}`}>{row.rookie ? "–" : `${change > 0 ? "+" : ""}${change.toFixed(1)}`}</td>
+                    <td className={`text-right px-2 py-1.5 tabular-nums ${noChange ? "text-slate-600" : change >= 1 ? "text-emerald-400" : change <= -1 ? "text-red-400" : "text-slate-400"}`}>{noChange ? "–" : `${change > 0 ? "+" : ""}${change.toFixed(1)}`}</td>
                     <td className="text-right px-2 py-1.5 tabular-nums text-slate-300">{s.games.toFixed(1)}</td>
                     <td className="text-right px-2 py-1.5 tabular-nums text-slate-300">{s.total.toFixed(0)}</td>
                   </tr>
@@ -211,7 +219,7 @@ export default function NextSeasonPanel({ data, season, scoring, scoringLabel, m
                             With this scoring: {(s.ppg * row.rookie.range[0]).toFixed(1)} to {(s.ppg * row.rookie.range[2]).toFixed(1)} points a game (bust to boom) ·{" "}
                             {row.rookie.later.map((l, i) => `year ${i + 2}: ${(s.ppg * l.mult).toFixed(1)} a game over ${l.games.toFixed(1)} games`).join(" · ")} (rookies taken where he was, from the pick alone)
                           </p>
-                        ) : (
+                        ) : row.lost && row.baseGames === 0 ? null : (
                           <p className="text-slate-500">
                             This season:{" "}
                             {STAT_LABEL.filter(([k]) => (row.base[k] ?? 0) >= 0.05).map(([k, label]) => `${row.base[k].toFixed(k.endsWith("_td") || k === "pass_int" ? 2 : 1)} ${label}`).join(" · ")}

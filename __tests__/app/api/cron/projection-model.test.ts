@@ -168,7 +168,12 @@ function builder(table: string) {
   };
   const b: Record<string, unknown> = {
     select: (cols?: string, opts?: { head?: boolean }) => { selected = cols; if (opts?.head) head = true; return b; },
-    eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return b; },
+    // "data->>hurt" reads a key of a JSON column as text, as PostgREST does.
+    eq: (c: string, v: unknown) => {
+      const [col, key] = c.split("->>");
+      filters.push(key ? (r) => { const at = (r[col] as Row | null)?.[key]; return at != null && String(at) === v; } : (r) => r[c] === v);
+      return b;
+    },
     in: (c: string, vs: unknown[]) => { filters.push((r) => vs.includes(r[c])); return b; },
     not: (c: string) => { filters.push((r) => r[c] != null); return b; },
     order: (col: string, opts?: { ascending?: boolean }) => { sort ??= { col, asc: opts?.ascending !== false }; return b; },
@@ -419,6 +424,33 @@ describe("GET /api/cron/projection-model", () => {
     expect(h.loadModelInputs.mock.calls.map((c) => c[1])).toEqual([S]);
     expect(db.projection_outlook_runs.map((r) => [r.season, r.week, r.kind])).toEqual([[S, 19, "next"]]);
     expect(db.projection_outlook_runs[0].taken_at).toBe("2027-03-10T12:50:00.000Z");
+  });
+
+  it("saves a lost season's marks, and keeps them once Sleeper clears the status (startup draft plan M1)", async () => {
+    // LV's second receiver: ten games last season, one this season, then injured reserve. Everyone else: five games.
+    const one = PLAYER_ROWS.filter((r) => r.week === 1);
+    const lostBefore = Array.from({ length: 10 }, (_, i) => ({ ...one.find((r) => r.gsis_id === "LV-WR2")!, season: S - 1, week: i + 1, game_id: `${S - 1}_${i + 1}_LV_KC` }));
+    const five = [1, 2, 3, 4, 5].flatMap((week) => one.filter((r) => week === 1 || r.gsis_id !== "LV-WR2").map((r) => ({ ...r, week })));
+    h.loadModelInputs.mockImplementation(async (_db: unknown, season: number) => ({
+      season, rows: [...lostBefore, ...five], games: GAMES, teamRows: TEAM_ROWS, charts: CHARTS, pff: pffRoleIndex([]), ids: [], pffGames: [], ms: 5,
+    }));
+    h.fetchSleeperPlayers.mockResolvedValue({ ...DIRECTORY, "s-LV-WR2": { ...DIRECTORY["s-LV-WR2"], injury_status: "IR" } });
+    h.fetchSleeperState.mockResolvedValue({ season: "2026", week: 1, season_type: "post" });
+    await run();
+    const lostRow = () => db.projection_outlook_rows.find((r) => r.kind === "next" && r.gsis_id === "LV-WR2")!.data as { hurt?: boolean; lost?: boolean; baseGames: number; prev?: { games: number } };
+    expect(lostRow()).toMatchObject({ hurt: true, lost: true, baseGames: 1, prev: { games: 10 } });
+    // A healthy player's row carries neither mark.
+    const healthy = db.projection_outlook_rows.find((r) => r.kind === "next" && r.gsis_id === "LV-WR1")!.data as Record<string, unknown>;
+    expect(healthy.hurt).toBeUndefined();
+    expect(healthy.lost).toBeUndefined();
+
+    // The next morning Sleeper has cleared the status: the mark from the last save stands, and so does his line.
+    h.fetchSleeperPlayers.mockResolvedValue(DIRECTORY);
+    vi.setSystemTime(TUE_0750_ET + 24 * 3_600_000);
+    const first = db.projection_outlook_runs[0].taken_at;
+    await run();
+    expect(db.projection_outlook_runs[0].taken_at).not.toBe(first);
+    expect(lostRow()).toMatchObject({ hurt: true, lost: true, baseGames: 1 });
   });
 
   it("does nothing new on the next run in the same hour", async () => {

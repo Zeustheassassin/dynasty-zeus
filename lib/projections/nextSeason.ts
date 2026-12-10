@@ -36,6 +36,12 @@
 // who missed as many games off it played 6.2); and a rookie's draft pick. The
 // other stats of his line (first downs, sacks, 2-point tries, fumbles) follow
 // their parent stat at this season's ratio.
+// A lost season (startup draft plan M1, 2026-12-10): a veteran with under four
+// games who is on a reserve list has no season to read, so the season before
+// it is read in its place (LOST_MIN_GAMES+ games), at the age he comes back
+// at, each stat × what players who lost a season went on to post next to that
+// line (LostSeason). His games come from the same games fit: the games he did
+// play, how good he was the season before, every game missed an injury.
 // ============================================================
 
 import { computeLeagueFpts, DEFAULT_SCORING } from "../helpers/scoring";
@@ -65,6 +71,12 @@ export const LATE_GAMES = 6;
 /** Under this many games this season he gets no next-season line, unless he is an early pick in his rookie season at
  *  a position the draft-slot line is fitted for (RookiePrior): then his slot's line stands in for the games he lacks. */
 export const NEXT_MIN_GAMES = 4;
+/** A veteran who lost this season (under NEXT_MIN_GAMES games, on a reserve list) is read from the season before it
+ *  when that one had this many games. */
+export const LOST_MIN_GAMES = 8;
+/** The games a lost season misses at the least (17 − 3): the markdown is fitted on seasons that missed these or more,
+ *  and one still being played counts for its missed games ÷ this. */
+export const LOST_FULL_MISSED = 14;
 /** A season with no game played, as a line (an early pick who missed his whole rookie year). */
 export const NO_GAMES: SeasonLine = { games: 0, perGame: {}, late: {} };
 export const SEASON_GAMES = 17;
@@ -113,6 +125,48 @@ export interface NextSeasonInput {
   /** On a reserve list (injured reserve, PUP, NFI) when the season ended, or now while it is being played: the games
    *  he missed were an injury, not a lost job. */
   reserve?: boolean;
+  /** He lost this season (LostSeason): `cur` is the season BEFORE it, the one his line is read from, `prev` the one
+   *  before that (null where it isn't held), `secondYear` whether `cur` was his rookie season, and this is the lost
+   *  season as he played it. */
+  lost?: LostPlayed;
+}
+
+/** The season a veteran lost, as far as he played it. */
+export interface LostPlayed {
+  /** Under NEXT_MIN_GAMES. */
+  games: number;
+  /** His team's games so far (absent = the season is over). */
+  of?: number;
+  /** Per game over the games he played ({} with none). */
+  perGame: Record<string, number>;
+}
+
+/**
+ * A veteran who lost a season to injury. Measured on every one since 2016 with 8+ games the season before, under 4 in
+ * the lost one and a reserve list at its end (fit-next-season.ts, "Veterans who lost a season"): 186, of whom 66 had
+ * scored 8+ points a game. The season before, read by the fit as if it were the season just played, ran 1.8 points a
+ * game high for those 66 (and their games, read the same way, 3.5 high). `rate`: × each stat a game, what they went on
+ * to post next to that line; fitted for running backs and receivers together and quarterbacks and tight ends
+ * together (one position alone has too few). Games need no term of their own: the games fit, given the games he
+ * did play, the season before's line for how good he is and every missed game as an injury, was the closest read
+ * tried (0.1 games low on the 66).
+ */
+export interface LostSeason {
+  /** Games the season before the lost one that it takes to read him from it (LOST_MIN_GAMES at the fit). */
+  minGames: number;
+  rate: Record<ModelPosition, number>;
+  /** The lost seasons behind each position's rate (those back for NEXT_MIN_GAMES+ games). */
+  n: Record<ModelPosition, number>;
+}
+
+/** × each stat a game for a lost season: the position's rate once LOST_FULL_MISSED games are missed, a share of the
+ *  markdown before that (a season still being played: three weeks on injured reserve aren't a lost year). 1 without the
+ *  fit, and for a player who lost no season. */
+export function lostRate(lost: LostSeason | null | undefined, pos: ModelPosition, played: LostPlayed | null | undefined): number {
+  const full = lost?.rate[pos];
+  if (full == null || !played) return 1;
+  const missed = Math.max(0, (played.of ?? SEASON_GAMES) - played.games);
+  return 1 - (1 - full) * Math.min(1, missed / LOST_FULL_MISSED);
 }
 
 /** Undrafted reads as this pick (the rookie model's UDFA_PICK). */
@@ -164,6 +218,9 @@ export function rookiePriorLine(prior: RookiePrior, pos: ModelPosition, pick: nu
 export interface NextSeasonModel {
   builtAt: string;
   trainedOn: number[];
+  /** A veteran who lost the season is read from the one before it (absent on a model fitted before 2026-12-10: he
+   *  gets no line). */
+  lost?: LostSeason;
   pos: Record<ModelPosition, {
     /** An early pick coming off his rookie season is read partly from his draft slot's line, by the games behind his
      *  rookie year (absent on a model fitted before 2026-12-05: no blend). */
@@ -269,6 +326,13 @@ export function projectNextSeason(model: NextSeasonModel, x: NextSeasonInput): N
     for (const [stat, v] of Object.entries(slot)) perGame[stat] = own * (x.cur.perGame[stat] ?? 0) + (1 - own) * v;
     forGames = { ...x, cur: { ...x.cur, perGame } };
   }
+  // A lost season: the line above is read from the season before it, and players who missed a year posted this
+  // share of it. His games: the ones he did play, the season before's line for how good he is, the rest an injury.
+  if (x.lost) {
+    const rate = lostRate(model.lost, x.pos, x.lost);
+    for (const stat of NEXT_COMPONENTS[x.pos]) if (st[stat] != null) st[stat] *= rate;
+    forGames = { ...x, secondYear: false, pick: null, reserve: true, prev: x.cur, cur: { games: x.lost.games, of: x.lost.of, perGame: x.cur.perGame, late: x.cur.late } };
+  }
   // A line that can happen: catches within targets, completions within attempts.
   if (st.rec != null && st.rec_tgt != null) st.rec = Math.min(st.rec, st.rec_tgt);
   if (st.pass_cmp != null && st.pass_att != null) { st.pass_cmp = Math.min(st.pass_cmp, st.pass_att); st.pass_inc = st.pass_att - st.pass_cmp; }
@@ -310,7 +374,15 @@ export function nextSeasonRow(
   const pts = (s: Record<string, number>) => computeLeagueFpts(s, DEFAULT_SCORING, x.pos);
   const round = (s: Record<string, number>) => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, Math.round(v * 1000) / 1000]).filter(([, v]) => v !== 0)) as Record<string, number>;
   const own = x.secondYear ? rookieOwnShare(model.pos[x.pos].rookie, x.cur.games, x.pick) : 1;
-  const why: string[] = [
+  const lost = x.lost ?? null;
+  const lostBy = lostRate(model.lost, x.pos, lost);
+  const why: string[] = lost ? [
+    lost.games === 0 ? "This season: no game played, on injured reserve" : `This season: ${lost.games} game${lost.games === 1 ? "" : "s"}, then injured reserve: too few to read`,
+    `Last season: ${one(pts(x.cur.perGame))} a game over ${x.cur.games} games: his line is read from it, a year on`,
+    lostBy < 0.995
+      ? `A lost season: ×${lostBy.toFixed(2)} on every stat, what ${x.pos}s who missed a season went on to post next to the line their season before pointed to`
+      : `A lost season: no markdown (${x.pos}s who missed a season came back at the line their season before pointed to)`,
+  ] : [
     x.cur.games === 0 ? "This season: no game played" :
     `This season: ${one(pts(x.cur.perGame))} points a game over ${x.cur.games} game${x.cur.games === 1 ? "" : "s"}` +
       (x.cur.games > LATE_GAMES ? `, ${one(pts(x.cur.late))} over his last ${LATE_GAMES}` : ""),
@@ -318,7 +390,8 @@ export function nextSeasonRow(
   ];
   const effect = ageEffect(model, x.pos, x.age);
   if (x.age != null) why.push(`Age ${Math.round(x.age)} next September${effect != null && Math.round(x.age) !== AGE_MID[x.pos] ? `: ×${effect.toFixed(2)} next to a ${AGE_MID[x.pos]}-year-old ${x.pos} with the same season` : ""}`);
-  if (x.secondYear) {
+  if (x.secondYear && lost) why.push(x.pick != null ? `Last season was his rookie year: pick ${x.pick} of his draft counts beside it` : "Last season was his rookie year (undrafted: nothing beside it to read)");
+  else if (x.secondYear) {
     why.push(own < 1
       ? x.cur.games === 0
         ? `Coming off a rookie season he missed: the line is what second-year ${x.pos}s drafted near pick ${x.pick} went on to post`
@@ -332,12 +405,18 @@ export function nextSeasonRow(
   else if (x.moved) why.push("Changed teams");
   if (Math.abs(x.vacTgt) >= 0.03) why.push(`${x.vacTgt > 0 ? "Targets opened up" : "Targets added"} on his team at his spots: ${(100 * Math.abs(x.vacTgt)).toFixed(0)}% of the team's`);
   if (Math.abs(x.vacCarry) >= 0.05) why.push(`${x.vacCarry > 0 ? "Carries opened up" : "Carries added"} on his team: ${(100 * Math.abs(x.vacCarry)).toFixed(0)}% of the team's`);
-  if (x.reserve) why.push("On injured reserve: the games he missed are read as an injury, not a lost job");
-  why.push(`Expected games: ${one(line.games)} of ${SEASON_GAMES} (${x.cur.of != null && x.cur.of < SEASON_GAMES ? `${x.cur.games} of his team's ${x.cur.of} games so far` : "this season's games"}, how good he is, his age${x.reserve ? ", the injury" : ""}${x.secondYear && x.pick != null ? ", his draft pick" : ""})`);
+  if (x.reserve && !lost) why.push("On injured reserve: the games he missed are read as an injury, not a lost job");
+  why.push(lost
+    ? `Expected games: ${one(line.games)} of ${SEASON_GAMES} (${lost.games} of his team's ${lost.of != null && lost.of < SEASON_GAMES ? `${lost.of} games so far` : "games this season"}, how good he was last season, his age, the injury)`
+    : `Expected games: ${one(line.games)} of ${SEASON_GAMES} (${x.cur.of != null && x.cur.of < SEASON_GAMES ? `${x.cur.games} of his team's ${x.cur.of} games so far` : "this season's games"}, how good he is, his age${x.reserve ? ", the injury" : ""}${x.secondYear && x.pick != null ? ", his draft pick" : ""})`);
+  // The row says what happened: `base` is this season as he played it (a lost one: the few games, or none) and
+  // `prev` the season before, which for a lost season is the one the line was read from.
+  const before = lost ? x.cur : x.prev;
   return {
     ...who, pos: x.pos, age: x.age == null ? null : Math.round(x.age * 10) / 10, games: Math.round(line.games * 10) / 10,
-    st: round(line.st), base: round(x.cur.perGame), baseGames: x.cur.games, why,
-    prev: x.prev ? { ppg: Math.round(pts(x.prev.perGame) * 10) / 10, games: x.prev.games } : null,
+    st: round(line.st), base: round(lost ? lost.perGame : x.cur.perGame), baseGames: lost ? lost.games : x.cur.games, why,
+    prev: before ? { ppg: Math.round(pts(before.perGame) * 10) / 10, games: before.games } : null,
+    ...(lost ? { lost: true } : {}),
     ...(x.reserve ? { hurt: true } : {}),
     ...(x.secondYear && x.pick != null ? { pick: x.pick } : {}),
     ...(roster ? { status: roster.view.status, from: roster.view.team === roster.lastTeam ? null : roster.lastTeam } : {}),
@@ -411,14 +490,55 @@ export function projectNextSeasonRows(model: NextSeasonModel, input: {
   const shares = context?.shares ?? null;
   const views = context?.views ?? new Map<string, RosterView>();
   const moves = shares ? rosterMoves(shares.values(), (s) => views.get(s.gsis)?.team ?? null) : null;
+  const leagueWeeks = Math.max(0, ...[...teamWeeks.values()].map((w) => w.size));
+  const clock: RosterClock | null = roster ? { ...roster.clock, season: input.season } : null;
+  /**
+   * A veteran who lost this season (LostSeason): on a reserve list, under NEXT_MIN_GAMES games, NEXT_MIN_GAMES or more
+   * of his team's games missed (by then his teammates have lines of their own), and a season before it worth reading.
+   * Null: no line. The season before that one isn't read: these rows hold two seasons, and the fit was graded the
+   * same way.
+   */
+  const lostRow = (
+    gsis: string, a: { pos: ModelPosition; lastTeam: string | null; prevTeam: string | null; prev: PlayerGameRow[] },
+    who: NonNullable<ReturnType<typeof input.who>>, played: SeasonLine | null
+  ): NextSeasonRow | null => {
+    const last = seasonLine(a.prev);
+    if (!model.lost || who.reserve !== true || !last || last.games < model.lost.minGames) return null;
+    const games = played?.games ?? 0;
+    const team = a.lastTeam ?? who.team;
+    const of = Math.max(games, (team ? teamWeeks.get(team)?.size : null) ?? leagueWeeks);
+    if (of - games < NEXT_MIN_GAMES) return null;
+    // The team he was last seen with: this season's if he played, else the season before's.
+    const lastTeam = a.lastTeam ?? a.prevTeam;
+    const view = views.get(gsis) ?? (roster && clock && lastTeam ? nextSeasonTeam(lastTeam, roster.facts(gsis, who.sleeperId), clock) : null);
+    // On no team with the preseason under way, or retired: no line, as for anyone.
+    if (view && hasNoLine(view.status)) return null;
+    const nextTeam = view ? view.team : who.team ?? null;
+    return nextSeasonRow(model, {
+      pos: a.pos, age: who.age == null ? null : who.age + input.yearsToSeptember, secondYear: who.exp === 1, cur: last, prev: null,
+      // A new team since the season his line is read from (the fit's read: against that season's team).
+      moved: (view ? countsAsMoved(view.status) : false) || (!!nextTeam && !!a.prevTeam && nextTeam !== a.prevTeam),
+      // His own absence is most of what changed around him; the work vacated isn't read.
+      vacTgt: 0, vacCarry: 0, pick: who.exp === 1 ? who.pick ?? null : null, reserve: true,
+      lost: { games, ...(of < SEASON_GAMES ? { of } : {}), perGame: played?.perGame ?? {} },
+    }, { gsis, sleeperId: who.sleeperId, name: who.name, team: nextTeam }, view && lastTeam ? { view, lastTeam, season: input.season } : undefined);
+  };
   const out: NextSeasonRow[] = [];
   for (const [gsis, a] of byPlayer) {
     if (!MODEL_POSITIONS.includes(a.pos)) continue;
     const who = input.who(gsis);
     if (!who) continue;
     const played = seasonLine(a.cur);
-    // Too few games for a line of his own: only an early pick in his rookie season gets one, from his draft slot's.
-    if ((!played || played.games < NEXT_MIN_GAMES) && !(who.exp === 0 && rookieOwnShare(model.pos[a.pos]?.rookie, played?.games ?? 0, who.pick) < 1)) continue;
+    if (!played || played.games < NEXT_MIN_GAMES) {
+      // Too few games for a line of his own. An early pick in his rookie season gets one from his draft slot's (below).
+      // A veteran on a reserve list who has missed NEXT_MIN_GAMES+ of his team's games gets one from the season before.
+      const rookieLine = who.exp === 0 && rookieOwnShare(model.pos[a.pos]?.rookie, played?.games ?? 0, who.pick) < 1;
+      if (!rookieLine) {
+        const row = lostRow(gsis, a, who, played);
+        if (row) out.push(row);
+        continue;
+      }
+    }
     const cur: SeasonLine = played ?? { ...NO_GAMES };
     const curTeam = a.lastTeam ?? who.team;
     if (curTeam) cur.of = Math.max(cur.games, teamWeeks.get(curTeam)?.size ?? cur.games);

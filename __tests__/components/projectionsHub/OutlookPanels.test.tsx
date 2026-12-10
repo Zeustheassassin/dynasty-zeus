@@ -144,6 +144,29 @@ describe("NextSeasonPanel", () => {
     expect(screen.getByText("Rookie · UDFA")).toBeTruthy();
   });
 
+  it("tags a veteran who lost the season, with nothing to compare his line with (startup draft plan M1)", () => {
+    const lost: NextSeasonRow = {
+      ...row("l", "Lost Receiver", 0.7, 28), base: {}, baseGames: 0, lost: true, hurt: true, prev: { ppg: 14.5, games: 16 },
+      why: ["This season: no game played, on injured reserve", "Last season: 14.5 a game over 16 games: his line is read from it, a year on"],
+    };
+    render(<NextSeasonPanel data={loaded([row("a", "Alpha Receiver", 1.2, 27), lost])} {...props} />);
+    expect(screen.getByText(/one on injured reserve with fewer is read from 2025, marked Lost season/)).toBeTruthy();
+    const body = screen.getAllByRole("row").slice(1);
+    const tag = within(body[1]).getByText("Lost season");
+    expect(tag.getAttribute("title")).toMatch(/On injured reserve with no game this season: his line is read from last season \(14\.5 a game over 16 games, default scoring\), a year on\./);
+    const cells = within(body[1]).getAllByRole("cell").map((c) => c.textContent);
+    // This season as he played it; no change to show against a season he didn't play.
+    expect(cells[2]).toBe("0.0 · 0 g");
+    expect(cells[3]).toBe((0.7 * wrPts).toFixed(1));
+    expect(cells[4]).toBe("–");
+    fireEvent.click(body[1]);
+    expect(screen.getByText("This season: no game played, on injured reserve")).toBeTruthy();
+    expect(screen.queryByText(/^This season:\s*$/)).toBeNull();
+    // A healthy veteran isn't tagged.
+    expect(within(body[0]).queryByText("Lost season")).toBeNull();
+    expect(within(body[0]).getAllByRole("cell")[4].textContent).toBe(`+${(0.2 * wrPts).toFixed(1)}`);
+  });
+
   it("shows the fitted age curves", () => {
     render(<NextSeasonPanel data={loaded([row("a", "Alpha Receiver", 1, 27)])} {...props} />);
     fireEvent.click(screen.getByRole("button", { name: /The fitted age curves/ }));
