@@ -80,6 +80,7 @@ const TTL = {
   leagueTradedPicks:    600_000, //  10m  (server: 1800s)
   leagueDrafts:       1_800_000, //  30m  (server: 3600s)
   draftPicks:            30_000, //  30s  (server:   60s)
+  draftTradedPicks:      30_000, //  30s  (server:   60s)
   leagueUsers:          600_000, //  10m  (server: 1800s)
   leagueInfo:         1_800_000, //  30m  (server: 3600s)
 } as const;
@@ -319,6 +320,22 @@ async function getDraftPicksFresh(draftId: string): Promise<SleeperDraftPick[]> 
   );
 }
 
+/**
+ * The picks traded within one draft (`/draft/{id}/traded_picks`): a startup draft's own trades. The league's traded
+ * picks hold a season's rookie-draft trades, so in a league that has a startup and a rookie draft in the same season
+ * they don't hold the startup's (startup draft plan S1, 2026-12-09: on three of the user's startups the league's list
+ * placed 254 of 360 picks right, the draft's own 360 of 360). `bypass` for a draft under way. Throws on failure, so a
+ * failed read is tried again rather than held as "no trades".
+ */
+async function getDraftTradedPicks(draftId: string, bypass?: boolean): Promise<SleeperTradedPick[]> {
+  const result = await cachedGet<SleeperTradedPick[]>(
+    `${PROXY_BASE}/draft/${encodeURIComponent(draftId)}/traded-picks`,
+    TTL.draftTradedPicks,
+    bypass,
+  );
+  return Array.isArray(result) ? result : [];
+}
+
 // ===========================================================================
 // ADP — outlier (no /api/sleeper/* proxy)
 // ===========================================================================
@@ -372,5 +389,6 @@ export const sleeperApi = {
   getDraftPicks,
   getUserDrafts,
   getDraftPicksFresh,
+  getDraftTradedPicks,
   getRookieBoardADP,
 } as const;

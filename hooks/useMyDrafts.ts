@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { sleeperApi } from "../lib/sleeperApi";
 import { logger } from "../lib/logger";
 import { withConcurrency } from "../lib/concurrency";
-import { draftStage, isListedRookieDraft, type ListedDraft } from "../lib/helpers/myDrafts";
+import { draftStage, draftTradesSource, isListedDraft, type ListedDraft } from "../lib/helpers/myDrafts";
 import type { SleeperDraftPick, SleeperLeague, SleeperTradedPick } from "../lib/types";
 
 const log = logger("hooks/useMyDrafts");
@@ -21,7 +21,8 @@ export const MY_DRAFTS_PRE_RECHECK_MS = 10 * 60_000;
 export const MY_DRAFTS_IDLE_MS = 15 * 60_000;
 const FETCH_CONCURRENCY = 4;
 
-/** What's held for one draft: its picks and its league's traded picks, as of `key`. */
+/** What's held for one draft: its picks and its pick trades (the league's for a rookie draft, the draft's own for a
+ *  startup: draftTradesSource), as of `key`. */
 export interface MyDraftEntry {
   /** The draft's stage and last pick time when these were read: a new pick (or a start / finish)
    *  changes it, and only then is the draft read again. */
@@ -51,7 +52,8 @@ export function needsRead(d: ListedDraft, entry: MyDraftEntry | undefined, now: 
 }
 
 export interface MyDraftsCheck {
-  /** The user's rookie drafts in the leagues the app lists, as Sleeper gave them this check. */
+  /** The user's drafts in the leagues the app lists, rookie drafts and startups (row kind), as Sleeper gave them this
+   *  check. */
   drafts: ListedDraft[];
   /** Each draft's picks and traded picks (the last good read; a draft read for the first time
    *  that failed has none). */
@@ -65,9 +67,10 @@ export interface MyDraftsCheck {
 
 /**
  * One check: Sleeper's list of every draft the user is in for the season (1 call, straight from
- * Sleeper), then each rookie draft that changed since it was last read: its picks (straight from
- * Sleeper) and its league's traded picks (straight from Sleeper while it's drafting; through the
- * caches before it starts). A finished draft is read once. `fresh` (the Refresh button) reads
+ * Sleeper), then each draft that changed since it was last read: its picks (straight from
+ * Sleeper) and its pick trades (straight from Sleeper while it's drafting; through the caches
+ * before it starts): the league's traded picks for a rookie draft, the draft's own for a startup
+ * (startup draft plan S1). A finished draft is read once. `fresh` (the Refresh button) reads
  * every unfinished draft again, skipping the caches. Throws when the list itself fails.
  */
 export async function checkMyDrafts(
@@ -78,7 +81,7 @@ export async function checkMyDrafts(
 ): Promise<MyDraftsCheck> {
   const now = opts.now ?? Date.now;
   const listed = await sleeperApi.getUserDrafts(userId, season);
-  const drafts = (Array.isArray(listed) ? (listed as ListedDraft[]) : []).filter((d) => isListedRookieDraft(d, leagueIds));
+  const drafts = (Array.isArray(listed) ? (listed as ListedDraft[]) : []).filter((d) => isListedDraft(d, leagueIds));
   if (opts.fresh) {
     for (const d of drafts) if (draftStage(d.status) !== "done") held.delete(d.draft_id);
   }
@@ -88,11 +91,14 @@ export async function checkMyDrafts(
   await withConcurrency(toRead, async (d) => {
     const stage = draftStage(d.status);
     try {
+      const fresh = stage === "live" || opts.fresh === true;
       const [picks, tradedPicks] = await Promise.all([
         stage === "pre" ? Promise.resolve([] as SleeperDraftPick[]) : sleeperApi.getDraftPicksFresh(d.draft_id),
         stage === "done"
           ? Promise.resolve([] as SleeperTradedPick[])
-          : sleeperApi.getLeagueTradedPicks(d.league_id, stage === "live" || opts.fresh === true),
+          : draftTradesSource(d) === "draft"
+            ? sleeperApi.getDraftTradedPicks(d.draft_id, fresh)
+            : sleeperApi.getLeagueTradedPicks(d.league_id, fresh),
       ]);
       held.set(d.draft_id, { key: myDraftEntryKey(d), picks: Array.isArray(picks) ? picks : [], tradedPicks, fetchedAt: now() });
     } catch (err) {

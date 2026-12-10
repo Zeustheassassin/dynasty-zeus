@@ -14,6 +14,12 @@
 // for" order (lib/helpers/leagueBoard.ts), OVR until that can be read. The
 // market's order is one list for every league (the selected league's, as the
 // Live Draft Board builds it).
+//
+// Startups (startup draft plan S1, 2026-12-09) are in the rows, the clock
+// and the Alerts, so being on the clock in one is flagged like a rookie
+// draft. They are never in `byLeague`: that is the league's rookie draft,
+// which the Finder's slot premium and "pick already used" read by round and
+// roster, and a startup's round 1 isn't the rookie 1st.
 // ============================================================
 import { useMemo } from "react";
 import type { LeagueOverviewEntry, RookieBoardPlayer, SleeperLeague, SleeperPlayer } from "../lib/types";
@@ -21,7 +27,7 @@ import { tierScore, type DraftBoardProspect } from "../lib/helpers/draftBoard";
 import { nflDraftOver } from "../lib/helpers/draftClass";
 import { leagueDraftNight, type LeagueDraftNight } from "../lib/helpers/draftNight/draftNight";
 import { curveValueAt, leagueBoardRows, pickValueCurve } from "../lib/helpers/leagueBoard";
-import { draftStage, myDraftRow, sortMyDrafts, type MyDraftRow } from "../lib/helpers/myDrafts";
+import { draftStage, isStartupDraft, myDraftRow, sortMyDrafts, type MyDraftRow } from "../lib/helpers/myDrafts";
 import { useLeaguePositionalValues } from "./useLeaguePositionalValues";
 import type { UseMyDraftsReturn } from "./useMyDrafts";
 
@@ -30,9 +36,11 @@ export interface DraftNightState {
   watch: UseMyDraftsReturn;
   /** Every draft's row, in the list's order (on the clock first). */
   rows: MyDraftRow[];
-  /** Each league's read. */
+  /** Each league's rookie draft, read (a startup is never here). */
   byLeague: ReadonlyMap<string, LeagueDraftNight>;
-  /** The drafts the user is on the clock in, longest wait first. */
+  /** Every draft's read, rookie drafts and startups (a startup's has no slot reads): the Alerts read these. */
+  nights: LeagueDraftNight[];
+  /** The drafts the user is on the clock in, rookie drafts and startups, longest wait first. */
   clock: LeagueDraftNight[];
   /** Drafts under way (drafting or paused). */
   live: number;
@@ -42,7 +50,7 @@ export interface DraftNightState {
 
 const NO_WATCH: UseMyDraftsReturn = { check: null, error: null, refreshing: false, refresh: () => {} };
 export const NO_DRAFT_NIGHT: DraftNightState = {
-  watch: NO_WATCH, rows: [], byLeague: new Map(), clock: [], live: 0, inLeagueOrder: () => false,
+  watch: NO_WATCH, rows: [], byLeague: new Map(), nights: [], clock: [], live: 0, inLeagueOrder: () => false,
 };
 
 export interface DraftNightArgs {
@@ -74,13 +82,16 @@ export function useDraftNight({ watch, userId, leagues, leagueOverviewData, pros
     const index = new Map(leagues.map((l, i) => [l.league_id, i]));
     const valueAt = curve ? (place: number) => curveValueAt(curve, place) : null;
     const byLeague = new Map<string, LeagueDraftNight>();
+    const startups = new Map<string, LeagueDraftNight>();
     const ordered = new Set<string>();
     const rows: MyDraftRow[] = [];
     for (const d of check.drafts) {
       const ov = leagueOverviewData[d.league_id];
       const entry = check.entries.get(d.draft_id);
       const rosters = ov?.rosters ?? [];
-      const tradedPicks = entry?.tradedPicks ?? ov?.tradedPicks ?? [];
+      const startup = isStartupDraft(d);
+      // A startup's trades are the draft's own: the league's list is a rookie draft's (draftTradesSource).
+      const tradedPicks = entry?.tradedPicks ?? (startup ? [] : ov?.tradedPicks ?? []);
       const picks = entry?.picks ?? [];
       const row = myDraftRow({
         draft: d,
@@ -89,6 +100,11 @@ export function useDraftNight({ watch, userId, leagues, leagueOverviewData, pros
         fullNameOf: (id) => players[id]?.full_name,
       });
       rows.push(row);
+      if (startup) {
+        // No slot reads (the board is a rookie class): the pick order alone, for the clock and the Alerts.
+        startups.set(row.draftId, leagueDraftNight({ draft: d, row, rosters, tradedPicks, picks, board: [], classYear: null, market: [], valueAt: null }));
+        continue;
+      }
       const value = pv.values?.byLeague.get(String(d.league_id));
       const lb = row.group !== "done" && value && curve ? leagueBoardRows(prospects, (p) => tierScore(p, plus), value.mult, curve) : null;
       if (lb) ordered.add(row.leagueId);
@@ -101,9 +117,10 @@ export function useDraftNight({ watch, userId, leagues, leagueOverviewData, pros
       if (!prev || prev.row.group === "done") byLeague.set(row.leagueId, night);
     }
     const sorted = sortMyDrafts(rows, (id) => index.get(id) ?? Number.MAX_SAFE_INTEGER);
-    const clock = sorted.filter((r) => r.group === "clock").map((r) => byLeague.get(r.leagueId)).filter((n): n is LeagueDraftNight => !!n && n.row.group === "clock");
+    const nightOf = (r: MyDraftRow) => (r.kind === "startup" ? startups.get(r.draftId) : byLeague.get(r.leagueId));
+    const clock = sorted.filter((r) => r.group === "clock").map(nightOf).filter((n): n is LeagueDraftNight => !!n && n.row.group === "clock");
     return {
-      watch, rows: sorted, byLeague, clock,
+      watch, rows: sorted, byLeague, nights: [...byLeague.values(), ...startups.values()], clock,
       live: sorted.filter((r) => r.group === "clock" || r.group === "drafting").length,
       inLeagueOrder: (leagueId) => ordered.has(leagueId),
     };

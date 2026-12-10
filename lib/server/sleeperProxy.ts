@@ -86,7 +86,7 @@ export function sleeperUpstreamRateLimited(retryAfterHeader: string | null): Nex
   );
 }
 
-/** Shared body of the 11 /api/sleeper/* proxy routes (user-drafts added 2026-11-28): rate limit, validate, fetch through the
+/** Shared body of the 12 /api/sleeper/* proxy routes (user-drafts added 2026-11-28, a draft's traded picks 2026-12-09): rate limit, validate, fetch through the
  *  Data Cache (fetchSleeperJson), map Sleeper's 429 through and any other non-OK/thrown error to a
  *  502. Preserves each route's own revalidate window, bypass support, and error message exactly as
  *  before this was extracted; the rate limit is the one shared Sleeper bucket (per-route 60/min

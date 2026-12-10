@@ -27,6 +27,7 @@ import {
   autoDraftName, boardSnapshotDue, draftKey, draftsToSave, leagueDraftSnapshotData, leagueSeasonKey, savedDraftKeys,
   uniqueName, type SavedDraftRef,
 } from "../lib/helpers/autoSnapshots";
+import { isStartupDraft } from "../lib/helpers/myDrafts";
 import { useLeagueChainIndex } from "./useLeagueChain";
 import type { MyDraftsCheck } from "./useMyDrafts";
 import type { LeagueOverviewEntry, RookieBoardPlayer, SleeperLeague, SleeperPlayer } from "../lib/types";
@@ -185,7 +186,8 @@ export function useAutoDraftSnapshots({
       ranked: prospects.filter((p) => p.overall_rank != null).length,
       dormant: !enabled,
       nflDraftOver: over,
-      classDrafts: (check?.drafts ?? []).filter((d) => String(d.season) === String(classYear)),
+      // The class's rookie drafts: a startup of the same season isn't one (startup draft plan S1).
+      classDrafts: (check?.drafts ?? []).filter((d) => String(d.season) === String(classYear) && !isStartupDraft(d)),
       savedAt: known.boardSavedAt,
       now,
     });

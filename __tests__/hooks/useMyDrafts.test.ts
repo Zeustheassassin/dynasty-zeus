@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   getUserDrafts: vi.fn(),
   getDraftPicksFresh: vi.fn(),
   getLeagueTradedPicks: vi.fn(),
+  getDraftTradedPicks: vi.fn(),
 }));
 vi.mock("@/lib/sleeperApi", () => ({ sleeperApi: api }));
 
@@ -36,6 +37,7 @@ beforeEach(() => {
   api.getUserDrafts.mockReset();
   api.getDraftPicksFresh.mockReset().mockResolvedValue(picksOf(3));
   api.getLeagueTradedPicks.mockReset().mockResolvedValue([]);
+  api.getDraftTradedPicks.mockReset().mockResolvedValue([]);
 });
 
 describe("checkMyDrafts", () => {
@@ -69,12 +71,31 @@ describe("checkMyDrafts", () => {
     expect(api.getUserDrafts).toHaveBeenCalledTimes(3);
   });
 
-  it("keeps only rookie drafts in the leagues the app lists", async () => {
+  it("keeps the drafts in the leagues the app lists, startups too (startup draft plan S1)", async () => {
     api.getUserDrafts.mockResolvedValue([
       draft("a"), draft("x", { league_id: "Lother" }), draft("b", { settings: { teams: 12, rounds: 25 } }),
+      draft("c", { settings: { teams: 12 } }),
     ]);
     const r = await checkMyDrafts("me", "2027", LEAGUES);
-    expect(r.drafts.map((d) => d.draft_id)).toEqual(["a"]);
+    expect(r.drafts.map((d) => d.draft_id)).toEqual(["a", "b"]);
+  });
+
+  it("a startup's trades are the draft's own, not the league's (a rookie draft's)", async () => {
+    const trade = { season: "2027", round: 7, roster_id: 2, owner_id: 5, previous_owner_id: 2 };
+    api.getDraftTradedPicks.mockResolvedValue([trade]);
+    api.getUserDrafts.mockResolvedValue([
+      draft("a"),
+      draft("b", { settings: { teams: 12, rounds: 30 } }),
+      draft("c", { status: "pre_draft", last_picked: 0, settings: { teams: 12, rounds: 30 } }),
+      draft("d", { status: "complete", settings: { teams: 12, rounds: 30 } }),
+    ]);
+    const r = await checkMyDrafts("me", "2027", LEAGUES);
+    // Straight from Sleeper while drafting, through the caches before it starts, none once done.
+    expect(api.getDraftTradedPicks.mock.calls.sort()).toEqual([["b", true], ["c", false]]);
+    expect(api.getLeagueTradedPicks.mock.calls).toEqual([["La", true]]);
+    expect(r.entries.get("b")?.tradedPicks).toEqual([trade]);
+    // A done startup's picks are read once, like a rookie draft's.
+    expect(api.getDraftPicksFresh.mock.calls.map((c) => c[0]).sort()).toEqual(["a", "b", "d"]);
   });
 
   it("a draft that fails is listed and read again next check; the list failing throws", async () => {

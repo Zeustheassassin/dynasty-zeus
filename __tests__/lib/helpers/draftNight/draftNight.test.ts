@@ -198,4 +198,17 @@ describe("To-Do and Alerts", () => {
     expect(draftNightAlerts([soon], NOW, 0)).toHaveLength(0);
     expect(draftNightAlerts([night(draft({ status: "pre_draft" }))], NOW)).toHaveLength(0);
   });
+
+  it("a startup on the clock: the To-Do item and the alert say so, with no slot read (startup draft plan S1)", () => {
+    const startup = draft({ settings: { teams: 4, rounds: 25, pick_timer: 8 * 3600 } });
+    const n = night(startup, [made(1, 3, 1)], [], { board: [], classYear: null, market: [], valueAt: null });
+    expect(n.row.kind).toBe("startup");
+    expect(n.reads.size).toBe(0);
+    const items = draftClockActions([n], NOW);
+    expect(items[0].title).toBe("You're on the clock: pick 1.02");
+    expect(items[0].detail).toBe("Startup draft · on the clock 3h");
+    const alerts = draftNightAlerts([n], NOW);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toMatchObject({ id: "draft-clock-d1-2", detail: "Your startup draft is waiting on you." });
+  });
 });

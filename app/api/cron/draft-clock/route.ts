@@ -3,8 +3,10 @@
 // ============================================================
 // Every 5 minutes, January to September (vercel.json). For each account with
 // a device that turned alerts on (push_subscriptions), reads the account's
-// drafts for the season from Sleeper (one call), and for each rookie draft
-// under way its picks, rosters and traded picks (three calls), builds the
+// drafts for the season from Sleeper (one call), and for each draft under
+// way, rookie draft or startup (startup draft plan S1, 2026-12-09), its
+// picks, rosters and traded picks (three calls: the league's traded picks
+// for a rookie draft, the draft's own for a startup), builds the
 // draft's row the way All My Drafts does (lib/helpers/myDrafts.ts) and sends
 // what lib/helpers/draftClockPush.ts calls for. push_sent keeps each alert's
 // ref, so a pick is alerted once (and its under-an-hour reminder once).
@@ -32,9 +34,8 @@ import { logger } from "../../../../lib/logger";
 import { verifyCron } from "../../../../lib/server/verifyCron";
 import { makePacedFetch } from "../../../../lib/server/simRun";
 import { getVapidKeys, sendPush, type PushSubscriptionRow } from "../../../../lib/server/webPush";
-import { draftRounds, draftStage, myDraftRow, type ListedDraft } from "../../../../lib/helpers/myDrafts";
+import { draftRounds, draftStage, draftTradesSource, myDraftRow, type ListedDraft } from "../../../../lib/helpers/myDrafts";
 import { draftClockPushes, type DraftPush } from "../../../../lib/helpers/draftClockPush";
-import { ROOKIE_DRAFT_MAX_ROUNDS } from "../../../../lib/helpers/season";
 import type { SleeperDraftPick, SleeperRoster, SleeperTradedPick } from "../../../../lib/types";
 
 const log = logger("cron/draft-clock");
@@ -97,18 +98,19 @@ export async function GET(req: NextRequest): Promise<Response> {
     if (!link.sleeper_user_id || Date.now() - startedAt > TIME_BUDGET_MS) return;
     const sleeperId = String(link.sleeper_user_id);
     const listed = await paced<ListedWithName[]>(`${SLEEPER_BASE_URL}/user/${encodeURIComponent(sleeperId)}/drafts/nfl/${season}`);
-    const live = (Array.isArray(listed) ? listed : []).filter((d) => {
-      const rounds = draftRounds(d);
-      return d?.status === "drafting" && draftStage(d.status) === "live" && rounds != null && rounds <= ROOKIE_DRAFT_MAX_ROUNDS
-        && String(d.type ?? "").toLowerCase() !== "auction" && !!d.league_id;
-    });
+    // Rookie drafts and startups alike (a startup is the same snake order, 25 to 35 rounds).
+    const live = (Array.isArray(listed) ? listed : []).filter((d) =>
+      d?.status === "drafting" && draftStage(d.status) === "live" && draftRounds(d) != null
+        && String(d.type ?? "").toLowerCase() !== "auction" && !!d.league_id);
     drafting += live.length;
     const due: DraftPush[] = [];
     for (const d of live) {
       const [picks, rosters, tradedPicks] = await Promise.all([
         paced<SleeperDraftPick[]>(`${SLEEPER_BASE_URL}/draft/${encodeURIComponent(d.draft_id)}/picks`),
         paced<SleeperRoster[]>(`${SLEEPER_BASE_URL}/league/${encodeURIComponent(String(d.league_id))}/rosters`),
-        paced<SleeperTradedPick[]>(`${SLEEPER_BASE_URL}/league/${encodeURIComponent(String(d.league_id))}/traded_picks`),
+        paced<SleeperTradedPick[]>(draftTradesSource(d) === "draft"
+          ? `${SLEEPER_BASE_URL}/draft/${encodeURIComponent(d.draft_id)}/traded_picks`
+          : `${SLEEPER_BASE_URL}/league/${encodeURIComponent(String(d.league_id))}/traded_picks`),
       ]);
       if (!Array.isArray(picks) || !Array.isArray(rosters)) continue;
       const row = myDraftRow({

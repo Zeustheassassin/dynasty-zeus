@@ -12,6 +12,12 @@ import PushAlertsCard from "./PushAlertsCard";
 // each draft with a new pick (lib/helpers/myDrafts.ts does the pick order).
 // Team names and rosters come from the League Overview the app already loads.
 // Off in Weeks 1–17 like the Live Draft Board: no Sleeper calls then.
+//
+// Startups (startup draft plan S1, 2026-12-09) are listed too, marked
+// "Startup": the pick order and who holds each pick after the trades made
+// during the draft (the draft's own traded picks), the user's picks left and
+// the clock. They open in Sleeper's draft room (the Live Draft Board is a
+// rookie board) and show no board column until the Startup Board (S5).
 
 import { useMemo } from "react";
 import { usePlayers } from "../../lib/PlayersContext";
@@ -19,7 +25,7 @@ import { useValues } from "../../lib/ValuesContext";
 import { CURRENT_YEAR, FANTASY_CHAMPIONSHIP_WEEK, isDraftBoardDormant } from "../../lib/helpers/season";
 import type { LeagueOverviewEntry, SleeperLeague, SleeperNFLState, SleeperUser } from "../../lib/types";
 import {
-  bestAvailable, clockText, myDraftRow, sleeperDraftUrl, sortMyDrafts, type MyDraftGroup, type MyDraftRow,
+  bestAvailable, clockText, isStartupDraft, myDraftRow, sleeperDraftUrl, sortMyDrafts, type MyDraftGroup, type MyDraftRow,
 } from "../../lib/helpers/myDrafts";
 import { tierScore, type DraftBoardProspect } from "../../lib/helpers/draftBoard";
 import { nflDraftOver } from "../../lib/helpers/draftClass";
@@ -63,11 +69,30 @@ function roundCountsText(counts: readonly number[]): string {
   return parts.length ? parts.join(" · ") : "No picks";
 }
 
+/** A startup's picks before its order is set: "29 picks" and the rounds traded off the one-a-round line, e.g.
+ *  { main: "29 picks", rest: "R3 ×2 · none in R7, R9" }. */
+function startupCountsText(counts: readonly number[]): { main: string; rest: string | null } {
+  const total = counts.reduce((a, n) => a + n, 0);
+  if (!total) return { main: "No picks", rest: null };
+  const extra = counts.flatMap((n, i) => (n > 1 ? [`${ordinalRound(i + 1)} ×${n}`] : []));
+  const none = counts.flatMap((n, i) => (n === 0 ? [ordinalRound(i + 1)] : []));
+  const parts = [...extra, ...(none.length ? [`none in ${none.join(", ")}`] : [])];
+  return { main: `${total} pick${total === 1 ? "" : "s"}`, rest: parts.length ? parts.join(" · ") : null };
+}
+
+/** A startup's later picks listed before "+N more". */
+const STARTUP_PICKS_SHOWN = 4;
+
 const timeFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const clockFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
 /** Where the draft stands, one line. */
 function standing(r: MyDraftRow, now: number): string {
+  const lead = r.kind === "startup" ? `Startup · ${r.rounds} rounds · ` : "";
+  return lead + standingText(r, now);
+}
+
+function standingText(r: MyDraftRow, now: number): string {
   if (r.group === "done") return `Done · ${r.made} picks`;
   if (r.status === "pre_draft") {
     if (!r.startTime) return "No start time set";
@@ -99,9 +124,16 @@ function myPicksLine(r: MyDraftRow): { main: string; rest: string | null } {
     const [next, ...rest] = r.mine;
     const when = r.myNextIn === 0 ? "now" : `in ${r.myNextIn} pick${r.myNextIn === 1 ? "" : "s"}`;
     const lead = r.status === "pre_draft" ? `First: ${next.slot}` : `Next: ${next.slot} · ${when}`;
-    return { main: lead, rest: rest.length ? `then ${rest.map((p) => p.slot).join(", ")}` : null };
+    // A startup holds 25 to 35 picks: the next few, then how many more.
+    const shown = r.kind === "startup" ? rest.slice(0, STARTUP_PICKS_SHOWN) : rest;
+    const more = rest.length - shown.length;
+    return { main: lead, rest: rest.length ? `then ${shown.map((p) => p.slot).join(", ")}${more ? ` +${more} more` : ""}` : null };
   }
   if (r.status === "pre_draft" && !r.orderKnown && r.myRoundCounts.length) {
+    if (r.kind === "startup") {
+      const c = startupCountsText(r.myRoundCounts);
+      return { main: c.main, rest: [c.rest, "slots once the order is set"].filter(Boolean).join(" · ") };
+    }
     return { main: roundCountsText(r.myRoundCounts), rest: "slots once the order is set" };
   }
   return { main: r.myRoundCounts.length || r.orderKnown ? "No picks left" : "—", rest: null };
@@ -118,8 +150,11 @@ function DraftRow({
 }) {
   const clock = clockLine(row, now);
   const mine = myPicksLine(row);
-  // Draft night (Finder rework stage 29): what the user's next pick is worth to them next to its price.
-  const nextRead = useLeagueDraftNight(row.leagueId)?.next ?? null;
+  const startup = row.kind === "startup";
+  // Draft night (Finder rework stage 29): what the user's next pick is worth to them next to its price. The league's
+  // read is its rookie draft's, never a startup's.
+  const leagueNight = useLeagueDraftNight(row.leagueId);
+  const nextRead = !startup ? leagueNight?.next ?? null : null;
   // Shown in every unfinished draft, a pick of the user's or not: with none left it says whether a
   // pick is worth trading for (the user, 2026-11-28).
   const showBest = row.group !== "done";
@@ -128,13 +163,25 @@ function DraftRow({
     <li className={`rounded-xl border px-4 py-3 ${border} ${row.group === "done" ? "opacity-70" : ""}`}>
       <div className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(11rem,1.3fr)_minmax(9rem,1fr)_minmax(9rem,1fr)_minmax(12rem,1.4fr)] md:gap-4">
         <div className="min-w-0">
-          <button
-            onClick={onOpen}
-            className="block max-w-full truncate text-left text-sm font-semibold text-blue-300 hover:text-blue-200"
-            title={`Open ${row.leagueName}'s draft on the Live Draft Board`}
-          >
-            {row.leagueName}
-          </button>
+          {startup ? (
+            <a
+              href={sleeperDraftUrl(row.draftId)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block max-w-full truncate text-left text-sm font-semibold text-blue-300 hover:text-blue-200"
+              title={`Open ${row.leagueName}'s startup in Sleeper's draft room`}
+            >
+              {row.leagueName}
+            </a>
+          ) : (
+            <button
+              onClick={onOpen}
+              className="block max-w-full truncate text-left text-sm font-semibold text-blue-300 hover:text-blue-200"
+              title={`Open ${row.leagueName}'s draft on the Live Draft Board`}
+            >
+              {row.leagueName}
+            </button>
+          )}
           <div className="text-xs text-slate-400">{standing(row, now)}</div>
           <a
             href={sleeperDraftUrl(row.draftId)}
@@ -168,6 +215,8 @@ function DraftRow({
           </div>
           {!showBest ? (
             <div className="text-sm text-slate-600">—</div>
+          ) : startup ? (
+            <div className="text-sm text-slate-500">Startup: no board here yet</div>
           ) : best.length === 0 ? (
             <div className="text-sm text-slate-500">Everyone on your board is gone</div>
           ) : (
@@ -220,7 +269,8 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
         userId: user.user_id,
         rosters: ov?.rosters ?? [],
         userMap: ov?.userMap ?? {},
-        tradedPicks: entry?.tradedPicks ?? ov?.tradedPicks ?? [],
+        // A startup's trades are the draft's own (draftTradesSource): never the league's list, a rookie draft's.
+        tradedPicks: entry?.tradedPicks ?? (isStartupDraft(d) ? [] : ov?.tradedPicks ?? []),
         picks: entry?.picks ?? [],
         fullNameOf: (id) => players[id]?.full_name,
       });
@@ -261,7 +311,8 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
 
   const now = check?.checkedAt ?? 0;
   const counts = Object.fromEntries(GROUPS.map((g) => [g.key, rows.filter((r) => r.group === g.key).length])) as Record<MyDraftGroup, number>;
-  const anyOvr = rows.some((r) => r.group !== "done" && !boards.get(r.leagueId)?.inLeague);
+  const anyOvr = rows.some((r) => r.group !== "done" && r.kind === "rookie" && !boards.get(r.leagueId)?.inLeague);
+  const anyStartup = rows.some((r) => r.kind === "startup");
 
   return (
     <div className="space-y-4">
@@ -270,7 +321,7 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
         <div className="min-w-0">
           <h2 className="text-lg font-semibold">All My Drafts</h2>
           <p className="text-sm text-slate-400">
-            Your {season} rookie drafts on Sleeper.{" "}
+            Your {season} drafts on Sleeper{anyStartup ? ": rookie drafts and startups" : ""}.{" "}
             {check && rows.length > 0 && (
               <span className="text-slate-300">
                 {GROUPS.filter((g) => counts[g.key]).map((g) => `${g.key === "clock" ? "On the clock" : g.title} ${counts[g.key]}`).join(" · ")}.
@@ -282,6 +333,7 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
             Checks again every {pollText(MY_DRAFTS_POLL_MS)} while this tab is open: one Sleeper call for every draft,
             plus each draft with a new pick. Best on your board = the first {BEST_COUNT} not drafted there yet, in that
             league&apos;s order (Rookie Big Board → Order for){anyOvr ? "; OVR where that can't be read yet" : ""}.
+            {anyStartup ? " A startup counts the picks traded during the draft and opens in Sleeper's draft room." : ""}
           </p>
         </div>
       </div>
@@ -300,8 +352,8 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
       {!check && !error && <div className="text-sm text-slate-400">Checking your drafts…</div>}
       {check && rows.length === 0 && (
         <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 text-sm text-slate-400">
-          No rookie drafts in your {season} leagues yet. A league&apos;s rookie draft shows up here once the league has
-          renewed for {season} and its commissioner has set the draft up on Sleeper.
+          No drafts in your {season} leagues yet. A league&apos;s rookie draft or startup shows up here once the league
+          has renewed for (or started in) {season} and its commissioner has set the draft up on Sleeper.
         </div>
       )}
 
@@ -317,7 +369,7 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
                   key={r.draftId}
                   row={r}
                   now={now}
-                  best={board ? bestAvailable(board.rows, r.drafted, BEST_COUNT) : []}
+                  best={board && r.kind === "rookie" ? bestAvailable(board.rows, r.drafted, BEST_COUNT) : []}
                   bestInLeague={!!board?.inLeague}
                   onOpen={() => onOpenLiveDraft(r.leagueId)}
                 />

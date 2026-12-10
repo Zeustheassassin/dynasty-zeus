@@ -1,9 +1,10 @@
 import { describe, it, expect } from "vitest";
 import {
-  bestAvailable, clockText, draftedKeys, draftPickOrder, draftSlotFor, draftStage, isListedRookieDraft,
-  myDraftRow, sleeperDraftUrl, slotRosters, sortMyDrafts, type ListedDraft, type MyDraftRow,
+  bestAvailable, clockText, draftedKeys, draftKind, draftPickOrder, draftSlotFor, draftStage, draftTradesSource,
+  isListedDraft, isStartupDraft, myDraftRow, sleeperDraftUrl, slotRosters, sortMyDrafts, type ListedDraft, type MyDraftRow,
 } from "@/lib/helpers/myDrafts";
 import type { SleeperDraftPick, SleeperRoster, SleeperTradedPick } from "@/lib/types";
+import startupFixture from "../../fixtures/startup-drafts-2026-12-09.json";
 
 // All My Drafts (stage 5 of the 2026-11-27 positional value plan): the pick
 // order, who holds each pick after trades, who's on the clock, the user's
@@ -180,12 +181,22 @@ describe("sortMyDrafts", () => {
 });
 
 describe("small pieces", () => {
-  it("isListedRookieDraft: the app's leagues, 6 rounds or fewer", () => {
+  it("isListedDraft: the app's leagues, rookie drafts and startups; a draft with no round count stays out", () => {
     const ids = new Set(["L1"]);
-    expect(isListedRookieDraft(draft(), ids)).toBe(true);
-    expect(isListedRookieDraft(draft({ league_id: "L9" }), ids)).toBe(false);
-    expect(isListedRookieDraft(draft({ settings: { teams: 12, rounds: 25 } }), ids)).toBe(false);
-    expect(isListedRookieDraft(draft({ settings: { teams: 12 } }), ids)).toBe(false);
+    expect(isListedDraft(draft(), ids)).toBe(true);
+    expect(isListedDraft(draft({ league_id: "L9" }), ids)).toBe(false);
+    expect(isListedDraft(draft({ settings: { teams: 12, rounds: 25 } }), ids)).toBe(true);
+    expect(isListedDraft(draft({ settings: { teams: 12 } }), ids)).toBe(false);
+  });
+  it("draftKind: over 6 rounds is a startup, read from its trades of its own", () => {
+    expect(draftKind(draft({ settings: { teams: 12, rounds: 6 } }))).toBe("rookie");
+    expect(draftKind(draft({ settings: { teams: 12, rounds: 7 } }))).toBe("startup");
+    expect(draftKind(draft({ settings: { teams: 12, rounds: 30 } }))).toBe("startup");
+    expect(isStartupDraft(draft({ settings: { teams: 12, rounds: 30 } }))).toBe(true);
+    expect(draftTradesSource(draft())).toBe("league");
+    expect(draftTradesSource(draft({ settings: { teams: 12, rounds: 30 } }))).toBe("draft");
+    expect(row(draft()).kind).toBe("rookie");
+    expect(row(draft({ settings: { teams: 4, rounds: 25 } })).kind).toBe("startup");
   });
   it("draftStage groups Sleeper's statuses", () => {
     expect(["pre_draft", "drafting", "paused", "complete", undefined].map(draftStage)).toEqual(["pre", "live", "live", "done", "pre"]);
@@ -205,5 +216,60 @@ describe("small pieces", () => {
   });
   it("sleeperDraftUrl", () => {
     expect(sleeperDraftUrl("123")).toBe("https://sleeper.com/draft/nfl/123");
+  });
+});
+
+// Startup draft plan S1 (2026-12-09): two of the user's real kicker startups, each followed by a 4-round rookie draft
+// in the same season. The draft's own traded picks put every pick on the roster that made it; the league's (the
+// rookie draft's trades) put many on the wrong team, worse than reading no trades.
+describe("startups: who holds each pick, on real drafts", () => {
+  type Fx = {
+    draft: ListedDraft;
+    picks: [number, number][];
+    draftTradedPicks: [number, number, number][];
+    leagueTradedPicks: [number, number, number][];
+  };
+  const fx = startupFixture as unknown as Record<"startup" | "startup3rr", Fx>;
+  const tp = (season: string, list: [number, number, number][]): SleeperTradedPick[] =>
+    list.map(([round, roster_id, owner_id]) => ({ season, round, roster_id, owner_id, previous_owner_id: roster_id }));
+  const rostersOf = (n: number) => Array.from({ length: n }, (_, i) => roster(i + 1, `u${i + 1}`));
+  const right = (f: Fx, trades: SleeperTradedPick[]) => {
+    const made = new Map(f.picks);
+    const order = draftPickOrder(f.draft, rostersOf(12), trades);
+    return { n: order.length, right: order.filter((p) => made.get(p.pickNo) === p.ownerRosterId).length };
+  };
+
+  for (const [name, key, rounds, wrongWithLeague] of [
+    ["a 30-round snake", "startup", 30, 106],
+    ["a 33-round snake with a third-round reversal", "startup3rr", 33, 108],
+  ] as const) {
+    it(`${name}: the draft's own traded picks place all ${rounds * 12}`, () => {
+      const f = fx[key];
+      expect(isStartupDraft(f.draft)).toBe(true);
+      expect(f.picks).toHaveLength(rounds * 12);
+      expect(right(f, tp(String(f.draft.season), f.draftTradedPicks))).toEqual({ n: rounds * 12, right: rounds * 12 });
+    });
+    it(`${name}: the league's traded picks (its rookie draft's) misplace ${wrongWithLeague}`, () => {
+      const f = fx[key];
+      const r = right(f, tp(String(f.draft.season), f.leagueTradedPicks));
+      expect(r.n - r.right).toBe(wrongWithLeague);
+      // Worse than no trades at all.
+      expect(r.right).toBeLessThan(right(f, []).right);
+    });
+  }
+
+  it("the user's row on a startup: the next pick and how many are left, with the draft's own trades", () => {
+    const f = fx.startup3rr;
+    const made = f.picks.slice(0, 100);
+    const r = myDraftRow({
+      draft: { ...f.draft, status: "drafting" }, leagueName: "Startup", userId: "u5", rosters: rostersOf(12), userMap: {},
+      tradedPicks: tp(String(f.draft.season), f.draftTradedPicks),
+      picks: made.map(([pick_no, roster_id]) => ({ pick_no, roster_id, player_id: `p${pick_no}` }) as SleeperDraftPick),
+    });
+    const mineLeft = f.picks.filter(([no, rid]) => no > 100 && rid === 5).map(([no]) => no);
+    expect(r.kind).toBe("startup");
+    expect(r.current?.pickNo).toBe(101);
+    expect(r.mine.map((p) => p.pickNo)).toEqual(mineLeft);
+    expect(r.total).toBe(396);
   });
 });

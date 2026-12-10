@@ -8,10 +8,12 @@
 // next to its price, with the draft's board and the Trade Finder one tap
 // away. Reads the app's one watch (lib/DraftNightContext.tsx); nothing in
 // Weeks 1–17, and nothing when the user isn't on the clock anywhere.
+// A startup (startup draft plan S1) shows too, marked "Startup", with
+// Sleeper's draft room in place of the Live Draft Board (a rookie board).
 // ============================================================
 import { useDraftNightState } from "../lib/DraftNightContext";
 import { shareText } from "../lib/helpers/draftNight/draftNight";
-import { clockText } from "../lib/helpers/myDrafts";
+import { clockText, sleeperDraftUrl } from "../lib/helpers/myDrafts";
 
 /** Drafts listed before the rest fold into "and N more". */
 const SHOWN = 3;
@@ -28,7 +30,7 @@ export default function DraftNightBanner({
   const now = watch.check?.checkedAt ?? 0;
   const others = live - clock.length;
   return (
-    <section role="status" aria-label="Rookie drafts you are on the clock in" className="mx-auto max-w-4xl px-4 pt-3">
+    <section role="status" aria-label="Drafts you are on the clock in" className="mx-auto max-w-4xl px-4 pt-3">
       <div className="rounded-xl border border-emerald-600/70 bg-emerald-950/30 px-3 py-2">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-[12px] font-bold uppercase tracking-wider text-emerald-300">
@@ -47,6 +49,7 @@ export default function DraftNightBanner({
               <li key={row.draftId} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <div className="min-w-0 text-xs text-slate-200">
                   <span className="font-semibold text-white">{row.leagueName}</span>
+                  {row.kind === "startup" && <span className="text-slate-400"> · Startup</span>}
                   {row.current ? ` · pick ${row.current.slot}` : ""}{waited}
                   {read && read.targets.length > 0 && (
                     <span className="text-slate-400"> · top of your board: {read.targets.slice(0, 3).map((t) => t.name).join(", ")}</span>
@@ -56,12 +59,23 @@ export default function DraftNightBanner({
                   )}
                 </div>
                 <div className="flex shrink-0 gap-1.5">
-                  <button
-                    onClick={() => onOpenDraft(row.leagueId)}
-                    className="rounded-full border border-emerald-700 px-2 py-0.5 text-[12px] font-semibold text-emerald-200 transition hover:border-emerald-400 hover:text-white"
-                  >
-                    Draft board
-                  </button>
+                  {row.kind === "startup" ? (
+                    <a
+                      href={sleeperDraftUrl(row.draftId)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-full border border-emerald-700 px-2 py-0.5 text-[12px] font-semibold text-emerald-200 transition hover:border-emerald-400 hover:text-white"
+                    >
+                      Open in Sleeper ↗
+                    </a>
+                  ) : (
+                    <button
+                      onClick={() => onOpenDraft(row.leagueId)}
+                      className="rounded-full border border-emerald-700 px-2 py-0.5 text-[12px] font-semibold text-emerald-200 transition hover:border-emerald-400 hover:text-white"
+                    >
+                      Draft board
+                    </button>
+                  )}
                   <button
                     onClick={() => onOpenTrades(row.leagueId)}
                     className="rounded-full border border-slate-600 px-2 py-0.5 text-[12px] font-semibold text-slate-200 transition hover:border-slate-400 hover:text-white"

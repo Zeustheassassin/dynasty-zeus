@@ -52,6 +52,13 @@ const specs: Spec[] = [
     badParams: BAD_ID.map((draftId) => ({ draftId })),
   },
   {
+    // Startup draft plan S1 (2026-12-09): a startup's own trades during the draft.
+    name: "draft traded picks", params: { draftId: "999" },
+    load: () => import("@/app/api/sleeper/draft/[draftId]/traded-picks/route"),
+    upstream: `${B}/draft/999/traded_picks`, revalidate: C.SLEEPER_DRAFT_TRADED_PICKS_REVALIDATE_S, bypass: true, errorBody: FAIL,
+    badParams: BAD_ID.map((draftId) => ({ draftId })),
+  },
+  {
     name: "league drafts", params: { leagueId: "123" },
     load: () => import("@/app/api/sleeper/league/[leagueId]/drafts/route"),
     upstream: `${B}/league/123/drafts`, revalidate: C.SLEEPER_LEAGUE_DRAFTS_REVALIDATE_S, bypass: true, errorBody: FAIL,

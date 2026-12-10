@@ -132,7 +132,7 @@ export function useDraftPredictions({
   // Alerts: on the clock, and a pick of the user's coming up that reads well over or under its price.
   useEffect(() => {
     if (!draftNight.live) return;
-    const alerts = draftNightAlerts([...draftNight.byLeague.values()], Date.now());
+    const alerts = draftNightAlerts(draftNight.nights, Date.now());
     if (alerts.length) mergeDashboardAlerts(alerts);
   }, [draftNight, mergeDashboardAlerts]);
   // The user's F7: during a draft a board a few hours old is too old (the player may be gone). A new pick in the

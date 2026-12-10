@@ -35,6 +35,8 @@ describe("saved draft keys", () => {
       draft({ draft_id: "empty", league_id: "L5" }),
       draft({ draft_id: "tried", league_id: "L6" }),
       draft({ draft_id: "saved", league_id: "L7" }),
+      // A finished startup is not a rookie draft (startup draft plan S1: the watch lists startups too).
+      draft({ draft_id: "startup", league_id: "L8", settings: { teams: 12, rounds: 30 } }),
     ];
     const picks = (id: string) => (id === "empty" ? 0 : 3);
     const out = draftsToSave(drafts, picks, new Set(["draft:saved"]), new Set(["tried"]), sameChain);

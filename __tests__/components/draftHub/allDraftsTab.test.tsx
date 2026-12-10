@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   getUserDrafts: vi.fn(),
   getDraftPicksFresh: vi.fn(),
   getLeagueTradedPicks: vi.fn(),
+  getDraftTradedPicks: vi.fn(),
 }));
 vi.mock("@/lib/sleeperApi", () => ({ sleeperApi: api }));
 vi.mock("@/hooks/useNflSeasonLines", () => ({
@@ -118,12 +119,13 @@ beforeEach(() => {
     draft("dG", "3", { status: "pre_draft", last_picked: 0, start_time: NOW + 26 * 3600_000 }),
     // Beta: done.
     draft("dB", "2", { status: "complete" }),
-    // A league the app doesn't list, and a startup-sized draft: left out.
-    draft("dX", "99"), draft("dS", "1", { settings: { teams: 4, rounds: 25 } }),
+    // A league the app doesn't list: left out.
+    draft("dX", "99"),
   ]);
   api.getDraftPicksFresh.mockReset().mockImplementation(async (id: string) =>
     id === "dA" ? [pick(1, 3, "Wr", "One")] : id === "dB" ? Array.from({ length: 12 }, (_, i) => pick(i + 1, 1, "P", `${i}`)) : []);
   api.getLeagueTradedPicks.mockReset().mockResolvedValue([]);
+  api.getDraftTradedPicks.mockReset().mockResolvedValue([]);
 });
 afterEach(() => vi.useRealTimers());
 
@@ -131,7 +133,7 @@ const rowOf = (leagueName: string) => screen.getByRole("button", { name: leagueN
 const bestNames = (li: HTMLElement) => within(li).queryAllByRole("listitem").map((x) => x.textContent?.replace(/^\d+/, "").replace(/(QB|RB|WR|TE)$/, ""));
 
 describe("All My Drafts", () => {
-  it("groups the drafts: on the clock, not started, done; leaves out other leagues and startups", async () => {
+  it("groups the drafts: on the clock, not started, done; leaves out other leagues", async () => {
     renderTab();
     await screen.findByText("You're on the clock (1)");
     expect(screen.getByText("Not started (1)")).toBeTruthy();
@@ -216,9 +218,63 @@ describe("All My Drafts", () => {
     expect(api.getUserDrafts).not.toHaveBeenCalled();
   });
 
-  it("no rookie drafts yet: says why", async () => {
+  it("no drafts yet: says why", async () => {
     api.getUserDrafts.mockResolvedValue([]);
     renderTab();
-    expect(await screen.findByText(/No rookie drafts in your 2027 leagues yet/)).toBeTruthy();
+    expect(await screen.findByText(/No drafts in your 2027 leagues yet/)).toBeTruthy();
+  });
+});
+
+// Startup draft plan S1 (2026-12-09): a startup is listed with the rookie drafts, its picks held as its own trades
+// say (the league's traded picks are a rookie draft's), and it opens in Sleeper's draft room.
+describe("All My Drafts: startups", () => {
+  const STARTUP = { teams: 4, rounds: 25, pick_timer: 8 * 3600 };
+  const startupRow = () => screen.getAllByRole("link", { name: "Alpha Dynasty" })[0].closest("li") as HTMLElement;
+
+  it("a startup under way: marked, my picks after its own trades, Sleeper's room, no board", async () => {
+    api.getUserDrafts.mockResolvedValue([draft("dS", "1", { settings: STARTUP })]);
+    api.getDraftPicksFresh.mockImplementation(async (id: string) => (id === "dS" ? [pick(1, 3, "Vet", "One")] : []));
+    // The startup's own trades: my round-2 pick (roster 1) went to Bob.
+    api.getDraftTradedPicks.mockResolvedValue([{ season: "2027", round: 2, roster_id: 1, owner_id: 2, previous_owner_id: 1 }]);
+    // The league's list is the rookie draft's: my rookie 1st to Bob. It must not move the startup's 1.02.
+    api.getLeagueTradedPicks.mockResolvedValue([{ season: "2027", round: 1, roster_id: 1, owner_id: 2, previous_owner_id: 1 }]);
+    renderTab();
+    await screen.findByText("You're on the clock (1)");
+    expect(api.getDraftTradedPicks).toHaveBeenCalledWith("dS", true);
+    expect(api.getLeagueTradedPicks).not.toHaveBeenCalled();
+    const li = startupRow();
+    expect(within(li).getByText("Startup · 25 rounds · On pick 1.02 · 1 of 100 made")).toBeTruthy();
+    expect(within(li).getByText("Next: 1.02 · now")).toBeTruthy();
+    // 24 of my 25 picks left after the trade: the next, four more, and a count.
+    expect(within(li).getByText("then 3.02, 4.02, 5.02, 6.02 +19 more")).toBeTruthy();
+    expect(within(li).getByText("Startup: no board here yet")).toBeTruthy();
+    for (const a of within(li).getAllByRole("link")) expect(a.getAttribute("href")).toBe("https://sleeper.com/draft/nfl/dS");
+    expect(screen.getByText(/rookie drafts and startups/)).toBeTruthy();
+  });
+
+  it("a startup and the league's rookie draft side by side: each its own row and its own trades", async () => {
+    api.getUserDrafts.mockResolvedValue([draft("dA", "1"), draft("dS", "1", { status: "pre_draft", last_picked: 0, start_time: NOW + 48 * 3600_000, settings: STARTUP })]);
+    renderTab();
+    await screen.findByText("Not started (1)");
+    expect(screen.getByRole("button", { name: "Alpha Dynasty" })).toBeTruthy();
+    expect(within(startupRow()).getByText(/^Startup · 25 rounds · Starts /)).toBeTruthy();
+    expect(api.getDraftTradedPicks).toHaveBeenCalledWith("dS", false);
+    expect(api.getLeagueTradedPicks).toHaveBeenCalledWith("1", true);
+  });
+
+  it("before the order is set: how many picks, and the rounds traded off one a round", async () => {
+    api.getUserDrafts.mockResolvedValue([
+      draft("dS", "1", { status: "pre_draft", last_picked: 0, draft_order: null, slot_to_roster_id: null, settings: STARTUP }),
+    ]);
+    api.getDraftTradedPicks.mockResolvedValue([
+      { season: "2027", round: 3, roster_id: 2, owner_id: 1, previous_owner_id: 2 },
+      { season: "2027", round: 7, roster_id: 1, owner_id: 4, previous_owner_id: 1 },
+      { season: "2027", round: 9, roster_id: 1, owner_id: 4, previous_owner_id: 1 },
+    ]);
+    renderTab();
+    await screen.findByText("Not started (1)");
+    const li = startupRow();
+    expect(within(li).getByText("24 picks")).toBeTruthy();
+    expect(within(li).getByText("R3 ×2 · none in R7, R9 · slots once the order is set")).toBeTruthy();
   });
 });

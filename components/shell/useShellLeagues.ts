@@ -53,7 +53,9 @@ export function useShellLeagues({
   }, []);
   return useMemo(() => {
     const lineup = dotCountsByLeague(todoItems, todoDone, now);
-    const onClock = new Set(clockOff ? [] : clock.map((night) => night.leagueId));
+    // League → the kind of draft the user is on the clock in there (a startup and a rookie draft at once: the rookie one).
+    const onClock = new Map<string, string>();
+    if (!clockOff) for (const night of clock) if (!onClock.has(night.leagueId) || night.row.kind === "rookie") onClock.set(night.leagueId, night.row.kind);
     const order = getSleeperLeagueOrder(leagues);
     return [...leagues]
       .sort((a, b) => (order.get(a.league_id) ?? 0) - (order.get(b.league_id) ?? 0))
@@ -63,7 +65,7 @@ export function useShellLeagues({
         const clocked = onClock.has(l.league_id);
         const parts = [
           ...(moves > 0 ? [`${moves} lineup move${moves === 1 ? "" : "s"} to make`] : []),
-          ...(clocked ? ["on the clock in the rookie draft"] : []),
+          ...(clocked ? [`on the clock in the ${onClock.get(l.league_id)} draft`] : []),
         ];
         const title = parts.join(" · ");
         return {

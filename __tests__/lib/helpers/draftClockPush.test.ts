@@ -6,7 +6,7 @@ const HOUR = 60 * 60 * 1000;
 const now = Date.UTC(2027, 4, 2, 18);
 
 const row = (over: Partial<MyDraftRow> = {}): MyDraftRow => ({
-  draftId: "d1", leagueId: "L1", leagueName: "Dynasty Bros", status: "drafting", group: "clock", auction: false,
+  draftId: "d1", leagueId: "L1", leagueName: "Dynasty Bros", kind: "rookie", status: "drafting", group: "clock", auction: false,
   teams: 12, rounds: 4, made: 4, total: 48,
   current: { pickNo: 5, round: 1, slot: "1.05", draftSlot: 5, originalRosterId: 3, ownerRosterId: 3 },
   currentTeam: "You", onClockSince: now - HOUR, pickTimerS: 8 * 3600, orderKnown: true,
@@ -23,6 +23,12 @@ describe("draftClockPushes", () => {
       kind: "draft_clock", ref: "d1:5", tag: "clock-d1", url: DRAFT_ALERT_URL,
       title: "On the clock: Dynasty Bros", body: "Pick 1.05 · 7h left",
     });
+  });
+
+  it("a startup's pick says it is one (startup draft plan S1)", () => {
+    const mine = [1, 2, 3, 4, 5, 6].map((n) => ({ pickNo: n * 12 - 7, round: n, slot: `${n}.05`, draftSlot: 5, originalRosterId: 3, ownerRosterId: 3 }));
+    const out = draftClockPushes(row({ kind: "startup", rounds: 30, total: 360, current: mine[0], mine }), now);
+    expect(out[0]).toMatchObject({ kind: "draft_clock", title: "On the clock: Dynasty Bros", body: "Startup pick 1.05 · 7h left (6 picks left in this draft)" });
   });
 
   it("says nothing when someone else is on the clock", () => {

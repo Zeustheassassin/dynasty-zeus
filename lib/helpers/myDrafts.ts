@@ -10,9 +10,15 @@
 //
 // Who holds a pick: the draft slot (board column) of the pick, then the
 // roster in that slot (slot_to_roster_id when the draft carries it, else
-// draft_order's user in that slot and that user's roster), then the league's
-// traded picks for the draft's season and round. Picks already made carry the
-// roster that made them.
+// draft_order's user in that slot and that user's roster), then the traded
+// picks for the draft's season and round: the league's for a rookie draft,
+// the draft's own for a startup (draftTradesSource). Picks already made carry
+// the roster that made them.
+//
+// Startups (startup draft plan S1, 2026-12-09): a draft over
+// ROOKIE_DRAFT_MAX_ROUNDS rounds is the league's startup. It is listed too,
+// with `kind: "startup"`; what reads a rookie class (draft night's slot
+// reads, saved drafts, the Live Draft Board) leaves it out.
 // ============================================================
 
 import type { SleeperDraft, SleeperDraftPick, SleeperRoster, SleeperTradedPick } from "../types";
@@ -41,12 +47,35 @@ export const draftRounds = (d: Pick<ListedDraft, "settings" | "rounds">): number
   return Number.isInteger(n) && n > 0 ? n : null;
 };
 
-/** A rookie draft in one of the leagues the app lists: a startup or redraft draft has more rounds. */
-export function isListedRookieDraft(d: ListedDraft, leagueIds: ReadonlySet<string>): boolean {
-  if (!d?.draft_id || !d.league_id || !leagueIds.has(String(d.league_id))) return false;
+/** "rookie": ROOKIE_DRAFT_MAX_ROUNDS rounds or fewer. "startup": more (the league's startup; the user's are all
+ *  snake, 23 to 34 rounds, often a third-round reversal). */
+export type DraftKind = "rookie" | "startup";
+
+/** A draft's kind by its round count; a draft that doesn't say how many rounds counts as a rookie draft. */
+export function draftKind(d: Pick<ListedDraft, "settings" | "rounds">): DraftKind {
   const rounds = draftRounds(d);
-  return rounds != null && rounds <= ROOKIE_DRAFT_MAX_ROUNDS;
+  return rounds != null && rounds > ROOKIE_DRAFT_MAX_ROUNDS ? "startup" : "rookie";
 }
+
+export const isStartupDraft = (d: Pick<ListedDraft, "settings" | "rounds">): boolean => draftKind(d) === "startup";
+
+/** A draft in one of the leagues the app lists, rookie draft or startup (S1 let startups in). A draft that doesn't say
+ *  how many rounds it has is left out: neither its order nor its kind can be read. */
+export function isListedDraft(d: ListedDraft, leagueIds: ReadonlySet<string>): boolean {
+  if (!d?.draft_id || !d.league_id || !leagueIds.has(String(d.league_id))) return false;
+  return draftRounds(d) != null;
+}
+
+/**
+ * Where a draft's pick trades are read. "league": the league's traded picks for the draft's season, right for a rookie
+ * draft (in a league with a startup and a rookie draft in one season, they are the rookie draft's trades: 47 of 47 on
+ * each of the user's three). "draft": the draft's own (`/draft/{id}/traded_picks`), for a startup: checked 12/09 on six
+ * of the user's real startups, 27 to 34 rounds with 70 to 105 trades each, the draft's own placed every pick on the
+ * roster that made it; the league's did too where the startup was the season's only draft, and placed 254 of 360,
+ * 288 of 396 and 248 of 360 where a rookie draft followed (worse than no trades at all).
+ */
+export const draftTradesSource = (d: Pick<ListedDraft, "settings" | "rounds">): "league" | "draft" =>
+  isStartupDraft(d) ? "draft" : "league";
 
 /** The draft slot (board column) that makes the `inRound`-th pick of `round`. Linear: always the
  *  same order. Snake: every other round reversed. Snake with a third-round reversal
@@ -163,6 +192,8 @@ export interface MyDraftRow {
   draftId: string;
   leagueId: string;
   leagueName: string;
+  /** A rookie draft or the league's startup (draftKind). */
+  kind: DraftKind;
   /** Sleeper's status: pre_draft, drafting, paused, complete. */
   status: string;
   group: MyDraftGroup;
@@ -201,6 +232,8 @@ export interface MyDraftRowInput {
   rosters: readonly Pick<SleeperRoster, "roster_id" | "owner_id" | "co_owners">[];
   /** Owner user_id → team name (the League Overview's userMap). */
   userMap: Readonly<Record<string, string>>;
+  /** The draft's pick trades, from where draftTradesSource says: the league's for a rookie draft, the draft's own for
+   *  a startup. */
   tradedPicks: readonly SleeperTradedPick[];
   picks: readonly SleeperDraftPick[];
   fullNameOf?: (playerId: string) => string | undefined;
@@ -252,6 +285,7 @@ export function myDraftRow(input: MyDraftRowInput): MyDraftRow {
     draftId: String(draft.draft_id),
     leagueId: String(draft.league_id),
     leagueName,
+    kind: draftKind(draft),
     status: String(draft.status ?? ""),
     group,
     auction,

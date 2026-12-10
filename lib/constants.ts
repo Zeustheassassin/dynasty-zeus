@@ -138,6 +138,9 @@ export const SLEEPER_LEAGUE_TRADED_PICKS_REVALIDATE_S = 1800;
 export const SLEEPER_LEAGUE_DRAFTS_REVALIDATE_S = 3600;
 /** picks made in a draft — live drafts bypass both caches (?bypass=1) */
 export const SLEEPER_DRAFT_PICKS_REVALIDATE_S = 60;
+/** picks traded within one draft (a startup's own trades: the league's list doesn't hold them when the league
+ *  also has a rookie draft that season) — a drafting startup bypasses this */
+export const SLEEPER_DRAFT_TRADED_PICKS_REVALIDATE_S = 60;
 /** every draft a user is in for a season (All My Drafts) — its 2-minute check bypasses this */
 export const SLEEPER_USER_DRAFTS_REVALIDATE_S = 60;
 /** league users (display names) — rarely change */

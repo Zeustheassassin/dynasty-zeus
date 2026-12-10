@@ -54,7 +54,7 @@ export function draftClockPushes(row: MyDraftRow, now: number): DraftPush[] {
     kind: "draft_clock",
     ref,
     title: `On the clock: ${row.leagueName}`,
-    body: `Pick ${row.current.slot}${leftText}${more}`,
+    body: `${row.kind === "startup" ? "Startup pick" : "Pick"} ${row.current.slot}${leftText}${more}`,
     url: DRAFT_ALERT_URL,
     tag,
   }];

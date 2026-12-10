@@ -23,7 +23,7 @@
 // ============================================================
 
 import type { LeagueDraftSnapshotData, LeagueDraftSnapshotPick, SleeperDraftPick, SleeperRoster } from "../types";
-import { draftRounds, draftStage, slotLabel, type ListedDraft } from "./myDrafts";
+import { draftRounds, draftStage, isStartupDraft, slotLabel, type ListedDraft } from "./myDrafts";
 
 /** A board with fewer ranked prospects than this isn't saved (draft night reads it the same way: MIN_BOARD_RANKED). */
 export const AUTO_BOARD_MIN_RANKED = 12;
@@ -141,7 +141,8 @@ export function leagueDraftSnapshotData(input: LeagueDraftSnapshotInput): League
   };
 }
 
-/** The drafts to save now: finished, with their picks read, not saved yet, and not tried already this visit. */
+/** The rookie drafts to save now: finished, with their picks read, not saved yet, and not tried already this visit. A
+ *  startup (the watch lists those too since startup draft plan S1) is not a rookie draft and is never saved here. */
 export function draftsToSave(
   drafts: readonly ListedDraft[],
   pickCount: (draftId: string) => number,
@@ -150,7 +151,8 @@ export function draftsToSave(
   chainOf: (leagueId: string) => string,
 ): ListedDraft[] {
   return drafts.filter((d) =>
-    draftStage(d.status) === "done"
+    !isStartupDraft(d)
+    && draftStage(d.status) === "done"
     && pickCount(String(d.draft_id)) > 0
     && !tried.has(String(d.draft_id))
     && !isDraftSaved(d, saved, chainOf));
