@@ -42,6 +42,10 @@ import { BLURB, HEAD_ROW, LABEL, ROW, SectionCard, TABLE, TABLE_BOX, TD, TH } fr
 
 // Double is a tag now (migration 072), on top of the coverage. A route charted
 // as Double coverage before that keeps its button while it's being edited.
+// A route rep's pre-filled picks (the user, 2026-12-09): Zone coverage, Got Open Yes.
+// The board opens on them and every reset (Log Play, Save Edit, Cancel) goes back to them.
+const WR_ROUTE_DEFAULTS = { coverage: "zone", wasOpen: true } as const;
+
 const COVERAGES: { key: string; label: string }[] = [
   { key: "man", label: "Man" },
   { key: "zone", label: "Zone" },
@@ -83,8 +87,8 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
   // then, or with none charted.
   const [alignment, setAlignment]     = useState<Alignment>("right");
   const [onLine, setOnLine]           = useState(true);
-  const [coverage, setCoverage]       = useState("");
-  const [wasOpen, setWasOpen]         = useState(false);
+  const [coverage, setCoverage]       = useState<string>(WR_ROUTE_DEFAULTS.coverage);
+  const [wasOpen, setWasOpen]         = useState<boolean>(WR_ROUTE_DEFAULTS.wasOpen);
   const [targeted, setTargeted]       = useState(false);
   const [playOutcome, setPlayOutcome] = useState<"caught" | "drop" | "incomplete" | null>(null);
   const [editingPlayId, setEditingPlayId] = useState<string | null>(null);
@@ -347,7 +351,7 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
   function resetForm() {
     setEditingPlayId(null); setNoRouteRun(true); setRouteType("curl"); variant.reset("curl");
     setAlignment(usual.current?.alignment ?? "right"); setOnLine(usual.current?.onLine ?? true);
-    setCoverage(""); setWasOpen(false); setTargeted(false);
+    setCoverage(WR_ROUTE_DEFAULTS.coverage); setWasOpen(WR_ROUTE_DEFAULTS.wasOpen); setTargeted(false);
     setPlayOutcome(null); setPlayNotes("");
     tags.reset();
   }
