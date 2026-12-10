@@ -10,7 +10,7 @@ const row = (over: Partial<MyDraftRow> = {}): MyDraftRow => ({
   teams: 12, rounds: 4, made: 4, total: 48,
   current: { pickNo: 5, round: 1, slot: "1.05", draftSlot: 5, originalRosterId: 3, ownerRosterId: 3 },
   currentTeam: "You", onClockSince: now - HOUR, pickTimerS: 8 * 3600, orderKnown: true,
-  mine: [{ pickNo: 5, round: 1, slot: "1.05", draftSlot: 5, originalRosterId: 3, ownerRosterId: 3 }],
+  mine: [{ pickNo: 5, round: 1, slot: "1.05", draftSlot: 5, originalRosterId: 3, ownerRosterId: 3 }], myRosterIds: [3],
   myNextIn: 0, myRoundCounts: [1, 1, 1, 1], startTime: null, drafted: new Set(),
   ...over,
 });

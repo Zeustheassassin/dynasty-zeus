@@ -6,6 +6,10 @@ import type { NflSeasonLinesState } from "@/hooks/useNflSeasonLines";
 import type { LinePos, SeasonLine } from "@/lib/helpers/nflSeasonLines";
 import type { DraftBoardProspect } from "@/lib/helpers/draftBoard";
 import type { ListedDraft } from "@/lib/helpers/myDrafts";
+import type { StartupClass } from "@/lib/helpers/startupClass";
+import { useState } from "react";
+import { AppSettingsContext } from "@/lib/AppSettingsContext";
+import { DEFAULT_SETTINGS, type AppSettings } from "@/lib/settings/appSettings";
 
 // Draft Hub → All My Drafts (stage 5 of the 2026-11-27 positional value plan):
 // every rookie draft at once, who's on the clock, the user's picks, and the
@@ -231,7 +235,7 @@ describe("All My Drafts: startups", () => {
   const STARTUP = { teams: 4, rounds: 25, pick_timer: 8 * 3600 };
   const startupRow = () => screen.getAllByRole("link", { name: "Alpha Dynasty" })[0].closest("li") as HTMLElement;
 
-  it("a startup under way: marked, my picks after its own trades, Sleeper's room, no board", async () => {
+  it("a startup under way: marked, my picks after its own trades, Sleeper's room, what it takes", async () => {
     api.getUserDrafts.mockResolvedValue([draft("dS", "1", { settings: STARTUP })]);
     api.getDraftPicksFresh.mockImplementation(async (id: string) => (id === "dS" ? [pick(1, 3, "Vet", "One")] : []));
     // The startup's own trades: my round-2 pick (roster 1) went to Bob.
@@ -247,7 +251,9 @@ describe("All My Drafts: startups", () => {
     expect(within(li).getByText("Next: 1.02 · now")).toBeTruthy();
     // 24 of my 25 picks left after the trade: the next, four more, and a count.
     expect(within(li).getByText("then 3.02, 4.02, 5.02, 6.02 +19 more")).toBeTruthy();
-    expect(within(li).getByText("Startup: no board here yet")).toBeTruthy();
+    // After the NFL draft, with no kicker or rookie taken yet: read as one that takes rookies until a pick says (S2).
+    expect(within(li).getByText("Rookies taken here: the season's only draft")).toBeTruthy();
+    expect(within(li).getByText("Guess until a kicker or rookie goes: after the NFL draft")).toBeTruthy();
     for (const a of within(li).getAllByRole("link")) expect(a.getAttribute("href")).toBe("https://sleeper.com/draft/nfl/dS");
     expect(screen.getByText(/rookie drafts and startups/)).toBeTruthy();
   });
@@ -276,5 +282,67 @@ describe("All My Drafts: startups", () => {
     const li = startupRow();
     expect(within(li).getByText("24 picks")).toBeTruthy();
     expect(within(li).getByText("R3 ×2 · none in R7, R9 · slots once the order is set")).toBeTruthy();
+  });
+});
+
+// Startup draft plan S2 (2026-12-10): a startup before the NFL draft in a league with no K slot takes kickers that
+// stand for the rookie draft's picks, the Nth kicker taken = pick N; the user can set what any startup takes.
+describe("All My Drafts: kicker picks", () => {
+  const STARTUP = { teams: 4, rounds: 25, pick_timer: 8 * 3600 };
+  const FEB = Date.UTC(2027, 1, 20, 15, 0);
+  const startupRow = () => screen.getAllByRole("link", { name: "Alpha Dynasty" })[0].closest("li") as HTMLElement;
+  const kicker = (pick_no: number, roster_id: number, last: string): SleeperDraftPick =>
+    ({ pick_no, roster_id, player_id: `k${pick_no}`, round: Math.ceil(pick_no / 4), metadata: { first_name: "Kick", last_name: last, position: "K", years_exp: "3" } }) as SleeperDraftPick;
+  const vet = (pick_no: number, roster_id: number): SleeperDraftPick =>
+    ({ pick_no, roster_id, player_id: `v${pick_no}`, round: Math.ceil(pick_no / 4), metadata: { first_name: "Vet", last_name: `${pick_no}`, position: "WR", years_exp: "4" } }) as SleeperDraftPick;
+
+  /** The tab inside a settings context that keeps what it is given, as the app's does. */
+  function Harness({ initial = {} as Record<string, StartupClass> }) {
+    const [settings, setSettings] = useState<AppSettings>({ ...DEFAULT_SETTINGS, startupCalls: initial });
+    return (
+      <AppSettingsContext.Provider value={{ settings, saveState: "account", updateSettings: (f) => setSettings(f), whenSaved: () => Promise.resolve() }}>
+        <AllDraftsTab user={USER} leagues={LEAGUES} leagueOverviewData={OVERVIEW} prospects={PROSPECTS} nflState={OFFSEASON} onOpenLiveDraft={vi.fn()} />
+      </AppSettingsContext.Provider>
+    );
+  }
+
+  beforeEach(() => {
+    // The startup began in February, before the NFL draft; Alpha's lineup has no K slot and a 3-round rookie draft.
+    api.getUserDrafts.mockResolvedValue([draft("dS", "1", { settings: STARTUP, start_time: FEB, type: "snake" })]);
+    api.getDraftPicksFresh.mockImplementation(async (id: string) =>
+      id === "dS" ? [vet(1, 3), kicker(2, 1, "Alpha"), kicker(3, 4, "Bravo"), vet(4, 2), vet(5, 2), kicker(6, 1, "Charlie")] : []);
+  });
+
+  it("counts the kickers taken as rookie picks: mine, the next one, and which kicker is which", async () => {
+    render(<Harness />);
+    await screen.findByRole("combobox", { name: "What this startup takes" });
+    const li = startupRow();
+    expect(within(li).getByText("Kickers = rookie picks · 3 of 12 taken")).toBeTruthy();
+    expect(within(li).getByText("Next kicker taken = 1.04")).toBeTruthy();
+    expect(within(li).getByText("Yours: 1.01, 1.03")).toBeTruthy();
+    expect(within(li).getByText("In the order taken: kicker 1 is 1.01 of the rookie draft, kicker 5 is 2.01")).toBeTruthy();
+    const list = within(li).getByText("Which kicker is which pick").closest("details") as HTMLElement;
+    const items = within(list).getAllByRole("listitem").map((x) => x.textContent);
+    expect(items).toEqual(["1.01Kick Alpha1.02 · You", "1.02Kick Bravo1.03 · Cal", "1.03Kick Charlie2.02 · You"]);
+  });
+
+  it("the switch sets what the startup takes, and back to the picks' read", async () => {
+    render(<Harness />);
+    await screen.findByRole("combobox", { name: "What this startup takes" });
+    const select = within(startupRow()).getByRole("combobox", { name: "What this startup takes" }) as HTMLSelectElement;
+    expect(select.value).toBe("");
+    fireEvent.change(select, { target: { value: "ownPicks" } });
+    expect(within(startupRow()).getByText("A rookie draft follows on each team's own picks")).toBeTruthy();
+    expect(within(startupRow()).getByText("Your call; the picks read kicker picks")).toBeTruthy();
+    expect(within(startupRow()).queryByText(/Kickers = rookie picks/)).toBeNull();
+    fireEvent.change(select, { target: { value: "" } });
+    expect(within(startupRow()).getByText("Kickers = rookie picks · 3 of 12 taken")).toBeTruthy();
+  });
+
+  it("a call saved on the account holds when the tab opens", async () => {
+    render(<Harness initial={{ dS: "rookies" }} />);
+    await screen.findByRole("combobox", { name: "What this startup takes" });
+    expect(within(startupRow()).getByText("Rookies taken here: the season's only draft")).toBeTruthy();
+    expect((within(startupRow()).getByRole("combobox", { name: "What this startup takes" }) as HTMLSelectElement).value).toBe("rookies");
   });
 });

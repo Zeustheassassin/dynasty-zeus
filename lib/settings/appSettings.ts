@@ -24,11 +24,16 @@
 //                    Was kept on each device (`dz.lineup.projectionSource`).
 //   projectionSourceAt  when that pick last changed: a league whose saved
 //                    odds are older is due a run (lib/helpers/simSchedule.ts).
+//   startupCalls     the user's call on what a startup took (startup draft
+//                    plan S2): draft id -> kickers | rookies | ownPicks, over
+//                    what the picks say (lib/helpers/startupClass.ts). No
+//                    entry = the picks' read.
 // ============================================================
 import type { ActionKind } from "../helpers/actionQueue";
 import { TANK_SWAP_MIN_GAIN_DEFAULT } from "../helpers/actionQueue";
 import type { LineupSource } from "../projections/lineupModel";
 import type { SectionId } from "../siteNav";
+import { isStartupClass, type StartupClass } from "../helpers/startupClass";
 
 /** A phone bar slot: a fixed section, or "season" (Gameday in season, Draft in draft season, Scouting otherwise). */
 export type PhoneSlot = "season" | Exclude<SectionId, "home" | "leagues">;
@@ -41,6 +46,8 @@ export interface AppSettings {
   /** The account's Consensus | Model pick (null: the switch rule's), and when it last changed (ISO; null: never). */
   projectionSource: LineupSource | null;
   projectionSourceAt: string | null;
+  /** The user's call on what each startup took, by draft id (none: the picks' read). */
+  startupCalls: Record<string, StartupClass>;
 }
 
 export const PHONE_SLOT_CHOICES: readonly PhoneSlot[] = ["season", "trade", "gameday", "draft", "scouting", "players", "management"];
@@ -54,6 +61,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   upkeepDone: {},
   projectionSource: null,
   projectionSourceAt: null,
+  startupCalls: {},
 };
 
 /** Every To-Do kind, grouped the way the To-Do screen's tabs are, with what switching it off drops. */
@@ -75,6 +83,9 @@ export const TODO_KIND_CHOICES: readonly { kind: ActionKind; label: string; what
 
 const ALL_KINDS = new Set<string>(TODO_KIND_CHOICES.map((c) => c.kind));
 const SLOT_SET = new Set<string>(PHONE_SLOT_CHOICES);
+/** Startup calls kept: far more than an account's startups in a few seasons (34 since 2024 on the user's). */
+export const MAX_STARTUP_CALLS = 300;
+
 /** Points a tanking swap can be asked for: 0 to 20. */
 const MAX_TANK_GAIN = 20;
 
@@ -84,7 +95,7 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 
 /** Settings read from storage (the account's row or the device's copy), each value checked; anything off is the default. */
 export function normalizeSettings(raw: unknown): AppSettings {
-  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS, phoneSlots: [...DEFAULT_PHONE_SLOTS], upkeepDone: {} };
+  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS, phoneSlots: [...DEFAULT_PHONE_SLOTS], upkeepDone: {}, startupCalls: {} };
   const projectionSource: LineupSource | null = raw.projectionSource === "model" || raw.projectionSource === "consensus" ? raw.projectionSource : null;
   const projectionSourceAt = typeof raw.projectionSourceAt === "string" && Number.isFinite(Date.parse(raw.projectionSourceAt)) ? raw.projectionSourceAt : null;
   const kinds = Array.isArray(raw.todoKindsOff)
@@ -109,7 +120,24 @@ export function normalizeSettings(raw: unknown): AppSettings {
       if (typeof at === "string" && key.length <= 120 && Number.isFinite(Date.parse(at))) upkeepDone[key] = at;
     }
   }
-  return { todoKindsOff: kinds, tankSwapMinGain, phoneSlots, upkeepDone, projectionSource, projectionSourceAt };
+  const startupCalls: Record<string, StartupClass> = {};
+  if (isRecord(raw.startupCalls)) {
+    for (const [draftId, call] of Object.entries(raw.startupCalls)) {
+      if (Object.keys(startupCalls).length >= MAX_STARTUP_CALLS) break;
+      if (/^\d{1,25}$/.test(draftId) && isStartupClass(call)) startupCalls[draftId] = call;
+    }
+  }
+  return { todoKindsOff: kinds, tankSwapMinGain, phoneSlots, upkeepDone, projectionSource, projectionSourceAt, startupCalls };
+}
+
+/** The settings with one startup's call set (null: back to what its picks say). The same object back when nothing
+ *  changes. */
+export function withStartupCall(s: AppSettings, draftId: string, call: StartupClass | null): AppSettings {
+  if ((s.startupCalls[draftId] ?? null) === call) return s;
+  const startupCalls = { ...s.startupCalls };
+  if (call) startupCalls[draftId] = call;
+  else delete startupCalls[draftId];
+  return { ...s, startupCalls };
 }
 
 /** The settings with the Consensus | Model pick changed (null: back to the switch rule's), stamped `at`. The same
@@ -124,7 +152,8 @@ export function isDefaultSettings(s: AppSettings): boolean {
     && s.tankSwapMinGain === DEFAULT_SETTINGS.tankSwapMinGain
     && s.phoneSlots[0] === DEFAULT_PHONE_SLOTS[0] && s.phoneSlots[1] === DEFAULT_PHONE_SLOTS[1]
     && Object.keys(s.upkeepDone).length === 0
-    && s.projectionSource === null && s.projectionSourceAt === null;
+    && s.projectionSource === null && s.projectionSourceAt === null
+    && Object.keys(s.startupCalls).length === 0;
 }
 
 /** The To-Do list without the kinds switched off. The same array back when nothing is off. */

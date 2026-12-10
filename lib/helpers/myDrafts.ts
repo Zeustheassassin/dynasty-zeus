@@ -215,6 +215,8 @@ export interface MyDraftRow {
   orderKnown: boolean;
   /** The user's picks still to make, in order. */
   mine: DraftSlotPick[];
+  /** The user's rosters in the league (owner or co-owner; from draft_order without the rosters). */
+  myRosterIds: number[];
   /** Picks until the user's next one (0 = on the clock); null without one. */
   myNextIn: number | null;
   /** How many picks the user holds in each round (index 0 = round 1), from the league's traded
@@ -299,6 +301,7 @@ export function myDraftRow(input: MyDraftRowInput): MyDraftRow {
     pickTimerS: Number(draft.settings?.pick_timer) || null,
     orderKnown,
     mine: orderKnown || stage === "live" ? mine : [],
+    myRosterIds: [...myRosterIds],
     myNextIn: orderKnown || stage === "live" ? myNextIn : null,
     myRoundCounts: myRosterId != null && rosters.length && rounds
       ? ownedPicksByRound([...rosters], [...tradedPicks], String(draft.season), rounds, myRosterId)

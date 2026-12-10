@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
-  DEFAULT_SETTINGS, TODO_KIND_CHOICES, isDefaultSettings, normalizeSettings, withProjectionSource, withoutKindsOff,
+  DEFAULT_SETTINGS, MAX_STARTUP_CALLS, TODO_KIND_CHOICES, isDefaultSettings, normalizeSettings, withProjectionSource, withStartupCall,
+  withoutKindsOff,
 } from "@/lib/settings/appSettings";
 import { TODO_SECTION_OF, type ActionKind } from "@/lib/helpers/actionQueue";
 import { phoneBarFor } from "@/lib/siteNav";
@@ -63,6 +64,34 @@ describe("normalizeSettings", () => {
     expect(rule.projectionSource).toBeNull();
     expect(rule.projectionSourceAt).toBe("2026-12-09T18:01:00.000Z");
     expect(isDefaultSettings(rule)).toBe(false);
+  });
+});
+
+// Startup draft plan S2 (2026-12-10): the user's call on what a startup took, by draft id.
+describe("startup calls", () => {
+  it("keeps a known call for a draft id and drops the rest", () => {
+    const s = normalizeSettings({ startupCalls: { "1332557012793315328": "kickers", "42": "rookies", "7": "ownPicks", "8": "auction", "x9": "kickers" } });
+    expect(s.startupCalls).toEqual({ "1332557012793315328": "kickers", "42": "rookies", "7": "ownPicks" });
+    expect(isDefaultSettings(s)).toBe(false);
+    expect(normalizeSettings({ startupCalls: ["kickers"] }).startupCalls).toEqual({});
+    // A row saved before S2 has no key.
+    expect(normalizeSettings({ tankSwapMinGain: 5 }).startupCalls).toEqual({});
+  });
+
+  it("keeps at most MAX_STARTUP_CALLS", () => {
+    const many = Object.fromEntries(Array.from({ length: MAX_STARTUP_CALLS + 20 }, (_, i) => [String(i + 1), "kickers"]));
+    expect(Object.keys(normalizeSettings({ startupCalls: many }).startupCalls)).toHaveLength(MAX_STARTUP_CALLS);
+  });
+
+  it("sets and clears one call, and hands the same settings back when nothing changes", () => {
+    const set = withStartupCall(DEFAULT_SETTINGS, "55", "ownPicks");
+    expect(set.startupCalls).toEqual({ "55": "ownPicks" });
+    expect(DEFAULT_SETTINGS.startupCalls).toEqual({});
+    expect(withStartupCall(set, "55", "ownPicks")).toBe(set);
+    expect(withStartupCall(DEFAULT_SETTINGS, "55", null)).toBe(DEFAULT_SETTINGS);
+    const cleared = withStartupCall(set, "55", null);
+    expect(cleared.startupCalls).toEqual({});
+    expect(isDefaultSettings(cleared)).toBe(true);
   });
 });
 
