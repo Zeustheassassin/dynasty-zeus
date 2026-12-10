@@ -23,7 +23,7 @@ import { fetchLeagueCore } from "./leagueCoreFetch";
 import {
   CURRENT_YEAR, buildLeaguePickPool, sortOwnerPicks,
   getRosterDirectionProfile, getLeagueNumQbs,
-  getAdjustedDirectionBucket, getBucketColor, fetchFantasyCalcValues,
+  getAdjustedDirectionBucket, getBucketColor, fetchFantasyCalcValues, extendPickRounds,
   isDynastyLeague, getCurrentNflWeek, DEFAULT_SCORING,
 } from "../lib/helpers";
 import { leagueValues } from "../lib/helpers/scoringValue";
@@ -105,7 +105,7 @@ async function loadSpyLeagueCore(
 
   // Pick pool: shared with useAppState.loadRoster/useLeagueOverview via buildLeaguePickPool —
   // see __tests__/hooks/pickWindowCopies.test.ts for the pinned per-caller behavior.
-  const tempPicks = buildLeaguePickPool(rosters, tradedPicks, drafts, "perLeague", league.season);
+  const tempPicks = buildLeaguePickPool(rosters, tradedPicks, drafts, "perLeague", league.season, league.settings?.draft_rounds);
   const currentDraft = drafts.find((d) => d.season === CURRENT_YEAR) ?? null;
 
   const picks = myRoster ? sortOwnerPicks(tempPicks, myRoster.roster_id) : [];
@@ -251,7 +251,7 @@ export function useSpyState({
   useEffect(() => {
     let cancelled = false;
     fetchFantasyCalcValues(2)
-      .then(({ pickValues }) => { if (!cancelled) setPickFcValues(pickValues); })
+      .then(({ pickValues }) => { if (!cancelled) setPickFcValues(extendPickRounds(pickValues)); })
       .catch((err) => log.error("pick values load failed", { err: String(err) }));
     return () => { cancelled = true; };
   }, []);

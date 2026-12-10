@@ -343,7 +343,7 @@ async function fetchLeagueCore(league: SleeperLeague, paced: PacedFetch): Promis
   const draftList = Array.isArray(drafts) ? drafts : [];
   // The picks feed only the offseason mock rookie draft: the "perLeague" mode the in-app Simulator's picks come
   // from (every round the league drafts, a pick labelled by its roster when the draft order isn't set).
-  const allPicks = buildLeaguePickPool(rosterList, Array.isArray(tradedPicks) ? tradedPicks : [], draftList, "perLeague", league.season);
+  const allPicks = buildLeaguePickPool(rosterList, Array.isArray(tradedPicks) ? tradedPicks : [], draftList, "perLeague", league.season, league.settings?.draft_rounds);
   return {
     rosters: rosterList, userNames, allPicks,
     draftSettings: draftList.find((d) => d.season === CURRENT_YEAR) ?? null,

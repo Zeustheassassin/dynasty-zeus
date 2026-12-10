@@ -23,7 +23,7 @@ const market: Record<string, number> = {
   "2028-1": 2275, "2029-1": 1922,
 };
 
-function renderTab(overrides: Record<string, number> = {}) {
+function renderTab(overrides: Record<string, number> = {}, rounds?: number) {
   const save = vi.fn();
   render(
     <PickValuesTab
@@ -33,6 +33,7 @@ function renderTab(overrides: Record<string, number> = {}) {
       savePickValueOverrides={save}
       allPicks={[]}
       myRosterId={1}
+      rounds={rounds}
     />
   );
   return save;
@@ -87,5 +88,54 @@ describe("PickValuesTab", () => {
     expect(save).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("Reset all to FantasyCalc"));
     expect(save).toHaveBeenCalledWith({});
+  });
+
+  // 2026-12-09: a league that drafts five rounds has 5ths, which FantasyCalc doesn't price.
+  // Their boxes start on the curve carried on (picks.ts) and are set and cleared like the rest.
+  describe("rounds past FantasyCalc's", () => {
+    // The class priced by slot in rounds 3 and 4, so the 5th has a pace to follow.
+    const curve: Record<string, number> = {};
+    for (let slot = 1; slot <= 12; slot++) {
+      curve[`2027-3.${String(slot).padStart(2, "0")}`] = 1425 - slot * 25;
+      curve[`2027-4.${String(slot).padStart(2, "0")}`] = 975 - slot * 25;
+    }
+
+    it("stops at round 4 unless a league drafts deeper", () => {
+      renderTab(curve);
+      expect(screen.queryByLabelText("2027 pick 5.01 value")).toBeNull();
+      expect(screen.queryByLabelText("2028 5th round value")).toBeNull();
+      cleanup();
+      renderTab(curve, 5);
+      expect(screen.getByLabelText("2027 pick 5.01 value")).toBeTruthy();
+      expect(screen.getByLabelText("2028 5th round value")).toBeTruthy();
+      expect(screen.queryByLabelText("2027 pick 6.01 value")).toBeNull();
+    });
+
+    it("a 5th-round box reads the curve carried on, and says so once the user sets it", () => {
+      const carried = applyPickValueOverrides(market, curve)["2027-5.01"];
+      // 4.12 = 675 after a 3.12 of 1,125: x(675 / 1125)^(1/12) a pick
+      expect(carried).toBe(Math.round(675 * (675 / 1125) ** (1 / 12)));
+      renderTab(curve, 5);
+      expect((screen.getByLabelText("2027 pick 5.01 value") as HTMLInputElement).value).toBe(String(carried));
+      expect(screen.getByText(/carried on from your curve/)).toBeTruthy();
+      cleanup();
+
+      const save = renderTab({ ...curve, "2027-5.01": 600 }, 5);
+      expect((screen.getByLabelText("2027 pick 5.01 value") as HTMLInputElement).value).toBe("600");
+      expect(screen.getByText(`Curve ${carried}`)).toBeTruthy();
+      // typing the carried number back, or the reset, clears his own
+      type("2027 pick 5.01 value", String(carried));
+      expect(save).toHaveBeenLastCalledWith(curve);
+      fireEvent.click(screen.getByLabelText("Reset 5.01 to your curve"));
+      expect(save).toHaveBeenLastCalledWith(curve);
+    });
+
+    it("saves a typed 5th for a slot and for a later class's round", () => {
+      const save = renderTab(curve, 5);
+      type("2027 pick 5.03 value", "610");
+      expect(save).toHaveBeenLastCalledWith({ ...curve, "2027-5.03": 610 });
+      type("2028 5th round value", "450");
+      expect(save).toHaveBeenLastCalledWith({ ...curve, "2028-5": 450 });
+    });
   });
 });

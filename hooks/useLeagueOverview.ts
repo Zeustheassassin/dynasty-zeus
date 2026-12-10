@@ -77,10 +77,10 @@ export function useLeagueOverview(
             });
 
             // Pick pool: shared with useAppState.loadRoster/useSpyState via buildLeaguePickPool.
-            // Overview renders every league at once, so it caps round depth at ROUNDS.length
-            // and skips the per-league round trim/slot fallback the other two callers use —
-            // see __tests__/hooks/pickWindowCopies.test.ts for the pinned per-caller behavior.
-            const tempPicks = buildLeaguePickPool(rosters, tradedPicks, drafts, "overview", league.season);
+            // Every round the league's rookie draft has, like the other two callers (it stopped at
+            // round 4 until 2026-12-09, so a 5th-round pick was in no all-leagues read); only the
+            // slot labels differ — see __tests__/hooks/pickWindowCopies.test.ts.
+            const tempPicks = buildLeaguePickPool(rosters, tradedPicks, drafts, "overview", league.season, league.settings?.draft_rounds);
 
             const rostersAsOf = freshRosters ? fetchedAt : fetchedAt - ROSTER_DATA_MAX_AGE_MS;
             return { league, rosters, picks: tempPicks, userMap, rostersAsOf, tradedPicks, drafts };

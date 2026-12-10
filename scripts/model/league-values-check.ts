@@ -59,7 +59,7 @@ import { everyLeagueValues, leagueValues, type LeagueValues } from "../../lib/he
 import { applyScoringMultipliers, computeScoringMultipliers, getLeagueNumQbs, DEFAULT_SCORING } from "../../lib/helpers/scoring";
 import { buildPublicRoster } from "../../lib/helpers/publicRoster";
 import { getRosterCrunch } from "../../lib/helpers/rosterCrunch";
-import { buildLeaguePickPool, parseFantasyCalcValues } from "../../lib/helpers/picks";
+import { buildLeaguePickPool, extendPickRounds, parseFantasyCalcValues } from "../../lib/helpers/picks";
 import { isSkillPosition } from "../../lib/helpers/playerPosition";
 import { isDynastyLeague } from "../../lib/helpers/leagueType";
 import { getCurrentNflWeek } from "../../lib/helpers/season";
@@ -169,7 +169,7 @@ async function main() {
   const formats = [...new Set(dynastyLeagues.map((l) => getLeagueNumQbs(l)))];
   const fcDynasty = new Map<number, Awaited<ReturnType<typeof fc>>>(), fcRedraft = new Map<number, Awaited<ReturnType<typeof fc>>>();
   for (const n of new Set([...formats, 2])) { fcDynasty.set(n, await fc(n, true)); fcRedraft.set(n, await fc(n, false)); }
-  const pickValues = parseFantasyCalcValues(fcDynasty.get(2)!.data).pickValues;
+  const pickValues = extendPickRounds(parseFantasyCalcValues(fcDynasty.get(2)!.data).pickValues);
   // The player map with the market's value on it (lib/helpers/picks.ts): what p.value reads on a roster screen.
   const valued = new Map<number, Record<string, SleeperPlayer>>();
   for (const [n, f] of fcDynasty) valued.set(n, Object.fromEntries(Object.entries(players).map(([id, p]) => [id, { ...p, value: f.vals[id] }])) as Record<string, SleeperPlayer>);
@@ -191,7 +191,7 @@ async function main() {
     const myRoster = rosters.find((r) => String(r.owner_id) === sleeperUserId || (r.co_owners ?? []).map(String).includes(sleeperUserId!)) ?? null;
     leagues.push({
       league, id, rosters, tradedPicks, drafts, myRoster, numQbs, raw, rawRedraft,
-      picks: buildLeaguePickPool(rosters, tradedPicks, drafts, "overview", league.season),
+      picks: buildLeaguePickPool(rosters, tradedPicks, drafts, "overview", league.season, league.settings?.draft_rounds),
       flat: applyScoringMultipliers(raw as Record<string, number>, computeScoringMultipliers(scoring ?? DEFAULT_SCORING), players),
       // The one call every caller makes (useAppState, allLeagues.ts, useSpyState, RosterCrunchTab, simRun.ts).
       app: leagueValues({ dynasty: raw, redraft: rawRedraft, players, league, rosterCount: rosters.length, next }),

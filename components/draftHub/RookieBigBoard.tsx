@@ -15,7 +15,7 @@ import {
   type DraftBoardProspect,
 } from "../../lib/helpers/draftBoard";
 import {
-  pickValueCurve, leagueBoardRows, leaguePlaceTitle, rateText, shiftsText,
+  pickValueCurve, pricedPlaces, leagueBoardRows, leaguePlaceTitle, rateText, shiftsText,
   type LeaguePlace, type PickCurve, type ScoreRate,
 } from "../../lib/helpers/leagueBoard";
 import { LINE_POSITIONS, uncountedScoringKeys } from "../../lib/helpers/nflSeasonLines";
@@ -153,7 +153,7 @@ function LeagueViewNote({
   } else if (!rate) {
     body = (
       <>
-        Too few of your top {curve.values.length} have a {scoreName} score to read what a point of it is worth on your {curve.year}{" "}
+        Too few of your top {pricedPlaces(curve)} have a {scoreName} score to read what a point of it is worth on your {curve.year}{" "}
         Pick Values, so the board stays in OVR order.
       </>
     );

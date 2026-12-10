@@ -165,13 +165,23 @@ describe.each(COPIES)("pick-year window — %s", (_name, run) => {
 });
 
 // ── Where the copies DIFFER (pinned so a merge can't silently change a caller) ─
+// Round depth was one of the differences until 2026-12-09: the overview stopped at round 4, so a
+// 5th-round pick was in the selected league's pool and in no all-leagues read (the League
+// Overview, every league's Direction, the all-leagues Finder). All three build the same rounds now.
 describe("pick building — intentional differences between the copies", () => {
   const fiveRound: Scenario = { drafts: [rookieDraft(CURRENT_YEAR, "pre_draft", { settings: { rounds: 5, teams: 4 } })] };
 
-  it("round count: loadRoster and spy honor the league's draft rounds; overview is fixed at ROUNDS (1-4)", async () => {
+  it("round count: all three honor the league's draft rounds", async () => {
     expect(maxRound((await viaLoadRoster(fiveRound)).all)).toBe(5);
     expect(maxRound((await viaSpy(fiveRound)).all)).toBe(5);
-    expect(maxRound(await viaOverview(fiveRound))).toBe(ROUNDS.length);
+    expect(maxRound(await viaOverview(fiveRound))).toBe(5);
+  });
+
+  it("round count: a startup-sized draft this season says nothing about the rookie rounds", async () => {
+    const sc: Scenario = { drafts: [startupDraft(CURRENT_YEAR, "pre_draft")] };
+    expect(maxRound((await viaLoadRoster(sc)).all)).toBe(ROUNDS.length);
+    expect(maxRound((await viaSpy(sc)).all)).toBe(ROUNDS.length);
+    expect(maxRound(await viaOverview(sc))).toBe(ROUNDS.length);
   });
 
   it("round count: default league (no draft info) is trimmed to 4 rounds by loadRoster/spy, 4 in overview", async () => {
@@ -181,13 +191,14 @@ describe("pick building — intentional differences between the copies", () => {
     expect(maxRound(await viaOverview(sc))).toBe(ROUNDS.length);
   });
 
-  it("a traded pick in a round beyond the draft settings widens the trim in loadRoster/spy only", async () => {
+  it("a traded pick in a round beyond the draft settings widens the rounds in all three", async () => {
     const sc: Scenario = { drafts: [], traded: [{ season: Y(1), round: 6, roster_id: 2, owner_id: 1 }] };
-    // roster copies build rounds 1-6 then trim to max(settings, tradedMax, 4) = 6
+    // rounds = max(this season's rookie draft, the league's setting, the deepest traded pick, 4) = 6
     expect(maxRound((await viaLoadRoster(sc)).all)).toBe(6);
     expect(maxRound((await viaSpy(sc)).all)).toBe(6);
-    // overview only ever creates rounds 1-4, so the round-6 trade matches nothing
-    expect(maxRound(await viaOverview(sc))).toBe(ROUNDS.length);
+    const overview = await viaOverview(sc);
+    expect(maxRound(overview)).toBe(6);
+    expect(overview.find((p) => p.season === Y(1) && p.round === 6 && p.roster_id === 2)!.owner_id).toBe(1);
   });
 
   describe("draft slot labels", () => {

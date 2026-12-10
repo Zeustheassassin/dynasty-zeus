@@ -83,8 +83,14 @@ export const getDraftRoundSlot = (
   return round % 2 === 0 ? totalTeams - baseSlot + 1 : baseSlot;
 };
 
-const MAX_SUPPORTED_ROUNDS = 6;
+/** The deepest rookie round the app builds picks for and prices. */
+export const MAX_SUPPORTED_ROUNDS = 6;
 const ALL_ROUNDS = Array.from({ length: MAX_SUPPORTED_ROUNDS }, (_, i) => i + 1);
+/** A round count a rookie draft can have (a startup's 25 isn't one), else 0. */
+const rookieSizedRounds = (raw: unknown): number => {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 && n <= MAX_SUPPORTED_ROUNDS ? n : 0;
+};
 
 /** Rookie-draft rounds for a league's pick board: the loaded draft's own count, else the league's
  *  `draft_rounds` setting, else 4. The draft is only loaded by the Live Draft Board, which stays
@@ -101,12 +107,13 @@ export function rookieDraftRoundCount(
   return 4;
 }
 
-/** "perLeague": builds up to MAX_SUPPORTED_ROUNDS then trims to max(league settings rounds,
- *  traded-pick max round, ROUNDS.length), falls back to a padded-roster-id slot label, and
- *  labels non-current-year picks with a bare round — used by loadRoster and useSpyState, which
- *  show one league's full pick board. "overview": builds exactly ROUNDS.length rounds with no
- *  trim, falls back to a bare-round slot label, and leaves non-current-year picks unlabeled —
- *  used by useLeagueOverview, which renders every league at once. */
+/** Both modes build the same picks: every round the league's rookie draft has (leaguePickRounds).
+ *  Until 2026-12-09 "overview" stopped at round 4, so a 5th-round pick was in the selected
+ *  league's pool and in no all-leagues read. They differ in the slot label only. "perLeague"
+ *  falls back to a padded-roster-id slot label and labels non-current-year picks with a bare
+ *  round — used by loadRoster and useSpyState, which show one league's full pick board.
+ *  "overview" falls back to a bare-round slot label and leaves non-current-year picks
+ *  unlabeled — used by useLeagueOverview, which renders every league at once. */
 export type PickPoolMode = "perLeague" | "overview";
 
 /** The seasons a league still has picks for, earliest first: YEARS.length seasons from the current
@@ -148,8 +155,7 @@ export function pickSeasonWindow(drafts: SleeperDraft[], leagueSeason?: string |
 }
 
 /** How many picks one roster owns in each round of one season's rookie draft (index 0 = round 1).
- *  Counts every round the league drafts: the overview pick pool stops at ROUNDS.length, so it
- *  would miss a 5th-round pick. */
+ *  Counts every round the league drafts. */
 export function ownedPicksByRound(
   rosters: Pick<SleeperRoster, "roster_id">[],
   tradedPicks: SleeperTradedPick[],
@@ -172,6 +178,25 @@ export function ownedPicksByRound(
   return counts;
 }
 
+/** How many rookie rounds a league's pick pool holds: the most of this season's rookie draft, the
+ *  league's own `draft_rounds` setting and the deepest traded pick, never fewer than
+ *  ROUNDS.length and never more than MAX_SUPPORTED_ROUNDS. A startup-sized count (a 25-round
+ *  draft) says nothing about the rookie draft and is left out: read as it stood, it kept rounds
+ *  5 and 6 in a league that has neither, which cost nothing while those picks were worth 0. */
+export function leaguePickRounds(
+  tradedPicks: readonly Pick<SleeperTradedPick, "round">[],
+  currentDraft: { settings?: { rounds?: number } | null; rounds?: number } | null | undefined,
+  leagueDraftRounds?: number | null,
+): number {
+  const tradedMaxRound = tradedPicks.reduce((max, tp) => Math.max(max, Number(tp.round) || 0), 0);
+  return Math.max(
+    ROUNDS.length,
+    rookieSizedRounds(currentDraft?.settings?.rounds ?? currentDraft?.rounds),
+    rookieSizedRounds(leagueDraftRounds),
+    Math.min(tradedMaxRound, MAX_SUPPORTED_ROUNDS),
+  );
+}
+
 /** Builds a league's full pick pool (every roster's picks across the pick-year window), shared by
  *  the three client copies of this logic: useAppState.loadRoster, useSpyState.loadSpyLeagueCore,
  *  and useLeagueOverview. The season-window and traded-pick-application rules below are identical
@@ -185,11 +210,15 @@ export function buildLeaguePickPool(
   mode: PickPoolMode,
   /** The league's own season (pickSeasonWindow). */
   leagueSeason?: string | null,
+  /** The league's `settings.draft_rounds`: its rookie rounds when this season's draft isn't in `drafts`. */
+  leagueDraftRounds?: number | null,
 ): AugmentedPick[] {
   const pickYearWindow = pickSeasonWindow(drafts, leagueSeason);
+  const currentDraft = drafts.find((d) => d.season === CURRENT_YEAR);
+  const leagueRounds = leaguePickRounds(tradedPicks, currentDraft, leagueDraftRounds);
 
-  const buildRounds = mode === "perLeague" ? ALL_ROUNDS : ROUNDS;
-  let tempPicks: AugmentedPick[] = [];
+  const buildRounds = ALL_ROUNDS.filter((round) => round <= leagueRounds);
+  const tempPicks: AugmentedPick[] = [];
   pickYearWindow.forEach((year) => {
     rosters.forEach((r) => {
       buildRounds.forEach((round) => {
@@ -207,15 +236,6 @@ export function buildLeaguePickPool(
     );
     if (match) match.owner_id = tp.owner_id;
   });
-
-  const currentDraft = drafts.find((d) => d.season === CURRENT_YEAR);
-
-  if (mode === "perLeague") {
-    const settingsRounds = Number(currentDraft?.settings?.rounds ?? currentDraft?.rounds) || 0;
-    const tradedMaxRound = tradedPicks.reduce((max, tp) => Math.max(max, Number(tp.round) || 0), 0);
-    const leagueRounds = Math.max(settingsRounds, tradedMaxRound, ROUNDS.length);
-    tempPicks = tempPicks.filter((p) => Number(p.round) <= leagueRounds);
-  }
 
   const rosterToUser: Record<number, string> = {};
   rosters.forEach((r) => { rosterToUser[r.roster_id] = r.owner_id; });
@@ -467,8 +487,7 @@ export const cleanPickValueOverrides = (raw: unknown): Record<string, number> =>
 };
 
 /**
- * The pick value map with the user's overrides applied. With no overrides it returns
- * `market` itself, so every consumer sees FantasyCalc unchanged.
+ * A value map with overrides laid over it. With no overrides it returns `market` itself.
  *
  * A class with any slot override gets every slot of every round written out (the user's value
  * where set, otherwise the market price for that slot), and its Early/Mid/Late band and round
@@ -476,7 +495,7 @@ export const cleanPickValueOverrides = (raw: unknown): Record<string, number> =>
  * slot (pick cards), band, round average (League Overview, direction, unknown-slot picks) —
  * agreeing with each other. A round override ("2028-1") replaces that round's value directly.
  */
-export const applyPickValueOverrides = (
+const layOverrides = (
   market: Record<string, number>,
   overrides: Record<string, number>,
   slots = PICK_VALUE_SLOTS,
@@ -519,6 +538,134 @@ export const applyPickValueOverrides = (
   }
   return out;
 };
+
+// ── Rounds FantasyCalc doesn't price ─────────────────────────────────────────
+// FantasyCalc prices rounds 1 to 4. A league that drafts five or six rounds has picks past
+// them, and until 2026-12-09 those read as 0 everywhere (a trade for a 5th alone graded as
+// lost by 100%). The user, that day: "a 5th round isnt in fantasycalc so it would have to be
+// based on the curve i made with the other picks".
+//
+// So a round nobody priced is the curve carried on. In a class priced place by place (the
+// next class) each pick falls from the one before it at the pace the last priced round fell:
+// (4.12 / 3.12) ^ (1 / 12) a pick, x0.970 on the user's 2027 curve, so 5.01 = 655 and
+// 5.12 = 467 after a 4.12 of 675. That is the rule the Rookie Big Board already used past
+// 4.12 (leagueBoard.ts curveValueAt, confirmed 2026-11-27), now written into the map so every
+// reader has it. A class priced by round only (the ones after it) takes its round before
+// times the next class's step between the same two rounds.
+
+const PRICED_KEY_RE = /^(\d{4})-(\d+)(?:\.\d{2}|-(?:early|mid|late))?$/;
+
+/** The keys of `round` for every class priced through the round before it and not this one;
+ *  null when there is none to add. */
+const carriedRound = (values: Record<string, number>, round: number, slots: number): Record<string, number> | null => {
+  const has = new Set<string>();
+  const byPlace = new Map<string, boolean>(); // class priced in the round before -> by slot or band there
+  for (const key of Object.keys(values)) {
+    const m = key.match(PRICED_KEY_RE);
+    if (!m || !(values[key] > 0)) continue;
+    const r = Number(m[2]);
+    if (r === round) has.add(m[1]);
+    else if (r === round - 1) byPlace.set(m[1], (byPlace.get(m[1]) ?? false) || key !== `${m[1]}-${m[2]}`);
+  }
+  const seasons = [...byPlace.keys()].filter((season) => !has.has(season)).sort();
+  if (seasons.length === 0) return null;
+
+  const added: Record<string, number> = {};
+  const mean = (vals: number[]) => Math.round(vals.reduce((s, v) => s + v, 0) / vals.length);
+  for (const season of seasons) {
+    if (!byPlace.get(season)) continue;
+    const last = slotValueFrom(values, season, round - 1, slots, slots);
+    const before = slotValueFrom(values, season, round - 2, slots, slots);
+    if (!(last > 0)) continue;
+    const pace = before > 0 ? Math.min(1, (last / before) ** (1 / slots)) : 1;
+    const row = Array.from({ length: slots }, (_, i) => Math.round(last * pace ** (i + 1)));
+    if (row.some((v) => !(v > 0))) continue;
+    row.forEach((v, i) => { added[`${season}-${round}.${padSlot(i + 1)}`] = v; });
+    for (const band of ["early", "mid", "late"] as const) {
+      const inBand = row.filter((_, i) => pickBandForSlot(i + 1, slots) === band);
+      if (inBand.length > 0) added[`${season}-${round}-${band}`] = mean(inBand);
+    }
+    added[`${season}-${round}`] = mean(row);
+  }
+
+  // The step between the two rounds on the nearest class that has both (the one priced by place).
+  const at = (key: string) => added[key] ?? values[key] ?? 0;
+  const anchor = [...new Set([...has, ...byPlace.keys()])].sort()
+    .find((season) => at(`${season}-${round}`) > 0 && at(`${season}-${round - 1}`) > 0);
+  const anchorStep = anchor ? at(`${anchor}-${round}`) / at(`${anchor}-${round - 1}`) : null;
+  for (const season of seasons) {
+    if (byPlace.get(season)) continue;
+    const last = values[`${season}-${round - 1}`] ?? 0;
+    const before = values[`${season}-${round - 2}`] ?? 0;
+    const step = anchorStep ?? (before > 0 ? last / before : null);
+    if (step == null) continue;
+    const v = Math.round(last * Math.min(1, step));
+    if (v > 0) added[`${season}-${round}`] = v;
+  }
+  return Object.keys(added).length > 0 ? added : null;
+};
+
+/**
+ * A pick value map with the rounds past FantasyCalc's (5 and 6) carried on from its own curve.
+ * Never changes a key the map already has; returns the map itself when there is nothing to add.
+ * For a reader of the market's values alone: applyPickValueOverrides does this itself.
+ */
+export const extendPickRounds = (values: Record<string, number>, slots = PICK_VALUE_SLOTS): Record<string, number> => {
+  let out = values;
+  for (let round = ROUNDS.length + 1; round <= MAX_SUPPORTED_ROUNDS; round++) {
+    const added = carriedRound(out, round, slots);
+    if (added) out = { ...out, ...added };
+  }
+  return out;
+};
+
+/** The map every reader gets, and what each box of the Pick Values editor reads before the user
+ *  sets it (`defaults`: FantasyCalc's price, or the curve carried on for a round it doesn't price). */
+const buildPickValues = (
+  market: Record<string, number>,
+  overrides: Record<string, number>,
+  slots: number,
+): { values: Record<string, number>; defaults: Record<string, number> } => {
+  const priced: Record<string, number> = {};
+  const deep = new Map<number, Record<string, number>>();
+  for (const [key, value] of Object.entries(overrides)) {
+    const round = Number(key.match(PICK_OVERRIDE_KEY_RE)?.[2]);
+    if (round > ROUNDS.length && round <= MAX_SUPPORTED_ROUNDS) deep.set(round, { ...deep.get(round), [key]: value });
+    else priced[key] = value;
+  }
+  let values = layOverrides(market, priced, slots);
+  let defaults = market;
+  // One round at a time, so the 6th carries on from a 5th the user set.
+  for (let round = ROUNDS.length + 1; round <= MAX_SUPPORTED_ROUNDS; round++) {
+    const added = carriedRound(values, round, slots);
+    if (added) {
+      values = { ...values, ...added };
+      defaults = { ...defaults, ...added };
+    }
+    values = layOverrides(values, deep.get(round) ?? {}, slots);
+  }
+  return { values, defaults };
+};
+
+/**
+ * The pick value map every reader uses: FantasyCalc's with the user's own values laid over it
+ * (layOverrides), and the rounds FantasyCalc doesn't price carried on from that curve
+ * (carriedRound), each of them under the user's own value where they set one. With no
+ * overrides and nothing to carry on it returns `market` itself.
+ */
+export const applyPickValueOverrides = (
+  market: Record<string, number>,
+  overrides: Record<string, number>,
+  slots = PICK_VALUE_SLOTS,
+): Record<string, number> => buildPickValues(market, overrides, slots).values;
+
+/** What each pick reads before the user sets it: FantasyCalc's price, or, for a round it
+ *  doesn't price, the user's curve carried on. The Pick Values editor's "back to" number. */
+export const pickValueDefaults = (
+  market: Record<string, number>,
+  overrides: Record<string, number>,
+  slots = PICK_VALUE_SLOTS,
+): Record<string, number> => buildPickValues(market, overrides, slots).defaults;
 
 /** Season-round keys ("2027-1") where the user set at least one exact slot — the pick cards
  *  read these rounds as the user's own slot-by-slot curve. */

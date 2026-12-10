@@ -31,6 +31,7 @@ import { OwnerHoldPicker } from "./shared/OwnerHoldPicker";
 import { sendPace, type OwnerOf } from "../lib/helpers/generator/sendPace";
 import type { OfferFrom } from "../lib/helpers/generator/offerCheck";
 import type { TradeHubSection } from "../app/hooks/useHubRouting";
+import { leaguePickRounds } from "../lib/helpers/picks";
 import { usePlayers } from "../lib/PlayersContext";
 import { useLeague } from "../lib/LeagueContext";
 import { useValues } from "../lib/ValuesContext";
@@ -180,6 +181,15 @@ function TradeHub({
   const allPicks = useMemo(
     () => (draftNight ? leaguePicks.filter((p) => !pickIsUsed(draftNight, { season: Number(p.season), round: Number(p.round), rosterId: Number(p.roster_id) })) : leaguePicks),
     [leaguePicks, draftNight]
+  );
+  // The Pick Values tab shows every round a league of the user's drafts (FantasyCalc stops at 4).
+  const pickValueRounds = useMemo(
+    () => Math.max(
+      ...leagues.map((l) => leaguePickRounds([], null, l.settings?.draft_rounds)),
+      leaguePickRounds(leaguePicks, null),
+      ...Object.values(leagueOverviewData ?? {}).map((entry) => leaguePickRounds(entry.picks ?? [], null)),
+    ),
+    [leagues, leaguePicks, leagueOverviewData]
   );
   const [calcGive, setCalcGive] = useState<string[]>([]);
   const [calcReceive, setCalcReceive] = useState<string[]>([]);
@@ -615,6 +625,7 @@ function TradeHub({
             savePickValueOverrides={savePickValueOverrides}
             allPicks={leaguePicks}
             myRosterId={myPickRosterId}
+            rounds={pickValueRounds}
           />
         )}
       </div>

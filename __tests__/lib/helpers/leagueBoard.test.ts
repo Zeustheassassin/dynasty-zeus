@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  pickValueCurve, placeScores, scoreRate, scoreShift, leagueOrder, leagueBoardRows, leaguePlaceTitle,
+  pickValueCurve, curveValueAt, pricedPlaces, placeScores, scoreRate, scoreShift, leagueOrder, leagueBoardRows, leaguePlaceTitle,
   shownMult, shiftsText, rateText, signedScore, MIN_RATE_POINTS,
 } from "@/lib/helpers/leagueBoard";
 import { applyPickValueOverrides } from "@/lib/helpers/picks";
@@ -53,8 +53,24 @@ const placeOf = (rows: readonly Row[], mult: Record<string, number>) => {
 
 describe("pickValueCurve", () => {
   it("reads the class's slots in draft order", () => {
-    expect(CURVE.values).toEqual(VALUES_2027);
+    expect(CURVE.values.slice(0, 48)).toEqual(VALUES_2027);
     expect(CURVE.slots).toBe(12);
+  });
+
+  // 2026-12-09: rounds 5 and 6 are in the map now (the curve carried on, picks.ts). The curve
+  // reads them, but the score's rate is still read from the 48 picks that were priced.
+  it("holds the rounds carried on past 4.12, and marks only the first four as priced", () => {
+    expect(CURVE.values).toHaveLength(72);
+    expect(CURVE.priced).toBe(48);
+    expect(pricedPlaces(CURVE)).toBe(48);
+    expect(pricedPlaces({ year: 2027, slots: 12, values: [5, 4, 3] })).toBe(3);
+    const four = pickValueCurve(Object.fromEntries(Object.entries(MAP).filter(([k]) => !/^2027-[56]/.test(k))), 2027)!;
+    expect(four.values).toEqual(VALUES_2027);
+    // the map's 5th and 6th are the rule the board already used past the priced picks
+    for (let place = 49; place <= 72; place++) expect(Math.abs(CURVE.values[place - 1] - curveValueAt(four, place))).toBeLessThan(1);
+    // and the rate doesn't move with them
+    const own = BOARD.map(dyn);
+    expect(scoreRate(placeScores(own), own.map((s) => s != null), CURVE)).toEqual(scoreRate(placeScores(own), own.map((s) => s != null), four));
   });
 
   it("falls back to bands, then rounds, where the user priced no slots", () => {

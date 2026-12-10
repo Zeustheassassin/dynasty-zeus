@@ -686,7 +686,7 @@ const loadRoster = useCallback(async (league: SleeperLeague, opts?: { fresh?: bo
   // ── Steps 2/4/6: Pick window, traded-pick ownership, and draft slots ─────
   // Shared with useSpyState/useLeagueOverview via buildLeaguePickPool — see
   // __tests__/hooks/pickWindowCopies.test.ts for the pinned per-caller behavior.
-  const tempPicks = buildLeaguePickPool(allRosters, tradedPicksData, draftsData, "perLeague", league.season);
+  const tempPicks = buildLeaguePickPool(allRosters, tradedPicksData, draftsData, "perLeague", league.season, league.settings?.draft_rounds);
 
   // ── Step 5: My picks (after trades applied and rounds trimmed) ───────────
   const myPicks = sortOwnerPicks(tempPicks, myRoster.roster_id);

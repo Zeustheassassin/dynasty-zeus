@@ -169,7 +169,7 @@ async function collect(): Promise<Kept> {
   const { appLeagueDirections } = await import("../../lib/helpers/direction/appDirections");
   const { appValueEngine } = await import("../../lib/helpers/valueEngine/appEngine");
   const { DIRECTION_MODEL } = await import("../../lib/helpers/direction/leagueDirection");
-  const { buildLeaguePickPool, parseFantasyCalcValues } = await import("../../lib/helpers/picks");
+  const { buildLeaguePickPool, extendPickRounds, parseFantasyCalcValues } = await import("../../lib/helpers/picks");
   const { getLeagueNumQbs, DEFAULT_SCORING } = await import("../../lib/helpers/scoring");
   const { isDynastyLeague } = await import("../../lib/helpers/leagueType");
   const { getCurrentNflWeek } = await import("../../lib/helpers/season");
@@ -273,7 +273,7 @@ async function collect(): Promise<Kept> {
   const formats = [...new Set(leagues.map((l) => (getLeagueNumQbs(l) === 2 ? 2 : 1)))];
   const market = new Map<number, { dynasty: Record<string, number>; redraft: Record<string, number> }>();
   for (const n of formats) market.set(n, { dynasty: (await fc(n, true)).vals, redraft: (await fc(n, false)).vals });
-  const pickValues = parseFantasyCalcValues((await fc(2, true)).data).pickValues;
+  const pickValues = extendPickRounds(parseFantasyCalcValues((await fc(2, true)).data).pickValues);
 
   const oddsOf = (rows: readonly SimulationTeamRow[]): SimOdds => ({
     at: Date.now(),
@@ -338,7 +338,7 @@ async function collect(): Promise<Kept> {
     const drafts = (await paced<SleeperDraft[]>(`${SLEEPER}/league/${id}/drafts`)) ?? [];
     const m = market.get(getLeagueNumQbs(league) === 2 ? 2 : 1)!;
     const priced = leagueValues({ dynasty: m.dynasty, redraft: m.redraft, players, league, rosterCount: rosters.length, next });
-    const picks = buildLeaguePickPool(rosters, tradedPicks, drafts, "overview", league.season);
+    const picks = buildLeaguePickPool(rosters, tradedPicks, drafts, "overview", league.season, league.settings?.draft_rounds);
     const dirInput = {
       league, rosters, picks, players, outlook, week, season: Number(nflState.season), sim: oddsOf(base.rows),
       dynastyValue: (pid: string) => priced.dynasty[pid] ?? 0, redraftValues: priced.redraft, pickValues,

@@ -18,7 +18,7 @@ import type {
 } from "../../lib/types";
 import { posColor, normalizeRookieName } from "./shared";
 import { isDraftedRookie } from "../../lib/helpers/draftBoard";
-import { leaguePlaceTitle, rateText, shiftsText, type LeaguePlace } from "../../lib/helpers/leagueBoard";
+import { leaguePlaceTitle, pricedPlaces, rateText, shiftsText, type LeaguePlace } from "../../lib/helpers/leagueBoard";
 import { LINE_POSITIONS, uncountedScoringKeys } from "../../lib/helpers/nflSeasonLines";
 import type { LiveDraftOrderView } from "../../hooks/useLiveDraftLeagueOrder";
 import { predictionWhy, type DraftPredictionView } from "../../lib/helpers/draftPrediction";
@@ -115,7 +115,7 @@ function OrderNote({ view }: { view: LiveDraftOrderView }) {
   } else if (!rate) {
     body = (
       <>
-        Too few of your top {curve.values.length} have a {scoreName} score to read what a point of it is worth on your {curve.year}{" "}
+        Too few of your top {pricedPlaces(curve)} have a {scoreName} score to read what a point of it is worth on your {curve.year}{" "}
         Pick Values, so your board stays in OVR order.{drop}
       </>
     );

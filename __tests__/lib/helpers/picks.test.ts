@@ -6,6 +6,10 @@ import {
   getDraftRoundSlot,
   rookieDraftRoundCount,
   applyPickValueOverrides,
+  extendPickRounds,
+  pickValueDefaults,
+  leaguePickRounds,
+  buildLeaguePickPool,
   cleanPickValueOverrides,
   nextPickValueClass,
   pickBandForSlot,
@@ -172,8 +176,14 @@ describe("pick value overrides", () => {
     "2028-1": 2275, "2028-2": 1348,
   };
 
-  it("returns FantasyCalc's map untouched (same object) with no overrides", () => {
-    expect(applyPickValueOverrides(market, {})).toBe(market);
+  it("with no overrides every price FantasyCalc has is untouched (the same object when there is no round to carry on)", () => {
+    const out = applyPickValueOverrides(market, {});
+    for (const key of Object.keys(market)) expect(out[key]).toBe(market[key]);
+    // only rounds 5 and 6 of the class priced through round 4 are added
+    expect(Object.keys(out).filter((key) => !(key in market)).sort()).toEqual(["2027-5", "2027-6"]);
+    const shallow = { "2028-1": 2275, "2028-2": 1348 };
+    expect(applyPickValueOverrides(shallow, {})).toBe(shallow);
+    expect(applyPickValueOverrides({}, {})).toEqual({});
   });
 
   it("slot value falls back from exact slot to band to round", () => {
@@ -233,5 +243,132 @@ describe("pick value overrides", () => {
   it("the editor's class is FantasyCalc's nearest priced class", () => {
     expect(nextPickValueClass(market)).toBe("2027");
     expect(nextPickValueClass({ "2028-1-early": 1, "2027-1.01": 1 })).toBe("2027");
+  });
+});
+
+// 2026-12-09: FantasyCalc prices rounds 1 to 4, so a 5th-round pick read as 0 everywhere (a
+// trade for a 5th alone graded as lost by 100%). The user: "a 5th round isnt in fantasycalc so
+// it would have to be based on the curve i made with the other picks".
+describe("rounds FantasyCalc doesn't price", () => {
+  // The user's own 2027 slot values (Pick Values, as saved 2026-12-04) and later classes.
+  const MINE_2027 = [
+    7900, 6400, 5300, 5000, 4600, 4300, 3800, 3300, 3000, 2800, 2600, 2400,
+    2200, 2100, 2000, 1900, 1800, 1750, 1700, 1650, 1600, 1550, 1500, 1450,
+    1400, 1350, 1300, 1250, 1200, 1150, 1100, 1075, 1050, 1025, 1000, 975,
+    950, 925, 900, 875, 850, 825, 800, 775, 750, 725, 700, 675,
+  ];
+  const own: Record<string, number> = {
+    ...Object.fromEntries(MINE_2027.map((v, i) => [`2027-${Math.floor(i / 12) + 1}.${String((i % 12) + 1).padStart(2, "0")}`, v])),
+    "2028-1": 2800, "2028-2": 1700, "2028-3": 1100, "2028-4": 850,
+  };
+  // FantasyCalc on 2026-12-09: bands for the next class, a round price for the ones after.
+  const fc: Record<string, number> = {
+    "2027-1-early": 5132, "2027-1-mid": 3380, "2027-1-late": 2656, "2027-1": 2902,
+    "2027-2-early": 2178, "2027-2-mid": 1846, "2027-2-late": 1547, "2027-2": 1711,
+    "2027-3-early": 1318, "2027-3-mid": 1140, "2027-3-late": 1027, "2027-3": 1098,
+    "2027-4-early": 934, "2027-4-mid": 856, "2027-4-late": 792, "2027-4": 838,
+    "2028-1": 2325, "2028-2": 1478, "2028-3": 1029, "2028-4": 826,
+  };
+  const row = (map: Record<string, number>, round: number) => Array.from({ length: 12 }, (_, i) => slotValueFrom(map, 2027, round, i + 1));
+
+  it("carries the user's curve on at the pace its last round fell: 5.01 = 655, 5.12 = 467", () => {
+    const out = applyPickValueOverrides(fc, own);
+    // (4.12 / 3.12) ^ (1 / 12) a pick = x0.970 after a 4.12 of 675
+    expect(row(out, 5)).toEqual([655, 635, 616, 597, 579, 562, 545, 528, 512, 497, 482, 467]);
+    expect(row(out, 6)).toEqual([453, 439, 426, 413, 401, 388, 377, 365, 354, 344, 333, 323]);
+    expect(out["2027-5"]).toBe(556);
+    expect(out["2027-5-early"]).toBe(626);
+    expect(out["2027-5-late"]).toBe(490);
+    // rounds 1 to 4 are the user's own, untouched
+    expect(row(out, 4)).toEqual(MINE_2027.slice(36));
+    // never rises from the pick before it
+    const all = [1, 2, 3, 4, 5, 6].flatMap((r) => row(out, r));
+    all.forEach((v, i) => { if (i > 0) expect(v).toBeLessThanOrEqual(all[i - 1]); });
+  });
+
+  it("a class priced by round takes its round before times the next class's step", () => {
+    const out = applyPickValueOverrides(fc, own);
+    // 2027: 5th 556 on a 4th of 813; the 2028 4th is 850
+    expect(out["2027-4"]).toBe(813);
+    expect(out["2028-5"]).toBe(Math.round(850 * (556 / 813)));
+    expect(out["2028-5"]).toBe(581);
+    expect(out["2028-6"]).toBe(402);
+    expect(out["2028-5.01"]).toBeUndefined();
+  });
+
+  it("with no values of the user's, FantasyCalc's own curve is carried on the same way", () => {
+    const out = extendPickRounds(fc);
+    expect(applyPickValueOverrides(fc, {})).toEqual(out);
+    expect(row(out, 5)[0]).toBe(Math.round(792 * (792 / 1027) ** (1 / 12)));
+    expect(row(out, 5)[11]).toBe(Math.round(792 * (792 / 1027)));
+    expect(out["2028-5"]).toBeGreaterThan(0);
+    expect(out["2028-5"]).toBeLessThan(826);
+    // FantasyCalc's own keys are never changed, and its map is never mutated
+    for (const key of Object.keys(fc)) expect(out[key]).toBe(fc[key]);
+    expect(fc["2027-5"]).toBeUndefined();
+    // done once: a map that has the rounds comes back as it is
+    expect(extendPickRounds(out)).toBe(out);
+  });
+
+  it("only a class priced through round 4 gets a 5th; a price already there is kept", () => {
+    expect(extendPickRounds({ "2028-1": 2275, "2028-2": 1348 })).toEqual({ "2028-1": 2275, "2028-2": 1348 });
+    const priced = extendPickRounds({ ...fc, "2028-5": 700 });
+    expect(priced["2028-5"]).toBe(700);
+    expect(priced["2028-6"]).toBeGreaterThan(0);
+  });
+
+  it("the user's own 5th goes over the carried one, and the 6th follows it", () => {
+    const base = applyPickValueOverrides(fc, own);
+    const out = applyPickValueOverrides(fc, { ...own, "2027-5.01": 600, "2027-5.12": 400, "2028-5": 500 });
+    expect(out["2027-5.01"]).toBe(600);
+    expect(out["2027-5.02"]).toBe(635);
+    expect(out["2027-5.12"]).toBe(400);
+    expect(out["2027-5"]).toBe(Math.round((600 + 635 + 616 + 597 + 579 + 562 + 545 + 528 + 512 + 497 + 482 + 400) / 12));
+    // the 6th carries on from the 5.12 he set (400), not the one carried on (467)
+    expect(out["2027-6.01"]).toBeLessThan(400);
+    expect(out["2027-6.01"]).toBeLessThan(base["2027-6.01"]);
+    expect(out["2028-5"]).toBe(500);
+    // rounds 1 to 4 don't move
+    expect(row(out, 4)).toEqual(row(base, 4));
+    expect(out["2027-1"]).toBe(base["2027-1"]);
+  });
+
+  it("the editor's defaults: FantasyCalc where it prices, the curve carried on past it", () => {
+    const defaults = pickValueDefaults(fc, { ...own, "2027-5.01": 600 });
+    expect(defaults["2027-5.01"]).toBe(655);
+    expect(slotValueFrom(defaults, 2027, 1, 1)).toBe(5132);
+    expect(defaults["2028-4"]).toBe(826);
+    expect(defaults["2028-5"]).toBe(581);
+    expect(pickValueDefaults(fc, {})["2027-5.01"]).toBe(extendPickRounds(fc)["2027-5.01"]);
+  });
+
+  it("a 5th-round pick reads a value by slot, by band and by round", () => {
+    const out = applyPickValueOverrides(fc, own);
+    expect(getStoredPickValue(out, { season: "2027", round: 5 })).toBe(556);
+    expect(getStoredPickValue(out, { season: "2028", round: 5 })).toBe(581);
+    expect(slotValueFrom(out, 2027, 5, 7)).toBe(545);
+  });
+});
+
+describe("leaguePickRounds", () => {
+  it("is the most of this season's rookie draft, the league's setting and the deepest traded pick, 4 to 6", () => {
+    expect(leaguePickRounds([], null)).toBe(4);
+    expect(leaguePickRounds([], { settings: { rounds: 5 } })).toBe(5);
+    expect(leaguePickRounds([], null, 5)).toBe(5);
+    expect(leaguePickRounds([{ round: 6 }], { settings: { rounds: 4 } }, 5)).toBe(6);
+    expect(leaguePickRounds([], { settings: { rounds: 3 } }, 3)).toBe(4);
+  });
+
+  it("leaves a startup-sized count out", () => {
+    expect(leaguePickRounds([], { settings: { rounds: 25 } })).toBe(4);
+    expect(leaguePickRounds([], { rounds: 30 }, 28)).toBe(4);
+    expect(leaguePickRounds([{ round: 14 }], null)).toBe(6);
+  });
+
+  it("a league that drafts five rounds has its 5ths in the all-leagues pool from the setting alone", () => {
+    const rosters = [1, 2].map((id) => ({ roster_id: id, owner_id: `u${id}`, players: [], settings: {} })) as never;
+    const pool = buildLeaguePickPool(rosters, [], [], "overview", null, 5);
+    expect(Math.max(...pool.map((p) => p.round))).toBe(5);
+    expect(Math.max(...buildLeaguePickPool(rosters, [], [], "overview").map((p) => p.round))).toBe(4);
   });
 });

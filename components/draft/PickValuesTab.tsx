@@ -4,11 +4,15 @@
 // by round. FantasyCalc is the default; the user can set their own value for any pick, and
 // those values are used everywhere the app values picks (they're laid over FantasyCalc's map
 // in useAppState). Highlights the picks the user owns in the selected league.
+//
+// Rounds 5 and 6 (2026-12-09) show when a league of the user's drafts that deep (`rounds`).
+// FantasyCalc doesn't price them, so their default is the user's curve carried on
+// (picks.ts pickValueDefaults); a box there is set and cleared like any other.
 import { useMemo, useRef, useState } from "react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from "recharts";
 import type { AugmentedPick } from "../../lib/types";
 import { ROUNDS } from "../../lib/helpers";
-import { PICK_VALUE_SLOTS, nextPickValueClass, slotValueFrom } from "../../lib/helpers/picks";
+import { MAX_SUPPORTED_ROUNDS, PICK_VALUE_SLOTS, nextPickValueClass, pickValueDefaults, slotValueFrom } from "../../lib/helpers/picks";
 import { ChartCard, ChartTooltip, chartGridProps, chartAxisProps, chartTickStyle } from "../charts/ChartCard";
 import { CHART_CATEGORICAL } from "../../lib/chartTheme";
 
@@ -23,6 +27,8 @@ interface PickValuesTabProps {
   savePickValueOverrides: (next: Record<string, number>) => void;
   allPicks: AugmentedPick[];
   myRosterId: number | undefined;
+  /** The deepest rookie round any of the user's leagues drafts (4 to 6). Absent = 4. */
+  rounds?: number;
 }
 
 const valueColor = (value: number) =>
@@ -79,7 +85,18 @@ export default function PickValuesTab({
   savePickValueOverrides,
   allPicks,
   myRosterId,
+  rounds = ROUNDS.length,
 }: PickValuesTabProps) {
+  const roundList = useMemo(
+    () => Array.from({ length: Math.min(MAX_SUPPORTED_ROUNDS, Math.max(ROUNDS.length, Math.floor(rounds) || 0)) }, (_, i) => i + 1),
+    [rounds]
+  );
+  /** A round FantasyCalc doesn't price: its default is the curve carried on. */
+  const carried = (round: number) => round > ROUNDS.length;
+  // What each box goes back to: FantasyCalc's price, or the curve carried on past round 4.
+  const defaults = useMemo(() => pickValueDefaults(marketPickFcValues, pickValueOverrides), [marketPickFcValues, pickValueOverrides]);
+  const sourceName = (round: number) => (carried(round) ? "your curve" : "FantasyCalc");
+  const sourceTag = (round: number) => (carried(round) ? "Curve" : "FC");
   const classYear = useMemo(() => nextPickValueClass(marketPickFcValues), [marketPickFcValues]);
   const laterClasses = [String(Number(classYear) + 1), String(Number(classYear) + 2)];
   const slots = PICK_VALUE_SLOTS;
@@ -96,22 +113,26 @@ export default function PickValuesTab({
     [classYear, ...laterClasses].some((year) => key.startsWith(`${year}-`))
   ).length;
 
+  const hasClassEdits = Object.keys(pickValueOverrides).some((key) => key.startsWith(`${classYear}-`));
   const curveData = useMemo(
     () =>
-      ROUNDS.flatMap((round) =>
+      roundList.flatMap((round) =>
         Array.from({ length: slots }, (_, i) => {
           const slot = i + 1;
+          const fantasyCalc = slotValueFrom(marketPickFcValues, classYear, round, slot, slots);
           return {
             pick: (round - 1) * slots + slot,
             label: `${round}.${String(slot).padStart(2, "0")}`,
-            fantasyCalc: slotValueFrom(marketPickFcValues, classYear, round, slot, slots),
+            // FantasyCalc's line stops where its prices do.
+            fantasyCalc: fantasyCalc > 0 ? fantasyCalc : undefined,
             yours: slotValueFrom(pickFcValues, classYear, round, slot, slots),
           };
         })
       ),
-    [slots, marketPickFcValues, pickFcValues, classYear]
+    [roundList, slots, marketPickFcValues, pickFcValues, classYear]
   );
-  const hasClassEdits = Object.keys(pickValueOverrides).some((key) => key.startsWith(`${classYear}-`));
+  // Past FantasyCalc's rounds there is only the one line to draw.
+  const showYours = hasClassEdits || roundList.length > ROUNDS.length;
 
   return (
     <div className="max-w-4xl mx-auto">
@@ -122,6 +143,7 @@ export default function PickValuesTab({
             FantasyCalc superflex values unless you set your own. Click any value to change it. Your
             values are used everywhere picks are valued: Trade Finder, Trade Calculator, pick cards and
             the League Overview. Clear a box to go back to FantasyCalc.
+            {roundList.length > ROUNDS.length && " FantasyCalc stops at round 4: the rounds after it carry on from your curve at the pace its last round falls, until you set your own."}
             {allPicks.length > 0 && " Your picks in this league are highlighted in blue."}
           </p>
         </div>
@@ -170,24 +192,27 @@ export default function PickValuesTab({
                 />
                 <YAxis {...chartAxisProps} tick={chartTickStyle} />
                 <Tooltip content={ChartTooltip} labelFormatter={(_, p) => p?.[0]?.payload?.label ?? ""} />
-                {hasClassEdits && <Legend wrapperStyle={{ fontSize: 12 }} />}
+                {showYours && <Legend wrapperStyle={{ fontSize: 12 }} />}
                 <Line type="monotone" dataKey="fantasyCalc" name="FantasyCalc" stroke={CHART_CATEGORICAL[0]} strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
-                {hasClassEdits && (
+                {showYours && (
                   <Line type="monotone" dataKey="yours" name="Yours" stroke={CHART_CATEGORICAL[1]} strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
                 )}
               </LineChart>
             </ChartCard>
           </div>
 
-          {ROUNDS.map((round) => (
+          {roundList.map((round) => (
             <div key={round} className="mb-6">
-              <div className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">Round {round}</div>
+              <div className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">
+                Round {round}
+                {carried(round) && <span className="ml-2 font-normal normal-case tracking-normal">not priced by FantasyCalc: carried on from your curve</span>}
+              </div>
               <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-1.5">
                 {Array.from({ length: slots }, (_, i) => {
                   const slot = i + 1;
                   const slotStr = `${round}.${String(slot).padStart(2, "0")}`;
                   const key = `${classYear}-${slotStr}`;
-                  const marketValue = slotValueFrom(marketPickFcValues, classYear, round, slot, slots);
+                  const marketValue = slotValueFrom(defaults, classYear, round, slot, slots);
                   const value = slotValueFrom(pickFcValues, classYear, round, slot, slots);
                   const edited = key in pickValueOverrides;
                   const isMyPick = allPicks.some(
@@ -208,8 +233,8 @@ export default function PickValuesTab({
                         {edited && (
                           <button
                             type="button"
-                            aria-label={`Reset ${slotStr} to FantasyCalc`}
-                            title="Back to FantasyCalc"
+                            aria-label={`Reset ${slotStr} to ${sourceName(round)}`}
+                            title={`Back to ${sourceName(round)}`}
                             onClick={() => setValue(key, null)}
                             className="text-[12px] leading-none text-amber-400 hover:text-white"
                           >
@@ -224,7 +249,7 @@ export default function PickValuesTab({
                         onCommit={(next) => setValue(key, next)}
                       />
                       <div className="text-[12px] text-gray-500">
-                        {edited ? `FC ${marketValue > 0 ? marketValue.toLocaleString() : "—"}` : `Pick ${(round - 1) * slots + slot}`}
+                        {edited ? `${sourceTag(round)} ${marketValue > 0 ? marketValue.toLocaleString() : "—"}` : `Pick ${(round - 1) * slots + slot}`}
                       </div>
                     </div>
                   );
@@ -241,7 +266,7 @@ export default function PickValuesTab({
                 <thead>
                   <tr className="text-[12px] uppercase tracking-wide text-gray-500">
                     <th className="text-left pr-4 pb-1 font-semibold">Class</th>
-                    {ROUNDS.map((round) => (
+                    {roundList.map((round) => (
                       <th key={round} className="text-left px-2 pb-1 font-semibold">{ORDINAL[round - 1]}</th>
                     ))}
                   </tr>
@@ -250,9 +275,9 @@ export default function PickValuesTab({
                   {laterClasses.map((year) => (
                     <tr key={year}>
                       <td className="pr-4 py-1 text-gray-300 font-semibold">{year}</td>
-                      {ROUNDS.map((round) => {
+                      {roundList.map((round) => {
                         const key = `${year}-${round}`;
-                        const marketValue = marketPickFcValues[key] ?? 0;
+                        const marketValue = defaults[key] ?? 0;
                         const edited = key in pickValueOverrides;
                         return (
                           <td key={round} className="px-1 py-1 align-top">
@@ -267,8 +292,8 @@ export default function PickValuesTab({
                                 {edited && (
                                   <button
                                     type="button"
-                                    aria-label={`Reset ${year} ${ORDINAL[round - 1]} to FantasyCalc`}
-                                    title="Back to FantasyCalc"
+                                    aria-label={`Reset ${year} ${ORDINAL[round - 1]} to ${sourceName(round)}`}
+                                    title={`Back to ${sourceName(round)}`}
                                     onClick={() => setValue(key, null)}
                                     className="text-[12px] leading-none text-amber-400 hover:text-white"
                                   >
@@ -276,7 +301,7 @@ export default function PickValuesTab({
                                   </button>
                                 )}
                               </div>
-                              {edited && <div className="text-[12px] text-gray-500">FC {marketValue > 0 ? marketValue.toLocaleString() : "—"}</div>}
+                              {edited && <div className="text-[12px] text-gray-500">{sourceTag(round)} {marketValue > 0 ? marketValue.toLocaleString() : "—"}</div>}
                             </div>
                           </td>
                         );

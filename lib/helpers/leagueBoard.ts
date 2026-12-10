@@ -29,6 +29,7 @@
 // ============================================================
 
 import { PICK_VALUE_SLOTS, slotValueFrom } from "./picks";
+import { ROUNDS } from "./season";
 import { tierScore, type DraftBoardProspect } from "./draftBoard";
 
 /** The most rounds read off the pick value map for one class (rookie drafts here run 4–5). */
@@ -43,7 +44,14 @@ export interface PickCurve {
   slots: number;
   /** Each priced pick's value in draft order (1.01, 1.02 … the last priced slot), never rising. */
   values: number[];
+  /** How many of them FantasyCalc or the user priced: the first four rounds. The ones after are
+   *  the curve carried on (picks.ts extendPickRounds, since 2026-12-09), which the score's rate
+   *  must not be read from: they follow the rate, they don't set it. Absent = all of them. */
+  priced?: number;
 }
+
+/** The places the score's rate is read from (the curve's priced picks). */
+export const pricedPlaces = (curve: PickCurve): number => Math.min(curve.values.length, curve.priced ?? curve.values.length);
 
 /**
  * The class's pick values in draft order, from the pick value map the app
@@ -63,7 +71,7 @@ export function pickValueCurve(pickValues: Record<string, number>, year: number,
     }
   }
   while (values.length && !(values[values.length - 1] > 0)) values.pop();
-  return values.length ? { year, slots, values } : null;
+  return values.length ? { year, slots, values, priced: Math.min(values.length, ROUNDS.length * slots) } : null;
 }
 
 /**
@@ -129,7 +137,7 @@ export function scoreRate(
   curve: PickCurve,
 ): ScoreRate | null {
   const pts: [number, number][] = [];
-  for (let k = 0; k < Math.min(scores.length, curve.values.length); k++) {
+  for (let k = 0; k < Math.min(scores.length, pricedPlaces(curve)); k++) {
     const s = scores[k];
     if (scored[k] && s != null && curve.values[k] > 0) pts.push([s, Math.log(curve.values[k])]);
   }
