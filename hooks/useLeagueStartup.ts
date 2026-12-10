@@ -11,7 +11,9 @@
 // seconds (hooks/useLiveStartupDraft.ts). On top of that: what it takes
 // (startupClass.ts), the pool and the blend (useStartupPool), the board
 // (startupBoard.ts), who holds each pick (myDrafts.ts draftPickOrder) and what
-// each pick still to make is worth (startupPicks.ts).
+// each pick still to make is worth (startupPicks.ts). With `forecast` (the
+// Startup Board, S9): who the room is likely to take before the user's next
+// picks, and so who on his board can wait (startupRoom.ts).
 //
 // `underWayOnly` (the Calculator): nothing past the watch's own list is read
 // unless the league has a startup that isn't finished.
@@ -27,7 +29,8 @@ import { getCurrentNflWeek } from "../lib/helpers/season";
 import { leagueStartupDraft, startupBoard, type StartupBoard } from "../lib/helpers/startupBoard";
 import { readStartup, type StartupClass, type StartupRead } from "../lib/helpers/startupClass";
 import { kickerRoom } from "../lib/helpers/startupLive";
-import { plainPickOrder, startupPickModel, type StartupPickModel } from "../lib/helpers/startupPicks";
+import { plainPickOrder, roomOrder, startupPickModel, type StartupPickModel } from "../lib/helpers/startupPicks";
+import { roomSlots, roomTeamsFromPicks, startupForecast, type StartupForecast } from "../lib/helpers/startupRoom";
 import type { StartupPool } from "../lib/helpers/startupPool";
 import type { SleeperDraftPick, SleeperLeague, SleeperNFLState, SleeperTradedPick, SleeperUser } from "../lib/types";
 import { useDraftBoardClass } from "./useDraftBoardClass";
@@ -49,6 +52,8 @@ export interface UseLeagueStartupInput {
   previewKind?: StartupClass | null;
   /** Read only when the league has a startup that isn't finished (the Calculator). */
   underWayOnly?: boolean;
+  /** Also play the room's picks before the user's next two (the Startup Board): `forecast` in the result. */
+  forecast?: boolean;
 }
 
 export interface LeagueStartup {
@@ -80,9 +85,12 @@ export interface LeagueStartup {
   /** What each pick still to make is worth (null: no pool yet, or the startup is done). Without an order every pick
    *  reads "if it were yours" and nobody holds any. */
   pickModel: StartupPickModel | null;
+  /** Who goes before the user's next pick and the one after (S9). Null unless asked for (`forecast`), and while there
+   *  is no order to read, the startup is done, or the user has no pick left. */
+  forecast: StartupForecast | null;
 }
 
-export function useLeagueStartup({ user, leagues, nflState, previewKind, underWayOnly }: UseLeagueStartupInput): LeagueStartup {
+export function useLeagueStartup({ user, leagues, nflState, previewKind, underWayOnly, forecast: wantForecast }: UseLeagueStartupInput): LeagueStartup {
   const { selectedLeague, rosters, users } = useLeague();
   const { supabaseUser } = useAuth();
   const players = usePlayers();
@@ -162,8 +170,31 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
     });
   }, [pool, stage, roomTeams, draft, rosterSize, picks, order, myRosterIds, kickerRoomOf]);
 
+  // S9: the picks between now and the user's pick after next, played on the room's board with each team's needs and
+  // lean. The room drafts from its own board (Sleeper's ADP and the market), never from the user's blend.
+  const rosterPositions = selectedLeague?.roster_positions;
+  const forecast = useMemo((): StartupForecast | null => {
+    if (!wantForecast || !pool || !order || !read || stage === "done" || myRosterIds.size === 0 || !(roomTeams >= 2)) return null;
+    const usualOf = roomOrder(pool.rows, kickerRoomOf);
+    const left = pool.rows.filter((r) => !r.taken);
+    // A kicker stands for a rookie pick only where the lineup starts none.
+    const kickerPicks = read.kind === "kickers" && !read.kSlot;
+    const made = picks.filter((p) => p.player_id);
+    const madeNos = new Set(made.map((p) => Number(p.pick_no)));
+    const state = roomTeamsFromPicks(made.map((p) => ({
+      pickNo: Number(p.pick_no), rosterId: Number(p.roster_id) || null,
+      pos: String(p.metadata?.position ?? players[p.player_id]?.position ?? ""), age: players[p.player_id]?.age ?? null,
+    })), kickerPicks);
+    return startupForecast({
+      players: left.filter((r) => r.kind !== "pick").map((r) => ({ key: r.key, name: r.name, pos: r.pos, age: r.age, usual: usualOf.get(r.key) ?? pool.rows.length, blend: r.blend })),
+      kickers: left.filter((r) => r.kind === "pick" && r.pick).map((r) => ({ key: r.key, name: r.name, n: r.pick!.n, usual: usualOf.get(r.key) ?? pool.rows.length, blend: r.blend })),
+      picks: order.filter((o) => !madeNos.has(o.pickNo)).map((o) => ({ pickNo: o.pickNo, slot: o.slot, rosterId: o.ownerRosterId, mine: o.ownerRosterId != null && myRosterIds.has(o.ownerRosterId) })),
+      teams: state.teams, teamCount: roomTeams, slots: roomSlots(rosterPositions), recent: state.recent, kickersTaken: state.kickersTaken,
+    });
+  }, [wantForecast, pool, order, read, stage, myRosterIds, roomTeams, kickerRoomOf, picks, players, rosterPositions]);
+
   return {
     on, draft, stage, live, picks, tradedPicks, checkedAt, checked: !!check, draftRow, myRosterIds, season, teams, read,
-    pool, status, sources, history, board, order, pickModel,
+    pool, status, sources, history, board, order, pickModel, forecast,
   };
 }

@@ -63,9 +63,22 @@ describe("depth: under the market's value at the end of round 7, a value counts 
 });
 
 describe("roomOrder: the pick at which rooms usually take each row", () => {
-  it("is Sleeper's ADP order, whatever the board's", () => {
-    const rows = [row(1, { adp: 3 }), row(2, { adp: 1 }), row(3, { adp: 2 })];
+  it("is Sleeper's ADP order where the market agrees with it, whatever the user's board", () => {
+    const rows = [row(1, { adp: 3, market: 100, blend: 9000 }), row(2, { adp: 1, market: 300, blend: 10 }), row(3, { adp: 2, market: 200, blend: 500 })];
     expect([...roomOrder(rows)]).toEqual([["p2", 1], ["p3", 2], ["p1", 3]]);
+  });
+
+  it("mixes the ADP's place with the market's (S9: 70% ADP on the user's past startups): the ADP leads, the market moves it", () => {
+    // The ADP has p3 second and p1 third; the market has p1 first and p3 last. On the ADP alone p3 is ahead; at the
+    // fitted share the market's first place carries p1 past him; on the market alone p1 is first.
+    const rows = [row(1, { adp: 3 }), row(2, { adp: 1 }), row(3, { adp: 2 })];
+    const order = (share?: number) => [...roomOrder(rows, null, share)].sort((a, b) => a[1] - b[1]).map(([k]) => k);
+    expect(order(1)).toEqual(["p2", "p3", "p1"]);
+    expect(order()).toEqual(["p2", "p1", "p3"]);
+    expect(order(0)).toEqual(["p1", "p2", "p3"]);
+    // Far apart on the ADP, the market doesn't undo it: 40 places behind stays behind.
+    const far = POOL.map((r) => (r.key === "p1" ? { ...r, adp: 41.5 } : r));
+    expect(roomOrder(far).get("p1")).toBeGreaterThan(8);
   });
 
   it("places a player with no ADP as the players priced nearest him are", () => {
@@ -153,8 +166,8 @@ describe("startupPickModel: what each pick still to make is worth", () => {
   });
 
   it("a player the board has far ahead of the room is found later: the pick is worth more than the Nth on the board", () => {
-    // The board's 3rd best, usually taken 30th.
-    const rows = POOL.map((r) => (r.key === "p3" ? { ...r, adp: 30.5 } : r));
+    // The board's 3rd best, whom the room has 30th (Sleeper's ADP and the market both: the room's board mixes them).
+    const rows = POOL.map((r) => (r.key === "p3" ? { ...r, adp: 30.5, market: valueOf(30) + 1 } : r));
     const m = model({ rows });
     const at12 = m.picks[11];
     expect(at12.likely[0].key).toBe("p3");
@@ -165,7 +178,7 @@ describe("startupPickModel: what each pick still to make is worth", () => {
   });
 
   it("the user's earlier pick takes its player first: two picks close together aren't both valued on him", () => {
-    const rows = POOL.map((r) => (r.key === "p3" ? { ...r, adp: 30.5 } : r));
+    const rows = POOL.map((r) => (r.key === "p3" ? { ...r, adp: 30.5, market: valueOf(30) + 1 } : r));
     const alone = model({ rows, order: orderWithMine([13]), myRosterIds: new Set([1]) });
     const both = model({ rows, order: orderWithMine([12, 13]), myRosterIds: new Set([1]) });
     expect(alone.picks[12].likely[0].key).toBe("p3");

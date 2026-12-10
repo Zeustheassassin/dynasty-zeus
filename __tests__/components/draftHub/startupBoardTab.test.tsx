@@ -419,8 +419,67 @@ describe("Startup Board: the live startup (S6)", () => {
     expect(h.historyCalls[h.historyCalls.length - 1]).toEqual(["me", 2027, "S1", true]);
     const card = best().getAllByRole("listitem").find((li) => li.textContent?.includes("Rookie pick 1.02"))!;
     expect(card.textContent).toContain("Rooms take kicker 2 near 5.01");
-    expect(rowOf("Rookie pick 1.02").textContent).toMatch(/~9$/);
+    // The ADP cell, then the chance he is there at the user's pick after this one (S9).
+    expect(rowOf("Rookie pick 1.02").textContent).toMatch(/~9\d+%$/);
     expect(screen.getByText(/the middle of your 1 past kicker startups/)).toBeTruthy();
+  });
+});
+
+describe("Startup Board: who goes before my next pick (S9)", () => {
+  // The S6 room: Bob (roster 2) took Alpha Back at 1.01, the user a kicker at 1.02. The user is on 2.01 and picks again
+  // at 3.02, after Bob's 2.02 and 3.01.
+  const LIVE = draft({ slot_to_roster_id: { 1: 2, 2: 1 } });
+  const PICKS = { S1: [pick(1, 2, "a", "RB", "Alpha", "Back"), pick(2, 1, "k1", "K", "Kick", "One")] };
+  const ME = { user_id: "me" };
+  const section = () => within(screen.getByRole("region", { name: "Before your next pick" }));
+
+  it("on the clock: who to take now, each plan with the chance the room takes him before the pick after", () => {
+    render(<Harness night={nightOf([LIVE], PICKS, [row()])} user={ME} spies={spies()} />);
+    expect(section().getByText("Who can wait")).toBeTruthy();
+    expect(section().getByText(/^Take .+ now\.$/)).toBeTruthy();
+    expect(section().getByText(/The room makes 2 picks before you pick again at 3\.02/)).toBeTruthy();
+    const plans = within(section().getByRole("table", { name: "The best on your board: take now or wait" })).getAllByRole("row");
+    expect(plans[0].textContent).toBe("PlayerBlendGone before 3.02 if you passBest left at 3.02 if you take himThe two picksAgainst the best plan");
+    expect(plans.slice(1).map((tr) => tr.textContent)).toEqual(expect.arrayContaining([
+      expect.stringContaining("Bravo Wide"), expect.stringContaining("Rookie pick 1.02"), expect.stringContaining("Charlie Pass"),
+    ]));
+    // One plan is the one to take; it is the best plan, and the card of that player says so.
+    const take = plans.slice(1).filter((tr) => tr.textContent?.includes("take now"));
+    expect(take).toHaveLength(1);
+    expect(take[0].textContent).toMatch(/best$/);
+    expect(best().getAllByText("Take now")).toHaveLength(1);
+    expect(best().getAllByText(/^Gone before 3\.02: \d+%$/).length).toBeGreaterThan(0);
+    // The team picking between, with what it holds and what it is likely to take.
+    expect(section().getByText("Picking between 2.01 and 3.02")).toBeTruthy();
+    const team = section().getAllByRole("listitem");
+    expect(team).toHaveLength(1);
+    expect(team[0].textContent).toMatch(/^2\.02, 3\.01Team 2QB 0 · RB 1 · WR 0 · TE 0 · K 0.*→ /);
+  });
+
+  it("the board says for every player the chance he is there at the pick after this one", () => {
+    render(<Harness night={nightOf([LIVE], PICKS, [row()])} user={ME} spies={spies()} />);
+    const head = within(screen.getByRole("table", { name: "Startup board" })).getAllByRole("row")[0];
+    expect(head.textContent).toContain("There at 3.02");
+    expect(rowOf("Bravo Wide").textContent).toMatch(/\d+%$/);
+  });
+
+  it("not on the clock: who is likely there at the user's pick, and the teams picking before it", () => {
+    // Bob is on 1.01 with nobody taken: the user's picks are 1.02 and 2.01, back to back.
+    render(<Harness night={nightOf([LIVE], { S1: [] }, [row({ group: "drafting", made: 0, current: { slot: "1.01" }, mine: [{ slot: "1.02" }], myNextIn: 1 } as never)])} user={ME} spies={spies()} />);
+    expect(section().getByText("Before your pick 1.02")).toBeTruthy();
+    expect(section().getByText(/^If he is there at 1\.02, take .+\.$/)).toBeTruthy();
+    expect(section().getByText(/You pick again at 2\.01 with nobody between/)).toBeTruthy();
+    expect(section().getByText(/1 pick to go before 1\.02\./)).toBeTruthy();
+    expect(section().getByText("Picking before you at 1.02: what each has, and what it is likely to take")).toBeTruthy();
+    expect(best().getAllByText(/^There at 1\.02: \d+%$/).length).toBeGreaterThan(0);
+  });
+
+  it("no forecast when the app can't tell which team is the user's, or once the startup is done", () => {
+    const { unmount } = render(<Harness night={nightOf([LIVE], PICKS, [row()])} spies={spies()} />);
+    expect(screen.queryByRole("region", { name: "Before your next pick" })).toBeNull();
+    unmount();
+    render(<Harness night={nightOf([draft({ status: "complete", slot_to_roster_id: { 1: 2, 2: 1 } })], PICKS, [row({ status: "complete", group: "done" } as never)])} user={ME} spies={spies()} />);
+    expect(screen.queryByRole("region", { name: "Before your next pick" })).toBeNull();
   });
 });
 

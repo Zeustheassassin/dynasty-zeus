@@ -11,7 +11,8 @@
 //   yours     what the user is likely to take there: the best of his board
 //             (the blend's order, startupPool.ts) that the room is likely to
 //             leave. The room takes players near where rooms usually do
-//             (Sleeper's ADP; a kicker where the user's own past kicker
+//             (the room's board, roomOrder: Sleeper's ADP mixed with the
+//             market's order; a kicker where the user's own past kicker
 //             startups took that kicker), with a spread measured on his real
 //             startups (ROOM_SPREAD). His own earlier picks take their player
 //             first, so two picks close together are not both valued on the
@@ -53,6 +54,7 @@ import generatorJson from "./generator/models/generator.json";
 import type { DraftSlotPick } from "./myDrafts";
 import type { KickerRoom } from "./startupLive";
 import type { StartupPoolRow } from "./startupPool";
+import { STARTUP_ROOM_MODEL } from "./startupRoom";
 import { VALUE_ENGINE_MODEL } from "./valueEngine/model";
 import { marketRead, packageValue } from "./valueEngine/packageValue";
 
@@ -63,6 +65,16 @@ import { marketRead, packageValue } from "./valueEngine/packageValue";
  * after it; read as "still there at pick N", 1.4 with the fatter tails of a logistic curve says 95 / 87 / 67 / 35 / 11%
  * where 96 / 88 / 68 / 34 / 13% happened (from 0.6× to 1.3× the pick the other room took him at). In logs the spread
  * is not one number: 0.43 in round 1 down to 0.08 past pick 180.
+ *
+ * S9 (12/10, scripts/model/fit-startup-room.ts) found those pairs had the account's redraft drafts among them. On
+ * Superflex dynasty startups alone (70 pairs, 21,078 players) two rooms differ by less: 1.1 × √pick past the first
+ * round, 0.7 in it. The number stays 1.4 because of what it is used for here: the chance a player still on the board
+ * is gone by a later pick, read against the room's board. On 125,448 such calls from startups the fit didn't see, the
+ * curve at 1.4 misses less than at 1.1 (squared miss 0.2009 against 0.2142): a board is further from a room than two
+ * rooms are from each other, and a player who has slid past his usual pick tends to keep sliding. Playing the room
+ * pick by pick (startupRoom.ts) misses less than either (0.1759) and is what the Startup Board reads for the user's
+ * next two picks; the pick value chart still reads this curve, since the late-round discount (LATE_POWER) was fitted
+ * on trades valued with it and the two would have to be refitted together.
  */
 export const ROOM_SPREAD = 1.4;
 /** A logistic curve with the middle half of a bell of spread 1. */
@@ -106,13 +118,17 @@ const medianOf = (xs: number[]): number => {
 };
 
 /**
- * The pick of this startup at which rooms usually take each row of the pool (1 = first), taken rows included.
- * Players: Sleeper's ADP order; a player with none is placed as the ADP_NEIGHBORS players priced nearest him are;
- * with no ADP at all, the market's order. Kicker picks: where the user's past kicker startups took that kicker
+ * The pick of this startup at which rooms usually take each row of the pool (1 = first), taken rows included: the
+ * room's board. Players: Sleeper's ADP order mixed with the market's order (`adpShare` of the ADP's place and the rest
+ * of the market's, in logs of the place: S9 measured on the user's startups of 2024 and 2025 held after the NFL draft
+ * that the mix is nearer where rooms take players than either alone, 1.10 picks ÷ √pick against 1.16 for the ADP and
+ * 1.35 for a value site). A player with no ADP is placed as the ADP_NEIGHBORS players priced nearest him are; with no
+ * ADP at all it is the market's order. Kicker picks: where the user's past kicker startups took that kicker
  * (`kickerRoomOf`), else where the pick's price puts it among the players; the players fill the picks between.
  */
 export function roomOrder(
   rows: readonly StartupPoolRow[], kickerRoomOf?: ((n: number) => Pick<KickerRoom, "pickNo"> | null) | null,
+  adpShare: number = STARTUP_ROOM_MODEL.adpShare,
 ): Map<string, number> {
   const players = rows.filter((r) => r.kind !== "pick");
   const picks = rows.filter((r) => r.kind === "pick" && r.pick).sort((a, b) => a.pick!.n - b.pick!.n);
@@ -128,10 +144,20 @@ export function roomOrder(
     }
     return medianOf(near);
   };
-  const placed = players.map((r) => {
+  const share = Math.min(1, Math.max(0, adpShare));
+  const read = players.map((r) => {
     const v = proxyOf(r);
-    return { r, v, at: r.adp ?? (known.length > 0 && v > 0 ? estimate(v) : null) };
-  }).sort((x, y) => (x.at ?? Infinity) - (y.at ?? Infinity) || y.v - x.v || x.r.rank - y.r.rank || x.r.key.localeCompare(y.r.key));
+    return { r, v, at: r.adp ?? (known.length > 0 && v > 0 ? estimate(v) : null), score: Infinity };
+  });
+  const tie = (x: (typeof read)[number], y: (typeof read)[number]) => y.v - x.v || x.r.rank - y.r.rank || x.r.key.localeCompare(y.r.key);
+  // Each side's place, then the mix of the two in logs (a player one side doesn't have is read on the other).
+  const adpPlace = new Map([...read].filter((x) => x.at != null).sort((x, y) => x.at! - y.at! || tie(x, y)).map((x, i) => [x.r.key, i + 1]));
+  const marketPlace = new Map([...read].filter((x) => x.v > 0).sort(tie).map((x, i) => [x.r.key, i + 1]));
+  for (const x of read) {
+    const a = adpPlace.get(x.r.key), m = marketPlace.get(x.r.key);
+    x.score = a != null && m != null ? share * Math.log(a) + (1 - share) * Math.log(m) : a != null ? Math.log(a) : m != null ? Math.log(m) : Infinity;
+  }
+  const placed = read.sort((x, y) => x.score - y.score || (x.at ?? Infinity) - (y.at ?? Infinity) || tie(x, y));
 
   const out = new Map<string, number>();
   const kickerAt = new Set<number>();

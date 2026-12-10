@@ -36,6 +36,13 @@
 // startup is under way; a finished startup opens on it. These are today's
 // values; the copy saved on its own (hooks/useAutoStartupSnapshots.ts →
 // Draft → History → Saved startups) keeps the board as it stood.
+//
+// Who goes before the user's next pick (S9, 2026-12-10): the picks between now
+// and his pick after next are played on the room's board, each team by its
+// needs and lean (lib/helpers/startupRoom.ts, through useLeagueStartup). The
+// board says the chance each player is still there at his next pick, which of
+// his best costs most to wait on, and what the teams picking between are
+// likely to take.
 // ============================================================
 import { useCallback, useMemo, useState } from "react";
 import { useAppSettingsContext } from "../../lib/AppSettingsContext";
@@ -52,6 +59,7 @@ import { startupGrid, startupLineup, type LineupPlayer, type StartupGridCell, ty
 import { ROOM_SPREAD, STARTUP_DEPTH, type StartupChartPick, type StartupPickModel } from "../../lib/helpers/startupPicks";
 import { reportPicksFromDraft, startupReport } from "../../lib/helpers/startupReport";
 import { PEER_NEIGHBORS, type SleeperAdpKey } from "../../lib/helpers/startupPool";
+import { STARTUP_ROOM_MODEL, type ForecastTeam, type StartupForecast } from "../../lib/helpers/startupRoom";
 import { withStartupCall } from "../../lib/settings/appSettings";
 import type { SleeperLeague, SleeperNFLState, SleeperUser } from "../../lib/types";
 import { useLeagueStartup } from "../../hooks/useLeagueStartup";
@@ -95,6 +103,7 @@ const ADP_LABEL: Record<SleeperAdpKey, string> = {
 const fmt = (v: number) => Math.round(v).toLocaleString();
 const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(Math.round(v)).toLocaleString()}`;
 const gapTone = (v: number | null) => (v == null ? "text-ink-3" : v > 0 ? "text-good" : v < 0 ? "text-bad" : "text-ink-2");
+const pctOf = (x: number) => `${Math.round(x * 100)}%`;
 const clockFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
@@ -107,10 +116,23 @@ function kindWhy(read: StartupRead, hasDraft: boolean): string {
   return read.kSlot ? "the lineup has a K slot, so a kicker is a kicker" : "by the date: after the NFL draft";
 }
 
+/** The chance a row is still there at the pick the forecast looks to: the user's next pick, or the one after while he
+ *  is on the clock. Null for a taken row. */
+function thereAt(forecast: StartupForecast, r: StartupBoardRow): number | null {
+  if (r.taken) return null;
+  const t = forecast.there.get(r.key);
+  if (!t) return null;
+  return forecast.onClock && forecast.next ? t.next : t.mine;
+}
+
 /** One of the three to take now. */
-function BestCard({ best, place, anyTaken, openPlayer }: { best: StartupBoardBest; place: number; anyTaken: boolean; openPlayer: (id: string) => void }) {
+function BestCard({ best, place, anyTaken, forecast, openPlayer }: {
+  best: StartupBoardBest; place: number; anyTaken: boolean; forecast: StartupForecast | null; openPlayer: (id: string) => void;
+}) {
   const r = best.row;
   const pick = r.kind === "pick";
+  const there = forecast?.there.get(r.key) ?? null;
+  const plan = forecast?.plans.find((p) => p.key === r.key) ?? null;
   return (
     <li className="min-w-0 rounded-[14px] border border-line bg-card p-4">
       <div className="flex items-center justify-between gap-2 text-[12px] text-ink-3">
@@ -155,6 +177,9 @@ function BestCard({ best, place, anyTaken, openPlayer }: { best: StartupBoardBes
         {r.usual && <Chip>Rooms take kicker {r.pick?.n} near {r.usual.slot}</Chip>}
         {r.basis === "peers" && <Chip>No model line</Chip>}
         {r.basis === "model" && <Chip>Not in FantasyCalc</Chip>}
+        {forecast && forecast.take === r.key && <Chip tone="gold">{forecast.onClock ? "Take now" : `Take at ${forecast.mine.slot}`}</Chip>}
+        {forecast && !forecast.onClock && there && <Chip>There at {forecast.mine.slot}: {pctOf(there.mine)}</Chip>}
+        {forecast?.next && plan?.gone != null && <Chip>Gone before {forecast.next.slot}: {pctOf(plan.gone)}</Chip>}
       </div>
     </li>
   );
@@ -289,6 +314,103 @@ function YourTeam({ lineup, rookiePicks, openPlayer }: {
   );
 }
 
+/** A team's lean in words: only said when its players run most of a year off the usual age. */
+const leanText = (lean: number): string => (lean >= 0.75 ? `drafting older (+${lean.toFixed(1)} yr)` : lean <= -0.75 ? `drafting younger (−${Math.abs(lean).toFixed(1)} yr)` : "");
+
+/** Who goes before the user's next pick, and which of his best can wait (S9). */
+function RoomForecast({ forecast, kickers, teamName }: { forecast: StartupForecast; kickers: boolean; teamName: (rosterId: number | null) => string }) {
+  const { mine, next, onClock } = forecast;
+  const take = forecast.plans.find((p) => p.key === forecast.take) ?? null;
+  const second = forecast.plans.filter((p) => p.key !== forecast.take && p.behind != null).sort((a, b) => a.behind! - b.behind!)[0] ?? null;
+  const posLabel = (pos: string) => (pos === "PICK" ? "rookie pick" : pos);
+  const teamLine = (t: ForecastTeam) => (
+    <li key={`${t.rosterId}-${t.picks[0].pickNo}`} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <span className="w-[4.5rem] shrink-0 font-semibold tabular-nums text-ink">{t.picks.map((p) => p.slot).join(", ")}</span>
+      <span className="min-w-0 truncate text-ink-2">{teamName(t.rosterId)}</span>
+      <span className="tabular-nums text-ink-3">
+        QB {t.counts.QB} · RB {t.counts.RB} · WR {t.counts.WR} · TE {t.counts.TE}{kickers ? ` · K ${t.kickers}` : ""}{leanText(t.lean) ? ` · ${leanText(t.lean)}` : ""}
+      </span>
+      <span className="text-ink-2">
+        → {t.takes.slice(0, 3).map((x) => `${posLabel(x.pos)} ${pctOf(x.chance)}`).join(" · ")}
+        {t.likely.length > 0 && <span className="text-ink-3"> ({t.likely.map((l) => `${l.name} ${pctOf(l.chance)}`).join(", ")})</span>}
+      </span>
+    </li>
+  );
+  const before = forecast.teams.filter((t) => t.before), between = forecast.teams.filter((t) => !t.before);
+  return (
+    <section aria-label="Before your next pick" className="rounded-[14px] border border-line bg-card p-4">
+      <h3 className={`text-[12px] font-semibold uppercase tracking-[.06em] ${onClock ? "text-good" : "text-ink-3"}`}>
+        {onClock ? "Who can wait" : `Before your pick ${mine.slot}`}
+      </h3>
+      <p className="mt-1 text-[13px] text-ink-2">
+        {!next
+          ? `${mine.slot} is your last pick${onClock ? "" : `, ${forecast.before} pick${forecast.before === 1 ? "" : "s"} away`}: take the best left on your board.`
+          : take
+            ? <>
+              <span className="font-semibold text-ink">{onClock ? `Take ${take.name} now.` : `If he is there at ${mine.slot}, take ${take.name}.`}</span>{" "}
+              {forecast.between === 0
+                ? `You pick again at ${next.slot} with nobody between, so it is the two best on your board.`
+                : `The room makes ${forecast.between} pick${forecast.between === 1 ? "" : "s"} before you pick again at ${next.slot}, and takes him ${pctOf(take.gone ?? 0)} of the time if you pass. Him now and the best of your board likely left at ${next.slot} come to ${fmt(take.total ?? 0)}${second && second.behind != null ? `, ${fmt(second.behind)} more than starting with ${second.name}${second.behind < 0.01 * take.blend ? ": close enough that either is fine" : ""}` : ""}.`}
+            </>
+            : `Nobody on your board is likely to reach ${mine.slot}.`}
+        {!onClock && next ? ` ${forecast.before} pick${forecast.before === 1 ? "" : "s"} to go before ${mine.slot}.` : ""}
+      </p>
+      {next && forecast.plans.length > 0 && (
+        <div className="mt-3 overflow-x-auto">
+          <table aria-label="The best on your board: take now or wait" className="w-full border-collapse text-[13px]">
+            <thead>
+              <tr className="text-left text-[12px] text-ink-3">
+                <th scope="col" className="py-1 pr-3 font-semibold">Player</th>
+                <th scope="col" className="px-2 py-1 text-right font-semibold">Blend</th>
+                {!onClock && <th scope="col" className="px-2 py-1 text-right font-semibold">There at {mine.slot}</th>}
+                <th scope="col" className="px-2 py-1 text-right font-semibold">Gone before {next.slot} if you pass</th>
+                <th scope="col" className="px-2 py-1 text-right font-semibold">Best left at {next.slot} if you take him</th>
+                <th scope="col" className="px-2 py-1 text-right font-semibold">The two picks</th>
+                <th scope="col" className="py-1 pl-2 text-right font-semibold">Against the best plan</th>
+              </tr>
+            </thead>
+            <tbody>
+              {forecast.plans.map((p) => (
+                <tr key={p.key} className="border-t border-line">
+                  <th scope="row" className="py-1 pr-3 text-left font-medium text-ink">
+                    <span className={`mr-1.5 text-[12px] ${posColor[p.pos] || "text-ink-3"}`}>{p.pos === "PICK" ? "PICK" : p.pos}</span>{p.name}
+                    {p.key === forecast.take && <span className="ml-2 text-[12px] font-semibold text-gold">{onClock ? "take now" : "take"}</span>}
+                    {p.key !== forecast.take && p.gone != null && p.gone <= 0.25 && <span className="ml-2 text-[12px] text-ink-3">can wait</span>}
+                  </th>
+                  <td className="px-2 py-1 text-right tabular-nums text-ink">{fmt(p.blend)}</td>
+                  {!onClock && <td className="px-2 py-1 text-right tabular-nums text-ink-2">{pctOf(p.there)}</td>}
+                  <td className="px-2 py-1 text-right tabular-nums text-ink-2">{p.gone != null ? pctOf(p.gone) : "—"}</td>
+                  <td className="px-2 py-1 text-right tabular-nums text-ink-2">{p.later != null ? fmt(p.later) : "—"}</td>
+                  <td className="px-2 py-1 text-right tabular-nums font-semibold text-ink">{p.total != null ? fmt(p.total) : "—"}</td>
+                  <td className={`py-1 pl-2 text-right tabular-nums ${p.behind ? "text-bad" : "text-ink-3"}`}>{p.behind == null ? "—" : p.behind < 0.5 ? "best" : `−${fmt(p.behind)}`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {before.length > 0 && (
+        <div className="mt-3">
+          <h4 className="text-[12px] font-semibold text-ink-3">Picking before you at {mine.slot}: what each has, and what it is likely to take</h4>
+          <ul className="mt-1 space-y-1 text-[12px]">{before.map(teamLine)}</ul>
+        </div>
+      )}
+      {between.length > 0 && next && (
+        <div className="mt-3">
+          <h4 className="text-[12px] font-semibold text-ink-3">Picking between {mine.slot} and {next.slot}</h4>
+          <ul className="mt-1 space-y-1 text-[12px]">{between.map(teamLine)}</ul>
+        </div>
+      )}
+      <p className="mt-3 text-[12px] text-ink-3">
+        The other teams don&apos;t draft from your blend: their picks are played {forecast.sims.toLocaleString()} times on the room&apos;s board
+        ({Math.round(STARTUP_ROOM_MODEL.adpShare * 100)}% Sleeper&apos;s ADP, the rest FantasyCalc&apos;s order), each team by what it still needs
+        and how old it is drafting. What is left is then read on your blend. A plan is one of your best now and the best of your board likely
+        left at your pick after; &quot;can wait&quot; is a player the room takes a quarter of the time or less before then.
+      </p>
+    </section>
+  );
+}
+
 /** What each pick still to make is worth (S7): the startup pick value chart. */
 function PickValues({ model, ordered, teams, teamName, under }: {
   model: StartupPickModel; ordered: boolean; teams: number; teamName: (rosterId: number | null) => string; under: boolean;
@@ -325,7 +447,7 @@ function PickValues({ model, ordered, teams, teamName, under }: {
     },
     {
       id: "likely", label: "Likely there", align: "left",
-      note: "Who the pick most likely takes off your board, with the chance of each: where rooms usually take a player (Sleeper's ADP; a kicker, your own past kicker startups) and how far one room strays from it, measured on your past startups.",
+      note: "Who the pick most likely takes off your board, with the chance of each: where rooms usually take a player (Sleeper's ADP mixed with FantasyCalc's order; a kicker, your own past kicker startups) and how far one room strays from it, measured on your past startups.",
       render: (p) => (
         <span className="block max-w-[28rem] truncate text-[12px] text-ink-2">
           {p.likely.length ? p.likely.map((l) => `${l.name} ${Math.round(l.chance * 100)}%`).join(" · ") : "—"}
@@ -364,8 +486,9 @@ function PickValues({ model, ordered, teams, teamName, under }: {
         ) : undefined}
       />
       <p className="text-[12px] text-ink-3">
-        One room strays about {ROOM_SPREAD} × √pick picks from where rooms usually take a player (your startups since 2024); the best of a board
-        still there at pick 12 is usually its 7th or 8th, at pick 72 about its 50th.
+        A player&apos;s chance of being there is read from a curve {ROOM_SPREAD} × √pick picks wide around where rooms usually take him
+        (checked on your startups since 2024); the best of a board still there at pick 12 is usually its 7th or 8th, at pick 72 about its
+        50th. For your next two picks the board&apos;s &quot;There at&quot; column plays the room team by team instead.
       </p>
     </section>
   );
@@ -382,8 +505,8 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
   const [preview, setPreview] = useState<{ leagueId: string; kind: StartupClass } | null>(null);
   // The league's startup, read once for this board and the Trade Calculator (hooks/useLeagueStartup.ts).
   const {
-    draft, stage, live, picks, checkedAt, checked, draftRow, myRosterIds, season, teams, read, pool, status, sources, history, board, order, pickModel,
-  } = useLeagueStartup({ user, leagues, nflState, previewKind: preview && preview.leagueId === leagueId ? preview.kind : null });
+    draft, stage, live, picks, checkedAt, checked, draftRow, myRosterIds, season, teams, read, pool, status, sources, history, board, order, pickModel, forecast,
+  } = useLeagueStartup({ user, leagues, nflState, previewKind: preview && preview.leagueId === leagueId ? preview.kind : null, forecast: true });
 
   // The grid and the user's team (S6): every pick and who holds it, from the draft's own traded picks.
   const grid = useMemo(() => {
@@ -524,6 +647,14 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
       note: "Sleeper's dynasty ADP in this league's format: where rooms take him. Beside the blend, never in it. A rookie pick: the pick where your own past kicker startups took that kicker, in the middle (~), since Sleeper's kicker ADP is of leagues that start a kicker.",
       render: (r) => <span className="text-ink-2">{r.adp != null ? r.adp.toFixed(1) : r.usual ? `~${r.usual.pickNo}` : "—"}</span>,
     },
+    ...(forecast ? [{
+      id: "there", label: `There at ${(forecast.onClock && forecast.next ? forecast.next : forecast.mine).slot}`,
+      sortValue: (r: StartupBoardRow) => thereAt(forecast, r),
+      note: forecast.onClock && forecast.next
+        ? "The chance he is still there at your pick after this one if you don't take him now: the room's picks between, played on the room's board with each team's needs and lean."
+        : "The chance he is still there when your next pick comes: the room's picks before it, played on the room's board with each team's needs and lean.",
+      render: (r: StartupBoardRow) => { const v = thereAt(forecast, r); return <span className={v == null ? "text-ink-3" : v < 0.35 ? "text-bad" : v > 0.75 ? "text-good" : "text-ink-2"}>{v != null ? pctOf(v) : "—"}</span>; },
+    } satisfies Column<StartupBoardRow>] : []),
     {
       id: "room", label: "Room", core: false, sortValue: (r) => r.room,
       note: "Sleeper's ADP less his place among the players here (a rookie pick: where your past kicker startups took that kicker, less its place on this board). Plus: rooms usually take him later than the blend has him, so he may still be there a round on.",
@@ -537,7 +668,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
       id: "marketRank", label: "FC rank", name: "FantasyCalc rank", core: false, firstDir: "asc", sortValue: (r) => r.marketRank,
       render: (r) => <span className="text-ink-2">{r.marketRank ?? "—"}</span>,
     },
-  ], [openPlayer]);
+  ], [openPlayer, forecast]);
 
   if (!selectedLeague || !read) return <EmptyState>Pick a league first (in the sidebar): the board is in its lineup and scoring.</EmptyState>;
 
@@ -638,7 +769,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
                 {onClock ? "Take one of these 3 now" : anyTaken ? "The best three left" : "The first three off this board"}
               </h3>
               <ol className="grid gap-3 sm:grid-cols-3">
-                {board.best.map((b, i) => <BestCard key={b.row.key} best={b} place={i + 1} anyTaken={anyTaken} openPlayer={openPlayer} />)}
+                {board.best.map((b, i) => <BestCard key={b.row.key} best={b} place={i + 1} anyTaken={anyTaken} forecast={forecast} openPlayer={openPlayer} />)}
               </ol>
               <p className="mt-2 text-[12px] tabular-nums text-ink-3">
                 {anyTaken ? "Left by tier" : "By tier"}:{" "}
@@ -646,6 +777,8 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
               </p>
             </section>
           )}
+
+          {stage !== "done" && forecast && <RoomForecast forecast={forecast} kickers={kickers} teamName={teamName} />}
 
           {(grid || team || pickModel || report) && (
             <Segmented label="View" value={view} onChange={setView}
@@ -741,6 +874,13 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
                 Sleeper&apos;s ADP: {sources.adpCount > 0 ? `its ${ADP_LABEL[sources.adpKey]} list for ${season}, ${sources.adpCount.toLocaleString()} players` : "the list didn't load"}. It
                 sits beside the blend and is never part of it.
               </li>
+              {forecast && (
+                <li>
+                  Who goes before your next pick: how a room picks is fitted on {STARTUP_ROOM_MODEL.fitted.drafts} of your past Superflex startups
+                  ({STARTUP_ROOM_MODEL.fitted.picks.toLocaleString()} picks by the other teams; your own picks aren&apos;t in it). A team short at a
+                  position takes it more often, a team drafting old keeps taking older players{kickers ? ", and a team with more kickers than the room takes the next one more often" : ""}.
+                </li>
+              )}
               <li>
                 Tiers count down from the best value on the board ({fmt(board.top)}): each tier&apos;s floor is {Math.round(TIER_STEP * 100)}% of its ceiling. They
                 are of the whole pool, so a tier doesn&apos;t move as players are taken.
