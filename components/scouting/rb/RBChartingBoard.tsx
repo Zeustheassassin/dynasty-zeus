@@ -27,7 +27,7 @@ import { pct } from "../shared/chartingTypes";
 import { ROUTE_LABELS, ROUTE_TYPES as TREE_ROUTES } from "../shared/chartingConstants";
 import RouteVariantPicker, { RouteVariantMark } from "../shared/RouteVariantPicker";
 import { useRouteVariant } from "../shared/hooks/useRouteVariant";
-import { routeVariantSpec } from "../../../lib/scouting/routeVariants";
+import { NOT_OPEN_SUB_ROUTES, routeVariantSpec } from "../../../lib/scouting/routeVariants";
 import { RB_BACKFIELD_ROUTES, RB_ROUTE_RUN_DEFAULT, rbBucketFor, rbRouteOffered } from "../../../lib/scouting/rbRouteTree";
 import { isRBBlock, isRBCarry, usualRBPlay, type UsualRBPlay } from "../../../lib/scouting/usualAlignment";
 import RBPlayerCharts from "./RBPlayerCharts";
@@ -869,7 +869,8 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                       </Choice>
                     ))}
                   </ChoiceRow>
-                  <RouteVariantPicker route={routeDetail} variant={variant} board="RB" accent="green" />
+                  <RouteVariantPicker route={routeDetail} variant={variant} board="RB" accent="green"
+                    onPick={(key) => { if (NOT_OPEN_SUB_ROUTES.has(key)) setRbWasOpen(false); }} />
                   {!routeDetail && rbRouteType && (
                     <div className="mt-2 text-[12px] text-ink-3">
                       Charted before the route tree as {ROUTE_TYPES.find((r) => r.key === rbRouteType)?.label}. Pick a route to replace it, or leave it.

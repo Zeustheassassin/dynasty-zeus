@@ -37,7 +37,7 @@ import { usePlayTags } from "../shared/hooks/usePlayTags";
 import PlayTagControls, { PlayTagBadges } from "../shared/PlayTagControls";
 import RouteVariantPicker, { RouteVariantMark } from "../shared/RouteVariantPicker";
 import { useRouteVariant } from "../shared/hooks/useRouteVariant";
-import { splitByRouteVariant } from "../../../lib/scouting/routeVariants";
+import { NOT_OPEN_SUB_ROUTES, splitByRouteVariant } from "../../../lib/scouting/routeVariants";
 import { usualTEAlignment } from "../../../lib/scouting/usualAlignment";
 import type { PlayFacts } from "../../../lib/scouting/playTags";
 import TEPlayerCharts from "./TEPlayerCharts";
@@ -744,7 +744,8 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
                       </Choice>
                     ))}
                   </ChoiceRow>
-                  <RouteVariantPicker route={routeType} variant={variant} board="TE" accent="green" />
+                  <RouteVariantPicker route={routeType} variant={variant} board="TE" accent="green"
+                    onPick={(key) => { if (NOT_OPEN_SUB_ROUTES.has(key)) setWasOpen(false); }} />
                 </div>
                 <PlayTagControls tags={tags} facts={tagFacts} part="play" step="route" accent="green" />
                 <ChoiceRow label="Coverage" wrap={false}>

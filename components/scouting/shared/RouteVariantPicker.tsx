@@ -16,6 +16,8 @@ interface Props {
   accent: "blue" | "green";
   /** Full-height (40px) buttons, to match a logger whose other buttons are; otherwise the dense 36px. */
   tall?: boolean;
+  /** Called with the sub-route clicked, after it is set (the WR, TE and RB boards: Love of the Game sets Got Open to No). */
+  onPick?: (key: string) => void;
 }
 
 /**
@@ -24,7 +26,7 @@ interface Props {
  * click. Other starts unpicked and is outlined in amber until a pick.
  * Depth sub-routes show PFF's yard band.
  */
-export default function RouteVariantPicker({ route, variant, board, tall = false }: Props) {
+export default function RouteVariantPicker({ route, variant, board, tall = false, onPick }: Props) {
   if (!route) return null;
   const specs = routeVariantsFor(route, board);
   const unpicked = variant.missing(route);
@@ -35,7 +37,7 @@ export default function RouteVariantPicker({ route, variant, board, tall = false
       {specs.map((spec) => {
         const on = variant.value === spec.key;
         return (
-          <Choice key={spec.key} on={on} dense={!tall} needed={unpicked} onClick={() => variant.set(spec.key)}
+          <Choice key={spec.key} on={on} dense={!tall} needed={unpicked} onClick={() => { variant.set(spec.key); onPick?.(spec.key); }}
             title={spec.yards ? `${spec.label}: ${spec.yards} yards (PFF depth)` : spec.label}>
             {spec.label}
             {spec.yards && <span className={`ml-1 text-[12px] font-normal ${on ? "text-white/80" : "text-ink-3"}`}>{spec.yards}</span>}

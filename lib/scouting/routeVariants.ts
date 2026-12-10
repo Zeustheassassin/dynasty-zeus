@@ -165,3 +165,8 @@ export function splitByRouteVariant<P extends { route_variant?: RouteVariant | n
   const known = new Set(splits.map((s) => s.spec.key));
   return { splits, unsplit: routePlays.filter((p) => !p.route_variant || !known.has(p.route_variant)) };
 }
+
+/** Love of the Game: a go route thrown up for the receiver to win, so the WR, TE and RB boards set Got Open to No when it
+ *  is picked (the user, 2026-12-10: "when i select Love of the game route it automatically makes it a Got open No").
+ *  Still changeable after. */
+export const NOT_OPEN_SUB_ROUTES: ReadonlySet<string> = new Set(["love_of_the_game"]);

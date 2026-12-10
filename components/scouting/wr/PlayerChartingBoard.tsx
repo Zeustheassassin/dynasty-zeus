@@ -22,7 +22,7 @@ import { usePlayTags } from "../shared/hooks/usePlayTags";
 import PlayTagControls, { PlayTagBadges } from "../shared/PlayTagControls";
 import RouteVariantPicker, { RouteVariantMark } from "../shared/RouteVariantPicker";
 import { useRouteVariant } from "../shared/hooks/useRouteVariant";
-import { splitByRouteVariant } from "../../../lib/scouting/routeVariants";
+import { NOT_OPEN_SUB_ROUTES, splitByRouteVariant } from "../../../lib/scouting/routeVariants";
 import { usualWRAlignment } from "../../../lib/scouting/usualAlignment";
 import type { PlayFacts } from "../../../lib/scouting/playTags";
 import { computeSAEForPlays, computeCoreSAEForPlays, type WRDifficultyModel } from "../../../lib/scouting/aggregateMerge";
@@ -726,7 +726,8 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
                     </Choice>
                   ))}
                 </ChoiceRow>
-                <RouteVariantPicker route={routeType} variant={variant} board="WR" accent="blue" tall />
+                <RouteVariantPicker route={routeType} variant={variant} board="WR" accent="blue" tall
+                  onPick={(key) => { if (NOT_OPEN_SUB_ROUTES.has(key)) setWasOpen(false); }} />
               </div>
             )}
 
