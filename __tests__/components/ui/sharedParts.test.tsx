@@ -69,6 +69,20 @@ describe("DataTable", () => {
     fireEvent.click(screen.getByRole("button", { name: "What is Playoffs" }));
     expect(screen.getByRole("tooltip").textContent).toContain("Your playoff odds.");
   });
+
+  // Startup draft plan S5 (2026-12-10): a heading across the table above a row (the Startup Board's tiers).
+  it("draws a heading above a row while the rows are in their given order, and none once a header is tapped", () => {
+    const group = (r: Row) => (r.firsts > 0 ? "With a 1st" : "Without");
+    render(
+      <DataTable id="test" label="Leagues" columns={COLUMNS} rows={ROWS} rowKey={(r) => r.id}
+        divider={(r, prev) => (prev && group(prev) === group(r) ? null : group(r))} />,
+    );
+    expect(screen.getAllByRole("row").slice(1).map((tr) => tr.textContent)).toEqual(["With a 1st", "Alpha40%", "Bravo90%", "Without", "Charlie–"]);
+    expect(screen.getAllByRole("rowheader").map((th) => th.textContent)).toEqual(["With a 1st", "Without"]);
+    fireEvent.click(screen.getByRole("button", { name: "Sort by Playoffs" }));
+    expect(screen.queryAllByRole("rowheader")).toEqual([]);
+    expect(firstColumn()).toEqual(["Bravo", "Alpha", "Charlie"]);
+  });
 });
 
 describe("ConfirmProvider", () => {

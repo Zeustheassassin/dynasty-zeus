@@ -693,6 +693,8 @@ export function HubRouter({
     leagueOverviewData={leagueOverviewData}
     draftBoardProspects={draftBoardProspects}
     onOpenLiveDraft={onOpenLiveDraft}
+    onSwitchLeague={onSwitchLeague}
+    openPlayer={openPlayer}
   />
   </ErrorBoundary>
 )}

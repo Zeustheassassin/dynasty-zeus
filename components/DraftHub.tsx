@@ -12,6 +12,7 @@ import LiveDraftBoard from "./draftHub/LiveDraftBoard";
 import RookieBigBoard from "./draftHub/RookieBigBoard";
 import LeagueFormatsTab from "./draftHub/LeagueFormatsTab";
 import AllDraftsTab from "./draftHub/AllDraftsTab";
+import StartupBoardTab from "./draftHub/StartupBoardTab";
 import type { LiveDraftOrderView } from "../hooks/useLiveDraftLeagueOrder";
 import type { DraftPredictionView } from "../lib/helpers/draftPrediction";
 import type { DraftBoardProspect } from "../lib/helpers/draftBoard";
@@ -69,6 +70,10 @@ interface DraftHubProps {
   draftBoardProspects: DraftBoardProspect[];
   /** All My Drafts: open one league's draft on the Live Draft Board. */
   onOpenLiveDraft: (leagueId: string) => void;
+  /** The Startup Board follows the selected league: this makes another league the selected one. */
+  onSwitchLeague: (leagueId: string) => void;
+  /** Opens a player's card (a name on the Startup Board). */
+  openPlayer: (id: string) => void;
 }
 
 // ── Component ──────────────────────────────────────────────────────────────
@@ -85,7 +90,7 @@ function DraftHub({
   loadingDraftRefresh,
   leagues,
   nflState, onOpenScouting, onOpenProspect,
-  leagueOverviewData, draftBoardProspects, onOpenLiveDraft,
+  leagueOverviewData, draftBoardProspects, onOpenLiveDraft, onSwitchLeague, openPlayer,
 }: DraftHubProps) {
   const [rookieSearch, setRookieSearch] = useState("");
   // The Rookie Big Board's league picker (null = OVR), kept while the Draft Hub is open.
@@ -95,6 +100,7 @@ function DraftHub({
   const TABS: { key: DraftSection; label: string }[] = [
     { key: "BOARD",       label: "Live Draft Board" },
     { key: "ALL_DRAFTS",  label: "All My Drafts" },
+    { key: "STARTUP",     label: "Startup Board" },
     { key: "BIG_BOARD",   label: "Rookie Big Board" },
     ...(dormant ? [] : [{ key: "HISTORY" as const, label: "History" }]),
     { key: "FORMATS",     label: "League Formats" },
@@ -153,6 +159,20 @@ function DraftHub({
           prospects={draftBoardProspects}
           nflState={nflState}
           onOpenLiveDraft={onOpenLiveDraft}
+          onOpenStartupBoard={(leagueId) => { onSwitchLeague(leagueId); setDraftHubSection("STARTUP"); }}
+        />
+      )}
+
+      {/* ══════════════════════════════════════════════════════
+          STARTUP BOARD (startup draft plan S5, 2026-12-10): on all year, for the selected league
+         ══════════════════════════════════════════════════════ */}
+      {draftHubSection === "STARTUP" && (
+        <StartupBoardTab
+          leagues={leagues}
+          nflState={nflState}
+          openPlayer={openPlayer}
+          onSwitchLeague={onSwitchLeague}
+          onOpenAllDrafts={() => setDraftHubSection("ALL_DRAFTS")}
         />
       )}
 

@@ -79,6 +79,7 @@ const TODO_VIEW_LABELS: Record<TodoView, string> = {
 const DRAFT_HUB_LABELS: Record<DraftHubSection, string> = {
   BOARD: "Live Draft Board",
   ALL_DRAFTS: "All My Drafts",
+  STARTUP: "Startup Board",
   BIG_BOARD: "Rookie Big Board",
   HISTORY: "Draft History (past drafts, saved boards, Pick Slot Grades)",
   FORMATS: "League Formats",

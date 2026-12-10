@@ -17,7 +17,9 @@ import PushAlertsCard from "./PushAlertsCard";
 // "Startup": the pick order and who holds each pick after the trades made
 // during the draft (the draft's own traded picks), the user's picks left and
 // the clock. They open in Sleeper's draft room (the Live Draft Board is a
-// rookie board) and show no board column until the Startup Board (S5).
+// rookie board); "Startup Board" under the league's name opens the board for
+// that league (S5, 2026-12-10: Draft → Startup Board, the blend of the model
+// and FantasyCalc and the three best left).
 //
 // Kicker picks (S2, 2026-12-10): a startup's last column says what it takes
 // (lib/helpers/startupClass.ts): kickers that stand for the rookie draft's
@@ -65,6 +67,8 @@ interface Props {
   nflState: SleeperNFLState | null;
   /** Opens that league's draft on the Live Draft Board. */
   onOpenLiveDraft: (leagueId: string) => void;
+  /** Opens the Startup Board on that league (a startup's row). */
+  onOpenStartupBoard: (leagueId: string) => void;
 }
 
 const BEST_COUNT = 3;
@@ -251,13 +255,15 @@ function myPicksLine(r: MyDraftRow): { main: string; rest: string | null } {
 }
 
 function DraftRow({
-  row, now, best, bestInLeague, onOpen, startupRead, startupHold, teamOf, onStartupCall,
+  row, now, best, bestInLeague, onOpen, onOpenBoard, startupRead, startupHold, teamOf, onStartupCall,
 }: {
   row: MyDraftRow;
   now: number;
   best: DraftBoardProspect[];
   bestInLeague: boolean;
   onOpen: () => void;
+  /** A startup: opens the Startup Board on its league. */
+  onOpenBoard: () => void;
   /** A startup's read of what it takes (S2); null for a rookie draft. */
   startupRead: StartupRead | null;
   /** Who holds its kicker picks (S3); null for a rookie draft. */
@@ -300,6 +306,15 @@ function DraftRow({
             </button>
           )}
           <div className="text-xs text-slate-400">{standing(row, now)}</div>
+          {startup && row.group !== "done" && (
+            <button
+              onClick={onOpenBoard}
+              className="mr-3 text-[12px] font-semibold text-emerald-300 hover:text-emerald-200"
+              title={`The best left in ${row.leagueName}'s startup by the blend of your model and FantasyCalc`}
+            >
+              Startup Board
+            </button>
+          )}
           <a
             href={sleeperDraftUrl(row.draftId)}
             target="_blank"
@@ -335,7 +350,7 @@ function DraftRow({
           ) : !showBest ? (
             <div className="text-sm text-slate-600">—</div>
           ) : startup ? (
-            <div className="text-sm text-slate-500">Startup: no board here yet</div>
+            <div className="text-sm text-slate-500">Startup: its board is Draft → Startup Board</div>
           ) : best.length === 0 ? (
             <div className="text-sm text-slate-500">Everyone on your board is gone</div>
           ) : (
@@ -355,7 +370,7 @@ function DraftRow({
   );
 }
 
-export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospects, nflState, onOpenLiveDraft }: Props) {
+export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospects, nflState, onOpenLiveDraft, onOpenStartupBoard }: Props) {
   const players = usePlayers();
   const { pickFcValues } = useValues();
   const { settings, updateSettings } = useAppSettingsContext();
@@ -500,7 +515,8 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
             plus each draft with a new pick. Best on your board = the first {BEST_COUNT} not drafted there yet, in that
             league&apos;s order (Rookie Big Board → Order for){anyOvr ? "; OVR where that can't be read yet" : ""}.
             {anyStartup
-              ? " A startup counts the picks traded during the draft and opens in Sleeper's draft room. Its last column says"
+              ? " A startup counts the picks traded during the draft and opens in Sleeper's draft room; Startup Board opens the best left by the"
+                + " blend of your model and FantasyCalc. Its last column says"
                 + " what it takes: kickers standing for the rookie draft's picks (the first kicker taken is 1.01), rookies"
                 + " (the season's only draft); set it by hand where the picks read it wrong."
               : ""}
@@ -542,6 +558,7 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
                   best={board && r.kind === "rookie" ? bestAvailable(board.rows, r.drafted, BEST_COUNT) : []}
                   bestInLeague={!!board?.inLeague}
                   onOpen={() => onOpenLiveDraft(r.leagueId)}
+                  onOpenBoard={() => onOpenStartupBoard(r.leagueId)}
                   startupRead={startupReads.get(r.draftId) ?? null}
                   startupHold={startupHolds.get(r.draftId) ?? null}
                   teamOf={(rid) => teamOf(r, rid)}

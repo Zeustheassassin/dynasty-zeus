@@ -7,7 +7,7 @@
 //
 // Screens keep their filters in useRememberedState (lib/hooks/useRememberedState.ts) with a key
 // starting with the table's id, so they are remembered the same way.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRememberedState } from "../../lib/hooks/useRememberedState";
 import Note from "./Note";
 
@@ -113,7 +113,7 @@ function ColumnsPicker<R>({ columns, hidden, onToggle, onReset }: {
 }
 
 export default function DataTable<R>({
-  id, columns, rows, rowKey, label, isMine, rowClass, defaultSort = null, emptyText = "Nothing to show.", toolbar, sortedNote, pageSize,
+  id, columns, rows, rowKey, label, isMine, rowClass, defaultSort = null, emptyText = "Nothing to show.", toolbar, sortedNote, pageSize, divider,
 }: {
   /** Remembers this table's sort, view and columns on this device ("league-overview"). */
   id: string;
@@ -134,6 +134,9 @@ export default function DataTable<R>({
   sortedNote?: string;
   /** Long lists: show this many sorted rows, then a "Show more" button (site revamp R10). */
   pageSize?: number;
+  /** A heading across the table above a row (a tier's name), given the row shown before it. Drawn only while the rows
+   *  are in the order they were given (no header tapped, no default sort): a heading means nothing in another order. */
+  divider?: (row: R, prev: R | null) => ReactNode | null;
 }) {
   const [memory, setMemory] = useRememberedState<Memory>(`table:${id}`, NO_MEMORY);
   const hidden = useMemo(() => memory.hidden ?? [], [memory.hidden]);
@@ -259,19 +262,29 @@ export default function DataTable<R>({
                 <td colSpan={visible.length} className="px-4 py-6 text-center text-ink-3">{emptyText}</td>
               </tr>
             ) : (
-              shown.map((r) => {
+              shown.map((r, at) => {
                 const mine = isMine?.(r) ?? false;
+                const head = divider && !sort ? divider(r, at > 0 ? shown[at - 1] : null) : null;
                 return (
-                  <tr key={rowKey(r)} className={`group ${rowClass?.(r) ?? ""}`}>
-                    {visible.map((c, i) => (
-                      <td
-                        key={c.id}
-                        className={`h-11 whitespace-nowrap border-b border-line px-3 tabular-nums ${alignClass(c, i)} ${mine ? "bg-[#2c2a24]" : i === 0 ? "bg-card group-hover:bg-raised" : "group-hover:bg-raised"} ${i === 0 ? "sticky left-0 z-[1]" : ""} ${c.className ?? ""}`}
-                      >
-                        {c.render(r)}
-                      </td>
-                    ))}
-                  </tr>
+                  <Fragment key={rowKey(r)}>
+                    {head != null && (
+                      <tr>
+                        <th colSpan={visible.length} scope="rowgroup" className="border-b border-line bg-ground px-3 py-1.5 text-left text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3">
+                          <span className="sticky left-3">{head}</span>
+                        </th>
+                      </tr>
+                    )}
+                    <tr className={`group ${rowClass?.(r) ?? ""}`}>
+                      {visible.map((c, i) => (
+                        <td
+                          key={c.id}
+                          className={`h-11 whitespace-nowrap border-b border-line px-3 tabular-nums ${alignClass(c, i)} ${mine ? "bg-[#2c2a24]" : i === 0 ? "bg-card group-hover:bg-raised" : "group-hover:bg-raised"} ${i === 0 ? "sticky left-0 z-[1]" : ""} ${c.className ?? ""}`}
+                        >
+                          {c.render(r)}
+                        </td>
+                      ))}
+                    </tr>
+                  </Fragment>
                 );
               })
             )}

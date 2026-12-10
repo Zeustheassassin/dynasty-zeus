@@ -103,13 +103,14 @@ const USER = { user_id: "me" } as SleeperUser;
 
 const renderTab = (props: Partial<Parameters<typeof AllDraftsTab>[0]> = {}) => {
   const onOpenLiveDraft = vi.fn();
+  const onOpenStartupBoard = vi.fn();
   render(
     <AllDraftsTab
       user={USER} leagues={LEAGUES} leagueOverviewData={OVERVIEW} prospects={PROSPECTS}
-      nflState={OFFSEASON} onOpenLiveDraft={onOpenLiveDraft} {...props}
+      nflState={OFFSEASON} onOpenLiveDraft={onOpenLiveDraft} onOpenStartupBoard={onOpenStartupBoard} {...props}
     />,
   );
-  return { onOpenLiveDraft };
+  return { onOpenLiveDraft, onOpenStartupBoard };
 };
 
 beforeEach(() => {
@@ -242,8 +243,11 @@ describe("All My Drafts: startups", () => {
     api.getDraftTradedPicks.mockResolvedValue([{ season: "2027", round: 2, roster_id: 1, owner_id: 2, previous_owner_id: 1 }]);
     // The league's list is the rookie draft's: my rookie 1st to Bob. It must not move the startup's 1.02.
     api.getLeagueTradedPicks.mockResolvedValue([{ season: "2027", round: 1, roster_id: 1, owner_id: 2, previous_owner_id: 1 }]);
-    renderTab();
+    const { onOpenStartupBoard } = renderTab();
     await screen.findByText("You're on the clock (1)");
+    // S5 (2026-12-10): the row opens the Startup Board on its league.
+    fireEvent.click(within(startupRow()).getByRole("button", { name: "Startup Board" }));
+    expect(onOpenStartupBoard).toHaveBeenCalledWith("1");
     expect(api.getDraftTradedPicks).toHaveBeenCalledWith("dS", true);
     expect(api.getLeagueTradedPicks).not.toHaveBeenCalled();
     const li = startupRow();
@@ -301,7 +305,7 @@ describe("All My Drafts: kicker picks", () => {
     const [settings, setSettings] = useState<AppSettings>({ ...DEFAULT_SETTINGS, startupCalls: initial });
     return (
       <AppSettingsContext.Provider value={{ settings, saveState: "account", updateSettings: (f) => setSettings(f), whenSaved: () => Promise.resolve() }}>
-        <AllDraftsTab user={USER} leagues={LEAGUES} leagueOverviewData={OVERVIEW} prospects={PROSPECTS} nflState={OFFSEASON} onOpenLiveDraft={vi.fn()} />
+        <AllDraftsTab user={USER} leagues={LEAGUES} leagueOverviewData={OVERVIEW} prospects={PROSPECTS} nflState={OFFSEASON} onOpenLiveDraft={vi.fn()} onOpenStartupBoard={vi.fn()} />
       </AppSettingsContext.Provider>
     );
   }
