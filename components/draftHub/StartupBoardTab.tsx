@@ -31,25 +31,23 @@
 // ============================================================
 import { useCallback, useMemo, useState } from "react";
 import { useAppSettingsContext } from "../../lib/AppSettingsContext";
-import { useAuth } from "../../lib/AuthContext";
 import { useDraftNightState } from "../../lib/DraftNightContext";
 import { useLeague } from "../../lib/LeagueContext";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import { useRememberedState } from "../../lib/hooks/useRememberedState";
-import { draftedKeys, draftPickOrder, draftStage, myDraftRow, sleeperDraftUrl, type MyDraftRow } from "../../lib/helpers/myDrafts";
-import { getCurrentNflWeek, isDraftBoardDormant } from "../../lib/helpers/season";
-import { leagueStartupDraft, startupBoard, TIER_STEP, type StartupBoardBest, type StartupBoardRow } from "../../lib/helpers/startupBoard";
-import { myKickerPicks, readStartup, STARTUP_CLASSES, type StartupClass, type StartupRead } from "../../lib/helpers/startupClass";
-import { kickerRoom, startupGrid, startupLineup, type LineupPlayer, type StartupGridCell, type StartupLineup } from "../../lib/helpers/startupLive";
+import { sleeperDraftUrl } from "../../lib/helpers/myDrafts";
+import { isDraftBoardDormant } from "../../lib/helpers/season";
+import { TIER_STEP, type StartupBoardBest, type StartupBoardRow } from "../../lib/helpers/startupBoard";
+import { myKickerPicks, STARTUP_CLASSES, type StartupClass, type StartupRead } from "../../lib/helpers/startupClass";
+import { startupGrid, startupLineup, type LineupPlayer, type StartupGridCell, type StartupLineup } from "../../lib/helpers/startupLive";
+import { ROOM_SPREAD, STARTUP_DEPTH, type StartupChartPick, type StartupPickModel } from "../../lib/helpers/startupPicks";
 import { PEER_NEIGHBORS, type SleeperAdpKey } from "../../lib/helpers/startupPool";
 import { withStartupCall } from "../../lib/settings/appSettings";
-import type { SleeperDraftPick, SleeperLeague, SleeperNFLState, SleeperUser } from "../../lib/types";
-import { useDraftBoardClass } from "../../hooks/useDraftBoardClass";
-import { useKickerStartupHistory } from "../../hooks/useKickerStartupHistory";
-import { STARTUP_LIVE_POLL_MS, useLiveStartupDraft } from "../../hooks/useLiveStartupDraft";
+import type { SleeperLeague, SleeperNFLState, SleeperUser } from "../../lib/types";
+import { useLeagueStartup } from "../../hooks/useLeagueStartup";
+import { STARTUP_LIVE_POLL_MS } from "../../hooks/useLiveStartupDraft";
 import { MY_DRAFTS_POLL_MS } from "../../hooks/useMyDrafts";
-import { useStartupPool } from "../../hooks/useStartupPool";
 import { Chip } from "../LeagueHub/page/Bars";
 import { posColor } from "./shared";
 import DataTable, { type Column } from "../ui/DataTable";
@@ -72,9 +70,7 @@ interface Props {
 
 type PosFilter = "ALL" | "QB" | "RB" | "WR" | "TE" | "PICK";
 type Show = "left" | "all";
-type View = "board" | "grid" | "team";
-
-const NO_PICKS: readonly SleeperDraftPick[] = [];
+type View = "board" | "grid" | "team" | "picks";
 
 const PAGE = 150;
 /** Tiers listed in the "left by tier" line. */
@@ -283,78 +279,110 @@ function YourTeam({ lineup, rookiePicks, openPlayer }: {
   );
 }
 
+/** What each pick still to make is worth (S7): the startup pick value chart. */
+function PickValues({ model, ordered, teams, teamName, under }: {
+  model: StartupPickModel; ordered: boolean; teams: number; teamName: (rosterId: number | null) => string; under: boolean;
+}) {
+  const anyMine = model.picks.some((p) => p.mine);
+  const [whose, setWhose] = useState<"all" | "mine">("all");
+  const rows = useMemo(() => (whose === "mine" && anyMine ? model.picks.filter((p) => p.mine) : model.picks), [model, whose, anyMine]);
+  const columns = useMemo((): Column<StartupChartPick>[] => [
+    {
+      id: "pick", label: "Pick", align: "left", firstDir: "asc", sortValue: (p) => p.pickNo,
+      render: (p) => (
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="w-11 shrink-0 font-semibold tabular-nums text-ink">{p.slot}</span>
+          <span className="w-9 shrink-0 text-[12px] tabular-nums text-ink-3">#{p.pickNo}</span>
+          {p.mine ? <Chip tone="gold">You</Chip> : p.holder != null ? <span className="truncate text-[12px] text-ink-2">{teamName(p.holder)}</span> : null}
+          {p.traded && <span className="hidden truncate text-[12px] text-ink-3 sm:inline">from {teamName(p.original)}</span>}
+        </span>
+      ),
+    },
+    {
+      id: "yours", label: "Yours", sortValue: (p) => p.yours,
+      note: "What you are likely to take with it: the best of your board the room is likely to leave, with each of your own earlier picks taking its player first. For a pick you don't hold: if it were yours. Deep values are counted down as rooms trade them.",
+      render: (p) => <span className="font-semibold text-ink">{fmt(p.yours)}</span>,
+    },
+    {
+      id: "market", label: "Market", sortValue: (p) => p.market,
+      note: "The room's price for the pick: the best still there on FantasyCalc's values when it comes, were the room to draft by them. What the other owner has in his head.",
+      render: (p) => <span className="text-ink-2">{fmt(p.market)}</span>,
+    },
+    {
+      id: "gap", label: "Gap", sortValue: (p) => p.gap,
+      note: "Yours less the market's. Plus: the pick is worth more to you than rooms price it at.",
+      render: (p) => <span className={gapTone(p.gap)}>{signed(p.gap)}</span>,
+    },
+    {
+      id: "likely", label: "Likely there", align: "left",
+      note: "Who the pick most likely takes off your board, with the chance of each: where rooms usually take a player (Sleeper's ADP; a kicker, your own past kicker startups) and how far one room strays from it, measured on your past startups.",
+      render: (p) => (
+        <span className="block max-w-[28rem] truncate text-[12px] text-ink-2">
+          {p.likely.length ? p.likely.map((l) => `${l.name} ${Math.round(l.chance * 100)}%`).join(" · ") : "—"}
+        </span>
+      ),
+    },
+    {
+      id: "board", label: "Nth on your board", core: false, sortValue: (p) => p.board,
+      note: "The least the pick is worth to you: what is left if every pick before it took the best of your own board.",
+      render: (p) => <span className="text-ink-2">{fmt(p.board)}</span>,
+    },
+  ], [teamName]);
+  return (
+    <section aria-label="Startup pick values" className="space-y-2">
+      <p className="text-[13px] text-ink-2">
+        What each pick still to make is worth: the player it takes. <span className="text-ink">Yours</span> is the best of your board the room is
+        likely to leave for it; <span className="text-ink">Market</span> is the room&apos;s price, the best still there on FantasyCalc&apos;s values.
+        {model.floor > 0 ? ` Under ${fmt(model.floor)} (the market's value at the end of round ${STARTUP_DEPTH.round}) a value counts for less, as rooms trade depth.` : ""}{" "}
+        {ordered
+          ? `Trade → Calculator reads these: ${under ? "this startup's picks are" : "once the order is set, this startup's picks are"} on both sides there.`
+          : "No draft order to read yet, so nobody holds a pick and each reads as if it were yours."}
+      </p>
+      <DataTable
+        id="startup-picks"
+        label="Startup pick values"
+        columns={columns}
+        rows={rows}
+        rowKey={(p) => String(p.pickNo)}
+        sortedNote="In pick order"
+        pageSize={teams * 10 || 120}
+        emptyText="No pick left to make."
+        divider={(p, prev) => (p.round !== prev?.round ? `Round ${p.round}` : null)}
+        toolbar={anyMine ? (
+          <Segmented label="Whose picks" value={whose} onChange={setWhose}
+            options={[{ id: "all" as const, label: "Every pick" }, { id: "mine" as const, label: `Yours (${model.picks.filter((p) => p.mine).length})` }]} />
+        ) : undefined}
+      />
+      <p className="text-[12px] text-ink-3">
+        One room strays about {ROOM_SPREAD} × √pick picks from where rooms usually take a player (your startups since 2024); the best of a board
+        still there at pick 12 is usually its 7th or 8th, at pick 72 about its 50th.
+      </p>
+    </section>
+  );
+}
+
 export default function StartupBoardTab({ user, leagues, nflState, openPlayer, onSwitchLeague, onOpenAllDrafts }: Props) {
   const { selectedLeague, rosters, users } = useLeague();
-  const { supabaseUser } = useAuth();
   const players = usePlayers();
   const night = useDraftNightState();
-  const { settings, updateSettings } = useAppSettingsContext();
-  const { classYear } = useDraftBoardClass(nflState);
-
+  const { updateSettings } = useAppSettingsContext();
   const leagueId = selectedLeague?.league_id ?? null;
-  const check = night.watch.check;
-  const draft = useMemo(() => leagueStartupDraft(check?.drafts ?? [], leagueId), [check, leagueId]);
-  const entry = draft ? check?.entries.get(draft.draft_id) : undefined;
-  const stage = draft ? draftStage(draft.status) : null;
-
-  // S6: a startup under way is read every 30 seconds on its own; the watch's read (every 2 minutes) until then.
-  const live = useLiveStartupDraft(draft?.draft_id ?? null, stage === "live");
-  const picks = live.read?.picks ?? entry?.picks ?? NO_PICKS;
-  const tradedPicks = live.read?.tradedPicks ?? entry?.tradedPicks;
-  const checkedAt = live.read?.readAt ?? check?.checkedAt ?? null;
-  // Where the startup stands, from the freshest picks: worked out here when the rosters and the user are known, else
-  // the watch's row.
-  const watchRow = draft ? night.rows.find((r) => r.draftId === draft.draft_id) ?? null : null;
-  const draftRow = useMemo((): MyDraftRow | null => {
-    if (!draft || !user?.user_id || rosters.length === 0 || !tradedPicks) return watchRow;
-    return myDraftRow({
-      draft, leagueName: selectedLeague?.name ?? "", userId: user.user_id, rosters, userMap: users, tradedPicks, picks,
-      fullNameOf: (id) => players[id]?.full_name,
-    });
-  }, [draft, user, rosters, users, tradedPicks, picks, players, selectedLeague, watchRow]);
-  const myRosterIds = useMemo(() => new Set(draftRow?.myRosterIds ?? []), [draftRow]);
 
   // With no draft to read, the user can still look at the league as either kind of startup (kept per league).
   const [preview, setPreview] = useState<{ leagueId: string; kind: StartupClass } | null>(null);
-  const previewKind = !draft && preview && preview.leagueId === leagueId ? preview.kind : null;
-  const call = draft ? settings.startupCalls[draft.draft_id] ?? null : null;
-
-  // The startup's season: the draft's own; with none, the class the draft board is on (the next one to be drafted).
-  const season = draft ? String(draft.season) : String(classYear);
-  const teams = Number(draft?.settings?.teams) || Number(selectedLeague?.total_rosters) || rosters.length || 0;
-  const read = useMemo((): StartupRead | null => {
-    if (!selectedLeague) return null;
-    if (draft) return readStartup({ draft, picks, league: selectedLeague, call, now: check?.checkedAt ?? undefined });
-    // No start time: the timing is read as of now (a startup held today).
-    return readStartup({ draft: { season, start_time: 0, settings: { teams }, rounds: 0 }, picks: [], league: selectedLeague, call: previewKind });
-  }, [selectedLeague, draft, picks, call, check, season, teams, previewKind]);
-  const drafted = useMemo(
-    () => (draft && (entry || live.read) ? draftedKeys(picks, (id) => players[id]?.full_name) : null),
-    [draft, entry, live.read, picks, players],
-  );
-
-  const { pool, status, sources } = useStartupPool({
-    league: selectedLeague, leagues, rosterCount: rosters.length, season, read, drafted,
-    supabaseUserId: supabaseUser?.id ?? null, nflState, currentNflWeek: getCurrentNflWeek(nflState),
-    enabled: !!selectedLeague,
-  });
-  // Where rooms usually take each kicker: the user's own past kicker startups (Sleeper's kicker ADP is of leagues that
-  // start one).
-  const history = useKickerStartupHistory(user?.user_id ?? null, Number(season), draft?.draft_id ?? null, read?.kind === "kickers");
-  const roomTeams = read?.teams || teams;
-  const kickerRoomOf = useCallback((n: number) => kickerRoom(history.startups, n, roomTeams), [history.startups, roomTeams]);
-  const board = useMemo(() => (pool ? startupBoard(pool, undefined, kickerRoomOf) : null), [pool, kickerRoomOf]);
+  // The league's startup, read once for this board and the Trade Calculator (hooks/useLeagueStartup.ts).
+  const {
+    draft, stage, live, picks, checkedAt, checked, draftRow, myRosterIds, season, teams, read, pool, status, sources, history, board, order, pickModel,
+  } = useLeagueStartup({ user, leagues, nflState, previewKind: preview && preview.leagueId === leagueId ? preview.kind : null });
 
   // The grid and the user's team (S6): every pick and who holds it, from the draft's own traded picks.
   const grid = useMemo(() => {
-    if (!draft || !tradedPicks || rosters.length === 0) return null;
-    const order = draftPickOrder(draft, rosters, tradedPicks);
-    if (order.length === 0) return null;
+    if (!order) return null;
     return startupGrid({
       order, picks, myRosterIds, kickers: read?.kind === "kickers" ? read.kickers : [],
       currentPickNo: stage === "live" ? draftRow?.current?.pickNo ?? null : null,
     });
-  }, [draft, tradedPicks, rosters, picks, myRosterIds, read, stage, draftRow]);
+  }, [order, picks, myRosterIds, read, stage, draftRow]);
   const team = useMemo(() => {
     if (!draft || !board || !read || myRosterIds.size === 0) return null;
     const byKey = new Map(board.rows.map((r) => [r.key, r]));
@@ -375,7 +403,11 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
     };
   }, [draft, board, read, myRosterIds, picks, players, selectedLeague]);
   const [viewPick, setView] = useState<View>("board");
-  const view: View = viewPick === "grid" && !grid ? "board" : viewPick === "team" && !team ? "board" : viewPick;
+  const view: View = (viewPick === "grid" && !grid) || (viewPick === "team" && !team) || (viewPick === "picks" && !pickModel) ? "board" : viewPick;
+  const teamName = useCallback(
+    (rid: number | null) => (rid == null ? "?" : myRosterIds.has(rid) ? "You" : users[String(rosters.find((r) => r.roster_id === rid)?.owner_id ?? "")] || `Team ${rid}`),
+    [myRosterIds, users, rosters],
+  );
 
   // The top bar's refresh reads the startup again (a startup under way) and the user's unfinished drafts (the watch).
   const liveRefresh = live.refresh, watchRefresh = night.watch.refresh;
@@ -495,7 +527,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
   const standing = !draft
     ? dormant
       ? `Drafts aren't read in Weeks 1–17, so this is the board a startup in ${selectedLeague.name} held today would see.`
-      : check
+      : checked
         ? `Sleeper lists no startup for ${selectedLeague.name} this season, so this is the board one held today would see.`
         : "Checking your drafts…"
     : stage === "done" ? `The startup is done: ${read.picksMade} picks.`
@@ -590,18 +622,19 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
             </section>
           )}
 
-          {(grid || team) && (
+          {(grid || team || pickModel) && (
             <Segmented label="View" value={view} onChange={setView}
               options={[
                 { id: "board" as const, label: anyTaken ? "Best available" : "The board" },
                 ...(grid ? [{ id: "grid" as const, label: "Draft grid" }] : []),
                 ...(team ? [{ id: "team" as const, label: "Your team" }] : []),
+                ...(pickModel ? [{ id: "picks" as const, label: "Pick values" }] : []),
               ]} />
           )}
 
-          {view === "grid" && grid && (
-            <StartupGrid rounds={grid} openPlayer={openPlayer}
-              teamName={(rid) => (rid == null ? "?" : myRosterIds.has(rid) ? "You" : users[String(rosters.find((r) => r.roster_id === rid)?.owner_id ?? "")] || `Team ${rid}`)} />
+          {view === "grid" && grid && <StartupGrid rounds={grid} openPlayer={openPlayer} teamName={teamName} />}
+          {view === "picks" && pickModel && (
+            <PickValues model={pickModel} ordered={!!order} teams={read.teams || teams} teamName={teamName} under={stage === "live"} />
           )}
           {view === "team" && team && <YourTeam lineup={team.lineup} rookiePicks={team.rookiePicks} openPlayer={openPlayer} />}
 

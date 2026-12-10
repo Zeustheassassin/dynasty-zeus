@@ -44,8 +44,17 @@ import TargetSearch, { type CalcTarget } from "./TargetSearch";
 import { buildTradeFingerprint, engineAssetNames } from "./shared";
 import { Card } from "../ui/Card";
 import { ContractChips, TradeContractNote } from "../contracts/ContractSituation";
+import { useLeagueStartup } from "../../hooks/useLeagueStartup";
+import type { StartupChartPick } from "../../lib/helpers/startupPicks";
+import type { SleeperNFLState } from "../../lib/types";
+import StartupTradeCall from "./StartupTradeCall";
 
 const calcPickKey = (p: AugmentedPick) => `${p.season}-${p.round}-${p.roster_id}`;
+/** A startup pick on a side of the trade (S7): "startup:28" is the startup's 28th pick. */
+const STARTUP_KEY = "startup:";
+const startupKey = (pickNo: number) => `${STARTUP_KEY}${pickNo}`;
+const startupPickNo = (key: string): number | null => (key.startsWith(STARTUP_KEY) ? Number(key.slice(STARTUP_KEY.length)) : null);
+const NO_LEAGUES: readonly SleeperLeague[] = [];
 const NO_ATTEMPTS: TradeAttempt[] = [];
 const NO_DISCARDS: LeagueExpiringBlocks = {};
 const NO_STANCES: PlayerStances = {};
@@ -115,6 +124,8 @@ interface TradeCalculatorProps {
   onSwitchLeague?: (leagueId: string) => void;
   /** Every roster's Roster Crunch with its weight for the week (rosterCuts.ts leagueCrunch). */
   crunch?: BoardBaseArgs["crunch"];
+  /** Sleeper's NFL state: what the league's startup takes before a kicker or rookie goes (S7). */
+  nflState?: SleeperNFLState | null;
 }
 
 /** One piece on a side of the trade. */
@@ -126,10 +137,12 @@ interface Chip { key: string; label: string; value: number; onAdd: () => void }
 
 /** One side of the trade: what is on it, a search to add to it, and its picks as chips. */
 function SideBox({
-  label, chosen, search, setSearch, options, placeholder, chips, chipsLabel, empty,
+  label, chosen, search, setSearch, options, placeholder, chips, chipsLabel, empty, startupChips, startupLabel,
 }: {
   label: string; chosen: readonly Chosen[]; search: string; setSearch: (s: string) => void;
   options: readonly Option[]; placeholder: string; chips: readonly Chip[]; chipsLabel: string; empty?: string | null;
+  /** The side's startup picks still to make, while the league's startup is under way (S7). */
+  startupChips?: readonly Chip[]; startupLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const list = open || search.trim() ? options : [];
@@ -188,10 +201,10 @@ function SideBox({
           </ul>
         )}
         {(open || search.trim()) && list.length === 0 && empty && <p className="px-1 text-[12px] text-ink-3">{empty}</p>}
-        {chips.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-            <span className="mr-1 text-[12px] text-ink-3">{chipsLabel}</span>
-            {chips.map((c) => (
+        {[{ list: startupChips ?? [], title: startupLabel ?? "" }, { list: chips, title: chipsLabel }].map(({ list: group, title }) => group.length > 0 && (
+          <div key={title} className="flex flex-wrap items-center gap-1.5 pt-1">
+            <span className="mr-1 text-[12px] text-ink-3">{title}</span>
+            {group.map((c) => (
               <button
                 key={c.key}
                 type="button"
@@ -203,7 +216,7 @@ function SideBox({
               </button>
             ))}
           </div>
-        )}
+        ))}
       </div>
     </div>
   );
@@ -220,7 +233,7 @@ function TradeCalculator({
   openPlayer,
   ignoredOwnerIds, toggleIgnoredOwner, fcTrendData, readAcceptance,
   attempts, discardedTrades, playerStances, ownerHolds, ownerFacts, calcFrom, setCalcFrom, calcSuggested, setCalcSuggested,
-  mgmt, leagueGrade, counterNote, onClearCounterNote, asks, leagues, onSwitchLeague, crunch,
+  mgmt, leagueGrade, counterNote, onClearCounterNote, asks, leagues, onSwitchLeague, crunch, nflState,
 }: TradeCalculatorProps) {
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
@@ -232,6 +245,12 @@ function TradeCalculator({
   });
   const pickByKey = useMemo(() => new Map(allPicks.map((p) => [calcPickKey(p), p])), [allPicks]);
   const pickKey = calcPickKey;
+  // The league's startup while it isn't finished (S7): its picks are pieces here, valued by the startup pick chart.
+  const startup = useLeagueStartup({ user, leagues: leagues ?? NO_LEAGUES, nflState: nflState ?? null, underWayOnly: true });
+  const startupModel = startup.on && startup.order ? startup.pickModel : null;
+  const startupPicks = useMemo(() => new Map((startupModel?.picks ?? []).map((p) => [startupKey(p.pickNo), p])), [startupModel]);
+  const startupBlend = useMemo(() => new Map((startup.pool?.rows ?? []).filter((r) => r.playerId).map((r) => [r.playerId!, r.blend])), [startup.pool]);
+  const startupLabel = (p: StartupChartPick) => `Startup ${p.slot} (#${p.pickNo})`;
 
   const rosterToUser: Record<number, string> = {};
   rosters.forEach((r) => { rosterToUser[r.roster_id] = r.owner_id; });
@@ -244,6 +263,7 @@ function TradeCalculator({
   // The engine's price once the league is read (the league's own curve at the pick's projected slot, what the verdict
   // and the saved prediction use); the round's stored value until then.
   const getPickValue = (key: string) => {
+    if (startupPickNo(key) != null) return startupPicks.get(key)?.yours ?? 0;
     const pick = pickByKey.get(key);
     if (!pick) return 0;
     if (valueEngine) return Math.round(valueEngine.pick(appPicks([pick])[0]).market);
@@ -267,7 +287,10 @@ function TradeCalculator({
 
   // The trade as the engine reads it (a = the user).
   const myRosterId = myRoster ? Number(myRoster.roster_id) : null;
+  const inStartup = [...calcGivePicks, ...calcReceivePicks].some((k) => startupPickNo(k) != null);
   const trade = useMemo<TradeInput | null>(() => {
+    // A trade that holds a startup pick is read by the startup pick chart, not the Finder's engine.
+    if (inStartup) return null;
     if (myRosterId == null || calcOpponentRosterId == null) return null;
     if (calcGive.length + calcGivePicks.length === 0 || calcReceive.length + calcReceivePicks.length === 0) return null;
     const picksOf = (keys: readonly string[]) => keys.flatMap((k) => { const p = pickByKey.get(k); return p ? appPicks([p]) : []; });
@@ -275,7 +298,22 @@ function TradeCalculator({
       a: { rosterId: myRosterId, players: calcGive, picks: picksOf(calcGivePicks) },
       b: { rosterId: Number(calcOpponentRosterId), players: calcReceive, picks: picksOf(calcReceivePicks) },
     };
-  }, [myRosterId, calcOpponentRosterId, calcGive, calcGivePicks, calcReceive, calcReceivePicks, pickByKey]);
+  }, [inStartup, myRosterId, calcOpponentRosterId, calcGive, calcGivePicks, calcReceive, calcReceivePicks, pickByKey]);
+  // The startup read (lib/helpers/startupPicks.ts): the startup picks by number; a player at his blend on the user's
+  // side and FantasyCalc's league value on the market's, both counted down as depth is; a rookie pick at its own value.
+  const startupRead = (() => {
+    if (!inStartup || !startupModel) return null;
+    if (calcGive.length + calcGivePicks.length === 0 || calcReceive.length + calcReceivePicks.length === 0) return null;
+    const nos = (keys: readonly string[]) => keys.flatMap((k) => { const n = startupPickNo(k); return n != null ? [n] : []; });
+    const others = (ids: readonly string[], keys: readonly string[]) => [
+      ...ids.map((id) => ({ yours: startupModel.playerValue(startupBlend.get(id) ?? calcVal(id)), market: startupModel.playerValue(calcVal(id)) })),
+      ...keys.filter((k) => startupPickNo(k) == null).map((k) => ({ yours: getPickValue(k), market: getPickValue(k) })),
+    ];
+    return startupModel.trade({
+      give: nos(calcGivePicks), get: nos(calcReceivePicks),
+      giveOther: others(calcGive, calcGivePicks), getOther: others(calcReceive, calcReceivePicks), from: calcFrom,
+    });
+  })();
   const tradeSignature = trade ? calcTradeSignature(trade.b.rosterId, [...calcGive, ...calcGivePicks], [...calcReceive, ...calcReceivePicks]) : "";
   // A Finder offer as it was suggested (the board's card, "Other ways to build it", a counter, a target search).
   const sendSource = calcSendSource(calcSuggested, tradeSignature);
@@ -338,6 +376,14 @@ function TradeCalculator({
     .filter((p) => pickLabel(p).toLowerCase().includes(q) || String(p.season).includes(q))
     .map((p) => ({ key: `pick:${pickKey(p)}`, name: pickLabel(p), sub: "Pick", value: getPickValue(pickKey(p)), onAdd: () => add(pickKey(p)) }));
   const byValue = (a: Option, b: Option) => b.value - a.value;
+  // The startup's picks still to make that a roster holds, in pick order.
+  const startupPicksOf = (rosterId: number | undefined, taken: readonly string[]): StartupChartPick[] => (rosterId == null || !startupModel ? []
+    : startupModel.picks.filter((p) => p.holder === Number(rosterId) && !taken.includes(startupKey(p.pickNo))));
+  const startupOptions = (list: readonly StartupChartPick[], q: string, add: (key: string) => void): Option[] => (q ? list : [])
+    .filter((p) => startupLabel(p).toLowerCase().includes(q) || p.slot.startsWith(q))
+    .map((p) => ({ key: startupKey(p.pickNo), name: startupLabel(p), sub: "Startup pick", value: p.yours, onAdd: () => add(startupKey(p.pickNo)) }));
+  const startupChipsOf = (list: readonly StartupChartPick[], add: (key: string) => void): Chip[] =>
+    list.map((p) => ({ key: startupKey(p.pickNo), label: p.slot, value: p.yours, onAdd: () => add(startupKey(p.pickNo)) }));
 
   const qA = calcSearchA.trim().toLowerCase(), qB = calcSearchB.trim().toLowerCase();
   const myPicksLeft = allPicks.filter((p) => p.owner_id === myRoster?.roster_id && !calcGivePicks.includes(pickKey(p)));
@@ -346,10 +392,13 @@ function TradeCalculator({
   const addGivePick = (key: string) => { setCalcGivePicks((prev) => [...prev, key]); setCalcSearchA(""); };
   const addGet = (id: string) => { setCalcReceive((prev) => [...prev, id]); setCalcSearchB(""); };
   const addGetPick = (key: string) => { setCalcReceivePicks((prev) => [...prev, key]); setCalcSearchB(""); };
+  const myStartupLeft = startupPicksOf(myRoster?.roster_id, calcGivePicks);
+  const theirStartupLeft = startupPicksOf(opponentRoster?.roster_id, calcReceivePicks);
 
   const giveOptions = [
     ...(calcShowAllPlayers ? everyoneOptions(calcGive, qA, addGive) : rosterOptions(myRoster?.players ?? [], calcGive, qA, addGive)),
     ...pickOptions(myPicksLeft, qA, addGivePick),
+    ...startupOptions(myStartupLeft, qA, addGivePick),
   ].sort(byValue);
   // With no owner chosen, his side's search runs over every other roster and picks the owner too.
   const getOptions: Option[] = !opponentRoster
@@ -360,6 +409,7 @@ function TradeCalculator({
     : [
       ...(calcShowAllPlayers ? everyoneOptions(calcReceive, qB, addGet) : rosterOptions(opponentRoster.players ?? [], calcReceive, qB, addGet)),
       ...pickOptions(theirPicksLeft, qB, addGetPick),
+      ...startupOptions(theirStartupLeft, qB, addGetPick),
     ].sort(byValue);
 
   const chipsOf = (list: readonly AugmentedPick[], add: (key: string) => void): Chip[] => list
@@ -373,11 +423,21 @@ function TradeCalculator({
     : null);
   const giveChosen: Chosen[] = [
     ...calcGive.map((id) => ({ key: id, name: players[id]?.full_name ?? id, sub: playerSub(players[id]), value: calcVal(id), playerId: id, onOpen: () => openPlayer(id), extra: askedTap(id, players[id]?.full_name ?? id), onRemove: () => setCalcGive((prev) => prev.filter((x) => x !== id)) })),
-    ...calcGivePicks.map((k) => { const p = pickByKey.get(k); const label = p ? pickLabel(p) : k; return { key: k, name: label, sub: "Your pick", value: getPickValue(k), extra: askedTap(label, label), onRemove: () => setCalcGivePicks((prev) => prev.filter((x) => x !== k)) }; }),
+    ...calcGivePicks.map((k) => {
+      const su = startupPicks.get(k);
+      if (startupPickNo(k) != null) return { key: k, name: su ? startupLabel(su) : `Startup pick #${startupPickNo(k)} (made)`, sub: "Your startup pick", value: su?.yours ?? 0, onRemove: () => setCalcGivePicks((prev) => prev.filter((x) => x !== k)) };
+      const p = pickByKey.get(k); const label = p ? pickLabel(p) : k;
+      return { key: k, name: label, sub: "Your pick", value: getPickValue(k), extra: askedTap(label, label), onRemove: () => setCalcGivePicks((prev) => prev.filter((x) => x !== k)) };
+    }),
   ];
   const getChosen: Chosen[] = [
     ...calcReceive.map((id) => ({ key: id, name: players[id]?.full_name ?? id, sub: playerSub(players[id]), value: calcVal(id), playerId: id, onOpen: () => openPlayer(id), onRemove: () => setCalcReceive((prev) => prev.filter((x) => x !== id)) })),
-    ...calcReceivePicks.map((k) => { const p = pickByKey.get(k); return { key: k, name: p ? pickLabel(p) : k, sub: `${oppName}’s pick`, value: getPickValue(k), onRemove: () => setCalcReceivePicks((prev) => prev.filter((x) => x !== k)) }; }),
+    ...calcReceivePicks.map((k) => {
+      const su = startupPicks.get(k);
+      if (startupPickNo(k) != null) return { key: k, name: su ? startupLabel(su) : `Startup pick #${startupPickNo(k)} (made)`, sub: `${oppName}’s startup pick`, value: su?.yours ?? 0, onRemove: () => setCalcReceivePicks((prev) => prev.filter((x) => x !== k)) };
+      const p = pickByKey.get(k);
+      return { key: k, name: p ? pickLabel(p) : k, sub: `${oppName}’s pick`, value: getPickValue(k), onRemove: () => setCalcReceivePicks((prev) => prev.filter((x) => x !== k)) };
+    }),
   ];
 
   // ── Logging the trade on screen ──
@@ -526,6 +586,8 @@ function TradeCalculator({
         placeholder={calcShowAllPlayers ? "Search every player" : "Add one of your players or picks"}
         chips={chipsOf(myPicksLeft, addGivePick)}
         chipsLabel="Your picks"
+        startupChips={startupChipsOf(myStartupLeft, addGivePick)}
+        startupLabel="Your startup picks"
         empty={calcShowAllPlayers && qA.length < ALL_PLAYER_SEARCH_MIN ? "Type two letters to search every player." : "Nothing on your roster by that name."}
       />
       <SideBox
@@ -537,6 +599,8 @@ function TradeCalculator({
         placeholder={opponentRoster ? (calcShowAllPlayers ? "Search every player" : `Add one of ${oppName}’s players or picks`) : "Search any player in the league"}
         chips={chipsOf(theirPicksLeft, addGetPick)}
         chipsLabel={opponentRoster ? "Their picks" : ""}
+        startupChips={startupChipsOf(theirStartupLeft, addGetPick)}
+        startupLabel="Their startup picks"
         empty={!opponentRoster ? (qB ? "No one on another roster by that name." : null) : calcShowAllPlayers && qB.length < ALL_PLAYER_SEARCH_MIN ? "Type two letters to search every player." : "Nothing on their roster by that name."}
       />
       <label className="mt-2 flex w-fit cursor-pointer select-none items-center gap-2 text-[12px] text-ink-3">
@@ -556,21 +620,24 @@ function TradeCalculator({
         <div className="mt-4 rounded-xl border border-gold/30 bg-gold/10 p-4">
           <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-gold">The call</div>
           <div className="mt-2">
-            <OfferVerdict
-              check={check}
-              oppName={(opponentRoster && users[opponentRoster.owner_id]) || "Them"}
-              missing={!trade ? "incomplete" : !boardBase ? "waiting" : "unreadable"}
-              timing={boardBase?.at != null && trade && myRosterId != null
-                ? { at: boardBase.at, teams: rosters.length, nameOf: (asset, side) => names([asset], side === "give" ? myRosterId : trade.b.rosterId) }
-                : null}
-            />
+            {inStartup ? <StartupTradeCall read={startupRead} oppName={oppName === "them" ? "He" : oppName} /> : (
+              <OfferVerdict
+                check={check}
+                oppName={(opponentRoster && users[opponentRoster.owner_id]) || "Them"}
+                missing={!trade ? "incomplete" : !boardBase ? "waiting" : "unreadable"}
+                timing={boardBase?.at != null && trade && myRosterId != null
+                  ? { at: boardBase.at, teams: rosters.length, nameOf: (asset, side) => names([asset], side === "give" ? myRosterId : trade.b.rosterId) }
+                  : null}
+              />
+            )}
           </div>
         </div>
       )}
 
       {hasPieces && (
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          {complete && (sessionMarked.has(fingerprint)
+          {complete && inStartup && <span className="text-[12px] text-ink-3">A trade of startup picks isn&apos;t logged: the offer log feeds the Finder, which reads rosters.</span>}
+          {complete && !inStartup && (sessionMarked.has(fingerprint)
             ? <span className="text-[13px] font-semibold text-good">✓ Logged</span>
             : (calcFrom === "them" ? (["THEM", "ME"] as const) : (["ME", "THEM"] as const)).map((d, i) => (
               <button
@@ -585,7 +652,7 @@ function TradeCalculator({
                 {saving === d ? "Saving…" : d === "ME" ? "I sent this" : "They sent this to me"}
               </button>
             )))}
-          {complete && !sessionMarked.has(fingerprint) && calcFrom === "me" && calcSuggested && (
+          {complete && !inStartup && !sessionMarked.has(fingerprint) && calcFrom === "me" && calcSuggested && (
             <span
               className="text-[12px] text-ink-3"
               title="The Finder's report card grades the offers it suggested apart from the ones you built or changed in the Calculator."
@@ -614,7 +681,7 @@ function TradeCalculator({
       )}
 
       {/* The rest opens downward */}
-      {calcOpponentRosterId != null && hasPlayerMovement && (
+      {calcOpponentRosterId != null && hasPlayerMovement && !inStartup && (
         <details className="group mt-4 border-t border-line pt-3">
           <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[13px] font-semibold text-ink-2 hover:text-ink">
             <span className="inline-block transition-transform group-open:rotate-90" aria-hidden="true">&#9656;</span>
@@ -637,7 +704,7 @@ function TradeCalculator({
           </div>
         </details>
       )}
-      {calcFrom === "me" && calcOpponentRosterId != null && hasPieces && (
+      {calcFrom === "me" && calcOpponentRosterId != null && hasPieces && !inStartup && (
         <details className="group mt-3 border-t border-line pt-3">
           <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[13px] font-semibold text-ink-2 hover:text-ink">
             <span className="inline-block transition-transform group-open:rotate-90" aria-hidden="true">&#9656;</span>
@@ -657,7 +724,7 @@ function TradeCalculator({
           </div>
         </details>
       )}
-      {calcOpponentRosterId != null && hasPieces && (
+      {calcOpponentRosterId != null && hasPieces && !inStartup && (
         <details className="group mt-3 border-t border-line pt-3">
           <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[13px] font-semibold text-ink-2 hover:text-ink">
             <span className="inline-block transition-transform group-open:rotate-90" aria-hidden="true">&#9656;</span>
@@ -678,6 +745,12 @@ function TradeCalculator({
         </details>
       )}
 
+      {startupModel && (
+        <p className="mt-4 text-[12px] text-ink-3">
+          This league&apos;s startup is {startup.stage === "live" ? "under way" : "set to start"}: its picks still to make are on both sides above, each at the player
+          it is likely to take off your board (Draft → Startup Board → Pick values). A trade that holds one is read on those values, not by the Finder.
+        </p>
+      )}
       <p className="mt-4 text-[12px] text-ink-3">
         Values are FantasyCalc&apos;s for {selectedLeague.name}; a pick is priced on the league&apos;s own curve at its projected slot. A package counts its best piece in full and each smaller one for less. The call is the Trade Finder&apos;s own read: what the trade is worth to each team by its direction, a player one of them would have to cut included.
       </p>

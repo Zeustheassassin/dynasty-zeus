@@ -19,7 +19,7 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import type {
   TradeAttempt, TradeAttemptStatus,
-  SleeperLeague, SleeperUser, SleeperPlayer,
+  SleeperLeague, SleeperUser, SleeperPlayer, SleeperNFLState,
   AugmentedPick,
   FcTrendEntry, LeagueOverviewEntry,
   LeagueExpiringBlocks, LeagueMgmtData, CommittedSimsByLeague, CachedSimRow,
@@ -561,6 +561,8 @@ function TradeHub({
                   leagues={orderedLeagues}
                   onSwitchLeague={onSwitchLeague}
                   crunch={crunch}
+                  // The app hands in Sleeper's whole state (HubRouter); this screen's own prop names only the fields it read before S7.
+                  nflState={(nflState ?? null) as SleeperNFLState | null}
                 />
               </aside>
             </div>

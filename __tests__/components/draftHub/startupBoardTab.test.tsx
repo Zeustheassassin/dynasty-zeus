@@ -421,3 +421,54 @@ describe("Startup Board: the live startup (S6)", () => {
     expect(screen.getByText(/the middle of your 1 past kicker startups/)).toBeTruthy();
   });
 });
+
+describe("Startup Board: pick values (S7)", () => {
+  // The S6 startup: two teams, snake, ten rounds. Bob took Alpha Back at 1.01, the user a kicker at 1.02; the user is
+  // on the clock at 2.01 (pick 3) and holds 3.02 (pick 6) next.
+  const LIVE = draft({ slot_to_roster_id: { 1: 2, 2: 1 } });
+  const PICKS = { S1: [pick(1, 2, "a", "RB", "Alpha", "Back"), pick(2, 1, "k1", "K", "Kick", "One")] };
+  const ME = { user_id: "me" };
+  const chart = () => within(screen.getByRole("table", { name: "Startup pick values" })).getAllByRole("row").slice(1);
+
+  it("lists every pick still to make with who holds it, what it is worth to the user and to the room, and who it likely takes", () => {
+    render(<Harness night={nightOf([LIVE], PICKS, [row()])} user={ME} spies={spies()} />);
+    fireEvent.click(within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: "Pick values" }));
+    const trs = chart();
+    // 18 picks left, under their rounds (2 to 10).
+    expect(trs.filter((tr) => /^Round \d+$/.test(tr.textContent ?? "")).map((tr) => tr.textContent)).toEqual(
+      ["Round 2", "Round 3", "Round 4", "Round 5", "Round 6", "Round 7", "Round 8", "Round 9", "Round 10"]);
+    // On the clock: the best of the board for sure (Bravo Wide, blend 7,000); the room's price is the best on the
+    // market's values (6,000).
+    const first = trs[1].textContent!;
+    expect(first).toContain("2.01#3You");
+    expect(first).toContain("7,0006,000+1,000");
+    expect(first).toContain("Bravo Wide 100%");
+    // The next pick is Bob's.
+    expect(trs[2].textContent).toContain("2.02#4Team 2");
+    expect(screen.getByText(/Trade → Calculator reads these: this startup's picks are on both sides there/)).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Startup board" })).toBeNull();
+  });
+
+  it("shows only the user's picks on request", () => {
+    render(<Harness night={nightOf([LIVE], PICKS, [row()])} user={ME} spies={spies()} />);
+    fireEvent.click(within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: "Pick values" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Whose picks" })).getByRole("button", { name: "Yours (9)" }));
+    const picks = chart().filter((tr) => !/^Round \d+$/.test(tr.textContent ?? ""));
+    expect(picks).toHaveLength(9);
+    expect(picks.every((tr) => tr.textContent?.includes("You"))).toBe(true);
+  });
+
+  it("with no startup to read: the league's roster size in rounds, nobody holding a pick", () => {
+    render(<Harness night={nightOf([], {}, [])} spies={spies()} />);
+    fireEvent.click(within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: "Pick values" }));
+    // Two teams, six roster spots.
+    expect(chart().filter((tr) => !/^Round \d+$/.test(tr.textContent ?? ""))).toHaveLength(12);
+    expect(screen.getByText(/No draft order to read yet, so nobody holds a pick and each reads as if it were yours/)).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Whose picks" })).toBeNull();
+  });
+
+  it("a finished startup has no pick left to value", () => {
+    render(<Harness night={nightOf([draft({ status: "complete", slot_to_roster_id: { 1: 2, 2: 1 } })], PICKS, [row({ status: "complete", group: "done" })])} user={ME} spies={spies()} />);
+    expect(within(screen.getByRole("group", { name: "View" })).queryByRole("button", { name: "Pick values" })).toBeNull();
+  });
+});
