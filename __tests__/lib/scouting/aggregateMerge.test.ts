@@ -438,6 +438,63 @@ describe("WR coverage eras", () => {
   });
 });
 
+// =============================================================================
+// In-app alignment (2026-12-10): the import's alignment isn't a per-play record
+// =============================================================================
+
+describe("WR alignment in the in-app games", () => {
+  // The import: 400 outside curls open 80%, 400 "slot" curls open 60%, so the
+  // shared slot effect says the slot is much harder. In the app two receivers
+  // run 200 curls each, one from the slot and one outside, both open 80%.
+  const imported = [
+    ...repeat(400, (i) => routePlay("go", "curl", "zone", i % 10 < 8, false, "left")),
+    ...repeat(400, (i) => routePlay("go", "curl", "zone", i % 10 < 6, false, "slot")),
+  ];
+  const slotPlays = repeat(200, (i) => routePlay("gs", "curl", "zone", i % 10 < 8, false, "slot"));
+  const outsidePlays = repeat(200, (i) => routePlay("gx", "curl", "zone", i % 10 < 8, false, "right"));
+  const game = (id: string, created_at: string) => ({ id, season_year: 2025, created_at }) as unknown as ScoutingGame;
+  const oldGame = game("go", "2026-04-30T19:00:00Z"), slotGame = game("gs", "2026-05-02T12:00:00Z"), outsideGame = game("gx", "2026-05-02T12:00:00Z");
+  const games = [oldGame, slotGame, outsideGame];
+  const rows = gameRowsFrom({ imp: imported, s: slotPlays, x: outsidePlays });
+  const model = buildWRModel(rows, games);
+
+  it("judges an in-app slot route against in-app slot routes, not the import's", () => {
+    const slot = computeSAEForPlays(slotPlays, model, slotGame)!;
+    const outside = computeSAEForPlays(outsidePlays, model, outsideGame)!;
+    // Equally open, so equally good (to within the ridge's pull toward the shared effect). On the shared slot
+    // effect alone the slot receiver read ~12 pts higher.
+    expect(Math.abs(slot - outside)).toBeLessThan(2);
+    // The in-app games keep the level their anchor gave them: the credit is split evenly, not erased.
+    expect(slot).toBeGreaterThan(3);
+    expect(outside).toBeGreaterThan(3);
+  });
+
+  it("leaves an imported route exactly as it was judged", () => {
+    const cells = wrGradingCells(rows, [], games);
+    const fitted = fitWRGradingModel(cells);
+    // The in-app terms are the model's last five columns (outside / slot / backfield, on / off the line).
+    const without = { ...fitted, model: fitted.model!.slice() };
+    without.model.fill(0, without.model.length - 5);
+    const withTerms = { ...fitted, model: fitted.model! };
+    expect(Array.from(withTerms.model.slice(-5)).some((v) => Math.abs(v) > 0.05)).toBe(true);
+    for (const c of cells) {
+      const moved = Math.abs(expectedFor(withTerms, c) - expectedFor(without, c));
+      if (c.era === "old") expect(moved).toBe(0);
+      else expect(moved).toBeGreaterThan(0.01);
+    }
+    // And the import's slot is still the hard look it was charted as.
+    const importedSlot = computeSAEForPlays(imported.filter((p) => p.alignment === "slot"), model, oldGame)!;
+    const importedOutside = computeSAEForPlays(imported.filter((p) => p.alignment === "left"), model, oldGame)!;
+    expect(importedOutside - importedSlot).toBeLessThan(8);
+    expect(importedSlot).toBeLessThan(0);
+  });
+
+  it("adds nothing when every game is in-app (one era: the fit is already theirs)", () => {
+    const inAppOnly = fitWRGradingModel(wrGradingCells(gameRowsFrom({ s: slotPlays, x: outsidePlays }), [], [slotGame, outsideGame]));
+    expect(Array.from(inAppOnly.model!.slice(-5))).toEqual([0, 0, 0, 0, 0]);
+  });
+});
+
 describe("lined up (in-app alignment, every play)", () => {
   const imported = { id: "gi", prospect_id: "w", season_year: 2025, created_at: "2026-04-30T19:00:00Z" } as unknown as ScoutingGame;
   const inApp1 = { id: "ga", prospect_id: "w", season_year: 2025, created_at: "2026-05-02T12:00:00Z" } as unknown as ScoutingGame;

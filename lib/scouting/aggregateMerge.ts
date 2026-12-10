@@ -101,10 +101,30 @@ export interface ProspectRouteStatsRow {
 // A go route against press counts as the hard rep it is: not getting open
 // there costs little, getting open earns a lot. Left and right are one
 // "outside" bucket — which side of the field isn't a difficulty (TE-SAER
-// leaves location out for the same reason). With route and coverage held
-// fixed, the slot comes out ~3 pts HARDER than outside; its high raw open%
-// comes from the easy routes slot receivers run, which the route dimension
-// already prices.
+// leaves location out for the same reason). The slot's high raw open% comes
+// from the easy routes slot receivers run, which the route dimension already
+// prices.
+//
+// Alignment and on / off the line are learned twice (2026-12-10): once for
+// every route (above), and again for the in-app games alone, on top of it
+// (WR_INAPP_DESIGN, fitWRCells). The 2026-04-30 import entered whole games, so
+// its alignment isn't a per-play record, and it is three quarters of the
+// routes: the one shared slot effect said the slot is ~2 pts harder, where
+// the in-app charting says it is about even. Measured on the real charting
+// (3,854 in-app routes, 47 WRs): an in-app slot route read +4.4 above
+// expected and an outside one +2.0, a 2.4-pt head start for the slot (+1.3
+// against zone, +3.4 man, +5.6 press); with the in-app terms +2.6 and +2.8
+// (zone −1.0, man +0.7, press +2.3 on 97 routes). Held out by WR (5 folds,
+// in-app routes) the slot's head start goes from +2.3 to −0.2; the log loss
+// doesn't improve (0.54098 → 0.54144, 2 of 5 folds better): it is about who
+// gets the credit, not a sharper model. A slot-heavy receiver's SAE comes
+// down 0.7 to 1.7, an outside one's goes up 0.4 to 0.8. Left for the bucket
+// work (route × alignment, later): a slot nine and a slot slant still miss
+// in opposite directions. An imported route is judged
+// exactly as before (the user: "I dont really want imported routes to be
+// touched"): the in-app terms sit in their own columns, which an imported
+// route never carries, and the in-app era keeps the overall level its anchor
+// gave it, so they only move credit between in-app receivers.
 //
 // This replaced a 50/50 average of the route-type and coverage league rates,
 // which halved the route effect: measured 2026-09 on 12,200 charted routes, a
@@ -212,8 +232,19 @@ const WR_FIT_LAMBDA = (() => {
 // What the expectations use: the fitted columns plus one column per era that
 // holds its level anchor (set by buildWRModel, not fit). makeDesign numbers
 // columns in order, so the era columns follow the fitted ones.
-const WR_DESIGN = makeDesign<WRSituation>([...WR_FIT_DIMS, [COVERAGE_ERAS, (s) => s.era]]);
+// Then the in-app games' own alignment and on / off line columns: what the
+// in-app routes say on top of the shared effects (fitWRCells). Only a route
+// of the in-app era ("new") carries one.
+const WR_INAPP_ERA: CoverageEra = "new";
+const WR_INAPP_DESIGN = makeDesign<WRSituation>(alignDims);
+const inAppDims: DifficultyDim<WRSituation>[] = alignDims.map(([buckets, bucketOf]) => [
+  buckets.map((b) => `${b}@${WR_INAPP_ERA}`),
+  (s) => { const b = s.era === WR_INAPP_ERA ? bucketOf(s) : null; return b == null ? null : `${b}@${WR_INAPP_ERA}`; },
+]);
+const WR_DESIGN = makeDesign<WRSituation>([...WR_FIT_DIMS, [COVERAGE_ERAS, (s) => s.era], ...inAppDims]);
 const eraColumn = (era: CoverageEra) => WR_FIT_DESIGN.size + COVERAGE_ERAS.indexOf(era);
+// WR_INAPP_DESIGN's column j (1-based; the two list the same buckets in the same order) in WR_DESIGN.
+const inAppColumn = (j: number) => WR_FIT_DESIGN.size + COVERAGE_ERAS.length + j - 1;
 // The anchor: the same model without coverage.
 const WR_LEVEL_DESIGN = makeDesign([routeDim, ...alignDims]);
 
@@ -454,10 +485,18 @@ function fitWRCells(cells: readonly RouteCell[]): WRDifficultyModel {
   const present = COVERAGE_ERAS.filter((e) => cells.some((c) => c.era === e));
   if (present.length > 1) {
     const level = fitDifficultyModel(rowsFor(WR_LEVEL_DESIGN), WR_LEVEL_DESIGN.size, WR_RIDGE_LAMBDA)!;
+    const sharedLogit = (c: RouteCell) => WR_FIT_DESIGN.cols(c).reduce((acc, col) => acc + fitted[col], fitted[0]);
     for (const era of present) {
       const own = cells.filter((c) => c.era === era);
       const target = own.reduce((t, c) => t + c.n * expectedFromModel(level, WR_LEVEL_DESIGN.cols(c)), 0);
-      const z = own.map((c) => ({ n: c.n, z: WR_FIT_DESIGN.cols(c).reduce((acc, col) => acc + fitted[col], fitted[0]) }));
+      // The in-app games' own alignment and line effects, fit on their routes
+      // alone with the shared model's logit held fixed. Its level is dropped:
+      // the era's level is the anchor's, set just below.
+      const inApp = era === WR_INAPP_ERA
+        ? fitDifficultyModel(own.map((c) => ({ cols: WR_INAPP_DESIGN.cols(c), y: c.open / c.n, w: c.n, offset: sharedLogit(c) })), WR_INAPP_DESIGN.size, WR_RIDGE_LAMBDA)
+        : null;
+      if (inApp) for (let j = 1; j < WR_INAPP_DESIGN.size; j++) model[inAppColumn(j)] = inApp[j];
+      const z = own.map((c) => ({ n: c.n, z: sharedLogit(c) + (inApp ? WR_INAPP_DESIGN.cols(c).reduce((acc, col) => acc + inApp[col], 0) : 0) }));
       model[eraColumn(era)] = levelOffset(z, target);
     }
   }
