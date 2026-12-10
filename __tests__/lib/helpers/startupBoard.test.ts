@@ -105,7 +105,14 @@ describe("startupBoard", () => {
     expect(row("a")).toMatchObject({ playerRank: 1, room: 0 });
     expect(row("f")).toMatchObject({ playerRank: 6, room: -3 });
     expect(row("b")).toMatchObject({ playerRank: 2, room: null });
-    expect(row("pick:1.01")).toMatchObject({ playerRank: null, room: null });
+    expect(row("pick:1.01")).toMatchObject({ playerRank: null, room: null, usual: null });
+
+    // S6: with the user's past kicker startups, a pick's room is where they took that kicker less its place here.
+    const withRoom = startupBoard(pool, undefined, (n) => (n === 1 ? { pickNo: 19, slot: "10.01", from: 14, to: 28, drafts: 3 } : null));
+    const r = (key: string) => withRoom.rows.find((x) => x.key === key)!;
+    expect(r("pick:1.01")).toMatchObject({ rank: 2, usual: { pickNo: 19 }, room: 17 });
+    expect(r("pick:1.02")).toMatchObject({ usual: null, room: null });
+    expect(r("d")).toMatchObject({ room: 26, usual: null });
   });
 
   it("an empty pool is an empty board", () => {

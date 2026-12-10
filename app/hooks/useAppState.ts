@@ -1018,7 +1018,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
 // through the leagues needing attention: app/hooks/useLeagueNavigation.ts.
 const {
   onNavigateToAttempts, onNavigateToLeague, onSwitchLeague,
-  onOpenLiveDraft, onOpenDraftBoard, onOpenDraftTrades, onOpenAllDrafts,
+  onOpenLiveDraft, onOpenDraftBoard, onOpenStartupBoard, onOpenDraftTrades, onOpenAllDrafts,
   openManagement, onSeeTodoMoves, leagueStepper, backToTodo,
 } = useLeagueNavigation({
   leaguesRef: leaguesRef2, loadRoster, loadTradeAttempts,
@@ -1083,7 +1083,7 @@ const leagueUpdating = updatingLeagueRosters
   || (!!selectedLeague && !!simRun?.running && simRun.leagueIds.includes(selectedLeague.league_id));
 
   // ── Grouped props for render components ──────────────────────────────────
-  const draftBannerProps = { onOpenDraft: onOpenDraftBoard, onOpenTrades: onOpenDraftTrades, onOpenAllDrafts };
+  const draftBannerProps = { onOpenDraft: onOpenDraftBoard, onOpenStartup: onOpenStartupBoard, onOpenTrades: onOpenDraftTrades, onOpenAllDrafts };
   const providerProps = {
     appSettings,
     draftNight,

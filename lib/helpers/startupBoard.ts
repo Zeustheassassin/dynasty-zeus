@@ -23,13 +23,16 @@
 //              be taken now (startupAvailable), each with how many are left in
 //              his tier.
 //   the room   Sleeper's ADP less the row's place among the players (ADP
-//              counts players only: a kicker pick has none), so a plus says
-//              rooms usually take him later than the blend has him.
+//              counts players only), so a plus says rooms usually take him
+//              later than the blend has him. A kicker pick has no ADP; since
+//              S6 it has where the user's own past kicker startups took that
+//              kicker (startupLive.ts kickerRoom), less its place in the pool.
 //
 // And which of the drafts the app's watch lists is the league's startup.
 // ============================================================
 
 import { draftStage, isStartupDraft, type ListedDraft } from "./myDrafts";
+import type { KickerRoom } from "./startupLive";
 import type { StartupPool, StartupPoolRow } from "./startupPool";
 
 /** A tier's floor as a share of its ceiling. */
@@ -60,8 +63,11 @@ export interface StartupBoardRow extends StartupPoolRow {
   open: boolean;
   /** His place by blend among the rows that aren't picks (null for a pick). */
   playerRank: number | null;
-  /** Sleeper's ADP less `playerRank`: plus = rooms usually take him later than the blend has him. */
+  /** Sleeper's ADP less `playerRank` (a kicker pick: `usual` less `rank`): plus = rooms usually take him later than
+   *  the blend has him. */
   room: number | null;
+  /** A kicker pick: where the user's past kicker startups took that kicker (null: none read, or not a pick). */
+  usual: KickerRoom | null;
 }
 
 export interface StartupBoardTier {
@@ -93,18 +99,23 @@ export interface StartupBoard {
   left: number;
 }
 
-/** The board: the pool's rows with their tiers, and the three to take now. */
-export function startupBoard(pool: Pick<StartupPool, "rows">, bestCount: number = BEST_NOW): StartupBoard {
+/** The board: the pool's rows with their tiers, and the three to take now. `kickerRoomOf`: where rooms usually take
+ *  kicker n (S6), for the pick rows. */
+export function startupBoard(
+  pool: Pick<StartupPool, "rows">, bestCount: number = BEST_NOW, kickerRoomOf?: ((n: number) => KickerRoom | null) | null,
+): StartupBoard {
   const top = pool.rows.reduce((m, r) => Math.max(m, r.blend), 0);
   let players = 0;
   const rows: StartupBoardRow[] = pool.rows.map((r) => {
     const playerRank = r.kind === "pick" ? null : ++players;
+    const usual = r.pick && kickerRoomOf ? kickerRoomOf(r.pick.n) : null;
     return {
       ...r,
       tier: tierOf(r.blend, top),
       open: !r.taken && (r.kind !== "pick" || !!r.pick?.next),
       playerRank,
-      room: r.adp != null && playerRank != null ? Math.round(r.adp - playerRank) : null,
+      room: r.adp != null && playerRank != null ? Math.round(r.adp - playerRank) : usual ? usual.pickNo - r.rank : null,
+      usual,
     };
   });
   const byTier = new Map<number, StartupBoardTier>();

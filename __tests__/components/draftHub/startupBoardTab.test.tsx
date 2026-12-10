@@ -30,8 +30,23 @@ const h = vi.hoisted(() => ({
   model: { a: 10000, b: 8000, c: 4000 } as Record<string, number>,
   market: { a: 8000, b: 6000, c: 6000, d: 1600 } as Record<string, number>,
   pickValues: { "2027-1.01": 8000, "2027-1.02": 6000, "2027-2.01": 3000, "2027-2.02": 1000 } as Record<string, number>,
+  // S6: the startup's own 30-second read, and the user's past kicker startups.
+  live: { read: null, error: false, busy: false, refresh: () => {} } as { read: unknown; error: boolean; busy: boolean; refresh: () => void },
+  liveCalls: [] as [string | null, boolean][],
+  history: [] as { teams: number; kickerPickNos: number[] }[],
+  historyCalls: [] as [string | null, number, string | null, boolean][],
 }));
 vi.mock("@/lib/PlayersContext", () => ({ usePlayers: () => h.players }));
+vi.mock("@/hooks/useLiveStartupDraft", () => ({
+  STARTUP_LIVE_POLL_MS: 30_000,
+  useLiveStartupDraft: (id: string | null, live: boolean) => { h.liveCalls.push([id, live]); return h.live; },
+}));
+vi.mock("@/hooks/useKickerStartupHistory", () => ({
+  useKickerStartupHistory: (userId: string | null, season: number, exclude: string | null, on: boolean) => {
+    h.historyCalls.push([userId, season, exclude, on]);
+    return { startups: on && userId ? h.history : [], status: on && userId ? "ready" : "off" };
+  },
+}));
 vi.mock("@/hooks/useDraftBoardClass", () => ({ useDraftBoardClass: () => ({ classYear: 2027, source: "espn", ready: true }) }));
 vi.mock("@/hooks/useStartupPool", async () => {
   const { buildStartupPool } = await import("@/lib/helpers/startupPool");
@@ -92,8 +107,9 @@ function nightOf(drafts: ListedDraft[], picks: Record<string, SleeperDraftPick[]
   };
 }
 
-function Harness({ night, league = LEAGUE, nflState = OFFSEASON, calls = {}, spies }: {
+function Harness({ night, league = LEAGUE, nflState = OFFSEASON, calls = {}, user, spies }: {
   night?: DraftNightState; league?: SleeperLeague | null; nflState?: SleeperNFLState; calls?: Record<string, StartupClass>;
+  user?: { user_id: string };
   spies: { openPlayer: (id: string) => void; onSwitchLeague: (id: string) => void; onOpenAllDrafts: () => void; settings?: (s: AppSettings) => void };
 }) {
   const [settings, setSettings] = useState<AppSettings>({ ...DEFAULT_SETTINGS, startupCalls: calls });
@@ -104,7 +120,7 @@ function Harness({ night, league = LEAGUE, nflState = OFFSEASON, calls = {}, spi
     } as never}>
       <DraftNightProvider value={night}>
         <LeagueProvider selectedLeague={league} rosters={league ? ROSTERS : []} users={{}}>
-          <StartupBoardTab leagues={[LEAGUE, OTHER]} nflState={nflState} openPlayer={spies.openPlayer} onSwitchLeague={spies.onSwitchLeague} onOpenAllDrafts={spies.onOpenAllDrafts} />
+          <StartupBoardTab user={user} leagues={[LEAGUE, OTHER]} nflState={nflState} openPlayer={spies.openPlayer} onSwitchLeague={spies.onSwitchLeague} onOpenAllDrafts={spies.onOpenAllDrafts} />
         </LeagueProvider>
       </DraftNightProvider>
     </AppSettingsContext.Provider>
@@ -121,6 +137,10 @@ beforeEach(() => {
   localStorage.clear();
   h.calls = [];
   h.modeled = 4;
+  h.live = { read: null, error: false, busy: false, refresh: () => {} };
+  h.liveCalls = [];
+  h.history = [];
+  h.historyCalls = [];
   vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -264,7 +284,7 @@ describe("Startup Board: the league's startup under way", () => {
   it("lists who is left, and everyone on request with the taken struck out", () => {
     render(<Harness night={nightOf([draft()], PICKS, [row()])} spies={spies()} />);
     const show = within(screen.getByRole("group", { name: "Show" }));
-    expect(show.getByRole("button", { name: "Left (6)" }).getAttribute("aria-pressed")).toBe("true");
+    expect(show.getByRole("button", { name: "Left (4)" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByRole("button", { name: "Alpha Back" })).toBeNull();
     expect(tableRows()[0].textContent).toBe("Tier 2 · 5,760 to 7,199 · 2 of 2 left");
     expect(rowOf("Rookie pick 1.02").textContent).toContain("Next kicker taken");
@@ -308,6 +328,15 @@ describe("Startup Board: the league's startup under way", () => {
     expect(rowOf("Alpha Back").textContent).toContain("Taken");
   });
 
+  it("left: one row for the next kicker; the later picks under Picks and Everyone", () => {
+    render(<Harness night={nightOf([draft()], PICKS, [row()])} spies={spies()} />);
+    expect(screen.queryByText("Rookie pick 2.01")).toBeNull();
+    fireEvent.click(within(screen.getByRole("group", { name: "Position" })).getByRole("button", { name: "Picks" }));
+    expect(tableRows().filter((tr) => !tr.textContent?.startsWith("Tier")).map((tr) => tr.textContent?.slice(0, 22))).toEqual([
+      "4RPPICKRookie pick 1.0", "6RPPICKRookie pick 2.0", "8RPPICKRookie pick 2.0",
+    ]);
+  });
+
   it("links the user's other startups, which become the selected league", () => {
     const s = spies();
     const night = nightOf([draft(), draft({ draft_id: "S2", league_id: "L2" })], PICKS,
@@ -317,5 +346,78 @@ describe("Startup Board: the league's startup under way", () => {
     expect(s.onSwitchLeague).toHaveBeenCalledWith("L2");
     fireEvent.click(screen.getByRole("button", { name: "All My Drafts" }));
     expect(s.onOpenAllDrafts).toHaveBeenCalled();
+  });
+});
+
+describe("Startup Board: the live startup (S6)", () => {
+  // Two teams, snake: column 1 is Bob's (roster 2), column 2 the user's. Bob took Alpha Back at 1.01, the user a kicker
+  // at 1.02 (rookie pick 1.01); 2.01 (column 2 again) is the user's, on the clock.
+  const LIVE = draft({ slot_to_roster_id: { 1: 2, 2: 1 } });
+  const PICKS = { S1: [pick(1, 2, "a", "RB", "Alpha", "Back"), pick(2, 1, "k1", "K", "Kick", "One")] };
+  const ME = { user_id: "me" };
+
+  it("reads the startup on its own every 30 seconds while it is under way, and the watch's read until that is in", () => {
+    render(<Harness night={nightOf([LIVE], PICKS, [row()])} user={ME} spies={spies()} />);
+    expect(h.liveCalls[h.liveCalls.length - 1]).toEqual(["S1", true]);
+    expect(screen.getByText(/again every 2 minutes, or Refresh/)).toBeTruthy();
+    cleanup();
+    // The faster read has Bravo Wide gone at 2.01 too: the board, the clock and the read time follow it.
+    h.live = {
+      read: { draftId: "S1", picks: [...PICKS.S1, pick(3, 1, "b", "WR", "Bravo", "Wide")], tradedPicks: [], readAt: NOW + 60_000 },
+      error: false, busy: false, refresh: () => {},
+    };
+    render(<Harness night={nightOf([LIVE], PICKS, [row()])} user={ME} spies={spies()} />);
+    expect([...lastCall().drafted!]).toEqual(expect.arrayContaining(["a", "k1", "b"]));
+    expect(screen.getByText(/On pick 2\.02 · 3 of 20 made\./)).toBeTruthy();
+    expect(screen.getByText(/again every 30 seconds while this tab is open/)).toBeTruthy();
+    expect(screen.getByText("The best three left")).toBeTruthy();
+  });
+
+  it("a finished or not started startup isn't read on its own", () => {
+    render(<Harness night={nightOf([draft({ status: "complete" })], PICKS, [row({ group: "done" })])} spies={spies()} />);
+    expect(h.liveCalls[h.liveCalls.length - 1]).toEqual(["S1", false]);
+  });
+
+  it("works out the clock from the freshest picks when it knows the rosters and the user", () => {
+    // The watch's row (2 minutes old) says drafting; the picks say the user is on 2.01.
+    render(<Harness night={nightOf([LIVE], PICKS, [row({ group: "drafting", myNextIn: 3 })])} user={ME} spies={spies()} />);
+    expect(screen.getByText(/On pick 2\.01 · 2 of 20 made\. You're on the clock\./)).toBeTruthy();
+    expect(screen.getByText("Take one of these 3 now")).toBeTruthy();
+  });
+
+  it("the draft grid: every round under its team, who took whom, the kicker's rookie pick, the clock", () => {
+    const s = spies();
+    render(<Harness night={nightOf([LIVE], PICKS, [row()])} user={ME} spies={s} />);
+    fireEvent.click(within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: "Draft grid" }));
+    const grid = screen.getByRole("table", { name: "Startup draft board" });
+    const trs = within(grid).getAllByRole("row");
+    expect(trs[0].textContent).toBe("RdTeam 2You");
+    expect(trs).toHaveLength(11);
+    expect(trs[1].textContent).toBe("11.01A. BackRB1.02K. OneK → rookie 1.01");
+    // Round 2 runs back: 2.02 under Bob, 2.01 (on the clock) under the user.
+    expect(trs[2].textContent).toBe("22.022.01On the clock");
+    expect(screen.queryByRole("table", { name: "Startup board" })).toBeNull();
+    fireEvent.click(within(grid).getByRole("button", { name: "A. Back" }));
+    expect(s.openPlayer).toHaveBeenCalledWith("a");
+  });
+
+  it("your team by lineup slot, the kicker held as a rookie pick", () => {
+    render(<Harness night={nightOf([LIVE], PICKS, [row()])} user={ME} spies={spies()} />);
+    expect(screen.getByText("Your team: 0 of 5 starters filled · rookie picks 1.01.")).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: "Your team" }));
+    const starters = within(screen.getByRole("region", { name: "Your starters" }));
+    expect(starters.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["QBOpen", "RBOpen", "WROpen", "TEOpen", "SFOpen"]);
+    expect(within(screen.getByRole("region", { name: "Your rookie picks" })).getByRole("listitem").textContent).toBe("1.01K Kick One8,000");
+  });
+
+  it("a kicker pick says where the user's past kicker startups took that kicker", () => {
+    // Kicker 2 went at pick 9 in a past 2-team startup: 5.01 here.
+    h.history = [{ teams: 2, kickerPickNos: [5, 9, 12, 20] }];
+    render(<Harness night={nightOf([LIVE], PICKS, [row()])} user={ME} spies={spies()} />);
+    expect(h.historyCalls[h.historyCalls.length - 1]).toEqual(["me", 2027, "S1", true]);
+    const card = best().getAllByRole("listitem").find((li) => li.textContent?.includes("Rookie pick 1.02"))!;
+    expect(card.textContent).toContain("Rooms take kicker 2 near 5.01");
+    expect(rowOf("Rookie pick 1.02").textContent).toMatch(/~9$/);
+    expect(screen.getByText(/the middle of your 1 past kicker startups/)).toBeTruthy();
   });
 });

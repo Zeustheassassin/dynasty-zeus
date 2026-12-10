@@ -145,6 +145,7 @@ function DraftHub({
           loadingDraftRefresh={loadingDraftRefresh}
           dormant={dormant}
           onOpenHistory={() => setDraftHubSection("HISTORY")}
+          onOpenStartupBoard={() => setDraftHubSection("STARTUP")}
         />
       )}
 
@@ -168,6 +169,7 @@ function DraftHub({
          ══════════════════════════════════════════════════════ */}
       {draftHubSection === "STARTUP" && (
         <StartupBoardTab
+          user={user}
           leagues={leagues}
           nflState={nflState}
           openPlayer={openPlayer}

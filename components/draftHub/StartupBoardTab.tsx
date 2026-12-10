@@ -18,9 +18,18 @@
 // without a Sleeper call of its own. With none (an older league, or Weeks 1–17
 // when the watch is off) it shows what a startup held today would see: the
 // draft board's class, and kickers or rookies by the date (startupClass.ts).
-// The live draft's own board (rosters by lineup slot, the clock) is S6.
+//
+// The live startup (S6, 2026-12-10): while the league's startup is drafting or
+// paused, its picks and its own traded picks are read every 30 seconds
+// (hooks/useLiveStartupDraft.ts), so who is taken, the clock and who holds
+// each pick move faster than the watch. Three views of it: best available
+// (the board, with one row for the next kicker), the draft grid (every round,
+// who took whom, the kicker picks), and the user's team by lineup slot with
+// the rookie picks his kickers hold (lib/helpers/startupLive.ts). A kicker
+// pick's row says where the user's own past kicker startups took that kicker
+// (hooks/useKickerStartupHistory.ts).
 // ============================================================
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useAppSettingsContext } from "../../lib/AppSettingsContext";
 import { useAuth } from "../../lib/AuthContext";
 import { useDraftNightState } from "../../lib/DraftNightContext";
@@ -28,23 +37,29 @@ import { useLeague } from "../../lib/LeagueContext";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import { useRememberedState } from "../../lib/hooks/useRememberedState";
-import { draftedKeys, draftStage, sleeperDraftUrl } from "../../lib/helpers/myDrafts";
+import { draftedKeys, draftPickOrder, draftStage, myDraftRow, sleeperDraftUrl, type MyDraftRow } from "../../lib/helpers/myDrafts";
 import { getCurrentNflWeek, isDraftBoardDormant } from "../../lib/helpers/season";
 import { leagueStartupDraft, startupBoard, TIER_STEP, type StartupBoardBest, type StartupBoardRow } from "../../lib/helpers/startupBoard";
-import { readStartup, STARTUP_CLASSES, type StartupClass, type StartupRead } from "../../lib/helpers/startupClass";
+import { myKickerPicks, readStartup, STARTUP_CLASSES, type StartupClass, type StartupRead } from "../../lib/helpers/startupClass";
+import { kickerRoom, startupGrid, startupLineup, type LineupPlayer, type StartupGridCell, type StartupLineup } from "../../lib/helpers/startupLive";
 import { PEER_NEIGHBORS, type SleeperAdpKey } from "../../lib/helpers/startupPool";
 import { withStartupCall } from "../../lib/settings/appSettings";
-import type { SleeperLeague, SleeperNFLState } from "../../lib/types";
+import type { SleeperDraftPick, SleeperLeague, SleeperNFLState, SleeperUser } from "../../lib/types";
 import { useDraftBoardClass } from "../../hooks/useDraftBoardClass";
+import { useKickerStartupHistory } from "../../hooks/useKickerStartupHistory";
+import { STARTUP_LIVE_POLL_MS, useLiveStartupDraft } from "../../hooks/useLiveStartupDraft";
 import { MY_DRAFTS_POLL_MS } from "../../hooks/useMyDrafts";
 import { useStartupPool } from "../../hooks/useStartupPool";
 import { Chip } from "../LeagueHub/page/Bars";
+import { posColor } from "./shared";
 import DataTable, { type Column } from "../ui/DataTable";
 import EmptyState from "../ui/EmptyState";
 import { PlayerPhoto } from "../ui/Media";
 import Segmented, { SEARCH_CLASS } from "../ui/Segmented";
 
 interface Props {
+  /** The Sleeper user: his rosters in the startup, and his past startups (where rooms take each kicker). */
+  user?: Pick<SleeperUser, "user_id"> | null;
   /** Every league the app lists (a rookie startup's board order is read against the usual format). */
   leagues: readonly SleeperLeague[];
   nflState: SleeperNFLState | null;
@@ -57,6 +72,9 @@ interface Props {
 
 type PosFilter = "ALL" | "QB" | "RB" | "WR" | "TE" | "PICK";
 type Show = "left" | "all";
+type View = "board" | "grid" | "team";
+
+const NO_PICKS: readonly SleeperDraftPick[] = [];
 
 const PAGE = 150;
 /** Tiers listed in the "left by tier" line. */
@@ -128,6 +146,7 @@ function BestCard({ best, place, anyTaken, openPlayer }: { best: StartupBoardBes
           </Chip>
         )}
         {r.adp != null && <Chip>ADP {r.adp.toFixed(1)}</Chip>}
+        {r.usual && <Chip>Rooms take kicker {r.pick?.n} near {r.usual.slot}</Chip>}
         {r.basis === "peers" && <Chip>No model line</Chip>}
         {r.basis === "model" && <Chip>Not in FantasyCalc</Chip>}
       </div>
@@ -135,8 +154,137 @@ function BestCard({ best, place, anyTaken, openPlayer }: { best: StartupBoardBes
   );
 }
 
-export default function StartupBoardTab({ leagues, nflState, openPlayer, onSwitchLeague, onOpenAllDrafts }: Props) {
-  const { selectedLeague, rosters } = useLeague();
+/** A grid cell's player, short: "J. Chase". */
+const shortName = (name: string): string => {
+  const parts = name.trim().split(/\s+/);
+  return parts.length > 1 ? `${parts[0][0]}. ${parts.slice(1).join(" ")}` : name;
+};
+
+/** Every pick of the startup by round and board column (S6). */
+function StartupGrid({ rounds, teamName, openPlayer }: {
+  rounds: StartupGridCell[][]; teamName: (rosterId: number | null) => string; openPlayer: (id: string) => void;
+}) {
+  const columns = rounds[0] ?? [];
+  return (
+    <div className="overflow-x-auto rounded-[14px] border border-line">
+      <table aria-label="Startup draft board" className="w-full border-collapse text-[12px]">
+        <thead>
+          <tr>
+            <th scope="col" className="sticky left-0 z-10 bg-card px-2 py-2 text-left font-semibold text-ink-3">Rd</th>
+            {columns.map((c) => (
+              <th key={c.draftSlot} scope="col" className="min-w-[7rem] px-1.5 py-2 text-center font-semibold text-ink-2">
+                <span className="line-clamp-2">{teamName(c.original)}</span>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rounds.map((cells) => (
+            <tr key={cells[0]?.round}>
+              <th scope="row" className="sticky left-0 z-10 bg-card px-2 text-left font-semibold text-ink-3">{cells[0]?.round}</th>
+              {cells.map((c) => (
+                <td key={c.pickNo} className="p-0.5 align-top">
+                  <div
+                    aria-current={c.current ? "true" : undefined}
+                    className={`relative h-[3.6rem] rounded-md border px-1.5 py-1 ${c.current ? "border-good ring-1 ring-good" : c.mine ? "border-gold/60 bg-raised" : "border-line bg-card"}`}
+                  >
+                    <span className="absolute right-1 top-0.5 text-[10px] tabular-nums text-ink-3">{c.slot}</span>
+                    {c.made ? (
+                      <>
+                        <button type="button" onClick={() => openPlayer(c.made!.playerId)} title={c.made.name}
+                          className="block max-w-full truncate pr-7 text-left font-medium text-ink hover:underline">
+                          {shortName(c.made.name)}
+                        </button>
+                        {c.kicker ? (
+                          <div className="truncate font-semibold text-gold">{c.kicker.slot ? `K → rookie ${c.kicker.slot}` : `K · kicker ${c.kicker.n}`}</div>
+                        ) : (
+                          <div className={`truncate ${posColor[c.made.pos] || "text-ink-3"}`}>{c.made.pos}{c.made.team ? ` · ${c.made.team}` : ""}</div>
+                        )}
+                        {c.traded && <div className="truncate text-[11px] text-ink-3">{c.mine ? "You" : teamName(c.holder)}</div>}
+                      </>
+                    ) : (
+                      <div className="pt-3 text-ink-3">
+                        {c.current && <div className="font-semibold text-good">On the clock</div>}
+                        {(c.traded || (c.mine && !c.current)) && <div className="truncate">{c.mine ? "You" : `→ ${teamName(c.holder)}`}</div>}
+                      </div>
+                    )}
+                  </div>
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** The user's team by lineup slot, and the rookie picks his kickers hold (S6). */
+function YourTeam({ lineup, rookiePicks, openPlayer }: {
+  lineup: StartupLineup; rookiePicks: { slot: string; kicker: string; value: number }[]; openPlayer: (id: string) => void;
+}) {
+  const name = (p: LineupPlayer) => p.playerId
+    ? <button type="button" onClick={() => openPlayer(p.playerId!)} className="min-w-0 truncate text-left font-medium text-ink hover:underline">{p.name}</button>
+    : <span className="min-w-0 truncate font-medium text-ink">{p.name}</span>;
+  const starters = lineup.starters.reduce((s, x) => s + (x.player?.value ?? 0), 0);
+  const bench = lineup.bench.reduce((s, p) => s + p.value, 0);
+  return (
+    <div className="grid gap-3 md:grid-cols-3">
+      <section aria-label="Your starters" className="rounded-[14px] border border-line bg-card p-4">
+        <h3 className="mb-2 flex items-baseline justify-between text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3">
+          <span>Starters</span><span className="tabular-nums normal-case tracking-normal">{fmt(starters)}</span>
+        </h3>
+        <ul className="space-y-1 text-[13px]">
+          {lineup.starters.map((s, i) => (
+            <li key={`${s.slot}-${i}`} className="flex items-center gap-2">
+              <span className="w-10 shrink-0 text-[12px] font-semibold text-ink-3">{s.label}</span>
+              {s.player ? (
+                <>
+                  <span className={`w-6 shrink-0 text-[12px] ${posColor[s.player.pos] || "text-ink-3"}`}>{s.player.pos}</span>
+                  {name(s.player)}
+                  <span className="ml-auto shrink-0 tabular-nums text-ink-2">{s.player.value > 0 ? fmt(s.player.value) : "—"}</span>
+                </>
+              ) : <span className="text-ink-3">Open</span>}
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section aria-label="Your bench" className="rounded-[14px] border border-line bg-card p-4">
+        <h3 className="mb-2 flex items-baseline justify-between text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3">
+          <span>Bench</span><span className="tabular-nums normal-case tracking-normal">{fmt(bench)}</span>
+        </h3>
+        {lineup.bench.length === 0 ? <p className="text-[13px] text-ink-3">Nobody yet.</p> : (
+          <ul className="space-y-1 text-[13px]">
+            {lineup.bench.map((p) => (
+              <li key={p.key} className="flex items-center gap-2">
+                <span className={`w-6 shrink-0 text-[12px] ${posColor[p.pos] || "text-ink-3"}`}>{p.pos}</span>
+                {name(p)}
+                <span className="ml-auto shrink-0 tabular-nums text-ink-2">{p.value > 0 ? fmt(p.value) : "—"}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <section aria-label="Your rookie picks" className="rounded-[14px] border border-line bg-card p-4">
+        <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3">Rookie picks</h3>
+        {rookiePicks.length === 0 ? <p className="text-[13px] text-ink-3">None yet: each kicker you take is the rookie pick of his place.</p> : (
+          <ul className="space-y-1 text-[13px]">
+            {rookiePicks.map((p) => (
+              <li key={p.slot} className="flex items-center gap-2">
+                <span className="w-10 shrink-0 font-semibold text-gold">{p.slot}</span>
+                <span className="min-w-0 truncate text-ink-2">K {p.kicker}</span>
+                <span className="ml-auto shrink-0 tabular-nums text-ink-2">{p.value > 0 ? fmt(p.value) : "—"}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export default function StartupBoardTab({ user, leagues, nflState, openPlayer, onSwitchLeague, onOpenAllDrafts }: Props) {
+  const { selectedLeague, rosters, users } = useLeague();
   const { supabaseUser } = useAuth();
   const players = usePlayers();
   const night = useDraftNightState();
@@ -147,9 +295,24 @@ export default function StartupBoardTab({ leagues, nflState, openPlayer, onSwitc
   const check = night.watch.check;
   const draft = useMemo(() => leagueStartupDraft(check?.drafts ?? [], leagueId), [check, leagueId]);
   const entry = draft ? check?.entries.get(draft.draft_id) : undefined;
-  const draftRow = draft ? night.rows.find((r) => r.draftId === draft.draft_id) ?? null : null;
   const stage = draft ? draftStage(draft.status) : null;
-  const checkedAt = check?.checkedAt ?? null;
+
+  // S6: a startup under way is read every 30 seconds on its own; the watch's read (every 2 minutes) until then.
+  const live = useLiveStartupDraft(draft?.draft_id ?? null, stage === "live");
+  const picks = live.read?.picks ?? entry?.picks ?? NO_PICKS;
+  const tradedPicks = live.read?.tradedPicks ?? entry?.tradedPicks;
+  const checkedAt = live.read?.readAt ?? check?.checkedAt ?? null;
+  // Where the startup stands, from the freshest picks: worked out here when the rosters and the user are known, else
+  // the watch's row.
+  const watchRow = draft ? night.rows.find((r) => r.draftId === draft.draft_id) ?? null : null;
+  const draftRow = useMemo((): MyDraftRow | null => {
+    if (!draft || !user?.user_id || rosters.length === 0 || !tradedPicks) return watchRow;
+    return myDraftRow({
+      draft, leagueName: selectedLeague?.name ?? "", userId: user.user_id, rosters, userMap: users, tradedPicks, picks,
+      fullNameOf: (id) => players[id]?.full_name,
+    });
+  }, [draft, user, rosters, users, tradedPicks, picks, players, selectedLeague, watchRow]);
+  const myRosterIds = useMemo(() => new Set(draftRow?.myRosterIds ?? []), [draftRow]);
 
   // With no draft to read, the user can still look at the league as either kind of startup (kept per league).
   const [preview, setPreview] = useState<{ leagueId: string; kind: StartupClass } | null>(null);
@@ -161,13 +324,13 @@ export default function StartupBoardTab({ leagues, nflState, openPlayer, onSwitc
   const teams = Number(draft?.settings?.teams) || Number(selectedLeague?.total_rosters) || rosters.length || 0;
   const read = useMemo((): StartupRead | null => {
     if (!selectedLeague) return null;
-    if (draft) return readStartup({ draft, picks: entry?.picks ?? [], league: selectedLeague, call, now: checkedAt ?? undefined });
+    if (draft) return readStartup({ draft, picks, league: selectedLeague, call, now: check?.checkedAt ?? undefined });
     // No start time: the timing is read as of now (a startup held today).
     return readStartup({ draft: { season, start_time: 0, settings: { teams }, rounds: 0 }, picks: [], league: selectedLeague, call: previewKind });
-  }, [selectedLeague, draft, entry, call, checkedAt, season, teams, previewKind]);
+  }, [selectedLeague, draft, picks, call, check, season, teams, previewKind]);
   const drafted = useMemo(
-    () => (draft && entry ? draftedKeys(entry.picks, (id) => players[id]?.full_name) : null),
-    [draft, entry, players],
+    () => (draft && (entry || live.read) ? draftedKeys(picks, (id) => players[id]?.full_name) : null),
+    [draft, entry, live.read, picks, players],
   );
 
   const { pool, status, sources } = useStartupPool({
@@ -175,15 +338,54 @@ export default function StartupBoardTab({ leagues, nflState, openPlayer, onSwitc
     supabaseUserId: supabaseUser?.id ?? null, nflState, currentNflWeek: getCurrentNflWeek(nflState),
     enabled: !!selectedLeague,
   });
-  const board = useMemo(() => (pool ? startupBoard(pool) : null), [pool]);
+  // Where rooms usually take each kicker: the user's own past kicker startups (Sleeper's kicker ADP is of leagues that
+  // start one).
+  const history = useKickerStartupHistory(user?.user_id ?? null, Number(season), draft?.draft_id ?? null, read?.kind === "kickers");
+  const roomTeams = read?.teams || teams;
+  const kickerRoomOf = useCallback((n: number) => kickerRoom(history.startups, n, roomTeams), [history.startups, roomTeams]);
+  const board = useMemo(() => (pool ? startupBoard(pool, undefined, kickerRoomOf) : null), [pool, kickerRoomOf]);
 
-  // The top bar's refresh reads the user's unfinished drafts again (the watch's own Refresh).
+  // The grid and the user's team (S6): every pick and who holds it, from the draft's own traded picks.
+  const grid = useMemo(() => {
+    if (!draft || !tradedPicks || rosters.length === 0) return null;
+    const order = draftPickOrder(draft, rosters, tradedPicks);
+    if (order.length === 0) return null;
+    return startupGrid({
+      order, picks, myRosterIds, kickers: read?.kind === "kickers" ? read.kickers : [],
+      currentPickNo: stage === "live" ? draftRow?.current?.pickNo ?? null : null,
+    });
+  }, [draft, tradedPicks, rosters, picks, myRosterIds, read, stage, draftRow]);
+  const team = useMemo(() => {
+    if (!draft || !board || !read || myRosterIds.size === 0) return null;
+    const byKey = new Map(board.rows.map((r) => [r.key, r]));
+    const kickerPicks = read.kind === "kickers" && !read.kSlot;
+    const mine: LineupPlayer[] = [];
+    for (const p of picks) {
+      if (!p.player_id || !myRosterIds.has(Number(p.roster_id))) continue;
+      const pos = String(p.metadata?.position ?? players[p.player_id]?.position ?? "");
+      if (kickerPicks && pos === "K") continue;
+      const name = [p.metadata?.first_name, p.metadata?.last_name].filter(Boolean).join(" ") || players[p.player_id]?.full_name || String(p.player_id);
+      mine.push({ key: String(p.player_id), playerId: String(p.player_id), name, pos, value: byKey.get(String(p.player_id))?.blend ?? 0 });
+    }
+    return {
+      lineup: startupLineup(selectedLeague?.roster_positions, mine),
+      rookiePicks: kickerPicks
+        ? myKickerPicks(read, myRosterIds).map((k) => ({ slot: k.slot!, kicker: k.name, value: byKey.get(`pick:${k.slot}`)?.blend ?? 0 }))
+        : [],
+    };
+  }, [draft, board, read, myRosterIds, picks, players, selectedLeague]);
+  const [viewPick, setView] = useState<View>("board");
+  const view: View = viewPick === "grid" && !grid ? "board" : viewPick === "team" && !team ? "board" : viewPick;
+
+  // The top bar's refresh reads the startup again (a startup under way) and the user's unfinished drafts (the watch).
+  const liveRefresh = live.refresh, watchRefresh = night.watch.refresh;
+  const refreshBoth = useCallback(() => { liveRefresh(); watchRefresh(); }, [liveRefresh, watchRefresh]);
   useRefreshSpot(draft && stage !== "done" ? {
     id: "startup-board",
-    label: "Read your unfinished drafts again, straight from Sleeper",
+    label: stage === "live" ? "Read this startup's picks and trades again, straight from Sleeper" : "Read your unfinished drafts again, straight from Sleeper",
     updatedAt: checkedAt,
-    busy: night.watch.refreshing,
-    onRefresh: night.watch.refresh,
+    busy: night.watch.refreshing || live.busy,
+    onRefresh: refreshBoth,
   } : null);
 
   const [pos, setPos] = useRememberedState<PosFilter>("table:startup-board:pos", "ALL");
@@ -194,12 +396,15 @@ export default function StartupBoardTab({ leagues, nflState, openPlayer, onSwitc
   const show: Show = !anyTaken ? "all" : showPick ?? (stage === "done" ? "all" : "left");
   const posShown: PosFilter = pos === "PICK" && pool?.kind !== "kickers" ? "ALL" : pos;
 
+  // Who is left: one row for the next kicker (S6: the later picks can't be had until it goes), all of them under Picks.
+  const leftRow = useCallback((r: StartupBoardRow, pickFilter: boolean) => !r.taken && (r.kind !== "pick" || r.open || pickFilter), []);
   const rows = useMemo((): StartupBoardRow[] => {
     if (!board) return [];
     const q = search.trim().toLowerCase();
     return board.rows.filter((r) =>
-      (show === "all" || !r.taken) && (posShown === "ALL" || r.pos === posShown) && (!q || r.name.toLowerCase().includes(q)));
-  }, [board, show, posShown, search]);
+      (show === "all" || leftRow(r, posShown === "PICK")) && (posShown === "ALL" || r.pos === posShown) && (!q || r.name.toLowerCase().includes(q)));
+  }, [board, show, posShown, search, leftRow]);
+  const leftCount = useMemo(() => (board ? board.rows.filter((r) => leftRow(r, false)).length : 0), [board, leftRow]);
 
   const tierOfRow = useMemo(() => new Map((board?.tiers ?? []).map((t) => [t.tier, t])), [board]);
 
@@ -258,13 +463,13 @@ export default function StartupBoardTab({ leagues, nflState, openPlayer, onSwitc
       render: (r) => <span className={gapTone(r.gap)}>{r.gap != null ? signed(r.gap) : "—"}</span>,
     },
     {
-      id: "adp", label: "ADP", firstDir: "asc", sortValue: (r) => r.adp,
-      note: "Sleeper's dynasty ADP in this league's format: where rooms take him. Beside the blend, never in it. A rookie pick has none (Sleeper's kicker ADP is of leagues that start a kicker).",
-      render: (r) => <span className="text-ink-2">{r.adp != null ? r.adp.toFixed(1) : "—"}</span>,
+      id: "adp", label: "ADP", firstDir: "asc", sortValue: (r) => r.adp ?? r.usual?.pickNo ?? null,
+      note: "Sleeper's dynasty ADP in this league's format: where rooms take him. Beside the blend, never in it. A rookie pick: the pick where your own past kicker startups took that kicker, in the middle (~), since Sleeper's kicker ADP is of leagues that start a kicker.",
+      render: (r) => <span className="text-ink-2">{r.adp != null ? r.adp.toFixed(1) : r.usual ? `~${r.usual.pickNo}` : "—"}</span>,
     },
     {
       id: "room", label: "Room", core: false, sortValue: (r) => r.room,
-      note: "Sleeper's ADP less his place among the players here. Plus: rooms usually take him later than the blend has him, so he may still be there a round on.",
+      note: "Sleeper's ADP less his place among the players here (a rookie pick: where your past kicker startups took that kicker, less its place on this board). Plus: rooms usually take him later than the blend has him, so he may still be there a round on.",
       render: (r) => <span className={r.room == null ? "text-ink-3" : "text-ink-2"}>{r.room != null ? signed(r.room) : "—"}</span>,
     },
     {
@@ -329,9 +534,17 @@ export default function StartupBoardTab({ leagues, nflState, openPlayer, onSwitc
         <p className={`text-[13px] ${onClock ? "font-semibold text-good" : "text-ink-3"}`}>
           {standing}{mine ? ` ${mine}` : ""}
           {draft && stage !== "done" && checkedAt
-            ? <span className="font-normal text-ink-3"> Read {clockFmt.format(checkedAt)}; again every {Math.round(MY_DRAFTS_POLL_MS / 60_000)} minutes, or Refresh.</span>
+            ? <span className="font-normal text-ink-3"> Read {clockFmt.format(checkedAt)}; again {live.read ? `every ${Math.round(STARTUP_LIVE_POLL_MS / 1000)} seconds while this tab is open` : `every ${Math.round(MY_DRAFTS_POLL_MS / 60_000)} minutes`}, or Refresh.</span>
             : null}
+          {live.error && <span className="font-normal text-gold"> The last read of the startup failed; it is tried again in {Math.round(STARTUP_LIVE_POLL_MS / 1000)} seconds.</span>}
         </p>
+        {team && (
+          <p className="text-[13px] text-ink-2">
+            Your team: {team.lineup.starters.length - team.lineup.open} of {team.lineup.starters.length} starters filled
+            {team.lineup.bench.length ? `, ${team.lineup.bench.length} on the bench` : ""}
+            {kickers ? (team.rookiePicks.length ? ` · rookie picks ${team.rookiePicks.map((p) => p.slot).join(", ")}` : " · no rookie pick yet") : ""}.
+          </p>
+        )}
         {otherStartups.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-3">
             <span>Your other startups:</span>
@@ -377,7 +590,22 @@ export default function StartupBoardTab({ leagues, nflState, openPlayer, onSwitc
             </section>
           )}
 
-          <DataTable
+          {(grid || team) && (
+            <Segmented label="View" value={view} onChange={setView}
+              options={[
+                { id: "board" as const, label: anyTaken ? "Best available" : "The board" },
+                ...(grid ? [{ id: "grid" as const, label: "Draft grid" }] : []),
+                ...(team ? [{ id: "team" as const, label: "Your team" }] : []),
+              ]} />
+          )}
+
+          {view === "grid" && grid && (
+            <StartupGrid rounds={grid} openPlayer={openPlayer}
+              teamName={(rid) => (rid == null ? "?" : myRosterIds.has(rid) ? "You" : users[String(rosters.find((r) => r.roster_id === rid)?.owner_id ?? "")] || `Team ${rid}`)} />
+          )}
+          {view === "team" && team && <YourTeam lineup={team.lineup} rookiePicks={team.rookiePicks} openPlayer={openPlayer} />}
+
+          {view === "board" && <DataTable
             id="startup-board"
             label="Startup board"
             columns={columns}
@@ -396,14 +624,14 @@ export default function StartupBoardTab({ leagues, nflState, openPlayer, onSwitc
               <>
                 {anyTaken && (
                   <Segmented label="Show" value={show} onChange={(v) => setShowPick(v)}
-                    options={[{ id: "left", label: `Left (${board.rows.length - board.taken})` }, { id: "all", label: "Everyone" }]} />
+                    options={[{ id: "left", label: `Left (${leftCount})` }, { id: "all", label: "Everyone" }]} />
                 )}
                 <Segmented label="Position" value={posShown} onChange={setPos}
                   options={([...(["ALL", "QB", "RB", "WR", "TE"] as const), ...(pool.kind === "kickers" ? (["PICK"] as const) : [])]).map((p) => ({ id: p, label: p === "ALL" ? "All" : p === "PICK" ? "Picks" : p }))} />
                 <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search players" aria-label="Search players" className={SEARCH_CLASS} />
               </>
             )}
-          />
+          />}
 
           <details className="text-[12px] text-ink-3">
             <summary className="cursor-pointer text-[13px] text-ink-2">What this board is built on</summary>
@@ -422,6 +650,16 @@ export default function StartupBoardTab({ leagues, nflState, openPlayer, onSwitc
                   {pool.counts.picks} rookie picks ({read.teams || teams} teams × {read.rookieRounds} rounds), each at your Pick Values for {season} at its exact place, not averaged
                   with FantasyCalc&apos;s price. {read.kickers.length > 0 ? `${Math.min(read.kickers.length, pool.counts.picks)} are gone. ` : ""}
                   {pool.counts.heldOut > 0 ? `${pool.counts.heldOut} of the class's prospects Sleeper already lists are left out: the kickers stand for them.` : ""}
+                </li>
+              ) : null}
+              {kickers ? (
+                <li>
+                  Where rooms take each kicker (the ADP column of a pick, ~):{" "}
+                  {history.status === "ready" && history.startups.length > 0
+                    ? `the middle of your ${history.startups.length} past kicker startups, kicker N matched to the same share of a round in each.`
+                    : history.status === "loading" ? "reading your past startups…"
+                      : history.status === "failed" ? "your past startups couldn't be read; it is tried again the next time the page loads."
+                        : "no past kicker startup of yours was found."}
                 </li>
               ) : (
                 <li>

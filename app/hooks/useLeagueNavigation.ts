@@ -74,6 +74,14 @@ export function useLeagueNavigation({
     onOpenLiveDraft(leagueId);
     setMainTab("DRAFT");
   }, [onOpenLiveDraft, setMainTab]);
+  // A startup's line (startup draft plan S6): its league's Startup Board, which follows the selected league.
+  const onOpenStartupBoard = useCallback((leagueId: string) => {
+    const league = leaguesRef.current.find((l) => l.league_id === leagueId);
+    if (!league) return;
+    loadRoster(league);
+    setDraftHubSection("STARTUP");
+    setMainTab("DRAFT");
+  }, [leaguesRef, loadRoster, setDraftHubSection, setMainTab]);
   const onOpenDraftTrades = useCallback((leagueId: string) => {
     const league = leaguesRef.current.find((l) => l.league_id === leagueId);
     if (!league) return;
@@ -130,7 +138,7 @@ export function useLeagueNavigation({
 
   return {
     onNavigateToAttempts, onNavigateToLeague, onSwitchLeague,
-    onOpenLiveDraft, onOpenDraftBoard, onOpenDraftTrades, onOpenAllDrafts,
+    onOpenLiveDraft, onOpenDraftBoard, onOpenStartupBoard, onOpenDraftTrades, onOpenAllDrafts,
     openManagement, onSeeTodoMoves, leagueStepper, backToTodo,
   };
 }

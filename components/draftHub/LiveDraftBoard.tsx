@@ -18,6 +18,7 @@ import type {
 } from "../../lib/types";
 import { posColor, normalizeRookieName } from "./shared";
 import { isDraftedRookie } from "../../lib/helpers/draftBoard";
+import { isStartupDraft } from "../../lib/helpers/myDrafts";
 import { leaguePlaceTitle, pricedPlaces, rateText, shiftsText, type LeaguePlace } from "../../lib/helpers/leagueBoard";
 import { LINE_POSITIONS, uncountedScoringKeys } from "../../lib/helpers/nflSeasonLines";
 import type { LiveDraftOrderView } from "../../hooks/useLiveDraftLeagueOrder";
@@ -62,6 +63,8 @@ interface LiveDraftBoardProps {
   dormant: boolean;
   /** Open the Draft screen's History tab (the off-season note's button: History is out of the tab row then). */
   onOpenHistory?: () => void;
+  /** Open the Startup Board: the league's only draft is its startup (startup draft plan S6). */
+  onOpenStartupBoard?: () => void;
 }
 
 /** Under the legend: what the predictions read, or why they’re the market’s order alone. */
@@ -164,6 +167,7 @@ export default function LiveDraftBoard({
   refreshDraftBoard, loadingDraftRefresh,
   dormant,
   onOpenHistory,
+  onOpenStartupBoard,
 }: LiveDraftBoardProps) {
   const confirm = useConfirm();
   // The top bar's refresh (site revamp R2); none in season, when the board reads nothing.
@@ -302,6 +306,26 @@ export default function LiveDraftBoard({
             className="mt-4 h-[34px] rounded-lg border border-line-strong px-4 text-[13px] font-semibold text-ink hover:bg-raised"
           >
             Open past drafts
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  // The league's draft is its startup (it has no rookie draft yet): this board is a rookie board of six rounds at
+  // most, so the startup is shown on the Startup Board (startup draft plan S6).
+  if (draftSettings && isStartupDraft(draftSettings)) {
+    return (
+      <div role="status" className="mx-auto mt-8 max-w-xl rounded-[14px] border border-line bg-card p-6 text-center">
+        <div className="text-[15px] font-semibold text-ink">{selectedLeague?.name ?? "This league"}&apos;s draft is its startup</div>
+        <p className="mt-2 text-[13px] text-ink-2">
+          {Number(draftSettings.settings?.rounds ?? draftSettings.rounds) || "Its"} rounds, and no rookie draft yet. The Startup Board follows it live: the best
+          available by the blend, the draft grid and your team by lineup slot.
+        </p>
+        {onOpenStartupBoard && (
+          <button type="button" onClick={onOpenStartupBoard}
+            className="mt-4 h-[34px] rounded-lg border border-line-strong px-4 text-[13px] font-semibold text-ink hover:bg-raised">
+            Open the Startup Board
           </button>
         )}
       </div>

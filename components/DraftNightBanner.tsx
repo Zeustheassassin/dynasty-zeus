@@ -8,8 +8,9 @@
 // next to its price, with the draft's board and the Trade Finder one tap
 // away. Reads the app's one watch (lib/DraftNightContext.tsx); nothing in
 // Weeks 1–17, and nothing when the user isn't on the clock anywhere.
-// A startup (startup draft plan S1) shows too, marked "Startup", with
-// Sleeper's draft room in place of the Live Draft Board (a rookie board).
+// A startup (startup draft plan S1) shows too, marked "Startup", with its
+// Startup Board (S6: the live startup board) in place of the Live Draft Board
+// (a rookie board) and Sleeper's draft room beside it.
 // ============================================================
 import { useDraftNightState } from "../lib/DraftNightContext";
 import { shareText } from "../lib/helpers/draftNight/draftNight";
@@ -19,9 +20,11 @@ import { clockText, sleeperDraftUrl } from "../lib/helpers/myDrafts";
 const SHOWN = 3;
 
 export default function DraftNightBanner({
-  onOpenDraft, onOpenTrades, onOpenAllDrafts,
+  onOpenDraft, onOpenStartup, onOpenTrades, onOpenAllDrafts,
 }: {
   onOpenDraft: (leagueId: string) => void;
+  /** A startup's line: its league's Startup Board. */
+  onOpenStartup?: (leagueId: string) => void;
   onOpenTrades: (leagueId: string) => void;
   onOpenAllDrafts: () => void;
 }) {
@@ -59,6 +62,14 @@ export default function DraftNightBanner({
                   )}
                 </div>
                 <div className="flex shrink-0 gap-1.5">
+                  {row.kind === "startup" && onOpenStartup && (
+                    <button
+                      onClick={() => onOpenStartup(row.leagueId)}
+                      className="rounded-full border border-emerald-700 px-2 py-0.5 text-[12px] font-semibold text-emerald-200 transition hover:border-emerald-400 hover:text-white"
+                    >
+                      Startup Board
+                    </button>
+                  )}
                   {row.kind === "startup" ? (
                     <a
                       href={sleeperDraftUrl(row.draftId)}
