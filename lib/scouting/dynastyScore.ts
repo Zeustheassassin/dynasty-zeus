@@ -62,7 +62,9 @@ export function careerWindowAdjustment(pos: CompositePos, rookieAge: number): nu
 //
 // Frame (RB and WR): pounds per inch of height against the position's typical
 // value (the charted pool's median on 2026-10-01): ±SIZE_PER_SD per pool SD,
-// capped at ±SIZE_CAP. A back with more weight on the frame takes a bigger
+// capped at −SIZE_CAP below and SIZE_BONUS_CAP above (RB +0.15, WR +0.05; the
+// user's call, 2026-12-11: a +0.28 size lift on a 0.66 Dynasty Score drowned
+// the skill read, while a lean frame keeps its full dock). A back with more weight on the frame takes a bigger
 // workload and lasts longer. The same 200 lb is sturdy on a 5'9" back and
 // fragile on a 6'5" one, and a 6'3" 170 receiver breaks before a 5'10" 170.
 // Pounds per inch sits between plain weight, which ignores frame, and BMI. BMI
@@ -87,6 +89,8 @@ export const FRAME_NORMS: Partial<Record<CompositePos, FrameNorm>> = {
 };
 export const SIZE_PER_SD = 0.1;
 export const SIZE_CAP = 0.3;
+/** The most the frame piece can add, by position (before the Size slider). */
+export const SIZE_BONUS_CAP: Partial<Record<CompositePos, number>> = { RB: 0.15, WR: 0.05 };
 export const WR_LIGHT_WEIGHT = 175;
 export const WR_LIGHT_PENALTY = -0.2;
 
@@ -100,7 +104,7 @@ export function sizeFlags(pos: CompositePos, heightIn: number | null, weightLb: 
   const norm = FRAME_NORMS[pos];
   if (norm) {
     const lbPerIn = weightLb / (heightIn ?? norm.heightIn);
-    const value = Math.max(-SIZE_CAP, Math.min(SIZE_CAP, ((lbPerIn - norm.lbPerIn) / norm.sd) * SIZE_PER_SD));
+    const value = Math.max(-SIZE_CAP, Math.min(SIZE_BONUS_CAP[pos] ?? SIZE_CAP, ((lbPerIn - norm.lbPerIn) / norm.sd) * SIZE_PER_SD));
     if (Math.abs(value) >= 0.005) {
       const frame = heightIn != null ? `${feetInches(heightIn)} ${weightLb}` : `${weightLb} lb, height unknown`;
       const vs = `${frame}: ${lbPerIn.toFixed(2)} lb per inch vs a typical ${pos}'s ${norm.lbPerIn.toFixed(2)}`;

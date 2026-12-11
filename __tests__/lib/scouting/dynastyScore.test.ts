@@ -13,6 +13,7 @@ import {
   plusBeforeLanding,
   weightMax,
   ROUND_MIDDLE_PICK,
+  SIZE_BONUS_CAP,
   SIZE_CAP,
   WR_LIGHT_PENALTY,
   draftCapitalAt,
@@ -77,8 +78,13 @@ describe("sizeFlags", () => {
   });
 
   it("caps the frame piece, and assumes a typical height with none on file", () => {
-    expect(total("RB", 70, 260)).toBe(SIZE_CAP);
+    // The lift is capped lower than the dock: RB +0.15, WR +0.05, both −0.3.
+    expect(total("RB", 70, 260)).toBe(SIZE_BONUS_CAP.RB);
+    expect(SIZE_BONUS_CAP.RB).toBe(0.15);
+    expect(total("WR", 72, 240)).toBe(SIZE_BONUS_CAP.WR);
+    expect(SIZE_BONUS_CAP.WR).toBe(0.05);
     expect(total("RB", 72, 175)).toBe(-SIZE_CAP);
+    expect(total("WR", 78, 176)).toBe(-SIZE_CAP); // 6'6" 176: the dock keeps its full −0.3
     expect(total("RB", null, 211)).toBeCloseTo(total("RB", 71, 211), 12);
     expect(sizeFlags("RB", 71, 211)).toEqual([]); // dead on typical
   });

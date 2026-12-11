@@ -45,7 +45,7 @@ import { SAMPLE_FULL_PLAYS } from "./sampleTiers";
 import {
   COMPETITION_CAP, COMPETITION_FULL_GAP, COMPETITION_PER_PLAYER, CONSENSUS_WINDOW, DRAFT_CAPITAL, FRAME_NORMS, LANDING_FIRST_CLASS,
   LAST_PICK, NOT_ON_CONSENSUS_CAPITAL, PRIME_END_AGE, QB_DRAFT_CAPITAL, QB_FULL_CAPITAL_LAST, QB_SLOT_RATES, RB_DRAFT_CAPITAL,
-  REFERENCE_ROOKIE_AGE, SIZE_CAP, SIZE_PER_SD, WR_LIGHT_PENALTY, WR_LIGHT_WEIGHT, careerWindowAdjustment, draftCapitalForPick,
+  REFERENCE_ROOKIE_AGE, SIZE_BONUS_CAP, SIZE_CAP, SIZE_PER_SD, WR_LIGHT_PENALTY, WR_LIGHT_WEIGHT, careerWindowAdjustment, draftCapitalForPick,
   qbSlotValue, gapWeight, type DynastyWeights,
 } from "./dynastyScore";
 import { PRO_DAY_ADJUST, RB_SPEED_FLOOR } from "./speedFloor";
@@ -421,7 +421,7 @@ function dynastySection(pos: CompositePos, w: DynastyWeights): RuleSection {
   if (frame) {
     rules.push({
       key: "frame", label: "Size: frame", ...slider(w, "size"),
-      size: `±${num(SIZE_PER_SD, 1)} per SD, capped at ±${num(SIZE_CAP, 1)}`,
+      size: `±${num(SIZE_PER_SD, 1)} per SD, capped at ${signedText(SIZE_BONUS_CAP[pos] ?? SIZE_CAP)} / ${signedText(-SIZE_CAP)}`,
       detail: `Pounds per inch of height against a typical ${pos}'s ${num(frame.lbPerIn)} (SD ${num(frame.sd, 3)}): more weight on the frame counts for more. A measured size replaces the listed one.`,
     });
   }
