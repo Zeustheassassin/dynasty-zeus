@@ -1,7 +1,8 @@
 // ============================================================
 // Player comps: which of the user's own charted prospects is used most like
-// this one (player comps C1, 2026-12-11). Pure; client-safe. No screen reads
-// it yet (C2), and it feeds no score.
+// this one (player comps C1, 2026-12-11). Pure; client-safe. The prospect
+// page's "Closest prospects" card reads it (C2, ClosestProspects.tsx); it
+// feeds no score.
 // ============================================================
 // The user, 2026-12-11, after Reception Perception's comp page: "I really only
 // want to do a comp based on my own players i dont want to tie it into RP's i
@@ -608,4 +609,57 @@ export function closestComps(pool: CompPool, id: string, limit = 5): CompMatch[]
     });
   }
   return out.sort((a, b) => b.match - a.match || a.id.localeCompare(b.id)).slice(0, limit);
+}
+
+// ── A prospect's comps on his page (player comps C2) ─────────
+
+/** What the hub already loads that the tallies read: every position's plays and the three WR per-game views. */
+export interface CompSources {
+  rbPlays: readonly RBPlay[];
+  qbPlays: readonly QBPlay[];
+  tePlays: readonly TEPlay[];
+  alignment: readonly ProspectGameAlignmentRow[];
+  /** Null when the view didn't load: a WR is then compared on where he lines up and his targets alone. */
+  routeCells: readonly ProspectGameRouteCellsRow[] | null;
+  routeCounts: readonly ProspectGameRouteCountsRow[];
+}
+
+/** Each charted game's tally at one position. */
+export function compGameTallies(position: CompPosition, src: CompSources): Map<string, CompTally> {
+  switch (position) {
+    case "RB": return rbGameTallies(src.rbPlays);
+    case "QB": return qbGameTallies(src.qbPlays);
+    case "TE": return teGameTallies(src.tePlays);
+    case "WR": return wrGameTallies({ alignment: src.alignment, routeCells: src.routeCells ?? [], routeCounts: src.routeCounts });
+  }
+}
+
+/**
+ * What his page shows, in the order it is checked:
+ * - `pool_small`: under COMP_MIN_POOL prospects at the position have COMP_MIN_GAMES in-app games (TE today).
+ * - `not_fitted`: there are enough, but the fit hasn't been run on them yet (models/playerComps.json says so):
+ *   the even weights it falls back on were never measured, so nothing is shown.
+ * - `needs_games`: he has under COMP_MIN_GAMES in-app games.
+ * - `none`: nobody in the pool shares enough charted plays with him (COMP_MIN_COVERAGE).
+ * - `comps`: the closest, best first.
+ * `games` is always his own in-app games with plays; `pool` the prospects with enough of them.
+ */
+export type ProspectComps =
+  | { kind: "pool_small"; games: number; pool: number }
+  | { kind: "not_fitted"; games: number; pool: number }
+  | { kind: "needs_games"; games: number; pool: number }
+  | { kind: "none"; games: number; pool: number }
+  | { kind: "comps"; games: number; pool: number; comps: CompMatch[] };
+
+export function prospectComps(
+  position: CompPosition, players: readonly CompPlayer[], id: string, model: CompPositionModel = COMP_MODEL[position], limit = 5,
+): ProspectComps {
+  const games = players.find((p) => p.id === id)?.games.length ?? 0;
+  const pool = buildCompPool(position, players, model);
+  const n = pool.profiles.length;
+  if (!pool.ready) return { kind: "pool_small", games, pool: n };
+  if (!model.fitted) return { kind: "not_fitted", games, pool: n };
+  if (games < COMP_MIN_GAMES) return { kind: "needs_games", games, pool: n };
+  const comps = closestComps(pool, id, limit);
+  return comps.length ? { kind: "comps", games, pool: n, comps } : { kind: "none", games, pool: n };
 }

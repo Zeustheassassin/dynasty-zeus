@@ -1262,8 +1262,8 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
   // Dynasty and percentiles match the board's (useProspectScores).
   const overviewData = useMemo<OverviewData>(() => ({
     prospects: prospectsWithStats, games, rbPlays, qbPlays, tePlays,
-    gameRouteCells, gradingData, pffTotals, draftPicks, loadPositionPlays, scoresReady, playsLoaded, playerSharing,
-  }), [prospectsWithStats, games, rbPlays, qbPlays, tePlays, gameRouteCells, gradingData, pffTotals, draftPicks, loadPositionPlays, scoresReady, playsLoaded, playerSharing]);
+    gameRouteCells, gradingData, pffTotals, draftPicks, loadPositionPlays, scoresReady, playsLoaded, playerSharing, gameAlignment,
+  }), [prospectsWithStats, games, rbPlays, qbPlays, tePlays, gameRouteCells, gradingData, pffTotals, draftPicks, loadPositionPlays, scoresReady, playsLoaded, playerSharing, gameAlignment]);
 
   // The position picker, at the start of the Prospects list's toolbar (site revamp R18: it was a tab row of its
   // own). Each position's count is for the class picked.

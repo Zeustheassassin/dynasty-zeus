@@ -133,39 +133,39 @@
     },
     "WR": {
       "fitted": true,
-      "typical": 0.8883,
+      "typical": 0.8849,
       "mixes": {
         "spot": {
-          "weight": 0.4605,
-          "prior": 8.2,
-          "scale": 0.11448
+          "weight": 0.4509,
+          "prior": 8.5,
+          "scale": 0.10949
         },
         "depth": {
-          "weight": 0.1243,
-          "prior": 42.3,
-          "scale": 0.01117
+          "weight": 0.1213,
+          "prior": 42.5,
+          "scale": 0.01105
         },
         "tree": {
-          "weight": 0.1026,
-          "prior": 84.3,
-          "scale": 0.02047
+          "weight": 0.0997,
+          "prior": 86.3,
+          "scale": 0.02005
         },
         "target": {
-          "weight": 0.092,
-          "prior": 111.9,
-          "scale": 0.0016
+          "weight": 0.0927,
+          "prior": 104.7,
+          "scale": 0.00171
         },
         "coverage": {
-          "weight": 0.2206,
-          "prior": 179.1,
-          "scale": 0.00363
+          "weight": 0.2354,
+          "prior": 150.5,
+          "scale": 0.00435
         }
       },
       "fit": {
-        "players": 19,
-        "games": 101,
-        "first": 0.363,
-        "chance": 0.054
+        "players": 20,
+        "games": 105,
+        "first": 0.385,
+        "chance": 0.051
       }
     },
     "TE": {

@@ -9,6 +9,7 @@ import type { DynastyWeights } from "../../../lib/scouting/dynastyScore";
 import { dynastyScores, isCompositePos, scoreViewsFrom, type ProspectScoresInput, type ScoreView } from "../../../lib/scouting/prospectScores";
 import { roleDynastyScores, type RoleDynasty } from "../../../lib/scouting/roleDynasty";
 import { overviewPagesFor, percentileRanks, type OverviewPage } from "../../../lib/scouting/overviewStats";
+import type { ProspectGameAlignmentRow } from "../../../lib/scouting/aggregateMerge";
 import type { PlayerSharing } from "../shared/hooks/usePlayerShares";
 import { useDynastyWeights, useProspectScores, type UseProspectScoresReturn } from "../shared/hooks/useProspectScores";
 import { productionPage } from "./production";
@@ -25,6 +26,9 @@ export interface OverviewData extends ProspectScoresInput {
   playsLoaded?: { RB: boolean; QB: boolean; TE: boolean };
   /** The user's shared player pages (/player/{token}): the Overview's Share player page button. */
   playerSharing?: PlayerSharing;
+  /** Each WR game's alignment over every snap (migration 060): the Closest prospects card's "where he lines up".
+   *  Absent or empty: WRs are compared on their routes, targets and coverage alone. */
+  gameAlignment?: readonly ProspectGameAlignmentRow[];
 }
 
 export interface UseProspectReportReturn {

@@ -2,6 +2,7 @@
 import PlayerShareControl from "../PlayerShareControl";
 import { useProspectReport, type OverviewData, type UseProspectReportReturn } from "./useProspectReport";
 import { OverviewView } from "./ReportViews";
+import ClosestProspects from "./ClosestProspects";
 
 export type { OverviewData } from "./useProspectReport";
 
@@ -22,6 +23,9 @@ export function ReportLoading({ report }: { report: UseProspectReportReturn }) {
  * games, each with where it ranks at his position (ReportViews.tsx). Scores
  * come from the same hook as the Big Board, so the two always agree.
  *
+ * Under it, the Closest prospects card (player comps C2, ClosestProspects.tsx): his own charted prospects at the
+ * position used most like him.
+ *
  * The header's button shares his player page (/player/{token}): a public,
  * read-only page of his charts for friends. It took the place of Print / PDF
  * (the user, 2026-12-07: "this will essentially replace that").
@@ -34,5 +38,10 @@ export default function ProspectOverview({ prospectId, data }: Props) {
   const share = data.playerSharing
     ? <PlayerShareControl prospectId={report.p.id} name={report.p.name} pos={report.pos} sharing={data.playerSharing} />
     : undefined;
-  return <OverviewView report={report} actions={share} />;
+  return (
+    <div className="space-y-5">
+      <OverviewView report={report} actions={share} />
+      <ClosestProspects prospectId={report.p.id} data={data} />
+    </div>
+  );
 }

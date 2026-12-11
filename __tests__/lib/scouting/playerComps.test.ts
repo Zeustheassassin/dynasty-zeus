@@ -3,7 +3,8 @@
 import { describe, it, expect } from "vitest";
 import {
   COMP_GROUPS, COMP_MIN_COVERAGE, COMP_MIN_GAMES, COMP_MIN_POOL, COMP_MODEL, COMP_POSITIONS, buildCompPool, closestComps, compDistance, compMeans,
-  compMixes, compPlayers, compProfile, compTier, emptyTally, matchFromDistance, mixDistance, qbGameTallies, rbGameTallies, sumTallies, teGameTallies,
+  compGameTallies, compMixes, compPlayers, compProfile, compTier, emptyTally, matchFromDistance, mixDistance, prospectComps, qbGameTallies,
+  rbGameTallies, sumTallies, teGameTallies,
   wrGameTallies, type CompPlayer, type CompPositionModel, type CompTally,
 } from "@/lib/scouting/playerComps";
 import type { QBPlay, RBPlay, TEPlay } from "@/lib/types";
@@ -247,6 +248,49 @@ describe("the pool and a prospect's comps", () => {
   it("adds a prospect's games up", () => {
     const t = sumTallies("WR", slotA.games);
     expect(t.spot).toEqual([24, 0, 136, 0]);
+  });
+
+  it("says on his page which state he is in: too few in the pool, not fitted, short of games, comps", () => {
+    const short = receiver("short", 0.8, 0.2, COMP_MIN_GAMES - 1);
+    const small = prospectComps("WR", [...outside.slice(0, COMP_MIN_POOL - 2), slotA, short], "short", model);
+    expect(small).toEqual({ kind: "pool_small", games: COMP_MIN_GAMES - 1, pool: COMP_MIN_POOL - 1 });
+
+    const players = [...outside, slotA, slotB, short];
+    expect(prospectComps("WR", players, "slotA", { ...model, fitted: false })).toEqual({ kind: "not_fitted", games: COMP_MIN_GAMES, pool: 11 });
+    expect(prospectComps("WR", players, "short", model)).toEqual({ kind: "needs_games", games: COMP_MIN_GAMES - 1, pool: 11 });
+    // Not on file at the position at all: no games.
+    expect(prospectComps("WR", players, "nobody", model)).toMatchObject({ kind: "needs_games", games: 0 });
+
+    const got = prospectComps("WR", players, "slotA", model, 2);
+    expect(got.kind).toBe("comps");
+    if (got.kind !== "comps") return;
+    expect(got.comps.map((c) => c.id)[0]).toBe("slotB");
+    expect(got.comps).toHaveLength(2);
+    expect(got.comps.map((c) => c.id)).not.toContain("short");
+  });
+
+  it("says none when nobody shares enough plays with him", () => {
+    // He has his games but no snaps on record (only routes counted): alignment (70% of the weight) can't be compared.
+    const routesOnly = { id: "routesOnly", games: Array.from({ length: COMP_MIN_GAMES }, () => ({ ...emptyTally("WR"), depth: [10, 10, 10] })) };
+    expect(prospectComps("WR", [...outside, slotA, routesOnly], "routesOnly", model)).toEqual({ kind: "none", games: COMP_MIN_GAMES, pool: 11 });
+  });
+});
+
+describe("compGameTallies", () => {
+  it("reads each position from its own source, and a WR with no route cells on his alignment and targets", () => {
+    const src = {
+      rbPlays: [rb({ game_id: "r1" })], qbPlays: [qb({ game_id: "q1" })], tePlays: [te({ game_id: "t1" })],
+      alignment: [{ prospect_id: "a", game_id: "w1", snaps: 10, slot_on: 2, slot_off: 3, left_on: 1, left_off: 1, right_on: 1, right_off: 1, backfield: 1 }],
+      routeCells: null,
+      routeCounts: [{ prospect_id: "a", game_id: "w1", routes: 6, targets: 2, catches: 1, drops: 0 }],
+    };
+    expect([...compGameTallies("RB", src).keys()]).toEqual(["r1"]);
+    expect([...compGameTallies("QB", src).keys()]).toEqual(["q1"]);
+    expect([...compGameTallies("TE", src).keys()]).toEqual(["t1"]);
+    const w = compGameTallies("WR", src).get("w1")!;
+    expect(cat("WR", w, "spot", "slot")).toBe(5);
+    expect(cat("WR", w, "target", "yes")).toBe(2);
+    expect(w.tree.reduce((a, b) => a + b, 0)).toBe(0);
   });
 });
 
