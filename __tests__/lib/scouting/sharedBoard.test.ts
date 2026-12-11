@@ -24,7 +24,7 @@ const sample = (pos: "QB" | "RB" | "WR" | "TE", n: number | null, full: number, 
   ({ key: pos, label: pos, input: "qb", full, n, share: Math.min(1, (n ?? 0) / full), tier }) as SampleSize;
 
 function inputs(extra: Partial<SharedBoardInputs> = {}): SharedBoardInputs {
-  return { samples: new Map(), counts: new Map(), preGrades: new Map(), ages: new Map(), ...extra };
+  return { samples: new Map(), counts: new Map(), preGrades: new Map(), postGrades: new Map(), ages: new Map(), ...extra };
 }
 
 describe("samplePct", () => {

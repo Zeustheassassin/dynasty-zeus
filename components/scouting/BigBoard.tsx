@@ -29,10 +29,11 @@ import { SEASON_DECAY } from "../../lib/scouting/seasonWeight";
 import { POS_COLOR } from "../../lib/uiTheme";
 import { levelRuleText, matchFor, noLevelReached, roleFitTooltip, roleLabel, roleTagRuleText, standAloneRuleText, versatileLeadText, versatileRuleText, type RoleFit } from "../../lib/scouting/roleFit";
 import {
-  parseGrade, formatGrade, gradeColor, gradeDelta, gradeTier, gradeTierRange, dynastyGradeCurveText,
+  parseGrade, formatGrade, gradeColor, gradeDelta, gradeTier, gradeTierRange, dynastyGradeCurveText, dynastyPlusGradeCurveText,
   GRADE_MIN, GRADE_MAX, GRADE_TIERS, type GradeField,
 } from "../../lib/scouting/prospectGrade";
 import { changedPreGrades, mirroredPreGrade } from "../../lib/scouting/preGradeMirror";
+import { changedPostGrades, mirroredPostGrade } from "../../lib/scouting/postGradeMirror";
 import { realignRanks, type RankUpdate } from "../../lib/scouting/realignRanks";
 import { compareKind, compareRank, postDraftRanks, type CompareKind, type PostDraftRank } from "../../lib/scouting/postDraftRanks";
 import { isUnrankInput, unrankUpdates } from "../../lib/scouting/rankReorder";
@@ -181,6 +182,8 @@ interface SortContext {
   counts: Map<string, ChartedCounts>;
   /** Pre grades that mirror the Dynasty Score (preGradeMirror.ts); the stored grade elsewhere. */
   preGrades: Map<string, number>;
+  /** Post grades that mirror Dynasty+ once he's drafted (postGradeMirror.ts); the stored grade elsewhere. */
+  postGrades: Map<string, number>;
   /** Each prospect's place in his class by Dynasty+ (postDraftRanks.ts); none without a Dynasty+ score. */
   postRanks: Map<string, PostDraftRank>;
   /** The board's clock, for whether a class's draft is over (PostRk before it, PreRk after; compareRank). */
@@ -254,6 +257,9 @@ interface Props {
   /** Save the Pre grades that mirror the Dynasty Score (migration 098) in one
    *  call; false if the write failed. */
   onSavePreGrades?: (grades: ReadonlyMap<string, number>) => Promise<boolean>;
+  /** Save the Post grades that mirror Dynasty+ (migration 138) in one call;
+   *  false if the write failed. */
+  onSavePostGrades?: (grades: ReadonlyMap<string, number>) => Promise<boolean>;
   /** Set many prospects' OVR / position ranks in one call (migration 098), for
    *  Realign ranks and its Undo; false if the write failed. Without it the
    *  buttons don't show. */
@@ -313,11 +319,12 @@ function getSortValue(
   const BIG = 99999;
   // Ungraded sorts to the bottom in both directions' natural reading: -BIG keeps
   // it off the top of a descending (best-first) grade sort. Pre reads the
-  // Dynasty mirror where there is one, as the cell shows.
+  // Dynasty mirror where there is one, as the cell shows; Post the Dynasty+ one.
   const pre = ctx.preGrades.get(p.id) ?? p.pre_draft_grade;
   if (key === "pre_draft_grade") return pre ?? -BIG;
-  if (key === "post_draft_grade") return p.post_draft_grade ?? -BIG;
-  if (key === "grade_delta") return gradeDelta(pre, p.post_draft_grade) ?? -BIG;
+  const post = ctx.postGrades.get(p.id) ?? p.post_draft_grade;
+  if (key === "post_draft_grade") return post ?? -BIG;
+  if (key === "grade_delta") return gradeDelta(pre, post) ?? -BIG;
   if (key === "personal_rank") return p.personal_rank ?? BIG;
   if (key === "overall_rank") return p.overall_rank ?? BIG;
   // PostRk before his class's draft is over, PreRk after, and the move; none (or no rank now) sinks both ways.
@@ -420,6 +427,7 @@ export default function BigBoard({
   inputsComplete = true,
   onSaveBoardScores,
   onSavePreGrades,
+  onSavePostGrades,
   onSetRanks,
   pffTotals,
   gradingData = EMPTY_GRADING_DATA,
@@ -669,6 +677,33 @@ export default function BigBoard({
     return () => clearTimeout(timer);
   }, [canSavePre, prospects, mirroredPre, onSavePreGrades]);
 
+  // The Post grade mirrors the live Dynasty+ once he's drafted, on its curve
+  // (postGradeMirror.ts, prospectGrade.ts gradeFromDynastyPlus): a projected
+  // Dynasty+ gives none. Saved like the Pre grade, to post_draft_grade
+  // (migration 138).
+  const mirroredPost = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const p of prospects) {
+      const d = savedDynasty.get(p.id);
+      const g = mirroredPostGrade(d?.plus, d?.projected != null || d?.projectedUndrafted === true);
+      if (g != null) m.set(p.id, g);
+    }
+    return m;
+  }, [prospects, savedDynasty]);
+  const postGradeOf = (p: ProspectWithStats) => mirroredPost.get(p.id) ?? p.post_draft_grade;
+  const canSavePost = scoresReady && inputsComplete && recruitsReady && onSavePostGrades != null;
+  const triedPostRef = useRef(new Map<string, number>());
+  useEffect(() => {
+    if (!canSavePost || !onSavePostGrades) return;
+    const changed = changedPostGrades(prospects, mirroredPost, triedPostRef.current);
+    if (!changed.size) return;
+    const timer = setTimeout(() => {
+      for (const [id, g] of changed) triedPostRef.current.set(id, g);
+      void onSavePostGrades(changed);
+    }, BOARD_SCORES_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [canSavePost, prospects, mirroredPost, onSavePostGrades]);
+
   // ── Shared boards (sharedBoard.ts, migration 105) ─────────────
   // A shared link shows one class's All board as this screen has it. Each
   // shared class's rows are rebuilt from the same values the cells read and
@@ -677,8 +712,8 @@ export default function BigBoard({
   // another. Leaving the board saves anything still pending.
   const canSaveShares = scoresReady && inputsComplete && recruitsReady;
   const shareInputs = useMemo<SharedBoardInputs>(
-    () => ({ samples, samplePlays, counts, preGrades: mirroredPre, ages }),
-    [samples, samplePlays, counts, mirroredPre, ages],
+    () => ({ samples, samplePlays, counts, preGrades: mirroredPre, postGrades: mirroredPost, ages }),
+    [samples, samplePlays, counts, mirroredPre, mirroredPost, ages],
   );
   const sharedRows = useMemo(() => {
     const m = new Map<number, SharedBoardRow[]>();
@@ -729,8 +764,8 @@ export default function BigBoard({
   const [boardNow] = useState(() => new Date());
 
   const sortCtx = useMemo<SortContext>(
-    () => ({ aeScores: scoreViews, dynasty, ages, roles: roleFits, pff: pffVals, samples, counts, preGrades: mirroredPre, postRanks, now: boardNow }),
-    [scoreViews, dynasty, ages, roleFits, pffVals, samples, counts, mirroredPre, postRanks, boardNow],
+    () => ({ aeScores: scoreViews, dynasty, ages, roles: roleFits, pff: pffVals, samples, counts, preGrades: mirroredPre, postGrades: mirroredPost, postRanks, now: boardNow }),
+    [scoreViews, dynasty, ages, roleFits, pffVals, samples, counts, mirroredPre, mirroredPost, postRanks, boardNow],
   );
 
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -1183,6 +1218,11 @@ export default function BigBoard({
     `Pre-draft grade: mirrors the Dynasty Score on a curve (${dynastyGradeCurveText()}, straight lines between) ` +
     "in every class, drafted ones too. Read only while it mirrors. " +
     "A prospect without a Dynasty Score keeps the grade you type.";
+  const postGradeTooltip =
+    `Post-draft grade: mirrors Dynasty+ once he's drafted (${dynastyPlusGradeCurveText()}). ` +
+    "Dynasty+ is first set on the Dynasty Score's scale, so Post less Pre is how far the draft and landing spot moved him. " +
+    "None while his Dynasty+ is projected from the consensus board. Read only while it mirrors; without a Dynasty+ it keeps the grade you type. " +
+    "A first fit on the 2026 class, to re-check after the 2027 draft.";
   const dynastyPlusTooltip =
     "Dynasty Score Plus: the Dynasty Score plus draft capital (initial opportunity), from 1st round +2.0 " +
     "to Undrafted −2.0 at the default 2× weight. Shows once the NFL draft round is set. " +
@@ -1306,16 +1346,20 @@ export default function BigBoard({
   }
 
   function gradeCell(p: ProspectWithStats, field: GradeField) {
-    // Pre mirrors the Dynasty Score: read only.
-    const mirrored = field === "pre_draft_grade" ? mirroredPre.get(p.id) : undefined;
+    // Pre mirrors the Dynasty Score, Post mirrors Dynasty+ once he's drafted: read only.
+    const isPre = field === "pre_draft_grade";
+    const mirrored = (isPre ? mirroredPre : mirroredPost).get(p.id);
     if (mirrored != null) {
-      const d = savedDynasty.get(p.id)!.dynasty;
+      const saved = savedDynasty.get(p.id)!;
       const t = gradeTier(mirrored)!;
+      const source = isPre
+        ? `Mirrors Dynasty ${signed(saved.dynasty, 2)} on the curve (${dynastyGradeCurveText()})`
+        : `Mirrors Dynasty+ ${signed(saved.plus!, 2)} on the curve (${dynastyPlusGradeCurveText()})`;
       return (
         <td
           className={`${tdBase} border-r border-slate-800`}
           onClick={(e) => e.stopPropagation()}
-          title={`Mirrors Dynasty ${signed(d, 2)} on the curve (${dynastyGradeCurveText()})\n${t.label} (${gradeTierRange(t)})`}
+          title={`${source}\n${t.label} (${gradeTierRange(t)})`}
         >
           <span className={`px-1 font-semibold ${gradeColor(mirrored)}`}>{formatGrade(mirrored)}</span>
         </td>
@@ -1389,7 +1433,7 @@ export default function BigBoard({
 
   // How far the landing spot moved him: post - pre, blank until both exist.
   function gradeDeltaCell(p: ProspectWithStats) {
-    const d = gradeDelta(preGradeOf(p), p.post_draft_grade);
+    const d = gradeDelta(preGradeOf(p), postGradeOf(p));
     if (d == null) return <td className={`${tdBase} text-slate-600 border-r border-slate-800`}>—</td>;
     const color = d > 0 ? "text-emerald-400" : d < 0 ? "text-red-400" : "text-slate-400";
     return (
@@ -1626,7 +1670,7 @@ export default function BigBoard({
       ] },
       { id: "grade", band: "Grade", cols: [
         { core: true, head: th("Pre", "pre_draft_grade", preGradeTooltip), cell: (p) => gradeCell(p, "pre_draft_grade") },
-        { core: true, head: th("Post", "post_draft_grade"), cell: (p) => gradeCell(p, "post_draft_grade") },
+        { core: true, head: th("Post", "post_draft_grade", postGradeTooltip), cell: (p) => gradeCell(p, "post_draft_grade") },
         { head: th("Δ", "grade_delta"), cell: gradeDeltaCell },
       ] },
       { id: "draft", band: "NFL Draft", cols: [{
@@ -1970,7 +2014,7 @@ export default function BigBoard({
                 </div>
                 <div>
                   <h3 className={panelHead}>Working the board</h3>
-                  <p className={panelText}>Click a name to open his page · Drag rows to reorder · Click rank or a grade to edit (1.0–100.0; Pre mirrors Dynasty) · Click any column header to sort{onSetShareRedacted ? " · The eye beside a name redacts him on shared links" : ""}{consensusAt.size > 0 ? " · Dynasty+ P = projected from the consensus board · NC = not on it, projected undrafted" : ""}</p>
+                  <p className={panelText}>Click a name to open his page · Drag rows to reorder · Click rank or a grade to edit (1.0–100.0; Pre mirrors Dynasty, Post mirrors Dynasty+ once drafted) · Click any column header to sort{onSetShareRedacted ? " · The eye beside a name redacts him on shared links" : ""}{consensusAt.size > 0 ? " · Dynasty+ P = projected from the consensus board · NC = not on it, projected undrafted" : ""}</p>
                   <p className={panelText}>Scores: Live sharpens as you chart more. As of draft shows a drafted class&apos;s scores as they stood at its draft (🔒).</p>
                 </div>
                 <div className="[grid-column:1/-1]">

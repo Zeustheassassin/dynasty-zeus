@@ -90,6 +90,41 @@ export function dynastyGradeCurveText(): string {
   return DYNASTY_GRADE_CURVE.map(([d, g]) => `${num(d)} → ${g}`).join(" · ");
 }
 
+/**
+ * The post-draft grade mirrors Dynasty+ (the user, 2026-12-11: "we can build it
+ * now roughly and recheck it after the process"). Dynasty+ runs lower and wider
+ * than the Dynasty Score: on the drafted 2026 class (62 players, real picks, the
+ * default sliders with the Gap dock at 0.5) it averages −1.07 with a spread
+ * (SD) of 1.50, against Dynasty's −0.43 and 1.02. So Dynasty+ is first set on
+ * Dynasty's scale (the same mean and spread) and then read on the Pre curve
+ * above: Post less Pre is how far the draft moved him.
+ *
+ * Fitted 2026-12-11. The 2027 class on projected picks gives nearly the same
+ * scale (0.670, +0.444), so the shape holds without real picks. On 2026: round
+ * 1 averages +4.7 on his Pre grade, round 3 +2.9, round 5 +0.8, undrafted
+ * −5.6. The top is held in: Jeremiah Smith (Pre 96.9) reads 95.7 on a
+ * projected 1.01, since a pick can't confirm more than his tape already says
+ * (the user: "I don't want it pushing him far too high"). To re-check after the
+ * 2027 draft, with that class's landing pieces in (dueNow.ts post_curve).
+ */
+export const DYNASTY_PLUS_ON_DYNASTY_SCALE = { scale: 0.676, shift: 0.292 } as const;
+
+/** Dynasty+ set on the Dynasty Score's scale (DYNASTY_PLUS_ON_DYNASTY_SCALE). */
+export function dynastyPlusOnDynastyScale(plus: number): number {
+  return DYNASTY_PLUS_ON_DYNASTY_SCALE.scale * plus + DYNASTY_PLUS_ON_DYNASTY_SCALE.shift;
+}
+
+/** The grade a Dynasty+ maps to: on Dynasty's scale, then the Pre curve. One decimal, 1.0–100.0. */
+export function gradeFromDynastyPlus(plus: number): number {
+  return gradeFromDynasty(dynastyPlusOnDynastyScale(plus));
+}
+
+/** The Post curve for tooltips: "Dynasty+ × 0.676 + 0.292, then the Pre curve (…)". */
+export function dynastyPlusGradeCurveText(): string {
+  const { scale, shift } = DYNASTY_PLUS_ON_DYNASTY_SCALE;
+  return `Dynasty+ × ${scale} + ${shift}, then the Pre curve (${dynastyGradeCurveText()})`;
+}
+
 /** Display form: always one decimal, em dash when ungraded. */
 export function formatGrade(g: number | null | undefined): string {
   return g == null ? "—" : g.toFixed(1);

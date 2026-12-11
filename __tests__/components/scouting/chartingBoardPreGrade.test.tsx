@@ -59,3 +59,25 @@ describe("Bio panel Pre-Draft Grade", () => {
     expect(screen.getByText("· mirrors Dynasty")).toBeTruthy();
   });
 });
+
+// Dec 11 2026: the Post grade mirrors Dynasty+ once he's drafted (a real pick,
+// not one projected from the consensus board).
+describe("Bio panel Post-Draft Grade", () => {
+  const plus = (value: number | null, projected?: boolean) =>
+    ({ dynasty: 1, plus: value, plus_projected: projected }) as BoardScores;
+
+  it("shows the mirrored grade, not an input, once Dynasty+ is on a real pick", () => {
+    render(<ChartingBoard {...props({ draft_class_year: 2026, post_draft_grade: 89.9, board_scores: plus(2.51) })} />);
+    expect(screen.queryByRole("textbox", { name: /^Post-Draft Grade/ })).toBeNull();
+    expect(screen.getByText("· mirrors Dynasty+")).toBeTruthy();
+    expect(screen.getAllByText("89.9").length).toBeGreaterThan(0);
+  });
+
+  it("keeps the input while Dynasty+ is projected, or without one", () => {
+    render(<ChartingBoard {...props({ board_scores: plus(2.51, true) })} />);
+    expect(screen.getByRole("textbox", { name: /^Post-Draft Grade/ })).toBeTruthy();
+    cleanup();
+    render(<ChartingBoard {...props({ board_scores: plus(null) })} />);
+    expect(screen.getByRole("textbox", { name: /^Post-Draft Grade/ })).toBeTruthy();
+  });
+});

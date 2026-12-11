@@ -11,7 +11,7 @@
 // Score yet) keeps the grade typed by hand.
 
 import type { Prospect } from "../types";
-import { gradeFromDynasty } from "./prospectGrade";
+import { gradeFromDynasty, type GradeField } from "./prospectGrade";
 
 /** The grade his Dynasty Score maps to, or null without one (his typed grade stands). */
 export function mirroredPreGrade(dynasty: number | null | undefined): number | null {
@@ -38,11 +38,22 @@ export function changedPreGrades(
   mirrored: ReadonlyMap<string, number>,
   tried: ReadonlyMap<string, number>,
 ): Map<string, number> {
+  return changedMirroredGrades(prospects, "pre_draft_grade", mirrored, tried);
+}
+
+/** changedPreGrades for either grade column (the Post grade mirrors Dynasty+, postGradeMirror.ts). */
+export function changedMirroredGrades<F extends GradeField>(
+  prospects: readonly (Pick<Prospect, "id"> & Record<F, number | null>)[],
+  field: F,
+  mirrored: ReadonlyMap<string, number>,
+  tried: ReadonlyMap<string, number>,
+): Map<string, number> {
   const out = new Map<string, number>();
   for (const p of prospects) {
     const g = mirrored.get(p.id);
     if (g == null || g === tried.get(p.id)) continue;
-    const stored = p.pre_draft_grade == null ? null : Number(p.pre_draft_grade);
+    const raw = p[field];
+    const stored = raw == null ? null : Number(raw);
     if (stored !== g) out.set(p.id, g);
   }
   return out;

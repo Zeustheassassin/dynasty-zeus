@@ -83,6 +83,8 @@ export interface SharedBoardInputs {
   counts: ReadonlyMap<string, ChartedCounts>;
   /** Pre grades that mirror the Dynasty Score (preGradeMirror.ts). */
   preGrades: ReadonlyMap<string, number>;
+  /** Post grades that mirror Dynasty+ once he's drafted (postGradeMirror.ts). */
+  postGrades: ReadonlyMap<string, number>;
   /** Age today (useProspectScores). */
   ages: ReadonlyMap<string, ProspectAge>;
 }
@@ -135,7 +137,7 @@ export function buildSharedBoardRows(
       ht: p.height || null,
       wt: p.weight ?? null,
       pre: inputs.preGrades.get(p.id) ?? p.pre_draft_grade ?? null,
-      post: p.post_draft_grade ?? null,
+      post: inputs.postGrades.get(p.id) ?? p.post_draft_grade ?? null,
       games: c?.games ?? null,
       snaps: c?.snaps ?? null,
       plays: c?.plays ?? null,

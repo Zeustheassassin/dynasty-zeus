@@ -259,8 +259,8 @@ function datedSpecs(year: number): DatedSpec[] {
       },
       {
         key: "post_curve", cycle: "2027",
-        title: "After the draft: Dynasty+ → Post curve",
-        detail: "May–Aug: build the Dynasty+ → Post curve and refill the 2026 class's Post grades from it; chart the 2025 validation set (the first ~10 WRs + 10 RBs drafted and ~6 TEs, 2–3 games each).",
+        title: "After the draft: re-check the Dynasty+ → Post curve",
+        detail: "May–Aug: the Post curve (prospectGrade.ts DYNASTY_PLUS_ON_DYNASTY_SCALE, 0.676 / +0.292) was a first fit on the 2026 class, before landing pieces; ask Claude to refit it with the 2027 class's real picks and landing spots in, and to look at Jeremiah Smith's Post against his Pre. Chart the 2025 validation set (the first ~10 WRs + 10 RBs drafted and ~6 TEs, 2–3 games each).",
         start: new Date(2027, 4, 4),
       },
     );

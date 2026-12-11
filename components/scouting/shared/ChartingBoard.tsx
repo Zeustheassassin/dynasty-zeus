@@ -6,8 +6,9 @@ import type { Prospect, ScoutingGame, ChartingDecision, FortySource } from "../.
 import { FORTY_MAX, FORTY_MIN, FORTY_SOURCE_LABEL, FORTY_WEIGHT_MAX, FORTY_WEIGHT_MIN, PRO_DAY_ADJUST, parseFortyTime } from "../../../lib/scouting/speedFloor";
 import { GAME_TYPES, CHARTING_DECISIONS, FULLY_CHARTED_HINT } from "./chartingConstants";
 import { BASE_YEAR, FILM_YEARS, classYearOptionsWith } from "../../../lib/helpers/season";
-import { parseGrade, formatGrade, gradeColor, gradeTier, dynastyGradeCurveText, GRADE_MIN, GRADE_MAX } from "../../../lib/scouting/prospectGrade";
+import { parseGrade, formatGrade, gradeColor, gradeTier, dynastyGradeCurveText, dynastyPlusGradeCurveText, GRADE_MIN, GRADE_MAX } from "../../../lib/scouting/prospectGrade";
 import { preGradeIsMirrored } from "../../../lib/scouting/preGradeMirror";
+import { postGradeIsMirrored } from "../../../lib/scouting/postGradeMirror";
 import { DRAFT_ROUND_CHOICES, UNDRAFTED_ROUND, draftRoundLabel } from "../../../lib/draftRound";
 import ProspectOverview, { type OverviewData } from "../overview/ProspectOverview";
 import ProspectScorePieces from "../overview/ProspectScorePieces";
@@ -451,8 +452,20 @@ export default function ChartingBoard({
               <GradeInput label="Pre-Draft Grade" value={bio.pre_draft_grade ?? null}
                 onChange={(g) => onBioChange({ pre_draft_grade: g })} />
             )}
-            <GradeInput label="Post-Draft Grade" value={bio.post_draft_grade ?? null}
-              onChange={(g) => onBioChange({ post_draft_grade: g })} />
+            {postGradeIsMirrored(prospect) ? (
+              // Mirrors Dynasty+ once he's drafted (the Big Board writes it).
+              <div>
+                <span className={BIO_LABEL}>Post-Draft Grade</span>
+                <div className={BIO_READ}
+                  title={`Mirrors Dynasty+ on a curve (${dynastyPlusGradeCurveText()}); the Big Board keeps it up to date`}>
+                  <span className={`font-semibold ${gradeColor(prospect.post_draft_grade)}`}>{formatGrade(prospect.post_draft_grade)}</span>
+                  <span className="ml-1 text-[12px] text-ink-3"> · mirrors Dynasty+</span>
+                </div>
+              </div>
+            ) : (
+              <GradeInput label="Post-Draft Grade" value={bio.post_draft_grade ?? null}
+                onChange={(g) => onBioChange({ post_draft_grade: g })} />
+            )}
             <div>
               <label htmlFor="bio-draft-round" className={BIO_LABEL}>Draft Round</label>
               <select id="bio-draft-round" className={BIO_FIELD}

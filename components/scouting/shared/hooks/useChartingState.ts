@@ -5,6 +5,7 @@ import { logger } from "../../../../lib/logger";
 import { BASE_YEAR } from "../../../../lib/helpers/season";
 import type { Prospect, ScoutingGame } from "../../../../lib/types";
 import { preGradeIsMirrored } from "../../../../lib/scouting/preGradeMirror";
+import { postGradeIsMirrored } from "../../../../lib/scouting/postGradeMirror";
 import { unrankUpdates } from "../../../../lib/scouting/rankReorder";
 import { FORTY_WEIGHT_MAX, FORTY_WEIGHT_MIN } from "../../../../lib/scouting/speedFloor";
 import { useDeferredDataChanged } from "./useDeferredDataChanged";
@@ -222,6 +223,7 @@ export function useChartingState(prospect: Prospect, options: Options) {
       return;
     }
     if (preGradeIsMirrored(prospect)) delete fields.pre_draft_grade;
+    if (postGradeIsMirrored(prospect)) delete fields.post_draft_grade;
     // The jersey (migration 104) goes only when it changed, so a database
     // without 104 can't fail an unrelated bio save.
     if ((fields.jersey_number ?? null) === (prospect.jersey_number ?? null)) delete fields.jersey_number;

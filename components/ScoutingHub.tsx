@@ -913,6 +913,19 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     return true;
   }, []);
 
+  // Post-draft grades that mirror Dynasty+ once he's drafted
+  // (lib/scouting/postGradeMirror.ts), the same way: migration 138's
+  // save_prospect_post_grades.
+  const handleSavePostGrades = useCallback(async (grades: ReadonlyMap<string, number>): Promise<boolean> => {
+    const { error } = await supabase.rpc("save_prospect_post_grades", { p_grades: Object.fromEntries(grades) });
+    if (error) {
+      log.error("save mirrored post-draft grades (needs migration 138)", { msg: error.message, code: error.code });
+      return false;
+    }
+    setProspects((prev) => prev.map((p) => (grades.has(p.id) ? { ...p, post_draft_grade: grades.get(p.id)! } : p)));
+    return true;
+  }, []);
+
   // The user's shared Big Board links (migration 105), once per visit. Owner-only
   // RLS: only their own rows come back.
   useEffect(() => {
@@ -1383,6 +1396,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
             inputsComplete={inputsComplete}
             onSaveBoardScores={handleSaveBoardScores}
             onSavePreGrades={handleSavePreGrades}
+            onSavePostGrades={handleSavePostGrades}
             onSetRanks={handleSetRanks}
             pffTotals={pffTotals}
             gradingData={gradingData}
