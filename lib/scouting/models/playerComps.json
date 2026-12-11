@@ -1,0 +1,222 @@
+{
+  "fittedAt": "2026-12-11",
+  "charting": "2026-12-11",
+  "positions": {
+    "QB": {
+      "fitted": true,
+      "typical": 0.9818,
+      "mixes": {
+        "play": {
+          "weight": 0.1219,
+          "prior": 29,
+          "scale": 0.01762
+        },
+        "snap": {
+          "weight": 0.1189,
+          "prior": 35,
+          "scale": 0.018
+        },
+        "action": {
+          "weight": 0.0989,
+          "prior": 60.7,
+          "scale": 0.00483
+        },
+        "timing": {
+          "weight": 0.2097,
+          "prior": 200.8,
+          "scale": 0.00467
+        },
+        "depth": {
+          "weight": 0,
+          "prior": 5000,
+          "scale": 0.00001
+        },
+        "side": {
+          "weight": 0.0846,
+          "prior": 259,
+          "scale": 0.00113
+        },
+        "target": {
+          "weight": 0.1231,
+          "prior": 121.4,
+          "scale": 0.00226
+        },
+        "tree": {
+          "weight": 0,
+          "prior": 456.6,
+          "scale": 0.00183
+        },
+        "window": {
+          "weight": 0,
+          "prior": 5000,
+          "scale": 0
+        },
+        "pressure": {
+          "weight": 0.0815,
+          "prior": 142.9,
+          "scale": 0.00192
+        },
+        "handling": {
+          "weight": 0.0695,
+          "prior": 55.6,
+          "scale": 0.00751
+        },
+        "platform": {
+          "weight": 0.0918,
+          "prior": 90.2,
+          "scale": 0.00324
+        }
+      },
+      "fit": {
+        "players": 11,
+        "games": 58,
+        "first": 0.509,
+        "chance": 0.091
+      }
+    },
+    "RB": {
+      "fitted": true,
+      "typical": 0.9597,
+      "mixes": {
+        "role": {
+          "weight": 0.2991,
+          "prior": 49.1,
+          "scale": 0.01588
+        },
+        "concept": {
+          "weight": 0.0875,
+          "prior": 39.2,
+          "scale": 0.01557
+        },
+        "formation": {
+          "weight": 0.1161,
+          "prior": 14.1,
+          "scale": 0.05361
+        },
+        "box": {
+          "weight": 0.0863,
+          "prior": 40.9,
+          "scale": 0.00705
+        },
+        "explosive": {
+          "weight": 0.1342,
+          "prior": 36.2,
+          "scale": 0.0076
+        },
+        "broken": {
+          "weight": 0.1265,
+          "prior": 44.1,
+          "scale": 0.01158
+        },
+        "route": {
+          "weight": 0.1503,
+          "prior": 82.9,
+          "scale": 0.00333
+        },
+        "wide": {
+          "weight": 0,
+          "prior": 140.9,
+          "scale": 0.00077
+        },
+        "target": {
+          "weight": 0,
+          "prior": 182.9,
+          "scale": 0.00035
+        }
+      },
+      "fit": {
+        "players": 30,
+        "games": 175,
+        "first": 0.358,
+        "chance": 0.043
+      }
+    },
+    "WR": {
+      "fitted": true,
+      "typical": 0.8883,
+      "mixes": {
+        "spot": {
+          "weight": 0.4605,
+          "prior": 8.2,
+          "scale": 0.11448
+        },
+        "depth": {
+          "weight": 0.1243,
+          "prior": 42.3,
+          "scale": 0.01117
+        },
+        "tree": {
+          "weight": 0.1026,
+          "prior": 84.3,
+          "scale": 0.02047
+        },
+        "target": {
+          "weight": 0.092,
+          "prior": 111.9,
+          "scale": 0.0016
+        },
+        "coverage": {
+          "weight": 0.2206,
+          "prior": 179.1,
+          "scale": 0.00363
+        }
+      },
+      "fit": {
+        "players": 19,
+        "games": 101,
+        "first": 0.363,
+        "chance": 0.054
+      }
+    },
+    "TE": {
+      "fitted": false,
+      "typical": 1.0136,
+      "mixes": {
+        "role": {
+          "weight": 0.2,
+          "prior": 40,
+          "scale": 0.00687
+        },
+        "spot": {
+          "weight": 0.2,
+          "prior": 40,
+          "scale": 0.01641
+        },
+        "depth": {
+          "weight": 0.0667,
+          "prior": 40,
+          "scale": 0.00963
+        },
+        "tree": {
+          "weight": 0.0667,
+          "prior": 40,
+          "scale": 0.02319
+        },
+        "target": {
+          "weight": 0.0667,
+          "prior": 40,
+          "scale": 0.00048
+        },
+        "coverage": {
+          "weight": 0.2,
+          "prior": 40,
+          "scale": 0.0053
+        },
+        "block": {
+          "weight": 0.1,
+          "prior": 40,
+          "scale": 0.00311
+        },
+        "blocked": {
+          "weight": 0.1,
+          "prior": 40,
+          "scale": 0.00317
+        }
+      },
+      "fit": {
+        "players": 4,
+        "games": 18
+      }
+    }
+  }
+}

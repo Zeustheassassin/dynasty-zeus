@@ -1,0 +1,277 @@
+// Tests for the player comps fingerprint (player comps C1).
+
+import { describe, it, expect } from "vitest";
+import {
+  COMP_GROUPS, COMP_MIN_COVERAGE, COMP_MIN_GAMES, COMP_MIN_POOL, COMP_MODEL, COMP_POSITIONS, buildCompPool, closestComps, compDistance, compMeans,
+  compMixes, compPlayers, compProfile, compTier, emptyTally, matchFromDistance, mixDistance, qbGameTallies, rbGameTallies, sumTallies, teGameTallies,
+  wrGameTallies, type CompPlayer, type CompPositionModel, type CompTally,
+} from "@/lib/scouting/playerComps";
+import type { QBPlay, RBPlay, TEPlay } from "@/lib/types";
+
+const rb = (over: Partial<RBPlay>): RBPlay => ({
+  id: "p", user_id: "u", game_id: "g1", formation: "gun", run_type: "inside_zone", success: true, loaded_box: false, unblocked_defender: false,
+  broken_tackle: false, explosive_play: false, run_stuff: false, play_notes: null, aligned_as_wr: false, targeted: false, route_type: null, was_open: null,
+  created_at: "2026-10-01T00:00:00Z", ...over,
+});
+const qb = (over: Partial<QBPlay>): QBPlay => ({
+  id: "p", user_id: "u", game_id: "g1", snap_position: "shotgun", play_type: "pass", timing: "first_option", accuracy: "on_target", completion: "caught",
+  int_type: null, target_pos: "wr", depth_zone: "short_left", route_type: "curl", coverage: "zone", platform: "on_platform", platform_side: null,
+  pressure: "clean", pressure_handling: null, touch: "correct", play_notes: null, created_at: "2026-10-01T00:00:00Z", ...over,
+});
+const te = (over: Partial<TEPlay>): TEPlay => ({
+  id: "p", user_id: "u", game_id: "g1", location: "left", positioning: "inline", play_type: "route_run", block_type: null, block_success: null,
+  coverage: "zone", route_type: "curl", was_open: true, targeted: false, caught: null, dropped: null, contested_target: null, contested_catch: null,
+  broken_tackle: false, play_notes: null, created_at: "2026-10-01T00:00:00Z", ...over,
+});
+const cat = (position: "QB" | "RB" | "WR" | "TE", t: CompTally, mixKey: string, catKey: string): number => {
+  const spec = compMixes(position).find((m) => m.key === mixKey)!;
+  return t[mixKey][spec.cats.findIndex(([k]) => k === catKey)];
+};
+
+describe("tallies", () => {
+  it("counts a back's snaps by role, his carries by concept and style, his routes by bucket", () => {
+    const t = rbGameTallies([
+      rb({ run_type: "inside_zone", explosive_play: true, loaded_box: true }),
+      rb({ run_type: "outside_man_gap", broken_tackle: true, formation: "pistol" }),
+      rb({ run_type: "route", route_type: "flats", targeted: true, aligned_as_wr: true }),
+      rb({ run_type: "pass_block" }),
+      rb({ run_type: "decoy", game_id: "g2" }),
+    ]);
+    const g1 = t.get("g1")!;
+    expect(cat("RB", g1, "role", "carry")).toBe(2);
+    expect(cat("RB", g1, "role", "route")).toBe(1);
+    expect(cat("RB", g1, "role", "pass_block")).toBe(1);
+    expect(cat("RB", g1, "concept", "inside_zone")).toBe(1);
+    expect(cat("RB", g1, "concept", "outside_man_gap")).toBe(1);
+    expect(cat("RB", g1, "explosive", "yes")).toBe(1);
+    expect(cat("RB", g1, "explosive", "no")).toBe(1);
+    expect(cat("RB", g1, "box", "yes")).toBe(1);
+    expect(cat("RB", g1, "formation", "pistol")).toBe(1);
+    expect(cat("RB", g1, "route", "flats")).toBe(1);
+    expect(cat("RB", g1, "wide", "yes")).toBe(1);
+    expect(cat("RB", g1, "target", "yes")).toBe(1);
+    expect(cat("RB", t.get("g2")!, "role", "decoy")).toBe(1);
+  });
+
+  it("reads a QB's play action on tagged pass plays only", () => {
+    const t = qbGameTallies([
+      // Charted before the tags: migration 067 turned play action on for the RPO and left the pass blank.
+      qb({ play_type: "rpo", play_action: true }),
+      qb({ play_type: "pass", play_action: null }),
+      // Tagged plays.
+      qb({ play_type: "pass", play_action: true, red_zone: false, tight_window: true }),
+      qb({ play_type: "pass", play_action: false, red_zone: false, tight_window: false }),
+      qb({ play_type: "rpo", play_action: true, red_zone: false }),
+    ]).get("g1")!;
+    expect(cat("QB", t, "action", "yes")).toBe(1);
+    expect(cat("QB", t, "action", "no")).toBe(1);
+    expect(cat("QB", t, "window", "yes")).toBe(1);
+    expect(cat("QB", t, "play", "rpo")).toBe(2);
+    expect(cat("QB", t, "play", "pass")).toBe(3);
+  });
+
+  it("splits a throw's zone into depth and side, and leaves a designed run out of the dropback mixes", () => {
+    const t = qbGameTallies([
+      qb({ depth_zone: "deep_center", pressure: "front_side", pressure_handling: "bail_backside", target_pos: "te" }),
+      qb({ play_type: "run", timing: null, depth_zone: null, target_pos: null, route_type: null, pressure: null, platform: null }),
+    ]).get("g1")!;
+    expect(cat("QB", t, "depth", "deep")).toBe(1);
+    expect(cat("QB", t, "side", "center")).toBe(1);
+    expect(cat("QB", t, "pressure", "yes")).toBe(1);
+    expect(cat("QB", t, "handling", "bail")).toBe(1);
+    expect(cat("QB", t, "target", "te")).toBe(1);
+    expect(cat("QB", t, "play", "run")).toBe(1);
+    expect(t.timing.reduce((a, b) => a + b, 0)).toBe(1);
+  });
+
+  it("counts a tight end's snaps by role and spot, his routes and his blocks", () => {
+    const t = teGameTallies([
+      te({ positioning: "wing_back", route_type: "nine", coverage: "man", targeted: true }),
+      te({ play_type: "run_block", positioning: "full_back", block_type: "movement", blocked_defender: "lb", coverage: null, route_type: null }),
+    ]).get("g1")!;
+    expect(cat("TE", t, "role", "route")).toBe(1);
+    expect(cat("TE", t, "role", "run_block")).toBe(1);
+    expect(cat("TE", t, "spot", "wing")).toBe(1);
+    expect(cat("TE", t, "spot", "backfield")).toBe(1);
+    expect(cat("TE", t, "depth", "deep")).toBe(1);
+    expect(cat("TE", t, "coverage", "man")).toBe(1);
+    expect(cat("TE", t, "target", "yes")).toBe(1);
+    expect(cat("TE", t, "block", "movement")).toBe(1);
+    expect(cat("TE", t, "blocked", "lb")).toBe(1);
+  });
+
+  it("builds a receiver's game from the three per-game views", () => {
+    const t = wrGameTallies({
+      alignment: [{ prospect_id: "a", game_id: "g1", snaps: 50, slot_on: 5, slot_off: 15, left_on: 10, left_off: 4, right_on: 12, right_off: 3, backfield: 1 }],
+      routeCells: [{ prospect_id: "a", game_id: "g1", cells: { "nine|press|left|on": [6, 2], "slant|zone|slot|off": [4, 3], "other||slot|off": [2, 1], "curl|double|left|on": [1, 0] } }],
+      routeCounts: [{ prospect_id: "a", game_id: "g1", routes: 13, targets: 5, catches: 3, drops: 0 }],
+    }).get("g1")!;
+    expect(cat("WR", t, "spot", "outside_on")).toBe(22);
+    expect(cat("WR", t, "spot", "outside_off")).toBe(7);
+    expect(cat("WR", t, "spot", "slot")).toBe(20);
+    expect(cat("WR", t, "spot", "backfield")).toBe(1);
+    expect(cat("WR", t, "tree", "nine")).toBe(6);
+    expect(cat("WR", t, "tree", "other")).toBe(2);
+    expect(cat("WR", t, "depth", "deep")).toBe(6);
+    expect(cat("WR", t, "depth", "quick")).toBe(4);
+    // "Other" has no depth; uncharted and double coverage aren't in the coverage mix.
+    expect(t.depth.reduce((a, b) => a + b, 0)).toBe(11);
+    expect(t.coverage.reduce((a, b) => a + b, 0)).toBe(10);
+    expect(cat("WR", t, "target", "yes")).toBe(5);
+    expect(cat("WR", t, "target", "no")).toBe(8);
+  });
+});
+
+describe("compPlayers", () => {
+  it("keeps in-app games with plays, oldest first, for the position's prospects", () => {
+    const plays = (gameId: string, n: number) => Array.from({ length: n }, () => rb({ game_id: gameId }));
+    const tallies = rbGameTallies([...plays("old", 5), ...plays("new1", 3), ...plays("new2", 7), ...plays("other", 4)]);
+    const players = compPlayers(
+      "RB",
+      [{ id: "a", position: "RB" }, { id: "b", position: "RB" }, { id: "w", position: "WR" }],
+      [
+        { id: "new2", prospect_id: "a", created_at: "2026-11-02T00:00:00Z" },
+        { id: "new1", prospect_id: "a", created_at: "2026-10-02T00:00:00Z" },
+        // The April import and a logged game with nothing charted don't count.
+        { id: "old", prospect_id: "a", created_at: "2026-04-30T12:00:00Z" },
+        { id: "empty", prospect_id: "a", created_at: "2026-11-05T00:00:00Z" },
+        { id: "other", prospect_id: "w", created_at: "2026-11-05T00:00:00Z" },
+      ],
+      tallies,
+    );
+    expect(players.map((p) => p.id)).toEqual(["a", "b"]);
+    expect(players[0].games.map((t) => cat("RB", t, "role", "carry"))).toEqual([3, 7]);
+    expect(players[1].games).toEqual([]);
+  });
+});
+
+describe("profiles and distance", () => {
+  const model = (weights: Record<string, number>, prior = 0): CompPositionModel => ({
+    fitted: true, typical: 1,
+    mixes: Object.fromEntries(compMixes("WR").map((m) => [m.key, { weight: weights[m.key] ?? 0, prior, scale: 0.1 }])),
+  });
+  const wr = (spot: number[], tree?: number[]): CompTally => ({ ...emptyTally("WR"), spot, ...(tree ? { tree } : {}) });
+
+  it("pulls a share toward the pool by the prior, all the way with no plays", () => {
+    const means = { ...compMeans("WR", []), spot: [0.5, 0.2, 0.3, 0] };
+    const m = model({ spot: 1 }, 100);
+    const p = compProfile("WR", "a", 4, wr([0, 0, 100, 0]), means, m);
+    expect(p.raw.spot).toEqual([0, 0, 1, 0]);
+    expect(p.share.spot[2]).toBeCloseTo((100 + 100 * 0.3) / 200, 10);
+    expect(p.share.spot.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 10);
+    const none = compProfile("WR", "b", 4, emptyTally("WR"), means, m);
+    expect(none.raw.spot).toBeNull();
+    expect(none.share.spot).toEqual(means.spot);
+  });
+
+  it("measures two mixes: 0 the same, 1 with nothing shared, the same either way round", () => {
+    expect(mixDistance([0.5, 0.5], [0.5, 0.5])).toBeCloseTo(0, 10);
+    expect(mixDistance([1, 0], [0, 1])).toBe(1);
+    expect(mixDistance([0.7, 0.2, 0.1], [0.2, 0.3, 0.5])).toBeCloseTo(mixDistance([0.2, 0.3, 0.5], [0.7, 0.2, 0.1]), 12);
+    expect(mixDistance([0.7, 0.3], [0.6, 0.4])).toBeLessThan(mixDistance([0.7, 0.3], [0.3, 0.7]));
+  });
+
+  it("leaves out a mix either prospect lacks the plays for, and gives no distance under the coverage floor", () => {
+    const means = compMeans("WR", []);
+    const m = model({ spot: 0.5, tree: 0.5 });
+    const a = compProfile("WR", "a", 4, wr([60, 0, 0, 0], [50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), means, m);
+    const b = compProfile("WR", "b", 4, wr([0, 0, 60, 0], [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), means, m);
+    // b has 5 routes (under the mix's minimum): alignment alone is half the weight, which is the floor.
+    const d = compDistance("WR", m, a, b)!;
+    expect(COMP_MIN_COVERAGE).toBe(0.5);
+    expect(d.coverage).toBeCloseTo(0.5, 10);
+    expect(Object.keys(d.byMix)).toEqual(["spot"]);
+    expect(d.distance).toBeCloseTo(Math.sqrt(1 / 0.1), 10);
+    const m2 = model({ spot: 0.4, tree: 0.6 });
+    expect(compDistance("WR", m2, a, b)).toBeNull();
+  });
+
+  it("reads the match as 100 for the same fingerprint, 50 for a usual pair, falling with distance", () => {
+    expect(matchFromDistance(0, 0.9)).toBe(100);
+    expect(matchFromDistance(0.9, 0.9)).toBeCloseTo(50, 10);
+    expect(matchFromDistance(1.8, 0.9)).toBeCloseTo(6.25, 10);
+    expect(matchFromDistance(0.3, 0.9)).toBeGreaterThan(matchFromDistance(0.6, 0.9));
+    expect(compTier(93)).toBe("Elite");
+    expect(compTier(90)).toBe("Elite");
+    expect(compTier(84)).toBe("Strong");
+    expect(compTier(70)).toBe("Moderate");
+    expect(compTier(40)).toBe("Loose");
+  });
+});
+
+describe("the pool and a prospect's comps", () => {
+  const model: CompPositionModel = {
+    fitted: true, typical: 1,
+    mixes: Object.fromEntries(compMixes("WR").map((m) => [m.key, { weight: m.key === "spot" ? 0.7 : m.key === "depth" ? 0.3 : 0, prior: 5, scale: 0.05 }])),
+  };
+  /** A receiver with `games` games of 40 snaps and 30 routes at the given slot and deep shares. */
+  const receiver = (id: string, slot: number, deep: number, games = COMP_MIN_GAMES): CompPlayer => ({
+    id,
+    games: Array.from({ length: games }, () => ({
+      ...emptyTally("WR"),
+      spot: [Math.round(40 * (1 - slot)), 0, Math.round(40 * slot), 0],
+      depth: [Math.round(30 * (1 - deep) * 0.5), Math.round(30 * (1 - deep) * 0.5), Math.round(30 * deep)],
+    })),
+  });
+  const outside = Array.from({ length: 9 }, (_, i) => receiver(`out${i}`, 0.05 + 0.02 * i, 0.4));
+  const slotA = receiver("slotA", 0.85, 0.15), slotB = receiver("slotB", 0.8, 0.2);
+
+  it("names the prospect used most like him first, with what the two share", () => {
+    const pool = buildCompPool("WR", [...outside, slotA, slotB], model);
+    expect(pool.ready).toBe(true);
+    const comps = closestComps(pool, "slotA", 3);
+    expect(comps).toHaveLength(3);
+    expect(comps[0].id).toBe("slotB");
+    expect(comps[0].match).toBeGreaterThan(comps[1].match);
+    expect(comps[0].tier).toBe(compTier(comps[0].match));
+    expect(comps[0].coverage).toBeCloseTo(1, 10);
+    expect(comps[0].groups.map((g) => g.key).sort()).toEqual(["alignment", "routes"]);
+    const slot = comps[0].shared.find((s) => s.mix === "spot" && s.cat === "slot")!;
+    expect(slot.his).toBeCloseTo(0.85, 2);
+    expect(slot.theirs).toBeCloseTo(0.8, 2);
+    expect(slot.z).toBeGreaterThan(1);
+    // The other way round he is slotB's closest too.
+    expect(closestComps(pool, "slotB", 1)[0].id).toBe("slotA");
+  });
+
+  it("shows nothing while the position has too few prospects, or for a prospect under the game minimum", () => {
+    const few = buildCompPool("WR", [...outside.slice(0, COMP_MIN_POOL - 2), slotA], model);
+    expect(few.ready).toBe(false);
+    expect(closestComps(few, "slotA")).toEqual([]);
+    const pool = buildCompPool("WR", [...outside, slotA, receiver("short", 0.8, 0.2, COMP_MIN_GAMES - 1)], model);
+    expect(pool.profiles.map((p) => p.id)).not.toContain("short");
+    expect(closestComps(pool, "short")).toEqual([]);
+    expect(closestComps(pool, "slotA").map((c) => c.id)).not.toContain("short");
+  });
+
+  it("adds a prospect's games up", () => {
+    const t = sumTallies("WR", slotA.games);
+    expect(t.spot).toEqual([24, 0, 136, 0]);
+  });
+});
+
+describe("the fitted numbers (models/playerComps.json)", () => {
+  it("has every mix of every position, with weights that add to 1 and nothing negative", () => {
+    for (const position of COMP_POSITIONS) {
+      const model = COMP_MODEL[position];
+      expect(Object.keys(model.mixes).sort()).toEqual(compMixes(position).map((m) => m.key).sort());
+      expect(model.typical).toBeGreaterThan(0);
+      let sum = 0;
+      for (const m of Object.values(model.mixes)) {
+        expect(m.weight).toBeGreaterThanOrEqual(0);
+        expect(m.prior).toBeGreaterThanOrEqual(0);
+        if (m.weight > 0) expect(m.scale).toBeGreaterThan(0);
+        sum += m.weight;
+      }
+      expect(sum).toBeCloseTo(1, 2);
+    }
+  });
+
+  it("gives every mix one group and a key of its own within the position", () => {
+    for (const position of COMP_POSITIONS) {
+      const keys = COMP_GROUPS[position].flatMap((g) => g.mixes.map((m) => m.key));
+      expect(new Set(keys).size).toBe(keys.length);
+      for (const m of compMixes(position)) expect(m.cats.length).toBeGreaterThanOrEqual(2);
+    }
+  });
+});
