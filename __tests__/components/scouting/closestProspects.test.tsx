@@ -1,8 +1,15 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
+import { seasonPool, type SeasonPool } from "@/lib/scouting/reportCard";
+
+// The NFL seasons behind a comp (C5) are faked here; the reading of them is the real module.
+const nflLoad = vi.hoisted(() => ({ current: { pools: null as Map<number, unknown> | null, loading: false, error: null as string | null }, asked: [] as number[][] }));
+vi.mock("@/hooks/useNflSeasonPools", () => ({ useNflSeasonPools: (seasons: number[]) => { nflLoad.asked.push([...seasons]); return nflLoad.current; } }));
+vi.mock("@/lib/supabaseclient", () => ({ supabase: { from: vi.fn(), rpc: vi.fn() } }));
+
 import ClosestProspects, {
-  compResultText, compResultsNote, compTraitText, compsIntro, draftText, projectionIntro, projectionNote, projectionTraitText,
+  compResultText, compResultsNote, compTraitText, compsIntro, draftText, projectionIntro, projectionNflIntro, projectionNote, projectionTraitText,
 } from "@/components/scouting/overview/ClosestProspects";
 import { buildRoleFit, type Feature, type FeatureSet, type RoleFit } from "@/lib/scouting/roleFit";
 import { WR_RECIPES } from "@/lib/scouting/roleFitWR";
@@ -19,6 +26,8 @@ import type { ProspectGameRouteCountsRow } from "@/lib/scouting/chartedComponent
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  nflLoad.current = { pools: null, loading: false, error: null };
+  nflLoad.asked = [];
 });
 
 /** `n` WRs, each with `games` in-app games of 50 snaps at his own slot share. Two slot receivers sit apart from the rest. */
@@ -236,7 +245,105 @@ describe("projects like, in words", () => {
     expect(projectionIntro("WR", comps)).toMatch(/against your 72 other WRs .* every class, drafted or not\. He projects as X \/ Z on 208 routes\./);
     expect(projectionIntro("WR", { ...comps, thin: true })).toMatch(/against your 73 other WRs .* His own sample is thin, so he reads near average on everything: a first look only\.$/);
     expect(projectionNote("WR")).toMatch(/about \d+% of a gap between two receivers is the players, the rest is which games were charted\. Checked by profiling each receiver from half his games: his own other half is the closest of all \d+% of the time \(a guess: \d+%\)\./);
-    expect(projectionNote("WR")).toMatch(/how he has played in the NFL isn't on the card yet\.$/);
+    expect(projectionNote("WR")).toMatch(/A comp who has reached the NFL shows his seasons there so far, as the NFL report card reads them: .* \(8\+ games; a share of 8 while a season is under way\).* They never move the match: a close profile is not a promise of the same career\.$/);
+  });
+
+  it("says who he is set against when only the ones in the NFL are listed", () => {
+    const comp = { tier: "Strong" } as never;
+    const comps = { kind: "comps" as const, pool: 73, thin: false, role: "X / Z", sample: { n: 208, unit: "routes" }, comps: [comp, comp] };
+    expect(projectionNflIntro("WR", comps, 40)).toBe(
+      "His profile for the next level against your 40 WRs who have reached the NFL (drafted or not), closest first, with what each has done there. "
+      + "He projects as X / Z on 208 routes. Match 100 = the same profile; 50 = as far apart as two of them usually are.",
+    );
+    const loose = { ...comps, thin: true, comps: [{ tier: "Loose" } as never] };
+    expect(projectionNflIntro("QB", loose, 1)).toMatch(/against your one quarterback who has reached the NFL .* None of them is a close match \(Loose\): the nearest there are, not look-alikes\. His own sample is thin/);
+    expect(projectionNflIntro("QB", { ...loose, comps: [loose.comps[0], loose.comps[0]] }, 2)).toMatch(/\(all Loose\)/);
+    expect(projectionNflIntro("RB", { kind: "none", pool: 26 }, 6)).toBe("He doesn't share enough readings with your 6 RBs who have reached the NFL to compare.");
+  });
+});
+
+describe("ClosestProspects: the NFL behind a comp (C5)", () => {
+  /** wrData's receivers with two who have reached the NFL: "Outside 5" (out3: a 1st-round pick, his look-alike) and
+   *  "Outside 7" (out5: undrafted). */
+  function withNfl(): OverviewData {
+    const data = wrData(COMP_MIN_POOL + 2);
+    Object.assign(data.prospects.find((x) => x.id === "out3")!, { draft_class_year: 2026, draft_round: 1, draft_pick: 8, draft_team: "NO", sleeper_id: "s3" });
+    Object.assign(data.prospects.find((x) => x.id === "out5")!, { draft_class_year: 2026, draft_round: 8, draft_pick: null, sleeper_id: "s5" });
+    return data;
+  }
+  const season = (): Map<number, SeasonPool> => new Map([[2026, seasonPool(2026, [
+    { sleeper_id: "s3", position: "WR", games: 10, last_week: 13, stats: { rec: 74, rec_yd: 740 } },
+    { sleeper_id: "other", position: "WR", games: 12, last_week: 13, stats: { rec: 40, rec_yd: 400 } },
+  ])]]);
+
+  it("puts what a drafted comp has done in the NFL on his card, and nothing on a comp who hasn't reached it", () => {
+    nflLoad.current = { pools: season(), loading: false, error: null };
+    const data = withNfl();
+    render(<ClosestProspects prospectId="slotA" data={data} roleFits={wrRoles(data)} />);
+    // The seasons asked for: the 2026 class's, up to the one under way.
+    expect(nflLoad.asked[nflLoad.asked.length - 1][0]).toBe(2026);
+    const cards = screen.getAllByRole("listitem");
+    const block = within(within(cards[0]).getByLabelText("In the NFL"));
+    expect(block.getByText("Top-24 WR so far")).toBeTruthy();
+    expect(block.getByText("2026: 10 games · 14.8 pts a game · WR1 so far")).toBeTruthy();
+    expect(block.getByText(/^Against his pick: [+−]?\d+ pts \(pick 8 usually has \d+ by now\)$/)).toBeTruthy();
+    // Everyone is still listed, and a prospect of a later class has no NFL block.
+    expect(cards).toHaveLength(5);
+    expect(cards.filter((c) => within(c).queryByLabelText("In the NFL")).length).toBeLessThan(5);
+    expect(screen.queryByLabelText("How they have done in the NFL")).toBeNull();
+    expect(screen.getByRole("button", { name: "Everyone" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("lists only the comps who have reached the NFL, closest first, with one line over them", () => {
+    nflLoad.current = { pools: season(), loading: false, error: null };
+    const n = nav();
+    const data = withNfl();
+    render(
+      <ScoutingNavContext.Provider value={n}>
+        <ClosestProspects prospectId="slotA" data={data} roleFits={wrRoles(data)} />
+      </ScoutingNavContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "In the NFL (2)" }));
+    expect(screen.getByText("Closest in the NFL · projects like him")).toBeTruthy();
+    expect(screen.getByText(/^His profile for the next level against your 2 WRs who have reached the NFL \(drafted or not\)/)).toBeTruthy();
+    const cards = screen.getAllByRole("listitem");
+    expect(cards).toHaveLength(2);
+    expect(within(cards[0]).getByRole("button", { name: "Outside 5" })).toBeTruthy();
+    expect(within(cards[1]).getByRole("button", { name: "Outside 7" })).toBeTruthy();
+    expect(within(within(cards[1]).getByLabelText("In the NFL")).getByText("Hasn't played")).toBeTruthy();
+    expect(within(cards[1]).getByText("2026: hasn't played yet")).toBeTruthy();
+    expect(screen.getByLabelText("How they have done in the NFL").textContent).toBe(
+      "Of these 2: 1 a top-24 WR so far (Outside 5), 1 yet to play (Outside 7). "
+      + "Provisional until a class's third season is over: the 2026 class is in year 1 of 3 (through week 13).",
+    );
+    fireEvent.click(within(cards[1]).getByRole("button", { name: "Outside 7" }));
+    expect(n.step).toHaveBeenCalledWith(expect.objectContaining({ id: "out5" }));
+    // Used like has no such list: its pool is games charted in the app.
+    fireEvent.click(screen.getByRole("button", { name: "Used like" }));
+    expect(screen.queryByRole("button", { name: "In the NFL (2)" })).toBeNull();
+    expect(screen.getByText("Closest prospects · used like him")).toBeTruthy();
+  });
+
+  it("says when the seasons are still being read or couldn't be, and keeps the comps either way", () => {
+    const data = withNfl();
+    nflLoad.current = { pools: null, loading: true, error: null };
+    const { unmount } = render(<ClosestProspects prospectId="slotA" data={data} roleFits={wrRoles(data)} />);
+    expect(within(screen.getAllByRole("listitem")[0]).getByText("Reading his NFL seasons…")).toBeTruthy();
+    unmount();
+    nflLoad.current = { pools: null, loading: false, error: "permission denied" };
+    render(<ClosestProspects prospectId="slotA" data={data} roleFits={wrRoles(data)} />);
+    fireEvent.click(screen.getByRole("button", { name: "In the NFL (2)" }));
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getAllByText("His NFL seasons couldn't be read just now.")).toHaveLength(2);
+    expect(screen.queryByLabelText("How they have done in the NFL")).toBeNull();
+  });
+
+  it("offers no NFL list while nobody at the position has reached it", () => {
+    const data = wrData(COMP_MIN_POOL + 2);
+    render(<ClosestProspects prospectId="slotA" data={data} roleFits={wrRoles(data)} />);
+    expect(screen.queryByRole("button", { name: /In the NFL/ })).toBeNull();
+    expect(screen.queryByLabelText("In the NFL")).toBeNull();
+    expect(nflLoad.asked.every((s) => s.length === 0)).toBe(true);
   });
 });
 

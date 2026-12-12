@@ -118,6 +118,16 @@ describe("a prospect's comps", () => {
     expect(s.comps.map((c) => c.match)).toEqual([...s.comps.map((c) => c.match)].sort((x, y) => y - x));
   });
 
+  it("offers only the ones asked for, without moving their matches or the pool (C5: the ones in the NFL)", () => {
+    const all = prospectProjection("WR", pool(), "me", evenModel(), 20);
+    const some = prospectProjection("WR", pool(), "me", evenModel(), 5, (id) => id === "opposite" || id === "avg3" || id === "me");
+    if (all.kind !== "comps" || some.kind !== "comps") throw new Error("no comps");
+    expect(some.pool).toBe(all.pool);
+    expect(some.comps.map((c) => c.id)).toEqual(["avg3", "opposite"]);
+    for (const c of some.comps) expect(c.match).toBe(all.comps.find((x) => x.id === c.id)!.match);
+    expect(prospectProjection("WR", pool(), "me", evenModel(), 5, () => false)).toEqual({ kind: "none", pool: 13 });
+  });
+
   it("says where two part", () => {
     const s = prospectProjection("WR", pool(), "me", evenModel(), 20);
     if (s.kind !== "comps") throw new Error("no comps");

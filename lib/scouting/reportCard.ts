@@ -235,6 +235,43 @@ export function boardView(p: Prospect): { board: BoardView; source: RecordSource
 
 const hasBoard = (b: BoardView) => b.dynasty != null || b.ae != null || b.ovr != null || b.pre != null;
 
+/** One player's NFL seasons so far against his pick's line: the part of a CardPlayer that needs no board. */
+export type PickOutcome = Pick<CardPlayer,
+  "pick" | "pickEstimated" | "sleeperId" | "seasons" | "points" | "games" | "expected" | "overPick" | "hitChance" | "hitCut" | "hit" | "bestFinish">;
+
+/**
+ * A drafted (or undrafted) player's window seasons, points and finishes, and what his pick says over the same
+ * stretch. Null when no draft result is saved for him or he isn't a QB / RB / WR / TE. The report card's rows and
+ * the comp card's NFL lines (compNfl.ts) both read this, so the two always agree.
+ */
+export function pickOutcome(
+  p: Pick<Prospect, "position" | "draft_class_year" | "draft_round" | "draft_pick" | "birthday" | "sleeper_id">,
+  pools: ReadonlyMap<number, SeasonPool>, model: RookieModel,
+): PickOutcome | null {
+  if (!isCardPos(p.position) || p.draft_class_year == null) return null;
+  const cap = capitalPick(p);
+  if (cap === undefined) return null;
+  const classYear = p.draft_class_year;
+  const seasons = Array.from({ length: REPORT_YEARS }, (_, k) => classYear + k);
+  const line = projectRookie(model, { pos: p.position, pick: cap.pick, age: ageOnSept1(p.birthday ?? null, classYear), ahead: 0, room: null });
+  const perSeason = seasons.map((_s, k) => {
+    const ppg = k === 0 ? line.ppg : line.ppg * (line.later[k - 1]?.mult ?? 1);
+    const games = k === 0 ? line.games : line.later[k - 1]?.games ?? line.games;
+    return ppg * games;
+  });
+  const sleeperId = p.sleeper_id ?? null;
+  const rows = seasons.map((s) => (sleeperId ? pools.get(s)?.players.get(sleeperId) ?? null : null));
+  const points = rows.reduce((t, r) => t + (r?.points ?? 0), 0);
+  const games = rows.reduce((t, r) => t + (r?.games ?? 0), 0);
+  const expected = seasons.reduce((t, s, k) => t + seasonFraction(pools.get(s)) * perSeason[k], 0);
+  const finishes = rows.map((r) => r?.finish).filter((f): f is number => f != null);
+  const bestFinish = finishes.length ? Math.min(...finishes) : null;
+  return {
+    pick: cap.pick, pickEstimated: cap.estimated, sleeperId, seasons: rows, points, games, expected, overPick: points - expected,
+    hitChance: line.hit, hitCut: line.hitCut, hit: bestFinish != null && bestFinish <= line.hitCut, bestFinish,
+  };
+}
+
 /** The classes a report card can be made for: drafted (the last round is over) and holding graded players. */
 export function reportCardClasses(prospects: readonly Prospect[], now: Date): number[] {
   const years = new Set<number>();
@@ -253,34 +290,16 @@ export function cardPlayers(
   prospects: readonly Prospect[], classYear: number, pools: ReadonlyMap<number, SeasonPool>, model: RookieModel,
   draftedOnly = false,
 ): CardPlayer[] {
-  const seasons = Array.from({ length: REPORT_YEARS }, (_, k) => classYear + k);
   const out: CardPlayer[] = [];
   for (const p of prospects) {
     if (p.draft_class_year !== classYear || !isCardPos(p.position)) continue;
-    const cap = capitalPick(p);
-    if (cap === undefined || (draftedOnly && cap.pick == null)) continue;
+    const outcome = pickOutcome(p, pools, model);
+    if (!outcome || (draftedOnly && outcome.pick == null)) continue;
     const { board, source } = boardView(p);
     if (!hasBoard(board)) continue;
-    const pos = p.position;
-    const line = projectRookie(model, { pos, pick: cap.pick, age: ageOnSept1(p.birthday ?? null, classYear), ahead: 0, room: null });
-    const perSeason = seasons.map((_s, k) => {
-      const ppg = k === 0 ? line.ppg : line.ppg * (line.later[k - 1]?.mult ?? 1);
-      const games = k === 0 ? line.games : line.later[k - 1]?.games ?? line.games;
-      return ppg * games;
-    });
-    const sleeperId = p.sleeper_id ?? null;
-    const rows = seasons.map((s) => (sleeperId ? pools.get(s)?.players.get(sleeperId) ?? null : null));
-    const points = rows.reduce((t, r) => t + (r?.points ?? 0), 0);
-    const games = rows.reduce((t, r) => t + (r?.games ?? 0), 0);
-    const expected = seasons.reduce((t, s, k) => t + seasonFraction(pools.get(s)) * perSeason[k], 0);
-    const finishes = rows.map((r) => r?.finish).filter((f): f is number => f != null);
-    const bestFinish = finishes.length ? Math.min(...finishes) : null;
     out.push({
-      id: p.id, name: p.name, pos, team: p.draft_team ?? null, round: p.draft_round ?? null,
-      pick: cap.pick, pickEstimated: cap.estimated, sleeperId, board, source,
-      seasons: rows, points, games, expected, overPick: points - expected,
-      hitChance: line.hit, hitCut: line.hitCut, hit: bestFinish != null && bestFinish <= line.hitCut, bestFinish,
-      boardRank: null, draftRank: 0,
+      id: p.id, name: p.name, pos: p.position, team: p.draft_team ?? null, round: p.draft_round ?? null, board, source,
+      ...outcome, boardRank: null, draftRank: 0,
     });
   }
   // Places within the class at his position: the board by Dynasty (else OVR), the draft by pick (undrafted last, tied).

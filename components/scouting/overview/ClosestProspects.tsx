@@ -6,8 +6,15 @@ import {
   prospectComps, qualityMeasures, qualityModel, type CompMatch, type CompPosition, type CompQualityRow, type CompTier, type CompTrait, type ProspectComps,
 } from "../../../lib/scouting/playerComps";
 import {
-  PROJECTION_MIN, PROJECTION_MODEL, prospectProjection, type ProjectionMatch, type ProjectionTrait, type ProspectProjection,
+  PROJECTION_MIN, PROJECTION_MODEL, canBeProjectionComp, prospectProjection, type ProjectionMatch, type ProjectionTrait, type ProspectProjection,
 } from "../../../lib/scouting/compProjection";
+import {
+  compNfl, compNflSeasons, nflLineText, nflMarkText, nflPickText, nflSummary, reachedNfl, type CompNfl, type CompNflMark,
+} from "../../../lib/scouting/compNfl";
+import { FINISH_MIN_GAMES, type SeasonPool } from "../../../lib/scouting/reportCard";
+import { useNflSeasonPools } from "../../../hooks/useNflSeasonPools";
+import { nflSeasonOf } from "../../../hooks/useScoutingReportCard";
+import { ROOKIE_MODEL } from "../../../hooks/useRookieProjections";
 import type { RoleFit } from "../../../lib/scouting/roleFit";
 import { UNDRAFTED_ROUND, draftRoundLabel } from "../../../lib/draftRound";
 import { qualityGameTallies } from "../../../lib/scouting/compQuality";
@@ -23,6 +30,9 @@ import type { OverviewData } from "./useProspectReport";
 // Since C4 the card opens on "projects like" (compProjection.ts): whose profile for the next level is most like his,
 // from the role buckets the Big Board shows, among every class (the user: "These players have the most simular
 // profiles for the next level"). "Used like" is the other view, one click away.
+// Since C5 a comp who has reached the NFL carries what he has done there (compNfl.ts: the NFL report card's own
+// reading), and "In the NFL" lists only those: "his profile really matches these 3 recievers who had a ton of
+// success at the NFL level".
 
 const TIER_PILL: Record<CompTier, string> = {
   Elite: "border-emerald-800 bg-emerald-950 text-emerald-300",
@@ -124,8 +134,30 @@ export function projectionNote(pos: CompPosition): string {
   return "It reads the role buckets the Big Board shows: his match at every role of the position, and the skills under them, each already pulled to average for its sample. "
     + "Where he lined up is left to Used like. A prospect on a thin sample can have comps but is never offered as one. "
     + `How far to trust it: at the usual sample about ${pct(solid)} of a gap between two ${POS_ONE[pos]}s is the players, the rest is which games were charted.${check} `
-    + "A drafted comp shows where he was picked; how he has played in the NFL isn't on the card yet.";
+    + "A comp who has reached the NFL shows his seasons there so far, as the NFL report card reads them: default-scoring points a game and his finish "
+    + `at the position (${FINISH_MIN_GAMES}+ games; a share of ${FINISH_MIN_GAMES} while a season is under way), and his points against what a player taken at his pick, `
+    + "at his age, usually scores. They never move the match: a close profile is not a promise of the same career.";
 }
+
+/** The line under the title when only comps who have reached the NFL are listed (`reached` of them could be one).
+ *  Exported for its test. */
+export function projectionNflIntro(pos: CompPosition, state: ProspectProjection, reached: number): string {
+  const who = `your ${reached === 1 ? `one ${POS_ONE[pos]}` : `${reached} ${POS_PLURAL[pos]}`} who ${reached === 1 ? "has" : "have"} reached the NFL`;
+  if (state.kind !== "comps") return `He doesn't share enough readings with ${who} to compare.`;
+  const loose = state.comps.every((c) => c.tier === "Loose");
+  return `His profile for the next level against ${who} (drafted or not), closest first, with what each has done there. `
+    + `He projects as ${state.role} on ${state.sample.n} ${state.sample.unit}. Match 100 = the same profile; 50 = as far apart as two of them usually are.`
+    + (loose ? ` None of them is a close match (${state.comps.length === 1 ? "Loose" : "all Loose"}): the nearest there are, not look-alikes.` : "")
+    + (state.thin ? " His own sample is thin, so he reads near average on everything: a first look only." : "");
+}
+
+const NFL_MARK_PILL: Record<CompNflMark, string> = {
+  top: TIER_PILL.Elite, top_so_far: TIER_PILL.Elite, over: TIER_PILL.Strong, near: TIER_PILL.Moderate, under: "border-red-900 bg-red-950 text-red-300",
+  not_played: TIER_PILL.Loose, not_started: TIER_PILL.Loose, no_link: "border-yellow-900 bg-yellow-950 text-yellow-300",
+};
+
+/** What a comp's card says about his NFL seasons: ready, still being read, or not readable. */
+type NflRead = { kind: "ready"; nfl: CompNfl } | { kind: "loading" } | { kind: "error" };
 
 /** The line under the title: what is compared, and with whom. Exported for its test. */
 export function compsIntro(pos: CompPosition, state: ProspectComps): string {
@@ -219,8 +251,37 @@ function CompCard({ c, prospect, subject, onOpen }: { c: CompMatch; prospect: Pr
   );
 }
 
-function ProjectionCard({ c, prospect, subject, used, onOpen }: {
-  c: ProjectionMatch; prospect: Prospect | undefined; subject: string; used: number | null; onOpen?: (p: Prospect) => void;
+/** A comp's NFL seasons so far: his mark, a line a season, and his points against his pick's line. */
+function NflBlock({ read, name }: { read: NflRead; name: string }) {
+  const t = useReportTheme();
+  const nfl = read.kind === "ready" ? read.nfl : null;
+  return (
+    <div className="flex flex-col gap-1" aria-label="In the NFL">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className={`text-[12px] font-semibold tracking-wider uppercase ${t.label}`}>In the NFL</span>
+        {nfl && (
+          <span
+            className={`px-2 py-0.5 rounded-full border text-[12px] font-semibold ${NFL_MARK_PILL[nfl.mark]}`}
+            title={`A top-${nfl.outcome.hitCut} finish at the position by points a game is a hit; his pick gave him a ${Math.round(100 * nfl.outcome.hitChance)}% chance of one in his first three seasons.`}
+          >
+            {nflMarkText(nfl)}
+          </span>
+        )}
+      </div>
+      {read.kind === "loading" && <span className={`text-xs ${t.muted}`}>Reading his NFL seasons…</span>}
+      {read.kind === "error" && <span className={`text-xs ${t.muted}`}>His NFL seasons couldn&apos;t be read just now.</span>}
+      {nfl && nfl.mark !== "no_link" && nfl.lines.map((l) => (
+        <span key={l.season} className={`text-xs tabular-nums ${t.body}`} title={`${name}, default scoring.`}>{nflLineText(nfl.pos, l)}</span>
+      ))}
+      {nfl && (
+        <span className={`text-xs tabular-nums ${nfl.mark === "no_link" || nfl.mark === "not_started" ? t.muted : t.body}`}>{nflPickText(nfl)}</span>
+      )}
+    </div>
+  );
+}
+
+function ProjectionCard({ c, prospect, subject, used, nfl, onOpen }: {
+  c: ProjectionMatch; prospect: Prospect | undefined; subject: string; used: number | null; nfl?: NflRead | null; onOpen?: (p: Prospect) => void;
 }) {
   const t = useReportTheme();
   const name = prospect?.name ?? "Unknown prospect";
@@ -246,6 +307,7 @@ function ProjectionCard({ c, prospect, subject, used, onOpen }: {
           <span className={`px-2 py-0.5 rounded-full border text-[12px] font-semibold ${TIER_PILL[c.tier]}`}>{c.tier}</span>
         </div>
       </div>
+      {nfl && <NflBlock read={nfl} name={name} />}
       <div className="flex flex-col gap-1.5" aria-label="Match by part">
         {c.groups.map((g) => (
           <div key={g.key} className="grid grid-cols-[minmax(0,1fr)_64px_28px] items-center gap-2">
@@ -293,13 +355,16 @@ function ProjectionCard({ c, prospect, subject, used, onOpen }: {
 
 type CompsView = "projects" | "used";
 const VIEWS: readonly { key: CompsView; label: string }[] = [{ key: "projects", label: "Projects like" }, { key: "used", label: "Used like" }];
+type CompsAmong = "all" | "nfl";
+const NO_POOLS: ReadonlyMap<number, SeasonPool> = new Map<number, SeasonPool>();
 
 /**
  * "Closest prospects": his comps among the user's own charted prospects at his position. Two views:
  * - Projects like (the one it opens on, given `roleFits`): whose profile for the next level is most like his, from
  *   every prospect's role buckets, every class. Each card has the match and tier, the comp's role and where he was
- *   drafted, both players' match at the roles, what both do well or badly and where they part, and how alike the two
- *   are used.
+ *   drafted, what he has done in the NFL if he has reached it (C5), both players' match at the roles, what both do
+ *   well or badly and where they part, and how alike the two are used. "In the NFL" lists only the comps who have
+ *   reached it, with one line over them.
  * - Used like: how he is used, from games charted in the app only (C2), with how good each is at it beside (C3).
  * A name opens that prospect's page. Without `roleFits` only Used like shows.
  */
@@ -325,43 +390,103 @@ export default function ClosestProspects({ prospectId, data, roleFits }: { prosp
   const [picked, setPicked] = useState<CompsView>("projects");
   const view: CompsView = projection ? picked : "used";
 
+  // C5: the others at the position who can be a comp and have reached the NFL, and the seasons their lines read.
+  const nflIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!pos || !roleFits || projection?.kind !== "comps") return ids;
+    for (const p of prospects) {
+      if (p.id === prospectId || p.position !== pos || !reachedNfl(p)) continue;
+      const fit = roleFits.get(p.id);
+      if (fit && fit.pos === pos && canBeProjectionComp(fit)) ids.add(p.id);
+    }
+    return ids;
+  }, [pos, roleFits, projection, prospects, prospectId]);
+  const seasons = useMemo(() => compNflSeasons(prospects.filter((p) => nflIds.has(p.id)), nflSeasonOf(new Date())), [prospects, nflIds]);
+  const nflLoad = useNflSeasonPools(seasons);
+  const pools = seasons.length === 0 ? NO_POOLS : nflLoad.pools;
+  const projectionNfl = useMemo(
+    () => (pos && roleFits && nflIds.size > 0 ? prospectProjection(pos, roleFits, prospectId, undefined, 5, (id) => nflIds.has(id)) : null),
+    [pos, roleFits, prospectId, nflIds],
+  );
+  const [pickedAmong, setPickedAmong] = useState<CompsAmong>("all");
+  const among: CompsAmong = projectionNfl ? pickedAmong : "all";
+
   if (!prospect || !pos || !state) return null;
   const byId = new Map(prospects.map((p) => [p.id, p]));
+  const nflRead = (id: string): NflRead | null => {
+    const p = byId.get(id);
+    if (!p || !nflIds.has(id)) return null;
+    if (!pools) return nflLoad.error ? { kind: "error" } : { kind: "loading" };
+    const nfl = compNfl(p, pools, ROOKIE_MODEL);
+    return nfl ? { kind: "ready", nfl } : null;
+  };
+  const listed = view === "projects" ? (among === "nfl" ? projectionNfl : projection) : null;
+  const comps = listed?.kind === "comps" ? listed.comps : null;
+  // One line over the NFL comps, once their seasons are in.
+  const summary = among === "nfl" && comps && pools
+    ? nflSummary(pos, comps.flatMap((c) => {
+        const read = nflRead(c.id);
+        return read?.kind === "ready" ? [{ name: byId.get(c.id)?.name ?? "Unknown prospect", nfl: read.nfl }] : [];
+      }), pools)
+    : "";
+  const amongOptions: readonly { key: CompsAmong; label: string }[] = [{ key: "all", label: "Everyone" }, { key: "nfl", label: `In the NFL (${nflIds.size})` }];
   return (
     <ReportCard label={`${prospect.name}: closest prospects`}>
       <section className="px-6 py-5 flex flex-col gap-4">
         <div className="flex flex-col gap-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <SectionTitle title={`Closest prospects · ${view === "projects" ? "projects like him" : "used like him"}`} />
-            {projection && (
-              <div className="flex gap-1" role="group" aria-label="What the comps compare">
-                {VIEWS.map((v) => (
-                  <button
-                    key={v.key}
-                    type="button"
-                    aria-pressed={view === v.key}
-                    onClick={() => setPicked(v.key)}
-                    className={`px-2.5 py-1 rounded-full border text-xs font-semibold ${view === v.key ? TIER_PILL.Strong : TIER_PILL.Loose}`}
-                  >
-                    {v.label}
-                  </button>
-                ))}
-              </div>
-            )}
+            <SectionTitle title={`${among === "nfl" && view === "projects" ? "Closest in the NFL" : "Closest prospects"} · ${view === "projects" ? "projects like him" : "used like him"}`} />
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              {view === "projects" && projectionNfl && (
+                <div className="flex gap-1" role="group" aria-label="Who he is compared with">
+                  {amongOptions.map((o) => (
+                    <button
+                      key={o.key}
+                      type="button"
+                      aria-pressed={among === o.key}
+                      onClick={() => setPickedAmong(o.key)}
+                      className={`px-2.5 py-1 rounded-full border text-xs font-semibold ${among === o.key ? TIER_PILL.Elite : TIER_PILL.Loose}`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {projection && (
+                <div className="flex gap-1" role="group" aria-label="What the comps compare">
+                  {VIEWS.map((v) => (
+                    <button
+                      key={v.key}
+                      type="button"
+                      aria-pressed={view === v.key}
+                      onClick={() => setPicked(v.key)}
+                      className={`px-2.5 py-1 rounded-full border text-xs font-semibold ${view === v.key ? TIER_PILL.Strong : TIER_PILL.Loose}`}
+                    >
+                      {v.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-          <p className={`text-xs leading-relaxed ${t.muted}`}>{view === "projects" && projection ? projectionIntro(pos, projection) : compsIntro(pos, state)}</p>
+          <p className={`text-xs leading-relaxed ${t.muted}`}>
+            {view === "projects" && projection
+              ? among === "nfl" && projectionNfl ? projectionNflIntro(pos, projectionNfl, nflIds.size) : projectionIntro(pos, projection)
+              : compsIntro(pos, state)}
+          </p>
+          {summary && <p className={`text-sm leading-relaxed ${t.body}`} aria-label="How they have done in the NFL">{summary}</p>}
         </div>
-        {view === "projects" && projection?.kind === "comps" && (
+        {comps && (
           <ul className={`grid gap-3 ${t.layout.lg}`}>
-            {projection.comps.map((c) => (
+            {comps.map((c) => (
               <ProjectionCard
-                key={c.id} c={c} prospect={byId.get(c.id)} subject={prospect.name} onOpen={nav?.step}
+                key={c.id} c={c} prospect={byId.get(c.id)} subject={prospect.name} onOpen={nav?.step} nfl={nflRead(c.id)}
                 used={usePool ? pairUseMatch(usePool, prospectId, c.id) : null}
               />
             ))}
           </ul>
         )}
-        {view === "projects" && projection?.kind === "comps" && (
+        {comps && (
           <p className={`text-xs leading-relaxed ${t.muted}`}>{projectionNote(pos)}</p>
         )}
         {view === "used" && state.kind === "comps" && (

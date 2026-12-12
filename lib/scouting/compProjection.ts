@@ -267,6 +267,8 @@ export function prospectProjection(
   position: CompPosition, fits: ReadonlyMap<string, RoleFit>, id: string,
   /** Null = the position has no saved numbers. */
   model: ProjectionModel | null | undefined = PROJECTION_MODEL[position], limit = 5,
+  /** Offer only these as comps (C5: the ones who have reached the NFL). The pool and the gates before `none` don't change. */
+  among?: (id: string) => boolean,
 ): ProspectProjection {
   const pool = [...fits].filter(([, f]) => f.pos === position && canBeProjectionComp(f));
   const n = pool.length;
@@ -277,7 +279,7 @@ export function prospectProjection(
   const me = projectionValues(position, mine);
   const comps: ProjectionMatch[] = [];
   for (const [otherId, fit] of pool) {
-    if (otherId === id) continue;
+    if (otherId === id || (among && !among(otherId))) continue;
     const d = projectionDistance(position, model, me, projectionValues(position, fit));
     if (!d) continue;
     const match = matchFromDistance(d.distance, model.typical);

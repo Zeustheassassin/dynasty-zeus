@@ -71,6 +71,10 @@ vi.mock("@/lib/scouting/aboveExpected", () => {
   };
 });
 
+// The board's imports reach the prospect page's comp card, whose NFL seasons are a database read (player comps
+// C5, hooks/useNflSeasonPools.ts): nothing here opens that card, so the client is a stub.
+vi.mock("@/lib/supabaseclient", () => ({ supabase: { from: vi.fn(), rpc: vi.fn() } }));
+
 // The recruit index (247 HS class year, for estimated ages) is a table load;
 // here a per-id stub, filled by the age tests. RECRUITS.complete says the
 // whole table loaded (the draft board's scores wait for it).
