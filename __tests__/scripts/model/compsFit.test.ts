@@ -1,8 +1,11 @@
-// Tests for the half-against-half test behind the player comps fingerprint (player comps C1).
+// Tests for the half-against-half test behind the player comps fingerprint (player comps C1) and its "how good" side (C3).
 
 import { describe, it, expect } from "vitest";
-import { compMixes, emptyTally, type CompTally } from "@/lib/scouting/playerComps";
-import { MIN_RELIABILITY, dealHalves, defaultModel, heldOut, identify, leaveOneOut, measureMixes, modelFromMeasures, seeded, type FitPlayer } from "@/scripts/model/compsFit";
+import { compMixes, emptyQuality, emptyTally, qualityModel, type CompTally, type QualityTally } from "@/lib/scouting/playerComps";
+import {
+  MIN_MEASURED_SHARE, MIN_RELIABILITY, bothDistance, dealHalves, defaultModel, heldOut, identify, isRead, leaveOneOut, leaveOneOutQuality, measureMixes,
+  measureQuality, modelFromMeasures, qualityModelFromMeasures, seeded, type FitPlayer,
+} from "@/scripts/model/compsFit";
 
 /** `n` plays dealt into categories at the given shares. */
 function draw(shares: readonly number[], n: number, rand: () => number): number[] {
@@ -108,6 +111,157 @@ describe("measureMixes and the model", () => {
 
   it("gives the same report for the same seed", () => {
     expect(measureMixes("WR", players, 10, 5)).toEqual(measureMixes("WR", players, 10, 5));
+  });
+});
+
+describe("isRead", () => {
+  it("takes the reliability floor and enough of the pool measured", () => {
+    expect(MIN_MEASURED_SHARE).toBe(0.5);
+    expect(isRead({ reliability: 0.6, players: 10 }, 20)).toBe(true);
+    // Reads reliable on 5 of 20 prospects: not a measurement.
+    expect(isRead({ reliability: 0.6, players: 5 }, 20)).toBe(false);
+    expect(isRead({ reliability: MIN_RELIABILITY - 0.01, players: 20 }, 20)).toBe(false);
+    expect(isRead(undefined, 20)).toBe(false);
+  });
+
+  it("leaves a mix out of the weights when too few prospects have the plays for it", () => {
+    // Every receiver's alignment is his own; only the first four have routes charted, and their route depth is their own too.
+    const players = receivers(16, 6, 3).map((p, i) => ({
+      ...p,
+      games: p.games.map((g) => (i < 4 ? { ...g, depth: i % 2 ? [20, 8, 2] : [2, 8, 20] } : g)),
+    }));
+    const measures = measureMixes("WR", players, 30);
+    const depth = measures.find((m) => m.key === "depth")!;
+    expect(depth.players).toBe(4);
+    expect(depth.reliability).toBeGreaterThan(MIN_RELIABILITY);
+    const model = modelFromMeasures("WR", players, measures);
+    expect(model.mixes.depth.weight).toBe(0);
+    expect(model.mixes.spot.weight).toBeCloseTo(1, 10);
+  });
+});
+
+/**
+ * Backs with their results: each back's run success above expected is his own (the same every game, spread across
+ * the pool) plus game noise, his pass blocks are a coin every back shares, and his inside runs are half his runs.
+ * `fewWithMissedReads` of them have tagged carries, with a missed-read rate of their own.
+ */
+function backs(count: number, games: number, seed: number, fewWithMissedReads = 3): FitPlayer[] {
+  const rand = seeded(seed);
+  const wins = (n: number, p: number) => { let k = 0; for (let i = 0; i < n; i++) if (rand() < p) k++; return k; };
+  return Array.from({ length: count }, (_, i) => {
+    const skill = -0.2 + (0.4 * i) / (count - 1);
+    return {
+      id: `rb${i}`,
+      games: Array.from({ length: games }, (): CompTally => ({ ...emptyTally("RB"), role: [20 + (i % 5) * 5, 30 - (i % 5) * 5, 0, 0, 0] })),
+      quality: Array.from({ length: games }, (): QualityTally => {
+        const runs = 30, hits = wins(runs, 0.5 + skill), inside = wins(15, 0.5 + skill);
+        return {
+          ...emptyQuality("RB"),
+          srae: [runs, hits - runs * 0.5],
+          srae_in: [15, inside - 7.5],
+          pass_block: [12, wins(12, 0.8)],
+          ...(i < fewWithMissedReads ? { missed_read: [30, i === 0 ? 12 : 1] as [number, number] } : {}),
+        };
+      }),
+    };
+  });
+}
+
+describe("how good: the half test on one number per prospect", () => {
+  const players = backs(16, 6, 7);
+  const measures = measureQuality("RB", players, 60);
+  const by = new Map(measures.map((m) => [m.key, m]));
+
+  it("deals a game's results with the game", () => {
+    const halves = dealHalves("RB", players, seeded(9));
+    halves.forEach((h, i) => {
+      const runs = players[i].quality!.reduce((s, g) => s + g.srae[0], 0);
+      expect(h.qa.srae[0] + h.qb.srae[0]).toBe(runs);
+      // Six games of 30 runs and 50 snaps: three in each half, the same three for both tallies.
+      expect(h.qa.srae[0]).toBe(90);
+      expect(h.a.role.reduce((x, y) => x + y, 0)).toBe(150);
+    });
+  });
+
+  it("finds the result that is the player reliable and the one that is a coin not", () => {
+    const runs = by.get("srae")!, blocks = by.get("pass_block")!;
+    expect(runs.players).toBe(16);
+    expect(runs.halfReliability).toBeGreaterThan(0.8);
+    expect(runs.reliability).toBeGreaterThan(0.9);
+    expect(runs.r!).toBeGreaterThan(0.8);
+    expect(runs.prior).toBeLessThan(40);
+    expect(runs.halfPlays).toBeCloseTo(90, 6);
+    expect(runs.fullPlays).toBe(180);
+    expect(runs.sd).toBeGreaterThan(0.08);
+    expect(blocks.reliability).toBeLessThan(MIN_RELIABILITY);
+    // Sixteen backs' coin flips can line up a little between halves by luck; nothing like the runs do.
+    expect(Math.abs(blocks.r ?? 0)).toBeLessThan(0.5);
+    expect(by.get("srae_in")!.slice).toBe(true);
+    // Nobody has targets: nothing measured, nothing read.
+    expect(by.get("drop")!.players).toBe(0);
+    expect(by.get("drop")!.reliability).toBe(0);
+  });
+
+  it("counts what repeats, shows a slice that repeats with it, and reads nothing measured on too few", () => {
+    const { model: q, weight } = qualityModelFromMeasures("RB", players, measures);
+    expect(q.measures.srae.weight).toBeCloseTo(1, 10);
+    expect(q.measures.srae.shown).toBe(true);
+    expect(q.measures.srae.reliability).toBe(by.get("srae")!.reliability);
+    expect(weight).toBeCloseTo(by.get("srae")!.reliability, 10);
+    expect(q.measures.pass_block).toMatchObject({ weight: 0, shown: false });
+    // A slice is shown, never weighted.
+    expect(q.measures.srae_in).toMatchObject({ weight: 0, shown: true });
+    // Missed reads repeat for the three backs who have them, and three of sixteen is not a measurement.
+    const missed = by.get("missed_read")!;
+    expect(missed.players).toBe(3);
+    expect(missed.reliability).toBeGreaterThan(MIN_RELIABILITY);
+    expect(q.measures.missed_read).toMatchObject({ weight: 0, shown: false });
+    expect(q.measures.srae.scale).toBeGreaterThan(0);
+    expect(q.typical).toBeGreaterThan(0);
+  });
+
+  it("shows no slice of a measure that isn't counted, and has no results side when nothing repeats", () => {
+    // Every back the same true level: the runs are a coin too.
+    const flat = backs(16, 6, 11).map((p) => ({
+      ...p, quality: p.quality!.map((g, k) => ({ ...g, srae: [30, ((k * 7 + 3) % 5) - 2] as [number, number], srae_in: [15, ((k * 3) % 3) - 1] as [number, number] })),
+    }));
+    const model = modelFromMeasures("RB", flat, measureMixes("RB", flat, 20), measureQuality("RB", flat, 20));
+    expect(Object.values(model.quality!.measures).every((m) => m.weight === 0 && !m.shown)).toBe(true);
+    expect(qualityModel(model)).toBeNull();
+    expect(model.resultsShare).toBe(0);
+  });
+
+  it("attaches the results to the model, with their say against the fingerprint's", () => {
+    const model = modelFromMeasures("RB", players, measureMixes("RB", players, 30), measures);
+    expect(qualityModel(model)).not.toBeNull();
+    // One fingerprint group (snap role) and one results group, each near fully reliable: about half each.
+    expect(model.resultsShare!).toBeGreaterThan(0.4);
+    expect(model.resultsShare!).toBeLessThan(0.6);
+    expect(model.typicalBoth!).toBeGreaterThan(0);
+    // Without the results measured, the model has no results side.
+    expect(modelFromMeasures("RB", players, measureMixes("RB", players, 30)).quality).toBeUndefined();
+  });
+
+  it("finds a prospect's own other half on results alone, and reads use and results as one distance", () => {
+    const model = modelFromMeasures("RB", players, measureMixes("RB", players, 30), measures);
+    const results = identify("RB", players, () => model, 30, 2, "results");
+    expect(results.chance).toBeCloseTo(1 / 16, 10);
+    expect(results.first).toBeGreaterThan(3 * results.chance);
+    const both = identify("RB", players, () => model, 30, 2, "both");
+    expect(both.first).toBeGreaterThan(results.first);
+    expect(heldOut("RB", players, 4, 20, 3, "results").first).toBeGreaterThan(2 / 16);
+    // Each side over its own usual pair: a usual pair in both is 1, the same in both 0, and no results to compare counts as usual.
+    const q = qualityModel(model)!;
+    expect(bothDistance(model, model.typical, q.typical)).toBeCloseTo(1, 10);
+    expect(bothDistance(model, 0, 0)).toBe(0);
+    expect(bothDistance(model, 0, null)).toBeCloseTo(Math.sqrt(model.resultsShare!), 10);
+  });
+
+  it("says how sure each result's reliability is, and gives the same report for the same seed", () => {
+    const se = leaveOneOutQuality("RB", players, 15);
+    expect(se.get("srae")!).toBeLessThan(0.1);
+    expect(se.get("pass_block")!).toBeGreaterThan(se.get("srae")!);
+    expect(measureQuality("RB", players, 10, 5)).toEqual(measureQuality("RB", players, 10, 5));
   });
 });
 

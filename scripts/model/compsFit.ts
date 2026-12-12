@@ -25,7 +25,8 @@
 //
 // A mix's weight is its reliability at the pool's usual sample
 // (n ÷ (n + prior) at the median plays), shared so each group counts once;
-// under MIN_RELIABILITY it is not read at all.
+// under MIN_RELIABILITY it is not read at all, nor when under
+// MIN_MEASURED_SHARE of the prospects could be measured on it.
 //
 // The check that the whole thing works: profile every prospect from one half,
 // and see where his own other half ranks among everyone's other halves
@@ -33,14 +34,25 @@
 // with the priors and weights measured on other prospects only.
 // ============================================================
 import {
-  COMP_GROUPS, compDistance, compMeans, compMixes, compProfile, matchFromDistance, mixDistance, sumTallies,
-  type CompMixModel, type CompPosition, type CompPositionModel, type CompProfile, type CompTally,
+  COMP_GROUPS, COMP_QUALITY, compDistance, compMeans, compMixes, compProfile, matchFromDistance, mixDistance, qualityDistance,
+  qualityMeans, qualityMeasures, qualityModel, qualityProfile, sumQuality, sumTallies,
+  type CompMixModel, type CompPosition, type CompPositionModel, type CompProfile, type CompQualityMeasureModel, type CompQualityModel,
+  type CompTally, type QualityProfile, type QualityTally,
 } from "../../lib/scouting/playerComps";
 
-export interface FitPlayer { id: string; games: CompTally[] }
+/** A prospect's games; `quality` is the same games' "how good" tallies in the same order (C3). */
+export interface FitPlayer { id: string; games: CompTally[]; quality?: QualityTally[] }
 
 /** A mix under this reliability at the pool's usual sample is left out. */
 export const MIN_RELIABILITY = 0.3;
+/**
+ * And so is one that under this share of the position's prospects have the plays to be measured on (HALF_MIN in
+ * both halves): a reliability from a handful of prospects is not a measurement. Found in C3 (2026-12-11): a back's
+ * drops read 0.65 ± 0.75 on the 5 of 30 backs with enough targets, and a QB's play action (tagged plays only)
+ * carried 10% of the QB weight on 5 of 11 QBs at 0.57 ± 0.45. A share, not a count, so a fold of the pool is held
+ * to the same rule as the whole pool.
+ */
+export const MIN_MEASURED_SHARE = 0.5;
 /** Prior and weight for a position with too few prospects to measure. */
 export const DEFAULT_PRIOR = 40;
 /** Plays a half needs in a mix to be measured. */
@@ -72,12 +84,21 @@ export const median = (xs: readonly number[]): number => {
   return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : NaN;
 };
 
-/** Every prospect's games dealt into two halves (an odd game goes to either at random). */
-export function dealHalves(position: CompPosition, players: readonly FitPlayer[], rand: () => number): { a: CompTally; b: CompTally }[] {
+export interface Halves { a: CompTally; b: CompTally; qa: QualityTally; qb: QualityTally }
+
+/** Every prospect's games dealt into two halves (an odd game goes to either at random); a game's "how good" tally
+ *  goes with it. */
+export function dealHalves(position: CompPosition, players: readonly FitPlayer[], rand: () => number): Halves[] {
   return players.map((p) => {
-    const games = shuffled(p.games, rand);
-    const cut = games.length % 2 === 0 ? games.length / 2 : Math.floor(games.length / 2) + (rand() < 0.5 ? 1 : 0);
-    return { a: sumTallies(position, games.slice(0, cut)), b: sumTallies(position, games.slice(cut)) };
+    const order = shuffled(p.games.map((_, i) => i), rand);
+    const cut = order.length % 2 === 0 ? order.length / 2 : Math.floor(order.length / 2) + (rand() < 0.5 ? 1 : 0);
+    const first = order.slice(0, cut), rest = order.slice(cut);
+    const q = p.quality ?? [];
+    const results = (idx: readonly number[]) => sumQuality(position, idx.map((i) => q[i]).filter((t): t is QualityTally => t != null));
+    return {
+      a: sumTallies(position, first.map((i) => p.games[i])), b: sumTallies(position, rest.map((i) => p.games[i])),
+      qa: results(first), qb: results(rest),
+    };
   });
 }
 
@@ -209,24 +230,211 @@ const normalised = (mixes: Record<string, CompMixModel>): void => {
   if (sum > 0) for (const m of Object.values(mixes)) m.weight /= sum;
 };
 
-/** The model for a position from its measures: priors and reliability weights, each group counting once. */
-export function modelFromMeasures(position: CompPosition, players: readonly FitPlayer[], measures: readonly MixMeasure[]): CompPositionModel {
+/** A mix or measure is read: reliable enough at the usual sample, and measured on enough of the pool. */
+export function isRead(m: { reliability: number; players: number } | undefined, pool: number): boolean {
+  return !!m && m.reliability >= MIN_RELIABILITY && m.players >= MIN_MEASURED_SHARE * pool;
+}
+
+/** A fitted model, with what the report needs beside it: the results' say were a comp ranked on use and results
+ *  together (the app doesn't; see bothDistance). */
+export type FitModel = CompPositionModel & { resultsShare?: number; typicalBoth?: number };
+
+/** The model for a position from its measures: priors and reliability weights, each group counting once. With
+ *  `quality` (measureQuality), the "how good" side is set the same way and attached. */
+export function modelFromMeasures(
+  position: CompPosition, players: readonly FitPlayer[], measures: readonly MixMeasure[], quality?: readonly QualityMeasure[],
+): FitModel {
   const by = new Map(measures.map((m) => [m.key, m]));
   const mixes: Record<string, CompMixModel> = {};
   for (const g of COMP_GROUPS[position]) {
-    const kept = g.mixes.filter((m) => (by.get(m.key)?.reliability ?? 0) >= MIN_RELIABILITY);
+    const kept = g.mixes.filter((m) => isRead(by.get(m.key), players.length));
     for (const m of g.mixes) {
       const ms = by.get(m.key);
       mixes[m.key] = { weight: kept.includes(m) && ms ? ms.reliability / kept.length : 0, prior: ms ? ms.prior : DEFAULT_PRIOR, scale: 0 };
     }
   }
+  // Each group's say before the weights are shared out to 1: what the results' share is set against.
+  const useWeight = total(Object.values(mixes).map((m) => m.weight));
   normalised(mixes);
-  const model: CompPositionModel = { fitted: true, typical: 1, mixes };
+  const model: FitModel = { fitted: true, typical: 1, mixes };
   scaleModel(position, players, model);
+  if (quality) {
+    const side = qualityModelFromMeasures(position, players, quality);
+    model.quality = side.model;
+    model.resultsShare = side.weight + useWeight > 0 ? side.weight / (side.weight + useWeight) : 0;
+    model.typicalBoth = typicalBoth(position, players, model);
+  }
   return model;
 }
 
-/** Every group once, its mixes even, at DEFAULT_PRIOR: a position with too few prospects to measure. */
+/**
+ * Use and results as one distance, for the report's test only: each over its own usual pair (so 1 = a usual pair
+ * in it), the results at `share` (their summed group weights against the fingerprint's, so each group counts once
+ * across both). A pair with no results to compare counts as a usual pair in them. The app ranks on use alone:
+ * measured 2026-12-11, this found a back's own other half less often than use alone.
+ */
+export function bothDistance(model: FitModel, use: number, results: number | null): number {
+  const q = model.quality;
+  const u = model.typical > 0 ? use / model.typical : 0;
+  const r = results != null && q && q.typical > 0 ? results / q.typical : 1;
+  const share = Math.min(1, Math.max(0, model.resultsShare ?? 0));
+  return Math.sqrt((1 - share) * u * u + share * r * r);
+}
+
+/** The combined distance of a usual pair on full samples. */
+function typicalBoth(position: CompPosition, players: readonly FitPlayer[], model: FitModel): number {
+  const q = qualityModel(model);
+  if (!q) return 1;
+  const usage = fullProfiles(position, players, model), results = fullQuality(position, players, q);
+  const ds: number[] = [];
+  for (let i = 0; i < usage.length; i++) for (let j = i + 1; j < usage.length; j++) {
+    const u = compDistance(position, model, usage[i], usage[j]);
+    if (u) ds.push(bothDistance(model, u.distance, qualityDistance(position, q, results[i], results[j])?.distance ?? null));
+  }
+  return ds.length ? median(ds) : 1;
+}
+
+// ── The "how good" side (player comps C3) ────────────────────
+// The same test on one number per prospect instead of a mix: his number in
+// one half of his games (sum ÷ reps) against his other half's, and against
+// other prospects' halves. Reliability, the prior and the weight read exactly
+// as they do for a mix. A slice of another measure's plays is measured too
+// (it is shown when it repeats on its own) but never weighted.
+
+export interface QualityMeasure {
+  key: string;
+  group: string;
+  slice: boolean;
+  /** Prospects with HALF_MIN reps in both halves, on average over the deals. */
+  players: number;
+  halfPlays: number;
+  fullPlays: number;
+  self: number;
+  other: number;
+  halfReliability: number;
+  prior: number;
+  reliability: number;
+  /** Across prospects, one half's number against the other's. */
+  r: number | null;
+  /** The pool's number, and the SD of the prospects' full-sample numbers (fractions; those with the minimum reps). */
+  mean: number;
+  sd: number;
+}
+
+export function measureQuality(position: CompPosition, players: readonly FitPlayer[], deals: number, seed = 1): QualityMeasure[] {
+  const rand = seeded(seed);
+  const specs = qualityMeasures(position);
+  const full = players.map((p) => sumQuality(position, p.quality ?? []));
+  const acc = new Map(specs.map((m) => [m.key, { self: 0, selfN: 0, other: 0, otherN: 0, invHalf: 0, halfN: 0, players: 0, r: 0, rN: 0 }]));
+  for (let d = 0; d < deals; d++) {
+    const halves = dealHalves(position, players, rand);
+    for (const m of specs) {
+      const a = acc.get(m.key)!;
+      const rows: { a: number; b: number }[] = [];
+      for (const h of halves) {
+        const [na, sa] = h.qa[m.key], [nb, sb] = h.qb[m.key];
+        if (na < HALF_MIN || nb < HALF_MIN) continue;
+        rows.push({ a: sa / na, b: sb / nb });
+        a.invHalf += 1 / na + 1 / nb; a.halfN += 2;
+      }
+      a.players += rows.length;
+      for (let i = 0; i < rows.length; i++) {
+        a.self += (rows[i].a - rows[i].b) ** 2; a.selfN++;
+        for (let j = 0; j < rows.length; j++) if (j !== i) { a.other += (rows[i].a - rows[j].b) ** 2; a.otherN++; }
+      }
+      const r = pearson(rows.map((x) => x.a), rows.map((x) => x.b));
+      if (r != null) { a.r += r; a.rN++; }
+    }
+  }
+  const groupOf = new Map(COMP_QUALITY[position].flatMap((g) => g.measures.map((m) => [m.key, g.key] as const)));
+  const means = qualityMeans(position, full);
+  return specs.map((m) => {
+    const a = acc.get(m.key)!;
+    const self = a.selfN ? a.self / a.selfN : NaN, other = a.otherN ? a.other / a.otherN : NaN;
+    const halfPlays = a.halfN ? a.halfN / a.invHalf : 0;
+    const have = full.map((t) => t[m.key]).filter(([n]) => n >= m.min);
+    const fullPlays = median(have.map(([n]) => n));
+    const halfReliability = other > 0 ? 1 - self / other : NaN;
+    const prior = !(halfReliability > 0) ? PRIOR_MAX : Math.min(PRIOR_MAX, (halfPlays * self) / (other - self));
+    const own = have.map(([n, x]) => x / n);
+    const mu = mean(own);
+    return {
+      key: m.key, group: groupOf.get(m.key) ?? "", slice: m.sliceOf != null, players: deals ? a.players / deals : 0, halfPlays,
+      fullPlays: fullPlays || 0, self, other, halfReliability, prior, reliability: fullPlays > 0 ? fullPlays / (fullPlays + prior) : 0,
+      r: a.rN ? a.r / a.rN : null, mean: means[m.key],
+      sd: own.length > 1 ? Math.sqrt(total(own.map((x) => (x - mu) ** 2)) / (own.length - 1)) : 0,
+    };
+  });
+}
+
+/** leaveOneOut for the "how good" measures: each half-sample reliability's standard error. */
+export function leaveOneOutQuality(position: CompPosition, players: readonly FitPlayer[], deals: number, seed = 4): Map<string, number> {
+  const n = players.length;
+  const runs = players.map((_, i) => measureQuality(position, players.filter((_p, j) => j !== i), deals, seed));
+  const out = new Map<string, number>();
+  for (const m of qualityMeasures(position)) {
+    const xs = runs.map((r) => r.find((x) => x.key === m.key)!.halfReliability).filter((x) => Number.isFinite(x));
+    if (xs.length < 3) { out.set(m.key, NaN); continue; }
+    const mu = mean(xs);
+    out.set(m.key, Math.sqrt(((n - 1) / n) * total(xs.map((x) => (x - mu) ** 2))));
+  }
+  return out;
+}
+
+function fullQuality(position: CompPosition, players: readonly FitPlayer[], q: CompQualityModel): QualityProfile[] {
+  const tallies = players.map((p) => sumQuality(position, p.quality ?? []));
+  const means = qualityMeans(position, tallies);
+  return tallies.map((t) => qualityProfile(position, t, means, q));
+}
+
+/**
+ * The "how good" side from its measures. A measure counts when it is not a slice and is read (isRead), each group
+ * once; a slice is shown when it is read too and the measure it is a slice of counts. `weight` is the summed
+ * group weights before they are shared out to 1 (what the report sets against the fingerprint's). With nothing
+ * counted every weight is 0 and the app shows no results side.
+ */
+export function qualityModelFromMeasures(
+  position: CompPosition, players: readonly FitPlayer[], measures: readonly QualityMeasure[],
+): { model: CompQualityModel; weight: number } {
+  const by = new Map(measures.map((m) => [m.key, m]));
+  const read = (key: string) => isRead(by.get(key), players.length);
+  const out: Record<string, CompQualityMeasureModel> = {};
+  for (const g of COMP_QUALITY[position]) {
+    const kept = g.measures.filter((m) => !m.sliceOf && read(m.key));
+    for (const m of g.measures) {
+      const ms = by.get(m.key);
+      out[m.key] = {
+        weight: kept.includes(m) && ms ? ms.reliability / kept.length : 0,
+        prior: ms ? ms.prior : DEFAULT_PRIOR,
+        scale: 0,
+        shown: read(m.key) && (!m.sliceOf || read(m.sliceOf)),
+        reliability: ms ? ms.reliability : 0,
+      };
+    }
+  }
+  const weight = total(Object.values(out).map((m) => m.weight));
+  if (weight > 0) for (const m of Object.values(out)) m.weight /= weight;
+  const q: CompQualityModel = { typical: 1, measures: out };
+  const profiles = fullQuality(position, players, q);
+  for (const m of qualityMeasures(position)) {
+    const ds: number[] = [];
+    for (let a = 0; a < profiles.length; a++) for (let b = a + 1; b < profiles.length; b++) {
+      if (profiles[a].n[m.key] < m.min || profiles[b].n[m.key] < m.min) continue;
+      ds.push((profiles[a].value[m.key] - profiles[b].value[m.key]) ** 2);
+    }
+    const scale = mean(ds);
+    out[m.key].scale = scale > 0 ? scale : 0;
+  }
+  const pairs: number[] = [];
+  for (let a = 0; a < profiles.length; a++) for (let b = a + 1; b < profiles.length; b++) {
+    const d = qualityDistance(position, q, profiles[a], profiles[b]);
+    if (d) pairs.push(d.distance);
+  }
+  q.typical = pairs.length ? median(pairs) : 1;
+  return { model: q, weight };
+}
+
+/** Every group once, its mixes even, at DEFAULT_PRIOR: a position with too few prospects to measure. No "how good" side. */
 export function defaultModel(position: CompPosition, players: readonly FitPlayer[]): CompPositionModel {
   const mixes: Record<string, CompMixModel> = {};
   for (const g of COMP_GROUPS[position]) for (const m of g.mixes) mixes[m.key] = { weight: 1 / g.mixes.length, prior: DEFAULT_PRIOR, scale: 0 };
@@ -248,6 +456,9 @@ export function reweighted(
   return out;
 }
 
+/** What a prospect's other half is looked for on: the fingerprint, the results alone, or both as one distance. */
+export type RankedOn = "use" | "results" | "both";
+
 export interface Identified {
   /** Prospect-deals ranked. */
   n: number;
@@ -268,21 +479,38 @@ export interface Identified {
  * read with (one for all, or his fold's in heldOut).
  */
 export function identify(
-  position: CompPosition, players: readonly FitPlayer[], modelOf: (index: number) => CompPositionModel, deals: number, seed = 2,
+  position: CompPosition, players: readonly FitPlayer[], modelOf: (index: number) => FitModel, deals: number, seed = 2, by: RankedOn = "use",
 ): Identified {
   const rand = seeded(seed);
   const means = compMeans(position, players.map((p) => sumTallies(position, p.games)));
+  const resultMeans = qualityMeans(position, players.map((p) => sumQuality(position, p.quality ?? [])));
+  const withResults = (model: FitModel, profile: CompProfile, tally: QualityTally): CompProfile => {
+    const q = qualityModel(model);
+    return q ? { ...profile, quality: qualityProfile(position, tally, resultMeans, q) } : profile;
+  };
+  // Two halves' distance, and the distance of a usual pair, on what is being ranked.
+  const distance = (model: FitModel, x: CompProfile, y: CompProfile): number | null => {
+    const use = by === "results" ? null : compDistance(position, model, x, y);
+    if (by === "use") return use ? use.distance : null;
+    const q = qualityModel(model);
+    if (!q || !x.quality || !y.quality) return null;
+    const r = qualityDistance(position, q, x.quality, y.quality);
+    if (by === "results") return r ? r.distance : null;
+    return use ? bothDistance(model, use.distance, r ? r.distance : null) : null;
+  };
+  const typicalOf = (model: FitModel): number =>
+    by === "use" ? model.typical : by === "results" ? qualityModel(model)?.typical ?? 1 : model.typicalBoth ?? 1;
   let n = 0, first = 0, top3 = 0, rankSum = 0, fieldSum = 0;
   const ownMatches: number[] = [];
   for (let d = 0; d < deals; d++) {
     const halves = dealHalves(position, players, rand);
-    const profiles = new Map<CompPositionModel, { a: CompProfile[]; b: CompProfile[] }>();
-    const under = (model: CompPositionModel) => {
+    const profiles = new Map<FitModel, { a: CompProfile[]; b: CompProfile[] }>();
+    const under = (model: FitModel) => {
       let p = profiles.get(model);
       if (!p) {
         p = {
-          a: halves.map((h, i) => compProfile(position, players[i].id, 0, h.a, means, model)),
-          b: halves.map((h, i) => compProfile(position, players[i].id, 0, h.b, means, model)),
+          a: halves.map((h, i) => withResults(model, compProfile(position, players[i].id, 0, h.a, means, model), h.qa)),
+          b: halves.map((h, i) => withResults(model, compProfile(position, players[i].id, 0, h.b, means, model), h.qb)),
         };
         profiles.set(model, p);
       }
@@ -291,18 +519,18 @@ export function identify(
     for (let i = 0; i < players.length; i++) {
       const model = modelOf(i);
       const { a, b } = under(model);
-      const own = compDistance(position, model, a[i], b[i]);
-      if (!own) continue;
+      const own = distance(model, a[i], b[i]);
+      if (own == null) continue;
       let ahead = 0, field = 1;
       for (let j = 0; j < players.length; j++) {
         if (j === i) continue;
-        const other = compDistance(position, model, a[i], b[j]);
-        if (!other) continue;
+        const other = distance(model, a[i], b[j]);
+        if (other == null) continue;
         field++;
-        if (other.distance < own.distance) ahead++;
+        if (other < own) ahead++;
       }
       n++; rankSum += ahead + 1; fieldSum += field;
-      ownMatches.push(matchFromDistance(own.distance, model.typical));
+      ownMatches.push(matchFromDistance(own, typicalOf(model)));
       if (ahead === 0) first++;
       if (ahead < 3) top3++;
     }
@@ -310,14 +538,28 @@ export function identify(
   return { n, ownMatch: median(ownMatches), first: n ? first / n : NaN, top3: n ? top3 / n : NaN, meanRank: n ? rankSum / n : NaN, chance: fieldSum ? n / fieldSum : NaN };
 }
 
-/** identify with each prospect read by a model measured on the other folds' prospects only. */
-export function heldOut(position: CompPosition, players: readonly FitPlayer[], folds: number, deals: number, seed = 3): Identified {
+/** Each fold's model, measured on the other folds' prospects only (the "how good" side too, when the players
+ *  carry their results), and which fold each prospect is in. */
+export function foldModels(
+  position: CompPosition, players: readonly FitPlayer[], folds: number, deals: number, seed = 3,
+): { models: FitModel[]; foldOf: (index: number) => number } {
   const rand = seeded(seed);
   const order = shuffled(players.map((_, i) => i), rand);
-  const foldOf = new Map(order.map((idx, k) => [idx, k % folds]));
+  const fold = new Map(order.map((idx, k) => [idx, k % folds]));
+  const results = players.some((p) => p.quality);
   const models = Array.from({ length: folds }, (_, f) => {
-    const train = players.filter((_, i) => foldOf.get(i) !== f);
-    return modelFromMeasures(position, train, measureMixes(position, train, deals, seed + 10 + f));
+    const train = players.filter((_, i) => fold.get(i) !== f);
+    return modelFromMeasures(
+      position, train, measureMixes(position, train, deals, seed + 10 + f), results ? measureQuality(position, train, deals, seed + 10 + f) : undefined,
+    );
   });
-  return identify(position, players, (i) => models[foldOf.get(i) ?? 0], deals, seed + 1);
+  return { models, foldOf: (i) => fold.get(i) ?? 0 };
+}
+
+/** identify with each prospect read by a model measured on the other folds' prospects only. */
+export function heldOut(
+  position: CompPosition, players: readonly FitPlayer[], folds: number, deals: number, seed = 3, by: RankedOn = "use",
+): Identified {
+  const { models, foldOf } = foldModels(position, players, folds, deals, seed);
+  return identify(position, players, (i) => models[foldOf(i)], deals, seed + 1, by);
 }

@@ -1,11 +1,11 @@
-// Tests for the player comps fingerprint (player comps C1).
+// Tests for the player comps fingerprint (player comps C1) and its "how good" side (C3).
 
 import { describe, it, expect } from "vitest";
 import {
-  COMP_GROUPS, COMP_MIN_COVERAGE, COMP_MIN_GAMES, COMP_MIN_POOL, COMP_MODEL, COMP_POSITIONS, buildCompPool, closestComps, compDistance, compMeans,
-  compGameTallies, compMixes, compPlayers, compProfile, compTier, emptyTally, matchFromDistance, mixDistance, prospectComps, qbGameTallies,
-  rbGameTallies, sumTallies, teGameTallies,
-  wrGameTallies, type CompPlayer, type CompPositionModel, type CompTally,
+  COMP_GROUPS, COMP_MIN_COVERAGE, COMP_MIN_GAMES, COMP_MIN_POOL, COMP_MIN_RESULTS_COVERAGE, COMP_MODEL, COMP_POSITIONS, COMP_QUALITY, buildCompPool, closestComps, compDistance,
+  compMeans, compGameTallies, compMixes, compPlayers, compProfile, compTier, emptyQuality, emptyTally, matchFromDistance, mixDistance, prospectComps,
+  qbGameTallies, qualityDistance, qualityMeans, qualityMeasures, qualityModel, qualityProfile, rbGameTallies, sumQuality, sumTallies, teGameTallies,
+  wrGameTallies, type CompPlayer, type CompPositionModel, type CompQualityModel, type CompTally, type QualityTally,
 } from "@/lib/scouting/playerComps";
 import type { QBPlay, RBPlay, TEPlay } from "@/lib/types";
 
@@ -143,6 +143,25 @@ describe("compPlayers", () => {
     expect(players.map((p) => p.id)).toEqual(["a", "b"]);
     expect(players[0].games.map((t) => cat("RB", t, "role", "carry"))).toEqual([3, 7]);
     expect(players[1].games).toEqual([]);
+    expect(players[0].quality).toBeUndefined();
+  });
+
+  it("carries each kept game's results in the same order, empty where a game has none", () => {
+    const plays = (gameId: string, n: number) => Array.from({ length: n }, () => rb({ game_id: gameId }));
+    const tallies = rbGameTallies([...plays("new1", 3), ...plays("new2", 7), ...plays("old", 5)]);
+    const results = new Map<string, QualityTally>([
+      ["new2", { ...emptyQuality("RB"), srae: [7, 1.5] }],
+      ["old", { ...emptyQuality("RB"), srae: [5, -2] }],
+    ]);
+    const [a] = compPlayers("RB", [{ id: "a", position: "RB" }], [
+      { id: "new2", prospect_id: "a", created_at: "2026-11-02T00:00:00Z" },
+      { id: "new1", prospect_id: "a", created_at: "2026-10-02T00:00:00Z" },
+      { id: "old", prospect_id: "a", created_at: "2026-04-30T12:00:00Z" },
+    ], tallies, results);
+    expect(a.quality).toHaveLength(2);
+    expect(a.quality![0].srae).toEqual([0, 0]);
+    expect(a.quality![1].srae).toEqual([7, 1.5]);
+    expect(sumQuality("RB", a.quality!).srae).toEqual([7, 1.5]);
   });
 });
 
@@ -276,6 +295,106 @@ describe("the pool and a prospect's comps", () => {
   });
 });
 
+describe("how good (C3)", () => {
+  const side = (over: Partial<Record<string, Partial<CompQualityModel["measures"][string]>>> = {}): CompQualityModel => ({
+    typical: 1,
+    measures: Object.fromEntries(qualityMeasures("RB").map((m) => [m.key, { weight: 0, prior: 0, scale: 0.01, shown: false, reliability: 0.5, ...over[m.key] }])),
+  });
+  const model = (q: CompQualityModel | null): CompPositionModel => ({
+    fitted: true, typical: 1, quality: q,
+    mixes: Object.fromEntries(compMixes("RB").map((m) => [m.key, { weight: m.key === "role" ? 1 : 0, prior: 5, scale: 0.05 }])),
+  });
+  /** A back with `games` games of 50 snaps at the given carry share, 25 runs at `above` over expected and 10 pass blocks at `blocks` won. */
+  const back = (id: string, carry: number, above: number, blocks: number | null, games = COMP_MIN_GAMES): CompPlayer => ({
+    id,
+    games: Array.from({ length: games }, () => ({ ...emptyTally("RB"), role: [Math.round(50 * carry), 50 - Math.round(50 * carry), 0, 0, 0] })),
+    quality: Array.from({ length: games }, () => ({ ...emptyQuality("RB"), srae: [25, 25 * above], ...(blocks != null ? { pass_block: [10, 10 * blocks] } : {}) }) as QualityTally),
+  });
+
+  it("pulls a number toward the pool's by the prior, all the way with no reps", () => {
+    const q = side({ srae: { weight: 1, prior: 100, shown: true } });
+    const tally: QualityTally = { ...emptyQuality("RB"), srae: [100, 10] };
+    const p = qualityProfile("RB", tally, { ...qualityMeans("RB", []), srae: 0.02 }, q);
+    expect(p.raw.srae).toBeCloseTo(0.1, 10);
+    expect(p.value.srae).toBeCloseTo((10 + 100 * 0.02) / 200, 10);
+    expect(p.n.srae).toBe(100);
+    expect(p.raw.pass_block).toBeNull();
+    // The pool's number is the mean of the prospects' own, over those with the measure's minimum reps.
+    const means = qualityMeans("RB", [tally, { ...emptyQuality("RB"), srae: [50, -5] }, { ...emptyQuality("RB"), srae: [5, 5] }]);
+    expect(means.srae).toBeCloseTo(0, 10);
+    expect(means.pass_block).toBe(0);
+  });
+
+  it("measures two prospects on the counted measures both have the reps for", () => {
+    const q = side({ srae: { weight: 0.5, shown: true, scale: 0.01 }, pass_block: { weight: 0.5, shown: true, scale: 0.04 } });
+    const means = qualityMeans("RB", []);
+    const prof = (srae: [number, number], pb: [number, number]) => qualityProfile("RB", { ...emptyQuality("RB"), srae, pass_block: pb }, means, q);
+    const a = prof([100, 10], [40, 36]), b = prof([100, 0], [40, 28]);
+    const d = qualityDistance("RB", q, a, b)!;
+    expect(d.byMix.srae).toBeCloseTo(0.1 ** 2 / 0.01, 10);
+    expect(d.byMix.pass_block).toBeCloseTo(0.2 ** 2 / 0.04, 10);
+    expect(d.distance).toBeCloseTo(1, 10);
+    expect(d.coverage).toBe(1);
+    expect(qualityDistance("RB", q, a, a)!.distance).toBe(0);
+    // Under the pass-block minimum: compared on the runs alone, down to a third of the weight.
+    const thin = prof([100, 0], [5, 5]);
+    expect(COMP_MIN_RESULTS_COVERAGE).toBeCloseTo(1 / 3, 10);
+    expect(Object.keys(qualityDistance("RB", q, a, thin)!.byMix)).toEqual(["srae"]);
+    expect(qualityDistance("RB", side({ srae: { weight: 0.4, shown: true }, pass_block: { weight: 0.6, shown: true } }), a, thin)!.coverage).toBeCloseTo(0.4, 10);
+    expect(qualityDistance("RB", side({ srae: { weight: 0.3, shown: true }, pass_block: { weight: 0.7, shown: true } }), a, thin)).toBeNull();
+  });
+
+  it("has no results side until a measure is counted", () => {
+    expect(qualityModel(model(null))).toBeNull();
+    expect(qualityModel(model(side()))).toBeNull();
+    expect(qualityModel(model(side({ srae: { weight: 1, shown: true } })))).not.toBeNull();
+  });
+
+  const q = side({ srae: { weight: 0.5, prior: 0, shown: true, scale: 0.005 }, pass_block: { weight: 0.5, prior: 0, shown: true, scale: 0.02 }, srae_in: { shown: true } });
+  const others = Array.from({ length: 9 }, (_, i) => back(`rb${i}`, 0.3 + 0.02 * i, -0.04 + 0.01 * i, 0.7 + 0.02 * i));
+  const me = back("me", 0.8, 0.1, 0.9), twin = back("twin", 0.76, 0.1, 0.9), lesser = back("lesser", 0.78, -0.1, 0.6), noBlocks = back("noBlocks", 0.74, 0.1, null);
+
+  it("puts each comp's results beside the match without moving it or the order", () => {
+    const players = [...others, me, twin, lesser, noBlocks];
+    const withResults = closestComps(buildCompPool("RB", players, model(q)), "me", 3);
+    const useOnly = closestComps(buildCompPool("RB", players, model(null)), "me", 3);
+    expect(withResults.map((c) => c.id)).toEqual(useOnly.map((c) => c.id));
+    expect(withResults.map((c) => c.match)).toEqual(useOnly.map((c) => c.match));
+    expect(useOnly.every((c) => c.results === null)).toBe(true);
+    // The three used like him, by carry share: lesser (0.78), twin (0.76), noBlocks (0.74).
+    expect(withResults.map((c) => c.id)).toEqual(["lesser", "twin", "noBlocks"]);
+    const [low, same, thin] = withResults.map((c) => c.results!);
+    expect(same.match).toBeCloseTo(100, 6);
+    expect(same.tier).toBe("Elite");
+    expect(low.match!).toBeLessThan(10);
+    expect(low.tier).toBe("Loose");
+    // His number first, as charted, with the reps behind each.
+    const runs = low.rows.find((r) => r.key === "srae")!;
+    expect(runs).toMatchObject({ label: "Run success", kind: "above", slice: false, hisReps: 100, theirReps: 100 });
+    expect(runs.his).toBeCloseTo(0.1, 10);
+    expect(runs.theirs).toBeCloseTo(-0.1, 10);
+    // Shown measures only, in the position's order; a slice neither has the reps for isn't a row.
+    expect(low.rows.map((r) => r.key)).toEqual(["srae", "pass_block"]);
+    // The comp with no pass blocks: compared on the runs (half the weight), his blocks shown as missing.
+    expect(thin.match).toBeCloseTo(100, 6);
+    expect(thin.coverage).toBeCloseTo(0.5, 10);
+    expect(same.coverage).toBe(1);
+    expect(thin.rows.find((r) => r.key === "pass_block")).toMatchObject({ theirs: null, theirReps: 0 });
+    expect(thin.rows.find((r) => r.key === "pass_block")!.his).toBeCloseTo(0.9, 10);
+  });
+
+  it("says on his page whether the position has a results side", () => {
+    const players = [...others, me, twin];
+    expect(prospectComps("RB", players, "me", model(q))).toMatchObject({ kind: "comps", results: true });
+    expect(prospectComps("RB", players, "me", model(side()))).toMatchObject({ kind: "comps", results: false });
+    // The players came without their results: nothing to show.
+    const bare = players.map(({ id, games }) => ({ id, games }));
+    const got = prospectComps("RB", bare, "me", model(q));
+    expect(got).toMatchObject({ kind: "comps", results: false });
+    if (got.kind === "comps") expect(got.comps[0].results).toBeNull();
+  });
+});
+
 describe("compGameTallies", () => {
   it("reads each position from its own source, and a WR with no route cells on his alignment and targets", () => {
     const src = {
@@ -308,6 +427,39 @@ describe("the fitted numbers (models/playerComps.json)", () => {
         sum += m.weight;
       }
       expect(sum).toBeCloseTo(1, 2);
+    }
+  });
+
+  it("has every how-good measure of a fitted position, counted ones adding to 1, a slice never counted", () => {
+    for (const position of COMP_POSITIONS) {
+      const model = COMP_MODEL[position];
+      if (!model.fitted) { expect(qualityModel(model)).toBeNull(); continue; }
+      const q = model.quality!;
+      expect(Object.keys(q.measures).sort()).toEqual(qualityMeasures(position).map((m) => m.key).sort());
+      let sum = 0;
+      for (const spec of qualityMeasures(position)) {
+        const m = q.measures[spec.key];
+        expect(m.weight).toBeGreaterThanOrEqual(0);
+        expect(m.prior).toBeGreaterThanOrEqual(0);
+        if (spec.sliceOf) expect(m.weight).toBe(0);
+        if (m.weight > 0) { expect(m.shown).toBe(true); expect(m.scale).toBeGreaterThan(0); }
+        // Shown = it repeats: at least the floor (0.3) of a gap is the player.
+        if (m.shown) expect(m.reliability).toBeGreaterThanOrEqual(0.3);
+        expect(m.reliability).toBeLessThanOrEqual(1);
+        if (m.shown && spec.sliceOf) expect(q.measures[spec.sliceOf].weight).toBeGreaterThan(0);
+        sum += m.weight;
+      }
+      if (qualityModel(model)) { expect(sum).toBeCloseTo(1, 2); expect(q.typical).toBeGreaterThan(0); } else expect(sum).toBe(0);
+    }
+  });
+
+  it("gives every how-good measure a key of its own, and a slice a measure of its group to be a slice of", () => {
+    for (const position of COMP_POSITIONS) {
+      const keys = qualityMeasures(position).map((m) => m.key);
+      expect(new Set(keys).size).toBe(keys.length);
+      for (const g of COMP_QUALITY[position]) for (const m of g.measures) {
+        if (m.sliceOf) expect(g.measures.some((x) => x.key === m.sliceOf && !x.sliceOf)).toBe(true);
+      }
     }
   });
 

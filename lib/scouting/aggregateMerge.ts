@@ -637,10 +637,13 @@ export function buildWRGameSplits(
 // visitor for that row's cells, or null to skip the row. The model fits on
 // every game; the rows visited are each player's sample games only (an
 // imported game he has set aside is skipped, sampleGames.ts).
-type WRCellVisitor = (c: { n: number; w: number; route_type: string }, resid: number) => void;
+type WRCellVisitor = (c: { n: number; w: number; route_type: string; coverage: string }, resid: number) => void;
+/** What the residuals read of a game: its season, era, and whether it is set aside. */
+export type WRSampleGame = Pick<ScoutingGame, "id" | "prospect_id" | "season_year" | "created_at" | "count_in_sample">
+  & Partial<Pick<ScoutingGame, "played_hurt" | "left_early">>;
 function visitWRGameResiduals(
   gameRows: ProspectGameRouteCellsRow[],
-  games: readonly ScoutingGame[],
+  games: readonly WRSampleGame[],
   tagRows: readonly ProspectGameRouteTagCellsRow[],
   onRow: (row: ProspectGameRouteCellsRow) => WRCellVisitor | null,
 ): void {
@@ -661,6 +664,35 @@ function visitWRGameResiduals(
       visit(c, c.open - c.n * expectedFor(model, c));
     }
   }
+}
+
+/** One WR game's routes of one route type against one coverage, with their summed residual (open − expected) under
+ *  the WR model. Unweighted. `core` = not a nine or a screen (cSAE's routes). */
+export interface WRGameResidual {
+  prospect_id: string;
+  game_id: string;
+  route_type: string;
+  coverage: string;
+  core: boolean;
+  n: number;
+  resid: number;
+}
+
+/** Every sample game's route residuals by route and coverage, for the player comps' "how good" side
+ *  (compQuality.ts): the same model and cells as the tier and game splits. */
+export function wrGameResiduals(
+  gameRows: ProspectGameRouteCellsRow[],
+  games: readonly WRSampleGame[] = [],
+  tagRows: readonly ProspectGameRouteTagCellsRow[] = [],
+): WRGameResidual[] {
+  const out: WRGameResidual[] = [];
+  visitWRGameResiduals(gameRows, games, tagRows, (row) => (c, resid) => {
+    out.push({
+      prospect_id: row.prospect_id, game_id: row.game_id, route_type: c.route_type, coverage: c.coverage,
+      core: !SAE_EX_ROUTE_TYPES.has(c.route_type), n: c.n, resid,
+    });
+  });
+  return out;
 }
 
 // computeSAE / computeCoreSAE plus the sample behind each, for the

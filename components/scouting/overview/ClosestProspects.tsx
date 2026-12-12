@@ -2,9 +2,10 @@
 import { useMemo } from "react";
 import type { Prospect } from "../../../lib/types";
 import {
-  COMP_MIN_GAMES, COMP_MIN_POOL, COMP_POSITIONS, compGameTallies, compPlayers, compTier, prospectComps,
-  type CompMatch, type CompPosition, type CompTier, type CompTrait, type ProspectComps,
+  COMP_MIN_GAMES, COMP_MIN_POOL, COMP_MODEL, COMP_POSITIONS, COMP_QUALITY, compGameTallies, compPlayers, compTier, prospectComps, qualityMeasures,
+  qualityModel, type CompMatch, type CompPosition, type CompQualityRow, type CompTier, type CompTrait, type ProspectComps,
 } from "../../../lib/scouting/playerComps";
+import { qualityGameTallies } from "../../../lib/scouting/compQuality";
 import { useScoutingNav } from "../shared/ScoutingNav";
 import { ReportCard, SectionTitle } from "./ReportParts";
 import { useReportTheme } from "./reportTheme";
@@ -12,6 +13,8 @@ import type { OverviewData } from "./useProspectReport";
 
 // The prospect page's "Closest prospects" card (player comps C2, 2026-12-11): which of the user's own charted
 // prospects at the position is used most like this one (playerComps.ts). Under the Overview report.
+// Since C3 each comp also says how good the two are at it, on the results that repeat between halves of a
+// prospect's games (RB only on 2026-12-11); the match and the order stay on use.
 
 const TIER_PILL: Record<CompTier, string> = {
   Elite: "border-emerald-800 bg-emerald-950 text-emerald-300",
@@ -30,6 +33,41 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** "Slot: 85% and 80% of snaps (pool 32%)". */
 export function compTraitText(t: CompTrait): string {
   return `${t.label}: ${pct(t.his)} and ${pct(t.theirs)} of ${t.of} (pool ${pct(t.pool)})`;
+}
+
+const signed = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(1)}`;
+
+/** "Run success: +13.5 and +4.0 pts above expected (202 and 117 runs)": his number first, then the comp's. */
+export function compResultText(r: CompQualityRow): string {
+  const show = (v: number | null) => (v == null ? "too few" : r.kind === "above" ? signed(v) : pct(v));
+  const reps = `(${r.hisReps} and ${r.theirReps} ${r.of})`;
+  return r.kind === "above"
+    ? `${r.label}: ${show(r.his)} and ${show(r.theirs)} pts above expected ${reps}`
+    : `${r.label}: ${show(r.his)} and ${show(r.theirs)} ${reps}`;
+}
+
+const listed = (xs: readonly string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+const POS_ONE: Record<CompPosition, string> = { QB: "quarterback", RB: "back", WR: "receiver", TE: "tight end" };
+
+/**
+ * What the card says about the "how good" side under the comps. With one: which results are read, and that they
+ * sit beside the match. Without: that nothing tried repeats yet at the position. Exported for its test.
+ */
+export function compResultsNote(pos: CompPosition, on: boolean): string {
+  const model = qualityModel(COMP_MODEL[pos]);
+  if (on && model) {
+    // Each result with how much of a gap in it is the player: spelled out on the first, a bare share after.
+    const read = qualityMeasures(pos).filter((m) => model.measures[m.key]?.shown).map((m, i) => {
+      const share = pct(model.measures[m.key].reliability);
+      return `${m.label.toLowerCase()} (${i === 0 ? `at the usual sample about ${share} of a gap between two ${POS_ONE[pos]}s is the player, the rest luck` : share})`;
+    });
+    return `How good at it sits beside the match and never moves it. Only results that repeat between two halves of a ${POS_ONE[pos]}'s games are read, `
+      + `his number first, then the comp's: ${listed(read)}. Each is pulled toward the pool for its sample before the two are compared: `
+      + "results match 100 = the same level, 50 = as far apart as two of them usually are.";
+  }
+  const tried = COMP_QUALITY[pos].flatMap((g) => g.measures).filter((m) => !m.sliceOf).map((m) => m.label.toLowerCase());
+  return `It reads how he is used, not how good he is: none of the results tried (${listed(tried)}) repeats between two halves of a ${POS_ONE[pos]}'s games `
+    + "on the charting so far, so comparing two of them on those would mostly compare luck. It is measured again at each refit.";
 }
 
 /** The line under the title: what is compared, and with whom. Exported for its test. */
@@ -52,9 +90,10 @@ export function compsIntro(pos: CompPosition, state: ProspectComps): string {
   }
 }
 
-function CompCard({ c, prospect, onOpen }: { c: CompMatch; prospect: Prospect | undefined; onOpen?: (p: Prospect) => void }) {
+function CompCard({ c, prospect, subject, onOpen }: { c: CompMatch; prospect: Prospect | undefined; subject: string; onOpen?: (p: Prospect) => void }) {
   const t = useReportTheme();
   const name = prospect?.name ?? "Unknown prospect";
+  const results = c.results && c.results.rows.length > 0 ? c.results : null;
   const facts = [prospect?.draft_class_year, prospect?.school, plural(c.games, "game")].filter(Boolean).join(" · ");
   const drove = c.groups[0];
   const title = [
@@ -100,6 +139,25 @@ function CompCard({ c, prospect, onOpen }: { c: CompMatch; prospect: Prospect | 
       ) : (
         <span className={`text-xs ${t.muted}`}>Nothing both sit far from the pool on: close in the usual spots.</span>
       )}
+      {results && (
+        <div className="flex flex-col gap-1" aria-label="How good at it">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className={`text-[12px] font-semibold tracking-wider uppercase ${t.label}`}>How good at it</span>
+            {results.match != null && (
+              <span
+                className={`text-xs tabular-nums ${t.muted}`}
+                title={"Results match: 100 = the same level, 50 = as far apart as two of them usually are. It doesn't move the match above."
+                  + (results.coverage < 0.999 ? ` Compared on ${pct(results.coverage)} of the results: one of the two has too few reps for the rest.` : "")}
+              >
+                results match <span className={`font-semibold ${t.body}`}>{Math.round(results.match)}</span>
+              </span>
+            )}
+          </div>
+          {results.rows.map((r) => (
+            <span key={r.key} className={`text-xs ${t.body}`} title={`${subject} first, then ${name}.`}>{compResultText(r)}</span>
+          ))}
+        </div>
+      )}
     </li>
   );
 }
@@ -118,11 +176,13 @@ export default function ClosestProspects({ prospectId, data }: { prospectId: str
 
   const players = useMemo(() => {
     if (!pos) return null;
-    const tallies = compGameTallies(pos, {
-      rbPlays, qbPlays, tePlays, alignment: gameAlignment ?? [], routeCells: gameRouteCells, routeCounts: gradingData.routeCounts,
-    });
-    return compPlayers(pos, prospects, games, tallies);
-  }, [pos, prospects, games, rbPlays, qbPlays, tePlays, gameAlignment, gameRouteCells, gradingData.routeCounts]);
+    const src = { rbPlays, qbPlays, tePlays, alignment: gameAlignment ?? [], routeCells: gameRouteCells, routeCounts: gradingData.routeCounts };
+    // The "how good" tallies refit the position's difficulty models, so they are built only where a result is read.
+    const side = qualityModel(COMP_MODEL[pos]);
+    const shown = side && new Set(Object.entries(side.measures).filter(([, m]) => m.shown).map(([key]) => key));
+    const results = shown ? qualityGameTallies(pos, { ...src, games, routeTagCells: gradingData.routeTagCells }, shown) : undefined;
+    return compPlayers(pos, prospects, games, compGameTallies(pos, src), results);
+  }, [pos, prospects, games, rbPlays, qbPlays, tePlays, gameAlignment, gameRouteCells, gradingData.routeCounts, gradingData.routeTagCells]);
   const state = useMemo(() => (pos && players ? prospectComps(pos, players, prospectId) : null), [pos, players, prospectId]);
 
   if (!prospect || !pos || !state) return null;
@@ -136,14 +196,15 @@ export default function ClosestProspects({ prospectId, data }: { prospectId: str
         </div>
         {state.kind === "comps" && (
           <ul className={`grid gap-3 ${t.layout.lg}`}>
-            {state.comps.map((c) => <CompCard key={c.id} c={c} prospect={byId.get(c.id)} onOpen={nav?.step} />)}
+            {state.comps.map((c) => <CompCard key={c.id} c={c} prospect={byId.get(c.id)} subject={prospect.name} onOpen={nav?.step} />)}
           </ul>
         )}
         {state.kind === "comps" && (
           <p className={`text-xs leading-relaxed ${t.muted}`}>
             Every prospect charted in the app is class 2027 or later, so a comp says he is used like this other prospect, not what either
-            turned into: there are no NFL results behind it yet. It reads how he is used, not how good he is{pos === "RB" ? " (a back's explosive and broken-tackle runs count as run style)" : ""};
-            games from the April import aren&apos;t counted.
+            turned into: there are no NFL results behind it yet. {compResultsNote(pos, state.results)}
+            {pos === "RB" ? " A back's explosive and broken-tackle runs count as run style, in the match." : ""} Games from the April import
+            aren&apos;t counted.
           </p>
         )}
       </section>

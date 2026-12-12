@@ -1,8 +1,8 @@
 // ============================================================
 // Player comps: which of the user's own charted prospects is used most like
-// this one (player comps C1, 2026-12-11). Pure; client-safe. The prospect
-// page's "Closest prospects" card reads it (C2, ClosestProspects.tsx); it
-// feeds no score.
+// this one (player comps C1, 2026-12-11), and since C3 how good each is at
+// it. Pure; client-safe. The prospect page's "Closest prospects" card reads it
+// (C2, ClosestProspects.tsx); it feeds no score.
 // ============================================================
 // The user, 2026-12-11, after Reception Perception's comp page: "I really only
 // want to do a comp based on my own players i dont want to tie it into RP's i
@@ -44,6 +44,17 @@
 // usually are. Numbers are per position in models/playerComps.json, written
 // by the fit script.
 //
+// THE "HOW GOOD" SIDE (C3) is kept apart from the fingerprint: a few
+// measures of how well he does what he is asked to do, each a number per
+// prospect instead of a mix (COMP_QUALITY, below; compQuality.ts builds each
+// game's tally from the app's own difficulty models). The same half test
+// decides which are read, with the same prior and weights; two prospects'
+// results match is 100 for the same level and 50 for a usual pair. It is
+// shown beside each comp and never moves the match or the order: measured
+// 2026-12-11, ranking on use and results together found a prospect's own
+// other half less often than use alone (fit-player-comps.ts reports it at
+// every refit).
+//
 // To say plainly on any screen: every in-app prospect is class 2027 or later,
 // so a comp is "used like this other prospect", with no NFL result behind it
 // until charted classes are drafted.
@@ -63,6 +74,12 @@ export const COMP_MIN_GAMES = 4;
 export const COMP_MIN_POOL = 10;
 /** The share of the weight a pair must have plays for. */
 export const COMP_MIN_COVERAGE = 0.5;
+/**
+ * The same floor for the "how good" side, lower because it has few measures: at a half, two backs with their runs
+ * but too few pass blocks got no results match at all (run success is 46% of the RB weight, fitted 2026-12-11),
+ * which was 77 of the 145 comp cards. At a third they are compared on the runs, and the card says on how much.
+ */
+export const COMP_MIN_RESULTS_COVERAGE = 1 / 3;
 
 export interface CompMixSpec {
   key: string;
@@ -335,6 +352,8 @@ export interface CompPlayer {
   id: string;
   /** One tally per game, oldest charted first. */
   games: CompTally[];
+  /** The same games' "how good" tallies, in the same order (absent = not loaded: no results side). */
+  quality?: QualityTally[];
 }
 
 const tallyPlays = (t: CompTally): number => Object.values(t).reduce((most, counts) => Math.max(most, counts.reduce((a, b) => a + b, 0)), 0);
@@ -349,19 +368,25 @@ export function compPlayers(
   prospects: readonly Pick<Prospect, "id" | "position">[],
   games: readonly Pick<ScoutingGame, "id" | "prospect_id" | "created_at">[],
   tallies: ReadonlyMap<string, CompTally>,
+  /** Each game's "how good" tally (compQuality.ts). Given, every player carries one per game, empty where a game has none. */
+  quality?: ReadonlyMap<string, QualityTally>,
 ): CompPlayer[] {
-  const byProspect = new Map<string, { at: string; tally: CompTally }[]>();
+  const byProspect = new Map<string, { at: string; id: string; tally: CompTally }[]>();
   for (const g of games) {
     if (gameSource(g) !== "in_app") continue;
     const tally = tallies.get(g.id);
     if (!tally || !(tallyPlays(tally) > 0)) continue;
     const list = byProspect.get(g.prospect_id);
-    if (list) list.push({ at: g.created_at, tally }); else byProspect.set(g.prospect_id, [{ at: g.created_at, tally }]);
+    if (list) list.push({ at: g.created_at, id: g.id, tally }); else byProspect.set(g.prospect_id, [{ at: g.created_at, id: g.id, tally }]);
   }
-  return prospects.filter((p) => p.position === position).map((p) => ({
-    id: p.id,
-    games: (byProspect.get(p.id) ?? []).sort((a, b) => a.at.localeCompare(b.at)).map((x) => x.tally),
-  }));
+  return prospects.filter((p) => p.position === position).map((p) => {
+    const own = (byProspect.get(p.id) ?? []).sort((a, b) => a.at.localeCompare(b.at));
+    return {
+      id: p.id,
+      games: own.map((x) => x.tally),
+      ...(quality ? { quality: own.map((x) => quality.get(x.id) ?? emptyQuality(position)) } : {}),
+    };
+  });
 }
 
 // ── The model ────────────────────────────────────────────────
@@ -380,6 +405,8 @@ export interface CompPositionModel {
   /** The distance of a usual pair: match 50. */
   typical: number;
   mixes: Record<string, CompMixModel>;
+  /** The "how good" side (C3). Absent or null = none measured: comps are on use alone. */
+  quality?: CompQualityModel | null;
 }
 export type CompModel = Record<CompPosition, CompPositionModel>;
 
@@ -396,6 +423,8 @@ export interface CompProfile {
   raw: Record<string, number[] | null>;
   /** Each mix's shares after the pull to the pool: what is compared. */
   share: Record<string, number[]>;
+  /** His "how good" numbers, when the pool has that side. */
+  quality?: QualityProfile;
 }
 
 const total = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
@@ -484,6 +513,235 @@ export function compTier(match: number): CompTier {
   return (COMP_TIERS.find((t) => match >= t.min) ?? COMP_TIERS[COMP_TIERS.length - 1]).tier;
 }
 
+// ── The "how good" side (player comps C3) ────────────────────
+// How well he does what he is asked to do, on the same in-app games: the
+// app's adjusted scores (points above what its difficulty model expects on
+// his own plays: getting open, running, accuracy, blocking) and the charted
+// rates the AE Score counts beside them (drops, sacks when pressured, pass
+// blocks won). compQuality.ts builds each game's tally.
+//
+// A measure is one number per prospect, not a mix, and goes through the same
+// steps: pulled toward the pool's by a prior in reps ((sum + prior × pool) ÷
+// (reps + prior)), two prospects' squared gap over the pool's usual one
+// (`scale`), the measures averaged at their `weight`. A measure the half test
+// says doesn't repeat is not read and not shown (`shown` false). A slice of
+// another measure's plays (a receiver against man, a QB's deep throws) is
+// shown when it repeats on its own and never weighted: its plays already
+// count in the measure it is a slice of.
+
+export interface CompQualitySpec {
+  key: string;
+  label: string;
+  /** What its reps are, for a sentence: "routes". */
+  of: string;
+  /** "above" = points above what the difficulty model expects on the same plays; "rate" = a plain rate. */
+  kind: "above" | "rate";
+  /** -1 = lower is better (drops, sacks). */
+  dir: 1 | -1;
+  /** Reps a prospect needs for it to count in a pair, or be shown. */
+  min: number;
+  /** A slice of this measure's plays: shown, never weighted. */
+  sliceOf?: string;
+}
+export interface CompQualityGroupSpec { key: string; label: string; measures: readonly CompQualitySpec[] }
+
+const above = (key: string, label: string, of: string, min: number, sliceOf?: string): CompQualitySpec =>
+  ({ key, label, of, kind: "above", dir: 1, min, ...(sliceOf ? { sliceOf } : {}) });
+const rate = (key: string, label: string, of: string, min: number, dir: 1 | -1 = 1): CompQualitySpec => ({ key, label, of, kind: "rate", dir, min });
+
+export const COMP_QUALITY: Readonly<Record<CompPosition, readonly CompQualityGroupSpec[]>> = {
+  WR: [
+    { key: "open", label: "Getting open", measures: [
+      above("sae", "Getting open", "routes", 40),
+      above("sae_core", "On core routes", "core routes", 40, "sae"),
+      above("sae_man", "Against man", "routes against man", 20, "sae"),
+      above("sae_zone", "Against zone", "routes against zone", 20, "sae"),
+      above("sae_press", "Against press", "routes against press", 20, "sae"),
+    ] },
+    { key: "hands", label: "Hands", measures: [rate("drop", "Drops", "catchable targets", 15, -1)] },
+    { key: "release", label: "Release", measures: [rate("press_win", "Release against press", "tagged press routes", 10)] },
+  ],
+  RB: [
+    { key: "running", label: "Running", measures: [
+      above("srae", "Run success", "runs", 20),
+      above("srae_in", "Inside runs", "inside runs", 10, "srae"),
+      above("srae_out", "Outside runs", "outside runs", 10, "srae"),
+    ] },
+    { key: "reads", label: "Reads", measures: [rate("missed_read", "Missed reads", "tagged carries", 20, -1)] },
+    { key: "receiving", label: "Passing game", measures: [
+      rate("open", "Open on routes", "routes", 15),
+      rate("drop", "Drops", "targets", 8, -1),
+    ] },
+    { key: "protection", label: "Pass protection", measures: [rate("pass_block", "Pass blocks won", "pass blocks", 15)] },
+  ],
+  QB: [
+    { key: "accuracy", label: "Accuracy", measures: [
+      above("aae", "Accuracy", "graded throws", 40),
+      above("aae_deep", "Deep throws", "deep throws", 10, "aae"),
+      above("aae_mid", "Intermediate throws", "intermediate throws", 10, "aae"),
+      above("aae_short", "Short throws", "short throws", 10, "aae"),
+    ] },
+    { key: "pocket", label: "Pocket", measures: [rate("sacked", "Sacked when pressured", "pressured dropbacks", 20, -1)] },
+    { key: "decisions", label: "Decisions", measures: [
+      rate("late", "Late throws", "tagged throws", 25, -1),
+      rate("better", "Better option missed", "tagged dropbacks", 25, -1),
+    ] },
+    { key: "running", label: "Running", measures: [rate("run_success", "Run success", "tagged runs", 10)] },
+  ],
+  TE: [
+    { key: "open", label: "Getting open", measures: [above("saer", "Getting open", "rated routes", 20)] },
+    { key: "blocking", label: "Blocking", measures: [above("saeb", "Blocks won", "rated blocks", 20)] },
+    { key: "release", label: "Release", measures: [rate("press_win", "Release against press", "tagged press routes", 10)] },
+  ],
+};
+
+/** Every "how good" measure of a position, in group order. */
+export function qualityMeasures(position: CompPosition): CompQualitySpec[] {
+  return COMP_QUALITY[position].flatMap((g) => g.measures);
+}
+
+/** Reps and summed result per measure (measure key → [reps, sum]); sum ÷ reps is his number, as a fraction. */
+export type QualityTally = Record<string, [number, number]>;
+
+export function emptyQuality(position: CompPosition): QualityTally {
+  return Object.fromEntries(qualityMeasures(position).map((m) => [m.key, [0, 0] as [number, number]]));
+}
+
+export function sumQuality(position: CompPosition, list: readonly QualityTally[]): QualityTally {
+  const out = emptyQuality(position);
+  for (const t of list) for (const key of Object.keys(out)) { const from = t[key]; if (from) { out[key][0] += from[0]; out[key][1] += from[1]; } }
+  return out;
+}
+
+export interface CompQualityMeasureModel {
+  /** Its share of the results distance (0 = not counted). */
+  weight: number;
+  /** Reps of pull toward the pool's number. */
+  prior: number;
+  /** The pool's usual squared gap in this measure. */
+  scale: number;
+  /** The half test says it repeats, so it is shown (a slice can be shown with no weight). */
+  shown: boolean;
+  /** Its reliability at the pool's usual sample: the share of a gap between two prospects that is the player and
+   *  not luck. The card says it beside each result it reads. */
+  reliability: number;
+}
+export interface CompQualityModel {
+  /** The results distance of a usual pair: results match 50. */
+  typical: number;
+  measures: Record<string, CompQualityMeasureModel>;
+}
+
+/** The position's "how good" side, when at least one measure is counted. */
+export function qualityModel(model: CompPositionModel): CompQualityModel | null {
+  const q = model.quality;
+  return q && Object.values(q.measures).some((m) => m.weight > 0) ? q : null;
+}
+
+export interface QualityProfile {
+  /** Reps behind each measure. */
+  n: Record<string, number>;
+  /** His number as charted (sum ÷ reps; null with no reps). */
+  raw: Record<string, number | null>;
+  /** After the pull to the pool: what is compared. */
+  value: Record<string, number>;
+}
+
+/** The pool's number in every measure: the mean of the prospects' own (each counts once), over those with the
+ *  measure's minimum reps; 0 when nobody has them. */
+export function qualityMeans(position: CompPosition, tallies: readonly QualityTally[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const m of qualityMeasures(position)) {
+    let sum = 0, players = 0;
+    for (const t of tallies) {
+      const [n, x] = t[m.key] ?? [0, 0];
+      if (n < m.min) continue;
+      sum += x / n;
+      players++;
+    }
+    out[m.key] = players ? sum / players : 0;
+  }
+  return out;
+}
+
+export function qualityProfile(position: CompPosition, tally: QualityTally, means: Readonly<Record<string, number>>, q: CompQualityModel): QualityProfile {
+  const n: Record<string, number> = {}, raw: Record<string, number | null> = {}, value: Record<string, number> = {};
+  for (const m of qualityMeasures(position)) {
+    const [reps, sum] = tally[m.key] ?? [0, 0];
+    const prior = Math.max(0, q.measures[m.key]?.prior ?? 0);
+    const mean = means[m.key] ?? 0;
+    n[m.key] = reps;
+    raw[m.key] = reps > 0 ? sum / reps : null;
+    value[m.key] = reps + prior > 0 ? (sum + prior * mean) / (reps + prior) : mean;
+  }
+  return { n, raw, value };
+}
+
+/** Two prospects' results distance (0 = the same level, `typical` = a usual pair), or null when they share reps for
+ *  under COMP_MIN_RESULTS_COVERAGE of the weight. `byMix` is keyed by measure. */
+export function qualityDistance(position: CompPosition, q: CompQualityModel, a: QualityProfile, b: QualityProfile): CompDistance | null {
+  let sum = 0, weight = 0, all = 0;
+  const byMix: Record<string, number> = {};
+  for (const m of qualityMeasures(position)) {
+    const mm = q.measures[m.key];
+    if (!mm || !(mm.weight > 0) || !(mm.scale > 0)) continue;
+    all += mm.weight;
+    if (a.n[m.key] < m.min || b.n[m.key] < m.min) continue;
+    const d = (a.value[m.key] - b.value[m.key]) ** 2 / mm.scale;
+    byMix[m.key] = d;
+    sum += mm.weight * d;
+    weight += mm.weight;
+  }
+  if (!(all > 0) || weight / all < COMP_MIN_RESULTS_COVERAGE) return null;
+  return { distance: Math.sqrt(sum / weight), coverage: weight / all, byMix };
+}
+
+/** One "how good" measure of a pair, as charted. */
+export interface CompQualityRow {
+  key: string;
+  label: string;
+  of: string;
+  kind: "above" | "rate";
+  dir: 1 | -1;
+  /** A slice of another measure: detail, not counted in the results match. */
+  slice: boolean;
+  /** As charted, fractions; null under the measure's minimum reps. */
+  his: number | null;
+  theirs: number | null;
+  hisReps: number;
+  theirReps: number;
+  pool: number;
+}
+
+export interface CompResults {
+  /** 100 = the same level, 50 = a usual pair; null when the two share too few reps to say. */
+  match: number | null;
+  tier: CompTier | null;
+  /** The share of the results weight the match is on (0 with no match). */
+  coverage: number;
+  /** Every shown measure either has the reps for, in group order. */
+  rows: CompQualityRow[];
+}
+
+function compResults(pool: CompPool, me: CompProfile, other: CompProfile): CompResults | null {
+  const side = pool.quality;
+  if (!side || !me.quality || !other.quality) return null;
+  const a = me.quality, b = other.quality;
+  const d = qualityDistance(pool.position, side.model, a, b);
+  const rows: CompQualityRow[] = [];
+  for (const m of qualityMeasures(pool.position)) {
+    if (!side.model.measures[m.key]?.shown) continue;
+    const mine = a.n[m.key] >= m.min, theirs = b.n[m.key] >= m.min;
+    if (!mine && !theirs) continue;
+    rows.push({
+      key: m.key, label: m.label, of: m.of, kind: m.kind, dir: m.dir, slice: m.sliceOf != null,
+      his: mine ? a.raw[m.key] : null, theirs: theirs ? b.raw[m.key] : null, hisReps: a.n[m.key], theirReps: b.n[m.key], pool: side.means[m.key] ?? 0,
+    });
+  }
+  const match = d ? matchFromDistance(d.distance, side.model.typical) : null;
+  return { match, tier: match != null ? compTier(match) : null, coverage: d ? d.coverage : 0, rows };
+}
+
 // ── The pool and a prospect's comps ──────────────────────────
 
 export interface CompPool {
@@ -497,12 +755,21 @@ export interface CompPool {
   profiles: CompProfile[];
   /** False while the position has under COMP_MIN_POOL of them: show no comps. */
   ready: boolean;
+  /** The "how good" side: its numbers and the pool's mean in every measure. Null when the position has none
+   *  measured, or the players came without their results. */
+  quality: { model: CompQualityModel; means: Record<string, number> } | null;
 }
 
 export function buildCompPool(position: CompPosition, players: readonly CompPlayer[], model: CompPositionModel = COMP_MODEL[position]): CompPool {
   const eligible = players.filter((p) => p.games.length >= COMP_MIN_GAMES).map((p) => ({ p, tally: sumTallies(position, p.games) }));
   const means = compMeans(position, eligible.map((e) => e.tally));
-  const profiles = eligible.map((e) => compProfile(position, e.p.id, e.p.games.length, e.tally, means, model));
+  const q = eligible.some((e) => e.p.quality) ? qualityModel(model) : null;
+  const results = q ? eligible.map((e) => sumQuality(position, e.p.quality ?? [])) : [];
+  const quality = q ? { model: q, means: qualityMeans(position, results) } : null;
+  const profiles = eligible.map((e, i): CompProfile => ({
+    ...compProfile(position, e.p.id, e.p.games.length, e.tally, means, model),
+    ...(quality ? { quality: qualityProfile(position, results[i], quality.means, quality.model) } : {}),
+  }));
   const spread: Record<string, number[]> = {};
   for (const m of compMixes(position)) {
     const have = profiles.filter((pr) => pr.n[m.key] >= m.min);
@@ -512,7 +779,7 @@ export function buildCompPool(position: CompPosition, players: readonly CompPlay
       return Math.sqrt(total(have.map((pr) => (pr.share[m.key][i] - mean) ** 2)) / (have.length - 1));
     });
   }
-  return { position, model, means, spread, profiles, ready: profiles.length >= COMP_MIN_POOL };
+  return { position, model, means, spread, profiles, ready: profiles.length >= COMP_MIN_POOL, quality };
 }
 
 /** One thing two prospects share that sets them apart from the pool. */
@@ -543,6 +810,8 @@ export interface CompMatch {
   groups: CompGroupMatch[];
   /** What the two share that the pool doesn't, strongest first. */
   shared: CompTrait[];
+  /** How good each is at it (C3), beside the match and never part of it. Null when the position has no results side. */
+  results: CompResults | null;
 }
 
 /** Shared = both a pool SD or more to the same side of the pool, and both 5 points or more from its share (so "3%
@@ -605,7 +874,7 @@ export function closestComps(pool: CompPool, id: string, limit = 5): CompMatch[]
     const match = matchFromDistance(d.distance, pool.model.typical);
     out.push({
       id: other.id, games: other.games, match, tier: compTier(match), distance: d.distance, coverage: d.coverage,
-      groups: groupMatches(pool, d), shared: sharedTraits(pool, me, other),
+      groups: groupMatches(pool, d), shared: sharedTraits(pool, me, other), results: compResults(pool, me, other),
     });
   }
   return out.sort((a, b) => b.match - a.match || a.id.localeCompare(b.id)).slice(0, limit);
@@ -641,7 +910,8 @@ export function compGameTallies(position: CompPosition, src: CompSources): Map<s
  *   the even weights it falls back on were never measured, so nothing is shown.
  * - `needs_games`: he has under COMP_MIN_GAMES in-app games.
  * - `none`: nobody in the pool shares enough charted plays with him (COMP_MIN_COVERAGE).
- * - `comps`: the closest, best first.
+ * - `comps`: the closest, best first. `results` = the position has a "how good" side (a measure repeats, and the
+ *   players came with their results), so each comp carries one.
  * `games` is always his own in-app games with plays; `pool` the prospects with enough of them.
  */
 export type ProspectComps =
@@ -649,7 +919,7 @@ export type ProspectComps =
   | { kind: "not_fitted"; games: number; pool: number }
   | { kind: "needs_games"; games: number; pool: number }
   | { kind: "none"; games: number; pool: number }
-  | { kind: "comps"; games: number; pool: number; comps: CompMatch[] };
+  | { kind: "comps"; games: number; pool: number; comps: CompMatch[]; results: boolean };
 
 export function prospectComps(
   position: CompPosition, players: readonly CompPlayer[], id: string, model: CompPositionModel = COMP_MODEL[position], limit = 5,
@@ -661,5 +931,5 @@ export function prospectComps(
   if (!model.fitted) return { kind: "not_fitted", games, pool: n };
   if (games < COMP_MIN_GAMES) return { kind: "needs_games", games, pool: n };
   const comps = closestComps(pool, id, limit);
-  return comps.length ? { kind: "comps", games, pool: n, comps } : { kind: "none", games, pool: n };
+  return comps.length ? { kind: "comps", games, pool: n, comps, results: pool.quality != null } : { kind: "none", games, pool: n };
 }

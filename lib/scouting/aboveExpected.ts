@@ -1068,6 +1068,45 @@ export function computeTERoleSlices<R extends string, B extends string>(
   return out;
 }
 
+// ── Per-play residuals (player comps C3: compQuality.ts) ─────────────────
+// Each play's outcome minus the expected its metric judges it against (today's
+// model plus any tag correction), by play id. The player comps' "how good"
+// side sums them by game, so two halves of a prospect's games can be set side
+// by side. Unweighted: no season weight, and a TE route counts in full
+// whatever its coverage. Empty with no league model.
+function playResiduals<T extends { id: string }>(plays: T[], fitted: FittedDifficulty<T>, outcome: (pl: T) => number): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!fitted.model) return out;
+  const withModel = { ...fitted, model: fitted.model };
+  for (const pl of plays) out.set(pl.id, outcome(pl) - expectedForRow(withModel, pl));
+  return out;
+}
+
+/** Every known run's success minus expected: under the SRAE model, or with `byRunType` the run-type model the
+ *  Outside / Inside columns use (the headline model leaves outside runs above expected league-wide). */
+export function rbRunResiduals(rbPlays: RBPlay[], byRunType = false): Map<string, number> {
+  return playResiduals(rbPlays.filter(isKnownRun), byRunType ? buildRBSliceModel(rbPlays) : buildRBBaselines(rbPlays), rbSuccess);
+}
+
+/** Every graded throw's value minus expected under the AAE model. */
+export function qbThrowResiduals(leaguePlays: readonly QBPlay[]): Map<string, number> {
+  const out = new Map<string, number>();
+  const R = resolveBaselines(buildQBBaselines(leaguePlays));
+  if (!R.model) return out;
+  for (const pl of leaguePlays) if (isQBGradedThrow(pl)) out.set(pl.id, throwValue(pl) - expectedForPlay(pl, R)!);
+  return out;
+}
+
+/** Every rated TE route's open (1 / 0) minus expected under the TE-SAER model. */
+export function teRouteResiduals(tePlays: TEPlay[]): Map<string, number> {
+  return playResiduals(tePlays.filter(isRatedTERoute), buildTERouteBaselines(tePlays), teOpen);
+}
+
+/** Every rated TE block's win (1 / 0) minus expected under the TE-SAEB model. */
+export function teBlockResiduals(tePlays: TEPlay[]): Map<string, number> {
+  return playResiduals(tePlays.filter(isRatedTEBlock), buildTEBlockBaselines(tePlays), teBlockWon);
+}
+
 // ── Model specs (the Grading checks: tag readiness, held-out tag tests,
 //    garbage time, era scale) ─────────────────────────────────────────────
 // Each QB / RB / TE model as data: which plays it's fit on, its design,

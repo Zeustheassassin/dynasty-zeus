@@ -1,28 +1,28 @@
 {
-  "fittedAt": "2026-12-11",
-  "charting": "2026-12-11",
+  "fittedAt": "2026-12-12",
+  "charting": "2026-12-12",
   "positions": {
     "QB": {
       "fitted": true,
-      "typical": 0.9818,
+      "typical": 0.9683,
       "mixes": {
         "play": {
-          "weight": 0.1219,
+          "weight": 0.179,
           "prior": 29,
           "scale": 0.01762
         },
         "snap": {
-          "weight": 0.1189,
+          "weight": 0.1747,
           "prior": 35,
           "scale": 0.018
         },
         "action": {
-          "weight": 0.0989,
+          "weight": 0,
           "prior": 60.7,
           "scale": 0.00483
         },
         "timing": {
-          "weight": 0.2097,
+          "weight": 0.2053,
           "prior": 200.8,
           "scale": 0.00467
         },
@@ -32,12 +32,12 @@
           "scale": 0.00001
         },
         "side": {
-          "weight": 0.0846,
+          "weight": 0.0828,
           "prior": 259,
           "scale": 0.00113
         },
         "target": {
-          "weight": 0.1231,
+          "weight": 0.1206,
           "prior": 121.4,
           "scale": 0.00226
         },
@@ -52,25 +52,86 @@
           "scale": 0
         },
         "pressure": {
-          "weight": 0.0815,
+          "weight": 0.0798,
           "prior": 142.9,
           "scale": 0.00192
         },
         "handling": {
-          "weight": 0.0695,
+          "weight": 0.068,
           "prior": 55.6,
           "scale": 0.00751
         },
         "platform": {
-          "weight": 0.0918,
+          "weight": 0.0899,
           "prior": 90.2,
           "scale": 0.00324
+        }
+      },
+      "quality": {
+        "typical": 1,
+        "measures": {
+          "aae": {
+            "weight": 0,
+            "prior": 413.2,
+            "scale": 0.0001466,
+            "shown": false,
+            "reliability": 0.29
+          },
+          "aae_deep": {
+            "weight": 0,
+            "prior": 5000,
+            "scale": 3e-7,
+            "shown": false,
+            "reliability": 0.01
+          },
+          "aae_mid": {
+            "weight": 0,
+            "prior": 22.8,
+            "scale": 0.0050135,
+            "shown": false,
+            "reliability": 0.62
+          },
+          "aae_short": {
+            "weight": 0,
+            "prior": 238.1,
+            "scale": 0.0001744,
+            "shown": false,
+            "reliability": 0.3
+          },
+          "sacked": {
+            "weight": 0,
+            "prior": 281.4,
+            "scale": 0.000167,
+            "shown": false,
+            "reliability": 0.17
+          },
+          "late": {
+            "weight": 0,
+            "prior": 5000,
+            "scale": 3e-7,
+            "shown": false,
+            "reliability": 0.03
+          },
+          "better": {
+            "weight": 0,
+            "prior": 5000,
+            "scale": 0.0000013,
+            "shown": false,
+            "reliability": 0.03
+          },
+          "run_success": {
+            "weight": 0,
+            "prior": 5000,
+            "scale": 1e-7,
+            "shown": false,
+            "reliability": 0
+          }
         }
       },
       "fit": {
         "players": 11,
         "games": 58,
-        "first": 0.509,
+        "first": 0.511,
         "chance": 0.091
       }
     },
@@ -124,11 +185,68 @@
           "scale": 0.00035
         }
       },
+      "quality": {
+        "typical": 0.7026,
+        "measures": {
+          "srae": {
+            "weight": 0.4644,
+            "prior": 156.4,
+            "scale": 0.001167,
+            "shown": true,
+            "reliability": 0.37
+          },
+          "srae_in": {
+            "weight": 0,
+            "prior": 2041.3,
+            "scale": 0.0000076,
+            "shown": false,
+            "reliability": 0.02
+          },
+          "srae_out": {
+            "weight": 0,
+            "prior": 442.9,
+            "scale": 0.0001614,
+            "shown": false,
+            "reliability": 0.08
+          },
+          "missed_read": {
+            "weight": 0,
+            "prior": 5000,
+            "scale": 2e-7,
+            "shown": false,
+            "reliability": 0.01
+          },
+          "open": {
+            "weight": 0,
+            "prior": 728.1,
+            "scale": 0.0000395,
+            "shown": false,
+            "reliability": 0.07
+          },
+          "drop": {
+            "weight": 0,
+            "prior": 6.8,
+            "scale": 0.0065847,
+            "shown": false,
+            "reliability": 0.66
+          },
+          "pass_block": {
+            "weight": 0.5356,
+            "prior": 43.7,
+            "scale": 0.0032248,
+            "shown": true,
+            "reliability": 0.43
+          }
+        }
+      },
       "fit": {
         "players": 30,
         "games": 175,
         "first": 0.358,
-        "chance": 0.043
+        "chance": 0.043,
+        "resultsFirst": 0.06,
+        "resultsChance": 0.045,
+        "useAndResultsFirst": 0.306
       }
     },
     "WR": {
@@ -159,6 +277,60 @@
           "weight": 0.2354,
           "prior": 150.5,
           "scale": 0.00435
+        }
+      },
+      "quality": {
+        "typical": 1,
+        "measures": {
+          "sae": {
+            "weight": 0,
+            "prior": 1280.2,
+            "scale": 0.0000297,
+            "shown": false,
+            "reliability": 0.11
+          },
+          "sae_core": {
+            "weight": 0,
+            "prior": 453.9,
+            "scale": 0.0001744,
+            "shown": false,
+            "reliability": 0.19
+          },
+          "sae_man": {
+            "weight": 0,
+            "prior": 5000,
+            "scale": 4e-7,
+            "shown": false,
+            "reliability": 0.01
+          },
+          "sae_zone": {
+            "weight": 0,
+            "prior": 251.6,
+            "scale": 0.0003406,
+            "shown": false,
+            "reliability": 0.26
+          },
+          "sae_press": {
+            "weight": 0,
+            "prior": 189.9,
+            "scale": 0.0004839,
+            "shown": false,
+            "reliability": 0.17
+          },
+          "drop": {
+            "weight": 0,
+            "prior": 5000,
+            "scale": 1e-7,
+            "shown": false,
+            "reliability": 0.01
+          },
+          "press_win": {
+            "weight": 0,
+            "prior": 36.5,
+            "scale": 0.0032283,
+            "shown": false,
+            "reliability": 0.29
+          }
         }
       },
       "fit": {
