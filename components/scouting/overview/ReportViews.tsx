@@ -14,6 +14,7 @@ import { measuredFact } from "../../../lib/scouting/measuredSize";
 import {
   classConsensusAt, consensusStatus, notOnConsensusTitle, projectedCapitalLabel, projectedUndraftedLabel,
 } from "../../../lib/scouting/consensusBoard";
+import { consensusMarkLines, consensusMarks, consensusMoveText } from "../../../lib/scouting/consensusHistory";
 import { aeScoreMissingReason, dynastyScores, scorePieces, type AEKey } from "../../../lib/scouting/prospectScores";
 import type { OverviewPage } from "../../../lib/scouting/overviewStats";
 import { COLLEGE_ZONE_ACCURACY, COLLEGE_ZONE_SHARE, type QBFullSeasons } from "../../../lib/scouting/qbStyle";
@@ -138,6 +139,11 @@ function ScoreStrip({ p, pos, report }: { p: ProspectWithStats; pos: CompositePo
   const consensusAt = classConsensusAt(prospects);
   const d = sc ? dynastyScores([p], new Map([[p.id, sc]]), scores.hsClass, weights, { landing: scores.landing, rushing: scores.rushing, roleFits: scores.roleFits, consensusAt }).get(p.id) : undefined;
   const cs = consensusStatus(p, consensusAt);
+  // His consensus rank's move since the last kept upload and the first (consensusHistory.ts, migration 139).
+  const marks = d?.projected ? consensusMarks(report.consensus, p, d.projected.rank)
+    : d?.projectedUndrafted ? consensusMarks(report.consensus, p, null) : null;
+  const moveLine = marks?.last && marks.last.kind !== "same" ? [consensusMoveText(marks.last)] : [];
+  const moveTitle = consensusMarkLines(marks);
   if (d) {
     const size = d.flags.reduce((s, f) => s + f.value, 0);
     const parts = [
@@ -161,13 +167,13 @@ function ScoreStrip({ p, pos, report }: { p: ProspectWithStats; pos: CompositePo
       : d.plus != null && d.draftCapital != null && d.projected
       // Projected from his consensus big board rank (consensusBoard.ts): capital only until his real pick.
       ? <ScoreTile key="plus" label="DYNASTY+ (PROJ)" value={signed(d.plus, 2)} tone={toneOf(d.plus)}
-          lines={[[`consensus #${d.projected.rank}`, `capital ${signed(weights.draft * d.draftCapital, 2)}`, ...gapPart].join(" · ")]}
-          title={[`Projected: draft capital from his ${projectedCapitalLabel(d.projected.rank, p.position, p.consensus_at)}, × the Big Board's Draft slider (${weights.draft}).`, ...(gapLine ? [gapLine] : []), "Capital only: the landing spot waits for his real pick, which replaces this."].join("\n")} />
+          lines={[[`consensus #${d.projected.rank}`, `capital ${signed(weights.draft * d.draftCapital, 2)}`, ...gapPart].join(" · "), ...moveLine]}
+          title={[`Projected: draft capital from his ${projectedCapitalLabel(d.projected.rank, p.position, p.consensus_at)}, × the Big Board's Draft slider (${weights.draft}).`, ...moveTitle, ...(gapLine ? [gapLine] : []), "Capital only: the landing spot waits for his real pick, which replaces this."].join("\n")} />
       : d.plus != null && d.draftCapital != null && d.projectedUndrafted
       // Left off his class's consensus upload: projected undrafted (NC), the user's 2026-11-27 call.
       ? <ScoreTile key="plus" label="DYNASTY+ (NC)" value={signed(d.plus, 2)} tone={toneOf(d.plus)}
-          lines={[["not on consensus", `undrafted capital ${signed(weights.draft * d.draftCapital, 2)}`, ...gapPart].join(" · ")]}
-          title={[`Projected: ${projectedUndraftedLabel(p.consensus_at)}, so the undrafted capital (${signed(d.draftCapital, 2)}) × the Big Board's Draft slider (${weights.draft}).`, ...(gapLine ? [gapLine] : []), "His real round replaces this."].join("\n")} />
+          lines={[["not on consensus", `undrafted capital ${signed(weights.draft * d.draftCapital, 2)}`, ...gapPart].join(" · "), ...moveLine]}
+          title={[`Projected: ${projectedUndraftedLabel(p.consensus_at)}, so the undrafted capital (${signed(d.draftCapital, 2)}) × the Big Board's Draft slider (${weights.draft}).`, ...moveTitle, ...(gapLine ? [gapLine] : []), "His real round replaces this."].join("\n")} />
       : cs && cs.kind !== "ranked"
       ? <ScoreTile key="plus" label="DYNASTY+" value="—" tone="dim" lines={["not checked against consensus"]}
           title={notOnConsensusTitle(cs, p.draft_class_year)} />

@@ -696,6 +696,23 @@ describe("BigBoard Dynasty Score", () => {
     expect(screen.getByText(/Dynasty\+ P = projected from the consensus board/)).toBeTruthy();
   });
 
+  // Stage W1 of the 2026-12-12 plan (migration 139): every upload kept.
+  it("marks a projected Dynasty+ whose consensus rank rose past the picks it was averaged over", () => {
+    const uploads = [
+      { id: "u1", classYear: 2027, at: "2026-11-05T18:00:00Z", fileName: null, ranks: new Map([["qb1", 20], ["wr1", 6]]), rows: null },
+      { id: "u2", classYear: 2027, at: AT, fileName: "nov27.csv", ranks: new Map([["qb1", 12], ["wr1", 5]]), rows: [] },
+    ];
+    renderBoard([...PROSPECTS.map(onConsensus("qb1", 12)).map(onConsensus("wr1", 5)), ...POOL], undefined,
+      { consensusUploads: { status: "ready", uploads, remove: vi.fn(async () => null) } });
+    // #20 → #12: the old rank was averaged over picks 15–25.
+    expect(cell("Quarter One", "Dynasty+")).toMatch(/^[+-]\d\.\d\dP▲$/);
+    const title = scoreCellOf("Quarter One", "Dynasty+").getAttribute("title")!;
+    expect(title).toMatch(/\nConsensus: #20 Nov 5 → #12 Nov 2\d\nSince the last upload: ▲8 since Nov 5 \(was #20\)\n/);
+    // #6 → #5 is inside picks 5–7: the trail is in the tooltip, no mark on the cell.
+    expect(cell("Wide One", "Dynasty+")).not.toMatch(/[▲▼]/);
+    expect(screen.getByText(/▲ ▼ = his consensus rank moved past the picks it was averaged over since the last upload/)).toBeTruthy();
+  });
+
   it("a real round replaces the projection", () => {
     renderBoard([...PROSPECTS.map(onConsensus("qb1", 12)).map((p) => (p.id === "qb1" ? { ...p, draft_round: 1, draft_pick: 3 } : p)), ...POOL]);
     expect(cell("Quarter One", "Dynasty+")).toMatch(/^[+-]\d\.\d\d$/);

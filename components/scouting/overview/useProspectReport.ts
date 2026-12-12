@@ -8,6 +8,7 @@ import type { CompositePos } from "../../../lib/scouting/aeComposite";
 import type { DynastyWeights } from "../../../lib/scouting/dynastyScore";
 import { dynastyScores, isCompositePos, scoreViewsFrom, type ProspectScoresInput, type ScoreView } from "../../../lib/scouting/prospectScores";
 import { roleDynastyScores, type RoleDynasty } from "../../../lib/scouting/roleDynasty";
+import { consensusHistory, type ConsensusHistory, type ConsensusUpload } from "../../../lib/scouting/consensusHistory";
 import { overviewPagesFor, percentileRanks, type OverviewPage } from "../../../lib/scouting/overviewStats";
 import type { ProspectGameAlignmentRow } from "../../../lib/scouting/aggregateMerge";
 import type { PlayerSharing } from "../shared/hooks/usePlayerShares";
@@ -29,6 +30,8 @@ export interface OverviewData extends ProspectScoresInput {
   /** Each WR game's alignment over every snap (migration 060): the Closest prospects card's "where he lines up".
    *  Absent or empty: WRs are compared on their routes, targets and coverage alone. */
   gameAlignment?: readonly ProspectGameAlignmentRow[];
+  /** The kept consensus big board uploads (migration 139): his rank's move on the Dynasty+ tile. */
+  consensusUploads?: readonly ConsensusUpload[];
 }
 
 export interface UseProspectReportReturn {
@@ -54,6 +57,8 @@ export interface UseProspectReportReturn {
   ready: boolean;
   /** The hub's list of every prospect. */
   prospects: ProspectWithStats[];
+  /** Every prospect's rank on each kept consensus upload (consensusHistory.ts). */
+  consensus: ConsensusHistory;
 }
 
 /**
@@ -108,5 +113,8 @@ export function useProspectReport(prospectId: string, data: OverviewData): UsePr
   }, [position, prospects, pffVals]);
   const productionRanks = useMemo(() => percentileRanks(production), [production]);
 
-  return { p, pos, scores, views, weights, pages, ranks, production, productionRanks, roleDynasty, ready: scoresReady, prospects };
+  const keptUploads = data.consensusUploads;
+  const consensus = useMemo(() => consensusHistory(keptUploads ?? [], prospects), [keptUploads, prospects]);
+
+  return { p, pos, scores, views, weights, pages, ranks, production, productionRanks, roleDynasty, ready: scoresReady, prospects, consensus };
 }

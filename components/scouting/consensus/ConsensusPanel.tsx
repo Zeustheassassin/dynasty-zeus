@@ -3,7 +3,10 @@
 // migration 109): upload a class's consensus big board CSV, review who it
 // matched, and save. Each ticked player's rank is his projected pick in
 // Dynasty+ until his real one is set; the class's other QB / RB / WR / TE
-// show "not on consensus". Rules in lib/scouting/consensusBoard.ts.
+// show "not on consensus". Rules in lib/scouting/consensusBoard.ts. Every
+// upload is kept (stage W1, migration 139): under the upload, who rose or
+// fell between two of them and the list's names not on the user's lists
+// (ConsensusMovement.tsx, lib/scouting/consensusHistory.ts).
 
 import { useMemo, useState } from "react";
 import { buttonClass } from "../../ui/Button";
@@ -13,7 +16,10 @@ import {
   classConsensusAt, classFromFileName, consensusDayText, consensusRankOf, consensusSaveRanks, parseConsensusCsv,
   projectedCapital, reviewConsensus, type ConsensusMatch, type ConsensusRow,
 } from "../../../lib/scouting/consensusBoard";
+import { consensusKeep, type ConsensusHistory, type ConsensusKeep } from "../../../lib/scouting/consensusHistory";
 import { scoutingClassYear } from "../../../lib/scouting/chartNext";
+import type { ConsensusSaveResult, ConsensusUploads } from "../shared/hooks/useConsensusUploads";
+import ConsensusMovement from "./ConsensusMovement";
 import { STATUS_CLASSES } from "../../../lib/uiTheme";
 
 const btn = "rounded border border-slate-700 px-2 py-0.5 text-[12px] font-medium text-slate-300 hover:border-slate-500 hover:text-white disabled:opacity-40";
@@ -39,8 +45,14 @@ interface Props {
   defaultYear: number | null;
   dynasty: ReadonlyMap<string, DynastyBreakdown>;
   weights: DynastyWeights;
-  /** Saves { prospect id: rank } for the class; resolves to an error message, or null. */
-  onSave: (year: number, ranks: ReadonlyMap<string, number>) => Promise<string | null>;
+  /** Saves { prospect id: rank } for the class and keeps the upload (the file's rows, who each was saved to). */
+  onSave: (year: number, ranks: ReadonlyMap<string, number>, keep: ConsensusKeep) => Promise<ConsensusSaveResult>;
+  /** Every prospect's rank on each kept upload (migration 139); without it the panel only uploads. */
+  history?: ConsensusHistory;
+  /** Whether the kept uploads have loaded, or their table isn't there. */
+  uploadsStatus?: ConsensusUploads["status"];
+  /** Takes one upload out of the history; resolves to an error message, or null. */
+  onRemoveUpload?: (id: string) => Promise<string | null>;
   onClose: () => void;
 }
 
@@ -51,7 +63,7 @@ function startYear(years: readonly number[], filter: number | null): number {
   return years[years.length - 1] ?? scouting;
 }
 
-export default function ConsensusPanel({ prospects, years, defaultYear, dynasty, weights, onSave, onClose }: Props) {
+export default function ConsensusPanel({ prospects, years, defaultYear, dynasty, weights, onSave, history, uploadsStatus, onRemoveUpload, onClose }: Props) {
   const [year, setYear] = useState(() => startYear(years, defaultYear));
   const [file, setFile] = useState<{ name: string; rows: ConsensusRow[]; skipped: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -93,14 +105,17 @@ export default function ConsensusPanel({ prospects, years, defaultYear, dynasty,
   const poolSize = review ? review.matches.length + review.missing.length : 0;
 
   async function save() {
-    if (!review) return;
+    if (!review || !file) return;
     setSaving(true);
     setError(null);
     const ranks = consensusSaveRanks(review, ticked);
-    const err = await onSave(review.year, ranks);
+    const res = await onSave(review.year, ranks, consensusKeep(file.name, file.rows, review, ticked));
     setSaving(false);
-    if (err) { setError(err); return; }
-    setSaved(`Saved the ${review.year} consensus: ${ranks.size} ranked (Dynasty+ projects their picks), ${poolSize - ranks.size} not on it.`);
+    if (res.error != null) { setError(res.error); return; }
+    const kept = !res.kept ? " Not kept for Rising / Falling: migration 139 isn't applied."
+      : res.replaced ? " The same file as the last upload: it took that copy's place in the history."
+      : " Upload kept.";
+    setSaved(`Saved the ${review.year} consensus: ${ranks.size} ranked (Dynasty+ projects their picks), ${poolSize - ranks.size} not on it.${kept}`);
     setFile(null);
   }
 
@@ -183,7 +198,7 @@ export default function ConsensusPanel({ prospects, years, defaultYear, dynasty,
         Until his real pick is set, each matched QB / RB / WR / TE&apos;s rank is his projected pick in Dynasty+: draft capital on his
         position&apos;s curve averaged over the picks within 25% of it (#40 → 30–50, #12 → 9–15), undrafted past pick 257. Capital only:
         the landing spot waits for the real pick. Saving replaces the class&apos;s consensus ranks; the players it doesn&apos;t name show NC
-        (not on consensus) and no Dynasty+.
+        (not on consensus) and read as going undrafted. Every upload is kept, so the next one shows who rose and who fell.
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-1 text-slate-400">
@@ -260,6 +275,10 @@ export default function ConsensusPanel({ prospects, years, defaultYear, dynasty,
             <button onClick={() => { setFile(null); setError(null); }} disabled={saving} className={btn + " py-1"}>Cancel</button>
           </div>
         </>
+      )}
+
+      {!review && history && (
+        <ConsensusMovement prospects={prospects} year={year} history={history} draftWeight={weights.draft} status={uploadsStatus ?? "ready"} onRemove={onRemoveUpload} />
       )}
     </section>
   );

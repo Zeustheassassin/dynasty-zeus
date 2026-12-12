@@ -63,6 +63,8 @@ import ConsensusPanel from "./consensus/ConsensusPanel";
 import ScoreRulesDialog from "./ScoreRulesDialog";
 import type { CompositePos } from "../../lib/scouting/aeComposite";
 import { classConsensusAt, consensusStatus, notOnConsensusTitle, projectedCapitalLabel, projectedUndraftedLabel } from "../../lib/scouting/consensusBoard";
+import { consensusHistory, consensusMarkLines, consensusMarks, type ConsensusKeep } from "../../lib/scouting/consensusHistory";
+import type { ConsensusSaveResult, ConsensusUploadsView } from "./shared/hooks/useConsensusUploads";
 
 type LoadPositionPlaysFn = (pos: "RB" | "QB" | "TE") => void;
 
@@ -284,9 +286,12 @@ interface Props {
    *  migration 105), or clear it; false if the write failed. Without it the
    *  toggle beside each name doesn't show. */
   onSetShareRedacted?: (id: string, redacted: boolean) => Promise<boolean>;
-  /** Save one class's consensus big board ranks ({ prospect id: rank }; migration 109);
-   *  resolves to an error message, or null. Without it the Consensus board button doesn't show. */
-  onSaveConsensus?: (year: number, ranks: ReadonlyMap<string, number>) => Promise<string | null>;
+  /** Save one class's consensus big board ranks ({ prospect id: rank }; migration 109) and keep the
+   *  upload (migration 139). Without it the Consensus board button doesn't show. */
+  onSaveConsensus?: (year: number, ranks: ReadonlyMap<string, number>, keep: ConsensusKeep) => Promise<ConsensusSaveResult>;
+  /** The kept consensus uploads (migration 139): Rising / Falling in the Consensus board panel and the
+   *  ▲ ▼ beside a projected Dynasty+. Without it nothing moves. */
+  consensusUploads?: ConsensusUploadsView;
   /** The position the board shows (null: every position, or the Post-draft view), for the hub's
    *  "Charting by class" panel to follow. Told on every change and again on mount. */
   onPositionChange?: (pos: "QB" | "RB" | "WR" | "TE" | null) => void;
@@ -442,6 +447,7 @@ export default function BigBoard({
   onSaveBoardShare,
   onSetShareRedacted,
   onSaveConsensus,
+  consensusUploads,
   onPositionChange,
 }: Props) {
   const confirm = useConfirm();
@@ -563,6 +569,9 @@ export default function BigBoard({
   // Each class's last consensus upload (consensusBoard.ts, migration 109): who
   // has no projected Dynasty+ because the list doesn't name him.
   const consensusAt = useMemo(() => classConsensusAt(prospects), [prospects]);
+  // Every prospect's rank on each kept upload (consensusHistory.ts, migration 139).
+  const keptUploads = consensusUploads?.uploads;
+  const consensusHist = useMemo(() => consensusHistory(keptUploads ?? [], prospects), [keptUploads, prospects]);
   const [consensusOpen, setConsensusOpen] = useState(false);
   // The Rules popout's position (scoreRules.ts), or null when closed.
   const [rulesPos, setRulesPos] = useState<CompositePos | null>(null);
@@ -1105,13 +1114,20 @@ export default function BigBoard({
     lines.push(`= Dynasty ${signed(d.dynasty, 2)}`);
     // The tape-vs-draft dock (dynastyScore.ts capitalGapDock), right under the capital it is measured against.
     const gapLine = plus ? gapDockLine(d, weights) : null;
+    // His consensus rank's move since the last kept upload (consensusHistory.ts): ▲ ▼ only when it left the picks
+    // the old rank was averaged over, the trail in the tooltip either way.
+    const marks = plus && d.projected ? consensusMarks(consensusHist, p, d.projected.rank)
+      : plus && d.projectedUndrafted ? consensusMarks(consensusHist, p, null) : null;
+    const moved = marks?.last?.real ? marks.last : null;
     if (plus && d.draftCapital != null && d.projected) {
       lines.push(`Projected: ${projectedCapitalLabel(d.projected.rank, p.position, p.consensus_at)} → ${signed(weights.draft * d.draftCapital, 2)}`);
+      lines.push(...consensusMarkLines(marks));
       if (gapLine) lines.push(gapLine);
       lines.push("Capital only: the landing spot waits for his real pick, which replaces this");
       lines.push(`= Dynasty+ ${signed(d.plus!, 2)} (projected)`);
     } else if (plus && d.draftCapital != null && d.projectedUndrafted) {
       lines.push(`NC: ${projectedUndraftedLabel(p.consensus_at)} → ${signed(weights.draft * d.draftCapital, 2)}`);
+      lines.push(...consensusMarkLines(marks));
       if (gapLine) lines.push(gapLine);
       lines.push("His real round replaces this");
       lines.push(`= Dynasty+ ${signed(d.plus!, 2)} (projected undrafted)`);
@@ -1132,6 +1148,9 @@ export default function BigBoard({
         {signed(v, 2)}
         {plus && d.projected && <sup className="ml-0.5 text-[12px] font-semibold text-sky-400" aria-label="projected">P</sup>}
         {plus && d.projectedUndrafted && <sup className="ml-0.5 text-[12px] font-semibold text-slate-400" aria-label="projected undrafted, not on the consensus board">NC</sup>}
+        {moved && (moved.kind === "up" || moved.kind === "new"
+          ? <span className="ml-0.5 text-[12px] text-emerald-400" aria-label="rising on the consensus board">▲</span>
+          : <span className="ml-0.5 text-[12px] text-red-400" aria-label="falling on the consensus board">▼</span>)}
       </td>
     );
   }
@@ -1907,12 +1926,12 @@ export default function BigBoard({
                 {onSaveConsensus && (
                   <div>
                     <h3 className={panelHead}>Consensus board</h3>
-                    <p className={panelText}>Upload a class&apos;s consensus big board: until his real pick is set, a matched player&apos;s rank is his projected pick in Dynasty+.</p>
+                    <p className={panelText}>Upload a class&apos;s consensus big board: until his real pick is set, a matched player&apos;s rank is his projected pick in Dynasty+. Every upload is kept: who is rising or falling, and the names not on your lists.</p>
                     <button
                       type="button"
                       onClick={() => setConsensusOpen((o) => !o)}
                       aria-expanded={consensusOpen}
-                      title="Upload a consensus big board CSV for a class: until his real pick is set, each matched player's rank is his projected pick in Dynasty+ (draft capital only, the picks within 25% of it averaged)."
+                      title="Upload a consensus big board CSV for a class: until his real pick is set, each matched player's rank is his projected pick in Dynasty+ (draft capital only, the picks within 25% of it averaged). Also: Rising / Falling between uploads, and the list's names not on your lists."
                       className={`mt-2 ${buttonClass("secondary", "sm")} ${consensusOpen ? "bg-selected" : ""}`}
                     >Consensus board</button>
                   </div>
@@ -1980,6 +1999,9 @@ export default function BigBoard({
                   dynasty={dynasty}
                   weights={weights}
                   onSave={onSaveConsensus}
+                  history={consensusHist}
+                  uploadsStatus={consensusUploads?.status ?? "missing"}
+                  onRemoveUpload={consensusUploads?.remove}
                   onClose={() => setConsensusOpen(false)}
                 />
               </div>
@@ -2014,7 +2036,7 @@ export default function BigBoard({
                 </div>
                 <div>
                   <h3 className={panelHead}>Working the board</h3>
-                  <p className={panelText}>Click a name to open his page · Drag rows to reorder · Click rank or a grade to edit (1.0–100.0; Pre mirrors Dynasty, Post mirrors Dynasty+ once drafted) · Click any column header to sort{onSetShareRedacted ? " · The eye beside a name redacts him on shared links" : ""}{consensusAt.size > 0 ? " · Dynasty+ P = projected from the consensus board · NC = not on it, projected undrafted" : ""}</p>
+                  <p className={panelText}>Click a name to open his page · Drag rows to reorder · Click rank or a grade to edit (1.0–100.0; Pre mirrors Dynasty, Post mirrors Dynasty+ once drafted) · Click any column header to sort{onSetShareRedacted ? " · The eye beside a name redacts him on shared links" : ""}{consensusAt.size > 0 ? " · Dynasty+ P = projected from the consensus board · NC = not on it, projected undrafted" : ""}{consensusHist.uploads.length > 1 ? " · ▲ ▼ = his consensus rank moved past the picks it was averaged over since the last upload" : ""}</p>
                   <p className={panelText}>Scores: Live sharpens as you chart more. As of draft shows a drafted class&apos;s scores as they stood at its draft (🔒).</p>
                 </div>
                 <div className="[grid-column:1/-1]">

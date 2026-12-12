@@ -15,6 +15,8 @@
 // A save replaces the class's consensus: every skill prospect in it gets his
 // rank or null, and the class and time of the upload (save_prospect_consensus).
 // A prospect moved to another class since stops reading it (consensus_class).
+// Since W1 (2026-12-12, migration 139) every upload is also kept, so a rank's
+// move between two of them can be read: consensusHistory.ts.
 //
 // Matching, reviewed before anything saves (the 11/5 dedupe rules):
 //   1. by name at his position in the class (normalizeRookieName drops case,
@@ -155,7 +157,7 @@ interface NamedConsensusRow { name: string; school: string | null; position: For
 
 const SUFFIX = /\b(jr|sr|ii|iii|iv|v)\b\.?/g;
 /** "Ellis Robinson IV" → "robinson": the last word once suffixes and punctuation are out. */
-function lastName(name: string): string {
+export function lastName(name: string): string {
   const words = name.toLowerCase().replace(SUFFIX, " ").replace(/[^a-z\s]+/g, "").trim().split(/\s+/);
   return words[words.length - 1] ?? "";
 }

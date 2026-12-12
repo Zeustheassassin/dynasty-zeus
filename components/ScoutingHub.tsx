@@ -48,6 +48,8 @@ import { EMPTY_CONTEXT_DATA, type GameContextData } from "../lib/scouting/gameCo
 import type { OverviewData } from "./scouting/overview/ProspectOverview";
 import { useDraftPicks } from "./scouting/shared/hooks/useDraftPicks";
 import { usePlayerShares } from "./scouting/shared/hooks/usePlayerShares";
+import { useConsensusUploads, type ConsensusSaveResult } from "./scouting/shared/hooks/useConsensusUploads";
+import type { ConsensusKeep } from "../lib/scouting/consensusHistory";
 import { buildSharedPlayerReports } from "../lib/scouting/sharedPlayerBuild";
 import { buildSharedQBReports, buildSharedRBReports, buildSharedTEReports } from "../lib/scouting/sharedPlayerPositions";
 import type { SharedPlayerReport } from "../lib/scouting/sharedPlayer";
@@ -1027,21 +1029,20 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     return true;
   }, []);
 
-  // One class's consensus big board ranks (migration 109's save_prospect_consensus):
-  // every QB / RB / WR / TE in the class gets his rank or null, all or nothing,
-  // and state takes the same values (consensusBoard.ts applyConsensusSave), so
-  // Dynasty+ projects the picks at once. Resolves to an error message, or null.
-  const handleSaveConsensus = useCallback(async (year: number, ranks: ReadonlyMap<string, number>): Promise<string | null> => {
-    const { error } = await supabase.rpc("save_prospect_consensus", { p_class: year, p_ranks: Object.fromEntries(ranks) });
-    if (error) {
-      const missing = error.code === "PGRST202" || error.code === "42883" || /could not find the function|does not exist/i.test(error.message ?? "");
-      log.error("save consensus ranks (needs migration 109)", { year, msg: error.message, code: error.code });
-      return missing ? "Couldn't save: is migration 109 applied? Nothing changed." : `Couldn't save (${error.message}). Nothing changed.`;
-    }
-    const at = new Date().toISOString();
-    setProspects((prev) => applyConsensusSave(prev, year, ranks, at));
-    return null;
-  }, []);
+  // One class's consensus big board ranks: every QB / RB / WR / TE in the class
+  // gets his rank or null, all or nothing, and the upload is kept in the same
+  // call (migration 139's save_prospect_consensus_upload; before it, migration
+  // 109's save_prospect_consensus and nothing kept: useConsensusUploads). State
+  // takes the same values and the time the save stamped (consensusBoard.ts
+  // applyConsensusSave), so Dynasty+ projects the picks at once and a
+  // prospect's newest point lines up with the kept upload.
+  const consensusUploads = useConsensusUploads();
+  const saveConsensusUpload = consensusUploads.save;
+  const handleSaveConsensus = useCallback(async (year: number, ranks: ReadonlyMap<string, number>, keep: ConsensusKeep): Promise<ConsensusSaveResult> => {
+    const res = await saveConsensusUpload(year, ranks, keep);
+    if (res.error == null) setProspects((prev) => applyConsensusSave(prev, year, ranks, res.at));
+    return res;
+  }, [saveConsensusUpload]);
 
   // The draft board's scores (prospects.board_scores, migration 068), many
   // prospects in one call. Not mirrored into state: the Big Board tracks what it
@@ -1263,7 +1264,8 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
   const overviewData = useMemo<OverviewData>(() => ({
     prospects: prospectsWithStats, games, rbPlays, qbPlays, tePlays,
     gameRouteCells, gradingData, pffTotals, draftPicks, loadPositionPlays, scoresReady, playsLoaded, playerSharing, gameAlignment,
-  }), [prospectsWithStats, games, rbPlays, qbPlays, tePlays, gameRouteCells, gradingData, pffTotals, draftPicks, loadPositionPlays, scoresReady, playsLoaded, playerSharing, gameAlignment]);
+    consensusUploads: consensusUploads.uploads,
+  }), [prospectsWithStats, games, rbPlays, qbPlays, tePlays, gameRouteCells, gradingData, pffTotals, draftPicks, loadPositionPlays, scoresReady, playsLoaded, playerSharing, gameAlignment, consensusUploads.uploads]);
 
   // The position picker, at the start of the Prospects list's toolbar (site revamp R18: it was a tab row of its
   // own). Each position's count is for the class picked.
@@ -1411,6 +1413,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
             onSaveBoardShare={handleSaveBoardShare}
             onSetShareRedacted={handleSetShareRedacted}
             onSaveConsensus={handleSaveConsensus}
+            consensusUploads={consensusUploads}
             onPositionChange={setBoardPosition}
           />
         )}
