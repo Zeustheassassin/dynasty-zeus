@@ -24,6 +24,7 @@
 // ============================================================
 import { useState } from "react";
 import { PRACTICE_VARIANCES, TIGHT_TOP, TIGHT_TOP_REST, type PracticeClock, type PracticeVariance } from "../../lib/helpers/practiceDraft";
+import type { RoomBoard } from "../../lib/helpers/startupMarketBoard";
 import { Chip } from "../LeagueHub/page/Bars";
 import Button from "../ui/Button";
 import Segmented from "../ui/Segmented";
@@ -62,7 +63,7 @@ export interface PracticeOfferChoice {
 const SELECT_CLASS = "h-11 rounded-[9px] border border-line-strong bg-ground px-2 text-[13px] text-ink sm:h-8";
 
 /** "Practice this startup" and its setup. */
-export function PracticeOffer({ real, teams, rounds, kindLabel, why, onStart }: {
+export function PracticeOffer({ real, teams, rounds, kindLabel, why, onStart, roomBoard = "adp" }: {
   /** The league's startup that hasn't started (null: none, he sets one up). */
   real: PracticeOfferReal | null;
   /** The league's size and its roster size in rounds (no real startup). */
@@ -72,6 +73,8 @@ export function PracticeOffer({ real, teams, rounds, kindLabel, why, onStart }: 
   /** Why a practice can't begin yet (null: it can). */
   why: string | null;
   onStart: (choice: PracticeOfferChoice) => void;
+  /** The board the room will draft from (the board's Sleeper ADP switch). */
+  roomBoard?: RoomBoard;
 }) {
   const [open, setOpen] = useState(false);
   const size = real?.teams || teams;
@@ -138,7 +141,7 @@ export function PracticeOffer({ real, teams, rounds, kindLabel, why, onStart }: 
           </div>
           <p className="text-[12px] text-ink-3">
             A practice lives on this device only: nothing goes to Sleeper or your account, no alert is sent, and it is gone if the site&apos;s data is
-            cleared. The other teams draft off the room&apos;s board (Sleeper&apos;s ADP and FantasyCalc), never your blend, each by what it needs, one
+            cleared. The other teams draft off the room&apos;s board ({roomBoard === "market" ? "FantasyCalc's order moved by position, Sleeper's ADP being off" : "Sleeper's ADP and FantasyCalc"}), never your blend, each by what it needs, one
             pick at a time by draw, so no two practices go the same way.
           </p>
           <div className="flex flex-wrap gap-2">

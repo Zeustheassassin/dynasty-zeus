@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  DEFAULT_SETTINGS, MAX_STARTUP_CALLS, TODO_KIND_CHOICES, isDefaultSettings, normalizeSettings, withProjectionSource, withStartupCall,
+  DEFAULT_SETTINGS, MAX_STARTUP_CALLS, TODO_KIND_CHOICES, isDefaultSettings, normalizeSettings, withProjectionSource, withStartupCall, withStartupRoomBoard,
   withoutKindsOff,
 } from "@/lib/settings/appSettings";
 import { TODO_SECTION_OF, type ActionKind } from "@/lib/helpers/actionQueue";
@@ -93,6 +93,26 @@ describe("startup calls", () => {
     const cleared = withStartupCall(set, "55", null);
     expect(cleared.startupCalls).toEqual({});
     expect(isDefaultSettings(cleared)).toBe(true);
+  });
+});
+
+// 2026-12-12: the board a startup's room is read on (the user: "can we make a toggle that turns it off").
+describe("the startup room's board", () => {
+  it("is Sleeper's ADP until he switches it off, and anything else read from storage is the default", () => {
+    expect(DEFAULT_SETTINGS.startupRoomBoard).toBe("adp");
+    expect(normalizeSettings({}).startupRoomBoard).toBe("adp");
+    expect(normalizeSettings({ startupRoomBoard: "market" }).startupRoomBoard).toBe("market");
+    expect(normalizeSettings({ startupRoomBoard: "ktc" }).startupRoomBoard).toBe("adp");
+    expect(normalizeSettings(null).startupRoomBoard).toBe("adp");
+  });
+
+  it("sets it, hands the same settings back when nothing changes, and counts as a choice worth saving", () => {
+    const off = withStartupRoomBoard(DEFAULT_SETTINGS, "market");
+    expect(off.startupRoomBoard).toBe("market");
+    expect(DEFAULT_SETTINGS.startupRoomBoard).toBe("adp");
+    expect(withStartupRoomBoard(off, "market")).toBe(off);
+    expect(isDefaultSettings(off)).toBe(false);
+    expect(isDefaultSettings(withStartupRoomBoard(off, "adp"))).toBe(true);
   });
 });
 

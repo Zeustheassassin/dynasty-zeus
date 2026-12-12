@@ -4,6 +4,7 @@
 // the market's the Nth best still there; depth counts for less, as rooms trade it (257 real trades of startup picks).
 
 import { describe, it, expect } from "vitest";
+import { MARKET_BOARD, marketShift } from "@/lib/helpers/startupMarketBoard";
 import {
   LIKELY_SHOWN, ROOM_SPREAD, STARTUP_DEPTH, depthFloor, depthValue, plainPickOrder, roomOrder, startupPickModel, stillThere,
   type StartupPickModelInput,
@@ -59,6 +60,60 @@ describe("depth: under the market's value at the end of round 7, a value counts 
     expect(plain).toBeGreaterThan(1.2);
     expect(deep).toBeGreaterThan(0.95);
     expect(deep).toBeLessThan(1.1);
+  });
+});
+
+// 2026-12-12, the user: "can we make a toggle that turns it off and follows essentially fantasy calcs values".
+describe("roomOrder with Sleeper's ADP off: the market's order, moved by position", () => {
+  const order = (rows: StartupPoolRow[], kickerRoomOf?: (n: number) => { pickNo: number } | null) =>
+    [...roomOrder(rows, kickerRoomOf, undefined, "market")].sort((a, b) => a[1] - b[1]).map(([k]) => k);
+
+  it("doesn't read the ADP at all: a stale list can't move anybody", () => {
+    // The ADP has the pool upside down; every player is a back, so the market's order is the board.
+    const rows = POOL.map((r, i) => ({ ...r, pos: "RB", adp: POOL.length - i }));
+    expect(order(rows)).toEqual(POOL.map((r) => r.key));
+    // With the ADP on, the same rows follow the ADP.
+    expect(roomOrder(rows).get("p60")).toBeLessThan(10);
+    // And a pool with no ADP reads the same off as it does with one.
+    expect(order(rows.map((r) => ({ ...r, adp: null })))).toEqual(order(rows));
+  });
+
+  it("takes a tight end earlier and a receiver later than the market has them, never out of order within a position", () => {
+    const pos = ["QB", "RB", "WR", "TE"];
+    const rows = POOL.map((r, i) => ({ ...r, pos: pos[i % 4] }));
+    const at = roomOrder(rows, null, undefined, "market");
+    // The fitted shift at the middle of the pool: tight ends up, receivers down.
+    expect(marketShift("TE", 28)).toBeLessThan(0);
+    expect(marketShift("WR", 27)).toBeGreaterThan(0);
+    const moved = (key: string) => at.get(key)! - Number(key.slice(1));
+    const tes = rows.filter((r) => r.pos === "TE").map((r) => moved(r.key)), wrs = rows.filter((r) => r.pos === "WR").map((r) => moved(r.key));
+    expect(Math.max(...tes)).toBeLessThanOrEqual(0);
+    expect(tes.some((x) => x < 0)).toBe(true);
+    expect(Math.min(...wrs)).toBeGreaterThanOrEqual(0);
+    expect(wrs.some((x) => x > 0)).toBe(true);
+    for (const p of pos) {
+      const own = rows.filter((r) => r.pos === p).map((r) => at.get(r.key)!);
+      expect([...own].sort((a, b) => a - b)).toEqual(own);
+    }
+    expect(new Set(at.values()).size).toBe(rows.length);
+  });
+
+  it("a player the market doesn't price is read on the blend, one worth nothing sits last, and kickers keep their picks", () => {
+    const rows = [row(1, { pos: "RB" }), row(2, { pos: "RB", market: 0, blend: valueOf(2) }), row(3, { pos: "RB" }), row(4, { pos: "RB", market: 0, blend: 0 }), pickRow(1, 5000)];
+    expect(order(rows, () => ({ pickNo: 2 }))).toEqual(["p1", "pick:1.01", "p2", "p3", "p4"]);
+  });
+
+  it("the pick value chart reads the board it is given, with that board's spread", () => {
+    const rows = POOL.map((r, i) => ({ ...r, pos: "RB", adp: POOL.length - i }));
+    const on = startupPickModel({ rows, teams: TEAMS, order: plainPickOrder(TEAMS, ROUNDS), made: new Set(), myRosterIds: new Set() });
+    const off = startupPickModel({ rows, teams: TEAMS, order: plainPickOrder(TEAMS, ROUNDS), made: new Set(), myRosterIds: new Set(), board: "market" });
+    // On the ADP the room is said to leave the board's best for late picks (the list has him last); off, it isn't.
+    expect(on.picks[20].yours).toBeGreaterThan(off.picks[20].yours);
+    expect(off.picks[0].likely[0].key).toBe("p1");
+    // Off, the curve is the market board's own (wider): the same board at the ADP's spread values a late pick lower.
+    const narrow = startupPickModel({ rows, teams: TEAMS, order: plainPickOrder(TEAMS, ROUNDS), made: new Set(), myRosterIds: new Set(), board: "market", spread: ROOM_SPREAD });
+    expect(MARKET_BOARD.spread).toBeGreaterThan(ROOM_SPREAD);
+    expect(off.picks[20].yours).toBeGreaterThan(narrow.picks[20].yours);
   });
 });
 

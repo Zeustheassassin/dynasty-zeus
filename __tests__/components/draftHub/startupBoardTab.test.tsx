@@ -710,3 +710,67 @@ describe("Startup Board: a practice draft (P2)", () => {
     expect(kept()).toBeNull();
   });
 });
+
+// 2026-12-12, the user: "since there is no true updated sleeper ADP since probably August the true value of the players
+// is all screwed until a true sleeper ADP starts to come up can we make a toggle that turns it off and follows
+// essentially fantasy calcs values?"
+describe("Startup Board: Sleeper ADP on or off", () => {
+  const ME = { user_id: "me" };
+  const boardSwitch = () => within(screen.getByRole("group", { name: "Sleeper ADP in the room's board" }));
+  const header = (name: RegExp) => within(screen.getByRole("table", { name: "Startup board" })).queryByRole("columnheader", { name });
+  const kept = () => JSON.parse(localStorage.getItem("dz:practice:startup:L1") ?? "null");
+
+  it("is on until he switches it off; off, the room is read on FantasyCalc alone and the choice is the account's", () => {
+    const s = spies();
+    render(<Harness night={nightOf([], {}, [])} spies={s} />);
+    expect(boardSwitch().getByRole("button", { name: "On" }).getAttribute("aria-pressed")).toBe("true");
+    // December: Sleeper's list isn't of this year's drafts yet, and the board says so.
+    expect(screen.getByText(/read from Sleeper's ADP mixed with FantasyCalc's order\. Sleeper's list is last summer's or a few early drafts until about March/)).toBeTruthy();
+    expect(header(/^ADP/)).toBeTruthy();
+    expect(header(/^Room pick/)).toBeNull();
+    // Alpha Back has an ADP of 1.5 on the list.
+    expect(rowOf("Alpha Back").textContent).toContain("1.5");
+
+    fireEvent.click(boardSwitch().getByRole("button", { name: "Off" }));
+    expect(s.settings).toHaveBeenLastCalledWith(expect.objectContaining({ startupRoomBoard: "market" }));
+    expect(boardSwitch().getByRole("button", { name: "Off" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(/Sleeper's ADP is off: where the other teams take players is read from FantasyCalc's order alone/)).toBeTruthy();
+    expect(header(/^Room pick/)).toBeTruthy();
+    expect(header(/^ADP/)).toBeNull();
+    // The room's pick for each row, off the market's order (Alpha 8,000 first; the ADP's 1.5 is gone from the row).
+    expect(rowOf("Alpha Back").textContent).toContain("~1");
+    expect(rowOf("Alpha Back").textContent).not.toContain("1.5");
+    // The blend and its order don't move.
+    expect(best().getAllByRole("listitem")[0].textContent).toContain("9,000blend");
+
+    fireEvent.click(boardSwitch().getByRole("button", { name: "On" }));
+    expect(s.settings).toHaveBeenLastCalledWith(expect.objectContaining({ startupRoomBoard: "adp" }));
+    expect(header(/^ADP/)).toBeTruthy();
+  });
+
+  it("a practice begun with it off drafts off the market board, and moves with the switch", () => {
+    const s = spies();
+    render(<Harness night={nightOf([], {}, [])} user={ME} spies={s} />);
+    fireEvent.click(boardSwitch().getByRole("button", { name: "Off" }));
+    fireEvent.click(screen.getByRole("button", { name: "Practice this startup" }));
+    expect(screen.getByText(/The other teams draft off the room's board \(FantasyCalc's order moved by position, Sleeper's ADP being off\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Start the practice" }));
+    expect(kept().state.setup.board).toBe("market");
+    // Back on mid-practice: the practice's room follows, the picks made stay.
+    fireEvent.click(within(screen.getByRole("region", { name: "Practice controls" })).getByRole("button", { name: "Next pick" }));
+    const made = kept().state.picks.length;
+    fireEvent.click(boardSwitch().getByRole("button", { name: "On" }));
+    expect(kept().state.setup.board).toBe("adp");
+    expect(kept().state.picks).toHaveLength(made);
+    expect(s.settings).toHaveBeenLastCalledWith(expect.objectContaining({ startupRoomBoard: "adp" }));
+  });
+
+  it("lists where the Nth of each position went in his past startups, to plan by", () => {
+    render(<Harness night={nightOf([], {}, [])} spies={spies()} />);
+    const table = within(screen.getByRole("table", { name: "Where the Nth of each position went" }));
+    expect(table.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Nth taken", "QB", "RB", "WR", "TE"]);
+    // The first quarterback goes at the top of a Superflex startup; every cell is a pick and the middle half.
+    expect(table.getAllByRole("row")[1].textContent).toMatch(/^1pick \d+ \(\d+–\d+\)/);
+    expect(screen.getByText(/The room's board is not built from this table/)).toBeTruthy();
+  });
+});

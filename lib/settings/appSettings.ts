@@ -28,12 +28,19 @@
 //                    plan S2): draft id -> kickers | rookies, over
 //                    what the picks say (lib/helpers/startupClass.ts). No
 //                    entry = the picks' read.
+//   startupRoomBoard the board the other teams of a startup are read on
+//                    (the user, 2026-12-12: "can we make a toggle that turns
+//                    it off and follows essentially fantasy calcs values"):
+//                    "adp" = Sleeper's ADP mixed with FantasyCalc's order,
+//                    "market" = FantasyCalc's order alone, moved by what his
+//                    past startups say (lib/helpers/startupMarketBoard.ts).
 // ============================================================
 import type { ActionKind } from "../helpers/actionQueue";
 import { TANK_SWAP_MIN_GAIN_DEFAULT } from "../helpers/actionQueue";
 import type { LineupSource } from "../projections/lineupModel";
 import type { SectionId } from "../siteNav";
 import { isStartupClass, type StartupClass } from "../helpers/startupClass";
+import { isRoomBoard, type RoomBoard } from "../helpers/startupMarketBoard";
 
 /** A phone bar slot: a fixed section, or "season" (Gameday in season, Draft in draft season, Scouting otherwise). */
 export type PhoneSlot = "season" | Exclude<SectionId, "home" | "leagues">;
@@ -48,6 +55,8 @@ export interface AppSettings {
   projectionSourceAt: string | null;
   /** The user's call on what each startup took, by draft id (none: the picks' read). */
   startupCalls: Record<string, StartupClass>;
+  /** The board a startup's room is read on: Sleeper's ADP with FantasyCalc ("adp"), or FantasyCalc alone ("market"). */
+  startupRoomBoard: RoomBoard;
 }
 
 export const PHONE_SLOT_CHOICES: readonly PhoneSlot[] = ["season", "trade", "gameday", "draft", "scouting", "players", "management"];
@@ -62,6 +71,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   projectionSource: null,
   projectionSourceAt: null,
   startupCalls: {},
+  startupRoomBoard: "adp",
 };
 
 /** Every To-Do kind, grouped the way the To-Do screen's tabs are, with what switching it off drops. */
@@ -127,7 +137,8 @@ export function normalizeSettings(raw: unknown): AppSettings {
       if (/^\d{1,25}$/.test(draftId) && isStartupClass(call)) startupCalls[draftId] = call;
     }
   }
-  return { todoKindsOff: kinds, tankSwapMinGain, phoneSlots, upkeepDone, projectionSource, projectionSourceAt, startupCalls };
+  const startupRoomBoard: RoomBoard = isRoomBoard(raw.startupRoomBoard) ? raw.startupRoomBoard : DEFAULT_SETTINGS.startupRoomBoard;
+  return { todoKindsOff: kinds, tankSwapMinGain, phoneSlots, upkeepDone, projectionSource, projectionSourceAt, startupCalls, startupRoomBoard };
 }
 
 /** The settings with one startup's call set (null: back to what its picks say). The same object back when nothing
@@ -138,6 +149,11 @@ export function withStartupCall(s: AppSettings, draftId: string, call: StartupCl
   if (call) startupCalls[draftId] = call;
   else delete startupCalls[draftId];
   return { ...s, startupCalls };
+}
+
+/** The settings with the startup room's board changed. The same object back when it is the one already held. */
+export function withStartupRoomBoard(s: AppSettings, board: RoomBoard): AppSettings {
+  return s.startupRoomBoard === board ? s : { ...s, startupRoomBoard: board };
 }
 
 /** The settings with the Consensus | Model pick changed (null: back to the switch rule's), stamped `at`. The same
@@ -153,7 +169,8 @@ export function isDefaultSettings(s: AppSettings): boolean {
     && s.phoneSlots[0] === DEFAULT_PHONE_SLOTS[0] && s.phoneSlots[1] === DEFAULT_PHONE_SLOTS[1]
     && Object.keys(s.upkeepDone).length === 0
     && s.projectionSource === null && s.projectionSourceAt === null
-    && Object.keys(s.startupCalls).length === 0;
+    && Object.keys(s.startupCalls).length === 0
+    && s.startupRoomBoard === DEFAULT_SETTINGS.startupRoomBoard;
 }
 
 /** The To-Do list without the kinds switched off. The same array back when nothing is off. */

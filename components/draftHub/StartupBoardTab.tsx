@@ -54,6 +54,15 @@
 // league has no startup under way: none listed (and all of Weeks 1–17), one
 // that hasn't started (its own order and pick trades), or one that is done.
 // Marked Practice wherever it shows, and nothing of it is saved.
+//
+// The room's board (2026-12-12; the user: "can we make a toggle that turns it
+// off and follows essentially fantasy calcs values"): a Sleeper ADP On | Off
+// switch, kept on the account. Off, the other teams are read on FantasyCalc's
+// order moved by position as his past rooms took players
+// (lib/helpers/startupMarketBoard.ts): the forecast, the pick values, the
+// Calculator and a practice room all follow it, the ADP column reads the
+// room's pick instead, and "Where each position usually goes" lists where the
+// Nth of a position went in his past startups.
 // ============================================================
 import { useCallback, useMemo, useState } from "react";
 import { useAppSettingsContext } from "../../lib/AppSettingsContext";
@@ -69,12 +78,13 @@ import {
 import { isDraftBoardDormant } from "../../lib/helpers/season";
 import { TIER_STEP, type StartupBoardBest, type StartupBoardRow } from "../../lib/helpers/startupBoard";
 import { myKickerPicks, STARTUP_CLASSES, type StartupClass, type StartupRead } from "../../lib/helpers/startupClass";
+import { MARKET_BOARD, marketShift, placeToPick, roomModelFor, slotCurves, slotOf, type RoomBoard } from "../../lib/helpers/startupMarketBoard";
 import { startupGrid, startupLineup, type LineupPlayer, type StartupGridCell, type StartupLineup } from "../../lib/helpers/startupLive";
-import { ROOM_SPREAD, STARTUP_DEPTH, type StartupChartPick, type StartupPickModel } from "../../lib/helpers/startupPicks";
+import { STARTUP_DEPTH, roomSpread, type StartupChartPick, type StartupPickModel } from "../../lib/helpers/startupPicks";
 import { reportPicksFromDraft, startupReport } from "../../lib/helpers/startupReport";
 import { PEER_NEIGHBORS, type SleeperAdpKey } from "../../lib/helpers/startupPool";
-import { STARTUP_ROOM_MODEL, roomSlots, type ForecastTeam, type StartupForecast } from "../../lib/helpers/startupRoom";
-import { withStartupCall } from "../../lib/settings/appSettings";
+import { ROOM_POSITIONS, STARTUP_ROOM_MODEL, roomSlots, type ForecastTeam, type StartupForecast } from "../../lib/helpers/startupRoom";
+import { withStartupCall, withStartupRoomBoard } from "../../lib/settings/appSettings";
 import type { SleeperLeague, SleeperNFLState, SleeperUser } from "../../lib/types";
 import { useLeagueStartup } from "../../hooks/useLeagueStartup";
 import { newPracticeSeed, usePracticeStartup } from "../../hooks/usePracticeStartup";
@@ -116,6 +126,10 @@ const ADP_LABEL: Record<SleeperAdpKey, string> = {
   adp_dynasty_2qb: "Superflex / 2QB dynasty", adp_dynasty_ppr: "dynasty, a point a catch",
   adp_dynasty_half_ppr: "dynasty, half a point a catch", adp_dynasty_std: "dynasty, no points a catch",
 };
+
+const BOARD_LABEL: Record<RoomBoard, string> = { adp: "On", market: "Off" };
+/** The ranks the position table lists. */
+const SLOT_ROWS = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72];
 
 const fmt = (v: number) => Math.round(v).toLocaleString();
 const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(Math.round(v)).toLocaleString()}`;
@@ -192,7 +206,7 @@ function BestCard({ best, place, anyTaken, forecast, openPlayer, onDraft }: {
             {best.leftInTier === 1 ? `Last of tier ${r.tier}` : `${best.leftInTier} ${anyTaken ? "left " : ""}in tier ${r.tier}`}
           </Chip>
         )}
-        {r.adp != null && <Chip>ADP {r.adp.toFixed(1)}</Chip>}
+        {r.roomPick != null ? (r.kind !== "pick" && <Chip>Rooms take him near pick {r.roomPick}</Chip>) : r.adp != null && <Chip>ADP {r.adp.toFixed(1)}</Chip>}
         {r.usual && <Chip>Rooms take kicker {r.pick?.n} near {r.usual.slot}</Chip>}
         {r.basis === "peers" && <Chip>No model line</Chip>}
         {r.basis === "model" && <Chip>Not in FantasyCalc</Chip>}
@@ -340,7 +354,9 @@ function YourTeam({ lineup, rookiePicks, openPlayer }: {
 const leanText = (lean: number): string => (lean >= 0.75 ? `drafting older (+${lean.toFixed(1)} yr)` : lean <= -0.75 ? `drafting younger (−${Math.abs(lean).toFixed(1)} yr)` : "");
 
 /** Who goes before the user's next pick, and which of his best can wait (S9). */
-function RoomForecast({ forecast, kickers, teamName }: { forecast: StartupForecast; kickers: boolean; teamName: (rosterId: number | null) => string }) {
+function RoomForecast({ forecast, kickers, teamName, roomBoard }: {
+  forecast: StartupForecast; kickers: boolean; teamName: (rosterId: number | null) => string; roomBoard: RoomBoard;
+}) {
   const { mine, next, onClock } = forecast;
   const take = forecast.plans.find((p) => p.key === forecast.take) ?? null;
   const second = forecast.plans.filter((p) => p.key !== forecast.take && p.behind != null).sort((a, b) => a.behind! - b.behind!)[0] ?? null;
@@ -425,7 +441,9 @@ function RoomForecast({ forecast, kickers, teamName }: { forecast: StartupForeca
       )}
       <p className="mt-3 text-[12px] text-ink-3">
         The other teams don&apos;t draft from your blend: their picks are played {forecast.sims.toLocaleString()} times on the room&apos;s board
-        ({Math.round(STARTUP_ROOM_MODEL.adpShare * 100)}% Sleeper&apos;s ADP, the rest FantasyCalc&apos;s order), each team by what it still needs
+        ({roomBoard === "market"
+          ? "Sleeper's ADP is off: FantasyCalc's order, with tight ends earlier and receivers later as your past rooms took them"
+          : `${Math.round(STARTUP_ROOM_MODEL.adpShare * 100)}% Sleeper's ADP, the rest FantasyCalc's order`}), each team by what it still needs
         and how old it is drafting. What is left is then read on your blend. A plan is one of your best now and the best of your board likely
         left at your pick after; &quot;can wait&quot; is a player the room takes a quarter of the time or less before then.
       </p>
@@ -434,8 +452,9 @@ function RoomForecast({ forecast, kickers, teamName }: { forecast: StartupForeca
 }
 
 /** What each pick still to make is worth (S7): the startup pick value chart. */
-function PickValues({ model, ordered, teams, teamName, under, practice }: {
+function PickValues({ model, ordered, teams, teamName, under, practice, roomBoard }: {
   model: StartupPickModel; ordered: boolean; teams: number; teamName: (rosterId: number | null) => string; under: boolean; practice: boolean;
+  roomBoard: RoomBoard;
 }) {
   const anyMine = model.picks.some((p) => p.mine);
   const [whose, setWhose] = useState<"all" | "mine">("all");
@@ -469,7 +488,7 @@ function PickValues({ model, ordered, teams, teamName, under, practice }: {
     },
     {
       id: "likely", label: "Likely there", align: "left",
-      note: "Who the pick most likely takes off your board, with the chance of each: where rooms usually take a player (Sleeper's ADP mixed with FantasyCalc's order; a kicker, your own past kicker startups) and how far one room strays from it, measured on your past startups.",
+      note: `Who the pick most likely takes off your board, with the chance of each: where rooms usually take a player (${roomBoard === "market" ? "FantasyCalc's order moved by position, Sleeper's ADP being off" : "Sleeper's ADP mixed with FantasyCalc's order"}; a kicker, your own past kicker startups) and how far one room strays from it, measured on your past startups.`,
       render: (p) => (
         <span className="block max-w-[28rem] truncate text-[12px] text-ink-2">
           {p.likely.length ? p.likely.map((l) => `${l.name} ${Math.round(l.chance * 100)}%`).join(" · ") : "—"}
@@ -481,7 +500,7 @@ function PickValues({ model, ordered, teams, teamName, under, practice }: {
       note: "The least the pick is worth to you: what is left if every pick before it took the best of your own board.",
       render: (p) => <span className="text-ink-2">{fmt(p.board)}</span>,
     },
-  ], [teamName]);
+  ], [teamName, roomBoard]);
   return (
     <section aria-label="Startup pick values" className="space-y-2">
       <p className="text-[13px] text-ink-2">
@@ -510,11 +529,58 @@ function PickValues({ model, ordered, teams, teamName, under, practice }: {
         ) : undefined}
       />
       <p className="text-[12px] text-ink-3">
-        A player&apos;s chance of being there is read from a curve {ROOM_SPREAD} × √pick picks wide around where rooms usually take him
-        (checked on your startups since 2024); the best of a board still there at pick 12 is usually its 7th or 8th, at pick 72 about its
+        A player&apos;s chance of being there is read from a curve {roomSpread(roomBoard)} × √pick picks wide around where rooms usually take him
+        (checked on your startups since 2024{roomBoard === "market" ? "; wider than with Sleeper's ADP on, since a room strays further from FantasyCalc's order than from a real ADP" : ""}); the best of a board still there at pick 12 is usually its 7th or 8th, at pick 72 about its
         50th. For your next two picks the board&apos;s &quot;There at&quot; column plays the room team by team instead.
       </p>
     </section>
+  );
+}
+
+/** Where the Nth of each position went in the user's past startups (his idea, 12/12: "typical WR7 goes bettween pick A
+ *  and B"). To plan by; the room's board is not built from it. */
+function PositionSlots({ kind, kickerPicks }: { kind: StartupClass; kickerPicks: readonly number[] }) {
+  const curves = slotCurves(kind);
+  const count = kind === "kickers" ? MARKET_BOARD.fitted.kickers : MARKET_BOARD.fitted.rookies;
+  const rows = SLOT_ROWS.filter((n) => ROOM_POSITIONS.some((pos) => slotOf(curves[pos], n)));
+  if (rows.length === 0 || !(count > 0)) return null;
+  const at = (x: number) => placeToPick(Math.round(x), kickerPicks);
+  return (
+    <details className="text-[12px] text-ink-3">
+      <summary className="cursor-pointer text-[13px] text-ink-2">Where each position usually goes</summary>
+      <p className="mt-1">
+        The pick where the 1st, 2nd, 3rd … of each position went in your {count} past Superflex startups that took {kind === "kickers" ? "kickers as rookie picks" : "the rookies themselves"}:
+        the middle startup, and in brackets the middle half of them{kickerPicks.length > 0 ? " (counted with the rookie picks where your rooms usually take each kicker)" : ""}.
+        To plan a position by: if you want one of the first {Math.min(12, curves.QB.mid.length)} quarterbacks, the last of them is usually gone by pick {at(slotOf(curves.QB, Math.min(12, curves.QB.mid.length))?.hi ?? 0)}.
+        The room&apos;s board is not built from this table: laid on these slots, a value site&apos;s order was further from where your rooms took
+        players than the site&apos;s own order, because it drops how far apart two players are priced.
+      </p>
+      <div className="mt-2 overflow-x-auto">
+        <table aria-label="Where the Nth of each position went" className="border-collapse text-[12px] tabular-nums">
+          <thead>
+            <tr className="text-left text-ink-3">
+              <th scope="col" className="py-1 pr-4 font-semibold">Nth taken</th>
+              {ROOM_POSITIONS.map((pos) => <th key={pos} scope="col" className="px-3 py-1 text-right font-semibold">{pos}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((n) => (
+              <tr key={n} className="border-t border-line">
+                <th scope="row" className="py-1 pr-4 text-left font-medium text-ink-2">{n}</th>
+                {ROOM_POSITIONS.map((pos) => {
+                  const s = slotOf(curves[pos], n);
+                  return (
+                    <td key={pos} className="px-3 py-1 text-right text-ink-2">
+                      {s ? <>pick <span className="font-semibold text-ink">{at(s.mid)}</span> <span className="text-ink-3">({at(s.lo)}–{at(s.hi)})</span></> : "—"}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
   );
 }
 
@@ -534,7 +600,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
   // stands in for it here.
   const {
     draft, realDraft, realTradedPicks, practice, stage, live, picks, checkedAt, checked, draftRow, myRosterIds, season, teams, read, pool, status,
-    sources, history, board, order, pickModel, forecast, kickerRoomOf,
+    sources, history, board, order, pickModel, forecast, kickerRoomOf, roomBoard,
   } = useLeagueStartup({
     user, leagues, nflState, previewKind: preview && preview.leagueId === leagueId ? preview.kind : null, forecast: true, practice: session,
   });
@@ -666,9 +732,9 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
     const setup = practiceSetupForLeague({
       seed: newPracticeSeed(), leagueId: selectedLeague.league_id, season, kind: read.kind, slots: roomSlots(selectedLeague.roster_positions),
       rosterIds: rosters.map((r) => r.roster_id), myRosterId, teams: read.teams || teams, seat: c.seat, rounds: c.rounds,
-      reversalRound: c.reversalRound, draft: realPre, tradedPicks: realTradedPicks, variance: c.variance, startedAt: 0,
+      reversalRound: c.reversalRound, draft: realPre, tradedPicks: realTradedPicks, variance: c.variance, board: roomBoard, startedAt: 0,
     });
-    practiceApi.begin(setup, practicePool(pool.rows, kickerRoomOf));
+    practiceApi.begin(setup, practicePool(pool.rows, kickerRoomOf, roomBoard));
     setPracticeNote(null);
     setSaid(null);
     setView(null);
@@ -685,6 +751,24 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
     busy: night.watch.refreshing || live.busy,
     onRefresh: refreshBoth,
   } : null);
+
+  // Sleeper's ADP on or off (the account's; a practice under way moves with it: its room drafts off the new board from
+  // the next pick on).
+  const setBoardApi = practiceApi.setBoard;
+  const setRoomBoard = useCallback((next: RoomBoard) => {
+    updateSettings((prev) => withStartupRoomBoard(prev, next));
+    if (practice && pool) { setBoardApi(next, practicePool(pool.rows, kickerRoomOf, next)); setSaid(null); }
+  }, [updateSettings, practice, pool, kickerRoomOf, setBoardApi]);
+  // Sleeper's list is of this year's drafts from about March to the season's start; before that it is last summer's or
+  // a few early drafts (the user, 12/12: "It's always super sloppy till like March").
+  const adpSeason = useMemo(() => { const m = new Date().getMonth(); return m >= 2 && m <= 7; }, []);
+  // Where rooms usually take each kicker, in order: the picks the position table steps over.
+  const kickerUsual = useMemo(() => {
+    if (pool?.kind !== "kickers") return [];
+    const out: number[] = [];
+    for (let n = 1; n <= pool.counts.picks; n++) { const at = kickerRoomOf(n)?.pickNo; if (at != null) out.push(at); }
+    return out;
+  }, [pool, kickerRoomOf]);
 
   const [pos, setPos] = useRememberedState<PosFilter>("table:startup-board:pos", "ALL");
   const [showPick, setShowPick] = useState<Show | null>(null);
@@ -766,7 +850,18 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
       note: "Your side less FantasyCalc's: the model's value for a player, your Pick Values for a rookie pick or a rookie on your board. Plus: you have him higher than the market does.",
       render: (r) => <span className={gapTone(r.gap)}>{r.gap != null ? signed(r.gap) : "—"}</span>,
     },
-    {
+    roomBoard === "market" ? {
+      id: "adp", label: "Room pick", firstDir: "asc", sortValue: (r) => r.roomPick,
+      note: "Sleeper's ADP is off, so this is the pick where the room's board has him go: FantasyCalc's order as this league prices it, with tight ends earlier and receivers later as your past rooms took players a value site has there. Beside the blend, never in it. A rookie pick: the pick where your own past kicker startups took that kicker.",
+      render: (r) => {
+        const shift = r.kind !== "pick" && r.marketRank != null ? marketShift(r.pos, r.marketRank) : 0;
+        return (
+          <span className="text-ink-2" title={Math.abs(shift) >= 0.02 ? `${r.pos}s FantasyCalc has about here go ${Math.round(Math.abs(Math.exp(shift) - 1) * 100)}% ${shift < 0 ? "earlier" : "later"} in your rooms` : undefined}>
+            {r.roomPick != null ? `~${r.roomPick}` : "—"}
+          </span>
+        );
+      },
+    } : {
       id: "adp", label: "ADP", firstDir: "asc", sortValue: (r) => r.adp ?? r.usual?.pickNo ?? null,
       note: "Sleeper's dynasty ADP in this league's format: where rooms take him. Beside the blend, never in it. A rookie pick: the pick where your own past kicker startups took that kicker, in the middle (~), since Sleeper's kicker ADP is of leagues that start a kicker.",
       render: (r) => <span className="text-ink-2">{r.adp != null ? r.adp.toFixed(1) : r.usual ? `~${r.usual.pickNo}` : "—"}</span>,
@@ -781,7 +876,9 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
     } satisfies Column<StartupBoardRow>] : []),
     {
       id: "room", label: "Room", core: false, sortValue: (r) => r.room,
-      note: "Sleeper's ADP less his place among the players here (a rookie pick: where your past kicker startups took that kicker, less its place on this board). Plus: rooms usually take him later than the blend has him, so he may still be there a round on.",
+      note: roomBoard === "market"
+        ? "The pick where the room's board has him go (the Room pick column) less his place on this board. Plus: rooms usually take him later than the blend has him, so he may still be there a round on."
+        : "Sleeper's ADP less his place among the players here (a rookie pick: where your past kicker startups took that kicker, less its place on this board). Plus: rooms usually take him later than the blend has him, so he may still be there a round on.",
       render: (r) => <span className={r.room == null ? "text-ink-3" : "text-ink-2"}>{r.room != null ? signed(r.room) : "—"}</span>,
     },
     {
@@ -792,7 +889,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
       id: "marketRank", label: "FC rank", name: "FantasyCalc rank", core: false, firstDir: "asc", sortValue: (r) => r.marketRank,
       render: (r) => <span className="text-ink-2">{r.marketRank ?? "—"}</span>,
     },
-  ], [openPlayer, forecast, canDraft, onDraft]);
+  ], [openPlayer, forecast, canDraft, onDraft, roomBoard]);
 
   if (!selectedLeague || !read) return <EmptyState>Pick a league first (in the sidebar): the board is in its lineup and scoring.</EmptyState>;
 
@@ -837,6 +934,11 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
             ? <Chip>{CLASS_LABEL[read.kind]}</Chip>
             : <Segmented label="What the startup takes" value={read.kind} onChange={setKind}
               options={STARTUP_CLASSES.map((c) => ({ id: c, label: CLASS_LABEL[c] }))} />}
+          <span className="flex items-center gap-2 text-[13px] text-ink-2">
+            Sleeper ADP
+            <Segmented label="Sleeper ADP in the room's board" value={roomBoard} onChange={setRoomBoard}
+              options={(["adp", "market"] as const).map((b) => ({ id: b, label: BOARD_LABEL[b] }))} />
+          </span>
           {draft && !practice && (
             <a href={sleeperDraftUrl(draft.draft_id)} target="_blank" rel="noopener noreferrer" className="text-[13px] font-semibold text-ink-2 hover:text-white">
               Open in Sleeper ↗
@@ -849,6 +951,14 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
           {kickers
             ? `It takes kickers that stand for the ${season} rookie draft's picks (${kindWhy(read, !!draft)}): each pick is worth your Pick Values at its place, and only the next one can be taken.`
             : `It takes the ${season} rookies (${kindWhy(read, !!draft)}): a rookie ranked on your board is worth your Pick Values at his place in this league's order.`}
+        </p>
+        <p className="text-[13px] text-ink-3">
+          {roomBoard === "market"
+            ? <>Sleeper&apos;s ADP is off: where the other teams take players is read from FantasyCalc&apos;s order alone, with tight ends earlier and
+              receivers later as your past rooms took them. A room follows that less closely than a real ADP, so &quot;There at&quot; and the pick
+              values are less sure of themselves.{adpSeason ? " Sleeper's list is usually of this year's drafts by now: it is the better board once it is." : ""}</>
+            : <>Where the other teams take players is read from Sleeper&apos;s ADP mixed with FantasyCalc&apos;s order.{adpSeason ? "" : " Sleeper's list is last summer's or a few early drafts until about March: switch it off to read the room on FantasyCalc alone."}</>}
+          {" "}Your blend doesn&apos;t change either way.
         </p>
         <p className={`text-[13px] ${onClock ? "font-semibold text-good" : "text-ink-3"}`}>
           {standing}{mine ? ` ${mine}` : ""}
@@ -897,7 +1007,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
           {!practice && realStage !== "live" && (
             <PracticeOffer
               real={offerReal} teams={read.teams || teams} rounds={selectedLeague.roster_positions?.length || 25} kindLabel={CLASS_LABEL[read.kind]}
-              why={offerWhy} onStart={beginPractice}
+              why={offerWhy} onStart={beginPractice} roomBoard={roomBoard}
             />
           )}
           {practice && session && clock && (
@@ -936,7 +1046,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
             </section>
           )}
 
-          {stage !== "done" && forecast && <RoomForecast forecast={forecast} kickers={kickers} teamName={teamName} />}
+          {stage !== "done" && forecast && <RoomForecast forecast={forecast} kickers={kickers} teamName={teamName} roomBoard={roomBoard} />}
 
           {(grid || team || pickModel || report) && (
             <Segmented label="View" value={view} onChange={setView}
@@ -952,7 +1062,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
 
           {view === "grid" && grid && <StartupGrid rounds={grid} openPlayer={openPlayer} teamName={teamName} />}
           {view === "picks" && pickModel && (
-            <PickValues model={pickModel} ordered={!!order} teams={read.teams || teams} teamName={teamName} under={stage === "live"} practice={practice} />
+            <PickValues model={pickModel} ordered={!!order} teams={read.teams || teams} teamName={teamName} under={stage === "live"} practice={practice} roomBoard={roomBoard} />
           )}
           {view === "team" && team && <YourTeam lineup={team.lineup} rookiePicks={team.rookiePicks} openPlayer={openPlayer} />}
           {view === "report" && report && (
@@ -1032,12 +1142,20 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
               )}
               <li>
                 Sleeper&apos;s ADP: {sources.adpCount > 0 ? `its ${ADP_LABEL[sources.adpKey]} list for ${season}, ${sources.adpCount.toLocaleString()} players` : "the list didn't load"}. It
-                sits beside the blend and is never part of it.
+                sits beside the blend and is never part of it.{roomBoard === "market" ? " It is switched off: nothing on this screen reads it." : ""}
               </li>
+              {roomBoard === "market" && (
+                <li>
+                  The room&apos;s board with the ADP off: FantasyCalc&apos;s order as this league prices it, moved by position. Learned on {MARKET_BOARD.fitted.drafts} of
+                  your past Superflex startups, each read on the value site of its day: against a value site&apos;s order your rooms took tight ends earlier
+                  and receivers later (the first receivers most), and that held from one season to the next. Quarterbacks and backs stay where
+                  FantasyCalc has them: their correction changed sign between seasons.
+                </li>
+              )}
               {forecast && (
                 <li>
-                  Who goes before your next pick: how a room picks is fitted on {STARTUP_ROOM_MODEL.fitted.drafts} of your past Superflex startups
-                  ({STARTUP_ROOM_MODEL.fitted.picks.toLocaleString()} picks by the other teams; your own picks aren&apos;t in it). A team short at a
+                  Who goes before your next pick: how a room picks is fitted on {roomModelFor(roomBoard).fitted.drafts} of your past Superflex startups
+                  ({roomModelFor(roomBoard).fitted.picks.toLocaleString()} picks by the other teams; your own picks aren&apos;t in it){roomBoard === "market" ? ", played back on the board with the ADP off" : ""}. A team short at a
                   position takes it more often, a team drafting old keeps taking older players{kickers ? ", and a team with more kickers than the room takes the next one more often" : ""}.
                 </li>
               )}
@@ -1047,6 +1165,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
               </li>
             </ul>
           </details>
+          <PositionSlots kind={pool.kind} kickerPicks={kickerUsual} />
         </>
       )}
     </div>

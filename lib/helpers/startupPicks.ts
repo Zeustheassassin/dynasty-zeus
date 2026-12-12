@@ -12,9 +12,11 @@
 //             (the blend's order, startupPool.ts) that the room is likely to
 //             leave. The room takes players near where rooms usually do
 //             (the room's board, roomOrder: Sleeper's ADP mixed with the
-//             market's order; a kicker where the user's own past kicker
-//             startups took that kicker), with a spread measured on his real
-//             startups (ROOM_SPREAD). His own earlier picks take their player
+//             market's order, or with the ADP switched off the market's
+//             order moved by position, startupMarketBoard.ts; a kicker where
+//             the user's own past kicker startups took that kicker), with a
+//             spread measured on his real startups (ROOM_SPREAD; the market
+//             board has its own, roomSpread). His own earlier picks take their player
 //             first, so two picks close together are not both valued on the
 //             same player. A pick he doesn't hold reads "if it were yours".
 //             Why not simply "the Nth on his board for pick N": that is the
@@ -53,6 +55,7 @@
 import generatorJson from "./generator/models/generator.json";
 import type { DraftSlotPick } from "./myDrafts";
 import type { KickerRoom } from "./startupLive";
+import { MARKET_BOARD, marketBoardOrder, type RoomBoard } from "./startupMarketBoard";
 import type { StartupPoolRow } from "./startupPool";
 import { STARTUP_ROOM_MODEL } from "./startupRoom";
 import { VALUE_ENGINE_MODEL } from "./valueEngine/model";
@@ -77,6 +80,9 @@ import { marketRead, packageValue } from "./valueEngine/packageValue";
  * on trades valued with it and the two would have to be refitted together.
  */
 export const ROOM_SPREAD = 1.4;
+/** The spread of the board the room is read on: with the ADP off a room strays further from the board (fitted with
+ *  it, scripts/model/fit-startup-market-board.ts part 4). */
+export const roomSpread = (board: RoomBoard | null | undefined): number => (board === "market" ? MARKET_BOARD.spread : ROOM_SPREAD);
 /** A logistic curve with the middle half of a bell of spread 1. */
 const LOGISTIC_SCALE = 1.349 / 2.197;
 
@@ -125,10 +131,14 @@ const medianOf = (xs: number[]): number => {
  * 1.35 for a value site). A player with no ADP is placed as the ADP_NEIGHBORS players priced nearest him are; with no
  * ADP at all it is the market's order. Kicker picks: where the user's past kicker startups took that kicker
  * (`kickerRoomOf`), else where the pick's price puts it among the players; the players fill the picks between.
+ *
+ * `board` "market" (the ADP switched off, the user 12/12): Sleeper's ADP is not read at all. The players are in the
+ * market's order, receivers and tight ends moved to where his past rooms took players a value site has there
+ * (startupMarketBoard.ts marketBoardOrder).
  */
 export function roomOrder(
   rows: readonly StartupPoolRow[], kickerRoomOf?: ((n: number) => Pick<KickerRoom, "pickNo"> | null) | null,
-  adpShare: number = STARTUP_ROOM_MODEL.adpShare,
+  adpShare: number = STARTUP_ROOM_MODEL.adpShare, board: RoomBoard = "adp",
 ): Map<string, number> {
   const players = rows.filter((r) => r.kind !== "pick");
   const picks = rows.filter((r) => r.kind === "pick" && r.pick).sort((a, b) => a.pick!.n - b.pick!.n);
@@ -145,9 +155,10 @@ export function roomOrder(
     return medianOf(near);
   };
   const share = Math.min(1, Math.max(0, adpShare));
+  const off = board === "market";
   const read = players.map((r) => {
     const v = proxyOf(r);
-    return { r, v, at: r.adp ?? (known.length > 0 && v > 0 ? estimate(v) : null), score: Infinity };
+    return { r, v, at: off ? null : r.adp ?? (known.length > 0 && v > 0 ? estimate(v) : null), score: Infinity };
   });
   const tie = (x: (typeof read)[number], y: (typeof read)[number]) => y.v - x.v || x.r.rank - y.r.rank || x.r.key.localeCompare(y.r.key);
   // Each side's place, then the mix of the two in logs (a player one side doesn't have is read on the other).
@@ -157,7 +168,14 @@ export function roomOrder(
     const a = adpPlace.get(x.r.key), m = marketPlace.get(x.r.key);
     x.score = a != null && m != null ? share * Math.log(a) + (1 - share) * Math.log(m) : a != null ? Math.log(a) : m != null ? Math.log(m) : Infinity;
   }
-  const placed = read.sort((x, y) => x.score - y.score || (x.at ?? Infinity) - (y.at ?? Infinity) || tie(x, y));
+  let placed = read.sort((x, y) => x.score - y.score || (x.at ?? Infinity) - (y.at ?? Infinity) || tie(x, y));
+  if (off) {
+    // The market's order, moved by position; a row the market can't place (worth nothing on both sides) stays last.
+    const priced = placed.filter((x) => marketPlace.has(x.r.key));
+    const byKey = new Map(priced.map((x) => [x.r.key, x]));
+    const moved = marketBoardOrder(priced.map((x) => ({ key: x.r.key, pos: x.r.pos, place: marketPlace.get(x.r.key)! })));
+    placed = [...moved.map((key) => byKey.get(key)!), ...placed.filter((x) => !marketPlace.has(x.r.key))];
+  }
 
   const out = new Map<string, number>();
   const kickerAt = new Set<number>();
@@ -281,6 +299,8 @@ export interface StartupPickModelInput {
   myRosterIds: ReadonlySet<number>;
   /** Where rooms usually take kicker n (startupLive.ts kickerRoom). */
   kickerRoomOf?: ((n: number) => Pick<KickerRoom, "pickNo"> | null) | null;
+  /** The board the room is read on (default: Sleeper's ADP with the market). Sets the order and the spread. */
+  board?: RoomBoard;
   spread?: number;
   k?: number;
   maxBehind?: number;
@@ -336,12 +356,12 @@ function drawDown(players: readonly Row[], chain: readonly Row[], value: (r: Row
 
 /** What every startup pick still to make is worth, and the read of a trade of them. */
 export function startupPickModel(input: StartupPickModelInput): StartupPickModel {
-  const spread = input.spread ?? ROOM_SPREAD;
+  const spread = input.spread ?? roomSpread(input.board);
   const k = input.k ?? VALUE_ENGINE_MODEL.packageK;
   const maxBehind = input.maxBehind ?? GENERATOR.maxBehind;
   const floor = depthFloor(input.rows, input.teams);
   const playerValue = (value: number) => depthValue(value, floor);
-  const usualOf = roomOrder(input.rows, input.kickerRoomOf);
+  const usualOf = roomOrder(input.rows, input.kickerRoomOf, undefined, input.board ?? "adp");
 
   // What is still there, in the board's order (the pool's: best blend first).
   const left: Row[] = input.rows.filter((r) => !r.taken).sort((a, b) => a.rank - b.rank).map((r) => {

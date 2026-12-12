@@ -27,6 +27,10 @@
 //              later than the blend has him. A kicker pick has no ADP; since
 //              S6 it has where the user's own past kicker startups took that
 //              kicker (startupLive.ts kickerRoom), less its place in the pool.
+//              With Sleeper's ADP switched off (2026-12-12) every row reads
+//              the room's own board instead: the pick where the room usually
+//              takes him (startupPicks.ts roomOrder on the market board), less
+//              his place in the pool.
 //
 // And which of the drafts the app's watch lists is the league's startup.
 // ============================================================
@@ -68,6 +72,8 @@ export interface StartupBoardRow extends StartupPoolRow {
   room: number | null;
   /** A kicker pick: where the user's past kicker startups took that kicker (null: none read, or not a pick). */
   usual: KickerRoom | null;
+  /** With the ADP off: the pick where the room usually takes him on the market board (null: the ADP is on). */
+  roomPick: number | null;
 }
 
 export interface StartupBoardTier {
@@ -100,22 +106,28 @@ export interface StartupBoard {
 }
 
 /** The board: the pool's rows with their tiers, and the three to take now. `kickerRoomOf`: where rooms usually take
- *  kicker n (S6), for the pick rows. */
+ *  kicker n (S6), for the pick rows. `roomPickOf` (the ADP switched off): the pick where the room usually takes each
+ *  row on the market board; the room column then reads it for every row and Sleeper's ADP is not read. */
 export function startupBoard(
   pool: Pick<StartupPool, "rows">, bestCount: number = BEST_NOW, kickerRoomOf?: ((n: number) => KickerRoom | null) | null,
+  roomPickOf?: ReadonlyMap<string, number> | null,
 ): StartupBoard {
   const top = pool.rows.reduce((m, r) => Math.max(m, r.blend), 0);
   let players = 0;
   const rows: StartupBoardRow[] = pool.rows.map((r) => {
     const playerRank = r.kind === "pick" ? null : ++players;
     const usual = r.pick && kickerRoomOf ? kickerRoomOf(r.pick.n) : null;
+    const roomPick = roomPickOf ? roomPickOf.get(r.key) ?? null : null;
+    if (roomPickOf) {
+      return { ...r, tier: tierOf(r.blend, top), open: !r.taken && (r.kind !== "pick" || !!r.pick?.next), playerRank, room: roomPick != null ? roomPick - r.rank : null, usual, roomPick };
+    }
     return {
       ...r,
       tier: tierOf(r.blend, top),
       open: !r.taken && (r.kind !== "pick" || !!r.pick?.next),
       playerRank,
       room: r.adp != null && playerRank != null ? Math.round(r.adp - playerRank) : usual ? usual.pickNo - r.rank : null,
-      usual,
+      usual, roomPick: null,
     };
   });
   const byTier = new Map<number, StartupBoardTier>();

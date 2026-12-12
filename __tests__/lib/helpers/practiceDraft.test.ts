@@ -14,6 +14,7 @@ import {
 } from "@/lib/helpers/practiceDraft";
 import { draftPickOrder, type ListedDraft } from "@/lib/helpers/myDrafts";
 import { readStartup } from "@/lib/helpers/startupClass";
+import { MARKET_BOARD } from "@/lib/helpers/startupMarketBoard";
 import type { StartupPoolRow } from "@/lib/helpers/startupPool";
 import { roomReach, roomTeamsFromPicks, type StartupRoomModel } from "@/lib/helpers/startupRoom";
 
@@ -438,6 +439,37 @@ describe("the Startup Board's pool as a practice room reads it", () => {
     expect(pool.players.slice(0, 7).map((p) => p.usual)).toEqual([1, 2, 3, 4, 5, 7, 8]);
     expect(pool.players[9]).toMatchObject({ key: "p10", rookie: true, pos: "WR", team: "KC", age: 25 });
     expect(pool.players[0].rookie).toBe(false);
+  });
+
+  // 2026-12-12: Sleeper's ADP switched off.
+  it("with the ADP off the room's pool is the market's order, whatever the ADP says", () => {
+    // The ADP has the 40 backs upside down.
+    const rows = Array.from({ length: 40 }, (_, i) => row(i + 1, { pos: "RB", adp: 40 - i }));
+    const on = practicePool(rows), off = practicePool(rows, null, "market");
+    expect(on.players.find((p) => p.key === "p40")!.usual).toBeLessThan(10);
+    expect(off.players.map((p) => p.usual)).toEqual(Array.from({ length: 40 }, (_, i) => i + 1));
+  });
+});
+
+describe("the board a practice room drafts from (2026-12-12)", () => {
+  it("is Sleeper's ADP with the market unless set, and a practice kept before the switch reads as that", () => {
+    expect(setupOf().board).toBe("adp");
+    expect(setupOf({ board: "market" }).board).toBe("market");
+    expect(practiceSetupForLeague({ seed: 1, leagueId: "L1", season: "2027", kind: "rookies", slots: SLOTS, rosterIds: [1, 2], myRosterId: 1, teams: 2, rounds: 4, board: "market", startedAt: 0 }).board).toBe("market");
+    const old = JSON.parse(JSON.stringify(practiceSession(started(), POOL)));
+    delete old.state.setup.board;
+    expect(readPracticeSession(old, "L1")).not.toBeNull();
+    expect(readPracticeSession({ ...old, state: { ...old.state, setup: { ...old.state.setup, board: "ktc" } } }, "L1")).toBeNull();
+  });
+
+  it("the room picks by the numbers fitted on its board: off the ADP it follows the board less closely", () => {
+    // The same seed, pool and pick: the chance of the best left is lower on the market board's numbers.
+    const top = (board: "adp" | "market") => practiceOdds(started({ board, seat: 12, myRosterId: 12 }), POOL)[0].chance;
+    expect(MARKET_BOARD.room.rank).toBeGreaterThan(-1.8);
+    expect(top("market")).toBeLessThan(top("adp"));
+    // A model handed in (the offline check's) still wins over the setup's board.
+    expect(practiceOdds(started({ board: "market", seat: 12, myRosterId: 12 }), POOL, OPTS)[0].chance)
+      .toBe(practiceOdds(started({ board: "adp", seat: 12, myRosterId: 12 }), POOL, OPTS)[0].chance);
   });
 });
 

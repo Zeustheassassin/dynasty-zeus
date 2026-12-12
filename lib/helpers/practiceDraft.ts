@@ -48,7 +48,10 @@
 //
 // The room drafts from the room's board (Sleeper's ADP mixed with the market's
 // order: startupPicks.ts roomOrder), never from his blend (his own point,
-// 12/10: "no one will have my blended rankings").
+// 12/10: "no one will have my blended rankings"). With the ADP switched off
+// (PracticeSetup.board "market", the user 12/12) it is the market's order
+// moved by position, and the room picks by the numbers fitted on that board
+// (startupMarketBoard.ts).
 //
 // How much the room strays (PracticeVariance). The user, 12/12: "can we put a
 // little bit of variance in the computers decisions? Like have them chose from
@@ -81,6 +84,7 @@ import practiceJson from "./models/practiceRoom.json";
 import { draftPickOrder, type DraftSlotPick, type ListedDraft } from "./myDrafts";
 import type { StartupClass } from "./startupClass";
 import type { KickerRoom } from "./startupLive";
+import { isRoomBoard, roomModelFor, type RoomBoard } from "./startupMarketBoard";
 import { roomOrder } from "./startupPicks";
 import type { StartupPoolRow } from "./startupPool";
 import {
@@ -178,8 +182,10 @@ export interface PracticePool {
  * The Startup Board's pool as a practice room reads it: every row with the pick where the room usually takes it.
  * `rows` is the whole pool, taken rows included (a practice keeps its own account of who is gone).
  */
-export function practicePool(rows: readonly StartupPoolRow[], kickerRoomOf?: ((n: number) => Pick<KickerRoom, "pickNo"> | null) | null): PracticePool {
-  const usual = roomOrder(rows, kickerRoomOf);
+export function practicePool(
+  rows: readonly StartupPoolRow[], kickerRoomOf?: ((n: number) => Pick<KickerRoom, "pickNo"> | null) | null, board: RoomBoard = "adp",
+): PracticePool {
+  const usual = roomOrder(rows, kickerRoomOf, undefined, board);
   const at = (key: string) => usual.get(key) ?? rows.length;
   return {
     players: rows.filter((r) => r.kind !== "pick").map((r) => ({
@@ -417,6 +423,9 @@ export interface PracticeSetup {
   /** The league's starting slots (startupRoom.ts roomSlots). */
   slots: RoomSlots;
   variance: PracticeVariance;
+  /** The board the room drafts from (absent in a practice kept before 12/12: Sleeper's ADP with the market). The
+   *  session's pool is built on it (practicePool), and the room picks by the numbers fitted on it. */
+  board?: RoomBoard;
   /** Picks that have changed hands (a real startup's own pick trades; P4: moved by hand). */
   trades: PracticeTrade[];
   /** When it was begun (the caller's clock: nothing here reads one). */
@@ -433,6 +442,7 @@ export interface PracticeSetupInput {
   kind: StartupClass;
   slots: RoomSlots;
   variance?: PracticeVariance;
+  board?: RoomBoard;
   /** The league's rosters (default: 1 to `teams`) and the user's among them (default: the first). */
   rosterIds?: readonly number[];
   myRosterId?: number;
@@ -463,7 +473,7 @@ export function practiceSetup(input: PracticeSetupInput): PracticeSetup {
   return {
     seed: input.seed >>> 0, leagueId: input.leagueId, season: String(input.season), teams, rounds,
     reversalRound: Math.max(0, Math.round(input.reversalRound ?? 0)), seats, myRosterId, kind: input.kind, slots: { ...input.slots },
-    variance: input.variance ?? "real", trades: [...(input.trades ?? [])], startedAt: input.startedAt ?? 0,
+    variance: input.variance ?? "real", board: input.board ?? "adp", trades: [...(input.trades ?? [])], startedAt: input.startedAt ?? 0,
   };
 }
 
@@ -554,7 +564,10 @@ export interface PracticeOptions {
 /** The room as the practice stands: every pick made put back on its team. A pick whose player has left the pool since
  *  (the pool is today's) stands in the list and marks nobody. */
 function roomOf(state: PracticeState, pool: PracticePool, opts: PracticeOptions = {}): PracticeRoom {
-  const room = practiceRoom({ seed: state.setup.seed, pool, teams: state.setup.teams, slots: state.setup.slots, variance: state.setup.variance, model: opts.model, reach: opts.reach });
+  const room = practiceRoom({
+    seed: state.setup.seed, pool, teams: state.setup.teams, slots: state.setup.slots, variance: state.setup.variance,
+    model: opts.model ?? roomModelFor(state.setup.board), reach: opts.reach,
+  });
   for (const p of state.picks) room.apply(p.rosterId, p.key);
   return room;
 }
@@ -691,6 +704,7 @@ export function readPracticeSession(raw: unknown, leagueId: string | null): Prac
   if (!Number.isFinite(setup.seed) || !(setup.teams >= 2) || !(setup.rounds >= 1) || !setup.seats || typeof setup.seats !== "object") return null;
   if (!Array.isArray(s.state?.picks) || !Array.isArray(s.pool?.players) || !Array.isArray(s.pool?.kickers)) return null;
   if (!Array.isArray(setup.trades) || !setup.slots || !PRACTICE_VARIANCES.includes(setup.variance)) return null;
+  if (setup.board != null && !isRoomBoard(setup.board)) return null;
   return s as PracticeSession;
 }
 
@@ -724,6 +738,7 @@ export interface PracticeForLeagueInput {
   draft?: ListedDraft | null;
   tradedPicks?: readonly Pick<SleeperTradedPick, "season" | "round" | "roster_id" | "owner_id">[] | null;
   variance?: PracticeVariance;
+  board?: RoomBoard;
   startedAt: number;
 }
 
@@ -740,7 +755,7 @@ export function practiceSetupForLeague(input: PracticeForLeagueInput): PracticeS
   return practiceSetup({
     seed: input.seed, leagueId: input.leagueId, season, teams, rounds,
     reversalRound: d ? Number(d.settings?.reversal_round) || 0 : input.reversalRound ?? 0,
-    kind: input.kind, slots: input.slots, variance: input.variance,
+    kind: input.kind, slots: input.slots, variance: input.variance, board: input.board,
     rosterIds: input.rosterIds, myRosterId: input.myRosterId, seat: input.seat,
     slotToRoster: d?.slot_to_roster_id ?? null, trades, startedAt: input.startedAt,
   });

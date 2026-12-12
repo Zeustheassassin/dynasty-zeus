@@ -23,6 +23,12 @@
 // picks and its pick trades, in Sleeper's shape, so everything below reads it
 // as it reads a real startup. Nothing is read from Sleeper for it, and its
 // draft id starts with `practice-`.
+//
+// The room's board (2026-12-12): the other teams are read on Sleeper's ADP
+// with FantasyCalc, or with the ADP switched off on FantasyCalc alone moved by
+// position (AppSettings.startupRoomBoard, lib/helpers/startupMarketBoard.ts).
+// One pick for the pick values, the forecast and the Calculator; a practice
+// keeps the board it was begun or last set on.
 // ============================================================
 import { useCallback, useMemo } from "react";
 import { useAppSettingsContext } from "../lib/AppSettingsContext";
@@ -36,6 +42,7 @@ import { getCurrentNflWeek } from "../lib/helpers/season";
 import { leagueStartupDraft, startupBoard, type StartupBoard } from "../lib/helpers/startupBoard";
 import { readStartup, type StartupClass, type StartupRead } from "../lib/helpers/startupClass";
 import { kickerRoom, type KickerRoom } from "../lib/helpers/startupLive";
+import { roomModelFor, type RoomBoard } from "../lib/helpers/startupMarketBoard";
 import { plainPickOrder, roomOrder, startupPickModel, type StartupPickModel } from "../lib/helpers/startupPicks";
 import { roomSlots, roomTeamsFromPicks, startupForecast, type StartupForecast } from "../lib/helpers/startupRoom";
 import type { StartupPool } from "../lib/helpers/startupPool";
@@ -106,6 +113,10 @@ export interface LeagueStartup {
   forecast: StartupForecast | null;
   /** Where rooms usually take kicker N (the user's past kicker startups): what a practice's pool is built with. */
   kickerRoomOf: (n: number) => KickerRoom | null;
+  /** The board the room is read on: the practice's own while one is read, else the account's setting. */
+  roomBoard: RoomBoard;
+  /** The pick where the room usually takes each row of the pool on that board (null: no pool yet). */
+  usualOf: ReadonlyMap<string, number> | null;
 }
 
 export function useLeagueStartup({ user, leagues, nflState, previewKind, underWayOnly, forecast: wantForecast, practice: session }: UseLeagueStartupInput): LeagueStartup {
@@ -178,7 +189,14 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
   const history = useKickerStartupHistory(user?.user_id ?? null, Number(season), realDraft?.draft_id ?? null, on && read?.kind === "kickers");
   const roomTeams = read?.teams || teams;
   const kickerRoomOf = useCallback((n: number) => kickerRoom(history.startups, n, roomTeams), [history.startups, roomTeams]);
-  const board = useMemo(() => (pool ? startupBoard(pool, undefined, kickerRoomOf) : null), [pool, kickerRoomOf]);
+  // The room's board: a practice drafts off the one it was set on (its pool is built on it), anything else off the
+  // account's setting.
+  const roomBoard: RoomBoard = practice ? practice.state.setup.board ?? "adp" : settings.startupRoomBoard;
+  const usualOf = useMemo(() => (pool ? roomOrder(pool.rows, kickerRoomOf, undefined, roomBoard) : null), [pool, kickerRoomOf, roomBoard]);
+  const board = useMemo(
+    () => (pool ? startupBoard(pool, undefined, kickerRoomOf, roomBoard === "market" ? usualOf : null) : null),
+    [pool, kickerRoomOf, roomBoard, usualOf],
+  );
 
   // Who holds each pick, from the draft's own traded picks.
   const order = useMemo(() => {
@@ -195,16 +213,16 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
     const rounds = (draft ? draftRounds(draft) : null) ?? (rosterSize || DEFAULT_ROUNDS);
     const made = new Set(picks.filter((p) => p.player_id).map((p) => Number(p.pick_no)));
     return startupPickModel({
-      rows: pool.rows, teams: roomTeams, order: order ?? plainPickOrder(roomTeams, rounds), made, myRosterIds, kickerRoomOf,
+      rows: pool.rows, teams: roomTeams, order: order ?? plainPickOrder(roomTeams, rounds), made, myRosterIds, kickerRoomOf, board: roomBoard,
     });
-  }, [pool, stage, roomTeams, draft, rosterSize, picks, order, myRosterIds, kickerRoomOf]);
+  }, [pool, stage, roomTeams, draft, rosterSize, picks, order, myRosterIds, kickerRoomOf, roomBoard]);
 
   // S9: the picks between now and the user's pick after next, played on the room's board with each team's needs and
-  // lean. The room drafts from its own board (Sleeper's ADP and the market), never from the user's blend.
+  // lean. The room drafts from its own board (Sleeper's ADP and the market, or the market alone moved by position),
+  // never from the user's blend, and by the numbers fitted on that board.
   const rosterPositions = selectedLeague?.roster_positions;
   const forecast = useMemo((): StartupForecast | null => {
-    if (!wantForecast || !pool || !order || !read || stage === "done" || myRosterIds.size === 0 || !(roomTeams >= 2)) return null;
-    const usualOf = roomOrder(pool.rows, kickerRoomOf);
+    if (!wantForecast || !pool || !usualOf || !order || !read || stage === "done" || myRosterIds.size === 0 || !(roomTeams >= 2)) return null;
     const left = pool.rows.filter((r) => !r.taken);
     // A kicker stands for a rookie pick only where the lineup starts none.
     const kickerPicks = read.kind === "kickers" && !read.kSlot;
@@ -219,11 +237,12 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
       kickers: left.filter((r) => r.kind === "pick" && r.pick).map((r) => ({ key: r.key, name: r.name, n: r.pick!.n, usual: usualOf.get(r.key) ?? pool.rows.length, blend: r.blend })),
       picks: order.filter((o) => !madeNos.has(o.pickNo)).map((o) => ({ pickNo: o.pickNo, slot: o.slot, rosterId: o.ownerRosterId, mine: o.ownerRosterId != null && myRosterIds.has(o.ownerRosterId) })),
       teams: state.teams, teamCount: roomTeams, slots: roomSlots(rosterPositions), recent: state.recent, kickersTaken: state.kickersTaken,
+      model: roomModelFor(roomBoard),
     });
-  }, [wantForecast, pool, order, read, stage, myRosterIds, roomTeams, kickerRoomOf, picks, players, rosterPositions]);
+  }, [wantForecast, pool, usualOf, order, read, stage, myRosterIds, roomTeams, picks, players, rosterPositions, roomBoard]);
 
   return {
     on, draft, realDraft, realTradedPicks, practice: !!practice, stage, live, picks, tradedPicks, checkedAt, checked: !!check, draftRow, myRosterIds,
-    season, teams, read, pool, status, sources, history, board, order, pickModel, forecast, kickerRoomOf,
+    season, teams, read, pool, status, sources, history, board, order, pickModel, forecast, kickerRoomOf, roomBoard, usualOf,
   };
 }

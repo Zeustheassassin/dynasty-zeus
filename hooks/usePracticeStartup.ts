@@ -18,6 +18,7 @@ import {
   practiceBack, practiceRestart, practiceRun, practiceSession, practiceStart, practiceTake, readPracticeSession,
   type PracticePool, type PracticeSession, type PracticeSetup, type PracticeVariance,
 } from "../lib/helpers/practiceDraft";
+import type { RoomBoard } from "../lib/helpers/startupMarketBoard";
 
 /** Where a league's practice is kept (useRememberedState adds "dz:"). */
 export const practiceStorageKey = (leagueId: string | null): string => `practice:startup:${leagueId ?? "none"}`;
@@ -39,6 +40,9 @@ export interface UsePracticeStartupReturn {
   restart: (newRoom: boolean) => void;
   /** How far the room strays from here on (the picks made stay). */
   setVariance: (v: PracticeVariance) => void;
+  /** The board the room drafts from, from here on: `pool` is the room's pool built on it (practicePool). The picks
+   *  made stay; the picks to come are drawn off the new board. */
+  setBoard: (board: RoomBoard, pool: PracticePool) => void;
   end: () => void;
 }
 
@@ -76,7 +80,10 @@ export function usePracticeStartup(leagueId: string | null): UsePracticeStartupR
   const setVariance = useCallback((v: PracticeVariance) => {
     step((s) => practiceSession({ ...s.state, setup: { ...s.state.setup, variance: v } }, s.pool));
   }, [step]);
+  const setBoard = useCallback((board: RoomBoard, pool: PracticePool) => {
+    step((s) => practiceSession({ ...s.state, setup: { ...s.state.setup, board } }, pool));
+  }, [step]);
   const end = useCallback(() => setRaw(null), [setRaw]);
 
-  return { session, begin, take, run, back, restart, setVariance, end };
+  return { session, begin, take, run, back, restart, setVariance, setBoard, end };
 }

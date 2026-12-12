@@ -17,6 +17,24 @@ const input = (over: Partial<StartupPoolInput> = {}): StartupPoolInput => ({
   kind: "rookies", players: PLAYERS, market: VALUES, model: new Map(Object.entries(VALUES)), ...over,
 });
 
+// 2026-12-12: with Sleeper's ADP switched off the room column reads the room's own board, never the ADP.
+describe("startupBoard with the ADP off", () => {
+  it("every row reads the pick where the room's board has him, less his place on this board", () => {
+    const pool = buildStartupPool(input({ adp: new Map([["a", 40], ["b", 1]]) }));
+    const on = startupBoard(pool);
+    expect(on.rows.find((r) => r.key === "a")).toMatchObject({ room: 39, roomPick: null });
+    const off = startupBoard(pool, undefined, null, new Map([["a", 3], ["b", 1], ["c", 2]]));
+    const r = (key: string) => off.rows.find((x) => x.key === key)!;
+    expect(r("a")).toMatchObject({ rank: 1, roomPick: 3, room: 2 });
+    expect(r("b")).toMatchObject({ rank: 2, roomPick: 1, room: -1 });
+    // A row the room's board doesn't hold has no reading (and the ADP isn't used in its place).
+    expect(r("d")).toMatchObject({ roomPick: null, room: null });
+    // Tiers and the three to take are the blend's either way.
+    expect(off.best.map((b) => b.row.key)).toEqual(on.best.map((b) => b.row.key));
+    expect(off.tiers).toEqual(on.tiers);
+  });
+});
+
 describe("tierOf: brackets of 80% counted down from the best value", () => {
   it("a tier's floor is 80% of its ceiling, and a bracket holds its lower edge", () => {
     expect(TIER_STEP).toBe(0.8);
