@@ -7,7 +7,8 @@
 import { describe, it, expect } from "vitest";
 import {
   FORECAST_MAX_WINDOW, NEED_RANGE, PICK_CODE, ROOM_POSITIONS, STARTUP_ROOM_MODEL, addToRoomTeam, emptyRoomTeam, needBucket, roomFeatureNames,
-  roomFeatures, roomGoneChances, roomModelFromVector, roomReach, roomSlots, roomTeamsFromPicks, roomUtility, roomVector, startupForecast, teamLean,
+  roomFeatures, roomGoneChances, roomLine, roomModelFromVector, roomPickWeights, roomReach, roomSlots, roomTeamUtility, roomTeamsFromPicks, roomUtility,
+  roomVector, startupForecast, teamLean,
   type ForecastKicker, type ForecastPlayer, type ForecastWindowPick, type RoomPickContext, type RoomTeam, type StartupForecastInput, type StartupRoomModel,
 } from "@/lib/helpers/startupRoom";
 
@@ -92,6 +93,41 @@ describe("a team, and what moves its pick", () => {
         }
       }
       expect(roomVector(roomModelFromVector(vec, model))).toEqual(vec);
+    }
+  });
+
+  // Practice draft plan P1 (2026-12-12): one pick as weights, for a room that is played a pick at a time.
+  it("one pick as weights: e^utility of each of the best left, the next kicker pick at its place in the line", () => {
+    const players = [{ pos: 0, ageOver: 1, usual: 10 }, { pos: 2, ageOver: -2, usual: 12 }, { pos: 1, ageOver: 0, usual: 15 }, { pos: 3, ageOver: 3, usual: 22 }];
+    const kicker = { pos: PICK_CODE, ageOver: 0, usual: 12 };
+    // The kicker goes ahead of the first player the room takes no earlier than it; last when all go earlier.
+    expect(roomLine(players, kicker).map((c) => c.usual)).toEqual([10, 12, 12, 15, 22]);
+    expect(roomLine(players, kicker)[1]).toBe(kicker);
+    expect(roomLine(players, { ...kicker, usual: 99 })[4].pos).toBe(PICK_CODE);
+    expect(roomLine(players, null)).toEqual(players);
+    const ctx: RoomPickContext = { pickNo: 45, team: team([0, 3, 2, 1], { kickers: 2, ageOver: 4.5, aged: 5 }), slots: SLOTS, kickersPerTeam: 0.75, runShare: [0.5, 0, 1 / 6, 0] };
+    for (const model of [M, STARTUP_ROOM_MODEL]) {
+      const line = roomLine(players, kicker);
+      const ws = roomPickWeights(model, ctx, line);
+      expect(ws).toHaveLength(5);
+      line.forEach((c, j) => expect(ws[j]).toBeCloseTo(Math.exp(roomUtility(model, ctx, c, j + 1)), 9));
+      // A count cuts the line: the first three alone.
+      expect(roomPickWeights(model, ctx, line, 3)).toEqual(ws.slice(0, 3));
+      // What the team adds is the utility with the board's part taken out.
+      for (const c of line) expect(roomTeamUtility(model, ctx, c)).toBeCloseTo(roomUtility({ ...model, late: 0 }, ctx, c, 1), 9);
+    }
+  });
+
+  it("the forecast's play of a pick takes each player as often as those weights say", () => {
+    const f = startupForecast(input({ picks: [pick(1, 10), pick(2, 1, true)], sims: 6000, model: { ...M, outside: 0 } }))!;
+    const ctx: RoomPickContext = { pickNo: 1, team: emptyRoomTeam(), slots: SLOTS, kickersPerTeam: 0, runShare: [0, 0, 0, 0] };
+    const line = PLAYERS.map((p) => ({ pos: POS.indexOf(p.pos), ageOver: p.age! - M.posAge[p.pos as "QB"], usual: p.usual }));
+    const ws = roomPickWeights(M, ctx, line);
+    const total = ws.reduce((a, b) => a + b, 0);
+    for (const l of f.teams[0].likely) {
+      const i = PLAYERS.findIndex((p) => p.key === l.key);
+      const chance = ws[i] / total;
+      expect(Math.abs(l.chance - chance)).toBeLessThan(4 * Math.sqrt(chance * (1 - chance) / 6000));
     }
   });
 

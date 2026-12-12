@@ -231,6 +231,51 @@ export function roomUtility(model: StartupRoomModel, ctx: RoomPickContext, cand:
   return base + (cand.pos >= 0 ? terms[cand.pos] : 0) + model.age * teamLean(ctx.team) * cand.ageOver + model.late * slide(ctx.pickNo, cand.usual, model.depthPower);
 }
 
+// ── One pick, as weights ─────────────────────────────────────
+// The forecast below plays picks by the thousand on its own arrays. A practice draft (practiceDraft.ts) plays one pick
+// at a time and needs the same pick as a list of weights it can draw from; these give it, on the same sums.
+
+/**
+ * Those left in the order a pick reads them: the players as given (the room's order, best first) with the next kicker
+ * pick ahead of the first player the room usually takes no earlier than it (last when every player goes earlier).
+ */
+export function roomLine<T extends { usual: number }>(players: readonly T[], kicker: T | null | undefined): T[] {
+  if (!kicker) return [...players];
+  const at = players.findIndex((p) => kicker.usual <= p.usual);
+  return at < 0 ? [...players, kicker] : [...players.slice(0, at), kicker, ...players.slice(at)];
+}
+
+/**
+ * One pick of the room as weights: `line` is those left as the pick reads them (roomLine), and the first `count` of
+ * them (the pick's reach unless given) each get e^utility, the fitted choice model itself. The chance of each is his
+ * weight over the sum.
+ */
+export function roomPickWeights(model: StartupRoomModel, ctx: RoomPickContext, line: readonly RoomCandidate[], count: number = roomReach(model, ctx.pickNo)): number[] {
+  const terms = new Float64Array(5);
+  positionTerms(model, ctx, terms);
+  const depth = Math.pow(ctx.pickNo, model.depthPower);
+  const ageK = model.age * teamLean(ctx.team);
+  const n = Math.max(0, Math.min(Math.floor(count), line.length));
+  const out = new Array<number>(n);
+  for (let j = 0; j < n; j++) {
+    const c = line[j], place = j + 1;
+    const base = model.rank * (place - 1) / depth + model.logRank * Math.log(place);
+    out[j] = Math.exp(c.pos === PICK_CODE
+      ? base + terms[PICK_CODE]
+      : base + (c.pos >= 0 ? terms[c.pos] : 0) + ageK * c.ageOver + model.late * slide(ctx.pickNo, c.usual, model.depthPower));
+  }
+  return out;
+}
+
+/** What the team picking adds to a candidate's utility, his place on the board aside: its need at his position, a
+ *  run, its lean against his age; for a rookie pick, the kickers it holds. */
+export function roomTeamUtility(model: StartupRoomModel, ctx: RoomPickContext, cand: RoomCandidate): number {
+  const terms = new Float64Array(5);
+  positionTerms(model, ctx, terms);
+  if (cand.pos === PICK_CODE) return terms[PICK_CODE];
+  return (cand.pos >= 0 ? terms[cand.pos] : 0) + model.age * teamLean(ctx.team) * cand.ageOver;
+}
+
 // ── The forecast ─────────────────────────────────────────────
 
 export interface ForecastPlayer {
@@ -350,7 +395,7 @@ export const FORECAST_PLANS = 8;
 export const FORECAST_MAX_WINDOW = 64;
 const LIKELY_SHOWN = 3;
 
-function mulberry32(seed: number): () => number {
+export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
