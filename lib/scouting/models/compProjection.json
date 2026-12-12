@@ -1,0 +1,474 @@
+{
+  "fittedAt": "2026-12-12",
+  "charting": "2026-12-12",
+  "positions": {
+    "QB": {
+      "fitted": true,
+      "typical": 0.9432,
+      "measures": {
+        "role.creator": {
+          "weight": 0.1723,
+          "scale": 0.045785,
+          "reliability": 0.42
+        },
+        "role.distributor": {
+          "weight": 0,
+          "scale": 0.038994,
+          "reliability": 0.24
+        },
+        "role.vertical": {
+          "weight": 0,
+          "scale": 0.052766,
+          "reliability": 0
+        },
+        "role.dual_threat": {
+          "weight": 0.3277,
+          "scale": 0.09312,
+          "reliability": 0.8
+        },
+        "skill.offPlatform": {
+          "weight": 0,
+          "scale": 0.105875,
+          "reliability": 0.24
+        },
+        "skill.pressured": {
+          "weight": 0.118,
+          "scale": 0.183091,
+          "reliability": 0.32
+        },
+        "skill.extended": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.offShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.scramble": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.shortMid": {
+          "weight": 0.1449,
+          "scale": 0.061997,
+          "reliability": 0.39
+        },
+        "skill.aae": {
+          "weight": 0,
+          "scale": 0.082255,
+          "reliability": 0.27
+        },
+        "skill.firstRead": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.fewSacks": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.checkdown": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.deep": {
+          "weight": 0,
+          "scale": 0.11238,
+          "reliability": 0
+        },
+        "skill.deepShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.runShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.rushPff": {
+          "weight": 0.2372,
+          "scale": 0.161843,
+          "reliability": 0.64
+        },
+        "skill.rushSucc": {
+          "weight": 0,
+          "scale": 0.014482,
+          "reliability": 0
+        }
+      },
+      "fit": {
+        "players": 15,
+        "first": 0.166,
+        "chance": 0.077,
+        "ownMatch": 74
+      }
+    },
+    "RB": {
+      "fitted": true,
+      "typical": 0.9239,
+      "measures": {
+        "role.three_down": {
+          "weight": 0.1325,
+          "scale": 0.088691,
+          "reliability": 0.73
+        },
+        "role.zone": {
+          "weight": 0.1001,
+          "scale": 0.059936,
+          "reliability": 0.56
+        },
+        "role.gap": {
+          "weight": 0,
+          "scale": 0.029641,
+          "reliability": 0.14
+        },
+        "role.scheme_versatile": {
+          "weight": 0.0733,
+          "scale": 0.087321,
+          "reliability": 0.41
+        },
+        "role.receiving": {
+          "weight": 0.1018,
+          "scale": 0.050884,
+          "reliability": 0.56
+        },
+        "role.two_down": {
+          "weight": 0,
+          "scale": 0.083233,
+          "reliability": 0.18
+        },
+        "role.third_down": {
+          "weight": 0,
+          "scale": 0.042649,
+          "reliability": 0.26
+        },
+        "role.big_play": {
+          "weight": 0.0923,
+          "scale": 0.043216,
+          "reliability": 0.51
+        },
+        "role.goal_line": {
+          "weight": 0,
+          "scale": 0.045217,
+          "reliability": 0.17
+        },
+        "role.blocking_st": {
+          "weight": 0,
+          "scale": 0.080027,
+          "reliability": 0.23
+        },
+        "skill.srae": {
+          "weight": 0,
+          "scale": 0.059461,
+          "reliability": 0.24
+        },
+        "skill.zoneAE": {
+          "weight": 0.0514,
+          "scale": 0.080158,
+          "reliability": 0.38
+        },
+        "skill.gapAE": {
+          "weight": 0,
+          "scale": 0.096411,
+          "reliability": 0.12
+        },
+        "skill.build": {
+          "weight": 0.1337,
+          "scale": 0.328808,
+          "reliability": 1
+        },
+        "skill.passProAll": {
+          "weight": 0.0538,
+          "scale": 0.074949,
+          "reliability": 0.4
+        },
+        "skill.recOpen": {
+          "weight": 0,
+          "scale": 0.164148,
+          "reliability": 0.27
+        },
+        "skill.hands": {
+          "weight": 0.0768,
+          "scale": 0.12291,
+          "reliability": 0.57
+        },
+        "skill.yprr": {
+          "weight": 0,
+          "scale": 0.081155,
+          "reliability": 0.29
+        },
+        "skill.bigOpen": {
+          "weight": 0.0708,
+          "scale": 0.157483,
+          "reliability": 0.53
+        },
+        "skill.zoneOverGap": {
+          "weight": 0,
+          "scale": 0.116922,
+          "reliability": 0.19
+        },
+        "skill.zoneShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.loaded": {
+          "weight": 0,
+          "scale": 0.168359,
+          "reliability": 0
+        },
+        "skill.btk": {
+          "weight": 0,
+          "scale": 0.06576,
+          "reliability": 0
+        },
+        "skill.gapShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.routeShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.wideShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.explosive": {
+          "weight": 0.0697,
+          "scale": 0.080112,
+          "reliability": 0.52
+        },
+        "skill.insideAE": {
+          "weight": 0,
+          "scale": 0.092603,
+          "reliability": 0.27
+        },
+        "skill.shortYardage": {
+          "weight": 0,
+          "scale": 0.085788,
+          "reliability": 0
+        },
+        "skill.yco": {
+          "weight": 0,
+          "scale": 0.146409,
+          "reliability": 0.01
+        },
+        "skill.notStuffed": {
+          "weight": 0.0439,
+          "scale": 0.162419,
+          "reliability": 0.33
+        }
+      },
+      "fit": {
+        "players": 26,
+        "first": 0.178,
+        "chance": 0.043,
+        "ownMatch": 72
+      }
+    },
+    "WR": {
+      "fitted": true,
+      "typical": 0.874,
+      "measures": {
+        "role.x": {
+          "weight": 0.1354,
+          "scale": 0.044052,
+          "reliability": 0.5
+        },
+        "role.z": {
+          "weight": 0.1299,
+          "scale": 0.070653,
+          "reliability": 0.48
+        },
+        "role.slot": {
+          "weight": 0.1324,
+          "scale": 0.046771,
+          "reliability": 0.48
+        },
+        "role.gadget": {
+          "weight": 0.1023,
+          "scale": 0.070987,
+          "reliability": 0.37
+        },
+        "skill.press": {
+          "weight": 0,
+          "scale": 0.061507,
+          "reliability": 0.29
+        },
+        "skill.man": {
+          "weight": 0,
+          "scale": 0.11442,
+          "reliability": 0.2
+        },
+        "skill.xWin": {
+          "weight": 0,
+          "scale": 0.054649,
+          "reliability": 0.05
+        },
+        "skill.xShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.release": {
+          "weight": 0,
+          "scale": 0.015822,
+          "reliability": 0.41
+        },
+        "skill.tree": {
+          "weight": 0.1523,
+          "scale": 0.104358,
+          "reliability": 0.45
+        },
+        "skill.zone": {
+          "weight": 0.1087,
+          "scale": 0.061797,
+          "reliability": 0.32
+        },
+        "skill.zShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.slotRoutes": {
+          "weight": 0.1207,
+          "scale": 0.072498,
+          "reliability": 0.36
+        },
+        "skill.slotShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.yac": {
+          "weight": 0.1184,
+          "scale": 0.10495,
+          "reliability": 0.35
+        },
+        "skill.yacMtf": {
+          "weight": 0,
+          "scale": 0.115118,
+          "reliability": 0.28
+        },
+        "skill.quickShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.backfield": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        }
+      },
+      "fit": {
+        "players": 73,
+        "first": 0.033,
+        "chance": 0.014,
+        "ownMatch": 64
+      }
+    },
+    "TE": {
+      "fitted": false,
+      "typical": 0.8535,
+      "measures": {
+        "role.all_around": {
+          "weight": 0.1404,
+          "scale": 0.107015,
+          "reliability": 0.53
+        },
+        "role.inline_y": {
+          "weight": 0.128,
+          "scale": 0.037204,
+          "reliability": 0.49
+        },
+        "role.move": {
+          "weight": 0,
+          "scale": 0.034775,
+          "reliability": 0
+        },
+        "role.h_back": {
+          "weight": 0.1355,
+          "scale": 0.032284,
+          "reliability": 0.51
+        },
+        "role.blocking": {
+          "weight": 0.096,
+          "scale": 0.061033,
+          "reliability": 0.36
+        },
+        "skill.routeAE": {
+          "weight": 0,
+          "scale": 0.043122,
+          "reliability": 0
+        },
+        "skill.blockAE": {
+          "weight": 0,
+          "scale": 0.088065,
+          "reliability": 0.3
+        },
+        "skill.inlineShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.routeShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.manAE": {
+          "weight": 0,
+          "scale": 0.074599,
+          "reliability": 0
+        },
+        "skill.detachedShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.moveBlockAE": {
+          "weight": 0.5,
+          "scale": 0.123939,
+          "reliability": 0.59
+        },
+        "skill.flatAE": {
+          "weight": 0,
+          "scale": 0.019131,
+          "reliability": 0
+        },
+        "skill.backShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        },
+        "skill.inlineBlockAE": {
+          "weight": 0,
+          "scale": 0.066896,
+          "reliability": 0
+        },
+        "skill.blockShare": {
+          "weight": 0,
+          "scale": 0,
+          "reliability": 0
+        }
+      },
+      "fit": {
+        "players": 11,
+        "first": 0.094,
+        "chance": 0.117,
+        "ownMatch": 68
+      }
+    }
+  }
+}

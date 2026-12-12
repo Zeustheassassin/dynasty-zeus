@@ -23,8 +23,8 @@ export function ReportLoading({ report }: { report: UseProspectReportReturn }) {
  * games, each with where it ranks at his position (ReportViews.tsx). Scores
  * come from the same hook as the Big Board, so the two always agree.
  *
- * Under it, the Closest prospects card (player comps C2, ClosestProspects.tsx): his own charted prospects at the
- * position used most like him.
+ * Under it, the Closest prospects card (player comps, ClosestProspects.tsx): his own prospects at the position whose
+ * profile for the next level is most like his (C4, from the same role buckets as the report), or used most like him (C2).
  *
  * The header's button shares his player page (/player/{token}): a public,
  * read-only page of his charts for friends. It took the place of Print / PDF
@@ -41,7 +41,7 @@ export default function ProspectOverview({ prospectId, data }: Props) {
   return (
     <div className="space-y-5">
       <OverviewView report={report} actions={share} />
-      <ClosestProspects prospectId={report.p.id} data={data} />
+      <ClosestProspects prospectId={report.p.id} data={data} roleFits={report.scores.roleFits} />
     </div>
   );
 }

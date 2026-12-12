@@ -880,6 +880,15 @@ export function closestComps(pool: CompPool, id: string, limit = 5): CompMatch[]
   return out.sort((a, b) => b.match - a.match || a.id.localeCompare(b.id)).slice(0, limit);
 }
 
+/** Two prospects' "used like" match, for a pair picked another way (compProjection.ts); null when either is not in the
+ *  pool or they share too few plays. */
+export function pairUseMatch(pool: CompPool, a: string, b: string): number | null {
+  if (!pool.ready || !pool.model.fitted) return null;
+  const pa = pool.profiles.find((p) => p.id === a), pb = pool.profiles.find((p) => p.id === b);
+  const d = pa && pb ? compDistance(pool.position, pool.model, pa, pb) : null;
+  return d ? matchFromDistance(d.distance, pool.model.typical) : null;
+}
+
 // ── A prospect's comps on his page (player comps C2) ─────────
 
 /** What the hub already loads that the tallies read: every position's plays and the three WR per-game views. */

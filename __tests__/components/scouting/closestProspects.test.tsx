@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
-import ClosestProspects, { compResultText, compResultsNote, compTraitText, compsIntro } from "@/components/scouting/overview/ClosestProspects";
+import ClosestProspects, {
+  compResultText, compResultsNote, compTraitText, compsIntro, draftText, projectionIntro, projectionNote, projectionTraitText,
+} from "@/components/scouting/overview/ClosestProspects";
+import { buildRoleFit, type Feature, type FeatureSet, type RoleFit } from "@/lib/scouting/roleFit";
+import { WR_RECIPES } from "@/lib/scouting/roleFitWR";
 import type { OverviewData } from "@/components/scouting/overview/useProspectReport";
 import { ScoutingNavContext, type ScoutingNav } from "@/components/scouting/shared/ScoutingNav";
 import { COMP_MIN_GAMES, COMP_MIN_POOL } from "@/lib/scouting/playerComps";
@@ -10,7 +14,7 @@ import type { ProspectGameAlignmentRow } from "@/lib/scouting/aggregateMerge";
 import type { ProspectGameRouteCountsRow } from "@/lib/scouting/chartedComponents";
 
 // The prospect page's "Closest prospects" card (player comps C2), on the fitted WR numbers, and its "How good at
-// it" block (C3) on the fitted RB numbers.
+// it" block (C3) on the fitted RB numbers. Since C4 it opens on "Projects like" when it is given the role buckets.
 
 afterEach(() => {
   cleanup();
@@ -81,6 +85,23 @@ function rbData(n: number): OverviewData {
   };
 }
 
+/** A receiver's role buckets from made-up skill readings (0.5 = average). */
+function wrFit(fits: Record<string, number> = {}, routes = 150): RoleFit {
+  const base: Record<string, number> = { press: 0.5, man: 0.5, xWin: 0.5, tree: 0.5, zone: 0.5, slotRoutes: 0.5, yac: 0.5, yacMtf: 0.5 };
+  const features: FeatureSet = Object.fromEntries(Object.entries({ ...base, ...fits }).map(([k, v]): [string, Feature] => [k, { label: k, kind: "skill", fit: v, display: `${k} ${v.toFixed(2)}`, n: 100 }]));
+  return buildRoleFit({ pos: "WR", recipes: WR_RECIPES, features, heightIn: 74, weightLb: 205, sample: { n: routes, unit: "routes" }, confidenceAt: { medium: 100, high: 200 } });
+}
+
+/** wrData's receivers with role buckets: "Amare Slot" wins the route tree and against zone, "Outside 5" (a drafted
+ *  receiver) nearly as much, the rest sit around average. */
+function wrRoles(data: OverviewData): Map<string, RoleFit> {
+  const fits = new Map<string, RoleFit>();
+  data.prospects.forEach((p, i) => fits.set(p.id, wrFit({ zone: 0.42 + 0.012 * i, slotRoutes: 0.45 + 0.008 * i })));
+  fits.set("slotA", wrFit({ tree: 0.85, zone: 0.8, slotRoutes: 0.75 }));
+  fits.set("out3", wrFit({ tree: 0.82, zone: 0.78, slotRoutes: 0.72 }));
+  return fits;
+}
+
 const nav = (): ScoutingNav => ({ backLabel: "Big Board", setOpen: vi.fn(), place: () => null, step: vi.fn() });
 
 describe("ClosestProspects", () => {
@@ -137,6 +158,85 @@ describe("ClosestProspects", () => {
     render(<ClosestProspects prospectId="slotA" data={wrData(COMP_MIN_POOL + 1)} />);
     expect(screen.queryAllByRole("button")).toHaveLength(0);
     expect(screen.getByText("Evan Slot")).toBeTruthy();
+  });
+});
+
+describe("ClosestProspects: projects like (C4)", () => {
+  function drafted(): OverviewData {
+    const data = wrData(COMP_MIN_POOL + 2);
+    const p = data.prospects.find((x) => x.id === "out3")!;
+    Object.assign(p, { draft_class_year: 2026, draft_round: 1, draft_pick: 8, draft_team: "NO" });
+    return data;
+  }
+
+  it("opens on whose profile for the next level is most like his, and keeps Used like one click away", () => {
+    const n = nav();
+    const data = drafted();
+    render(
+      <ScoutingNavContext.Provider value={n}>
+        <ClosestProspects prospectId="slotA" data={data} roleFits={wrRoles(data)} />
+      </ScoutingNavContext.Provider>,
+    );
+    expect(screen.getByText("Closest prospects · projects like him")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Projects like" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(/^His profile for the next level against your 11 other WRs .* He projects as .* on 150 routes\./)).toBeTruthy();
+    const cards = screen.getAllByRole("listitem");
+    expect(cards).toHaveLength(5);
+    // The drafted look-alike first, with where he was picked, his role and both players' match at the roles.
+    const first = within(cards[0]);
+    expect(first.getByRole("button", { name: "Outside 5" })).toBeTruthy();
+    expect(first.getByText(/2026 · State · 1st round, pick 8 \(NO\) · 150 routes/)).toBeTruthy();
+    expect(first.getByText(/Projects as/)).toBeTruthy();
+    expect(within(first.getByLabelText("Role match")).getAllByText(/^(X|Z|Slot|Gadget): \d+% and \d+%$/).length).toBeGreaterThan(1);
+    expect(within(first.getByLabelText("Both")).getByText(/tree: tree 0\.85 · tree 0\.82/)).toBeTruthy();
+    // Both are in the "used like" pool too (4 in-app games each): that match sits beside, and doesn't order the list.
+    expect(first.getByText(/^used like/)).toBeTruthy();
+    expect(screen.getByText(/How far to trust it: at the usual sample about \d+% of a gap between two receivers is the players/)).toBeTruthy();
+    fireEvent.click(first.getByRole("button", { name: "Outside 5" }));
+    expect(n.step).toHaveBeenCalledWith(expect.objectContaining({ id: "out3" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Used like" }));
+    expect(screen.getByText("Closest prospects · used like him")).toBeTruthy();
+    expect(within(screen.getAllByRole("listitem")[0]).getByRole("button", { name: "Evan Slot" })).toBeTruthy();
+    expect(screen.queryByText(/How far to trust it/)).toBeNull();
+  });
+
+  it("says when he has no role buckets yet, and shows only Used like without any", () => {
+    const data = drafted();
+    const fits = wrRoles(data);
+    fits.delete("slotA");
+    const { unmount } = render(<ClosestProspects prospectId="slotA" data={data} roleFits={fits} />);
+    expect(screen.getByText(/^He needs role buckets first: 40\+ charted routes\. 11 of your WRs could be a comp\./)).toBeTruthy();
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+    unmount();
+    render(<ClosestProspects prospectId="slotA" data={data} />);
+    expect(screen.queryByRole("button", { name: "Projects like" })).toBeNull();
+    expect(screen.getByText("Closest prospects · used like him")).toBeTruthy();
+  });
+});
+
+describe("projects like, in words", () => {
+  it("reads a draft pick, a shared reading and one that sets two apart", () => {
+    expect(draftText({ draft_round: 1, draft_pick: 8, draft_team: "NO" })).toBe("1st round, pick 8 (NO)");
+    expect(draftText({ draft_round: 3, draft_pick: null, draft_team: null })).toBe("3rd round");
+    expect(draftText({ draft_round: 8, draft_pick: null, draft_team: "DAL" })).toBe("Undrafted");
+    expect(draftText({ draft_round: null, draft_pick: null, draft_team: null })).toBeNull();
+    const t = { key: "skill.zone", label: "vs zone", his: "+5.0 pts on 80 routes", theirs: "+4.1 pts on 95 routes", hisFit: 0.7, theirFit: 0.68, side: 1 as const };
+    expect(projectionTraitText(t, "shared")).toBe("vs zone: +5.0 pts on 80 routes · +4.1 pts on 95 routes");
+    expect(projectionTraitText(t, "differs")).toBe("vs zone: +5.0 pts on 80 routes against +4.1 pts on 95 routes");
+  });
+
+  it("says every state, and how far to trust the match", () => {
+    expect(projectionIntro("TE", { kind: "pool_small", pool: 6 })).toBe("Comps show once 10 of your TEs have role buckets on more than a thin sample (6 today).");
+    // Tight ends were measured on 2026-12-11 and didn't beat a guess.
+    expect(projectionIntro("TE", { kind: "not_fitted", pool: 11 })).toMatch(/^Not shown for TEs yet: .* don't find his other half more often than a guess/);
+    expect(projectionIntro("RB", { kind: "no_role", pool: 26 })).toBe("He needs role buckets first: 25+ charted runs. 26 of your RBs could be a comp.");
+    expect(projectionIntro("QB", { kind: "none", pool: 15 })).toMatch(/None of your 15 QBs/);
+    const comps = { kind: "comps" as const, pool: 73, thin: false, role: "X / Z", sample: { n: 208, unit: "routes" }, comps: [] };
+    expect(projectionIntro("WR", comps)).toMatch(/against your 72 other WRs .* every class, drafted or not\. He projects as X \/ Z on 208 routes\./);
+    expect(projectionIntro("WR", { ...comps, thin: true })).toMatch(/against your 73 other WRs .* His own sample is thin, so he reads near average on everything: a first look only\.$/);
+    expect(projectionNote("WR")).toMatch(/about \d+% of a gap between two receivers is the players, the rest is which games were charted\. Checked by profiling each receiver from half his games: his own other half is the closest of all \d+% of the time \(a guess: \d+%\)\./);
+    expect(projectionNote("WR")).toMatch(/how he has played in the NFL isn't on the card yet\.$/);
   });
 });
 
