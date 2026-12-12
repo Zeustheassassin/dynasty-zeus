@@ -663,3 +663,94 @@ export function practiceSleeperPicks(state: PracticeState, pool: PracticePool, u
     };
   });
 }
+
+// ── On the Startup Board (P2, 2026-12-12) ────────────────────
+// A practice is kept in the browser only (localStorage, one per league): no
+// table, nothing sent. It carries the room's pool as it stood when it was
+// begun, so the room drafts off the same board after a reload and every pick
+// stays a function of the seed and his own picks; the screen's own numbers
+// (the blend, tiers, pick values) are today's, as they are for a real startup.
+
+export const PRACTICE_SESSION_VERSION = 1;
+
+export interface PracticeSession {
+  v: typeof PRACTICE_SESSION_VERSION;
+  state: PracticeState;
+  /** The room's pool when the practice was begun. */
+  pool: PracticePool;
+}
+
+export const practiceSession = (state: PracticeState, pool: PracticePool): PracticeSession => ({ v: PRACTICE_SESSION_VERSION, state, pool });
+
+/** A session read back from storage, or null when it isn't one (an older shape, another league, a broken write). */
+export function readPracticeSession(raw: unknown, leagueId: string | null): PracticeSession | null {
+  if (!raw || typeof raw !== "object" || !leagueId) return null;
+  const s = raw as Partial<PracticeSession>;
+  const setup = s.state?.setup;
+  if (s.v !== PRACTICE_SESSION_VERSION || !setup || setup.leagueId !== leagueId) return null;
+  if (!Number.isFinite(setup.seed) || !(setup.teams >= 2) || !(setup.rounds >= 1) || !setup.seats || typeof setup.seats !== "object") return null;
+  if (!Array.isArray(s.state?.picks) || !Array.isArray(s.pool?.players) || !Array.isArray(s.pool?.kickers)) return null;
+  if (!Array.isArray(setup.trades) || !setup.slots || !PRACTICE_VARIANCES.includes(setup.variance)) return null;
+  return s as PracticeSession;
+}
+
+/** His board column in a real startup whose order is set (null: the order isn't set, or he isn't in it). */
+export function realSeat(draft: Pick<ListedDraft, "slot_to_roster_id" | "settings"> | null | undefined, myRosterId: number | null): number | null {
+  if (!draft || myRosterId == null) return null;
+  const teams = Number(draft.settings?.teams) || 0;
+  const s2r = draft.slot_to_roster_id ?? {};
+  const entries = Object.entries(s2r).filter(([slot, rid]) => Number(slot) >= 1 && Number(slot) <= teams && rid != null);
+  if (!teams || entries.length !== teams || new Set(entries.map(([, rid]) => Number(rid))).size !== teams) return null;
+  const mine = entries.find(([, rid]) => Number(rid) === myRosterId);
+  return mine ? Number(mine[0]) : null;
+}
+
+export interface PracticeForLeagueInput {
+  seed: number;
+  leagueId: string;
+  season: string;
+  kind: StartupClass;
+  slots: RoomSlots;
+  /** The league's rosters, and his. */
+  rosterIds: readonly number[];
+  myRosterId: number;
+  /** With no real startup: the league's size, his column, rounds and order, as he sets them. */
+  teams: number;
+  seat?: number;
+  rounds: number;
+  reversalRound?: number;
+  /** A real startup of the league that hasn't started: its size, rounds, order (when set) and its own pick trades are
+   *  the practice's. */
+  draft?: ListedDraft | null;
+  tradedPicks?: readonly Pick<SleeperTradedPick, "season" | "round" | "roster_id" | "owner_id">[] | null;
+  variance?: PracticeVariance;
+  startedAt: number;
+}
+
+/** The practice of a league: of its real startup when there is one, else of the startup he sets up. */
+export function practiceSetupForLeague(input: PracticeForLeagueInput): PracticeSetup {
+  const d = input.draft ?? null;
+  const teams = (d ? Number(d.settings?.teams) : 0) || input.teams;
+  const rounds = (d ? Number(d.settings?.rounds ?? d.rounds) : 0) || input.rounds;
+  const season = d ? String(d.season) : input.season;
+  const trades: PracticeTrade[] = d
+    ? (input.tradedPicks ?? []).filter((t) => String(t.season) === season && Number(t.owner_id) !== Number(t.roster_id))
+      .map((t) => ({ round: Number(t.round), rosterId: Number(t.roster_id), ownerId: Number(t.owner_id) }))
+    : [];
+  return practiceSetup({
+    seed: input.seed, leagueId: input.leagueId, season, teams, rounds,
+    reversalRound: d ? Number(d.settings?.reversal_round) || 0 : input.reversalRound ?? 0,
+    kind: input.kind, slots: input.slots, variance: input.variance,
+    rosterIds: input.rosterIds, myRosterId: input.myRosterId, seat: input.seat,
+    slotToRoster: d?.slot_to_roster_id ?? null, trades, startedAt: input.startedAt,
+  });
+}
+
+/** Where the picks since his last one start: the index after his last pick (0 when he has made none). */
+export function practiceSinceMine(picks: readonly Pick<PracticePick, "by">[]): number {
+  for (let i = picks.length - 1; i >= 0; i--) if (picks[i].by === "me") return i + 1;
+  return 0;
+}
+
+/** The room's picks since his last pick (since the start when he has made none), in order. */
+export const practiceRoomRun = (state: PracticeState): PracticePick[] => state.picks.slice(practiceSinceMine(state.picks)).filter((p) => p.by === "room");

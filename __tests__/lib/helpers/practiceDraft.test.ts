@@ -9,9 +9,10 @@ import {
   LOOSE_REACHES, PRACTICE_PREFIX, PRACTICE_REACH_MODEL, TIGHT_TOP_REST, isPracticeDraftId, pickSeed, practiceBack, practiceClock, practiceDraftId,
   practiceListedDraft, practiceOdds, practiceOrder, practicePool, practiceRestart, practiceRoom, practiceRun, practiceSetup, practiceSleeperPicks,
   practiceStart, practiceTake, practiceTradedPicks, reachShare, tightTop,
+  practiceRoomRun, practiceSession, practiceSetupForLeague, practiceSinceMine, readPracticeSession, realSeat,
   type PracticeKicker, type PracticeOptions, type PracticePlayer, type PracticePool, type PracticeReachModel, type PracticeSetupInput, type PracticeState,
 } from "@/lib/helpers/practiceDraft";
-import { draftPickOrder } from "@/lib/helpers/myDrafts";
+import { draftPickOrder, type ListedDraft } from "@/lib/helpers/myDrafts";
 import { readStartup } from "@/lib/helpers/startupClass";
 import type { StartupPoolRow } from "@/lib/helpers/startupPool";
 import { roomReach, roomTeamsFromPicks, type StartupRoomModel } from "@/lib/helpers/startupRoom";
@@ -467,5 +468,70 @@ describe("the fitted numbers", () => {
     const room = practiceRoom({ seed: 2027, pool, teams: 12, slots: SLOTS });
     for (const p of done.picks) room.apply(p.rosterId, p.key);
     for (let rosterId = 1; rosterId <= 12; rosterId++) expect(room.team(rosterId).counts[0]).toBeGreaterThanOrEqual(2);
+  });
+});
+
+// Practice draft plan P2 (2026-12-12): the practice on the Startup Board, kept in the browser.
+describe("a practice of a league (P2)", () => {
+  const base = {
+    seed: 11, leagueId: "L1", season: "2027", kind: "kickers" as const, slots: SLOTS, rosterIds: [1, 2, 3, 4], myRosterId: 3, teams: 4, rounds: 20, startedAt: 5,
+  };
+  const real = (over: Partial<ListedDraft> = {}): ListedDraft => ({
+    draft_id: "S1", league_id: "L1", season: "2027", status: "pre_draft", type: "snake",
+    settings: { teams: 4, rounds: 28, reversal_round: 3 }, slot_to_roster_id: { 1: 4, 2: 3, 3: 2, 4: 1 }, ...over,
+  }) as ListedDraft;
+
+  it("with no real startup: his seat, the rounds and the order he sets, the others in their own order", () => {
+    const setup = practiceSetupForLeague({ ...base, seat: 2, reversalRound: 3 });
+    expect(setup).toMatchObject({ teams: 4, rounds: 20, reversalRound: 3, myRosterId: 3, seats: { 1: 1, 2: 3, 3: 2, 4: 4 }, trades: [], kind: "kickers", startedAt: 5 });
+  });
+
+  it("a real startup that hasn't started brings its size, rounds, reversal, order and its own pick trades of its season", () => {
+    const setup = practiceSetupForLeague({
+      ...base, seat: 1, draft: real(),
+      tradedPicks: [
+        { season: "2027", round: 2, roster_id: 4, owner_id: 3 },
+        // Back with its own team, and another season's: neither is a trade of this startup.
+        { season: "2027", round: 5, roster_id: 1, owner_id: 1 },
+        { season: "2028", round: 1, roster_id: 2, owner_id: 3 },
+      ],
+    });
+    expect(setup).toMatchObject({ teams: 4, rounds: 28, reversalRound: 3, seats: { 1: 4, 2: 3, 3: 2, 4: 1 }, trades: [{ round: 2, rosterId: 4, ownerId: 3 }] });
+    // Column 2 is his; the traded 2nd is column 1's, last in round 2 (pick 8). Round 3 runs back again (the reversal).
+    const mine = practiceClock(practiceStart(setup)).myPicks.map((p) => p.pickNo);
+    expect(mine.slice(0, 4)).toEqual([2, 7, 8, 11]);
+  });
+
+  it("his seat in a real startup is read only when Sleeper's order is whole", () => {
+    expect(realSeat(real(), 3)).toBe(2);
+    expect(realSeat(real(), 9)).toBeNull();
+    expect(realSeat(real({ slot_to_roster_id: { 1: 4, 2: 3 } }), 3)).toBeNull();
+    expect(realSeat(real({ slot_to_roster_id: null }), 3)).toBeNull();
+    expect(realSeat(null, 3)).toBeNull();
+  });
+
+  it("reads back a kept practice only when it is one, of this league", () => {
+    const session = practiceSession(started(), POOL);
+    const kept = JSON.parse(JSON.stringify(session));
+    expect(readPracticeSession(kept, "L1")).toEqual(session);
+    expect(readPracticeSession(kept, "L2")).toBeNull();
+    expect(readPracticeSession(kept, null)).toBeNull();
+    expect(readPracticeSession(null, "L1")).toBeNull();
+    expect(readPracticeSession({ ...kept, v: 0 }, "L1")).toBeNull();
+    expect(readPracticeSession({ ...kept, pool: { players: [] } }, "L1")).toBeNull();
+    expect(readPracticeSession({ ...kept, state: { ...kept.state, setup: { ...kept.state.setup, variance: "wild" } } }, "L1")).toBeNull();
+  });
+
+  it("the room's picks since his last pick", () => {
+    let s = started({ seat: 3, teams: 4, rounds: 4, rosterIds: [1, 2, 3, 4] });
+    s = practiceRun(s, POOL, { to: "mine", ...OPTS });
+    expect(practiceSinceMine(s.picks)).toBe(0);
+    expect(practiceRoomRun(s).map((p) => p.pickNo)).toEqual([1, 2]);
+    s = takeBest(s);
+    expect(practiceRoomRun(s)).toEqual([]);
+    s = practiceRun(s, POOL, { to: "mine", ...OPTS });
+    expect(practiceSinceMine(s.picks)).toBe(3);
+    // Picks 4 and 5, both column 4's (the end of round 1 and the start of round 2), then his 6.
+    expect(practiceRoomRun(s).map((p) => p.pickNo)).toEqual([4, 5]);
   });
 });

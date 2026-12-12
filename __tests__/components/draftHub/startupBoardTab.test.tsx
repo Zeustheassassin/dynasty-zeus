@@ -590,3 +590,123 @@ describe("Startup Board: the report (S8)", () => {
     expect(view().queryByRole("button", { name: /Report/ })).toBeNull();
   });
 });
+
+// Practice draft plan P2 (2026-12-12). The user, 12/12: "add the practice mock drafts idea i love it and it will help me
+// see exactlly how the entire system will work and if it works as effectivly as a i hope it will". A practice startup
+// kept on this device stands in for the league's startup on this board; the other team is the fitted room model.
+describe("Startup Board: a practice draft (P2)", () => {
+  const ME = { user_id: "me" };
+  const practice = () => within(screen.getByRole("region", { name: "Practice controls" }));
+  const kept = () => JSON.parse(localStorage.getItem("dz:practice:startup:L1") ?? "null");
+  const start = (seat?: string) => {
+    fireEvent.click(screen.getByRole("button", { name: "Practice this startup" }));
+    if (seat) fireEvent.change(screen.getByRole("combobox", { name: "Your seat" }), { target: { value: seat } });
+    fireEvent.click(screen.getByRole("button", { name: "Start the practice" }));
+  };
+
+  it("is offered on a league with no startup, in Weeks 1–17 too, and asks which team is his", () => {
+    render(<Harness nflState={IN_SEASON} user={ME} spies={spies()} />);
+    expect(within(screen.getByRole("region", { name: "Practice draft" })).getByRole("button", { name: "Practice this startup" })).toBeTruthy();
+    cleanup();
+    render(<Harness nflState={IN_SEASON} spies={spies()} />);
+    expect((screen.getByRole("button", { name: "Practice this startup" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/A practice needs to know which team is yours/)).toBeTruthy();
+  });
+
+  it("plays the room's picks, his own with Draft, and marks it Practice; nothing goes to Sleeper or his settings", () => {
+    const s = spies();
+    render(<Harness night={nightOf([], {}, [])} user={ME} spies={s} />);
+    start("2");
+    // Two teams, six rounds (the league's roster size), Bob on the clock at 1.01.
+    expect(screen.getAllByText("Practice").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Practice draft: on pick 1\.01 · 0 of 12 made\./)).toBeTruthy();
+    expect(practice().getByText("Pick 1.01 is the room's. Your next pick: 1.02, in 1 pick.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Draft (?!grid)/ })).toBeNull();
+    expect(screen.queryByRole("group", { name: "What the startup takes" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open in Sleeper ↗" })).toBeNull();
+    expect(kept()).toMatchObject({ v: 1, state: { setup: { leagueId: "L1", teams: 2, rounds: 6, myRosterId: 1, seats: { 1: 2, 2: 1 }, variance: "real" }, picks: [] } });
+
+    fireEvent.click(practice().getByRole("button", { name: "To my next pick" }));
+    expect(kept().state.picks).toHaveLength(1);
+    expect(practice().getByText("You're on the clock at 1.02: press Draft on a player.")).toBeTruthy();
+    expect(screen.getByText("Take one of these 3 now")).toBeTruthy();
+    // The room's pick, with his place on the room's board, and what the board said before it.
+    const run = within(screen.getByRole("region", { name: "The room since your last pick" }));
+    expect(within(run.getByRole("list", { name: "The room's picks" })).getAllByRole("listitem")[0].textContent).toMatch(/^1\.01Team 2/);
+    expect(run.getByText(/Before these picks the board gave each of your best a chance to be there at 1\.02: it expected \d\.\d of \d+ there, and \d+ (was|were)\./)).toBeTruthy();
+
+    // His pick from the three to take: the clock moves to 2.01, his again.
+    const first = best().getAllByRole("listitem")[0];
+    const name = within(first).getByRole("button", { name: /^Draft / }).getAttribute("aria-label")!.slice("Draft ".length);
+    fireEvent.click(within(first).getByRole("button", { name: /^Draft / }));
+    expect(kept().state.picks.map((p: { by: string }) => p.by)).toEqual(["room", "me"]);
+    expect(practice().getByText("You're on the clock at 2.01: press Draft on a player.")).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: "Draft grid" }));
+    expect(within(screen.getByRole("table", { name: "Startup draft board" })).getAllByRole("row")[1].textContent).toContain(name.split(" ").slice(-1)[0]);
+
+    // Back to his last pick: 1.02 is on the clock again.
+    fireEvent.click(practice().getByRole("button", { name: "Back to my last pick" }));
+    expect(kept().state.picks).toHaveLength(1);
+    expect(practice().getByText("You're on the clock at 1.02: press Draft on a player.")).toBeTruthy();
+
+    // Nothing was read from Sleeper for it, and no call was written to his settings.
+    expect(h.liveCalls[h.liveCalls.length - 1]).toEqual([null, false]);
+    expect(s.settings).not.toHaveBeenCalled();
+
+    fireEvent.click(practice().getByRole("button", { name: "End practice" }));
+    expect(kept()).toBeNull();
+    expect(screen.getByRole("button", { name: "Practice this startup" })).toBeTruthy();
+    expect(screen.getByText(/Sleeper lists no startup for New Startup this season/)).toBeTruthy();
+  });
+
+  it("the room can finish the draft for him, and a finished practice opens on its report", () => {
+    render(<Harness night={nightOf([], {}, [])} user={ME} spies={spies()} />);
+    start();
+    fireEvent.click(practice().getByRole("button", { name: "Let the room finish" }));
+    // Eight in the pool, twelve picks: the practice ends when the pool runs out.
+    expect(practice().getByText("The practice is done: the Report reads every team's draft.")).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: "Report" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(/A practice, read on today's board: nothing of it is saved/)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "The best three left" })).toBeNull();
+  });
+
+  it("is kept on this device: the same practice after the board is opened again", () => {
+    render(<Harness night={nightOf([], {}, [])} user={ME} spies={spies()} />);
+    start("2");
+    fireEvent.click(practice().getByRole("button", { name: "To my next pick" }));
+    const picks = kept().state.picks;
+    cleanup();
+    render(<Harness night={nightOf([], {}, [])} user={ME} spies={spies()} />);
+    expect(practice().getByText("You're on the clock at 1.02: press Draft on a player.")).toBeTruthy();
+    expect(kept().state.picks).toEqual(picks);
+  });
+
+  it("a real startup that hasn't started: its own order and pick trades", () => {
+    const pre = draft({ status: "pre_draft", last_picked: 0, slot_to_roster_id: { 1: 1, 2: 2 }, settings: { teams: 2, rounds: 10, reversal_round: 3 } });
+    const night = nightOf([pre], {}, [row({ status: "pre_draft", group: "pre", current: null, myNextIn: null, made: 0 })]);
+    (night.watch.check!.entries as Map<string, unknown>).set("S1", { key: "k", picks: [], tradedPicks: [{ season: "2027", round: 2, roster_id: 2, owner_id: 1, previous_owner_id: 2 }], fetchedAt: NOW } as never);
+    render(<Harness night={night} user={ME} spies={spies()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Practice this startup" }));
+    expect(screen.getByText(/Sleeper's order is set: you pick/)).toBeTruthy();
+    expect(screen.getByText(/10 rounds · round 3 reversal · 1 pick trade as Sleeper has them/)).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Your seat" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Start the practice" }));
+    expect(kept().state.setup).toMatchObject({ rounds: 10, reversalRound: 3, seats: { 1: 1, 2: 2 }, trades: [{ round: 2, rosterId: 2, ownerId: 1 }] });
+    // His at 1.01, and both of round 2 (his own and Bob's, traded to him).
+    expect(practice().getByText("You're on the clock at 1.01: press Draft on a player.")).toBeTruthy();
+    expect(kept().state.setup.leagueId).toBe("L1");
+  });
+
+  it("not offered while the real startup is under way, and a kept practice is set aside for it", () => {
+    render(<Harness night={nightOf([], {}, [])} user={ME} spies={spies()} />);
+    start();
+    cleanup();
+    render(<Harness night={nightOf([draft({ slot_to_roster_id: { 1: 2, 2: 1 } })], {}, [row()])} user={ME} spies={spies()} />);
+    expect(screen.queryByRole("button", { name: "Practice this startup" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Practice controls" })).toBeNull();
+    expect(h.liveCalls[h.liveCalls.length - 1]).toEqual(["S1", true]);
+    expect(screen.getByText(/Your practice of this startup is set aside while the real one is under way/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "End the practice" }));
+    expect(kept()).toBeNull();
+  });
+});

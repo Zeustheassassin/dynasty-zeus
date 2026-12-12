@@ -17,6 +17,12 @@
 //
 // `underWayOnly` (the Calculator): nothing past the watch's own list is read
 // unless the league has a startup that isn't finished.
+//
+// `practice` (practice draft plan P2, 2026-12-12): a practice startup kept in
+// the browser (lib/helpers/practiceDraft.ts) stands in for the draft, its
+// picks and its pick trades, in Sleeper's shape, so everything below reads it
+// as it reads a real startup. Nothing is read from Sleeper for it, and its
+// draft id starts with `practice-`.
 // ============================================================
 import { useCallback, useMemo } from "react";
 import { useAppSettingsContext } from "../lib/AppSettingsContext";
@@ -24,11 +30,12 @@ import { useAuth } from "../lib/AuthContext";
 import { useDraftNightState } from "../lib/DraftNightContext";
 import { useLeague } from "../lib/LeagueContext";
 import { usePlayers } from "../lib/PlayersContext";
+import { practiceListedDraft, practiceSleeperPicks, practiceTradedPicks, type PracticeSession } from "../lib/helpers/practiceDraft";
 import { draftedKeys, draftPickOrder, draftRounds, draftStage, myDraftRow, type DraftSlotPick, type DraftStage, type ListedDraft, type MyDraftRow } from "../lib/helpers/myDrafts";
 import { getCurrentNflWeek } from "../lib/helpers/season";
 import { leagueStartupDraft, startupBoard, type StartupBoard } from "../lib/helpers/startupBoard";
 import { readStartup, type StartupClass, type StartupRead } from "../lib/helpers/startupClass";
-import { kickerRoom } from "../lib/helpers/startupLive";
+import { kickerRoom, type KickerRoom } from "../lib/helpers/startupLive";
 import { plainPickOrder, roomOrder, startupPickModel, type StartupPickModel } from "../lib/helpers/startupPicks";
 import { roomSlots, roomTeamsFromPicks, startupForecast, type StartupForecast } from "../lib/helpers/startupRoom";
 import type { StartupPool } from "../lib/helpers/startupPool";
@@ -54,13 +61,22 @@ export interface UseLeagueStartupInput {
   underWayOnly?: boolean;
   /** Also play the room's picks before the user's next two (the Startup Board): `forecast` in the result. */
   forecast?: boolean;
+  /** A practice startup to read in place of the league's own (P2; the Startup Board only). */
+  practice?: PracticeSession | null;
 }
 
 export interface LeagueStartup {
   /** Something is read for this league (always, unless `underWayOnly` and no startup is under way). */
   on: boolean;
-  /** The league's startup among the watch's drafts (null: none listed). */
+  /** The startup read: the practice's while there is one, else the league's among the watch's drafts (null: none
+   *  listed). */
   draft: ListedDraft | null;
+  /** The league's own startup among the watch's drafts, practice or not (null: none listed). */
+  realDraft: ListedDraft | null;
+  /** The league's own startup's pick trades (the watch's or the 30-second read's), practice or not. */
+  realTradedPicks: readonly SleeperTradedPick[] | undefined;
+  /** A practice is what is read. */
+  practice: boolean;
   stage: DraftStage | null;
   live: UseLiveStartupDraftReturn;
   picks: readonly SleeperDraftPick[];
@@ -88,9 +104,11 @@ export interface LeagueStartup {
   /** Who goes before the user's next pick and the one after (S9). Null unless asked for (`forecast`), and while there
    *  is no order to read, the startup is done, or the user has no pick left. */
   forecast: StartupForecast | null;
+  /** Where rooms usually take kicker N (the user's past kicker startups): what a practice's pool is built with. */
+  kickerRoomOf: (n: number) => KickerRoom | null;
 }
 
-export function useLeagueStartup({ user, leagues, nflState, previewKind, underWayOnly, forecast: wantForecast }: UseLeagueStartupInput): LeagueStartup {
+export function useLeagueStartup({ user, leagues, nflState, previewKind, underWayOnly, forecast: wantForecast, practice: session }: UseLeagueStartupInput): LeagueStartup {
   const { selectedLeague, rosters, users } = useLeague();
   const { supabaseUser } = useAuth();
   const players = usePlayers();
@@ -100,19 +118,29 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
 
   const leagueId = selectedLeague?.league_id ?? null;
   const check = night.watch.check;
-  const draft = useMemo(() => leagueStartupDraft(check?.drafts ?? [], leagueId), [check, leagueId]);
-  const entry = draft ? check?.entries.get(draft.draft_id) : undefined;
+  const realDraft = useMemo(() => leagueStartupDraft(check?.drafts ?? [], leagueId), [check, leagueId]);
+  const realStage = realDraft ? draftStage(realDraft.status) : null;
+  // P2: a practice of this league stands in for its startup, never once the real one is under way (draft day wins).
+  const practice = session && session.state.setup.leagueId === leagueId && realStage !== "live" ? session : null;
+  const practiceDraft = useMemo(() => (practice ? practiceListedDraft(practice.state) : null), [practice]);
+  const draft = practiceDraft ?? realDraft;
+  const entry = realDraft ? check?.entries.get(realDraft.draft_id) : undefined;
   const stage = draft ? draftStage(draft.status) : null;
   const on = !!selectedLeague && (!underWayOnly || (!!draft && stage !== "done"));
 
-  // S6: a startup under way is read every 30 seconds on its own; the watch's read (every 2 minutes) until then.
-  const live = useLiveStartupDraft(on ? draft?.draft_id ?? null : null, on && stage === "live");
-  const picks = live.read?.picks ?? entry?.picks ?? NO_PICKS;
-  const tradedPicks = live.read?.tradedPicks ?? entry?.tradedPicks;
-  const checkedAt = live.read?.readAt ?? check?.checkedAt ?? null;
+  // S6: a startup under way is read every 30 seconds on its own; the watch's read (every 2 minutes) until then. Not
+  // while a practice is read: the real startup isn't under way then (a practice is offered only before it starts).
+  const live = useLiveStartupDraft(on && !practice ? realDraft?.draft_id ?? null : null, on && !practice && realStage === "live");
+  const userId = user?.user_id ?? "";
+  const practicePicks = useMemo(() => (practice ? practiceSleeperPicks(practice.state, practice.pool, userId) : null), [practice, userId]);
+  const practiceTrades = useMemo(() => (practice ? practiceTradedPicks(practice.state.setup) : null), [practice]);
+  const realTradedPicks = live.read?.tradedPicks ?? entry?.tradedPicks;
+  const picks = practicePicks ?? live.read?.picks ?? entry?.picks ?? NO_PICKS;
+  const tradedPicks = practiceTrades ?? realTradedPicks;
+  const checkedAt = practice ? null : live.read?.readAt ?? check?.checkedAt ?? null;
   // Where the startup stands, from the freshest picks: worked out here when the rosters and the user are known, else
   // the watch's row.
-  const watchRow = draft ? night.rows.find((r) => r.draftId === draft.draft_id) ?? null : null;
+  const watchRow = draft && !practice ? night.rows.find((r) => r.draftId === draft.draft_id) ?? null : null;
   const draftRow = useMemo((): MyDraftRow | null => {
     if (!draft || !user?.user_id || rosters.length === 0 || !tradedPicks) return watchRow;
     return myDraftRow({
@@ -123,20 +151,21 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
   const myRosterIds = useMemo(() => new Set(draftRow?.myRosterIds ?? []), [draftRow]);
 
   const preview = !draft ? previewKind ?? null : null;
-  const call = draft ? settings.startupCalls[draft.draft_id] ?? null : null;
+  // A practice takes what it was begun as; a real startup what the user called it, else what its picks say.
+  const call = practice ? practice.state.setup.kind : draft ? settings.startupCalls[draft.draft_id] ?? null : null;
 
   // The startup's season: the draft's own; with none, the class the draft board is on (the next one to be drafted).
   const season = draft ? String(draft.season) : String(classYear);
   const teams = Number(draft?.settings?.teams) || Number(selectedLeague?.total_rosters) || rosters.length || 0;
   const read = useMemo((): StartupRead | null => {
     if (!selectedLeague) return null;
-    if (draft) return readStartup({ draft, picks, league: selectedLeague, call, now: check?.checkedAt ?? undefined });
+    if (draft) return readStartup({ draft, picks, league: selectedLeague, call, now: practice ? practice.state.setup.startedAt || undefined : check?.checkedAt ?? undefined });
     // No start time: the timing is read as of now (a startup held today).
     return readStartup({ draft: { season, start_time: 0, settings: { teams }, rounds: 0 }, picks: [], league: selectedLeague, call: preview });
-  }, [selectedLeague, draft, picks, call, check, season, teams, preview]);
+  }, [selectedLeague, draft, picks, call, check, season, teams, preview, practice]);
   const drafted = useMemo(
-    () => (draft && (entry || live.read) ? draftedKeys(picks, (id) => players[id]?.full_name) : null),
-    [draft, entry, live.read, picks, players],
+    () => (draft && (practice || entry || live.read) ? draftedKeys(picks, (id) => players[id]?.full_name) : null),
+    [draft, practice, entry, live.read, picks, players],
   );
 
   const { pool, status, sources } = useStartupPool({
@@ -146,7 +175,7 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
   });
   // Where rooms usually take each kicker: the user's own past kicker startups (Sleeper's kicker ADP is of leagues that
   // start one).
-  const history = useKickerStartupHistory(user?.user_id ?? null, Number(season), draft?.draft_id ?? null, on && read?.kind === "kickers");
+  const history = useKickerStartupHistory(user?.user_id ?? null, Number(season), realDraft?.draft_id ?? null, on && read?.kind === "kickers");
   const roomTeams = read?.teams || teams;
   const kickerRoomOf = useCallback((n: number) => kickerRoom(history.startups, n, roomTeams), [history.startups, roomTeams]);
   const board = useMemo(() => (pool ? startupBoard(pool, undefined, kickerRoomOf) : null), [pool, kickerRoomOf]);
@@ -194,7 +223,7 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
   }, [wantForecast, pool, order, read, stage, myRosterIds, roomTeams, kickerRoomOf, picks, players, rosterPositions]);
 
   return {
-    on, draft, stage, live, picks, tradedPicks, checkedAt, checked: !!check, draftRow, myRosterIds, season, teams, read,
-    pool, status, sources, history, board, order, pickModel, forecast,
+    on, draft, realDraft, realTradedPicks, practice: !!practice, stage, live, picks, tradedPicks, checkedAt, checked: !!check, draftRow, myRosterIds,
+    season, teams, read, pool, status, sources, history, board, order, pickModel, forecast, kickerRoomOf,
   };
 }

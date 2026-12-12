@@ -93,7 +93,7 @@ export function draftSlotFor(
   return forward ? inRound : teams - inRound + 1;
 }
 
-const ownsRoster = (r: Pick<SleeperRoster, "owner_id" | "co_owners">, userId: string): boolean =>
+export const ownsRoster = (r: Pick<SleeperRoster, "owner_id" | "co_owners">, userId: string): boolean =>
   String(r.owner_id) === userId || (r.co_owners ?? []).some((id) => String(id) === userId);
 
 /**
