@@ -65,6 +65,11 @@
 // that hasn't started (its own order and pick trades), or one that is done.
 // Marked Practice wherever it shows, and nothing of it is saved.
 //
+// P5 (2026-12-13): a finished startup of the league can be replayed (the other
+// teams make their real picks: "Replay the real startup"), and under the
+// practice controls "Does the advice win?" plays the draft many times with his
+// seat drafted three ways (PracticeTrial.tsx, lib/helpers/practiceTrial.ts).
+//
 // The room's board (2026-12-12; the user: "can we make a toggle that turns it
 // off and follows essentially fantasy calcs values"): a Sleeper ADP On | Off
 // switch, kept on the account. Off, the other teams are read on FantasyCalc's
@@ -81,10 +86,12 @@ import { useLeague } from "../../lib/LeagueContext";
 import { usePlayers } from "../../lib/PlayersContext";
 import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import { useRememberedState } from "../../lib/hooks/useRememberedState";
-import { draftStage, ownsRoster, sleeperDraftUrl } from "../../lib/helpers/myDrafts";
+import { draftRounds, draftStage, ownsRoster, sleeperDraftUrl } from "../../lib/helpers/myDrafts";
 import {
-  practiceClock, practiceOrder, practicePool, practiceRoomRun, practiceSetupForLeague, practiceSinceMine, realSeat, type PracticeSession,
+  practiceClock, practiceOrder, practicePool, practiceReplayAt, practiceReplayPicks, practiceRoomRun, practiceSetupForLeague, practiceSinceMine, realSeat,
+  type PracticeSession,
 } from "../../lib/helpers/practiceDraft";
+import { trialDraftOf, trialRealTeam, trialSeeds } from "../../lib/helpers/practiceTrial";
 import { isDraftBoardDormant } from "../../lib/helpers/season";
 import { NEED_STEP, REACH_MIN, WAIT_SAFE, type AdviceHandcuff, type AdviceNeed, type AdvicePick, type StartupAdvice } from "../../lib/helpers/startupAdvice";
 import { TIER_STEP, type StartupBoardRow } from "../../lib/helpers/startupBoard";
@@ -99,6 +106,7 @@ import { withStartupCall, withStartupRoomBoard } from "../../lib/settings/appSet
 import type { SleeperLeague, SleeperNFLState, SleeperUser } from "../../lib/types";
 import { useLeagueStartup } from "../../hooks/useLeagueStartup";
 import { newPracticeSeed, usePracticeStartup } from "../../hooks/usePracticeStartup";
+import { usePracticeTrial } from "../../hooks/usePracticeTrial";
 import { STARTUP_LIVE_POLL_MS } from "../../hooks/useLiveStartupDraft";
 import { MY_DRAFTS_POLL_MS } from "../../hooks/useMyDrafts";
 import { Chip } from "../LeagueHub/page/Bars";
@@ -108,8 +116,11 @@ import Button from "../ui/Button";
 import EmptyState from "../ui/EmptyState";
 import { PlayerPhoto } from "../ui/Media";
 import Segmented, { SEARCH_CLASS } from "../ui/Segmented";
-import { PracticeBar, PracticeOffer, PracticeRoomRun, type BoardSaid, type PracticeOfferChoice, type RoomRunPick } from "./PracticeStartup";
+import {
+  PracticeBar, PracticeOffer, PracticeRoomRun, type BoardSaid, type PracticeBarReplay, type PracticeOfferChoice, type PracticeOfferReplay, type RoomRunPick,
+} from "./PracticeStartup";
 import { PracticeMovePick } from "./PracticeMovePick";
+import { PracticeTrial } from "./PracticeTrial";
 import StartupReport from "./StartupReport";
 
 interface Props {
@@ -804,11 +815,14 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
     const slotOf = new Map((order ?? []).map((o) => [o.pickNo, o.slot]));
     const playerOf = new Map(session.pool.players.map((p) => [p.key, p]));
     const kickerOf = new Map(session.pool.kickers.map((k) => [k.key, k]));
+    const realAt = practiceReplayAt(state.setup);
     const run = practiceRoomRun(state).map((p): RoomRunPick => {
       const pl = playerOf.get(p.key);
       return {
         pickNo: p.pickNo, slot: slotOf.get(p.pickNo) ?? `#${p.pickNo}`, team: teamName(p.rosterId),
-        name: pl?.name ?? kickerOf.get(p.key)?.name ?? p.key, pos: pl?.pos ?? "PICK", place: p.place, far: p.far,
+        name: pl?.name ?? kickerOf.get(p.key)?.name ?? realAt?.get(p.pickNo)?.name ?? p.key,
+        pos: pl?.pos ?? (kickerOf.has(p.key) ? "PICK" : realAt?.get(p.pickNo)?.pos ?? ""), place: p.place, far: p.far,
+        ...(p.instead != null ? { instead: p.instead } : {}),
       };
     });
     const from = practiceSinceMine(state.picks);
@@ -872,6 +886,72 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
     setSaid(null);
     setView(null);
     setShowPick(null);
+  };
+
+  // P5: the league's finished startup can be replayed: the other teams make their real picks, he drafts his seat again.
+  const realDone = realDraft && realStage === "done" ? realDraft : null;
+  const offerReplay = useMemo((): PracticeOfferReplay | null => {
+    if (!realDone || practice || myRosterId == null) return null;
+    const made = picks.filter((p) => p.player_id);
+    const mine = made.filter((p) => Number(p.roster_id) === myRosterId).length;
+    if (made.length === 0 || mine === 0) return null;
+    const last = Number(realDone.last_picked);
+    // "Days ago" as of the read of the startup the board is showing.
+    const at = Number(checkedAt);
+    return { picks: made.length, mine, days: last > 0 && at > 0 ? Math.max(0, Math.floor((at - last) / 86_400_000)) : null };
+  }, [realDone, practice, myRosterId, picks, checkedAt]);
+  const beginReplay = () => {
+    if (!selectedLeague || !read || !pool || myRosterId == null || !realDone) return;
+    const roomPool = practicePool(pool.rows, kickerRoomOf, roomBoard);
+    const last = Number(realDone.last_picked);
+    const setup = practiceSetupForLeague({
+      seed: newPracticeSeed(), leagueId: selectedLeague.league_id, season, kind: read.kind, slots: roomSlots(selectedLeague.roster_positions),
+      rosterIds: rosters.map((r) => r.roster_id), myRosterId, teams: read.teams || teams, rounds: draftRounds(realDone) ?? 0,
+      draft: realDone, tradedPicks: realTradedPicks, variance: "real", board: roomBoard, startedAt: 0,
+      replay: {
+        draftId: String(realDone.draft_id), finishedAt: last > 0 ? last : null,
+        picks: practiceReplayPicks({ picks, kickers: read.kind === "kickers" && !read.kSlot ? read.kickers : [], pool: roomPool }),
+      },
+    });
+    practiceApi.begin(setup, roomPool);
+    setPracticeNote(null);
+    setSaid(null);
+    setView("board");
+    setShowPick(null);
+  };
+  // What the bar says of a replay: how many of the other teams' picks were their real ones, and his real pick here.
+  const barReplay = useMemo((): PracticeBarReplay | null => {
+    if (!session || !practice || !clock) return null;
+    const realAt = practiceReplayAt(session.state.setup);
+    if (!realAt) return null;
+    const room = session.state.picks.filter((p) => p.by === "room");
+    const filled = room.filter((p) => p.instead != null).length;
+    const mine = clock.mine && clock.pick ? realAt.get(clock.pick.pickNo) ?? null : null;
+    return {
+      real: room.length - filled, filled,
+      mine: mine ? {
+        name: mine.take === "kicker" ? `a rookie pick (${mine.name})` : mine.name, pos: mine.take === "kicker" ? "" : mine.pos,
+        gone: mine.take === "player" && session.state.picks.some((p) => p.key === mine.key),
+      } : null,
+    };
+  }, [session, practice, clock]);
+
+  // P5: does the advice win? The practice's draft played many times with his seat drafted three ways.
+  const trial = usePracticeTrial();
+  const trialSig = useMemo(() => {
+    if (!session) return "";
+    const s = session.state.setup;
+    return [s.leagueId, s.myRosterId, s.teams, s.rounds, s.reversalRound, s.kind, s.variance, s.board ?? "adp", s.replay?.draftId ?? "", JSON.stringify(s.seats), JSON.stringify(s.trades)].join("|");
+  }, [session]);
+  const trialRun = trial.run && trial.run.sig === trialSig ? trial.run : null;
+  const startTrial = (rooms: number) => {
+    if (!session || !board || !pool || !selectedLeague) return;
+    const draft = trialDraftOf(session.state.setup, session.pool);
+    const ctx = {
+      teams: rosters.map((r) => ({ rosterId: r.roster_id, name: teamName(r.roster_id) })), myRosterId: session.state.setup.myRosterId,
+      rosterPositions: selectedLeague.roster_positions, modelShare: pool.modelShare,
+    };
+    trial.start({ sig: trialSig, draft, rows: board.rows, ctx, seeds: trialSeeds(newPracticeSeed(), rooms), real: trialRealTeam(draft, board.rows, ctx) });
   };
 
   // The top bar's refresh reads the startup again (a startup under way) and the user's unfinished drafts (the watch).
@@ -1073,7 +1153,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
         ? `The startup hasn't started${draft.start_time ? `: set for ${dayFmt.format(Number(draft.start_time))}` : ""}.`
         : `${draft.status === "paused" ? "Paused at" : "On"} ${draftRow?.current ? `pick ${draftRow.current.slot}` : "the next pick"} · ${read.picksMade} of ${draftRow?.total ?? "?"} made.`;
   const standing = practice
-    ? `Practice draft: ${stage === "done" ? `done, ${clock?.made ?? read.picksMade} picks.` : standingReal.charAt(0).toLowerCase() + standingReal.slice(1)}`
+    ? `${barReplay ? "Replay of the real startup" : "Practice draft"}: ${stage === "done" ? `done, ${clock?.made ?? read.picksMade} picks.` : standingReal.charAt(0).toLowerCase() + standingReal.slice(1)}`
     : standingReal;
   const mine = draft && stage === "live" && draftRow
     ? draftRow.group === "clock" ? "You're on the clock."
@@ -1167,7 +1247,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
           {!practice && realStage !== "live" && (
             <PracticeOffer
               real={offerReal} teams={read.teams || teams} rounds={selectedLeague.roster_positions?.length || 25} kindLabel={CLASS_LABEL[read.kind]}
-              why={offerWhy} onStart={beginPractice} roomBoard={roomBoard}
+              why={offerWhy} onStart={beginPractice} roomBoard={roomBoard} replay={offerReplay} onReplay={beginReplay}
             />
           )}
           {practice && session && clock && (
@@ -1178,15 +1258,23 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
               onVariance={practiceApi.setVariance} onRun={runPractice}
               onBack={(to) => { setPracticeNote(null); practiceApi.back(to); }}
               onRestart={(newRoom) => { setPracticeNote(null); setSaid(null); practiceApi.restart(newRoom); }}
-              onEnd={() => { setPracticeNote(null); setSaid(null); setView(null); practiceApi.end(); }}
+              onEnd={() => { setPracticeNote(null); setSaid(null); setView(null); trial.clear(); practiceApi.end(); }}
+              replay={barReplay}
             >
-              {moves && (
+              {/* A replay holds every pick as the real draft did: moving one would set a team's real pick against another team. */}
+              {moves && !barReplay && (
                 <PracticeMovePick picks={moves.picks} teams={moves.teams} moved={moves.moved} teamName={teamName}
                   onMove={(pickNo, toRosterId) => practiceApi.movePicks([{ pickNo, toRosterId }])} />
               )}
             </PracticeBar>
           )}
           {practice && roomRun && <PracticeRoomRun picks={roomRun.picks} said={roomRun.said} />}
+          {practice && session && (
+            <PracticeTrial
+              replay={!!session.state.setup.replay} kickers={kickers} run={trialRun} why={null} onStart={startTrial} onStop={trial.stop}
+              replayDays={session.state.setup.replay?.finishedAt ? Math.max(0, Math.floor((session.state.setup.startedAt - session.state.setup.replay.finishedAt) / 86_400_000)) : null}
+            />
+          )}
           {!practice && session && realStage === "live" && (
             <p className="flex flex-wrap items-center gap-2 text-[13px] text-ink-3">
               Your practice of this startup is set aside while the real one is under way.

@@ -74,6 +74,14 @@
 // what it did before only as far as his pick changed the board. A new seed is
 // a new room.
 //
+// A replay (P5, 2026-12-13): a finished real startup played again with the
+// other teams making their real picks (PracticeSetup.replay). At each pick
+// that isn't his, the team takes who it really took; the room model picks for
+// it only when that player is gone (he took him, or a team that had to choose
+// again did). A real pick of somebody the pool doesn't list (a defense, a
+// real kicker) stands in the list and takes nobody. Each pick is held by the
+// roster that really made it.
+//
 // Nothing here reads the network, the clock or storage. A practice's draft id
 // starts with PRACTICE_PREFIX: whatever saves or sends anything about a draft
 // (alerts, pushes, saved startups) must refuse one (isPracticeDraftId; P4).
@@ -247,6 +255,12 @@ export interface PracticeRoom {
   nextKicker(): PracticeKicker | null;
   /** Players still there. */
   playersLeft(): number;
+  /** His place among those left on the room's board (1 = the best left); null when he can't be taken now. */
+  place(key: string): number | null;
+  /** The positions of the picks made so far, oldest first ("PICK": a rookie pick), as the forecast reads a run. */
+  recent(): string[];
+  /** Rookie picks taken so far, by the whole room. */
+  kickersTaken(): number;
 }
 
 /** The seed of one pick's draw: the practice's seed and the pick number, nothing else. */
@@ -401,7 +415,92 @@ export function practiceRoom(input: PracticeRoomInput): PracticeRoom {
     team: (rosterId) => { const t = teamOf(rosterId); return { ...t, counts: [...t.counts] as RoomTeam["counts"] }; },
     nextKicker: () => (kNext < kickers.length ? kickers[kNext] : null),
     playersLeft: () => left,
+    place(key) {
+      const k = kickerAt.get(key);
+      const target = k != null ? (k === kNext ? KICKER : null) : playerAt.get(key) ?? null;
+      if (target == null || (target !== KICKER && !alive[target])) return null;
+      const at = line(Infinity).indexOf(target);
+      return at < 0 ? null : at + 1;
+    },
+    recent: () => recent.map((code) => (code === PICK_CODE ? "PICK" : ROOM_POSITIONS[code] ?? "")),
+    kickersTaken: () => kNext,
   };
+}
+
+// ── A replay: the real room (P5) ─────────────────────────────
+
+/** One real pick of a finished startup, as a replay makes it. */
+export interface PracticeReplayPick {
+  pickNo: number;
+  /** The roster that really made it. */
+  rosterId: number;
+  /** "player": `key` is his row in the pool. "kicker": a kicker that stood for a rookie pick (the next one left is
+   *  taken). "other": nobody the pool lists (a real kicker, a defense, a rookie of the class in a startup of kicker
+   *  picks, a player no source lists today): it takes nobody. */
+  take: "player" | "kicker" | "other";
+  /** The pool's key; for "kicker" and "other" the Sleeper id he was taken under. */
+  key: string;
+  name: string;
+  pos: string;
+}
+
+export interface PracticeReplay {
+  /** The real startup. */
+  draftId: string;
+  /** When its last pick was made (null: not known). The board a replay reads is today's. */
+  finishedAt: number | null;
+  picks: PracticeReplayPick[];
+}
+
+/**
+ * A finished startup's picks as a replay makes them: each matched to the pool's row (by its key, else by the Sleeper
+ * id), a kicker that stood for a rookie pick as the next rookie pick, anything else as nobody.
+ */
+export function practiceReplayPicks(input: {
+  picks: readonly Pick<SleeperDraftPick, "pick_no" | "player_id" | "roster_id" | "metadata">[];
+  /** The kickers that stood for rookie picks (StartupRead.kickers; empty unless the startup took them). `slot` null:
+   *  a kicker past the rookie draft's last pick, who stood for nothing. */
+  kickers: readonly { startupPickNo: number; slot: string | null }[];
+  pool: PracticePool;
+}): PracticeReplayPick[] {
+  const byKey = new Map(input.pool.players.map((p) => [p.key, p]));
+  const byId = new Map(input.pool.players.filter((p) => p.playerId).map((p) => [p.playerId!, p]));
+  const kickerAt = new Map(input.kickers.map((k) => [k.startupPickNo, k]));
+  const out: PracticeReplayPick[] = [];
+  for (const p of input.picks) {
+    const pickNo = Number(p.pick_no), rosterId = Number(p.roster_id);
+    if (!p.player_id || !(pickNo >= 1) || !Number.isFinite(rosterId)) continue;
+    const id = String(p.player_id);
+    const name = [p.metadata?.first_name, p.metadata?.last_name].filter(Boolean).join(" ") || id;
+    const pos = String(p.metadata?.position ?? "");
+    const k = kickerAt.get(pickNo);
+    if (k) { out.push({ pickNo, rosterId, take: k.slot ? "kicker" : "other", key: id, name, pos }); continue; }
+    const row = byKey.get(id) ?? byId.get(id);
+    out.push({ pickNo, rosterId, take: row ? "player" : "other", key: row?.key ?? id, name: row?.name ?? name, pos: row?.pos ?? pos });
+  }
+  return out.sort((a, b) => a.pickNo - b.pickNo);
+}
+
+/**
+ * One pick that isn't the user's, made and put on its team. With a real pick to make (a replay): that player when he
+ * is still there, the next rookie pick for a kicker that stood for one, nobody for a pick the pool doesn't list; the
+ * room model draws only when the real pick can't be made. Null: nobody is left.
+ */
+export function practiceRoomPick(room: PracticeRoom, pickNo: number, rosterId: number, real?: PracticeReplayPick | null): PracticePick | null {
+  if (real) {
+    if (real.take === "other") return { pickNo, rosterId, key: real.key, kicker: 0, by: "room", place: null, far: false, real: true };
+    const k = real.take === "kicker" ? room.nextKicker() : null;
+    const key = real.take === "kicker" ? k?.key ?? null : real.key;
+    if (key != null && room.blocked(key) == null) {
+      const place = room.place(key);
+      room.apply(rosterId, key);
+      return { pickNo, rosterId, key, kicker: k ? k.n : 0, by: "room", place, far: false, real: true };
+    }
+  }
+  const c = room.draw(pickNo, rosterId);
+  if (!c) return null;
+  room.apply(rosterId, c.key);
+  return { pickNo, rosterId, key: c.key, kicker: c.kicker, by: "room", place: c.place, far: c.far, ...(real ? { instead: real.name } : {}) };
 }
 
 // ── A practice draft ─────────────────────────────────────────
@@ -438,6 +537,8 @@ export interface PracticeSetup {
   trades: PracticeTrade[];
   /** When it was begun (the caller's clock: nothing here reads one). */
   startedAt: number;
+  /** A replay of a finished real startup (P5): the other teams make these picks. Absent: a practice room. */
+  replay?: PracticeReplay;
 }
 
 export interface PracticeSetupInput {
@@ -461,6 +562,7 @@ export interface PracticeSetupInput {
   slotToRoster?: Readonly<Record<string, number>> | null;
   trades?: readonly PracticeTrade[];
   startedAt?: number;
+  replay?: PracticeReplay | null;
 }
 
 export function practiceSetup(input: PracticeSetupInput): PracticeSetup {
@@ -482,6 +584,7 @@ export function practiceSetup(input: PracticeSetupInput): PracticeSetup {
     seed: input.seed >>> 0, leagueId: input.leagueId, season: String(input.season), teams, rounds,
     reversalRound: Math.max(0, Math.round(input.reversalRound ?? 0)), seats, myRosterId, kind: input.kind, slots: { ...input.slots },
     variance: input.variance ?? "real", board: input.board ?? "adp", trades: [...(input.trades ?? [])], startedAt: input.startedAt ?? 0,
+    ...(input.replay ? { replay: { draftId: input.replay.draftId, finishedAt: input.replay.finishedAt, picks: [...input.replay.picks] } } : {}),
   };
 }
 
@@ -499,6 +602,10 @@ export interface PracticePick {
   place: number | null;
   /** The room reached past its window for him. */
   far: boolean;
+  /** A replay: the pick the team really made. */
+  real?: boolean;
+  /** A replay: who the team really took here; he was gone, so the room model chose. */
+  instead?: string;
 }
 
 export interface PracticeState {
@@ -604,6 +711,11 @@ export function practiceTake(state: PracticeState, pool: PracticePool, key: stri
   return { ok: true, state: { ...state, picks: [...state.picks, pick] } };
 }
 
+/** A replay's real picks by pick number (null: not a replay). */
+export function practiceReplayAt(setup: Pick<PracticeSetup, "replay">): Map<number, PracticeReplayPick> | null {
+  return setup.replay ? new Map(setup.replay.picks.map((p) => [p.pickNo, p])) : null;
+}
+
 export interface PracticeRunOptions extends PracticeOptions {
   /** "one": the next pick, if it is the room's. "mine": every pick up to the user's next. "end": the rest of the
    *  draft (stopping at the user's pick unless the room plays his seat). */
@@ -618,6 +730,7 @@ export function practiceRun(state: PracticeState, pool: PracticePool, opts: Prac
   const order = practiceOrder(setup);
   if (state.ended || state.picks.length >= order.length) return state;
   const room = roomOf(state, pool, opts);
+  const realAt = practiceReplayAt(setup);
   const picks = [...state.picks];
   let ended = false;
   while (picks.length < order.length) {
@@ -625,10 +738,9 @@ export function practiceRun(state: PracticeState, pool: PracticePool, opts: Prac
     const mine = o.ownerRosterId === setup.myRosterId;
     if (mine && opts.seat !== "room") break;
     const rosterId = o.ownerRosterId ?? o.originalRosterId ?? 0;
-    const c = room.draw(o.pickNo, rosterId);
-    if (!c) { ended = true; break; }
-    room.apply(rosterId, c.key);
-    picks.push({ pickNo: o.pickNo, rosterId, key: c.key, kicker: c.kicker, by: "room", place: c.place, far: c.far });
+    const made = practiceRoomPick(room, o.pickNo, rosterId, realAt?.get(o.pickNo));
+    if (!made) { ended = true; break; }
+    picks.push(made);
     if (opts.to === "one") break;
   }
   return picks.length === state.picks.length && !ended ? state : { ...state, picks, ended };
@@ -699,6 +811,7 @@ export function practiceSleeperPicks(state: PracticeState, pool: PracticePool, u
   const draftId = practiceDraftId(setup);
   const order = practiceOrder(setup);
   const playerOf = new Map(pool.players.map((p) => [p.key, p]));
+  const realAt = practiceReplayAt(setup);
   return state.picks.map((p, i): SleeperDraftPick => {
     const o = order[i];
     const base = {
@@ -707,12 +820,15 @@ export function practiceSleeperPicks(state: PracticeState, pool: PracticePool, u
     };
     if (p.kicker) return { ...base, player_id: `${PRACTICE_PREFIX}k${p.kicker}`, metadata: { first_name: "Kicker", last_name: String(p.kicker), position: "K", team: "" } };
     const player = playerOf.get(p.key);
-    const name = (player?.name ?? p.key).trim();
+    // A replay's real pick of somebody the pool doesn't list keeps the name and position he was taken under.
+    const other = player ? undefined : realAt?.get(p.pickNo);
+    const listed = other && other.key === p.key ? other : undefined;
+    const name = (player?.name ?? listed?.name ?? p.key).trim();
     const cut = name.indexOf(" ");
     return {
       ...base, player_id: player?.playerId ?? p.key,
       metadata: {
-        first_name: cut < 0 ? name : name.slice(0, cut), last_name: cut < 0 ? "" : name.slice(cut + 1), position: player?.pos ?? "", team: player?.team ?? "",
+        first_name: cut < 0 ? name : name.slice(0, cut), last_name: cut < 0 ? "" : name.slice(cut + 1), position: player?.pos ?? listed?.pos ?? "", team: player?.team ?? "",
         ...(player?.rookie ? { years_exp: "0" } : {}),
       },
     };
@@ -751,6 +867,7 @@ export function readPracticeSession(raw: unknown, leagueId: string | null): Prac
   if (!Array.isArray(s.state?.picks) || !Array.isArray(s.pool?.players) || !Array.isArray(s.pool?.kickers)) return null;
   if (!Array.isArray(setup.trades) || !setup.slots || !PRACTICE_VARIANCES.includes(setup.variance)) return null;
   if (setup.board != null && !isRoomBoard(setup.board)) return null;
+  if (setup.replay != null && !Array.isArray(setup.replay.picks)) return null;
   return s as PracticeSession;
 }
 
@@ -786,6 +903,9 @@ export interface PracticeForLeagueInput {
   variance?: PracticeVariance;
   board?: RoomBoard;
   startedAt: number;
+  /** A replay of `draft`, which is finished: its real picks (practiceReplayPicks). Every pick is then held by the
+   *  roster that really made it, whatever Sleeper's list of pick trades says. */
+  replay?: PracticeReplay | null;
 }
 
 /** The practice of a league: of its real startup when there is one, else of the startup he sets up. */
@@ -798,13 +918,25 @@ export function practiceSetupForLeague(input: PracticeForLeagueInput): PracticeS
     ? (input.tradedPicks ?? []).filter((t) => String(t.season) === season && Number(t.owner_id) !== Number(t.roster_id))
       .map((t) => ({ round: Number(t.round), rosterId: Number(t.roster_id), ownerId: Number(t.owner_id) }))
     : [];
-  return practiceSetup({
+  const setup = practiceSetup({
     seed: input.seed, leagueId: input.leagueId, season, teams, rounds,
     reversalRound: d ? Number(d.settings?.reversal_round) || 0 : input.reversalRound ?? 0,
     kind: input.kind, slots: input.slots, variance: input.variance, board: input.board,
     rosterIds: input.rosterIds, myRosterId: input.myRosterId, seat: input.seat,
-    slotToRoster: d?.slot_to_roster_id ?? null, trades, startedAt: input.startedAt,
+    slotToRoster: d?.slot_to_roster_id ?? null, trades, startedAt: input.startedAt, replay: d ? input.replay : null,
   });
+  if (!setup.replay) return setup;
+  // A replay: who really made each pick is who holds it.
+  const inRoom = new Set(Object.values(setup.seats).map(Number));
+  const realAt = practiceReplayAt(setup)!;
+  const held = new Map(setup.trades.map((t) => [`${t.round}|${t.rosterId}`, t.ownerId]));
+  for (const o of practiceOrder({ ...setup, trades: [] })) {
+    const real = realAt.get(o.pickNo);
+    if (!real || o.originalRosterId == null || !inRoom.has(real.rosterId)) continue;
+    const key = `${o.round}|${o.originalRosterId}`;
+    if (real.rosterId === o.originalRosterId) held.delete(key); else held.set(key, real.rosterId);
+  }
+  return { ...setup, trades: [...held].map(([key, ownerId]) => { const [round, rosterId] = key.split("|").map(Number); return { round, rosterId, ownerId }; }) };
 }
 
 /** Where the picks since his last one start: the index after his last pick (0 when he has made none). */

@@ -63,7 +63,16 @@ export interface RoomPlayer {
   rank: Partial<Record<SourceId, number>>;
   /** The pick where the user's other kicker startups took kicker N (kickers only). */
   kickerUsual: number | null;
+  /** KeepTradeCut's value on the draft's first day (a kicker pick: the site's value for a rookie pick of that round
+   *  and third of the round), and LATER_DAYS on, or on the last day on file when that comes first (practice draft plan
+   *  P5: what a team was worth, and what it turned into). Null: the site had no number that day; for a kicker pick
+   *  `ktcLater` is always null (the site drops a class's picks once it is drafted). */
+  ktc?: number | null;
+  ktcLater?: number | null;
 }
+
+/** How long after a startup "what it turned into" is read. */
+export const LATER_DAYS = 365;
 
 export interface RoomPick {
   pickNo: number;
@@ -95,6 +104,8 @@ export interface RoomDraft {
   has: Record<SourceId, boolean>;
   /** Other startups the `rooms` board stands on. */
   roomsFrom: number;
+  /** How many days after the draft's first day `ktcLater` is read (LATER_DAYS, fewer for a startup under a year old). */
+  laterDays: number;
 }
 
 interface CachedDraft {
@@ -201,16 +212,19 @@ export async function loadRoomDrafts(opts: { refresh?: boolean } = {}): Promise<
 
     // ktc
     const day = ktcDayOf(new Date(start).getUTCFullYear(), new Date(start).getUTCMonth() + 1, new Date(start).getUTCDate());
-    const ktcList: { id: string; v: number }[] = [];
+    const laterDay = Math.min(day + LATER_DAYS, ktc.days - 1);
+    const ktcList: { id: string; v: number; later: number }[] = [];
     ktc.players.forEach((p, i) => {
       const id = ktcIds[i];
       const v = day < ktc.days ? p.values[day] : NaN;
       if (!id || !(v > 0) || !draftable(p.draftYear)) return;
-      ktcList.push({ id, v });
+      const later = laterDay > day ? p.values[laterDay] : NaN;
+      ktcList.push({ id, v, later: later > 0 ? later : 0 });
     });
     ktcList.sort((a, b) => b.v - a.v);
     const seenK = new Set<string>();
-    const ktcRank = rankOf(ktcList.filter((x) => (seenK.has(x.id) ? false : (seenK.add(x.id), true))).map((x) => x.id));
+    const ktcKept = ktcList.filter((x) => (seenK.has(x.id) ? false : (seenK.add(x.id), true)));
+    const ktcRank = rankOf(ktcKept.map((x) => x.id));
 
     // fc (the season's book; rookies of the class aren't on the list before their draft anyway)
     const book = fcBook(season);
@@ -253,13 +267,22 @@ export async function loadRoomDrafts(opts: { refresh?: boolean } = {}): Promise<
     for (const [src, ranks] of [["ktc", ktcRank], ["fc", fcRank], ["adp", adpRank], ["rooms", roomsRank]] as const) {
       for (const [id, rank] of ranks) { const p = add(id); if (p) p.rank[src] = rank; }
     }
+    for (const x of ktcKept) { const p = pool.get(x.id); if (p) { p.ktc = x.v; p.ktcLater = laterDay > day ? x.later : null; } }
 
     // Kickers that stand for rookie picks: kicker N, placed where the other kicker startups took kicker N.
     const history: PastKickerStartup[] = raw.filter((o) => o !== r && o.kickers).map((o) => ({ teams: o.teams, kickerPickNos: o.kickerNos }));
     if (r.kickers) {
       r.kickerNos.forEach((_, i) => {
         const n = i + 1;
-        pool.set(`K${n}`, { id: `K${n}`, pos: "PICK", name: `Kicker ${n}`, age: null, kicker: n, rank: {}, kickerUsual: kickerRoom(history, n, teams)?.pickNo ?? null });
+        // The site's value for the rookie pick kicker N stands for: its round, and the third of the round it falls in.
+        const round = Math.ceil(n / teams), third = (n - (round - 1) * teams - 1) / teams;
+        const band = third < 1 / 3 ? "early" : third < 2 / 3 ? "mid" : "late";
+        const series = ktc.picks.find((x) => x.season === season && x.round === round && x.band === band);
+        const v = series && day < ktc.days ? series.values[day] : NaN;
+        pool.set(`K${n}`, {
+          id: `K${n}`, pos: "PICK", name: `Kicker ${n}`, age: null, kicker: n, rank: {}, kickerUsual: kickerRoom(history, n, teams)?.pickNo ?? null,
+          ktc: v > 0 ? v : null, ktcLater: null,
+        });
       });
     }
 
@@ -287,7 +310,7 @@ export async function loadRoomDrafts(opts: { refresh?: boolean } = {}): Promise<
       },
       picks: made, pool,
       has: { ktc: ktcRank.size > 100, fc: fcRank.size > 100, adp: adpFair && adpRank.size > 100, rooms: others.length >= 2 },
-      roomsFrom: others.length,
+      roomsFrom: others.length, laterDays: Math.max(0, laterDay - day),
     });
   }
   return { drafts, skipped };

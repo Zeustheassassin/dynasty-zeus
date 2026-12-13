@@ -9,7 +9,7 @@ import {
   LOOSE_REACHES, PRACTICE_PREFIX, PRACTICE_REACH_MODEL, TIGHT_TOP_REST, isPracticeDraftId, pickSeed, practiceBack, practiceClock, practiceDraftId,
   practiceListedDraft, practiceOdds, practiceOrder, practicePool, practiceRestart, practiceRoom, practiceRun, practiceSetup, practiceSleeperPicks,
   practiceStart, practiceTake, practiceTradedPicks, reachShare, tightTop, practiceMovePick, practiceMovePicks,
-  practiceRoomRun, practiceSession, practiceSetupForLeague, practiceSinceMine, readPracticeSession, realSeat,
+  practiceReplayPicks, practiceRoomRun, practiceSession, practiceSetupForLeague, practiceSinceMine, readPracticeSession, realSeat,
   type PracticeKicker, type PracticeOptions, type PracticePlayer, type PracticePool, type PracticeReachModel, type PracticeSetupInput, type PracticeState,
 } from "@/lib/helpers/practiceDraft";
 import { draftPickOrder, type ListedDraft } from "@/lib/helpers/myDrafts";
@@ -646,5 +646,127 @@ describe("moving a pick in a practice", () => {
     if (!r.ok) throw new Error(r.why);
     expect(practiceBack(r.state, "one").setup.trades).toHaveLength(1);
     expect(practiceRestart(r.state).setup.trades).toHaveLength(1);
+  });
+});
+
+// Practice draft plan P5 (2026-12-13): "a real finished draft replayed with the other teams making their real picks
+// (the room model only when their player is gone)".
+describe("a replay of a finished real startup (P5)", () => {
+  /** A real startup: a whole draft the room played from another seed, read back as Sleeper lists its picks. */
+  const realDraft = (pool: PracticePool = POOL, over: Partial<PracticeSetupInput> = {}) => {
+    const done = practiceRun(started({ seed: 99, rounds: 6, ...over }), pool, { to: "end", seat: "room", ...OPTS });
+    return { done, sleeper: practiceSleeperPicks(done, pool, "me") };
+  };
+  const replayOf = (pool: PracticePool, sleeper: ReturnType<typeof realDraft>["sleeper"], kickers: { startupPickNo: number; slot: string | null }[] = [], over: Partial<PracticeSetupInput> = {}) =>
+    started({ seed: 7, rounds: 6, ...over, replay: { draftId: "S1", finishedAt: 1000, picks: practiceReplayPicks({ picks: sleeper, kickers, pool }) } });
+
+  it("reads the real picks against the pool: a player by his row, a kicker that stood for a rookie pick, anybody else as nobody", () => {
+    const picks = practiceReplayPicks({
+      picks: [
+        { pick_no: 2, roster_id: 4, player_id: "p9", metadata: { first_name: "Player", last_name: "Number9", position: "QB" } },
+        { pick_no: 1, roster_id: 3, player_id: "777", metadata: { first_name: "Leg", last_name: "Kicker", position: "K" } },
+        { pick_no: 3, roster_id: 5, player_id: "DEN", metadata: { first_name: "Denver", last_name: "Broncos", position: "DEF" } },
+        { pick_no: 4, roster_id: 6, player_id: "888", metadata: { first_name: "Late", last_name: "Kicker", position: "K" } },
+        { pick_no: 5, roster_id: 7, player_id: "", metadata: {} },
+      ] as never,
+      kickers: [{ startupPickNo: 1, slot: "1.01" }, { startupPickNo: 4, slot: null }],
+      pool: KICKER_POOL,
+    });
+    expect(picks).toEqual([
+      { pickNo: 1, rosterId: 3, take: "kicker", key: "777", name: "Leg Kicker", pos: "K" },
+      { pickNo: 2, rosterId: 4, take: "player", key: "p9", name: "Player Number9", pos: "QB" },
+      { pickNo: 3, rosterId: 5, take: "other", key: "DEN", name: "Denver Broncos", pos: "DEF" },
+      // A kicker past the rookie draft's last pick stood for nothing.
+      { pickNo: 4, rosterId: 6, take: "other", key: "888", name: "Late Kicker", pos: "K" },
+    ]);
+  });
+
+  it("every team making its real pick is the real draft again", () => {
+    const { done, sleeper } = realDraft();
+    const again = practiceRun(replayOf(POOL, sleeper), POOL, { to: "end", seat: "room", ...OPTS });
+    expect(again.picks.map((p) => p.key)).toEqual(done.picks.map((p) => p.key));
+    expect(again.picks.every((p) => p.real && p.instead == null)).toBe(true);
+    // Each real pick with his place on the room's board when he went, as a room pick has.
+    expect(again.picks.every((p) => p.place != null && p.place >= 1)).toBe(true);
+    expect(again.picks[0].place).toBe(done.picks[0].place);
+  });
+
+  it("the other teams make their real picks around his own; the room model picks only for a team whose player he took", () => {
+    const { done, sleeper } = realDraft();
+    let s = practiceRun(replayOf(POOL, sleeper), POOL, { to: "mine", ...OPTS });
+    // His seat is column 5: four real picks, then he is on the clock.
+    expect(s.picks.map((p) => p.key)).toEqual(done.picks.slice(0, 4).map((p) => p.key));
+    // He takes the player the next team really took.
+    const stolen = done.picks[5];
+    const took = practiceTake(s, POOL, stolen.key, OPTS);
+    if (!took.ok) throw new Error(took.why);
+    s = practiceRun(took.state, POOL, { to: "mine", ...OPTS });
+    const forced = s.picks[5];
+    expect(forced.key).not.toBe(stolen.key);
+    expect(forced.real).toBeUndefined();
+    expect(forced.instead).toBe(POOL.players.find((p) => p.key === stolen.key)!.name);
+    // The seed's own draw for that pick, whatever he took: Back and the same pick give the same room.
+    expect(practiceRun(took.state, POOL, { to: "mine", ...OPTS }).picks).toEqual(s.picks);
+    // Everybody after makes his real pick unless that player is gone (his own real pick at 5 is still there to take).
+    for (const p of s.picks.slice(6)) {
+      if (p.by !== "room") continue;
+      const real = done.picks[p.pickNo - 1];
+      if (p.real) expect(p.key).toBe(real.key); else expect(p.instead).toBeTruthy();
+    }
+    expect(s.picks.filter((p) => p.by === "room" && p.real).length).toBeGreaterThan(10);
+  });
+
+  it("a real pick of somebody the pool doesn't list takes nobody and keeps its name", () => {
+    const { sleeper } = realDraft();
+    const withDefense = sleeper.map((p) => (p.pick_no === 2 ? { ...p, player_id: "DEN", metadata: { first_name: "Denver", last_name: "Broncos", position: "DEF", team: "DEN" } } : p));
+    const start = replayOf(POOL, withDefense as never);
+    const s = practiceRun(start, POOL, { to: "mine", ...OPTS });
+    expect(s.picks[1]).toMatchObject({ pickNo: 2, key: "DEN", real: true, place: null });
+    const read = practiceSleeperPicks(s, POOL, "me")[1];
+    expect(read.player_id).toBe("DEN");
+    expect(read.metadata).toMatchObject({ first_name: "Denver", last_name: "Broncos", position: "DEF" });
+    // The player the real pick 2 took is still there for him.
+    expect(practiceTake(s, POOL, sleeper[1].player_id, OPTS).ok).toBe(true);
+  });
+
+  it("a real kicker that stood for a rookie pick is the next rookie pick left, whoever took the ones before", () => {
+    const { done, sleeper } = realDraft(KICKER_POOL, { kind: "kickers", rounds: 10 });
+    const kickers = done.picks.filter((p) => p.kicker).map((p) => ({ startupPickNo: p.pickNo, slot: p.key.slice(5) }));
+    expect(kickers.length).toBeGreaterThan(5);
+    const start = replayOf(KICKER_POOL, sleeper, kickers, { kind: "kickers", rounds: 10 });
+    expect(start.setup.replay!.picks.filter((p) => p.take === "kicker")).toHaveLength(kickers.length);
+    const again = practiceRun(start, KICKER_POOL, { to: "end", seat: "room", ...OPTS });
+    expect(again.picks.map((p) => p.key)).toEqual(done.picks.map((p) => p.key));
+    // He takes the first rookie pick himself at his first turn: the team that really took it gets the second.
+    let s = practiceRun(start, KICKER_POOL, { to: "mine", ...OPTS });
+    if (!s.picks.some((p) => p.kicker)) {
+      const took = practiceTake(s, KICKER_POOL, KICKER_POOL.kickers[0].key, OPTS);
+      if (!took.ok) throw new Error(took.why);
+      s = practiceRun(took.state, KICKER_POOL, { to: "end", ...OPTS, seat: "room" });
+      const next = s.picks.find((p) => p.by === "room" && p.kicker);
+      expect(next).toMatchObject({ kicker: 2, real: true });
+    }
+  });
+
+  it("each pick is held by the roster that really made it, whatever the board's columns say", () => {
+    const base = {
+      seed: 11, leagueId: "L1", season: "2027", kind: "rookies" as const, slots: SLOTS, rosterIds: [1, 2, 3, 4], myRosterId: 3, teams: 4, rounds: 2, startedAt: 5,
+    };
+    const draft = { draft_id: "S1", league_id: "L1", season: "2027", status: "complete", type: "snake", settings: { teams: 4, rounds: 2 }, slot_to_roster_id: { 1: 4, 2: 3, 3: 2, 4: 1 } } as unknown as ListedDraft;
+    // Round 1 as the columns have it; in round 2 roster 3 made roster 1's pick (5) and its own (7).
+    const made = [[1, 4], [2, 3], [3, 2], [4, 1], [5, 3], [6, 2], [7, 3], [8, 4]].map(([pickNo, rosterId]) => ({ pickNo, rosterId, take: "player" as const, key: `p${pickNo}`, name: `Player Number${pickNo}`, pos: "QB" }));
+    const setup = practiceSetupForLeague({
+      ...base, draft, replay: { draftId: "S1", finishedAt: null, picks: made },
+      // Sleeper's own list says the same of one and is wrong about another: the picks decide.
+      tradedPicks: [{ season: "2027", round: 2, roster_id: 1, owner_id: 3 }, { season: "2027", round: 1, roster_id: 2, owner_id: 4 }],
+    });
+    expect(practiceOrder(setup).map((o) => o.ownerRosterId)).toEqual([4, 3, 2, 1, 3, 2, 3, 4]);
+    expect(setup.trades).toEqual([{ round: 2, rosterId: 1, ownerId: 3 }]);
+    expect(setup.replay?.draftId).toBe("S1");
+    // No replay without the real draft; and a kept replay reads back.
+    expect(practiceSetupForLeague({ ...base, replay: { draftId: "S1", finishedAt: null, picks: made } }).replay).toBeUndefined();
+    const kept = JSON.parse(JSON.stringify(practiceSession(practiceStart(setup), POOL)));
+    expect(readPracticeSession(kept, "L1")?.state.setup.replay?.picks).toHaveLength(8);
+    expect(readPracticeSession({ ...kept, state: { ...kept.state, setup: { ...kept.state.setup, replay: { draftId: "S1" } } } }, "L1")).toBeNull();
   });
 });

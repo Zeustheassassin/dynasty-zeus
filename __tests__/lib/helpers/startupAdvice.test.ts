@@ -139,6 +139,14 @@ describe("need: his count at a position against what the other teams hold", () =
     expect(advice.take).toBe("p2");
   });
 
+  // P5 (2026-12-13): the offline check plays the advice with need switched off, to see what the "can wait" plan is
+  // worth on its own.
+  it("with need switched off (the check's own arm), the same team is advised by value alone", () => {
+    const { advice } = advise({ players: mixed, advice: { mine: team(2, 1, 8, 1), others, needStep: 0 } });
+    expect(advice.picks.every((p) => p.need === 0 && p.value === p.blend)).toBe(true);
+    expect(advice.take).toBe("p1");
+  });
+
   it("level with the room, nobody's value moves", () => {
     const { advice } = advise({ players: mixed, advice: { mine: team(2, 4, 5, 1), others } });
     expect(advice.picks.every((p) => p.need === 0)).toBe(true);

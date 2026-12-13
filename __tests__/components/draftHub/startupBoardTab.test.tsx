@@ -5,7 +5,7 @@
 // down to the pure builder so what the screen asks it for is checked): which startup, its season, what it takes and
 // who is taken come from the app's one draft watch, or from the date when the league has no startup to read.
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, within, act } from "@testing-library/react";
 import { useState } from "react";
 import type { SleeperDraftPick, SleeperLeague, SleeperNFLState, SleeperRoster } from "@/lib/types";
 import type { ListedDraft, MyDraftRow } from "@/lib/helpers/myDrafts";
@@ -816,5 +816,134 @@ describe("Startup Board: Sleeper ADP on or off", () => {
     // The first quarterback goes at the top of a Superflex startup; every cell is a pick and the middle half.
     expect(table.getAllByRole("row")[1].textContent).toMatch(/^1pick \d+ \(\d+–\d+\)/);
     expect(screen.getByText(/The room's board is not built from this table/)).toBeTruthy();
+  });
+});
+
+// Practice draft plan P5 (2026-12-13): "Does the advice win, and replay. The board drafts his seat about 200 times three
+// ways (its 'take now' advice, the top of the blend, the market's order) and the teams are compared; and a real finished
+// draft replayed with the other teams making their real picks (the room model only when their player is gone)."
+describe("Startup Board: a replay of the real startup, and does the advice win (P5)", () => {
+  const ME = { user_id: "me" };
+  // Column 1 is Bob's (roster 2), column 2 the user's. Bob took Alpha Back at 1.01, the user a kicker at 1.02 (rookie
+  // pick 1.01) and Bravo Wide at 2.01, Bob Charlie Pass at 2.02.
+  const DONE = draft({ status: "complete", slot_to_roster_id: { 1: 2, 2: 1 }, last_picked: NOW - 3 * 86_400_000 });
+  const PICKS = { S1: [pick(1, 2, "a", "RB", "Alpha", "Back"), pick(2, 1, "k1", "K", "Kick", "One"), pick(3, 1, "b", "WR", "Bravo", "Wide"), pick(4, 2, "c", "QB", "Charlie", "Pass")] };
+  const done = (picks = PICKS) => nightOf([DONE], picks, [row({ status: "complete", group: "done", current: null, myRosterIds: [1] } as never)]);
+  const practice = () => within(screen.getByRole("region", { name: "Practice controls" }));
+  const trial = () => within(screen.getByRole("region", { name: "Does the advice win" }));
+  const kept = () => JSON.parse(localStorage.getItem("dz:practice:startup:L1") ?? "null");
+  const tick = () => act(() => { vi.advanceTimersByTime(200); });
+
+  it("is offered on a finished startup he drafted in, and the other teams make their real picks", () => {
+    render(<Harness night={done()} user={ME} spies={spies()} />);
+    expect(screen.getByText(/Replay: this league's startup is finished \(4 picks, 2 of them yours\)/)).toBeTruthy();
+    // Three days old: no warning that the board has moved on.
+    expect(screen.queryByText(/It finished \d+ days ago/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Replay the real startup" }));
+
+    // The board, not the report; every real pick kept with the team that made it.
+    expect(screen.getByRole("table", { name: "Startup board" })).toBeTruthy();
+    expect(practice().getByText("Replay of the real startup")).toBeTruthy();
+    expect(screen.getByText(/^Replay of the real startup: on pick 1\.01 · 0 of 20 made\./)).toBeTruthy();
+    expect(kept().state.setup).toMatchObject({ rounds: 10, myRosterId: 1, variance: "real", replay: { draftId: "S1" } });
+    expect(kept().state.setup.replay.picks.map((p: { rosterId: number; take: string; key: string }) => [p.rosterId, p.take, p.key])).toEqual([
+      [2, "player", "a"], [1, "kicker", "k1"], [1, "player", "b"], [2, "player", "c"],
+    ]);
+    // A replay holds the picks as they were: no moving one.
+    expect(practice().queryByText(/^Move a pick/)).toBeNull();
+    expect(practice().getByRole("button", { name: "Finish as it really went" })).toBeTruthy();
+    expect(practice().queryByRole("button", { name: "Let the room finish" })).toBeNull();
+
+    // Bob's 1.01 is his real pick, and the bar says what the user really took at 1.02.
+    fireEvent.click(practice().getByRole("button", { name: "To my next pick" }));
+    expect(kept().state.picks[0]).toMatchObject({ pickNo: 1, by: "room", key: "a", real: true });
+    expect(practice().getByText(/In the real draft you took/).textContent).toBe("In the real draft you took a rookie pick (Kick One) here.");
+
+    // He takes Bravo Wide a pick early, then Charlie Pass, the player Bob really took at 2.02.
+    fireEvent.click(screen.getAllByRole("button", { name: "Draft Bravo Wide" })[0]);
+    expect(practice().getByText(/In the real draft you took/).textContent).toBe("In the real draft you took Bravo Wide (WR) here: gone in this replay.");
+    fireEvent.click(screen.getAllByRole("button", { name: "Draft Charlie Pass" })[0]);
+    fireEvent.click(practice().getByRole("button", { name: "To my next pick" }));
+    // Bob's player is gone: the room model picks for him, and the room's run says whom he really took.
+    expect(kept().state.picks[3]).toMatchObject({ pickNo: 4, by: "room", instead: "Charlie Pass" });
+    expect(kept().state.picks[3].real).toBeFalsy();
+    const run = within(screen.getByRole("region", { name: "The room since your last pick" }));
+    expect(run.getByText("the room model's pick: Charlie Pass was gone")).toBeTruthy();
+    expect(practice().getByText(/The room model picks\s+for a team only when the player it really took is gone \(\d of the \d so far\)/)).toBeTruthy();
+  });
+
+  it("finished as it really went, every team has the players it really took", () => {
+    render(<Harness night={done()} user={ME} spies={spies()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Replay the real startup" }));
+    fireEvent.click(practice().getByRole("button", { name: "Finish as it really went" }));
+    const picks = kept().state.picks as { key: string; rosterId: number; real?: boolean }[];
+    expect(picks.slice(0, 4).map((p) => [p.rosterId, p.key, p.real])).toEqual([[2, "a", true], [1, "pick:1.01", true], [1, "b", true], [2, "c", true]]);
+  });
+
+  it("isn't offered when he made no pick in it, or while the startup is under way", () => {
+    const bobs = { S1: [pick(1, 2, "a", "RB", "Alpha", "Back"), pick(4, 2, "c", "QB", "Charlie", "Pass")] };
+    render(<Harness night={done(bobs)} user={ME} spies={spies()} />);
+    expect(screen.getByRole("button", { name: "Practice this startup" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Replay the real startup" })).toBeNull();
+    cleanup();
+    render(<Harness night={nightOf([draft({ slot_to_roster_id: { 1: 2, 2: 1 } })], PICKS, [row()])} user={ME} spies={spies()} />);
+    expect(screen.queryByRole("button", { name: "Replay the real startup" })).toBeNull();
+  });
+
+  it("says how rough today's board is for a startup that finished long ago", () => {
+    const old = draft({ status: "complete", slot_to_roster_id: { 1: 2, 2: 1 }, last_picked: NOW - 200 * 86_400_000 });
+    render(<Harness night={nightOf([old], PICKS, [row({ status: "complete", group: "done", current: null, myRosterIds: [1] } as never)])} user={ME} spies={spies()} />);
+    expect(screen.getByText(/It finished 200 days ago and a replay reads today's board/)).toBeTruthy();
+  });
+
+  it("does the advice win: his seat drafted three ways in the same rooms, the teams side by side", () => {
+    const s = spies();
+    render(<Harness night={nightOf([], {}, [])} user={ME} spies={s} />);
+    expect(screen.queryByRole("region", { name: "Does the advice win" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Practice this startup" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start the practice" }));
+    expect(trial().getByText(/Your own practice is not touched/)).toBeTruthy();
+    expect(within(trial().getByRole("group", { name: "Rooms" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["20 rooms", "50 rooms", "100 rooms", "200 rooms"]);
+    fireEvent.click(trial().getByRole("button", { name: "20 rooms" }));
+    const before = JSON.stringify(kept());
+    fireEvent.click(trial().getByRole("button", { name: "Run it" }));
+    tick();
+    expect(trial().getByRole("status").textContent).toMatch(/^20 rooms played in \d+ seconds?\.$/);
+    const rows = within(trial().getByRole("table", { name: "Your team, by how your seat was drafted" })).getAllByRole("row");
+    expect(rows.slice(1).map((tr) => within(tr).getByRole("rowheader").textContent)).toEqual([
+      "The first card, every pick", "The top of your blend, every pick", "FantasyCalc's order, every pick",
+    ]);
+    expect(trial().getByText("Averages over 20 rooms. Values are the blend's unless the column says FantasyCalc.")).toBeTruthy();
+    expect(trial().getByText("The first card against the top of your blend, room by room:")).toBeTruthy();
+    expect(trial().getAllByRole("listitem").map((li) => li.textContent?.split(":")[0])).toEqual(["Starting lineup", "All picks together"]);
+    expect(trial().getByRole("button", { name: "Run again" })).toBeTruthy();
+    // His own practice and his settings are as they were.
+    expect(JSON.stringify(kept())).toBe(before);
+    expect(s.settings).not.toHaveBeenCalled();
+
+    // Ending the practice takes the trial with it.
+    fireEvent.click(practice().getByRole("button", { name: "End practice" }));
+    expect(screen.queryByRole("region", { name: "Does the advice win" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Practice this startup" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start the practice" }));
+    expect(trial().queryByRole("table")).toBeNull();
+    expect(trial().getByRole("button", { name: "Run it" })).toBeTruthy();
+  });
+
+  it("in a replay: against the real room, with the team he really drafted beside the three", () => {
+    render(<Harness night={done()} user={ME} spies={spies()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Replay the real startup" }));
+    expect(trial().getByText(/against the picks the other teams really made/)).toBeTruthy();
+    expect(within(trial().getByRole("group", { name: "Plays" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["3 plays", "10 plays", "20 plays"]);
+    fireEvent.click(trial().getByRole("button", { name: "Run it" }));
+    tick();
+    expect(trial().getByRole("status").textContent).toMatch(/^3 plays played in \d+ seconds?\.$/);
+    const rows = within(trial().getByRole("table", { name: "Your team, by how your seat was drafted" })).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(4);
+    // As he really drafted: the 1.01 (8,000) and Bravo Wide (7,000) on today's board.
+    expect(within(rows[3]).getByRole("rowheader").textContent).toBe("As you really drafted");
+    expect(rows[3].textContent).toContain("15,000");
+    expect(trial().getByText(/The room model made \d\.\d of the other teams' picks a play; the rest were their real picks\. Read on today's board\./)).toBeTruthy();
+    expect(trial().getByText(/These are the real room's picks, so this is a test of the plan against a real room\./)).toBeTruthy();
   });
 });

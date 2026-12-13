@@ -126,9 +126,13 @@ export interface AdviceBack {
   value: number;
 }
 
+/** What the advice reads of a board row (startupBoard.ts): the Startup Board hands it its own rows; the trial of the
+ *  advice (practiceTrial.ts) rows it keeps itself. */
+export type AdviceRow = Pick<StartupBoardRow, "key" | "kind" | "playerId" | "name" | "pos" | "team" | "blend" | "rank" | "open" | "taken">;
+
 export interface StartupAdviceInput {
   /** The board's rows (startupBoard.ts): taken ones are skipped, and of the rookie picks only the open one can be taken. */
-  rows: readonly StartupBoardRow[];
+  rows: readonly AdviceRow[];
   forecast: StartupForecast;
   /** What the user's rosters hold, and what every other team in the draft holds. */
   mine: AdviceTeam;
@@ -136,6 +140,9 @@ export interface StartupAdviceInput {
   backs?: readonly AdviceBack[];
   /** A player's place in his NFL team's depth chart at his position (Sleeper's depth_chart_order). */
   depthOf?: ((playerId: string) => number | null | undefined) | null;
+  /** NEED_STEP unless given. 0: need counts for nothing, and the plan is who to take now and who can wait alone (the
+   *  offline check of the advice reads the two apart: scripts/model/practice-advice-check.ts). */
+  needStep?: number;
 }
 
 export interface AdvicePick {
@@ -235,7 +242,7 @@ const NO_POS = 4;
  */
 function needInto(
   out: Float64Array, short: Float64Array, counts: ArrayLike<number>, kickers: number, steps: number,
-  room: ArrayLike<number>, mix: ArrayLike<number>, roomKickers: number,
+  room: ArrayLike<number>, mix: ArrayLike<number>, roomKickers: number, step: number = NEED_STEP,
 ): void {
   for (let p = 0; p < 4; p++) short[p] = room[p] + steps * mix[p] - counts[p];
   let spare = Math.max(0, kickers - (roomKickers + steps * mix[4]));
@@ -247,7 +254,7 @@ function needInto(
     short[at] -= use;
     spare -= use;
   }
-  for (let p = 0; p < 4; p++) out[p] = NEED_STEP * Math.min(NEED_CAP, Math.max(-NEED_CAP, short[p]));
+  for (let p = 0; p < 4; p++) out[p] = step * Math.min(NEED_CAP, Math.max(-NEED_CAP, short[p]));
   out[NO_POS] = 0;
 }
 
@@ -275,7 +282,8 @@ export function startupAdvice(input: StartupAdviceInput): StartupAdvice | null {
   if (held > 0) { for (let p = 0; p < 4; p++) mix[p] = room[p] / held; mix[4] = roomKickers / held; }
   const mine0 = Float64Array.from(ROOM_POSITIONS.map((pos) => mine.counts[pos] ?? 0));
   const need0 = new Float64Array(5), short0 = new Float64Array(4);
-  needInto(need0, short0, mine0, mine.kickers, 0, room, mix, roomKickers);
+  const needStep = input.needStep ?? NEED_STEP;
+  needInto(need0, short0, mine0, mine.kickers, 0, room, mix, roomKickers, needStep);
   // The rookie picks held against each shortage (what needInto took off it).
   const heldAgainst = ROOM_POSITIONS.map((_, p) => Math.max(0, room[p] - mine0[p]) - Math.max(0, short0[p]));
 
@@ -287,11 +295,11 @@ export function startupAdvice(input: StartupAdviceInput): StartupAdvice | null {
   const kBlend = runs.kickers.map((key) => blendOf.get(key) ?? 0);
   const KB = kBlend.length;
   const codeOf = (pos: string) => POS_CODE[pos] ?? NO_POS;
-  const valueNow = (r: StartupBoardRow) => r.blend * (1 + need0[codeOf(r.pos)]);
+  const valueNow = (r: AdviceRow) => r.blend * (1 + need0[codeOf(r.pos)]);
 
   // The candidates: the best by value to his team, and the best left at each position (a need's answer is one).
   const byPos = ROOM_POSITIONS.map((pos) => players.filter((r) => r.pos === pos).sort((a, b) => b.blend - a.blend || a.rank - b.rank));
-  const chosen = new Map<string, StartupBoardRow>();
+  const chosen = new Map<string, AdviceRow>();
   for (const r of [...players].sort((a, b) => valueNow(b) - valueNow(a) || a.rank - b.rank).slice(0, CANDIDATES)) chosen.set(r.key, r);
   for (const list of byPos) for (const r of list.slice(0, 2)) chosen.set(r.key, r);
   const cands = [...chosen.values()];
@@ -313,7 +321,7 @@ export function startupAdvice(input: StartupAdviceInput): StartupAdvice | null {
       cnt.set(mine0);
       let kHeld = mine.kickers, kTook = 0, tot = 0;
       for (let k = 0; k < A; k++) {
-        needInto(fac, short, cnt, kHeld, k, room, mix, roomKickers);
+        needInto(fac, short, cnt, kHeld, k, room, mix, roomKickers, needStep);
         let choice = NONE, best = -1;
         if (k === 0 && first !== NONE) {
           if (first === KICK) { const ki = runs.kickersGone[s * A]; if (ki < KB) { choice = KICK; best = kBlend[ki]; } }
@@ -344,7 +352,7 @@ export function startupAdvice(input: StartupAdviceInput): StartupAdvice | null {
   };
   /** The best by value at every pick: what each first pick is set against. */
   const plain = playOut(NONE);
-  const pickOf = (r: StartupBoardRow, total: number): AdvicePick => {
+  const pickOf = (r: AdviceRow, total: number): AdvicePick => {
     const stay = forecast.stay.get(r.key) ?? ahead.map(() => 0);
     const need = r.kind === "pick" ? 0 : need0[codeOf(r.pos)];
     // A played window where he isn't there for the pick is the same either way, so the difference is all from the
