@@ -31,12 +31,12 @@ describe("readChart", () => {
   it("places a player in a room he ordered: draft adds take a place, players who left the room don't", () => {
     const r = readChart({ doc: doc(), teamOf, picks: null });
     expect(r.place("q1", "NYJ", "QB")).toEqual({ place: 1, label: "QB1" });
-    // A Round 1 QB above him: QB3, a backup.
-    expect(r.place("q2", "NYJ", "QB")).toEqual({ place: 2, label: "QB3" });
+    // A Round 1 QB above him: QB3, deep (as the Week-1 charts the fit was trained on read a third QB).
+    expect(r.place("q2", "NYJ", "QB")).toEqual({ place: 3, label: "QB3" });
     // "gone" is on Dallas now: he takes no place, so q3 is QB4 (deep), not QB5.
     expect(r.place("q3", "NYJ", "QB")).toEqual({ place: 3, label: "QB4" });
     expect(r.place("gone", "NYJ", "QB")).toBeNull();
-    expect(r.place("r1", "NYJ", "RB")).toEqual({ place: 2, label: "RB3" });
+    expect(r.place("r1", "NYJ", "RB")).toEqual({ place: 3, label: "RB3" }); // third: deep
     // Receivers' order isn't read; nor is a room he never ordered, or another team's.
     expect(r.place("w1", "NYJ", "WR")).toBeNull();
     expect(r.place("q1", "DAL", "QB")).toBeNull();
@@ -155,7 +155,7 @@ describe("the model with his chart (the shipped fit)", () => {
   });
 
   it("puts the places a QB room's ladder reads as a Week-1 chart does", () => {
-    expect([0, 1, 2, 3].map((i) => placeAt("QB", i))).toEqual([1, 2, 2, 3]);
+    expect([0, 1, 2, 3].map((i) => placeAt("QB", i))).toEqual([1, 2, 3, 3]); // as chartTiers: a third QB is deep
     expect([0, 2, 3, 4, 5].map((i) => placeAt("WR", i))).toEqual([1, 1, 2, 2, 3]);
   });
 });

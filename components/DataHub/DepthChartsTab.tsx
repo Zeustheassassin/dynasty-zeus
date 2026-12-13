@@ -16,7 +16,9 @@
 // The model reads it (D3, lib/projections/depthChartRead.ts). After the NFL
 // draft (D4) the panel above the teams (DepthChartReview.tsx) offers each
 // drafted rookie into his team's draft add, and each room he ordered says
-// where Sleeper starts someone his order doesn't.
+// where Sleeper starts someone his order doesn't. "Your record" (D6,
+// DepthChartRecord.tsx) grades his past charts and shows the weight that
+// record earns his chart in the model.
 
 import React, { useMemo, useState } from "react";
 import { useContractSituation } from "../../hooks/useContractSituation";
@@ -24,6 +26,8 @@ import { useDepthChart, type SaveStatus } from "../../hooks/useDepthChart";
 import { useClassDraft } from "../../hooks/useClassDraft";
 import { sleeperDiff } from "../../lib/depthChartDraft";
 import DepthChartReview from "./DepthChartReview";
+import DepthChartRecord from "./DepthChartRecord";
+import { useChartRecord } from "../../hooks/useChartRecord";
 import { useValues } from "../../lib/ValuesContext";
 import { type OverrideCall } from "../../lib/contractSituation";
 import { chartPlayersFrom } from "../../lib/depthChartPlaces";
@@ -63,6 +67,7 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
   const [teamId, setTeamId] = useState<number>(TEAM_IDS[0]);
   const [showAll, setShowAll] = useState(false);
   const draft = useClassDraft(season);
+  const record = useChartRecord(season, players);
 
   // The calls are for the next draft's season; from May to August that is the season after the chart's, and
   // then the chart's moves alone say who leaves (lib/depthChartBuilder.ts header).
@@ -117,6 +122,8 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
           rookies arriving) and your QB order.
         </p>
       </div>
+
+      <DepthChartRecord season={season} record={record} players={players} onOpen={openPlayer} />
 
       <DepthChartReview season={season} doc={doc} update={update} ladders={ladders} chartPlayers={chartPlayers}
         draft={draft} onGoTo={setTeamId} onOpen={openPlayer} />

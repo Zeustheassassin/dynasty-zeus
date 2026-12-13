@@ -84,7 +84,9 @@ import { isReserveStatus, projectNextSeasonRows, rosterContext, type NextSeasonM
 import { EARLY_PICK, rookieTeamContext, type RookieModel } from "../../../../lib/projections/rookieModel";
 import { allRookieRooms, draftedClass, rookieClassRows, type RookieRooms } from "../../../../lib/projections/rookieClass";
 import rookiesJson from "../../../../lib/projections/models/rookies.json";
-import { draftSkillPosition, type DraftPickRow } from "../../../../lib/nflDraft";
+import { draftSkillPosition, nflTeamId, type DraftPickRow } from "../../../../lib/nflDraft";
+import { chartPhase, PHASE_LABEL, trustForNow } from "../../../../lib/depthChartGrade";
+import { loadSeasonRecord, savedChartDays } from "../../../../lib/depthChartRecord";
 import { readChart, teamCode, type ClassPick } from "../../../../lib/projections/depthChartRead";
 import { loadDraftYear } from "../../../../lib/cfd/draftPicks";
 import { getCfdReader } from "../../../../lib/cfd/client";
@@ -372,6 +374,37 @@ async function rookieRows(
 }
 
 /**
+ * D6 (offseason depth chart plan, 2026-12-13): the weight the model gives the user's chart, earned by his graded
+ * record (lib/depthChartGrade.ts): his charts for the two seasons before `chartSeason` whose Week 1 the app still
+ * holds, graded in the same part of the year as now. No season graded at Week 1 = the model file's weights. A failure
+ * never stops the save: the file's weights stand, with a note.
+ */
+async function chartTrust(db: Admin, userId: string | undefined, chartSeason: number, now: number, directory: Directory): Promise<{ model: NextSeasonModel; info: Record<string, unknown> }> {
+  const phase = chartPhase("", chartSeason, now);
+  if (!userId || !NEXT_SEASON.chart) return { model: NEXT_SEASON, info: { from: "model file" } };
+  try {
+    const saved = await savedChartDays(db, userId);
+    const teamNow = (sid: string) => { const d = directory?.[sid]; return d ? nflTeamId(d.team) : undefined; };
+    const records = [];
+    for (const season of [chartSeason - 2, chartSeason - 1]) {
+      const days = saved.get(season);
+      if (days?.length) records.push(await loadSeasonRecord(db, { userId, season, days, now, teamNow }));
+    }
+    const trust = trustForNow(records, phase);
+    const graded = records.filter((r) => r.week1).map((r) => r.season);
+    if (!trust) return { model: NEXT_SEASON, info: { from: "model file", phase: PHASE_LABEL[phase], graded } };
+    const weights = Object.fromEntries(trust.map((t) => [t.pos, t.trust]));
+    return {
+      model: { ...NEXT_SEASON, chart: { ...NEXT_SEASON.chart, trust: { ...NEXT_SEASON.chart.trust, ...weights } } },
+      info: { from: "his record", phase: PHASE_LABEL[phase], graded, read: trust.map((t) => ({ pos: t.pos, trust: t.trust, places: t.n, own: t.own, rate: t.rate })) },
+    };
+  } catch (err) {
+    log.error("depth chart record not read", { err: String(err) });
+    return { model: NEXT_SEASON, info: { from: "model file", error: err instanceof Error ? err.message : String(err) } };
+  }
+}
+
+/**
  * Next season (stage 14), on next season's rosters (stage 15): every veteran with 4+ games in `season`, on the team
  * Sleeper has him on now, a deal that ends with the season read as gone once the Super Bowl is played, the user's
  * stays / goes calls, and the work vacated around him. Nothing is saved when no player has a line (before the
@@ -406,9 +439,11 @@ async function saveNextSeason(
     },
   });
   const rosterInput: NextSeasonRoster = { pff: src.pff, facts: roster.facts, clock: { assumeGone, preseason }, chart: chartRead };
+  // D6: how much his chart's order counts, from his graded record (the file's weights until a season is graded).
+  const trust = chart.doc ? await chartTrust(db, chart.userId, season + 1, now, directory) : { model: NEXT_SEASON, info: { from: "model file" } };
   // After the regular season (week 19 saves) a reserve mark from the season's last saves stands.
   const hurtBefore = week >= 19 ? await savedHurt(db, season) : new Set<string>();
-  const next: NextSeasonRow[] = projectNextSeasonRows(NEXT_SEASON, {
+  const next: NextSeasonRow[] = projectNextSeasonRows(trust.model, {
     season, rows: src.rows, modelPosition, yearsToSeptember: (september - now) / (365.25 * 86400_000),
     who: (gsis) => {
       const sid = src.sleeperOf.get(gsis) ?? null;
@@ -443,7 +478,7 @@ async function saveNextSeason(
   const saved = await saveOutlook(db, season, week, "next", takenAt, {
     through: Math.max(0, ...src.rows.filter((r) => r.season === season).map((r) => r.week)), nextSeason: { builtAt: NEXT_SEASON.builtAt },
     roster: { ...roster.summary, assumeGone, preseason, status, notes: roster.notes },
-    depthChart: { day: chart.day, ...chartRead.summary, notes: chart.notes },
+    depthChart: { day: chart.day, ...chartRead.summary, trust: trust.info, notes: chart.notes },
     rookies: rookies.info, rookieRooms: rookies.rooms,
   },
     next.map((r) => ({ gsis: r.gsis, sleeperId: r.sleeperId, name: r.name, pos: r.pos, team: r.team, data: { age: r.age, games: r.games, st: r.st, base: r.base, baseGames: r.baseGames, why: r.why, status: r.status ?? null, from: r.from ?? null, ...(r.behind ? { behind: r.behind } : {}), ...(r.backup ? { backup: true } : {}), ...(r.prev ? { prev: r.prev } : {}), ...(r.rookie ? { rookie: r.rookie } : {}), ...(r.hurt ? { hurt: true } : {}), ...(r.lost ? { lost: true } : {}) } })));

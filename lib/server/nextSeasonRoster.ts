@@ -107,7 +107,7 @@ const CHART_ROWS = 2000;
  * where a one-off save (the visual-QA account) is a single day, so a stray save can't replace his. When more than one
  * account has a chart, the notes say so. Null with none saved or the table missing (noted).
  */
-export async function loadDepthChart(db: SupabaseClient, chartSeason: number): Promise<{ doc: DepthChartDoc | null; day: string | null; notes: string[] }> {
+export async function loadDepthChart(db: SupabaseClient, chartSeason: number): Promise<{ doc: DepthChartDoc | null; day: string | null; notes: string[]; /** The account read (D6 grades its record). */ userId?: string }> {
   const { data, error } = await db.from("user_depth_charts").select("user_id, day, chart").eq("season", chartSeason)
     .order("day", { ascending: false }).limit(CHART_ROWS);
   if (error && isMissingTable(error.message)) return { doc: null, day: null, notes: ["user_depth_charts missing (migration 142): no depth chart read"] };
@@ -123,7 +123,7 @@ export async function loadDepthChart(db: SupabaseClient, chartSeason: number): P
   }
   const pick = [...byUser.values()].sort((a, b) => b.days - a.days || b.newest.day.localeCompare(a.newest.day))[0];
   const notes = byUser.size > 1 ? [`${byUser.size} accounts have a ${chartSeason} chart: read the one with the most saved days (${pick.days})`] : [];
-  return { doc: cleanChart(pick.newest.chart), day: pick.newest.day, notes };
+  return { doc: cleanChart(pick.newest.chart), day: pick.newest.day, notes, userId: pick.newest.user_id };
 }
 
 /**

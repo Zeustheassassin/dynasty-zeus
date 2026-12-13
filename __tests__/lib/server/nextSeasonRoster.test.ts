@@ -114,6 +114,7 @@ describe("loadDepthChart", () => {
     ], error: null }), 2027);
     expect(out.day).toBe("2027-01-11");
     expect(out.doc?.rooms["20"].QB).toEqual(["111"]);
+    expect(out.userId).toBe("owner");
     expect(out.notes[0]).toContain("2 accounts");
   });
 

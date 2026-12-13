@@ -4,7 +4,7 @@
 // better? Nothing ships from here: the live model (nextSeason.json) is left
 // as it is; D3 decides what the projection cron reads.
 // ============================================================
-//   npx jiti scripts/model/depth-chart-measure.ts [firstTest=2022] [lastTest=2025] [--noise=0.2]
+//   npx jiti scripts/model/depth-chart-measure.ts [firstTest=2022] [lastTest=2025] [--noise=0.2] [--ship]
 //
 // The pairs and the fit are fit-next-season.ts's (season S → S+1, 4+ games in
 // S, overlap vacancy, ridge λ 10, an older pair half every 2 seasons, the
@@ -43,7 +43,13 @@
 // games in S), where the backups whose role a chart would change are. Each
 // arm's miss next to the base's, paired by player: the gain and twice its
 // standard error (a gain inside that is chance).
-// Writes .model-data/backtest/depth-chart-<first>-<last>.md.
+// Writes .model-data/backtest/depth-chart-<first>-<last>.md. With --ship, also
+// lib/projections/models/chartTrust.json (D6, 2026-12-13): the "his chart at
+// a weight" table keyed by how often a chart actually puts a player in the
+// wrong place (a random place is sometimes the right one, so "1 in 5 given a
+// random place" is wrong about fewer than 1 in 5), and the same rate for last
+// season's chart. lib/depthChartGrade.ts reads it to turn the user's graded
+// record into the weight the model gives his chart.
 // ============================================================
 
 import fs from "node:fs";
@@ -64,6 +70,8 @@ import { loadDraftPicks } from "./rookieData";
 const args = process.argv.slice(2);
 const [firstTest = 2022, lastTest = 2025] = args.filter((a) => /^\d{4}$/.test(a)).map(Number);
 const NOISE = Number(args.find((a) => a.startsWith("--noise="))?.slice("--noise=".length) ?? 0.2);
+const SHIP = args.includes("--ship");
+const TRUST_FILE = path.resolve(__dirname, "../../lib/projections/models/chartTrust.json");
 // fit-next-season.ts's defaults, so the base arm is the shipped model.
 const LAMBDA = 10, HALF_LIFE = 2, ROOKIE_FULL = 10, ROOKIE_MAX_PICK = 64, ROOKIE_TOP_PICK = 8;
 const ROOKIE_POSITIONS: readonly ModelPosition[] = ["RB", "WR"];
@@ -311,6 +319,14 @@ async function main() {
       for (const p of pairs.filter((q) => q.pos === P)) trustPlace.set(`${p.S}|${p.gsis}`, TRUST_NOISE.map((n) => (p.week1 != null && r2() < n ? places[Math.floor(r2() * places.length)] : p.week1)));
     }
   }
+  // D6: how often each noisy chart (and last season's) is actually wrong about a listed player's place, per position:
+  // the scale the user's graded chart is read on. Listed = on his Week-1 chart (and, for last season's, on that too).
+  const wrongRate = (P: ModelPosition, got: (p: Pair) => Place) => {
+    const list = pairs.filter((p) => p.pos === P && p.week1 != null && got(p) != null);
+    return { wrong: list.filter((p) => got(p) !== p.week1).length / Math.max(1, list.length), n: list.length };
+  };
+  const realized = new Map(CHART_POS.map((P) => [P, TRUST_NOISE.map((_, i) => wrongRate(P, (p) => trustPlace.get(`${p.S}|${p.gsis}`)![i]))]));
+  const lastSeasonWrong = new Map(CHART_POS.map((P) => [P, wrongRate(P, (p) => p.lastChart)]));
   interface TrustGraded { T: number; p: Pair; inPool: boolean; base: { ppg: number; games: number }; rk: { ppg: number; games: number }; avgRk: { ppg: number; games: number }; blend: { ppg: number; games: number }[][]; real: { ppg: number; games: number } | null }
   const trust: TrustGraded[] = [];
 
@@ -434,6 +450,28 @@ async function main() {
     out.push(`  ${name} (n ${list.length}): base ${mae(list.map((g) => tTotal(g.base) - tReal(g))).toFixed(1)} · rookies in ${mae(list.map((g) => tTotal(ref(g)) - tReal(g))).toFixed(1)}`);
     TRUST_NOISE.forEach((n, i) => out.push(`    chart wrong about ${n === 0 ? "nobody      " : `1 in ${(1 / n).toFixed(1).padEnd(7)}`} ${TRUST_W.map((w, j) => `w ${w}: ${tCell(list, (g) => g.blend[i][j], ref)}`).join(" · ")}`));
   }
+  out.push("  How often each chart is actually wrong about a listed player's place (top / backup / deep), every pair (D6 grades his chart on this):");
+  for (const P of CHART_POS) {
+    const r = realized.get(P)!, l = lastSeasonWrong.get(P)!;
+    out.push(`    ${P}: ${TRUST_NOISE.map((n, i) => `1 in ${n === 0 ? "∞" : (1 / n).toFixed(1)} → ${(100 * r[i].wrong).toFixed(1)}%`).join(" · ")} (n ${r[0].n}) · last season's last-week chart ${(100 * l.wrong).toFixed(1)}% (n ${l.n})`);
+  }
+  // The table the live code reads (D6): per position, per noise row, each weight's gain over the base with rookies
+  // in and twice its standard error, top 200 season total.
+  const trustTable = {
+    builtAt: new Date().toISOString(), tested: [firstTest, lastTest], w: [...TRUST_W], prior: 0.2,
+    pos: Object.fromEntries(CHART_POS.map((P) => {
+      const list = trust.filter((g) => g.inPool && g.p.pos === P);
+      const rows = TRUST_NOISE.map((n, i) => {
+        const cells = TRUST_W.map((_, j) => {
+          const a = list.map((g) => Math.abs(tTotal(g.rk) - tReal(g)) - Math.abs(tTotal(g.blend[i][j]) - tReal(g)));
+          const gm = mean(a), se = Math.sqrt(mean(a.map((x) => (x - gm) ** 2)) / Math.max(1, a.length - 1));
+          return { gain: +gm.toFixed(3), se2: +(2 * se).toFixed(3) };
+        });
+        return { noise: n, wrong: +realized.get(P)![i].wrong.toFixed(4), gain: cells.map((c) => c.gain), se2: cells.map((c) => c.se2) };
+      });
+      return [P, { n: list.length, listed: realized.get(P)![0].n, rows, lastSeasonWrong: +lastSeasonWrong.get(P)!.wrong.toFixed(4) }];
+    })),
+  };
   out.push("  Rookies in read at the position's average (before the draft, no draft add) next to the base, top 200 season total:");
   for (const P of MODEL_POSITIONS) {
     const list = trust.filter((g) => g.inPool && g.p.pos === P);
@@ -443,6 +481,10 @@ async function main() {
   const text = out.join("\n");
   console.log("\n" + text);
   fs.writeFileSync(path.join(BACKTEST_DIR, `depth-chart-${firstTest}-${lastTest}.md`), "```\n" + text + "\n```\n");
+  if (SHIP) {
+    fs.writeFileSync(TRUST_FILE, JSON.stringify(trustTable, null, 1) + "\n");
+    console.log(`wrote ${path.relative(process.cwd(), TRUST_FILE)}`);
+  }
   console.log(`\n${((Date.now() - t0) / 1000).toFixed(1)} s`);
 }
 

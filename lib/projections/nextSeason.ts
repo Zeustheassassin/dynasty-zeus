@@ -68,7 +68,7 @@ import {
 import { shareTeamQbGames, type NextSeasonRow } from "./outlook";
 import type { ChartRead } from "./depthChartRead";
 import type { PffRoleIndex } from "./pffRoles";
-import { MODEL_POSITIONS, playedGame, type ModelPosition } from "./playerLayer";
+import { MODEL_POSITIONS, playedGame, TIER_CUTS, type ModelPosition } from "./playerLayer";
 
 /** The stats projected directly, per position. */
 export const NEXT_COMPONENTS: Readonly<Record<ModelPosition, readonly string[]>> = {
@@ -166,9 +166,11 @@ export function chartFlags(place: ChartPlace | null, avg: { top: number; deep: n
   return place == null ? avg : { top: place === 1 ? 1 : 0, deep: place === 3 ? 1 : 0 };
 }
 
-/** The place for an index in a room (0 = first), as playerLayer.ts chartTiers reads a Week-1 chart. */
+/** The place for an index in a room (0 = first), as playerLayer.ts chartTiers reads a Week-1 chart (TIER_CUTS: QB / RB /
+ *  TE 1 top, 2 backup, 3+ deep; WR 1–3 top, 4–5 backup). Until D6 (2026-12-13) this read a third QB / RB / TE as a
+ *  backup, where the chart fit was trained with him deep. */
 export function placeAt(pos: ModelPosition, index: number): ChartPlace {
-  const top = pos === "WR" ? 3 : 1, backup = pos === "WR" ? 5 : 3;
+  const [top, backup] = TIER_CUTS[pos];
   return index < top ? 1 : index < backup ? 2 : 3;
 }
 
