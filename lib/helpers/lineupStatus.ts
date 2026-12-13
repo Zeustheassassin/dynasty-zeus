@@ -14,9 +14,12 @@ import {
   type SuggestedLineupInput,
   type SuggestedLineupSwap,
 } from "./lineup";
-import { getLatePivotRisks } from "./lineupAvailability";
-import { EARLY_LOCK_DAYS, getEarlyLockDay } from "./gameday";
-import type { LeagueLineupStatus, LineupStatusEmptySlot, LineupStatusFlexMove, LineupStatusSwap, SleeperPlayer } from "../types";
+import { getLatePivotRisks, getLineupAvailabilityChecks } from "./lineupAvailability";
+import { EARLY_LOCK_DAYS, getEarlyLockDay, isGameStartedState, resolveGameState } from "./gameday";
+import type {
+  LeagueLineupStatus, LineupStatusEmptySlot, LineupStatusFlexMove, LineupStatusSwap, SleeperLeague, SleeperPlayer,
+  SleeperRoster, TeamGameState,
+} from "../types";
 
 export interface LeagueLineupStatusInput {
   /** The Lineup Coach's input for this league, built the way the Starters tab builds it. */
@@ -30,6 +33,69 @@ export interface LeagueLineupStatusInput {
   isUnavailableFn: (id: string) => boolean;
   /** Passed through to the status (LeagueLineupStatus.asOf). */
   asOf: number | null;
+}
+
+/** What every league's lineup is read against this week: the same for each league. */
+export interface LineupWeekContext {
+  /** Sleeper's player map with ESPN's fresher statuses laid over (LineupAvailability.players). */
+  players: Record<string, SleeperPlayer>;
+  /** The Out / In calls, ESPN statuses and news reads (getLineupAvailabilityChecks). */
+  checks: ReturnType<typeof getLineupAvailabilityChecks>;
+  /** This week's games by NFL team (the scoreboard). */
+  scheduleByTeam: Record<string, TeamGameState>;
+  /** A player's kickoff from his projection row: only the fallback for a team missing from a partial schedule
+   *  (resolveGameState). Absent: none. */
+  rowKickoffFn?: (id: string) => number | null;
+}
+
+/**
+ * One league's Lineup Coach input, built the way the Starters tab builds it: the league's starting slots, the
+ * roster's players less its taxi squad, and the lock / bye / Out rules of the week. The app's League Overview dot and
+ * To-Do (app/hooks/useLineupStatus.ts) and the server's Sunday lineup-holes push (lib/server/lineupHoles.ts) both
+ * build it here, so they read every league alike.
+ */
+export function leagueLineupStatusInput(
+  ctx: LineupWeekContext,
+  league: Pick<SleeperLeague, "roster_positions">,
+  roster: Pick<SleeperRoster, "starters" | "players" | "taxi">,
+  scoreFn: (id: string) => number,
+  asOf: number | null,
+): LeagueLineupStatusInput {
+  const { players, checks, scheduleByTeam } = ctx;
+  const rowKickoff = ctx.rowKickoffFn ?? (() => null);
+  const game = (id: string) => resolveGameState(players[id]?.team, scheduleByTeam, rowKickoff(id));
+  const scheduledKickoff = (id: string) => game(id).kickoffAt;
+  // A player's kickoff while his game is still to come — the T/F/S flags and each swap's lock time.
+  const upcomingKickoff = (id: string) => {
+    const g = game(id);
+    return g.state === "Upcoming" ? g.kickoffAt : null;
+  };
+  const rosterPositions = league.roster_positions?.filter((p) => !["BN", "IR", "TAXI"].includes(p)) ?? [];
+  const taxiSet = new Set((roster.taxi ?? []).map((id) => String(id)));
+  const eligiblePlayerIds = (roster.players ?? []).filter((id) => !taxiSet.has(String(id)));
+  return {
+    lineup: {
+      rosterPositions,
+      starters: roster.starters,
+      playerIds: eligiblePlayerIds,
+      players,
+      scoreFn,
+      // The real schedule's kickoffs (projection feeds don't carry them), so the coach's
+      // FLEX shuffle can see who plays first and the To-Do's flex moves come out of it.
+      kickoffFn: scheduledKickoff,
+      hasKickoffData: true,
+      // Same lock-out and bye rules as the Starters tab's Lineup Coach — a bench player whose real-world game has
+      // already started can't legally be suggested as a swap-in, and a bye ("No game") never locks.
+      isLockedFn: (id) => isGameStartedState(game(id).state),
+      isExcludedFn: checks.isExcludedFn,
+      isByeFn: (id) => game(id).state === "No game",
+    },
+    upcomingKickoffFn: upcomingKickoff,
+    scheduledKickoffFn: scheduledKickoff,
+    isRiskFn: checks.isRiskFn,
+    isUnavailableFn: checks.isUnavailableFn,
+    asOf,
+  };
 }
 
 const playerName = (p: SleeperPlayer) =>

@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { lineupWeekKey, type LineupAvailability } from "../../lib/helpers";
 import { buildActionQueue, getActionState, type ActionItem } from "../../lib/helpers/actionQueue";
 import { getMyPlayoffOddsByLeague } from "../../lib/helpers/gameday";
@@ -7,7 +7,7 @@ import { moneyActions } from "../../lib/helpers/money/moneyTodo";
 import { waiverFocusOf, type WaiverFocus } from "../../lib/helpers/waiverWatch";
 import type { TeamDirection } from "../../lib/helpers/direction/teamDirection";
 import type { LeagueValues } from "../../lib/helpers/scoringValue";
-import { withoutKindsOff } from "../../lib/settings/appSettings";
+import { withTodoTanking, withoutKindsOff } from "../../lib/settings/appSettings";
 import { getPaymentYears } from "../../lib/constants";
 import type { UseAppSettings } from "../../hooks/useAppSettings";
 import { myDirectionsByLeague, type useDirectionOutlook, type useSharedOdds } from "../../hooks/useLeagueDirections";
@@ -24,6 +24,9 @@ import type { useSimulatorState } from "./useSimulatorState";
 import { useTodoDone } from "./useTodoDone";
 
 type Sims = ReturnType<typeof useSimulatorState>;
+
+/** The tanking set is saved to the account once it has held this long (a read still filling in isn't saved). */
+const TANKING_SAVE_DELAY_MS = 5_000;
 type Mgmt = ReturnType<typeof useManagementState>;
 
 /**
@@ -106,6 +109,21 @@ export function useTodoState({
     () => new Set(Object.entries(todoDirections).filter(([, d]) => d.tank).map(([leagueId]) => leagueId)),
     [todoDirections]
   );
+  // The tanking leagues, remembered on the account (stage W9 of the 2026-12-12 competitor sweep): the server's Sunday
+  // lineup-holes push leaves out the leagues the To-Do leaves out, from this read rather than a Direction of its own.
+  // Saved only once every league's Direction is in (each league priced on its own values, the account's settings
+  // row read, so a device copy can't go over it), only when the set changed, and after it has held a few seconds.
+  const directionsIn = Object.keys(todoDirections).length > 0 && Object.keys(valuesByLeague).length > 0;
+  const tankingKey = directionsIn ? [...todoTankingLeagues].sort().join(",") : null;
+  const settingsFromAccount = appSettings.saveState === "account";
+  const heldTankingKey = appSettings.settings.todoTanking?.leagues.join(",") ?? null;
+  useEffect(() => {
+    if (tankingKey == null || !settingsFromAccount || tankingKey === heldTankingKey) return;
+    const timer = setTimeout(() => {
+      updateSettings((prev) => withTodoTanking(prev, tankingKey ? tankingKey.split(",") : []));
+    }, TANKING_SAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [tankingKey, heldTankingKey, settingsFromAccount, updateSettings]);
   // Waivers by Direction (site revamp R15b): a team pushing looks for points now, one building, selling or tanking for
   // young players only, one retooling for both (waiverFocusOf). Waiver Watch and the To-Do pickup read it.
   const waiverFocusByLeague = useMemo(() => {

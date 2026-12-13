@@ -2,9 +2,10 @@
 import { useCallback, useMemo } from "react";
 import {
   buildInjuryNewsFlags, buildLeagueLineupStatus, getLineupAvailabilityChecks, getProjectionKickoffAt,
-  isGameStartedState, lineupWeekKey, resolveGameState,
+  lineupWeekKey,
   type LineupAvailability,
 } from "../../lib/helpers";
+import { leagueLineupStatusInput, type LineupWeekContext } from "../../lib/helpers/lineupStatus";
 import { expectedProjectionFpts } from "../../lib/projections/lineupChance";
 import type { useLeagueOverview } from "../../hooks/useLeagueOverview";
 import type { useProjections } from "../../hooks/useProjections";
@@ -127,21 +128,17 @@ export function useLineupStatus({
     ) return status;
 
     const projectionBySleeperId = new Map(lineupProjectionData.map((row) => [String(row.sleeperId), row]));
-    // A projection row's own kickoff, if its source sent one — only the fallback for a team
-    // missing from a partial schedule (resolveGameState); the schedule's kickoff wins below.
-    const kickoffFn = (id: string) => {
-      const row = projectionBySleeperId.get(String(id));
-      return row ? getProjectionKickoffAt(row) : null;
-    };
-    // Same Out/In calls, ESPN statuses and news reads as the Starters tab.
-    const { players: lineupPlayers } = lineupAvailability;
-    const { isExcludedFn, isRiskFn, isUnavailableFn } = getLineupAvailabilityChecks(lineupAvailability);
-    const scheduledKickoff = (id: string) =>
-      resolveGameState(lineupPlayers[id]?.team, scheduleByTeam, kickoffFn(id)).kickoffAt;
-    // A player's kickoff while his game is still to come — the T/F/S flags and each swap's lock time.
-    const upcomingKickoff = (id: string) => {
-      const game = resolveGameState(lineupPlayers[id]?.team, scheduleByTeam, kickoffFn(id));
-      return game.state === "Upcoming" ? game.kickoffAt : null;
+    // The week every league is read against: the same Out/In calls, ESPN statuses and news reads as the Starters
+    // tab, the real schedule, and a projection row's own kickoff (if its source sent one) only as the fallback for a
+    // team missing from a partial schedule (resolveGameState).
+    const week: LineupWeekContext = {
+      players: lineupAvailability.players,
+      checks: getLineupAvailabilityChecks(lineupAvailability),
+      scheduleByTeam,
+      rowKickoffFn: (id) => {
+        const row = projectionBySleeperId.get(String(id));
+        return row ? getProjectionKickoffAt(row) : null;
+      },
     };
 
     Object.values(leagueOverviewData).forEach(({ league, rosters: leagueRosters, rostersAsOf }) => {
@@ -159,42 +156,13 @@ export function useLineupStatus({
         if (!row) return 0;
         return expectedProjectionFpts(row, scoringSettings, lineupChanceAt);
       };
-      const rosterPositions = league.roster_positions?.filter((p) => !["BN", "IR", "TAXI"].includes(p)) ?? [];
-      const taxiSet = new Set((myRoster.taxi ?? []).map((id) => String(id)));
-      const eligiblePlayerIds = (myRoster.players ?? []).filter((id) => !taxiSet.has(String(id)));
 
-      // Same lock-out and bye rules as the Starters tab's Lineup Coach — a
-      // bench player whose real-world game has already started can't legally
-      // be suggested as a swap-in for this dot either, and a bye ("No game")
-      // never locks.
-      const gameState = (id: string) =>
-        resolveGameState(lineupPlayers[id]?.team, scheduleByTeam, kickoffFn(id)).state;
-      const isLockedFn = (id: string) => isGameStartedState(gameState(id));
-      const isByeFn = (id: string) => gameState(id) === "No game";
-
-      // The coach run, T/F/S stakes, no-backup risks and the To-Do hub's swap / empty-slot
-      // lists all come out of one call (lib/helpers/lineupStatus.ts).
-      status[league.league_id] = buildLeagueLineupStatus({
-        lineup: {
-          rosterPositions,
-          starters: myRoster.starters,
-          playerIds: eligiblePlayerIds,
-          players: lineupPlayers,
-          scoreFn,
-          // The real schedule's kickoffs (projection feeds don't carry them), so the coach's
-          // FLEX shuffle can see who plays first and the To-Do's flex moves come out of it.
-          kickoffFn: scheduledKickoff,
-          hasKickoffData: true,
-          isLockedFn,
-          isExcludedFn,
-          isByeFn,
-        },
-        upcomingKickoffFn: upcomingKickoff,
-        scheduledKickoffFn: scheduledKickoff,
-        isRiskFn,
-        isUnavailableFn,
-        asOf: useSelectedRoster ? rosterAsOf : rostersAsOf ?? null,
-      });
+      // The coach run, T/F/S stakes, no-backup risks and the To-Do hub's swap / empty-slot lists all come out of one
+      // call (lib/helpers/lineupStatus.ts), on the league's input built the one way (leagueLineupStatusInput: the
+      // server's Sunday lineup-holes push builds it there too).
+      status[league.league_id] = buildLeagueLineupStatus(
+        leagueLineupStatusInput(week, league, myRoster, scoreFn, useSelectedRoster ? rosterAsOf : rostersAsOf ?? null),
+      );
     });
 
     return status;

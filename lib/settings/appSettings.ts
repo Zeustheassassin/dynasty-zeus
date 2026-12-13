@@ -34,6 +34,15 @@
 //                    "adp" = Sleeper's ADP mixed with FantasyCalc's order,
 //                    "market" = FantasyCalc's order alone, moved by what his
 //                    past startups say (lib/helpers/startupMarketBoard.ts).
+//   todoTanking      not a choice: the leagues where the To-Do last read the
+//                    user's team as tanking (its Direction's `tank`, his own
+//                    lane call included), and when that set last changed.
+//                    The app writes it (app/hooks/useTodoState.ts) once every
+//                    league's Direction is read; the server's Sunday
+//                    lineup-holes push (stage W9 of the 2026-12-12
+//                    competitor sweep) reads it, so it leaves out the leagues
+//                    the To-Do does without building Direction itself. Null =
+//                    never read on any device.
 // ============================================================
 import type { ActionKind } from "../helpers/actionQueue";
 import { TANK_SWAP_MIN_GAIN_DEFAULT } from "../helpers/actionQueue";
@@ -44,6 +53,12 @@ import { isRoomBoard, type RoomBoard } from "../helpers/startupMarketBoard";
 
 /** A phone bar slot: a fixed section, or "season" (Gameday in season, Draft in draft season, Scouting otherwise). */
 export type PhoneSlot = "season" | Exclude<SectionId, "home" | "leagues">;
+
+/** The leagues the To-Do last read as tanking, and when that set last changed (ISO). */
+export interface TodoTanking {
+  leagues: string[];
+  at: string;
+}
 
 export interface AppSettings {
   todoKindsOff: ActionKind[];
@@ -57,6 +72,8 @@ export interface AppSettings {
   startupCalls: Record<string, StartupClass>;
   /** The board a startup's room is read on: Sleeper's ADP with FantasyCalc ("adp"), or FantasyCalc alone ("market"). */
   startupRoomBoard: RoomBoard;
+  /** The To-Do's tanking leagues as last read (null: never). Written by the app, read by the Sunday push. */
+  todoTanking: TodoTanking | null;
 }
 
 export const PHONE_SLOT_CHOICES: readonly PhoneSlot[] = ["season", "trade", "gameday", "draft", "scouting", "players", "management"];
@@ -72,12 +89,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   projectionSourceAt: null,
   startupCalls: {},
   startupRoomBoard: "adp",
+  todoTanking: null,
 };
 
 /** Every To-Do kind, grouped the way the To-Do screen's tabs are, with what switching it off drops. */
 export const TODO_KIND_CHOICES: readonly { kind: ActionKind; label: string; what: string }[] = [
   { kind: "lineup", label: "Lineup changes", what: "A better starter on your bench. Also lights the league's dot in the sidebar." },
-  { kind: "emptySlot", label: "Empty starting slots", what: "A starting slot with nobody (or nobody who plays) in it. Also lights the dot." },
+  { kind: "emptySlot", label: "Empty starting slots", what: "A starting slot with nobody (or nobody who plays) in it. Also lights the dot and sends the Sunday-morning phone alert." },
   { kind: "pivotRisk", label: "Late risks", what: "A questionable starter in a late game with no later backup on your bench." },
   { kind: "irEligible", label: "Move to IR", what: "A player Sleeper lists as IR-eligible who isn't in an IR slot." },
   { kind: "irStale", label: "Off IR", what: "A player in an IR slot who is no longer eligible for it." },
@@ -96,6 +114,19 @@ const SLOT_SET = new Set<string>(PHONE_SLOT_CHOICES);
 /** Startup calls kept: far more than an account's startups in a few seasons (34 since 2024 on the user's). */
 export const MAX_STARTUP_CALLS = 300;
 
+/** Tanking leagues kept: more than an account's leagues (49 on the user's). */
+export const MAX_TANKING_LEAGUES = 300;
+
+/** The remembered tanking set as stored, checked (null when absent or malformed). Read by the server too. */
+export function normalizeTodoTanking(raw: unknown): TodoTanking | null {
+  if (!isRecord(raw) || !Array.isArray(raw.leagues)) return null;
+  const at = typeof raw.at === "string" && Number.isFinite(Date.parse(raw.at)) ? raw.at : null;
+  if (!at) return null;
+  const leagues = [...new Set(raw.leagues.filter((id): id is string => typeof id === "string" && /^\d{1,25}$/.test(id)))]
+    .slice(0, MAX_TANKING_LEAGUES).sort();
+  return { leagues, at };
+}
+
 /** Points a tanking swap can be asked for: 0 to 20. */
 const MAX_TANK_GAIN = 20;
 
@@ -105,7 +136,7 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 
 /** Settings read from storage (the account's row or the device's copy), each value checked; anything off is the default. */
 export function normalizeSettings(raw: unknown): AppSettings {
-  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS, phoneSlots: [...DEFAULT_PHONE_SLOTS], upkeepDone: {}, startupCalls: {} };
+  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS, phoneSlots: [...DEFAULT_PHONE_SLOTS], upkeepDone: {}, startupCalls: {}, todoTanking: null };
   const projectionSource: LineupSource | null = raw.projectionSource === "model" || raw.projectionSource === "consensus" ? raw.projectionSource : null;
   const projectionSourceAt = typeof raw.projectionSourceAt === "string" && Number.isFinite(Date.parse(raw.projectionSourceAt)) ? raw.projectionSourceAt : null;
   const kinds = Array.isArray(raw.todoKindsOff)
@@ -138,7 +169,8 @@ export function normalizeSettings(raw: unknown): AppSettings {
     }
   }
   const startupRoomBoard: RoomBoard = isRoomBoard(raw.startupRoomBoard) ? raw.startupRoomBoard : DEFAULT_SETTINGS.startupRoomBoard;
-  return { todoKindsOff: kinds, tankSwapMinGain, phoneSlots, upkeepDone, projectionSource, projectionSourceAt, startupCalls, startupRoomBoard };
+  const todoTanking = normalizeTodoTanking(raw.todoTanking);
+  return { todoKindsOff: kinds, tankSwapMinGain, phoneSlots, upkeepDone, projectionSource, projectionSourceAt, startupCalls, startupRoomBoard, todoTanking };
 }
 
 /** The settings with one startup's call set (null: back to what its picks say). The same object back when nothing
@@ -162,7 +194,17 @@ export function withProjectionSource(s: AppSettings, source: LineupSource | null
   return s.projectionSource === source ? s : { ...s, projectionSource: source, projectionSourceAt: new Date(at).toISOString() };
 }
 
-/** Whether the settings differ from the defaults (a device's copy worth saving to an account that has none). */
+/** The settings with the To-Do's tanking leagues remembered, stamped `at`. The same object back when the set is the
+ *  one already held (only a change is saved, and its time kept). */
+export function withTodoTanking(s: AppSettings, leagues: Iterable<string>, at: number = Date.now()): AppSettings {
+  const next = [...new Set(leagues)].sort();
+  const held = s.todoTanking?.leagues ?? null;
+  if (held && held.length === next.length && held.every((id, i) => id === next[i])) return s;
+  return { ...s, todoTanking: { leagues: next, at: new Date(at).toISOString() } };
+}
+
+/** Whether the settings differ from the defaults (a device's copy worth saving to an account that has none). The
+ *  remembered tanking set is a read, not a choice: it doesn't count. */
 export function isDefaultSettings(s: AppSettings): boolean {
   return s.todoKindsOff.length === 0
     && s.tankSwapMinGain === DEFAULT_SETTINGS.tankSwapMinGain

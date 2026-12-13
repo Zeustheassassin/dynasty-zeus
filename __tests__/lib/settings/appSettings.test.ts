@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
-  DEFAULT_SETTINGS, MAX_STARTUP_CALLS, TODO_KIND_CHOICES, isDefaultSettings, normalizeSettings, withProjectionSource, withStartupCall, withStartupRoomBoard,
+  DEFAULT_SETTINGS, MAX_STARTUP_CALLS, TODO_KIND_CHOICES, isDefaultSettings, normalizeSettings, normalizeTodoTanking, withProjectionSource, withStartupCall, withStartupRoomBoard,
+  withTodoTanking,
   withoutKindsOff,
 } from "@/lib/settings/appSettings";
 import { TODO_SECTION_OF, type ActionKind } from "@/lib/helpers/actionQueue";
@@ -142,5 +143,33 @@ describe("phoneBarFor with the Settings slots", () => {
     expect(phoneBarFor("offseason", ["season", "draft"])).toEqual(["home", "scouting", "draft", "leagues"]);
     // Gameday pinned, and in season "this season's screen" is Gameday too: the second gives way to Trade.
     expect(phoneBarFor("season", ["gameday", "season"])).toEqual(["home", "gameday", "trade", "leagues"]);
+  });
+});
+
+describe("the remembered tanking leagues (stage W9: the Sunday lineup-holes push reads them)", () => {
+  const AT = Date.parse("2026-12-13T15:00:00Z");
+
+  it("keeps a set and its time, sorted and once each, and drops anything malformed", () => {
+    expect(normalizeTodoTanking({ leagues: ["22", "11", "22", "x", 5], at: "2026-12-13T15:00:00.000Z" }))
+      .toEqual({ leagues: ["11", "22"], at: "2026-12-13T15:00:00.000Z" });
+    expect(normalizeTodoTanking({ leagues: ["11"], at: "soon" })).toBeNull();
+    expect(normalizeTodoTanking({ leagues: "11", at: "2026-12-13T15:00:00.000Z" })).toBeNull();
+    expect(normalizeTodoTanking(null)).toBeNull();
+    expect(normalizeSettings({ todoTanking: { leagues: ["7"], at: "2026-12-13T15:00:00.000Z" } }).todoTanking?.leagues).toEqual(["7"]);
+    expect(normalizeSettings({}).todoTanking).toBeNull();
+  });
+
+  it("changes only when the set changes, so an unchanged read is never saved again", () => {
+    const first = withTodoTanking(DEFAULT_SETTINGS, ["22", "11"], AT);
+    expect(first.todoTanking).toEqual({ leagues: ["11", "22"], at: new Date(AT).toISOString() });
+    expect(withTodoTanking(first, ["11", "22"], AT + 60_000)).toBe(first);
+    // An empty set is a read too (no league tanking), kept apart from "never read".
+    const none = withTodoTanking(first, [], AT + 60_000);
+    expect(none.todoTanking).toEqual({ leagues: [], at: new Date(AT + 60_000).toISOString() });
+    expect(withTodoTanking(none, [], AT + 120_000)).toBe(none);
+  });
+
+  it("is a read, not a choice: it doesn't make a device's copy worth saving", () => {
+    expect(isDefaultSettings(withTodoTanking(DEFAULT_SETTINGS, ["11"], AT))).toBe(true);
   });
 });
