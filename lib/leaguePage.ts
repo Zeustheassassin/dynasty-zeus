@@ -8,6 +8,8 @@
 // owner and it breaks it down further"). Its parts are bars that open:
 //
 //   outlook     standings with sim odds and a power column
+//   years         Three years out, inside Outlook (every team's next three
+//                 seasons and window; competitor sweep W7)
 //   sim           the Season Simulator, inside Outlook
 //   owners      one row per other owner
 //   owner-<id>    that owner opened (roster id)
@@ -60,7 +62,7 @@ export function legacyLeagueTab(tab: string): { tab: LeagueHubTab; open: readonl
   return open ? { tab: ONE_LEAGUE_TAB, open } : null;
 }
 
-const TOKEN = /^(outlook|sim|owners|rosters|activity|format|starters|free-agents|crunch|scoring|owner-\d+(-roster)?)$/;
+const TOKEN = /^(outlook|years|sim|owners|rosters|activity|format|starters|free-agents|crunch|scoring|owner-\d+(-roster)?)$/;
 
 /** Only tokens the page knows, once each, in a fixed order (so the same state always writes the same address). */
 export function cleanOpen(tokens: Iterable<string>): string[] {
@@ -69,7 +71,7 @@ export function cleanOpen(tokens: Iterable<string>): string[] {
   return [...seen].sort(compareTokens);
 }
 
-const ORDER = ["outlook", "sim", "owners", "rosters", "starters", "free-agents", "crunch", "scoring", "activity", "format"];
+const ORDER = ["outlook", "years", "sim", "owners", "rosters", "starters", "free-agents", "crunch", "scoring", "activity", "format"];
 function compareTokens(a: string, b: string): number {
   const rank = (t: string) => {
     const i = ORDER.indexOf(t);
@@ -112,7 +114,7 @@ export function toggleOpen(open: ReadonlySet<string>, token: string, to?: boolea
   const opening = to ?? !next.has(token);
   if (opening) {
     next.add(token);
-    if (token === "sim") next.add("outlook");
+    if (token === "sim" || token === "years") next.add("outlook");
     if ((ROSTER_PARTS as readonly string[]).includes(token)) next.add("rosters");
     const owner = /^owner-(\d+)/.exec(token);
     if (owner) {
@@ -122,7 +124,7 @@ export function toggleOpen(open: ReadonlySet<string>, token: string, to?: boolea
   } else {
     next.delete(token);
     for (const t of [...next]) {
-      if (token === "outlook" && t === "sim") next.delete(t);
+      if (token === "outlook" && (t === "sim" || t === "years")) next.delete(t);
       if (token === "rosters" && (ROSTER_PARTS as readonly string[]).includes(t)) next.delete(t);
       if (token === "owners" && t.startsWith("owner-")) next.delete(t);
       if (t.startsWith(`${token}-`) && token.startsWith("owner-")) next.delete(t);

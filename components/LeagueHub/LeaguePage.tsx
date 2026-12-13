@@ -31,6 +31,8 @@ import Note from "../ui/Note";
 import { ShareLinkButton } from "../shared/ShareLinkButton";
 import { Label, Quiet, Section, SubRow } from "./page/Bars";
 import OutlookSection, { OddsRunLine, outlookRows, outlookSummary } from "./page/OutlookSection";
+import ThreeYearsTable, { threeYearsSummary, type ThreeYearsTeam } from "./page/ThreeYearsTable";
+import { leagueThreeYears } from "../../lib/helpers/direction/threeYears";
 import { simInSeason } from "../../lib/helpers/simSchedule";
 import OwnersSection, { ownersSummary, type OwnerLine, type WantsApi } from "./page/OwnersSection";
 import { MyTradeRecordFromBook } from "../tradeHub/MyTradeRecord";
@@ -199,6 +201,10 @@ export default function LeaguePage(props: LeaguePageProps) {
     standings, playoffTeams, names: users ?? NO_NAMES, avatars: userAvatars, odds: selectedLeagueOdds,
     directions: selectedLeagueDirections?.teams ?? null, myRosterId,
   }), [standings, playoffTeams, users, userAvatars, selectedLeagueOdds, selectedLeagueDirections, myRosterId]);
+  // Three years out (competitor sweep W7): every team's three seasons and window, Direction's own read (the user's
+  // lane call and a Leaving mark are already laid over their team in selectedLeagueDirections).
+  const threeYears = useMemo(() => (selectedLeagueDirections ? leagueThreeYears(selectedLeagueDirections) : null), [selectedLeagueDirections]);
+  const threeYearsTeams = useMemo((): ThreeYearsTeam[] => outlook.rows.map((r) => ({ rosterId: r.rosterId, name: r.name, avatar: r.avatar, mine: r.mine })), [outlook.rows]);
 
   // ── Owners ──
   const recordOf = useMemo(() => new Map(outlook.rows.map((r) => [r.rosterId, `${r.wins}–${r.losses}${r.ties ? `–${r.ties}` : ""}`])), [outlook.rows]);
@@ -407,6 +413,11 @@ export default function LeaguePage(props: LeaguePageProps) {
           simOpen={open.has("sim")}
           onToggleSim={() => toggle("sim")}
           simSummary="Try it live, see the odds by week"
+          yearsRow={(
+            <SubRow id="years" title="Three years out" summary={threeYearsSummary(threeYears, myRosterId)} open={open.has("years")} onToggle={() => toggle("years")}>
+              {open.has("years") && <ThreeYearsTable table={threeYears} teams={threeYearsTeams} />}
+            </SubRow>
+          )}
           runLine={(
             <OddsRunLine
               oddsAt={selectedLeagueOdds?.at || null}

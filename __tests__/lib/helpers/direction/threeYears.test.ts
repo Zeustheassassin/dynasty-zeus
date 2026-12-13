@@ -4,7 +4,7 @@
 import { describe, it, expect } from "vitest";
 import { DIRECTION_MODEL, directionBetas, type LeagueDirections } from "@/lib/helpers/direction/leagueDirection";
 import { applyLeaving, classifyLeague, projectedTitleShares, titleBar, type DirectionTeamInput } from "@/lib/helpers/direction/teamDirection";
-import { leagueThreeYears, marginToBar, windowOf, type YearStand } from "@/lib/helpers/direction/threeYears";
+import { accountWindows, leagueThreeYears, marginText, marginToBar, windowOf, windowShort, windowSortKey, type YearStand } from "@/lib/helpers/direction/threeYears";
 
 const BETAS = directionBetas(DIRECTION_MODEL, "ros");
 
@@ -202,5 +202,56 @@ describe("leagueThreeYears with an offer laid over it", () => {
     const gone = leagueThreeYears(directions, { shift: new Map([[9, { strength: [0, -500, 0] }]]) });
     expect(gone.teams.get(9)!.years[1].strength).toBe(0);
     expect(gone.teams.get(9)!.years[1].rank).toBe(12);
+  });
+});
+
+describe("for the screens (W7)", () => {
+  const w = (stands: YearStand[], leaving = false) => windowOf(years(stands), leaving);
+  it("writes a window in a few characters", () => {
+    expect(windowShort(w(["shot", "shot", "shot"]))).toBe("2026–28");
+    expect(windowShort(w(["out", "chasing", "shot"]))).toBe("2027–28");
+    expect(windowShort(w(["shot", "out", "shot"]))).toBe("2026, 2028");
+    expect(windowShort(w(["out", "out", "shot"]))).toBe("2028");
+    expect(windowShort(w(["mix", "out", "out"]))).toBe("None");
+    expect(windowShort(w(["shot", "shot", "shot"], true))).toBe("Leaving · 2026");
+    expect(windowShort(w(["out", "shot", "shot"], true))).toBe("Leaving");
+  });
+  it("sorts the earliest window first, the longer of two from the same season, none and leaving last", () => {
+    const keys = [w(["out", "out", "shot"]), w(["shot", "shot", "shot"]), w(["mix", "out", "out"]), w(["shot", "out", "out"]), w(["shot", "shot", "shot"], true), w(["out", "shot", "out"])]
+      .map((x) => ({ text: windowShort(x), key: windowSortKey(x) }))
+      .sort((a, b) => a.key - b.key).map((x) => x.text);
+    expect(keys).toEqual(["2026–28", "2026", "2027", "2028", "None", "Leaving · 2026"]);
+  });
+  it("writes the margin to the bar with its sign", () => {
+    expect(marginText(6.14)).toBe("+6.1");
+    expect(marginText(-3.36)).toBe("−3.4");
+    expect(marginText(0.01)).toBe("0.0");
+    expect(marginText(null)).toBeNull();
+  });
+  it("counts the leagues in contention each season, a league the user is leaving in its last season only", () => {
+    const read = (stands: YearStand[], leaving = false, from = 2026) => {
+      const ys = stands.map((stand, k) => ({ season: from + k, stand }));
+      return { years: ys as never, window: windowOf(ys, leaving) };
+    };
+    const out = accountWindows([
+      read(["shot", "chasing", "out"]),
+      read(["out", "shot", "shot"]),
+      read(["shot", "shot", "shot"], true),
+      read(["mix", "chasing", "shot"], false, 2027),
+    ]);
+    expect(out).toEqual([
+      { season: 2026, contending: 2, chasing: 0, leagues: 3 },
+      { season: 2027, contending: 2, chasing: 1, leagues: 3 },
+      { season: 2028, contending: 2, chasing: 1, leagues: 3 },
+      { season: 2029, contending: 1, chasing: 0, leagues: 1 },
+    ]);
+  });
+  it("reads every team of a league on the table: the user's window across leagues adds theirs up", () => {
+    const table = leagueThreeYears(directionsOf(teamsOf()));
+    const all = accountWindows([...table.teams.values()]);
+    expect(all.map((a) => a.leagues)).toEqual([12, 12, 12]);
+    for (const [k, a] of all.entries()) {
+      expect(a.contending).toBe([...table.teams.values()].filter((t) => t.years[k].stand === "shot" || t.years[k].stand === "chasing").length);
+    }
   });
 });

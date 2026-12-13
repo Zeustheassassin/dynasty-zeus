@@ -43,6 +43,9 @@ describe("lib/leaguePage", () => {
     expect(toggleOpen(new Set(), "starters")).toEqual(["rosters", "starters"]);
     expect(toggleOpen(new Set(), "owner-7-roster")).toEqual(["owners", "owner-7", "owner-7-roster"]);
     expect(toggleOpen(new Set(["outlook", "sim"]), "outlook")).toEqual([]);
+    expect(toggleOpen(new Set(), "years")).toEqual(["outlook", "years"]);
+    expect(toggleOpen(new Set(["outlook", "years", "sim", "format"]), "outlook")).toEqual(["format"]);
+    expect(parseOpen("sim.years.outlook")).toEqual(["outlook", "years", "sim"]);
     expect(toggleOpen(new Set(["owners", "owner-7", "owner-7-roster", "owner-17"]), "owner-7")).toEqual(["owners", "owner-17"]);
     expect(toggleOpen(new Set(["owners", "owner-7", "owner-17", "format"]), "owners")).toEqual(["format"]);
     expect(toggleOpen(new Set(["rosters", "crunch", "scoring"]), "crunch")).toEqual(["rosters", "scoring"]);

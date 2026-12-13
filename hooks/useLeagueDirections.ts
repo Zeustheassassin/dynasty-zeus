@@ -30,8 +30,9 @@ import { hubSeason } from "../lib/projections/hubRows";
 import { usePlayers } from "../lib/PlayersContext";
 import { useValues } from "../lib/ValuesContext";
 import type { DirectionOutlook, SimOdds } from "../lib/helpers/direction/appDirections";
-import { myDirectionsByLeague } from "../lib/helpers/direction/myDirections";
+import { myDirectionsByLeague, myReadsByLeague } from "../lib/helpers/direction/myDirections";
 import type { TeamDirection } from "../lib/helpers/direction/teamDirection";
+import type { TeamThreeYears } from "../lib/helpers/direction/threeYears";
 import type { CachedSimRow, CommittedSimsByLeague, LeagueOverviewEntry } from "../lib/types";
 
 // The pure read behind the hook, kept where a script or the server can import it.
@@ -123,8 +124,12 @@ export function useDirectionOutlook(week: number, enabled = true): DirectionOutl
 export interface MyLeagueDirections {
   /** League id → the user's team there. */
   byLeague: Record<string, TeamDirection>;
+  /** League id → the user's team's three seasons and window (only with `years`; empty otherwise). */
+  yearsByLeague: Record<string, TeamThreeYears>;
   ready: boolean;
 }
+
+const NO_YEARS: Record<string, TeamThreeYears> = {};
 
 export function useMyLeagueDirections(input: {
   leagueOverviewData: Record<string, LeagueOverviewEntry>;
@@ -132,8 +137,11 @@ export function useMyLeagueDirections(input: {
   myRosterIdByLeague: Record<string, number>;
   committedSimsByLeague: CommittedSimsByLeague;
   leagueSimCache: Record<string, Record<number, CachedSimRow>>;
-}): MyLeagueDirections {
+}, opts: { years?: boolean } = {}): MyLeagueDirections {
   const { leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache } = input;
+  // The three seasons and window (stage W7, All leagues): one build of each league for both (myReadsByLeague), asked
+  // for only by a screen that shows them, since the table costs about 16 ms a league on top of Direction.
+  const withYears = !!opts.years;
   const players = usePlayers();
   const { pickFcValues, valuesByLeague, directionLanes, leavingLeagues, directionClock } = useValues();
   const { week, season } = directionClock;
@@ -142,13 +150,17 @@ export function useMyLeagueDirections(input: {
   const shared = useSharedOdds(leagueIds, season, week);
   const ready = outlookReady && shared != null;
 
-  const byLeague = useMemo(
-    () => (ready && shared ? myDirectionsByLeague({
+  const read = useMemo((): { byLeague: Record<string, TeamDirection>; yearsByLeague: Record<string, TeamThreeYears> } => {
+    if (!ready || !shared) return { byLeague: {}, yearsByLeague: NO_YEARS };
+    const input = {
       leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, shared, outlook, week, season, players,
       pickFcValues, valuesByLeague, directionLanes, leavingLeagues,
-    }) : {}),
-    [ready, shared, outlook, leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, week, season, players, pickFcValues, valuesByLeague, directionLanes, leavingLeagues]
-  );
+    };
+    if (!withYears) return { byLeague: myDirectionsByLeague(input), yearsByLeague: NO_YEARS };
+    const byLeague: Record<string, TeamDirection> = {}, yearsByLeague: Record<string, TeamThreeYears> = {};
+    for (const [leagueId, r] of Object.entries(myReadsByLeague(input))) { byLeague[leagueId] = r.direction; yearsByLeague[leagueId] = r.years; }
+    return { byLeague, yearsByLeague };
+  }, [ready, shared, withYears, outlook, leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache, week, season, players, pickFcValues, valuesByLeague, directionLanes, leavingLeagues]);
 
-  return { byLeague, ready };
+  return { ...read, ready };
 }

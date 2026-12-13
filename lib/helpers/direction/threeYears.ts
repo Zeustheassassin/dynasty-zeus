@@ -2,7 +2,8 @@
 // Three years out, the numbers (stage W6 of the 2026-12-12 competitor sweep;
 // the user's answer: every team year by year, his window in each league, the
 // year split of an offer, his roster's age picture). Pure and client-safe.
-// No screen reads this yet: W7 and W8 are built on it.
+// Read on the League page (Outlook → Three years out) and All leagues (the
+// Window column and the line over it), stage W7; W8 adds an offer and a roster.
 // ============================================================
 //   one read     the three seasons are Direction's own (./teamDirection.ts
 //                `TeamDirection.years`): the same strengths, ranks, title
@@ -250,3 +251,67 @@ export function leagueThreeYears(
 
 /** A season's stand in words, for a table cell or a chip. */
 export const STAND_LABEL: Readonly<Record<YearStand, string>> = { shot: "Title shot", chasing: "Chasing", mix: "In the mix", out: "Out" };
+
+// ── For the screens (stage W7: the League page, All leagues) ──
+
+/**
+ * The window in a few characters, for a table cell: the seasons in title contention, a run written as a span
+ * ("2026–28"), seasons apart with a comma ("2026, 2028"), "None" when there are none, "Leaving" in a league the user
+ * is leaving (with the last season when it is in contention: "Leaving · 2026").
+ */
+export function windowShort(w: Pick<TeamWindow, "kind" | "seasons">): string {
+  if (w.kind === "leaving") return w.seasons.length ? `Leaving · ${w.seasons[0]}` : "Leaving";
+  if (w.seasons.length === 0) return "None";
+  const runs: number[][] = [];
+  for (const s of w.seasons) {
+    const last = runs[runs.length - 1];
+    if (last && s === last[last.length - 1] + 1) last.push(s); else runs.push([s]);
+  }
+  return runs.map((r) => (r.length === 1 ? String(r[0]) : `${r[0]}–${String(r[r.length - 1]).slice(-2)}`)).join(", ");
+}
+
+/** A sort key for a window: the earliest season in contention first, then the longest; none, then leaving, last. */
+export function windowSortKey(w: Pick<TeamWindow, "kind" | "seasons">): number {
+  if (w.kind === "leaving") return 2_000_000 - w.seasons.length;
+  if (w.seasons.length === 0) return 1_000_000;
+  return w.seasons[0] * 10 - w.seasons.length;
+}
+
+/** The margin to the title bar as a cell writes it: "+6.1" over, "−3.4" short. Null: no margin read that season. */
+export function marginText(margin: number | null): string | null {
+  if (margin == null || !Number.isFinite(margin)) return null;
+  const r = Math.round(margin * 10) / 10;
+  return r > 0 ? `+${r.toFixed(1)}` : r < 0 ? `−${Math.abs(r).toFixed(1)}` : "0.0";
+}
+
+export interface AccountSeason {
+  season: number;
+  /** Leagues where the user's team is in title contention that season (a shot or chasing). */
+  contending: number;
+  /** Of them, the ones spent chasing the favorite. */
+  chasing: number;
+  /** Leagues read for that season: a league the user is leaving counts only in its last season. */
+  leagues: number;
+}
+
+/**
+ * The user's window across the account: for each season, in how many leagues their team is in title contention
+ * (stage W7: "his window in each league across the account"). Leagues are lined up by calendar season, so a league
+ * read for the coming season and one still in this one fall in the right columns; a league the user is leaving is
+ * counted in its last season only.
+ */
+export function accountWindows(reads: readonly Pick<TeamThreeYears, "years" | "window">[]): AccountSeason[] {
+  const bySeason = new Map<number, AccountSeason>();
+  for (const r of reads) {
+    const leaving = r.window.kind === "leaving";
+    r.years.forEach((y, k) => {
+      if (leaving && k > 0) return;
+      const row = bySeason.get(y.season) ?? { season: y.season, contending: 0, chasing: 0, leagues: 0 };
+      row.leagues++;
+      if (y.stand === "shot" || y.stand === "chasing") row.contending++;
+      if (y.stand === "chasing") row.chasing++;
+      bySeason.set(y.season, row);
+    });
+  }
+  return [...bySeason.values()].sort((a, b) => a.season - b.season);
+}

@@ -13,6 +13,7 @@ import { useValues } from "../../lib/ValuesContext";
 import { refreshAllLeagueRosters, getMyOneOhOneOdds } from "./overviewTabHelpers";
 import { useMyLeagueDirections } from "../../hooks/useLeagueDirections";
 import { DIRECTION_ORDER, directionShort } from "../../lib/helpers/direction/teamDirection";
+import { STAND_LABEL, accountWindows, windowShort, windowSortKey } from "../../lib/helpers/direction/threeYears";
 import { DirectionBadge } from "../shared/DirectionCard";
 import DataTable, { type Column } from "../ui/DataTable";
 import GradeBadge from "../ui/GradeBadge";
@@ -192,7 +193,8 @@ function OverviewTab({
     }
     return map;
   }, [leagues, leagueOverviewData, user?.user_id]);
-  const { byLeague: directions } = useMyLeagueDirections({ leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache });
+  // With each league's three seasons and window (competitor sweep W7: "his window in each league across the account").
+  const { byLeague: directions, yearsByLeague } = useMyLeagueDirections({ leagueOverviewData, myRosterIdByLeague, committedSimsByLeague, leagueSimCache }, { years: true });
   const { supabaseUser } = useAuth();
   const activity = useLeagueActivity(supabaseUser?.id, leagueOverviewData);
 
@@ -268,6 +270,7 @@ function OverviewTab({
       ...profile,
       record,
       direction: directions[league.league_id] ?? null,
+      years: yearsByLeague[league.league_id] ?? null,
       playoffOdds,
       hasCachedSim,
       simAt,
@@ -288,7 +291,10 @@ function OverviewTab({
     if (a.dynRank !== b.dynRank) return a.dynRank - b.dynRank;
     return a.league.name.localeCompare(b.league.name);
   });
-  }, [leagues, leagueOverviewData, user, valuesByLeague, pickFcValues, players, committedSimsByLeague, leagueSimCache, leagueMgmtData, directions]);
+  }, [leagues, leagueOverviewData, user, valuesByLeague, pickFcValues, players, committedSimsByLeague, leagueSimCache, leagueMgmtData, directions, yearsByLeague]);
+
+  // The window across the account: in how many of the leagues on the table the user is in title contention each season.
+  const account = React.useMemo(() => accountWindows(leagueRows.flatMap((row) => (row.years ? [row.years] : []))), [leagueRows]);
 
   const newestRunAt = leagueRows.reduce<number | null>((max, row) => (row.simAt != null && (max == null || row.simAt > max) ? row.simAt : max), null);
 
@@ -374,13 +380,27 @@ function OverviewTab({
         </span>
       ) : <span className="text-ink-3">…</span>,
     },
+    {
+      id: "window", label: "Window", align: "left", firstDir: "asc",
+      note: "The seasons your team is in title contention, of this one and the next two: a title shot, or over the bar but chasing the favorite. The same read as Direction. Hold on a cell for it in words; the league's page has every team's (Outlook → Three years out).",
+      sortValue: (row) => (row.years ? windowSortKey(row.years.window) : null),
+      render: (row) => row.years ? (
+        <span className={`whitespace-nowrap ${row.years.window.seasons.length ? "font-semibold text-ink" : "text-ink-3"}`} title={row.years.window.text}>
+          {windowShort(row.years.window)}
+        </span>
+      ) : <span className="text-ink-3">…</span>,
+    },
     ...(["Now", "Next", "Yr 3"] as const).map((name, k): Column<Row> => ({
       id: `year${k}`, label: name, core: false, firstDir: "asc",
-      note: k === 0
+      note: (k === 0
         ? "Rank by lineup strength this season: the model's rest-of-season points, best lineup."
-        : k === 1 ? "Rank by projected lineup strength next season, picks counted." : "Rank by projected lineup strength the season after, picks counted.",
+        : k === 1 ? "Rank by projected lineup strength next season, picks counted." : "Rank by projected lineup strength the season after, picks counted.")
+        + " Hold on a cell for where that leaves you (a title shot, chasing, in the mix or out).",
       sortValue: (row) => row.direction?.years[k].rank ?? null,
-      render: (row) => rankCell(row.direction?.years[k].rank, row.n),
+      render: (row) => {
+        const y = row.years?.years[k];
+        return <span title={y ? `${y.season}: ${STAND_LABEL[y.stand]}` : undefined}>{rankCell(row.direction?.years[k].rank, row.n)}</span>;
+      },
     })),
     {
       id: "standing", label: "Stnd", name: "Standing", firstDir: "asc",
@@ -497,6 +517,22 @@ function OverviewTab({
           </div>
         )}
       </div>
+
+      {account.length > 0 && (
+        <p className="inline-flex flex-wrap items-center gap-x-1 text-[13px] text-ink-3">
+          <span>In title contention:</span>
+          {account.map((a, i) => (
+            <span key={a.season}>
+              {i > 0 && <span aria-hidden="true"> · </span>}
+              <span className="font-semibold text-ink">{a.season}</span> in <span className="text-ink-2">{a.contending} of {a.leagues}</span>
+              {a.chasing > 0 && <span> ({a.chasing} chasing)</span>}
+            </span>
+          ))}
+          <Note label="What this counts" heading="Your window, every league">
+            In how many of your leagues your team is in title contention each season: a title shot, or over the title bar but chasing the favorite (counted in brackets). It is Direction&apos;s read, so it moves with the sims and the model&apos;s projections. A league you are leaving counts only in its last season. The Window column has each league&apos;s.
+          </Note>
+        </p>
+      )}
 
       <DataTable
         id="league-overview"

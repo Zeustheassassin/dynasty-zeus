@@ -122,7 +122,7 @@ export function OddsRunLine({ oddsAt, inSeason, rerunning, rerunFailed, onRerun 
 }
 
 export default function OutlookSection({
-  rows, outOfIt, playoffTeams, simOpen, onToggleSim, simulator, simSummary, runLine,
+  rows, outOfIt, playoffTeams, simOpen, onToggleSim, simulator, simSummary, runLine, yearsRow,
 }: {
   rows: readonly OutlookRow[];
   outOfIt: boolean;
@@ -133,6 +133,8 @@ export default function OutlookSection({
   simSummary: string;
   /** When the odds were run, with the Re-run (OddsRunLine). */
   runLine?: React.ReactNode;
+  /** Three years out (stage W7), a row of its own above the Season Simulator. */
+  yearsRow?: React.ReactNode;
 }) {
   const columns = useMemo((): Column<OutlookRow & { place: number }>[] => [
     {
@@ -181,6 +183,7 @@ export default function OutlookSection({
       </div>
       {runLine}
       <div className="border-t border-line">
+        {yearsRow}
         <SubRow id="sim" title="Season Simulator" summary={simSummary} open={simOpen} onToggle={onToggleSim}>
           {simulator}
         </SubRow>
