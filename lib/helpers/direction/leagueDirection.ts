@@ -57,6 +57,11 @@ export interface LeagueDirections {
   source: "model" | "market";
 }
 
+/** The title-share scale for each of the three seasons: the season in play on the Simulator's own, later ones by how
+ *  far out they are (one season further once the coming season is the first of the three). */
+export const directionBetas = (model: DirectionModel, mode: "ros" | "next"): [number, number, number] =>
+  mode === "ros" ? [model.beta.now, model.beta.next[0], model.beta.next[1]] : [model.beta.now, model.beta.next[1], model.beta.next[2]];
+
 export function buildLeagueDirections(input: LeagueDirectionInput): LeagueDirections {
   const model = input.model ?? DIRECTION_MODEL;
   const { horizons, slots } = input;
@@ -88,9 +93,7 @@ export function buildLeagueDirections(input: LeagueDirectionInput): LeagueDirect
     }
   };
   const tau = horizons.mode === "ros" ? [model.tau.ros, model.tau.next[0], model.tau.next[1]] : model.tau.next;
-  // Title-share scales: the season in play on the Simulator's own, later ones by how far out they are.
-  const betas: [number, number, number] = horizons.mode === "ros"
-    ? [model.beta.now, model.beta.next[0], model.beta.next[1]] : [model.beta.now, model.beta.next[1], model.beta.next[2]];
+  const betas = directionBetas(model, horizons.mode);
   const strengthIn = (year: 0 | 1 | 2) => new Map(ids.map((id) => [id, lineups.get(id)![year].total + adds.get(id)![year]]));
 
   addClass(season); // a class not drafted yet whose order is set
