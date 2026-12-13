@@ -73,7 +73,8 @@ export function useKickerStartupHistory(userId: string | null, lastSeason: numbe
         kept[d.draft_id] = { teams, kickerPickNos: pastKickerPickNos(picks, teams) };
       }, 4);
       if (toRead.length) setLocalStorageItem(STORAGE_KEY, kept);
-      const known = Object.fromEntries(candidates.filter((d) => kept[d.draft_id]).map((d) => [d.draft_id, kept[d.draft_id]]));
+      // The season comes from the draft's own listing each time: what is kept in the browser has none.
+      const known = Object.fromEntries(candidates.filter((d) => kept[d.draft_id]).map((d) => [d.draft_id, { ...kept[d.draft_id], season: Number(d.season) || undefined }]));
       if (!cancelled) setState({ key, kept: known, status: "ready" });
     })().catch((err: unknown) => {
       log.warn("past startups read failed", { err: String(err) });

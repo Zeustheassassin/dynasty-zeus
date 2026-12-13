@@ -128,7 +128,8 @@ function Harness({ night, league = LEAGUE, nflState = OFFSEASON, calls = {}, use
 }
 const spies = () => ({ openPlayer: vi.fn(), onSwitchLeague: vi.fn(), onOpenAllDrafts: vi.fn(), settings: vi.fn() });
 const lastCall = () => h.calls[h.calls.length - 1];
-const best = () => within(screen.getByRole("region", { name: "The best three left" }));
+/** The three cards: "The three to take now" once the room is read for the user's picks, "The best three left" before. */
+const best = () => within(screen.getByRole("region", { name: /^(The three to take now|The best three left)$/ }));
 /** The table's body rows as text, tier headings included. */
 const tableRows = () => within(screen.getByRole("table", { name: "Startup board" })).getAllByRole("row").slice(1);
 const rowOf = (name: string) => tableRows().find((tr) => tr.textContent?.includes(name))!;
@@ -372,7 +373,8 @@ describe("Startup Board: the live startup (S6)", () => {
     expect([...lastCall().drafted!]).toEqual(expect.arrayContaining(["a", "k1", "b"]));
     expect(screen.getByText(/On pick 2\.02 · 3 of 20 made\./)).toBeTruthy();
     expect(screen.getByText(/again every 30 seconds while this tab is open/)).toBeTruthy();
-    expect(screen.getByText("The best three left")).toBeTruthy();
+    // Bob is on 2.02; the three are read for the user's next pick.
+    expect(screen.getByText("For your pick 3.02: the three to take if they are there")).toBeTruthy();
   });
 
   it("a finished or not started startup isn't read on its own", () => {
@@ -433,21 +435,25 @@ describe("Startup Board: who goes before my next pick (S9)", () => {
   const ME = { user_id: "me" };
   const section = () => within(screen.getByRole("region", { name: "Before your next pick" }));
 
-  it("on the clock: who to take now, each plan with the chance the room takes him before the pick after", () => {
+  it("on the clock: who to take now, and for each of the best how long the room leaves him", () => {
     render(<Harness night={nightOf([LIVE], PICKS, [row()])} user={ME} spies={spies()} />);
     expect(section().getByText("Who can wait")).toBeTruthy();
     expect(section().getByText(/^Take .+ now\.$/)).toBeTruthy();
     expect(section().getByText(/The room makes 2 picks before you pick again at 3\.02/)).toBeTruthy();
+    // Read over his next four picks: 2.01 (now), 3.02, 4.01 and 5.02.
+    expect(section().getByText(/Read over your next 4 picks \(2\.01, 3\.02, 4\.01, 5\.02\)/)).toBeTruthy();
     const plans = within(section().getByRole("table", { name: "The best on your board: take now or wait" })).getAllByRole("row");
-    expect(plans[0].textContent).toBe("PlayerBlendGone before 3.02 if you passBest left at 3.02 if you take himThe two picksAgainst the best plan");
+    expect(plans[0].textContent).toBe("PlayerBlendNeedThere at 3.02There at 4.01There at 5.02Taking him first");
     expect(plans.slice(1).map((tr) => tr.textContent)).toEqual(expect.arrayContaining([
       expect.stringContaining("Bravo Wide"), expect.stringContaining("Rookie pick 1.02"), expect.stringContaining("Charlie Pass"),
     ]));
-    // One plan is the one to take; it is the best plan, and the card of that player says so.
+    // One is the one to take; taking him first is the best start, and the card of that player says so.
     const take = plans.slice(1).filter((tr) => tr.textContent?.includes("take now"));
     expect(take).toHaveLength(1);
     expect(take[0].textContent).toMatch(/best$/);
+    expect(screen.getByRole("region", { name: "The three to take now" })).toBeTruthy();
     expect(best().getAllByText("Take now")).toHaveLength(1);
+    expect(best().getAllByRole("listitem").filter((li) => /Second choice|Third choice/.test(li.textContent ?? ""))).toHaveLength(2);
     expect(best().getAllByText(/^Gone before 3\.02: \d+%$/).length).toBeGreaterThan(0);
     // The team picking between, with what it holds and what it is likely to take.
     expect(section().getByText("Picking between 2.01 and 3.02")).toBeTruthy();
@@ -461,6 +467,24 @@ describe("Startup Board: who goes before my next pick (S9)", () => {
     const head = within(screen.getByRole("table", { name: "Startup board" })).getAllByRole("row")[0];
     expect(head.textContent).toContain("There at 3.02");
     expect(rowOf("Bravo Wide").textContent).toMatch(/\d+%$/);
+  });
+
+  it("a back of his has a backup still on the board: the handcuff is named under the three, with how long the room leaves him", () => {
+    // The user took Alpha Back (KC) at 1.02; Echo Backup is the other KC back, far down the board.
+    h.players.e = { full_name: "Echo Backup", position: "RB", team: "KC", age: 25 };
+    h.market.e = 1000;
+    try {
+      const picks = { S1: [pick(1, 2, "k1", "K", "Kick", "One"), pick(2, 1, "a", "RB", "Alpha", "Back")] };
+      render(<Harness night={nightOf([LIVE], picks, [row()])} user={ME} spies={spies()} />);
+      const cuffs = best().getByText("Handcuffs").parentElement!;
+      const line = within(cuffs).getByRole("listitem");
+      expect(line.textContent).toMatch(/^Echo Backup backs up Alpha Back \(KC\)\. (About to go: the room takes him before 3\.02 \d+% of the time\. If you want your handcuff, take him now\.|He can wait: gone before 3\.02 \d+% of the time \(still there at 3\.02 \d+% · 4\.01 \d+% · 5\.02 \d+%\)\.)$/);
+      // Nobody else's back is offered: Bravo Wide's team has no line.
+      expect(within(cuffs).getAllByRole("listitem")).toHaveLength(1);
+    } finally {
+      delete h.players.e;
+      delete h.market.e;
+    }
   });
 
   it("not on the clock: who is likely there at the user's pick, and the teams picking before it", () => {

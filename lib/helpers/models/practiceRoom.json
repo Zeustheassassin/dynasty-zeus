@@ -32,7 +32,8 @@
       1.36
     ]
   ],
-  "pickTaste": 1,
+  "pickTaste": 1.5,
+  "pickSlide": 3,
   "fitted": {
     "at": "2026-12-12",
     "drafts": 50,

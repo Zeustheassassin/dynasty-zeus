@@ -89,7 +89,7 @@ import { roomOrder } from "./startupPicks";
 import type { StartupPoolRow } from "./startupPool";
 import {
   PICK_CODE, ROOM_POSITIONS, RUN_WINDOW, STARTUP_ROOM_MODEL, addToRoomTeam, ageOver, emptyRoomTeam, mulberry32, roomLine, roomPickWeights, roomPosCode,
-  roomReach, roomTeamUtility, type RoomCandidate, type RoomPickContext, type RoomSlots, type RoomTeam, type StartupRoomModel,
+  roomReach, roomTeamUtility, slide, type RoomCandidate, type RoomPickContext, type RoomSlots, type RoomTeam, type StartupRoomModel,
 } from "./startupRoom";
 
 // ── The numbers ──────────────────────────────────────────────
@@ -108,6 +108,10 @@ export interface PracticeReachModel {
   /** How much rooms differ in their taste for rookie picks: each practice room's own offset on a rookie pick's
    *  utility is this × a standard normal drawn from its seed. */
   pickTaste: number;
+  /** A rookie pick that has slid past the pick where rooms usually take that kicker is pulled harder the further it
+   *  slides: × the picks past it ÷ pick^depthPower (startupRoom.ts slide), on the next kicker alone. 0 or absent: none.
+   *  Sized in practice-room-check.ts so that the last rookie pick goes where real rooms take it. */
+  pickSlide?: number;
   /** What it was fitted on. */
   fitted: { at: string; drafts: number; picks: number };
 }
@@ -264,6 +268,7 @@ export function practiceRoom(input: PracticeRoomInput): PracticeRoom {
     ...fitted, rank: fitted.rank * pull, logRank: fitted.logRank * pull,
     pick: { ...fitted.pick, base: fitted.pick.base + taste },
   };
+  const pickSlide = Math.max(0, reachModel.pickSlide ?? 0);
   const reachAt = (pickNo: number): number =>
     variance === "tight" ? 0 : Math.min(0.5, reachShare(fitted.outside, reachModel, pickNo) * (variance === "loose" ? LOOSE_REACHES : 1));
   const teams = Math.max(1, Math.round(input.teams));
@@ -315,6 +320,9 @@ export function practiceRoom(input: PracticeRoomInput): PracticeRoom {
     const seen = line(share > 0 ? window + 1 : window);
     const inside = seen.slice(0, window);
     const insideW = roomPickWeights(model, ctx, inside.map(candOf), window);
+    // The next rookie pick, once it is past the pick where rooms usually take it: pulled harder the further it slides.
+    const kAt = pickSlide > 0 ? inside.indexOf(KICKER) : -1;
+    if (kAt >= 0) insideW[kAt] *= Math.exp(pickSlide * slide(pickNo, kickers[kNext].usual, model.depthPower));
     return { ctx, window, inside, insideW, insideSum: sum(insideW), reachShare: seen.length > window ? share : 0 };
   };
   /** Every player past the window with his place and his weight as a reach. The next rookie pick is left out: no real

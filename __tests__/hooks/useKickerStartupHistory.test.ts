@@ -37,7 +37,8 @@ describe("useKickerStartupHistory", () => {
     expect(api.getUserDrafts.mock.calls.map((c) => c[1])).toEqual(["2024", "2025", "2026", "2027"].filter((s) => Number(s) >= FIRST_SEASON));
     // Not the June startup (it took rookies), the 4-round rookie draft, or the one under way.
     expect(api.getDraftPicksFresh.mock.calls.map((c) => c[0])).toEqual(["old"]);
-    expect(result.current.startups).toEqual([{ teams: 2, kickerPickNos: [5, 9, 12, 20] }]);
+    // Its season rides along from Sleeper's listing (a weak class is left out of the kicker room: startupLive.ts).
+    expect(result.current.startups).toEqual([{ teams: 2, kickerPickNos: [5, 9, 12, 20], season: 2025 }]);
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toMatchObject({ old: { teams: 2, kickerPickNos: [5, 9, 12, 20] } });
   });
 

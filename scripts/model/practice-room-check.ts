@@ -38,7 +38,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  practiceRoom, tightTop, type PracticePool, type PracticeReachModel, type PracticeVariance,
+  PRACTICE_REACH_MODEL, practiceRoom, tightTop, type PracticePool, type PracticeReachModel, type PracticeVariance,
 } from "../../lib/helpers/practiceDraft";
 import {
   PICK_CODE, ROOM_POSITIONS, STARTUP_ROOM_MODEL, roomFeatureNames, roomModelFromVector, roomReach, roomTeamUtility, roomVector,
@@ -55,8 +55,21 @@ const args = process.argv.slice(2);
 const WRITE = args.includes("--write");
 const flag = (name: string): number | null => { const at = args.indexOf(name); const v = at >= 0 ? Number(args[at + 1]) : NaN; return Number.isFinite(v) ? v : null; };
 const PLAYS = Math.max(2, flag("--plays") ?? 20);
-/** Rooms' taste for rookie picks: sized here unless given. */
-const TASTE_GIVEN = flag("--taste");
+/** The pull on a rookie pick that has slid past its usual pick (2026-12-13): the number the app ships unless given.
+ *  Sized by hand, with the taste below, on practice rooms of 28 rounds with the 2026 kicker startups left out of the
+ *  kicker room (his word 12/13: a weak class, the picks went late). At slide 3 and taste 1.5 no room leaves a rookie
+ *  pick untaken (7% did at slide 0, taste 1) and the last one of four rounds is gone by the end of round 22 / 23 / 24
+ *  in about 43% / 73% / 91% of rooms (his 8 real startups of 2024 and 2025: 5 by the end of round 23, all by 24.3). */
+const SLIDE = flag("--slide") ?? PRACTICE_REACH_MODEL.pickSlide ?? 0;
+/** Rooms' taste for rookie picks: the number given; else, with a slide on, the number the app ships; else sized here.
+ *  The table in part 2 measures rooms against every season's startups at once, and a weak class (2026) moves a whole
+ *  season's rookie picks later, which reads there as rooms differing more than rooms of one class do. Within a season
+ *  his 12-team startups land ±7 / ±6 / ±10 / ±21 / ±18 / ±24 / ±19 picks from the season's middle at kickers
+ *  3 / 6 / 12 / 18 / 24 / 36 / 48; practice rooms at slide 3: taste 1 ±4 / ±5 / ±8 / ±11 / ±13 / ±14 / ±18 (too alike),
+ *  1.5 ±5 / ±7 / ±11 / ±14 / ±18 / ±20 / ±23 (kept), 2 ±6 / ±8 / ±14 / ±18 / ±23 / ±26 / ±29. Before the slide
+ *  (taste 1): ±10 / ±18 / ±26 / ±29 / ±31 / ±30 / ±29. Size both again at the January refit. */
+const TASTE_GIVEN = flag("--taste") ?? (SLIDE > 0 ? PRACTICE_REACH_MODEL.pickTaste : null);
+const TASTE_FLAG = flag("--taste") != null;
 const REACH_FILE = path.resolve(__dirname, "../../lib/helpers/models/practiceRoom.json");
 const FOLDS = 5;
 const M = STARTUP_ROOM_MODEL;
@@ -106,7 +119,7 @@ function fitReach(rows: readonly Row[], picks: readonly { pickNo: number; reach:
     byDepth.push([Math.round(mean(xs.map((p) => p.pickNo))), Math.round(100 * xs.filter((p) => p.reach).length / xs.length / overall) / 100]);
   }
   return {
-    far: [r(t[0]), r(t[1])], pos: { QB: r(t[2]), RB: r(t[3]), WR: 0, TE: r(t[4]) }, team: r(t[5]), byDepth, pickTaste,
+    far: [r(t[0]), r(t[1])], pos: { QB: r(t[2]), RB: r(t[3]), WR: 0, TE: r(t[4]) }, team: r(t[5]), byDepth, pickTaste, pickSlide: SLIDE,
     fitted: { at: new Date().toISOString().slice(0, 10), drafts, picks: rows.length },
   };
 }
@@ -237,7 +250,7 @@ async function main() {
   const middle = Number.isFinite(sigma) ? Math.exp((reachAll.far[0] + 1) * sigma * sigma) : NaN;
   say(`**The reach, fitted** (${reachRowsAll.length} reaches, each a choice among everyone past the window): how far, ${reachAll.far[0]} × ln e + ${reachAll.far[1]} × (ln e)² with e = places past the window ÷ the window${Number.isFinite(middle) ? ` (the middle reach lands ${pct(middle)} of a window past it)` : " (**the curve does not fall off: not usable**)"}; by position against a receiver, × odds: ${(["QB", "RB", "TE"] as const).map((p) => `${p} ${Math.exp(reachAll.pos[p]).toFixed(2)}`).join(", ")}; the team's own pull (need, lean, a run) counts ${reachAll.team} of what it does inside the window. How often by depth, × the model's share: ${reachAll.byDepth.map(([at, k]) => `pick ${at} × ${k}`).join(", ")}.`, "");
   say(`**A rookie pick is never a reach.** ${reaches.filter((x) => x.kicker).length} of the ${reaches.length} real reaches took the next kicker, nearly all of them the first kickers of a draft at picks 7 to 12, where the window is 8 wide. Fitted as any other reach (tried 12/12) the first kicker was gone by pick 6 in a third of practice rooms; in the ${drafts.filter((d) => d.kickers).length} real startups of kicker picks he never was. So a practice room takes a rookie pick only from inside the window.`, "");
-  say(`**A room's taste for rookie picks, sized.** One model played many times takes kicker N at nearly the same pick every time; real rooms don't (some take rookie picks a round or more earlier than others all draft long). So each practice room gets its own offset on a rookie pick's pull, a bell of this size drawn from its seed. Below: how far kicker N lands from the kicker room's pick (the usual distance, in picks) in the ${ks.length} real startups of kicker picks, and in ${PLAYS} plays of each with the app's numbers at each size. The size kept is the one nearest the real rooms over these kickers: **${pickTaste}**${TASTE_GIVEN != null ? " (given on the command line)" : ""}. It is sized on the same ${ks.length} startups part 3 plays (one number).`, "",
+  say(`**A room's taste for rookie picks, sized.** One model played many times takes kicker N at nearly the same pick every time; real rooms don't (some take rookie picks a round or more earlier than others all draft long). So each practice room gets its own offset on a rookie pick's pull, a bell of this size drawn from its seed. Below: how far kicker N lands from the kicker room's pick (the usual distance, in picks) in the ${ks.length} real startups of kicker picks, and in ${PLAYS} plays of each with the app's numbers at each size. ${TASTE_GIVEN == null ? `The size kept is the one nearest the real rooms over these kickers: **${pickTaste}**. It is sized on the same ${ks.length} startups part 3 plays (one number).` : TASTE_FLAG ? `The size kept is **${pickTaste}** (given on the command line).` : `The size kept is the one the app ships, **${pickTaste}**: sized 12/13 together with the slide (${SLIDE}, the pull on a rookie pick that has gone past its usual pick) against how far his startups of one class land from each other. This table measures against every season at once, a weak class and all, so its nearest size runs high (see the note in the script).`}`, "",
     `| Size | ${TASTE_NS.map((n) => `Kicker ${n}`).join(" | ")} | Off the real rooms (mean, in logs) |`, `| --- | ${TASTE_NS.map(() => "---").join(" | ")} | --- |`,
     `| real rooms | ${TASTE_NS.map((n) => num(kickerOff(realKickers, n), 0)).join(" | ")} | |`,
     ...tasteRows.map((r) => `| ${r.taste}${r.taste === pickTaste ? " (kept)" : ""} | ${r.off.map((x) => num(x, 0)).join(" | ")} | ${num(r.miss, 2)} |`), "");

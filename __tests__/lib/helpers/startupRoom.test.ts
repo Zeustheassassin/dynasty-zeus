@@ -6,7 +6,7 @@
 
 import { describe, it, expect } from "vitest";
 import {
-  FORECAST_MAX_WINDOW, NEED_RANGE, PICK_CODE, ROOM_POSITIONS, STARTUP_ROOM_MODEL, addToRoomTeam, emptyRoomTeam, needBucket, roomFeatureNames,
+  FORECAST_AHEAD, FORECAST_MAX_WINDOW, NEED_RANGE, PICK_CODE, ROOM_POSITIONS, STARTUP_ROOM_MODEL, addToRoomTeam, emptyRoomTeam, needBucket, roomFeatureNames,
   roomFeatures, roomGoneChances, roomLine, roomModelFromVector, roomPickWeights, roomReach, roomSlots, roomTeamUtility, roomTeamsFromPicks, roomUtility,
   roomVector, startupForecast, teamLean,
   type ForecastKicker, type ForecastPlayer, type ForecastWindowPick, type RoomPickContext, type RoomTeam, type StartupForecastInput, type StartupRoomModel,
@@ -165,7 +165,7 @@ describe("the fitted model", () => {
   });
 });
 
-describe("startupForecast: the picks before the user's pick after next, played", () => {
+describe("startupForecast: the picks before the user's next few picks, played", () => {
   it("is null with no pick of the user's left, or his next one too far off to play", () => {
     expect(startupForecast(input({ picks: picksWithMine(12, []) }))).toBeNull();
     expect(startupForecast(input({ picks: picksWithMine(FORECAST_MAX_WINDOW + 5, [FORECAST_MAX_WINDOW + 2]) }))).toBeNull();
@@ -182,13 +182,45 @@ describe("startupForecast: the picks before the user's pick after next, played",
     expect(f.teams.every((t) => !t.before)).toBe(true);
     // Everyone is there for the pick he is making.
     expect(f.there.get("p1")!.mine).toBe(1);
-    expect(f.plans.every((p) => p.there === 1)).toBe(true);
+    expect(f.ahead.map((a) => a.pickNo)).toEqual([1, 8]);
+    expect(f.stay.get("p1")![0]).toBe(1);
+    expect(f.stay.get("p1")![1]).toBe(f.there.get("p1")!.next);
+  });
+
+  it("plays to his next four picks: who is still there at each, and every played window is kept", () => {
+    const f = startupForecast(input({ picks: picksWithMine(40, [1, 8, 20, 30, 39]) }))!;
+    expect(FORECAST_AHEAD).toBe(4);
+    expect(f.ahead.map((a) => a.pickNo)).toEqual([1, 8, 20, 30]);
+    // The teams listed are still the ones before his pick after next.
+    expect(f.between).toBe(6);
+    expect(f.teams).toHaveLength(6);
+    // A player only ever leaves: the chance he is there falls pick by pick.
+    for (const p of PLAYERS) { const st = f.stay.get(p.key)!; for (let k = 1; k < st.length; k++) expect(st[k]).toBeLessThanOrEqual(st[k - 1]); }
+    // 26 picks of the room before his fourth pick take 26 players.
+    expect(PLAYERS.reduce((sum, p) => sum + (1 - f.stay.get(p.key)![3]), 0)).toBeCloseTo(26, 1);
+    // The played windows say the same as the chances: a player is there at pick k when he was seen at more than k.
+    const { runs } = f;
+    expect(runs.sims).toBe(f.sims);
+    expect(runs.keys).toHaveLength(PLAYERS.length);
+    const i = runs.at.get("p30")!;
+    for (let k = 0; k < 4; k++) {
+      let n = 0;
+      for (let sim = 0; sim < runs.sims; sim++) if (runs.seen[sim * runs.keys.length + i] > k) n++;
+      expect(n / runs.sims).toBeCloseTo(f.stay.get("p30")![k], 9);
+    }
+  });
+
+  it("a pick of his further off than the window is left out", () => {
+    const f = startupForecast(input({ picks: picksWithMine(FORECAST_MAX_WINDOW + 10, [1, FORECAST_MAX_WINDOW + 6]) }))!;
+    expect(f.ahead).toHaveLength(1);
+    expect(f.next).toBeNull();
   });
 
   it("says the same thing twice (the play is seeded)", () => {
     const a = startupForecast(input())!, b = startupForecast(input())!;
-    expect(a.plans).toEqual(b.plans);
+    expect([...a.stay]).toEqual([...b.stay]);
     expect([...a.there]).toEqual([...b.there]);
+    expect(a.runs.seen).toEqual(b.runs.seen);
   });
 
   it("the room takes its own board's best first: the further down, the likelier still there", () => {
@@ -203,50 +235,38 @@ describe("startupForecast: the picks before the user's pick after next, played",
     expect(gone).toBeCloseTo(6, 1);
   });
 
-  it("the one to take is the player who won't last, not the top of the blend, when the top can wait", () => {
+  it("a player the room has far down its board lasts, whatever the user's blend says of him", () => {
     // The user's two best: A, whom the room has 60th (it leaves him), and B, the room's first (it takes him).
     const players = PLAYERS.map((p) => (p.key === "p60" ? { ...p, name: "A", blend: 9000 } : p.key === "p1" ? { ...p, name: "B", blend: 8900 } : p));
     const f = startupForecast(input({ players }))!;
-    const a = f.plans.find((p) => p.name === "A")!, b = f.plans.find((p) => p.name === "B")!;
-    expect(f.plans[0].name).toBe("A");
-    expect(a.gone).toBeLessThan(0.05);
-    expect(b.gone).toBeGreaterThan(0.8);
-    // B now and A later is nearly both; A now and B later mostly loses B.
-    expect(b.later).toBeGreaterThan(8900);
-    expect(b.total).toBeGreaterThan(a.total!);
-    expect(f.take).toBe("p1");
-    expect(b.behind).toBe(0);
-    expect(a.behind).toBeGreaterThan(1000);
+    expect(f.stay.get("p60")![1]).toBeGreaterThan(0.95);
+    expect(f.stay.get("p1")![1]).toBeLessThan(0.2);
   });
 
-  it("with nobody between his two picks, a plan is the two best of his board", () => {
+  it("with nobody between his two picks, everyone is still there for the second", () => {
     const f = startupForecast(input({ picks: picksWithMine(12, [1, 2]) }))!;
     expect(f.between).toBe(0);
-    expect(f.plans[0].gone).toBe(0);
-    expect(f.plans[0].later).toBe(PLAYERS[1].blend);
-    expect(f.plans[1].later).toBe(PLAYERS[0].blend);
-    expect(f.plans[0].total).toBe(f.plans[1].total);
+    expect(f.stay.get("p1")).toEqual([1, 1]);
+    expect(f.teams).toHaveLength(0);
   });
 
-  it("his last pick has no pick after: chances of being there, no plan to weigh", () => {
+  it("his last pick has no pick after: chances of being there at it, and nothing later", () => {
     const f = startupForecast(input({ picks: picksWithMine(12, [5]) }))!;
     expect(f.onClock).toBe(false);
     expect(f.next).toBeNull();
     expect(f.before).toBe(4);
-    expect(f.take).toBeNull();
-    expect(f.plans.every((p) => p.total == null && p.gone == null)).toBe(true);
+    expect(f.ahead).toHaveLength(1);
     expect(f.there.get("p1")!.mine).toBeLessThan(0.3);
     expect(f.there.get("p1")!.next).toBeNull();
     expect(f.teams.every((t) => t.before)).toBe(true);
   });
 
-  it("not on the clock: a plan stands only where the player reaches his pick", () => {
+  it("not on the clock: the room's first is less likely to reach his pick than a player further down", () => {
     const f = startupForecast(input({ picks: picksWithMine(16, [5, 12]) }))!;
     expect(f.before).toBe(4);
     expect(f.between).toBe(6);
-    const top = f.plans.find((p) => p.key === "p1")!, deep = f.plans.find((p) => p.key === "p8")!;
-    expect(top.there).toBeLessThan(deep.there);
-    expect(top.there).toBeCloseTo(f.there.get("p1")!.mine, 9);
+    expect(f.there.get("p1")!.mine).toBeLessThan(f.there.get("p8")!.mine);
+    expect(f.stay.get("p8")![0]).toBe(f.there.get("p8")!.mine);
     expect(f.teams.filter((t) => t.before)).toHaveLength(4);
     expect(f.teams.filter((t) => !t.before)).toHaveLength(6);
   });
@@ -275,19 +295,21 @@ describe("startupForecast: the picks before the user's pick after next, played",
     expect(takesOld(4)).toBeGreaterThan(takesOld(-4) + 0.2);
   });
 
-  it("kicker picks go in order: only the next one can be taken, and it is a plan of his when it is among his best", () => {
+  it("kicker picks go in order: only the next one can be taken, and each play says which is next at his picks", () => {
     const kickers: ForecastKicker[] = [1, 2, 3].map((n) => ({ key: `pick:1.0${n}`, name: `Rookie pick 1.0${n}`, n, usual: 2 + n, blend: 7000 - 100 * n }));
     const f = startupForecast(input({ kickers }))!;
     const k = (n: number) => f.there.get(`pick:1.0${n}`)!.next!;
     expect(k(1)).toBeLessThan(k(2));
     expect(k(2)).toBeLessThanOrEqual(k(3));
-    const plan = f.plans.find((p) => p.key === "pick:1.01")!;
-    expect(plan.pos).toBe("PICK");
-    expect(plan.there).toBe(1);
-    expect(plan.gone).toBeCloseTo(1 - k(1), 9);
-    // Taking it makes kicker 2 the next one; kicker 2 isn't a plan while kicker 1 is still there.
-    expect(f.plans.some((p) => p.key === "pick:1.02")).toBe(false);
-    expect(plan.total).toBeGreaterThan(plan.blend);
+    expect(f.runs.kickers).toEqual(["pick:1.01", "pick:1.02", "pick:1.03"]);
+    // On the clock no kicker has gone; at his next pick as many have gone as the play took.
+    const A = f.ahead.length;
+    let goneLater = 0;
+    for (let sim = 0; sim < f.runs.sims; sim++) {
+      expect(f.runs.kickersGone[sim * A]).toBe(0);
+      goneLater += f.runs.kickersGone[sim * A + 1] > 0 ? 1 : 0;
+    }
+    expect(goneLater / f.runs.sims).toBeCloseTo(1 - k(1), 9);
   });
 
   it("a pick now and then goes off the board: the watched players last a little longer", () => {

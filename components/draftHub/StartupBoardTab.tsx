@@ -38,11 +38,21 @@
 // Draft → History → Saved startups) keeps the board as it stood.
 //
 // Who goes before the user's next pick (S9, 2026-12-10): the picks between now
-// and his pick after next are played on the room's board, each team by its
+// and his next few picks are played on the room's board, each team by its
 // needs and lean (lib/helpers/startupRoom.ts, through useLeagueStartup). The
-// board says the chance each player is still there at his next pick, which of
-// his best costs most to wait on, and what the teams picking between are
-// likely to take.
+// board says the chance each player is still there at his next pick and what
+// the teams picking between are likely to take.
+//
+// Who to take now (2026-12-13, lib/helpers/startupAdvice.ts). The user, after
+// his first practice startup: the board "always lists the next top 3 in value
+// and doesn't really care about need at all or about how the board should
+// run". With a draft to read, the three are now the three best first picks of
+// a plan over his next four picks: a player the room leaves for rounds reads
+// "can wait" instead of sitting first. Under them: who can wait and until
+// when, the positions he is short at against the room (with the next rookie
+// pick as the answer when nobody left at the position is worth it), and the
+// handcuffs of his backs with the chance each is about to go. With no draft to
+// read (the "held today" board) the three are the first three of the blend.
 //
 // A practice draft (practice draft plan P2, 2026-12-12): "Practice this
 // startup" plays the league's startup against a room of computer teams, kept
@@ -76,10 +86,11 @@ import {
   practiceClock, practiceOrder, practicePool, practiceRoomRun, practiceSetupForLeague, practiceSinceMine, realSeat, type PracticeSession,
 } from "../../lib/helpers/practiceDraft";
 import { isDraftBoardDormant } from "../../lib/helpers/season";
-import { TIER_STEP, type StartupBoardBest, type StartupBoardRow } from "../../lib/helpers/startupBoard";
+import { NEED_STEP, REACH_MIN, WAIT_SAFE, type AdviceHandcuff, type AdviceNeed, type AdvicePick, type StartupAdvice } from "../../lib/helpers/startupAdvice";
+import { TIER_STEP, type StartupBoardRow } from "../../lib/helpers/startupBoard";
 import { myKickerPicks, STARTUP_CLASSES, type StartupClass, type StartupRead } from "../../lib/helpers/startupClass";
 import { MARKET_BOARD, marketShift, placeToPick, roomModelFor, slotCurves, slotOf, type RoomBoard } from "../../lib/helpers/startupMarketBoard";
-import { startupGrid, startupLineup, type LineupPlayer, type StartupGridCell, type StartupLineup } from "../../lib/helpers/startupLive";
+import { KICKER_ROOM_WEAK_CLASSES, startupGrid, startupLineup, type LineupPlayer, type StartupGridCell, type StartupLineup } from "../../lib/helpers/startupLive";
 import { STARTUP_DEPTH, roomSpread, type StartupChartPick, type StartupPickModel } from "../../lib/helpers/startupPicks";
 import { reportPicksFromDraft, startupReport } from "../../lib/helpers/startupReport";
 import { PEER_NEIGHBORS, type SleeperAdpKey } from "../../lib/helpers/startupPool";
@@ -157,20 +168,25 @@ function thereAt(forecast: StartupForecast, r: StartupBoardRow): number | null {
   return forecast.onClock && forecast.next ? t.next : t.mine;
 }
 
-/** One of the three to take now. */
-function BestCard({ best, place, anyTaken, forecast, openPlayer, onDraft }: {
-  best: StartupBoardBest; place: number; anyTaken: boolean; forecast: StartupForecast | null; openPlayer: (id: string) => void;
+/** One of the three to take now. With a draft to read (`advice`) it is one of the best first picks of his next few
+ *  picks; without, one of the first three of the blend. */
+function BestCard({ row: r, label, leftInTier, anyTaken, advice, pick, need, top, openPlayer, onDraft }: {
+  row: StartupBoardRow; label: string; leftInTier: number; anyTaken: boolean; advice: StartupAdvice | null; pick: AdvicePick | null;
+  /** The need this card answers, if it answers one. */
+  need: AdviceNeed | null;
+  /** The best of his board he could take at this pick: what the one to take is set against. */
+  top: AdvicePick | null; openPlayer: (id: string) => void;
   /** A practice with the user on the clock: take him. */
   onDraft?: ((key: string) => void) | null;
 }) {
-  const r = best.row;
-  const pick = r.kind === "pick";
-  const there = forecast?.there.get(r.key) ?? null;
-  const plan = forecast?.plans.find((p) => p.key === r.key) ?? null;
+  const isPick = r.kind === "pick";
+  const mine = advice?.ahead[0] ?? null, next = advice?.ahead[1] ?? null;
+  const until = advice && pick?.until != null ? advice.ahead[pick.until] : null;
+  const first = !!advice && advice.take === r.key;
   return (
-    <li className="min-w-0 rounded-[14px] border border-line bg-card p-4">
+    <li className={`min-w-0 rounded-[14px] border bg-card p-4 ${first ? "border-gold/60" : "border-line"}`}>
       <div className="flex items-center justify-between gap-2 text-[12px] text-ink-3">
-        <span className="font-semibold uppercase tracking-[.06em]">{place === 1 ? "Best left" : place === 2 ? "Second" : "Third"}</span>
+        <span className={`font-semibold uppercase tracking-[.06em] ${first ? "text-gold" : ""}`}>{label}</span>
         <span>#{r.rank}{r.tier != null ? ` · Tier ${r.tier}` : ""}</span>
       </div>
       <div className="mt-2 flex min-w-0 items-center gap-2.5">
@@ -184,7 +200,7 @@ function BestCard({ best, place, anyTaken, forecast, openPlayer, onDraft }: {
             <div className="truncate text-[15px] font-semibold text-ink">{r.name}</div>
           )}
           <div className="truncate text-[12px] text-ink-3">
-            {pick ? "The next kicker taken is this pick"
+            {isPick ? "The next kicker taken is this pick"
               : `${r.pos}${r.posRank} · ${r.team || "FA"}${r.age != null ? ` · ${Math.floor(r.age)}` : ""}${r.board ? ` · your board #${r.board.place}` : ""}`}
           </div>
         </div>
@@ -201,24 +217,108 @@ function BestCard({ best, place, anyTaken, forecast, openPlayer, onDraft }: {
         )}
         {r.gap != null && <span className={`ml-1.5 ${gapTone(r.gap)}`}>{signed(r.gap)}</span>}
       </div>
+      {pick && advice && (
+        <p className="mt-2 text-[12px] text-ink-2">
+          {pick.why === "need" ? null
+            : first
+              ? !next ? "The best left for your last pick. "
+                : !top || top.key === pick.key ? `The best left on your board${pick.gone != null ? `; the room takes him before ${next.slot} ${pctOf(pick.gone)} of the time` : ""}. `
+                  : top.until != null ? `${top.name} is higher on your board, but the room leaves him: still there at ${next.slot} ${pctOf(top.stay[1] ?? 0)} of the time. This one is gone by then ${pctOf(pick.gone ?? 0)} of the time. `
+                    : `Worth more to your team over your next ${advice.ahead.length} picks than starting with ${top.name}. `
+              : Number.isFinite(pick.behind) ? `Taking him first instead comes to about ${fmt(pick.behind)} less over your next ${advice.ahead.length} picks. ` : null}
+          {need && (need.route === "pick"
+            ? `You are short at ${need.pos} and nobody left there is worth this pick${need.best ? ` (the best: ${need.best.name}, ${fmt(need.best.blend)})` : ""}: take it and target a ${need.pos} in the rookie draft.`
+            : need.route === "now" ? `You are short at ${need.pos}, and it drops off: the best ${need.pos} likely left at ${next?.slot ?? "your next pick"} is worth about ${fmt(need.later ?? 0)}.`
+              : null)}
+        </p>
+      )}
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         {r.tier != null && (
-          <Chip tone={best.leftInTier <= 2 ? "gold" : "plain"}>
-            {best.leftInTier === 1 ? `Last of tier ${r.tier}` : `${best.leftInTier} ${anyTaken ? "left " : ""}in tier ${r.tier}`}
+          <Chip tone={leftInTier <= 2 ? "gold" : "plain"}>
+            {leftInTier === 1 ? `Last of tier ${r.tier}` : `${leftInTier} ${anyTaken ? "left " : ""}in tier ${r.tier}`}
           </Chip>
         )}
         {r.roomPick != null ? (r.kind !== "pick" && <Chip>Rooms take him near pick {r.roomPick}</Chip>) : r.adp != null && <Chip>ADP {r.adp.toFixed(1)}</Chip>}
         {r.usual && <Chip>Rooms take kicker {r.pick?.n} near {r.usual.slot}</Chip>}
         {r.basis === "peers" && <Chip>No model line</Chip>}
         {r.basis === "model" && <Chip>Not in FantasyCalc</Chip>}
-        {forecast && forecast.take === r.key && <Chip tone="gold">{forecast.onClock ? "Take now" : `Take at ${forecast.mine.slot}`}</Chip>}
-        {forecast && !forecast.onClock && there && <Chip>There at {forecast.mine.slot}: {pctOf(there.mine)}</Chip>}
-        {forecast?.next && plan?.gone != null && <Chip>Gone before {forecast.next.slot}: {pctOf(plan.gone)}</Chip>}
+        {pick && advice && !advice.onClock && mine && <Chip>There at {mine.slot}: {pctOf(pick.stay[0] ?? 0)}</Chip>}
+        {pick && next && pick.gone != null && <Chip tone={pick.gone >= 0.5 ? "gold" : "plain"}>Gone before {next.slot}: {pctOf(pick.gone)}</Chip>}
+        {pick && until && pick.until != null && pick.until > 1 && <Chip>Still there at {until.slot}: {pctOf(pick.stay[pick.until])}</Chip>}
+        {pick && Math.abs(pick.need) >= 0.02 && (
+          <Chip>{pick.need > 0 ? `Short at ${r.pos}: +${pctOf(pick.need)}` : `Deep at ${r.pos}: −${pctOf(-pick.need)}`}</Chip>
+        )}
       </div>
       {onDraft && (
         <Button variant="primary" size="sm" className="mt-3" aria-label={`Draft ${r.name}`} onClick={() => onDraft(r.key)}>Draft</Button>
       )}
     </li>
+  );
+}
+
+/** Under the three: who can wait and until when, the positions he is short at, and his backs' handcuffs. */
+function AdviceNotes({ advice, rowOf, openPlayer, onDraft }: {
+  advice: StartupAdvice; rowOf: (key: string) => StartupBoardRow | null; openPlayer: (id: string) => void; onDraft?: ((key: string) => void) | null;
+}) {
+  const { ahead } = advice;
+  const next = ahead[1] ?? null;
+  const name = (key: string, text: string) => {
+    const id = rowOf(key)?.playerId;
+    return id ? <button type="button" onClick={() => openPlayer(id)} className="font-semibold text-ink decoration-ink-3 underline-offset-2 hover:underline">{text}</button>
+      : <span className="font-semibold text-ink">{text}</span>;
+  };
+  const lasts = (stay: readonly number[]) => ahead.slice(1).map((a, i) => `${a.slot} ${pctOf(stay[i + 1] ?? 0)}`).join(" · ");
+  const cuffLine = (h: AdviceHandcuff) => (
+    <li key={h.key} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span>
+        {name(h.key, h.name)} backs up {h.starter} ({h.team}).{" "}
+        {h.gone == null ? "This is your last pick."
+          : h.soon ? <span className="font-semibold text-gold">About to go: the room takes him before {next?.slot} {pctOf(h.gone)} of the time. If you want your handcuff, take him now.</span>
+            : `He can wait: gone before ${next?.slot} ${pctOf(h.gone)} of the time (still there at ${lasts(h.stay)}).`}
+      </span>
+      {onDraft && h.soon && <Button size="sm" variant="ghost" aria-label={`Draft ${h.name}`} onClick={() => onDraft(h.key)}>Draft</Button>}
+    </li>
+  );
+  if (advice.wait.length === 0 && advice.needs.length === 0 && advice.handcuffs.length === 0) return null;
+  return (
+    <div className="mt-3 space-y-2 rounded-[14px] border border-line bg-card p-4 text-[13px] text-ink-2">
+      {advice.wait.length > 0 && next && (
+        <div>
+          <h4 className="text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3">Higher on your board, and they can wait</h4>
+          <ul className="mt-1 space-y-0.5">
+            {advice.wait.map((p) => (
+              <li key={p.key}>
+                {name(p.key, p.name)} <span className="tabular-nums">({fmt(p.blend)})</span>: still there at <span className="tabular-nums">{lasts(p.stay)}</span>.
+                {p.until != null && ` The room leaves him to ${ahead[p.until].slot} at least.`}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {advice.needs.length > 0 && (
+        <div>
+          <h4 className="text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3">What your team is short of</h4>
+          <ul className="mt-1 space-y-0.5">
+            {advice.needs.map((n) => (
+              <li key={n.pos}>
+                <span className="font-semibold text-ink">{n.pos}</span>: you have {n.mine}, the other teams {n.room.toFixed(1)} each
+                {n.held >= 0.5 ? ` (${n.held.toFixed(n.held % 1 ? 1 : 0)} of your rookie picks counted against it)` : ""}.{" "}
+                {n.best ? <>The best left is {name(n.best.key, n.best.name)} <span className="tabular-nums">({fmt(n.best.blend)})</span>{n.later != null && next ? `; by ${next.slot} the best likely left is worth about ${fmt(n.later)}` : ""}. </> : "Nobody is left there. "}
+                {n.route === "pick" ? <span className="font-semibold text-gold">The next rookie pick is worth more than any of them: take it and target a {n.pos} in the rookie draft.</span>
+                  : n.route === "now" ? <span className="font-semibold text-gold">It drops off before your next pick: take one now.</span>
+                    : "It holds: no need to take one this pick."}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {advice.handcuffs.length > 0 && (
+        <div>
+          <h4 className="text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3">Handcuffs</h4>
+          <ul className="mt-1 space-y-1">{advice.handcuffs.map(cuffLine)}</ul>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -354,13 +454,19 @@ function YourTeam({ lineup, rookiePicks, openPlayer }: {
 /** A team's lean in words: only said when its players run most of a year off the usual age. */
 const leanText = (lean: number): string => (lean >= 0.75 ? `drafting older (+${lean.toFixed(1)} yr)` : lean <= -0.75 ? `drafting younger (−${Math.abs(lean).toFixed(1)} yr)` : "");
 
-/** Who goes before the user's next pick, and which of his best can wait (S9). */
-function RoomForecast({ forecast, kickers, teamName, roomBoard }: {
-  forecast: StartupForecast; kickers: boolean; teamName: (rosterId: number | null) => string; roomBoard: RoomBoard;
+/** How many of the weighed first picks the table lists. */
+const ADVICE_ROWS = 10;
+
+/** Who goes before the user's next pick, and which of his best can wait (S9; the plan over his next picks 12/13). */
+function RoomForecast({ forecast, advice, kickers, teamName, roomBoard }: {
+  forecast: StartupForecast; advice: StartupAdvice | null; kickers: boolean; teamName: (rosterId: number | null) => string; roomBoard: RoomBoard;
 }) {
-  const { mine, next, onClock } = forecast;
-  const take = forecast.plans.find((p) => p.key === forecast.take) ?? null;
-  const second = forecast.plans.filter((p) => p.key !== forecast.take && p.behind != null).sort((a, b) => a.behind! - b.behind!)[0] ?? null;
+  const { mine, next, onClock, ahead } = forecast;
+  const take = advice?.picks.find((p) => p.key === advice.take) ?? null;
+  const second = advice?.picks.find((p) => p.key !== advice.take) ?? null;
+  const rows = advice ? [...advice.picks.slice(0, ADVICE_ROWS), ...advice.three.filter((p) => !advice.picks.slice(0, ADVICE_ROWS).some((x) => x.key === p.key))] : [];
+  // The picks a "still there" column is shown for: every one of his picks the window was played to but the one he is on.
+  const cols = ahead.map((a, i) => ({ ...a, i })).filter((a) => !(onClock && a.i === 0));
   const posLabel = (pos: string) => (pos === "PICK" ? "rookie pick" : pos);
   const teamLine = (t: ForecastTeam) => (
     <li key={`${t.rosterId}-${t.picks[0].pickNo}`} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -376,6 +482,12 @@ function RoomForecast({ forecast, kickers, teamName, roomBoard }: {
     </li>
   );
   const before = forecast.teams.filter((t) => t.before), between = forecast.teams.filter((t) => !t.before);
+  const verdict = (p: AdvicePick): string => {
+    if (advice && p.key === advice.take) return onClock ? "take now" : "take";
+    if (p.until != null) return `can wait to ${ahead[p.until].slot}`;
+    if (p.gone != null && p.gone >= 0.5) return "won't last";
+    return "";
+  };
   return (
     <section aria-label="Before your next pick" className="rounded-[14px] border border-line bg-card p-4">
       <h3 className={`text-[12px] font-semibold uppercase tracking-[.06em] ${onClock ? "text-good" : "text-ink-3"}`}>
@@ -388,40 +500,42 @@ function RoomForecast({ forecast, kickers, teamName, roomBoard }: {
             ? <>
               <span className="font-semibold text-ink">{onClock ? `Take ${take.name} now.` : `If he is there at ${mine.slot}, take ${take.name}.`}</span>{" "}
               {forecast.between === 0
-                ? `You pick again at ${next.slot} with nobody between, so it is the two best on your board.`
-                : `The room makes ${forecast.between} pick${forecast.between === 1 ? "" : "s"} before you pick again at ${next.slot}, and takes him ${pctOf(take.gone ?? 0)} of the time if you pass. Him now and the best of your board likely left at ${next.slot} come to ${fmt(take.total ?? 0)}${second && second.behind != null ? `, ${fmt(second.behind)} more than starting with ${second.name}${second.behind < 0.01 * take.blend ? ": close enough that either is fine" : ""}` : ""}.`}
+                ? `You pick again at ${next.slot} with nobody between.`
+                : `The room makes ${forecast.between} pick${forecast.between === 1 ? "" : "s"} before you pick again at ${next.slot}, and takes him ${pctOf(take.gone ?? 0)} of the time if you pass.`}{" "}
+              {onClock
+                ? `Read over your next ${ahead.length} picks (${ahead.map((a) => a.slot).join(", ")}): him first and then the best still there each time comes to about ${fmt(take.total)}`
+                : `Read over your next ${ahead.length} picks (${ahead.map((a) => a.slot).join(", ")}), where he is there to take`}
+              {second && Number.isFinite(second.behind) ? `${onClock ? "," : ": about"} ${fmt(second.behind)} more than starting with ${second.name}${second.behind < 0.01 * take.blend ? " (close enough that either is fine)" : ""}` : ""}.
             </>
             : `Nobody on your board is likely to reach ${mine.slot}.`}
         {!onClock && next ? ` ${forecast.before} pick${forecast.before === 1 ? "" : "s"} to go before ${mine.slot}.` : ""}
       </p>
-      {next && forecast.plans.length > 0 && (
+      {next && rows.length > 0 && (
         <div className="mt-3 overflow-x-auto">
           <table aria-label="The best on your board: take now or wait" className="w-full border-collapse text-[13px]">
             <thead>
               <tr className="text-left text-[12px] text-ink-3">
                 <th scope="col" className="py-1 pr-3 font-semibold">Player</th>
                 <th scope="col" className="px-2 py-1 text-right font-semibold">Blend</th>
-                {!onClock && <th scope="col" className="px-2 py-1 text-right font-semibold">There at {mine.slot}</th>}
-                <th scope="col" className="px-2 py-1 text-right font-semibold">Gone before {next.slot} if you pass</th>
-                <th scope="col" className="px-2 py-1 text-right font-semibold">Best left at {next.slot} if you take him</th>
-                <th scope="col" className="px-2 py-1 text-right font-semibold">The two picks</th>
-                <th scope="col" className="py-1 pl-2 text-right font-semibold">Against the best plan</th>
+                <th scope="col" className="px-2 py-1 text-right font-semibold">Need</th>
+                {cols.map((c) => <th key={c.pickNo} scope="col" className="px-2 py-1 text-right font-semibold">There at {c.slot}</th>)}
+                <th scope="col" className="py-1 pl-2 text-right font-semibold">Taking him first</th>
               </tr>
             </thead>
             <tbody>
-              {forecast.plans.map((p) => (
+              {rows.map((p) => (
                 <tr key={p.key} className="border-t border-line">
                   <th scope="row" className="py-1 pr-3 text-left font-medium text-ink">
                     <span className={`mr-1.5 text-[12px] ${posColor[p.pos] || "text-ink-3"}`}>{p.pos === "PICK" ? "PICK" : p.pos}</span>{p.name}
-                    {p.key === forecast.take && <span className="ml-2 text-[12px] font-semibold text-gold">{onClock ? "take now" : "take"}</span>}
-                    {p.key !== forecast.take && p.gone != null && p.gone <= 0.25 && <span className="ml-2 text-[12px] text-ink-3">can wait</span>}
+                    {verdict(p) && <span className={`ml-2 text-[12px] ${advice && p.key === advice.take ? "font-semibold text-gold" : "text-ink-3"}`}>{verdict(p)}</span>}
                   </th>
                   <td className="px-2 py-1 text-right tabular-nums text-ink">{fmt(p.blend)}</td>
-                  {!onClock && <td className="px-2 py-1 text-right tabular-nums text-ink-2">{pctOf(p.there)}</td>}
-                  <td className="px-2 py-1 text-right tabular-nums text-ink-2">{p.gone != null ? pctOf(p.gone) : "—"}</td>
-                  <td className="px-2 py-1 text-right tabular-nums text-ink-2">{p.later != null ? fmt(p.later) : "—"}</td>
-                  <td className="px-2 py-1 text-right tabular-nums font-semibold text-ink">{p.total != null ? fmt(p.total) : "—"}</td>
-                  <td className={`py-1 pl-2 text-right tabular-nums ${p.behind ? "text-bad" : "text-ink-3"}`}>{p.behind == null ? "—" : p.behind < 0.5 ? "best" : `−${fmt(p.behind)}`}</td>
+                  <td className="px-2 py-1 text-right tabular-nums text-ink-2">{Math.abs(p.need) >= 0.005 ? `${p.need > 0 ? "+" : "−"}${pctOf(Math.abs(p.need))}` : "—"}</td>
+                  {cols.map((c) => {
+                    const v = p.stay[c.i] ?? 0;
+                    return <td key={c.pickNo} className={`px-2 py-1 text-right tabular-nums ${v < 0.35 ? "text-bad" : v >= WAIT_SAFE ? "text-good" : "text-ink-2"}`}>{pctOf(v)}</td>;
+                  })}
+                  <td className={`py-1 pl-2 text-right tabular-nums ${p.behind >= 0.5 ? "text-bad" : "text-ink-3"}`}>{p.behind < 0.5 ? "best" : Number.isFinite(p.behind) ? `−${fmt(p.behind)}` : "—"}</td>
                 </tr>
               ))}
             </tbody>
@@ -445,8 +559,11 @@ function RoomForecast({ forecast, kickers, teamName, roomBoard }: {
         ({roomBoard === "market"
           ? "Sleeper's ADP is off: FantasyCalc's order, with tight ends earlier and receivers later as your past rooms took them"
           : `${Math.round(STARTUP_ROOM_MODEL.adpShare * 100)}% Sleeper's ADP, the rest FantasyCalc's order`}), each team by what it still needs
-        and how old it is drafting. What is left is then read on your blend. A plan is one of your best now and the best of your board likely
-        left at your pick after; &quot;can wait&quot; is a player the room takes a quarter of the time or less before then.
+        and how old it is drafting, as far as your next {ahead.length} pick{ahead.length === 1 ? "" : "s"}. What is left is then read on your blend. &quot;Taking him
+        first&quot; plays each player as your pick now with the best still there at each pick after, so a player the room leaves for rounds
+        comes out behind the one it is about to take: &quot;can wait&quot; is still there {pctOf(WAIT_SAFE)} of the time or more. Need is
+        your count at a position against what the other teams hold of it: {pctOf(NEED_STEP)} of a player&apos;s value for each player you
+        are short or over.
       </p>
     </section>
   );
@@ -601,7 +718,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
   // stands in for it here.
   const {
     draft, realDraft, realTradedPicks, practice, stage, live, picks, checkedAt, checked, draftRow, myRosterIds, season, teams, read, pool, status,
-    sources, history, board, order, pickModel, forecast, kickerRoomOf, roomBoard,
+    sources, history, board, order, pickModel, forecast, advice, kickerRoomOn, kickerRoomOf, roomBoard,
   } = useLeagueStartup({
     user, leagues, nflState, previewKind: preview && preview.leagueId === leagueId ? preview.kind : null, forecast: true, practice: session,
   });
@@ -669,8 +786,10 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
     if (session && forecast && !forecast.onClock && seat === "user" && board) {
       const from = practiceSinceMine(session.state.picks);
       if (session.state.picks.length === from) {
-        const keys = [...forecast.plans.map((p) => p.key), ...board.best.map((b) => b.row.key)];
-        const nameOf = new Map([...forecast.plans.map((p) => [p.key, p.name] as const), ...board.best.map((b) => [b.row.key, b.row.name] as const)]);
+        // What the board is saying now: its three, who it says can wait, and the best of the blend.
+        const told = advice ? [...advice.three, ...advice.wait, ...advice.picks.slice(0, 6)] : [];
+        const keys = [...told.map((p) => p.key), ...board.best.map((b) => b.row.key)];
+        const nameOf = new Map([...told.map((p) => [p.key, p.name] as const), ...board.best.map((b) => [b.row.key, b.row.name] as const)]);
         const entries = [...new Set(keys)]
           .map((key) => ({ key, name: nameOf.get(key) ?? key, chance: forecast.there.get(key)?.mine ?? null }))
           .filter((e): e is { key: string; name: string; chance: number } => e.chance != null);
@@ -803,6 +922,33 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
   const leftCount = useMemo(() => (board ? board.rows.filter((r) => leftRow(r, false)).length : 0), [board, leftRow]);
 
   const tierOfRow = useMemo(() => new Map((board?.tiers ?? []).map((t) => [t.tier, t])), [board]);
+
+  // The three cards: with a draft to read, the three best first picks of his next few picks (the third a pressing
+  // need's answer when it isn't among them); without, the first three of the blend.
+  const rowByKey = useMemo(() => new Map((board?.rows ?? []).map((r) => [r.key, r])), [board]);
+  const rowOf = useCallback((key: string) => rowByKey.get(key) ?? null, [rowByKey]);
+  const threeCards = useMemo(() => {
+    if (!board) return [];
+    const leftIn = (r: StartupBoardRow) => (r.tier != null ? tierOfRow.get(r.tier)?.left ?? 0 : 0);
+    if (!advice) {
+      return board.best.map((b, i) => ({
+        row: b.row, label: i === 0 ? "Best left" : i === 1 ? "Second" : "Third", leftInTier: b.leftInTier, pick: null as AdvicePick | null, need: null as AdviceNeed | null,
+      }));
+    }
+    return advice.three.flatMap((p, i) => {
+      const row = rowByKey.get(p.key);
+      if (!row) return [];
+      const need = advice.needs.find((n) => n.pick === p.key) ?? null;
+      const label = need && p.why === "need" ? `Need: ${need.pos}` : i === 0 ? (advice.onClock ? "Take now" : `Take at ${advice.ahead[0].slot}`) : i === 1 ? "Second choice" : "Third choice";
+      return [{ row, label, leftInTier: leftIn(row), pick: p as AdvicePick | null, need }];
+    });
+  }, [board, advice, rowByKey, tierOfRow]);
+  // The best of his board he could take at the pick (while he waits for it: of those likely to be there).
+  const topPick = useMemo((): AdvicePick | null => {
+    if (!advice) return null;
+    const reach = advice.picks.filter((p) => advice.onClock || p.pos === "PICK" || (p.stay[0] ?? 0) >= REACH_MIN);
+    return reach.reduce<AdvicePick | null>((best, p) => (!best || p.blend > best.blend ? p : best), null);
+  }, [advice]);
 
   const columns = useMemo((): Column<StartupBoardRow>[] => [
     ...(canDraft ? [{
@@ -1048,16 +1194,20 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
             </p>
           )}
 
-          {stage !== "done" && board.best.length > 0 && (
-            <section aria-label="The best three left">
+          {stage !== "done" && (threeCards.length > 0) && (
+            <section aria-label={advice ? "The three to take now" : "The best three left"}>
               <h3 className={`mb-2 text-[12px] font-semibold uppercase tracking-[.06em] ${onClock ? "text-good" : "text-ink-3"}`}>
-                {onClock ? "Take one of these 3 now" : anyTaken ? "The best three left" : "The first three off this board"}
+                {onClock ? "Take one of these 3 now"
+                  : advice ? `For your pick ${advice.ahead[0].slot}: the three to take if they are there`
+                    : anyTaken ? "The best three left" : "The first three off this board"}
               </h3>
               <ol className="grid gap-3 sm:grid-cols-3">
-                {board.best.map((b, i) => (
-                  <BestCard key={b.row.key} best={b} place={i + 1} anyTaken={anyTaken} forecast={forecast} openPlayer={openPlayer} onDraft={canDraft ? onDraft : null} />
+                {threeCards.map((c) => (
+                  <BestCard key={c.row.key} row={c.row} label={c.label} leftInTier={c.leftInTier} anyTaken={anyTaken} advice={advice} pick={c.pick} need={c.need} top={topPick}
+                    openPlayer={openPlayer} onDraft={canDraft ? onDraft : null} />
                 ))}
               </ol>
+              {advice && <AdviceNotes advice={advice} rowOf={rowOf} openPlayer={openPlayer} onDraft={canDraft ? onDraft : null} />}
               <p className="mt-2 text-[12px] tabular-nums text-ink-3">
                 {anyTaken ? "Left by tier" : "By tier"}:{" "}
                 {board.tiers.filter((t) => t.left > 0).slice(0, TIERS_SHOWN).map((t) => `T${t.tier} ${t.left}`).join(" · ")}
@@ -1065,7 +1215,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
             </section>
           )}
 
-          {stage !== "done" && forecast && <RoomForecast forecast={forecast} kickers={kickers} teamName={teamName} roomBoard={roomBoard} />}
+          {stage !== "done" && forecast && <RoomForecast forecast={forecast} advice={advice} kickers={kickers} teamName={teamName} roomBoard={roomBoard} />}
 
           {(grid || team || pickModel || report) && (
             <Segmented label="View" value={view} onChange={setView}
@@ -1147,7 +1297,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
                 <li>
                   Where rooms take each kicker (the ADP column of a pick, ~):{" "}
                   {history.status === "ready" && history.startups.length > 0
-                    ? `the middle of your ${history.startups.length} past kicker startups, kicker N matched to the same share of a round in each.`
+                    ? `the middle of your ${kickerRoomOn.used} past kicker startups, kicker N matched to the same share of a round in each.${kickerRoomOn.leftOut > 0 ? ` The ${KICKER_ROOM_WEAK_CLASSES.join(" and ")} class's ${kickerRoomOn.leftOut} ${kickerRoomOn.leftOut === 1 ? "is" : "are"} left out: a weak class, its picks went a round or more later than usual.` : ""}`
                     : history.status === "loading" ? "reading your past startups…"
                       : history.status === "failed" ? "your past startups couldn't be read; it is tried again the next time the page loads."
                         : "no past kicker startup of yours was found."}

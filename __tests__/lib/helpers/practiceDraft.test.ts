@@ -379,6 +379,42 @@ describe("a startup of kicker picks", () => {
     expect(first(3, 1)).toBe(first(3, 1));
   });
 
+  // The user's first practice, 12/13: rookie picks sat on the board rounds after real rooms have them gone.
+  it("a rookie pick that has slid past its usual pick is pulled harder the further it slides, and not before", () => {
+    // The first rookie pick usually goes at pick 12. The room's chance of it with everyone before that pick's turn taken.
+    const chance = (pickSlide: number, pickNo: number) => {
+      const r = practiceRoom({ seed: 1, pool: KICKER_POOL, teams: 12, slots: SLOTS, model: M, reach: { ...R, pickSlide } });
+      for (let i = 1; i < pickNo; i++) r.apply(((i - 1) % 12) + 1, `p${i}`);
+      return r.odds(pickNo, ((pickNo - 1) % 12) + 1).find((o) => o.kicker === 1)?.chance ?? 0;
+    };
+    // At its usual pick or before: no pull.
+    expect(chance(3, 12)).toBeCloseTo(chance(0, 12), 12);
+    expect(chance(3, 10)).toBeCloseTo(chance(0, 10), 12);
+    // Past it: more, and more again the further it has slid.
+    expect(chance(3, 20)).toBeGreaterThan(chance(0, 20));
+    expect(chance(3, 36) / chance(0, 36)).toBeGreaterThan(chance(3, 20) / chance(0, 20));
+    expect(chance(6, 20)).toBeGreaterThan(chance(3, 20));
+    // A model fitted before the slide plays as it did.
+    const { pickSlide: _none, ...old } = { ...R, pickSlide: 0 };
+    const at = (reach: PracticeReachModel) => practiceRoom({ seed: 1, pool: KICKER_POOL, teams: 12, slots: SLOTS, model: M, reach }).odds(12, 1).map((o) => o.chance);
+    expect(at(old as PracticeReachModel)).toEqual(at({ ...R, pickSlide: 0 }));
+  });
+
+  it("with the pull, a room that cares little for rookie picks still takes every one", () => {
+    // Eight rookie picks usually gone by pick 61, in a draft of 25 rounds; rooms with a strong taste either way.
+    const left = (pickSlide: number) => [1, 2, 3, 4, 5, 6].map((seed) => {
+      const done = practiceRun(kickers({ seed }), KICKER_POOL, { to: "end", seat: "room", model: M, reach: { ...R, pickTaste: 2.5, pickSlide } });
+      return 24 - done.picks.filter((p) => p.kicker > 0).length;
+    });
+    expect(left(3)).toEqual([0, 0, 0, 0, 0, 0]);
+    // And each goes sooner, or when it did, in the room that waited longest for the last one.
+    const last = (pickSlide: number) => Math.max(...[1, 2, 3, 4, 5, 6].map((seed) => {
+      const done = practiceRun(kickers({ seed }), KICKER_POOL, { to: "end", seat: "room", model: M, reach: { ...R, pickTaste: 2.5, pickSlide } });
+      return done.picks.filter((p) => p.kicker > 0).pop()?.pickNo ?? Infinity;
+    }));
+    expect(last(3)).toBeLessThanOrEqual(last(0));
+  });
+
   it("reads back as Sleeper's picks: the startup screens number its kickers and the forecast reads its teams", () => {
     const s = practiceRun(takeBest(practiceRun(kickers({ seat: 5 }), KICKER_POOL, { to: "mine", ...OPTS }), KICKER_POOL), KICKER_POOL, { to: "end", seat: "room", ...OPTS });
     const picks = practiceSleeperPicks(s, KICKER_POOL, "user-1");
@@ -485,6 +521,8 @@ describe("the fitted numbers", () => {
     expect(r.byDepth[0][1]).toBeGreaterThan(1);
     expect(Math.min(...r.byDepth.map(([, k]) => k))).toBeLessThan(1);
     expect(r.pickTaste).toBeGreaterThan(0);
+    // 12/13: a rookie pick past its usual pick is pulled back, so none sits on the board to the end.
+    expect(r.pickSlide).toBeGreaterThan(0);
     expect(r.fitted.picks).toBeGreaterThan(300);
   });
 
@@ -495,7 +533,7 @@ describe("the fitted numbers", () => {
     expect(new Set(done.picks.map((p) => p.key)).size).toBe(336);
     const ks = done.picks.filter((p) => p.kicker > 0);
     expect(ks.map((p) => p.kicker)).toEqual(ks.map((_, i) => i + 1));
-    expect(ks.length).toBeGreaterThan(36);
+    expect(ks).toHaveLength(48);
     // Every team ends with quarterbacks.
     const room = practiceRoom({ seed: 2027, pool, teams: 12, slots: SLOTS });
     for (const p of done.picks) room.apply(p.rosterId, p.key);

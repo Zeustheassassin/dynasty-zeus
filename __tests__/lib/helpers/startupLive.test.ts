@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { draftPickOrder, type ListedDraft } from "@/lib/helpers/myDrafts";
 import { readStartup } from "@/lib/helpers/startupClass";
 import {
-  KICKER_STARTUP_MIN_ROUNDS, kickerRoom, pastKickerPickNos, startupGrid, startupLineup, type LineupPlayer,
+  KICKER_ROOM_MIN_STARTUPS, KICKER_ROOM_WEAK_CLASSES, KICKER_STARTUP_MIN_ROUNDS, kickerRoom, kickerRoomHistory, pastKickerPickNos, startupGrid, startupLineup,
+  type LineupPlayer,
 } from "@/lib/helpers/startupLive";
 import type { SleeperDraftPick } from "@/lib/types";
 import fixture from "../../fixtures/startup-kickers-2026-12-10.json";
@@ -93,6 +94,25 @@ describe("where rooms take kicker N: the user's past kicker startups", () => {
     // Past the 48 kickers of two of them only the third (51) counts.
     expect(kickerRoom(history, 50, 12)).toMatchObject({ drafts: 1 });
     expect(kickerRoom([], 1, 12)).toBeNull();
+  });
+
+  // The user, 12/13: "generally 4.12 is gone before end of round 22 -23 last year was outlier as it was a weak draft class".
+  it("a weak class's startups are left out of the kicker room while enough others remain", () => {
+    const weak = KICKER_ROOM_WEAK_CLASSES[0];
+    expect(weak).toBe(2026);
+    const of = (season: number | undefined, last: number) => ({ teams: 12, season, kickerPickNos: [10, last] });
+    const four = [of(2024, 250), of(2025, 254), of(2025, 258), of(weak, 310), of(weak, 320)];
+    expect(kickerRoomHistory(four).map((h) => h.season)).toEqual([2024, 2025, 2025]);
+    // The last rookie pick's middle: 258 with the weak class in, 254 without.
+    expect(kickerRoom(four, 2, 12)).toMatchObject({ pickNo: 258, drafts: 5 });
+    expect(kickerRoom(kickerRoomHistory(four), 2, 12)).toMatchObject({ pickNo: 254, to: 258, drafts: 3 });
+    // Fewer than three others: the weak class is read after all, rather than a kicker room of one or two startups.
+    expect(KICKER_ROOM_MIN_STARTUPS).toBe(3);
+    const thin = [of(2025, 254), of(weak, 310), of(weak, 320)];
+    expect(kickerRoomHistory(thin)).toEqual(thin);
+    // A startup kept before seasons were recorded stays in.
+    expect(kickerRoomHistory([of(undefined, 240), ...four])).toHaveLength(4);
+    expect(kickerRoomHistory([])).toEqual([]);
   });
 
   it("a startup of another size matches the same share of a round", () => {

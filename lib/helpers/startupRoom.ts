@@ -41,14 +41,24 @@
 // picks are left out of the fit, the room is everybody else).
 //
 // The forecast (startupForecast) plays the picks between now and the user's
-// pick after next many times over. From that:
+// next few picks (FORECAST_AHEAD of them) many times over. From that:
 //   there    the chance each player is still there at his next pick.
-//   plans    for each of the best on his board: take him now, and what is the
-//            best of the board likely still there at the pick after. The plan
-//            with the most value over the two picks is the one to take now; a
-//            player near the top of his board who is likely to last is the one
-//            that can wait.
+//   stay     the same at each of his next picks, if he never takes the player:
+//            who lasts a round, who lasts three.
+//   runs     every played window as it came out (who was there at which of his
+//            picks), for the advice built on top of it (startupAdvice.ts: which
+//            of his best to take now and which can wait, his needs, his
+//            handcuffs).
 //   teams    who picks between, what each has, and what each is likely to take.
+//
+// Until 2026-12-13 the forecast also made "plans" over two picks (a player now
+// and the best of his board likely left at the pick after). The user, after
+// his first practice startup: a player his model has far above the market
+// "would sit there for like 5 rounds until he finally got picked", so the board
+// had told him to take the player rounds early. Two picks are too short to see
+// that when two such players are both on the board (the best two-pick plan is
+// then the two of them, in either order). The plans are gone; startupAdvice.ts
+// reads the played windows over his next FORECAST_AHEAD picks instead.
 // ============================================================
 
 import roomJson from "./models/startupRoom.json";
@@ -325,28 +335,12 @@ export interface StartupForecastInput {
   /** Kickers taken as rookie picks so far, by the whole room. */
   kickersTaken?: number;
   model?: StartupRoomModel;
-  /** How many of the user's best are given a plan. */
-  planCount?: number;
+  /** How many of the user's next picks the window is played to (default FORECAST_AHEAD; fewer when they are further
+   *  off than FORECAST_MAX_WINDOW). */
+  ahead?: number;
   /** Times the window is played (default: FORECAST_SIMS, fewer for a long window). */
   sims?: number;
   seed?: number;
-}
-
-export interface ForecastPlan {
-  key: string;
-  name: string;
-  pos: string;
-  blend: number;
-  /** The chance he is still there when the user's pick comes (1 when the user is on the clock). */
-  there: number;
-  /** If the user passes on him: the chance the room takes him before the pick after. Null with no pick after. */
-  gone: number | null;
-  /** The best of the board likely left at the pick after, if he is taken now (its value, averaged). */
-  later: number | null;
-  /** blend + later. */
-  total: number | null;
-  /** The best plan's total less this one's (0 for the best). */
-  behind: number | null;
 }
 
 export interface ForecastLikely { key: string; name: string; pos: string; chance: number }
@@ -375,23 +369,44 @@ export interface StartupForecast {
   /** The room's picks before `mine`, and between `mine` and `next`. */
   before: number;
   between: number;
+  /** The user's picks the window is played to, in order: `mine`, `next`, and as many after as were asked for and the
+   *  window holds. */
+  ahead: { pickNo: number; slot: string }[];
   /** By key: the chance he is there at `mine`, and at `next` if the user doesn't take him (null with no `next`). */
   there: Map<string, { mine: number; next: number | null }>;
-  /** The best of the user's board, in its order. */
-  plans: ForecastPlan[];
-  /** The plan with the most value over the two picks (null with no `next`). */
-  take: string | null;
-  /** The teams picking in the window, in pick order. */
+  /** By key: the chance he is still there at each of `ahead`, if the user never takes him. */
+  stay: Map<string, number[]>;
+  /** The teams picking before the user's pick after next, in pick order. */
   teams: ForecastTeam[];
   sims: number;
+  /** Every played window as it came out. */
+  runs: ForecastRuns;
+}
+
+/** The played windows, one row a play: who was still there at which of the user's picks. What the advice plans over
+ *  (startupAdvice.ts), since whether two players both last is not in their two chances. */
+export interface ForecastRuns {
+  sims: number;
+  /** The players in the room's order: `seen` reads them by this place. */
+  keys: string[];
+  at: Map<string, number>;
+  /** sims × keys.length: how many of `ahead`, counted from the first, the player was still there for. He can be taken
+   *  at the user's k-th pick ahead (0 = the first) when this is over k. */
+  seen: Uint8Array;
+  /** The rookie picks still there now, the next one first. */
+  kickers: string[];
+  /** sims × ahead.length: how many of `kickers` had gone when that pick came (`kickers[that]` is the one to take). */
+  kickersGone: Uint8Array;
 }
 
 export const FORECAST_SIMS = 1500;
 export const FORECAST_MIN_SIMS = 400;
 /** Plays × picks × candidates a forecast may cost (about a tenth of a second in a browser). */
 const FORECAST_WORK = 4_500_000;
-export const FORECAST_PLANS = 8;
-/** The window is not played past this many picks (a user with no pick for rounds): nothing is forecast then. */
+/** The user's picks the window is played to: the one he is on (or his next) and the three after it. */
+export const FORECAST_AHEAD = 4;
+/** The window is not played past this many picks: a pick of the user's further off is left out, and with his next
+ *  one that far off nothing is forecast. */
 export const FORECAST_MAX_WINDOW = 64;
 const LIKELY_SHOWN = 3;
 
@@ -429,22 +444,28 @@ export function roomTeamsFromPicks(
 }
 
 /**
- * Plays the picks from now to the user's pick after next. Null when the user has no pick left, or his next one is
- * further off than FORECAST_MAX_WINDOW.
+ * Plays the picks from now to the last of the user's next `ahead` picks. Null when the user has no pick left, or his
+ * next one is further off than FORECAST_MAX_WINDOW.
  */
 export function startupForecast(input: StartupForecastInput): StartupForecast | null {
   const model = input.model ?? STARTUP_ROOM_MODEL;
   const order = [...input.picks].sort((a, b) => a.pickNo - b.pickNo);
-  const i1 = order.findIndex((p) => p.mine);
-  if (i1 < 0) return null;
-  let i2 = -1;
-  for (let i = i1 + 1; i < order.length; i++) if (order[i].mine) { i2 = i; break; }
-  // The window: every pick from now to the one before the user's pick after next (to his next pick alone when it is
-  // his last, or the one after is too far off to play).
-  const hasNext = i2 > 0 && i2 <= FORECAST_MAX_WINDOW;
-  if (i1 > FORECAST_MAX_WINDOW) return null;
-  const window = order.slice(0, hasNext ? i2 : i1 + 1);
+  const want = Math.max(1, Math.round(input.ahead ?? FORECAST_AHEAD));
+  const mineAt: number[] = [];
+  for (let i = 0; i < order.length && i <= FORECAST_MAX_WINDOW && mineAt.length < want; i++) if (order[i].mine) mineAt.push(i);
+  if (mineAt.length === 0) return null;
+  const A = mineAt.length;
+  const i1 = mineAt[0];
+  const hasNext = A > 1;
+  const i2 = hasNext ? mineAt[1] : -1;
+  // The window: every pick from now to the last of the user's picks played to. At his own picks nobody is taken: what
+  // is read there is who is left for him.
+  const window = order.slice(0, mineAt[A - 1] + 1);
   const W = window.length;
+  /** The part the teams are listed for: up to the user's pick after next. */
+  const W2 = hasNext ? i2 : i1 + 1;
+  const aheadOf = new Int8Array(W).fill(-1);
+  mineAt.forEach((w, k) => { aheadOf[w] = k; });
 
   // The room's candidates: the players in the room's order, and the kicker picks in theirs.
   const ps = [...input.players].sort((a, b) => a.usual - b.usual || a.key.localeCompare(b.key));
@@ -469,10 +490,9 @@ export function startupForecast(input: StartupForecastInput): StartupForecast | 
   const kTaken0 = Math.max(0, input.kickersTaken ?? 0);
   const teamCount = Math.max(1, input.teamCount);
 
-  // How many times the window is played: as many as FORECAST_SIMS, fewer for a long window deep in the draft (each
-  // plan plays the picks after the user's again, over a reach that grows with the pick), never under FORECAST_MIN_SIMS.
-  const planCount = Math.max(1, input.planCount ?? FORECAST_PLANS);
-  const work = (i1 + (hasNext ? (W - i1 - 1) * (1 + planCount) : 0)) * roomReach(model, window[W - 1].pickNo);
+  // How many times the window is played: as many as FORECAST_SIMS, fewer for a long window deep in the draft (a pick's
+  // reach grows with the pick), never under FORECAST_MIN_SIMS.
+  const work = W * roomReach(model, window[W - 1].pickNo);
   const sims = Math.max(100, Math.round(input.sims ?? Math.min(FORECAST_SIMS, Math.max(FORECAST_MIN_SIMS, FORECAST_WORK / Math.max(1, work)))));
 
   // One played window's state.
@@ -512,8 +532,8 @@ export function startupForecast(input: StartupForecastInput): StartupForecast | 
   const logPlace = new Float64Array(maxReach + 2);
   for (let i = 1; i < logPlace.length; i++) logPlace[i] = Math.log(i);
   const candIdx = new Int32Array(maxReach), candW = new Float64Array(maxReach);
-  /** Draws the room's pick at window place w from the state. `skip`: a player the user holds (never drawn). */
-  const draw = (w: number, rand: () => number, skip: number): number => {
+  /** Draws the room's pick at window place w from the state. */
+  const draw = (w: number, rand: () => number): number => {
     const pickNo = window[w].pickNo;
     const t = teamOf[w];
     const reach = roomReach(model, pickNo);
@@ -532,7 +552,7 @@ export function startupForecast(input: StartupForecastInput): StartupForecast | 
     while (first < N && !alive[first]) first++;
     let n = 0, total = 0, place = 0, kickerDone = kicker == null;
     for (let i = first; i < N && n < reach; i++) {
-      if (!alive[i] || i === skip) continue;
+      if (!alive[i]) continue;
       if (!kickerDone && kicker!.usual <= usual[i]) {
         place++;
         const wk = Math.exp(model.rank * (place - 1) / depth + model.logRank * logPlace[place] + terms[PICK_CODE]);
@@ -559,53 +579,30 @@ export function startupForecast(input: StartupForecastInput): StartupForecast | 
     return candIdx[n - 1];
   };
 
-  // The user's board: the players best first, and each kicker pick's value.
-  const mineOrder = ps.map((_, i) => i).sort((a, b) => ps[b].blend - ps[a].blend || a - b);
-  const kBlend = ks.map((k) => k.blend);
-  /** The best of the user's board still there, `skip` aside. */
-  const bestLeft = (skip: number): number => {
-    let v = kNext < K ? kBlend[kNext] : 0;
-    for (const i of mineOrder) { if (alive[i] && i !== skip) { if (ps[i].blend > v) v = ps[i].blend; break; } }
-    return v;
-  };
-
-  // The plans: the user's best that can be taken now (of the kicker picks, the next one only).
-  type Cand = { idx: number; key: string; name: string; pos: string; blend: number };
-  const cands: Cand[] = [
-    ...mineOrder.slice(0, planCount).map((i) => ({ idx: i, key: ps[i].key, name: ps[i].name, pos: ps[i].pos, blend: ps[i].blend })),
-    ...(K > 0 ? [{ idx: KICKER, key: ks[0].key, name: ks[0].name, pos: "PICK", blend: ks[0].blend }] : []),
-  ].sort((a, b) => b.blend - a.blend).slice(0, planCount);
-
-  // Tallies.
-  const thereMine = new Float64Array(N), thereNext = new Float64Array(N);
-  const kThereMine = new Float64Array(K), kThereNext = new Float64Array(K);
+  // Tallies: who is there at each of the user's picks (the sum, and play by play), and what each team's first pick
+  // before the user's pick after next takes.
+  const stayN = new Float64Array(A * N), kStayN = new Float64Array(A * Math.max(1, K));
+  const seen = new Uint8Array(sims * N), kickersGone = new Uint8Array(sims * A);
   const firstPickOf = new Int32Array(T).fill(-1);
-  window.forEach((p, w) => { if (!p.mine && firstPickOf[teamOf[w]] < 0) firstPickOf[teamOf[w]] = w; });
+  window.forEach((p, w) => { if (w < W2 && !p.mine && firstPickOf[teamOf[w]] < 0) firstPickOf[teamOf[w]] = w; });
   const takesPos = new Float64Array(T * 5);
   const takesWho = Array.from({ length: T }, () => new Map<number, number>());
-  const planUsable = new Float64Array(cands.length), planGone = new Float64Array(cands.length), planLater = new Float64Array(cands.length);
 
-  const base = new Int32Array(W);
-  const candThere = new Uint8Array(cands.length);
   const seed = input.seed ?? 20261210;
   const rand = mulberry32(seed);
-  const replay = (to: number) => { reset(); for (let w = 0; w < to; w++) apply(w, base[w]); };
-
   for (let s = 0; s < sims; s++) {
     reset();
     for (let w = 0; w < W; w++) {
-      if (w === i1) {
-        for (let i = first; i < N; i++) if (alive[i]) thereMine[i]++;
-        // Players ahead of `first` are gone; nothing to add.
-        for (let k = kNext; k < K; k++) kThereMine[k]++;
-        // A plan stands only where its player is still there for the user to take (the next kicker pick: while no
-        // kicker has gone since).
-        for (let ci = 0; ci < cands.length; ci++) candThere[ci] = cands[ci].idx === KICKER ? (kNext === 0 ? 1 : 0) : alive[cands[ci].idx];
-        base[w] = NONE;
+      const k = aheadOf[w];
+      if (k >= 0) {
+        // Players ahead of `first` are gone; nothing to add for them.
+        const row = s * N;
+        for (let i = first; i < N; i++) if (alive[i]) { stayN[k * N + i]++; seen[row + i] = k + 1; }
+        for (let j = kNext; j < K; j++) kStayN[k * K + j]++;
+        kickersGone[s * A + k] = Math.min(255, kNext);
         continue;
       }
-      const c = draw(w, rand, -1);
-      base[w] = c;
+      const c = draw(w, rand);
       const t = teamOf[w];
       if (firstPickOf[t] === w && c !== NONE) {
         takesPos[t * 5 + (c === KICKER ? PICK_CODE : Math.max(0, pos[c]))]++;
@@ -613,46 +610,13 @@ export function startupForecast(input: StartupForecastInput): StartupForecast | 
       }
       apply(w, c);
     }
-    if (hasNext) {
-      for (let i = first; i < N; i++) if (alive[i]) thereNext[i]++;
-      for (let k = kNext; k < K; k++) kThereNext[k]++;
-    }
-    if (!hasNext) continue;
-
-    // Each plan on this played window: the user takes the player at his pick, and the rest of the window is played
-    // again without him (the same draws for every plan of one played window, so two plans differ by the player and
-    // not by luck).
-    for (let ci = 0; ci < cands.length; ci++) {
-      const c = cands[ci];
-      if (!candThere[ci]) continue;
-      planUsable[ci]++;
-      for (let w = i1 + 1; w < W; w++) if (base[w] === c.idx) { planGone[ci]++; break; }
-      replay(i1);
-      // Taking the next kicker pick makes the one after it the next at once.
-      if (c.idx === KICKER) { kNext++; pushRecent(PICK_CODE); } else pushRecent(pos[c.idx]);
-      const skip = c.idx === KICKER ? -1 : c.idx;
-      const again = mulberry32((seed ^ Math.imul(s + 1, 0x9e3779b1)) >>> 0);
-      for (let w = i1 + 1; w < W; w++) apply(w, draw(w, again, skip));
-      planLater[ci] += bestLeft(skip);
-    }
   }
 
+  const stay = new Map<string, number[]>();
+  ps.forEach((p, i) => stay.set(p.key, mineAt.map((_, k) => stayN[k * N + i] / sims)));
+  ks.forEach((kk, j) => stay.set(kk.key, mineAt.map((_, k) => kStayN[k * K + j] / sims)));
   const there = new Map<string, { mine: number; next: number | null }>();
-  ps.forEach((p, i) => there.set(p.key, { mine: thereMine[i] / sims, next: hasNext ? thereNext[i] / sims : null }));
-  ks.forEach((k, i) => there.set(k.key, { mine: kThereMine[i] / sims, next: hasNext ? kThereNext[i] / sims : null }));
-
-  const plans: ForecastPlan[] = cands.map((c, ci) => {
-    const usable = planUsable[ci];
-    const later = hasNext && usable > 0 ? planLater[ci] / usable : null;
-    return {
-      key: c.key, name: c.name, pos: c.pos, blend: c.blend, there: usable / sims,
-      gone: hasNext && usable > 0 ? planGone[ci] / usable : null,
-      later, total: later != null ? c.blend + later : null, behind: null,
-    };
-  });
-  const bestTotal = plans.reduce((m, p) => (p.total != null && p.total > m ? p.total : m), -Infinity);
-  for (const p of plans) if (p.total != null) p.behind = bestTotal - p.total;
-  const take = Number.isFinite(bestTotal) ? plans.find((p) => p.total === bestTotal)?.key ?? null : null;
+  for (const [key, v] of stay) there.set(key, { mine: v[0], next: hasNext ? v[1] : null });
 
   const teams: ForecastTeam[] = [];
   for (let t = 0; t < T; t++) {
@@ -666,24 +630,27 @@ export function startupForecast(input: StartupForecastInput): StartupForecast | 
         : { key: ps[idx].key, name: ps[idx].name, pos: ps[idx].pos, chance: n / sims }
     ));
     teams.push({
-      rosterId: teamIds[t], picks: window.filter((p, w) => teamOf[w] === t && !p.mine).map((p) => ({ pickNo: p.pickNo, slot: p.slot })),
+      rosterId: teamIds[t], picks: window.filter((p, w) => w < W2 && teamOf[w] === t && !p.mine).map((p) => ({ pickNo: p.pickNo, slot: p.slot })),
       before: w0 < i1, counts: { QB: s.counts[0], RB: s.counts[1], WR: s.counts[2], TE: s.counts[3] }, kickers: s.kickers, lean: teamLean(s), takes, likely,
     });
   }
   teams.sort((a, b) => a.picks[0].pickNo - b.picks[0].pickNo);
 
+  const keys = ps.map((p) => p.key);
   return {
     onClock: i1 === 0,
     mine: { pickNo: window[i1].pickNo, slot: window[i1].slot },
     next: hasNext ? { pickNo: order[i2].pickNo, slot: order[i2].slot } : null,
-    before: i1, between: hasNext ? W - i1 - 1 : 0,
-    there, plans, take, teams, sims,
+    before: i1, between: hasNext ? i2 - i1 - 1 : 0,
+    ahead: mineAt.map((i) => ({ pickNo: order[i].pickNo, slot: order[i].slot })),
+    there, stay, teams, sims,
+    runs: { sims, keys, at: new Map(keys.map((key, i) => [key, i])), seen, kickers: ks.map((k) => k.key), kickersGone },
   };
 }
 
 /** The chance each of `watch` is gone before a later pick, with the user holding no pick in between: the forecast's
  *  own play of the room, for the offline check of what it says against what happened. */
-export function roomGoneChances(input: Omit<StartupForecastInput, "picks" | "planCount"> & {
+export function roomGoneChances(input: Omit<StartupForecastInput, "picks" | "ahead"> & {
   /** The room's picks to play, in order. */
   picks: readonly { pickNo: number; rosterId: number | null }[];
 }): Map<string, number> {
@@ -691,7 +658,7 @@ export function roomGoneChances(input: Omit<StartupForecastInput, "picks" | "pla
     ...input.picks.map((p) => ({ pickNo: p.pickNo, slot: String(p.pickNo), rosterId: p.rosterId, mine: false })),
     { pickNo: (input.picks[input.picks.length - 1]?.pickNo ?? 0) + 1, slot: "", rosterId: null, mine: true },
   ];
-  const f = startupForecast({ ...input, picks, planCount: 1 });
+  const f = startupForecast({ ...input, picks, ahead: 1 });
   const out = new Map<string, number>();
   if (f) for (const [key, v] of f.there) out.set(key, 1 - v.mine);
   return out;

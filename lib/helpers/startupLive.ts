@@ -152,6 +152,26 @@ export function startupLineup(rosterPositions: readonly string[] | null | undefi
 export interface PastKickerStartup {
   teams: number;
   kickerPickNos: number[];
+  /** The startup's season: the class its kickers stood for (absent in the offline fit's list). */
+  season?: number;
+}
+
+/**
+ * Classes whose kicker startups are left out of the kicker room. The user, 12/13/2026: "generally 4.12 is gone before
+ * end of round 22 -23 last year was outlier as it was a weak draft class". Measured the same day on his 12-team
+ * Superflex kicker startups: the last pick of a four-round rookie draft (kicker 48) went in rounds 19.3 to 24.3 in
+ * 2024 (six startups, middle 21.2) and 20.6 and 23.4 in 2025; in 2026 it went in rounds 24.9 and 26.3, and the first
+ * kicker at picks 17 to 20 against 7 to 13 in 2024. With 2026 in, the middle of kicker 48 is pick 268 (round 22.3);
+ * without it 254 (round 21.2).
+ */
+export const KICKER_ROOM_WEAK_CLASSES: readonly number[] = [2026];
+/** With fewer other startups than this, the weak classes are read after all. */
+export const KICKER_ROOM_MIN_STARTUPS = 3;
+
+/** The past kicker startups the kicker room stands on: the weak classes left out while enough others remain. */
+export function kickerRoomHistory<T extends Pick<PastKickerStartup, "season">>(history: readonly T[]): T[] {
+  const kept = history.filter((h) => h.season == null || !KICKER_ROOM_WEAK_CLASSES.includes(h.season));
+  return kept.length >= KICKER_ROOM_MIN_STARTUPS ? kept : [...history];
 }
 
 /** A startup is one of kicker picks when it took at least this many rounds' worth of kickers: a league that starts a

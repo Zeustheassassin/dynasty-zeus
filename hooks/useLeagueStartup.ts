@@ -41,10 +41,11 @@ import { draftedKeys, draftPickOrder, draftRounds, draftStage, myDraftRow, type 
 import { getCurrentNflWeek } from "../lib/helpers/season";
 import { leagueStartupDraft, startupBoard, type StartupBoard } from "../lib/helpers/startupBoard";
 import { readStartup, type StartupClass, type StartupRead } from "../lib/helpers/startupClass";
-import { kickerRoom, type KickerRoom } from "../lib/helpers/startupLive";
+import { emptyAdviceTeam, startupAdvice, type AdviceBack, type AdviceTeam, type StartupAdvice } from "../lib/helpers/startupAdvice";
+import { kickerRoom, kickerRoomHistory, type KickerRoom } from "../lib/helpers/startupLive";
 import { roomModelFor, type RoomBoard } from "../lib/helpers/startupMarketBoard";
 import { plainPickOrder, roomOrder, startupPickModel, type StartupPickModel } from "../lib/helpers/startupPicks";
-import { roomSlots, roomTeamsFromPicks, startupForecast, type StartupForecast } from "../lib/helpers/startupRoom";
+import { ROOM_POSITIONS, roomSlots, roomTeamsFromPicks, startupForecast, type RoomTeam, type StartupForecast } from "../lib/helpers/startupRoom";
 import type { StartupPool } from "../lib/helpers/startupPool";
 import type { SleeperDraftPick, SleeperLeague, SleeperNFLState, SleeperTradedPick, SleeperUser } from "../lib/types";
 import { useDraftBoardClass } from "./useDraftBoardClass";
@@ -111,6 +112,11 @@ export interface LeagueStartup {
   /** Who goes before the user's next pick and the one after (S9). Null unless asked for (`forecast`), and while there
    *  is no order to read, the startup is done, or the user has no pick left. */
   forecast: StartupForecast | null;
+  /** Which of his best to take now and which can wait, his needs against the room, his handcuffs (2026-12-13;
+   *  startupAdvice.ts). Null without a forecast. */
+  advice: StartupAdvice | null;
+  /** The past kicker startups the kicker room stands on, and how many of a weak class are left out of it. */
+  kickerRoomOn: { used: number; leftOut: number };
   /** Where rooms usually take kicker N (the user's past kicker startups): what a practice's pool is built with. */
   kickerRoomOf: (n: number) => KickerRoom | null;
   /** The board the room is read on: the practice's own while one is read, else the account's setting. */
@@ -188,7 +194,10 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
   // start one).
   const history = useKickerStartupHistory(user?.user_id ?? null, Number(season), realDraft?.draft_id ?? null, on && read?.kind === "kickers");
   const roomTeams = read?.teams || teams;
-  const kickerRoomOf = useCallback((n: number) => kickerRoom(history.startups, n, roomTeams), [history.startups, roomTeams]);
+  // A weak class's startups are left out (the user, 12/13: 2026 "was outlier as it was a weak draft class").
+  const kickerHistory = useMemo(() => kickerRoomHistory(history.startups), [history.startups]);
+  const kickerRoomOn = useMemo(() => ({ used: kickerHistory.length, leftOut: history.startups.length - kickerHistory.length }), [kickerHistory, history.startups]);
+  const kickerRoomOf = useCallback((n: number) => kickerRoom(kickerHistory, n, roomTeams), [kickerHistory, roomTeams]);
   // The room's board: a practice drafts off the one it was set on (its pool is built on it), anything else off the
   // account's setting.
   const roomBoard: RoomBoard = practice ? practice.state.setup.board ?? "adp" : settings.startupRoomBoard;
@@ -221,17 +230,20 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
   // lean. The room drafts from its own board (Sleeper's ADP and the market, or the market alone moved by position),
   // never from the user's blend, and by the numbers fitted on that board.
   const rosterPositions = selectedLeague?.roster_positions;
-  const forecast = useMemo((): StartupForecast | null => {
-    if (!wantForecast || !pool || !usualOf || !order || !read || stage === "done" || myRosterIds.size === 0 || !(roomTeams >= 2)) return null;
-    const left = pool.rows.filter((r) => !r.taken);
-    // A kicker stands for a rookie pick only where the lineup starts none.
+  // What every team has taken so far (a kicker stands for a rookie pick only where the lineup starts none).
+  const roomState = useMemo(() => {
+    if (!wantForecast || !read) return null;
     const kickerPicks = read.kind === "kickers" && !read.kSlot;
-    const made = picks.filter((p) => p.player_id);
-    const madeNos = new Set(made.map((p) => Number(p.pick_no)));
-    const state = roomTeamsFromPicks(made.map((p) => ({
+    return roomTeamsFromPicks(picks.filter((p) => p.player_id).map((p) => ({
       pickNo: Number(p.pick_no), rosterId: Number(p.roster_id) || null,
       pos: String(p.metadata?.position ?? players[p.player_id]?.position ?? ""), age: players[p.player_id]?.age ?? null,
     })), kickerPicks);
+  }, [wantForecast, read, picks, players]);
+  const forecast = useMemo((): StartupForecast | null => {
+    if (!wantForecast || !pool || !usualOf || !order || !read || !roomState || stage === "done" || myRosterIds.size === 0 || !(roomTeams >= 2)) return null;
+    const left = pool.rows.filter((r) => !r.taken);
+    const madeNos = new Set(picks.filter((p) => p.player_id).map((p) => Number(p.pick_no)));
+    const state = roomState;
     return startupForecast({
       players: left.filter((r) => r.kind !== "pick").map((r) => ({ key: r.key, name: r.name, pos: r.pos, age: r.age, usual: usualOf.get(r.key) ?? pool.rows.length, blend: r.blend })),
       kickers: left.filter((r) => r.kind === "pick" && r.pick).map((r) => ({ key: r.key, name: r.name, n: r.pick!.n, usual: usualOf.get(r.key) ?? pool.rows.length, blend: r.blend })),
@@ -239,10 +251,44 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
       teams: state.teams, teamCount: roomTeams, slots: roomSlots(rosterPositions), recent: state.recent, kickersTaken: state.kickersTaken,
       model: roomModelFor(roomBoard),
     });
-  }, [wantForecast, pool, usualOf, order, read, stage, myRosterIds, roomTeams, picks, players, rosterPositions, roomBoard]);
+  }, [wantForecast, pool, usualOf, order, read, roomState, stage, myRosterIds, roomTeams, picks, rosterPositions, roomBoard]);
+
+  // 12/13: which of his best to take now and which can wait, read over his next few picks; his needs against what the
+  // other teams hold; the handcuffs of his backs.
+  const advice = useMemo((): StartupAdvice | null => {
+    if (!forecast || !board || !order || !roomState) return null;
+    const ids = new Set<number>(roomState.teams.keys());
+    for (const o of order) { if (o.originalRosterId != null) ids.add(o.originalRosterId); if (o.ownerRosterId != null) ids.add(o.ownerRosterId); }
+    const asTeam = (t: RoomTeam | undefined): AdviceTeam => {
+      const out = emptyAdviceTeam();
+      if (t) { ROOM_POSITIONS.forEach((pos, i) => { out.counts[pos] = t.counts[i]; }); out.kickers = t.kickers; }
+      return out;
+    };
+    const mine = emptyAdviceTeam();
+    const others: AdviceTeam[] = [];
+    for (const id of ids) {
+      const t = asTeam(roomState.teams.get(id));
+      if (!myRosterIds.has(id)) { others.push(t); continue; }
+      for (const pos of ROOM_POSITIONS) mine.counts[pos] += t.counts[pos];
+      mine.kickers += t.kickers;
+    }
+    const blendOf = new Map(board.rows.map((r) => [r.key, r.blend]));
+    const backs: AdviceBack[] = [];
+    for (const p of picks) {
+      if (!p.player_id || !myRosterIds.has(Number(p.roster_id))) continue;
+      const info = players[p.player_id];
+      if (String(p.metadata?.position ?? info?.position ?? "") !== "RB") continue;
+      backs.push({
+        playerId: String(p.player_id),
+        name: [p.metadata?.first_name, p.metadata?.last_name].filter(Boolean).join(" ") || info?.full_name || String(p.player_id),
+        team: info?.team ?? p.metadata?.team ?? null, depth: info?.depth_chart_order ?? null, value: blendOf.get(String(p.player_id)) ?? 0,
+      });
+    }
+    return startupAdvice({ rows: board.rows, forecast, mine, others, backs, depthOf: (id) => players[id]?.depth_chart_order ?? null });
+  }, [forecast, board, order, roomState, myRosterIds, picks, players]);
 
   return {
     on, draft, realDraft, realTradedPicks, practice: !!practice, stage, live, picks, tradedPicks, checkedAt, checked: !!check, draftRow, myRosterIds,
-    season, teams, read, pool, status, sources, history, board, order, pickModel, forecast, kickerRoomOf, roomBoard, usualOf,
+    season, teams, read, pool, status, sources, history, board, order, pickModel, forecast, advice, kickerRoomOn, kickerRoomOf, roomBoard, usualOf,
   };
 }
