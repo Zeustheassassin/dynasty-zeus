@@ -56,6 +56,10 @@
     {
       "path": "/api/cron/lineup-holes",
       "schedule": "45 16 * 11-12,1 0"
+    },
+    {
+      "path": "/api/cron/network-trades",
+      "schedule": "35 */6 * * *"
     }
   ]
 }

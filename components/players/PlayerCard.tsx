@@ -11,6 +11,9 @@
 //   trades      every team's trades of him in the leagues on the account,
 //               from the kept trades, his value that day beside today's
 //               (PlayerTrades.tsx; competitor sweep W5)
+//   other leagues  real trades of him in a sample of leagues the user isn't
+//               in, kept by the network-trades cron (OutsideTrades.tsx;
+//               competitor sweep W10)
 //   projection  the model's points still to come this season and next
 //               season's points a game × games, the selected league's scoring
 //   contract    his NFL deal and the coming season's call (Players → Contracts)
@@ -35,6 +38,7 @@ import { logger } from "../../lib/logger";
 import { ContractChips } from "../contracts/ContractSituation";
 import ValueOverTime from "./ValueOverTime";
 import PlayerTrades from "./PlayerTrades";
+import OutsideTrades from "./OutsideTrades";
 import { useAuth } from "../../lib/AuthContext";
 import { rosterOwnerFromOverview, type KeptTradeMe } from "../../lib/helpers/keptTrades";
 import type { LeagueOverviewEntry, SleeperUser } from "../../lib/types";
@@ -234,6 +238,12 @@ export default function PlayerCard({
         <Block label="Trades in your leagues">
           <PlayerTrades playerId={playerId} value={dynasty} generic={p?.value ?? rawFcValues[playerId]} playerValue={pieceValue} pickValues={pickFcValues}
             uid={supabaseUser?.id ?? null} me={tradeMe} rosterOwnerOf={rosterOwnerOf} leagueNameOf={leagueNameOf} />
+        </Block>
+
+        <Block label="Trades in other leagues">
+          <OutsideTrades playerId={playerId} value={dynasty} generic={p?.value ?? rawFcValues[playerId]} playerValue={pieceValue} pickValues={pickFcValues}
+            signedIn={supabaseUser != null} leagueNameOf={leagueNameOf}
+            league={selectedLeague ? { name: selectedLeague.name, teams: selectedLeague.total_rosters || rosters.length } : null} />
         </Block>
 
         <Block label="Projection">

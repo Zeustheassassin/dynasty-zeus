@@ -288,6 +288,14 @@ export const COMPILE_TARGET_RPM = 360;
 export const LEAGUE_TX_CRON_RPM = 200;
 
 /**
+ * Request pace for the network-trades cron (app/api/cron/network-trades; competitor sweep W10), in requests per
+ * minute. Every 6 hours at :35, 11 minutes at most: once the season's trades are read, a day is ~2 calls for each of
+ * the 1,000 leagues read (~7 min at this pace, in one run); the first days read each league's season so far
+ * (~14 calls a league in December) in the same runs. Under the background cap (60 a 10 s window) like the others.
+ */
+export const NETWORK_TRADES_CRON_RPM = 300;
+
+/**
  * Request pace for the sims cron (app/api/cron/simulation-history), in requests per minute. Hourly at :30 since the
  * site revamp's R6 (2026-12-02; Tuesdays only before), running only the leagues that are due (lib/helpers/simSchedule.ts):
  * in season the whole account list once a day after 09:00 UTC, so the 09:30 run is the big one: ~94 leagues x (4 core +
