@@ -75,7 +75,7 @@ interface MainLayoutProps {
   setDraftHubSection: (s: DraftSection) => void;
   openPlayer: (id: string) => void;
   /** The player card (site revamp R10): the player whose card is open (null: none) and what it needs. */
-  playerCard: Omit<PlayerCardProps, "playerId" | "currentNflWeek"> & { id: string | null };
+  playerCard: Omit<PlayerCardProps, "playerId" | "currentNflWeek" | "sleeperUser" | "leagueOverviewData"> & { id: string | null };
   setTodoView: (view: TodoView) => void;
   // The search box reaches every screen's tabs (site revamp R17).
   setScoutingTab: (tab: ScoutingTab) => void;
@@ -493,6 +493,8 @@ export function MainLayout({
           playerStances={playerCard.playerStances}
           onSetPlayerStance={playerCard.onSetPlayerStance}
           currentNflWeek={getCurrentNflWeek(nflState)}
+          sleeperUser={user}
+          leagueOverviewData={leagueOverviewData}
         />
       )}
       {paletteOpen && (

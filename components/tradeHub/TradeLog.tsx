@@ -3,7 +3,8 @@
 // Completed trades, every league (site revamp R9: the Trade screen's History
 // tab, the full record). The last 30 days come from Sleeper (pick slots
 // resolved); everything older comes from the trades the league-transactions
-// cron keeps (since April 2026). Values are today's. Which leagues show is the
+// cron keeps (since January 2026; his roster in one is read by name, as the
+// kept owner map holds names: lib/helpers/keptTrades.ts). Values are today's. Which leagues show is the
 // History tab's call (2026-12-06: its two pills, every league or the selected
 // one); a trade kept under an earlier season's id counts as its league's.
 // ============================================================
@@ -12,7 +13,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { getStoredPickValue, formatRelativeDate } from "../../lib/helpers";
 import type { TradeAttempt, SleeperUser, SleeperTradedPick, AnnotatedTransaction } from "../../lib/types";
 import type { AnnotatedTrade } from "../../hooks/useUserTrades";
-import { fetchCachedUserTrades } from "../../hooks/leagueTransactionsFetch";
+import { fetchKeptTrades } from "../../hooks/leagueTransactionsFetch";
+import { myRosterInKeptTrade, type KeptTradeMe, type RosterOwnerOf } from "../../lib/helpers/keptTrades";
 import { useLeagueChainIndex } from "../../hooks/useLeagueChain";
 import { currentLeagueId } from "../../lib/leagueChain";
 import { usePlayers } from "../../lib/PlayersContext";
@@ -34,22 +36,22 @@ interface TradeLogProps {
   onMarkAttempted: (attempt: Omit<TradeAttempt, "id" | "user_id" | "attempted_at" | "resolved_at">) => Promise<void>;
   /** The signed-in account (the kept trades are per account). */
   uid: string | null;
-  /** An owner's name in a league (the kept trades carry owner ids only). */
-  ownerNameOf: (leagueId: string, ownerId: string) => string | null;
+  /** Who holds a roster in a league today (the kept trades name their owners; this is the fallback). */
+  rosterOwnerOf: RosterOwnerOf;
   /** The one league to show (the History tab's league pill); null: every league. */
   leagueId: string | null;
 }
 
 /** A kept trade in the shape of a fresh one. */
-function fromCache(t: AnnotatedTransaction, me: string, ownerNameOf: TradeLogProps["ownerNameOf"]): AnnotatedTrade | null {
-  const myRosterId = (t.roster_ids ?? []).find((rid) => t.rosterOwnerMap?.[rid] === me);
+export function fromCache(t: AnnotatedTransaction, me: KeptTradeMe, rosterOwnerOf?: RosterOwnerOf): AnnotatedTrade | null {
+  const myRosterId = myRosterInKeptTrade(t, me, rosterOwnerOf);
   if (myRosterId == null) return null;
+  // The kept map names each roster's owner (no user ids).
   const rosterToOwner: Record<number, string> = {}, rosterToName: Record<number, string> = {};
-  for (const [rid, owner] of Object.entries(t.rosterOwnerMap ?? {})) {
-    rosterToOwner[Number(rid)] = owner;
-    const name = ownerNameOf(t.leagueId, owner);
+  for (const [rid, name] of Object.entries(t.rosterOwnerMap ?? {})) {
     if (name) rosterToName[Number(rid)] = name;
   }
+  if (me.userId) rosterToOwner[myRosterId] = me.userId;
   return {
     ...t,
     draft_picks: (t.draft_picks ?? []).map((p) => ({ ...p, resolvedSlot: `${p.season} Rd ${p.round}` })),
@@ -57,11 +59,11 @@ function fromCache(t: AnnotatedTransaction, me: string, ownerNameOf: TradeLogPro
   };
 }
 
-function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId, user, loadUserTrades, onMarkAttempted, uid, ownerNameOf, leagueId }: TradeLogProps) {
+function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId, user, loadUserTrades, onMarkAttempted, uid, rosterOwnerOf, leagueId }: TradeLogProps) {
   const players = usePlayers();
   const { leagueAdjustedFcValues: calcFcValues, pickFcValues } = useValues();
   const [logged, setLogged] = useState<Set<string>>(new Set());
-  const [kept, setKept] = useState<{ me: string; trades: AnnotatedTransaction[] } | null>(null);
+  const [kept, setKept] = useState<{ uid: string; trades: AnnotatedTransaction[] } | null>(null);
   const [keptError, setKeptError] = useState<string | null>(null);
   const chain = useLeagueChainIndex();
   // How many trades show: back to one page whenever the league shown changes.
@@ -81,13 +83,13 @@ function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId
 
   // Everything older, from the kept trades.
   useEffect(() => {
-    if (!uid || !me) return;
+    if (!uid) return;
     let cancelled = false;
-    fetchCachedUserTrades(uid, me)
-      .then((trades) => { if (!cancelled) { setKept({ me, trades }); setKeptError(null); } })
+    fetchKeptTrades(uid)
+      .then((trades) => { if (!cancelled) { setKept({ uid, trades }); setKeptError(null); } })
       .catch((err) => { if (!cancelled) { log.warn("trade history read failed", { err: String(err) }); setKeptError("Couldn’t read your older trades — try again in a minute."); } });
     return () => { cancelled = true; };
-  }, [uid, me]);
+  }, [uid]);
 
   // The top bar's refresh (site revamp R2).
   useRefreshSpot({
@@ -102,15 +104,16 @@ function TradeLog({ tradeHubData, loadingTradeHub, tradeHubError, tradeHubUserId
   const trades = useMemo(() => {
     const byId = new Map<string, AnnotatedTrade>();
     for (const t of isMyData ? tradeHubData ?? [] : []) byId.set(String(t.transaction_id), t);
-    if (kept && kept.me === me && me) {
+    if (kept && kept.uid === uid && me) {
+      const mine: KeptTradeMe = { userId: me, names: [user?.display_name, user?.username] };
       for (const t of kept.trades) {
         if (byId.has(String(t.transaction_id))) continue;
-        const shaped = fromCache(t, me, ownerNameOf);
+        const shaped = fromCache(t, mine, rosterOwnerOf);
         if (shaped) byId.set(String(t.transaction_id), shaped);
       }
     }
     return [...byId.values()].filter((t) => !leagueId || currentLeagueId(chain, String(t.leagueId)) === leagueId).sort((a, b) => Number(b.status_updated ?? b.created) - Number(a.status_updated ?? a.created));
-  }, [isMyData, tradeHubData, kept, me, ownerNameOf, leagueId, chain]);
+  }, [isMyData, tradeHubData, kept, uid, me, user?.display_name, user?.username, rosterOwnerOf, leagueId, chain]);
 
   const val = (pid: string) => (calcFcValues as Record<string, number>)[pid] ?? 0;
   const pickVal = (p: SleeperTradedPick) => {

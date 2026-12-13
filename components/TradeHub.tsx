@@ -61,6 +61,7 @@ import FinderReportCardPanel from "./tradeHub/FinderReportCardPanel";
 import MyTradeRecord from "./tradeHub/MyTradeRecord";
 import { useLeagueDraftNight } from "../lib/DraftNightContext";
 import { pickIsUsed } from "../lib/helpers/draftNight/draftNight";
+import { rosterOwnerFromOverview } from "../lib/helpers/keptTrades";
 
 // Stable empty defaults (spy views and tests don't pass these).
 const NO_OVERVIEW: Record<string, LeagueOverviewEntry> = {};
@@ -284,7 +285,7 @@ function TradeHub({
   }, [leagues]);
   const leagueNames = useMemo(() => new Map(leagues.map((l) => [String(l.league_id), l.name])), [leagues]);
   const leagueName = useCallback((id: string) => leagueNames.get(String(id)) ?? "A league you left", [leagueNames]);
-  const ownerNameOf = useCallback((id: string, ownerId: string) => leagueOverviewData?.[id]?.userMap?.[ownerId] ?? null, [leagueOverviewData]);
+  const rosterOwnerOf = useMemo(() => rosterOwnerFromOverview(leagueOverviewData), [leagueOverviewData]);
 
   const showCalculator = useCallback(() => {
     if (typeof document !== "undefined") document.getElementById("calculator")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -613,7 +614,7 @@ function TradeHub({
               loadUserTrades={loadUserTrades}
               onMarkAttempted={markAttempted}
               uid={supabaseUser?.id ?? null}
-              ownerNameOf={ownerNameOf}
+              rosterOwnerOf={rosterOwnerOf}
               leagueId={historyLeagueId}
             />
           </div>

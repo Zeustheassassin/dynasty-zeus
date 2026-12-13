@@ -8,6 +8,9 @@
 //               model's rank beside the market's (hooks/useModelMarket.ts)
 //   over time   his value each saved day, the move over 30 and 90 days, the
 //               high and the low (ValueOverTime.tsx; competitor sweep W3)
+//   trades      every team's trades of him in the leagues on the account,
+//               from the kept trades, his value that day beside today's
+//               (PlayerTrades.tsx; competitor sweep W5)
 //   projection  the model's points still to come this season and next
 //               season's points a game × games, the selected league's scoring
 //   contract    his NFL deal and the coming season's call (Players → Contracts)
@@ -31,6 +34,10 @@ import { formatGrade, gradeTier } from "../../lib/scouting/prospectGrade";
 import { logger } from "../../lib/logger";
 import { ContractChips } from "../contracts/ContractSituation";
 import ValueOverTime from "./ValueOverTime";
+import PlayerTrades from "./PlayerTrades";
+import { useAuth } from "../../lib/AuthContext";
+import { rosterOwnerFromOverview, type KeptTradeMe } from "../../lib/helpers/keptTrades";
+import type { LeagueOverviewEntry, SleeperUser } from "../../lib/types";
 import { StancePicker } from "../shared/StancePicker";
 import { PlayerPhoto, TeamLogo } from "../ui/Media";
 import { Chip, Label } from "../LeagueHub/page/Bars";
@@ -50,6 +57,10 @@ export interface PlayerCardProps {
   onSetPlayerStance: (playerId: string, stance: Stance | null) => void;
   /** 0 outside the regular season. */
   currentNflWeek: number;
+  /** The linked Sleeper account (whose side of a trade is the user's). */
+  sleeperUser: SleeperUser | null;
+  /** The leagues on the account (current names, who holds each roster today). */
+  leagueOverviewData: Record<string, LeagueOverviewEntry>;
 }
 
 // ── The user's scouting grade ───────────────────────────────────
@@ -126,11 +137,13 @@ function Block({ label, children }: { label: string; children: React.ReactNode }
 
 export default function PlayerCard({
   playerId, onClose, onOpenProjections, shares, totalLeagues, playerStances, onSetPlayerStance, currentNflWeek,
+  sleeperUser, leagueOverviewData,
 }: PlayerCardProps) {
   useModalBehavior(onClose);
   const players = usePlayers();
   const { selectedLeague, rosters, users } = useLeague();
-  const { leagueAdjustedFcValues, leagueAdjustedRedraftValues, rawFcValues, rawRedraftValues } = useValues();
+  const { leagueAdjustedFcValues, leagueAdjustedRedraftValues, rawFcValues, rawRedraftValues, pickFcValues } = useValues();
+  const { supabaseUser } = useAuth();
   const mm = useModelMarket(selectedLeague, rosters.length, currentNflWeek);
   const { situation, loading: contractsLoading, error: contractsError } = useContractSituation();
   const scout = useScoutGrade(playerId);
@@ -156,6 +169,16 @@ export default function PlayerCard({
     const r = rosters.find((x) => x.players?.includes(playerId));
     return r ? { name: users[r.owner_id ?? ""] ?? `Team ${r.roster_id}`, mine: share != null && share.leagues.includes(selectedLeague.name) } : { name: null, mine: false };
   }, [selectedLeague, rosters, users, playerId, share]);
+
+  // The trades of him in the user's leagues (W5).
+  const tradeMe = useMemo<KeptTradeMe | null>(
+    () => (sleeperUser ? { userId: sleeperUser.user_id, names: [sleeperUser.display_name, sleeperUser.username] } : null),
+    [sleeperUser],
+  );
+  const rosterOwnerOf = useMemo(() => rosterOwnerFromOverview(leagueOverviewData), [leagueOverviewData]);
+  const leagueNameOf = useMemo(() => (id: string) => leagueOverviewData?.[id]?.league?.name ?? null, [leagueOverviewData]);
+  const pieceValue = useMemo(() => (id: string) => (inLeague ? leagueAdjustedFcValues[id] : rawFcValues[id] ?? leagueAdjustedFcValues[id]) ?? 0,
+    [inLeague, leagueAdjustedFcValues, rawFcValues]);
 
   const contract = (() => {
     const otc = situation?.bySleeper[playerId];
@@ -206,6 +229,11 @@ export default function PlayerCard({
 
         <Block label="Value over time">
           <ValueOverTime playerId={playerId} value={dynasty} generic={p?.value ?? rawFcValues[playerId]} leagueName={inLeague ? selectedLeague.name : null} />
+        </Block>
+
+        <Block label="Trades in your leagues">
+          <PlayerTrades playerId={playerId} value={dynasty} generic={p?.value ?? rawFcValues[playerId]} playerValue={pieceValue} pickValues={pickFcValues}
+            uid={supabaseUser?.id ?? null} me={tradeMe} rosterOwnerOf={rosterOwnerOf} leagueNameOf={leagueNameOf} />
         </Block>
 
         <Block label="Projection">

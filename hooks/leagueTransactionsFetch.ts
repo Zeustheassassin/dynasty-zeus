@@ -17,6 +17,7 @@ import {
   RECENT_TRADE_WINDOW_DAYS,
 } from "../lib/constants";
 import type { AnnotatedTransaction } from "../lib/types";
+import { myRosterInKeptTrade, type KeptTradeMe, type RosterOwnerOf } from "../lib/helpers/keptTrades";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -54,25 +55,55 @@ export async function fetchCachedLeagueTransactions(
     .map((r) => r.payload as AnnotatedTransaction);
 }
 
+// ── Every kept trade ───────────────────────────────────────────
+
+/** How long a read of the kept trades stands (the cron runs every 2 hours). */
+const KEPT_TRADES_FRESH_MS = 30 * 60 * 1000;
+const keptTrades = new Map<string, { at: number; promise: Promise<AnnotatedTransaction[]> }>();
+
+/** Empties the kept-trades cache (tests). */
+export function resetKeptTradesCache(): void {
+  keptTrades.clear();
+}
+
+/**
+ * Every completed trade the cron has kept for this account, every team's, newest first (since January 2026; about
+ * 1 KB a trade, ~900 on the largest account on 12/13). Read in pages of 1,000 (PostgREST's cap) once per half hour
+ * and shared: the player card (W5) and the Trade screen's History read the same copy. Throws when the read fails.
+ */
+export function fetchKeptTrades(uid: string, now: number = Date.now()): Promise<AnnotatedTransaction[]> {
+  const hit = keptTrades.get(uid);
+  if (hit && now - hit.at < KEPT_TRADES_FRESH_MS) return hit.promise;
+  const promise = (async () => {
+    const out: AnnotatedTransaction[] = [];
+    const PAGE = 1000;
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase.from("league_transactions_cache").select("payload, created")
+        .eq("user_id", uid).eq("payload->>type", "trade")
+        // transaction_id breaks ties, so a page edge never skips or repeats a trade.
+        .order("created", { ascending: false }).order("transaction_id").range(from, from + PAGE - 1);
+      if (error) throw new Error(`kept trades read failed: ${error.message}`);
+      const rows = (data ?? []) as CacheRow[];
+      for (const r of rows) {
+        const t = r.payload as AnnotatedTransaction;
+        if (t?.status === "complete") out.push(t);
+      }
+      if (rows.length < PAGE) break;
+    }
+    return out;
+  })();
+  keptTrades.set(uid, { at: now, promise });
+  promise.catch(() => { if (keptTrades.get(uid)?.promise === promise) keptTrades.delete(uid); });
+  return promise;
+}
+
 /**
  * Every completed trade of the user's own that the cron has kept (site revamp R9: the Trade screen's History shows
- * the full record, not the last 30 days), newest first. `sleeperUserId` picks the trades one of his rosters was in.
- * The cron has kept trades since April 2026. Throws when the read fails.
+ * the full record, not the last 30 days), newest first. Which roster was his is read by name
+ * (lib/helpers/keptTrades.ts myRosterInKeptTrade: the kept owner map holds names, not user ids). Throws when the
+ * read fails.
  */
-export async function fetchCachedUserTrades(uid: string, sleeperUserId: string): Promise<AnnotatedTransaction[]> {
-  const out: AnnotatedTransaction[] = [];
-  const PAGE = 1000;
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await supabase.from("league_transactions_cache").select("payload, created")
-      .eq("user_id", uid).eq("payload->>type", "trade").order("created", { ascending: false }).range(from, from + PAGE - 1);
-    if (error) throw new Error(`trade history read failed: ${error.message}`);
-    const rows = (data ?? []) as CacheRow[];
-    for (const r of rows) {
-      const t = r.payload as AnnotatedTransaction;
-      if (t?.status !== "complete") continue;
-      if ((t.roster_ids ?? []).some((rid) => t.rosterOwnerMap?.[rid] === sleeperUserId)) out.push(t);
-    }
-    if (rows.length < PAGE) break;
-  }
-  return out;
+export async function fetchCachedUserTrades(uid: string, me: KeptTradeMe, ownerOf?: RosterOwnerOf): Promise<AnnotatedTransaction[]> {
+  const all = await fetchKeptTrades(uid);
+  return all.filter((t) => myRosterInKeptTrade(t, me, ownerOf) != null);
 }
