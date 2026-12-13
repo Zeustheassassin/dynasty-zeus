@@ -109,6 +109,8 @@ export interface ChartPlayer {
   share: number | null;
   /** Dynasty value, the last tie-break. */
   value: number;
+  /** Seasons played (Sleeper's years_exp; 0 = a rookie), when known: D4 finds a drafted rookie by name with it. */
+  exp?: number | null;
   /** The user's stays / goes call for the chart's season, when one can apply to him (undefined = none can:
    *  no contract row, or the calls are for another season). */
   call?: "stays" | "goes" | null;

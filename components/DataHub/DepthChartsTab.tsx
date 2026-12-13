@@ -13,11 +13,17 @@
 // unknown: the same Goes call as the Contracts tab), add an arrival from any
 // team or free agency, and add draft slots (Round 1 / 2 / 3 / Day 3).
 // lib/depthChartBuilder.ts holds the rules; hooks/useDepthChart.ts the saves.
-// Nothing here changes a projection yet: the model reads the chart in D3.
+// The model reads it (D3, lib/projections/depthChartRead.ts). After the NFL
+// draft (D4) the panel above the teams (DepthChartReview.tsx) offers each
+// drafted rookie into his team's draft add, and each room he ordered says
+// where Sleeper starts someone his order doesn't.
 
 import React, { useMemo, useState } from "react";
 import { useContractSituation } from "../../hooks/useContractSituation";
 import { useDepthChart, type SaveStatus } from "../../hooks/useDepthChart";
+import { useClassDraft } from "../../hooks/useClassDraft";
+import { sleeperDiff } from "../../lib/depthChartDraft";
+import DepthChartReview from "./DepthChartReview";
 import { useValues } from "../../lib/ValuesContext";
 import { overrideFor, type OverrideCall } from "../../lib/contractSituation";
 import {
@@ -55,6 +61,7 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
   const values = Object.keys(rawFcValues).length ? rawFcValues : leagueAdjustedFcValues;
   const [teamId, setTeamId] = useState<number>(TEAM_IDS[0]);
   const [showAll, setShowAll] = useState(false);
+  const draft = useClassDraft(season);
 
   // The calls are for the next draft's season; from May to August that is the season after the chart's, and
   // then the chart's moves alone say who leaves (lib/depthChartBuilder.ts header).
@@ -71,7 +78,7 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
       out.push({
         id, name: p.full_name || `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim() || id,
         pos: p.position as RoomPos, teamId: team, order: p.depth_chart_order ?? null, spot: p.depth_chart_position ?? null,
-        share: sit?.snapShare ?? null, value: values[id] ?? 0,
+        share: sit?.snapShare ?? null, value: values[id] ?? 0, exp: p.years_exp ?? null,
         call: callsApply && otcId != null ? overrideFor(overrides, otcId, season) : undefined,
       });
     }
@@ -118,9 +125,13 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
           for each role (Sleeper&apos;s slot receiver goes in Slot or Backup Slot; X and Z are a first guess for you to set). Reorder it, mark a player leaving
           (to a team or unknown), add an arrival or a draft add. A room you never touch keeps following Sleeper.
           {callsApply ? " Leaving is your Goes call on the Contracts tab: one call, both places." : ` Your Contracts calls are for ${situation?.season ?? "another season"} now, so leaving here is kept on the chart only.`}
-          {" "}Saved once a day as a dated history. The model doesn&apos;t read it yet.
+          {" "}Saved once a day as a dated history. The next-season model reads where players go, your draft adds (as
+          rookies arriving) and your QB order.
         </p>
       </div>
+
+      <DepthChartReview season={season} doc={doc} update={update} ladders={ladders} chartPlayers={chartPlayers}
+        draft={draft} onGoTo={setTeamId} onOpen={openPlayer} />
 
       <nav aria-label="NFL teams" className="flex flex-wrap gap-1">
         {TEAM_IDS.map((id) => (
@@ -191,6 +202,7 @@ function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen
   // A draft add, an arrival or a player new to his order is never hidden behind "Whole rooms".
   const lastFlagged = room.entries.reduce((m, e, i) => (e.kind === "draft" || (e.kind === "player" && (e.arrivingFrom !== undefined || e.isNew)) ? i : m), -1);
   const shown = showAll ? n : Math.max(SHOWN[room.pos], lastFlagged + 1);
+  const diff = useMemo(() => sleeperDiff(room), [room]);
 
   const matches = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -207,6 +219,13 @@ function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen
         <h4 className="text-[14px] font-semibold text-ink">{room.pos} <span className="text-[12px] font-normal text-ink-3">{room.edited ? "your order" : "Sleeper's order"}</span></h4>
         {room.edited && <button onClick={onReset} className="text-[12px] text-ink-3 hover:text-ink" title="Back to Sleeper's order, without your draft adds">Reset</button>}
       </div>
+      {diff.length > 0 && (
+        <p className="border-b border-line px-3 py-1 text-[12px] text-ink-3">
+          Sleeper starts {diff.map((d, i) => (
+            <React.Fragment key={d.player.id}>{i ? ", " : ""}<span className="text-ink-2">{d.player.name}</span> (yours: {d.yours})</React.Fragment>
+          ))}
+        </p>
+      )}
       <ol className="divide-y divide-line">
         {room.entries.slice(0, shown).map((e, i) => (
           <React.Fragment key={e.kind === "draft" ? e.entry : e.player.id}>
