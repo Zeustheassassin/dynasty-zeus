@@ -93,7 +93,10 @@ import {
 } from "../../lib/helpers/practiceDraft";
 import { trialDraftOf, trialRealTeam, trialSeeds } from "../../lib/helpers/practiceTrial";
 import { isDraftBoardDormant } from "../../lib/helpers/season";
-import { NEED_STEP, REACH_MIN, WAIT_SAFE, type AdviceHandcuff, type AdviceNeed, type AdvicePick, type StartupAdvice } from "../../lib/helpers/startupAdvice";
+import {
+  NEED_STEP, QB_AGE_LINE, QB_ESTABLISHED, QB_ROOM_GOAL, QB_ROOM_ROUND, REACH_MIN, WAIT_SAFE,
+  type AdviceHandcuff, type AdviceNeed, type AdvicePick, type AdviceQbRoom, type StartupAdvice,
+} from "../../lib/helpers/startupAdvice";
 import { TIER_STEP, type StartupBoardRow } from "../../lib/helpers/startupBoard";
 import { myKickerPicks, STARTUP_CLASSES, type StartupClass, type StartupRead } from "../../lib/helpers/startupClass";
 import { MARKET_BOARD, marketShift, placeToPick, roomModelFor, slotCurves, slotOf, type RoomBoard } from "../../lib/helpers/startupMarketBoard";
@@ -230,7 +233,8 @@ function BestCard({ row: r, label, leftInTier, anyTaken, advice, pick, need, top
       </div>
       {pick && advice && (
         <p className="mt-2 text-[12px] text-ink-2">
-          {pick.why === "need" ? null
+          {pick.why === "qb" && advice.qbRoom ? `${qbRoomLine(advice.qbRoom, next?.slot ?? null)} `
+            : pick.why === "need" ? null
             : first
               ? !next ? "The best left for your last pick. "
                 : !top || top.key === pick.key ? `The best left on your board${pick.gone != null ? `; the room takes him before ${next.slot} ${pctOf(pick.gone)} of the time` : ""}. `
@@ -256,6 +260,7 @@ function BestCard({ row: r, label, leftInTier, anyTaken, advice, pick, need, top
         {pick && advice && !advice.onClock && mine && <Chip>There at {mine.slot}: {pctOf(pick.stay[0] ?? 0)}</Chip>}
         {pick && next && pick.gone != null && <Chip tone={pick.gone >= 0.5 ? "gold" : "plain"}>Gone before {next.slot}: {pctOf(pick.gone)}</Chip>}
         {pick && until && pick.until != null && pick.until > 1 && <Chip>Still there at {until.slot}: {pctOf(pick.stay[pick.until])}</Chip>}
+        {pick && pick.qbRoom >= 0.02 && <Chip tone={pick.why === "qb" ? "gold" : "plain"}>QB room: +{pctOf(pick.qbRoom)}</Chip>}
         {pick && Math.abs(pick.need) >= 0.02 && (
           <Chip>{pick.need > 0 ? `Short at ${r.pos}: +${pctOf(pick.need)}` : `Deep at ${r.pos}: −${pctOf(-pick.need)}`}</Chip>
         )}
@@ -265,6 +270,18 @@ function BestCard({ row: r, label, leftInTier, anyTaken, advice, pick, need, top
       )}
     </li>
   );
+}
+
+/** His QB room in a sentence (Q1, 12/13): what he holds of it, what is left, and whether to take one now. */
+function qbRoomLine(q: AdviceQbRoom, nextSlot: string | null): string {
+  const have = `You have ${q.held % 1 ? q.held.toFixed(1) : q.held} of the ${q.goal} established QBs you want by the end of round ${QB_ROOM_ROUND}`;
+  const left = q.left[1];
+  if (q.route === "met") return `${have}: your QB room is set.`;
+  if (q.route === "past") return `${have}; round ${QB_ROOM_ROUND} is behind you.`;
+  if (q.route === "gone") return `${have}, and none is left on the board.`;
+  const picks = `${q.picksLeft} pick${q.picksLeft === 1 ? "" : "s"} left to it`;
+  const later = left != null && nextSlot ? `; about ${left.toFixed(1)} likely still there at ${nextSlot}` : left == null && q.picksLeft <= 1 ? "; this is your last pick before it" : "";
+  return `${have}, ${picks}${later}.${q.route === "now" ? " They are drying up: take one now." : " It holds for now."}`;
 }
 
 /** Under the three: who can wait and until when, the positions he is short at, and his backs' handcuffs. */
@@ -290,7 +307,8 @@ function AdviceNotes({ advice, rowOf, openPlayer, onDraft }: {
       {onDraft && h.soon && <Button size="sm" variant="ghost" aria-label={`Draft ${h.name}`} onClick={() => onDraft(h.key)}>Draft</Button>}
     </li>
   );
-  if (advice.wait.length === 0 && advice.needs.length === 0 && advice.handcuffs.length === 0) return null;
+  const qb = advice.qbRoom && advice.qbRoom.route !== "past" ? advice.qbRoom : null;
+  if (advice.wait.length === 0 && advice.needs.length === 0 && advice.handcuffs.length === 0 && !qb) return null;
   return (
     <div className="mt-3 space-y-2 rounded-[14px] border border-line bg-card p-4 text-[13px] text-ink-2">
       {advice.wait.length > 0 && next && (
@@ -304,6 +322,17 @@ function AdviceNotes({ advice, rowOf, openPlayer, onDraft }: {
               </li>
             ))}
           </ul>
+        </div>
+      )}
+      {qb && (
+        <div>
+          <h4 className="text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3">Your QB room</h4>
+          <p className="mt-1">
+            <span className={qb.route === "now" ? "font-semibold text-gold" : ""}>{qbRoomLine(qb, next?.slot ?? null)}</span>{" "}
+            {qb.heldNames.length > 0 && <>Held: {qb.heldNames.map((h, i) => <span key={h.key}>{i > 0 ? ", " : ""}{name(h.key, h.name)}{h.weight < 1 ? ` (counts ${h.weight.toFixed(1)})` : ""}</span>)}. </>}
+            {qb.route !== "met" && qb.best && <>The best left: {name(qb.best.key, qb.best.name)} <span className="tabular-nums">({fmt(qb.best.blend)})</span>. </>}
+            <span className="text-ink-3">Established: top {QB_ESTABLISHED} QB on your board (21st to 24th count part), under {QB_AGE_LINE} on January 1; goal {QB_ROOM_GOAL} by the end of round {QB_ROOM_ROUND}.</span>
+          </p>
         </div>
       )}
       {advice.needs.length > 0 && (
@@ -541,7 +570,7 @@ function RoomForecast({ forecast, advice, kickers, teamName, roomBoard }: {
                     {verdict(p) && <span className={`ml-2 text-[12px] ${advice && p.key === advice.take ? "font-semibold text-gold" : "text-ink-3"}`}>{verdict(p)}</span>}
                   </th>
                   <td className="px-2 py-1 text-right tabular-nums text-ink">{fmt(p.blend)}</td>
-                  <td className="px-2 py-1 text-right tabular-nums text-ink-2">{Math.abs(p.need) >= 0.005 ? `${p.need > 0 ? "+" : "−"}${pctOf(Math.abs(p.need))}` : "—"}</td>
+                  <td className="px-2 py-1 text-right tabular-nums text-ink-2">{Math.abs(p.need + p.qbRoom) >= 0.005 ? `${p.need + p.qbRoom > 0 ? "+" : "−"}${pctOf(Math.abs(p.need + p.qbRoom))}` : "—"}</td>
                   {cols.map((c) => {
                     const v = p.stay[c.i] ?? 0;
                     return <td key={c.pickNo} className={`px-2 py-1 text-right tabular-nums ${v < 0.35 ? "text-bad" : v >= WAIT_SAFE ? "text-good" : "text-ink-2"}`}>{pctOf(v)}</td>;
@@ -729,7 +758,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
   // stands in for it here.
   const {
     draft, realDraft, realTradedPicks, practice, stage, live, picks, checkedAt, checked, draftRow, myRosterIds, season, teams, read, pool, status,
-    sources, history, board, order, pickModel, forecast, advice, kickerRoomOn, kickerRoomOf, roomBoard,
+    sources, history, board, order, pickModel, forecast, advice, kickerRoomOn, kickerRoomOf, roomBoard, qbAgeOn,
   } = useLeagueStartup({
     user, leagues, nflState, previewKind: preview && preview.leagueId === leagueId ? preview.kind : null, forecast: true, practice: session,
   });
@@ -946,7 +975,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
   const trialRun = trial.run && trial.run.sig === trialSig ? trial.run : null;
   const startTrial = (rooms: number) => {
     if (!session || !board || !pool || !selectedLeague) return;
-    const draft = trialDraftOf(session.state.setup, session.pool);
+    const draft = { ...trialDraftOf(session.state.setup, session.pool), qbAgeOn };
     const ctx = {
       teams: rosters.map((r) => ({ rosterId: r.roster_id, name: teamName(r.roster_id) })), myRosterId: session.state.setup.myRosterId,
       rosterPositions: selectedLeague.roster_positions, modelShare: pool.modelShare,
@@ -1019,7 +1048,7 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
       const row = rowByKey.get(p.key);
       if (!row) return [];
       const need = advice.needs.find((n) => n.pick === p.key) ?? null;
-      const label = need && p.why === "need" ? `Need: ${need.pos}` : i === 0 ? (advice.onClock ? "Take now" : `Take at ${advice.ahead[0].slot}`) : i === 1 ? "Second choice" : "Third choice";
+      const label = p.why === "qb" ? "Your QB room" : need && p.why === "need" ? `Need: ${need.pos}` : i === 0 ? (advice.onClock ? "Take now" : `Take at ${advice.ahead[0].slot}`) : i === 1 ? "Second choice" : "Third choice";
       return [{ row, label, leftInTier: leftIn(row), pick: p as AdvicePick | null, need }];
     });
   }, [board, advice, rowByKey, tierOfRow]);

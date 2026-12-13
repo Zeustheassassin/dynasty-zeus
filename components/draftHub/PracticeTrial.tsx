@@ -26,7 +26,7 @@ export const TRIAL_REPLAYS = [3, 10, 20] as const;
 
 const RULE_LABEL: Record<SeatRule, string> = {
   advice: "The first card, every pick", blend: "The top of your blend, every pick", market: "FantasyCalc's order, every pick", room: "The room's own board, every pick",
-  wait: "The first card with need off, every pick",
+  wait: "The first card with need off, every pick", noqb: "The first card without your QB room, every pick",
 };
 
 const whole = (x: number) => Math.round(x).toLocaleString("en-US");
@@ -189,8 +189,9 @@ export function PracticeTrial({ replay, replayDays, kickers, run, why, onStart, 
               : "The other teams here are played by the model the first card forecasts with, so this is the most the plan can be worth: a real room strays from the forecast."}
             {" "}Every number is your board&apos;s own: it says which way of drafting gets more of what the blend likes, not whether the blend is right
             (that is the grade a season on, Draft → History → Saved startups). What to expect: the first card ends a little behind on all picks
-            together and ahead on the starting lineup, because it counts what your team is short of and the top of the blend never does. On 50
-            past startups replayed on the market&apos;s values of the day (December 2026) that was about 1% behind and 2% ahead.
+            together and ahead on the starting lineup, because it counts what your team is short of (your QB room too) and the top of the blend never does. On 50
+            past startups replayed on the market&apos;s values of the day (December 2026) that was about 1.5% behind and 2% ahead, with two
+            established QBs by the end of round 5 in 93% of them.
           </p>
         </>
       )}

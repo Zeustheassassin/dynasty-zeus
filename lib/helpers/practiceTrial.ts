@@ -22,9 +22,15 @@
 //   room     the best left on the room's own board (where rooms usually take
 //            each player). Not shown in the app: the offline check's "draft as
 //            the room does".
-//   wait     the advice with need switched off: who to take now and who can
-//            wait, nothing else. Not shown in the app: the offline check reads
-//            the plan and need apart with it.
+//   wait     the advice with need switched off (his QB room too): who to
+//            take now and who can wait, nothing else. Not shown in the app:
+//            the offline check reads the plan and need apart with it.
+//   noqb     the advice without his QB room rule (stage Q1, 12/13): the
+//            offline check's "before".
+//
+// The advice reads his QB room (startupAdvice.ts): the established QBs his
+// seat holds, the last pick of round 5, his picks left to it, and the age on
+// January 1 of the draft's year (`qbAgeOn`; default the row's age).
 //
 // The same seed is played once a rule, so the three face the same room: the
 // room's draw at a pick reads only the seed, the pick number and the draft so
@@ -54,12 +60,12 @@ import {
   practiceOrder, practiceReplayAt, practiceRoom, practiceRoomPick,
   type PracticePick, type PracticePool, type PracticeReachModel, type PracticeReplayPick, type PracticeSetup, type PracticeVariance,
 } from "./practiceDraft";
-import { emptyAdviceTeam, startupAdvice, type AdviceRow, type AdviceTeam } from "./startupAdvice";
+import { emptyAdviceTeam, qbRoomDeadline, startupAdvice, type AdviceRow, type AdviceTeam } from "./startupAdvice";
 import { roomModelFor, type RoomBoard } from "./startupMarketBoard";
 import { startupReport, type ReportPickInput, type ReportRow } from "./startupReport";
 import { ROOM_POSITIONS, mulberry32, startupForecast, type RoomPos, type RoomSlots, type RoomTeam, type StartupRoomModel } from "./startupRoom";
 
-export type SeatRule = "advice" | "blend" | "market" | "room" | "wait";
+export type SeatRule = "advice" | "blend" | "market" | "room" | "wait" | "noqb";
 /** The three the app plays. */
 export const SEAT_RULES: readonly SeatRule[] = ["advice", "blend", "market"];
 /** Times the forecast's window is played at each of his picks in a trial. The board itself plays up to 1,500; a trial
@@ -95,6 +101,8 @@ export interface TrialDraft {
   order: readonly TrialOrderPick[];
   /** A replay: the other teams' real picks by pick number. */
   replay?: ReadonlyMap<number, PracticeReplayPick> | null;
+  /** A player's age on January 1 of the draft's year, for his QB room (default: the row's age). */
+  qbAgeOn?: ((row: AdviceRow) => number | null) | null;
 }
 
 /** A practice as a trial plays it: its room, its order and pick trades, his seat, and (a replay) the real picks. */
@@ -134,6 +142,8 @@ export interface SeatPlay {
 export interface TrialOptions {
   /** Times the forecast's window is played at each of his picks (default TRIAL_SIMS). */
   sims?: number;
+  /** His QB room's step in place of QB_ROOM_STEP (an offline check sizing it). */
+  qbStep?: number;
 }
 
 type WorkRow = TrialRow & AdviceRow;
@@ -191,7 +201,7 @@ export function* playSeat(draft: TrialDraft, rows: readonly TrialRow[], rule: Se
       continue;
     }
     let choice: WorkRow | null = null;
-    if (rule === "advice" || rule === "wait") {
+    if (rule === "advice" || rule === "wait" || rule === "noqb") {
       const teams = new Map(rosterIds.map((id) => [id, room.team(id)]));
       const nextKicker = room.nextKicker();
       const forecast = startupForecast({
@@ -206,7 +216,13 @@ export function* playSeat(draft: TrialDraft, rows: readonly TrialRow[], rule: Se
       if (forecast) {
         const my = asAdviceTeam(teams.get(o.rosterId) ?? room.team(o.rosterId));
         const others = rosterIds.filter((id) => id !== o.rosterId).map((id) => asAdviceTeam(teams.get(id)!));
-        const take = startupAdvice({ rows: work, forecast, mine: my, others, ...(rule === "wait" ? { needStep: 0 } : {}) })?.take ?? null;
+        const deadline = qbRoomDeadline(draft.teams);
+        const qbRoom = rule === "advice" ? {
+          held: picks.filter((p) => p.rosterId === o.rosterId).map((p) => p.key), deadline,
+          picksLeft: draft.order.slice(i).filter((x) => x.rosterId === o.rosterId && x.pickNo <= deadline).length,
+          ageOn: draft.qbAgeOn ?? null, ...(opts.qbStep != null ? { step: opts.qbStep } : {}),
+        } : null;
+        const take = startupAdvice({ rows: work, forecast, mine: my, others, qbRoom, ...(rule === "wait" ? { needStep: 0 } : {}) })?.take ?? null;
         const row = take != null ? byKey.get(take) ?? null : null;
         if (row && takeable(row)) { choice = row; advised++; }
       }

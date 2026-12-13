@@ -6,7 +6,8 @@
 
 import { describe, it, expect } from "vitest";
 import {
-  ADVICE_SHOWN, HANDCUFF_SOON, NEED_CAP, NEED_SHORT, NEED_STEP, REACH_MIN, WAIT_SAFE, emptyAdviceTeam, startupAdvice, type AdviceTeam, type StartupAdviceInput,
+  ADVICE_SHOWN, HANDCUFF_SOON, NEED_CAP, NEED_SHORT, NEED_STEP, QB_AGE_LINE, QB_ROOM_STEP, REACH_MIN, WAIT_SAFE, ageOnDay, emptyAdviceTeam,
+  establishedQbs, qbAgeDay, qbRoomDeadline, startupAdvice, type AdviceTeam, type StartupAdviceInput,
 } from "@/lib/helpers/startupAdvice";
 import type { StartupBoardRow } from "@/lib/helpers/startupBoard";
 import {
@@ -265,5 +266,86 @@ describe("handcuffs: the back behind each lead back he holds", () => {
   it("a back with no NFL team, or no back of his team left, has none", () => {
     expect(advise({ players: withBacks(3), teams, advice: { backs: [{ playerId: "S", name: "Starter", team: null, depth: 1, value: 6000 }] } }).advice.handcuffs).toEqual([]);
     expect(advise({ players: withBacks(3), teams: {}, advice: base }).advice.handcuffs).toEqual([]);
+  });
+});
+
+// Stage Q1 of the offseason depth chart plan (12/13), his rule: "2 established QB's by end of round 5 would be the goal.
+// Generally try to stay under the age of 30/31 with both"; "Established for me means top 20 ish QB"; "under 31
+// beggining of year".
+describe("his QB room: two established QBs by the end of round 5", () => {
+  const qbRow = (i: number, over: Partial<StartupBoardRow> = {}): StartupBoardRow =>
+    row({ key: `q${i}`, pos: "QB", blend: 9000 - 100 * i, rank: i, age: 26, ...over });
+
+  it("established: the top 20 QBs on his board by blend, taken or not, fading to none by the 25th, under 31", () => {
+    const rows = Array.from({ length: 30 }, (_, i) => qbRow(i + 1, { taken: i < 10 }));
+    const est = establishedQbs(rows);
+    expect(est.get("q1")).toBe(1);
+    expect(est.get("q20")).toBe(1);
+    expect(est.get("q21")).toBeCloseTo(0.8);
+    expect(est.get("q24")).toBeCloseTo(0.2);
+    expect(est.has("q25")).toBe(false);
+    // Taken QBs still hold their places: the line doesn't move as the draft goes.
+    expect(est.size).toBe(24);
+    // The age line, on the age given; no age known is counted; a board rookie and a WR never are.
+    const aged = establishedQbs([qbRow(1, { age: QB_AGE_LINE }), qbRow(2, { age: QB_AGE_LINE - 0.01 }), qbRow(3, { age: null }), qbRow(4, { kind: "rookie" }), row({ key: "w", blend: 9999 })]);
+    expect([...aged.keys()]).toEqual(["q2", "q3"]);
+    expect([...establishedQbs([qbRow(1)], (r) => (r.key === "q1" ? 31.5 : 25)).keys()]).toEqual([]);
+  });
+
+  it("the age is read on January 1 of the draft's year; a draft from September on is the coming one's", () => {
+    expect(new Date(qbAgeDay(Date.UTC(2027, 0, 10))).toISOString().slice(0, 10)).toBe("2027-01-01");
+    expect(new Date(qbAgeDay(Date.UTC(2027, 3, 30))).toISOString().slice(0, 10)).toBe("2027-01-01");
+    expect(new Date(qbAgeDay(Date.UTC(2026, 11, 13))).toISOString().slice(0, 10)).toBe("2027-01-01");
+    // Born 1996-01-02: 30.99 on 2027-01-01, under the line; born 1996-01-01: 31.
+    expect(ageOnDay("1996-01-02", Date.UTC(2027, 0, 1))!).toBeLessThan(31);
+    expect(ageOnDay("1995-12-31", Date.UTC(2027, 0, 1))!).toBeGreaterThanOrEqual(31);
+    expect(ageOnDay(null, 0)).toBeNull();
+    expect(qbRoomDeadline(12)).toBe(60);
+  });
+
+  // The room takes the players in order; Q is a QB a little under the WRs around him on his board.
+  const withQb = () => PLAYERS.map((p) => (p.key === "p6" ? { ...p, pos: "QB", name: "Q", blend: 4600 } : p));
+
+  it("an established QB gains value as his picks before the deadline run out", () => {
+    const at = (picksLeft: number) => advise({ players: withQb(), advice: { qbRoom: { held: [], deadline: 60, picksLeft } } }).advice.picks.find((p) => p.key === "p6")!;
+    expect(at(5).qbRoom).toBeCloseTo(QB_ROOM_STEP * 2 / 5);
+    expect(at(2).qbRoom).toBeCloseTo(QB_ROOM_STEP);
+    expect(at(2).value).toBeCloseTo(4600 * (1 + QB_ROOM_STEP));
+    // One established QB held (a key off the board counts for nothing): one short over four picks.
+    const players = withQb().map((p) => (p.key === "p80" ? { ...p, pos: "QB" } : p));
+    const one = advise({ players, advice: { qbRoom: { held: ["p80", "gone-from-board"], deadline: 60, picksLeft: 4 } } }).advice;
+    expect(one.qbRoom!.held).toBe(1);
+    expect(one.qbRoom!.short).toBe(1);
+    expect(one.picks.find((p) => p.key === "p6")!.qbRoom).toBeCloseTo(QB_ROOM_STEP / 4);
+  });
+
+  it("no pick to spare: the best established QB takes the third card, ahead of the top of the board", () => {
+    const { advice } = advise({ players: withQb(), advice: { qbRoom: { held: [], deadline: 60, picksLeft: 2 } } });
+    expect(advice.qbRoom!.route).toBe("now");
+    expect(advice.qbRoom!.pick).toBe("p6");
+    expect(advice.three.some((p) => p.key === "p6")).toBe(true);
+    expect(advice.three).toHaveLength(ADVICE_SHOWN);
+    // Without the rule, Q is not among the three.
+    expect(advise({ players: withQb() }).advice.three.some((p) => p.key === "p6")).toBe(false);
+    expect(advise({ players: withQb() }).advice.qbRoom).toBeNull();
+  });
+
+  it("with two established QBs, or past round 5, the rule says nothing", () => {
+    const players = withQb().map((p) => (p.key === "p80" || p.key === "p81" ? { ...p, pos: "QB" } : p));
+    const met = advise({ players, advice: { qbRoom: { held: ["p80", "p81"], deadline: 60, picksLeft: 2 } } }).advice;
+    expect(met.qbRoom!.route).toBe("met");
+    expect(met.qbRoom!.held).toBe(2);
+    expect(met.picks.every((p) => p.qbRoom === 0)).toBe(true);
+    const past = advise({ players: withQb(), advice: { qbRoom: { held: [], deadline: 60, picksLeft: 0 } } }).advice;
+    expect(past.qbRoom!.route).toBe("past");
+    expect(past.picks.every((p) => p.qbRoom === 0)).toBe(true);
+    expect(past.take).toBe(advise({ players: withQb() }).advice.take);
+  });
+
+  it("a QB over the age line is no answer to it", () => {
+    const { advice } = advise({ players: withQb(), advice: { qbRoom: { held: [], deadline: 60, picksLeft: 2, ageOn: (r) => (r.key === "p6" ? 31.2 : 25) } } });
+    expect(advice.picks.find((p) => p.key === "p6")!.qbRoom).toBe(0);
+    expect(advice.qbRoom!.route).toBe("gone");
+    expect(advice.three.some((p) => p.why === "qb")).toBe(false);
   });
 });

@@ -41,7 +41,9 @@ import { draftedKeys, draftPickOrder, draftRounds, draftStage, myDraftRow, type 
 import { getCurrentNflWeek } from "../lib/helpers/season";
 import { leagueStartupDraft, startupBoard, type StartupBoard } from "../lib/helpers/startupBoard";
 import { readStartup, type StartupClass, type StartupRead } from "../lib/helpers/startupClass";
-import { emptyAdviceTeam, startupAdvice, type AdviceBack, type AdviceTeam, type StartupAdvice } from "../lib/helpers/startupAdvice";
+import {
+  ageOnDay, emptyAdviceTeam, qbAgeDay, qbRoomDeadline, startupAdvice, type AdviceBack, type AdviceRow, type AdviceTeam, type StartupAdvice,
+} from "../lib/helpers/startupAdvice";
 import { kickerRoom, kickerRoomHistory, type KickerRoom } from "../lib/helpers/startupLive";
 import { roomModelFor, type RoomBoard } from "../lib/helpers/startupMarketBoard";
 import { plainPickOrder, roomOrder, startupPickModel, type StartupPickModel } from "../lib/helpers/startupPicks";
@@ -51,6 +53,7 @@ import type { SleeperDraftPick, SleeperLeague, SleeperNFLState, SleeperTradedPic
 import { useDraftBoardClass } from "./useDraftBoardClass";
 import { useKickerStartupHistory, type KickerStartupHistory } from "./useKickerStartupHistory";
 import { useLiveStartupDraft, type UseLiveStartupDraftReturn } from "./useLiveStartupDraft";
+import { useNow } from "./useNow";
 import { useStartupPool, type StartupPoolSources } from "./useStartupPool";
 
 const NO_PICKS: readonly SleeperDraftPick[] = [];
@@ -115,6 +118,8 @@ export interface LeagueStartup {
   /** Which of his best to take now and which can wait, his needs against the room, his handcuffs (2026-12-13;
    *  startupAdvice.ts). Null without a forecast. */
   advice: StartupAdvice | null;
+  /** A player's age on January 1 of the year the startup is drafted: his QB room's age line (Q1, 12/13). */
+  qbAgeOn: (row: AdviceRow) => number | null;
   /** The past kicker startups the kicker room stands on, and how many of a weak class are left out of it. */
   kickerRoomOn: { used: number; leftOut: number };
   /** Where rooms usually take kicker N (the user's past kicker startups): what a practice's pool is built with. */
@@ -253,6 +258,16 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
     });
   }, [wantForecast, pool, usualOf, order, read, roomState, stage, myRosterIds, roomTeams, picks, rosterPositions, roomBoard]);
 
+  // His QB room (Q1, 12/13): ages on January 1 of the year the startup is drafted (its start, a practice's start, else
+  // today; from September on, the coming January), from Sleeper's birthday, else the row's age.
+  const now = useNow(3_600_000);
+  const draftDay = Number(draft?.start_time) > 0 ? Number(draft!.start_time) : practice?.state.setup.startedAt || now;
+  const ageDay = qbAgeDay(draftDay);
+  const qbAgeOn = useCallback(
+    (r: AdviceRow): number | null => (r.playerId ? ageOnDay(players[r.playerId]?.birth_date, ageDay) : null) ?? r.age ?? null,
+    [players, ageDay],
+  );
+
   // 12/13: which of his best to take now and which can wait, read over his next few picks; his needs against what the
   // other teams hold; the handcuffs of his backs.
   const advice = useMemo((): StartupAdvice | null => {
@@ -284,11 +299,19 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
         team: info?.team ?? p.metadata?.team ?? null, depth: info?.depth_chart_order ?? null, value: blendOf.get(String(p.player_id)) ?? 0,
       });
     }
-    return startupAdvice({ rows: board.rows, forecast, mine, others, backs, depthOf: (id) => players[id]?.depth_chart_order ?? null });
-  }, [forecast, board, order, roomState, myRosterIds, picks, players]);
+    const deadline = qbRoomDeadline(roomTeams);
+    const madeNos = new Set(picks.filter((p) => p.player_id).map((p) => Number(p.pick_no)));
+    const qbRoom = {
+      held: picks.filter((p) => p.player_id && myRosterIds.has(Number(p.roster_id))).map((p) => String(p.player_id)), deadline,
+      picksLeft: order.filter((o) => !madeNos.has(o.pickNo) && o.pickNo <= deadline && o.ownerRosterId != null && myRosterIds.has(o.ownerRosterId)).length,
+      ageOn: qbAgeOn,
+    };
+    return startupAdvice({ rows: board.rows, forecast, mine, others, backs, depthOf: (id) => players[id]?.depth_chart_order ?? null, qbRoom });
+  }, [forecast, board, order, roomState, myRosterIds, picks, players, roomTeams, qbAgeOn]);
 
   return {
     on, draft, realDraft, realTradedPicks, practice: !!practice, stage, live, picks, tradedPicks, checkedAt, checked: !!check, draftRow, myRosterIds,
     season, teams, read, pool, status, sources, history, board, order, pickModel, forecast, advice, kickerRoomOn, kickerRoomOf, roomBoard, usualOf,
+    qbAgeOn,
   };
 }

@@ -1,7 +1,13 @@
 // ============================================================
 // Does the advice win? (practice draft plan P5, 2026-12-13). Offline.
 // ============================================================
-//   npx jiti scripts/model/practice-advice-check.ts [--plays 2] [--rooms 4] [--sims 400] [--limit N]
+//   npx jiti scripts/model/practice-advice-check.ts [--plays 2] [--rooms 4] [--sims 400] [--limit N] [--qb-step 0.3]
+//
+// His QB room (stage Q1, 12/13: two established QBs by the end of round 5,
+// each under 31 on January 1) is read before and after: "the advice" plays
+// it, "without the QB room" doesn't, and the QB room column is the share of
+// his teams that had it by the end of round 5. Established here = a top-20
+// QB on KeepTradeCut that day (his board in this check). --qb-step sizes it.
 //
 // The Startup Board's first card ("Take now", startupAdvice.ts) is a plan over
 // the user's next few picks on the room the forecast plays. This sets it
@@ -42,6 +48,7 @@ import {
   playSeat, runTrial, trialSeeds, trialTeam, type SeatRule, type TrialContext, type TrialDraft, type TrialRow,
 } from "../../lib/helpers/practiceTrial";
 import { kickerSlot } from "../../lib/helpers/startupClass";
+import { QB_ROOM_GOAL, establishedQbs, qbAgeDay, qbRoomDeadline } from "../../lib/helpers/startupAdvice";
 import { startupLineup } from "../../lib/helpers/startupLive";
 import { ROOM_POSITIONS, STARTUP_ROOM_MODEL, roomFeatureNames, roomModelFromVector, type StartupRoomModel } from "../../lib/helpers/startupRoom";
 import { BACKTEST_DIR } from "./history";
@@ -58,11 +65,12 @@ const SIMS = flag("--sims") ?? undefined;
 const LIMIT = flag("--limit");
 /** Only the startups of kicker picks (a look at them alone; its report is kept apart from the full one). */
 const KICKERS_ONLY = args.includes("--kickers");
+const QB_STEP = flag("--qb-step") ?? undefined;
 const FOLDS = 5;
 const M = STARTUP_ROOM_MODEL;
-const RULES: readonly SeatRule[] = ["advice", "wait", "blend", "room"];
+const RULES: readonly SeatRule[] = ["advice", "noqb", "wait", "blend", "room"];
 const RULE_LABEL: Record<SeatRule | "real", string> = {
-  advice: "The advice (Take now)", wait: "The advice with need off", blend: "The top of his board", room: "The room's own board", market: "The market", real: "As he really drafted",
+  advice: "The advice (Take now)", noqb: "The advice without his QB room", wait: "The advice with need off", blend: "The top of his board", room: "The room's own board", market: "The market", real: "As he really drafted",
 };
 
 const mean = (xs: readonly number[]): number => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN);
@@ -86,6 +94,9 @@ interface Read {
   counts: [number, number, number, number];
   rookiePicks: number;
   place: number;
+  /** Established QBs (weighted) he held by the end of round 5, and whether that came to his goal. */
+  qbBy: number;
+  qbMet: number;
 }
 
 interface Setup {
@@ -96,6 +107,8 @@ interface Setup {
   ctx: TrialContext;
   laterOf: Map<string, number>;
   myPicks: number;
+  /** Each established QB's weight on his board that day (startupAdvice.ts establishedQbs). */
+  est: Map<string, number>;
 }
 
 /** One startup as a trial plays it: the room's pool on the fairest board of its day, his board (KeepTradeCut that
@@ -136,8 +149,11 @@ function setupOf(d: RoomDraft, cs: Map<string, Cand>, kind: BoardKind): Setup | 
     ...Array<string>(d.slots.QB).fill("QB"), ...Array<string>(d.slots.RB).fill("RB"), ...Array<string>(d.slots.WR).fill("WR"),
     ...Array<string>(d.slots.TE).fill("TE"), ...Array<string>(d.slots.FLEX).fill("FLEX"),
   ];
+  // Ages are on the draft's first day; his line is January 1 of the draft's year.
+  const shift = (d.start - qbAgeDay(d.start)) / (365.25 * 86_400_000);
+  const qbAgeOn = (r: { age?: number | null }): number | null => (r.age == null ? null : r.age - shift);
   const draft: TrialDraft = {
-    pool, teams: d.teams, slots: { QB: d.slots.QB, RB: d.slots.RB, WR: d.slots.WR, TE: d.slots.TE }, variance: "real",
+    qbAgeOn, pool, teams: d.teams, slots: { QB: d.slots.QB, RB: d.slots.RB, WR: d.slots.WR, TE: d.slots.TE }, variance: "real",
     order: d.picks.map((p) => {
       const round = Math.ceil(p.pickNo / d.teams);
       return { pickNo: p.pickNo, round, slot: `${round}.${String(p.pickNo - (round - 1) * d.teams).padStart(2, "0")}`, rosterId: p.rosterId, originalRosterId: null, mine: p.rosterId === myRosterId };
@@ -147,7 +163,7 @@ function setupOf(d: RoomDraft, cs: Map<string, Cand>, kind: BoardKind): Setup | 
   const ctx: TrialContext = {
     teams: [...new Set(d.picks.map((p) => p.rosterId))].map((rosterId) => ({ rosterId, name: `Team ${rosterId}` })), myRosterId, rosterPositions, modelShare: 0.5,
   };
-  return { d, kind, draft, rows, ctx, laterOf, myPicks: draft.order.filter((o) => o.mine).length };
+  return { d, kind, draft, rows, ctx, laterOf, myPicks: draft.order.filter((o) => o.mine).length, est: establishedQbs(rows, qbAgeOn) };
 }
 
 /** His team in one played draft. */
@@ -168,13 +184,18 @@ function readOf(s: Setup, picks: readonly PracticePick[]): Read | null {
       return w > 0 ? held.reduce((sum, r) => sum + r.blend * (r.age ?? 0), 0) / w : NaN;
     })(),
     counts: [t.counts.QB, t.counts.RB, t.counts.WR, t.counts.TE], rookiePicks: t.rookiePicks, place: t.place.blend,
+    ...(() => {
+      const deadline = qbRoomDeadline(s.draft.teams);
+      const qbBy = mine.filter((p) => p.pickNo <= deadline).reduce((sum, p) => sum + (s.est.get(p.key) ?? 0), 0);
+      return { qbBy, qbMet: qbBy >= QB_ROOM_GOAL - 1e-9 ? 1 : 0 };
+    })(),
   };
 }
 
 const average = (xs: readonly Read[]): Read => ({
   then: mean(xs.map((x) => x.then)), starters: mean(xs.map((x) => x.starters)), open: mean(xs.map((x) => x.open)), later: mean(xs.map((x) => x.later)),
   laterStarters: mean(xs.map((x) => x.laterStarters)), pickValue: mean(xs.map((x) => x.pickValue)), age: mean(xs.map((x) => x.age).filter((a) => Number.isFinite(a))), counts: [0, 1, 2, 3].map((p) => mean(xs.map((x) => x.counts[p]))) as Read["counts"],
-  rookiePicks: mean(xs.map((x) => x.rookiePicks)), place: mean(xs.map((x) => x.place)),
+  rookiePicks: mean(xs.map((x) => x.rookiePicks)), place: mean(xs.map((x) => x.place)), qbBy: mean(xs.map((x) => x.qbBy)), qbMet: mean(xs.map((x) => x.qbMet)),
 });
 
 type Way = SeatRule | "real";
@@ -219,7 +240,7 @@ async function main() {
     let off = 0, offWait = 0, advised = 0, filled = 0;
     for (const seed of seeds) {
       for (const rule of RULES) {
-        const p = runTrial(playSeat(draft, s.rows, rule, seed, { sims: SIMS }));
+        const p = runTrial(playSeat(draft, s.rows, rule, seed, { sims: SIMS, qbStep: QB_STEP }));
         const r = readOf(s, p.picks);
         if (r) (reads[rule] ??= []).push(r);
         if (rule === "advice") { off += p.off / Math.max(1, p.mine); advised += p.advised / Math.max(1, p.mine); filled += p.filled; }
@@ -250,11 +271,11 @@ async function main() {
     const got = results.filter((r) => ways.every((w) => r.by[w]));
     if (got.length === 0) return;
     say(title, "", `${got.length} startups.`, "",
-      "| His seat drafted by | Value that day | Starting lineup that day | Slots open | A year on | Starting lineup a year on | QB | RB | WR | TE | Rookie picks | Of the value, rookie picks | Age by value | Place among the teams, that day |",
-      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+      "| His seat drafted by | Value that day | Starting lineup that day | Slots open | A year on | Starting lineup a year on | QB | RB | WR | TE | Rookie picks | Of the value, rookie picks | Age by value | Place among the teams, that day | Established QBs by round 5 | QB room met |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
     for (const w of ways) {
       const a = average(got.map((r) => r.by[w]!));
-      say(`| ${RULE_LABEL[w]} | ${num(a.then)} | ${num(a.starters)} | ${num(a.open, 2)} | ${num(a.later)} | ${num(a.laterStarters)} | ${a.counts.map((c) => num(c, 1)).join(" | ")} | ${num(a.rookiePicks, 1)} | ${num(a.pickValue)} | ${num(a.age, 2)} | ${num(a.place, 1)} |`);
+      say(`| ${RULE_LABEL[w]} | ${num(a.then)} | ${num(a.starters)} | ${num(a.open, 2)} | ${num(a.later)} | ${num(a.laterStarters)} | ${a.counts.map((c) => num(c, 1)).join(" | ")} | ${num(a.rookiePicks, 1)} | ${num(a.pickValue)} | ${num(a.age, 2)} | ${num(a.place, 1)} | ${num(a.qbBy, 2)} | ${pct(a.qbMet)} |`);
     }
     say("");
     const versus = (a: Way, b: Way, f: (r: Read) => number): string => {
@@ -263,7 +284,7 @@ async function main() {
       const base = mean(got.map((r) => f(r.by[b]!)));
       return `${signed(m)} (${signed(100 * m / base, 1)}%, ±${num(2 * se)}; ahead in ${d.filter((x) => x > 0).length} of ${d.length})`;
     };
-    const pairs: [Way, Way][] = [["advice", "blend"], ["wait", "blend"], ["advice", "wait"], ...(ways.includes("real") ? [["advice", "real"], ["blend", "real"]] as [Way, Way][] : []), ["advice", "room"]];
+    const pairs: [Way, Way][] = [["advice", "noqb"], ["advice", "blend"], ["noqb", "blend"], ["wait", "blend"], ["noqb", "wait"], ...(ways.includes("real") ? [["advice", "real"], ["blend", "real"]] as [Way, Way][] : []), ["advice", "room"]];
     say("| | Value that day | Starting lineup that day | A year on | Starting lineup a year on | A year on, players only |", "| --- | --- | --- | --- | --- | --- |");
     for (const [a, b] of pairs) {
       say(`| ${RULE_LABEL[a]} less ${RULE_LABEL[b].charAt(0).toLowerCase()}${RULE_LABEL[b].slice(1)} | ${versus(a, b, (r) => r.then)} | ${versus(a, b, (r) => r.starters)} | ${versus(a, b, (r) => r.later)} | ${versus(a, b, (r) => r.laterStarters)} | ${versus(a, b, (r) => r.later - r.pickValue)} |`);
@@ -280,7 +301,7 @@ async function main() {
     real.push(play(s, true, trialSeeds(1000 + i, PLAYS)));
     if ((i + 1) % 5 === 0 || i === usable.length - 1) console.log(`  replayed ${i + 1} of ${usable.length} (${Math.round((Date.now() - t0) / 1000)} s)`);
   });
-  const WAYS: Way[] = ["advice", "wait", "blend", "room", "real"];
+  const WAYS: Way[] = ["advice", "noqb", "wait", "blend", "room", "real"];
   table("### Every startup", real, WAYS);
   say(`The advice took somebody other than the top of his board at ${pct(mean(real.map((r) => r.off)))} of his picks, with need off at ${pct(mean(real.map((r) => r.offWait)))} (it had a plan at ${pct(mean(real.map((r) => r.advised)))} of them). The room model made ${num(mean(real.map((r) => r.filled)), 1)} picks a startup of ${num(mean(real.map((r) => r.s.draft.order.length - r.s.myPicks)))} (the rest were the teams' real picks).`, "");
   table("### Startups of kicker picks", real.filter((r) => r.s.d.kickers), WAYS);
@@ -312,7 +333,7 @@ async function main() {
   }
 
   fs.mkdirSync(BACKTEST_DIR, { recursive: true });
-  const report = path.join(BACKTEST_DIR, KICKERS_ONLY ? "practice-advice-kickers.md" : "practice-advice.md");
+  const report = path.join(BACKTEST_DIR, `practice-advice${KICKERS_ONLY ? "-kickers" : ""}${QB_STEP != null ? `-qb${QB_STEP}` : ""}.md`);
   fs.writeFileSync(report, lines.join("\n") + "\n");
   console.log(`report: ${report}`);
 }

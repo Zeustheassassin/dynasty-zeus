@@ -76,6 +76,38 @@
 //                his pick after. At HANDCUFF_SOON or more it reads as about to
 //                go.
 //
+//   his QB room  (stage Q1 of the offseason depth chart plan, 12/13) his
+//                rule, his words: "2 established QB's by end of round 5 would
+//                be the goal. Generally try to stay under the age of 30/31
+//                with both", "Established for me means top 20 ish QB", the
+//                age "under 31 beggining of year". Read as:
+//                  established  among the top QB_ESTABLISHED quarterbacks on
+//                               his board by blend, every QB on the board
+//                               counted, taken or not, so the line doesn't
+//                               move as the draft goes; "ish" is a soft edge:
+//                               full weight through 20, then 0.8, 0.6, 0.4,
+//                               0.2 and none from the 25th. A board rookie (a
+//                               class not yet in the NFL) is never
+//                               established.
+//                  the age      under QB_AGE_LINE on January 1 of the year the
+//                               startup is drafted (a draft from September on
+//                               is read as the coming offseason's, so a
+//                               December practice reads as a January
+//                               startup). No age known: counted.
+//                  the deadline the last pick of round QB_ROOM_ROUND.
+//                It works as a need with a deadline: while he holds fewer than
+//                QB_ROOM_GOAL established QBs (weighted) and has picks left
+//                before the deadline, an established QB is worth
+//                QB_ROOM_STEP x (short / his picks left to the deadline, at
+//                most 1) more to him, on top of the room need above: a small
+//                lift with five picks to go, the full lift when every pick
+//                left is needed for it. The plan plays it pick by pick, so a
+//                QB taken in the plan closes it. When the forecast says they
+//                are drying up (no pick to spare, or fewer than one to spare
+//                likely left at his pick after) the best one takes the third
+//                card, ahead of a need's answer. Past the deadline, or with
+//                the room met, the rule says nothing.
+//
 // Nothing here changes the blend, the tiers or the board's order: the board
 // stays the model's and the market's read of value. This is which of it to
 // take when.
@@ -105,6 +137,68 @@ const CANDIDATES = 30;
 /** Players read for "the best left at the position" at a later pick. */
 const POSITION_DEPTH = 10;
 
+/** His QB room (12/13): this many established QBs ... */
+export const QB_ROOM_GOAL = 2;
+/** ... by the end of this round of the startup. */
+export const QB_ROOM_ROUND = 5;
+/** Established: among this many QBs at the top of his board, full weight ... */
+export const QB_ESTABLISHED = 20;
+/** ... fading by a fifth a place past it, none from the 25th ("top 20 ish"). */
+export const QB_ESTABLISHED_FADE = 5;
+/** ... and younger than this on January 1 of the draft's year. */
+export const QB_AGE_LINE = 31;
+/** What an established QB is worth more to him at the full pull of the deadline, as a share of his value. */
+export const QB_ROOM_STEP = 0.3;
+
+/** His QB room as the advice reads it. */
+export interface QbRoomInput {
+  /** The keys of the players his rosters hold. */
+  held: readonly string[];
+  /** The last pick number of round QB_ROOM_ROUND. */
+  deadline: number;
+  /** His picks from the coming one through the deadline. */
+  picksLeft: number;
+  /** A player's age on January 1 of the draft's year (default: the row's age). */
+  ageOn?: ((row: AdviceRow) => number | null) | null;
+  /** QB_ROOM_STEP unless given; 0 turns the rule off. */
+  step?: number;
+}
+
+/** The last pick of round QB_ROOM_ROUND in a draft of `teams`. */
+export const qbRoomDeadline = (teams: number): number => QB_ROOM_ROUND * Math.max(1, Math.round(teams));
+
+/** The January 1 his age line is read on: of the year the startup is drafted; a draft from September on is the coming
+ *  offseason's (a December practice reads as a January startup). */
+export function qbAgeDay(draftDay: number): number {
+  const d = new Date(draftDay);
+  return Date.UTC(d.getUTCFullYear() + (d.getUTCMonth() >= 8 ? 1 : 0), 0, 1);
+}
+
+const YEAR_MS = 365.25 * 24 * 3600 * 1000;
+/** Age in years on `day` from a "YYYY-MM-DD" birthday (null: none). */
+export function ageOnDay(birthDate: string | null | undefined, day: number): number | null {
+  const t = birthDate && /^\d{4}-\d{2}-\d{2}/.test(birthDate) ? Date.parse(birthDate.slice(0, 10)) : NaN;
+  return Number.isFinite(t) ? (day - t) / YEAR_MS : null;
+}
+
+/** Each established QB's weight (0 to 1) by key: his place among the QBs on the board by blend, taken or not, and the
+ *  age line. QBs past the 24th, at or over the age line, or board rookies are left out. */
+export function establishedQbs<R extends Pick<AdviceRow, "key" | "kind" | "pos" | "blend" | "rank" | "age">>(
+  rows: readonly R[], ageOn?: ((row: R) => number | null) | null,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const qbs = rows.filter((r) => r.pos === "QB" && r.kind === "player").sort((a, b) => b.blend - a.blend || a.rank - b.rank);
+  qbs.forEach((r, i) => {
+    const place = i + 1;
+    const w = place <= QB_ESTABLISHED ? 1 : Math.max(0, 1 - (place - QB_ESTABLISHED) / QB_ESTABLISHED_FADE);
+    if (w <= 0 || r.blend <= 0) return;
+    const age = ageOn ? ageOn(r) : r.age ?? null;
+    if (age != null && age >= QB_AGE_LINE) return;
+    out.set(r.key, w);
+  });
+  return out;
+}
+
 export interface AdviceTeam {
   counts: Record<RoomPos, number>;
   /** Kickers that stand for rookie picks. */
@@ -128,7 +222,7 @@ export interface AdviceBack {
 
 /** What the advice reads of a board row (startupBoard.ts): the Startup Board hands it its own rows; the trial of the
  *  advice (practiceTrial.ts) rows it keeps itself. */
-export type AdviceRow = Pick<StartupBoardRow, "key" | "kind" | "playerId" | "name" | "pos" | "team" | "blend" | "rank" | "open" | "taken">;
+export type AdviceRow = Pick<StartupBoardRow, "key" | "kind" | "playerId" | "name" | "pos" | "team" | "blend" | "rank" | "open" | "taken" | "age">;
 
 export interface StartupAdviceInput {
   /** The board's rows (startupBoard.ts): taken ones are skipped, and of the rookie picks only the open one can be taken. */
@@ -143,6 +237,8 @@ export interface StartupAdviceInput {
   /** NEED_STEP unless given. 0: need counts for nothing, and the plan is who to take now and who can wait alone (the
    *  offline check of the advice reads the two apart: scripts/model/practice-advice-check.ts). */
   needStep?: number;
+  /** His QB room rule (null: not read). */
+  qbRoom?: QbRoomInput | null;
 }
 
 export interface AdvicePick {
@@ -153,7 +249,9 @@ export interface AdvicePick {
   blend: number;
   /** What his position adds to (+) or takes from (−) his value for this team, as a share: 0.09 = 9% more. */
   need: number;
-  /** blend × (1 + need). */
+  /** What his QB room adds to his value now, as a share (0 but for an established QB before the deadline). */
+  qbRoom: number;
+  /** blend × (1 + need + qbRoom). */
   value: number;
   /** The chance he is still there at each of the forecast's `ahead`. */
   stay: number[];
@@ -169,8 +267,8 @@ export interface AdvicePick {
   /** The index in `ahead` (1 or more) of the last pick he is still likely there for; null when he isn't likely to
    *  reach even the next. */
   until: number | null;
-  /** Why he is shown: one of the best first picks, or the answer to a need. */
-  why: "plan" | "need";
+  /** Why he is shown: one of the best first picks, the answer to a need, or his QB room. */
+  why: "plan" | "need" | "qb";
 }
 
 export interface AdviceNeed {
@@ -194,6 +292,25 @@ export interface AdviceNeed {
    *  his pick after. "wait": it holds. */
   route: "pick" | "now" | "wait";
   /** What to take for it (null: wait). */
+  pick: string | null;
+}
+
+/** His QB room: established QBs held against the goal before the deadline. */
+export interface AdviceQbRoom {
+  goal: number;
+  /** Established QBs he holds, weighted (a 22nd QB counts 0.6), and who. */
+  held: number;
+  heldNames: { key: string; name: string; weight: number }[];
+  short: number;
+  deadline: number;
+  /** His picks from the coming one through the deadline. */
+  picksLeft: number;
+  /** Established QBs (weighted) likely still there at each of `ahead` up to the deadline (null past it). */
+  left: (number | null)[];
+  /** The best established QB likely there for his coming pick. */
+  best: { key: string; name: string; blend: number; weight: number } | null;
+  /** met: he has them. past: no pick left before the deadline. gone: none left. now: drying up, take one. wait: it holds. */
+  route: "met" | "past" | "gone" | "now" | "wait";
   pick: string | null;
 }
 
@@ -225,6 +342,8 @@ export interface StartupAdvice {
   /** Players his board has above the one to take whom the room is likely to leave, best first. */
   wait: AdvicePick[];
   needs: AdviceNeed[];
+  /** His QB room (null: not read). */
+  qbRoom: AdviceQbRoom | null;
   handcuffs: AdviceHandcuff[];
   /** The other teams' average count by position, and of rookie picks. */
   room: Record<RoomPos, number>;
@@ -287,6 +406,23 @@ export function startupAdvice(input: StartupAdviceInput): StartupAdvice | null {
   // The rookie picks held against each shortage (what needInto took off it).
   const heldAgainst = ROOM_POSITIONS.map((_, p) => Math.max(0, room[p] - mine0[p]) - Math.max(0, short0[p]));
 
+  // His QB room: who is established, what he holds of them, and the lift at each of his picks to the deadline.
+  const qbIn = input.qbRoom ?? null;
+  const qbStep = qbIn ? qbIn.step ?? QB_ROOM_STEP : 0;
+  const estOf = qbIn ? establishedQbs(input.rows, qbIn.ageOn) : new Map<string, number>();
+  const rowByKey = new Map(input.rows.map((r) => [r.key, r]));
+  const heldKeys = qbIn ? [...new Set(qbIn.held)].filter((k) => estOf.has(k)) : [];
+  const qbHeld0 = heldKeys.reduce((sum, k) => sum + estOf.get(k)!, 0);
+  const qbLeft0 = qbIn ? Math.max(0, Math.round(qbIn.picksLeft)) : 0;
+  const before = (k: number): boolean => !!qbIn && k < qbLeft0 && (ahead[k]?.pickNo ?? Infinity) <= qbIn.deadline;
+  /** The lift at his k-th pick from now with `heldNow` established QBs: 0 past the deadline or with the room met. */
+  const qbLift = (k: number, heldNow: number): number => {
+    if (qbStep <= 0 || !before(k)) return 0;
+    const short = QB_ROOM_GOAL - heldNow;
+    return short > 1e-9 ? qbStep * Math.min(1, short / Math.max(1, qbLeft0 - k)) : 0;
+  };
+  const lift0 = qbLift(0, qbHeld0);
+
   // What can be taken: the players the forecast played, and the next rookie pick.
   const open = input.rows.filter((r) => r.open && !r.taken);
   const players = open.filter((r) => r.kind !== "pick" && runs.at.has(r.key));
@@ -295,18 +431,20 @@ export function startupAdvice(input: StartupAdviceInput): StartupAdvice | null {
   const kBlend = runs.kickers.map((key) => blendOf.get(key) ?? 0);
   const KB = kBlend.length;
   const codeOf = (pos: string) => POS_CODE[pos] ?? NO_POS;
-  const valueNow = (r: AdviceRow) => r.blend * (1 + need0[codeOf(r.pos)]);
+  const valueNow = (r: AdviceRow) => r.blend * (1 + need0[codeOf(r.pos)] + lift0 * (estOf.get(r.key) ?? 0));
 
   // The candidates: the best by value to his team, and the best left at each position (a need's answer is one).
   const byPos = ROOM_POSITIONS.map((pos) => players.filter((r) => r.pos === pos).sort((a, b) => b.blend - a.blend || a.rank - b.rank));
   const chosen = new Map<string, AdviceRow>();
   for (const r of [...players].sort((a, b) => valueNow(b) - valueNow(a) || a.rank - b.rank).slice(0, CANDIDATES)) chosen.set(r.key, r);
   for (const list of byPos) for (const r of list.slice(0, 2)) chosen.set(r.key, r);
+  if (lift0 > 0) for (const r of byPos[0].filter((x) => estOf.has(x.key)).slice(0, 3)) chosen.set(r.key, r);
   const cands = [...chosen.values()];
   const C = cands.length;
   if (C === 0 && !kickerRow) return null;
   const blendC = Float64Array.from(cands.map((r) => r.blend));
   const posC = Int8Array.from(cands.map((r) => codeOf(r.pos)));
+  const estC = Float64Array.from(cands.map((r) => estOf.get(r.key) ?? 0));
   const seenC = new Uint8Array(sims * C);
   cands.forEach((r, c) => { const i = runs.at.get(r.key)!; for (let s = 0; s < sims; s++) seenC[s * C + c] = runs.seen[s * N + i]; });
 
@@ -319,18 +457,19 @@ export function startupAdvice(input: StartupAdviceInput): StartupAdvice | null {
     for (let s = 0; s < sims; s++) {
       taken.fill(0);
       cnt.set(mine0);
-      let kHeld = mine.kickers, kTook = 0, tot = 0;
+      let kHeld = mine.kickers, kTook = 0, tot = 0, qbHeld = qbHeld0;
       for (let k = 0; k < A; k++) {
         needInto(fac, short, cnt, kHeld, k, room, mix, roomKickers, needStep);
+        const lift = qbLift(k, qbHeld);
         let choice = NONE, best = -1;
         if (k === 0 && first !== NONE) {
           if (first === KICK) { const ki = runs.kickersGone[s * A]; if (ki < KB) { choice = KICK; best = kBlend[ki]; } }
-          else if (seenC[s * C + first] > 0) { choice = first; best = blendC[first] * (1 + fac[posC[first]]); }
+          else if (seenC[s * C + first] > 0) { choice = first; best = blendC[first] * (1 + fac[posC[first]] + lift * estC[first]); }
         }
         if (choice === NONE) {
           for (let c = 0; c < C; c++) {
             if (taken[c] || seenC[s * C + c] <= k) continue;
-            const v = blendC[c] * (1 + fac[posC[c]]);
+            const v = blendC[c] * (1 + fac[posC[c]] + lift * estC[c]);
             if (v > best) { best = v; choice = c; }
           }
           const ki = runs.kickersGone[s * A + k] + kTook;
@@ -338,7 +477,7 @@ export function startupAdvice(input: StartupAdviceInput): StartupAdvice | null {
         }
         if (choice === NONE) continue;
         tot += best;
-        if (choice === KICK) { kTook++; kHeld++; } else { taken[choice] = 1; if (posC[choice] < 4) cnt[posC[choice]]++; }
+        if (choice === KICK) { kTook++; kHeld++; } else { taken[choice] = 1; if (posC[choice] < 4) cnt[posC[choice]]++; qbHeld += estC[choice]; }
       }
       sum += tot;
     }
@@ -355,11 +494,12 @@ export function startupAdvice(input: StartupAdviceInput): StartupAdvice | null {
   const pickOf = (r: AdviceRow, total: number): AdvicePick => {
     const stay = forecast.stay.get(r.key) ?? ahead.map(() => 0);
     const need = r.kind === "pick" ? 0 : need0[codeOf(r.pos)];
+    const qbRoom = lift0 * (estOf.get(r.key) ?? 0);
     // A played window where he isn't there for the pick is the same either way, so the difference is all from the
     // windows where he is. The next rookie pick is always there while one is left.
     const reach = r.kind === "pick" ? 1 : stay[0] ?? 0;
     return {
-      key: r.key, name: r.name, pos: r.pos, blend: r.blend, need, value: r.blend * (1 + need), stay,
+      key: r.key, name: r.name, pos: r.pos, blend: r.blend, need, qbRoom, value: r.blend * (1 + need + qbRoom), stay,
       gone: A > 1 ? 1 - stay[1] : null, total, edge: reach > 0 ? (total - plain) / reach : -Infinity, behind: 0, until: untilOf(stay), why: "plan",
     };
   };
@@ -401,11 +541,43 @@ export function startupAdvice(input: StartupAdviceInput): StartupAdvice | null {
   });
   needs.sort((a, b) => b.short - a.short);
 
-  // The three: the best first picks; a pressing need's answer takes the third place when it isn't among them.
+  // His QB room: what he holds of it, what is likely left at each of his picks to the deadline, and whether it dries up.
+  let qbRoom: AdviceQbRoom | null = null;
+  if (qbIn) {
+    const short = Math.max(0, QB_ROOM_GOAL - qbHeld0);
+    const est = players.filter((r) => estOf.has(r.key)).sort((a, b) => b.blend - a.blend || a.rank - b.rank);
+    const estIdx = est.map((r) => runs.at.get(r.key)!);
+    const left: (number | null)[] = ahead.map((_, k) => {
+      if (!before(k)) return null;
+      let sum = 0;
+      for (let s = 0; s < sims; s++) for (let j = 0; j < est.length; j++) if (runs.seen[s * N + estIdx[j]] > k) sum += estOf.get(est[j].key)!;
+      return sum / sims;
+    });
+    const likelyNow = est.filter((r) => forecast.onClock || (forecast.stay.get(r.key)?.[0] ?? 0) >= REACH_MIN);
+    const top = likelyNow.reduce<AdviceRow | null>((b, r) => (!b || r.blend * estOf.get(r.key)! > b.blend * estOf.get(b.key)! ? r : b), null);
+    const need = Math.ceil(short - 1e-9);
+    const route: AdviceQbRoom["route"] = short <= 1e-9 ? "met"
+      : !before(0) ? "past"
+        : !top ? "gone"
+          : need >= qbLeft0 || (left[1] != null && left[1] < need + 1) || left[1] === null ? "now"
+            : "wait";
+    qbRoom = {
+      goal: QB_ROOM_GOAL, held: qbHeld0,
+      heldNames: heldKeys.map((k) => ({ key: k, name: rowByKey.get(k)?.name ?? k, weight: estOf.get(k)! })),
+      short, deadline: qbIn.deadline, picksLeft: qbLeft0, left,
+      best: top ? { key: top.key, name: top.name, blend: top.blend, weight: estOf.get(top.key)! } : null,
+      route, pick: route === "now" && top ? top.key : null,
+    };
+  }
+
+  // The three: the best first picks; his QB room drying up, else a pressing need's answer, takes the third place when
+  // it isn't among them.
   const three = picks.slice(0, ADVICE_SHOWN);
   const pressing = needs.find((n) => n.pick != null && byKey.has(n.pick));
-  if (pressing && !three.some((p) => p.key === pressing.pick)) {
-    const answer: AdvicePick = { ...byKey.get(pressing.pick!)!, why: "need" };
+  const third: { key: string; why: AdvicePick["why"] } | null = qbRoom?.pick && byKey.has(qbRoom.pick) ? { key: qbRoom.pick, why: "qb" }
+    : pressing ? { key: pressing.pick!, why: "need" } : null;
+  if (third && !three.some((p) => p.key === third.key)) {
+    const answer: AdvicePick = { ...byKey.get(third.key)!, why: third.why };
     if (three.length >= ADVICE_SHOWN) three[ADVICE_SHOWN - 1] = answer; else three.push(answer);
   }
   const take = three[0] ?? null;
@@ -452,7 +624,7 @@ export function startupAdvice(input: StartupAdviceInput): StartupAdvice | null {
   handcuffs.sort((a, b) => Number(b.soon) - Number(a.soon) || (b.gone ?? 0) - (a.gone ?? 0) || b.blend - a.blend);
 
   return {
-    onClock: forecast.onClock, ahead, picks, three, take: take?.key ?? null, wait, needs, handcuffs,
+    onClock: forecast.onClock, ahead, picks, three, take: take?.key ?? null, wait, needs, qbRoom, handcuffs,
     room: { QB: room[0], RB: room[1], WR: room[2], TE: room[3] }, roomKickers, mine,
   };
 }
