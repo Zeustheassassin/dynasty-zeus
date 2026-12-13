@@ -1,6 +1,7 @@
 import { displayConference, isRedConference } from "../../lib/scouting/schoolConferences";
 import { PFF_GRADE } from "../../lib/scouting/readyToChart";
 import type { CompositePos } from "../../lib/scouting/aeComposite";
+import { statusChipText, statusLine, type CollegeStatus } from "../../lib/scouting/collegeStatus";
 
 /**
  * A Prospects-list row's conference, after the school. Big Ten, Big 12,
@@ -35,6 +36,26 @@ export function EligibleThruChip({ year }: { year?: number | null }) {
     >
       <span className="sr-only">Eligible thru </span>
       {year}
+    </span>
+  );
+}
+
+/**
+ * A prospect's Declared / Returning / Transferred status of this cycle (migration 140;
+ * lib/scouting/collegeStatus.ts shownStatus): "Declared" green, "Returning" grey, a transfer blue with his new
+ * school ("→ Texas") or "Portal" while he has none. The hover line gives the day and who set it. Renders nothing
+ * without a status.
+ */
+export function CollegeStatusChip({ status, className = "" }: { status: CollegeStatus | null | undefined; className?: string }) {
+  if (!status) return null;
+  const tone = status.status === "declared" ? "border-good/40 bg-good/[.08] text-good"
+    : status.status === "returning" ? "border-line-strong text-ink-2"
+    : "border-hue-sky/40 bg-hue-sky/[.08] text-hue-sky";
+  return (
+    <span title={statusLine(status)}
+      className={`inline-block max-w-[11rem] flex-shrink-0 truncate whitespace-nowrap rounded border px-1.5 py-px align-middle text-[12px] font-medium leading-4 ${tone} ${className}`}>
+      {status.status === "transferred" && <span className="sr-only">{status.to ? "Transferred " : "In the transfer "}</span>}
+      {statusChipText(status)}
     </span>
   );
 }

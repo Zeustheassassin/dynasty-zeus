@@ -116,7 +116,7 @@ export type MgmtHubTab = typeof MGMT_HUB_TABS[number];
 
 /** The Scouting screen's tabs (site revamp R16: in the address, `?page=scouting&tab=chart-next`). Due now has its
  *  own tab beside Chart Next, and Recruit Statistics is a view inside Recruits. */
-export const SCOUTING_TABS = ["prospects", "big_board", "chart_next", "due_now", "analysis", "compare", "recruits", "pff_links", "sleeper_links", "unwatched"] as const;
+export const SCOUTING_TABS = ["prospects", "big_board", "chart_next", "due_now", "analysis", "compare", "recruits", "pff_links", "sleeper_links", "college_status", "unwatched"] as const;
 export type ScoutingTab = typeof SCOUTING_TABS[number];
 
 /** Gameday's tabs (F3, 2026-12-04): the board of the user's matchups, and one league's every matchup

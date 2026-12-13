@@ -4,6 +4,7 @@
 // his page is open, so the hub can take its own title and tab rows away while he is.
 import { createContext, useContext } from "react";
 import type { Prospect } from "../../../lib/types";
+import type { CollegeStatusKind } from "../../../lib/scouting/collegeStatus";
 
 export interface ProspectPlace {
   /** His place among his position's prospects in his class, in your rank order (from 0). */
@@ -22,6 +23,14 @@ export interface ScoutingNav {
   place: (prospect: Prospect) => ProspectPlace | null;
   /** Open another prospect's page in place of this one (Back still returns to where the first was opened from). */
   step: (prospect: Prospect) => void;
+  /** Declared / Returning / Transferred (migration 140), for the control on his page: the cycle in view and the
+   *  hub's saves. `off`: the migration isn't applied, so nothing can be saved. */
+  collegeStatus?: {
+    cycle: number;
+    setStatus: (prospectId: string, kind: CollegeStatusKind, on: string | null, to?: string | null) => Promise<boolean>;
+    clear: (prospectId: string) => Promise<boolean>;
+    off: boolean;
+  };
 }
 
 export const ScoutingNavContext = createContext<ScoutingNav | null>(null);

@@ -16,7 +16,9 @@ import { displayConference, isRedConference, lookupConference } from "../../../l
 import { BASE_YEAR, CLASS_YEARS } from "../../../lib/helpers/season";
 import RecruitStarBadge from "../RecruitStarBadge";
 import FocusTagChip from "../FocusTagChip";
-import { ChartedGamesCount, ReadyPffGrade } from "../ProspectRowMeta";
+import { ChartedGamesCount, CollegeStatusChip, ReadyPffGrade } from "../ProspectRowMeta";
+import StatusFilterPicker from "../status/StatusFilterPicker";
+import { passesStatusFilter, shownStatus, statusCycle, type StatusFilter } from "../../../lib/scouting/collegeStatus";
 import { focusSortValue } from "../../../lib/scouting/focusTag";
 import { rankSortValue } from "../../../lib/scouting/readyToChart";
 import { watchSortValue } from "../../../lib/scouting/watchRank";
@@ -92,6 +94,9 @@ export default function ProspectsTable({
   const { matchProspect } = useRecruitIndex();
   const [sort, setSort] = useState<{ key: string; dir: SortDir }>({ key: "rank", dir: "asc" });
   const [search, setSearch] = useState("");
+  // Declared / Returning / Transferred this cycle (migration 140): the chip after a name, and the filter.
+  const [cycle] = useState(() => statusCycle(new Date()));
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [keyOpen, setKeyOpen] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -122,13 +127,14 @@ export default function ProspectsTable({
     let list = draftYearFilter ? prospects.filter((p) => p.draft_class_year === draftYearFilter) : prospects;
     const q = search.trim().toLowerCase();
     if (q) list = list.filter((p) => p.name.toLowerCase().includes(q) || (p.school ?? "").toLowerCase().includes(q));
+    if (statusFilter !== "all") list = list.filter((p) => passesStatusFilter(p, statusFilter, cycle));
     const by = sorters.get(sort.key) ?? sorters.get("rank")!;
     return [...list].sort((a, b) => {
       const va = by.value(a), vb = by.value(b);
       const cmp = typeof va === "string" || typeof vb === "string" ? String(va).localeCompare(String(vb)) : va - vb;
       return sort.dir === "asc" ? cmp : -cmp;
     });
-  }, [prospects, draftYearFilter, search, sorters, sort]);
+  }, [prospects, draftYearFilter, search, statusFilter, cycle, sorters, sort]);
 
   const toggleSort = (key: string) =>
     setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: sorters.get(key)?.first ?? "asc" }));
@@ -195,6 +201,7 @@ export default function ProspectsTable({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        <StatusFilterPicker value={statusFilter} onChange={setStatusFilter} />
         <span className="flex-1" />
         <span className="text-[13px] text-ink-3">{rows.length} {rows.length === 1 ? "prospect" : "prospects"}</span>
         <button type="button" aria-expanded={keyOpen} onClick={() => setKeyOpen((o) => !o)} className={`${buttonClass("secondary")} ${keyOpen ? "bg-selected" : ""}`}>Key</button>
@@ -219,7 +226,8 @@ export default function ProspectsTable({
             <p className="mt-2 leading-relaxed text-ink-3">
               Games 6/8G = 6 of his 8 logged games are charted (gold while some aren&apos;t). A red conference is Big Ten, Big 12,
               an Independent or FCS. PFF 78.1 in the Rank column is an unranked prospect with games logged and none charted:
-              the Rank sort lists those after your ranked ones, by that grade. Tap a header to sort by it.
+              the Rank sort lists those after your ranked ones, by that grade. A chip after a name is his status this cycle:
+              Declared, Returning, or a transfer&apos;s new school (Portal while he has none). Tap a header to sort by it.
             </p>
           </div>
         </div>
@@ -318,6 +326,7 @@ export default function ProspectsTable({
                             {conf && <> · <span className={isRedConference(conf) ? "font-medium text-bad" : ""}>{conf}</span></>}
                           </span>
                         </span>
+                        <CollegeStatusChip status={shownStatus(p, cycle)} />
                       </span>
                     </td>
                     <td className={`${TD} hidden text-left sm:table-cell`}><FocusTagChip tag={p.focus_tag} className="inline-flex" /></td>

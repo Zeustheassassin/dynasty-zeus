@@ -12,6 +12,7 @@ import type { RoleFit } from "./scouting/roleFit";
 import type { RouteVariant } from "./scouting/routeVariants";
 import type { LandingSaved } from "./scouting/teamLanding";
 import type { QBTraitGrades } from "./scouting/qbTraits";
+import type { CollegeStatusSaved } from "./scouting/collegeStatus";
 
 // ── Sleeper data shapes ──────────────────────────────────────
 
@@ -1294,6 +1295,10 @@ export interface Prospect {
    *  absent before the migration, and never sent on insert. */
   sleeper_id?: string | null;
   sleeper_link?: SleeperLinkMeta | null;
+  /** Declared / Returning / Transferred (migration 140; lib/scouting/collegeStatus.ts): his status with its day
+   *  and a transfer's schools, set by hand or filled from the transfer portal, and the portal rows the user ruled
+   *  out. Read through readCollegeStatus. Optional: absent before the migration, and never sent on insert. */
+  college_status?: CollegeStatusSaved | null;
   /** The board going into his class's NFL draft (migration 121; lib/scouting/reportCard.ts): a trigger rewrites it on
    *  every write until round 1, then it's frozen. Null = his class was drafted before the migration (2026), or the
    *  row was added after round 1. Optional: absent before the migration, and never sent (the trigger owns it). */

@@ -56,6 +56,9 @@ import type { SamplePlays } from "../../lib/scouting/aggregateMerge";
 import { measuredShort, measuredTitle } from "../../lib/scouting/measuredSize";
 import BoardShareControl from "./BoardShareControl";
 import ClassPicker from "./shared/ClassPicker";
+import { CollegeStatusChip } from "./ProspectRowMeta";
+import StatusFilterPicker from "./status/StatusFilterPicker";
+import { passesStatusFilter, shownStatus, statusCycle, type StatusFilter } from "../../lib/scouting/collegeStatus";
 import Segmented, { SEARCH_CLASS } from "../ui/Segmented";
 import { buttonClass } from "../ui/Button";
 import { useRememberedState } from "../../lib/hooks/useRememberedState";
@@ -788,10 +791,15 @@ export default function BigBoard({
     return Array.from(s).sort((a, b) => a - b);
   }, [prospects]);
 
+  // Declared / Returning / Transferred this cycle (migration 140): the chip after a name, and the filter.
+  const [statusCycleNow] = useState(() => statusCycle(new Date()));
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+
   const sorted = useMemo(() => {
     let list = prospects;
     if (boardTab !== "all") list = list.filter((p) => p.position === boardTab);
     if (draftYearFilter) list = list.filter((p) => p.draft_class_year === draftYearFilter);
+    if (statusFilter !== "all") list = list.filter((p) => passesStatusFilter(p, statusFilter, statusCycleNow));
     if (search.trim()) {
       const q = search.toLowerCase();
       list = list.filter((p) => p.name.toLowerCase().includes(q) || p.school.toLowerCase().includes(q));
@@ -806,7 +814,7 @@ export default function BigBoard({
         ? String(va).localeCompare(String(vb))
         : String(vb).localeCompare(String(va));
     });
-  }, [prospects, boardTab, draftYearFilter, search, sortKey, sortDir, aeMaps, sortCtx]);
+  }, [prospects, boardTab, draftYearFilter, statusFilter, statusCycleNow, search, sortKey, sortDir, aeMaps, sortCtx]);
 
   useEffect(() => {
     const table = tableScrollRef.current;
@@ -1604,6 +1612,7 @@ export default function BigBoard({
               {/* Core has no Pos or School column: they sit under the name. */}
               {!expanded && <span className="block truncate text-[12px] text-ink-3">{p.position} · {p.school}</span>}
             </span>
+            <CollegeStatusChip status={shownStatus(p, statusCycleNow)} />
             {p.position === "QB" && traitsMark(p)}
             {onSetShareRedacted && redactToggle(p)}
           </span>
@@ -1867,6 +1876,7 @@ export default function BigBoard({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
+              <StatusFilterPicker value={statusFilter} onChange={setStatusFilter} />
               <span className="flex-1" />
               <Segmented
                 label="Columns shown"
@@ -2036,7 +2046,7 @@ export default function BigBoard({
                 </div>
                 <div>
                   <h3 className={panelHead}>Working the board</h3>
-                  <p className={panelText}>Click a name to open his page · Drag rows to reorder · Click rank or a grade to edit (1.0–100.0; Pre mirrors Dynasty, Post mirrors Dynasty+ once drafted) · Click any column header to sort{onSetShareRedacted ? " · The eye beside a name redacts him on shared links" : ""}{consensusAt.size > 0 ? " · Dynasty+ P = projected from the consensus board · NC = not on it, projected undrafted" : ""}{consensusHist.uploads.length > 1 ? " · ▲ ▼ = his consensus rank moved past the picks it was averaged over since the last upload" : ""}</p>
+                  <p className={panelText}>Click a name to open his page · Drag rows to reorder · Click rank or a grade to edit (1.0–100.0; Pre mirrors Dynasty, Post mirrors Dynasty+ once drafted) · Click any column header to sort · A chip after a name is his status this cycle (Declared, Returning, a transfer&apos;s new school or Portal){onSetShareRedacted ? " · The eye beside a name redacts him on shared links" : ""}{consensusAt.size > 0 ? " · Dynasty+ P = projected from the consensus board · NC = not on it, projected undrafted" : ""}{consensusHist.uploads.length > 1 ? " · ▲ ▼ = his consensus rank moved past the picks it was averaged over since the last upload" : ""}</p>
                   <p className={panelText}>Scores: Live sharpens as you chart more. As of draft shows a drafted class&apos;s scores as they stood at its draft (🔒).</p>
                 </div>
                 <div className="[grid-column:1/-1]">

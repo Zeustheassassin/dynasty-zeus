@@ -69,6 +69,8 @@ import { applyConsensusSave } from "../lib/scouting/consensusBoard";
 import { buildChartNext, scoutingClassYear } from "../lib/scouting/chartNext";
 import type { DueMarksState } from "./scouting/stats/DueNowList";
 import { useSleeperLinks } from "./scouting/sleeper/useSleeperLinks";
+import { useCollegeStatus, type ProspectFieldPatch } from "./scouting/status/useCollegeStatus";
+import { collegeStatusItems, type StatusWrite } from "../lib/scouting/collegeStatus";
 
 const log = logger("ScoutingHub");
 
@@ -285,6 +287,7 @@ const RecruitStatsTab = dynamic(() => import("./scouting/RecruitStatsTab"), { ss
 const PffLinksTab = dynamic(() => import("./scouting/pff/PffLinksTab"), { ssr: false });
 const UnwatchedTab = dynamic(() => import("./scouting/UnwatchedTab"), { ssr: false });
 const SleeperLinksTab = dynamic(() => import("./scouting/sleeper/SleeperLinksTab"), { ssr: false });
+const CollegeStatusTab = dynamic(() => import("./scouting/status/CollegeStatusTab"), { ssr: false });
 const ChartNextTab = dynamic(() => import("./scouting/ChartNextTab"), { ssr: false });
 const DueNowTab = dynamic(() => import("./scouting/stats/DueNowTab"), { ssr: false });
 
@@ -1068,6 +1071,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     { key: "recruits",  label: "Recruits" },
     { key: "pff_links", label: "PFF Links" },
     { key: "sleeper_links", label: "Sleeper Links" },
+    { key: "college_status", label: "College status" },
     { key: "unwatched", label: "Unwatched" },
   ];
 
@@ -1116,7 +1120,30 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     missing: sleeperLinks.saveState === "missing",
   } : null), [dueNow, sleeperLinks.list, sleeperLinks.plans, sleeperLinks.saveState]);
   const sleeperToPick = [...sleeperLinks.plans.values()].reduce((n, p) => n + p.counts.pick + p.counts.broken, 0);
-  const dueList = useMemo(() => [...dueCalendar, ...sleeperDue], [dueCalendar, sleeperDue]);
+  // Declared / Returning / Transferred (migration 140): the portal list is read each time the hub loads and the
+  // sure transfers save themselves into the prospects here; Due now lists what is left to settle (clears itself)
+  // and the dated declarations check.
+  const applyStatusWrites = useCallback((writes: readonly StatusWrite[]) => {
+    const byId = new Map(writes.map((w) => [w.id, w.college_status]));
+    setProspects((prev) => prev.map((p) => (byId.has(p.id) ? { ...p, college_status: byId.get(p.id) ?? null } : p)));
+  }, []);
+  const applyFieldPatches = useCallback((patches: ReadonlyMap<string, ProspectFieldPatch>) => {
+    setProspects((prev) => prev.map((p) => (patches.has(p.id) ? { ...p, ...patches.get(p.id) } : p)));
+  }, []);
+  const collegeStatus = useCollegeStatus(prospects, !loading, applyStatusWrites, applyFieldPatches);
+  const statusToSettle = (collegeStatus.plan ? collegeStatus.plan.counts.pick + collegeStatus.plan.counts.differs : 0) + collegeStatus.checks.classMoves.length;
+  const statusDue = useMemo(() => (loading ? [] : collegeStatusItems(dueNow, {
+    cycle: collegeStatus.cycle,
+    toPick: collegeStatus.plan?.counts.pick ?? 0,
+    differs: collegeStatus.plan?.counts.differs ?? 0,
+    classMoves: collegeStatus.checks.classMoves.length,
+    schoolMoves: collegeStatus.checks.schoolMoves.length,
+    undecided: collegeStatus.checks.undecided.length,
+    withStatus: collegeStatus.checks.withStatus.length,
+    portal: collegeStatus.portal && collegeStatus.plan ? { fetchedAt: collegeStatus.portal.fetchedAt, listed: collegeStatus.plan.listed } : null,
+    missing: collegeStatus.saveState === "missing",
+  }, (key, cycle) => dueMarks?.get(markKey(key, cycle)) ?? null)), [loading, dueNow, collegeStatus.cycle, collegeStatus.plan, collegeStatus.checks, collegeStatus.portal, collegeStatus.saveState, dueMarks]);
+  const dueList = useMemo(() => [...dueCalendar, ...sleeperDue, ...statusDue], [dueCalendar, sleeperDue, statusDue]);
   const dueCount = dueList.filter((i) => i.state === "due").length;
   // The Catapult call made for a class: Chart Next shows its slow-tape conferences.
   const slowTapeShown = useCallback((year: number) => slowTapeOpen(dueMarks, year), [dueMarks]);
@@ -1137,6 +1164,10 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     setPositionTab(p.position as PositionTab);
     setTab("prospects");
   }, [setPositionTab, setTab, tab]);
+  const openProspectById = useCallback((id: string) => {
+    const p = prospects.find((x) => x.id === id);
+    if (p) openProspect(p);
+  }, [prospects, openProspect]);
   // The previous / next buttons on his page: another prospect's page in its place (Back still returns to where
   // the first one was opened from).
   const stepProspect = useCallback((p: Prospect) => {
@@ -1257,7 +1288,8 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     setOpen: setOpenedProspect,
     place: (p) => prospectPlace(prospectsWithStats, p),
     step: stepProspect,
-  }), [backLabel, prospectsWithStats, stepProspect]);
+    collegeStatus: { cycle: collegeStatus.cycle, setStatus: collegeStatus.setStatus, clear: collegeStatus.clear, off: collegeStatus.saveState === "missing" },
+  }), [backLabel, prospectsWithStats, stepProspect, collegeStatus.cycle, collegeStatus.setStatus, collegeStatus.clear, collegeStatus.saveState]);
 
   // A prospect's Overview page: the Big Board's inputs, so its AE Score,
   // Dynasty and percentiles match the board's (useProspectScores).
@@ -1351,10 +1383,11 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
         tabs={hubTabs.map((t) => ({
           id: t.key,
           label: t.label,
-          count: t.key === "due_now" ? dueCount : t.key === "sleeper_links" ? sleeperToPick : t.key === "unwatched" ? unwatchedCount : undefined,
+          count: t.key === "due_now" ? dueCount : t.key === "sleeper_links" ? sleeperToPick : t.key === "college_status" ? statusToSettle : t.key === "unwatched" ? unwatchedCount : undefined,
           countNote:
             t.key === "due_now" ? `${dueCount} ${dueCount === 1 ? "check is" : "checks are"} due`
             : t.key === "sleeper_links" ? `${sleeperToPick} ${sleeperToPick === 1 ? "prospect" : "prospects"} to link by hand (Sleeper lists someone like him, not for sure)`
+            : t.key === "college_status" ? `${statusToSettle} to settle: a portal match that isn't sure, or a prospect in the wrong class for his status`
             : t.key === "unwatched" ? `${unwatchedCount} logged ${unwatchedCount === 1 ? "game has" : "games have"} no charted plays`
             : undefined,
         }))}
@@ -1512,6 +1545,10 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
 
         {tab === "sleeper_links" && (
           <SleeperLinksTab s={sleeperLinks} defaultYear={scoutingClassYear(dueNow)} />
+        )}
+
+        {tab === "college_status" && (
+          <CollegeStatusTab s={collegeStatus} onOpenProspect={openProspectById} />
         )}
 
         {tab === "unwatched" && (

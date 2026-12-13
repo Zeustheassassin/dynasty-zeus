@@ -70,7 +70,7 @@ describe("the Scouting tab row (R16)", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Scouting" })).toBeTruthy();
     const row = screen.getByRole("tablist", { name: "Scouting" });
     const names = Array.from(row.querySelectorAll('[role="tab"]')).map(tabName);
-    expect(names).toEqual(["Prospects", "Big Board", "Chart Next", "Due now", "Analysis", "Compare", "Recruits", "PFF Links", "Sleeper Links", "Unwatched"]);
+    expect(names).toEqual(["Prospects", "Big Board", "Chart Next", "Due now", "Analysis", "Compare", "Recruits", "PFF Links", "Sleeper Links", "College status", "Unwatched"]);
     expect(screen.queryByRole("tab", { name: /Recruit Statistics/ })).toBeNull();
   }, 20_000);
 

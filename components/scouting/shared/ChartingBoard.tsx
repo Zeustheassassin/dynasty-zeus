@@ -22,6 +22,8 @@ import { measuredTitle } from "../../../lib/scouting/measuredSize";
 import { focusTagDef } from "../../../lib/scouting/focusTag";
 import { buttonClass } from "../../ui/Button";
 import { useScoutingNav } from "./ScoutingNav";
+import StatusEditor from "../status/StatusEditor";
+import { dayOf, shownStatus, statusChipText, statusLine } from "../../../lib/scouting/collegeStatus";
 import { CARD, CARD_PART, FIELD, LABEL, TITLE } from "./look";
 import { alreadyLoggedWarning, gameKey, sameGamesLogged } from "../../../lib/scouting/unwatchedGames";
 
@@ -219,6 +221,24 @@ export default function ChartingBoard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setOpen, prospect.id]);
   const place = nav?.place(prospect) ?? null;
+  // Declared / Returning / Transferred this cycle (migration 140): a chip in the header that opens its own small
+  // editor. It saves through the hub (never Edit Bio's save, which writes the bio fields only), and is gone once
+  // he has a draft result.
+  const statusNav = nav?.collegeStatus ?? null;
+  const collegeStatus = statusNav ? shownStatus(prospect, statusNav.cycle) : null;
+  const [statusOpenFor, setStatusOpenFor] = useState<string | null>(null);
+  const [statusBusy, setStatusBusy] = useState(false);
+  const [statusFailed, setStatusFailed] = useState(false);
+  const [statusToday] = useState(() => dayOf(new Date()));
+  const statusOpen = statusOpenFor === prospect.id;
+  function saveStatus(run: () => Promise<boolean>) {
+    setStatusBusy(true);
+    setStatusFailed(false);
+    void run().then((ok) => {
+      setStatusBusy(false);
+      if (ok) setStatusOpenFor(null); else setStatusFailed(true);
+    });
+  }
   const focus = focusTagDef(prospect.focus_tag);
   const bioLine = [
     config.positionLabel,
@@ -303,8 +323,25 @@ export default function ChartingBoard({
               </span>
             )}
             {focus && <span className={HEADER_CHIP}>{focus.label}</span>}
+            {statusNav && !statusNav.off && prospect.draft_round == null && (
+              <button type="button" aria-expanded={statusOpen} onClick={() => { setStatusFailed(false); setStatusOpenFor(statusOpen ? null : prospect.id); }}
+                title={collegeStatus ? `${statusLine(collegeStatus)}. Click to change it.` : `Declared, Returning or Transferred for the ${statusNav.cycle} cycle. Click to set it.`}
+                className={`${HEADER_CHIP} hover:border-ink-3 hover:text-white ${collegeStatus ? "" : "border-dashed font-normal text-ink-3"}`}>
+                {collegeStatus ? statusChipText(collegeStatus) : "Set status"}
+              </button>
+            )}
             {headerChips}
           </div>
+          {statusNav && statusOpen && (
+            <div className="mt-3">
+              <StatusEditor key={`${prospect.id}:${collegeStatus?.status ?? ""}:${collegeStatus?.on ?? ""}:${collegeStatus?.to ?? ""}`}
+                name={prospect.name} status={collegeStatus} today={statusToday} busy={statusBusy}
+                onSave={(kind, on, to) => saveStatus(() => statusNav.setStatus(prospect.id, kind, on, to))}
+                onClear={() => saveStatus(() => statusNav.clear(prospect.id))}
+                onCancel={() => setStatusOpenFor(null)} />
+              {statusFailed && <p role="alert" className="mt-2 text-[13px] text-bad">That didn&apos;t save. Try again.</p>}
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           {renderHeaderStats && (

@@ -86,7 +86,8 @@ const DRAFT_HUB_LABELS: Record<DraftHubSection, string> = {
 };
 const SCOUTING_LABELS: Record<ScoutingTab, string> = {
   prospects: "Prospects", big_board: "Big Board", chart_next: "Chart Next", due_now: "Due now", analysis: "Analysis",
-  compare: "Compare", recruits: "Recruits", pff_links: "PFF Links", sleeper_links: "Sleeper Links", unwatched: "Unwatched",
+  compare: "Compare", recruits: "Recruits", pff_links: "PFF Links", sleeper_links: "Sleeper Links",
+  college_status: "College status (declared, returning, transferred)", unwatched: "Unwatched",
 };
 const MGMT_LABELS: Record<MgmtHubTab, string> = {
   MY_MONEY: "My money (dues, winnings)", COMMISSIONER: "Commissioner (who owes, payouts)", LEAGUE_CHECK: "League check (stay or leave)",
