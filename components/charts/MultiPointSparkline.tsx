@@ -20,9 +20,11 @@ interface MultiPointSparklineProps {
   /** Default polarity (false) is avg-pick-no's "lower is better." Pass true
    *  for metrics like playoff odds where a rising line is the good outcome. */
   higherIsBetter?: boolean;
+  /** One color for the line whichever way it went (the offer pieces' value line, whose label carries the direction). */
+  color?: string;
 }
 
-export function MultiPointSparkline({ values, width = 40, height = 14, higherIsBetter = false }: MultiPointSparklineProps) {
+export function MultiPointSparkline({ values, width = 40, height = 14, higherIsBetter = false, color: fixedColor }: MultiPointSparklineProps) {
   if (values.length < 2 || values.some((v) => v <= 0)) return null;
 
   const max = Math.max(...values);
@@ -42,7 +44,7 @@ export function MultiPointSparkline({ values, width = 40, height = 14, higherIsB
   const improved = higherIsBetter
     ? values[values.length - 1] >= values[0]
     : values[values.length - 1] <= values[0];
-  const color = improved ? CHART_DIVERGING.positive : CHART_DIVERGING.negative;
+  const color = fixedColor ?? (improved ? CHART_DIVERGING.positive : CHART_DIVERGING.negative);
   const last = points[points.length - 1];
 
   return (

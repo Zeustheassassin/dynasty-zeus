@@ -22,6 +22,7 @@ import { chancePct } from "./BoardCard";
 import { partnerLine } from "../../lib/helpers/generator/partnerFacts";
 import { FinderSearchInput } from "./FinderSearch";
 import { PaceNote } from "./PaceNote";
+import { ValueTrend } from "./ValueTrend";
 import type { OwnerOf, SendPace } from "../../lib/helpers/generator/sendPace";
 import type { PlayerWithValue } from "./shared";
 
@@ -54,7 +55,10 @@ function OfferRow({ offer, sent, onSent, onDiscard, onNoSense, onOpen, showLeagu
             <span className="block truncate text-[13px] font-semibold text-ink">{p.kind === "player" ? p.name : p.label}</span>
             <span className="block truncate text-[12px] text-ink-3">{p.kind === "player" ? `${p.pos}${p.age != null ? ` · ${p.age}` : ""}` : "Pick"}</span>
           </span>
-          <span className="shrink-0 tabular-nums text-[13px] text-ink-2">{p.market.toLocaleString("en-US")}</span>
+          <span className="flex shrink-0 flex-col items-end gap-0.5">
+            <span className="tabular-nums text-[13px] text-ink-2">{p.market.toLocaleString("en-US")}</span>
+            {p.kind === "player" && <ValueTrend playerId={p.id} name={p.name} />}
+          </span>
         </div>
       ))}
     </div>

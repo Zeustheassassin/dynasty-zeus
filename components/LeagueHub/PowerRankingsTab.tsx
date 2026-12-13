@@ -165,6 +165,8 @@ function TeamValueSparklineTable({
   );
 }
 
+const TREND_DAYS = { sinceDays: 90 } as const;
+
 type PrSortKey = "dynTotal" | "redTotal" | "qbTotal" | "rbTotal" | "wrTotal" | "teTotal" | "rosTotal" | "playoffTotal";
 type PrColKey = "dyn" | "red" | "QB" | "RB" | "WR" | "TE" | "ros" | "po";
 
@@ -266,7 +268,8 @@ function PowerRankingsTab({
     () => Array.from(new Set(rosters.flatMap((r) => r.players || []))),
     [rosters]
   );
-  const { historyByPlayer } = usePlayerValueHistory(allRosterPlayerIds);
+  // The last 90 days: every rostered player's whole history would be a year of rows per player (W3, 2026-12-12).
+  const { historyByPlayer } = usePlayerValueHistory(allRosterPlayerIds, TREND_DAYS);
 
   // Stage 17 (prediction model): each team's best lineup on the model's lines, the rest of the season (and its
   // fantasy-playoff weeks) in season, next season otherwise (lib/projections/teamOutlook.ts).

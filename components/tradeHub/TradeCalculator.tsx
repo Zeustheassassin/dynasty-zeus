@@ -48,6 +48,7 @@ import { useLeagueStartup } from "../../hooks/useLeagueStartup";
 import type { StartupChartPick } from "../../lib/helpers/startupPicks";
 import type { SleeperNFLState } from "../../lib/types";
 import StartupTradeCall from "./StartupTradeCall";
+import { ValueTrend } from "./ValueTrend";
 
 const calcPickKey = (p: AugmentedPick) => `${p.season}-${p.round}-${p.roster_id}`;
 /** A startup pick on a side of the trade (S7): "startup:28" is the startup's 28th pick. */
@@ -162,7 +163,10 @@ function SideBox({
               <span className="block truncate text-[12px] text-ink-3">{c.sub}</span>
             </span>
             {c.extra}
-            <span className="shrink-0 tabular-nums text-sm text-ink-2">{c.value > 0 ? num(c.value) : "—"}</span>
+            <span className="flex shrink-0 flex-col items-end gap-0.5">
+              <span className="tabular-nums text-sm text-ink-2">{c.value > 0 ? num(c.value) : "—"}</span>
+              {c.playerId && <ValueTrend playerId={c.playerId} name={c.name} />}
+            </span>
             <button type="button" onClick={c.onRemove} aria-label={`Remove ${c.name}`} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-ink-3 transition hover:bg-selected hover:text-ink">×</button>
           </div>
         ))}

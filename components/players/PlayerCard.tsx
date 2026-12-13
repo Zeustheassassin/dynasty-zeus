@@ -6,6 +6,8 @@
 //   value       dynasty and redraft market value in the selected league's
 //               format (FantasyCalc's own when no league is picked), and the
 //               model's rank beside the market's (hooks/useModelMarket.ts)
+//   over time   his value each saved day, the move over 30 and 90 days, the
+//               high and the low (ValueOverTime.tsx; competitor sweep W3)
 //   projection  the model's points still to come this season and next
 //               season's points a game × games, the selected league's scoring
 //   contract    his NFL deal and the coming season's call (Players → Contracts)
@@ -28,6 +30,7 @@ import { activeStance, MY_STANCES, THEIR_STANCES, type PlayerStances, type Stanc
 import { formatGrade, gradeTier } from "../../lib/scouting/prospectGrade";
 import { logger } from "../../lib/logger";
 import { ContractChips } from "../contracts/ContractSituation";
+import ValueOverTime from "./ValueOverTime";
 import { StancePicker } from "../shared/StancePicker";
 import { PlayerPhoto, TeamLogo } from "../ui/Media";
 import { Chip, Label } from "../LeagueHub/page/Bars";
@@ -200,6 +203,10 @@ export default function PlayerCard({
           {inLeague ? `Values in ${selectedLeague.name}'s format.` : "FantasyCalc's own values (no league picked)."}
           {rank?.modelRank != null ? " Model: points above a replacement starter, on the market's scale." : ""}
         </p>
+
+        <Block label="Value over time">
+          <ValueOverTime playerId={playerId} value={dynasty} generic={p?.value ?? rawFcValues[playerId]} leagueName={inLeague ? selectedLeague.name : null} />
+        </Block>
 
         <Block label="Projection">
           {seasons ? (

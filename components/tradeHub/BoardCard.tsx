@@ -27,6 +27,7 @@ import { Card } from "../ui/Card";
 import { TimingChip, TimingNotes } from "./PriceTiming";
 import { SlotChip, SlotNotes } from "./DraftNight";
 import { AskedTap } from "./AskedTap";
+import { ValueTrend } from "./ValueTrend";
 import { duesPickSeasons, duesSeasons, ownersPricesDiffer, ownPicksTradedThrough, GENERATOR_MODEL, type LeagueDues } from "../../lib/helpers/generator/tradeBoard";
 import { duesPicksText, seasonList } from "../../lib/helpers/generator/leagueDues";
 import type { NoSenseAnswer, NoSensePlayer } from "../../lib/helpers/generator/noSense";
@@ -134,7 +135,10 @@ function PieceRow({
       </div>
       <div className="mt-0.5 flex items-center justify-between gap-1.5">
         <span className="truncate text-[12px] text-slate-500">{asset.pos}{team ? ` · ${team}` : ""}{asset.age != null ? ` · ${Math.round(asset.age)}` : ""}</span>
-        <span className="shrink-0 font-mono text-xs text-slate-400">{num(asset.market)}</span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          <ValueTrend playerId={asset.id} name={asset.name} />
+          <span className="font-mono text-xs text-slate-400">{num(asset.market)}</span>
+        </span>
       </div>
       <div className="mt-1 flex flex-wrap items-center justify-between gap-1.5">
         <StancePicker
