@@ -216,15 +216,13 @@ async function main() {
   const usesRk = (arm: Arm) => arm === "rookies in" || arm === "both";
   const statNames = (arm: Arm) => [...NEXT_FEATURES, ...(usesChart(arm) ? EXTRA_STAT.slice(0, 4) : []), ...(usesRk(arm) ? EXTRA_STAT.slice(4) : [])];
   const gamesNames = (arm: Arm) => [...GAMES_FEATURES, ...(usesChart(arm) ? EXTRA_GAMES.slice(0, 2) : []), ...(usesRk(arm) ? EXTRA_GAMES.slice(2) : [])];
-  const statVec = (p: Pair, arm: Arm, stat: string, m: number, input = p.input) => {
+  const statVec = (p: Pair, arm: Arm, stat: string, m: number, input = p.input, e: Extra = extraOf(p, arm)) => {
     const base = nextSeasonFeatures(input, stat, m);
-    const e = extraOf(p, arm);
     const raw = input.cur.perGame[stat] ?? 0;
     const cur = (input.cur.games * raw + SHRINK_GAMES * m) / (input.cur.games + SHRINK_GAMES);
     return [...base, ...(usesChart(arm) ? [e.top * m, e.deep * m, e.top * cur, e.deep * cur] : []), ...(usesRk(arm) ? [e.rk * m, e.rk * cur] : [])];
   };
-  const gamesVec = (p: Pair, arm: Arm, input = p.input) => {
-    const e = extraOf(p, arm);
+  const gamesVec = (p: Pair, arm: Arm, input = p.input, e: Extra = extraOf(p, arm)) => {
     return [...gamesFeatures(input), ...(usesChart(arm) ? [e.top, e.deep] : []), ...(usesRk(arm) ? [e.rk] : [])];
   };
   console.log(`${pairs.length} pairs ${seasons[0]}→${seasons[0] + 1} … ${lastTest - 1}→${lastTest}; ${unlistedW1} not on their Week-1 chart · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
@@ -267,10 +265,10 @@ async function main() {
   }
 
   /** nextSeason.ts projectNextSeason, step for step (no lost season here), with the arm's terms. */
-  function project(fits: Record<ModelPosition, PosFit>, p: Pair, arm: Arm): { ppg: number; games: number } {
+  function project(fits: Record<ModelPosition, PosFit>, p: Pair, arm: Arm, e: Extra = extraOf(p, arm)): { ppg: number; games: number } {
     const x = p.input, m = fits[x.pos];
     const st: Record<string, number> = {};
-    for (const stat of NEXT_COMPONENTS[x.pos]) st[stat] = Math.max(0, predictLinear(m.stats[stat], statVec(p, arm, stat, m.mean[stat] ?? 0)));
+    for (const stat of NEXT_COMPONENTS[x.pos]) st[stat] = Math.max(0, predictLinear(m.stats[stat], statVec(p, arm, stat, m.mean[stat] ?? 0, x, e)));
     const own = x.secondYear ? rookieOwnShare(m.rookie, x.cur.games, x.pick) : 1;
     let forGames = x;
     if (own < 1 && m.rookie) {
@@ -291,9 +289,30 @@ async function main() {
       if (parent && base > 0 && st[parent] != null) st[stat] = (v * st[parent]) / base;
     }
     const healthy: NextSeasonInput = { ...forGames, reserve: false, cur: { ...forGames.cur, games: SEASON_GAMES, of: undefined } };
-    const games = Math.max(0, Math.min(SEASON_GAMES, predictLinear(m.games, gamesVec(p, arm, forGames)), predictLinear(m.games, gamesVec(p, arm, healthy))));
+    const games = Math.max(0, Math.min(SEASON_GAMES, predictLinear(m.games, gamesVec(p, arm, forGames, e)), predictLinear(m.games, gamesVec(p, arm, healthy, e))));
     return { ppg: pts(st, x.pos), games };
   }
+
+  // ── D3: his chart at a weight (2026-12-13) ──────────────────
+  // What ships in D3: the base reads rookies in at every position; for a QB or RB in a room he ordered, the line is
+  // (1 − w) × that + w × the "both" fit read with HIS chart. The "both" fit is trained on the real Week-1 charts; his
+  // chart is wrong about some players, so here it is read from a chart that gives one listed player in N a random
+  // place (N per TRUST_NOISE), each blended at every w. Players the chart doesn't list keep the base line. Also
+  // "rookies in, read at the average": the base with every team's capital at the position's average (what the cron
+  // reads before the draft where he set no draft add), next to the base without rookies in.
+  const TRUST_NOISE = [0, 0.2, 0.35, 0.5] as const;
+  const TRUST_W = [0.25, 0.5, 0.75, 1] as const;
+  const CHART_POS: readonly ModelPosition[] = ["QB", "RB"];
+  const trustPlace = new Map<string, Place[]>(); // `${S}|${gsis}` → place per noise level
+  {
+    const r2 = rng(17);
+    for (const P of MODEL_POSITIONS) {
+      const places = pairs.filter((p) => p.pos === P && p.week1 != null).map((p) => p.week1!);
+      for (const p of pairs.filter((q) => q.pos === P)) trustPlace.set(`${p.S}|${p.gsis}`, TRUST_NOISE.map((n) => (p.week1 != null && r2() < n ? places[Math.floor(r2() * places.length)] : p.week1)));
+    }
+  }
+  interface TrustGraded { T: number; p: Pair; inPool: boolean; base: { ppg: number; games: number }; rk: { ppg: number; games: number }; avgRk: { ppg: number; games: number }; blend: { ppg: number; games: number }[][]; real: { ppg: number; games: number } | null }
+  const trust: TrustGraded[] = [];
 
   // ── The folds ───────────────────────────────────────────────
   interface Graded { T: number; p: Pair; inPool: boolean; pred: Record<Arm, { ppg: number; games: number }>; real: { ppg: number; games: number } | null }
@@ -309,7 +328,20 @@ async function main() {
         .sort((a, b) => pts(b.cur.line.perGame, P) * b.cur.line.games - pts(a.cur.line.perGame, P) * a.cur.line.games)
         .slice(0, POOL[P]).forEach((p) => pool.add(p));
     }
+    const rkAvg = new Map(MODEL_POSITIONS.map((P) => [P, mean(train.filter((q) => q.pos === P).map((q) => q.rk))]));
     for (const p of test) {
+      const rkOnly = project(fits["rookies in"], p, "rookies in");
+      const places = trustPlace.get(`${p.S}|${p.gsis}`)!;
+      trust.push({
+        T, p, inPool: pool.has(p), base: project(fits.base, p, "base"), rk: rkOnly,
+        avgRk: project(fits["rookies in"], p, "rookies in", { top: 0, deep: 0, rk: rkAvg.get(p.pos)! }),
+        blend: TRUST_NOISE.map((_, i) => TRUST_W.map((w) => {
+          if (!CHART_POS.includes(p.pos) || places[i] == null) return rkOnly;
+          const c = project(fits.both, p, "both", { ...flags(places[i], p.pos), rk: p.rk });
+          return { ppg: (1 - w) * rkOnly.ppg + w * c.ppg, games: (1 - w) * rkOnly.games + w * c.games };
+        })),
+        real: p.next ? { ppg: pts(p.next.perGame, p.pos), games: p.next.games } : null,
+      });
       graded.push({
         T, p, inPool: pool.has(p), pred: Object.fromEntries(ARMS.map((a) => [a, project(fits[a], p, a)])) as Graded["pred"],
         real: p.next ? { ppg: pts(p.next.perGame, p.pos), games: p.next.games } : null,
@@ -385,6 +417,27 @@ async function main() {
     const rk = eff(r.stats[key], ["x_rk", "x_rk_cur"], [0.38 * r.mean[key], 0.38 * r.mean[key]]);
     const gTop = eff(c.games, ["x_top"], [1]), gDeep = eff(c.games, ["x_deep"], [1]), gRk = eff(r.games, ["x_rk"], [0.38]);
     out.push(`  ${P}  ${key} ${avg.toFixed(1)} a game: top ${sign(top, 1)}, deep ${sign(deep, 1)} (next to a backup) · a late first-round pick at his position arriving ${sign(rk, 1)} | games: top ${sign(gTop, 1)}, deep ${sign(gDeep, 1)}, that pick ${sign(gRk, 1)}`);
+  }
+
+  out.push("", "D3: his chart at a weight (QB and RB in a room he ordered; trained on the real Week-1 charts, read from one that gives 1 listed player in N a random place; the rest keep the base line). Season total miss, top 200; in brackets the gain over the base with rookies in, ± twice its standard error:");
+  const tTotal = (v: { ppg: number; games: number }) => v.ppg * v.games;
+  const tReal = (g: TrustGraded) => (g.real ? g.real.ppg * g.real.games : 0);
+  const tCell = (list: readonly TrustGraded[], f: (g: TrustGraded) => { ppg: number; games: number }, ref: (g: TrustGraded) => { ppg: number; games: number }) => {
+    const a = list.map((g) => tTotal(f(g)) - tReal(g)), b = list.map((g) => tTotal(ref(g)) - tReal(g));
+    const gain = a.map((e, i) => Math.abs(b[i]) - Math.abs(e));
+    const gm = mean(gain), se = Math.sqrt(mean(gain.map((x) => (x - gm) ** 2)) / Math.max(1, gain.length - 1));
+    return `${mae(a).toFixed(1)} (${sign(gm, 1)} ± ${(2 * se).toFixed(1)})`;
+  };
+  for (const [name, sel] of [["QB + RB", (g: TrustGraded) => CHART_POS.includes(g.p.pos)], ["QB", (g: TrustGraded) => g.p.pos === "QB"], ["RB", (g: TrustGraded) => g.p.pos === "RB"]] as const) {
+    const list = trust.filter((g) => g.inPool && sel(g));
+    const ref = (g: TrustGraded) => g.rk;
+    out.push(`  ${name} (n ${list.length}): base ${mae(list.map((g) => tTotal(g.base) - tReal(g))).toFixed(1)} · rookies in ${mae(list.map((g) => tTotal(ref(g)) - tReal(g))).toFixed(1)}`);
+    TRUST_NOISE.forEach((n, i) => out.push(`    chart wrong about ${n === 0 ? "nobody      " : `1 in ${(1 / n).toFixed(1).padEnd(7)}`} ${TRUST_W.map((w, j) => `w ${w}: ${tCell(list, (g) => g.blend[i][j], ref)}`).join(" · ")}`));
+  }
+  out.push("  Rookies in read at the position's average (before the draft, no draft add) next to the base, top 200 season total:");
+  for (const P of MODEL_POSITIONS) {
+    const list = trust.filter((g) => g.inPool && g.p.pos === P);
+    out.push(`    ${P} (n ${list.length}): ${tCell(list, (g) => g.avgRk, (g) => g.base)}`);
   }
 
   const text = out.join("\n");

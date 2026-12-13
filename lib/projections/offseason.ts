@@ -111,6 +111,11 @@ export interface RosterFacts {
   call: RosterCall | null;
   /** Sleeper lists him as not active (retired, out of the league). Only read when he's on no team. */
   inactive?: boolean;
+  /** Where the user's depth chart sends him (D3): a team code, null = leaving to a team not known. Read with a "goes"
+   *  call (the chart's leaving is that call, or the move alone where no call can apply), and for a free agent. */
+  to?: string | null;
+  /** The leaving comes from his depth chart alone (no stays / goes call could apply): for the reasons. */
+  byChart?: boolean;
 }
 
 /**
@@ -145,10 +150,17 @@ export interface RosterClock {
 }
 
 export function nextSeasonTeam(lastTeam: string, f: RosterFacts, clock: RosterClock): RosterView {
-  if (f.teamNow === null) return { team: null, status: f.inactive ? "inactive" : clock.preseason ? "unsigned" : "freeAgent" };
+  if (f.teamNow === null) {
+    if (f.inactive) return { team: null, status: "inactive" };
+    if (clock.preseason) return { team: null, status: "unsigned" };
+    // A free agent the user's chart signs somewhere.
+    return f.to ? { team: f.to, status: "goes" } : { team: null, status: "freeAgent" };
+  }
   const now = f.teamNow ?? lastTeam;
-  if (now !== lastTeam) return { team: now, status: "moved" };
-  if (f.call === "goes") return { team: null, status: "goes" };
+  // Sleeper has him on a new team. An open move on his chart (made since he got there: `to` is set only then) still
+  // sends him on; a stays / goes call alone doesn't (it may predate the move).
+  if (now !== lastTeam) return f.call === "goes" && f.to !== undefined ? { team: f.to && f.to !== now ? f.to : null, status: "goes" } : { team: now, status: "moved" };
+  if (f.call === "goes") return { team: f.to && f.to !== now ? f.to : null, status: "goes" };
   if (f.call === "stays") return { team: now, status: f.read ? "stays" : "same" };
   if (clock.assumeGone && f.read === "leaves") return { team: null, status: "expiring" };
   return { team: now, status: "same" };
@@ -201,7 +213,7 @@ export function rosterReason(view: RosterView, lastTeam: string, season: number)
     case "moved": return `Changed teams: ${lastTeam} to ${view.team}`;
     case "expiring": return `His deal ends with ${season} and the contract read has him leaving ${lastTeam}: a new team's line until he re-signs`;
     case "stays": return `His deal ends with ${season}; your call: he stays with ${lastTeam}`;
-    case "goes": return `Your call: he leaves ${lastTeam} (a new team's line)`;
+    case "goes": return view.team ? `Your depth chart: he leaves ${lastTeam} for ${view.team}` : `Your call: he leaves ${lastTeam} (a new team's line)`;
     case "freeAgent": return `On no team now (last with ${lastTeam}): a new team's line until he signs`;
     case "unsigned": return `Unsigned with the preseason under way: no line until he signs`;
     case "inactive": return `Sleeper lists him as not active: no line`;

@@ -14,7 +14,11 @@
 // shares (on their old teams) of the veterans who arrived, weighted by
 // alignment overlap (PFF: wide / slot / inline / backfield; the plain
 // version and none are fit too and graded next to it). Rookies arriving
-// aren't in it (stage 16).
+// aren't in it (stage 16); D3 (2026-12-13) adds them as their own term:
+// the draft capital his next team spent at his position that spring (every
+// position), and for QBs and RBs a second fit with his place on his next
+// team's Week-1 chart (scripts/model/depth-chart-measure.ts measured both;
+// the live model reads the user's chart in its place, at CHART_TRUST).
 // Graded (DEFAULT_SCORING), top 200 of season S by points (QB 32 / RB 56 /
 // WR 80 / TE 32, 8+ games):
 //   points per game   players with 6+ games in T: the model next to last
@@ -32,13 +36,14 @@ import { computeLeagueFpts, DEFAULT_SCORING } from "../../lib/helpers/scoring";
 import type { PlayerGameRow } from "../../lib/nflverse/ingest";
 import { fitRidge } from "../../lib/projections/linearModel";
 import {
-  AGE_MID, draftCapital, GAMES_FEATURES, gamesFeatures, LOST_MIN_GAMES, NEXT_COMPONENTS, NEXT_FEATURES, NEXT_MIN_GAMES, nextSeasonFeatures, projectNextSeason, seasonLine, SEASON_GAMES,
-  type LostSeason, type NextSeasonInput, type NextSeasonModel, type RookiePrior, type SeasonLine,
+  AGE_MID, CHART_FEATURES, CHART_GAMES_FEATURES, chartFlags, chartStatFeatures, draftCapital, GAMES_FEATURES, gamesFeatures, LOST_MIN_GAMES, NEXT_COMPONENTS, NEXT_FEATURES, NEXT_MIN_GAMES, nextSeasonFeatures, projectNextSeason, seasonLine, SEASON_GAMES,
+  type ChartPlace, type LostSeason, type NextSeasonInput, type NextSeasonModel, type RookiePrior, type SeasonLine,
 } from "../../lib/projections/nextSeason";
 import { rosterMoves, seasonShares, vacatedWork, type Align } from "../../lib/projections/offseason";
 import { pffRoleIndex } from "../../lib/projections/pffRoles";
-import { MODEL_POSITIONS, modelPosition, playedGame, type ModelPosition } from "../../lib/projections/playerLayer";
-import { BACKTEST_DIR, HISTORY_FROM, loadPffRoleRows, loadPlayerGames, loadPlayerIds, loadRosterStatus, pffIdIndex } from "./history";
+import { chartTiers, MODEL_POSITIONS, modelPosition, playedGame, type ModelPosition } from "../../lib/projections/playerLayer";
+import { BACKTEST_DIR, HISTORY_FROM, loadDepthCharts, loadPffRoleRows, loadPlayerGames, loadPlayerIds, loadRosterStatus, pffIdIndex } from "./history";
+import { loadDraftPicks } from "./rookieData";
 
 const args = process.argv.slice(2);
 const [firstTest = 2022, lastTest = 2025] = args.filter((a) => /^\d{4}$/.test(a)).map(Number);
@@ -76,6 +81,14 @@ const LOST_GROUPS: readonly (readonly ModelPosition[])[] = [["RB", "WR"], ["QB",
 const LOST_MIN_N = 10;
 /** The cut-short test: a full rookie year read as if only its first games had been played. */
 const CUTS = [4, 6, 8] as const;
+/** How much of the chart fit's line a place on the user's chart gets, per position (D3). Measured 2026-12-13
+ *  (depth-chart-measure.ts, "D3: his chart at a weight"), top 200 season total: at QB, w 0.5 gains 7.6 points on a
+ *  right chart, 5.1 on one wrong about 1 player in 5 and −1.4 (inside chance) on one wrong about half; w 1 gains more
+ *  only on a chart that is right (−8.1 on the half-wrong one). At RB the gain is gone at 1 in 5 wrong (+0.2 ± 1.0 at
+ *  w 0.5), so the RB order isn't read (0). WR and TE have no chart fit (D1: no gain). D6 moves these with his record. */
+const CHART_TRUST: Record<ModelPosition, number> = { QB: 0.5, RB: 0, WR: 0, TE: 0 };
+/** The positions with a chart fit. */
+const CHART_POSITIONS: readonly ModelPosition[] = ["QB", "RB"];
 const MODEL_FILE = path.resolve(__dirname, "../../lib/projections/models/nextSeason.json");
 const POOL: Record<ModelPosition, number> = { QB: 32, RB: 56, WR: 80, TE: 32 };
 type Vacancy = "overlap" | "plain" | "none";
@@ -97,6 +110,8 @@ interface PlayerSeason {
 interface Pair {
   S: number; gsis: string; pos: ModelPosition; cur: PlayerSeason; next: SeasonLine | null;
   input: Record<Vacancy, NextSeasonInput>;
+  /** His place on his S+1 team's Week-1 chart (null = not listed: the position's average flags). */
+  week1: ChartPlace | null;
 }
 
 async function main() {
@@ -119,6 +134,9 @@ async function main() {
   const teamNext = new Map<string, string | null>(); // `${season}|${gsis}` → his team going into `season`
   // A rookie's games in the order he played them (the cut-short test reads the first few).
   const rookieGames = new Map<string, PlayerGameRow[]>(); // `${season}|${gsis}`
+  // Each season's Week-1 charts (team → gsis → place) and its draft picks (D3).
+  const week1Chart = new Map<number, Map<string, ReturnType<typeof chartTiers>>>();
+  const picks = loadDraftPicks();
   const lineSeasons: number[] = [];
   for (let s = Math.min(LOST_FROM, HISTORY_FROM); s <= lastTest; s++) lineSeasons.push(s);
   for (const S of lineSeasons) {
@@ -155,7 +173,14 @@ async function main() {
       all.set(`${S}|${gsis}`, { ...share, season: S, line });
       if (rookieYear.get(gsis) === S) rookieGames.set(`${S}|${gsis}`, list.filter(playedGame));
     }
+    if (S >= HISTORY_FROM) week1Chart.set(S, new Map(loadDepthCharts(S).filter((c) => c.week === 1).map((c) => [c.team, chartTiers(c.chart)])));
   }
+  const placeOn = (season: number, team: string, gsis: string, pos: ModelPosition): ChartPlace | null => {
+    const at = week1Chart.get(season)?.get(team)?.get(gsis);
+    return !at || at.pos !== pos || at.tier === 0 ? null : (at.tier as ChartPlace);
+  };
+  const rookiesInOf = (season: number, team: string, pos: ModelPosition) =>
+    picks.filter((d) => d.season === season && d.team === team && d.pos === pos).reduce((s, d) => s + draftCapital(d.pick), 0);
 
   // Pairs S → S+1, with each team's departures and arrivals.
   const pairs: Pair[] = [];
@@ -177,9 +202,11 @@ async function main() {
         pick: rookieYear.get(p.gsis) === S ? pickOf.get(p.gsis) ?? null : null,
         // Finished the season on a reserve list: the live run's "on injured reserve".
         reserve: lastStatus.get(`${S}|${p.gsis}`)?.status === "RES",
+        // D3: the draft capital his S+1 team spent at his position that spring.
+        rookiesIn: rookiesInOf(S + 1, team, p.pos),
       };
       pairs.push({
-        S, gsis: p.gsis, pos: p.pos, cur: p, next: all.get(`${S + 1}|${p.gsis}`)?.line ?? null,
+        S, gsis: p.gsis, pos: p.pos, cur: p, next: all.get(`${S + 1}|${p.gsis}`)?.line ?? null, week1: placeOn(S + 1, team, p.gsis, p.pos),
         input: {
           overlap: { ...base, ...overlap },
           plain: { ...base, ...plain },
@@ -235,6 +262,8 @@ async function main() {
   /** `everyPosition`: keep the draft slot's line for all four positions (the cut-short test reads each). */
   function fit(train: readonly Pair[], vacancy: Vacancy, everyPosition = false): NextSeasonModel {
     const pos = {} as NextSeasonModel["pos"];
+    const rkMean = {} as Record<ModelPosition, number>;
+    const avg = { QB: { top: 0, deep: 0 }, RB: { top: 0, deep: 0 }, WR: { top: 0, deep: 0 }, TE: { top: 0, deep: 0 } } as Record<ModelPosition, { top: number; deep: number }>;
     const newest = Math.max(...train.map((p) => p.S));
     const recency = (p: Pair) => (HALF_LIFE > 0 ? Math.pow(0.5, (newest - p.S) / HALF_LIFE) : 1);
     for (const P of MODEL_POSITIONS) {
@@ -269,8 +298,30 @@ async function main() {
         prior.stats[stat] = { a: sw > 0 ? (sy - b * sx) / sw : meanOf[stat], b };
       }
       pos[P] = { mean: meanOf, stats, games, curve: [], ...(second.length >= 20 && (everyPosition || ROOKIE_POSITIONS.includes(P)) ? { rookie: prior } : {}) };
+      // D3: the chart fit, the same terms + his place on the Week-1 chart (a player it doesn't list reads as the
+      // position's average place, so "missing from the chart" never reads as "no games").
+      if (CHART_POSITIONS.includes(P)) {
+        const listed = list.filter((p) => p.week1 != null);
+        avg[P] = { top: mean(listed.map((p) => (p.week1 === 1 ? 1 : 0))), deep: mean(listed.map((p) => (p.week1 === 3 ? 1 : 0))) };
+        const fl = (p: Pair) => chartFlags(p.week1, avg[P]);
+        const cStats: Record<string, ReturnType<typeof fitRidge>> = {};
+        for (const stat of NEXT_COMPONENTS[P]) {
+          cStats[stat] = fitRidge([...NEXT_FEATURES, ...CHART_FEATURES], played.map((p) => [...nextSeasonFeatures(p.input[vacancy], stat, meanOf[stat]), ...chartStatFeatures(p.input[vacancy], stat, meanOf[stat], fl(p))]),
+            played.map((p) => p.next!.perGame[stat] ?? 0), LAMBDA, played.map((p) => recency(p) * p.next!.games));
+        }
+        const names = [...GAMES_FEATURES, ...CHART_GAMES_FEATURES];
+        const cGamesFit = (drop: readonly string[]) => fitRidge(names,
+          list.map((p) => [...gamesFeatures(p.input[vacancy]), fl(p).top, fl(p).deep].map((v, j) => (drop.includes(names[j]) ? 0 : v))), list.map((p) => p.next?.games ?? 0), LAMBDA, list.map(recency));
+        let cGames = cGamesFit([]);
+        if (cGames.beta[cGames.features.indexOf("sy_capital_missed")] < 0) cGames = cGamesFit(["sy_capital_missed"]);
+        pos[P].chart = { stats: cStats, games: cGames };
+      }
+      rkMean[P] = mean(list.map((p) => p.input[vacancy].rookiesIn ?? 0));
     }
-    const model: NextSeasonModel = { builtAt: new Date().toISOString(), trainedOn: [...new Set(train.map((p) => p.S + 1))].sort(), pos };
+    const model: NextSeasonModel = {
+      builtAt: new Date().toISOString(), trainedOn: [...new Set(train.map((p) => p.S + 1))].sort(),
+      rookiesIn: { mean: rkMean }, chart: { trust: { ...CHART_TRUST }, avg }, pos,
+    };
     // The age curve: the average trained-on player's line (so nothing pulls it toward the average) projected at every
     // age. step = his points per game at that age ÷ the season before; mult = that step ÷ the step at the position's
     // middle age (the same season's line, a different birthday). Chaining the steps into a career curve doesn't work:
@@ -293,7 +344,7 @@ async function main() {
   }
 
   // ── The folds ───────────────────────────────────────────────
-  interface Graded { T: number; pos: ModelPosition; model: Record<Vacancy, { ppg: number; games: number }>; last: { ppg: number; games: number }; two: number; real: { ppg: number; games: number } | null }
+  interface Graded { T: number; pos: ModelPosition; charted: { ppg: number; games: number }; model: Record<Vacancy, { ppg: number; games: number }>; last: { ppg: number; games: number }; two: number; real: { ppg: number; games: number } | null }
   const graded: Graded[] = [];
   // Outside the pool (it needs 8+ games): the short seasons, graded since 2026-12-03, when the user found the model
   // marking down every player who had been hurt. Season total, model − real.
@@ -368,8 +419,9 @@ async function main() {
       for (const p of pool) {
         const last = pts(p.cur.line.perGame, P);
         const prev = p.input.none.prev;
+        const c = projectNextSeason(models.overlap, { ...p.input.overlap, ...(p.week1 != null ? { chart: { place: p.week1, label: "Week 1", team: "" } } : {}) });
         graded.push({
-          T, pos: P,
+          T, pos: P, charted: { ppg: pts(c.st, P), games: c.games },
           model: Object.fromEntries(VACANCIES.map((v) => { const l = projectNextSeason(models[v], p.input[v]); return [v, { ppg: pts(l.st, P), games: l.games }]; })) as Graded["model"],
           last: { ppg: last, games: p.cur.line.games }, two: prev ? (2 * last + pts(prev.perGame, P)) / 3 : last,
           real: p.next ? { ppg: pts(p.next.perGame, P), games: p.next.games } : null,
@@ -432,6 +484,7 @@ async function main() {
     out.push(`  ${name.padEnd(4)} points per game (n ${played.length}): model ${ppg((g) => g.model.overlap.ppg)} (bias ${bias >= 0 ? "+" : ""}${bias.toFixed(2)}) · plain vacancy ${ppg((g) => g.model.plain.ppg)} · no vacancy ${ppg((g) => g.model.none.ppg)} · last season ${ppg((g) => g.last.ppg)} · last two 2 : 1 ${ppg((g) => g.two)}`);
     out.push(`       games (n ${list.length}): model ${games((g) => g.model.overlap.games)} · last season's games ${games((g) => g.last.games)} · everyone 17 ${games(() => SEASON_GAMES)}` +
       ` | season total: model ${total((g) => g.model.overlap.ppg * g.model.overlap.games)} · last season's total ${total((g) => g.last.ppg * g.last.games)} · last points per game × the model's games ${total((g) => g.last.ppg * g.model.overlap.games)}`);
+    out.push(`       with the real Week-1 chart at the shipped weight (${MODEL_POSITIONS.map((P) => `${P} ${CHART_TRUST[P]}`).join(", ")}; D3: the live model reads the user's chart there): points per game ${ppg((g) => g.charted.ppg)} · games ${games((g) => g.charted.games)} · season total ${total((g) => g.charted.ppg * g.charted.games)}`);
   };
   out.push("");
   table(graded, "all");

@@ -6,7 +6,12 @@
 // prints what the Projections Hub's two tabs will show, with how long each
 // part took.
 // ============================================================
-//   npx jiti scripts/model/outlook-live.ts [season=2026] [--top=12] [--player=<name part>] [--as-of=2027-02-20] [--preseason]
+//   npx jiti scripts/model/outlook-live.ts [season=2026] [--top=12] [--player=<name part>] [--as-of=2027-02-20] [--preseason] [--next-model=<file>]
+//
+// --next-model reads another next-season model file in place of the shipped
+// one (a before / after on today's rows: D3, 2026-12-13); --dump-next=<file>
+// writes each next-season row's name, position, team, points a game, games
+// and season total (DEFAULT_SCORING) as JSON, to compare two runs.
 //
 // --as-of moves only the roster clock (stage 15: a deal that ends with the
 // season reads as gone from the day after the Super Bowl); --preseason reads
@@ -78,7 +83,8 @@ async function main() {
   });
   const availability = read<AvailabilityModel>("availability.json");
   const sim = read<SeasonSimModel>("seasonSim.json");
-  const nextModel = read<NextSeasonModel>("nextSeason.json");
+  const nextFile = args.find((a) => a.startsWith("--next-model="))?.slice("--next-model=".length);
+  const nextModel = nextFile ? (JSON.parse(fs.readFileSync(nextFile, "utf8")) as NextSeasonModel) : read<NextSeasonModel>("nextSeason.json");
   console.log(`model prepared · ${((Date.now() - t1) / 1000).toFixed(1)} s`);
 
   // Sleeper's directory (public), trimmed the way the cron's is.
@@ -167,6 +173,8 @@ async function main() {
     }),
   });
   console.log(`\nNext season (${season + 1}): ${next.length} veterans · ${((Date.now() - t4) / 1000).toFixed(2)} s · ${(Buffer.byteLength(JSON.stringify(next)) / 1024).toFixed(0)} KB to save`);
+  const dump = args.find((a) => a.startsWith("--dump-next="))?.slice("--dump-next=".length);
+  if (dump) fs.writeFileSync(dump, JSON.stringify(next.map((r) => { const s = nextSeasonSummary(r, DEFAULT_SCORING); return { gsis: r.gsis, name: r.name, pos: r.pos, team: r.team, ppg: s.ppg, games: r.games, total: s.total }; })));
   const counts: Record<string, number> = {};
   for (const r of next) counts[r.status ?? "none"] = (counts[r.status ?? "none"] ?? 0) + 1;
   console.log(`By roster status: ${Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(" · ")}`);

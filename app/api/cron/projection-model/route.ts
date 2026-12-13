@@ -84,7 +84,8 @@ import { isReserveStatus, projectNextSeasonRows, rosterContext, type NextSeasonM
 import { EARLY_PICK, rookieTeamContext, type RookieModel } from "../../../../lib/projections/rookieModel";
 import { allRookieRooms, draftedClass, rookieClassRows, type RookieRooms } from "../../../../lib/projections/rookieClass";
 import rookiesJson from "../../../../lib/projections/models/rookies.json";
-import type { DraftPickRow } from "../../../../lib/nflDraft";
+import { draftSkillPosition, type DraftPickRow } from "../../../../lib/nflDraft";
+import { readChart, teamCode, type ClassPick } from "../../../../lib/projections/depthChartRead";
 import { loadDraftYear } from "../../../../lib/cfd/draftPicks";
 import { getCfdReader } from "../../../../lib/cfd/client";
 import { nflDraftDay, nflDraftEnd } from "../../../../lib/helpers/draftClass";
@@ -93,7 +94,7 @@ import { normalizeRookieName } from "../../../../lib/helpers/formatting";
 import { freeAgentsAssumedGone } from "../../../../lib/projections/offseason";
 import type { PffRoleIndex } from "../../../../lib/projections/pffRoles";
 import type { PlayerGameRow } from "../../../../lib/nflverse/ingest";
-import { loadRosterFacts } from "../../../../lib/server/nextSeasonRoster";
+import { loadDepthChart, loadRosterFacts } from "../../../../lib/server/nextSeasonRoster";
 import type { NextSeasonRow, RosRow, SeasonSimModel } from "../../../../lib/projections/outlook";
 import { playerDurabilityTag } from "../../../../lib/projections/durability";
 import { modelPosition } from "../../../../lib/projections/playerLayer";
@@ -351,14 +352,15 @@ async function classPicks(db: Admin, classYear: number, now: number, notes: stri
  * undrafted one Sleeper has on a team.
  */
 async function rookieRows(
-  db: Admin, season: number, src: NextSeasonSource, roster: NextSeasonRoster, directory: Directory, now: number
+  season: number, src: NextSeasonSource, roster: NextSeasonRoster, directory: Directory, now: number,
+  read: { picks: DraftPickRow[]; notes: string[] }
 ): Promise<{ rows: NextSeasonRow[]; rooms: RookieRooms; info: Record<string, unknown> }> {
   const context = rosterContext({ season, rows: src.rows, sleeperOf: (gsis) => src.sleeperOf.get(gsis) ?? null, modelPosition, roster });
   const teamRooms = rookieTeamContext({ rows: src.rows, season, shares: context.shares, teamNext: (p) => context.views.get(p.gsis)?.team ?? null, modelPosition });
   const rooms = allRookieRooms(new Set([...context.shares.values()].map((s) => s.team)), teamRooms.room);
   const classYear = season + 1;
-  const notes: string[] = [];
-  const picks = await classPicks(db, classYear, now, notes);
+  const notes = [...read.notes];
+  const picks = read.picks;
   if (picks.length === 0) return { rows: [], rooms, info: { classYear, picks: 0, notes: [...notes, `the ${classYear} draft isn't in the cache yet: the draft board projects the class from the consensus big board`] } };
   const september = Date.parse(`${classYear}-09-01T00:00:00Z`);
   const entrants = draftedClass({ classYear, picks, directory, yearsToSeptember: (september - now) / (365.25 * 86400_000), weights: await combineWeights(classYear, notes) });
@@ -378,10 +380,32 @@ async function rookieRows(
 async function saveNextSeason(
   db: Admin, season: number, week: number, takenAt: string, src: NextSeasonSource, directory: Directory, now: number, preseason: boolean
 ): Promise<Record<string, unknown>> {
-  const roster = await loadRosterFacts(db, season, new Date(now), directory);
+  // D3: the user's depth chart for next season (none saved, or 142 not run: nothing read from it), and the class's
+  // real picks (once its draft is in they replace the chart's draft adds).
+  let chart: Awaited<ReturnType<typeof loadDepthChart>> = { doc: null, day: null, notes: [] };
+  try {
+    chart = await loadDepthChart(db, season + 1);
+  } catch (err) {
+    chart.notes.push(`depth chart not read (${err instanceof Error ? err.message : String(err)})`);
+  }
+  const classNotes: string[] = [];
+  const picks = await classPicks(db, season + 1, now, classNotes);
+  const roster = await loadRosterFacts(db, season, new Date(now), directory, undefined, chart.doc);
   const assumeGone = freeAgentsAssumedGone(now, season);
   const september = Date.parse(`${season + 1}-09-01T00:00:00Z`);
-  const rosterInput: NextSeasonRoster = { pff: src.pff, facts: roster.facts, clock: { assumeGone, preseason } };
+  const classPicksRead: ClassPick[] = picks.flatMap((p) => {
+    const team = teamCode(p.nfl_team_id), pos = draftSkillPosition(p.position);
+    return team && pos ? [{ team, pos, overall: p.overall }] : [];
+  });
+  const chartRead = readChart({
+    doc: chart.doc, picks: classPicksRead,
+    // His team next season as the chart sees it: Sleeper's, or where a leaving call / the chart sends him.
+    teamOf: (sid) => {
+      const f = roster.facts("", sid);
+      return f.call === "goes" || f.teamNow === null ? f.to ?? null : f.teamNow ?? null;
+    },
+  });
+  const rosterInput: NextSeasonRoster = { pff: src.pff, facts: roster.facts, clock: { assumeGone, preseason }, chart: chartRead };
   // After the regular season (week 19 saves) a reserve mark from the season's last saves stands.
   const hurtBefore = week >= 19 ? await savedHurt(db, season) : new Set<string>();
   const next: NextSeasonRow[] = projectNextSeasonRows(NEXT_SEASON, {
@@ -406,7 +430,7 @@ async function saveNextSeason(
   // Stage 16: the incoming class (a failure never stops the veterans' save).
   let rookies: Awaited<ReturnType<typeof rookieRows>> = { rows: [], rooms: {}, info: {} };
   try {
-    rookies = await rookieRows(db, season, src, rosterInput, directory, now);
+    rookies = await rookieRows(season, src, rosterInput, directory, now, { picks, notes: classNotes });
   } catch (err) {
     log.error("rookie rows failed", { err: String(err) });
     rookies.info = { error: err instanceof Error ? err.message : String(err) };
@@ -419,6 +443,7 @@ async function saveNextSeason(
   const saved = await saveOutlook(db, season, week, "next", takenAt, {
     through: Math.max(0, ...src.rows.filter((r) => r.season === season).map((r) => r.week)), nextSeason: { builtAt: NEXT_SEASON.builtAt },
     roster: { ...roster.summary, assumeGone, preseason, status, notes: roster.notes },
+    depthChart: { day: chart.day, ...chartRead.summary, notes: chart.notes },
     rookies: rookies.info, rookieRooms: rookies.rooms,
   },
     next.map((r) => ({ gsis: r.gsis, sleeperId: r.sleeperId, name: r.name, pos: r.pos, team: r.team, data: { age: r.age, games: r.games, st: r.st, base: r.base, baseGames: r.baseGames, why: r.why, status: r.status ?? null, from: r.from ?? null, ...(r.behind ? { behind: r.behind } : {}), ...(r.backup ? { backup: true } : {}), ...(r.prev ? { prev: r.prev } : {}), ...(r.rookie ? { rookie: r.rookie } : {}), ...(r.hurt ? { hurt: true } : {}), ...(r.lost ? { lost: true } : {}) } })));

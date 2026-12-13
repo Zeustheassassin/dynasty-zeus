@@ -36,6 +36,20 @@
 // who missed as many games off it played 6.2); and a rookie's draft pick. The
 // other stats of his line (first downs, sacks, 2-point tries, fumbles) follow
 // their parent stat at this season's ratio.
+// Rookies arriving and his depth chart (offseason depth chart plan D3,
+// 2026-12-13; measured in scripts/model/depth-chart-measure.ts):
+//   rookies in    the draft capital his next team spends at his position that
+//                 spring (draftCapital summed over its picks), a term in every
+//                 position's fit. Live: the real picks once the class's draft
+//                 is in; before it, the user's draft adds on his chart (a
+//                 representative pick per round); else the position's average.
+//   his chart     for a player in a room the user ordered, his place (top /
+//                 backup / deep) read by a second fit trained on the real
+//                 Week-1 charts, and the line = (1 − trust) × the line above +
+//                 trust × that fit's. trust is per position: QB 0.5, RB 0
+//                 (measured: a chart wrong about 1 player in 5 keeps most of
+//                 the QB gain at half weight and none of the RB one). D6 moves
+//                 it with his graded record.
 // A lost season (startup draft plan M1, 2026-12-10): a veteran with under four
 // games who is on a reserve list has no season to read, so the season before
 // it is read in its place (LOST_MIN_GAMES+ games), at the age he comes back
@@ -52,6 +66,7 @@ import {
   type RosterClock, type RosterFacts, type RosterView, type SeasonShare,
 } from "./offseason";
 import { shareTeamQbGames, type NextSeasonRow } from "./outlook";
+import type { ChartRead } from "./depthChartRead";
 import type { PffRoleIndex } from "./pffRoles";
 import { MODEL_POSITIONS, playedGame, type ModelPosition } from "./playerLayer";
 
@@ -129,7 +144,36 @@ export interface NextSeasonInput {
    *  before that (null where it isn't held), `secondYear` whether `cur` was his rookie season, and this is the lost
    *  season as he played it. */
   lost?: LostPlayed;
+  /** Draft capital (draftCapital, summed) his next team spends at his position this spring (D3). Absent = unknown: the
+   *  position's average (NextSeasonModel.rookiesIn.mean). */
+  rookiesIn?: number;
+  /** Where that number comes from, for the reasons: the real draft, or the user's chart's draft adds. */
+  rookiesFrom?: { from: "draft" | "chart"; label: string };
+  /** His place in a room the user ordered on his depth chart (D3): 1 top, 2 backup, 3 deep, and its label ("QB1").
+   *  Absent = not on his chart: the line without it. */
+  chart?: { place: ChartPlace; label: string; team: string };
 }
+
+/** A place on a depth chart: 1 the starter (QB1 / RB1 / WR1–3 / TE1), 2 the next two (WR4–5), 3 below that. */
+export type ChartPlace = 1 | 2 | 3;
+
+/** The chart fit's extra terms, after NEXT_FEATURES (in the stat's own units, like sy_late) and GAMES_FEATURES. */
+export const CHART_FEATURES = ["x_top", "x_deep", "x_top_cur", "x_deep_cur"] as const;
+export const CHART_GAMES_FEATURES = ["x_top", "x_deep"] as const;
+
+/** A place's flags. Null (not listed on a Week-1 chart in the fit) = the position's average of each. */
+export function chartFlags(place: ChartPlace | null, avg: { top: number; deep: number }): { top: number; deep: number } {
+  return place == null ? avg : { top: place === 1 ? 1 : 0, deep: place === 3 ? 1 : 0 };
+}
+
+/** The place for an index in a room (0 = first), as playerLayer.ts chartTiers reads a Week-1 chart. */
+export function placeAt(pos: ModelPosition, index: number): ChartPlace {
+  const top = pos === "WR" ? 3 : 1, backup = pos === "WR" ? 5 : 3;
+  return index < top ? 1 : index < backup ? 2 : 3;
+}
+
+/** The pick a draft add stands for, per round (1, 2, 3, 4 = Day 3): the middle of the round. */
+export const DRAFT_ADD_PICK: Readonly<Record<1 | 2 | 3 | 4, number>> = { 1: 16, 2: 48, 3: 80, 4: 160 };
 
 /** The season a veteran lost, as far as he played it. */
 export interface LostPlayed {
@@ -221,7 +265,16 @@ export interface NextSeasonModel {
   /** A veteran who lost the season is read from the one before it (absent on a model fitted before 2026-12-10: he
    *  gets no line). */
   lost?: LostSeason;
+  /** Rookies arriving (D3; absent on a model fitted before 2026-12-13: the term isn't in its fits). mean: the capital a
+   *  team spends at the position in an average spring, read where the spring isn't known. */
+  rookiesIn?: { mean: Record<ModelPosition, number> };
+  /** His depth chart (D3): how much of the chart fit's line a place on the user's chart gets, per position (0 = not
+   *  read), and the average flags a place nobody listed read as in the fit. */
+  chart?: { trust: Record<ModelPosition, number>; avg: Record<ModelPosition, { top: number; deep: number }> };
   pos: Record<ModelPosition, {
+    /** The chart fit (D3): NEXT_FEATURES + CHART_FEATURES per stat, GAMES_FEATURES + CHART_GAMES_FEATURES for games,
+     *  trained on the real Week-1 charts. Absent: no chart is read at the position. */
+    chart?: { stats: Record<string, LinearModel>; games: LinearModel };
     /** An early pick coming off his rookie season is read partly from his draft slot's line, by the games behind his
      *  rookie year (absent on a model fitted before 2026-12-05: no blend). */
     rookie?: RookiePrior;
@@ -244,7 +297,7 @@ export const fullSeasonGames = (line: SeasonLine): number =>
 // New features go on the end: a model file fitted before they existed still reads its own (shorter) list.
 export const NEXT_FEATURES = [
   "cur", "late", "prev", "no_prev", "no_prev_cur", "games", "age", "age2", "cur_age", "cur_age2", "second_year", "second_year_cur", "moved", "moved_cur", "vacated",
-  "sy_late",
+  "sy_late", "rk", "rk_cur",
 ] as const;
 
 /** One stat's feature vector (NEXT_FEATURES order). `mean`: the position's average for it. */
@@ -263,12 +316,21 @@ export function nextSeasonFeatures(x: NextSeasonInput, stat: string, mean: numbe
     // the stat's own units (× the position's average): his rookie line is pulled toward the position's average like
     // anyone's, and for him that pull runs high.
     x.secondYear ? lateness(x.pick) * mean : 0,
+    // Rookies arriving at his position on his next team (D3), in the stat's own units: on its own and × his number.
+    (x.rookiesIn ?? 0) * mean, (x.rookiesIn ?? 0) * cur,
   ];
+}
+
+/** The chart fit's terms for one stat (after nextSeasonFeatures). */
+export function chartStatFeatures(x: NextSeasonInput, stat: string, mean: number, flags: { top: number; deep: number }): number[] {
+  const raw = x.cur.perGame[stat] ?? 0;
+  const cur = (x.cur.games * raw + SHRINK_GAMES * mean) / (x.cur.games + SHRINK_GAMES);
+  return [flags.top * mean, flags.deep * mean, flags.top * cur, flags.deep * cur];
 }
 
 export const GAMES_FEATURES = [
   "games", "ppg", "age", "age2", "second_year", "prev_games", "no_prev",
-  "missed_hurt", "missed_hurt_ppg", "sy_capital_missed",
+  "missed_hurt", "missed_hurt_ppg", "sy_capital_missed", "rk",
 ] as const;
 
 export function gamesFeatures(x: NextSeasonInput): number[] {
@@ -285,7 +347,7 @@ export function gamesFeatures(x: NextSeasonInput): number[] {
   // The pick counts through the games he missed only. (Its own term was fitted and dropped: with a few dozen early
   // picks a position it came out as large as −8 games for a first pick at tight end, noise the held-out seasons
   // couldn't see.)
-  return [full, ppg, a, a * a, x.secondYear ? 1 : 0, x.prev?.games ?? 0, x.prev ? 0 : 1, hurt, hurt * ppg, capital * missed];
+  return [full, ppg, a, a * a, x.secondYear ? 1 : 0, x.prev?.games ?? 0, x.prev ? 0 : 1, hurt, hurt * ppg, capital * missed, x.rookiesIn ?? 0];
 }
 
 /** The stats that follow a projected one at this season's ratio: stat → its parent. */
@@ -305,12 +367,34 @@ export interface NextSeasonLine {
   games: number;
 }
 
-export function projectNextSeason(model: NextSeasonModel, x: NextSeasonInput): NextSeasonLine {
-  const m = model.pos[x.pos];
+/** A feature vector in a fit's own order, by name: the chart fit's terms come after the base list, so reading it by
+ *  position would shift them the day a base feature is added and the file isn't refitted. A name the fit has that
+ *  isn't given reads 0. */
+function byName(fit: Pick<LinearModel, "features">, names: readonly string[], values: readonly number[]): number[] {
+  const at = new Map(names.map((n, i) => [n, values[i] ?? 0]));
+  return fit.features.map((n) => at.get(n) ?? 0);
+}
+
+/** How much of the chart fit's line his place on the user's chart gets (0 = none: not charted, or not read there). */
+export function chartWeight(model: NextSeasonModel, x: Pick<NextSeasonInput, "pos" | "chart">): number {
+  if (!x.chart || !model.chart || !model.pos[x.pos].chart) return 0;
+  return Math.max(0, Math.min(1, model.chart.trust[x.pos] ?? 0));
+}
+
+export function projectNextSeason(model: NextSeasonModel, input: NextSeasonInput): NextSeasonLine {
+  const m = model.pos[input.pos];
+  // Rookies arriving: the spring's capital where it is known, else the position's average.
+  const x: NextSeasonInput = { ...input, rookiesIn: input.rookiesIn ?? model.rookiesIn?.mean[input.pos] ?? 0 };
+  const w = chartWeight(model, x);
+  const flags = w > 0 ? chartFlags(x.chart!.place, model.chart!.avg[x.pos]) : null;
   const st: Record<string, number> = {};
   for (const stat of NEXT_COMPONENTS[x.pos]) {
     const fit = m.stats[stat];
-    if (fit) st[stat] = Math.max(0, predictLinear(fit, nextSeasonFeatures(x, stat, m.mean[stat] ?? 0)));
+    if (!fit) continue;
+    const base = predictLinear(fit, nextSeasonFeatures(x, stat, m.mean[stat] ?? 0));
+    const cf = flags ? m.chart!.stats[stat] : undefined;
+    const charted = cf ? predictLinear(cf, byName(cf, [...NEXT_FEATURES, ...CHART_FEATURES], [...nextSeasonFeatures(x, stat, m.mean[stat] ?? 0), ...chartStatFeatures(x, stat, m.mean[stat] ?? 0, flags!)])) : base;
+    st[stat] = Math.max(0, (1 - w) * base + w * charted);
   }
   // Coming off his rookie season: his own games count next to what players drafted where he was went on to do. Six
   // games say less about him than his draft slot does; seventeen say more.
@@ -352,7 +436,13 @@ export function projectNextSeason(model: NextSeasonModel, x: NextSeasonInput): N
   // Games: never more than the same player would get after playing all of this season. An injury and a high pick
   // both hand back missed games; together they can't make him sturdier than a player who missed none.
   const healthy: NextSeasonInput = { ...forGames, reserve: false, cur: { ...forGames.cur, games: SEASON_GAMES, of: undefined } };
-  const games = Math.max(0, Math.min(SEASON_GAMES, predictLinear(m.games, gamesFeatures(forGames)), predictLinear(m.games, gamesFeatures(healthy))));
+  const gamesOf = (fit: LinearModel, extra: readonly number[]) => {
+    const names = [...GAMES_FEATURES, ...CHART_GAMES_FEATURES.slice(0, extra.length)];
+    const at = (y: NextSeasonInput) => predictLinear(fit, extra.length ? byName(fit, names, [...gamesFeatures(y), ...extra]) : gamesFeatures(y));
+    return Math.max(0, Math.min(SEASON_GAMES, at(forGames), at(healthy)));
+  };
+  const baseGames = gamesOf(m.games, []);
+  const games = flags ? (1 - w) * baseGames + w * gamesOf(m.chart!.games, [flags.top, flags.deep]) : baseGames;
   return { st, games };
 }
 
@@ -405,6 +495,17 @@ export function nextSeasonRow(
   else if (x.moved) why.push("Changed teams");
   if (Math.abs(x.vacTgt) >= 0.03) why.push(`${x.vacTgt > 0 ? "Targets opened up" : "Targets added"} on his team at his spots: ${(100 * Math.abs(x.vacTgt)).toFixed(0)}% of the team's`);
   if (Math.abs(x.vacCarry) >= 0.05) why.push(`${x.vacCarry > 0 ? "Carries opened up" : "Carries added"} on his team: ${(100 * Math.abs(x.vacCarry)).toFixed(0)}% of the team's`);
+  if (x.rookiesFrom && model.rookiesIn) {
+    why.push(x.rookiesFrom.from === "draft"
+      ? (x.rookiesIn ?? 0) > 0 ? `His team drafted ${x.pos}s this spring: ${x.rookiesFrom.label}` : `His team drafted no ${x.pos} this spring`
+      : `Your depth chart's draft adds at ${x.pos} on his team: ${x.rookiesFrom.label}`);
+  }
+  if (x.chart) {
+    const w = chartWeight(model, x);
+    why.push(w > 0
+      ? `Your depth chart: ${x.chart.label} at ${x.chart.team} (counts ${Math.round(w * 100)}% as much as a real Week-1 chart would)`
+      : `Your depth chart: ${x.chart.label} at ${x.chart.team} (the order isn't read at ${x.pos}: it didn't make ${x.pos} lines better once a chart is partly wrong)`);
+  }
   if (x.reserve && !lost) why.push("On injured reserve: the games he missed are read as an injury, not a lost job");
   why.push(lost
     ? `Expected games: ${one(line.games)} of ${SEASON_GAMES} (${lost.games} of his team's ${lost.of != null && lost.of < SEASON_GAMES ? `${lost.of} games so far` : "games this season"}, how good he was last season, his age, the injury)`
@@ -431,6 +532,8 @@ export interface NextSeasonRoster {
   /** Sleeper's team now, the last season of his deal, the user's call. */
   facts: (gsis: string, sleeperId: string | null) => RosterFacts;
   clock: Omit<RosterClock, "season">;
+  /** The user's depth chart as the model reads it (D3, lib/projections/depthChartRead.ts). Absent: none. */
+  chart?: Pick<ChartRead, "place" | "rookiesIn">;
 }
 
 /** Each veteran's share of last season's work and his team going into next season (stage 15), as the next-season rows
@@ -452,6 +555,16 @@ export function rosterContext(input: {
   const views = new Map<string, RosterView>();
   for (const s of shares.values()) views.set(s.gsis, nextSeasonTeam(s.team, input.roster.facts(s.gsis, input.sleeperOf(s.gsis)), clock));
   return { shares, views };
+}
+
+/** Rookies arriving at his position on his next team and his place on the user's chart (D3), as input fields. */
+function chartInputs(chart: NextSeasonRoster["chart"], sleeperId: string | null, team: string | null, pos: ModelPosition): Pick<NextSeasonInput, "rookiesIn" | "rookiesFrom" | "chart"> {
+  if (!chart) return {};
+  const rk = chart.rookiesIn(team, pos), at = chart.place(sleeperId, team, pos);
+  return {
+    ...(rk ? { rookiesIn: rk.capital, rookiesFrom: { from: rk.from, label: rk.label } } : {}),
+    ...(at && team ? { chart: { ...at, team } } : {}),
+  };
 }
 
 /** Every veteran's next season from the live rows: this season's and last season's games by player. */
@@ -520,6 +633,8 @@ export function projectNextSeasonRows(model: NextSeasonModel, input: {
       moved: (view ? countsAsMoved(view.status) : false) || (!!nextTeam && !!a.prevTeam && nextTeam !== a.prevTeam),
       // His own absence is most of what changed around him; the work vacated isn't read.
       vacTgt: 0, vacCarry: 0, pick: who.exp === 1 ? who.pick ?? null : null, reserve: true,
+      // Rookies arriving, as for anyone; his place on the chart isn't read (the chart fit has no lost seasons in it).
+      ...chartInputs(roster?.chart, null, nextTeam, a.pos),
       lost: { games, ...(of < SEASON_GAMES ? { of } : {}), perGame: played?.perGame ?? {} },
     }, { gsis, sleeperId: who.sleeperId, name: who.name, team: nextTeam }, view && lastTeam ? { view, lastTeam, season: input.season } : undefined);
   };
@@ -552,7 +667,9 @@ export function projectNextSeasonRows(model: NextSeasonModel, input: {
       if (hasNoLine(view.status)) continue;
       // Work vacated on the team he's with next season (his own until a new one is known), as the fit read it.
       const vac = vacatedWork(share, view.team ?? share.team, moves);
-      out.push(nextSeasonRow(model, { ...base, moved: countsAsMoved(view.status), ...vac },
+      // Rookies arriving and his chart place are read on his next team only: with none known (a deal read as ending,
+      // a "goes" with no destination, a free agent), the position's average and no place, not his old team's.
+      out.push(nextSeasonRow(model, { ...base, moved: countsAsMoved(view.status), ...vac, ...chartInputs(roster.chart, who.sleeperId, view.team, a.pos) },
         { gsis, sleeperId: who.sleeperId, name: who.name, team: view.team }, { view, lastTeam: share.team, season: input.season }));
       continue;
     }
