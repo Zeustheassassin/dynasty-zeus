@@ -1,0 +1,554 @@
+// ============================================================
+// Declared / Returning and all-star invites from the public trackers — pure, client-safe.
+// ============================================================
+// The 2026-12-12 follow-up to stage W2 (the user's ask: "if a player declares
+// or accepts a Senior Bowl / Shrine Bowl invite ... we really should be paying
+// attention to who is actually declared"). Three public lists, read on the
+// server (lib/server/declarationLists.ts, /api/scouting/declarations):
+//   pfn           PFN's 2027 NFL Draft Declarations tracker: Declared,
+//                 Returning and All-Star Invite (Senior Bowl, Shrine Bowl),
+//                 each with the day and the announcement it links to. Read
+//                 from the player records the page carries in its Next.js
+//                 payload (the table is drawn from them).
+//   draftanomics  Draftanomics' declarations tracker: Declared and Returning
+//                 (an opt-out from a bowl is not a status here), from the
+//                 same kind of payload.
+//   seniorbowl    The Senior Bowl's own Accepted Invites table: name, school,
+//                 position, no day.
+// Only QB / RB / WR / TE (and ATH, which can be one of them) are kept.
+//
+// A player on two lists is one ListPlayer (the same name and position, the
+// same school or one list without a school). When the lists disagree on
+// Declared against Returning nothing is filled: the user decides.
+//
+// Matching (planLists) is the portal's (collegeStatus.ts planPortal): his
+// name, his position and his school is sure and fills by itself; a near name
+// at his school and position, or his name elsewhere, waits for This is him /
+// Not him. A status set by hand is never changed; a portal transfer is never
+// changed (a list's Declared against it is shown). The all-star invite is
+// kept beside the status. A player who declared or took an invite and is on
+// none of the user's lists is offered to be added (newPlayers), never added
+// by itself: the user keeps some names off his lists on purpose.
+// ============================================================
+
+import { nameKey, pairWhyKeys, type PairWhy } from "./draftNameCheck";
+import { schoolKey } from "./fortyFill";
+import { lookupConference } from "./schoolConferences";
+import {
+  ALL_STAR_LABEL, DAY_RE, LIST_SOURCE_LABEL, SKILL, WHY_RANK,
+  deaccent, firstNamesRelated, httpUrl, readCollegeStatus, sameSchool, sameStatus, saved, schoolId, sameSchoolId, shownAllStar, shownStatus, squash,
+  type AllStarGame, type AllStarInvite, type CollegeStatus, type ListSource, type StatusProspect, type StatusWrite,
+} from "./collegeStatus";
+
+export type ListStatus = "declared" | "returning";
+
+/** One player as one list gives him. */
+export interface ListRow {
+  source: ListSource;
+  name: string;
+  /** QB, RB, WR, TE or ATH. */
+  position: string;
+  school: string | null;
+  status: ListStatus | null;
+  allStar: AllStarGame | null;
+  /** The day announced, YYYY-MM-DD; null = not given. */
+  on: string | null;
+  /** The announcement the list links to. */
+  link: string | null;
+  /** The list's own words ("Declaring after junior season"). */
+  note: string | null;
+}
+
+/** How one list's read went. */
+export interface ListSourceRead {
+  source: ListSource;
+  url: string;
+  ok: boolean;
+  /** Its QB / RB / WR / TE / ATH rows. */
+  rows: number;
+  error: string | null;
+  /** When the copy served was read from the site (its Date header), ISO; null = unknown. */
+  readAt: string | null;
+}
+
+/** POST /api/scouting/declarations' answer. */
+export interface DeclarationsResponse {
+  cycle: number;
+  rows: ListRow[];
+  sources: ListSourceRead[];
+}
+
+export const LIST_URL: Record<ListSource, string> = {
+  pfn: "https://www.profootballnetwork.com/nfl-draft-hq/draft-declarations",
+  draftanomics: "https://draftanomics.com/declarations",
+  seniorbowl: "https://www.seniorbowl.com/accepted-invites/",
+};
+
+const LIST_POSITIONS: ReadonlySet<string> = new Set(["QB", "RB", "WR", "TE", "ATH"]);
+const POSITION_ALIAS: Record<string, string> = { HB: "RB", TB: "RB" };
+const listPosition = (v: unknown): string | null => {
+  const p = typeof v === "string" ? v.trim().toUpperCase() : "";
+  const pos = POSITION_ALIAS[p] ?? p;
+  return LIST_POSITIONS.has(pos) ? pos : null;
+};
+const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+const day = (v: unknown): string | null => { const d = str(v)?.slice(0, 10) ?? null; return d && DAY_RE.test(d) ? d : null; };
+
+// ── Reading the pages ───────────────────────────────────────
+
+/** A Next.js page's flight payload: its self.__next_f.push([1, "..."]) strings, decoded and joined. */
+export function nextPayload(html: string): string {
+  const out: string[] = [];
+  const re = /self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g;
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    try { out.push(JSON.parse(m[1]) as string); } catch { /* a chunk that isn't a plain string */ }
+  }
+  return out.join("");
+}
+
+/** Every JSON object in `s` that starts with `marker` (e.g. '{"id":"'), parsed; the ones that don't parse are skipped. */
+export function jsonObjectsAt(s: string, marker: string): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  for (let i = s.indexOf(marker); i >= 0; i = s.indexOf(marker, i + 1)) {
+    let depth = 0, inStr = false, end = -1;
+    for (let j = i; j < s.length; j++) {
+      const c = s[j];
+      if (inStr) {
+        if (c === "\\") j++;
+        else if (c === "\"") inStr = false;
+      } else if (c === "\"") inStr = true;
+      else if (c === "{") depth++;
+      else if (c === "}") { depth--; if (depth === 0) { end = j; break; } }
+    }
+    if (end < 0) break;
+    try {
+      const o = JSON.parse(s.slice(i, end + 1)) as unknown;
+      if (o && typeof o === "object" && !Array.isArray(o)) out.push(o as Record<string, unknown>);
+    } catch { /* not JSON */ }
+  }
+  return out;
+}
+
+/** "Accepted Shrine Bowl Invite" → shrine. */
+export function allStarGameOf(text: string | null): AllStarGame {
+  if (text && /shrine|east[- ]west/i.test(text)) return "shrine";
+  if (text && /senior|sr\.? bowl/i.test(text)) return "senior";
+  return "other";
+}
+
+/** The page is the one for `cycle`'s draft. */
+const isCyclePage = (html: string, cycle: number, re: RegExp) => re.test(html) && html.includes(String(cycle));
+
+/** PFN's declarations tracker. Empty when the page isn't the `cycle` draft's. */
+export function parsePfn(html: string, cycle: number): ListRow[] {
+  if (!isCyclePage(html, cycle, new RegExp(`${cycle} NFL Draft Declarations`, "i"))) return [];
+  const byId = new Map<string, ListRow>();
+  for (const o of jsonObjectsAt(nextPayload(html), "{\"id\":\"")) {
+    const name = str(o.name), position = listPosition(o.position), st = str(o.status);
+    if (!name || !position || (st !== "declared" && st !== "returning" && st !== "allstar")) continue;
+    const note = str(o.reason);
+    byId.set(String(o.id), {
+      source: "pfn", name, position, school: str(o.school),
+      status: st === "allstar" ? null : st, allStar: st === "allstar" ? allStarGameOf(note) : null,
+      on: day(o.date), link: httpUrl(o.link), note,
+    });
+  }
+  return [...byId.values()];
+}
+
+/** Draftanomics' declarations tracker: a player's latest Declared or Returning. */
+export function parseDraftanomics(html: string, cycle: number): ListRow[] {
+  if (!isCyclePage(html, cycle, new RegExp(`${cycle} NFL Draft Declarations`, "i"))) return [];
+  const byId = new Map<string, ListRow>();
+  for (const o of jsonObjectsAt(nextPayload(html), "{\"player_id\":\"")) {
+    const id = String(o.player_id);
+    const year = /^UPCOMING_(\d{4})_/.exec(id)?.[1];
+    if (year && Number(year) !== cycle) continue;
+    const name = str(o.name), position = listPosition(o.position);
+    if (!name || !position || !Array.isArray(o.statuses)) continue;
+    let best: ListRow | null = null;
+    for (const raw of o.statuses as unknown[]) {
+      if (!raw || typeof raw !== "object") continue;
+      const s = raw as Record<string, unknown>;
+      if (s.status !== "declared" && s.status !== "returning") continue;
+      const sources = Array.isArray(s.sources) ? s.sources as Record<string, unknown>[] : [];
+      const row: ListRow = {
+        source: "draftanomics", name, position, school: str(o.school), status: s.status, allStar: null,
+        on: day(s.announced_at), link: httpUrl(sources[0]?.url), note: str(s.sentence) ?? str(s.label),
+      };
+      if (!best || (row.on ?? "") >= (best.on ?? "")) best = row;
+    }
+    if (best) byId.set(id, best);
+  }
+  return [...byId.values()];
+}
+
+const ENTITIES: Record<string, string> = { amp: "&", quot: "\"", apos: "'", lt: "<", gt: ">", nbsp: " " };
+const decode = (s: string) => s
+  .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
+  .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
+  .replace(/&([a-z]+);/gi, (m, n: string) => ENTITIES[n.toLowerCase()] ?? m);
+const cellText = (s: string) => decode(s.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+
+/** "SATEGNA III" → "Sategna III", "COLEMAN-WILLIAMS" → "Coleman-Williams". */
+export function titleCaseName(s: string): string {
+  return s.trim().split(/\s+/).map((w) => {
+    if (/^(ii|iii|iv|v|vi)$/i.test(w)) return w.toUpperCase();
+    if (/^(jr|sr)\.?$/i.test(w)) return `${w[0].toUpperCase()}${w.slice(1).toLowerCase().replace(/\.?$/, ".")}`;
+    return w.toLowerCase().replace(/(^|[-'’])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase());
+  }).join(" ");
+}
+
+/** The Senior Bowl's Accepted Invites table. Empty when the page isn't the `cycle` game's. */
+export function parseSeniorBowl(html: string, cycle: number): ListRow[] {
+  if (!new RegExp(`${cycle}\\s+Accepted Invites`, "i").test(html)) return [];
+  const start = html.search(/id=["']playersTable["']/);
+  if (start < 0) return [];
+  const end = html.indexOf("</table>", start);
+  const table = html.slice(start, end < 0 ? undefined : end);
+  const out: ListRow[] = [];
+  const seen = new Set<string>();
+  for (const tr of table.split(/<tr[\s>]/i).slice(1)) {
+    const cells = [...tr.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((m) => cellText(m[1]));
+    if (cells.length < 4) continue;
+    const position = listPosition(cells[cells.length - 1]);
+    const [school, first, last] = cells;
+    if (!position || !first || !last) continue;
+    const name = titleCaseName(`${first} ${last}`);
+    const k = `${squash(name)}|${position}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ source: "seniorbowl", name, position, school: school || null, status: null, allStar: "senior", on: null, link: LIST_URL.seniorbowl, note: "Accepted Senior Bowl invite" });
+  }
+  return out;
+}
+
+// ── One player across the lists ─────────────────────────────
+
+export interface ListPlayer {
+  /** "list:" + name | school | position, squashed: one a player. */
+  key: string;
+  name: string;
+  position: string;
+  school: string | null;
+  /** What the lists say; null when none says Declared or Returning, or when they disagree (`conflict`). */
+  status: ListStatus | null;
+  conflict: boolean;
+  /** The earliest day a list gives for the status. */
+  statusOn: string | null;
+  statusSrc: ListSource[];
+  /** The announcement of the status (PFN's first). */
+  link: string | null;
+  allStar: AllStarGame | null;
+  allStarOn: string | null;
+  allStarSrc: ListSource[];
+  rows: ListRow[];
+}
+
+const SOURCE_ORDER: Record<ListSource, number> = { pfn: 0, draftanomics: 1, seniorbowl: 2 };
+const minDay = (days: (string | null)[]) => days.filter((d): d is string => d != null).sort()[0] ?? null;
+const uniqSources = (rows: ListRow[]) => [...new Set(rows.map((r) => r.source))].sort((a, b) => SOURCE_ORDER[a] - SOURCE_ORDER[b]);
+
+export const listPlayerKey = (name: string, school: string | null, position: string) =>
+  `list:${squash(name)}|${school ? schoolKey(deaccent(school)) : ""}|${position.toLowerCase()}`;
+
+/** The lists' rows as players: the same name and position, and the same school (or one without), are one. */
+export function mergeListRows(rows: readonly ListRow[]): ListPlayer[] {
+  const groups = new Map<string, ListRow[][]>();
+  for (const r of [...rows].sort((a, b) => SOURCE_ORDER[a.source] - SOURCE_ORDER[b.source])) {
+    const k = `${squash(r.name)}|${r.position}`;
+    if (!squash(r.name)) continue;
+    const clusters = groups.get(k) ?? [];
+    const home = clusters.find((c) => c.some((x) => !x.school || !r.school || sameSchool(x.school, r.school)));
+    if (home) home.push(r); else clusters.push([r]);
+    groups.set(k, clusters);
+  }
+  const out: ListPlayer[] = [];
+  for (const clusters of groups.values()) {
+    for (const c of clusters) {
+      const first = c.find((r) => r.school) ?? c[0];
+      const said = c.filter((r) => r.status);
+      const kinds = new Set(said.map((r) => r.status));
+      const conflict = kinds.size > 1;
+      const status = kinds.size === 1 ? [...kinds][0] : null;
+      const stars = c.filter((r) => r.allStar);
+      const game = stars.find((r) => r.allStar !== "other")?.allStar ?? stars[0]?.allStar ?? null;
+      out.push({
+        key: listPlayerKey(first.name, first.school, first.position),
+        name: first.name, position: first.position, school: first.school,
+        status, conflict,
+        statusOn: status ? minDay(said.map((r) => r.on)) : null,
+        statusSrc: uniqSources(said),
+        link: said.find((r) => r.link)?.link ?? null,
+        allStar: game, allStarOn: game ? minDay(stars.map((r) => r.on)) : null, allStarSrc: uniqSources(stars),
+        rows: c,
+      });
+    }
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** What a player's line on the lists says: "Declared Dec 12 (PFN, Draftanomics) · Senior Bowl". */
+export function listPlayerText(pl: ListPlayer): string {
+  const st = pl.conflict
+    ? `the lists disagree (${pl.rows.filter((r) => r.status).map((r) => `${LIST_SOURCE_LABEL[r.source]}: ${r.status === "declared" ? "Declared" : "Returning"}`).join(", ")})`
+    : pl.status ? `${pl.status === "declared" ? "Declared" : "Returning"}${pl.statusOn ? ` ${shortDay(pl.statusOn)}` : ""} (${pl.statusSrc.map((s) => LIST_SOURCE_LABEL[s]).join(", ")})` : null;
+  const star = pl.allStar ? `${ALL_STAR_LABEL[pl.allStar]} invite${pl.allStarOn ? ` ${shortDay(pl.allStarOn)}` : ""}` : null;
+  return [`${pl.name} ${pl.position}`, pl.school ?? "no school", st, star].filter(Boolean).join(" · ");
+}
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const shortDay = (d: string) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}`;
+
+// ── Matching the lists to the prospects ─────────────────────
+
+export interface ListCandidate {
+  player: ListPlayer;
+  why: PairWhy;
+  /** His school (or a transfer's new school) is the list's. */
+  sameSchool: boolean;
+  samePosition: boolean;
+  sure: boolean;
+}
+
+/**
+ * filled = his status or invite is the lists'; pick = the user decides who he is; differs = his status (set by
+ * hand, or a portal transfer) and the lists' disagree; conflict = the lists disagree with each other about him.
+ */
+export type ListState = "filled" | "pick" | "differs" | "conflict";
+
+export interface ListMatchRow {
+  prospect: StatusProspect;
+  state: ListState;
+  player: ListPlayer | null;
+  candidates: ListCandidate[];
+}
+
+export interface ListPlan {
+  cycle: number;
+  rows: ListMatchRow[];
+  writes: StatusWrite[];
+  counts: Record<ListState, number>;
+  /** Players who declared or took an all-star invite and answer to nobody on the lists: offered to be added. */
+  newPlayers: ListPlayer[];
+  /** QB / RB / WR / TE / ATH players on the lists. */
+  listed: number;
+}
+
+/** The status a list player gives. */
+export function listStatus(pl: ListPlayer, cycle: number): CollegeStatus | null {
+  if (!pl.status || pl.conflict) return null;
+  return {
+    status: pl.status, cycle, on: pl.statusOn, by: "list", key: pl.key,
+    ...(pl.statusSrc.length ? { src: pl.statusSrc } : {}), ...(pl.link ? { link: pl.link } : {}),
+  };
+}
+
+/** The all-star invite a list player gives. */
+export function listAllStar(pl: ListPlayer, cycle: number): AllStarInvite | null {
+  return pl.allStar ? { game: pl.allStar, cycle, key: pl.key, on: pl.allStarOn, ...(pl.allStarSrc.length ? { src: pl.allStarSrc } : {}) } : null;
+}
+
+const sameAllStar = (a: AllStarInvite | null | undefined, b: AllStarInvite | null | undefined) =>
+  (a ?? null) === (b ?? null) || (!!a && !!b && a.game === b.game && a.cycle === b.cycle && a.key === b.key && a.on === b.on
+    && (a.src ?? []).join() === (b.src ?? []).join());
+
+/**
+ * The lists against the user's undrafted QB / RB / WR / TE: who is on them, who needs a look, what to save, and
+ * who isn't on his lists at all. `skipped`: list players the user said not to add.
+ */
+/** The Due now mark a "Don't add" is kept as (scouting_due_marks, item decl_skip): its cycle field, 64 characters at most. */
+export const DECL_SKIP_ITEM = "decl_skip";
+export const skipMarkCycle = (cycle: number, playerKey: string) => `${cycle}:${playerKey}`.slice(0, 64);
+
+export function planLists(prospects: readonly StatusProspect[], players: readonly ListPlayer[], cycle: number, skipped: ReadonlySet<string> = new Set()): ListPlan {
+  const byKey = new Map(players.map((pl) => [pl.key, pl]));
+  const byName = new Map<string, ListPlayer[]>();
+  const bySchool = new Map<string, ListPlayer[]>();
+  const ids = new Map<ListPlayer, { school: ReturnType<typeof schoolId>; squash: string }>();
+  const add = (m: Map<string, ListPlayer[]>, k: string, pl: ListPlayer) => { const l = m.get(k); if (l) l.push(pl); else m.set(k, [pl]); };
+  for (const pl of players) {
+    const id = { school: schoolId(pl.school), squash: squash(pl.name) };
+    ids.set(pl, id);
+    add(byName, id.squash, pl);
+    if (id.school?.exact) add(bySchool, `e:${id.school.exact}`, pl);
+    if (id.school?.key) add(bySchool, `k:${id.school.key}`, pl);
+  }
+
+  const pool = prospects.filter((p) => SKILL.has(p.position) && p.draft_round == null);
+  const posFits = (pl: ListPlayer, p: StatusProspect) => pl.position === p.position || pl.position === "ATH";
+
+  const candidatesOf = (p: StatusProspect, withNot: boolean): ListCandidate[] => {
+    const stored = readCollegeStatus(p.college_status);
+    const not = withNot ? new Set(stored.not ?? []) : new Set<string>();
+    // His school, and a transfer's new one: either counts as his.
+    const schools = [schoolId(p.school), stored.status?.status === "transferred" ? schoolId(stored.status.to) : null].filter((s) => s != null);
+    const name = squash(p.name);
+    const near = [
+      ...(byName.get(name) ?? []),
+      ...schools.flatMap((s) => [...(s.exact ? bySchool.get(`e:${s.exact}`) ?? [] : []), ...(s.key ? bySchool.get(`k:${s.key}`) ?? [] : [])]),
+    ];
+    const pk = nameKey(deaccent(p.name), p.position, p.school);
+    const seen = new Set<ListPlayer>();
+    const out: ListCandidate[] = [];
+    for (const pl of near) {
+      if (seen.has(pl) || not.has(pl.key)) continue;
+      seen.add(pl);
+      const id = ids.get(pl)!;
+      const school = schools.some((s) => sameSchoolId(s, id.school));
+      const samePosition = pl.position === p.position;
+      let why: PairWhy | null;
+      if (name && name === id.squash) why = "same_name";
+      else {
+        // A near name only at his school and position (a teammate who shares a last name isn't him).
+        if (!school || !posFits(pl, p)) continue;
+        const rk = nameKey(deaccent(pl.name), pl.position === "ATH" ? p.position : pl.position, p.school);
+        why = pairWhyKeys(rk, pk);
+        if (why !== "spelling" && why !== "nickname") continue;
+        if (why === "nickname" && !firstNamesRelated(pk.first, rk.first)) continue;
+      }
+      if (!school && !posFits(pl, p)) continue;
+      out.push({ player: pl, why, sameSchool: school, samePosition, sure: why === "same_name" && samePosition && school });
+    }
+    return out.sort((a, b) => Number(b.sure) - Number(a.sure) || WHY_RANK[a.why] - WHY_RANK[b.why]
+      || Number(b.sameSchool) - Number(a.sameSchool) || Number(b.samePosition) - Number(a.samePosition) || a.player.name.localeCompare(b.player.name));
+  };
+
+  const cands = new Map(pool.map((p) => [p.id, candidatesOf(p, true)]));
+  const claims = new Map<ListPlayer, number>();
+  for (const list of cands.values()) for (const c of list) if (c.sure) claims.set(c.player, (claims.get(c.player) ?? 0) + 1);
+  const sureOf = (p: StatusProspect): ListPlayer | null => {
+    const sure = cands.get(p.id)!.filter((c) => c.sure);
+    return sure.length === 1 && claims.get(sure[0].player) === 1 ? sure[0].player : null;
+  };
+
+  const rows: ListMatchRow[] = [];
+  const writes: StatusWrite[] = [];
+  for (const p of pool) {
+    const stored = readCollegeStatus(p.college_status);
+    const not = stored.not ?? [];
+    const cur = stored.status && stored.status.cycle === cycle ? stored.status : null;
+    const curStar = stored.allstar && stored.allstar.cycle === cycle ? stored.allstar : null;
+    // The player his status or invite came from (one he picked needn't be sure), else his sure one.
+    const own = (cur?.by === "list" && cur.key ? byKey.get(cur.key) : null)
+      ?? (curStar ? byKey.get(curStar.key) : null)
+      ?? sureOf(p);
+
+    let status: CollegeStatus | null = stored.status ?? null;
+    let row: ListMatchRow | null = null;
+    if (own) {
+      const next = listStatus(own, cycle);
+      if (cur?.by === "user" || cur?.by === "portal") {
+        // Never changed. Shown when the lists say otherwise (a transfer is returning: no disagreement), until
+        // he says Keep mine.
+        const agrees = !next || next.status === cur.status || (cur.status === "transferred" && next.status === "returning");
+        if (!agrees && !not.includes(own.key)) row = { prospect: p, state: "differs", player: own, candidates: [] };
+        else row = { prospect: p, state: "filled", player: own, candidates: [] };
+      } else if (own.conflict) {
+        row = { prospect: p, state: "conflict", player: own, candidates: [] };
+      } else if (next) {
+        status = next;
+        row = { prospect: p, state: "filled", player: own, candidates: [] };
+      }
+    }
+    const allstar = own?.allStar ? listAllStar(own, cycle) : stored.allstar ?? null;
+    if (own?.allStar && !row) row = { prospect: p, state: "filled", player: own, candidates: [] };
+    if (!own) {
+      const list = cands.get(p.id)!;
+      if (list.length && !(cur?.by === "list")) row = { prospect: p, state: "pick", player: null, candidates: list };
+    }
+    const statusChanged = (status ?? null) !== (stored.status ?? null) && !(status && stored.status && sameStatus(status, stored.status));
+    if (statusChanged || !sameAllStar(allstar, stored.allstar)) writes.push({ id: p.id, college_status: saved(status, not, allstar) });
+    if (row) rows.push(row);
+  }
+
+  // Nobody on his lists: not a candidate (of any kind, Not him aside) of any prospect, nor a near name of his
+  // position at another school.
+  const taken = new Set<ListPlayer>();
+  for (const p of pool) for (const c of candidatesOf(p, false)) taken.add(c.player);
+  const lastFirst = new Map<string, StatusProspect[]>();
+  for (const p of pool) { const k = nameKey(deaccent(p.name), p.position, p.school); add2(lastFirst, `${k.last}|${p.position}`, p); }
+  const newPlayers = players.filter((pl) => {
+    if (taken.has(pl) || skipped.has(skipMarkCycle(cycle, pl.key)) || pl.position === "ATH") return false;
+    if (!(pl.status === "declared" || pl.allStar)) return false;
+    const k = nameKey(deaccent(pl.name), pl.position, pl.school);
+    return !(lastFirst.get(`${k.last}|${pl.position}`) ?? []).some((p) => firstNamesRelated(nameKey(deaccent(p.name), p.position, p.school).first, k.first));
+  });
+
+  const counts: Record<ListState, number> = { filled: 0, pick: 0, differs: 0, conflict: 0 };
+  for (const r of rows) counts[r.state]++;
+  return { cycle, rows, writes, counts, newPlayers, listed: players.length };
+}
+function add2<T>(m: Map<string, T[]>, k: string, v: T) { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); }
+
+// ── The user's calls ────────────────────────────────────────
+
+/** "This is him": the player's status (unless his is set by hand or a portal transfer) and invite. */
+export function pickListWrite(p: Pick<StatusProspect, "id" | "college_status">, pl: ListPlayer, cycle: number): StatusWrite {
+  const stored = readCollegeStatus(p.college_status);
+  const cur = stored.status && stored.status.cycle === cycle ? stored.status : null;
+  const keep = cur && (cur.by === "user" || cur.by === "portal");
+  const status = keep ? stored.status! : listStatus(pl, cycle) ?? stored.status ?? null;
+  const allstar = listAllStar(pl, cycle) ?? stored.allstar ?? null;
+  return { id: p.id, college_status: saved(status, (stored.not ?? []).filter((k) => k !== pl.key), allstar) };
+}
+
+/** "Keep mine": his status stays and the lists' disagreement isn't shown again; an invite from that player stays. */
+export function keepMineListWrite(p: Pick<StatusProspect, "id" | "college_status">, pl: ListPlayer): StatusWrite {
+  const stored = readCollegeStatus(p.college_status);
+  return { id: p.id, college_status: saved(stored.status ?? null, [...new Set([...(stored.not ?? []), pl.key])], stored.allstar ?? null) };
+}
+
+/** "Take the lists'": the lists' status in place of his own. */
+export function takeListWrite(p: Pick<StatusProspect, "id" | "college_status">, pl: ListPlayer, cycle: number): StatusWrite {
+  const stored = readCollegeStatus(p.college_status);
+  return { id: p.id, college_status: saved(listStatus(pl, cycle) ?? stored.status ?? null, stored.not ?? [], listAllStar(pl, cycle) ?? stored.allstar ?? null) };
+}
+
+// ── Adding the ones not on his lists ────────────────────────
+
+/** The fields a new prospect gets from a list player: this draft's class, and a senior's last year when he took an invite. */
+export function newProspectFields(pl: ListPlayer, cycle: number): {
+  name: string; position: string; school: string; conference: string; draft_class_year: number; eligible_thru_year: number | null;
+} {
+  return {
+    name: pl.name, position: pl.position, school: pl.school ?? "", conference: (pl.school ? lookupConference(pl.school) : null) ?? "",
+    draft_class_year: cycle, eligible_thru_year: pl.allStar ? cycle : null,
+  };
+}
+
+// ── In the draft: what to chart first ───────────────────────
+
+/**
+ * In this draft, back in college for another season, or not known yet. In the draft: Declared, an all-star
+ * invite, or a senior whose eligibility ends with this draft (Eligible Thru this year or before: "basically
+ * auto declared", the user, 12/12). Back: Returning or Transferred, which wins over a senior's year (a fifth
+ * year or a waiver).
+ */
+export type DraftFocus = "in_draft" | "back" | null;
+export type InDraftWhy = "declared" | "allstar" | "senior";
+
+export function inDraftWhy(p: Pick<StatusProspect, "college_status" | "draft_round" | "eligible_thru_year">, cycle: number): InDraftWhy | null {
+  if (p.draft_round != null) return null;
+  const s = shownStatus(p, cycle);
+  if (s?.status === "returning" || s?.status === "transferred") return null;
+  if (s?.status === "declared") return "declared";
+  if (shownAllStar(p, cycle)) return "allstar";
+  return p.eligible_thru_year != null && p.eligible_thru_year <= cycle ? "senior" : null;
+}
+
+export function draftFocus(p: Pick<StatusProspect, "college_status" | "draft_round" | "eligible_thru_year">, cycle: number): DraftFocus {
+  if (p.draft_round != null) return null;
+  if (inDraftWhy(p, cycle)) return "in_draft";
+  const s = shownStatus(p, cycle);
+  return s?.status === "returning" || s?.status === "transferred" ? "back" : null;
+}
+
+/** Whether he is in this draft (and undrafted): what the Focus column and Chart Next put first. */
+export const inDraft = (p: Pick<StatusProspect, "college_status" | "draft_round" | "eligible_thru_year">, cycle: number) => draftFocus(p, cycle) === "in_draft";
+
+export const IN_DRAFT_WHY: Record<InDraftWhy, string> = {
+  declared: "Declared for the draft",
+  allstar: "Accepted an all-star game invite",
+  senior: "A senior: his eligibility ends with this draft",
+};
+

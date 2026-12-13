@@ -10,10 +10,12 @@ import { useConfirm } from "../../../lib/ConfirmContext";
 import { buttonClass } from "../../ui/Button";
 import { POS_COLOR } from "../../../lib/uiTheme";
 import { BLURB, CARD, CARD_PART, FIELD, FIELD_SM, NOTICE_BAD, NOTICE_WARN, TITLE } from "../shared/look";
-import { CollegeStatusChip } from "../ProspectRowMeta";
+import { AllStarChip, CollegeStatusChip } from "../ProspectRowMeta";
 import StatusEditor from "./StatusEditor";
+import DeclarationListsPanel from "./DeclarationListsPanel";
+import type { ListPlayer } from "../../../lib/scouting/declarationLists";
 import {
-  COLLEGE_STATUSES, STATUS_LABEL, currentStatus, dayLabel, dayOf, isWithdrawn, matchPastedNames, portalName, statusLine,
+  COLLEGE_STATUSES, STATUS_LABEL, currentAllStar, currentStatus, dayLabel, dayOf, isWithdrawn, matchPastedNames, portalName, statusLine,
   type CollegeStatusKind, type PastedNames, type PortalCandidate, type PortalRow, type StatusProspect,
 } from "../../../lib/scouting/collegeStatus";
 import type { CollegeStatusState } from "./useCollegeStatus";
@@ -56,10 +58,13 @@ function candidateWhy(c: PortalCandidate): string {
   return [name, school, c.samePosition ? null : `listed at ${c.row.position}`].filter(Boolean).join(" · ");
 }
 
-export default function CollegeStatusTab({ s, onOpenProspect }: {
+export default function CollegeStatusTab({ s, onOpenProspect, onSkip, skipOff }: {
   s: CollegeStatusState;
   /** Opens his page. */
   onOpenProspect?: (prospectId: string) => void;
+  /** Don't add a declared player who isn't on the lists (a Due now mark). */
+  onSkip?: (pl: ListPlayer) => Promise<string | null>;
+  skipOff?: boolean;
 }) {
   const confirm = useConfirm();
   const [now] = useState(() => Date.now());
@@ -149,9 +154,11 @@ export default function CollegeStatusTab({ s, onOpenProspect }: {
           </div>
           <p className={`mt-1.5 max-w-4xl ${BLURB}`}>
             Who declared for the {cycle} draft, who is back in school for the {cycle} season, and who transferred. A transfer fills
-            itself in when CollegeFootballData&apos;s portal list has his name, his position and his school; anything less waits
-            for you here. Declared and Returning are yours to set. The chip shows on the Prospects lists and the Big Board, and
-            both can be filtered by it. A status is for this cycle only (September to August).
+            itself in when CollegeFootballData&apos;s portal list has his name, his position and his school, and Declared, Returning
+            and all-star invites the same way from the declaration lists below; anything less waits for you here, and you can set
+            any of them by hand. The chip shows on the Prospects lists and the Big Board, and both can be filtered by it; in the
+            draft (declared, an invite, or a senior out of eligibility) leads the Focus sort and Chart Next. A status is for this
+            cycle only (September to August).
           </p>
         </div>
         {s.saveState === "missing" && (
@@ -165,6 +172,8 @@ export default function CollegeStatusTab({ s, onOpenProspect }: {
           </div>
         )}
       </section>
+
+      <DeclarationListsPanel s={s} name={name} onSkip={onSkip} skipOff={skipOff} today={today} />
 
       {(picks.length > 0 || differs.length > 0) && (
         <section aria-labelledby="status-picks-title" className={CARD}>
@@ -217,13 +226,14 @@ export default function CollegeStatusTab({ s, onOpenProspect }: {
             <button type="button" disabled={off} onClick={() => { void moveAllClasses(); }} className={`ml-auto ${buttonClass("primary", "sm")}`}>
               {busy === "class-all" ? "Moving…" : `Move all ${checks.classMoves.length}`}
             </button>
-            <p className={`basis-full ${BLURB}`}>A prospect who is returning or transferring plays the {cycle} season in college, so the {cycle + 1} draft is his first; one who declared belongs in the {cycle} class.</p>
+            <p className={`basis-full ${BLURB}`}>A prospect who is returning or transferring plays the {cycle} season in college, so the {cycle + 1} draft is his first; one who declared, or a senior with an all-star invite, belongs in the {cycle} class.</p>
           </div>
           <ul>
             {checks.classMoves.map((m) => (
               <li key={m.prospect.id} className={li}>
                 {name(m.prospect)}
                 <CollegeStatusChip status={m.status} />
+                <AllStarChip invite={m.allStar} />
                 <button type="button" disabled={off} className={`ml-auto ${small}`}
                   title={m.raisesEligible ? `His Eligible Thru year (${m.prospect.eligible_thru_year}) is before ${m.toClass}: it is raised to ${m.toClass} with the move.` : undefined}
                   onClick={async () => { setBusy(m.prospect.id); moved(await s.moveClass([m]), "move"); setBusy(null); }}>
@@ -274,6 +284,7 @@ export default function CollegeStatusTab({ s, onOpenProspect }: {
                 <li key={p.id} className={li}>
                   {name(p)}
                   <CollegeStatusChip status={st} />
+                  <AllStarChip invite={currentAllStar(p, cycle)} />
                   <span className="ml-auto">
                     <StatusEditor key={`${p.id}:${st?.status ?? ""}:${st?.on ?? ""}:${st?.to ?? ""}`} name={p.name} status={st} today={today} busy={busy === p.id}
                       onSave={(kind, on, to) => { void act(p.id, () => s.setStatus(p.id, kind, on, to)); }}
@@ -370,13 +381,14 @@ export default function CollegeStatusTab({ s, onOpenProspect }: {
           <h3 id="status-all-title" className={TITLE}>With a status this cycle <span className="ml-1 text-[13px] font-normal text-ink-3">{checks.withStatus.length}</span></h3>
         </div>
         {checks.withStatus.length === 0 ? (
-          <p className={`${CARD_PART} text-ink-3`}>Nobody yet. Transfers show up as the portal lists them; set a declaration above.</p>
+          <p className={`${CARD_PART} text-ink-3`}>Nobody yet. Transfers and declarations show up as the portal and the lists give them; set one by hand above.</p>
         ) : (
           <ul>
             {checks.withStatus.map(({ prospect: p, status: st }) => (
               <li key={p.id} className={li}>
                 {name(p)}
                 <CollegeStatusChip status={st} />
+                <AllStarChip invite={currentAllStar(p, cycle)} />
                 {editing === p.id ? (
                   <span className="ml-auto">
                     <StatusEditor name={p.name} status={st} today={today} busy={busy === p.id}
@@ -387,9 +399,13 @@ export default function CollegeStatusTab({ s, onOpenProspect }: {
                 ) : (
                   <>
                     <span className="text-ink-3">{statusLine(st)}</span>
+                    {st.by === "list" && st.link && (
+                      <a href={st.link} target="_blank" rel="noopener noreferrer" className="text-ink-3 underline-offset-2 hover:text-ink hover:underline">source</a>
+                    )}
                     <span className="ml-auto flex gap-2">
-                      {st.by === "portal" && st.key && (
-                        <button type="button" disabled={off} className={buttonClass("ghost", "sm")} title="The portal entry isn't him: take the status off and never offer that entry for him again"
+                      {st.by !== "user" && st.key && (
+                        <button type="button" disabled={off} className={buttonClass("ghost", "sm")}
+                          title={st.by === "portal" ? "The portal entry isn't him: take the status off and never offer that entry for him again" : "The lists' entry isn't him: take the status (and an invite from it) off and never offer that entry for him again"}
                           onClick={() => act(p.id, () => s.notHim(p.id, st.key!))}>Not him</button>
                       )}
                       <button type="button" disabled={off} className={small} onClick={() => setEditing(p.id)}>Change</button>

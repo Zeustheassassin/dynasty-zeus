@@ -13,6 +13,15 @@
 //   Re-chart        OVR-ranked WRs with routes from imported games (created
 //                   before 2026-05-01, coverageEra.ts) and under a full sample
 //                   charted in the app.
+// And first of all, from the December declarations on (the user, 12/12: "we
+// really should be paying attention to who is actually declared"):
+//   In the draft    the class of the status cycle's prospects who are in the
+//                   draft (Declared, an all-star invite, or a senior whose
+//                   eligibility ends with it: declarationLists.ts inDraftWhy)
+//                   and not looked at yet (no game charted; no game logged
+//                   counts too: his tape is still to find). OVR order, then
+//                   PFF grade; to go = his band's target (full in the top 60,
+//                   else half).
 //
 // A sample is the Big Board dot's (sampleTiers.ts SAMPLE_FULL_PLAYS): QB
 // graded throws, RB known runs, WR routes (his SAE sample), TE rated routes.
@@ -31,6 +40,8 @@ import { readyToChart } from "./readyToChart";
 import { coverageEra } from "./coverageEra";
 import { countsInSample } from "./sampleGames";
 import type { GameSnapCount } from "./unwatchedGames";
+import { inDraftWhy, type InDraftWhy } from "./declarationLists";
+import { shownAllStar, type AllStarGame } from "./collegeStatus";
 
 export type ChartNextPos = "QB" | "RB" | "WR" | "TE";
 export const CHART_NEXT_POSITIONS: readonly ChartNextPos[] = ["QB", "RB", "WR", "TE"];
@@ -84,6 +95,8 @@ export interface ChartNextRow {
    *  how many of those games he has set aside, and whether his "Count in sample" switch is open
    *  (half a sample in the app, sampleGames.ts). */
   imported?: { routes: number; games: number; inApp: number; setAside: number; switchOpen: boolean };
+  /** In the draft: why he is in it, and his all-star game. */
+  draft?: { why: InDraftWhy; allStar: AllStarGame | null };
 }
 
 export interface GoalBand {
@@ -102,6 +115,8 @@ export interface GoalBand {
 
 export interface ChartNextBoard {
   year: number;
+  /** In the draft and not looked at yet (empty outside the status cycle's class). */
+  inDraft: ChartNextRow[];
   top: ChartNextRow[];
   half: ChartNextRow[];
   firstLooks: ChartNextRow[];
@@ -125,6 +140,8 @@ export interface ChartNextInputs {
   pffTotals: ReadonlyMap<string, PffTotals>;
   /** WR routes per game (prospect_game_route_counts, migration 064), for the imported / in-app split. */
   routeCounts: readonly { game_id: string; routes: number }[];
+  /** The Declared / Returning cycle (collegeStatus.ts statusCycle): the In the draft list is its class's. */
+  statusCycle?: number;
 }
 
 /** Plays charted toward his full sample, as the Big Board's dot counts them. */
@@ -227,6 +244,24 @@ export function buildChartNext(year: number, inputs: ChartNextInputs): ChartNext
     : [];
   const unrankedNoGames = unranked.filter((p) => !gamesBy.has(p.id)).length;
 
+  // In the draft, not looked at yet: nothing charted (unknown counts list nobody).
+  const inDraft: ChartNextRow[] = [];
+  if (snaps && inputs.statusCycle === year) {
+    const cands = inClass.flatMap((p) => {
+      const why = inDraftWhy(p, year);
+      return why && (chartedOf(p.id) ?? 0) === 0 ? [{ p, why }] : [];
+    });
+    const grades = readyToChart(cands.map(({ p }) => ({ ...p, overall_rank: null })), games, new Map(cands.map(({ p }) => [p.id, 0])), pffTotals, "overall");
+    for (const { p, why } of cands) {
+      const pos = p.position as ChartNextPos;
+      const target = p.overall_rank != null && p.overall_rank <= GOAL_FULL_THROUGH ? SAMPLE_FULL_PLAYS[pos] : halfSample(pos);
+      inDraft.push({ ...row(p, pos, target), pffGrade: grades?.get(p.id) ?? null, draft: { why, allStar: shownAllStar(p, year)?.game ?? null } });
+    }
+    // OVR first (unranked after; Infinity - Infinity is NaN, which falls through), then PFF grade, then name.
+    inDraft.sort((a, b) => ((a.prospect.overall_rank ?? Infinity) - (b.prospect.overall_rank ?? Infinity) || 0)
+      || ((b.pffGrade ?? -1) - (a.pffGrade ?? -1)) || a.prospect.name.localeCompare(b.prospect.name));
+  }
+
   // Re-chart: ranked WRs whose routes include imported games' (created before
   // 2026-05-01), still short of a full sample charted in the app.
   const routesByGame = new Map(routeCounts.map((r) => [r.game_id, r.routes]));
@@ -257,7 +292,7 @@ export function buildChartNext(year: number, inputs: ChartNextInputs): ChartNext
   rechart.sort(byOvr);
 
   return {
-    year, top: top.rows, half: half.rows, firstLooks, rechart, rechartFullInApp, unrankedNoGames,
+    year, inDraft, top: top.rows, half: half.rows, firstLooks, rechart, rechartFullInApp, unrankedNoGames,
     chartedKnown: snaps != null, goals: { full: top.goal, half: half.goal },
   };
 }

@@ -1,7 +1,7 @@
 import { displayConference, isRedConference } from "../../lib/scouting/schoolConferences";
 import { PFF_GRADE } from "../../lib/scouting/readyToChart";
 import type { CompositePos } from "../../lib/scouting/aeComposite";
-import { statusChipText, statusLine, type CollegeStatus } from "../../lib/scouting/collegeStatus";
+import { ALL_STAR_LABEL, allStarLine, statusChipText, statusLine, type AllStarInvite, type CollegeStatus } from "../../lib/scouting/collegeStatus";
 
 /**
  * A Prospects-list row's conference, after the school. Big Ten, Big 12,
@@ -56,6 +56,20 @@ export function CollegeStatusChip({ status, className = "" }: { status: CollegeS
       className={`inline-block max-w-[11rem] flex-shrink-0 truncate whitespace-nowrap rounded border px-1.5 py-px align-middle text-[12px] font-medium leading-4 ${tone} ${className}`}>
       {status.status === "transferred" && <span className="sr-only">{status.to ? "Transferred " : "In the transfer "}</span>}
       {statusChipText(status)}
+    </span>
+  );
+}
+
+/**
+ * A senior's accepted all-star game invite of this cycle (lib/scouting/declarationLists.ts, from the public lists):
+ * "Senior Bowl" or "Shrine Bowl", gold. The hover line gives the day and the list. Renders nothing without one.
+ */
+export function AllStarChip({ invite, className = "" }: { invite: AllStarInvite | null | undefined; className?: string }) {
+  if (!invite) return null;
+  return (
+    <span title={allStarLine(invite)}
+      className={`inline-block flex-shrink-0 whitespace-nowrap rounded border border-gold/40 bg-gold/[.08] px-1.5 py-px align-middle text-[12px] font-medium leading-4 text-gold ${className}`}>
+      {ALL_STAR_LABEL[invite.game]}
     </span>
   );
 }

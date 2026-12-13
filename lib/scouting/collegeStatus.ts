@@ -33,6 +33,14 @@
 // A status set by hand is never changed by the portal. A row the user ruled
 // out ("Not him") is never offered for him again.
 //
+// By itself too: Declared and Returning, and a senior's all-star invite, from
+// the public declaration trackers (lib/scouting/declarationLists.ts, read
+// through /api/scouting/declarations), matched the same way (planLists). A
+// status the lists filled has by "list"; a transfer the portal is sure of
+// replaces a list's Returning (a transfer is returning, to a new school), and
+// nothing the lists say replaces a portal transfer or a status set by hand.
+// The all-star invite is kept beside the status, never in its place.
+//
 // The follow-ups a status brings (statusChecks): a Declared prospect who
 // isn't in that draft's class, a Returning or Transferred one who still is,
 // and a transfer whose school on file is still the old one. Each is a button
@@ -58,16 +66,44 @@ export interface CollegeStatus {
   to?: string | null;
   /** Transferred: the school he left. */
   from?: string | null;
-  /** user = set by hand; portal = filled from the portal list. */
-  by: "user" | "portal";
-  /** The portal row it came from (PortalRow.key). */
+  /** user = set by hand; portal = filled from the portal list; list = filled from the declaration lists. */
+  by: "user" | "portal" | "list";
+  /** The portal row it came from (PortalRow.key), or the lists' player (ListPlayer.key). */
   key?: string;
+  /** by list: the lists that say so. */
+  src?: ListSource[];
+  /** by list: the announcement the list links to. */
+  link?: string;
+}
+
+/** The public lists Declared / Returning and the all-star invites are read from. */
+export const LIST_SOURCES = ["pfn", "draftanomics", "seniorbowl"] as const;
+export type ListSource = (typeof LIST_SOURCES)[number];
+export const LIST_SOURCE_LABEL: Record<ListSource, string> = { pfn: "PFN", draftanomics: "Draftanomics", seniorbowl: "Senior Bowl" };
+export const isListSource = (v: unknown): v is ListSource => (LIST_SOURCES as readonly unknown[]).includes(v);
+
+export const ALL_STAR_GAMES = ["senior", "shrine", "other"] as const;
+export type AllStarGame = (typeof ALL_STAR_GAMES)[number];
+export const ALL_STAR_LABEL: Record<AllStarGame, string> = { senior: "Senior Bowl", shrine: "Shrine Bowl", other: "All-star game" };
+
+/** An accepted all-star game invite, from the lists: always the lists', never set by hand. */
+export interface AllStarInvite {
+  game: AllStarGame;
+  /** The draft it is before. */
+  cycle: number;
+  /** The lists' player it came from (ListPlayer.key). */
+  key: string;
+  /** The day it was announced, YYYY-MM-DD; null = not known. */
+  on: string | null;
+  src?: ListSource[];
 }
 
 /** prospects.college_status (migration 140). */
 export interface CollegeStatusSaved {
   status?: CollegeStatus | null;
-  /** Portal rows the user said aren't him (PortalRow.key). */
+  /** An all-star invite the lists give him. */
+  allstar?: AllStarInvite | null;
+  /** Portal rows and list players the user said aren't him (PortalRow.key, ListPlayer.key). */
   not?: string[];
 }
 
@@ -85,8 +121,8 @@ export interface StatusProspect {
   college_status?: CollegeStatusSaved | null;
 }
 
-const SKILL: ReadonlySet<string> = new Set(["QB", "RB", "WR", "TE"]);
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+export const SKILL: ReadonlySet<string> = new Set(["QB", "RB", "WR", "TE"]);
+export const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const isKind = (v: unknown): v is CollegeStatusKind => (COLLEGE_STATUSES as readonly unknown[]).includes(v);
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
@@ -123,18 +159,39 @@ export function readCollegeStatus(raw: unknown): CollegeStatusSaved {
   const s = o.status as Record<string, unknown> | null | undefined;
   if (s && typeof s === "object" && isKind(s.status) && typeof s.cycle === "number" && Number.isInteger(s.cycle)) {
     const on = text(s.on);
+    const by = s.by === "portal" ? "portal" as const : s.by === "list" ? "list" as const : "user" as const;
+    const src = by === "list" ? readSources(s.src) : [];
+    const link = by === "list" ? httpUrl(s.link) : null;
     out.status = {
-      status: s.status, cycle: s.cycle, on: on && DAY_RE.test(on) ? on : null,
-      by: s.by === "portal" ? "portal" : "user",
+      status: s.status, cycle: s.cycle, on: on && DAY_RE.test(on) ? on : null, by,
       ...(s.status === "transferred" ? { to: text(s.to), from: text(s.from) } : {}),
       ...(text(s.key) ? { key: text(s.key)! } : {}),
+      ...(src.length ? { src } : {}),
+      ...(link ? { link } : {}),
     };
+  }
+  const a = o.allstar as Record<string, unknown> | null | undefined;
+  if (a && typeof a === "object" && (ALL_STAR_GAMES as readonly unknown[]).includes(a.game)
+    && typeof a.cycle === "number" && Number.isInteger(a.cycle) && text(a.key)) {
+    const on = text(a.on);
+    const src = readSources(a.src);
+    out.allstar = { game: a.game as AllStarGame, cycle: a.cycle, key: text(a.key)!, on: on && DAY_RE.test(on) ? on : null, ...(src.length ? { src } : {}) };
   }
   if (Array.isArray(o.not)) {
     const not = [...new Set(o.not.filter((x): x is string => typeof x === "string" && x.length > 0))];
     if (not.length) out.not = not;
   }
   return out;
+}
+
+function readSources(v: unknown): ListSource[] {
+  return Array.isArray(v) ? [...new Set(v.filter(isListSource))] : [];
+}
+
+/** An http(s) link, else null. */
+export function httpUrl(v: unknown): string | null {
+  const t = text(v);
+  return t && /^https?:\/\/[^\s"<>]+$/i.test(t) ? t : null;
 }
 
 /** His status of this cycle, or null: an older cycle's no longer counts. */
@@ -146,6 +203,26 @@ export function currentStatus(p: Pick<StatusProspect, "college_status">, cycle: 
 /** The status a chip shows: this cycle's, until his draft result is in. */
 export function shownStatus(p: Pick<StatusProspect, "college_status" | "draft_round">, cycle: number): CollegeStatus | null {
   return p.draft_round == null ? currentStatus(p, cycle) : null;
+}
+
+/** His all-star invite of this cycle, or null. */
+export function currentAllStar(p: Pick<StatusProspect, "college_status">, cycle: number): AllStarInvite | null {
+  const a = readCollegeStatus(p.college_status).allstar;
+  return a && a.cycle === cycle ? a : null;
+}
+
+/** The all-star invite a chip shows: this cycle's, until his draft result is in. */
+export function shownAllStar(p: Pick<StatusProspect, "college_status" | "draft_round">, cycle: number): AllStarInvite | null {
+  return p.draft_round == null ? currentAllStar(p, cycle) : null;
+}
+
+/** "PFN, Draftanomics". */
+export const sourcesText = (src: readonly ListSource[] | undefined) => (src ?? []).map((s) => LIST_SOURCE_LABEL[s]).join(", ");
+
+/** One line: "Accepted a Senior Bowl invite · Dec 1, 2026 · from PFN". */
+export function allStarLine(a: AllStarInvite): string {
+  const game = a.game === "other" ? "an all-star game invite" : `a ${ALL_STAR_LABEL[a.game]} invite`;
+  return [`Accepted ${game} (${a.cycle} draft)`, dayLabel(a.on), a.src?.length ? `from ${sourcesText(a.src)}` : null].filter(Boolean).join(" · ");
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -170,23 +247,26 @@ export function statusLine(s: CollegeStatus): string {
     : s.to ? `Transferred to ${s.to}${s.from ? ` from ${s.from}` : ""} for the ${s.cycle} season`
     : `In the transfer portal${s.from ? ` from ${s.from}` : ""} for the ${s.cycle} season, no new school yet`;
   const when = dayLabel(s.on);
-  return [what, when && (s.status === "transferred" ? `entered ${when}` : when), s.by === "portal" ? "from the portal list" : "set by you"].filter(Boolean).join(" · ");
+  const by = s.by === "portal" ? "from the portal list" : s.by === "list" ? `from ${sourcesText(s.src) || "the declaration lists"}` : "set by you";
+  return [what, when && (s.status === "transferred" ? `entered ${when}` : when), by].filter(Boolean).join(" · ");
 }
 
-export type StatusFilter = "all" | CollegeStatusKind | "none";
+export type StatusFilter = "all" | CollegeStatusKind | "allstar" | "none";
 export const STATUS_FILTERS: readonly { id: StatusFilter; label: string }[] = [
   { id: "all", label: "Any status" },
   { id: "declared", label: "Declared" },
   { id: "returning", label: "Returning" },
   { id: "transferred", label: "Transferred" },
+  { id: "allstar", label: "All-star invite" },
   { id: "none", label: "No status" },
 ];
 
-/** Whether a prospect passes the lists' status filter. */
+/** Whether a prospect passes the lists' status filter. "No status": neither a status nor an all-star invite. */
 export function passesStatusFilter(p: Pick<StatusProspect, "college_status" | "draft_round">, filter: StatusFilter, cycle: number): boolean {
   if (filter === "all") return true;
+  if (filter === "allstar") return shownAllStar(p, cycle) != null;
   const s = shownStatus(p, cycle);
-  return filter === "none" ? s == null : s?.status === filter;
+  return filter === "none" ? s == null && shownAllStar(p, cycle) == null : s?.status === filter;
 }
 
 // ── The portal list ─────────────────────────────────────────
@@ -223,8 +303,8 @@ export interface PortalResponse {
 export const PORTAL_POSITIONS: ReadonlySet<string> = new Set(["QB", "RB", "WR", "TE", "ATH"]);
 
 // Accents go first: the name keys squash to a–z, which would make "Peña" "pea".
-const deaccent = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
-const squash = (s: string) => deaccent(s).toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, "").replace(/[^a-z]/g, "");
+export const deaccent = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+export const squash = (s: string) => deaccent(s).toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, "").replace(/[^a-z]/g, "");
 
 export const portalName = (r: Pick<PortalRow, "first_name" | "last_name">) => `${r.first_name} ${r.last_name}`.trim();
 export const isWithdrawn = (r: Pick<PortalRow, "eligibility">) => /withdr/i.test(r.eligibility ?? "");
@@ -262,14 +342,14 @@ export function toPortalRows(raw: unknown, season: number): PortalRow[] {
 
 // ── Schools ─────────────────────────────────────────────────
 
-interface SchoolId { exact: string | null; key: string }
+export interface SchoolId { exact: string | null; key: string }
 // Accents dropped for the spelling ("San José State" is "San Jose State"); CFD's own name is tried as written first.
-function schoolId(s: string | null | undefined): SchoolId | null {
+export function schoolId(s: string | null | undefined): SchoolId | null {
   const plain = s ? deaccent(s).trim() : "";
   return plain ? { exact: schoolByExactName(s!) ?? schoolByExactName(plain), key: schoolKey(plain) } : null;
 }
 /** The same school: by CFD's own name when both are known to it ("Miami" isn't "Miami (OH)"), else by the squashed spelling. */
-function sameSchoolId(a: SchoolId | null, b: SchoolId | null): boolean {
+export function sameSchoolId(a: SchoolId | null, b: SchoolId | null): boolean {
   if (!a || !b) return false;
   if (a.exact && b.exact) return a.exact === b.exact;
   return a.key !== "" && a.key === b.key;
@@ -325,14 +405,23 @@ export function portalStatus(r: PortalRow): CollegeStatus {
   return { status: "transferred", cycle: r.season, on: rowDay(r), to: r.destination, from: r.origin, by: "portal", key: r.key };
 }
 
-const sameStatus = (a: CollegeStatus, b: CollegeStatus) =>
+export const sameStatus = (a: CollegeStatus, b: CollegeStatus) =>
   a.status === b.status && a.cycle === b.cycle && a.on === b.on && (a.to ?? null) === (b.to ?? null)
-  && (a.from ?? null) === (b.from ?? null) && a.by === b.by && (a.key ?? null) === (b.key ?? null);
+  && (a.from ?? null) === (b.from ?? null) && a.by === b.by && (a.key ?? null) === (b.key ?? null)
+  && (a.src ?? []).join() === (b.src ?? []).join() && (a.link ?? null) === (b.link ?? null);
 
-const saved = (status: CollegeStatus | null, not: readonly string[]): CollegeStatusSaved | null =>
-  (status || not.length ? { ...(status ? { status } : {}), ...(not.length ? { not: [...not] } : {}) } : null);
+/**
+ * The value to save: the status, the all-star invite and the rows ruled out; null when all are empty.
+ * `allstar` undefined keeps the stored one (each write changes only its own part).
+ */
+export function saved(status: CollegeStatus | null, not: readonly string[], allstar: AllStarInvite | null): CollegeStatusSaved | null {
+  return status || allstar || not.length
+    ? { ...(status ? { status } : {}), ...(allstar ? { allstar } : {}), ...(not.length ? { not: [...not] } : {}) }
+    : null;
+}
+const allstarOf = (p: Pick<StatusProspect, "college_status">) => readCollegeStatus(p.college_status).allstar ?? null;
 
-const WHY_RANK: Record<PairWhy, number> = { same_name: 0, spelling: 1, nickname: 2, last_name: 3 };
+export const WHY_RANK: Record<PairWhy, number> = { same_name: 0, spelling: 1, nickname: 2, last_name: 3 };
 
 /**
  * The season's portal list against the user's QB / RB / WR / TE: who is in
@@ -415,6 +504,16 @@ export function planPortal(prospects: readonly StatusProspect[], rows: readonly 
     const cur = stored.status && stored.status.cycle === cycle ? stored.status : null;
     const list = cands.get(p.id)!;
 
+    if (cur?.by === "list") {
+      // From the declaration lists: a sure transfer replaces a Returning (he is returning, to a new
+      // school); a Declared stays (planLists shows the two side by side if the portal is sure of him).
+      const row = cur.status === "returning" ? sureOf(p) : null;
+      if (row) {
+        writes.push({ id: p.id, college_status: saved(portalStatus(row), not, stored.allstar ?? null) });
+        out.push({ prospect: p, state: "filled", row, candidates: [] });
+      }
+      continue;
+    }
     if (cur?.by === "user") {
       // Set by hand: the portal never changes it. Shown when the portal says otherwise.
       const row = sureOf(p);
@@ -427,7 +526,7 @@ export function planPortal(prospects: readonly StatusProspect[], rows: readonly 
     const row = (cur?.key ? liveByKey.get(cur.key) : null) ?? sureOf(p);
     if (row) {
       const next = portalStatus(row);
-      if (!cur || !sameStatus(cur, next)) writes.push({ id: p.id, college_status: saved(next, not) });
+      if (!cur || !sameStatus(cur, next)) writes.push({ id: p.id, college_status: saved(next, not, stored.allstar ?? null) });
       out.push({ prospect: p, state: "filled", row, candidates: [] });
       continue;
     }
@@ -435,7 +534,7 @@ export function planPortal(prospects: readonly StatusProspect[], rows: readonly 
       // His row withdrew: the status goes, and he is matched again. A row that is merely
       // missing (a short read) leaves the status as it is.
       if (!cur.key || !withdrawn.has(cur.key)) { out.push({ prospect: p, state: "filled", row: null, candidates: [] }); continue; }
-      writes.push({ id: p.id, college_status: saved(null, not) });
+      writes.push({ id: p.id, college_status: saved(null, not, stored.allstar ?? null) });
     }
     if (list.length) out.push({ prospect: p, state: "pick", row: null, candidates: list });
   }
@@ -446,7 +545,7 @@ export function planPortal(prospects: readonly StatusProspect[], rows: readonly 
 }
 
 /** One first name is the other's start, or they share three letters (Nick / Nicholas, Cam / Cameron). */
-function firstNamesRelated(a: string | null, b: string | null): boolean {
+export function firstNamesRelated(a: string | null, b: string | null): boolean {
   if (!a || !b) return false;
   if (a.startsWith(b) || b.startsWith(a)) return true;
   return a.length >= 3 && b.length >= 3 && a.slice(0, 3) === b.slice(0, 3);
@@ -454,7 +553,7 @@ function firstNamesRelated(a: string | null, b: string | null): boolean {
 
 // ── The user's calls ────────────────────────────────────────
 
-const notOf = (p: Pick<StatusProspect, "college_status">) => readCollegeStatus(p.college_status).not ?? [];
+export const notOf = (p: Pick<StatusProspect, "college_status">) => readCollegeStatus(p.college_status).not ?? [];
 
 /** A status set by hand. `on` null = the day isn't known; the cycle is the day's, else `cycle`. */
 export function setStatusWrite(
@@ -466,24 +565,25 @@ export function setStatusWrite(
     status: kind, cycle: cycleOfDay(day) ?? cycle, on: day, by: "user",
     ...(kind === "transferred" ? { to: text(to), from: text(p.school) } : {}),
   };
-  return { id: p.id, college_status: saved(status, notOf(p)) };
+  return { id: p.id, college_status: saved(status, notOf(p), allstarOf(p)) };
 }
 
-/** No status (the rows ruled out are kept). */
+/** No status (the rows ruled out and an all-star invite are kept). */
 export function clearStatusWrite(p: Pick<StatusProspect, "id" | "college_status">): StatusWrite {
-  return { id: p.id, college_status: saved(null, notOf(p)) };
+  return { id: p.id, college_status: saved(null, notOf(p), allstarOf(p)) };
 }
 
 /** "This is him": the portal row's status, kept in step with the row from then on. */
 export function pickRowWrite(p: Pick<StatusProspect, "id" | "college_status">, row: PortalRow): StatusWrite {
-  return { id: p.id, college_status: saved(portalStatus(row), notOf(p).filter((k) => k !== row.key)) };
+  return { id: p.id, college_status: saved(portalStatus(row), notOf(p).filter((k) => k !== row.key), allstarOf(p)) };
 }
 
-/** "Not him": the row is never offered for him again, and a status that came from it goes. */
+/** "Not him": the row (a portal row or a list player) is never offered for him again, and a status or all-star invite that came from it goes. */
 export function notHimWrite(p: Pick<StatusProspect, "id" | "college_status">, rowKey: string): StatusWrite {
   const stored = readCollegeStatus(p.college_status);
-  const status = stored.status && !(stored.status.by === "portal" && stored.status.key === rowKey) ? stored.status : null;
-  return { id: p.id, college_status: saved(status, [...new Set([...(stored.not ?? []), rowKey])]) };
+  const status = stored.status && !(stored.status.by !== "user" && stored.status.key === rowKey) ? stored.status : null;
+  const allstar = stored.allstar && stored.allstar.key !== rowKey ? stored.allstar : null;
+  return { id: p.id, college_status: saved(status, [...new Set([...(stored.not ?? []), rowKey])], allstar) };
 }
 
 /** A prospect with the write applied. */
@@ -548,7 +648,9 @@ export function matchPastedNames(textIn: string, prospects: readonly StatusProsp
 
 export interface ClassMove {
   prospect: StatusProspect;
-  status: CollegeStatus;
+  /** null: no status, an all-star invite puts him in the draft (`allStar`). */
+  status: CollegeStatus | null;
+  allStar?: AllStarInvite | null;
   /** The class he belongs in. */
   toClass: number;
   /** His Eligible Thru year would be before that class: it is raised with the move. */
@@ -592,6 +694,14 @@ export function statusChecks(prospects: readonly StatusProspect[], cycle: number
     if (!SKILL.has(p.position) || p.draft_round != null) continue;
     const s = currentStatus(p, cycle);
     if (!s) {
+      // An all-star invite is a senior's: he is in this draft, and has nothing to declare.
+      const allStar = currentAllStar(p, cycle);
+      if (allStar) {
+        if (p.draft_class_year !== cycle) {
+          classMoves.push({ prospect: p, status: null, allStar, toClass: cycle, raisesEligible: p.eligible_thru_year != null && p.eligible_thru_year < cycle });
+        }
+        continue;
+      }
       if (p.draft_class_year === cycle && (p.eligible_thru_year == null || p.eligible_thru_year > cycle)) undecided.push(p);
       continue;
     }
@@ -642,6 +752,8 @@ export interface StatusDueInputs {
   withStatus: number;
   /** The portal list: when CFD was read, how many skill players it lists; null before it loads. */
   portal: { fetchedAt: string | null; listed: number } | null;
+  /** The declaration lists against the prospects; null before they load. */
+  lists?: { toPick: number; differs: number; conflict: number; notOnLists: number; filled: number; listed: number } | null;
   /** The save failed for want of migration 140. */
   missing: boolean;
 }
@@ -660,7 +772,8 @@ export function collegeStatusItems(now: Date, inp: StatusDueInputs, marked: (key
     }];
   }
   const out: DueItem[] = [];
-  const settle = inp.toPick + inp.differs + inp.classMoves;
+  const L = inp.lists ?? null;
+  const settle = inp.toPick + inp.differs + inp.classMoves + (L ? L.toPick + L.differs + L.conflict + L.notOnLists : 0);
   const read = inp.portal?.fetchedAt ? new Date(inp.portal.fetchedAt) : null;
   const readText = read && !Number.isNaN(read.getTime())
     ? `Portal list read ${MONTHS[read.getMonth()]} ${read.getDate()}: ${plural(inp.portal!.listed, "QB / RB / WR / TE", "QBs / RBs / WRs / TEs")} in it for ${inp.cycle}.`
@@ -669,18 +782,21 @@ export function collegeStatusItems(now: Date, inp: StatusDueInputs, marked: (key
     inp.toPick ? `${plural(inp.toPick, "portal match", "portal matches")} to pick` : null,
     inp.differs ? `${plural(inp.differs, "status", "statuses")} the portal disagrees with` : null,
     inp.classMoves ? plural(inp.classMoves, "prospect in the wrong class for his status", "prospects in the wrong class for their status") : null,
+    L?.notOnLists ? `${plural(L.notOnLists, "declared or all-star player", "declared or all-star players")} not on your lists` : null,
+    L && L.toPick + L.differs + L.conflict ? `${plural(L.toPick + L.differs + L.conflict, "declaration-list match", "declaration-list matches")} to check` : null,
   ].filter(Boolean).join(", ");
   out.push({
     key: "college_status", cycle: `${inp.cycle}`,
     title: settle ? `College status: ${parts}` : `College status (${inp.cycle})`,
     detail: settle
-      ? `${where}: a transfer the portal lists looks like one of yours but isn't sure, or a status and a draft class disagree. Sure portal matches fill themselves each time Scouting opens; this clears itself once these are settled.`
-      : `Transfers fill themselves from CollegeFootballData's portal list each time Scouting opens; anything that isn't sure shows up here (${where}).`,
+      ? `${where}: a transfer or a declaration that looks like one of yours but isn't sure, someone who declared or took an all-star invite and isn't on your lists (Add), or a status and a draft class disagree. Sure matches fill themselves each time Scouting opens; this clears itself once these are settled.`
+      : `Transfers fill themselves from CollegeFootballData's portal list, and Declared, Returning and all-star invites from PFN's and Draftanomics' trackers and the Senior Bowl's list, each time Scouting opens; anything that isn't sure shows up here (${where}).`,
     when: "as the portal lists them", state: settle ? "due" : "waiting", at: null,
     note: [
       `${plural(inp.withStatus, "prospect has", "prospects have")} a status this cycle.`,
       inp.schoolMoves ? `${plural(inp.schoolMoves, "transfer's", "transfers'")} school on file is still the old one.` : null,
       readText,
+      L ? `Declaration lists: ${plural(L.listed, "QB / RB / WR / TE", "QBs / RBs / WRs / TEs")} on them, ${L.filled} matched to yours.` : null,
     ].filter(Boolean).join(" "),
     mark: null,
   });
@@ -692,7 +808,7 @@ export function collegeStatusItems(now: Date, inp: StatusDueInputs, marked: (key
   out.push({
     key: "declarations", cycle: `${inp.cycle}`,
     title: `${inp.cycle} draft declarations`,
-    detail: `The early-entry deadline is about ${MONTHS[deadline.getMonth()]} ${deadline.getDate()} (teams still in the playoff get a few days more). On ${where}, mark each ${inp.cycle} underclassman Declared or Returning, move the ones returning to the ${inp.cycle + 1} class, then re-upload the consensus board.`,
+    detail: `The early-entry deadline is about ${MONTHS[deadline.getMonth()]} ${deadline.getDate()} (teams still in the playoff get a few days more). The public trackers fill most of them; on ${where}, mark the ${inp.cycle} underclassmen they miss Declared or Returning, move the ones returning to the ${inp.cycle + 1} class, then re-upload the consensus board.`,
     when: `${MONTHS[deadline.getMonth()]} ${deadline.getDate()}, ${deadline.getFullYear()}`,
     state: done ? "done" : now.getTime() >= deadline.getTime() ? "due" : deadline.getTime() - now.getTime() <= 30 * DAY ? "soon" : "later",
     at: deadline.getTime(),

@@ -15,11 +15,12 @@ import { useRecruitIndex } from "../../../hooks/useRecruitIndex";
 import { displayConference, isRedConference, lookupConference } from "../../../lib/scouting/schoolConferences";
 import { BASE_YEAR, CLASS_YEARS } from "../../../lib/helpers/season";
 import RecruitStarBadge from "../RecruitStarBadge";
-import FocusTagChip from "../FocusTagChip";
-import { ChartedGamesCount, CollegeStatusChip, ReadyPffGrade } from "../ProspectRowMeta";
+import { DraftFocusChip } from "../FocusTagChip";
+import { AllStarChip, ChartedGamesCount, CollegeStatusChip, ReadyPffGrade } from "../ProspectRowMeta";
 import StatusFilterPicker from "../status/StatusFilterPicker";
-import { passesStatusFilter, shownStatus, statusCycle, type StatusFilter } from "../../../lib/scouting/collegeStatus";
-import { focusSortValue } from "../../../lib/scouting/focusTag";
+import { passesStatusFilter, shownAllStar, shownStatus, statusCycle, type StatusFilter } from "../../../lib/scouting/collegeStatus";
+import { draftFocusSortValue } from "../../../lib/scouting/focusTag";
+import { draftFocus, inDraftWhy } from "../../../lib/scouting/declarationLists";
 import { rankSortValue } from "../../../lib/scouting/readyToChart";
 import { watchSortValue } from "../../../lib/scouting/watchRank";
 
@@ -112,7 +113,7 @@ export default function ProspectsTable({
       ["rank", { value: (p) => rankSortValue(p, readyGrades), first: "asc" }],
       ["name", { value: (p) => p.name ?? "", first: "asc" }],
       ["school", { value: (p) => p.school ?? "", first: "asc" }],
-      ["focus", { value: (p) => focusSortValue(p), first: "asc" }],
+      ["focus", { value: (p) => draftFocusSortValue(p, draftFocus(p, cycle)), first: "asc" }],
       ["watch", { value: (p) => watchSortValue(p), first: "asc" }],
       ["games", { value: (p) => loggedGames(p), first: "desc" }],
       ["eligible", { value: (p) => p.eligible_thru_year ?? NO_VALUE, first: "asc" }],
@@ -121,7 +122,7 @@ export default function ProspectsTable({
     for (const c of numbers) m.set(c.id, { value: (p) => c.read(p) ?? -1, first: "desc" });
     for (const c of rates) m.set(c.id, { value: (p) => { const r = c.read(p); return r && r.count > 0 ? r.made / r.count : -1; }, first: "desc" });
     return m;
-  }, [readyGrades, loggedGames, numbers, rates]);
+  }, [readyGrades, loggedGames, numbers, rates, cycle]);
 
   const rows = useMemo(() => {
     let list = draftYearFilter ? prospects.filter((p) => p.draft_class_year === draftYearFilter) : prospects;
@@ -287,7 +288,7 @@ export default function ProspectsTable({
                     School{sort.key === "school" ? (sort.dir === "asc" ? "↑" : "↓") : ""}
                   </button>
                 </th>
-                {th("Focus", "focus", { align: "left", hide: "hidden sm:table-cell", title: "Focus Tag: charting priority" })}
+                {th("Focus", "focus", { align: "left", hide: "hidden sm:table-cell", title: "Charting priority: In draft first (declared, an all-star invite, or a senior out of eligibility), then your Focus Tag, then Back (returning to college)" })}
                 {th("Watch", "watch", { hide: "hidden xl:table-cell", title: "Watch Rank: which prospects' games to watch first" })}
                 <th scope="col" className={`${TH} hidden text-left text-ink-3 md:table-cell`}>Charting</th>
                 {th("Games", "games", { title: "Charted of logged games" })}
@@ -327,9 +328,10 @@ export default function ProspectsTable({
                           </span>
                         </span>
                         <CollegeStatusChip status={shownStatus(p, cycle)} />
+                        <AllStarChip invite={shownAllStar(p, cycle)} />
                       </span>
                     </td>
-                    <td className={`${TD} hidden text-left sm:table-cell`}><FocusTagChip tag={p.focus_tag} className="inline-flex" /></td>
+                    <td className={`${TD} hidden text-left sm:table-cell`}><DraftFocusChip focus={draftFocus(p, cycle)} why={inDraftWhy(p, cycle)} tag={p.focus_tag} className="inline-flex" /></td>
                     <td className={`${TD} hidden text-center tabular-nums text-ink-2 xl:table-cell`}>{p.watch_rank != null ? `#${p.watch_rank}` : <span className="text-ink-3">—</span>}</td>
                     <td className={`${TD} hidden whitespace-nowrap text-left text-ink-2 md:table-cell`}>
                       <span aria-hidden="true" className={`mr-2 inline-block h-2.5 w-2.5 rounded-full ${DECISION_DOT[decision]}`} />

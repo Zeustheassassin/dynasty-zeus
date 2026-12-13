@@ -71,6 +71,7 @@ import type { DueMarksState } from "./scouting/stats/DueNowList";
 import { useSleeperLinks } from "./scouting/sleeper/useSleeperLinks";
 import { useCollegeStatus, type ProspectFieldPatch } from "./scouting/status/useCollegeStatus";
 import { collegeStatusItems, type StatusWrite } from "../lib/scouting/collegeStatus";
+import { DECL_SKIP_ITEM, skipMarkCycle, type ListPlayer } from "../lib/scouting/declarationLists";
 
 const log = logger("ScoutingHub");
 
@@ -1130,8 +1131,19 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
   const applyFieldPatches = useCallback((patches: ReadonlyMap<string, ProspectFieldPatch>) => {
     setProspects((prev) => prev.map((p) => (patches.has(p.id) ? { ...p, ...patches.get(p.id) } : p)));
   }, []);
-  const collegeStatus = useCollegeStatus(prospects, !loading, applyStatusWrites, applyFieldPatches);
-  const statusToSettle = (collegeStatus.plan ? collegeStatus.plan.counts.pick + collegeStatus.plan.counts.differs : 0) + collegeStatus.checks.classMoves.length;
+  const applyAdded = useCallback((added: readonly Prospect[]) => {
+    setProspects((prev) => [...prev, ...added]);
+  }, []);
+  // The list players he said not to add (Due now marks, item decl_skip; migration 106).
+  const declSkipped = useMemo(() => {
+    const prefix = `${DECL_SKIP_ITEM}|`;
+    return new Set([...(dueMarks?.keys() ?? [])].filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length)));
+  }, [dueMarks]);
+  const collegeStatus = useCollegeStatus(prospects, !loading, applyStatusWrites, applyFieldPatches, applyAdded, declSkipped);
+  const skipListPlayer = useCallback((pl: ListPlayer) => markDue(DECL_SKIP_ITEM, skipMarkCycle(collegeStatus.cycle, pl.key), null), [markDue, collegeStatus.cycle]);
+  const listPlan = collegeStatus.listPlan;
+  const listToSettle = listPlan ? listPlan.counts.pick + listPlan.counts.differs + listPlan.counts.conflict + listPlan.newPlayers.length : 0;
+  const statusToSettle = (collegeStatus.plan ? collegeStatus.plan.counts.pick + collegeStatus.plan.counts.differs : 0) + collegeStatus.checks.classMoves.length + listToSettle;
   const statusDue = useMemo(() => (loading ? [] : collegeStatusItems(dueNow, {
     cycle: collegeStatus.cycle,
     toPick: collegeStatus.plan?.counts.pick ?? 0,
@@ -1141,8 +1153,12 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     undecided: collegeStatus.checks.undecided.length,
     withStatus: collegeStatus.checks.withStatus.length,
     portal: collegeStatus.portal && collegeStatus.plan ? { fetchedAt: collegeStatus.portal.fetchedAt, listed: collegeStatus.plan.listed } : null,
+    lists: listPlan ? {
+      toPick: listPlan.counts.pick, differs: listPlan.counts.differs, conflict: listPlan.counts.conflict, notOnLists: listPlan.newPlayers.length,
+      filled: listPlan.counts.filled, listed: listPlan.listed,
+    } : null,
     missing: collegeStatus.saveState === "missing",
-  }, (key, cycle) => dueMarks?.get(markKey(key, cycle)) ?? null)), [loading, dueNow, collegeStatus.cycle, collegeStatus.plan, collegeStatus.checks, collegeStatus.portal, collegeStatus.saveState, dueMarks]);
+  }, (key, cycle) => dueMarks?.get(markKey(key, cycle)) ?? null)), [loading, dueNow, collegeStatus.cycle, collegeStatus.plan, collegeStatus.checks, collegeStatus.portal, collegeStatus.saveState, dueMarks, listPlan]);
   const dueList = useMemo(() => [...dueCalendar, ...sleeperDue, ...statusDue], [dueCalendar, sleeperDue, statusDue]);
   const dueCount = dueList.filter((i) => i.state === "due").length;
   // The Catapult call made for a class: Chart Next shows its slow-tape conferences.
@@ -1387,7 +1403,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
           countNote:
             t.key === "due_now" ? `${dueCount} ${dueCount === 1 ? "check is" : "checks are"} due`
             : t.key === "sleeper_links" ? `${sleeperToPick} ${sleeperToPick === 1 ? "prospect" : "prospects"} to link by hand (Sleeper lists someone like him, not for sure)`
-            : t.key === "college_status" ? `${statusToSettle} to settle: a portal match that isn't sure, or a prospect in the wrong class for his status`
+            : t.key === "college_status" ? `${statusToSettle} to settle: a portal or declaration-list match that isn't sure, a declared player not on your lists, or a prospect in the wrong class for his status`
             : t.key === "unwatched" ? `${unwatchedCount} logged ${unwatchedCount === 1 ? "game has" : "games have"} no charted plays`
             : undefined,
         }))}
@@ -1548,7 +1564,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
         )}
 
         {tab === "college_status" && (
-          <CollegeStatusTab s={collegeStatus} onOpenProspect={openProspectById} />
+          <CollegeStatusTab s={collegeStatus} onOpenProspect={openProspectById} onSkip={skipListPlayer} skipOff={dueMarksState !== "ok"} />
         )}
 
         {tab === "unwatched" && (

@@ -52,3 +52,14 @@ export function focusTagOrder(tag: string | null | undefined): number {
 export function focusSortValue(p: { focus_tag?: string | null; personal_rank: number | null }): number {
   return focusTagOrder(p.focus_tag) * 100_000 + (p.personal_rank ?? 99_999);
 }
+
+/**
+ * The Focus sort once declarations are in (the user, 12/12: "the focus tags should be replaced with Declared
+ * status essentially ... because they are actually in the draft"): in the draft first (Declared, an all-star
+ * invite, or a senior out of eligibility: lib/scouting/declarationLists.ts draftFocus), then the rest by their
+ * tag as before, and back in college (Returning, Transferred) last. Each band by position rank.
+ */
+export function draftFocusSortValue(p: { focus_tag?: string | null; personal_rank: number | null }, focus: "in_draft" | "back" | null): number {
+  const band = focus === "in_draft" ? 0 : focus === "back" ? FOCUS_TAGS.length + 2 : focusTagOrder(p.focus_tag) + 1;
+  return band * 100_000 + (p.personal_rank ?? 99_999);
+}

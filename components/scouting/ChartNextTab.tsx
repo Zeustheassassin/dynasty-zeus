@@ -19,6 +19,8 @@ import type { GameSnapCount } from "../../lib/scouting/unwatchedGames";
 import { POS_COLOR } from "../../lib/uiTheme";
 import { SAMPLE_TIERS } from "../../lib/scouting/sampleTiers";
 import { PFF_GRADE } from "../../lib/scouting/readyToChart";
+import { ALL_STAR_LABEL, statusCycle } from "../../lib/scouting/collegeStatus";
+import { IN_DRAFT_WHY, type InDraftWhy } from "../../lib/scouting/declarationLists";
 import {
   CHART_NEXT_POSITIONS,
   GOAL_FULL_THROUGH,
@@ -80,6 +82,8 @@ export default function ChartNextTab({
   // call is made for the class.
   const [confPick, setConfPick] = useState<string | null>(null);
   const [pace, setPace] = useState<PaceState>({ kind: "loading" });
+  // The Declared / Returning cycle: the In the draft list shows on its class only.
+  const [statusCycleNow] = useState(() => statusCycle(new Date()));
 
   useEffect(() => {
     let cancelled = false;
@@ -95,13 +99,13 @@ export default function ChartNextTab({
   const conf = confPick ?? (catapultMade ? ALL : GOOD);
 
   const board = useMemo(
-    () => (year == null ? null : buildChartNext(year, { prospects, games, snapCounts, samplePlays, pffTotals, routeCounts })),
-    [year, prospects, games, snapCounts, samplePlays, pffTotals, routeCounts],
+    () => (year == null ? null : buildChartNext(year, { prospects, games, snapCounts, samplePlays, pffTotals, routeCounts, statusCycle: statusCycleNow })),
+    [year, prospects, games, snapCounts, samplePlays, pffTotals, routeCounts, statusCycleNow],
   );
 
   const conferences = useMemo(() => {
     if (!board) return [];
-    const all = [...board.top, ...board.half, ...board.firstLooks, ...board.rechart];
+    const all = [...board.inDraft, ...board.top, ...board.half, ...board.firstLooks, ...board.rechart];
     return [...new Set(all.map((r) => r.conference ?? NO_CONF))].sort((a, b) =>
       a === NO_CONF ? 1 : b === NO_CONF ? -1 : a.localeCompare(b));
   }, [board]);
@@ -154,6 +158,15 @@ export default function ChartNextTab({
         </div>
       )}
 
+      {year === statusCycleNow && (
+        <ListSection
+          title="In the draft, not looked at yet"
+          blurb={`Chart these first: declared for the ${year} draft, an all-star invite, or a senior whose eligibility ends with it, and no game charted yet. In OVR order, then PFF grade; to go = his goal (a full sample in the top ${GOAL_FULL_THROUGH}, else half). Returning or transferred players are never here. Scouting → College status keeps who declared up to date.`}
+          rows={board.inDraft} keep={keep} kind="draft" known={board.chartedKnown}
+          empty={`Everyone in the ${year} draft has a game charted.`}
+          onOpenProspect={onOpenProspect} onOpenGame={onOpenGame}
+        />
+      )}
       <ListSection
         title={`Finish the top ${GOAL_FULL_THROUGH}`}
         blurb={`OVR 1–${GOAL_FULL_THROUGH} still short of a full sample, in OVR order.`}
@@ -262,9 +275,10 @@ function GoalLine({ label, band, note }: { label: string; band: GoalBand; note: 
   );
 }
 
-type ListKind = "full" | "half" | "first" | "rechart";
+type ListKind = "draft" | "full" | "half" | "first" | "rechart";
 
-const TO_GO_HEAD: Record<ListKind, string> = { full: "To full", half: "To half", first: "To half", rechart: "To full in app" };
+const TO_GO_HEAD: Record<ListKind, string> = { draft: "To goal", full: "To full", half: "To half", first: "To half", rechart: "To full in app" };
+const DRAFT_WHY_TEXT: Record<InDraftWhy, string> = { declared: "Declared", allstar: "All-star invite", senior: "Senior" };
 
 function ListSection({ title, blurb, rows, keep, kind, known, empty, onOpenProspect, onOpenGame }: {
   title: string; blurb: string; rows: ChartNextRow[]; keep: (r: ChartNextRow) => boolean; kind: ListKind;
@@ -346,6 +360,7 @@ function Row({ r, kind, known, onOpenProspect, onOpenGame }: {
               <span className={`text-[12px] font-semibold ${POS_COLOR[r.pos] ?? "text-ink-3"}`}>{r.pos}</span>
             </span>
             <span className="block truncate text-[12px] text-ink-3">
+              {r.draft && <span className="font-medium text-good" title={IN_DRAFT_WHY[r.draft.why]}>{r.draft.allStar ? ALL_STAR_LABEL[r.draft.allStar] : DRAFT_WHY_TEXT[r.draft.why]} · </span>}
               {p.school || "No school"}
               {r.conference && <> · <span className={r.slowTape ? "font-medium text-bad" : ""}>{r.conference}</span></>}
             </span>

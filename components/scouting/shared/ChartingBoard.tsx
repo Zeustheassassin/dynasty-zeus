@@ -23,7 +23,8 @@ import { focusTagDef } from "../../../lib/scouting/focusTag";
 import { buttonClass } from "../../ui/Button";
 import { useScoutingNav } from "./ScoutingNav";
 import StatusEditor from "../status/StatusEditor";
-import { dayOf, shownStatus, statusChipText, statusLine } from "../../../lib/scouting/collegeStatus";
+import { ALL_STAR_LABEL, allStarLine, dayOf, shownAllStar, shownStatus, statusChipText, statusLine } from "../../../lib/scouting/collegeStatus";
+import { IN_DRAFT_WHY, inDraftWhy } from "../../../lib/scouting/declarationLists";
 import { CARD, CARD_PART, FIELD, LABEL, TITLE } from "./look";
 import { alreadyLoggedWarning, gameKey, sameGamesLogged } from "../../../lib/scouting/unwatchedGames";
 
@@ -240,6 +241,9 @@ export default function ChartingBoard({
     });
   }
   const focus = focusTagDef(prospect.focus_tag);
+  // In the draft (declared, an all-star invite, a senior out of eligibility) stands in for the Focus Tag.
+  const draftWhy = statusNav ? inDraftWhy(prospect, statusNav.cycle) : null;
+  const allStar = statusNav ? shownAllStar(prospect, statusNav.cycle) : null;
   const bioLine = [
     config.positionLabel,
     prospect.school,
@@ -322,7 +326,10 @@ export default function ChartingBoard({
                 {prospect.draft_team ? ` · ${prospect.draft_team}` : ""}
               </span>
             )}
-            {focus && <span className={HEADER_CHIP}>{focus.label}</span>}
+            {draftWhy
+              ? <span className={HEADER_CHIP} title={IN_DRAFT_WHY[draftWhy]}>In draft</span>
+              : focus && <span className={HEADER_CHIP}>{focus.label}</span>}
+            {allStar && <span className={HEADER_CHIP} title={allStarLine(allStar)}>{ALL_STAR_LABEL[allStar.game]}</span>}
             {statusNav && !statusNav.off && prospect.draft_round == null && (
               <button type="button" aria-expanded={statusOpen} onClick={() => { setStatusFailed(false); setStatusOpenFor(statusOpen ? null : prospect.id); }}
                 title={collegeStatus ? `${statusLine(collegeStatus)}. Click to change it.` : `Declared, Returning or Transferred for the ${statusNav.cycle} cycle. Click to set it.`}
