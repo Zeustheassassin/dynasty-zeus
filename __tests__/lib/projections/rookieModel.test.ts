@@ -125,6 +125,14 @@ describe("rookieFeature", () => {
     expect(rookieFeature("age", input("WR", 20, { age: 21.5 }), m)).toBeCloseTo(-1, 9);
     expect(rookieFeature("age", input("WR", 20), m)).toBe(0);
   });
+
+  it("reads the test-only rookies arriving and Week-1 chart place, nothing when absent", () => {
+    expect(rookieFeature("rivals", input("WR", 20, { rivals: 0.6 }), m)).toBe(0.6);
+    expect(rookieFeature("rivals", input("WR", 20), m)).toBe(0);
+    expect(rookieFeature("chart_top", input("WR", 20, { chart: 1 }), m)).toBe(1);
+    expect(rookieFeature("chart_deep", input("WR", 20, { chart: 3 }), m)).toBe(1);
+    expect([rookieFeature("chart_top", input("WR", 20, { chart: 2 }), m), rookieFeature("chart_deep", input("WR", 20), m)]).toEqual([0, 0]);
+  });
 });
 
 describe("rookieTeamContext", () => {

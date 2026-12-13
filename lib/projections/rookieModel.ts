@@ -22,7 +22,12 @@
 //   not in      age, the team's volume, a second rookie in the room, the 40,
 //               and the room weighted by where he really lined up as a rookie
 //               (a perfect read of his role): none beat the pick on the
-//               2019–2025 classes. The user's scouting grades can't be
+//               2019–2025 classes. Nor did (D1 of the offseason depth chart
+//               plan, 2026-12-13) the draft capital his team spent on his
+//               position's other rookies (season total miss 41.5 → 44.1,
+//               worst at QB), or his Week-1 depth chart place, the most a
+//               chart can know (41.5 → 42.5: receivers 42.5 → 40.7, backs
+//               43.4 → 46.9). Both stay test-only inputs. The user's scouting grades can't be
 //               tested (no class before 2027 was charted this way), so they
 //               stay out until stage 18 grades them.
 // The fits' links: stats e^x, games and hit chance 1 / (1 + e^−x); the
@@ -135,10 +140,15 @@ export interface RookieInput {
   /** Combine (or pro day) weight in pounds and 40 time; only a TE's are read. Null / absent = not measured. */
   wt?: number | null;
   forty?: number | null;
+  /** Test-only (D1 of the offseason depth chart plan, 2026-12-13; no shipped fit names them): the draft capital his
+   *  team spent on his position's other rookies in his class (nextSeason.ts draftCapital, summed), and his place on
+   *  his team's Week-1 depth chart (1 top, 2 backup, 3 deep; null / absent = not listed, read as a backup). */
+  rivals?: number;
+  chart?: 1 | 2 | 3 | null;
 }
 
 /** The features a fit may name. */
-export const ROOKIE_FEATURES = ["lnp", "day2", "day3", "udfa", "age", "vac", "top", "held", "ahead", "vol", "wt", "wt_late", "forty", "no_forty"] as const;
+export const ROOKIE_FEATURES = ["lnp", "day2", "day3", "udfa", "age", "vac", "top", "held", "ahead", "vol", "wt", "wt_late", "forty", "no_forty", "rivals", "chart_top", "chart_deep"] as const;
 /** The picks where the capital curve may change slope (it is straight in ln pick between them). A first-round QB is
  *  drafted to start and a second-round one isn't, so a QB's curve breaks after round 1; the other positions' rookie
  *  seasons hold up through round 2 and fall from there. */
@@ -176,6 +186,9 @@ export function rookieFeature(name: string, x: RookieInput, m: Pick<RookiePositi
     case "wt_late": return x.pick != null && x.pick <= WEIGHT_FROM_PICK ? 0 : (x.wt ?? m.wt) - m.wt;
     case "forty": return x.forty != null ? x.forty - FORTY_MID : 0;
     case "no_forty": return x.forty == null ? 1 : 0;
+    case "rivals": return x.rivals ?? 0;
+    case "chart_top": return x.chart === 1 ? 1 : 0;
+    case "chart_deep": return x.chart === 3 ? 1 : 0;
     default: return 0;
   }
 }

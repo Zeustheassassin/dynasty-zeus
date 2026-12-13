@@ -13,14 +13,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { PlayerGameRow } from "../../lib/nflverse/ingest";
-import { seasonLine, type SeasonLine } from "../../lib/projections/nextSeason";
+import { draftCapital, seasonLine, type SeasonLine } from "../../lib/projections/nextSeason";
 import { seasonShares, type Align, type SeasonShare } from "../../lib/projections/offseason";
 import { pffRoleIndex, pffPlayerKey } from "../../lib/projections/pffRoles";
-import { modelPosition, playedGame, type ModelPosition } from "../../lib/projections/playerLayer";
+import { chartTiers, modelPosition, playedGame, type ModelPosition } from "../../lib/projections/playerLayer";
 import type { DraftPick } from "../../lib/projections/rookieDraft";
 import { rookieTeamContext, type RookieRoom } from "../../lib/projections/rookieModel";
 import type { CombineRow } from "./fetch-draft-history";
-import { loadPffRoleRows, loadPlayerGames, loadPlayerIds, loadRosterStatus, NFLVERSE_DIR, pffIdIndex } from "./history";
+import { loadDepthCharts, loadPffRoleRows, loadPlayerGames, loadPlayerIds, loadRosterStatus, NFLVERSE_DIR, pffIdIndex } from "./history";
 
 export interface RookieRow {
   S: number;
@@ -36,6 +36,11 @@ export interface RookieRow {
   age: number | null;
   /** Same-position rookies his team drafted ahead of him in the class. */
   ahead: number;
+  /** The draft capital his team spent on his position's other rookies in the class, ahead of him or behind (D1 of
+   *  the offseason depth chart plan; a test input). */
+  rivals: number;
+  /** His place on his team's Week-1 depth chart: 1 top, 2 backup, 3 deep, null = not listed (a test input). */
+  chart: 1 | 2 | 3 | null;
   room: RookieRoom | null;
   /** The same room with the departures weighted by where HE lined up as a rookie (PFF, 2018+; null without it): what
    *  a perfect read of his role would say. A test, never a live input. */
@@ -95,6 +100,7 @@ export function loadRookieRows(first: number, last: number): RookieRow[] {
     const teamNext = (p: SeasonShare) => (week1.has(p.gsis) ? week1.get(p.gsis)! : firstTeam(p.gsis));
     const priorPts = new Map<string, number>();
     for (const [gsis, list] of games.get(S - 1)!) { const l = seasonLine(list); if (l) priorPts.set(gsis, l.games); }
+    const week1Chart = new Map(loadDepthCharts(S).filter((c) => c.week === 1).map((c) => [c.team, chartTiers(c.chart)]));
     const ctx = rookieTeamContext({ rows: allRows.get(S - 1)!, season: S - 1, shares: prior, teamNext, modelPosition });
 
     const classPicks = picks.filter((p) => p.season === S && p.gsis_id);
@@ -122,6 +128,8 @@ export function loadRookieRows(first: number, last: number): RookieRow[] {
       out.push({
         S, gsis: e.gsis, name: e.name, pos: e.pos, pick: e.pick, round: e.round, team: e.team, age,
         ahead: e.pick == null ? 0 : classPicks.filter((p) => p.team === e.team && p.pos === e.pos && p.pick < e.pick!).length,
+        rivals: e.team == null ? 0 : classPicks.filter((p) => p.team === e.team && p.pos === e.pos && p.gsis_id !== e.gsis).reduce((sum, p) => sum + draftCapital(p.pick), 0),
+        chart: (() => { const at = e.team ? week1Chart.get(e.team)?.get(e.gsis) : undefined; return at && at.pos === e.pos && at.tier > 0 ? (at.tier as 1 | 2 | 3) : null; })(),
         room: e.team ? ctx.room(e.team, e.pos) : null,
         roomAsPlayed: e.team && align ? ctx.room(e.team, e.pos, align) : null,
         align,

@@ -86,6 +86,10 @@ const bandOf = (p: number | null) => BANDS.findIndex(([, f]) => f(p));
 interface Variant { name: string; stat: Record<ModelPosition, string[]>; games: Record<ModelPosition, string[]>; room?: "asPlayed"; note?: string }
 const CAP = ["lnp", "day2", "day3", "udfa"];
 const all = (f: string[]): Record<ModelPosition, string[]> => ({ QB: f, RB: f, WR: f, TE: f });
+const plus = (base: Record<ModelPosition, string[]>, f: string[]): Record<ModelPosition, string[]> =>
+  Object.fromEntries(Object.entries(base).map(([P, list]) => [P, [...list, ...f]])) as Record<ModelPosition, string[]>;
+const SHIPPED_STAT: Record<ModelPosition, string[]> = { QB: CAP, RB: [...CAP, "vac", "top"], WR: [...CAP, "vac"], TE: [...CAP, "wt_late"] };
+const SHIPPED_GAMES: Record<ModelPosition, string[]> = { QB: [...CAP, "vac", "top"], RB: [...CAP, "vac", "top"], WR: CAP, TE: CAP };
 const VARIANT_LIST: Variant[] = [
   { name: "capital", stat: all(CAP), games: all(CAP) },
   { name: "+ age", stat: all([...CAP, "age"]), games: all([...CAP, "age"]) },
@@ -100,18 +104,20 @@ const VARIANT_LIST: Variant[] = [
   { name: "+ weight + 40", stat: all([...CAP, "wt", "forty", "no_forty"]), games: all(CAP) },
   { name: "+ weight", stat: all([...CAP, "wt"]), games: all(CAP) },
   { name: "+ weight past round 1", stat: all([...CAP, "wt_late"]), games: all(CAP) },
+  // D1 of the offseason depth chart plan (2026-12-13): the rookies arriving with him, and his Week-1 chart place (set
+  // after camp: the most a chart made in the spring could know; D4 has the user place each drafted rookie on his).
+  { name: "+ rivals", stat: all([...CAP, "rivals"]), games: all([...CAP, "rivals"]) },
+  { name: "+ Week-1 chart (test)", stat: all([...CAP, "chart_top", "chart_deep"]), games: all([...CAP, "chart_top", "chart_deep"]) },
+  { name: "shipped + rivals", stat: plus(SHIPPED_STAT, ["rivals"]), games: plus(SHIPPED_GAMES, ["rivals"]) },
+  { name: "shipped + Week-1 chart (test)", stat: plus(SHIPPED_STAT, ["chart_top", "chart_deep"]), games: plus(SHIPPED_GAMES, ["chart_top", "chart_deep"]) },
 ];
 /** What ships, chosen from the --variants table (the same held-out classes, so the 2–3% the room adds is the upper
  *  end of what to expect): a back's room in his line and games, a receiver's vacated targets in his line, a QB's room
  *  in his games, a tight end's weight past round 1. */
-const SHIPPED: Variant = {
-  name: "shipped",
-  stat: { QB: CAP, RB: [...CAP, "vac", "top"], WR: [...CAP, "vac"], TE: [...CAP, "wt_late"] },
-  games: { QB: [...CAP, "vac", "top"], RB: [...CAP, "vac", "top"], WR: CAP, TE: CAP },
-};
+const SHIPPED: Variant = { name: "shipped", stat: SHIPPED_STAT, games: SHIPPED_GAMES };
 const CAPITAL_ONLY = CAP;
 
-const inputOf = (r: RookieRow, v: Variant): RookieInput => ({ pos: r.pos, pick: r.pick, age: r.age, ahead: r.ahead, room: v.room === "asPlayed" ? r.roomAsPlayed ?? r.room : r.room, wt: r.wt, forty: r.forty });
+const inputOf = (r: RookieRow, v: Variant): RookieInput => ({ pos: r.pos, pick: r.pick, age: r.age, ahead: r.ahead, room: v.room === "asPlayed" ? r.roomAsPlayed ?? r.room : r.room, wt: r.wt, forty: r.forty, rivals: r.rivals, chart: r.chart });
 
 async function main() {
   const t0 = Date.now();
