@@ -22,6 +22,9 @@ export interface SlimPlayer {
    *  right and slot are numbered together, so 1 to 3 all start: lib/helpers/depthChart.ts).
    *  Unique per team and position; absent for a player Sleeper hasn't placed on the chart. */
   depth_chart_order?: number;
+  /** "SWR" for a receiver Sleeper lists at the slot; absent otherwise (the only spot read: the depth chart builder
+   *  puts him in Slot, lib/depthChartBuilder.ts; the rest would only grow the payload). */
+  depth_chart_position?: "SWR";
 }
 
 /** Sleeper's raw /players/nfl → the slim map, a two-way player listed at a defensive position read as his fantasy one
@@ -57,6 +60,7 @@ export function slimSleeperPlayers(rawPlayers: Record<string, Record<string, unk
       injury_body_part:  (p.injury_body_part ?? null) as string | null,
       injury_notes:      (p.injury_notes ?? null) as string | null,
       ...(typeof p.depth_chart_order === 'number' ? { depth_chart_order: p.depth_chart_order } : {}),
+      ...(p.depth_chart_position === 'SWR' ? { depth_chart_position: 'SWR' as const } : {}),
     };
   }
   return withFantasyPositions(players);

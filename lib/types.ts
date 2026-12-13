@@ -140,6 +140,8 @@ export interface SleeperPlayer {
   role?: string;
   number: number | null;
   depth_chart_order?: number | null;
+  /** "SWR" for a receiver Sleeper lists at the slot (the only spot /api/players keeps); absent otherwise. */
+  depth_chart_position?: string | null;
   search_rank: number | null;
   fantasy_positions: string[];
   /** Sleeper's own primary position, set only when it isn't QB/RB/WR/TE but `fantasy_positions`

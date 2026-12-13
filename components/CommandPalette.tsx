@@ -59,6 +59,7 @@ const DATA_HUB_LABELS: Record<DataHubTab, string> = {
   MODEL_MARKET: "Model vs Market (rankings, buy / sell)",
   PROJECTIONS: "Projections",
   CONTRACTS: "NFL Contracts",
+  DEPTH_CHARTS: "Depth Charts (your next-season chart)",
 };
 /** The Projections tabs (components/ProjectionsHub.tsx), opened through its visit memory. */
 const PROJECTION_TAB_LABELS: Record<string, string> = {

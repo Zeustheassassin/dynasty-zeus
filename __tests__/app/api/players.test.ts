@@ -60,13 +60,15 @@ describe("GET /api/players", () => {
     }
   });
 
-  it("carries Sleeper's depth chart order, and only for players on the chart", async () => {
+  it("carries Sleeper's depth chart order, and only for players on the chart; of the spots, only the slot (SWR)", async () => {
     fetchMock.mockImplementation(async (url: string) =>
       url.includes("/players/nfl")
         ? new Response(JSON.stringify({
             "1": { player_id: "1", full_name: "A B", position: "QB", depth_chart_order: 1, depth_chart_position: "QB" },
             "2": { player_id: "2", full_name: "C D", position: "QB", depth_chart_order: null },
             "3": { player_id: "3", full_name: "E F", position: "QB" },
+            "4": { player_id: "4", full_name: "G H", position: "WR", depth_chart_order: 3, depth_chart_position: "SWR" },
+            "5": { player_id: "5", full_name: "I J", position: "WR", depth_chart_order: 1, depth_chart_position: "LWR" },
           }))
         : new Response(JSON.stringify({ season: "2026", week: 3 }))
     );
@@ -75,6 +77,9 @@ describe("GET /api/players", () => {
     expect(body.players["1"].depth_chart_position).toBeUndefined();
     expect("depth_chart_order" in body.players["2"]).toBe(false);
     expect("depth_chart_order" in body.players["3"]).toBe(false);
+    // Only the slot spot is kept (the depth chart builder's Slot place); LWR / RWR / QB stay out of the payload.
+    expect(body.players["4"].depth_chart_position).toBe("SWR");
+    expect(body.players["5"].depth_chart_position).toBeUndefined();
   });
 
   it("serves Travis Hunter (DB, [DB, WR]) as a WR, keeping Sleeper's DB; a fullback stays FB", async () => {

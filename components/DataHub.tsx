@@ -10,17 +10,20 @@ import type { LineupProjections } from "../app/hooks/useLineupProjections";
 import type { PlayerStances, Stance } from "../lib/helpers/generator/stances";
 import ModelMarketTab from "./DataHub/ModelMarketTab";
 import ContractsTab from "./DataHub/ContractsTab";
+import DepthChartsTab from "./DataHub/DepthChartsTab";
 import MyPlayersTab from "./DataHub/MyPlayersTab";
 import ErrorBanner from "./ErrorBanner";
 import ErrorBoundary from "./ErrorBoundary";
 
 // ============================================================
-// Players (site revamp R10, 2026-12-03): one screen, four tabs.
+// Players (site revamp R10, 2026-12-03): one screen, five tabs.
 //   My Players       My Shares and Roster Check as one table
 //   Model vs Market  the model's rank beside the market's (the retired Rankings folded in here)
 //   Projections      the Projections Hub, unchanged (all six of its tabs and the user's calls); its
 //                    scoring follows the league picked in the sidebar
 //   Contracts        NFL contracts for the coming season
+//   Depth Charts     the user's own projected depth chart for next season (offseason depth chart plan D2,
+//                    2026-12-13; editable, unlike the read-only Sleeper view R3 retired)
 // R3 (2026-12-02) retired Rankings, Value Trends, Projections, Stat Detail, Depth Charts, League Mates and Compare.
 // ============================================================
 
@@ -34,6 +37,7 @@ const TABS: readonly { id: DataHubTab; label: string }[] = [
   { id: "MODEL_MARKET", label: "Model vs Market" },
   { id: "PROJECTIONS", label: "Projections" },
   { id: "CONTRACTS", label: "Contracts" },
+  { id: "DEPTH_CHARTS", label: "Depth Charts" },
 ];
 
 interface DataHubProps {
@@ -105,6 +109,12 @@ function DataHub({
       )}
 
       {dataHubTab === "CONTRACTS" && <ContractsTab shares={shares} openPlayer={openPlayer} />}
+
+      {dataHubTab === "DEPTH_CHARTS" && (
+        <ErrorBoundary label="Depth Charts">
+          <DepthChartsTab players={players} shares={shares} openPlayer={openPlayer} />
+        </ErrorBoundary>
+      )}
     </>
   );
 }

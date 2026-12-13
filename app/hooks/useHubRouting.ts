@@ -21,7 +21,8 @@ export type TradeHubSection = typeof TRADE_HUB_SECTIONS[number];
 // Rankings, Value Trends, Projections, Stat Detail, Depth Charts, League Mates and Compare retired in the site
 // revamp's R3 (2026-12-02). R10 (2026-12-03): Players is one screen with four tabs; My Shares and Roster Check are
 // one (My Players) and the Projections Hub is a tab (an old link to any of them opens the new tab).
-const DATA_HUB_TABS = ["MY_PLAYERS", "MODEL_MARKET", "PROJECTIONS", "CONTRACTS"] as const;
+// D2 of the offseason depth chart plan (2026-12-13): Depth Charts is back, as the user's own editable chart.
+const DATA_HUB_TABS = ["MY_PLAYERS", "MODEL_MARKET", "PROJECTIONS", "CONTRACTS", "DEPTH_CHARTS"] as const;
 export type DataHubTab = typeof DATA_HUB_TABS[number];
 // HISTORICAL_BOARDS + HISTORICAL_LEAGUE_DRAFTS merged into HISTORICAL in Phase B4/R4.
 // FORMATS: the league format survey (stage 9 of the 2026-11-26 scouting plan).

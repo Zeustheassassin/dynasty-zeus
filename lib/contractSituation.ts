@@ -76,6 +76,10 @@ export interface PlayerSituation {
   unavailable: boolean;
   /** Age on Sept 1 of the coming season. */
   age: number | null;
+  /** His share of his team's offensive snaps in the latest PFF season (the one before when he has none), 0–1.
+   *  Optional: a situation cached before 2026-12-13 doesn't carry it. Fills the depth chart builder's order where
+   *  Sleeper's chart has none (lib/depthChartBuilder.ts). */
+  snapShare?: number | null;
   /** Signed for the coming season: how likely he's released before it. */
   cut: CutSummary | null;
   /** His deal ends before the coming season: how likely he's back. */
@@ -211,6 +215,11 @@ export function buildContractSituation(input: SituationInput): ContractSituation
     };
   };
 
+  const shareOf = (c: PlayerContext | null) => {
+    const v = c?.current?.share ?? c?.prior?.share ?? null;
+    return v == null ? null : Math.round(v * 1000) / 1000;
+  };
+
   const recordOf = new Map(records.map((r) => [r.teamId, r]));
   // The standings are the latest season's; they set the order only of the draft right after it.
   const slotOdds = records.length && latestNflSeason(now) === season - 1 ? topTenByTeam(records) : null;
@@ -242,6 +251,7 @@ export function buildContractSituation(input: SituationInput): ContractSituation
           fifthYearOption: p.status.fifthYearOption,
           invested: p.invested, importance: v.importance, unavailable: v.unavailable,
           age: v.age != null ? Math.round(v.age * 10) / 10 : null,
+          snapShare: shareOf(contextOf(p.otcId)),
           cut: v.cut ? { level: v.cut.level, score: v.cut.score, reasons: v.cut.reasons, savings: cutYear?.savings ?? null, deadMoney: cutYear?.deadMoney ?? null } : null,
           stay: v.stay ? { call: v.stay.call, score: v.stay.score, reasons: v.stay.reasons } : null,
           core: v.core,

@@ -1,0 +1,307 @@
+// ============================================================
+// The user's projected NFL depth chart (stage D2 of the 2026-12-13 offseason
+// depth chart plan): every team's QB / RB / WR / TE ladder for next season,
+// filled from Sleeper's chart, with the user's own order, players leaving
+// (to a named team or unknown), arrivals and "draft add" slots on top.
+// Pure, client-safe. The saves: hooks/useDepthChart.ts (user_depth_charts,
+// migration 142). The screen: components/DataHub/DepthChartsTab.tsx.
+//
+// What is stored is only what the user set (DepthChartDoc):
+//   rooms  a room he ordered: its entries in his order (Sleeper ids and draft
+//          adds). A room he never touched is absent and follows Sleeper's
+//          chart as it changes, so D6 grades only what he actually set.
+//   moves  where a player goes ({ from, to }; to null = team unknown).
+// Whether a player is leaving is the user's stays / goes call
+// (nfl_contract_overrides, migration 097) whenever that call is for the
+// chart's season, so the Contracts tab and the chart can't disagree; the
+// move only adds the destination. Where no call can apply (no contract row,
+// or May to August, when the calls are already for the season after), the
+// move alone says he leaves.
+// ============================================================
+
+import { DEPTH_CHART_STARTERS } from "./helpers/depthChart";
+import { NFL_TEAMS } from "./nflDraft";
+import { ROOM_POSITIONS, type RoomPos } from "./nflRooms";
+
+/** 1 = Round 1, 2 = Round 2, 3 = Round 3, 4 = Day 3 (rounds 4–7). */
+export type DraftRound = 1 | 2 | 3 | 4;
+export const DRAFT_ROUNDS: readonly DraftRound[] = [1, 2, 3, 4];
+export const DRAFT_ROUND_LABEL: Record<DraftRound, string> = { 1: "Round 1", 2: "Round 2", 3: "Round 3", 4: "Day 3" };
+
+export interface ChartMove {
+  /** His team when the move was made (null = a free agent then). A move whose player has since changed teams is settled. */
+  from: number | null;
+  /** Where he goes (an NFL_TEAMS id); null = leaving, team unknown. */
+  to: number | null;
+}
+
+export interface DepthChartDoc {
+  /** teamId (as a string) → position → entries in his order: a Sleeper id or a draft add ("draft:<round>:<key>"). */
+  rooms: Record<string, Partial<Record<RoomPos, string[]>>>;
+  /** Sleeper id → his move. */
+  moves: Record<string, ChartMove>;
+}
+
+export const emptyChart = (): DepthChartDoc => ({ rooms: {}, moves: {} });
+
+/** The season the chart is for: the next one to be played (from September, the season after; otherwise this year's).
+ *  Unlike the contract calls' season (lib/contractSituation.ts situationSeason, the next draft's class), it stays
+ *  on the coming season from May to August, so the chart a draft fills in is the one that season plays. */
+export function chartSeason(now: Date): number {
+  return now.getUTCMonth() >= 8 ? now.getUTCFullYear() + 1 : now.getUTCFullYear();
+}
+
+/** The day a save belongs to (UTC): one row per day in user_depth_charts. */
+export const chartDay = (now: Date): string => now.toISOString().slice(0, 10);
+
+const isTeam = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && NFL_TEAMS[v] != null;
+const DRAFT_RE = /^draft:([1-4]):([A-Za-z0-9_-]{1,24})$/;
+
+export const draftEntry = (round: DraftRound, key: string): string => `draft:${round}:${key}`;
+export function parseDraft(entry: string): { round: DraftRound; key: string } | null {
+  const m = DRAFT_RE.exec(entry);
+  return m ? { round: Number(m[1]) as DraftRound, key: m[2] } : null;
+}
+
+/** Keeps only well-formed parts (a stale or hand-edited value can't break a render). */
+export function cleanChart(raw: unknown): DepthChartDoc {
+  const out = emptyChart();
+  if (!raw || typeof raw !== "object") return out;
+  const r = raw as { rooms?: unknown; moves?: unknown };
+  if (r.rooms && typeof r.rooms === "object") {
+    for (const [team, rooms] of Object.entries(r.rooms as Record<string, unknown>)) {
+      if (!isTeam(Number(team)) || !rooms || typeof rooms !== "object") continue;
+      const kept: Partial<Record<RoomPos, string[]>> = {};
+      for (const pos of ROOM_POSITIONS) {
+        const list = (rooms as Record<string, unknown>)[pos];
+        if (!Array.isArray(list)) continue;
+        const seen = new Set<string>();
+        const entries = list.filter((e): e is string => typeof e === "string" && (/^\d+$/.test(e) || DRAFT_RE.test(e)) && !seen.has(e) && !!seen.add(e));
+        kept[pos] = entries;
+      }
+      if (Object.keys(kept).length) out.rooms[String(Number(team))] = kept;
+    }
+  }
+  if (r.moves && typeof r.moves === "object") {
+    for (const [id, m] of Object.entries(r.moves as Record<string, unknown>)) {
+      if (!/^\d+$/.test(id) || !m || typeof m !== "object") continue;
+      const { from, to } = m as { from?: unknown; to?: unknown };
+      if ((from === null || isTeam(from)) && (to === null || isTeam(to))) out.moves[id] = { from, to };
+    }
+  }
+  return out;
+}
+
+// ── The ladders ────────────────────────────────────────────────────────────
+
+/** A player as the chart reads him. */
+export interface ChartPlayer {
+  id: string;
+  name: string;
+  pos: RoomPos;
+  /** His NFL team on Sleeper now (null = a free agent). */
+  teamId: number | null;
+  /** Sleeper's depth_chart_order (null = not on Sleeper's chart). */
+  order: number | null;
+  /** Sleeper's depth_chart_position (LWR / RWR / SWR at receiver); only SWR is read: the slot. */
+  spot?: string | null;
+  /** Last season's share of his team's snaps (PFF via the contract read), null when unknown. */
+  share: number | null;
+  /** Dynasty value, the last tie-break. */
+  value: number;
+  /** The user's stays / goes call for the chart's season, when one can apply to him (undefined = none can:
+   *  no contract row, or the calls are for another season). */
+  call?: "stays" | "goes" | null;
+}
+
+/** Where a player is going, for the chart's season. */
+export interface PlayerMoveState {
+  leaving: boolean;
+  /** Destination when leaving (null = unknown). */
+  to: number | null;
+  /** The move was made when he was on another team: Sleeper has moved him since, so it is done. */
+  settled: boolean;
+}
+
+export function moveState(doc: DepthChartDoc, p: Pick<ChartPlayer, "id" | "teamId" | "call">): PlayerMoveState {
+  const m = doc.moves[p.id];
+  const settled = m != null && m.from !== p.teamId;
+  const move = settled ? undefined : m;
+  if (p.teamId == null) return { leaving: false, to: move?.to ?? null, settled };
+  const leaving = p.call !== undefined ? p.call === "goes" : move != null;
+  const to = leaving && move?.to !== p.teamId ? move?.to ?? null : null;
+  return { leaving, to, settled };
+}
+
+export type LadderEntry =
+  | { kind: "player"; player: ChartPlayer; /** Arriving from (a team id, or null = a free agent). */ arrivingFrom?: number | null; /** Not in his saved order: on the team since he set it. */ isNew: boolean }
+  | { kind: "draft"; entry: string; round: DraftRound };
+
+export interface RoomLadder {
+  teamId: number;
+  pos: RoomPos;
+  /** The user ordered this room (false = Sleeper's order). */
+  edited: boolean;
+  entries: LadderEntry[];
+  /** Leaving this room, with where to. */
+  leaving: { player: ChartPlayer; to: number | null }[];
+}
+
+/** Sleeper's order first, then last season's snap share, then value, then name. */
+export function defaultOrder(a: ChartPlayer, b: ChartPlayer): number {
+  return (a.order ?? 99) - (b.order ?? 99)
+    || (b.share ?? -1) - (a.share ?? -1)
+    || b.value - a.value
+    || a.name.localeCompare(b.name);
+}
+
+/** Every team's ladders at once. */
+export function buildLadders(doc: DepthChartDoc, players: readonly ChartPlayer[]): Map<number, Record<RoomPos, RoomLadder>> {
+  const out = new Map<number, Record<RoomPos, RoomLadder>>();
+  const members = new Map<string, { player: ChartPlayer; arrivingFrom?: number | null }[]>();
+  const leaving = new Map<string, { player: ChartPlayer; to: number | null }[]>();
+  const key = (t: number, pos: RoomPos) => `${t}:${pos}`;
+  const push = <T>(m: Map<string, T[]>, k: string, v: T) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
+
+  for (const p of players) {
+    const st = moveState(doc, p);
+    if (p.teamId == null) {
+      if (st.to != null) push(members, key(st.to, p.pos), { player: p, arrivingFrom: null });
+      continue;
+    }
+    if (!st.leaving) { push(members, key(p.teamId, p.pos), { player: p }); continue; }
+    push(leaving, key(p.teamId, p.pos), { player: p, to: st.to });
+    if (st.to != null) push(members, key(st.to, p.pos), { player: p, arrivingFrom: p.teamId });
+  }
+
+  for (const id of Object.keys(NFL_TEAMS).map(Number)) {
+    const rooms = {} as Record<RoomPos, RoomLadder>;
+    for (const pos of ROOM_POSITIONS) {
+      const here = (members.get(key(id, pos)) ?? []).slice().sort((a, b) =>
+        // Arrivals after the team's own: their Sleeper order is their old team's.
+        Number(a.arrivingFrom !== undefined) - Number(b.arrivingFrom !== undefined)
+        || defaultOrder(a.arrivingFrom !== undefined ? { ...a.player, order: null } : a.player, b.arrivingFrom !== undefined ? { ...b.player, order: null } : b.player));
+      const saved = doc.rooms[String(id)]?.[pos];
+      const entries: LadderEntry[] = [];
+      if (saved) {
+        const byId = new Map(here.map((m) => [m.player.id, m]));
+        const used = new Set<string>();
+        for (const e of saved) {
+          const d = parseDraft(e);
+          if (d) { entries.push({ kind: "draft", entry: e, round: d.round }); continue; }
+          const m = byId.get(e);
+          if (m) { entries.push({ kind: "player", player: m.player, arrivingFrom: m.arrivingFrom, isNew: false }); used.add(e); }
+        }
+        for (const m of here) if (!used.has(m.player.id)) entries.push({ kind: "player", player: m.player, arrivingFrom: m.arrivingFrom, isNew: true });
+      } else {
+        const fill = pos === "WR" ? slotThird(here) : here;
+        for (const m of fill) entries.push({ kind: "player", player: m.player, arrivingFrom: m.arrivingFrom, isNew: false });
+      }
+      rooms[pos] = {
+        teamId: id, pos, edited: saved != null, entries,
+        leaving: (leaving.get(key(id, pos)) ?? []).sort((a, b) => defaultOrder(a.player, b.player)),
+      };
+    }
+    out.set(id, rooms);
+  }
+  return out;
+}
+
+/** The receiver room's places, in the ladder's order: three starting roles, then a backup for each (the user,
+ *  12/13: "easiest for me to make sense of it if i list WR - X, WR - Z, WR - Slot", then "a backup per role SO
+ *  backup X Backup Z Backup Slot ... thats how teams work"). Places past these are depth: WR7, WR8, … */
+export const WR_SPOTS = ["X", "Z", "Slot", "Backup X", "Backup Z", "Backup Slot"] as const;
+
+/** Sleeper's order for a receiver room he hasn't set, with Sleeper's slot receiver (SWR) put in the Slot place when he
+ *  is among the starters, and likewise in Backup Slot among places 4–6. Sleeper's LWR / RWR don't say X or Z, so
+ *  the others keep Sleeper's order: a first guess the user corrects. */
+function slotThird<T extends { player: ChartPlayer; arrivingFrom?: number | null }>(list: readonly T[]): T[] {
+  const out = [...list];
+  for (const [from, slot] of [[0, 2], [3, 5]] as const) {
+    if (out.length <= slot) break;
+    const i = out.slice(from, slot + 1).findIndex((m) => m.arrivingFrom === undefined && m.player.spot === "SWR");
+    if (i < 0 || from + i === slot) continue;
+    const [m] = out.splice(from + i, 1);
+    out.splice(slot, 0, m);
+  }
+  return out;
+}
+
+/** A ladder's entries as the doc stores them. */
+export const entryIds = (entries: readonly LadderEntry[]): string[] =>
+  entries.map((e) => (e.kind === "draft" ? e.entry : e.player.id));
+
+/** His label in the ladder: QB1, RB2, …; receivers X, Z, Slot, Backup X, Backup Z, Backup Slot, then WR7, …
+ *  (a draft add takes a place like a player). */
+export const placeLabel = (pos: RoomPos, index: number) => (pos === "WR" && index < WR_SPOTS.length ? WR_SPOTS[index] : `${pos}${index + 1}`);
+
+/** Does this place start? (QB / RB / TE 1, WR 1–3: lib/helpers/depthChart.ts.) */
+export const placeStarts = (pos: RoomPos, index: number) => index < DEPTH_CHART_STARTERS[pos];
+
+/** The heading a room's list opens before this place, if any: Backups after the starters; at receiver, Depth after
+ *  the three backups. */
+export function placeSection(pos: RoomPos, index: number): "Backups" | "Depth" | null {
+  if (index === DEPTH_CHART_STARTERS[pos]) return "Backups";
+  if (pos === "WR" && index === WR_SPOTS.length) return "Depth";
+  return null;
+}
+
+// ── Edits (each returns a new doc) ─────────────────────────────────────────
+
+export function setRoom(doc: DepthChartDoc, teamId: number, pos: RoomPos, entries: readonly string[]): DepthChartDoc {
+  const team = { ...(doc.rooms[String(teamId)] ?? {}), [pos]: [...entries] };
+  return { ...doc, rooms: { ...doc.rooms, [String(teamId)]: team } };
+}
+
+/** Back to Sleeper's order (and no draft adds) for one room. */
+export function resetRoom(doc: DepthChartDoc, teamId: number, pos: RoomPos): DepthChartDoc {
+  const team = { ...(doc.rooms[String(teamId)] ?? {}) };
+  delete team[pos];
+  const rooms = { ...doc.rooms };
+  if (Object.keys(team).length) rooms[String(teamId)] = team;
+  else delete rooms[String(teamId)];
+  return { ...doc, rooms };
+}
+
+/** One entry up (delta -1) or down (+1). */
+export function shift(entries: readonly string[], index: number, delta: -1 | 1): string[] {
+  const j = index + delta;
+  if (index < 0 || index >= entries.length || j < 0 || j >= entries.length) return [...entries];
+  const out = [...entries];
+  [out[index], out[j]] = [out[j], out[index]];
+  return out;
+}
+
+/** Sets (or, with null, clears) where a player goes. */
+export function setMove(doc: DepthChartDoc, id: string, move: ChartMove | null): DepthChartDoc {
+  const moves = { ...doc.moves };
+  if (move) moves[id] = move;
+  else delete moves[id];
+  return { ...doc, moves };
+}
+
+/** Moves whose player has changed teams since: done, so dropped on the next save. */
+export function pruneSettled(doc: DepthChartDoc, teamOf: (id: string) => number | null | undefined): DepthChartDoc {
+  let changed = false;
+  const moves: Record<string, ChartMove> = {};
+  for (const [id, m] of Object.entries(doc.moves)) {
+    const now = teamOf(id);
+    if (now !== undefined && now !== m.from) { changed = true; continue; }
+    moves[id] = m;
+  }
+  return changed ? { ...doc, moves } : doc;
+}
+
+/** Teams the user has set anything on: a room ordered, a player leaving or arriving. */
+export function editedTeams(doc: DepthChartDoc, ladders: Map<number, Record<RoomPos, RoomLadder>>): Set<number> {
+  const out = new Set<number>(Object.keys(doc.rooms).map(Number));
+  for (const [id, rooms] of ladders) {
+    for (const pos of ROOM_POSITIONS) {
+      const r = rooms[pos];
+      if (r.leaving.length || r.entries.some((e) => e.kind === "player" && e.arrivingFrom !== undefined)) out.add(id);
+    }
+  }
+  return out;
+}
+
+export const teamAbbr = (teamId: number | null | undefined) => (teamId != null ? NFL_TEAMS[teamId]?.abbr[0] ?? "?" : "FA");
