@@ -22,7 +22,7 @@
 //                     (the chance each of his best was still there at his pick)
 //                     against what happened.
 // ============================================================
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { PRACTICE_VARIANCES, TIGHT_TOP, TIGHT_TOP_REST, type PracticeClock, type PracticeVariance } from "../../lib/helpers/practiceDraft";
 import type { RoomBoard } from "../../lib/helpers/startupMarketBoard";
 import { Chip } from "../LeagueHub/page/Bars";
@@ -160,7 +160,7 @@ export function PracticeOffer({ real, teams, rounds, kindLabel, why, onStart, ro
 }
 
 /** While practicing: where it stands and the steps. */
-export function PracticeBar({ clock, teams, rounds, reversalRound, variance, picksMade, myPicksMade, note, onVariance, onRun, onBack, onRestart, onEnd }: {
+export function PracticeBar({ clock, teams, rounds, reversalRound, variance, picksMade, myPicksMade, note, onVariance, onRun, onBack, onRestart, onEnd, children }: {
   clock: PracticeClock;
   teams: number;
   rounds: number;
@@ -175,6 +175,8 @@ export function PracticeBar({ clock, teams, rounds, reversalRound, variance, pic
   onBack: (to: "myLast" | "one") => void;
   onRestart: (newRoom: boolean) => void;
   onEnd: () => void;
+  /** P4: Move a pick, under the steps. */
+  children?: ReactNode;
 }) {
   const roomUp = !clock.done && !clock.mine;
   const status = clock.done
@@ -208,6 +210,7 @@ export function PracticeBar({ clock, teams, rounds, reversalRound, variance, pic
         <Button onClick={() => onRestart(true)} title="From the first pick with a new room">New room</Button>
         <Button variant="danger" onClick={onEnd}>End practice</Button>
       </div>
+      {children}
       <p className="mt-2 text-[12px] text-ink-3">
         {VARIANCE_WHY[variance]} Changing it moves only the picks still to come. The room is played by the same model that forecasts it, so
         &quot;there at your next pick&quot; comes true here about as often as it says: a practice shows how the board behaves, not whether real

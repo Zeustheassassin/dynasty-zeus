@@ -12,15 +12,26 @@ import { plainPickOrder, startupPickModel, type StartupPickModel } from "@/lib/h
 import type { StartupPoolRow } from "@/lib/helpers/startupPool";
 import type { OfferFrom } from "@/lib/helpers/generator/offerCheck";
 
-const h = vi.hoisted(() => ({ startup: null as unknown }));
+const h = vi.hoisted(() => ({
+  startup: null as unknown,
+  /** What the Calculator asked useLeagueStartup for. */
+  args: null as null | { practice?: unknown },
+  /** The league's kept practice and its pick moves (hooks/usePracticeStartup.ts). */
+  session: { kept: true } as unknown,
+  movePicks: (() => null) as (moves: unknown) => string | null,
+}));
 vi.mock("@/lib/PlayersContext", () => ({ usePlayers: () => ({}) }));
-vi.mock("@/hooks/useLeagueStartup", () => ({ useLeagueStartup: () => h.startup }));
+vi.mock("@/hooks/useLeagueStartup", () => ({ useLeagueStartup: (args: { practice?: unknown }) => { h.args = args; return h.startup; } }));
+vi.mock("@/hooks/usePracticeStartup", () => ({ usePracticeStartup: () => ({ session: h.session, movePicks: (m: unknown) => h.movePicks(m) }) }));
 vi.mock("@/hooks/useBoardBase", () => ({
   useBoardBase: () => ({ engine: null, input: null, memory: {}, partners: [2], ignored: [], leagueId: "L1", myRosterId: 1, now: 0, dues: null, lastWeek: 17 }),
 }));
 vi.mock("@/components/contracts/ContractSituation", () => ({ ContractChips: () => null, TradeContractNote: () => null }));
 
 import TradeCalculator from "@/components/tradeHub/TradeCalculator";
+import { DraftNightProvider } from "@/lib/DraftNightContext";
+import { NO_DRAFT_NIGHT } from "@/hooks/useDraftNight";
+import type { LeagueDraftNight } from "@/lib/helpers/draftNight/draftNight";
 
 const valueOf = (i: number) => Math.round(6000 * 0.96 ** (i - 1));
 const POOL: StartupPoolRow[] = Array.from({ length: 40 }, (_, n) => {
@@ -70,7 +81,7 @@ function Harness({ from = "me" as OfferFrom, onMark = vi.fn() }) {
 const chip = (title: RegExp) => screen.getByTitle(title);
 const pickOwner = () => fireEvent.change(screen.getByRole("combobox", { name: "Owner" }), { target: { value: "2" } });
 
-beforeEach(() => { h.startup = startupOn(); });
+beforeEach(() => { h.startup = startupOn(); h.args = null; h.movePicks = () => null; });
 afterEach(() => cleanup());
 
 describe("Trade Calculator: startup picks (S7)", () => {
@@ -138,5 +149,47 @@ describe("Trade Calculator: startup picks (S7)", () => {
     expect(screen.queryByText("Your startup picks")).toBeNull();
     expect(screen.queryByText("Their startup picks")).toBeNull();
     expect(screen.queryByText(/This league.s startup is/)).toBeNull();
+  });
+
+  // Practice draft plan P4: the Calculator's startup picks follow a practice startup the app follows, and a trade of
+  // them can be made in the practice (never logged).
+  it("reads the practice only while the app follows it", () => {
+    render(<Harness />);
+    expect(h.args?.practice).toBeNull();
+    cleanup();
+    const night = { leagueId: "L1", row: { kind: "startup", practice: true } } as unknown as LeagueDraftNight;
+    render(<DraftNightProvider value={{ ...NO_DRAFT_NIGHT, practices: [night] }}><Harness /></DraftNightProvider>);
+    expect(h.args?.practice).toBe(h.session);
+  });
+
+  it("a trade of a practice's startup picks is made in the practice, and never logged", () => {
+    h.startup = { ...startupOn(), practice: h.session };
+    const moves: unknown[] = [];
+    h.movePicks = (m) => { moves.push(m); return null; };
+    const onMark = vi.fn();
+    render(<Harness onMark={onMark} />);
+    expect(screen.getByText(/Practice startup\./)).toBeTruthy();
+    expect(screen.queryByText(/This league.s startup is/)).toBeNull();
+    pickOwner();
+    fireEvent.click(chip(/^Add 3\.01 \(/));
+    fireEvent.click(chip(/^Add 2\.02 \(/));
+    fireEvent.click(screen.getByRole("button", { name: "Make this trade in the practice" }));
+    expect(moves).toEqual([[{ pickNo: 5, toRosterId: 2 }, { pickNo: 4, toRosterId: 1 }]]);
+    expect(screen.getByText("Done: 2 picks changed teams in the practice.")).toBeTruthy();
+    // The picks leave the sides (they have changed teams), and nothing is logged.
+    expect(screen.queryByText("Startup 3.01 (#5)")).toBeNull();
+    expect(onMark).not.toHaveBeenCalled();
+  });
+
+  it("says why when the practice refuses the trade, and keeps the pieces", () => {
+    h.startup = { ...startupOn(), practice: h.session };
+    h.movePicks = () => "Pick 3.01 is made already: only a pick still to come can move.";
+    render(<Harness />);
+    pickOwner();
+    fireEvent.click(chip(/^Add 3\.01 \(/));
+    fireEvent.click(chip(/^Add 2\.02 \(/));
+    fireEvent.click(screen.getByRole("button", { name: "Make this trade in the practice" }));
+    expect(screen.getByText("Pick 3.01 is made already: only a pick still to come can move.")).toBeTruthy();
+    expect(screen.getByText("Startup 3.01 (#5)")).toBeTruthy();
   });
 });

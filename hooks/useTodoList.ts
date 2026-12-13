@@ -55,7 +55,8 @@ export function useTodoList({
   const windowDay = Math.floor(now / 86_400_000);
   // An offer's "waiting 3 hours" moves by the hour.
   const hour = Math.floor(now / 3_600_000);
-  const { clock: draftClock, watch: draftWatch } = useDraftNightState();
+  // P4: a practice draft he is on the clock in is a To-Do item too, marked Practice (To-Do's marks stay on this device).
+  const { clock: draftClock, practiceClock, watch: draftWatch } = useDraftNightState();
   const draftCheckedAt = draftWatch.check?.checkedAt ?? 0;
   // Kinds switched off on Settings (R17): `items` and `moneyItems` come without them already; the rest are dropped here.
   const kindsOff = useAppSettingsContext().settings.todoKindsOff;
@@ -67,10 +68,10 @@ export function useTodoList({
       leagues, leagueOverviewData, userId: user.user_id, players, lanes,
       value: (id) => rawFcValues[id] ?? players[id]?.value ?? 0, at: windowDay * 86_400_000,
     });
-    const drafts = draftClockActions(draftClock, draftCheckedAt);
+    const drafts = draftClockActions([...draftClock, ...practiceClock], draftCheckedAt);
     const offers = offerActions(tradeAttempts ?? [], leagues, hour * 3_600_000);
     const money = moneyItems ?? [];
     const extra = withoutKindsOff([...windows, ...drafts, ...offers, ...money], kindsOff);
     return extra.length ? [...items, ...extra].sort(compareActionItems) : items;
-  }, [user, items, moneyItems, tradeAttempts, directions, leagues, leagueOverviewData, players, rawFcValues, windowDay, hour, draftClock, draftCheckedAt, kindsOff]);
+  }, [user, items, moneyItems, tradeAttempts, directions, leagues, leagueOverviewData, players, rawFcValues, windowDay, hour, draftClock, practiceClock, draftCheckedAt, kindsOff]);
 }

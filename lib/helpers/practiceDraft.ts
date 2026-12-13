@@ -81,7 +81,7 @@
 
 import type { SleeperDraftPick, SleeperTradedPick } from "../types";
 import practiceJson from "./models/practiceRoom.json";
-import { draftPickOrder, type DraftSlotPick, type ListedDraft } from "./myDrafts";
+import { PRACTICE_PREFIX, draftPickOrder, type DraftSlotPick, type ListedDraft } from "./myDrafts";
 import type { StartupClass } from "./startupClass";
 import type { KickerRoom } from "./startupLive";
 import { isRoomBoard, roomModelFor, type RoomBoard } from "./startupMarketBoard";
@@ -398,8 +398,8 @@ export function practiceRoom(input: PracticeRoomInput): PracticeRoom {
 
 // ── A practice draft ─────────────────────────────────────────
 
-export const PRACTICE_PREFIX = "practice-";
-export const isPracticeDraftId = (draftId: string | null | undefined): boolean => String(draftId ?? "").startsWith(PRACTICE_PREFIX);
+// The prefix and its test live in myDrafts.ts (the row reads them there); re-exported for the practice's readers.
+export { PRACTICE_PREFIX, isPracticeDraftId } from "./myDrafts";
 
 /** A pick that has changed hands: the round, the roster whose board column it is, and who holds it now. */
 export interface PracticeTrade { round: number; rosterId: number; ownerId: number }
@@ -648,6 +648,40 @@ export function practiceBack(state: PracticeState, to: "myLast" | "one" | number
 export const practiceRestart = (state: PracticeState, seed?: number): PracticeState =>
   practiceStart(seed == null ? state.setup : { ...state.setup, seed: seed >>> 0 });
 
+export type PracticeMoveResult = { ok: true; state: PracticeState } | { ok: false; why: string };
+
+/**
+ * A pick moved to another team by hand (P4: he trades startup picks "galore"): one still to be made, to any team in the
+ * practice, his own included. It is a pick trade like a real startup's own (`setup.trades`), so the board, the grid,
+ * who goes before his next pick and the Calculator read it as they read Sleeper's. Back to his last pick or Start over
+ * keep it (it is part of the draft, not a pick); moving it back to the team whose column it is undoes it.
+ */
+export function practiceMovePick(state: PracticeState, pickNo: number, toRosterId: number): PracticeMoveResult {
+  const { setup } = state;
+  const pick = practiceOrder(setup).find((p) => p.pickNo === pickNo);
+  if (!pick) return { ok: false, why: "That pick isn't in this practice." };
+  if (state.picks.some((p) => p.pickNo === pickNo)) return { ok: false, why: `Pick ${pick.slot} is made already: only a pick still to come can move.` };
+  const teams = new Set(Object.values(setup.seats).map(Number));
+  if (!teams.has(toRosterId)) return { ok: false, why: "That team isn't in this practice." };
+  const from = pick.originalRosterId;
+  if (from == null) return { ok: false, why: `Pick ${pick.slot} has no team.` };
+  if (pick.ownerRosterId === toRosterId) return { ok: false, why: `That team holds pick ${pick.slot} already.` };
+  const trades = setup.trades.filter((t) => !(t.round === pick.round && t.rosterId === from));
+  if (toRosterId !== from) trades.push({ round: pick.round, rosterId: from, ownerId: toRosterId });
+  return { ok: true, state: { ...state, setup: { ...setup, trades } } };
+}
+
+/** Several picks moved at once (a trade made in the Calculator): all of them, or none with the first refusal. */
+export function practiceMovePicks(state: PracticeState, moves: readonly { pickNo: number; toRosterId: number }[]): PracticeMoveResult {
+  let at = state;
+  for (const m of moves) {
+    const r = practiceMovePick(at, m.pickNo, m.toRosterId);
+    if (!r.ok) return r;
+    at = r.state;
+  }
+  return { ok: true, state: at };
+}
+
 /**
  * The picks made as Sleeper lists a draft's picks, so every startup screen reads a practice as it reads a real one. A
  * rookie pick is a kicker (position "K"): startupClass.ts numbers them in the order taken, as it does a real startup's.
@@ -691,9 +725,13 @@ export interface PracticeSession {
   state: PracticeState;
   /** The room's pool when the practice was begun. */
   pool: PracticePool;
+  /** When he last moved it (P4: the rest of the app follows a practice touched within PRACTICE_FOLLOW_MS). Absent on
+   *  one kept before P4: its start stands in. */
+  touchedAt?: number;
 }
 
-export const practiceSession = (state: PracticeState, pool: PracticePool): PracticeSession => ({ v: PRACTICE_SESSION_VERSION, state, pool });
+export const practiceSession = (state: PracticeState, pool: PracticePool, touchedAt?: number): PracticeSession =>
+  (touchedAt != null ? { v: PRACTICE_SESSION_VERSION, state, pool, touchedAt } : { v: PRACTICE_SESSION_VERSION, state, pool });
 
 /** A session read back from storage, or null when it isn't one (an older shape, another league, a broken write). */
 export function readPracticeSession(raw: unknown, leagueId: string | null): PracticeSession | null {

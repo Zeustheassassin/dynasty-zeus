@@ -168,3 +168,20 @@ describe("useAlerts — mergeDashboardAlerts dedupes market-move alerts by playe
     expect(result.current.dashboardAlerts[0].dismissed).toBe(true);
   });
 });
+
+// Practice draft plan P4: a practice draft's alerts are shown on the feed from the watch and never kept (this store is
+// what the alerts table is written from).
+describe("useAlerts — never keeps a practice draft's alert", () => {
+  const mk = (id: string): AlertsCenterItem => ({
+    id, category: "league", source: "internal", severity: "high", title: id, detail: "", actionable: true, timestamp: 1,
+  });
+  it("merges a real draft's on-the-clock alert and drops a practice's", () => {
+    const { result } = renderHook(() => useAlerts({ supabaseUser: null }));
+    act(() => {
+      result.current.mergeDashboardAlerts([
+        mk("draft-clock-practice-L1-7-2"), mk("draft-slot-practice-rookie-L1-5-6-over"), mk("draft-clock-123456-2"),
+      ]);
+    });
+    expect(result.current.dashboardAlerts.map((a) => a.id)).toEqual(["draft-clock-123456-2"]);
+  });
+});

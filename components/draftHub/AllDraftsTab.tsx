@@ -35,6 +35,14 @@ import PushAlertsCard from "./PushAlertsCard";
 // "Yours" here and the picks on the league's roster are the same ones. Once
 // the commissioner has put the kicker picks into the rookie draft the cell
 // says the picks are Sleeper's own.
+//
+// Practice drafts (practice draft plan P4, 2026-12-12): the practices the
+// app follows (kept on this device, moved within a day) are listed first,
+// under their own heading, in Weeks 1-17 too: where each stands, who is up,
+// his picks left and, for a rookie practice, the best left on his board and
+// what his next pick is worth. The league's name opens the practice's board;
+// there is no Sleeper link and no "Counts as" switch (nothing is written for
+// a practice).
 
 import { useMemo } from "react";
 import { usePlayers } from "../../lib/PlayersContext";
@@ -50,8 +58,8 @@ import { leagueBoardRows, pickValueCurve } from "../../lib/helpers/leagueBoard";
 import { useLeaguePositionalValues } from "../../hooks/useLeaguePositionalValues";
 import { MY_DRAFTS_POLL_MS, useMyDrafts } from "../../hooks/useMyDrafts";
 import { posColor } from "./shared";
-import { useLeagueDraftNight } from "../../lib/DraftNightContext";
-import { shareText } from "../../lib/helpers/draftNight/draftNight";
+import { useDraftNightState, useRealLeagueDraftNight } from "../../lib/DraftNightContext";
+import { shareText, type LeagueDraftNight } from "../../lib/helpers/draftNight/draftNight";
 import { useAppSettingsContext } from "../../lib/AppSettingsContext";
 import { withStartupCall } from "../../lib/settings/appSettings";
 import { readStartup, STARTUP_CLASSES, isStartupClass, type StartupClass, type StartupRead } from "../../lib/helpers/startupClass";
@@ -255,7 +263,7 @@ function myPicksLine(r: MyDraftRow): { main: string; rest: string | null } {
 }
 
 function DraftRow({
-  row, now, best, bestInLeague, onOpen, onOpenBoard, startupRead, startupHold, teamOf, onStartupCall,
+  row, now, best, bestInLeague, onOpen, onOpenBoard, startupRead, startupHold, teamOf, onStartupCall, practiceNight = null,
 }: {
   row: MyDraftRow;
   now: number;
@@ -270,13 +278,16 @@ function DraftRow({
   startupHold: StartupHold | null;
   teamOf: (rosterId: number) => string;
   onStartupCall: (call: StartupClass | null) => void;
+  /** P4: a practice's own read (its row is `row.practice`). */
+  practiceNight?: LeagueDraftNight | null;
 }) {
   const clock = clockLine(row, now);
   const mine = myPicksLine(row);
   const startup = row.kind === "startup";
   // Draft night (Finder rework stage 29): what the user's next pick is worth to them next to its price. The league's
-  // read is its rookie draft's, never a startup's.
-  const leagueNight = useLeagueDraftNight(row.leagueId);
+  // read is its rookie draft's, never a startup's; a practice's is its own.
+  const realNight = useRealLeagueDraftNight(row.leagueId);
+  const leagueNight = row.practice ? practiceNight : realNight;
   const nextRead = !startup ? leagueNight?.next ?? null : null;
   // Shown in every unfinished draft, a pick of the user's or not: with none left it says whether a
   // pick is worth trading for (the user, 2026-11-28).
@@ -286,7 +297,15 @@ function DraftRow({
     <li className={`rounded-xl border px-4 py-3 ${border} ${row.group === "done" ? "opacity-70" : ""}`}>
       <div className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(11rem,1.3fr)_minmax(9rem,1fr)_minmax(9rem,1fr)_minmax(12rem,1.4fr)] md:gap-4">
         <div className="min-w-0">
-          {startup ? (
+          {row.practice ? (
+            <button
+              onClick={startup ? onOpenBoard : onOpen}
+              className="block max-w-full truncate text-left text-sm font-semibold text-blue-300 hover:text-blue-200"
+              title={`Open the practice on ${startup ? "the Startup Board" : "the Live Draft Board"}`}
+            >
+              {row.leagueName}
+            </button>
+          ) : startup ? (
             <a
               href={sleeperDraftUrl(row.draftId)}
               target="_blank"
@@ -305,8 +324,11 @@ function DraftRow({
               {row.leagueName}
             </button>
           )}
-          <div className="text-xs text-slate-400">{standing(row, now)}</div>
-          {startup && row.group !== "done" && (
+          <div className="text-xs text-slate-400">
+            {row.practice && <span className="mr-1 rounded-full border border-amber-500/60 px-1.5 text-[11px] font-semibold text-amber-300">Practice</span>}
+            {standing(row, now)}
+          </div>
+          {!row.practice && startup && row.group !== "done" && (
             <button
               onClick={onOpenBoard}
               className="mr-3 text-[12px] font-semibold text-emerald-300 hover:text-emerald-200"
@@ -315,14 +337,16 @@ function DraftRow({
               Startup Board
             </button>
           )}
-          <a
-            href={sleeperDraftUrl(row.draftId)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[12px] text-slate-500 hover:text-slate-300"
-          >
-            Open in Sleeper ↗
-          </a>
+          {!row.practice && (
+            <a
+              href={sleeperDraftUrl(row.draftId)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[12px] text-slate-500 hover:text-slate-300"
+            >
+              Open in Sleeper ↗
+            </a>
+          )}
         </div>
         <div className="min-w-0">
           <div className="text-[12px] font-bold uppercase tracking-wider text-slate-500 md:hidden">On the clock</div>
@@ -345,7 +369,9 @@ function DraftRow({
           <div className="text-[12px] font-bold uppercase tracking-wider text-slate-500 md:hidden">
             {startup ? "What it takes" : `Best on your board here${bestInLeague ? "" : " (OVR)"}`}
           </div>
-          {startup && startupRead ? (
+          {row.practice && startup ? (
+            <div className="text-sm text-slate-400">A practice startup on this device only: its board is Draft → Startup Board</div>
+          ) : startup && startupRead ? (
             <StartupCell read={startupRead} done={row.group === "done"} myRosterIds={row.myRosterIds} teamOf={teamOf} onCall={onStartupCall} hold={startupHold} />
           ) : !showBest ? (
             <div className="text-sm text-slate-600">—</div>
@@ -391,7 +417,9 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
     disabledNote: "Still reading your drafts",
     onRefresh: refresh,
   });
-  const pv = useLeaguePositionalValues(leagues, enabled && !!drafts?.length);
+  // P4: the practices the app follows (on this device, moved within a day), listed first.
+  const { practices: practiceNights } = useDraftNightState();
+  const pv = useLeaguePositionalValues(leagues, (enabled && !!drafts?.length) || practiceNights.some((n) => n.row.kind === "rookie"));
 
   const rows = useMemo(() => {
     if (!check || !user) return [];
@@ -458,19 +486,59 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
   const plus = useMemo(() => classYear != null && nflDraftOver(classYear, new Date()), [classYear]);
   const boards = useMemo(() => {
     const out = new Map<string, { rows: readonly DraftBoardProspect[]; inLeague: boolean }>();
-    for (const id of new Set(rows.map((r) => r.leagueId))) {
+    for (const id of new Set([...rows, ...practiceNights.map((n) => n.row)].map((r) => r.leagueId))) {
       const value = pv.values?.byLeague.get(id);
       const lb = value && curve ? leagueBoardRows(prospects, (p) => tierScore(p, plus), value.mult, curve) : null;
       out.set(id, lb ? { rows: lb.rows, inLeague: true } : { rows: prospects, inLeague: false });
     }
     return out;
-  }, [rows, pv.values, curve, prospects, plus]);
+  }, [rows, practiceNights, pv.values, curve, prospects, plus]);
+
+  /** "You", the owner's team name, or "Team 7". */
+  const teamOf = (r: MyDraftRow, rid: number): string => {
+    if (r.myRosterIds.includes(rid)) return "You";
+    const ov = leagueOverviewData[r.leagueId];
+    const owner = ov?.rosters.find((x) => x.roster_id === rid)?.owner_id;
+    return (owner && ov?.userMap[owner]) || `Team ${rid}`;
+  };
+  const practiceList = practiceNights.length > 0 && (
+    <section aria-label="Practice drafts">
+      <h3 className="mb-1 text-xs font-bold uppercase tracking-wider text-amber-300">Practice drafts ({practiceNights.length})</h3>
+      <p className="mb-2 text-xs text-slate-500">
+        Kept on this device only, and followed by the rest of the app (the banner, To-Do, the Alerts feed, the Trade Finder) while you keep
+        moving them: one left alone a day drops off here and stays on its board. Nothing about a practice is saved, sent or pushed.
+      </p>
+      <ul className="space-y-2">
+        {practiceNights.map((n) => {
+          const r = n.row;
+          const board = boards.get(r.leagueId);
+          return (
+            <DraftRow
+              key={r.draftId}
+              row={r}
+              now={0}
+              best={board && r.kind === "rookie" ? bestAvailable(board.rows, r.drafted, BEST_COUNT) : []}
+              bestInLeague={!!board?.inLeague}
+              onOpen={() => onOpenLiveDraft(r.leagueId)}
+              onOpenBoard={() => onOpenStartupBoard(r.leagueId)}
+              startupRead={null}
+              startupHold={null}
+              teamOf={(rid) => teamOf(r, rid)}
+              onStartupCall={() => {}}
+              practiceNight={n}
+            />
+          );
+        })}
+      </ul>
+    </section>
+  );
 
   // The phone alerts (site revamp R14b) show in season too, so they can be set up before the drafts.
   if (dormant) {
     return (
-      <div>
+      <div className="space-y-4">
         <PushAlertsCard />
+        {practiceList}
         <div role="status" className="max-w-xl mx-auto mt-8 rounded-xl border border-slate-700 bg-slate-800/50 p-6 text-center">
           <div className="text-sm font-semibold text-slate-200">Rookie drafts are done for the season</div>
           <p className="mt-2 text-xs text-slate-400">
@@ -484,13 +552,6 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
   if (!user) return <div className="text-sm text-slate-400">Connect your Sleeper account to see your drafts.</div>;
 
   const now = check?.checkedAt ?? 0;
-  /** "You", the owner's team name, or "Team 7". */
-  const teamOf = (r: MyDraftRow, rid: number): string => {
-    if (r.myRosterIds.includes(rid)) return "You";
-    const ov = leagueOverviewData[r.leagueId];
-    const owner = ov?.rosters.find((x) => x.roster_id === rid)?.owner_id;
-    return (owner && ov?.userMap[owner]) || `Team ${rid}`;
-  };
   const counts = Object.fromEntries(GROUPS.map((g) => [g.key, rows.filter((r) => r.group === g.key).length])) as Record<MyDraftGroup, number>;
   const anyOvr = rows.some((r) => r.group !== "done" && r.kind === "rookie" && !boards.get(r.leagueId)?.inLeague);
   const anyStartup = rows.some((r) => r.kind === "startup");
@@ -523,6 +584,8 @@ export default function AllDraftsTab({ user, leagues, leagueOverviewData, prospe
           </p>
         </div>
       </div>
+
+      {practiceList}
 
       {error && (
         <div role="alert" className="rounded-lg border border-rose-800/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-200">

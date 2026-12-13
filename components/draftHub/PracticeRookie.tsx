@@ -17,7 +17,7 @@
 //                 did in his real drafts, and the board's predicted pick when
 //                 it was somebody else.
 // ============================================================
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type {
   RookiePracticeChoiceInput, RookiePracticeInfo, RookiePracticeOffer, RookiePracticeView, RookieRunPick,
 } from "../../app/hooks/useRookiePractice";
@@ -27,6 +27,7 @@ import { Chip } from "../LeagueHub/page/Bars";
 import Button from "../ui/Button";
 import Segmented from "../ui/Segmented";
 import { VARIANCE_LABEL } from "./PracticeStartup";
+import { PracticeMovePick } from "./PracticeMovePick";
 import { posColor } from "./shared";
 
 const fitted = ROOKIE_ROOM_MODEL.fitted;
@@ -141,7 +142,7 @@ export function RookiePracticeOfferCard({ offer, onStart }: { offer: RookiePract
 }
 
 /** While practicing: where it stands and the steps. */
-export function RookiePracticeBar({ info, clock, note, onVariance, onRun, onBack, onRestart, onEnd }: {
+export function RookiePracticeBar({ info, clock, note, onVariance, onRun, onBack, onRestart, onEnd, children }: {
   info: RookiePracticeInfo;
   clock: RookiePracticeClock;
   note: string | null;
@@ -150,6 +151,8 @@ export function RookiePracticeBar({ info, clock, note, onVariance, onRun, onBack
   onBack: (to: "myLast" | "one") => void;
   onRestart: (newRoom: boolean) => void;
   onEnd: () => void;
+  /** P4: Move a pick, under the steps. */
+  children?: ReactNode;
 }) {
   const roomUp = !clock.done && !clock.mine;
   const status = clock.done
@@ -183,6 +186,7 @@ export function RookiePracticeBar({ info, clock, note, onVariance, onRun, onBack
         <Button onClick={() => onRestart(true)} title="From the first pick with a new room">New room</Button>
         <Button variant="danger" onClick={onEnd}>End practice</Button>
       </div>
+      {children}
       <p className="mt-2 text-[12px] text-ink-3">
         {ROOKIE_VARIANCE_WHY[info.variance]} Changing it moves only the picks still to come.{" "}
         {info.managersRead > 0
@@ -239,7 +243,12 @@ export function RookiePracticePanel({ practice }: { practice: RookiePracticeView
     return (
       <>
         <RookiePracticeBar info={practice.info} clock={practice.board.clock} note={practice.note} onVariance={practice.setVariance}
-          onRun={practice.runRoom} onBack={practice.back} onRestart={practice.restart} onEnd={practice.end} />
+          onRun={practice.runRoom} onBack={practice.back} onRestart={practice.restart} onEnd={practice.end}>
+          {practice.moves && (
+            <PracticeMovePick picks={practice.moves.picks} teams={practice.moves.teams} moved={practice.moves.moved}
+              teamName={practice.moves.teamName} onMove={practice.movePick} />
+          )}
+        </RookiePracticeBar>
         <RookiePracticeRun picks={practice.run} info={practice.info} />
       </>
     );

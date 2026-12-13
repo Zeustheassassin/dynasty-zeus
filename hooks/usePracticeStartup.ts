@@ -15,7 +15,7 @@
 import { useCallback, useMemo } from "react";
 import { useRememberedState } from "../lib/hooks/useRememberedState";
 import {
-  practiceBack, practiceRestart, practiceRun, practiceSession, practiceStart, practiceTake, readPracticeSession,
+  practiceBack, practiceMovePicks, practiceRestart, practiceRun, practiceSession, practiceStart, practiceTake, readPracticeSession,
   type PracticePool, type PracticeSession, type PracticeSetup, type PracticeVariance,
 } from "../lib/helpers/practiceDraft";
 import type { RoomBoard } from "../lib/helpers/startupMarketBoard";
@@ -43,6 +43,8 @@ export interface UsePracticeStartupReturn {
   /** The board the room drafts from, from here on: `pool` is the room's pool built on it (practicePool). The picks
    *  made stay; the picks to come are drawn off the new board. */
   setBoard: (board: RoomBoard, pool: PracticePool) => void;
+  /** Picks still to come moved to other teams by hand (P4), all or none. Returns why not, or null when moved. */
+  movePicks: (moves: readonly { pickNo: number; toRosterId: number }[]) => string | null;
   end: () => void;
 }
 
@@ -50,23 +52,33 @@ export function usePracticeStartup(leagueId: string | null): UsePracticeStartupR
   const [raw, setRaw] = useRememberedState<unknown>(practiceStorageKey(leagueId), null);
   const session = useMemo(() => readPracticeSession(raw, leagueId), [raw, leagueId]);
 
-  // Every step reads the practice as kept (two quick clicks both count) and leaves it alone when it can't be read.
+  // Every step reads the practice as kept (two quick clicks both count) and leaves it alone when it can't be read. Each
+  // write stamps when he last moved it (P4: the rest of the app follows a practice moved within a day).
   const step = useCallback((fn: (s: PracticeSession) => PracticeSession | null) => {
     setRaw((prev: unknown) => {
       const s = readPracticeSession(prev, leagueId);
-      return s ? fn(s) : prev;
+      const next = s ? fn(s) : null;
+      return next ? { ...next, touchedAt: Date.now() } : prev;
     });
   }, [setRaw, leagueId]);
 
   // Begun now: a startup's timing (kickers or rookies) is read as of the day it is held.
   const begin = useCallback((setup: PracticeSetup, pool: PracticePool) => {
-    setRaw(practiceSession(practiceStart({ ...setup, startedAt: setup.startedAt || Date.now() }), pool));
+    const at = Date.now();
+    setRaw(practiceSession(practiceStart({ ...setup, startedAt: setup.startedAt || at }), pool, at));
   }, [setRaw]);
   const take = useCallback((key: string): string | null => {
     if (!session) return "There is no practice draft.";
     const r = practiceTake(session.state, session.pool, key);
     if (!r.ok) return r.why;
-    setRaw(practiceSession(r.state, session.pool));
+    setRaw(practiceSession(r.state, session.pool, Date.now()));
+    return null;
+  }, [session, setRaw]);
+  const movePicks = useCallback((moves: readonly { pickNo: number; toRosterId: number }[]): string | null => {
+    if (!session) return "There is no practice draft.";
+    const r = practiceMovePicks(session.state, moves);
+    if (!r.ok) return r.why;
+    setRaw(practiceSession(r.state, session.pool, Date.now()));
     return null;
   }, [session, setRaw]);
   const run = useCallback((to: "one" | "mine" | "end", seat: "user" | "room" = "user") => {
@@ -85,5 +97,5 @@ export function usePracticeStartup(leagueId: string | null): UsePracticeStartupR
   }, [step]);
   const end = useCallback(() => setRaw(null), [setRaw]);
 
-  return { session, begin, take, run, back, restart, setVariance, setBoard, end };
+  return { session, begin, take, run, back, restart, setVariance, setBoard, movePicks, end };
 }

@@ -23,7 +23,7 @@
 // ============================================================
 
 import type { LeagueDraftSnapshotData, LeagueDraftSnapshotPick, SleeperDraftPick, SleeperRoster } from "../types";
-import { draftRounds, draftStage, isStartupDraft, slotLabel, type ListedDraft } from "./myDrafts";
+import { draftRounds, draftStage, isPracticeDraftId, isStartupDraft, slotLabel, type ListedDraft } from "./myDrafts";
 
 /** A board with fewer ranked prospects than this isn't saved (draft night reads it the same way: MIN_BOARD_RANKED). */
 export const AUTO_BOARD_MIN_RANKED = 12;
@@ -152,6 +152,8 @@ export function draftsToSave(
 ): ListedDraft[] {
   return drafts.filter((d) =>
     !isStartupDraft(d)
+    // A practice rookie draft (P4) lives in the browser only: never saved.
+    && !isPracticeDraftId(d.draft_id)
     && draftStage(d.status) === "done"
     && pickCount(String(d.draft_id)) > 0
     && !tried.has(String(d.draft_id))

@@ -12,7 +12,7 @@
 //                      (slow drafts autopick when the clock runs out)
 // ============================================================
 
-import { clockText, type MyDraftRow } from "./myDrafts";
+import { clockText, isPracticeDraftId, type MyDraftRow } from "./myDrafts";
 
 /** Where an alert opens: the Draft screen's All My Drafts. `via=alert` lets it open there on a new visit too (a new
  *  visit otherwise always opens on Home: app/hooks/useHubRouting.ts). */
@@ -44,7 +44,8 @@ export function clockLeftMs(row: Pick<MyDraftRow, "onClockSince" | "pickTimerS">
 
 /** The alerts one draft's row calls for now: none unless the user is on the clock. */
 export function draftClockPushes(row: MyDraftRow, now: number): DraftPush[] {
-  if (row.group !== "clock" || !row.current) return [];
+  // A practice (P4) is never pushed: it lives in one browser, and the cron reads only Sleeper's drafts anyway.
+  if (row.group !== "clock" || !row.current || row.practice || isPracticeDraftId(row.draftId)) return [];
   const ref = `${row.draftId}:${row.current.pickNo}`;
   const tag = `clock-${row.draftId}`;
   const left = clockLeftMs(row, now);

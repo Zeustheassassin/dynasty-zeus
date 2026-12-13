@@ -21,7 +21,7 @@
 // ============================================================
 
 import type { SleeperDraftPick, SleeperRoster } from "../types";
-import { draftRounds, draftStage, isStartupDraft, type DraftSlotPick, type ListedDraft } from "./myDrafts";
+import { draftRounds, draftStage, isPracticeDraftId, isStartupDraft, type DraftSlotPick, type ListedDraft } from "./myDrafts";
 import type { StartupBoardRow } from "./startupBoard";
 import type { StartupClass, StartupRead } from "./startupClass";
 import { reportPicksFromDraft, type ReportPickInput, type ReportRow, type StartupReportInput } from "./startupReport";
@@ -196,7 +196,8 @@ export function startupsToSave(
 ): { draft: ListedDraft; action: StartupSaveAction }[] {
   const out: { draft: ListedDraft; action: StartupSaveAction }[] = [];
   for (const d of drafts) {
-    if (!isStartupDraft(d) || String(d.type ?? "").toLowerCase() === "auction") continue;
+    // A practice startup (P4) lives in the browser only: never saved.
+    if (!isStartupDraft(d) || isPracticeDraftId(d.draft_id) || String(d.type ?? "").toLowerCase() === "auction") continue;
     const stage = draftStage(d.status);
     const id = String(d.draft_id);
     if (stage === "pre" || !(pickCount(id) > 0)) continue;

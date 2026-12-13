@@ -11,7 +11,7 @@ const row = (over: Partial<MyDraftRow> = {}): MyDraftRow => ({
   current: { pickNo: 5, round: 1, slot: "1.05", draftSlot: 5, originalRosterId: 3, ownerRosterId: 3 },
   currentTeam: "You", onClockSince: now - HOUR, pickTimerS: 8 * 3600, orderKnown: true,
   mine: [{ pickNo: 5, round: 1, slot: "1.05", draftSlot: 5, originalRosterId: 3, ownerRosterId: 3 }], myRosterIds: [3],
-  myNextIn: 0, myRoundCounts: [1, 1, 1, 1], startTime: null, drafted: new Set(),
+  myNextIn: 0, myRoundCounts: [1, 1, 1, 1], startTime: null, drafted: new Set(), practice: false,
   ...over,
 });
 

@@ -177,7 +177,7 @@ export function shareCall(read: SlotWorth | null): "Your guy should be there" | 
 // ── To-Do and Alerts ─────────────────────────────────────────
 
 /** A To-Do item for every draft the user is on the clock in (a startup too, with no read): the pick, how long the
- *  clock has run, and the read. */
+ *  clock has run, and the read. A practice draft (P4) says so first. */
 export function draftClockActions(nights: readonly LeagueDraftNight[], now: number): ActionItem[] {
   const out: ActionItem[] = [];
   for (const night of nights) {
@@ -191,8 +191,8 @@ export function draftClockActions(nights: readonly LeagueDraftNight[], now: numb
       key: `draftClock:${row.draftId}:${row.current.pickNo}`,
       kind: "draftClock",
       leagueId: row.leagueId, leagueName: row.leagueName, playerIds: [],
-      title: `You're on the clock: pick ${row.current.slot}`,
-      detail: `${row.kind === "startup" ? "Startup draft" : "Rookie draft"}${waited}${who}${call}`,
+      title: `${row.practice ? "Practice: you're" : "You're"} on the clock: pick ${row.current.slot}`,
+      detail: `${row.practice ? "Practice " : ""}${row.kind === "startup" ? (row.practice ? "startup" : "Startup draft") : (row.practice ? "rookie draft, on this device only" : "Rookie draft")}${waited}${who}${call}`,
       deadline: null, deadlineLabel: null, expiresAt: null, earlyLockDay: null,
       appTab: "ROSTERS", asOf: null,
     });
@@ -214,10 +214,10 @@ export function draftNightAlerts(nights: readonly LeagueDraftNight[], now: numbe
       out.push({
         id: `draft-clock-${row.draftId}-${row.current.pickNo}`,
         category: "league", source: "internal", severity: "high",
-        title: `On the clock in ${row.leagueName}: pick ${row.current.slot}`,
+        title: `${row.practice ? "Practice: on" : "On"} the clock in ${row.leagueName}: pick ${row.current.slot}`,
         detail: read && read.targets.length
           ? `Top of your board there: ${read.targets.slice(0, 3).map((t) => t.name).join(", ")}.${read.share !== 0 ? ` The pick is ${shareText(read.share)}.` : ""}`
-          : `Your ${row.kind === "startup" ? "startup" : "rookie"} draft is waiting on you.`,
+          : `Your ${row.practice ? "practice " : ""}${row.kind === "startup" ? "startup" : "rookie"} draft is waiting on you.`,
         actionable: true, timestamp: row.onClockSince ?? now, leagueId: row.leagueId,
       });
       continue;
@@ -227,7 +227,7 @@ export function draftNightAlerts(nights: readonly LeagueDraftNight[], now: numbe
     out.push({
       id: `draft-slot-${row.draftId}-${pick.pickNo}-${night.next.share > 0 ? "over" : "under"}`,
       category: "league", source: "internal", severity: "medium",
-      title: `${row.leagueName}: your pick ${pick.slot} is ${night.next.share > 0 ? "a spot to hold or move up to" : "a trade-down spot"}`,
+      title: `${row.practice ? "Practice · " : ""}${row.leagueName}: your pick ${pick.slot} is ${night.next.share > 0 ? "a spot to hold or move up to" : "a trade-down spot"}`,
       detail: `In ${row.myNextIn} pick${row.myNextIn === 1 ? "" : "s"}. It is ${shareText(night.next.share)}${night.next.targets.length ? ` (you'd likely take ${targetsText(night.next)})` : ""}. The Trade Finder counts it.`,
       actionable: true, timestamp: Math.floor(now / 86_400_000) * 86_400_000, leagueId: row.leagueId,
     });

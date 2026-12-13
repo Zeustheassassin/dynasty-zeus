@@ -137,6 +137,20 @@ export interface RookiePracticeView {
   restart: (newRoom: boolean) => void;
   setVariance: (v: PracticeVariance) => void;
   end: () => void;
+  /** P4: the picks still to come and who holds them, for Move a pick (null with no practice under way). */
+  moves: RookiePracticeMoves | null;
+  /** A pick still to come moved to another team by hand. Returns why not, or null when moved. */
+  movePick: (pickNo: number, toRosterId: number) => string | null;
+}
+
+/** What Move a pick reads (P4). */
+export interface RookiePracticeMoves {
+  picks: { pickNo: number; slot: string; holder: number }[];
+  /** Picks held by a team other than the one they came from. */
+  moved: { slot: string; from: number; to: number }[];
+  teams: number[];
+  /** "You", or the team's name. */
+  teamName: (rosterId: number) => string;
 }
 
 const NO_SIGNALS: ReadonlyMap<number, OwnerPickSignal> = new Map();
@@ -360,9 +374,24 @@ export function useRookiePractice({
   const back = useCallback((to: "myLast" | "one") => { setNote(null); storeBack(to); }, [storeBack]);
   const restart = useCallback((newRoom: boolean) => { setNote(null); storeRestart(newRoom); }, [storeRestart]);
   const end = useCallback(() => { setNote(null); storeEnd(); }, [storeEnd]);
+  const movePick = store.movePick;
+
+  // P4: Move a pick: the picks still to come, who holds each, and the ones held away from where they came from.
+  const moves = useMemo((): RookiePracticeMoves | null => {
+    if (!on || !session) return null;
+    const { setup, picks } = session.state;
+    const made = new Set(picks.map((p) => p.pickNo));
+    const mine = setup.myRosterId;
+    return {
+      picks: setup.order.filter((o) => !made.has(o.pickNo)).map((o) => ({ pickNo: o.pickNo, slot: o.slot, holder: o.rosterId })),
+      moved: setup.order.filter((o) => o.fromRosterId != null && o.fromRosterId !== o.rosterId).map((o) => ({ slot: o.slot, from: o.fromRosterId!, to: o.rosterId })),
+      teams: [...new Set(setup.columns)],
+      teamName: (rid) => (rid === mine ? "You" : teamName(rid)),
+    };
+  }, [on, session, teamName]);
 
   return useMemo((): RookiePracticeView => ({
     ready: active && myRosterId != null, offer, setAside, board, info: read?.info ?? null, run: read?.run ?? [], note: on ? note : null,
-    begin, draft, runRoom, back, restart, setVariance: storeVariance, end,
-  }), [active, myRosterId, offer, setAside, board, read, on, note, begin, draft, runRoom, back, restart, storeVariance, end]);
+    begin, draft, runRoom, back, restart, setVariance: storeVariance, end, moves, movePick,
+  }), [active, myRosterId, offer, setAside, board, read, on, note, begin, draft, runRoom, back, restart, storeVariance, end, moves, movePick]);
 }

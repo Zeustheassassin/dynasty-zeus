@@ -59,6 +59,11 @@ export function draftKind(d: Pick<ListedDraft, "settings" | "rounds">): DraftKin
 
 export const isStartupDraft = (d: Pick<ListedDraft, "settings" | "rounds">): boolean => draftKind(d) === "startup";
 
+/** A practice draft's id starts with this (practice draft plan P1-P4): a practice exists only in the browser, and what
+ *  saves, alerts or pushes refuses one. Here rather than in practiceDraft.ts, which reads this file. */
+export const PRACTICE_PREFIX = "practice-";
+export const isPracticeDraftId = (draftId: string | null | undefined): boolean => String(draftId ?? "").startsWith(PRACTICE_PREFIX);
+
 /** A draft in one of the leagues the app lists, rookie draft or startup (S1 let startups in). A draft that doesn't say
  *  how many rounds it has is left out: neither its order nor its kind can be read. */
 export function isListedDraft(d: ListedDraft, leagueIds: ReadonlySet<string>): boolean {
@@ -225,6 +230,8 @@ export interface MyDraftRow {
   startTime: number | null;
   /** Drafted players (draftedKeys). */
   drafted: Set<string>;
+  /** A practice draft (P4): kept on this device only, never Sleeper's; it has no pick clock. */
+  practice: boolean;
 }
 
 export interface MyDraftRowInput {
@@ -239,6 +246,8 @@ export interface MyDraftRowInput {
   tradedPicks: readonly SleeperTradedPick[];
   picks: readonly SleeperDraftPick[];
   fullNameOf?: (playerId: string) => string | undefined;
+  /** The draft's kind when the caller knows it (a practice startup of few rounds is still a startup); else by rounds. */
+  kind?: DraftKind;
 }
 
 /** One draft's row on the list. */
@@ -283,11 +292,12 @@ export function myDraftRow(input: MyDraftRowInput): MyDraftRow {
   const lastPicked = Number(draft.last_picked) || null;
   const startTime = Number(draft.start_time) || null;
   const myRosterId = [...myRosterIds][0];
+  const practice = isPracticeDraftId(draft.draft_id);
   return {
     draftId: String(draft.draft_id),
     leagueId: String(draft.league_id),
     leagueName,
-    kind: draftKind(draft),
+    kind: input.kind ?? draftKind(draft),
     status: String(draft.status ?? ""),
     group,
     auction,
@@ -297,7 +307,8 @@ export function myDraftRow(input: MyDraftRowInput): MyDraftRow {
     total: teams * rounds,
     current: shown,
     currentTeam: shown ? teamName(shown.ownerRosterId) : null,
-    onClockSince: draft.status === "drafting" && shown ? (made > 0 ? lastPicked : startTime) ?? null : null,
+    // A practice has no clock: it waits on him, and its "last pick" time is when it was begun.
+    onClockSince: !practice && draft.status === "drafting" && shown ? (made > 0 ? lastPicked : startTime) ?? null : null,
     pickTimerS: Number(draft.settings?.pick_timer) || null,
     orderKnown,
     mine: orderKnown || stage === "live" ? mine : [],
@@ -308,6 +319,7 @@ export function myDraftRow(input: MyDraftRowInput): MyDraftRow {
       : [],
     startTime,
     drafted: draftedKeys(picks, input.fullNameOf),
+    practice,
   };
 }
 

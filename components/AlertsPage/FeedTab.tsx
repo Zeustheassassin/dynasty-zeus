@@ -1,7 +1,12 @@
 "use client";
 // The bell's feed (site revamp R13): every alert, newest first, each line labelled with what it is. The three kinds
 // Home's Worth knowing lists (starter injury, free agent, roster standing) can be shown on their own.
-import { memo, useState } from "react";
+// A practice draft's alerts (practice draft plan P4) sit above the feed, read from the app's draft watch as it stands:
+// never kept, never dismissed, gone when the practice moves on.
+import { memo, useMemo, useState } from "react";
+import { useDraftNightState } from "../../lib/DraftNightContext";
+import { draftNightAlerts } from "../../lib/helpers/draftNight/draftNight";
+import { useNow } from "../../hooks/useNow";
 import type { DashboardAlert } from "./alertsPageHelpers";
 import { relTime } from "./alertsPageHelpers";
 import { alertKindLabel, isWorthAlert } from "../../lib/helpers/home/worthKnowing";
@@ -17,12 +22,34 @@ type FeedTabProps = {
 /** Lines shown; the feed keeps the newest 80. */
 const FEED_ROWS = 50;
 
+/** A practice draft's alerts as they stand now (P4): shown, never kept. */
+function PracticeAlerts() {
+  const { practices } = useDraftNightState();
+  const now = useNow();
+  const alerts = useMemo(() => draftNightAlerts(practices, now), [practices, now]);
+  if (alerts.length === 0) return null;
+  return (
+    <section aria-label="Practice draft alerts" className="mb-3 rounded-[12px] border border-gold/40 px-3 py-2">
+      <div className="text-[12px] font-semibold uppercase tracking-[.08em] text-gold">Practice draft · shown here only, never kept</div>
+      <ul>
+        {alerts.map((a) => (
+          <li key={a.id} className="flex flex-col gap-0.5 py-1.5">
+            <span className="text-[14px] font-semibold">{a.title}</span>
+            <span className="text-[12px] text-ink-3">{a.detail}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function FeedTab({ alerts, onDismissAlert }: FeedTabProps) {
   const [only, setOnly] = useState<"all" | "worth">("all");
   const worthCount = alerts.filter((a) => isWorthAlert(a.id)).length;
   const shown = (only === "worth" ? alerts.filter((a) => isWorthAlert(a.id)) : alerts).slice(0, FEED_ROWS);
   return (
     <div>
+      <PracticeAlerts />
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
         <Segmented
           label="Which alerts"

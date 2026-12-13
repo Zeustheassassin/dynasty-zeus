@@ -697,6 +697,26 @@ describe("Startup Board: a practice draft (P2)", () => {
     expect(kept().state.setup.leagueId).toBe("L1");
   });
 
+  // P4: a pick still to come moved by hand, as a trade of it would; the board reads it as Sleeper's own trade.
+  it("moves a pick to another team by hand, and the board and the clock follow it", () => {
+    render(<Harness night={nightOf([], {}, [])} user={ME} spies={spies()} />);
+    start("2");
+    expect(practice().getByText("Pick 1.01 is the room's. Your next pick: 1.02, in 1 pick.")).toBeTruthy();
+    fireEvent.click(practice().getByText("Move a pick"));
+    // Bob's 1.01 to him.
+    fireEvent.change(practice().getByRole("combobox", { name: "Pick to move" }), { target: { value: "1" } });
+    expect(within(practice().getByRole("combobox", { name: "Team to move it to" })).getAllByRole("option").map((o) => o.textContent)).toEqual(["You"]);
+    fireEvent.click(practice().getByRole("button", { name: "Move it" }));
+    expect(kept().state.setup.trades).toEqual([{ round: 1, rosterId: 2, ownerId: 1 }]);
+    expect(practice().getByText("1.01 is yours now.")).toBeTruthy();
+    expect(practice().getByText("You're on the clock at 1.01: press Draft on a player.")).toBeTruthy();
+    expect(practice().getByText(/^Move a pick \(1 changed hands\)$/)).toBeTruthy();
+    // A pick already made can't move.
+    const first = best().getAllByRole("listitem")[0];
+    fireEvent.click(within(first).getByRole("button", { name: /^Draft / }));
+    expect(within(practice().getByRole("combobox", { name: "Pick to move" })).getAllByRole("option").map((o) => o.textContent?.slice(0, 4))).not.toContain("1.01");
+  });
+
   it("not offered while the real startup is under way, and a kept practice is set aside for it", () => {
     render(<Harness night={nightOf([], {}, [])} user={ME} spies={spies()} />);
     start();

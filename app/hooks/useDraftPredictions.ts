@@ -9,6 +9,7 @@ import type { useAlerts } from "../../hooks/useAlerts";
 import { useAutoDraftSnapshots } from "../../hooks/useAutoDraftSnapshots";
 import type { useDraftBoardProspects } from "../../hooks/useDraftBoardProspects";
 import { useDraftNight } from "../../hooks/useDraftNight";
+import { useKeptPractices } from "../../hooks/useKeptPractices";
 import type { useLeagueOverview } from "../../hooks/useLeagueOverview";
 import type { useMyDrafts } from "../../hooks/useMyDrafts";
 import { useOwnerRookiePicks } from "../../hooks/useOwnerRookiePicks";
@@ -136,9 +137,13 @@ export function useDraftPredictions({
   }, [marketPool, leagueAdjustedFcValues, consensusCurrentYear]);
 
   // Draft night: every draft's row, and every pick left read for the user against the market (hooks/useDraftNight.ts).
+  // P4: every league's practice draft kept on this device, read alongside (never mixed into) the real drafts.
+  const practiceLeagueIds = useMemo(() => leagues.map((l) => String(l.league_id)), [leagues]);
+  const kept = useKeptPractices(practiceLeagueIds, user?.user_id ?? null);
   const draftNight = useDraftNight({
     watch: draftWatch, userId: user?.user_id ?? null, leagues, leagueOverviewData,
     prospects: draftBoardProspects, market: draftMarket, pickValues: pickFcValues, players,
+    practices: kept.practices, practiceNow: kept.now,
   });
   // Site revamp R14a: every finished rookie draft and the board before / after the NFL draft are saved on their own
   // (Draft → History → Saved drafts / Saved boards), from what the watch and the board already hold.

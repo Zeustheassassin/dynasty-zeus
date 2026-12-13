@@ -3,6 +3,9 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import FeedTab from "@/components/AlertsPage/FeedTab";
 import type { DashboardAlert } from "@/components/AlertsPage/alertsPageHelpers";
+import { DraftNightProvider } from "@/lib/DraftNightContext";
+import { NO_DRAFT_NIGHT } from "@/hooks/useDraftNight";
+import type { LeagueDraftNight } from "@/lib/helpers/draftNight/draftNight";
 
 // This project doesn't set `test.globals: true` in vitest.config.mts, so
 // @testing-library/react's automatic afterEach cleanup never registers —
@@ -65,5 +68,19 @@ describe("FeedTab", () => {
   it("hides Dismiss all when only one line is on show", () => {
     render(<FeedTab alerts={[mkAlert("a1", "A1")]} onDismissAlert={vi.fn()} />);
     expect(screen.queryByText(/Dismiss all/)).toBeNull();
+  });
+
+  // Practice draft plan P4: a practice draft's alerts sit above the feed, read from the watch, never kept or dismissed.
+  it("shows a practice draft's on-the-clock alert above the feed, with no dismiss", () => {
+    const night = {
+      leagueId: "L1", reads: new Map(), next: null,
+      row: { draftId: "practice-L1-7", leagueId: "L1", leagueName: "Alpha", kind: "startup", group: "clock", status: "drafting", current: { slot: "2.03", pickNo: 7 }, onClockSince: null, practice: true },
+    } as unknown as LeagueDraftNight;
+    const onDismiss = vi.fn();
+    render(<DraftNightProvider value={{ ...NO_DRAFT_NIGHT, practices: [night] }}><FeedTab alerts={[]} onDismissAlert={onDismiss} /></DraftNightProvider>);
+    const box = screen.getByRole("region", { name: "Practice draft alerts" });
+    expect(box.textContent).toContain("Practice draft · shown here only, never kept");
+    expect(box.textContent).toContain("Practice: on the clock in Alpha: pick 2.03");
+    expect(screen.queryByRole("button", { name: /Dismiss: Practice/ })).toBeNull();
   });
 });

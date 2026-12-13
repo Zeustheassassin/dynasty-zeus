@@ -42,7 +42,8 @@ export function useShellLeagues({
   todoDone: Record<string, DoneRecord>;
 }): ShellLeague[] {
   const activity = useLeagueActivity(uid, leagueOverviewData);
-  const { clock } = useDraftNightState();
+  // P4: a practice he is on the clock in lights the league too, after a real draft there.
+  const { clock, practiceClock } = useDraftNightState();
   // "On the clock" switched off on Settings (R17) keeps the dot out for a draft too.
   const clockOff = useAppSettingsContext().settings.todoKindsOff.includes("draftClock");
   // Minute tick: a lineup move is gone once its game kicks off, so the dot goes out with it.
@@ -56,6 +57,7 @@ export function useShellLeagues({
     // League → the kind of draft the user is on the clock in there (a startup and a rookie draft at once: the rookie one).
     const onClock = new Map<string, string>();
     if (!clockOff) for (const night of clock) if (!onClock.has(night.leagueId) || night.row.kind === "rookie") onClock.set(night.leagueId, night.row.kind);
+    if (!clockOff) for (const night of practiceClock) if (!onClock.has(night.leagueId)) onClock.set(night.leagueId, `practice ${night.row.kind}`);
     const order = getSleeperLeagueOrder(leagues);
     return [...leagues]
       .sort((a, b) => (order.get(a.league_id) ?? 0) - (order.get(b.league_id) ?? 0))
@@ -80,5 +82,5 @@ export function useShellLeagues({
           awaitingRenewal: isAwaitingRenewal(l),
         };
       });
-  }, [leagues, activity, leagueMgmtData, todoItems, todoDone, clock, clockOff, now]);
+  }, [leagues, activity, leagueMgmtData, todoItems, todoDone, clock, practiceClock, clockOff, now]);
 }

@@ -45,6 +45,8 @@ import { buildTradeFingerprint, engineAssetNames } from "./shared";
 import { Card } from "../ui/Card";
 import { ContractChips, TradeContractNote } from "../contracts/ContractSituation";
 import { useLeagueStartup } from "../../hooks/useLeagueStartup";
+import { usePracticeStartup } from "../../hooks/usePracticeStartup";
+import { useDraftNightState } from "../../lib/DraftNightContext";
 import type { StartupChartPick } from "../../lib/helpers/startupPicks";
 import type { SleeperNFLState } from "../../lib/types";
 import StartupTradeCall from "./StartupTradeCall";
@@ -252,7 +254,15 @@ function TradeCalculator({
   const pickByKey = useMemo(() => new Map(allPicks.map((p) => [calcPickKey(p), p])), [allPicks]);
   const pickKey = calcPickKey;
   // The league's startup while it isn't finished (S7): its picks are pieces here, valued by the startup pick chart.
-  const startup = useLeagueStartup({ user, leagues: leagues ?? NO_LEAGUES, nflState: nflState ?? null, underWayOnly: true });
+  // Practice draft plan P4: a practice startup the app follows (on this device, moved within a day) stands in, as it
+  // does on the Startup Board, and a trade of its picks can be made in it (it is never logged).
+  const practiceApi = usePracticeStartup(selectedLeague?.league_id ?? null);
+  const { practices: practiceNights } = useDraftNightState();
+  const followsPractice = practiceNights.some((n) => n.row.kind === "startup" && n.leagueId === String(selectedLeague?.league_id ?? ""));
+  const startup = useLeagueStartup({
+    user, leagues: leagues ?? NO_LEAGUES, nflState: nflState ?? null, underWayOnly: true, practice: followsPractice ? practiceApi.session : null,
+  });
+  const [practiceTradeNote, setPracticeTradeNote] = useState<string | null>(null);
   const startupModel = startup.on && startup.order ? startup.pickModel : null;
   const startupPicks = useMemo(() => new Map((startupModel?.picks ?? []).map((p) => [startupKey(p.pickNo), p])), [startupModel]);
   const startupBlend = useMemo(() => new Map((startup.pool?.rows ?? []).filter((r) => r.playerId).map((r) => [r.playerId!, r.blend])), [startup.pool]);
@@ -771,11 +781,41 @@ function TradeCalculator({
         </details>
       )}
 
-      {startupModel && (
+      {startupModel && !startup.practice && (
         <p className="mt-4 text-[12px] text-ink-3">
           This league&apos;s startup is {startup.stage === "live" ? "under way" : "set to start"}: its picks still to make are on both sides above, each at the player
           it is likely to take off your board (Draft → Startup Board → Pick values). A trade that holds one is read on those values, not by the Finder.
         </p>
+      )}
+      {startupModel && startup.practice && (
+        <div className="mt-4 rounded-[12px] border border-gold/40 px-3 py-2 text-[12px] text-ink-3">
+          <p>
+            <span className="font-semibold text-gold">Practice startup.</span> Its picks still to make are on both sides above, each at the player it is likely to
+            take off your board (Draft → Startup Board → Pick values), as in a real one. A trade of them can be made in the practice: the picks change teams there and
+            nowhere else (nothing is logged or sent to Sleeper). Only its startup picks move; players and the league&apos;s own picks stay where they are.
+          </p>
+          {complete && inStartup && calcOpponentRosterId != null && myRosterId != null && (
+            <button
+              type="button"
+              className="mt-2 rounded-full border border-gold/60 px-3 py-1 text-[12px] font-semibold text-gold hover:text-white"
+              onClick={() => {
+                const moves = [
+                  ...calcGivePicks.flatMap((k) => { const n = startupPickNo(k); return n != null ? [{ pickNo: n, toRosterId: Number(calcOpponentRosterId) }] : []; }),
+                  ...calcReceivePicks.flatMap((k) => { const n = startupPickNo(k); return n != null ? [{ pickNo: n, toRosterId: myRosterId }] : []; }),
+                ];
+                const why = practiceApi.movePicks(moves);
+                setPracticeTradeNote(why ?? `Done: ${moves.length} pick${moves.length === 1 ? "" : "s"} changed teams in the practice.`);
+                if (!why) {
+                  setCalcGivePicks((prev) => prev.filter((k) => startupPickNo(k) == null));
+                  setCalcReceivePicks((prev) => prev.filter((k) => startupPickNo(k) == null));
+                }
+              }}
+            >
+              Make this trade in the practice
+            </button>
+          )}
+          {practiceTradeNote && <p role="status" className="mt-1 text-ink-2">{practiceTradeNote}</p>}
+        </div>
       )}
       <p className="mt-4 text-[12px] text-ink-3">
         Values are FantasyCalc&apos;s for {selectedLeague.name}; a pick is priced on the league&apos;s own curve at its projected slot. A package counts its best piece in full and each smaller one for less. The call is the Trade Finder&apos;s own read: what the trade is worth to each team by its direction, a player one of them would have to cut included.

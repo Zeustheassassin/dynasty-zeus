@@ -5,7 +5,7 @@ import {
   ROOKIE_PRACTICE_SESSION_VERSION, ROOKIE_ROOM_MODEL, ROOKIE_ROOM_REACH,
   readRookiePracticeSession, rookieBoardPredictions, rookieColumnsWithSeat, rookiePracticeBack, rookiePracticeBoardPicks, rookiePracticeClock,
   rookiePracticeDraft, rookiePracticeDraftId, rookiePracticeFits, rookiePracticeKeyIn, rookiePracticeMarket, rookiePracticeMarketOrder,
-  rookiePracticeOdds, rookiePracticeOrder, rookiePracticePlan, rookiePracticePool, rookiePracticeRestart, rookiePracticeRun, rookiePracticeSession,
+  rookiePracticeMovePick, rookiePracticeOdds, rookiePracticeOrder, rookiePracticePlan, rookiePracticePool, rookiePracticeRestart, rookiePracticeRun, rookiePracticeSession,
   rookiePracticeSetup, rookiePracticeSinceMine, rookiePracticeSleeperPicks, rookiePracticeStart, rookiePracticeTake, rookieRoomDraw, rookieRoomOdds,
   type RookiePracticePlan, type RookiePracticePlanInput, type RookiePracticePlayer, type RookiePracticeState,
 } from "@/lib/helpers/practiceRookie";
@@ -462,5 +462,25 @@ describe("a practice kept in the browser", () => {
     expect(rookiePracticeFits(s.setup, { ...league, rosterIds: [1, 2, 3] })).toBe(false);
     expect(rookiePracticeFits(s.setup, { ...league, rosterIds: [1, 2, 3, 5] })).toBe(false);
     expect(rookiePracticeFits(s.setup, { ...league, myRosterId: 3 })).toBe(false);
+  });
+});
+
+// P4 (2026-12-12): a pick still to come moved by hand.
+describe("moving a pick in a practice rookie draft", () => {
+  it("gives a pick still to come to another team; refuses one made, an unknown team, and its holder", () => {
+    const s = start();
+    const pick = s.setup.order[5];
+    const to = pick.rosterId === 2 ? 3 : 2;
+    const r = rookiePracticeMovePick(s, pick.pickNo, to);
+    if (!r.ok) throw new Error(r.why);
+    expect(r.state.setup.order[5].rosterId).toBe(to);
+    expect(r.state.setup.order[5].fromRosterId).toBe(pick.fromRosterId);
+    expect(rookiePracticeBoardPicks(r.state.setup)[5].owner_id).toBe(to);
+    expect(rookiePracticeMovePick(s, pick.pickNo, pick.rosterId).ok).toBe(false);
+    expect(rookiePracticeMovePick(s, pick.pickNo, 99).ok).toBe(false);
+    const run = rookiePracticeRun(s, pool(), { to: "one", seat: "user" });
+    expect(rookiePracticeMovePick(run, 1, to === 3 ? 2 : 3)).toEqual({ ok: false, why: `Pick ${s.setup.order[0].slot} is made already: only a pick still to come can move.` });
+    // Start over keeps it.
+    expect(rookiePracticeRestart(r.state).setup.order[5].rosterId).toBe(to);
   });
 });

@@ -73,7 +73,7 @@ import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import { useRememberedState } from "../../lib/hooks/useRememberedState";
 import { draftStage, ownsRoster, sleeperDraftUrl } from "../../lib/helpers/myDrafts";
 import {
-  practiceClock, practicePool, practiceRoomRun, practiceSetupForLeague, practiceSinceMine, realSeat, type PracticeSession,
+  practiceClock, practiceOrder, practicePool, practiceRoomRun, practiceSetupForLeague, practiceSinceMine, realSeat, type PracticeSession,
 } from "../../lib/helpers/practiceDraft";
 import { isDraftBoardDormant } from "../../lib/helpers/season";
 import { TIER_STEP, type StartupBoardBest, type StartupBoardRow } from "../../lib/helpers/startupBoard";
@@ -98,6 +98,7 @@ import EmptyState from "../ui/EmptyState";
 import { PlayerPhoto } from "../ui/Media";
 import Segmented, { SEARCH_CLASS } from "../ui/Segmented";
 import { PracticeBar, PracticeOffer, PracticeRoomRun, type BoardSaid, type PracticeOfferChoice, type RoomRunPick } from "./PracticeStartup";
+import { PracticeMovePick } from "./PracticeMovePick";
 import StartupReport from "./StartupReport";
 
 interface Props {
@@ -707,6 +708,19 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
     return { picks: run, said: boardSaid };
   }, [session, practice, order, said, teamName]);
 
+  // P4: Move a pick: the practice's picks still to come with who holds each, and the ones held away from their column.
+  const moves = useMemo(() => {
+    if (!session || !practice) return null;
+    const all = practiceOrder(session.state.setup);
+    const made = new Set(session.state.picks.map((p) => p.pickNo));
+    return {
+      picks: all.filter((p) => !made.has(p.pickNo) && p.ownerRosterId != null).map((p) => ({ pickNo: p.pickNo, slot: p.slot, holder: p.ownerRosterId! })),
+      moved: all.filter((p) => p.originalRosterId != null && p.ownerRosterId != null && p.originalRosterId !== p.ownerRosterId)
+        .map((p) => ({ slot: p.slot, from: p.originalRosterId!, to: p.ownerRosterId! })),
+      teams: [...new Set(Object.values(session.state.setup.seats).map(Number))],
+    };
+  }, [session, practice]);
+
   // P2: who the user is in this league, and what a practice of it would be.
   const myRosterId = useMemo(() => (user?.user_id ? rosters.find((r) => ownsRoster(r, user.user_id))?.roster_id ?? null : null), [rosters, user]);
   const realPre = realDraft && realStage === "pre" ? realDraft : null;
@@ -1019,7 +1033,12 @@ export default function StartupBoardTab({ user, leagues, nflState, openPlayer, o
               onBack={(to) => { setPracticeNote(null); practiceApi.back(to); }}
               onRestart={(newRoom) => { setPracticeNote(null); setSaid(null); practiceApi.restart(newRoom); }}
               onEnd={() => { setPracticeNote(null); setSaid(null); setView(null); practiceApi.end(); }}
-            />
+            >
+              {moves && (
+                <PracticeMovePick picks={moves.picks} teams={moves.teams} moved={moves.moved} teamName={teamName}
+                  onMove={(pickNo, toRosterId) => practiceApi.movePicks([{ pickNo, toRosterId }])} />
+              )}
+            </PracticeBar>
           )}
           {practice && roomRun && <PracticeRoomRun picks={roomRun.picks} said={roomRun.said} />}
           {!practice && session && realStage === "live" && (

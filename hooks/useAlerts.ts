@@ -3,6 +3,7 @@ import { useState, useEffect, useRef, useCallback, type Dispatch, type MutableRe
 import { supabase } from "../lib/supabaseclient";
 import { logger } from "../lib/logger";
 import type { AlertsCenterItem } from "../lib/types";
+import { keepableAlerts } from "../lib/helpers/practiceWatch";
 import { getLocalStorageItem, setLocalStorageItem } from "@/lib/hooks/useLocalStorage";
 
 const log = logger("hooks/useAlerts");
@@ -195,7 +196,9 @@ export function useAlerts({ supabaseUser }: UseAlertsOptions): UseAlertsReturn {
       });
   }, [supabaseUser?.id, alertStorageKey, dismissedAlertStorageKey]);
 
-  const mergeDashboardAlerts = useCallback((incoming: AlertsCenterItem[]) => {
+  const mergeDashboardAlerts = useCallback((all: AlertsCenterItem[]) => {
+    // A practice draft's alerts (P4) are shown on the feed from the watch and never kept: this store is the alerts table.
+    const incoming = keepableAlerts(all);
     if (!incoming.length) return;
     setDashboardAlerts((prev) =>
       dedupeAlerts([...prev, ...incoming])

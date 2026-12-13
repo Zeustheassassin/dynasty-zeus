@@ -72,3 +72,18 @@ describe("useTradeAttempts — an offer with its prediction", () => {
     expect("prediction" in db.inserts[0]).toBe(false);
   });
 });
+
+// Practice draft plan P4: a trade of startup picks (a practice's included) never reaches the offer log.
+describe("useTradeAttempts — never a startup or practice pick's trade", () => {
+  it("refuses an offer with a startup pick or a practice in it, and writes nothing", async () => {
+    const { result } = renderHook(() => useTradeAttempts(user));
+    const pick = (key: string) => ({ key, label: key, value: 100 });
+    await act(async () => { await result.current.markTradeAttempted({ ...attempt, give_picks: [pick("startup:14")] }); });
+    await act(async () => { await result.current.markTradeAttempted({ ...attempt, receive_picks: [pick("practice-L1-7:3")] }); });
+    expect(db.inserts).toHaveLength(0);
+    expect(result.current.allTradeAttempts).toHaveLength(0);
+    // A league pick is logged as ever.
+    await act(async () => { await result.current.markTradeAttempted({ ...attempt, give_picks: [pick("2027-1-3")] }); });
+    expect(db.inserts).toHaveLength(1);
+  });
+});

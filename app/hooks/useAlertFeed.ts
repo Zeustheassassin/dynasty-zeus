@@ -7,6 +7,7 @@ import { isStaleStandingAlert, standingChange, worthKnowing } from "../../lib/he
 import type { OwnedPlayerEntry } from "../../lib/helpers/ownedPlayers";
 import { priceWindowAlerts } from "../../lib/helpers/priceTiming/windowNotices";
 import { baseWeeksLabel } from "../../lib/projections/modelJumps";
+import { keepableAlerts } from "../../lib/helpers/practiceWatch";
 import { getLocalStorageItem, setLocalStorageItem } from "@/lib/hooks/useLocalStorage";
 import { fetchCachedLeagueTransactions } from "../../hooks/leagueTransactionsFetch";
 import type { useAlerts } from "../../hooks/useAlerts";
@@ -116,7 +117,8 @@ export function useAlertFeed({
     // updated_at = now() every session and keeping stale rows perpetually in
     // the 80-row recency window (the source of the "ghost league" alerts).
     // Dismissals are persisted separately by dismissDashboardAlert.
-    const toPersist = dashboardAlerts
+    // keepableAlerts: never a practice draft's (P4), whatever reached the store.
+    const toPersist = keepableAlerts(dashboardAlerts)
       .filter((alert) => !persistedAlertIdsRef.current.has(alert.id))
       .slice(0, 80);
     if (!toPersist.length) return;

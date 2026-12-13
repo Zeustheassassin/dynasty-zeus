@@ -13,8 +13,16 @@ export function DraftNightProvider({ value, children }: { value?: DraftNightStat
 
 export const useDraftNightState = (): DraftNightState => useContext(DraftNightContext);
 
-/** One league's draft (null: none this season, or the watch is off). */
+/** One league's rookie draft as the Trade Hub reads it (null: none this season, or the watch is off). A rookie practice
+ *  the app follows stands in for it (practice draft plan P4: the Finder's strip and slot premium follow a practice;
+ *  `row.practice` says so). */
 export function useLeagueDraftNight(leagueId: string | null | undefined): LeagueDraftNight | null {
+  const state = useContext(DraftNightContext);
+  return leagueId ? state.followed.get(String(leagueId)) ?? null : null;
+}
+
+/** One league's real rookie draft, Sleeper's alone (null: none this season, or the watch is off). */
+export function useRealLeagueDraftNight(leagueId: string | null | undefined): LeagueDraftNight | null {
   const state = useContext(DraftNightContext);
   return leagueId ? state.byLeague.get(String(leagueId)) ?? null : null;
 }

@@ -5,7 +5,8 @@
 // the user next to its price, on a piece's row and under a card or the
 // Calculator's verdict, and the Finder's strip for the league's own draft.
 // Every read is lib/helpers/draftNight's, through the app's one watch
-// (lib/DraftNightContext.tsx).
+// (lib/DraftNightContext.tsx). A rookie practice the app follows stands in
+// for the league's draft (practice draft plan P4) and the strip says so.
 // ============================================================
 import { useLeague } from "../../lib/LeagueContext";
 import { useDraftNightState, useLeagueDraftNight } from "../../lib/DraftNightContext";
@@ -120,7 +121,10 @@ export default function DraftNightStrip({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 text-[12px] font-semibold text-slate-200">
-          <span className={row.group === "clock" ? "text-emerald-300" : "text-slate-400"}>{live ? "Draft night" : `${night.season} rookie draft`}</span>
+          {row.practice && <span className="mr-1 rounded-full border border-amber-500/60 px-1.5 text-[11px] font-semibold text-amber-300">Practice</span>}
+          <span className={row.group === "clock" ? "text-emerald-300" : "text-slate-400"}>
+            {row.practice ? `Practice ${night.season} rookie draft` : live ? "Draft night" : `${night.season} rookie draft`}
+          </span>
           {" · "}{standing(night, now)}
         </div>
         <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[12px] text-slate-300">
@@ -148,7 +152,9 @@ export default function DraftNightStrip({
         {night.reads.size > 0
           ? "Each pick is read by who on your Rookie Big Board (in this league’s order) should still be there, against who the market’s order would bring: at most 50% over its price and 25% under, on your side of a trade only. The chances are from last year’s rookie drafts."
           : "No read of the picks yet: it needs the draft order set, this class on your Rookie Big Board with at least 12 ranked, and the market’s rookie list."}
-        {live ? " During the draft this league’s rosters and picks are read again within two minutes of every pick, and a pick already made is never offered." : ""}
+        {row.practice
+          ? " This is your practice of the draft, on this device only: the reads and the picks already made follow it while you keep moving it (a day left alone, or End practice on the Live Draft Board, and the real draft is back). An offer you log is logged as it would be without it."
+          : live ? " During the draft this league’s rosters and picks are read again within two minutes of every pick, and a pick already made is never offered." : ""}
       </p>
     </section>
   );

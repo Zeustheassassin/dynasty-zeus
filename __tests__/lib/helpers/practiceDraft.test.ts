@@ -8,7 +8,7 @@ import { describe, it, expect } from "vitest";
 import {
   LOOSE_REACHES, PRACTICE_PREFIX, PRACTICE_REACH_MODEL, TIGHT_TOP_REST, isPracticeDraftId, pickSeed, practiceBack, practiceClock, practiceDraftId,
   practiceListedDraft, practiceOdds, practiceOrder, practicePool, practiceRestart, practiceRoom, practiceRun, practiceSetup, practiceSleeperPicks,
-  practiceStart, practiceTake, practiceTradedPicks, reachShare, tightTop,
+  practiceStart, practiceTake, practiceTradedPicks, reachShare, tightTop, practiceMovePick, practiceMovePicks,
   practiceRoomRun, practiceSession, practiceSetupForLeague, practiceSinceMine, readPracticeSession, realSeat,
   type PracticeKicker, type PracticeOptions, type PracticePlayer, type PracticePool, type PracticeReachModel, type PracticeSetupInput, type PracticeState,
 } from "@/lib/helpers/practiceDraft";
@@ -565,5 +565,48 @@ describe("a practice of a league (P2)", () => {
     expect(practiceSinceMine(s.picks)).toBe(3);
     // Picks 4 and 5, both column 4's (the end of round 1 and the start of round 2), then his 6.
     expect(practiceRoomRun(s).map((p) => p.pickNo)).toEqual([4, 5]);
+  });
+});
+
+// P4 (2026-12-12): a pick still to come moved by hand, as a trade of it would.
+describe("moving a pick in a practice", () => {
+  it("moves a pick to another team as a pick trade, and moving it back undoes it", () => {
+    const s = started();
+    // 1.05 is his (seat 5); give him 1.06 (roster 6's column).
+    const r = practiceMovePick(s, 6, 3);
+    if (!r.ok) throw new Error(r.why);
+    expect(r.state.setup.trades).toEqual([{ round: 1, rosterId: 6, ownerId: 3 }]);
+    expect(practiceOrder(r.state.setup).find((p) => p.pickNo === 6)?.ownerRosterId).toBe(3);
+    expect(practiceClock(r.state).myPicks.slice(0, 2).map((p) => p.slot)).toEqual(["1.05", "1.06"]);
+    // Sleeper's shape carries it, so the board reads it as a real startup's trade.
+    expect(practiceTradedPicks(r.state.setup)).toEqual([{ season: "2027", round: 1, roster_id: 6, previous_owner_id: 6, owner_id: 3 }]);
+    const back = practiceMovePick(r.state, 6, 6);
+    if (!back.ok) throw new Error(back.why);
+    expect(back.state.setup.trades).toEqual([]);
+  });
+
+  it("refuses a pick already made, a team not in the practice, and the team that holds it", () => {
+    const s = practiceRun(started(), POOL, { to: "mine", ...OPTS });
+    expect(practiceMovePick(s, 1, 3)).toEqual({ ok: false, why: "Pick 1.01 is made already: only a pick still to come can move." });
+    expect(practiceMovePick(s, 20, 99).ok).toBe(false);
+    expect(practiceMovePick(s, 5, 3).ok).toBe(false);
+    expect(practiceMovePick(s, 9999, 3).ok).toBe(false);
+  });
+
+  it("several at once are all made or none", () => {
+    const s = started();
+    const ok = practiceMovePicks(s, [{ pickNo: 6, toRosterId: 3 }, { pickNo: 29, toRosterId: 6 }]);
+    if (!ok.ok) throw new Error(ok.why);
+    expect(ok.state.setup.trades).toHaveLength(2);
+    const bad = practiceMovePicks(s, [{ pickNo: 6, toRosterId: 3 }, { pickNo: 7, toRosterId: 99 }]);
+    expect(bad.ok).toBe(false);
+  });
+
+  it("Back and Start over keep a move: it is part of the draft, not a pick", () => {
+    const s = practiceRun(started(), POOL, { to: "mine", ...OPTS });
+    const r = practiceMovePick(s, 30, 3);
+    if (!r.ok) throw new Error(r.why);
+    expect(practiceBack(r.state, "one").setup.trades).toHaveLength(1);
+    expect(practiceRestart(r.state).setup.trades).toHaveLength(1);
   });
 });

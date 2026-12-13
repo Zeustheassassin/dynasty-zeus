@@ -573,6 +573,22 @@ export function rookiePracticeBack(state: RookiePracticeState, to: "myLast" | "o
 export const rookiePracticeRestart = (state: RookiePracticeState, seed?: number): RookiePracticeState =>
   rookiePracticeStart(seed == null ? state.setup : { ...state.setup, seed: seed >>> 0 });
 
+export type RookiePracticeMoveResult = { ok: true; state: RookiePracticeState } | { ok: false; why: string };
+
+/** A pick still to be made moved to another team by hand (P4), as a trade of it would. Back and Start over keep it. */
+export function rookiePracticeMovePick(state: RookiePracticeState, pickNo: number, toRosterId: number): RookiePracticeMoveResult {
+  const { setup } = state;
+  const at = setup.order.findIndex((o) => o.pickNo === pickNo);
+  if (at < 0) return { ok: false, why: "That pick isn't in this practice." };
+  const pick = setup.order[at];
+  if (state.picks.some((p) => p.pickNo === pickNo)) return { ok: false, why: `Pick ${pick.slot} is made already: only a pick still to come can move.` };
+  const teams = new Set([...setup.columns, ...setup.order.map((o) => o.rosterId), ...setup.order.flatMap((o) => (o.fromRosterId != null ? [o.fromRosterId] : []))]);
+  if (!teams.has(toRosterId)) return { ok: false, why: "That team isn't in this practice." };
+  if (pick.rosterId === toRosterId) return { ok: false, why: `That team holds pick ${pick.slot} already.` };
+  const order = setup.order.map((o, i) => (i === at ? { ...o, rosterId: toRosterId } : o));
+  return { ok: true, state: { ...state, setup: { ...setup, order } } };
+}
+
 /** Where the picks since his last one start: the index after his last pick (0 when he has made none). */
 export function rookiePracticeSinceMine(picks: readonly Pick<RookiePracticePick, "by">[]): number {
   for (let i = picks.length - 1; i >= 0; i--) if (picks[i].by === "me") return i + 1;
@@ -675,10 +691,14 @@ export interface RookiePracticeSession {
   state: RookiePracticeState;
   /** The market's order when the practice was begun. */
   pool: RookiePracticePlayer[];
+  /** When he last moved it (P4; absent on one kept before P4: its start stands in). */
+  touchedAt?: number;
 }
 
-export const rookiePracticeSession = (state: RookiePracticeState, pool: readonly RookiePracticePlayer[]): RookiePracticeSession =>
-  ({ v: ROOKIE_PRACTICE_SESSION_VERSION, state, pool: [...pool] });
+export const rookiePracticeSession = (state: RookiePracticeState, pool: readonly RookiePracticePlayer[], touchedAt?: number): RookiePracticeSession =>
+  (touchedAt != null
+    ? { v: ROOKIE_PRACTICE_SESSION_VERSION, state, pool: [...pool], touchedAt }
+    : { v: ROOKIE_PRACTICE_SESSION_VERSION, state, pool: [...pool] });
 
 /** A session read back from storage, or null when it isn't one (an older shape, another league, a broken write). */
 export function readRookiePracticeSession(raw: unknown, leagueId: string | null): RookiePracticeSession | null {

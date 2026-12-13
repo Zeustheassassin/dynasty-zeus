@@ -119,7 +119,8 @@ export function useAllLeagueBoards(args: AllLeagueBoardsArgs): AllLeagueBoards {
   const { picks: draftPicks, ready: capitalReady } = useDraftCapital(enabled ? season : null);
 
   // Draft night: each league's rookie draft, and where the ones under way stand (a new pick rebuilds that league).
-  const { byLeague: nights } = useDraftNightState();
+  // P4: a rookie practice the app follows stands in for its league's draft (the Finder follows a practice).
+  const { followed: nights } = useDraftNightState();
   const draftStamps = useMemo(() => [...nights.values()].map(draftStamp).filter(Boolean).sort().join(","), [nights]);
 
   const storeKey = userId ? `${STORE_PREFIX}${userId}` : null;

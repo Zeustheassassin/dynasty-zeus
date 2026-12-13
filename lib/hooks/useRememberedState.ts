@@ -18,8 +18,36 @@ function readRaw(key: string): string | null {
   }
 }
 
+/** Told of every key written here (P4: the app-wide draft watch follows every league's practice, not one key). */
+const anyListeners = new Set<(key: string) => void>();
+
 function notify(key: string) {
   listeners.get(key)?.forEach((cb) => cb());
+  anyListeners.forEach((cb) => cb(key));
+}
+
+/** Be told of every remembered key this tab writes (`key` without "dz:") and of another tab's writes to one. */
+export function subscribeRememberedKeys(cb: (key: string) => void): () => void {
+  anyListeners.add(cb);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key == null || e.key.startsWith(PREFIX)) cb(e.key == null ? "" : e.key.slice(PREFIX.length));
+  };
+  if (typeof window !== "undefined") window.addEventListener("storage", onStorage);
+  return () => {
+    anyListeners.delete(cb);
+    if (typeof window !== "undefined") window.removeEventListener("storage", onStorage);
+  };
+}
+
+/** A remembered value as stored (parsed), outside React; null when absent or unreadable. */
+export function readRemembered<T = unknown>(key: string): T | null {
+  const raw = readRaw(key);
+  if (raw == null) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
 }
 
 export type UseRememberedStateReturn<T> = [T, (next: T | ((prev: T) => T)) => void];

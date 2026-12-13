@@ -5,6 +5,10 @@ import { supabase } from "../lib/supabaseclient";
 import type { TradeAttempt, TradeAttemptStatus } from "../lib/types";
 import { getLeagueChainIndex, useLeagueChainIndex } from "./useLeagueChain";
 import { chainLeagueIds, rehomeLeagueRows } from "../lib/leagueChain";
+import { isLoggableAttempt } from "../lib/helpers/practiceWatch";
+import { logger } from "../lib/logger";
+
+const log = logger("hooks/useTradeAttempts");
 
 export function useTradeAttempts(supabaseUser: SupabaseUser | null) {
   const [tradeAttempts, setTradeAttempts] = useState<TradeAttempt[]>([]);
@@ -68,6 +72,8 @@ export function useTradeAttempts(supabaseUser: SupabaseUser | null) {
   ) => {
     const user = userRef.current;
     if (!user) return;
+    // Never a startup pick's trade or a practice's (P4): the offer log reads rosters, and a practice is not real.
+    if (!isLoggableAttempt(attempt)) { log.warn("offer not logged: it moves a startup or practice pick"); return; }
     const { prediction, ...rest } = attempt;
     const row = prediction ? { ...rest, prediction, user_id: user.id } : { ...rest, user_id: user.id };
     let { data, error } = await supabase.from("trade_attempts").insert(row).select().single();

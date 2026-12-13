@@ -11,6 +11,8 @@
 // A startup (startup draft plan S1) shows too, marked "Startup", with its
 // Startup Board (S6: the live startup board) in place of the Live Draft Board
 // (a rookie board) and Sleeper's draft room beside it.
+// A practice draft he is on the clock in (practice draft plan P4) shows after
+// the real ones, marked "Practice", with its board and no Sleeper link.
 // ============================================================
 import { useDraftNightState } from "../lib/DraftNightContext";
 import { shareText } from "../lib/helpers/draftNight/draftNight";
@@ -28,16 +30,18 @@ export default function DraftNightBanner({
   onOpenTrades: (leagueId: string) => void;
   onOpenAllDrafts: () => void;
 }) {
-  const { clock, live, watch } = useDraftNightState();
+  const { clock: real, practiceClock, live, watch } = useDraftNightState();
+  const clock = [...real, ...practiceClock];
   if (clock.length === 0) return null;
   const now = watch.check?.checkedAt ?? 0;
-  const others = live - clock.length;
+  const others = live - real.length;
+  const onlyPractice = real.length === 0;
   return (
     <section role="status" aria-label="Drafts you are on the clock in" className="mx-auto max-w-4xl px-4 pt-3">
       <div className="rounded-xl border border-emerald-600/70 bg-emerald-950/30 px-3 py-2">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-[12px] font-bold uppercase tracking-wider text-emerald-300">
-            On the clock{clock.length > 1 ? ` in ${clock.length} drafts` : ""}
+            On the clock{clock.length > 1 ? ` in ${clock.length} drafts` : onlyPractice ? " in a practice" : ""}
           </h2>
           <button onClick={onOpenAllDrafts} className="shrink-0 text-[12px] text-slate-400 transition hover:text-white">
             All my drafts{others > 0 ? ` (${others} more under way)` : ""} →
@@ -51,6 +55,7 @@ export default function DraftNightBanner({
             return (
               <li key={row.draftId} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <div className="min-w-0 text-xs text-slate-200">
+                  {row.practice && <span className="mr-1 rounded-full border border-amber-500/60 px-1.5 text-[11px] font-semibold text-amber-300">Practice</span>}
                   <span className="font-semibold text-white">{row.leagueName}</span>
                   {row.kind === "startup" && <span className="text-slate-400"> · Startup</span>}
                   {row.current ? ` · pick ${row.current.slot}` : ""}{waited}
@@ -70,7 +75,16 @@ export default function DraftNightBanner({
                       Startup Board
                     </button>
                   )}
-                  {row.kind === "startup" ? (
+                  {row.practice ? (
+                    row.kind === "rookie" && (
+                      <button
+                        onClick={() => onOpenDraft(row.leagueId)}
+                        className="rounded-full border border-emerald-700 px-2 py-0.5 text-[12px] font-semibold text-emerald-200 transition hover:border-emerald-400 hover:text-white"
+                      >
+                        Draft board
+                      </button>
+                    )
+                  ) : row.kind === "startup" ? (
                     <a
                       href={sleeperDraftUrl(row.draftId)}
                       target="_blank"

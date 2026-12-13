@@ -33,6 +33,12 @@ const PICK_VALUES = Object.fromEntries(PRICES.map((v, i) => [`2027-1.${String(i 
 vi.mock("@/lib/ValuesContext", () => ({ useValues: () => ({ pickFcValues: PICK_VALUES }) }));
 
 import AllDraftsTab from "@/components/draftHub/AllDraftsTab";
+import { DraftNightProvider } from "@/lib/DraftNightContext";
+import { NO_DRAFT_NIGHT } from "@/hooks/useDraftNight";
+import { myDraftRow } from "@/lib/helpers/myDrafts";
+import { leagueDraftNight } from "@/lib/helpers/draftNight/draftNight";
+import { practiceSession, practiceSetup, practiceStart } from "@/lib/helpers/practiceDraft";
+import { watchedStartupPractice } from "@/lib/helpers/practiceWatch";
 import { resetMyDraftsCache } from "@/hooks/useMyDrafts";
 import { leagueFormat } from "@/lib/helpers/leagueFormat";
 import { homeFormat, leagueValues } from "@/lib/helpers/positionalValue";
@@ -350,5 +356,39 @@ describe("All My Drafts: kicker picks", () => {
     await screen.findByRole("combobox", { name: "What this startup takes" });
     expect(within(startupRow()).getByText("Rookies taken here: the season's only draft")).toBeTruthy();
     expect((within(startupRow()).getByRole("combobox", { name: "What this startup takes" }) as HTMLSelectElement).value).toBe("rookies");
+  });
+
+  // Practice draft plan P4: the practices the app follows are listed first, in Weeks 1-17 too; the league's name opens
+  // the practice's board, and there is no Sleeper link and no "Counts as" switch.
+  it("a practice startup in Weeks 1-17: listed under Practice drafts, opening its board, never Sleeper", async () => {
+    const state = practiceStart(practiceSetup({
+      seed: 3, leagueId: "1", season: "2027", teams: 4, rounds: 20, kind: "rookies", slots: { QB: 1, RB: 2, WR: 2, TE: 1 },
+      rosterIds: [1, 2, 3, 4], myRosterId: 1, seat: 1, startedAt: NOW,
+    }));
+    const w = watchedStartupPractice(practiceSession(state, { players: [], kickers: [] }, NOW), "me");
+    const ov = OVERVIEW["1"];
+    const row = myDraftRow({ draft: w.draft, leagueName: "Alpha Dynasty", userId: "me", rosters: ov.rosters, userMap: ov.userMap, tradedPicks: w.tradedPicks, picks: w.picks, kind: "startup" });
+    const night = leagueDraftNight({ draft: w.draft, row, rosters: ov.rosters, tradedPicks: [], picks: [], board: [], classYear: null, market: [], valueAt: null });
+    const onOpenStartupBoard = vi.fn();
+    render(
+      <DraftNightProvider value={{ ...NO_DRAFT_NIGHT, practices: [night], practiceClock: [night] }}>
+        <AllDraftsTab
+          user={USER} leagues={LEAGUES} leagueOverviewData={OVERVIEW} prospects={PROSPECTS}
+          nflState={{ season: "2026", season_type: "regular", week: 15 } as SleeperNFLState}
+          onOpenLiveDraft={vi.fn()} onOpenStartupBoard={onOpenStartupBoard}
+        />
+      </DraftNightProvider>,
+    );
+    const section = screen.getByRole("region", { name: "Practice drafts" });
+    expect(section.textContent).toContain("Practice");
+    expect(section.textContent).toContain("A practice startup on this device only");
+    expect(within(section).queryByRole("link", { name: "Open in Sleeper ↗" })).toBeNull();
+    expect(within(section).queryByRole("combobox", { name: "What this startup takes" })).toBeNull();
+    fireEvent.click(within(section).getByRole("button", { name: "Alpha Dynasty" }));
+    expect(onOpenStartupBoard).toHaveBeenCalledWith("1");
+    // The off-season note stays, and Sleeper isn't asked.
+    expect(screen.getByText("Rookie drafts are done for the season")).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(api.getUserDrafts).not.toHaveBeenCalled();
   });
 });
