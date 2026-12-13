@@ -8,7 +8,7 @@
 // own read (lib/helpers/generator/tradeBoard.ts BoardTrade): the card works
 // nothing out except the Simulator preview, which runs on a tap.
 // ============================================================
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { usePlayers } from "../../lib/PlayersContext";
 import { oneIn } from "../../lib/helpers/acceptance/acceptanceModel";
 import { PURPOSE_LABEL, type BoardTrade } from "../../lib/helpers/generator/tradeBoard";
@@ -28,6 +28,7 @@ import { TimingChip, TimingNotes } from "./PriceTiming";
 import { SlotChip, SlotNotes } from "./DraftNight";
 import { AskedTap } from "./AskedTap";
 import { ValueTrend } from "./ValueTrend";
+import { FcReadRow, KtcButton, offerPieceOf, useOutsideOffer } from "./OutsideCalcs";
 import { duesPickSeasons, duesSeasons, ownersPricesDiffer, ownPicksTradedThrough, GENERATOR_MODEL, type LeagueDues } from "../../lib/helpers/generator/tradeBoard";
 import { duesPicksText, seasonList } from "../../lib/helpers/generator/leagueDues";
 import type { NoSenseAnswer, NoSensePlayer } from "../../lib/helpers/generator/noSense";
@@ -247,6 +248,12 @@ export default function BoardCard({
   const givePlayerIds = trade.give.filter((a) => a.kind === "player").map((a) => (a as { id: string }).id);
   const getPlayerIds = trade.get.filter((a) => a.kind === "player").map((a) => (a as { id: string }).id);
   const hasPlayers = givePlayerIds.length + getPlayerIds.length > 0;
+  // The offer as FantasyCalc and KeepTradeCut read it (W4): what the other owner sees if he checks it there.
+  const outsidePieces = useMemo(() => ({
+    give: trade.give.map((a) => offerPieceOf(a, a.kind === "player" ? a.name : pickLabel(a, myRosterId))),
+    get: trade.get.map((a) => offerPieceOf(a, a.kind === "player" ? a.name : pickLabel(a, trade.partnerRosterId))),
+  }), [trade, pickLabel, myRosterId]);
+  const outside = useOutsideOffer(outsidePieces.give, outsidePieces.get);
 
   const runPreview = () => {
     // Against its own no-trade run with the same dice, so the change is only the trade.
@@ -363,6 +370,7 @@ export default function BoardCard({
             <span className={`tabular-nums ${tone(trade.seenEdge, 0.005)}`}>{trade.seenEdge > 0 ? "you" : trade.seenEdge < 0 ? "him" : "even"}{Math.round(trade.seenEdge * 100) !== 0 ? ` +${Math.abs(Math.round(trade.seenEdge * 100))}%` : ""}</span>
           </div>
         )}
+        <FcReadRow outside={outside} oppName={oppName} />
         <table className="w-full text-[12px]">
           <thead>
             <tr className="text-slate-500">
@@ -483,6 +491,7 @@ export default function BoardCard({
         >
           Calculator
         </button>
+        <KtcButton outside={outside} className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-400 transition hover:border-blue-500 hover:text-blue-400" />
         {hasPlayers && (
           <button
             onClick={runPreview}

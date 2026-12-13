@@ -49,6 +49,8 @@ import type { StartupChartPick } from "../../lib/helpers/startupPicks";
 import type { SleeperNFLState } from "../../lib/types";
 import StartupTradeCall from "./StartupTradeCall";
 import { ValueTrend } from "./ValueTrend";
+import { OutsideCalcsBlock, offerPieceOf } from "./OutsideCalcs";
+import type { OfferPiece } from "../../lib/helpers/outsideCalcs/outsideCalcs";
 
 const calcPickKey = (p: AugmentedPick) => `${p.season}-${p.round}-${p.roster_id}`;
 /** A startup pick on a side of the trade (S7): "startup:28" is the startup's 28th pick. */
@@ -318,6 +320,24 @@ function TradeCalculator({
       giveOther: others(calcGive, calcGivePicks), getOther: others(calcReceive, calcReceivePicks), from: calcFrom,
     });
   })();
+  // The offer as FantasyCalc and KeepTradeCut read it (W4): a pick at the engine's slot read, the one the call uses.
+  const outsidePieces = useMemo(() => {
+    const playerPiece = (id: string): OfferPiece => ({ kind: "player", id, name: players[id]?.full_name || id });
+    const pickPiece = (k: string): OfferPiece[] => {
+      const p = startupPickNo(k) == null ? pickByKey.get(k) : undefined;
+      if (!p) return [];
+      const placed = !!p.slot && p.slot.includes(".");
+      const name = placed ? `${p.season} ${p.slot}` : `${p.season} ${ORDINAL[Number(p.round)] ?? `Rd ${p.round}`}`;
+      if (valueEngine) return [offerPieceOf(valueEngine.pick(appPicks([p])[0]), name)];
+      const exact = placed ? Number(p.slot!.split(".")[1]) : null;
+      const projected = selectedLeagueDynamicPickValues[calcPickKey(p)]?.expectedSlot ?? null;
+      return [{ kind: "pick", season: Number(p.season), round: Number(p.round), slot: exact ?? projected, exact: exact != null, name }];
+    };
+    return {
+      give: [...calcGive.map(playerPiece), ...calcGivePicks.flatMap(pickPiece)],
+      get: [...calcReceive.map(playerPiece), ...calcReceivePicks.flatMap(pickPiece)],
+    };
+  }, [players, pickByKey, valueEngine, selectedLeagueDynamicPickValues, calcGive, calcGivePicks, calcReceive, calcReceivePicks]);
   const tradeSignature = trade ? calcTradeSignature(trade.b.rosterId, [...calcGive, ...calcGivePicks], [...calcReceive, ...calcReceivePicks]) : "";
   // A Finder offer as it was suggested (the board's card, "Other ways to build it", a counter, a target search).
   const sendSource = calcSendSource(calcSuggested, tradeSignature);
@@ -637,6 +657,8 @@ function TradeCalculator({
           </div>
         </div>
       )}
+
+      {hasPieces && !inStartup && <OutsideCalcsBlock give={outsidePieces.give} get={outsidePieces.get} oppName={oppName} />}
 
       {hasPieces && (
         <div className="mt-4 flex flex-wrap items-center gap-2">

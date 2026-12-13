@@ -102,8 +102,9 @@ export const CHORES: readonly Chore[] = [
     when: { kind: "yearly", month: 5, day: 5 },
     steps: [
       "Scouting → Post-Draft: apply the new class's picks, so the rookie model, the Rookie Big Board and next year's NFL report card read them.",
+      "npx jiti scripts/model/fetch-keeptradecut-history.ts --relist, then npx jiti scripts/model/build-ktc-ids.ts --write and commit lib/helpers/outsideCalcs/ktcIds.json, so the new rookies and the next pick class go into the KeepTradeCut link.",
     ],
-    source: "HANDOFF §11 (NFL report card)",
+    source: "HANDOFF §11 (NFL report card), §10 (the offer as the other owner sees it)",
   },
   {
     id: "grades-refit-may",
