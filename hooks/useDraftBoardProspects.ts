@@ -14,6 +14,8 @@ const NO_ROWS: DraftBoardProspect[] = [];
 
 export interface DraftBoardProspectsState {
   rows: DraftBoardProspect[];
+  /** The class the board is on, once it has settled (null until then). */
+  classYear: number | null;
 }
 
 /**
@@ -53,5 +55,5 @@ export function useDraftBoardProspects(
   }, [key, userId, classYear, active]);
 
   const rows = loaded && loaded.key === key ? loaded.rows : NO_ROWS;
-  return { rows };
+  return { rows, classYear: ready ? classYear : null };
 }

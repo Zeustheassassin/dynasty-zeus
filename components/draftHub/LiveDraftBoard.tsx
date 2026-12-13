@@ -65,6 +65,24 @@ interface LiveDraftBoardProps {
   onOpenHistory?: () => void;
   /** Open the Startup Board: the league's only draft is its startup (startup draft plan S6). */
   onOpenStartupBoard?: () => void;
+  /** A practice rookie draft (practice draft plan P3). */
+  practice?: LiveBoardPractice;
+}
+
+/** What a practice rookie draft adds to the board (components/draftHub/PracticeRookie.tsx draws the panel). */
+export interface LiveBoardPractice {
+  /** Above the board (and under the in-season note): the offer, or the controls and the room's picks. */
+  panel: ReactNode;
+  /** A practice is under way: the draft, its picks and the predictions handed in are the practice's. Nothing of it is
+   *  saved: no set picks are read or written, no snapshot, no refresh from Sleeper. */
+  on: boolean;
+  /** The team in each column, column 1 first (the practice's order). */
+  headerNames?: string[];
+  /** The pick on the clock ("2.05"), and whether it is the user's. */
+  clockSlot?: string | null;
+  clockMine?: boolean;
+  /** His pick, when he is on the clock. */
+  onDraft?: (r: RookieBoardPlayer) => void;
 }
 
 /** Under the legend: what the predictions read, or why they’re the market’s order alone. */
@@ -168,10 +186,13 @@ export default function LiveDraftBoard({
   dormant,
   onOpenHistory,
   onOpenStartupBoard,
+  practice,
 }: LiveDraftBoardProps) {
   const confirm = useConfirm();
-  // The top bar's refresh (site revamp R2); none in season, when the board reads nothing.
-  useRefreshSpot(dormant ? null : {
+  const practicing = !!practice?.on;
+  const myClockSlot = practicing && practice?.clockMine ? practice.clockSlot ?? null : null;
+  // The top bar's refresh (site revamp R2); none in season, when the board reads nothing, and none for a practice.
+  useRefreshSpot(dormant || practicing ? null : {
     id: "live-draft-board",
     label: "Re-read this league's draft and its picks from Sleeper",
     updatedAt: null,
@@ -193,7 +214,16 @@ export default function LiveDraftBoard({
   const [snapshotName, setSnapshotName] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const draftIsComplete = draftSettings?.status === "complete";
+  const draftIsComplete = draftSettings?.status === "complete" && !practicing;
+  // A made pick's player: Sleeper's map, else what the pick itself says (a rookie Sleeper doesn't list yet).
+  const pickedPlayer = (dp: SleeperDraftPick | undefined): { full_name: string; position: string; team: string } | null => {
+    if (!dp) return null;
+    const p = players[dp.player_id];
+    const own = [dp.metadata?.first_name, dp.metadata?.last_name].filter(Boolean).join(" ");
+    const full_name = p?.full_name || own;
+    if (!full_name) return null;
+    return { full_name, position: p?.position || dp.metadata?.position || "", team: p?.team || dp.metadata?.team || "" };
+  };
 
   async function saveSnapshot() {
     if (!supabaseUser || !snapshotName.trim() || !draftSettings) return;
@@ -293,7 +323,8 @@ export default function LiveDraftBoard({
   // doesn't load the board then either (user 10/10).
   if (dormant) {
     return (
-      <div role="status" className="max-w-xl mx-auto mt-8 rounded-xl border border-slate-700 bg-slate-800/50 p-6 text-center">
+      <>
+      <div role="status" className="max-w-xl mx-auto mt-8 mb-8 rounded-xl border border-slate-700 bg-slate-800/50 p-6 text-center">
         <div className="text-sm font-semibold text-slate-200">Rookie drafts are done for the season</div>
         <p className="mt-2 text-xs text-slate-400">
           The Live Draft Board is off through Week {FANTASY_CHAMPIONSHIP_WEEK} and comes back after it for
@@ -308,7 +339,10 @@ export default function LiveDraftBoard({
             Open past drafts
           </button>
         )}
+        {practice?.panel && <p className="mt-3 text-xs text-slate-400">It opens below for a practice draft only.</p>}
       </div>
+      {practice?.panel}
+      </>
     );
   }
 
@@ -386,6 +420,8 @@ export default function LiveDraftBoard({
         </div>
       )}
 
+      {practice?.panel}
+
       {/* Toolbar: Reset Picks + Save Snapshot + Refresh */}
       <div className="flex justify-end gap-2 mb-3">
         {draftIsComplete && supabaseUser && (
@@ -417,7 +453,7 @@ export default function LiveDraftBoard({
             ✕ Reset Picks
           </button>
         )}
-        {(draftSettings?.status === "drafting" || draftSettings?.status === "paused") && (
+        {!practicing && (draftSettings?.status === "drafting" || draftSettings?.status === "paused") && (
           <span
             className="flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-semibold text-emerald-300 bg-emerald-900/30 border border-emerald-700/40 rounded-lg"
             title="The board auto-refreshes every 30s while the draft is live (pauses when this tab is in the background)."
@@ -445,7 +481,7 @@ export default function LiveDraftBoard({
           <div className="flex items-center gap-4 mb-3 text-[12px] text-slate-500 flex-wrap">
             <span className="flex items-center gap-1">
               <span className="inline-block w-2 h-2 rounded-sm bg-blue-900 border border-blue-600" />
-              My Slots (click to set)
+              {practicing ? "Your picks (click the one on the clock to draft)" : "My Slots (click to set)"}
             </span>
             <span className="flex items-center gap-1 italic text-slate-600">Italic gray = predicted pick (hover for why)</span>
             <span className="flex items-center gap-1"><span className="text-amber-400 font-bold">3/4</span>took him in 3 of 4 other drafts</span>
@@ -466,7 +502,7 @@ export default function LiveDraftBoard({
               </div>
               <div className="flex flex-wrap gap-2">
                 {(["QB", "RB", "WR", "TE"] as const).map((pos) => {
-                  const taken = draftPicks.filter((dp) => players[dp.player_id]?.position === pos).length;
+                  const taken = draftPicks.filter((dp) => pickedPlayer(dp)?.position === pos).length;
                   const avail = boardRookies.filter((r) => r.position === pos && !isDraftedRookie(r, draftedPlayerIds)).length;
                   const pctTaken = draftPicks.length > 0 ? Math.round((taken / draftPicks.length) * 100) : 0;
                   const barColors: Record<string, string> = { QB: "bg-red-500", RB: "bg-green-500", WR: "bg-blue-500", TE: "bg-yellow-500" };
@@ -496,7 +532,7 @@ export default function LiveDraftBoard({
             {/* Team headers (a name opened the Draft Scout modal until the site revamp's R3 retired it) */}
             {Array.from({ length: rosters.length }, (_, i) => i + 1).map((slot) => {
               const userId = Object.keys(draftOrder).find((uid) => draftOrder[uid] === slot);
-              const teamName = (userId && users[userId]) || `Team ${slot}`;
+              const teamName = practice?.headerNames?.[slot - 1] || (userId && users[userId]) || `Team ${slot}`;
               const r1slot = `1.${String(slot).padStart(2, "0")}`;
               const r1pick = allPicks.find((p) => p.slot === r1slot);
               const isMe = r1pick && String(r1pick.owner_id) === String(myRosterId);
@@ -526,7 +562,7 @@ export default function LiveDraftBoard({
                 // round-2 picks to the right side of the board (the user's complaint).
                 const overallPickNo = (round - 1) * rosters.length + (i + 1);
                 const playerPick = draftPicks.find((dp) => dp.pick_no === overallPickNo);
-                const actualPlayer = playerPick ? players[playerPick.player_id] : null;
+                const actualPlayer = pickedPlayer(playerPick);
                 const isMySlot = pick.owner_id && String(pick.owner_id) === String(myRosterId);
                 const userOverrideId = myDraftSlotPicks[slotStr];
                 const userOverride = userOverrideId
@@ -552,15 +588,20 @@ export default function LiveDraftBoard({
                 const actualReach = !!actualPlayer && actualPoolRank > 0 && overallPick < actualPoolRank - 7;
                 const actualValue = !!actualPlayer && actualPoolRank > 0 && overallPick > actualPoolRank + 4;
                 const isEditing = draftSlotEditing === slotStr;
+                // In a practice only the pick on the clock opens: a pick is made, not set ahead.
+                const canOpen = !!isMySlot && !actualPlayer && (!practicing || myClockSlot === slotStr);
+                const onClock = practicing && !actualPlayer && practice?.clockSlot === slotStr;
+                const slotHint = !isMySlot ? null : !practicing ? "click to set" : myClockSlot === slotStr ? "on the clock: click to draft" : "your pick";
 
                 return (
                   <div
                     key={`${round}-${i}`}
                     className={`relative min-w-0 h-20 rounded-md flex flex-col justify-center items-center text-xs px-2 gap-0.5 transition
-                      ${isMySlot && !actualPlayer ? "border-2 border-blue-600 bg-blue-950/40 cursor-pointer hover:bg-blue-900/40" : "border border-slate-700 bg-slate-800"}
+                      ${isMySlot && !actualPlayer ? `border-2 border-blue-600 bg-blue-950/40 ${canOpen ? "cursor-pointer hover:bg-blue-900/40" : ""}` : "border border-slate-700 bg-slate-800"}
+                      ${onClock ? "ring-2 ring-amber-400" : ""}
                     `}
                     onClick={() => {
-                      if (!isMySlot || actualPlayer) return;
+                      if (!canOpen) return;
                       setDraftSlotEditing(isEditing ? null : slotStr);
                       setDraftSlotSearchQuery("");
                     }}
@@ -606,13 +647,13 @@ export default function LiveDraftBoard({
                         <div className="text-center w-full text-slate-400 italic whitespace-normal break-words leading-tight text-[12px]" title={predictionWhy(prediction)}>{prediction.name}</div>
                         <div className={`text-[12px] ${posColor[prediction.position] || "text-slate-500"} opacity-70`}>{prediction.position}</div>
                         <div className="text-[12px] text-slate-500 italic truncate w-full text-center">{rosterToName[Number(pick.owner_id)] || slotStr}</div>
-                        {isMySlot && <div className="text-[12px] text-blue-500">click to set</div>}
+                        {slotHint && <div className="text-[12px] text-blue-500">{slotHint}</div>}
                       </>
                     ) : (
                       <>
                         <div className="text-slate-600 font-semibold text-[12px]">{pick.slot}</div>
                         <div className="text-[12px] text-slate-600 truncate w-full text-center">{rosterToName[Number(pick.owner_id)] || ""}</div>
-                        {isMySlot && <div className="text-[12px] text-blue-500">click to set</div>}
+                        {slotHint && <div className="text-[12px] text-blue-500">{slotHint}</div>}
                       </>
                     )}
 
@@ -649,7 +690,8 @@ export default function LiveDraftBoard({
                                     : undefined}
                                   className="w-full text-left px-2 py-1 rounded hover:bg-slate-800 flex items-center justify-between gap-1"
                                   onClick={() => {
-                                    setMyDraftSlotPicks((prev) => ({ ...prev, [slotStr]: r.player_id || r.name }));
+                                    if (practicing) practice?.onDraft?.(r);
+                                    else setMyDraftSlotPicks((prev) => ({ ...prev, [slotStr]: r.player_id || r.name }));
                                     setDraftSlotEditing(null);
                                     setDraftSlotSearchQuery("");
                                   }}
@@ -711,9 +753,21 @@ export default function LiveDraftBoard({
                       </div>
                       <div className="font-medium text-white">{player.name}</div>
                     </div>
-                    <div className="text-right">
-                      <div className="text-xs text-slate-400">{player.team || "FA"}</div>
-                      <div className="text-xs text-slate-300">{player.position}</div>
+                    <div className="flex items-center gap-3">
+                      <div className="text-right">
+                        <div className="text-xs text-slate-400">{player.team || "FA"}</div>
+                        <div className="text-xs text-slate-300">{player.position}</div>
+                      </div>
+                      {myClockSlot && (
+                        <button
+                          type="button"
+                          aria-label={`Draft ${player.name} at ${myClockSlot}`}
+                          onClick={() => practice?.onDraft?.(player)}
+                          className="h-11 rounded-lg bg-blue-600 px-3 text-[13px] font-semibold text-white hover:bg-blue-500 sm:h-8"
+                        >
+                          Draft
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

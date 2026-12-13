@@ -38,6 +38,7 @@ import type { DashboardAlert, LeagueTransaction, InjuryReportPlayer } from "../.
 import type { LoadLeagueOverviewOpts } from "../../hooks/useLeagueOverview";
 import type { LiveDraftOrderView } from "../../hooks/useLiveDraftLeagueOrder";
 import type { DraftPredictionView } from "../../lib/helpers/draftPrediction";
+import type { RookiePracticeView } from "../hooks/useRookiePractice";
 import type { DraftBoardProspect } from "../../lib/helpers/draftBoard";
 import type { MgmtHubTab, PaymentsStatus, UseManagementStateReturn } from "../../hooks/useManagementState";
 import type { GamedayTab, ScoutingTab, SettingsTab } from "../../lib/siteNav";
@@ -243,6 +244,8 @@ interface HubRouterProps {
   /** The order the live draft's board is in: the drafting league's view, or OVR until it loads. */
   liveDraftOrderView: LiveDraftOrderView;
   draftPredictionView: DraftPredictionView;
+  /** The selected league's practice rookie draft on the Live Draft Board (practice draft plan P3). */
+  rookiePractice: RookiePracticeView;
 
   // Trade Hub
   tradeHubSection: TradeHubSection;
@@ -367,7 +370,7 @@ export function HubRouter({
   draftHubSection, setDraftHubSection, myDraftSlotPicks, setMyDraftSlotPicks,
   draftSlotEditing, setDraftSlotEditing, draftSlotSearchQuery, setDraftSlotSearchQuery,
   draftSettings, draftPicks, draftOrder, predictedDraftPicks, draftPoolRanks,
-  topAvailableRookies, boardRookies, myPickList, liveDraftOrderView, draftPredictionView, draftBoardProspects, onOpenLiveDraft,
+  topAvailableRookies, boardRookies, myPickList, liveDraftOrderView, draftPredictionView, rookiePractice, draftBoardProspects, onOpenLiveDraft,
   tradeHubSection, calcOpponentRosterId,
   selectedLeagueDangerIds,
   discardedTrades, discardFinderTrade, playerStances, setPlayerStance, ownerHolds, setOwnerHold,
@@ -684,6 +687,7 @@ export function HubRouter({
     topAvailableRookies={topAvailableRookies}
     liveDraftOrderView={liveDraftOrderView}
     draftPredictionView={draftPredictionView}
+    rookiePractice={rookiePractice}
     refreshDraftBoard={refreshDraftBoard}
     loadingDraftRefresh={loadingDraftRefresh}
     leagues={leagues}

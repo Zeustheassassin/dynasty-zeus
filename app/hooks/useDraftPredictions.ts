@@ -20,6 +20,23 @@ import type { useSimulatorState } from "./useSimulatorState";
 
 type Routing = Pick<ReturnType<typeof useHubRouting>, "mainTab" | "draftHubSection">;
 
+/** The user's network consensus is the market's order once its compile holds this many drafts. */
+export const CONSENSUS_MIN_DRAFTS = 500;
+
+/** The network consensus as the market reads it: whether it is on, and each rookie's average pick by normalized name. */
+export function networkConsensusPicks(
+  consensus: { rows: Array<{ player_name: string; avg_pick_no: number }>; draftCount: number } | null,
+): { active: boolean; byName: Record<string, number> } {
+  const active = !!consensus && consensus.draftCount >= CONSENSUS_MIN_DRAFTS;
+  const byName: Record<string, number> = {};
+  if (active) {
+    consensus!.rows.forEach((row) => {
+      if (row.player_name && row.avg_pick_no > 0) byName[normalizeRookieName(row.player_name)] = row.avg_pick_no;
+    });
+  }
+  return { active, byName };
+}
+
 /**
  * The Live Draft Board's predictions (who each slot takes, from the market's order, each manager's other drafts and
  * the user's board) and draft night (every draft's row, its alerts, and the re-read of the selected league when a
@@ -30,7 +47,7 @@ export function useDraftPredictions({
   draftPicks, draftSettings, draftBoardLoads, mainTab, draftHubSection,
   consensusCurrentYear, marketPool, myPickList, boardRookies, draftBoardProspects, draftWatch, myDraftSlotPicks,
   pickFcValues, leagueAdjustedFcValues,
-  mergeDashboardAlerts, refreshDraftBoard, selectedLeagueRef, loadRosterRef,
+  mergeDashboardAlerts, refreshDraftBoard, selectedLeagueRef, loadRosterRef, practiceSeason = null,
 }: Routing & {
   supabaseUser: ReturnType<typeof useAuthState>["supabaseUser"];
   user: ReturnType<typeof useSleeperUser>["user"];
@@ -59,6 +76,9 @@ export function useDraftPredictions({
   /** The selected league and loadRoster as of the latest render (read when the pick-landed effect runs). */
   selectedLeagueRef: RefObject<SleeperLeague | null>;
   loadRosterRef: RefObject<((league: SleeperLeague, opts?: { fresh?: boolean }) => Promise<void>) | null>;
+  /** The class of a practice rookie draft under way on the board (P3; null: none). The other managers' real drafts of
+   *  that class are read for it, outside Weeks 1–17 as for a real draft. */
+  practiceSeason?: string | null;
 }) {
   // Drafted players keyed by both Sleeper player_id AND `name:<normalized>` so the rookie
   // board (which often contains name-only entries from FantasyCalc with no player_id)
@@ -90,11 +110,15 @@ export function useDraftPredictions({
     return m;
   }, [rosters, myDraftRosterId]);
   const draftOwnerIds = useMemo(() => [...new Set([...draftRosterOwners.values()].flat())], [draftRosterOwners]);
+  // A practice reads the class it drafts; the league's own draft of that class (not started) is left out as ever.
+  const ownerSeason = practiceSeason ?? (draftSettings?.season ? String(draftSettings.season) : null);
+  const ownerExcludeDraftId = draftSettings && String(draftSettings.season) === ownerSeason ? draftSettings.draft_id ?? null : null;
   const ownerRookiePicks = useOwnerRookiePicks(
     draftOwnerIds,
-    draftSettings?.season ? String(draftSettings.season) : null,
-    draftSettings?.draft_id ?? null,
-    mainTab === "DRAFT" && draftHubSection === "BOARD" && draftBoardLoads && !!draftSettings && draftSettings.status !== "complete",
+    ownerSeason,
+    ownerExcludeDraftId,
+    mainTab === "DRAFT" && draftHubSection === "BOARD" && draftBoardLoads
+      && (practiceSeason != null || (!!draftSettings && draftSettings.status !== "complete")),
   );
 
   // Everyone else's pool in the market's order: the network consensus once the user's compile for
@@ -103,14 +127,7 @@ export function useDraftPredictions({
   // A rookie's value: the league's FC value by his Sleeper id, else his own (rookieMarketValue —
   // until 2026-11-28 any player of the same name in the player map, a veteran included).
   const draftMarket = useMemo(() => {
-    const CONSENSUS_MIN_DRAFTS = 500;
-    const consensusActive = !!consensusCurrentYear && consensusCurrentYear.draftCount >= CONSENSUS_MIN_DRAFTS;
-    const consensusByNormName: Record<string, number> = {};
-    if (consensusActive) {
-      consensusCurrentYear!.rows.forEach((row) => {
-        if (row.player_name && row.avg_pick_no > 0) consensusByNormName[normalizeRookieName(row.player_name)] = row.avg_pick_no;
-      });
-    }
+    const { active: consensusActive, byName: consensusByNormName } = networkConsensusPicks(consensusCurrentYear);
     return marketOrder(marketPool, {
       valueOf: (r) => rookieMarketValue(r, leagueAdjustedFcValues),
       consensusPickOf: (r) => consensusByNormName[normalizeRookieName(r.name)],
@@ -158,11 +175,11 @@ export function useDraftPredictions({
     const drafts = ownerRookiePicks.check?.drafts ?? [];
     const signals = new Map<number, OwnerPickSignal>();
     for (const [rid, ids] of draftRosterOwners) {
-      const s = ownerPickSignal(ids, drafts, draftSettings?.draft_id ?? null);
+      const s = ownerPickSignal(ids, drafts, ownerExcludeDraftId);
       if (s) signals.set(rid, s);
     }
-    return { signals, nameIds: pickNameIds(drafts), draftsRead: drafts.length };
-  }, [ownerRookiePicks.check, draftRosterOwners, draftSettings?.draft_id]);
+    return { signals, nameIds: pickNameIds(drafts), draftsRead: drafts.length, season: ownerSeason };
+  }, [ownerRookiePicks.check, draftRosterOwners, ownerExcludeDraftId, ownerSeason]);
 
   const predictedDraftPicks = useMemo(() => {
     if (!draftSettings || !rosters.length || !draftMarket.length || !selectedLeague) return {};
@@ -206,5 +223,5 @@ export function useDraftPredictions({
     [boardRookies, draftedPlayerIds]
   );
 
-  return { draftedPlayerIds, draftNight, predictedDraftPicks, draftPoolRanks, draftPredictionView, topAvailableRookies };
+  return { draftedPlayerIds, draftNight, predictedDraftPicks, draftPoolRanks, draftPredictionView, topAvailableRookies, draftOwnerSignals };
 }

@@ -40,8 +40,16 @@ beforeEach(() => {
 describe("useDraftBoardProspects", () => {
   it("has no board and reads nothing when nobody is signed in", () => {
     const { result } = renderHook(() => useDraftBoardProspects(null, null, true));
-    expect(result.current).toEqual({ rows: [] });
+    expect(result.current.rows).toEqual([]);
     expect(h.reads).toEqual([]);
+  });
+
+  it("says which class the board is on once that has settled (practice draft plan P3)", () => {
+    const settled = renderHook(() => useDraftBoardProspects(null, null, true));
+    expect(settled.result.current.classYear).toBe(2027);
+    h.ready = false;
+    const waiting = renderHook(() => useDraftBoardProspects(null, null, true));
+    expect(waiting.result.current.classYear).toBeNull();
   });
 
   it("reads nothing until it's active", () => {

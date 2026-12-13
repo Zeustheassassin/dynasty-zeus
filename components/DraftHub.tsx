@@ -1,6 +1,6 @@
 "use client";
 import Tabs from "./ui/Tabs";
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import type { DraftSection } from "../lib/siteNav";
 import { isDraftBoardDormant } from "../lib/helpers";
 import type {
@@ -8,7 +8,9 @@ import type {
   AugmentedPick, RookieBoardPlayer, PredictedPick, DraftPoolRanks, LeagueOverviewEntry,
 } from "../lib/types";
 import HistoryTab from "./draftHub/HistoryTab";
-import LiveDraftBoard from "./draftHub/LiveDraftBoard";
+import LiveDraftBoard, { type LiveBoardPractice } from "./draftHub/LiveDraftBoard";
+import { RookiePracticePanel } from "./draftHub/PracticeRookie";
+import type { RookiePracticeView } from "../app/hooks/useRookiePractice";
 import RookieBigBoard from "./draftHub/RookieBigBoard";
 import LeagueFormatsTab from "./draftHub/LeagueFormatsTab";
 import AllDraftsTab from "./draftHub/AllDraftsTab";
@@ -74,7 +76,15 @@ interface DraftHubProps {
   onSwitchLeague: (leagueId: string) => void;
   /** Opens a player's card (a name on the Startup Board). */
   openPlayer: (id: string) => void;
+  /** The selected league's practice rookie draft on the Live Draft Board (practice draft plan P3). */
+  rookiePractice?: RookiePracticeView;
 }
+
+// A practice reads and writes no set picks: the board gets none and a setter that does nothing.
+const NO_SET_PICKS: Record<string, string> = {};
+const noSetPicks: React.Dispatch<React.SetStateAction<Record<string, string>>> = () => {};
+const NO_DRAFT_ORDER: Record<string, number> = {};
+const noRefresh = () => {};
 
 // ── Component ──────────────────────────────────────────────────────────────
 function DraftHub({
@@ -91,12 +101,28 @@ function DraftHub({
   leagues,
   nflState, onOpenScouting, onOpenProspect,
   leagueOverviewData, draftBoardProspects, onOpenLiveDraft, onSwitchLeague, openPlayer,
+  rookiePractice,
 }: DraftHubProps) {
   const [rookieSearch, setRookieSearch] = useState("");
   // The Rookie Big Board's league picker (null = OVR), kept while the Draft Hub is open.
   const [boardLeagueId, setBoardLeagueId] = useState<string | null>(null);
 
   const dormant = isDraftBoardDormant(nflState);
+  // A practice rookie draft stands in for the league's draft on the Live Draft Board alone (it opens the board in
+  // Weeks 1–17 too); everything else on this screen keeps reading the real one.
+  const practiceBoard = rookiePractice?.board ?? null;
+  const boardPractice = useMemo((): LiveBoardPractice | undefined => {
+    if (!rookiePractice?.ready) return undefined;
+    const clock = rookiePractice.board?.clock ?? null;
+    return {
+      panel: <RookiePracticePanel practice={rookiePractice} />,
+      on: !!rookiePractice.board,
+      headerNames: rookiePractice.board?.headerNames,
+      clockSlot: clock?.pick?.slot ?? null,
+      clockMine: !!clock?.mine,
+      onDraft: rookiePractice.draft,
+    };
+  }, [rookiePractice]);
   const TABS: { key: DraftSection; label: string }[] = [
     { key: "BOARD",       label: "Live Draft Board" },
     { key: "ALL_DRAFTS",  label: "All My Drafts" },
@@ -122,30 +148,31 @@ function DraftHub({
          ══════════════════════════════════════════════════════ */}
       {draftHubSection === "BOARD" && (
         <LiveDraftBoard
-          myDraftSlotPicks={myDraftSlotPicks}
-          setMyDraftSlotPicks={setMyDraftSlotPicks}
+          myDraftSlotPicks={practiceBoard ? NO_SET_PICKS : myDraftSlotPicks}
+          setMyDraftSlotPicks={practiceBoard ? noSetPicks : setMyDraftSlotPicks}
           draftSlotEditing={draftSlotEditing}
           setDraftSlotEditing={setDraftSlotEditing}
           draftSlotSearchQuery={draftSlotSearchQuery}
           setDraftSlotSearchQuery={setDraftSlotSearchQuery}
           user={user}
-          draftSettings={draftSettings}
-          draftPicks={draftPicks}
-          draftOrder={draftOrder}
-          allPicks={allPicks}
-          boardRookies={boardRookies}
-          myPickList={myPickList}
-          draftedPlayerIds={draftedPlayerIds}
-          predictedDraftPicks={predictedDraftPicks}
-          draftPoolRanks={draftPoolRanks}
-          topAvailableRookies={topAvailableRookies}
+          draftSettings={practiceBoard ? practiceBoard.draftSettings : draftSettings}
+          draftPicks={practiceBoard ? practiceBoard.draftPicks : draftPicks}
+          draftOrder={practiceBoard ? NO_DRAFT_ORDER : draftOrder}
+          allPicks={practiceBoard ? practiceBoard.allPicks : allPicks}
+          boardRookies={practiceBoard ? practiceBoard.boardRookies : boardRookies}
+          myPickList={practiceBoard ? practiceBoard.myPickList : myPickList}
+          draftedPlayerIds={practiceBoard ? practiceBoard.draftedPlayerIds : draftedPlayerIds}
+          predictedDraftPicks={practiceBoard ? practiceBoard.predictedDraftPicks : predictedDraftPicks}
+          draftPoolRanks={practiceBoard ? practiceBoard.draftPoolRanks : draftPoolRanks}
+          topAvailableRookies={practiceBoard ? practiceBoard.topAvailableRookies : topAvailableRookies}
           orderView={liveDraftOrderView}
-          predictionView={draftPredictionView}
-          refreshDraftBoard={refreshDraftBoard}
-          loadingDraftRefresh={loadingDraftRefresh}
-          dormant={dormant}
+          predictionView={practiceBoard ? undefined : draftPredictionView}
+          refreshDraftBoard={practiceBoard ? noRefresh : refreshDraftBoard}
+          loadingDraftRefresh={practiceBoard ? false : loadingDraftRefresh}
+          dormant={dormant && !practiceBoard}
           onOpenHistory={() => setDraftHubSection("HISTORY")}
           onOpenStartupBoard={() => setDraftHubSection("STARTUP")}
+          practice={boardPractice}
         />
       )}
 

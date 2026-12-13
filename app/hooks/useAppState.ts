@@ -79,6 +79,8 @@ import { withProjectionSource } from "../../lib/settings/appSettings";
 import type { LineupSource } from "../../lib/projections/lineupModel";
 import { useLeagueMateProfiles } from "./useLeagueMateProfiles";
 import { useLeagueNavigation } from "./useLeagueNavigation";
+import { useRookiePractice } from "./useRookiePractice";
+import { usePracticeRookie } from "../../hooks/usePracticeRookie";
 import { sleeperApi } from "../../lib/sleeperApi";
 import {
   ROSTER_OVERVIEW_FRESH_GAP_MS, ROSTER_DATA_MAX_AGE_MS,
@@ -825,14 +827,16 @@ leagueFromHistoryRef.current = (leagueId: string) => {
 
   // The rookies a draft picks from: the watch on every rookie draft the user is in, the user's board in the drafting
   // league's order, the market's pool, and (offseason) the Simulator's mock draft: app/hooks/useRookieDraftPool.ts.
+  // The selected league's practice rookie draft (practice draft plan P3): kept in this browser alone.
+  const rookiePracticeStore = usePracticeRookie(selectedLeague?.league_id ?? null);
   const {
-    draftWatch, draftBoardProspects, liveDraftOrderView,
-    boardRookies, myPickList, marketPool,
+    draftWatch, draftBoardProspects, draftBoardClassYear, liveDraftOrderView,
+    boardRookies, myPickList, marketPool, unvaluedRookieValue,
     offseasonLines, projectedRookiesByRoster,
   } = useRookieDraftPool({
     supabaseUser, user, leagues, selectedLeague, selectedLeagueRookieDraft, rosters, allPicks, players, rookies,
     nflState, currentNflWeek, draftBoardLoads, mainTab, draftHubSection,
-    pickFcValues, leagueAdjustedFcValues, winNow,
+    pickFcValues, leagueAdjustedFcValues, winNow, rookiePracticeOn: rookiePracticeStore.session != null,
   });
   // Sleeper's projections for every regular-season week still to play, through the latest week any
   // of the user's leagues plays before its playoffs, and for the weeks their playoff rounds are
@@ -987,12 +991,24 @@ leagueFromHistoryRef.current = (leagueId: string) => {
 
   // The Live Draft Board's predictions and draft night (every draft's row, its alerts, the re-read of the selected
   // league when a pick lands): app/hooks/useDraftPredictions.ts.
-  const { draftedPlayerIds, draftNight, predictedDraftPicks, draftPoolRanks, draftPredictionView, topAvailableRookies } = useDraftPredictions({
+  // A kept practice reads the other managers' real drafts of its class, unless this league's real draft is under way.
+  const boardDraftLive = draftSettings?.league_id === selectedLeague?.league_id
+    && (draftSettings?.status === "drafting" || draftSettings?.status === "paused");
+  const { draftedPlayerIds, draftNight, predictedDraftPicks, draftPoolRanks, draftPredictionView, topAvailableRookies, draftOwnerSignals } = useDraftPredictions({
     supabaseUser, user, leagues, selectedLeague, rosters, allPicks, players, leagueOverviewData,
     draftPicks, draftSettings, draftBoardLoads, mainTab, draftHubSection,
     consensusCurrentYear, marketPool, myPickList, boardRookies, draftBoardProspects, draftWatch, myDraftSlotPicks,
     pickFcValues, leagueAdjustedFcValues,
     mergeDashboardAlerts, refreshDraftBoard, selectedLeagueRef, loadRosterRef,
+    practiceSeason: rookiePracticeStore.session && !boardDraftLive ? rookiePracticeStore.session.state.setup.season : null,
+  });
+  // The practice as the Live Draft Board reads a draft: app/hooks/useRookiePractice.ts.
+  const rookiePractice = useRookiePractice({
+    store: rookiePracticeStore, boardOpen: mainTab === "DRAFT" && draftHubSection === "BOARD",
+    userId: user?.user_id ?? null, selectedLeague, leagueReady: !!selectedLeague && readyLeagueId === selectedLeague.league_id,
+    rosters, users, allPicks, players, draftSettings, selectedLeagueRookieDraft, classYear: draftBoardClassYear,
+    marketPool, boardRookies, myPickList, unvaluedRookieValue, leagueAdjustedFcValues, consensusCurrentYear,
+    dynamicPickValues: selectedLeagueDynamicPickValues, ownerSignals: draftOwnerSignals,
   });
   const dashboardOwnedPlayers = useMemo(() => buildOwnedPlayers(allLeagueData, players), [allLeagueData, players]);
 
@@ -1285,6 +1301,7 @@ const leagueUpdating = updatingLeagueRosters
     myPickList,
     liveDraftOrderView,
     draftPredictionView,
+    rookiePractice,
     draftBoardProspects,
     onOpenLiveDraft,
     tradeHubSection,

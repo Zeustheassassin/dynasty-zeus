@@ -1,19 +1,22 @@
 "use client";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { normalizeRookieName } from "../../components/draftHub/shared";
 import { CURRENT_YEAR, DEFAULT_SCORING } from "../../lib/helpers";
 import { draftBoardRookies, unionRookies } from "../../lib/helpers/draftBoard";
 import { draftStage } from "../../lib/helpers/myDrafts";
+import { rookieMarketPool } from "../../lib/helpers/rookiePool";
 import { projectRookiesByRoster, rookieDraftDone, rookiePoolId } from "../../lib/helpers/rookieProjection";
+import { getFcValuesRaw } from "../../lib/fcValuesStore";
+import { logger } from "../../lib/logger";
 import { consensusPlaceholder } from "../../lib/helpers/simRookies";
 import { nextSeasonSummary, rookieStrength } from "../../lib/projections/outlook";
 import { useDraftBoardProspects } from "../../hooks/useDraftBoardProspects";
 import { useLiveDraftLeagueOrder } from "../../hooks/useLiveDraftLeagueOrder";
 import { MY_DRAFTS_IDLE_MS, useMyDrafts } from "../../hooks/useMyDrafts";
-import type { useRookieBoardState } from "../../hooks/useRookieBoardState";
+import { ROOKIE_YEAR, type useRookieBoardState } from "../../hooks/useRookieBoardState";
 import { useBoardRookieRows } from "../../hooks/useRookieProjections";
 import type { useSleeperUser } from "../../hooks/useSleeperUser";
-import type { AugmentedPick, SleeperDraft, SleeperLeague, SleeperPlayer, SleeperRoster } from "../../lib/types";
+import type { AugmentedPick, RookieBoardPlayer, SleeperDraft, SleeperLeague, SleeperPlayer, SleeperRoster } from "../../lib/types";
 import type { useAuthState } from "./useAuthState";
 import type { useHubRouting } from "./useHubRouting";
 import type { useNflState } from "./useNflState";
@@ -21,15 +24,40 @@ import type { useWinNowValues } from "./useWinNowValues";
 
 type Routing = Pick<ReturnType<typeof useHubRouting>, "mainTab" | "draftHubSection">;
 
+const log = logger("app/hooks/useRookieDraftPool");
+const NO_ROOKIES: RookieBoardPlayer[] = [];
+
+/**
+ * The market's pool for the class the user's board is on. `rookies` is the calendar year's class (it turns January
+ * 1) and the board turns to the next class at the Week 1 kickoff, so from September to New Year the two are a class
+ * apart: the board's prospects were being matched by name to last spring's rookies. Then the pool is FantasyCalc's
+ * rookies of the board's class (none until it lists them; Sleeper's ADP list has no next class before January), read
+ * from the values the app already holds. Practice draft plan P3, 2026-12-12.
+ */
+function useClassRookies(rookies: RookieBoardPlayer[], classYear: number | null, active: boolean): RookieBoardPlayer[] {
+  const other = classYear != null && String(classYear) !== ROOKIE_YEAR;
+  const [loaded, setLoaded] = useState<{ year: number; pool: RookieBoardPlayer[] } | null>(null);
+  useEffect(() => {
+    if (!other || !active || classYear == null) return;
+    let cancelled = false;
+    getFcValuesRaw(2, true).then((raw) => {
+      if (!cancelled) setLoaded({ year: classYear, pool: rookieMarketPool([], Array.isArray(raw) ? raw : [], classYear) });
+    }, (e: unknown) => { log.warn("class rookie pool load failed", { err: String(e) }); });
+    return () => { cancelled = true; };
+  }, [other, active, classYear]);
+  if (!other) return rookies;
+  return loaded && loaded.year === classYear ? loaded.pool : NO_ROOKIES;
+}
+
 /**
  * The rookies a draft picks from: the watch on every rookie draft the user is in, the user's draft board in the
  * drafting league's order, the market's pool beside it, and (offseason) which rookie the Simulator's mock draft
  * gives each team. Moved whole out of useAppState (follow-up F8, 2026-12-04).
  */
 export function useRookieDraftPool({
-  supabaseUser, user, leagues, selectedLeague, selectedLeagueRookieDraft, rosters, allPicks, players, rookies,
+  supabaseUser, user, leagues, selectedLeague, selectedLeagueRookieDraft, rosters, allPicks, players, rookies: calendarRookies,
   nflState, currentNflWeek, draftBoardLoads, mainTab, draftHubSection,
-  pickFcValues, leagueAdjustedFcValues, winNow,
+  pickFcValues, leagueAdjustedFcValues, winNow, rookiePracticeOn = false,
 }: Routing & {
   supabaseUser: ReturnType<typeof useAuthState>["supabaseUser"];
   user: ReturnType<typeof useSleeperUser>["user"];
@@ -49,6 +77,9 @@ export function useRookieDraftPool({
   pickFcValues: Record<string, number>;
   leagueAdjustedFcValues: Record<string, number>;
   winNow: ReturnType<typeof useWinNowValues>;
+  /** A practice rookie draft is kept for the selected league (P3): the Live Draft Board reads the league's order for
+   *  it in Weeks 1–17 too. Nothing here calls Sleeper for it. */
+  rookiePracticeOn?: boolean;
 }) {
   // ── The offseason mock rookie draft reads the user's board (positional value stage 8) ──
   // Outside the regular season, while the selected league's rookie draft is still ahead, the
@@ -69,15 +100,18 @@ export function useRookieDraftPool({
     user?.user_id ?? null, leagues.find((l) => l.season)?.season ?? CURRENT_YEAR, leagues, draftBoardLoads && !!user, MY_DRAFTS_IDLE_MS,
   );
   const anyDraftOpen = !!draftWatch.check?.drafts.some((d) => draftStage(d.status) !== "done");
-  const { rows: draftBoardProspects } =
-    useDraftBoardProspects(supabaseUser?.id ?? null, nflState, mainTab === "DRAFT" || simMockDraftRuns || anyDraftOpen);
+  const boardActive = mainTab === "DRAFT" || simMockDraftRuns || anyDraftOpen;
+  const { rows: draftBoardProspects, classYear: draftBoardClassYear } =
+    useDraftBoardProspects(supabaseUser?.id ?? null, nflState, boardActive);
+  // The market's rookies of the board's class (see useClassRookies).
+  const rookies = useClassRookies(calendarRookies, draftBoardClassYear, boardActive);
   // In the drafting league's order (positional value stage 3): OVR place × the
   // league's multiplier on the user's Pick Values, as the Rookie Big Board's
   // "Order for" shows it; OVR until the NFL seasons load (on the Live Draft Board, and on any tab
   // while the offseason mock rookie draft runs).
   const liveDraftOrder = useLiveDraftLeagueOrder(
     draftBoardProspects, leagues, selectedLeague?.league_id ?? null, pickFcValues,
-    (mainTab === "DRAFT" && draftHubSection === "BOARD" && draftBoardLoads) || simMockDraftRuns,
+    (mainTab === "DRAFT" && draftHubSection === "BOARD" && (draftBoardLoads || rookiePracticeOn)) || simMockDraftRuns,
   );
   const liveDraftOrderView = liveDraftOrder.view;
   // A linked prospect (the Sleeper link, migration 110) is his Sleeper id; his FC value comes from
@@ -169,8 +203,8 @@ export function useRookieDraftPool({
   );
 
   return {
-    draftWatch, draftBoardProspects, liveDraftOrderView,
-    boardRookies, myPickList, marketPool,
+    draftWatch, draftBoardProspects, draftBoardClassYear, liveDraftOrderView,
+    boardRookies, myPickList, marketPool, unvaluedRookieValue,
     offseasonLines, projectedRookiesByRoster,
   };
 }
