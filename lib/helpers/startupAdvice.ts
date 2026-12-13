@@ -71,7 +71,9 @@
 //                third card when it is not among the three already.
 //   handcuffs    for each running back he holds who leads his NFL team's
 //                backfield (first on Sleeper's depth chart; with no chart, the
-//                dearest back the team has): the next back behind him who is
+//                dearest back the team has; outside weeks 1–17, the user's own
+//                chart where he has set the room: offseason depth chart plan
+//                D5, lib/depthChartPlaces.ts): the next back behind him who is
 //                still on the board, with the chance the room takes him before
 //                his pick after. At HANDCUFF_SOON or more it reads as about to
 //                go.
@@ -232,8 +234,13 @@ export interface StartupAdviceInput {
   mine: AdviceTeam;
   others: readonly AdviceTeam[];
   backs?: readonly AdviceBack[];
-  /** A player's place in his NFL team's depth chart at his position (Sleeper's depth_chart_order). */
+  /** A player's place in his NFL team's depth chart at his position (Sleeper's depth_chart_order, or the user's
+   *  own chart's place from 1 where it reads his: D5). */
   depthOf?: ((playerId: string) => number | null | undefined) | null;
+  /** A player's NFL team for the handcuffs, when the caller reads the user's own chart (D5: an arrival is on his
+   *  new team, a player leaving to a team unknown on none = null). Undefined = the board row's team. The backs'
+   *  `team` must be in the same spelling. */
+  teamOf?: ((playerId: string) => string | null | undefined) | null;
   /** NEED_STEP unless given. 0: need counts for nothing, and the plan is who to take now and who can wait alone (the
    *  offline check of the advice reads the two apart: scripts/model/practice-advice-check.ts). */
   needStep?: number;
@@ -595,7 +602,11 @@ export function startupAdvice(input: StartupAdviceInput): StartupAdvice | null {
   const seenTeams = new Set<string>();
   // His lead back of a team first, so two backs of one team name one handcuff.
   const backs = [...(input.backs ?? [])].filter((b) => b.team).sort((a, b) => (a.depth ?? 99) - (b.depth ?? 99) || b.value - a.value);
-  const teamBacks = input.rows.filter((r) => r.pos === "RB" && r.kind !== "pick" && r.team);
+  const rowTeam = (r: AdviceRow): string | null => {
+    const t = r.playerId != null ? input.teamOf?.(r.playerId) : undefined;
+    return t !== undefined ? t : r.team ?? null;
+  };
+  const teamBacks = input.rows.filter((r) => r.pos === "RB" && r.kind !== "pick" && rowTeam(r));
   for (const back of backs) {
     const team = back.team!;
     if (seenTeams.has(team)) continue;
@@ -603,10 +614,10 @@ export function startupAdvice(input: StartupAdviceInput): StartupAdvice | null {
     // Only a team's lead back has a handcuff: first on its depth chart, or with no chart the dearest back it has.
     const lead = back.depth != null
       ? back.depth <= 1
-      : !teamBacks.some((r) => r.team === team && r.playerId !== back.playerId && r.blend > back.value);
+      : !teamBacks.some((r) => rowTeam(r) === team && r.playerId !== back.playerId && r.blend > back.value);
     if (!lead) continue;
     const behind = byPos[1]
-      .filter((r) => r.team === team && r.playerId != null && !mineIds.has(r.playerId))
+      .filter((r) => rowTeam(r) === team && r.playerId != null && !mineIds.has(r.playerId))
       .map((r) => ({ r, depth: depthOf(r.playerId) }))
       // Behind him: lower on the depth chart when both places are known, else the cheaper of the two.
       .filter((x) => (back.depth != null && x.depth != null ? x.depth > back.depth : x.r.blend < back.value))

@@ -17,6 +17,8 @@
 //   projection  the model's points still to come this season and next
 //               season's points a game × games, the selected league's scoring
 //   contract    his NFL deal and the coming season's call (Players → Contracts)
+//   depth chart his place on the user's own chart for the season to come
+//               (Players → Depth Charts; offseason depth chart plan D5)
 //   yours       how many of the user's leagues he is in and starts in, who has
 //               him in the selected league, and the user's stance on him
 //   scouting    the user's own grade, when he was one of the user's prospects
@@ -30,6 +32,8 @@ import { useLeague } from "../../lib/LeagueContext";
 import { useValues } from "../../lib/ValuesContext";
 import { useModalBehavior } from "../../lib/hooks/useModalBehavior";
 import { useContractSituation } from "../../hooks/useContractSituation";
+import { useChartRead } from "../../hooks/useChartRead";
+import { chartLine } from "../../lib/depthChartPlaces";
 import { useModelMarket } from "../../hooks/useModelMarket";
 import { SHORT_SEASON_GAMES } from "../../lib/projections/modelValue";
 import { activeStance, MY_STANCES, THEIR_STANCES, type PlayerStances, type Stance } from "../../lib/helpers/generator/stances";
@@ -151,6 +155,7 @@ export default function PlayerCard({
   const mm = useModelMarket(selectedLeague, rosters.length, currentNflWeek);
   const { situation, loading: contractsLoading, error: contractsError } = useContractSituation();
   const scout = useScoutGrade(playerId);
+  const chart = useChartRead(players, Object.keys(rawFcValues).length ? rawFcValues : leagueAdjustedFcValues);
   const [allLeagues, setAllLeagues] = useState(false);
 
   const p = players[playerId];
@@ -288,6 +293,17 @@ export default function PlayerCard({
             </p>
           )}
         </Block>
+
+        {(() => {
+          const line = chart ? chartLine(chart, playerId, pos) : null;
+          if (!chart || !line) return null;
+          return (
+            <Block label="Your depth chart">
+              <p>Your {chart.season} chart: <span className="text-ink">{line.text}</span>.</p>
+              {line.sleeperOrder && <p className="text-[12px] text-ink-3">Sleeper&apos;s order: you haven&apos;t set this room (Players → Depth Charts).</p>}
+            </Block>
+          );
+        })()}
 
         <Block label="Your teams">
           {share ? (

@@ -25,13 +25,14 @@ import { useClassDraft } from "../../hooks/useClassDraft";
 import { sleeperDiff } from "../../lib/depthChartDraft";
 import DepthChartReview from "./DepthChartReview";
 import { useValues } from "../../lib/ValuesContext";
-import { overrideFor, type OverrideCall } from "../../lib/contractSituation";
+import { type OverrideCall } from "../../lib/contractSituation";
+import { chartPlayersFrom } from "../../lib/depthChartPlaces";
 import {
   buildLadders, draftEntry, DRAFT_ROUND_LABEL, DRAFT_ROUNDS, editedTeams, entryIds, moveState,
   placeLabel, placeSection, placeStarts, resetRoom, setMove, setRoom, shift, teamAbbr,
   type ChartPlayer, type DepthChartDoc, type DraftRound, type LadderEntry, type RoomLadder,
 } from "../../lib/depthChartBuilder";
-import { NFL_TEAMS, nflTeamId } from "../../lib/nflDraft";
+import { NFL_TEAMS } from "../../lib/nflDraft";
 import { ROOM_POSITIONS, type RoomPos } from "../../lib/nflRooms";
 import { STATUS_CLASSES } from "../../lib/uiTheme";
 import type { SleeperPlayer } from "../../lib/types";
@@ -67,23 +68,10 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
   // then the chart's moves alone say who leaves (lib/depthChartBuilder.ts header).
   const callsApply = situation != null && situation.season === season;
 
-  const chartPlayers = useMemo<ChartPlayer[]>(() => {
-    const out: ChartPlayer[] = [];
-    for (const [id, p] of Object.entries(players)) {
-      if (!p || !ROOM_POSITIONS.includes(p.position as RoomPos) || p.active === false) continue;
-      // Free agents too: they're found by the arrival search; a ladder lists one only once he is moved to it.
-      const team = nflTeamId(p.team);
-      const otcId = situation?.bySleeper[id];
-      const sit = otcId != null ? situation?.players[otcId] : undefined;
-      out.push({
-        id, name: p.full_name || `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim() || id,
-        pos: p.position as RoomPos, teamId: team, order: p.depth_chart_order ?? null, spot: p.depth_chart_position ?? null,
-        share: sit?.snapShare ?? null, value: values[id] ?? 0, exp: p.years_exp ?? null,
-        call: callsApply && otcId != null ? overrideFor(overrides, otcId, season) : undefined,
-      });
-    }
-    return out;
-  }, [players, situation, overrides, values, callsApply, season]);
+  const chartPlayers = useMemo<ChartPlayer[]>(
+    () => chartPlayersFrom(players, situation, overrides, values, season),
+    [players, situation, overrides, values, season],
+  );
 
   const ladders = useMemo(() => buildLadders(doc, chartPlayers), [doc, chartPlayers]);
   const edited = useMemo(() => editedTeams(doc, ladders), [doc, ladders]);

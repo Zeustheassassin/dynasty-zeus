@@ -1,6 +1,7 @@
 import type { SleeperPlayer } from "../types";
 
-const UNAVAILABLE = /out|ir|suspended|inactive/i;
+/** A status that keeps a player off the field (out, IR, suspended, inactive). */
+export const UNAVAILABLE = /out|ir|suspended|inactive/i;
 
 /** Starting spots per position in 11 personnel. Sleeper's depth_chart_order counts a team's whole room in one list
  *  (checked 2026-12-08: Cleveland's receivers ran Boston LWR 1, Concepcion SWR 2, Jeudy RWR 3, Bond SWR 4), so the

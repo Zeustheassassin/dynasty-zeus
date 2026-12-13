@@ -3,6 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { supabase } from "../../lib/supabaseclient";
 import { logger } from "../../lib/logger";
 import { nextManUp } from "../../lib/helpers/depthChart";
+import { chartRulesNow, nextManUpOnChart } from "../../lib/depthChartPlaces";
+import { teamAbbr } from "../../lib/depthChartBuilder";
+import { useChartRead } from "../../hooks/useChartRead";
 import { isStaleStandingAlert, standingChange, worthKnowing } from "../../lib/helpers/home/worthKnowing";
 import type { OwnedPlayerEntry } from "../../lib/helpers/ownedPlayers";
 import { priceWindowAlerts } from "../../lib/helpers/priceTiming/windowNotices";
@@ -71,6 +74,12 @@ export function useAlertFeed({
   // compares FC entries (all positions) against a QB/RB/WR/TE-only snapshot, so it can stay true
   // forever and would otherwise re-upsert on every alert-effect run.
   const snapshotExpandAttemptedRef = useRef<string | null>(null);
+  // Next man up reads the user's own depth chart outside weeks 1–17 (offseason depth chart plan D5,
+  // lib/depthChartPlaces.ts); in season it is this week's game, Sleeper's chart. Nothing loads in season. A ref, so
+  // the chart arriving doesn't re-run the snapshot effect below.
+  const chartRead = useChartRead(players, calcFcValues, chartRulesNow(nflState));
+  const chartReadRef = useRef(chartRead);
+  useEffect(() => { chartReadRef.current = chartRead; }, [chartRead]);
 
   // ── League transactions feed ──────────────────────────────────────────────
   // Reads pre-annotated rows from league_transactions_cache. Rows are
@@ -248,20 +257,26 @@ export function useAlertFeed({
 
         // Opportunity alert: when a tracked player goes out, surface their backup
         if (/out|doubtful|ir|suspended|inactive/i.test(nextStatus)) {
-          const moving = nextManUp(players, playerId);
+          const chart = chartReadRef.current;
+          const onChart = chart ? nextManUpOnChart(chart, players, playerId) : undefined;
+          const moving = onChart !== undefined ? onChart : nextManUp(players, playerId);
           if (moving) {
             const [backupId, backup] = moving;
+            const role = onChart ? `moves up on your ${chart!.season} depth chart` : "moves into an expanded role";
+            // On his chart, the team he plays for there (an arrival's Sleeper team is still his old one).
+            const chartTeam = onChart ? chart!.places.get(backupId)?.teamId : undefined;
+            const backupTeam = chartTeam != null ? teamAbbr(chartTeam) : backup.team;
             incomingAlerts.push({
               id: `opp-${playerId}-${backupId}`,
               category: "market",
               source: "internal",
               severity: "medium",
               title: `${backup.full_name} opportunity`,
-              detail: `With ${snapshot.full_name} now ${nextStatus.toLowerCase()}, ${backup.full_name} (${backup.team}) moves into an expanded role.`,
+              detail: `With ${snapshot.full_name} now ${nextStatus.toLowerCase()}, ${backup.full_name} (${backupTeam}) ${role}.`,
               actionable: true,
               timestamp: Date.now(),
               playerId: String(backupId),
-              teamLabel: backup.team || null,
+              teamLabel: backupTeam || null,
               payload: { injuredPlayerId: playerId, injuredName: snapshot.full_name, triggerStatus: nextStatus },
             });
           }

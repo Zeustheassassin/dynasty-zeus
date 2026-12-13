@@ -130,14 +130,15 @@ async function load() {
   }
 }
 
-/** The chart and its edit: `update(fn)` applies fn to the current doc, keeps it in this browser and saves it. */
-export function useDepthChart() {
+/** The chart and its edit: `update(fn)` applies fn to the current doc, keeps it in this browser and saves it.
+ *  `enabled` false = don't start the load (a reader that only needs it at some times of year: D5's alert feed). */
+export function useDepthChart(enabled = true) {
   const s = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   useEffect(() => {
-    if (started) return;
+    if (!enabled || started) return;
     started = true;
     void load();
-  }, []);
+  }, [enabled]);
   const update = useCallback((fn: (doc: DepthChartDoc) => DepthChartDoc) => {
     const next = fn(state.doc);
     if (next === state.doc) return;

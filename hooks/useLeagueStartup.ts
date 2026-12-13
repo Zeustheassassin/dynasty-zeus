@@ -36,6 +36,8 @@ import { useAuth } from "../lib/AuthContext";
 import { useDraftNightState } from "../lib/DraftNightContext";
 import { useLeague } from "../lib/LeagueContext";
 import { usePlayers } from "../lib/PlayersContext";
+import { useChartRead } from "./useChartRead";
+import { chartRulesNow, chartTeamAndDepth } from "../lib/depthChartPlaces";
 import { practiceListedDraft, practiceSleeperPicks, practiceTradedPicks, type PracticeSession } from "../lib/helpers/practiceDraft";
 import { draftedKeys, draftPickOrder, draftRounds, draftStage, myDraftRow, type DraftSlotPick, type DraftStage, type ListedDraft, type MyDraftRow } from "../lib/helpers/myDrafts";
 import { getCurrentNflWeek } from "../lib/helpers/season";
@@ -268,6 +270,10 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
     [players, ageDay],
   );
 
+  // The handcuffs read the user's own depth chart outside weeks 1–17 (offseason depth chart plan D5): a startup then
+  // drafts for the season to come, the one his chart is for. In season, Sleeper's chart (nothing of his loads).
+  const chartRead = useChartRead(players, null, chartRulesNow(nflState));
+
   // 12/13: which of his best to take now and which can wait, read over his next few picks; his needs against what the
   // other teams hold; the handcuffs of his backs.
   const advice = useMemo((): StartupAdvice | null => {
@@ -296,7 +302,10 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
       backs.push({
         playerId: String(p.player_id),
         name: [p.metadata?.first_name, p.metadata?.last_name].filter(Boolean).join(" ") || info?.full_name || String(p.player_id),
-        team: info?.team ?? p.metadata?.team ?? null, depth: info?.depth_chart_order ?? null, value: blendOf.get(String(p.player_id)) ?? 0,
+        ...(chartRead
+          ? chartTeamAndDepth(chartRead, players, String(p.player_id))
+          : { team: info?.team ?? p.metadata?.team ?? null, depth: info?.depth_chart_order ?? null }),
+        value: blendOf.get(String(p.player_id)) ?? 0,
       });
     }
     const deadline = qbRoomDeadline(roomTeams);
@@ -306,8 +315,11 @@ export function useLeagueStartup({ user, leagues, nflState, previewKind, underWa
       picksLeft: order.filter((o) => !madeNos.has(o.pickNo) && o.pickNo <= deadline && o.ownerRosterId != null && myRosterIds.has(o.ownerRosterId)).length,
       ageOn: qbAgeOn,
     };
-    return startupAdvice({ rows: board.rows, forecast, mine, others, backs, depthOf: (id) => players[id]?.depth_chart_order ?? null, qbRoom });
-  }, [forecast, board, order, roomState, myRosterIds, picks, players, roomTeams, qbAgeOn]);
+    const onChart = chartRead
+      ? { depthOf: (id: string) => chartTeamAndDepth(chartRead, players, id).depth, teamOf: (id: string) => chartTeamAndDepth(chartRead, players, id).team }
+      : { depthOf: (id: string) => players[id]?.depth_chart_order ?? null };
+    return startupAdvice({ rows: board.rows, forecast, mine, others, backs, ...onChart, qbRoom });
+  }, [forecast, board, order, roomState, myRosterIds, picks, players, roomTeams, qbAgeOn, chartRead]);
 
   return {
     on, draft, realDraft, realTradedPicks, practice: !!practice, stage, live, picks, tradedPicks, checkedAt, checked: !!check, draftRow, myRosterIds,

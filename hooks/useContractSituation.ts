@@ -121,14 +121,15 @@ async function saveOverride(otcId: number, call: OverrideCall | null, season: nu
 const getSnapshot = () => state;
 
 /** The situation and the user's calls; loads both on first use. */
-export function useContractSituation() {
+/** `enabled` false = don't start the load (~0.5 MB): a reader that only needs it at some times of year. */
+export function useContractSituation(enabled = true) {
   const s = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   useEffect(() => {
-    if (started) return;
+    if (!enabled || started) return;
     started = true;
     void loadSituation();
     void loadOverrides();
-  }, []);
+  }, [enabled]);
   const setOverride = useCallback((otcId: number, call: OverrideCall | null) => {
     if (state.situation) void saveOverride(otcId, call, state.situation.season);
   }, []);

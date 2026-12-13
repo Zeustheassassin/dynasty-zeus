@@ -263,6 +263,19 @@ describe("handcuffs: the back behind each lead back he holds", () => {
     expect(cheap.handcuffs).toEqual([]);
   });
 
+  it("his own chart (D5): teamOf puts an arrival in the room and takes a leaver out", () => {
+    // H leaves Atlanta for a team unknown; O arrives from Denver as the second back on his chart.
+    const chart = {
+      ...base,
+      depthOf: (id: string) => ({ S: 1, O: 2 } as Record<string, number>)[id] ?? null,
+      teamOf: (id: string) => ({ S: "ATL", H: null, O: "ATL" } as Record<string, string | null>)[id],
+    };
+    const { advice } = advise({ players: withBacks(3), teams: { H: "ATL", O: "DEN" }, advice: chart });
+    expect(advice.handcuffs.map((h) => h.key)).toEqual(["O"]);
+    // Without it, the board's teams: H is Atlanta's, O Denver's.
+    expect(advise({ players: withBacks(3), teams: { H: "ATL", O: "DEN" }, advice: base }).advice.handcuffs.map((h) => h.key)).toEqual(["H"]);
+  });
+
   it("a back with no NFL team, or no back of his team left, has none", () => {
     expect(advise({ players: withBacks(3), teams, advice: { backs: [{ playerId: "S", name: "Starter", team: null, depth: 1, value: 6000 }] } }).advice.handcuffs).toEqual([]);
     expect(advise({ players: withBacks(3), teams: {}, advice: base }).advice.handcuffs).toEqual([]);
