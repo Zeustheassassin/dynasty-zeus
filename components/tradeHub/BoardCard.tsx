@@ -29,6 +29,8 @@ import { SlotChip, SlotNotes } from "./DraftNight";
 import { AskedTap } from "./AskedTap";
 import { ValueTrend } from "./ValueTrend";
 import { FcReadRow, KtcButton, offerPieceOf, useOutsideOffer } from "./OutsideCalcs";
+import { OfferRankRow, windowMove } from "./OfferYears";
+import { engineOfferYears } from "../../lib/helpers/valueEngine/offerYears";
 import { duesPickSeasons, duesSeasons, ownersPricesDiffer, ownPicksTradedThrough, GENERATOR_MODEL, type LeagueDues } from "../../lib/helpers/generator/tradeBoard";
 import { duesPicksText, seasonList } from "../../lib/helpers/generator/leagueDues";
 import type { NoSenseAnswer, NoSensePlayer } from "../../lib/helpers/generator/noSense";
@@ -254,6 +256,9 @@ export default function BoardCard({
     get: trade.get.map((a) => offerPieceOf(a, a.kind === "player" ? a.name : pickLabel(a, trade.partnerRosterId))),
   }), [trade, pickLabel, myRosterId]);
   const outside = useOutsideOffer(outsidePieces.give, outsidePieces.get);
+  // Three years out (W8): the user's rank by season and window, before → after (the League page's table, the trade laid over it).
+  const years = useMemo(() => engineOfferYears(engine, read), [engine, read]);
+  const myWindow = years ? windowMove(years.a.before, years.a.after) : null;
 
   const runPreview = () => {
     // Against its own no-trade run with the same dice, so the change is only the trade.
@@ -383,6 +388,7 @@ export default function BoardCard({
           <tbody>
             <LineupRow label="You" side={read.a} />
             <LineupRow label={oppName} side={read.b} />
+            {years && <OfferRankRow side={years.a} />}
           </tbody>
         </table>
         <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[12px]">
@@ -396,6 +402,11 @@ export default function BoardCard({
             <span className="text-slate-400" title="The season your team is built for, by Direction.">
               Built for {mine.targetYear}{mine.targetOpen ? " or later" : ""}:{" "}
               <span className={`tabular-nums ${tone(read.a.lineup.years[targetIndex])}`}>{signed(read.a.lineup.years[targetIndex])}</span> a week that season
+            </span>
+          )}
+          {myWindow?.moved && years && (
+            <span className="text-slate-400" title={`The seasons you'd be in title contention (a title shot or chasing the favorite).\nBefore: ${years.a.before.window.text}\nAfter: ${years.a.after.window.text}`}>
+              Your window <span className={`tabular-nums font-semibold ${myWindow.better ? "text-emerald-400" : myWindow.worse ? "text-red-400" : "text-slate-200"}`}>{myWindow.text}</span>
             </span>
           )}
           <span className="text-slate-400" title="Everything the trade is worth to each team on the market's scale: lineup points over three seasons at the team's own weights, value past them, half the market edge, and depth. Open “Why” for the parts.">

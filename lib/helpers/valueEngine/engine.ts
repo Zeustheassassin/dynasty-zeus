@@ -299,6 +299,9 @@ export interface ValueEngine {
   readTrade: (trade: TradeInput) => TradeRead | null;
   /** The model's values behind the assets (null on the stand-in). */
   values: ModelValueResult | null;
+  /** The league's Direction the engine was built on (W8: an offer's three seasons are read on this one, so never on
+   *  another league's). */
+  directions: LeagueDirections;
 }
 
 interface Line { line: number; p: number }
@@ -839,7 +842,7 @@ export function buildValueEngine(input: EngineInput): ValueEngine {
   return {
     season, mode, source: usingModel ? "model" : "market", k: model.packageK,
     seasons: [season, season + 1, season + 2], slots,
-    player, pick, startChanceIn, readTrade, values,
+    player, pick, startChanceIn, readTrade, values, directions,
     team: (rosterId) => {
       const base = baseOf(rosterId);
       return base ? { lineup: base.lineup, direction: directions.teams.get(rosterId) ?? null, players: base.players } : null;

@@ -50,5 +50,9 @@ describe("lib/leaguePage", () => {
     expect(toggleOpen(new Set(["owners", "owner-7", "owner-17", "format"]), "owners")).toEqual(["format"]);
     expect(toggleOpen(new Set(["rosters", "crunch", "scoring"]), "crunch")).toEqual(["rosters", "scoring"]);
     expect(toggleOpen(new Set(["activity"]), "activity", true)).toEqual(["activity"]);
+    // The age picture (W8) is a part of Rosters.
+    expect(toggleOpen(new Set(), "ages")).toEqual(["rosters", "ages"]);
+    expect(toggleOpen(new Set(["rosters", "starters", "ages", "format"]), "rosters")).toEqual(["format"]);
+    expect(parseOpen("free-agents.ages.starters.rosters")).toEqual(["rosters", "starters", "ages", "free-agents"]);
   });
 });

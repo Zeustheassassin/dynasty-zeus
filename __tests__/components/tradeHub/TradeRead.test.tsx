@@ -48,8 +48,11 @@ describe("TradeRead", () => {
     const { engine: e, picks } = engine();
     render(<TradeRead engine={e} myRosterId={1} oppRosterId={4} give={["QB10"]} receive={["QB40"]} givePicks={[]} receivePicks={[picks[3]]} oppName="Rival" />);
     expect(screen.getByText("Trade read")).toBeTruthy();
-    expect(screen.getByText("You")).toBeTruthy();
-    expect(screen.getByText("Rival")).toBeTruthy();
+    // Each team twice: its side, and its row of the three years out (W8).
+    expect(screen.getAllByText("You")).toHaveLength(2);
+    expect(screen.getAllByText("Rival")).toHaveLength(2);
+    expect(screen.getByText("Three years out, before → after")).toBeTruthy();
+    expect(screen.getByText(/^Your window after:/)).toBeTruthy();
     expect(screen.getAllByText("Market, best piece weighted")).toHaveLength(2);
     // You get their quarterback and their 2027 first; they get yours.
     expect(screen.getByText("Player QB40")).toBeTruthy();

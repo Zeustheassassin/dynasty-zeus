@@ -8,6 +8,8 @@
 // model's own value of the players, and what the numbers alone would hide.
 // A read, not a verdict: the Calculator's own verdict above is unchanged
 // until it moves onto the engine (the rework's stage 26).
+// W8 (2026-12-13): under both sides, the offer three years out: each team's
+// rank, stand, title odds and window before → after (./OfferYears.tsx).
 // ============================================================
 import { Card } from "../ui/Card";
 import { DirectionBadge } from "../shared/DirectionCard";
@@ -15,6 +17,8 @@ import { directionShort } from "../../lib/helpers/direction/teamDirection";
 import { tankRaceText } from "../../lib/helpers/generator/tradeGain";
 import type { EngineAsset, SideRead, ValueEngine } from "../../lib/helpers/valueEngine/engine";
 import type { AugmentedPick } from "../../lib/types";
+import { engineOfferYears } from "../../lib/helpers/valueEngine/offerYears";
+import { OfferYearsBlock } from "./OfferYears";
 
 interface TradeReadProps {
   engine: ValueEngine | null;
@@ -125,6 +129,8 @@ export default function TradeRead({ engine, myRosterId, oppRosterId, give, recei
   });
   if (!read) return null;
   const behind = read.a.market.behind;
+  // Three years out (W8): where both teams would stand in each season once the trade is made.
+  const years = engineOfferYears(engine, read);
   return (
     <Card className="mt-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
@@ -137,6 +143,7 @@ export default function TradeRead({ engine, myRosterId, oppRosterId, give, recei
         <Side title="You" side={read.a} engine={engine} you />
         <Side title={oppName} side={read.b} engine={engine} />
       </div>
+      {years && <OfferYearsBlock years={years} oppName={oppName} inSeason={read.a.lineup.ros != null} />}
       {behind && read.a.market.evenUp > 0 && (
         <p className="mt-3 text-xs text-slate-400">
           On the market, {behind === "gets" ? `${oppName} is giving the lighter package` : "you are giving the lighter package"}: one more piece worth about {num(read.a.market.evenUp)} from {behind === "gets" ? oppName : "you"} would make it even.

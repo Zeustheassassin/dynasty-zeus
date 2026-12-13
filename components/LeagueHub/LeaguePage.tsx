@@ -32,6 +32,7 @@ import { ShareLinkButton } from "../shared/ShareLinkButton";
 import { Label, Quiet, Section, SubRow } from "./page/Bars";
 import OutlookSection, { OddsRunLine, outlookRows, outlookSummary } from "./page/OutlookSection";
 import ThreeYearsTable, { threeYearsSummary, type ThreeYearsTeam } from "./page/ThreeYearsTable";
+import AgePicture, { agePictureSummary } from "./page/AgePicture";
 import { leagueThreeYears } from "../../lib/helpers/direction/threeYears";
 import { simInSeason } from "../../lib/helpers/simSchedule";
 import OwnersSection, { ownersSummary, type OwnerLine, type WantsApi } from "./page/OwnersSection";
@@ -502,6 +503,9 @@ export default function LeaguePage(props: LeaguePageProps) {
             {open.has("starters") && (
               <StartersTab projectionData={lineupProjectionData} nflState={nflState} scheduleByTeam={scheduleByTeam} availability={lineupAvailability} lineupProjections={lineupProjections} />
             )}
+          </SubRow>
+          <SubRow id="ages" title="Age picture" summary={agePictureSummary(myRosterId != null ? selectedLeagueDirections?.teams.get(myRosterId) : null)} open={open.has("ages")} onToggle={() => toggle("ages")}>
+            {open.has("ages") && <AgePicture allPicks={allPicks} fcTrendData={fcTrendData} myRosterId={myRosterId} />}
           </SubRow>
           <SubRow id="free-agents" title="Free agents" summary={freeAgents.length ? `The top ${freeAgents.length} by value for this league's scoring` : "None with a market value"} open={open.has("free-agents")} onToggle={() => toggle("free-agents")}>
             <FreeAgentList freeAgents={freeAgents} values={leagueAdjustedFcValues} />

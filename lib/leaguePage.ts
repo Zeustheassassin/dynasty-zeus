@@ -16,6 +16,7 @@
 //   owner-<id>-roster   their roster, opened inside the owner
 //   rosters     whose roster (the user's or another owner's) + the parts below
 //   starters      Suggested Starters
+//   ages          the user's age picture, three seasons (competitor sweep W8)
 //   free-agents   free agents
 //   crunch        this league's roster crunch
 //   scoring       scoring rules
@@ -35,8 +36,8 @@
 import type { LeagueHubTab } from "./types";
 
 export type LeagueSectionId = "outlook" | "owners" | "rosters" | "activity" | "format";
-export type RosterPartId = "starters" | "free-agents" | "crunch" | "scoring";
-export const ROSTER_PARTS: readonly RosterPartId[] = ["starters", "free-agents", "crunch", "scoring"];
+export type RosterPartId = "starters" | "ages" | "free-agents" | "crunch" | "scoring";
+export const ROSTER_PARTS: readonly RosterPartId[] = ["starters", "ages", "free-agents", "crunch", "scoring"];
 
 /** The League screen's views: the one-league page, and the three that show every league. */
 export const ONE_LEAGUE_TAB: LeagueHubTab = "LEAGUE";
@@ -62,7 +63,7 @@ export function legacyLeagueTab(tab: string): { tab: LeagueHubTab; open: readonl
   return open ? { tab: ONE_LEAGUE_TAB, open } : null;
 }
 
-const TOKEN = /^(outlook|years|sim|owners|rosters|activity|format|starters|free-agents|crunch|scoring|owner-\d+(-roster)?)$/;
+const TOKEN = /^(outlook|years|sim|owners|rosters|activity|format|starters|ages|free-agents|crunch|scoring|owner-\d+(-roster)?)$/;
 
 /** Only tokens the page knows, once each, in a fixed order (so the same state always writes the same address). */
 export function cleanOpen(tokens: Iterable<string>): string[] {
@@ -71,7 +72,7 @@ export function cleanOpen(tokens: Iterable<string>): string[] {
   return [...seen].sort(compareTokens);
 }
 
-const ORDER = ["outlook", "years", "sim", "owners", "rosters", "starters", "free-agents", "crunch", "scoring", "activity", "format"];
+const ORDER = ["outlook", "years", "sim", "owners", "rosters", "starters", "ages", "free-agents", "crunch", "scoring", "activity", "format"];
 function compareTokens(a: string, b: string): number {
   const rank = (t: string) => {
     const i = ORDER.indexOf(t);

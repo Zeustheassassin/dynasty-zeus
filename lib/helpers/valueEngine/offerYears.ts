@@ -56,6 +56,21 @@ export function strengthChange(engine: ValueEngine, side: Pick<SideRead, "roster
   return [...side.lineup.years] as [number, number, number];
 }
 
+// The table before a trade is the same for every offer in a league: read once a Direction (the Finder's board reads
+// dozens of offers on one).
+const BEFORE = new WeakMap<LeagueDirections, ReturnType<typeof leagueThreeYears>>();
+function beforeOf(directions: LeagueDirections, model?: DirectionModel): ReturnType<typeof leagueThreeYears> {
+  if (model) return leagueThreeYears(directions, { model });
+  let table = BEFORE.get(directions);
+  if (!table) { table = leagueThreeYears(directions); BEFORE.set(directions, table); }
+  return table;
+}
+
+/** An offer's three seasons on the Direction the engine itself was built on (W8's screens): never another league's. */
+export function engineOfferYears(engine: ValueEngine, read: TradeRead | null): OfferYears | null {
+  return read ? offerYears(engine.directions, engine, read) : null;
+}
+
 /**
  * Both teams' three seasons before and after a trade the engine has read. Null when the Direction handed in isn't
  * the engine's (another league, or one built on other lines) or doesn't hold both teams.
@@ -66,7 +81,7 @@ export function offerYears(directions: LeagueDirections, engine: ValueEngine, re
   const moved = { a: strengthChange(engine, read.a), b: strengthChange(engine, read.b) };
   if (!moved.a || !moved.b) return null;
   const shiftOf = (side: SideRead, strength: [number, number, number]): ThreeYearShift => ({ strength, simTitle: side.title?.after ?? null });
-  const before = leagueThreeYears(directions, { model });
+  const before = beforeOf(directions, model);
   const after = leagueThreeYears(directions, {
     model, shift: new Map([[read.a.rosterId, shiftOf(read.a, moved.a)], [read.b.rosterId, shiftOf(read.b, moved.b)]]),
   });

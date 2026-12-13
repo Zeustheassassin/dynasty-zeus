@@ -8,7 +8,7 @@ import { myDirectionsByLeague, myReadsByLeague } from "@/lib/helpers/direction/m
 import { leagueThreeYears } from "@/lib/helpers/direction/threeYears";
 import { leagueAgePictures } from "@/lib/helpers/valueEngine/agePicture";
 import { appValueEngine } from "@/lib/helpers/valueEngine/appEngine";
-import { offerYears, strengthChange } from "@/lib/helpers/valueEngine/offerYears";
+import { engineOfferYears, offerYears, strengthChange } from "@/lib/helpers/valueEngine/offerYears";
 import type { LeagueOverviewEntry, SleeperPlayer } from "@/lib/types";
 
 type Pos = "QB" | "RB" | "WR" | "TE";
@@ -126,6 +126,15 @@ describe("offerYears", () => {
     const short = new Map(directions.teams);
     short.delete(4);
     expect(offerYears({ ...directions, teams: short }, engine, read)).toBeNull();
+  });
+  it("reads on the engine's own Direction (W8's screens), the same table each time", () => {
+    expect(engine.directions).toBe(directions);
+    expect(engineOfferYears(engine, read)).toEqual(offer);
+    expect(engineOfferYears(engine, null)).toBeNull();
+    // The table before is read once a Direction, and an offer after it doesn't change it.
+    const again = engineOfferYears(engine, engine.readTrade({ a: { rosterId: 2, players: ["RB22"], picks: [] }, b: { rosterId: 3, players: ["RB32"], picks: [] } })!)!;
+    expect(again.a.before).toEqual(leagueThreeYears(directions).teams.get(2));
+    expect(offerYears(directions, engine, read)!.a.before).toEqual(leagueThreeYears(directions).teams.get(1));
   });
 });
 
