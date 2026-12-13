@@ -2,11 +2,11 @@
 // Lineup points with availability (stage 21 of the 2026-11-30 Trade Finder
 // rework plan). Pure.
 // ============================================================
-// Direction's lineup strength (direction/horizons.ts bestLineup) seats the
-// players by expected points (chance to play × line). That is the right size
-// for a team, and blind to depth: a third quarterback in a Superflex league
-// adds nothing until he out-projects a starter, though he plays every week
-// one of the two is out.
+// A best lineup seated by expected points (chance to play × line) is blind
+// to depth: a third quarterback in a Superflex league adds nothing until he
+// out-projects a starter, though he plays every week one of the two is out.
+// So a team's strength is read here, for the value engine and (since
+// 2026-12-13) for Direction (direction/horizons.ts teamStrength).
 //
 // Here each player has a line (points when he plays) and a chance to play.
 // The lineup is filled best line first, the way pickLineupSlots fills it, and
@@ -41,10 +41,13 @@ interface SeatTable {
   start: number;
 }
 
-const tableCache = new WeakMap<readonly string[], SeatTable>();
+// Kept by the slot list itself (a league format: a handful in all), so every build of a league reads one table
+// (Direction counts the bench with it since 2026-12-13: a build is dozens of lineups a team).
+const tableCache = new Map<string, SeatTable>();
 
 function seatTable(slots: readonly string[]): SeatTable {
-  const hit = tableCache.get(slots);
+  const cacheKey = slots.join(",");
+  const hit = tableCache.get(cacheKey);
   if (hit) return hit;
   const fits = (counts: readonly number[]): boolean => {
     const list: string[] = [];
@@ -72,14 +75,14 @@ function seatTable(slots: readonly string[]): SeatTable {
   const move = new Int32Array(ordered.length * 4).fill(-1);
   ordered.forEach(([k], s) => { edges.get(k)!.forEach((to, i) => { if (to != null) move[s * 4 + i] = indexOf.get(to)!; }); });
   const table: SeatTable = { size: ordered.length, move, start: indexOf.get(keyOf([0, 0, 0, 0]))! };
-  tableCache.set(slots, table);
+  tableCache.set(cacheKey, table);
   return table;
 }
 
 /**
  * The best lineup's expected points when each player plays with his own chance, independently of the others.
- * Positions other than QB / RB / WR / TE are skipped (the model has no line for them). `slots` should be the same
- * array from call to call (its seating table is kept per array).
+ * Positions other than QB / RB / WR / TE are skipped (the model has no line for them). Each slot list's seating
+ * table is worked out once and kept.
  */
 export function expectedLineup(slots: readonly string[], seats: readonly Seat[]): number {
   if (slots.length === 0) return 0;

@@ -393,8 +393,8 @@ function OverviewTab({
     ...(["Now", "Next", "Yr 3"] as const).map((name, k): Column<Row> => ({
       id: `year${k}`, label: name, core: false, firstDir: "asc",
       note: (k === 0
-        ? "Rank by lineup strength this season: the model's rest-of-season points, best lineup."
-        : k === 1 ? "Rank by projected lineup strength next season, picks counted." : "Rank by projected lineup strength the season after, picks counted.")
+        ? "Rank by lineup strength this season: the model's rest-of-season points, the bench filling in for a starter who is out."
+        : k === 1 ? "Rank by projected lineup strength next season, the bench and picks counted." : "Rank by projected lineup strength the season after, the bench and picks counted.")
         + " Hold on a cell for where that leaves you (a title shot, chasing, in the mix or out).",
       sortValue: (row) => row.direction?.years[k].rank ?? null,
       render: (row) => {

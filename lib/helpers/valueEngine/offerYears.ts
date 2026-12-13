@@ -4,41 +4,38 @@
 // ============================================================
 // The value engine already reads what a trade does to each team's lineup in
 // each of the three seasons (engine.ts `SideRead.lineup.years`, points a
-// week with the bench counted): that stays the change a card shows. This
-// says what the trade does to where each team stands: its rank, title share,
-// margin to the bar and window, before and after, on the one three-season
-// table the app keeps (../direction/threeYears.ts, Direction's own numbers).
+// week with the bench counted): the change a card shows. This says what the
+// trade does to where each team stands: its rank, title share, margin to the
+// bar and window, before and after, on the one three-season table the app
+// keeps (../direction/threeYears.ts, Direction's own numbers).
 //
-// After = the table as it would read once the trade is made. Direction's
-// strength is a team's best lineup from each player's points a week that
-// season plus what its picks add, and the engine holds those same by-season
-// values (`PlayerAsset.perWeek`, `PickAsset.adds`: the same numbers to the
-// digit, scripts/model/three-years-check.ts). So each team's strength after
-// is worked out the way Direction works it out, on the roster and picks it
-// would hold, and laid over the table. Two things are held as they are:
+// After = the table as it would read once the trade is made. Since
+// 2026-12-13 Direction's strength is the engine's own lineup (every player's
+// chance to play counted, the bench filling in, plus what the picks add:
+// ../direction/horizons.ts teamStrength, the same numbers to the digit,
+// scripts/model/three-years-check.ts), so each team's strength after is its
+// strength before plus the engine's change, laid over the table. Two things
+// are held as they are:
 //   - every pick's projected slot (the engine holds them too; a trade that
 //     makes a team weaker really moves its own picks up a little)
 //   - this season's title odds where they are the Simulator's: after is the
 //     engine's title guide (./titleGuide.ts), the only read of it short of
 //     running the Simulator
-// The engine's change and the table's can differ: a player who lands on a
-// bench adds points to the engine's lineup (he plays when a starter is out)
-// and nothing to a best lineup. That is the lean written up in threeYears.ts,
-// not a second answer: the change is the engine's, the standing is the
-// table's.
+// Until then Direction read a best lineup with no bench, and a bench piece
+// moved the engine's change and not the table (the lean W6 measured).
 // ============================================================
 
-import { bestLineup, type PlayerHorizon } from "../direction/horizons";
 import type { LeagueDirections } from "../direction/leagueDirection";
 import { leagueThreeYears, type TeamThreeYears, type ThreeYearShift } from "../direction/threeYears";
 import type { DirectionModel } from "../direction/teamDirection";
-import type { EngineAsset, SideRead, TradeRead, ValueEngine } from "./engine";
+import type { SideRead, TradeRead, ValueEngine } from "./engine";
 
 export interface OfferSideYears {
   rosterId: number;
   /** The trade's change in lineup points a week in each season, as the engine reads it (what the cards show). */
   change: [number, number, number];
-  /** The change in the table's strength (the best lineup and the picks' adds): what moves the rank and the title share. */
+  /** The change in the table's strength: what moves the rank and the title share. Direction's strength is the
+   *  engine's lineup (2026-12-13), so it is `change`; kept apart for a screen that names it. */
   strength: [number, number, number];
   before: TeamThreeYears;
   after: TeamThreeYears;
@@ -51,25 +48,12 @@ export interface OfferYears {
 }
 
 /**
- * What a read side's trade does to its strength on the three-season table: the best lineup of the roster it would
- * hold less the one it holds, plus the adds of the picks it gets less those it gives. Null for a team the engine
- * doesn't hold.
+ * What a read side's trade does to its strength on the three-season table: the engine's change in its lineup, picks
+ * included (Direction's strength is the engine's lineup). Null for a team the engine doesn't hold.
  */
-export function strengthChange(engine: ValueEngine, side: Pick<SideRead, "rosterId" | "gives" | "gets">): [number, number, number] | null {
-  const team = engine.team(side.rosterId);
-  if (!team) return null;
-  const playerIds = (assets: readonly EngineAsset[]): string[] => assets.flatMap((a) => (a.kind === "player" ? [a.id] : []));
-  const out = new Set(playerIds(side.gives));
-  const after = [...team.players.filter((id) => !out.has(id)), ...playerIds(side.gets).filter((id) => !team.players.includes(id))];
-  const horizons = new Map<string, PlayerHorizon>();
-  for (const id of new Set([...team.players, ...after])) {
-    const asset = engine.player(id);
-    if (asset) horizons.set(id, { pos: asset.pos, w: asset.perWeek });
-  }
-  const adds = (assets: readonly EngineAsset[], k: 0 | 1 | 2): number => assets.reduce((s, a) => s + (a.kind === "pick" ? a.adds[k] : 0), 0);
-  return ([0, 1, 2] as const).map((k) =>
-    bestLineup(engine.slots, after, horizons, k).total - bestLineup(engine.slots, team.players, horizons, k).total
-    + adds(side.gets, k) - adds(side.gives, k)) as [number, number, number];
+export function strengthChange(engine: ValueEngine, side: Pick<SideRead, "rosterId" | "lineup">): [number, number, number] | null {
+  if (!engine.team(side.rosterId)) return null;
+  return [...side.lineup.years] as [number, number, number];
 }
 
 /**

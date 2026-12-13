@@ -1,7 +1,7 @@
 // Tests for Direction's three seasons per player and team (Finder rework stage 20).
 
 import { describe, it, expect } from "vitest";
-import { bestLineup, isFading, marketHorizons, modelHorizons, oldCoreShare, type PlayerHorizon } from "@/lib/helpers/direction/horizons";
+import { bestLineup, fillStandInLines, isFading, marketHorizons, modelHorizons, oldCoreShare, teamStrength, type PlayerHorizon } from "@/lib/helpers/direction/horizons";
 import type { ModelValueModel } from "@/lib/projections/modelValue";
 import type { NextSeasonRow, RosRow } from "@/lib/projections/outlook";
 import { DEFAULT_SCORING } from "@/lib/helpers/scoring";
@@ -118,5 +118,52 @@ describe("marketHorizons (the stand-in)", () => {
     expect(isFading(h.byId.get("young"), "ros")).toBe(false);
     const cheapYoung = marketHorizons({ playerIds: ["a"], positionOf: () => "WR", ageOf: () => 24, redraft: { a: 3000 }, dynasty: () => 1000, season: 2026, mode: "ros" });
     expect(isFading(cheapYoung.byId.get("a"), "ros")).toBe(false);
+  });
+});
+
+describe("teamStrength (the bench counted, 2026-12-13)", () => {
+  const SLOTS = ["QB", "WR"];
+  it("keeps each week left as its own period, and each later season as a line and a chance to play", () => {
+    const h = modelHorizons({
+      ros: [ros("w", "WR", [[14, 1, 20], [15, 0.5, 20]])], next: [next("w", "WR", 17, 8.5)],
+      nextSeason: 2027, scoring: DEFAULT_SCORING, model: MODEL,
+    })!;
+    expect(h.periods).toEqual([{ year: 0, week: 14 }, { year: 0, week: 15 }, { year: 1, week: null }, { year: 2, week: null }]);
+    const lines = h.lines!.get("w")!;
+    expect(lines[0]).toEqual({ line: 20, p: 1 });
+    expect(lines[1]).toEqual({ line: 20, p: 0.5 });
+    // 17 a game over 8.5 games: 17 when he plays, half the weeks.
+    expect(lines[2]!.line).toBeCloseTo(17, 6);
+    expect(lines[2]!.p).toBeCloseTo(0.5, 6);
+    expect(lines[2]!.line * lines[2]!.p).toBeCloseTo(h.byId.get("w")!.w[1], 9);
+  });
+  it("a bench player fills in the weeks a starter is out: more than the best lineup of expected points", () => {
+    const h = modelHorizons({
+      ros: [ros("a", "WR", [[14, 1, 20], [15, 0, 20]]), ros("b", "WR", [[14, 1, 10], [15, 1, 10]]), ros("q", "QB", [[14, 1, 5], [15, 1, 5]])],
+      next: [next("a", "WR", 20, 17), next("b", "WR", 10, 17), next("q", "QB", 5, 17)],
+      nextSeason: 2027, scoring: DEFAULT_SCORING, model: MODEL,
+    })!;
+    const ids = ["a", "b", "q"];
+    // Week 14: a plays (20); week 15 he is out and b plays (10). The best lineup by expected points has a (10 a week)
+    // and nobody in his place when he is out.
+    expect(bestLineup(SLOTS, ids, h.byId, 0).total).toBeCloseTo(5 + 10, 9);
+    expect(teamStrength(SLOTS, ids, h, 0)).toBeCloseTo(5 + (20 + 10) / 2, 9);
+    // Next season everyone plays every game: the same as the best lineup.
+    expect(teamStrength(SLOTS, ids, h, 1)).toBeCloseTo(bestLineup(SLOTS, ids, h.byId, 1).total, 9);
+  });
+  it("on the stand-in (no lines) every player always plays: the best lineup's points", () => {
+    const m = marketHorizons({
+      playerIds: ["a", "b", "q"], positionOf: (id) => (id === "q" ? "QB" : "WR"), ageOf: () => 25,
+      redraft: { a: 5000, b: 2500, q: 1000 }, dynasty: () => 4250, season: 2026, mode: "next",
+    });
+    for (const k of [0, 1, 2] as const) expect(teamStrength(SLOTS, ["a", "b", "q"], m, k)).toBeCloseTo(bestLineup(SLOTS, ["a", "b", "q"], m.byId, k).total, 9);
+  });
+  it("a stand-in player's later seasons become lines he always plays, where the model has none", () => {
+    const h = modelHorizons({ ros: [ros("x", "RB", [[14, 1, 10]])], next: [], nextSeason: 2027, scoring: DEFAULT_SCORING, model: MODEL });
+    expect(h).toBeNull();
+    const g = modelHorizons({ ros: [ros("x", "RB", [[14, 1, 10]])], next: [next("y", "WR", 10, 17)], nextSeason: 2027, scoring: DEFAULT_SCORING, model: MODEL })!;
+    g.byId.set("x", { pos: "RB", w: [10, 6, 4] });
+    fillStandInLines(g, "x");
+    expect(g.lines!.get("x")).toEqual([{ line: 10, p: 1 }, { line: 6, p: 1 }, { line: 4, p: 1 }]);
   });
 });

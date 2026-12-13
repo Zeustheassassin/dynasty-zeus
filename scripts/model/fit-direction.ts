@@ -2,16 +2,25 @@
 // Offline: Direction's fitted numbers (stage 20 of the 2026-11-30 Trade
 // Finder rework plan; lib/helpers/direction/).
 // ============================================================
-//   npx jiti scripts/model/fit-direction.ts [--force] [--no-ship]
+//   npx jiti scripts/model/fit-direction.ts [--force] [--no-ship] [--saves=dec01]
+//
+// --saves reads a kept pair of saves (.model-data/direction/outlook-ros.<name>.json
+// and outlook-next.<name>.json) in place of the newest: the refit when
+// Direction began counting the bench (2026-12-13) was run on the 12/01 saves the
+// shipped numbers were fitted on, so the bench is the only thing that moved.
 //
 // Reads the model's newest rest-of-season and next-season saves (read-only
 // psql, kept in .model-data/direction/), the leagues stage 19 downloaded
 // (.model-data/finder/leagues, today's rosters), and the rookie model.
 //   tau        how far a team's lineup strength lands from its projection:
 //              each player's season drawn from modelValue.json's spread (and
-//              ROS_SPREAD for the rest of this one), the best lineup taken
-//              again, the spread of the result ÷ its average. Players drawn
-//              independently, so it leans small.
+//              ROS_SPREAD for the rest of this one), the strength read again
+//              (the bench counted: horizons.ts teamStrength), the spread of
+//              the result ÷ its average. Players drawn independently, so it
+//              leans small.
+//   strength   since 2026-12-13 a team's lineup with every player's chance to
+//              play counted, the bench filling in (the user: "direction
+//              should always count the bench"); until then its best lineup.
 //   beta       title share ∝ e^(beta × (lineup strength ÷ league average − 1)).
 //              Every real league's teams, at their model strengths, play
 //              SEASONS seasons the way the Simulator plays one before any
@@ -42,7 +51,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { DEFAULT_SCORING } from "../../lib/helpers/scoring";
-import { bestLineup, modelHorizons, type PlayerHorizon } from "../../lib/helpers/direction/horizons";
+import { modelHorizons, teamStrength, type HorizonLine, type Horizons } from "../../lib/helpers/direction/horizons";
 import type { DirectionModel } from "../../lib/helpers/direction/teamDirection";
 import { projectedTitleShares } from "../../lib/helpers/direction/teamDirection";
 import { ROS_SPREAD, type ModelValueModel } from "../../lib/projections/modelValue";
@@ -60,6 +69,7 @@ import { loadDraftPicks } from "./rookieData";
 const args = process.argv.slice(2);
 const force = args.includes("--force");
 const noShip = args.includes("--no-ship");
+const savesName = args.find((a) => a.startsWith("--saves="))?.split("=")[1] ?? null;
 const DIR = path.join(MODEL_DATA, "direction");
 const MODEL_VALUE = modelValueJson as unknown as ModelValueModel;
 const ROOKIES = rookiesJson as unknown as RookieModel;
@@ -98,6 +108,7 @@ const table = (headers: string[], rows: Array<Array<string | number>>): string[]
 // ── The model's saves ────────────────────────────────────────
 
 function exportSave(kind: "ros" | "next"): { season: number; week: number; rows: OutlookDbRow[] } {
+  if (savesName) return JSON.parse(fs.readFileSync(path.join(DIR, `outlook-${kind}.${savesName}.json`), "utf8"));
   const file = path.join(DIR, `outlook-${kind}.json`);
   if (fs.existsSync(file) && !force) return JSON.parse(fs.readFileSync(file, "utf8"));
   fs.mkdirSync(DIR, { recursive: true });
@@ -125,7 +136,7 @@ console.log(`saves: rest of season ${rosSave.season} week ${rosSave.week} (${ros
 // ── Real leagues at their model strengths ────────────────────
 
 interface FitTeam { rosterId: number; players: string[]; strength: [number, number, number] }
-interface FitLeague { id: string; slots: string[]; horizons: Map<string, PlayerHorizon>; teams: FitTeam[] }
+interface FitLeague { id: string; slots: string[]; horizons: Horizons; teams: FitTeam[] }
 
 const leagues: FitLeague[] = [];
 let mode: "ros" | "next" = "next";
@@ -137,10 +148,10 @@ for (const league of loadLeagues().values()) {
   mode = h.mode;
   const teams = league.file.rosters.map((r): FitTeam => {
     const players = (r.players ?? []).map(String);
-    return { rosterId: Number(r.roster_id), players, strength: [0, 1, 2].map((y) => bestLineup(slots, players, h.byId, y as 0 | 1 | 2).total) as [number, number, number] };
+    return { rosterId: Number(r.roster_id), players, strength: [0, 1, 2].map((y) => teamStrength(slots, players, h, y as 0 | 1 | 2)) as [number, number, number] };
   });
   if (teams.some((t) => !(t.strength[0] > 0))) continue;
-  leagues.push({ id: league.id, slots, horizons: h.byId, teams });
+  leagues.push({ id: league.id, slots, horizons: h, teams });
 }
 console.log(`${leagues.length} leagues, ${leagues.reduce((s, l) => s + l.teams.length, 0)} teams, horizon mode "${mode}"`);
 
@@ -223,22 +234,24 @@ const spreadByYear = [0, 1, 2].map((y) => mean(leagues.map((l) => { const s = l.
 
 // ── tau ──────────────────────────────────────────────────────
 
-/** A team's lineup strength when every player's season is drawn from his spread: SD ÷ mean. */
+/** A team's lineup strength when every player's season is drawn from his spread: SD ÷ mean. A player's draw moves
+ *  his line in every period of the season (each week of the rest of this one alike); his chance to play stays. */
 function teamTau(l: FitLeague, t: FitTeam, year: 0 | 1 | 2, sigmaOf: (pos: ModelPosition) => number, seed: number): number {
   const { normal } = rng(seed);
   const totals: number[] = [];
-  const drawn = new Map<string, PlayerHorizon>();
+  const periods = l.horizons.periods ?? [];
+  const lines = new Map<string, (HorizonLine | null)[]>();
+  const drawn: Horizons = { ...l.horizons, lines };
   for (let d = 0; d < DRAWS; d++) {
-    drawn.clear();
+    lines.clear();
     for (const id of t.players) {
-      const h = l.horizons.get(id);
-      if (!h || !(h.w[year] > 0)) continue;
+      const h = l.horizons.byId.get(id), own = l.horizons.lines?.get(id);
+      if (!h || !own || !(h.w[year] > 0)) continue;
       const sigma = sigmaOf(h.pos);
-      const w = [0, 0, 0] as [number, number, number];
-      w[year] = h.w[year] * Math.exp(sigma * normal() - (sigma * sigma) / 2);
-      drawn.set(id, { pos: h.pos, w });
+      const mult = Math.exp(sigma * normal() - (sigma * sigma) / 2);
+      lines.set(id, own.map((x, i) => (x && periods[i].year === year ? { line: x.line * mult, p: x.p } : null)));
     }
-    totals.push(bestLineup(l.slots, t.players, drawn, year).total);
+    totals.push(teamStrength(l.slots, t.players, drawn, year));
   }
   return sd(totals) / mean(totals);
 }

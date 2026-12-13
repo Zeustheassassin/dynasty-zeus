@@ -38,7 +38,7 @@ function StandTag({ stand }: { stand: YearStand }) {
 function SeasonCell({ y, n }: { y: YearRead; n: number }) {
   const margin = marginText(y.margin);
   const detail = [
-    `${y.strength.toFixed(1)} points a week of starting lineup${y.fromPicks > 0.05 ? ` (${y.fromPicks.toFixed(1)} of it from picks)` : ""}, ${ordinal(y.rank)} of ${n}`,
+    `${y.strength.toFixed(1)} points a week of lineup${y.fromPicks > 0.05 ? ` (${y.fromPicks.toFixed(1)} of it from picks)` : ""}, ${ordinal(y.rank)} of ${n}`,
     `Title ${pct(y.title)} (${y.titleSource === "sim" ? "the Simulator's" : "projected"}); the bar is ${pct(titleBar(n))}, the favorite ${pct(y.favoriteTitle)}`,
     y.margin != null ? `${Math.abs(y.margin).toFixed(1)} points a week ${y.margin >= 0 ? "over" : "short of"} the bar` : null,
   ].filter(Boolean).join("\n");
@@ -95,8 +95,8 @@ export default function ThreeYearsTable({ table, teams }: { table: LeagueThreeYe
         align: "left",
         firstDir: "asc",
         note: k === 0 && table.mode === "ros"
-          ? `The rest of ${first}: rank by the starting lineup's points a week from the model's rest-of-season projections, and the Simulator's title odds.`
-          : `${season}: rank by the starting lineup's projected points a week that season, picks counted at their projected slot; title odds are the share that lineup projects to.`,
+          ? `The rest of ${first}: rank by the lineup's points a week from the model's rest-of-season projections, the bench filling in for a starter who is out, and the Simulator's title odds.`
+          : `${season}: rank by the lineup's projected points a week that season, the bench and picks counted (picks at their projected slot); title odds are the share that lineup projects to.`,
         sortValue: (r) => r.read.years[k].rank,
         render: (r) => <SeasonCell y={r.read.years[k]} n={r.read.n} />,
       })),
@@ -122,7 +122,7 @@ export default function ThreeYearsTable({ table, teams }: { table: LeagueThreeYe
         {mine ? <span>Your window: <span className="font-semibold text-ink">{mine.read.window.text}</span></span> : "Every team's next three seasons."}
         <Note label="How to read this table" heading="Three years out">
           {[
-            "Each season: where the team's starting lineup ranks in the league, where it stands, its title odds, and how many points a week of starting lineup it is over the title bar (+) or short of it (−), every other team held where it is.",
+            "Each season: where the team's lineup ranks in the league (the bench counted for the weeks a starter misses), where it stands, its title odds, and how many points a week of lineup it is over the title bar (+) or short of it (−), every other team held where it is.",
             `Title shot: over the bar (${pct(titleBar(table.teams.size))} in a ${table.teams.size}-team league) and at least half the favorite's odds. Chasing: over the bar, under half the favorite. In the mix: no shot, but the playoff mix this season or the top half of the league later. A season all but over (slim playoff odds) is no shot.`,
             "The same read as every Direction label, rank and \"why\" line in the app: the model's lineups, picks at their projected slots, this season's odds from the Simulator. The Simulator's season has no bar margin: its odds aren't a curve.",
             table.source === "market" ? "The model's saves couldn't be read, so the lineups are on market values for now." : null,

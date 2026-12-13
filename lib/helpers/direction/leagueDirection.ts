@@ -9,7 +9,7 @@
 // ============================================================
 
 import directionModelJson from "./models/direction.json";
-import { bestLineup, oldCoreShare, type Horizons, type TeamLineup } from "./horizons";
+import { bestLineup, oldCoreShare, teamStrength, type Horizons, type TeamLineup } from "./horizons";
 import {
   pickAdds, readOf, slotKey, slotsFromFinish, slotsFromSim, slotsFromStrength, type DirectionPick, type SlotRead,
 } from "./pickSlots";
@@ -69,8 +69,14 @@ export function buildLeagueDirections(input: LeagueDirectionInput): LeagueDirect
   const rosters = input.rosters.map((r) => ({ id: Number(r.roster_id), players: [...(r.players ?? [])] }));
   const n = rosters.length;
   const ids = rosters.map((r) => r.id);
+  // Who starts when everyone plays (the old core, the tank tells), and the team's strength: its lineup with every
+  // player's chance to play counted, the bench filling in (horizons.ts teamStrength; the user, 2026-12-13: "direction
+  // should always count the bench").
   const lineups = new Map<number, [TeamLineup, TeamLineup, TeamLineup]>(rosters.map((r) => [r.id, [
     bestLineup(slots, r.players, horizons.byId, 0), bestLineup(slots, r.players, horizons.byId, 1), bestLineup(slots, r.players, horizons.byId, 2),
+  ]]));
+  const fromPlayers = new Map<number, [number, number, number]>(rosters.map((r) => [r.id, [
+    teamStrength(slots, r.players, horizons, 0), teamStrength(slots, r.players, horizons, 1), teamStrength(slots, r.players, horizons, 2),
   ]]));
   const owned = new Map<number, DirectionPick[]>(ids.map((id) => [id, []]));
   for (const p of input.picks) owned.get(Number(p.owner_id))?.push(p);
@@ -94,7 +100,7 @@ export function buildLeagueDirections(input: LeagueDirectionInput): LeagueDirect
   };
   const tau = horizons.mode === "ros" ? [model.tau.ros, model.tau.next[0], model.tau.next[1]] : model.tau.next;
   const betas = directionBetas(model, horizons.mode);
-  const strengthIn = (year: 0 | 1 | 2) => new Map(ids.map((id) => [id, lineups.get(id)![year].total + adds.get(id)![year]]));
+  const strengthIn = (year: 0 | 1 | 2) => new Map(ids.map((id) => [id, fromPlayers.get(id)![year] + adds.get(id)![year]]));
 
   addClass(season); // a class not drafted yet whose order is set
   const sim = input.simSlots && ids.every((id) => input.simSlots!.has(id)) ? slotsFromSim(input.simSlots, n) : null;
@@ -112,13 +118,13 @@ export function buildLeagueDirections(input: LeagueDirectionInput): LeagueDirect
 
   const hasOdds = !!input.odds && ids.every((id) => input.odds!.has(id));
   const teams: DirectionTeamInput[] = rosters.map((r) => {
-    const [l1, l2, l3] = lineups.get(r.id)!;
+    const [l1] = lineups.get(r.id)!;
     const old = oldCoreShare(l1, horizons.byId, horizons.mode);
     const marketValue = r.players.reduce((s, id) => s + (input.marketValue(id) || 0), 0)
       + owned.get(r.id)!.reduce((s, p) => s + (input.pickValue(p) || 0), 0);
     return {
       rosterId: r.id,
-      players: [l1.total, l2.total, l3.total],
+      players: fromPlayers.get(r.id)!,
       picks: adds.get(r.id)!,
       odds: hasOdds ? input.odds!.get(r.id)! : null,
       oldShare: old.share,

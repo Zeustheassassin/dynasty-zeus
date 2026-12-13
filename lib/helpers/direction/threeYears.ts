@@ -18,7 +18,7 @@
 //                mix this season, the top half of the league by lineup
 //                strength in a later one, the user's "fifth or six in the
 //                league with a young roster") or out
-//   margin       how many points a week of starting lineup the team is over
+//   margin       how many points a week of lineup strength the team is over
 //                the title bar that season, or short of it (under 0), every
 //                other team held where it is. Read off the same curve the
 //                title share comes from, so only for a season on projected
@@ -32,12 +32,12 @@
 //                strength is Direction's own, worked out on the rosters after
 //                the trade (../valueEngine/offerYears.ts): the table after is
 //                the table as it would read once the trade is made.
-// The lean, measured 2026-12-13 on 49 leagues (580 teams): the engine's
-// lineups run 10% to 15% over these strengths (the bench), and ordering a
-// league by them gives a team the same rank in 54% to 60% of team-seasons
-// (within one place in 87% to 92%). The table stays on Direction's so one
-// team never shows two ranks; putting Direction itself on lineups that count
-// the bench means refitting its title scale, a stage of its own.
+// The lean W6 measured (2026-12-13, 49 leagues): the engine's lineups ran
+// 10% to 15% over these strengths (the bench) and ordered a league the same
+// in only 54% to 60% of team-seasons. Fixed the same day on the user's word
+// ("direction should always count the bench, entire team basically"):
+// Direction's strength is now the engine's lineup to the digit, its title
+// scale and spread refit (scripts/model/fit-direction.ts).
 // ============================================================
 
 import { DIRECTION_MODEL, directionBetas, type LeagueDirections } from "./leagueDirection";
@@ -49,7 +49,7 @@ export type YearStand = "shot" | "chasing" | "mix" | "out";
 
 export interface YearRead {
   season: number;
-  /** Lineup points a week, picks included, with any offer laid over it. */
+  /** Lineup points a week (the bench counted), picks included, with any offer laid over it. */
   strength: number;
   /** The part of it from the picks the team holds today (an offer's change isn't split). */
   fromPicks: number;

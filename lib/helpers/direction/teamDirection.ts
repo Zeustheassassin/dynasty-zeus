@@ -4,9 +4,12 @@
 // out. The inputs are built in ./horizons.ts and ./leagueDirection.ts.
 // ============================================================
 //   three seasons   the season in play, the next one and the one after. Each
-//                   team's strength in a season is its best lineup's points a
-//                   week from the projection model (rest of season, next
-//                   season, the fitted later-season ratios), plus what its
+//                   team's strength in a season is its lineup's expected
+//                   points a week from the projection model (rest of season
+//                   week by week, next season, the fitted later-season
+//                   ratios), every player's chance to play counted and the
+//                   bench filling in for a starter who is out (since
+//                   2026-12-13: ./horizons.ts teamStrength), plus what its
 //                   picks should add by then (./pickSlots.ts)
 //   title odds      the season in play: the Simulator's. Later seasons (and a
 //                   league never simulated): the share a team's lineup

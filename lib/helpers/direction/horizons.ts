@@ -16,7 +16,20 @@
 //               With no model save: the market's redraft and dynasty values on
 //               the Simulator's own divisors (÷ 250, ÷ 425), an old player's
 //               later seasons cut by age. A stand-in, flagged as such.
-//   a team      its best lineup in the league's slots, season by season
+//               Each is also kept as a line (points when he plays) and a
+//               chance to play, a week at a time for the rest of this season
+//               and a season at a time after it: what the bench is read from
+//   a team      its strength (2026-12-13, the user: "direction should always
+//               count the bench, entire team basically"): the lineup's
+//               expected points a week with every player's chance to play
+//               counted (../valueEngine/lineupPoints.ts expectedLineup): a
+//               starter out is replaced by the best player behind him. Week
+//               by week for the rest of this season (byes, injuries), a
+//               season at a time after it. The value engine's own lineups,
+//               to the digit (scripts/model/three-years-check.ts). Its best
+//               lineup (who starts when everyone plays) is still read for
+//               who the starters are: the old core, the tank tells, the age
+//               picture
 //   fading      a starter whose season after next projects under FADE_RATIO
 //               of his next one (D4: fitted seasons left, not an age line:
 //               the model's own later-season ratios put that at about RB 27,
@@ -28,6 +41,7 @@ import { computeLeagueFpts } from "../scoring";
 import { pickLineupSlots } from "../lineup";
 import { playerSeasons, type ModelValueModel } from "../../projections/modelValue";
 import type { NextSeasonRow, RosRow } from "../../projections/outlook";
+import { expectedLineup, type Seat } from "../valueEngine/lineupPoints";
 import { FADE_RATIO } from "./teamDirection";
 
 export type HorizonPosition = "QB" | "RB" | "WR" | "TE";
@@ -42,8 +56,24 @@ export interface PlayerHorizon {
   w: readonly [number, number, number];
 }
 
+/** A player in one period: points when he plays, and the chance he plays (0–1). */
+export interface HorizonLine {
+  line: number;
+  p: number;
+}
+
+/** One period a team's strength is read over: a week of the season in play (`week`), or a whole later season (null). */
+export interface HorizonPeriod {
+  year: 0 | 1 | 2;
+  week: number | null;
+}
+
 export interface Horizons {
   byId: Map<string, PlayerHorizon>;
+  /** The periods behind the three seasons and each player's line in every one of them (null: he gives nothing
+   *  there). Absent: one period a season, each player's points a week as a line he always plays (the stand-in). */
+  periods?: HorizonPeriod[];
+  lines?: Map<string, (HorizonLine | null)[]>;
   /** The season in play (the first of the three). */
   season: number;
   /** "ros": a season is under way and its remaining weeks are the first horizon. "next": the coming season is. */
@@ -72,21 +102,62 @@ export function modelHorizons(input: {
   const mode: "ros" | "next" = weeksAhead.size > 0 ? "ros" : "next";
   const byId = new Map<string, PlayerHorizon>();
   const now = new Map<string, number>();
+  // The periods: each week left of the season in play, then each later season (the value engine's, engine.ts).
+  const weekList = [...weeksAhead].sort((a, b) => a - b);
+  const periods: HorizonPeriod[] = mode === "ros" ? weekList.map((w) => ({ year: 0, week: w })) : [];
+  const firstSeason = periods.length;
+  const seasonYears: (0 | 1 | 2)[] = mode === "ros" ? [1, 2] : [0, 1, 2];
+  for (const year of seasonYears) periods.push({ year, week: null });
+  const lines = new Map<string, (HorizonLine | null)[]>();
+  const lineOf = (id: string) => lines.get(id) ?? lines.set(id, new Array<HorizonLine | null>(periods.length).fill(null)).get(id)!;
   if (mode === "ros") {
     for (const r of ros) {
       if (!r.sleeperId) continue;
       let total = 0;
-      for (const wk of r.weeks) if (wk.w <= LAST_LINEUP_WEEK) total += wk.p * computeLeagueFpts(wk.st, scoring, r.pos);
+      const own = lineOf(r.sleeperId);
+      for (const wk of r.weeks) {
+        if (wk.w > LAST_LINEUP_WEEK) continue;
+        const pts = computeLeagueFpts(wk.st, scoring, r.pos);
+        total += wk.p * pts;
+        const i = weekList.indexOf(wk.w);
+        if (i >= 0) own[i] = { line: pts, p: wk.p };
+      }
       now.set(r.sleeperId, total / weeksAhead.size);
       byId.set(r.sleeperId, { pos: r.pos, w: [total / weeksAhead.size, 0, 0] });
     }
   }
+  const laterGames = new Map<string, readonly { games: number }[]>();
+  for (const r of next) if (r.sleeperId && r.rookie?.later) laterGames.set(r.sleeperId, r.rookie.later);
   for (const p of playerSeasons([], next, scoring, input.model)) {
     const s = p.seasons.map((pts) => pts / SEASON_WEEKS);
     const w: [number, number, number] = mode === "ros" ? [now.get(p.id) ?? 0, s[0] ?? 0, s[1] ?? 0] : [s[0] ?? 0, s[1] ?? 0, s[2] ?? 0];
     byId.set(p.id, { pos: p.pos, w });
+    // A season's line: its points ÷ the games he is expected to play, and the chance he plays a week = those games ÷ 17
+    // (a rookie's later seasons on the rookie model's own games).
+    const later = laterGames.get(p.id) ?? [];
+    const own = lineOf(p.id);
+    seasonYears.forEach((_, k) => {
+      const total = p.seasons[k] ?? 0;
+      const games = k === 0 ? p.nextGames ?? 0 : later[k - 1]?.games ?? p.nextGames ?? 0;
+      const chance = Math.min(1, Math.max(0, games / SEASON_WEEKS));
+      own[firstSeason + k] = chance > 0 && total > 0 ? { line: total / (SEASON_WEEKS * chance), p: chance } : null;
+    });
   }
-  return { byId, season: mode === "ros" ? input.nextSeason - 1 : input.nextSeason, mode, source: "model" };
+  return { byId, season: mode === "ros" ? input.nextSeason - 1 : input.nextSeason, mode, source: "model", periods, lines };
+}
+
+/**
+ * A player the model has no later-season line for, given the stand-in's (appDirections.ts appHorizons): his
+ * points a week in each later season become a line he always plays, wherever the model has none (the value
+ * engine fills the same way).
+ */
+export function fillStandInLines(horizons: Horizons, id: string): void {
+  const h = horizons.byId.get(id);
+  if (!h || !horizons.periods || !horizons.lines) return;
+  const own = horizons.lines.get(id) ?? horizons.lines.set(id, new Array<HorizonLine | null>(horizons.periods.length).fill(null)).get(id)!;
+  horizons.periods.forEach((period, i) => {
+    if (period.week == null && !own[i] && h.w[period.year] > 0) own[i] = { line: h.w[period.year], p: 1 };
+  });
 }
 
 /** Age from which the stand-in cuts a player's later seasons (the old Direction's lines, with QBs later). */
@@ -126,7 +197,36 @@ export interface TeamLineup {
   starters: string[];
 }
 
-/** A team's best lineup in one of the three seasons. */
+const SEASON_PERIODS: readonly HorizonPeriod[] = [{ year: 0, week: null }, { year: 1, week: null }, { year: 2, week: null }];
+
+/**
+ * A team's strength in one of the three seasons: its lineup's expected points a week with every player's chance to
+ * play counted, the bench filling in for a starter who is out, averaged over the season's periods (each week left of
+ * the season in play; a later season at once). Picks not counted. On horizons with no lines (the stand-in) every
+ * player always plays, so it is the best lineup's points.
+ */
+export function teamStrength(
+  slots: readonly string[], ids: readonly string[], horizons: Pick<Horizons, "byId" | "periods" | "lines">, year: 0 | 1 | 2,
+): number {
+  const periods = horizons.periods ?? SEASON_PERIODS;
+  let total = 0, count = 0;
+  periods.forEach((period, i) => {
+    if (period.year !== year) return;
+    count++;
+    const seats: Seat[] = [];
+    for (const id of ids) {
+      const h = horizons.byId.get(id);
+      if (!h) continue;
+      const l = horizons.lines ? horizons.lines.get(id)?.[i] : h.w[period.year] > 0 ? { line: h.w[period.year], p: 1 } : null;
+      if (l) seats.push({ pos: h.pos, line: l.line, p: l.p });
+    }
+    total += expectedLineup(slots, seats);
+  });
+  return count ? total / count : 0;
+}
+
+/** A team's best lineup in one of the three seasons: who starts when everyone plays (the old core, the tank tells,
+ *  the age picture). Its points leave the bench out: a team's strength is teamStrength. */
 export function bestLineup(slots: readonly string[], ids: readonly string[], horizons: ReadonlyMap<string, PlayerHorizon>, year: 0 | 1 | 2): TeamLineup {
   const cands: { id: string; pos: string; pts: number }[] = [];
   for (const id of ids) {

@@ -2,23 +2,28 @@
 // Three years out, checked on live leagues (stage W6 of the 2026-12-12
 // competitor sweep). Nothing is written to the database or to Sleeper.
 // ============================================================
-//   npx jiti scripts/model/three-years-check.ts <sleeper user id> [--swaps=0,2,5]
+//   npx jiti scripts/model/three-years-check.ts <sleeper user id> [--swaps=0,2,5] [--snapshot=file] [--compare=file]
+//
+// --snapshot writes every team's label, lane, ranks and stands to a file (git-
+// ignored under .model-data); --compare reads one written before a change and
+// reports what moved (Direction counting the bench, 2026-12-13).
 //
 // For every dynasty league of the user's, through the app's own path
 // (appLeagueDirections, appValueEngine), it holds the three-season numbers
 // (lib/helpers/direction/threeYears.ts, lib/helpers/valueEngine/offerYears.ts
 // and agePicture.ts) to what they are built from:
 //
-//   1  the value engine's by-season values (each player's points a week in
-//      the three seasons, each pick's adds) rebuild Direction's team
-//      strengths exactly: the table and the engine count the same seasons
+//   1  the value engine's lineups (the bench counted, picks' adds included)
+//      are Direction's team strengths exactly, and its picks' adds are
+//      Direction's (since 2026-12-13 Direction counts the bench too)
 //   2  with no offer laid over it the table is Direction's own read (rank,
 //      title odds, status) for every team in every season, and its window
 //      never says other than the team's label
-//   3  a roster's age picture fills Direction's lineups (a season's points =
-//      its strength from players; the fading share = the old-core share)
-//   4  the lean: how far the engine's lineups (the bench counted) sit from
-//      Direction's strengths, and how often the two orders rank a team alike
+//   3  a roster's age picture fills Direction's starters (the fading share =
+//      the old-core share)
+//   4  the lean W6 found: how far the engine's lineups sit from Direction's
+//      strengths, and how often the two orders rank a team alike (none since
+//      Direction counts the bench)
 //   5  an offer: the table after it (Direction's own strength on the rosters
 //      after, every pick's slot held: offerYears) against the long way round
 //      (Direction built again on the rosters after the swap, slots and all),
@@ -44,7 +49,6 @@ import { buildLeaguePickPool, extendPickRounds, parseFantasyCalcValues } from ".
 import { isDynastyLeague } from "../../lib/helpers/leagueType";
 import { getCurrentNflWeek } from "../../lib/helpers/season";
 import { appLeagueDirections, appPicks, type DirectionOutlook, type SimOdds } from "../../lib/helpers/direction/appDirections";
-import { bestLineup, type PlayerHorizon } from "../../lib/helpers/direction/horizons";
 import { DIRECTION_MODEL, directionBetas } from "../../lib/helpers/direction/leagueDirection";
 import { contendStatus, projectedTitleShares } from "../../lib/helpers/direction/teamDirection";
 import { leagueThreeYears, STAND_LABEL, type TeamThreeYears, type YearRead } from "../../lib/helpers/direction/threeYears";
@@ -68,6 +72,9 @@ if (!sleeperUserId) {
   process.exit(1);
 }
 /** Which of each roster's players are swapped, by place in its market order (0 = the most valuable). */
+const SNAPSHOT = flag("snapshot"), COMPARE = flag("compare");
+interface SnapTeam { league: string; mine: boolean; label: string; lane: string; ranks: number[]; stands: string[]; strength: number[] }
+const snap: Record<string, SnapTeam> = {};
 const SWAPS = (flag("swaps") ?? "0,2,5").split(",").map(Number).filter((x) => Number.isInteger(x) && x >= 0);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -180,6 +187,11 @@ async function main() {
     teamsRead += n;
     const table = leagueThreeYears(directions);
     seasons = table.seasons;
+    for (const r of rosters) {
+      const rid = Number(r.roster_id), d = directions.teams.get(rid)!, t = table.teams.get(rid)!;
+      const isMine = String(r.owner_id) === sleeperUserId || (r.co_owners ?? []).map(String).includes(sleeperUserId!);
+      snap[`${id}:${rid}`] = { league: league.name, mine: isMine, label: d.label, lane: d.lane, ranks: t.years.map((y) => y.rank), stands: t.years.map((y) => y.stand), strength: t.years.map((y) => y.strength) };
+    }
     const pictures = leagueAgePictures(engine, ids);
     const owned = appPicks(picks);
 
@@ -188,16 +200,15 @@ async function main() {
     for (const r of rosters) {
       const rid = Number(r.roster_id);
       const d = directions.teams.get(rid)!, t = table.teams.get(rid)!, p = pictures.get(rid)!;
-      const horizons = new Map<string, PlayerHorizon>();
-      for (const pid of r.players ?? []) { const a = engine.player(pid); if (a) horizons.set(pid, { pos: a.pos, w: a.perWeek }); }
+      const lineup = engine.team(rid)!.lineup;
       for (const k of [0, 1, 2] as const) {
-        const fromPlayers = bestLineup(engine.slots, r.players ?? [], horizons, k).total;
         const fromPicks = owned.filter((pk) => Number(pk.owner_id) === rid).reduce((sum, pk) => sum + engine.pick(pk).adds[k], 0);
-        leagueRebuild = Math.max(leagueRebuild, Math.abs(fromPlayers - d.years[k].fromPlayers), Math.abs(fromPicks - d.years[k].fromPicks));
+        leagueRebuild = Math.max(leagueRebuild, Math.abs(lineup.years[k] - d.years[k].strength), Math.abs(fromPicks - d.years[k].fromPicks));
         const y = d.years[k], mineY = t.years[k];
         const status = k === 0 && d.slim ? "none" : y.status;
         if (mineY.strength !== y.strength || mineY.rank !== y.rank || mineY.title !== y.title || mineY.status !== status) tableOff++;
-        leagueAge = Math.max(leagueAge, Math.abs(p.years[k].points - y.fromPlayers));
+        // The starters' points can't be over the strength (the bench only adds).
+        leagueAge = Math.max(leagueAge, Math.max(0, p.years[k].points - y.fromPlayers));
         stands[k].set(mineY.stand, (stands[k].get(mineY.stand) ?? 0) + 1);
       }
       leagueAge = Math.max(leagueAge, Math.abs(p.fadingShare - d.oldShare));
@@ -304,8 +315,8 @@ async function main() {
   // ── Report ──
   say(`Built ${built} leagues (${teamsRead} teams; ${[...modes].join(", ")}); the Simulator's odds cover every team in ${withSim}.`, "");
 
-  say("## 1. The engine's by-season values rebuild Direction's strengths", "",
-    `Each roster's best lineup from the engine's player values (\`PlayerAsset.perWeek\`) plus its picks' adds (\`PickAsset.adds\`), against Direction's strength from players and from picks, every team in every season: off by more than ${EPS} in **${rebuildOff} of ${built}** leagues (largest gap ${worstRebuild.toExponential(1)} points a week).`, "");
+  say("## 1. The engine's lineups are Direction's strengths", "",
+    `Each roster's engine lineup (the bench counted, picks' adds included) against Direction's strength, and its picks' adds (\`PickAsset.adds\`) against Direction's from picks, every team in every season: off by more than ${EPS} in **${rebuildOff} of ${built}** leagues (largest gap ${worstRebuild.toExponential(1)} points a week).`, "");
 
   say("## 2. The table is Direction's own read", "",
     `Strength, rank, title odds and status, every team in every season: **${tableOff} of ${teamsRead * 3}** team-seasons differ. The window against the label (Dynasty: over the bar in all three; Contender: this season and next; Last Run: this one and not next; Rising: not this one, next one or in its mix; Fringe / Rebuilding / Stuck: neither this one nor next): **${labelOff} of ${teamsRead}** teams don't fit.`,
@@ -314,10 +325,10 @@ async function main() {
   say(`| Stand | ${seasons.join(" | ")} |`, "| --- | --- | --- | --- |",
     ...(["shot", "chasing", "mix", "out"] as const).map((s) => `| ${STAND_LABEL[s]} | ${stands.map((m) => `${m.get(s) ?? 0} (${pct(m.get(s) ?? 0, teamsRead)})`).join(" | ")} |`), "");
 
-  say("## 3. The age picture fills Direction's lineups", "",
-    `A season's points against Direction's strength from players, and the fading share against its old-core share: off by more than ${EPS} in **${ageOff} of ${built}** leagues (largest gap ${worstAge.toExponential(1)}).`, "");
+  say("## 3. The age picture fills Direction's starters", "",
+    `The fading share against Direction's old-core share, and a season's starters' points never over the strength from players: off by more than ${EPS} in **${ageOff} of ${built}** leagues (largest gap ${worstAge.toExponential(1)}).`, "");
 
-  say("## 4. The lean: the engine's lineups count the bench, Direction's strengths don't", "",
+  say("## 4. The lean W6 found: the engine's lineups against Direction's strengths (both count the bench since 2026-12-13)", "",
     "| Season | Engine ÷ Direction, league average | Spread of the bench between teams of one league (points a week, one standard deviation) | Same rank in both orders | Within one place | Another status on the engine's order (projected shares) |", "| --- | --- | --- | --- | --- | --- |",
     ...lean.map((t, k) => `| ${seasons[k]} | ${t.leagues ? (t.ratio / t.leagues).toFixed(3) : "–"} | ${t.leagues ? (t.spread / t.leagues).toFixed(2) : "–"} | ${pct(t.same, t.teams)} | ${pct(t.within1, t.teams)} | ${t.projected ? `${pct(t.statusOff, t.projected)} of ${t.projected}` : "on the Simulator's odds"} |`), "");
 
@@ -338,6 +349,25 @@ async function main() {
     say(`| ${m.league} | ${m.t.label} | ${m.t.years.map((y) => cell(y, m.n)).join(" | ")} | ${m.t.window.text} | ${m.age} | ${Math.round(m.fading * 100)}% | ${m.core} |`);
   }
   say("");
+
+  if (COMPARE && fs.existsSync(COMPARE)) {
+    const before = JSON.parse(fs.readFileSync(COMPARE, "utf8")) as Record<string, SnapTeam>;
+    const keys = Object.keys(snap).filter((k) => before[k]);
+    const moved = keys.filter((k) => before[k].label !== snap[k].label);
+    const laneMoved = keys.filter((k) => before[k].lane !== snap[k].lane);
+    const rankSame = [0, 1, 2].map((y) => keys.filter((k) => before[k].ranks[y] === snap[k].ranks[y]).length);
+    const standSame = [0, 1, 2].map((y) => keys.filter((k) => before[k].stands[y] === snap[k].stands[y]).length);
+    const ratio = [0, 1, 2].map((y) => { const a = keys.reduce((s, k) => s + snap[k].strength[y], 0), b = keys.reduce((s, k) => s + before[k].strength[y], 0); return b > 0 ? a / b : NaN; });
+    const pairs = new Map<string, number>();
+    for (const k of moved) { const key = `${before[k].label} → ${snap[k].label}`; pairs.set(key, (pairs.get(key) ?? 0) + 1); }
+    say("## Against the snapshot", "",
+      `${keys.length} teams in both. Label moved for **${moved.length}** (${pct(moved.length, keys.length)}); lane for ${laneMoved.length} (${pct(laneMoved.length, keys.length)}). Same rank: ${rankSame.map((n, y) => `${seasons[y]} ${pct(n, keys.length)}`).join(", ")}. Same stand: ${standSame.map((n, y) => `${seasons[y]} ${pct(n, keys.length)}`).join(", ")}. Strength now ÷ before, all teams: ${ratio.map((r) => r.toFixed(3)).join(" / ")}.`, "",
+      "| Label before → now | Teams |", "| --- | --- |", ...[...pairs].sort((a, b) => b[1] - a[1]).map(([k, v]) => `| ${k} | ${v} |`), "",
+      "The user's own teams that moved:", "",
+      ...keys.filter((k) => snap[k].mine && (before[k].label !== snap[k].label || before[k].stands.join() !== snap[k].stands.join()))
+        .map((k) => `- ${snap[k].league}: ${before[k].label} (${before[k].stands.join(" / ")}) → ${snap[k].label} (${snap[k].stands.join(" / ")})`), "");
+  }
+  if (SNAPSHOT) { fs.mkdirSync(path.dirname(SNAPSHOT), { recursive: true }); fs.writeFileSync(SNAPSHOT, JSON.stringify(snap)); console.log(`snapshot: ${SNAPSHOT}`); }
 
   fs.mkdirSync(BACKTEST_DIR, { recursive: true });
   const report = path.join(BACKTEST_DIR, "three-years-check.md");

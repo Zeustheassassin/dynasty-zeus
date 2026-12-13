@@ -19,7 +19,7 @@ import { VALUE_ENGINE_MODEL } from "../valueEngine/model";
 import { leagueSlotCurve, type SlotCurvePoint } from "../valueEngine/slotCurve";
 import { getStoredPickValue } from "../picks";
 import { DEFAULT_SCORING } from "../scoring";
-import { LAST_LINEUP_WEEK, marketHorizons, modelHorizons, type Horizons } from "./horizons";
+import { fillStandInLines, LAST_LINEUP_WEEK, marketHorizons, modelHorizons, type Horizons } from "./horizons";
 import { buildLeagueDirections, DIRECTION_MODEL, type LeagueDirections } from "./leagueDirection";
 import type { DirectionPick } from "./pickSlots";
 
@@ -138,8 +138,11 @@ export function appHorizons(input: Pick<AppDirectionInput, "league" | "rosters" 
     horizons.standIn = new Set<string>();
     for (const [id, s] of filled.byId) {
       const h = horizons.byId.get(id);
-      horizons.byId.set(id, { pos: s.pos, w: horizons.mode === "ros" ? [h?.w[0] ?? 0, s.w[1], s.w[2]] : s.w });
+      // The model's position where it has one (the value engine seats him by it too).
+      horizons.byId.set(id, { pos: h?.pos ?? s.pos, w: horizons.mode === "ros" ? [h?.w[0] ?? 0, s.w[1], s.w[2]] : s.w });
       horizons.standIn.add(id);
+      // His later seasons as lines he always plays, so the bench reads them (horizons.ts teamStrength).
+      fillStandInLines(horizons, id);
     }
   }
   return horizons;

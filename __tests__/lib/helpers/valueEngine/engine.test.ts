@@ -4,6 +4,8 @@
 import { describe, it, expect } from "vitest";
 import { appHorizons, appLeagueDirections, appSlotCurve, type AppDirectionInput, type DirectionOutlook } from "@/lib/helpers/direction/appDirections";
 import { applyLaneOverride } from "@/lib/helpers/direction/teamDirection";
+import { bestLineup } from "@/lib/helpers/direction/horizons";
+import { modelLineupSlots } from "@/lib/projections/teamOutlook";
 import { appValueEngine } from "@/lib/helpers/valueEngine/appEngine";
 import { pickKeyOf, TANK_CUSHION, type ValueEngine } from "@/lib/helpers/valueEngine/engine";
 import { gainContext, sideGain, timeProfile, SELLER_WEIGHTS } from "@/lib/helpers/generator/tradeGain";
@@ -236,12 +238,18 @@ describe("the engine on the model's saves", () => {
     expect(a.perWeek[0]).toBeCloseTo(26 * 0.9, 6);
     expect(engine.startChanceIn("QB10", 2026)).toBe(a.tier! >= 1 ? 1 : 0);
   });
-  it("seats the bench when a starter is likely out: more than the plain lineup of expected points", () => {
+  it("seats the bench when a starter is likely out: more than the plain lineup of expected points, and Direction's strength to the digit", () => {
     const outlook = modelOutlook([1.3, 1.1, 0.9, 0.6]);
     const inp = input([1.3, 1.1, 0.9, 0.6], outlook);
     const directions = appLeagueDirections(inp)!;
     const engine = appValueEngine({ ...inp, directions })!;
-    expect(engine.team(1)!.lineup.years[0]).toBeGreaterThan(directions.teams.get(1)!.years[0].strength);
+    const roster = inp.L.rosters.find((r) => r.roster_id === 1)!;
+    const plain = bestLineup(modelLineupSlots(LEAGUE.roster_positions), roster.players, appHorizons(inp).byId, 0).total;
+    expect(engine.team(1)!.lineup.years[0]).toBeGreaterThan(plain + 0.01);
+    // Direction counts the bench too (2026-12-13): its strength is the engine's lineup.
+    for (const rid of [1, 2, 3, 4]) {
+      for (const k of [0, 1, 2] as const) expect(directions.teams.get(rid)!.years[k].strength).toBeCloseTo(engine.team(rid)!.lineup.years[k], 9);
+    }
   });
   it("gives a player with no next-season line the market's stand-in, a flag, and no model value", () => {
     const outlook = modelOutlook([1.3, 1.1, 0.9, 0.6], ["QB10"]);

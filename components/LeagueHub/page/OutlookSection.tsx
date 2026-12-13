@@ -157,7 +157,7 @@ export default function OutlookSection({
     },
     {
       id: "power", label: "Power", align: "right", render: (r) => (r.power != null ? ordinal(r.power) : "–"), sortValue: (r) => r.power, firstDir: "asc",
-      note: "Where the team's best lineup ranks in the league for the season in play, from the projection model (rest of this season in season, next season after it).",
+      note: "Where the team's lineup ranks in the league for the season in play, from the projection model (rest of this season in season, next season after it), the bench counted for the weeks a starter is out.",
     },
     { id: "po", label: "Playoffs", align: "right", render: (r) => <span className="font-semibold">{pct(r.playoff)}</span>, sortValue: (r) => r.playoff },
     { id: "ti", label: "Title", align: "right", render: (r) => pct(r.title), sortValue: (r) => r.title },

@@ -1,19 +1,19 @@
 {
-  "builtAt": "2026-12-01",
+  "builtAt": "2026-12-13",
   "beta": {
-    "now": 12.69,
+    "now": 13.59,
     "next": [
-      6.72,
-      5.52,
-      4.81
+      7.39,
+      5.97,
+      5.18
     ]
   },
   "tau": {
-    "ros": 0.093,
+    "ros": 0.085,
     "next": [
-      0.215,
-      0.319,
-      0.423
+      0.198,
+      0.297,
+      0.396
     ]
   },
   "slotCurve": [
@@ -460,6 +460,7 @@
       "RB": 6.3,
       "WR": 6.3,
       "TE": 6.3
-    }
+    },
+    "strength": "beta and tau refit 2026-12-13 on lineups with the bench counted (horizons.ts teamStrength), on the 12/01 saves (--saves=dec01); slotCurve kept from the 2026-12-01 fit"
   }
 }

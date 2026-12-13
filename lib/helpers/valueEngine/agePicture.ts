@@ -4,12 +4,13 @@
 // ============================================================
 // Who starts for a team in each of the three seasons, how old that lineup
 // is, and how much of today's points come from players on the way down. The
-// lineups are Direction's own: the best lineup in the league's slots from
-// each player's expected points a week that season, which are the value
-// engine's by-season player values (`PlayerAsset.perWeek`), so a season's
-// points here are that season's strength from players on the three-season
-// table (../direction/threeYears.ts) and `fadingShare` is Direction's old-core
-// share, to the digit (scripts/model/three-years-check.ts holds both to it).
+// lineups are Direction's starters: the best lineup in the league's slots
+// from each player's expected points a week that season, which are the value
+// engine's by-season player values (`PlayerAsset.perWeek`), so `fadingShare`
+// is Direction's old-core share, to the digit (scripts/model/three-years-
+// check.ts holds it to that). A season's points are those starters' alone:
+// the team's strength on the three-season table also counts the bench
+// filling in for them (since 2026-12-13), so it sits a little over them.
 //
 //   age        Sleeper's age today + the seasons until then, weighted by the
 //              points each starter gives the lineup: who carries it, not who
@@ -40,7 +41,7 @@ export interface AgeStarter {
 
 export interface AgeYear {
   season: number;
-  /** The lineup's points a week from players (no picks). */
+  /** The starters' points a week (no picks, no bench: the team's strength counts both). */
   points: number;
   /** The lineup's age, weighted by points (null: no starter with an age). */
   age: number | null;

@@ -66,16 +66,17 @@ describe("strengthChange", () => {
     expect(a[0]).toBeLessThan(0);
     expect(b[0]).toBeGreaterThan(0);
   });
-  it("a player who lands on the bench moves nothing; a pick moves what it adds", () => {
-    // The weakest team's tight end starts nowhere on the strongest team.
+  it("is the engine's change, bench and all; a player who never plays for the team moves nothing; a pick moves what it adds", () => {
+    // The weakest team's tight end starts nowhere on the strongest team, whose starters here always play.
     const bench = engine.readTrade({ a: { rosterId: 4, players: ["TE46"], picks: [] }, b: { rosterId: 1, players: [], picks: [] } })!;
+    expect(strengthChange(engine, bench.b)).toEqual(bench.b.lineup.years);
     expect(strengthChange(engine, bench.b)).toEqual([0, 0, 0]);
     expect(strengthChange(engine, bench.a)![0]).toBeLessThan(0);
     const pick = L.picks.find((p) => p.season === 2027 && p.roster_id === 4)!;
     const read = engine.readTrade({ a: { rosterId: 4, players: [], picks: [pick] }, b: { rosterId: 1, players: [], picks: [] } })!;
     const adds = engine.pick(pick).adds;
-    expect(strengthChange(engine, read.b)).toEqual(adds);
-    expect(strengthChange(engine, read.a)).toEqual(adds.map((x) => 0 - x));
+    strengthChange(engine, read.b)!.forEach((x, k) => expect(x).toBeCloseTo(adds[k], 9));
+    strengthChange(engine, read.a)!.forEach((x, k) => expect(x).toBeCloseTo(-adds[k], 9));
     expect(adds[1]).toBeGreaterThan(0);
   });
 });
