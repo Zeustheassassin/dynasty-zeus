@@ -294,6 +294,52 @@ export function pruneSettled(doc: DepthChartDoc, teamOf: (id: string) => number 
   return changed ? { ...doc, moves } : doc;
 }
 
+// ── Free agents to pick an arrival from (D8a of the 12/13 depth chart picks plan) ──
+
+/** A free agent + Arrival offers: the player and the team he left (null = none known). */
+export interface ChartFreeAgent {
+  player: ChartPlayer;
+  from: number | null;
+}
+
+const byValue = (a: ChartFreeAgent, b: ChartFreeAgent) => b.player.value - a.player.value || a.player.name.localeCompare(b.player.name);
+
+/** His free agents (the user, 12/13: "If a player is marked going to be a free agent by me ... put them in a list so
+ *  when i hit arrival i can pick from the list"): every player he has leaving with the team unknown, by his move or
+ *  his Goes call with no move. A player Sleeper has since released stays his while his Goes call or his move stands
+ *  (the team he left = the move's, when there is one). Not one already arriving somewhere.
+ *  Best value first. */
+export function markedFreeAgents(doc: DepthChartDoc, players: readonly ChartPlayer[]): ChartFreeAgent[] {
+  const out: ChartFreeAgent[] = [];
+  for (const p of players) {
+    const m = doc.moves[p.id];
+    if (p.teamId != null) {
+      const st = moveState(doc, p);
+      if (st.leaving && st.to == null) out.push({ player: p, from: p.teamId });
+      continue;
+    }
+    // On no team now. A move made while he was a free agent is an arrival (it has a destination): not a free agent here.
+    // A move made while he was on a team (Sleeper has released him since) was his mark that he leaves.
+    if (m && m.from === null) continue;
+    if (p.call === "goes" || m != null) out.push({ player: p, from: m?.from ?? null });
+  }
+  return out.sort(byValue);
+}
+
+/** How many of Sleeper's own free agents + Arrival lists per position (the search finds the rest). */
+export const SLEEPER_FREE_AGENTS_SHOWN = 10;
+
+/** Sleeper's real free agents (on no NFL team), not among his marks and not already arriving anywhere, with a value:
+ *  listed from the day after the Super Bowl (his answer, 12/13: "the players i marked during the year and then the
+ *  real free agent list after the season"). Best value first. */
+export function sleeperFreeAgents(doc: DepthChartDoc, players: readonly ChartPlayer[], marked: readonly ChartFreeAgent[]): ChartFreeAgent[] {
+  const his = new Set(marked.map((f) => f.player.id));
+  return players
+    .filter((p) => p.teamId == null && p.value > 0 && !his.has(p.id) && moveState(doc, p).to == null)
+    .map((p) => ({ player: p, from: null }))
+    .sort(byValue);
+}
+
 /** Teams the user has set anything on: a room ordered, a player leaving or arriving. */
 export function editedTeams(doc: DepthChartDoc, ladders: Map<number, Record<RoomPos, RoomLadder>>): Set<number> {
   const out = new Set<number>(Object.keys(doc.rooms).map(Number));

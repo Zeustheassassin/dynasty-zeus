@@ -18,7 +18,10 @@
 // drafted rookie into his team's draft add, and each room he ordered says
 // where Sleeper starts someone his order doesn't. "Your record" (D6,
 // DepthChartRecord.tsx) grades his past charts and shows the weight that
-// record earns his chart in the model.
+// record earns his chart in the model. + Arrival (D8a of the 12/13 picks plan)
+// opens on his free agents at that position (every player he has leaving,
+// team unknown) and, from the day after the Super Bowl, Sleeper's real free
+// agents; the search below finds anyone else.
 
 import React, { useMemo, useState } from "react";
 import { useContractSituation } from "../../hooks/useContractSituation";
@@ -32,10 +35,11 @@ import { useValues } from "../../lib/ValuesContext";
 import { type OverrideCall } from "../../lib/contractSituation";
 import { chartPlayersFrom } from "../../lib/depthChartPlaces";
 import {
-  buildLadders, draftEntry, DRAFT_ROUND_LABEL, DRAFT_ROUNDS, editedTeams, entryIds, moveState,
-  placeLabel, placeSection, placeStarts, resetRoom, setMove, setRoom, shift, teamAbbr,
-  type ChartPlayer, type DepthChartDoc, type DraftRound, type LadderEntry, type RoomLadder,
+  buildLadders, draftEntry, DRAFT_ROUND_LABEL, DRAFT_ROUNDS, editedTeams, entryIds, markedFreeAgents, moveState,
+  placeLabel, placeSection, placeStarts, resetRoom, setMove, setRoom, shift, SLEEPER_FREE_AGENTS_SHOWN, sleeperFreeAgents, teamAbbr,
+  type ChartFreeAgent, type ChartPlayer, type DepthChartDoc, type DraftRound, type LadderEntry, type RoomLadder,
 } from "../../lib/depthChartBuilder";
+import { freeAgentsAssumedGone } from "../../lib/projections/offseason";
 import { NFL_TEAMS } from "../../lib/nflDraft";
 import { ROOM_POSITIONS, type RoomPos } from "../../lib/nflRooms";
 import { STATUS_CLASSES } from "../../lib/uiTheme";
@@ -80,6 +84,14 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
 
   const ladders = useMemo(() => buildLadders(doc, chartPlayers), [doc, chartPlayers]);
   const edited = useMemo(() => editedTeams(doc, ladders), [doc, ladders]);
+  // His free agents all year; Sleeper's real ones from the day after the Super Bowl that ends the season before the chart's.
+  const [now] = useState(() => Date.now());
+  const realFreeAgency = freeAgentsAssumedGone(now, season - 1);
+  const marked = useMemo(() => markedFreeAgents(doc, chartPlayers), [doc, chartPlayers]);
+  const sleeperFas = useMemo(
+    () => (realFreeAgency ? sleeperFreeAgents(doc, chartPlayers, marked) : []),
+    [realFreeAgency, doc, chartPlayers, marked],
+  );
 
   if (!Object.keys(players).length) return <EmptyState>Loading NFL players…</EmptyState>;
 
@@ -137,6 +149,7 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
         ))}
       </nav>
       <p className="text-[12px] text-ink-3">{doneCount ? `You've set ${doneCount} of 32 teams (•).` : "No team set yet."}</p>
+      <FreeAgentCount marked={marked} realFreeAgency={realFreeAgency} onOpen={openPlayer} />
 
       {rooms && (
         <section aria-label={`${NFL_TEAMS[teamId].nickname} depth chart`} className="space-y-2">
@@ -155,7 +168,8 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
                 onRemoveDraft={(entry) => editRoom(rooms[pos], (ids) => ids.filter((e) => e !== entry))}
                 onAddDraft={(round) => editRoom(rooms[pos], (ids) => [...ids, draftEntry(round, newKey())])}
                 onReset={() => update((d) => resetRoom(d, teamId, pos))}
-                onLeave={setLeaving} onCall={setCall} onAddArrival={(p) => addArrival(rooms[pos], p)} />
+                onLeave={setLeaving} onCall={setCall} onAddArrival={(p) => addArrival(rooms[pos], p)}
+                marked={marked} sleeperFas={sleeperFas} realFreeAgency={realFreeAgency} />
             ))}
           </div>
         </section>
@@ -188,9 +202,14 @@ interface RoomProps {
   onLeave: (p: ChartPlayer, to: number | null) => void;
   onCall: (p: ChartPlayer, call: OverrideCall | null) => void;
   onAddArrival: (p: ChartPlayer) => void;
+  /** His free agents, every position (markedFreeAgents). */
+  marked: readonly ChartFreeAgent[];
+  /** Sleeper's free agents, every position ([] before the day after the Super Bowl). */
+  sleeperFas: readonly ChartFreeAgent[];
+  realFreeAgency: boolean;
 }
 
-function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen, onShift, onRemoveDraft, onAddDraft, onReset, onLeave, onCall, onAddArrival }: RoomProps) {
+function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen, onShift, onRemoveDraft, onAddDraft, onReset, onLeave, onCall, onAddArrival, marked, sleeperFas, realFreeAgency }: RoomProps) {
   const [adding, setAdding] = useState(false);
   const [q, setQ] = useState("");
   const n = room.entries.length;
@@ -198,6 +217,14 @@ function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen
   const lastFlagged = room.entries.reduce((m, e, i) => (e.kind === "draft" || (e.kind === "player" && (e.arrivingFrom !== undefined || e.isNew)) ? i : m), -1);
   const shown = showAll ? n : Math.max(SHOWN[room.pos], lastFlagged + 1);
   const diff = useMemo(() => sleeperDiff(room), [room]);
+  // Never a player leaving this very team (that's Undo) or already in the room.
+  const { pos: roomPos, teamId: roomTeam } = room;
+  const mine = useMemo(() => marked.filter((f) => fitsRoom(f, roomPos, roomTeam)), [marked, roomPos, roomTeam]);
+  const real = useMemo(
+    () => sleeperFas.filter((f) => fitsRoom(f, roomPos, roomTeam)).slice(0, SLEEPER_FREE_AGENTS_SHOWN),
+    [sleeperFas, roomPos, roomTeam],
+  );
+  const pick = (p: ChartPlayer) => { onAddArrival(p); setQ(""); setAdding(false); };
 
   const matches = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -276,14 +303,17 @@ function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen
       </div>
       {adding && (
         <div className="border-t border-line px-3 py-2">
-          <input type="text" value={q} onChange={(ev) => setQ(ev.target.value)} placeholder={`${room.pos} from another team or free agency…`}
+          <FreeAgentList title="Your free agents" hint="Leaving with the team unknown, as you marked them" list={mine} onPick={pick}
+            empty={`No ${room.pos} marked leaving with the team unknown.`} />
+          {realFreeAgency && <FreeAgentList title="Sleeper's free agents" hint="On no NFL team now" list={real} onPick={pick} />}
+          <input type="text" value={q} onChange={(ev) => setQ(ev.target.value)} placeholder={`Anyone else: a ${room.pos} from another team or free agency…`}
             aria-label={`Find a ${room.pos} arriving at ${teamAbbr(room.teamId)}`} className={`${SEARCH_CLASS} w-full`} autoFocus />
           <ul className="mt-1">
             {matches.map((p) => {
               const st = moveState(doc, p);
               return (
                 <li key={p.id}>
-                  <button onClick={() => { onAddArrival(p); setQ(""); setAdding(false); }}
+                  <button onClick={() => pick(p)}
                     className="flex w-full items-center justify-between gap-2 rounded px-1 py-1 text-left text-[13px] text-ink-2 hover:bg-selected hover:text-ink">
                     <span className="truncate">{p.name} <span className="text-ink-3">{teamAbbr(p.teamId)}{st.leaving ? ` → ${st.to != null ? teamAbbr(st.to) : "?"}` : ""}</span></span>
                     <span className="text-[12px] tabular-nums text-ink-3">{p.value ? p.value.toLocaleString() : ""}</span>
@@ -296,6 +326,63 @@ function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen
         </div>
       )}
     </div>
+  );
+}
+
+const fitsRoom = (f: ChartFreeAgent, pos: RoomPos, teamId: number) =>
+  f.player.pos === pos && f.player.teamId !== teamId && f.from !== teamId;
+
+/** One list under + Arrival: a click makes him an arrival here (the same move, now to this team). */
+function FreeAgentList({ title, hint, list, empty, onPick }: {
+  title: string; hint: string; list: readonly ChartFreeAgent[]; empty?: string; onPick: (p: ChartPlayer) => void;
+}) {
+  if (!list.length && !empty) return null;
+  return (
+    <div className="mb-2">
+      <p className="text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3" title={hint}>{title}</p>
+      {list.length === 0
+        ? <p className="px-1 py-1 text-[12px] text-ink-3">{empty}</p>
+        : (
+          <ul>
+            {list.map(({ player: p, from }) => (
+              <li key={p.id}>
+                <button onClick={() => onPick(p)}
+                  className="flex w-full items-center justify-between gap-2 rounded px-1 py-1 text-left text-[13px] text-ink-2 hover:bg-selected hover:text-ink">
+                  <span className="truncate">{p.name} <span className="text-ink-3">{from != null ? `left ${teamAbbr(from)}` : "free agent"}</span></span>
+                  <span className="text-[12px] tabular-nums text-ink-3">{p.value ? p.value.toLocaleString() : ""}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+    </div>
+  );
+}
+
+/** "Your free agents: 14", by position, opening to the list (who, the team he left). */
+function FreeAgentCount({ marked, realFreeAgency, onOpen }: {
+  marked: readonly ChartFreeAgent[]; realFreeAgency: boolean; onOpen: (id: string) => void;
+}) {
+  if (!marked.length) {
+    return <p className="text-[12px] text-ink-3">Your free agents: none yet (a player you mark leaving with the team unknown is listed under + Arrival).</p>;
+  }
+  const byPos = ROOM_POSITIONS.map((pos) => [pos, marked.filter((f) => f.player.pos === pos).length] as const).filter(([, n]) => n);
+  return (
+    <details className="text-[12px] text-ink-3">
+      <summary className="cursor-pointer">
+        Your free agents: <span className="font-semibold text-ink-2">{marked.length}</span> ({byPos.map(([pos, n]) => `${pos} ${n}`).join(" · ")}),
+        offered first under + Arrival{realFreeAgency ? ", then Sleeper's free agents" : ""}
+      </summary>
+      <ul className="mt-1 grid gap-x-4 sm:grid-cols-2 lg:grid-cols-4">
+        {marked.map(({ player: p, from }) => (
+          <li key={p.id} className="flex items-baseline gap-1.5">
+            <span className="w-6 shrink-0 text-ink-3">{p.pos}</span>
+            <button onClick={() => onOpen(p.id)} className="truncate text-left text-ink-2 hover:underline">{p.name}</button>
+            <span className="shrink-0">{from != null ? `left ${teamAbbr(from)}` : "free agent"}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildLadders, chartSeason, cleanChart, draftEntry, editedTeams, emptyChart, entryIds, moveState, parseDraft,
-  pruneSettled, resetRoom, setMove, setRoom, shift, type ChartPlayer,
+  buildLadders, chartSeason, cleanChart, draftEntry, editedTeams, emptyChart, entryIds, markedFreeAgents, moveState, parseDraft,
+  pruneSettled, resetRoom, setMove, setRoom, shift, sleeperFreeAgents, type ChartPlayer,
 } from "../../lib/depthChartBuilder";
 
 const DAL = 6, DEN = 7, DET = 8;
@@ -146,5 +146,57 @@ describe("receiver spots", () => {
     // His own order is never rearranged.
     const doc = setRoom(emptyChart(), DAL, "WR", ["1", "2", "3", "4"]);
     expect(entryIds(buildLadders(doc, players).get(DAL)!.WR.entries)).toEqual(["1", "2", "3", "4"]);
+  });
+});
+
+describe("free agents for + Arrival (D8a)", () => {
+  const ids = (l: { player: ChartPlayer }[]) => l.map((f) => f.player.id);
+  it("his: leaving with the team unknown, by his move or his Goes call; best value first", () => {
+    let doc = setMove(emptyChart(), "1", { from: DAL, to: null });
+    doc = setMove(doc, "2", { from: DAL, to: DEN });
+    const players = [
+      p("1", { value: 100 }),
+      p("2", { value: 900 }), // leaving to DEN: not a free agent
+      p("3", { value: 500, call: "goes" }), // his Goes call, no move
+      p("4", { value: 800 }), // on the team
+      p("5", { value: 700, call: "stays" }),
+    ];
+    const list = markedFreeAgents(doc, players);
+    expect(ids(list)).toEqual(["3", "1"]);
+    expect(list[0].from).toBe(DAL);
+  });
+  it("a call that doesn't say goes keeps him on the team, whatever the move says", () => {
+    const doc = setMove(emptyChart(), "1", { from: DAL, to: null });
+    expect(markedFreeAgents(doc, [p("1", { call: null })])).toEqual([]);
+  });
+  it("one Sleeper has released stays his; one he made an arrival from free agency is not listed", () => {
+    let doc = setMove(emptyChart(), "1", { from: DAL, to: null });
+    doc = setMove(doc, "2", { from: null, to: DEN });
+    const players = [p("1", { teamId: null }), p("2", { teamId: null }), p("3", { teamId: null, call: "goes" }), p("4", { teamId: null })];
+    const list = markedFreeAgents(doc, players);
+    expect(ids(list)).toEqual(["1", "3"]);
+    expect(list.find((f) => f.player.id === "1")?.from).toBe(DAL);
+    expect(list.find((f) => f.player.id === "3")?.from).toBeNull();
+  });
+  it("Sleeper's: on no team, with a value, not his and not arriving anywhere", () => {
+    let doc = setMove(emptyChart(), "2", { from: null, to: DET });
+    doc = setMove(doc, "3", { from: DAL, to: null });
+    const players = [
+      p("1", { teamId: null, value: 300 }),
+      p("2", { teamId: null, value: 900 }), // arriving at DET
+      p("3", { teamId: null, value: 800 }), // his (released since he marked him)
+      p("4", { teamId: null, value: 0 }),
+      p("5", { teamId: null, value: 600 }),
+      p("6", { value: 999 }), // on DAL
+    ];
+    const his = markedFreeAgents(doc, players);
+    expect(ids(sleeperFreeAgents(doc, players, his))).toEqual(["5", "1"]);
+  });
+  it("picking one from the list moves him to the new team (no longer a free agent)", () => {
+    let doc = setMove(emptyChart(), "1", { from: DAL, to: null });
+    doc = setMove(doc, "1", { from: DAL, to: DEN });
+    expect(markedFreeAgents(doc, [p("1")])).toEqual([]);
+    const den = buildLadders(doc, [p("1")]).get(DEN)!.WR;
+    expect(den.entries.map((e) => e.kind === "player" && e.arrivingFrom)).toEqual([DAL]);
   });
 });
