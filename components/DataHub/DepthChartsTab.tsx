@@ -32,6 +32,7 @@ import React, { useCallback, useMemo, useState } from "react";
 import { useContractSituation } from "../../hooks/useContractSituation";
 import { useDepthChart, type SaveStatus } from "../../hooks/useDepthChart";
 import { useClassDraft } from "../../hooks/useClassDraft";
+import { useChartLanding, type ChartLandingState } from "../../hooks/useChartLanding";
 import { sleeperDiff } from "../../lib/depthChartDraft";
 import DepthChartReview from "./DepthChartReview";
 import DepthChartRecord from "./DepthChartRecord";
@@ -72,8 +73,8 @@ interface Props {
 }
 
 function DepthChartsTab({ players, shares, openPlayer }: Props) {
-  const { situation, overrides, setOverride } = useContractSituation();
-  const { doc, update, status, days, season } = useDepthChart();
+  const { situation, overrides, setOverride, error: situationError } = useContractSituation();
+  const { doc, update, status, days, season, loaded } = useDepthChart();
   const { rawFcValues, leagueAdjustedFcValues } = useValues();
   const values = Object.keys(rawFcValues).length ? rawFcValues : leagueAdjustedFcValues;
   const [teamId, setTeamId] = useState<number>(TEAM_IDS[0]);
@@ -91,6 +92,8 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
   );
 
   const ladders = useMemo(() => buildLadders(doc, chartPlayers), [doc, chartPlayers]);
+  // D7a: his chart drives Dynasty+ for the class drafted for this season (vets ahead; a receiver's Will Play (Post)).
+  const landing = useChartLanding({ season, ladders, chartPlayers, draft, ready: loaded && (situation != null || situationError != null) });
   // The coming draft's picks by identity: who holds each and its number today (D8c).
   const picks = useMemo(() => pickIndex(situation, season), [situation, season]);
   const edited = useMemo(() => editedTeams(doc, ladders), [doc, ladders]);
@@ -163,6 +166,8 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
         </p>
       </div>
 
+      <ChartLandingNote season={season} state={landing} />
+
       <DepthChartRecord season={season} record={record} players={players} onOpen={openPlayer} />
 
       <DepthChartReview season={season} doc={doc} update={update} ladders={ladders} chartPlayers={chartPlayers}
@@ -217,6 +222,21 @@ function SaveNote({ status, days }: { status: SaveStatus; days: number | null })
     : status === "error" ? "Couldn't save" : "";
   if (!text) return null;
   return <span className={`text-[12px] ${status === "local" || status === "error" ? "text-gold" : "text-ink-3"}`}>{text}</span>;
+}
+
+/** D7a: how many of the class's drafted prospects his chart sets Dynasty+ for. Shown once the draft has started. */
+function ChartLandingNote({ season, state }: { season: number; state: ChartLandingState }) {
+  if (!state.active || state.linked == null) return null;
+  return (
+    <p className="text-[12px] text-ink-3">
+      {state.linked
+        ? `Dynasty+ reads your chart for ${state.placed} of the ${state.linked} drafted ${season} prospects on your board linked to Sleeper: `
+          + "the players you put ahead of him (not his own class's rookies) are his Vets ahead, and a receiver you put at X, Z or Slot gets that Will Play (Post). "
+          + "Only rooms you ordered, on the team that drafted him."
+        : `No drafted ${season} prospect on your board is linked to Sleeper yet, so your chart doesn't reach Dynasty+.`}
+      {state.error && <span className="ml-1 text-gold">{state.error}</span>}
+    </p>
+  );
 }
 
 interface RoomProps {

@@ -36,6 +36,7 @@ import {
   type LandingSaved, type TeamLanding, type TeamSnapshot,
 } from "../../lib/scouting/teamLanding";
 import type { Prospect } from "../../lib/types";
+import { chartFor } from "../../lib/depthChartLanding";
 import { WillPlayPostSelect } from "./shared/RoleFields";
 import { surprisePicks, surpriseWhyText, UDFA_COLUMNS, type SurpriseRow, type UdfaRow } from "../../lib/scouting/surprisePicks";
 import { sampleText, type SampleSize } from "../../lib/scouting/sampleSize";
@@ -632,6 +633,9 @@ export default function PostDraftTab({
                   const st = standings.get(p.id);
                   const fit = roleFits.get(p.id);
                   const t = team.get(p.id) ?? null;
+                  // D7a: his depth chart set his role (a receiver at X / Z / Slot): changed there, not here.
+                  const chartRead = chartFor(p);
+                  const chartRole = chartRead?.role ? chartRead : null;
                   return (
                     <tr key={p.id} className={ROW}>
                       <td className={`${TD} whitespace-nowrap font-semibold text-ink`}>{p.name}</td>
@@ -642,10 +646,15 @@ export default function PostDraftTab({
                       </td>
                       <td className={TD}>
                         <WillPlayPostSelect pos={p.position as RolePos} value={p.will_play_post ?? ""}
-                          onChange={(v) => { void saveWillPlay(p, v); }} disabled={!onUpdateWillPlayPost}
+                          onChange={(v) => { void saveWillPlay(p, v); }} disabled={!onUpdateWillPlayPost || chartRole != null}
                           ariaLabel={`Will Play (Post) for ${p.name}`}
                           className={SELECT_CLS} />
-                        {!p.will_play_post?.trim() && fit && (
+                        {chartRole && (
+                          <span className="mt-0.5 block text-[12px] text-ink-3" title="Set by your depth chart (Players → Depth Charts): move him there to change it.">
+                            from your depth chart ({chartRole.place})
+                          </span>
+                        )}
+                        {!chartRole && !p.will_play_post?.trim() && fit && (
                           <span className="mt-0.5 block text-[12px] text-ink-3">best: {roleInfo(fit.best).label}</span>
                         )}
                       </td>
@@ -699,6 +708,8 @@ function TeamCells({ p, t, weights, disabled, onSave }: {
   const pffLean = snap ? suggestedOffense(snap.passOe) : null;
   const autoLean = pffLean ? `Auto: ${OFFENSE_LABEL[pffLean]}` : "—";
   const pffQb = snap?.qb && !snap.qb.rookie ? snap.qb.grade : null;
+  // D7a: his depth chart beats the entry and the room for vets ahead.
+  const fromChart = t.vetsAhead?.source === "chart" ? t.chart : null;
   const roomTitle = snap
     ? `${snap.team}, depth chart ${dateOf(snap.asOf)}, ${snap.season} grades:\n${snap.room.map(snapPlayerText).join("\n") || "no veterans at his position"}${snap.bar ? `\nEstablished = 40%+ of snaps and ${snap.bar.regular.toFixed(1)}+ (or 15%+ and ${snap.bar.star.toFixed(1)}+).` : ""}${ONE_STARTER[pos] ? "\nThe first on the depth chart counts at 40%+ of snaps whatever his grade (one starting spot)." : ""}`
     : t.stale ? "The saved room is for another team: load the rooms and save his again." : "No room saved yet: load the NFL rooms and save them.";
@@ -707,11 +718,15 @@ function TeamCells({ p, t, weights, disabled, onSave }: {
   return (
     <>
       <td className={`${TD} whitespace-nowrap`} title={`${vetsAheadLine(t, weights.landing)}\n${roomTitle}`}>
-        <select className={SELECT_CLS} value={saved?.vetsAhead ?? ""} disabled={disabled} aria-label={`Vets ahead for ${p.name}`}
-          onChange={(e) => onSave({ vetsAhead: e.target.value === "" ? null : Number(e.target.value) })}>
-          <option value="">{autoVets}</option>
-          {Array.from({ length: vetsAheadMax(pos) + 1 }, (_, n) => <option key={n} value={n}>{vetsAheadLabel(pos, n)}</option>)}
-        </select>
+        {fromChart ? (
+          <span>{vetsAheadLabel(pos, fromChart.ahead.length)} <span className="text-ink-3">from your depth chart ({fromChart.place})</span></span>
+        ) : (
+          <select className={SELECT_CLS} value={saved?.vetsAhead ?? ""} disabled={disabled} aria-label={`Vets ahead for ${p.name}`}
+            onChange={(e) => onSave({ vetsAhead: e.target.value === "" ? null : Number(e.target.value) })}>
+            <option value="">{autoVets}</option>
+            {Array.from({ length: vetsAheadMax(pos) + 1 }, (_, n) => <option key={n} value={n}>{vetsAheadLabel(pos, n)}</option>)}
+          </select>
+        )}
         {val(weights.landing * t.values.pecking)}
       </td>
       <td className={`${TD} whitespace-nowrap`} title={pathLine(t, weights.landing)}>

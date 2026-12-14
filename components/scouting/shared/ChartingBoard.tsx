@@ -26,6 +26,7 @@ import StatusEditor from "../status/StatusEditor";
 import { ALL_STAR_LABEL, allStarLine, dayOf, shownAllStar, shownStatus, statusChipText, statusLine } from "../../../lib/scouting/collegeStatus";
 import { IN_DRAFT_WHY, inDraftWhy } from "../../../lib/scouting/declarationLists";
 import { CARD, CARD_PART, FIELD, LABEL, TITLE } from "./look";
+import { chartFor } from "../../../lib/depthChartLanding";
 import { alreadyLoggedWarning, gameKey, sameGamesLogged } from "../../../lib/scouting/unwatchedGames";
 
 /** A chip in the header card: his ranks, grades, round and focus tag. */
@@ -241,6 +242,9 @@ export default function ChartingBoard({
     });
   }
   const focus = focusTagDef(prospect.focus_tag);
+  // D7a: a receiver his depth chart put at X / Z / Slot has that Will Play (Post): changed on the chart, not here.
+  const chartLanding = chartFor(prospect);
+  const chartRole = chartLanding?.role ? chartLanding : null;
   // In the draft (declared, an all-star invite, a senior out of eligibility) stands in for the Focus Tag.
   const draftWhy = statusNav ? inDraftWhy(prospect, statusNav.cycle) : null;
   const allStar = statusNav ? shownAllStar(prospect, statusNav.cycle) : null;
@@ -462,8 +466,13 @@ export default function ChartingBoard({
             <div>
               <label htmlFor="bio-will-play-post" className={BIO_LABEL}>Will Play (Post)</label>
               <WillPlayPostSelect id="bio-will-play-post" pos={config.rolePos} value={bio.will_play_post ?? ""}
-                onChange={(v) => onBioChange({ will_play_post: v })}
+                onChange={(v) => onBioChange({ will_play_post: v })} disabled={chartRole != null}
                 className={BIO_FIELD} />
+              {chartRole && (
+                <span className="mt-0.5 block text-[12px] text-ink-3" title="Set by your depth chart (Players → Depth Charts): move him there to change it.">
+                  from your depth chart ({chartRole.place})
+                </span>
+              )}
             </div>
             <div>
               <label htmlFor="bio-charting-status" className={BIO_LABEL}>Charting Status</label>

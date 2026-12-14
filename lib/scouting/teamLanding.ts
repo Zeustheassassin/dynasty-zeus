@@ -13,6 +13,10 @@
 // row (prospects.landing_inputs, migration 091) and never re-read: the class
 // locks at its draft. Classes from LANDING_FIRST_CLASS only (landingSpot.ts).
 //
+// His depth chart beats both for Vets ahead (D7a of the 2026-12-13 offseason
+// depth chart plan, lib/depthChartLanding.ts): in a room he ordered on the
+// team that drafted him, the players his chart puts ahead (source "chart").
+//
 // The values are the user's plan made concrete (my calls, 2026-11-10), kept
 // small next to draft capital (±2 at 2×): together the team inputs move
 // Dynasty+ by at most about ±0.6 at 1×.
@@ -22,11 +26,12 @@ import { REGULAR_SHARE, type NflRoomsResponse, type NflTeamRoom, type PositionBa
 import { PRIME_END_AGE } from "./dynastyScore";
 import { roleInfo, type RoleKey } from "./roleFit";
 import type { ContractPathHint } from "../contractSituation";
+import { chartFor, type ChartLandingSaved } from "../depthChartLanding";
 
 export type OffenseLean = "pass" | "balanced" | "run";
 export type PathCall = "opens" | "same" | "closes";
-/** Whose input it is: the user's entry, a suggestion from the saved PFF room, or one from his team's contracts. */
-export type InputSource = "yours" | "pff" | "contracts";
+/** Whose input it is: his depth chart (D7a), the user's entry, a suggestion from the saved PFF room, or one from his team's contracts. */
+export type InputSource = "chart" | "yours" | "pff" | "contracts";
 
 /** A veteran in his room, as saved. */
 export interface SnapPlayer {
@@ -73,6 +78,9 @@ export interface LandingSaved {
   /** The contracts' read on his year 2 (lib/contractSituation.ts contractPathHint), saved from the Post-Draft tab
    *  (contracts plan stage 7). A suggestion like the PFF room's; the user's own path entry beats it. */
   contract?: ContractPathHint | null;
+  /** What the user's depth chart says of him (D7a, lib/depthChartLanding.ts): written from the Depth Charts tab;
+   *  beats his vets-ahead entry and the PFF room. */
+  chart?: ChartLandingSaved | null;
 }
 
 export const OFFENSE_LEANS: readonly OffenseLean[] = ["pass", "balanced", "run"];
@@ -268,6 +276,8 @@ export interface TeamLanding {
   /** The saved room is for a different team than his draft_team. */
   stale: boolean;
   vetsAhead: { n: number; source: InputSource; ahead: SnapPlayer[] } | null;
+  /** His depth chart's read when it counts (his rookie season's chart, his drafted team, his position); null = none. */
+  chart: ChartLandingSaved | null;
   /** Null for a QB prospect, or with neither an entry nor a graded starter. */
   qb: { grade: number; source: InputSource; name: string | null } | null;
   offense: { lean: OffenseLean; source: InputSource; passOe: number | null } | null;
@@ -300,7 +310,11 @@ export function resolveTeamLanding(p: TeamLandingProspect, role: RoleKey | null 
   const snap = raw && !stale ? raw : null;
 
   const ahead = snap ? suggestedVetsAhead(snap, pos) : [];
-  const vetsAhead = mine.vetsAhead != null
+  // His depth chart first (D7a), then his entry, then the saved room.
+  const chart = chartFor(p);
+  const vetsAhead = chart
+    ? { n: chart.ahead.length, source: "chart" as const, ahead }
+    : mine.vetsAhead != null
     ? { n: mine.vetsAhead, source: "yours" as const, ahead }
     : snap ? { n: ahead.length, source: "pff" as const, ahead } : null;
 
@@ -334,6 +348,7 @@ export function resolveTeamLanding(p: TeamLandingProspect, role: RoleKey | null 
     snapshot: snap,
     stale,
     vetsAhead,
+    chart,
     qb,
     offense,
     path,
@@ -355,12 +370,22 @@ export function teamLandingTotal(t: TeamLanding | null | undefined, w: { landing
 // ── Words ──────────────────────────────────────────────────────────────────
 const sgn2 = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`;
 const pct1 = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(1)}%`;
-const src = (s: InputSource) => (s === "yours" ? "yours" : s === "contracts" ? "suggested by contracts" : "suggested");
+const src = (s: InputSource) => (s === "chart" ? "from your depth chart" : s === "yours" ? "yours" : s === "contracts" ? "suggested by contracts" : "suggested");
 const NOT_LOADED = "not set (save the rooms on the Post-Draft tab, or enter it)";
 
 /** "2+" for the last option of the vets-ahead picker. */
 export function vetsAheadLabel(pos: RoomPos, n: number): string {
   return n >= vetsAheadMax(pos) ? `${vetsAheadMax(pos)}+` : String(n);
+}
+
+/** His chart's read in words: "QB2: Jalen Hurts ahead", "Slot, with the veteran starters A. Brown, D. Smith". */
+export function chartAheadText(c: ChartLandingSaved): string {
+  const names = c.ahead.join(", ");
+  const starter = c.pos === "WR" && (c.place === "X" || c.place === "Z" || c.place === "Slot");
+  const backup = c.pos === "WR" && c.place.startsWith("Backup");
+  if (starter) return `${c.place}, ${c.ahead.length ? `with the veteran starters ${names}` : "no veteran starter beside him"}`;
+  if (backup) return `${c.place}, behind the veteran starters ${names || "(none)"}`;
+  return `${c.place}: ${names ? `${names} ahead` : "nobody ahead"}`;
 }
 
 /** A veteran in words: "DeVonta Smith 90.5 (88%)". */
@@ -372,7 +397,9 @@ export function snapPlayerText(p: SnapPlayer): string {
 
 export function vetsAheadLine(t: TeamLanding, weight: number): string {
   if (!t.vetsAhead) return `Vets ahead: ${t.stale ? "the saved room is for another team (save the rooms again)" : NOT_LOADED} → +0.00`;
-  const who = t.vetsAhead.source === "pff"
+  const who = t.vetsAhead.source === "chart" && t.chart
+    ? ` (${chartAheadText(t.chart)})`
+    : t.vetsAhead.source === "pff"
     ? (t.vetsAhead.ahead.length ? ` (${t.vetsAhead.ahead.map(snapPlayerText).join(", ")})` : " (no established veteran)")
     : "";
   return `Vets ahead: ${vetsAheadLabel(t.pos, t.vetsAhead.n)}, ${src(t.vetsAhead.source)}${who} → ${sgn2(weight * t.values.pecking)}`;
