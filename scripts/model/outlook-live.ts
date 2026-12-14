@@ -13,6 +13,11 @@
 // writes each next-season row's name, position, team, points a game, games
 // and season total (DEFAULT_SCORING) as JSON, to compare two runs.
 //
+// --chart reads the user's saved depth chart for next season (user_depth_charts, the account the cron reads) into
+// next season's rosters and rookies arriving, as the cron does; --tie-adds (with --chart, D8c of the 12/13 depth
+// chart picks plan) first ties each of his round-only draft adds to the pick its team holds in that round (the
+// earliest not already called), in memory only, for a before / after of reading an add at its pick's number.
+//
 // --as-of moves only the roster clock (stage 15: a deal that ends with the
 // season reads as gone from the day after the Super Bowl); --preseason reads
 // an unsigned veteran as having no line.
@@ -31,7 +36,11 @@ import type { ContractOverrides } from "../../lib/contractSituation";
 import { loadContractSituation } from "../../lib/server/contractSituation";
 import { isReserveStatus, projectNextSeasonRows, type NextSeasonModel } from "../../lib/projections/nextSeason";
 import { freeAgentsAssumedGone, superBowlDate } from "../../lib/projections/offseason";
-import { buildRosterFacts } from "../../lib/server/nextSeasonRoster";
+import { buildRosterFacts, loadDepthChart } from "../../lib/server/nextSeasonRoster";
+import { parseDraft, pickChoice, pickKey, roundBucket, tieAdd, type DepthChartDoc } from "../../lib/depthChartBuilder";
+import { pickIndex, pickRefLabel } from "../../lib/depthChartPicks";
+import { readChart, teamCode } from "../../lib/projections/depthChartRead";
+import { ROOM_POSITIONS } from "../../lib/nflRooms";
 import { FINISH_CUTS, nextSeasonSummary, PLAYOFF_WEEKS, rosSummary, simulateFinish, type SeasonSimModel } from "../../lib/projections/outlook";
 import { PFF_ROLE_REPORTS, pffRoleIndex, pffTeamKey, type PffRoleRow } from "../../lib/projections/pffRoles";
 import { mergeCallerRows, PLAY_CALLER_SEED } from "../../lib/projections/playCallers";
@@ -48,6 +57,8 @@ const TOP = Number(args.find((a) => a.startsWith("--top="))?.slice("--top=".leng
 const PLAYER = args.find((a) => a.startsWith("--player="))?.slice("--player=".length).toLowerCase() ?? null;
 const AS_OF = args.find((a) => a.startsWith("--as-of="))?.slice("--as-of=".length) ?? null;
 const PRESEASON = args.includes("--preseason");
+const CHART = args.includes("--chart");
+const TIE_ADDS = args.includes("--tie-adds");
 const MODELS = path.resolve(__dirname, "../../lib/projections/models");
 const read = <T>(name: string) => JSON.parse(fs.readFileSync(path.join(MODELS, name), "utf8")) as T;
 
@@ -151,11 +162,50 @@ async function main() {
   const situation = await loadContractSituation(contractsDb, new Date(clockNow)).catch((err) => { console.log(`contract situation not read: ${String(err)}`); return null; });
   if (situation?.notes.length) console.log(`contract situation notes: ${situation.notes.join(" · ")}`);
   const overrides = queryJson<{ overrides: ContractOverrides | null }>(url, `select json_agg(o) from (select overrides from nfl_contract_overrides) o`).map((r) => r.overrides ?? {});
-  const roster = buildRosterFacts({ situation, overrides, directory, season });
+  // His chart, chosen as the cron chooses (loadDepthChart), its one read answered from psql.
+  let chartDoc: DepthChartDoc | null = null;
+  if (CHART) {
+    const chartRows = queryJson<{ user_id: string; day: string; chart: unknown }>(url, `select json_agg(c) from (select user_id, day, chart from user_depth_charts where season = ${season + 1} order by day desc limit 2000) c`);
+    const chartDb = { from: () => ({ select: () => ({ eq: () => ({ order: () => ({ limit: async () => ({ data: chartRows, error: null }) }) }) }) }) } as unknown as SupabaseClient;
+    const loaded = await loadDepthChart(chartDb, season + 1);
+    chartDoc = loaded.doc;
+    console.log(`\nDepth chart: ${loaded.day ?? "none saved"}${loaded.notes.length ? ` · ${loaded.notes.join(" · ")}` : ""}`);
+  }
+  const picksNow = pickIndex(situation, season + 1);
+  if (chartDoc && TIE_ADDS) {
+    for (const [team, rooms] of Object.entries(chartDoc.rooms)) {
+      for (const pos of ROOM_POSITIONS) {
+        for (const e of rooms[pos] ?? []) {
+          const d = parseDraft(e);
+          if (!d || d.pick) continue;
+          const open = [...picksNow.values()].filter((x) => x.holder === Number(team) && roundBucket(x.slot.round) === d.round && pickChoice(chartDoc!, x.slot) == null)
+            .sort((a, b) => (a.slot.overall ?? 999) - (b.slot.overall ?? 999));
+          if (!open.length) { console.log(`    ${teamCode(Number(team))} ${pos} ${e}: the team holds no open pick in that round, left by round`); continue; }
+          const at = open[0];
+          chartDoc = tieAdd(chartDoc!, Number(team), pos, chartDoc!.rooms[team][pos]!, e, { round: at.slot.round, original: at.slot.original });
+          console.log(`    tied ${teamCode(Number(team))} ${pos} ${e} → ${pickRefLabel(at.slot, at)}`);
+        }
+      }
+    }
+  }
+  const roster = buildRosterFacts({ situation, overrides, directory, season, chart: chartDoc });
+  const chartRead = chartDoc ? readChart({
+    doc: chartDoc, picks: [],
+    teamOf: (sid) => { const f = roster.facts("", sid); return f.call === "goes" || f.teamNow === null ? f.to ?? null : f.teamNow ?? null; },
+    pickAt: (p) => { const at = picksNow.get(pickKey(p)); return at ? { holder: at.holder, overall: at.slot.overall } : null; },
+  }) : undefined;
+  if (chartDoc && chartRead) {
+    console.log(`Chart read: ${JSON.stringify(chartRead.summary)}`);
+    for (const team of Object.keys(chartDoc.rooms)) for (const pos of ROOM_POSITIONS) {
+      const code = teamCode(Number(team));
+      const rk = chartRead.rookiesIn(code, pos);
+      if (rk) console.log(`    rookies in ${code} ${pos}: ${rk.label} = capital ${rk.capital.toFixed(3)}`);
+    }
+  }
   const assumeGone = freeAgentsAssumedGone(clockNow, season);
   console.log(`\nRosters as of ${new Date(clockNow).toISOString().slice(0, 10)} (Super Bowl ${new Date(superBowlDate(season)).toISOString().slice(0, 10)}): contract read for ${situation?.season ?? "–"}, ${roster.summary.reads} deals ending (${roster.summary.leaves} read as leaving), ${roster.summary.calls} of your calls · leavers read as gone: ${assumeGone ? "yes" : "not yet"}${PRESEASON ? " · preseason" : ""}`);
   const next = projectNextSeasonRows(nextModel, {
-    roster: { pff: pffIndex, facts: roster.facts, clock: { assumeGone, preseason: PRESEASON } },
+    roster: { pff: pffIndex, facts: roster.facts, clock: { assumeGone, preseason: PRESEASON }, ...(chartRead ? { chart: chartRead } : {}) },
     season, rows, modelPosition, yearsToSeptember: (september - now) / (365.25 * 86400_000),
     who: (gsis) => {
       const sid = ctx.sleeperOf.get(gsis) ?? null;

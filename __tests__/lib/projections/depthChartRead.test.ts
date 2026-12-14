@@ -5,7 +5,7 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import type { PlayerGameRow } from "@/lib/nflverse/ingest";
-import { emptyChart, setMove, setRoom, type DepthChartDoc } from "@/lib/depthChartBuilder";
+import { emptyChart, pickKey, setMove, setRoom, tiedEntry, type DepthChartDoc } from "@/lib/depthChartBuilder";
 import { openMove, readChart, teamCode } from "@/lib/projections/depthChartRead";
 import {
   AGE_MID, chartWeight, draftCapital, DRAFT_ADD_PICK, GAMES_FEATURES, NEXT_FEATURES, placeAt, projectNextSeason, projectNextSeasonRows,
@@ -41,6 +41,27 @@ describe("readChart", () => {
     expect(r.place("w1", "NYJ", "WR")).toBeNull();
     expect(r.place("q1", "DAL", "QB")).toBeNull();
     expect(r.summary).toMatchObject({ orderedRooms: 2, draftAdds: 4, realPicks: 0 });
+  });
+
+  it("reads an add tied to a pick at that pick's number while the team holds it (D8c), else by its round", () => {
+    let d = emptyChart();
+    const r1 = { round: 1, original: NYJ }, r5 = { round: 5, original: DAL }, r2 = { round: 2, original: NYJ };
+    d = setRoom(d, NYJ, "WR", ["w1", tiedEntry(r1), tiedEntry(r5)]);
+    d = setRoom(d, NYJ, "RB", [tiedEntry(r2)]);
+    const at: Record<string, { holder: number; overall: number | null }> = {
+      [pickKey(r1)]: { holder: NYJ, overall: 7 },
+      [pickKey(r5)]: { holder: NYJ, overall: null }, // the order isn't known: by its round (Day 3)
+      [pickKey(r2)]: { holder: DAL, overall: 40 }, // traded away since he tied it: by its round
+    };
+    const r = readChart({ doc: d, teamOf, picks: null, pickAt: (p) => at[pickKey(p)] ?? null });
+    expect(r.rookiesIn("NYJ", "WR")).toEqual({ capital: draftCapital(7) + draftCapital(DRAFT_ADD_PICK[4]), from: "chart", label: "1.07 (pick 7), Day 3" });
+    expect(r.rookiesIn("NYJ", "RB")).toEqual({ capital: draftCapital(DRAFT_ADD_PICK[2]), from: "chart", label: "Round 2" });
+    expect(r.summary).toMatchObject({ draftAdds: 3, tiedAdds: 3, tiedRead: 1 });
+    // With no pick read at all, every add reads by its round, as before D8c.
+    expect(readChart({ doc: d, teamOf, picks: null }).rookiesIn("NYJ", "WR")?.capital).toBe(draftCapital(DRAFT_ADD_PICK[1]) + draftCapital(DRAFT_ADD_PICK[4]));
+    // Once the draft is in, the real picks decide, tied or not.
+    expect(readChart({ doc: d, teamOf, picks: [{ team: "NYJ", pos: "WR", overall: 20 }], pickAt: (p) => at[pickKey(p)] ?? null }).rookiesIn("NYJ", "WR"))
+      .toEqual({ capital: draftCapital(20), from: "draft", label: "pick 20" });
   });
 
   it("reads rookies arriving from his draft adds before the draft, from the real picks after", () => {

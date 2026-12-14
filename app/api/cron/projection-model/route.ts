@@ -88,6 +88,8 @@ import { draftSkillPosition, nflTeamId, type DraftPickRow } from "../../../../li
 import { chartPhase, PHASE_LABEL, trustForNow } from "../../../../lib/depthChartGrade";
 import { loadSeasonRecord, savedChartDays } from "../../../../lib/depthChartRecord";
 import { readChart, teamCode, type ClassPick } from "../../../../lib/projections/depthChartRead";
+import { pickIndex } from "../../../../lib/depthChartPicks";
+import { pickKey } from "../../../../lib/depthChartBuilder";
 import { loadDraftYear } from "../../../../lib/cfd/draftPicks";
 import { getCfdReader } from "../../../../lib/cfd/client";
 import { nflDraftDay, nflDraftEnd } from "../../../../lib/helpers/draftClass";
@@ -430,8 +432,11 @@ async function saveNextSeason(
     const team = teamCode(p.nfl_team_id), pos = draftSkillPosition(p.position);
     return team && pos ? [{ team, pos, overall: p.overall }] : [];
   });
+  // D8c: an add tied to a pick reads at that pick's projected number (the coming draft's order in the situation).
+  const picksNow = pickIndex(roster.situation, season + 1);
   const chartRead = readChart({
     doc: chart.doc, picks: classPicksRead,
+    pickAt: (p) => { const at = picksNow.get(pickKey(p)); return at ? { holder: at.holder, overall: at.slot.overall } : null; },
     // His team next season as the chart sees it: Sleeper's, or where a leaving call / the chart sends him.
     teamOf: (sid) => {
       const f = roster.facts("", sid);

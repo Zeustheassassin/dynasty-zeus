@@ -134,7 +134,7 @@ export async function loadRosterFacts(
   db: SupabaseClient, season: number, now: Date, directory: RosterFactsInput["directory"],
   loadSituation: (db: SupabaseClient, now: Date) => Promise<ContractSituationResponse> = loadContractSituation,
   chart: DepthChartDoc | null = null
-): Promise<ReturnType<typeof buildRosterFacts> & { notes: string[] }> {
+): Promise<ReturnType<typeof buildRosterFacts> & { notes: string[]; /** The situation read (null = not read): the cron reads the coming draft's picks from it (D8c). */ situation: ContractSituationResponse | null }> {
   const notes: string[] = [];
   let situation: ContractSituationResponse | null = null;
   try {
@@ -147,5 +147,5 @@ export async function loadRosterFacts(
   if (error && !isMissingTable(error.message)) throw new Error(`nfl_contract_overrides read failed: ${error.message}`);
   if (error) notes.push("nfl_contract_overrides missing: no calls");
   const overrides = ((data ?? []) as { overrides: ContractOverrides | null }[]).map((r) => r.overrides ?? {});
-  return { ...buildRosterFacts({ situation, overrides, directory, season, chart }), notes };
+  return { ...buildRosterFacts({ situation, overrides, directory, season, chart }), notes, situation };
 }

@@ -23,7 +23,10 @@
 // team unknown) and, from the day after the Super Bowl, Sleeper's real free
 // agents; the search below finds anyone else. Above the rooms (D8b,
 // DepthChartTeamHead.tsx): the team's record, cap space, its picks in the
-// coming draft in order, and each room's needs.
+// coming draft in order, and each room's needs. D8c: each pick there takes
+// his call on who they take (a position puts a draft add tied to that pick in
+// the room; the model reads it at the pick's number), a round add in a room can
+// be tied to one of the team's picks, and "+ Draft add" offers the picks too.
 
 import React, { useCallback, useMemo, useState } from "react";
 import { useContractSituation } from "../../hooks/useContractSituation";
@@ -39,10 +42,11 @@ import { useValues } from "../../lib/ValuesContext";
 import { type OverrideCall } from "../../lib/contractSituation";
 import { chartPlayersFrom } from "../../lib/depthChartPlaces";
 import {
-  buildLadders, draftEntry, DRAFT_ROUND_LABEL, DRAFT_ROUNDS, editedTeams, entryIds, markedFreeAgents, moveState,
-  placeLabel, placeSection, placeStarts, resetRoom, setMove, setRoom, shift, SLEEPER_FREE_AGENTS_SHOWN, sleeperFreeAgents, teamAbbr,
-  type ChartFreeAgent, type ChartPlayer, type DepthChartDoc, type DraftRound, type LadderEntry, type RoomLadder,
+  buildLadders, draftEntry, DRAFT_ROUND_LABEL, DRAFT_ROUNDS, editedTeams, entryIds, markedFreeAgents, moveState, pickChoice, pickKey,
+  placeLabel, placeSection, placeStarts, resetRoom, roundBucket, setMove, setPickChoice, setRoom, shift, SLEEPER_FREE_AGENTS_SHOWN, sleeperFreeAgents, teamAbbr, tieAdd,
+  type ChartFreeAgent, type ChartPlayer, type DepthChartDoc, type DraftRound, type LadderEntry, type PickRef, type RoomLadder,
 } from "../../lib/depthChartBuilder";
+import { pickIndex, pickRefLabel, type PickPlace } from "../../lib/depthChartPicks";
 import { freeAgentsAssumedGone } from "../../lib/projections/offseason";
 import { NFL_TEAMS } from "../../lib/nflDraft";
 import { ROOM_POSITIONS, type RoomPos } from "../../lib/nflRooms";
@@ -87,6 +91,8 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
   );
 
   const ladders = useMemo(() => buildLadders(doc, chartPlayers), [doc, chartPlayers]);
+  // The coming draft's picks by identity: who holds each and its number today (D8c).
+  const picks = useMemo(() => pickIndex(situation, season), [situation, season]);
   const edited = useMemo(() => editedTeams(doc, ladders), [doc, ladders]);
   // His free agents all year; Sleeper's real ones from the day after the Super Bowl that ends the season before the chart's.
   const [now] = useState(() => Date.now());
@@ -128,6 +134,15 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
     if (otc != null) setOverride(otc, "goes");
   };
 
+  /** His call on a pick (the strip, or "+ Draft add"): the tied add goes in the holder's room at that position. */
+  const choosePick = (p: PickRef, choice: RoomPos | "none" | null) => {
+    const holder = picks.get(pickKey(p))?.holder ?? teamId;
+    const room = choice && choice !== "none" ? ladders.get(holder)?.[choice] : undefined;
+    update((d) => setPickChoice(d, p, choice, room ? { teamId: holder, entries: entryIds(room.entries) } : undefined));
+  };
+  const held = (id: number): PickPlace[] =>
+    [...picks.values()].filter((x) => x.holder === id).sort((a, b) => a.slot.round - b.slot.round || (a.slot.overall ?? 999) - (b.slot.overall ?? 999));
+
   const rooms = ladders.get(teamId);
   const doneCount = edited.size;
 
@@ -167,7 +182,8 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
       {rooms && (
         <section aria-label={`${NFL_TEAMS[teamId].nickname} depth chart`} className="space-y-2">
           <div className="flex items-start justify-between gap-3">
-            <DepthChartTeamHead teamId={teamId} season={season} situation={situation} rooms={rooms} facts={needFacts} />
+            <DepthChartTeamHead teamId={teamId} season={season} situation={situation} rooms={rooms} facts={needFacts}
+              doc={doc} onChoose={choosePick} />
             <label className="flex shrink-0 items-center gap-1.5 text-[13px] text-ink-2">
               <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} className="size-4 accent-[#f4c44e]" /> Whole rooms
             </label>
@@ -180,6 +196,9 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
                 onShift={(i, delta) => editRoom(rooms[pos], (ids) => shift(ids, i, delta))}
                 onRemoveDraft={(entry) => editRoom(rooms[pos], (ids) => ids.filter((e) => e !== entry))}
                 onAddDraft={(round) => editRoom(rooms[pos], (ids) => [...ids, draftEntry(round, newKey())])}
+                held={held(teamId)} pickAt={(p) => picks.get(pickKey(p))}
+                onAddPick={(p) => choosePick(p, pos)}
+                onTie={(entry, p) => update((d) => tieAdd(d, teamId, pos, entryIds(rooms[pos].entries), entry, p))}
                 onReset={() => update((d) => resetRoom(d, teamId, pos))}
                 onLeave={setLeaving} onCall={setCall} onAddArrival={(p) => addArrival(rooms[pos], p)}
                 marked={marked} sleeperFas={sleeperFas} realFreeAgency={realFreeAgency} />
@@ -211,6 +230,13 @@ interface RoomProps {
   onShift: (index: number, delta: -1 | 1) => void;
   onRemoveDraft: (entry: string) => void;
   onAddDraft: (round: DraftRound) => void;
+  /** The picks the room's team holds, in order (D8c). */
+  held: readonly PickPlace[];
+  pickAt: (p: PickRef) => PickPlace | undefined;
+  /** A draft add tied to this pick, here. */
+  onAddPick: (p: PickRef) => void;
+  /** Ties the round add `entry` to a pick, in its place. */
+  onTie: (entry: string, p: PickRef) => void;
   onReset: () => void;
   onLeave: (p: ChartPlayer, to: number | null) => void;
   onCall: (p: ChartPlayer, call: OverrideCall | null) => void;
@@ -222,7 +248,7 @@ interface RoomProps {
   realFreeAgency: boolean;
 }
 
-function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen, onShift, onRemoveDraft, onAddDraft, onReset, onLeave, onCall, onAddArrival, marked, sleeperFas, realFreeAgency }: RoomProps) {
+function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen, onShift, onRemoveDraft, onAddDraft, held, pickAt, onAddPick, onTie, onReset, onLeave, onCall, onAddArrival, marked, sleeperFas, realFreeAgency }: RoomProps) {
   const [adding, setAdding] = useState(false);
   const [q, setQ] = useState("");
   const n = room.entries.length;
@@ -238,6 +264,8 @@ function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen
     [sleeperFas, roomPos, roomTeam],
   );
   const pick = (p: ChartPlayer) => { onAddArrival(p); setQ(""); setAdding(false); };
+  // The team's picks he hasn't made a call on (a pick is one call: QB, RB, WR, TE or not a skill player).
+  const openPicks = held.filter((x) => pickChoice(doc, x.slot) == null);
 
   const matches = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -270,7 +298,9 @@ function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen
           <li className={`flex items-center gap-1.5 px-2 py-1 ${e.kind === "player" && shares[e.player.id]?.count ? "bg-[#2c2a24]" : ""}`}>
             <span className={`${room.pos === "WR" ? "w-[5.5rem]" : "w-10"} shrink-0 text-[12px] tabular-nums ${placeStarts(room.pos, i) ? "font-semibold text-ink" : "text-ink-3"}`}>{placeLabel(room.pos, i)}</span>
             <div className="min-w-0 flex-1">
-              <Entry e={e} onOpen={onOpen} />
+              <Entry e={e} onOpen={onOpen} teamId={room.teamId} pickAt={pickAt}
+                tieTo={e.kind === "draft" && !e.pick ? openPicks.filter((x) => roundBucket(x.slot.round) === e.round) : []}
+                onTie={(p) => e.kind === "draft" && onTie(e.entry, p)} />
             </div>
             <button className={ICON_BTN} onClick={() => onShift(i, -1)} disabled={i === 0} aria-label={`Move ${entryName(e)} up`}>↑</button>
             <button className={ICON_BTN} onClick={() => onShift(i, 1)} disabled={i === n - 1} aria-label={`Move ${entryName(e)} down`}>↓</button>
@@ -305,10 +335,22 @@ function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen
       )}
 
       <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-3 py-2">
-        <select value="" onChange={(ev) => { if (ev.target.value) onAddDraft(Number(ev.target.value) as DraftRound); }}
+        <select value="" onChange={(ev) => {
+          const v = ev.target.value;
+          const at = v.startsWith("p") ? openPicks.find((x) => pickKey(x.slot) === v) : undefined;
+          if (at) onAddPick({ round: at.slot.round, original: at.slot.original });
+          else if (v) onAddDraft(Number(v) as DraftRound);
+        }}
           aria-label={`Add a ${room.pos} draft add`} className={SELECT}>
           <option value="">+ Draft add</option>
-          {DRAFT_ROUNDS.map((r) => <option key={r} value={r}>{DRAFT_ROUND_LABEL[r]} {room.pos}</option>)}
+          {openPicks.length > 0 && (
+            <optgroup label={`On a ${teamAbbr(room.teamId)} pick`}>
+              {openPicks.map((x) => <option key={pickKey(x.slot)} value={pickKey(x.slot)}>{pickRefLabel(x.slot, x)} {room.pos}</option>)}
+            </optgroup>
+          )}
+          <optgroup label="By round">
+            {DRAFT_ROUNDS.map((r) => <option key={r} value={r}>{DRAFT_ROUND_LABEL[r]} {room.pos}</option>)}
+          </optgroup>
         </select>
         <button onClick={() => setAdding((a) => !a)} className="h-8 rounded-[9px] border border-line-strong px-2 text-[12px] text-ink-2 hover:text-ink" aria-expanded={adding}>
           + Arrival
@@ -399,11 +441,43 @@ function FreeAgentCount({ marked, realFreeAgency, onOpen }: {
   );
 }
 
-const entryName = (e: LadderEntry) => (e.kind === "draft" ? `${DRAFT_ROUND_LABEL[e.round]} pick` : e.player.name);
+const entryName = (e: LadderEntry) => (e.kind === "draft" ? `${e.pick ? `round ${e.pick.round}` : DRAFT_ROUND_LABEL[e.round]} pick` : e.player.name);
 
-function Entry({ e, onOpen }: { e: LadderEntry; onOpen: (id: string) => void }) {
+function Entry({ e, onOpen, teamId, pickAt, tieTo, onTie }: {
+  e: LadderEntry; onOpen: (id: string) => void; teamId: number;
+  pickAt: (p: PickRef) => PickPlace | undefined;
+  /** For a round add: the team's open picks in its round it can be tied to. */
+  tieTo: readonly PickPlace[];
+  onTie: (p: PickRef) => void;
+}) {
   if (e.kind === "draft") {
-    return <span className={`${CHIP} ${STATUS_CLASSES.warning}`}>{DRAFT_ROUND_LABEL[e.round]} pick</span>;
+    if (e.pick) {
+      const at = pickAt(e.pick);
+      const label = pickRefLabel(e.pick, at);
+      const gone = at != null && at.holder !== teamId;
+      return (
+        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <span className={`${CHIP} ${STATUS_CLASSES.warning} tabular-nums`}
+            title={at?.slot.overall != null ? `Tied to this pick: round ${e.pick.round}, #${at.slot.overall} overall today (the model reads it there)` : `Tied to ${teamAbbr(e.pick.original)}'s round ${e.pick.round} pick (its number isn't known yet: read as ${DRAFT_ROUND_LABEL[e.round]})`}>
+            {label} pick{e.pick.original !== teamId && <span className="font-normal"> (from {teamAbbr(e.pick.original)})</span>}
+          </span>
+          {gone && <span className="text-[12px] text-gold" title={`Read as a ${DRAFT_ROUND_LABEL[e.round]} add until you move or remove it`}>now {teamAbbr(at.holder)}&apos;s pick</span>}
+        </span>
+      );
+    }
+    return (
+      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <span className={`${CHIP} ${STATUS_CLASSES.warning}`}>{DRAFT_ROUND_LABEL[e.round]} pick</span>
+        {tieTo.length > 0 && (
+          <select value="" onChange={(ev) => { const x = tieTo.find((t) => pickKey(t.slot) === ev.target.value); if (x) onTie({ round: x.slot.round, original: x.slot.original }); }}
+            aria-label={`Tie the ${DRAFT_ROUND_LABEL[e.round]} add to a ${teamAbbr(teamId)} pick`}
+            className="h-7 rounded-[8px] border border-line-strong bg-ground px-1 text-[12px] text-ink-3 focus:outline-none">
+            <option value="">Tie to a pick</option>
+            {tieTo.map((x) => <option key={pickKey(x.slot)} value={pickKey(x.slot)}>{pickRefLabel(x.slot, x)}</option>)}
+          </select>
+        )}
+      </span>
+    );
   }
   const p = e.player;
   return (

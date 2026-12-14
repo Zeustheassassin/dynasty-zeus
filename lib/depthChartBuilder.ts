@@ -40,6 +40,8 @@ export interface DepthChartDoc {
   rooms: Record<string, Partial<Record<RoomPos, string[]>>>;
   /** Sleeper id → his move. */
   moves: Record<string, ChartMove>;
+  /** Picks he called "not a skill player" (pick keys, pickKey: D8c). Absent on a chart saved before 2026-12-14. */
+  notSkill?: string[];
 }
 
 export const emptyChart = (): DepthChartDoc => ({ rooms: {}, moves: {} });
@@ -58,9 +60,36 @@ const isTeam = (v: unknown): v is number => typeof v === "number" && Number.isIn
 const DRAFT_RE = /^draft:([1-4]):([A-Za-z0-9_-]{1,24})$/;
 
 export const draftEntry = (round: DraftRound, key: string): string => `draft:${round}:${key}`;
-export function parseDraft(entry: string): { round: DraftRound; key: string } | null {
+
+// ── A draft add tied to a pick (D8c of the 12/13 depth chart picks plan) ──
+// The user's plan, 12/13: "at this spot they might draft this position". A tied add is an ordinary draft add whose
+// key names the pick: the NFL round (1–7) and the team the pick started with ("p5t12" = round 5, ESPN id 12's).
+// That pair is the pick's identity: it holds while the order moves week to week and while the pick changes hands,
+// so the add follows the pick. Its round field is the pick's bucket (rounds 4–7 = Day 3), so everything that reads
+// draft adds by round (D3's capital before a tie is read, D4's pairing after the draft, D6's grade) keeps working.
+
+/** A pick's identity in the coming draft: its NFL round and the team it started with. */
+export interface PickRef { round: number; original: number }
+const PICK_KEY_RE = /^p([1-7])t(\d{1,2})$/;
+export const pickKey = (p: PickRef): string => `p${p.round}t${p.original}`;
+export function parsePickKey(key: string): PickRef | null {
+  const m = PICK_KEY_RE.exec(key);
+  if (!m) return null;
+  const original = Number(m[2]);
+  return isTeam(original) ? { round: Number(m[1]), original } : null;
+}
+/** The draft add bucket an NFL round falls in (rounds 4–7 = Day 3). */
+export const roundBucket = (round: number): DraftRound => (Math.min(Math.max(1, round), 4) as DraftRound);
+/** The entry of a draft add tied to `p`. */
+export const tiedEntry = (p: PickRef): string => draftEntry(roundBucket(p.round), pickKey(p));
+
+export function parseDraft(entry: string): { round: DraftRound; key: string; pick?: PickRef } | null {
   const m = DRAFT_RE.exec(entry);
-  return m ? { round: Number(m[1]) as DraftRound, key: m[2] } : null;
+  if (!m) return null;
+  const round = Number(m[1]) as DraftRound;
+  const pick = parsePickKey(m[2]);
+  // A key that names a pick of another bucket is an ordinary add (hand-edited or stale): never misread as tied.
+  return pick && roundBucket(pick.round) === round ? { round, key: m[2], pick } : { round, key: m[2] };
 }
 
 /** Keeps only well-formed parts (a stale or hand-edited value can't break a render). */
@@ -88,6 +117,14 @@ export function cleanChart(raw: unknown): DepthChartDoc {
       const { from, to } = m as { from?: unknown; to?: unknown };
       if ((from === null || isTeam(from)) && (to === null || isTeam(to))) out.moves[id] = { from, to };
     }
+  }
+  const ns = (raw as { notSkill?: unknown }).notSkill;
+  if (Array.isArray(ns)) {
+    const kept = [...new Set(ns.filter((k): k is string => typeof k === "string" && parsePickKey(k) != null))];
+    // A pick is one call: one tied to a room as well is that room's.
+    const tied = new Set(Object.values(out.rooms).flatMap((rooms) => Object.values(rooms).flat()).flatMap((e) => { const d = e ? parseDraft(e) : null; return d?.pick ? [d.key] : []; }));
+    const left = kept.filter((k) => !tied.has(k));
+    if (left.length) out.notSkill = left;
   }
   return out;
 }
@@ -137,7 +174,7 @@ export function moveState(doc: DepthChartDoc, p: Pick<ChartPlayer, "id" | "teamI
 
 export type LadderEntry =
   | { kind: "player"; player: ChartPlayer; /** Arriving from (a team id, or null = a free agent). */ arrivingFrom?: number | null; /** Not in his saved order: on the team since he set it. */ isNew: boolean }
-  | { kind: "draft"; entry: string; round: DraftRound };
+  | { kind: "draft"; entry: string; round: DraftRound; /** The pick it is tied to (D8c); absent = a round-only add. */ pick?: PickRef };
 
 export interface RoomLadder {
   teamId: number;
@@ -190,7 +227,7 @@ export function buildLadders(doc: DepthChartDoc, players: readonly ChartPlayer[]
         const used = new Set<string>();
         for (const e of saved) {
           const d = parseDraft(e);
-          if (d) { entries.push({ kind: "draft", entry: e, round: d.round }); continue; }
+          if (d) { entries.push({ kind: "draft", entry: e, round: d.round, ...(d.pick ? { pick: d.pick } : {}) }); continue; }
           const m = byId.get(e);
           if (m) { entries.push({ kind: "player", player: m.player, arrivingFrom: m.arrivingFrom, isNew: false }); used.add(e); }
         }
@@ -272,6 +309,71 @@ export function shift(entries: readonly string[], index: number, delta: -1 | 1):
   const out = [...entries];
   [out[index], out[j]] = [out[j], out[index]];
   return out;
+}
+
+// ── Picks (D8c) ──
+
+/** What he called a pick: the position whose room holds its tied add (and that room's team: the pick's holder
+ *  unless the pick was traded after he tied it), "none" (not a skill player), or null (no call). */
+export type PickChoice = { pos: RoomPos; teamId: number } | "none" | null;
+
+/** Is `entry` the add tied to the pick with this key? */
+const tiedTo = (entry: string, key: string) => { const d = parseDraft(entry); return d?.pick != null && d.key === key; };
+
+export function pickChoice(doc: DepthChartDoc, p: PickRef): PickChoice {
+  const key = pickKey(p);
+  for (const [team, rooms] of Object.entries(doc.rooms)) {
+    for (const pos of ROOM_POSITIONS) {
+      if (rooms[pos]?.some((e) => tiedTo(e, key))) return { pos, teamId: Number(team) };
+    }
+  }
+  return doc.notSkill?.includes(key) ? "none" : null;
+}
+
+/** The doc with no call on the pick: its tied add out of whatever room holds it, and off the not-a-skill list. */
+function clearPick(doc: DepthChartDoc, p: PickRef): DepthChartDoc {
+  const key = pickKey(p);
+  const isIt = (e: string) => tiedTo(e, key);
+  let rooms = doc.rooms;
+  for (const [team, teamRooms] of Object.entries(doc.rooms)) {
+    for (const pos of ROOM_POSITIONS) {
+      const list = teamRooms[pos];
+      if (!list?.some(isIt)) continue;
+      rooms = { ...rooms, [team]: { ...rooms[team], [pos]: list.filter((e) => !isIt(e)) } };
+    }
+  }
+  const notSkill = doc.notSkill?.filter((k) => k !== key);
+  const out: DepthChartDoc = { ...doc, rooms };
+  if (notSkill?.length) out.notSkill = notSkill;
+  else delete out.notSkill;
+  return out;
+}
+
+/**
+ * His call on a pick from the strip: a position puts a draft add tied to it in that room of the holder's (in the
+ * place of the room's first round-only add of the pick's bucket, if it has one: the add he already made, now tied;
+ * else last), "none" = not a skill player, null = no call. One call per pick: any earlier one is taken out.
+ * `room` = the holder's room at `choice` as the ladder shows it (entryIds), needed when it isn't saved yet.
+ */
+export function setPickChoice(doc: DepthChartDoc, p: PickRef, choice: RoomPos | "none" | null, room?: { teamId: number; entries: readonly string[] }): DepthChartDoc {
+  const out = clearPick(doc, p);
+  if (choice === "none") return { ...out, notSkill: [...(out.notSkill ?? []), pickKey(p)] };
+  if (choice == null || !room) return out;
+  // The room as it stands once the earlier call is out (it may have been in this very room).
+  const key = pickKey(p);
+  const entries = room.entries.filter((e) => !tiedTo(e, key));
+  const bucket = roundBucket(p.round);
+  const i = entries.findIndex((e) => { const d = parseDraft(e); return d != null && !d.pick && d.round === bucket; });
+  const next = i >= 0 ? entries.map((e, j) => (j === i ? tiedEntry(p) : e)) : [...entries, tiedEntry(p)];
+  return setRoom(out, room.teamId, choice, next);
+}
+
+/** Ties a round-only add (`entry`, in the room whose entries are `entries`) to a pick, in its place. */
+export function tieAdd(doc: DepthChartDoc, teamId: number, pos: RoomPos, entries: readonly string[], entry: string, p: PickRef): DepthChartDoc {
+  const key = pickKey(p);
+  const out = clearPick(doc, p);
+  const next = entries.filter((e) => !tiedTo(e, key)).map((e) => (e === entry ? tiedEntry(p) : e));
+  return setRoom(out, teamId, pos, next);
 }
 
 /** Sets (or, with null, clears) where a player goes. */

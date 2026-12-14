@@ -8,17 +8,22 @@
 // on the order: "Order during the season today. Obviouslly it will change".
 // The order: lib/nflDraftOrder.ts; the picks and cap: the contract situation
 // (lib/contractSituation.ts); the needs: lib/depthChartNeeds.ts. Shown only.
+// Since D8c each pick it holds takes his call on who they take there: QB / RB /
+// WR / TE puts a draft add tied to that pick in the room (it follows the pick as
+// the order moves; the model reads it at the pick's number), "Not a skill
+// player" is kept for D6 to grade and moves nothing in the model.
 
 import React, { useMemo } from "react";
 import type { ContractSituationResponse, PickSlot } from "../../lib/contractSituation";
 import { pickLabel, recordLabel, type DraftOrder } from "../../lib/nflDraftOrder";
 import { roomNeeds, type NeedFacts } from "../../lib/depthChartNeeds";
-import { teamAbbr, type RoomLadder } from "../../lib/depthChartBuilder";
+import { pickChoice, teamAbbr, type DepthChartDoc, type PickRef, type RoomLadder } from "../../lib/depthChartBuilder";
 import { ROOM_POSITIONS, type RoomPos } from "../../lib/nflRooms";
 import { NFL_TEAMS } from "../../lib/nflDraft";
 import { STATUS_CLASSES } from "../../lib/uiTheme";
 
 const CHIP = "text-[12px] font-semibold px-1.5 rounded border whitespace-nowrap tabular-nums";
+const CHOICE = "h-6 rounded border-0 bg-transparent px-0.5 text-[12px] font-semibold focus:outline focus:outline-1 focus:outline-ink-3";
 const NEUTRAL = "border-line-strong text-ink-2";
 
 const BASIS_NOTE: Record<DraftOrder["basis"], string> = {
@@ -42,9 +47,12 @@ interface Props {
   situation: ContractSituationResponse | null;
   rooms: Record<RoomPos, RoomLadder>;
   facts: (id: string) => NeedFacts;
+  doc: DepthChartDoc;
+  /** His call on a pick the team holds (null = none). */
+  onChoose: (p: PickRef, choice: RoomPos | "none" | null) => void;
 }
 
-function DepthChartTeamHead({ teamId, season, situation, rooms, facts }: Props) {
+function DepthChartTeamHead({ teamId, season, situation, rooms, facts, doc, onChoose }: Props) {
   const team = situation?.teams.find((t) => t.teamId === teamId) ?? null;
   const order = situation?.draftOrder?.year === season ? situation.draftOrder : null;
   const standing = order?.standings.find((s) => s.teamId === teamId) ?? null;
@@ -83,14 +91,33 @@ function DepthChartTeamHead({ teamId, season, situation, rooms, facts }: Props) 
           <div className="flex flex-wrap items-center gap-1">
             <span className="mr-1 text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3">{season} picks</span>
             {held.length === 0 && <span className="text-ink-3">none held</span>}
-            {held.map((p) => (
-              <span key={`${p.round}-${p.original}`} title={pickTitle(p)}
-                className={`${CHIP} ${p.conditional ? STATUS_CLASSES.warning : NEUTRAL}`}>
-                {pickLabel(p.round, p.overall)}
-                {p.original !== teamId && <span className="font-normal text-ink-3"> (from {teamAbbr(p.original)})</span>}
-                {p.conditional && <span className="font-normal"> cond.</span>}
-              </span>
-            ))}
+            {held.map((p) => {
+              const ref = { round: p.round, original: p.original };
+              const choice = pickChoice(doc, ref);
+              const value = choice === "none" ? "none" : choice ? choice.pos : "";
+              const elsewhere = choice && choice !== "none" && choice.teamId !== teamId ? choice.teamId : null;
+              const label = pickLabel(p.round, p.overall);
+              return (
+                <span key={`${p.round}-${p.original}`} title={pickTitle(p)}
+                  className={`${CHIP} inline-flex items-center gap-0.5 ${p.conditional ? STATUS_CLASSES.warning : NEUTRAL}`}>
+                  {label}
+                  {p.original !== teamId && <span className="font-normal text-ink-3"> (from {teamAbbr(p.original)})</span>}
+                  {p.conditional && <span className="font-normal"> cond.</span>}
+                  <select value={value} onChange={(ev) => onChoose(ref, (ev.target.value || null) as RoomPos | "none" | null)}
+                    aria-label={`${label}: who ${teamAbbr(teamId)} take there`}
+                    className={`${CHOICE} ${value ? "text-gold" : "text-ink-3"}`}>
+                    <option value="">pick?</option>
+                    {ROOM_POSITIONS.map((pos) => <option key={pos} value={pos}>{pos}</option>)}
+                    <option value="none">Not a skill player</option>
+                  </select>
+                  {elsewhere != null && (
+                    <span className="font-normal text-gold" title={`Your add for this pick is in ${teamAbbr(elsewhere)}'s room: the pick has changed hands since. Choose again to move it here.`}>
+                      in {teamAbbr(elsewhere)}
+                    </span>
+                  )}
+                </span>
+              );
+            })}
           </div>
           {away.length > 0 && (
             <p className="mt-0.5 text-[12px] text-ink-3">
@@ -101,6 +128,7 @@ function DepthChartTeamHead({ teamId, season, situation, rooms, facts }: Props) 
           )}
           <p className="mt-0.5 text-[12px] text-ink-3">
             {order ? `Numbered by ${BASIS_NOTE[order.basis]}; before compensatory picks (March).` : `The ${season} order isn't known yet: picks by round only.`}
+            {" "}Choose who they take at a pick: a position puts a draft add for that pick in the room (it follows the pick as the order moves, and the model reads it at the pick&apos;s number).
             {tie.length > 0 && ` Level on record and schedule strength with ${tie.map((t) => teamAbbr(t)).join(", ")}: point differential splits them here (the NFL's next tiebreakers aren't read).`}
           </p>
         </div>

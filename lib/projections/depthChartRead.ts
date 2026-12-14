@@ -12,8 +12,10 @@
 //   rookiesIn   the draft capital a team spends at a position this spring:
 //               the real picks once the class's draft is in (a team with none
 //               at the position: 0); before it, the user's draft adds in that
-//               room at a representative pick per round; else unknown (the
-//               model reads the position's average).
+//               room at a representative pick per round, or, for an add
+//               tied to a pick (D8c of the 12/13 depth chart picks plan), at
+//               that pick's projected number while the team still holds it;
+//               else unknown (the model reads the position's average).
 //   moves       handled where the stays / goes calls are (lib/server/
 //               nextSeasonRoster.ts buildRosterFacts): a move adds where he
 //               goes.
@@ -21,8 +23,9 @@
 
 import { draftCapital, DRAFT_ADD_PICK, placeAt, type ChartPlace } from "./nextSeason";
 import type { ModelPosition } from "./playerLayer";
-import { DRAFT_ROUND_LABEL, parseDraft, type DepthChartDoc, type DraftRound } from "../depthChartBuilder";
+import { DRAFT_ROUND_LABEL, parseDraft, type DepthChartDoc, type DraftRound, type PickRef } from "../depthChartBuilder";
 import { NFL_TEAMS, nflTeamId } from "../nflDraft";
+import { pickLabel } from "../nflDraftOrder";
 
 /** The positions whose order is read (the model ships a chart fit for these). */
 export const CHART_READ_POSITIONS: readonly ModelPosition[] = ["QB", "RB"];
@@ -39,8 +42,11 @@ export interface ChartRead {
   /** The capital arriving at the position on the team (null = not known: the model's average). */
   rookiesIn(team: string | null, pos: ModelPosition): { capital: number; from: "draft" | "chart"; label: string } | null;
   /** Rooms with an order the model reads, and teams with draft adds (for the run's notes). */
-  summary: { orderedRooms: number; draftAdds: number; realPicks: number };
+  summary: { orderedRooms: number; draftAdds: number; realPicks: number; /** Adds tied to a pick / read at that pick's number. */ tiedAdds: number; tiedRead: number };
 }
+
+/** Where a pick stands now: the team holding it (ESPN id) and its projected overall number (null = order unknown). */
+export type PickAt = (p: PickRef) => { holder: number; overall: number | null } | null;
 
 export function readChart(input: {
   doc: DepthChartDoc | null;
@@ -48,19 +54,35 @@ export function readChart(input: {
   teamOf: (sleeperId: string) => string | null;
   /** The class's real picks; null or empty = its draft isn't in. */
   picks: readonly ClassPick[] | null;
+  /** Where a tied add's pick stands (lib/depthChartPicks.ts pickIndex); absent = every add reads by its round. */
+  pickAt?: PickAt;
 }): ChartRead {
   const doc = input.doc;
   const draftIn = (input.picks?.length ?? 0) > 0;
   const placeOf = new Map<string, { place: ChartPlace; label: string }>(); // `${team}|${pos}|${sleeperId}`
-  const adds = new Map<string, DraftRound[]>(); // `${team}|${pos}`
-  let orderedRooms = 0, draftAdds = 0;
+  // `${team}|${pos}` → each add's capital: a tied add at its pick's number while this team holds it and the order is
+  // known; otherwise (no tie, the pick traded away since, no order yet) at the round's representative pick.
+  const adds = new Map<string, { pick: number; label: string }[]>();
+  let orderedRooms = 0, draftAdds = 0, tiedAdds = 0, tiedRead = 0;
   for (const [teamId, rooms] of Object.entries(doc?.rooms ?? {})) {
     const team = teamCode(Number(teamId));
     if (!team) continue;
     for (const [pos, entries] of Object.entries(rooms) as [ModelPosition, string[] | undefined][]) {
       if (!entries) continue;
-      const rounds = entries.flatMap((e) => { const d = parseDraft(e); return d ? [d.round] : []; });
-      if (rounds.length) { adds.set(`${team}|${pos}`, rounds); draftAdds += rounds.length; }
+      const list = entries.flatMap((e) => {
+        const d = parseDraft(e);
+        if (!d) return [];
+        if (d.pick) {
+          tiedAdds++;
+          const at = input.pickAt?.(d.pick);
+          if (at && at.overall != null && teamCode(at.holder) === team) {
+            tiedRead++;
+            return [{ pick: at.overall, label: `${pickLabel(d.pick.round, at.overall)} (pick ${at.overall})` }];
+          }
+        }
+        return [{ pick: DRAFT_ADD_PICK[d.round as DraftRound], label: DRAFT_ROUND_LABEL[d.round] }];
+      });
+      if (list.length) { adds.set(`${team}|${pos}`, list); draftAdds += list.length; }
       if (!CHART_READ_POSITIONS.includes(pos)) continue;
       orderedRooms++;
       // The room as the builder shows it: his order, minus players no longer in it; a draft add takes a place.
@@ -76,7 +98,7 @@ export function readChart(input: {
   const real = new Map<string, number[]>(); // `${team}|${pos}` → overall picks
   for (const p of input.picks ?? []) (real.get(`${p.team}|${p.pos}`) ?? real.set(`${p.team}|${p.pos}`, []).get(`${p.team}|${p.pos}`)!).push(p.overall);
   return {
-    summary: { orderedRooms, draftAdds, realPicks: input.picks?.length ?? 0 },
+    summary: { orderedRooms, draftAdds, realPicks: input.picks?.length ?? 0, tiedAdds, tiedRead },
     place: (sleeperId, team, pos) => (sleeperId && team ? placeOf.get(`${team}|${pos}|${sleeperId}`) ?? null : null),
     rookiesIn: (team, pos) => {
       if (!team) return null;
@@ -84,9 +106,9 @@ export function readChart(input: {
         const list = (real.get(`${team}|${pos}`) ?? []).slice().sort((a, b) => a - b);
         return { capital: list.reduce((s, k) => s + draftCapital(k), 0), from: "draft", label: list.length ? `pick${list.length > 1 ? "s" : ""} ${list.join(", ")}` : "none" };
       }
-      const rounds = adds.get(`${team}|${pos}`);
-      if (!rounds) return null;
-      return { capital: rounds.reduce((s, r) => s + draftCapital(DRAFT_ADD_PICK[r]), 0), from: "chart", label: rounds.map((r) => DRAFT_ROUND_LABEL[r]).join(", ") };
+      const list = adds.get(`${team}|${pos}`);
+      if (!list) return null;
+      return { capital: list.reduce((s, a) => s + draftCapital(a.pick), 0), from: "chart", label: list.map((a) => a.label).join(", ") };
     },
   };
 }

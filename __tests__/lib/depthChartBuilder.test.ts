@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildLadders, chartSeason, cleanChart, draftEntry, editedTeams, emptyChart, entryIds, markedFreeAgents, moveState, parseDraft,
-  pruneSettled, resetRoom, setMove, setRoom, shift, sleeperFreeAgents, type ChartPlayer,
+  parsePickKey, pickChoice, pickKey, pruneSettled, resetRoom, roundBucket, setMove, setPickChoice, setRoom, shift, sleeperFreeAgents, tieAdd, tiedEntry,
+  type ChartPlayer,
 } from "../../lib/depthChartBuilder";
 
 const DAL = 6, DEN = 7, DET = 8;
@@ -198,5 +199,61 @@ describe("free agents for + Arrival (D8a)", () => {
     expect(markedFreeAgents(doc, [p("1")])).toEqual([]);
     const den = buildLadders(doc, [p("1")]).get(DEN)!.WR;
     expect(den.entries.map((e) => e.kind === "player" && e.arrivingFrom)).toEqual([DAL]);
+  });
+});
+
+describe("draft adds tied to a pick (D8c)", () => {
+  const r1 = { round: 1, original: DAL }, r6 = { round: 6, original: DEN };
+
+  it("names a pick by its round and original team, in its round's bucket", () => {
+    expect(pickKey(r6)).toBe("p6t7");
+    expect(tiedEntry(r6)).toBe("draft:4:p6t7");
+    expect(parseDraft("draft:4:p6t7")).toEqual({ round: 4, key: "p6t7", pick: r6 });
+    expect(parseDraft("draft:1:p1t6")).toEqual({ round: 1, key: "p1t6", pick: r1 });
+    // A pick key in the wrong bucket, or naming no team, is an ordinary round add.
+    expect(parseDraft("draft:2:p6t7")).toEqual({ round: 2, key: "p6t7" });
+    expect(parseDraft("draft:1:p1t99")).toEqual({ round: 1, key: "p1t99" });
+    expect(parsePickKey("p8t6")).toBeNull();
+    expect([1, 2, 3, 4, 5, 7].map(roundBucket)).toEqual([1, 2, 3, 4, 4, 4]);
+  });
+
+  it("a call on a pick: a position puts its add in the room, in place of a round add of its bucket; one call per pick", () => {
+    let d = setRoom(emptyChart(), DAL, "WR", ["1", draftEntry(1, "abc"), "2"]);
+    d = setPickChoice(d, r1, "WR", { teamId: DAL, entries: d.rooms[String(DAL)].WR! });
+    expect(d.rooms[String(DAL)].WR).toEqual(["1", "draft:1:p1t6", "2"]);
+    expect(pickChoice(d, r1)).toEqual({ pos: "WR", teamId: DAL });
+    // To RB: out of WR, appended to an unsaved RB room as the ladder shows it.
+    d = setPickChoice(d, r1, "RB", { teamId: DAL, entries: ["9"] });
+    expect(d.rooms[String(DAL)]).toEqual({ WR: ["1", "2"], RB: ["9", "draft:1:p1t6"] });
+    // Not a skill player: out of the rooms, onto the list; then no call clears it.
+    d = setPickChoice(d, r1, "none");
+    expect(d.rooms[String(DAL)].RB).toEqual(["9"]);
+    expect(d.notSkill).toEqual(["p1t6"]);
+    expect(pickChoice(d, r1)).toBe("none");
+    d = setPickChoice(d, r1, null);
+    expect(d.notSkill).toBeUndefined();
+    expect(pickChoice(d, r1)).toBeNull();
+  });
+
+  it("ties a round add to a pick in its place, and the ladder carries the pick", () => {
+    let d = setRoom(emptyChart(), DEN, "TE", [draftEntry(4, "x"), "5"]);
+    d = setPickChoice(d, r6, "none");
+    d = tieAdd(d, DEN, "TE", d.rooms[String(DEN)].TE!, draftEntry(4, "x"), r6);
+    expect(d.rooms[String(DEN)].TE).toEqual(["draft:4:p6t7", "5"]);
+    expect(d.notSkill).toBeUndefined();
+    const room = buildLadders(d, [p("5", { pos: "TE", teamId: DEN })]).get(DEN)!.TE;
+    expect(room.entries[0]).toEqual({ kind: "draft", entry: "draft:4:p6t7", round: 4, pick: r6 });
+    // Reset takes the tied add out with the room's order: no call left on the pick.
+    expect(pickChoice(resetRoom(d, DEN, "TE"), r6)).toBeNull();
+  });
+
+  it("cleanChart keeps well-formed not-a-skill calls, once, and drops one whose pick is tied in a room", () => {
+    const doc = cleanChart({
+      rooms: { "6": { WR: ["draft:1:p1t6"] } },
+      moves: {},
+      notSkill: ["p6t7", "p6t7", "p1t6", "p9t6", 4, "abc"],
+    });
+    expect(doc.notSkill).toEqual(["p6t7"]);
+    expect(cleanChart({ rooms: {}, moves: {}, notSkill: [] }).notSkill).toBeUndefined();
   });
 });
