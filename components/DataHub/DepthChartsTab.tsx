@@ -47,7 +47,7 @@ import { type OverrideCall } from "../../lib/contractSituation";
 import { chartPlayersFrom } from "../../lib/depthChartPlaces";
 import {
   buildLadders, draftEntry, DRAFT_ROUND_LABEL, DRAFT_ROUNDS, editedTeams, entryIds, markedFreeAgents, moveState, pickChoice, pickKey,
-  placeLabel, placeSection, placeStarts, resetRoom, roundBucket, setMove, setPickChoice, setRoom, shift, SLEEPER_FREE_AGENTS_SHOWN, sleeperFreeAgents, teamAbbr, tieAdd,
+  pickRefOf, placeLabel, placeSection, placeStarts, resetRoom, roundBucket, setMove, setPickChoice, setRoom, shift, SLEEPER_FREE_AGENTS_SHOWN, sleeperFreeAgents, teamAbbr, tieAdd,
   type ChartFreeAgent, type ChartPlayer, type DepthChartDoc, type DraftRound, type LadderEntry, type PickRef, type RoomLadder,
 } from "../../lib/depthChartBuilder";
 import { pickIndex, pickRefLabel, type PickPlace } from "../../lib/depthChartPicks";
@@ -366,14 +366,14 @@ function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen
         <select value="" onChange={(ev) => {
           const v = ev.target.value;
           const at = v.startsWith("p") ? openPicks.find((x) => pickKey(x.slot) === v) : undefined;
-          if (at) onAddPick({ round: at.slot.round, original: at.slot.original });
+          if (at) onAddPick(pickRefOf(at.slot));
           else if (v) onAddDraft(Number(v) as DraftRound);
         }}
           aria-label={`Add a ${room.pos} draft add`} className={SELECT}>
           <option value="">+ Draft add</option>
           {openPicks.length > 0 && (
             <optgroup label={`On a ${teamAbbr(room.teamId)} pick`}>
-              {openPicks.map((x) => <option key={pickKey(x.slot)} value={pickKey(x.slot)}>{pickRefLabel(x.slot, x)} {room.pos}</option>)}
+              {openPicks.map((x) => <option key={pickKey(x.slot)} value={pickKey(x.slot)}>{pickRefLabel(x.slot, x)}{x.slot.comp ? " comp" : ""} {room.pos}</option>)}
             </optgroup>
           )}
           <optgroup label="By round">
@@ -499,11 +499,11 @@ function Entry({ e, onOpen, teamId, pickAt, tieTo, onTie, roleChip }: {
       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
         <span className={`${CHIP} ${STATUS_CLASSES.warning}`}>{DRAFT_ROUND_LABEL[e.round]} pick</span>
         {tieTo.length > 0 && (
-          <select value="" onChange={(ev) => { const x = tieTo.find((t) => pickKey(t.slot) === ev.target.value); if (x) onTie({ round: x.slot.round, original: x.slot.original }); }}
+          <select value="" onChange={(ev) => { const x = tieTo.find((t) => pickKey(t.slot) === ev.target.value); if (x) onTie(pickRefOf(x.slot)); }}
             aria-label={`Tie the ${DRAFT_ROUND_LABEL[e.round]} add to a ${teamAbbr(teamId)} pick`}
             className="h-7 rounded-[8px] border border-line-strong bg-ground px-1 text-[12px] text-ink-3 focus:outline-none">
             <option value="">Tie to a pick</option>
-            {tieTo.map((x) => <option key={pickKey(x.slot)} value={pickKey(x.slot)}>{pickRefLabel(x.slot, x)}</option>)}
+            {tieTo.map((x) => <option key={pickKey(x.slot)} value={pickKey(x.slot)}>{pickRefLabel(x.slot, x)}{x.slot.comp ? " comp" : ""}</option>)}
           </select>
         )}
       </span>

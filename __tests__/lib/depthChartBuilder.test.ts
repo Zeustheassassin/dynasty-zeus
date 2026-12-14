@@ -214,6 +214,11 @@ describe("draft adds tied to a pick (D8c)", () => {
     expect(parseDraft("draft:2:p6t7")).toEqual({ round: 2, key: "p6t7" });
     expect(parseDraft("draft:1:p1t99")).toEqual({ round: 1, key: "p1t99" });
     expect(parsePickKey("p8t6")).toBeNull();
+    // A compensatory pick: which of the team's comp picks in the round (lib/nflCompPicks.ts).
+    expect(pickKey({ round: 5, original: DEN, comp: 2 })).toBe("p5t7c2");
+    expect(parsePickKey("p5t7c2")).toEqual({ round: 5, original: DEN, comp: 2 });
+    expect(parseDraft("draft:4:p5t7c2")).toEqual({ round: 4, key: "p5t7c2", pick: { round: 5, original: DEN, comp: 2 } });
+    expect(parsePickKey("p5t7c0")).toBeNull();
     expect([1, 2, 3, 4, 5, 7].map(roundBucket)).toEqual([1, 2, 3, 4, 4, 4]);
   });
 

@@ -119,6 +119,30 @@ describe("buildContractSituation", () => {
     expect(buildContractSituation(input({ games: [g("DAL", "NYG", null, null)] })).notes.join(" ")).toMatch(/No 2026 games played yet/);
   });
 
+  it("lists the coming draft's compensatory picks after each round's 32 and counts them in the numbers", () => {
+    const g = (away: string, home: string, as: number | null, hs: number | null) => ({ season: 2026, gameType: "REG", awayTeam: away, homeTeam: home, awayScore: as, homeScore: hs });
+    const games = [g("GB", "CHI", 30, 10), g("CHI", "GB", 3, 20)];
+    const CHI = 3;
+    const compPicks = [
+      { round: 3, teamId: CHI, n: 1, place: 1, departure: "A" },
+      { round: 5, teamId: GB, n: 1, place: 1, departure: "B" },
+      { round: 5, teamId: GB, n: 2, place: 2, departure: "C" },
+    ];
+    const built = buildContractSituation(input({ games, compPicks }));
+    const gb = built.teams.find((t) => t.teamId === GB)!.picks[0];
+    // Rounds 1–3 as before; round 4 on moves down one (CHI's round-3 comp pick), round 6 on three.
+    expect(gb.list!.map((p) => [p.round, p.overall, p.comp ?? null])).toEqual([
+      [1, 32, null], [2, 64, null], [3, 96, null], [4, 129, null], [5, 161, null], [5, 162, 1], [5, 163, 2], [6, 195, null], [7, 227, null],
+    ]);
+    expect(gb.list!.find((p) => p.comp === 2)).toMatchObject({ slot: 34, original: GB, projected: true, departure: "C" });
+    // The counts by round stay the draft page's (the projection isn't capital the model reads by round).
+    expect(gb.byRound).toEqual([1, 1, 1, 1, 1, 1, 1]);
+    expect(built.compPicks).toEqual({ year: 2027, count: 3, source: "OverTheCap's projection" });
+    // No games, no numbers: the comp picks are listed by round.
+    const noOrder = buildContractSituation(input({ compPicks })).teams.find((t) => t.teamId === GB)!.picks[0].list!;
+    expect(noOrder.filter((p) => p.comp).map((p) => [p.round, p.slot, p.overall])).toEqual([[5, null, null], [5, null, null]]);
+  });
+
   it("notes what it couldn't read", () => {
     expect(s.notes.join(" ")).toMatch(/PFF wasn't read/);
     const bare = buildContractSituation(input({ records: [], capital: new Map() }));

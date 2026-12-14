@@ -5,8 +5,9 @@
 // player map (team, depth order, birth date), the DynastyProcess crosswalk
 // (PFF id, birth date), ESPN's standings, PFF's NFL offense summary for the
 // latest two seasons (two reads, ~5 s each), the Wikipedia pages for the
-// coming draft and the one after, and the nflverse schedule (the coming
-// draft's order, lib/nflDraftOrder.ts). Only the contracts are required; any other
+// coming draft and the one after, the nflverse schedule (the coming
+// draft's order, lib/nflDraftOrder.ts) and OverTheCap's compensatory picks
+// for the coming draft (lib/nflCompPicks.ts). Only the contracts are required; any other
 // source that fails leaves a note in the answer and the outlook degrades
 // (lib/contractSituation.ts says how). The built answer is held in Next's
 // Data Cache for SITUATION_REVALIDATE_S: contracts move weekly, PFF grades
@@ -22,6 +23,7 @@ import type { PffOffenseRow } from "../nflRooms";
 import { getPffClient } from "../pff/client";
 import { waitForSleeperSlot } from "./sleeperBudget";
 import { fetchDraftCapital } from "./nflDraftPicks";
+import { fetchCompPicks } from "./nflCompPicks";
 import { loadNflverseTable, NFLVERSE_FILES } from "./nflverse";
 import { gamesFromTable } from "../nflverse/weekly";
 import {
@@ -102,7 +104,7 @@ async function readPff(now: Date): Promise<SituationInput["pff"]> {
 export async function loadContractSituation(db: SupabaseClient, now = new Date(), fetchFn: typeof fetch = fetch): Promise<ContractSituationResponse> {
   const season = situationSeason(now);
   const notes: string[] = [];
-  const [rows, sleeperRaw, crosswalkCsv, standings, pff, capNow, capNext, games] = await Promise.all([
+  const [rows, sleeperRaw, crosswalkCsv, standings, pff, capNow, capNext, games, compPicks] = await Promise.all([
     readActiveContracts(db),
     optional("Sleeper's player map", notes, async () => {
       await waitForSleeperSlot("background");
@@ -119,6 +121,7 @@ export async function loadContractSituation(db: SupabaseClient, now = new Date()
     optional(`The ${season + 1} draft page`, notes, () => fetchDraftCapital(season + 1, fetchFn)),
     optional("The nflverse schedule", notes, async () =>
       gamesFromTable(await loadNflverseTable(NFLVERSE_FILES.schedule(), SCHEDULE_COLUMNS, fetchFn), new Set([season - 1]))),
+    optional(`OverTheCap's ${season} compensatory picks`, notes, () => fetchCompPicks(season, fetchFn)),
   ]);
   if (!rows.length) throw new Error("nfl_contracts has no active rows");
 
@@ -132,6 +135,7 @@ export async function loadContractSituation(db: SupabaseClient, now = new Date()
     records: standings ? standingsFromEspn(standings) : [],
     capital: new Map([[season, capNow], [season + 1, capNext]]),
     games,
+    compPicks,
     contractsUpdatedAt: rows.reduce<string | null>((latest, r) => (r.source_updated_at && (!latest || r.source_updated_at > latest) ? r.source_updated_at : latest), null),
   });
   return { ...built, notes: [...notes, ...built.notes] };
@@ -139,5 +143,5 @@ export async function loadContractSituation(db: SupabaseClient, now = new Date()
 
 /** The situation through the Data Cache (shared by every user: the sources are public football data). */
 export function cachedContractSituation(db: SupabaseClient): Promise<ContractSituationResponse> {
-  return unstable_cache(() => loadContractSituation(db), ["nfl-contract-situation-v2"], { revalidate: SITUATION_REVALIDATE_S })();
+  return unstable_cache(() => loadContractSituation(db), ["nfl-contract-situation-v3"], { revalidate: SITUATION_REVALIDATE_S })();
 }

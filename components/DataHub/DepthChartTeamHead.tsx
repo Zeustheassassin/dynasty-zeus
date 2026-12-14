@@ -17,7 +17,7 @@ import React, { useMemo } from "react";
 import type { ContractSituationResponse, PickSlot } from "../../lib/contractSituation";
 import { pickLabel, recordLabel, type DraftOrder } from "../../lib/nflDraftOrder";
 import { roomNeeds, type NeedFacts } from "../../lib/depthChartNeeds";
-import { pickChoice, teamAbbr, type DepthChartDoc, type PickRef, type RoomLadder } from "../../lib/depthChartBuilder";
+import { pickChoice, pickRefOf, teamAbbr, type DepthChartDoc, type PickRef, type RoomLadder } from "../../lib/depthChartBuilder";
 import { ROOM_POSITIONS, type RoomPos } from "../../lib/nflRooms";
 import { NFL_TEAMS } from "../../lib/nflDraft";
 import { STATUS_CLASSES } from "../../lib/uiTheme";
@@ -37,7 +37,10 @@ const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["
 function pickTitle(p: PickSlot): string {
   const where = p.slot != null ? `Round ${p.round}, ${ordinal(p.slot)} in the round, #${p.overall} overall` : `Round ${p.round}, order not known yet`;
   const path = p.via.length > 1 ? `. ${p.via.map((t) => teamAbbr(t)).join(" → ")}` : "";
-  return `${where}${path}${p.conditional ? ". Held on a condition of the trade" : ""}`;
+  const comp = p.comp
+    ? `. A compensatory pick${p.departure ? ` for losing ${p.departure}` : ""}: ${p.projected ? "OverTheCap's projection; the NFL awards them in March" : "awarded"}`
+    : "";
+  return `${where}${path}${comp}${p.conditional ? ". Held on a condition of the trade" : ""}`;
 }
 
 interface Props {
@@ -92,17 +95,18 @@ function DepthChartTeamHead({ teamId, season, situation, rooms, facts, doc, onCh
             <span className="mr-1 text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3">{season} picks</span>
             {held.length === 0 && <span className="text-ink-3">none held</span>}
             {held.map((p) => {
-              const ref = { round: p.round, original: p.original };
+              const ref = pickRefOf(p);
               const choice = pickChoice(doc, ref);
               const value = choice === "none" ? "none" : choice ? choice.pos : "";
               const elsewhere = choice && choice !== "none" && choice.teamId !== teamId ? choice.teamId : null;
               const label = pickLabel(p.round, p.overall);
               return (
-                <span key={`${p.round}-${p.original}`} title={pickTitle(p)}
+                <span key={`${p.round}-${p.original}-${p.comp ?? 0}`} title={pickTitle(p)}
                   className={`${CHIP} inline-flex items-center gap-0.5 ${p.conditional ? STATUS_CLASSES.warning : NEUTRAL}`}>
                   {label}
                   {p.original !== teamId && <span className="font-normal text-ink-3"> (from {teamAbbr(p.original)})</span>}
                   {p.conditional && <span className="font-normal"> cond.</span>}
+                  {p.comp != null && <span className="font-normal text-ink-3"> comp{p.projected ? " (proj.)" : ""}</span>}
                   <select value={value} onChange={(ev) => onChoose(ref, (ev.target.value || null) as RoomPos | "none" | null)}
                     aria-label={`${label}: who ${teamAbbr(teamId)} take there`}
                     className={`${CHOICE} ${value ? "text-gold" : "text-ink-3"}`}>
@@ -122,12 +126,16 @@ function DepthChartTeamHead({ teamId, season, situation, rooms, facts, doc, onCh
           {away.length > 0 && (
             <p className="mt-0.5 text-[12px] text-ink-3">
               Traded away: {away.map((p, i) => (
-                <React.Fragment key={`${p.round}-${p.owner}`}>{i ? ", " : ""}<span title={pickTitle(p)}>{pickLabel(p.round, p.overall)} → {teamAbbr(p.owner)}{p.conditional ? " (cond.)" : ""}</span></React.Fragment>
+                <React.Fragment key={`${p.round}-${p.owner}-${p.comp ?? 0}`}>{i ? ", " : ""}<span title={pickTitle(p)}>{pickLabel(p.round, p.overall)} → {teamAbbr(p.owner)}{p.conditional ? " (cond.)" : ""}</span></React.Fragment>
               ))}
             </p>
           )}
           <p className="mt-0.5 text-[12px] text-ink-3">
-            {order ? `Numbered by ${BASIS_NOTE[order.basis]}; before compensatory picks (March).` : `The ${season} order isn't known yet: picks by round only.`}
+            {order
+              ? `Numbered by ${BASIS_NOTE[order.basis]}; ${situation?.compPicks?.year === season
+                ? `compensatory picks ("comp") are ${situation.compPicks.source} (${situation.compPicks.count} league-wide, after each round's 32 in rounds 3–7), counted in the numbers; the NFL awards them in March.`
+                : "compensatory picks weren't read, so numbers are before them (the NFL awards them in March)."}`
+              : `The ${season} order isn't known yet: picks by round only.`}
             {" "}Choose who they take at a pick: a position puts a draft add for that pick in the room (it follows the pick as the order moves, and the model reads it at the pick&apos;s number).
             {tie.length > 0 && ` Level on record and schedule strength with ${tie.map((t) => teamAbbr(t)).join(", ")}: point differential splits them here (the NFL's next tiebreakers aren't read).`}
           </p>

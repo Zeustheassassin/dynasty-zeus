@@ -37,7 +37,7 @@ import { loadContractSituation } from "../../lib/server/contractSituation";
 import { isReserveStatus, projectNextSeasonRows, type NextSeasonModel } from "../../lib/projections/nextSeason";
 import { freeAgentsAssumedGone, superBowlDate } from "../../lib/projections/offseason";
 import { buildRosterFacts, loadDepthChart } from "../../lib/server/nextSeasonRoster";
-import { parseDraft, pickChoice, pickKey, roundBucket, tieAdd, type DepthChartDoc } from "../../lib/depthChartBuilder";
+import { parseDraft, pickChoice, pickKey, pickRefOf, roundBucket, tieAdd, type DepthChartDoc } from "../../lib/depthChartBuilder";
 import { pickIndex, pickRefLabel } from "../../lib/depthChartPicks";
 import { readChart, teamCode } from "../../lib/projections/depthChartRead";
 import { ROOM_POSITIONS } from "../../lib/nflRooms";
@@ -182,7 +182,7 @@ async function main() {
             .sort((a, b) => (a.slot.overall ?? 999) - (b.slot.overall ?? 999));
           if (!open.length) { console.log(`    ${teamCode(Number(team))} ${pos} ${e}: the team holds no open pick in that round, left by round`); continue; }
           const at = open[0];
-          chartDoc = tieAdd(chartDoc!, Number(team), pos, chartDoc!.rooms[team][pos]!, e, { round: at.slot.round, original: at.slot.original });
+          chartDoc = tieAdd(chartDoc!, Number(team), pos, chartDoc!.rooms[team][pos]!, e, pickRefOf(at.slot));
           console.log(`    tied ${teamCode(Number(team))} ${pos} ${e} → ${pickRefLabel(at.slot, at)}`);
         }
       }

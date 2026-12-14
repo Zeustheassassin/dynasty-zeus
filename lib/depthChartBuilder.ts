@@ -68,16 +68,20 @@ export const draftEntry = (round: DraftRound, key: string): string => `draft:${r
 // so the add follows the pick. Its round field is the pick's bucket (rounds 4–7 = Day 3), so everything that reads
 // draft adds by round (D3's capital before a tie is read, D4's pairing after the draft, D6's grade) keeps working.
 
-/** A pick's identity in the coming draft: its NFL round and the team it started with. */
-export interface PickRef { round: number; original: number }
-const PICK_KEY_RE = /^p([1-7])t(\d{1,2})$/;
-export const pickKey = (p: PickRef): string => `p${p.round}t${p.original}`;
+/** A pick's identity in the coming draft: its NFL round and the team it started with; a compensatory pick also which
+ *  of that team's comp picks in the round it is (`comp`, from 1: "p5t9c2"; lib/nflCompPicks.ts). */
+export interface PickRef { round: number; original: number; comp?: number }
+const PICK_KEY_RE = /^p([1-7])t(\d{1,2})(?:c([1-9]))?$/;
+export const pickKey = (p: PickRef): string => `p${p.round}t${p.original}${p.comp ? `c${p.comp}` : ""}`;
 export function parsePickKey(key: string): PickRef | null {
   const m = PICK_KEY_RE.exec(key);
   if (!m) return null;
   const original = Number(m[2]);
-  return isTeam(original) ? { round: Number(m[1]), original } : null;
+  if (!isTeam(original)) return null;
+  return m[3] ? { round: Number(m[1]), original, comp: Number(m[3]) } : { round: Number(m[1]), original };
 }
+/** The pick reference of a listed pick (its round, original team and comp number). */
+export const pickRefOf = (p: PickRef): PickRef => (p.comp ? { round: p.round, original: p.original, comp: p.comp } : { round: p.round, original: p.original });
 /** The draft add bucket an NFL round falls in (rounds 4–7 = Day 3). */
 export const roundBucket = (round: number): DraftRound => (Math.min(Math.max(1, round), 4) as DraftRound);
 /** The entry of a draft add tied to `p`. */

@@ -26,7 +26,8 @@ import { roomVerdict, type Importance, type PlayerContext, type SeasonBars, type
 import { positionBars, snapShares, ROOM_POSITIONS, type PffOffenseRow, type RoomPos } from "./nflRooms";
 import { NFL_TEAMS, nflTeamId } from "./nflDraft";
 import type { DraftCapital } from "./nflDraftPicks";
-import { draftOrderFrom, overallPick, slotIn, type DraftOrder, type OrderGame } from "./nflDraftOrder";
+import { draftOrderFrom, PICKS_PER_ROUND, slotIn, type DraftOrder, type OrderGame } from "./nflDraftOrder";
+import { compCounts, overallWithComp, type CompPick } from "./nflCompPicks";
 import { roomPressure, topTenByTeam, type RoomPressure, type TeamRecord } from "./roomPressure";
 import type { PathCall } from "./scouting/teamLanding";
 
@@ -121,10 +122,19 @@ export interface PickSlot {
   /** The teams it passed through, original first, owner last. */
   via: number[];
   conditional: boolean;
-  /** 1–32 within the round; null when the order isn't known (no games yet, or the draft after next). */
+  /** 1–32 within the round (a compensatory pick: 33 on, after the round's 32); null when the order isn't known (no
+   *  games yet, or the draft after next). */
   slot: number | null;
-  /** Overall number before compensatory picks; null with no slot. */
+  /** Overall number, counting the compensatory picks of earlier rounds when they were read (compPicks); null with no
+   *  slot. */
   overall: number | null;
+  /** A compensatory pick (rounds 3–7, lib/nflCompPicks.ts): which of the team's comp picks in the round it is, from 1.
+   *  Part of its identity (pickKey). Absent on a regular pick. */
+  comp?: number;
+  /** A comp pick's source: OverTheCap's projection, until the NFL awards them in March. */
+  projected?: boolean;
+  /** A comp pick: whose leaving earns it. */
+  departure?: string;
 }
 
 export interface TeamSituation {
@@ -154,6 +164,8 @@ export interface ContractSituationResponse {
   /** The coming draft's order from the latest season's games (D8b), null when they weren't read or none is played.
    *  Optional: a situation cached before 2026-12-14 doesn't carry it. */
   draftOrder?: DraftOrder | null;
+  /** The compensatory picks read for the coming draft (in each team's pick list, `comp`); absent when not read. */
+  compPicks?: { year: number; count: number; source: string };
   /** What was missing or estimated this time, in words. */
   notes: string[];
 }
@@ -186,6 +198,9 @@ export interface SituationInput {
   /** The nflverse schedule's games of the season before `season` (regular season and playoffs): the coming draft's
    *  order. Null or absent when it wasn't read. */
   games?: readonly OrderGame[] | null;
+  /** The coming draft's compensatory picks (OverTheCap's projection, lib/nflCompPicks.ts); null or absent when not
+   *  read. Only for `season`'s draft (they are awarded the March before it). */
+  compPicks?: readonly CompPick[] | null;
   contractsUpdatedAt?: string | null;
 }
 
@@ -298,10 +313,22 @@ export function buildContractSituation(input: SituationInput): ContractSituation
       const t = cap?.teams.find((x) => x.teamId === team.teamId);
       if (!t) continue;
       const order = year === season ? draftOrder : null;
+      const comp = year === season ? input.compPicks ?? [] : [];
+      const counts = compCounts(comp);
       const list: PickSlot[] = t.picks.map((p) => {
         const slot = order ? slotIn(order, p.original, p.round) : null;
-        return { round: p.round, original: p.original, via: [...p.via], conditional: p.conditional, slot, overall: slot == null ? null : overallPick(p.round, slot) };
-      }).sort((a, b) => a.round - b.round || (a.slot ?? 99) - (b.slot ?? 99) || a.original - b.original);
+        return { round: p.round, original: p.original, via: [...p.via], conditional: p.conditional, slot, overall: slot == null ? null : overallWithComp(p.round, slot, counts) };
+      });
+      // Its compensatory picks, after each round's 32 (their slot is known without the order, the number isn't).
+      for (const c of comp) {
+        if (c.teamId !== team.teamId) continue;
+        const slot = order ? PICKS_PER_ROUND + c.place : null;
+        list.push({
+          round: c.round, original: c.teamId, via: [c.teamId], conditional: false, slot,
+          overall: slot == null ? null : overallWithComp(c.round, slot, counts), comp: c.n, projected: true, departure: c.departure,
+        });
+      }
+      list.sort((a, b) => a.round - b.round || (a.slot ?? 99) - (b.slot ?? 99) || a.original - b.original || (a.comp ?? 0) - (b.comp ?? 0));
       picks.push({ year, byRound: t.byRound, byDay: t.byDay, conditional: t.picks.filter((p) => p.conditional).length, list });
     }
     picks.sort((a, b) => a.year - b.year);
@@ -317,7 +344,9 @@ export function buildContractSituation(input: SituationInput): ContractSituation
     asOf: now.toISOString(), season, contractYear,
     pffSeasons: pff?.seasons ?? null,
     contractsUpdatedAt: input.contractsUpdatedAt ?? null,
-    draft, players, bySleeper, teams, draftOrder, notes,
+    draft, players, bySleeper, teams, draftOrder,
+    ...(input.compPicks ? { compPicks: { year: season, count: input.compPicks.length, source: "OverTheCap's projection" } } : {}),
+    notes,
   };
 }
 
