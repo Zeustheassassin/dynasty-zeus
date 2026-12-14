@@ -91,6 +91,7 @@ import { readChart, teamCode, type ClassPick } from "../../../../lib/projections
 import { pickIndex } from "../../../../lib/depthChartPicks";
 import { pickKey } from "../../../../lib/depthChartBuilder";
 import { loadDraftYear } from "../../../../lib/cfd/draftPicks";
+import { draftOriginals } from "../../../../lib/server/draftPickOriginals";
 import { getCfdReader } from "../../../../lib/cfd/client";
 import { nflDraftDay, nflDraftEnd } from "../../../../lib/helpers/draftClass";
 import { cellInt, cellNum, cellStr, columnOrNull } from "../../../../lib/nflverse/table";
@@ -341,7 +342,7 @@ const DRAFT_FETCH_DAYS = 30;
 async function classPicks(db: Admin, classYear: number, now: number, notes: string[]): Promise<DraftPickRow[]> {
   const inWindow = now >= nflDraftDay(classYear).getTime() && now <= nflDraftEnd(classYear).getTime() + DRAFT_FETCH_DAYS * 86_400_000;
   try {
-    const run = await loadDraftYear(db, inWindow ? getCfdReader() : null, classYear, now);
+    const run = await loadDraftYear(db, inWindow ? getCfdReader() : null, classYear, now, draftOriginals(classYear));
     if (run.fetched) notes.push(`the ${classYear} draft read from CollegeFootballData: ${run.picks.length} picks`);
     return run.picks;
   } catch (err) {

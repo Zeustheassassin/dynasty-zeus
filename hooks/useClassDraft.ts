@@ -10,10 +10,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { logger } from "../lib/logger";
 import { nflDraftStart } from "../lib/helpers/draftClass";
-import { isCompleteDraft, type DraftPickRow, type NflDraftResponse } from "../lib/nflDraft";
+import { DRAFT_PICK_COLS, isCompleteDraft, selectDraftYear, type DraftPickRow, type NflDraftResponse } from "../lib/nflDraft";
 
 const log = logger("hooks/useClassDraft");
-const COLS = "year,overall,round,pick,nfl_team_id,nfl_team,position,name,college";
 
 export interface ClassDraft {
   /** The draft has started (before it nothing is read). */
@@ -40,10 +39,11 @@ export function useClassDraft(year: number): ClassDraft {
     let cancelled = false;
     (async () => {
       const { supabase } = await import("../lib/supabaseclient");
-      const { data, error: err } = await supabase.from("cfd_draft_picks").select(COLS).eq("year", year).order("overall");
+      // With each pick's original team (D8d) once migration 143 is in.
+      const { data, error: err } = await selectDraftYear<DraftPickRow>(supabase, year, DRAFT_PICK_COLS);
       if (cancelled) return;
       if (err) log.warn("draft picks not read (is migration 090 applied?)", { msg: err.message });
-      else setPicks((data ?? []) as DraftPickRow[]);
+      else setPicks(data ?? []);
       setLoaded(true);
     })().catch((e: unknown) => { log.error("draft picks read failed", { msg: String(e) }); if (!cancelled) setLoaded(true); });
     return () => { cancelled = true; };

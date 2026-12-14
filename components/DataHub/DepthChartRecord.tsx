@@ -12,7 +12,8 @@ import {
   type PhaseRecord, type Tally, type Tier, type TrustRead,
 } from "../../lib/depthChartGrade";
 import type { SeasonRecord } from "../../lib/depthChartRecord";
-import { DRAFT_ROUND_LABEL, teamAbbr } from "../../lib/depthChartBuilder";
+import { DRAFT_ROUND_LABEL, teamAbbr, type DraftRound, type PickRef } from "../../lib/depthChartBuilder";
+import { usedLabel } from "../../lib/depthChartPicks";
 import { nflDraftDay } from "../../lib/helpers/draftClass";
 import type { RoomPos } from "../../lib/nflRooms";
 import type { SleeperPlayer } from "../../lib/types";
@@ -44,8 +45,9 @@ function DepthChartRecord({ season, record, players, onOpen }: Props) {
       <div className="mt-2 space-y-3 text-[12px] text-ink-2">
         <p className="text-ink-3">
           Each season&apos;s chart is graded against what happened: every player in a room you ordered, your place for him
-          (starter / backup / deep) against his team&apos;s Week-1 chart; your draft adds against the draft (Day 3 = rounds
-          4–7; a round off is &quot;near&quot;); where you said players go. Graded on the last chart you saved in each part of
+          (starter / backup / deep) against his team&apos;s Week-1 chart; your draft adds against the draft (an add tied to a
+          pick on that pick first, then its round; Day 3 = rounds 4–7; a round off is &quot;near&quot;); a pick you called
+          &quot;not a skill player&quot; on what it went on; where you said players go. Graded on the last chart you saved in each part of
           the year, so a February call is judged as a February call. That season&apos;s rookies aren&apos;t in places.
         </p>
         <ul className="space-y-1">
@@ -93,14 +95,19 @@ function SeasonBlock({ r, name, onOpen }: { r: SeasonRecord; name: (id: string) 
   );
 }
 
+/** "Round 1" for a round add; "the round 1 pick from ATL" for one tied to a pick. */
+const addName = (round: DraftRound, pick: PickRef | undefined) =>
+  pick ? `the round ${pick.round} pick from ${teamAbbr(pick.original)}` : DRAFT_ROUND_LABEL[round];
+
 const cell = (t: Tally) => `${pct(t)}${t.n ? ` of ${t.n}` : ""}`;
 
 function PhaseBlock({ p, name, onOpen }: { p: PhaseRecord; name: (id: string) => string; onOpen: (id: string) => void }) {
   const g = p.grade;
   const wrongPlaces = (g.places ?? []).filter((c) => c.real != null && c.real !== c.mine);
-  const draftMisses = (g.drafts ?? []).filter((d) => d.result !== "hit");
+  const draftMisses = (g.drafts ?? []).filter((d) => d.result === "near" || d.result === "miss");
+  const notSkillMisses = (g.notSkill ?? []).filter((c) => !c.right);
   const wrongMoves = g.moves.filter((m) => m.result !== "as said" && m.result !== "left" && m.result !== "unknown");
-  const misses = wrongPlaces.length + draftMisses.length + (g.surprises?.length ?? 0) + wrongMoves.length;
+  const misses = wrongPlaces.length + draftMisses.length + notSkillMisses.length + (g.surprises?.length ?? 0) + wrongMoves.length;
   const PlayerBtn = ({ id }: { id: string }) => (
     <button onClick={() => onOpen(id)} className="font-semibold text-ink underline decoration-ink-3 underline-offset-2 hover:decoration-ink">{name(id)}</button>
   );
@@ -113,7 +120,8 @@ function PhaseBlock({ p, name, onOpen }: { p: PhaseRecord; name: (id: string) =>
       <dl className="mt-1 grid gap-x-4 gap-y-0.5 sm:grid-cols-2">
         {p.places && <><dt className="text-ink-3">Places right</dt><dd>{POS.map((pos) => `${pos} ${cell(p.places![pos])}`).join(" · ")}</dd></>}
         {p.starters && <><dt className="text-ink-3">Your starters who started</dt><dd>{POS.map((pos) => `${pos} ${cell(p.starters![pos])}`).join(" · ")}</dd></>}
-        {p.drafts && <><dt className="text-ink-3">Draft adds</dt><dd>{p.drafts.hit} right · {p.drafts.near} a round off · {p.drafts.miss} not taken · {p.drafts.surprises} round 1–2 picks not on your chart</dd></>}
+        {p.drafts && <><dt className="text-ink-3">Draft adds</dt><dd>{p.drafts.atPick > 0 && `${p.drafts.atPick} at your pick · `}{p.drafts.hit} in the round · {p.drafts.near} a round off · {p.drafts.miss} not taken · {p.drafts.surprises} round 1–2 picks not on your chart</dd></>}
+        {p.drafts && p.drafts.notSkill.n > 0 && <><dt className="text-ink-3">&quot;Not a skill player&quot; picks</dt><dd>{cell(p.drafts.notSkill)}</dd></>}
         {g.moves.length > 0 && <><dt className="text-ink-3">Moves{g.movesFinal ? "" : " (so far)"}</dt><dd>{cell(p.moves)}</dd></>}
       </dl>
       {misses > 0 && (
@@ -124,7 +132,10 @@ function PhaseBlock({ p, name, onOpen }: { p: PhaseRecord; name: (id: string) =>
               <li key={`p${c.teamId}${c.pos}${c.id}`}><PlayerBtn id={c.id} /> {teamAbbr(c.teamId)} {c.label}: you had him {TIER_WORD[c.mine]}, Week 1 had him {TIER_WORD[c.real!]}</li>
             ))}
             {draftMisses.map((d, i) => (
-              <li key={`d${d.teamId}${d.pos}${i}`}>{teamAbbr(d.teamId)} {DRAFT_ROUND_LABEL[d.round]} {d.pos}: {d.took ? `took ${d.took.name} in round ${d.took.round} (a round off)` : "no " + d.pos + " in that round or next to it"}</li>
+              <li key={`d${d.teamId}${d.pos}${i}`}>{teamAbbr(d.teamId)} {addName(d.round, d.pick)} {d.pos}: {d.took ? `took ${d.took.name} in round ${d.took.round} (a round off)` : "no " + d.pos + " in that round or next to it"}</li>
+            ))}
+            {notSkillMisses.map((c) => (
+              <li key={`n${c.pick.round}-${c.pick.original}`}>{usedLabel(c.use)} ({addName(c.pick.round as DraftRound, c.pick)}): you said not a skill player; {teamAbbr(c.use.teamId)} took {c.use.pos} {c.use.name}</li>
             ))}
             {(g.surprises ?? []).map((s) => (
               <li key={`s${s.overall}`}>{teamAbbr(s.teamId)} took {s.pos} {s.name} at {s.overall} (round {s.round}): no draft add for him on your chart</li>

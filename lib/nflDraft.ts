@@ -3,6 +3,7 @@
 // and matching picks to the user's prospects. Shared by the loader route and
 // the Big Board (Dynasty+ rookie competition, the Post-Draft tab).
 
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizeRookieName } from "./helpers/formatting";
 
 /** One stored pick (a cfd_draft_picks row). */
@@ -18,6 +19,21 @@ export interface DraftPickRow {
   position: string;
   name: string;
   college: string | null;
+  /** The team the pick started with (migration 143, D8d); null = not told, absent = read before the column. */
+  original_team_id?: number | null;
+}
+
+/** The stored columns every reader takes (the original team is added when migration 143 is in). */
+export const DRAFT_PICK_COLS = "year,overall,round,pick,nfl_team_id,nfl_team,position,name,college";
+/** The error PostgREST gives for a column the table doesn't have yet: migration 143 not applied. */
+export const missingOriginalColumn = (msg: string) => /original_team_id/.test(msg);
+
+/** A year's stored picks, by overall: `cols` plus the original team, or `cols` alone while migration 143 isn't in. */
+export async function selectDraftYear<T>(db: SupabaseClient, year: number, cols: string): Promise<{ data: T[] | null; error: { message: string } | null }> {
+  const read = (c: string) => db.from("cfd_draft_picks").select(c).eq("year", year).order("overall");
+  const first = await read(`${cols},original_team_id`);
+  if (!first.error || !missingOriginalColumn(first.error.message)) return first as unknown as { data: T[] | null; error: { message: string } | null };
+  return (await read(cols)) as unknown as { data: T[] | null; error: { message: string } | null };
 }
 
 /** A prospect's actual draft result, written by the Post-Draft tab. */

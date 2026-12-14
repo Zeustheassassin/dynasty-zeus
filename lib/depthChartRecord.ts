@@ -10,7 +10,8 @@
 // (nfl_depth_charts week 1, migration 112: the app keeps this season's and
 // last season's, so an older season's places can't be graded any more), the
 // Sleeper ids and rookie seasons of the players on them (nfl_player_ids),
-// and the class's picks (cfd_draft_picks, migration 090).
+// and the class's picks (cfd_draft_picks, migration 090; with each pick's
+// original team from migration 143, D8d, so a tied add is graded on its pick).
 // ============================================================
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -19,8 +20,9 @@ import {
   CHART_PHASES, gradeChart, lastDayPerPhase, phaseRecord, week1Truth,
   type ChartOutcome, type GradePick, type PhaseRecord, type Week1Truth,
 } from "./depthChartGrade";
+import { pickUses, type PickUse } from "./depthChartPicks";
 import { nflDraftStart } from "./helpers/draftClass";
-import { draftSkillPosition } from "./nflDraft";
+import { draftSkillPosition, selectDraftYear, type DraftPickRow } from "./nflDraft";
 import type { DepthChartRow } from "./nflverse/ingest";
 import { chartTiers } from "./projections/playerLayer";
 import { selectAll } from "./supabasePages";
@@ -78,17 +80,22 @@ export async function loadWeek1(db: SupabaseClient, season: number, notes: strin
   return { truth: week1Truth(rows, (g) => sleeperOf.get(g)), rookies };
 }
 
-/** The class's picks at QB / RB / WR / TE once its draft has started (null before it, or with none stored). */
-export async function loadClassPicks(db: SupabaseClient, season: number, now: number, notes: string[]): Promise<GradePick[] | null> {
+/** The class's picks: those at QB / RB / WR / TE, and every pick by its key where its original team is stored. */
+export interface ClassPicks { picks: GradePick[]; uses: Map<string, PickUse> }
+
+/** The class's picks once its draft has started (null before it, or with none stored). */
+export async function loadClassPicks(db: SupabaseClient, season: number, now: number, notes: string[]): Promise<ClassPicks | null> {
   if (now < nflDraftStart(season).getTime()) return null;
-  const { data, error } = await db.from("cfd_draft_picks").select("overall, round, nfl_team_id, position, name").eq("year", season).order("overall");
+  type Row = Pick<DraftPickRow, "overall" | "round" | "nfl_team_id" | "position" | "name" | "original_team_id">;
+  const { data, error } = await selectDraftYear<Row>(db, season, "overall,round,nfl_team_id,position,name");
   if (error) { notes.push(`the ${season} draft not read (${error.message})`); return null; }
-  const rows = (data ?? []) as { overall: number; round: number; nfl_team_id: number | null; position: string; name: string }[];
+  const rows = data ?? [];
   if (rows.length === 0) return null;
-  return rows.flatMap((r) => {
+  const picks = rows.flatMap((r) => {
     const pos = draftSkillPosition(r.position);
-    return pos && r.nfl_team_id != null ? [{ teamId: r.nfl_team_id, pos, round: r.round, overall: r.overall, name: r.name }] : [];
+    return pos && r.nfl_team_id != null ? [{ teamId: r.nfl_team_id, pos, round: r.round, overall: r.overall, name: r.name, original: r.original_team_id ?? null }] : [];
   });
+  return { picks, uses: pickUses(rows) };
 }
 
 /**
@@ -99,7 +106,7 @@ export async function loadSeasonRecord(db: SupabaseClient, input: {
   userId: string; season: number; days: readonly string[]; now: number;
   teamNow: ChartOutcome["teamNow"];
   /** Already read (the cron reads the Week-1 charts and picks once for every account): skips the reads. */
-  week1?: Awaited<ReturnType<typeof loadWeek1>>; picks?: GradePick[] | null;
+  week1?: Awaited<ReturnType<typeof loadWeek1>>; picks?: ClassPicks | null;
 }): Promise<SeasonRecord> {
   const notes: string[] = [];
   const w1 = input.week1 !== undefined ? input.week1 : await loadWeek1(db, input.season, notes);
@@ -107,7 +114,7 @@ export async function loadSeasonRecord(db: SupabaseClient, input: {
   const out: SeasonRecord = { season: input.season, days: input.days.length, phases: [], week1: w1 != null, draft: picks != null, notes };
   if (!w1 && !picks) return out;
   const outcome: ChartOutcome = {
-    season: input.season, week1: w1?.truth ?? null, picks, teamNow: input.teamNow,
+    season: input.season, week1: w1?.truth ?? null, picks: picks?.picks ?? null, pickUse: picks?.uses, teamNow: input.teamNow,
     isRookie: (id) => w1?.rookies.has(id) ?? false,
   };
   const last = lastDayPerPhase(input.days, input.season);

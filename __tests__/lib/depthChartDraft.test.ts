@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildLadders, draftEntry, emptyChart, setMove, setRoom, type ChartPlayer,
+  buildLadders, draftEntry, emptyChart, setMove, setRoom, tiedEntry, type ChartPlayer,
 } from "../../lib/depthChartBuilder";
 import {
   draftedRookies, fillSlot, fillSlots, removeSlot, reviewDraft, roundBucket, settledMoves, sleeperDiff, slotLabel,
@@ -16,7 +16,7 @@ const pick = (overall: number, name: string, position: string, team: number | nu
   year: 2027, overall, round, pick: overall, nfl_team_id: team, nfl_team: "X", position, name, college: null,
 });
 const rookie = (overall: number, over: Partial<DraftedRookie> = {}): DraftedRookie => ({
-  name: `R${overall}`, teamId: DAL, pos: "WR", round: Math.ceil(overall / 32), overall, sleeperId: `s${overall}`, onTeam: true, ...over,
+  name: `R${overall}`, teamId: DAL, pos: "WR", round: Math.ceil(overall / 32), overall, original: null, sleeperId: `s${overall}`, onTeam: true, ...over,
 });
 
 describe("roundBucket", () => {
@@ -62,6 +62,22 @@ describe("reviewDraft", () => {
     expect(out.offers.map((o) => [o.entry, o.rookie.overall, o.exact])).toEqual([[r1, 20, true], [d3, 150, true]]);
     expect(out.open.map((o) => [o.entry, o.why])).toEqual([[r3, "fewer"]]);
     expect(out.noSlot).toEqual([]);
+  });
+
+  it("D8d: a tied add takes the rookie taken at its very pick, before an earlier one of that round", () => {
+    const t = tiedEntry({ round: 1, original: DEN }); // the round 1 pick DAL got from DEN
+    const doc = setRoom(emptyChart(), DAL, "WR", [r1, t]);
+    // DAL took WRs at 10 (its own) and 25 (DEN's).
+    const out = reviewDraft(doc, [rookie(10, { original: DAL }), rookie(25, { original: DEN })]);
+    expect(out.offers.map((o) => [o.entry, o.rookie.overall, o.atPick])).toEqual([[r1, 10, false], [t, 25, true]]);
+    expect(out.offers.find((o) => o.entry === t)?.pick).toEqual({ round: 1, original: DEN });
+  });
+
+  it("D8d: a tied add whose pick went elsewhere is paired by its round; with no rookie, open with its pick", () => {
+    const t = tiedEntry({ round: 1, original: DEN });
+    const doc = setRoom(emptyChart(), DAL, "WR", [t]);
+    expect(reviewDraft(doc, [rookie(10, { original: DAL })]).offers.map((o) => [o.rookie.overall, o.exact, o.atPick])).toEqual([[10, true, false]]);
+    expect(reviewDraft(doc, []).open).toEqual([{ teamId: DAL, pos: "WR", entry: t, round: 1, why: "none", pick: { round: 1, original: DEN } }]);
   });
 
   it("a rookie from another round still fills a slot, marked not exact", () => {

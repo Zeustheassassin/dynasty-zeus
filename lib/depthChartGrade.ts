@@ -18,8 +18,13 @@
 //               out of those on any Week-1 chart.
 //   draft adds  on a chart saved before the draft: did the team take the
 //               position in that round (Day 3 = rounds 4-7)? An adjacent
-//               round is "near". Round 1-2 picks at a position in a room he
-//               ordered with no add for them are "not on your chart".
+//               round is "near". An add tied to a pick (D8c) is first graded
+//               on that very pick (D8d, "at the pick": the team took the
+//               position with it), then by its round like any add. Round 1-2
+//               picks at a position in a room he ordered with no add for
+//               them are "not on your chart". A pick he called "not a skill
+//               player" is right when it went on anyone else, whoever made it
+//               (a pick whose original team isn't stored isn't graded).
 //   moves       where he said a player goes: did he leave, and to the team
 //               named? At Week 1 his team on the Week-1 charts; before it,
 //               Sleeper's team now ("so far").
@@ -39,7 +44,8 @@
 // ============================================================
 
 import { nflDraftStart } from "./helpers/draftClass";
-import { parseDraft, type DepthChartDoc, type DraftRound } from "./depthChartBuilder";
+import { parseDraft, parsePickKey, type DepthChartDoc, type DraftRound, type PickRef } from "./depthChartBuilder";
+import type { PickUse } from "./depthChartPicks";
 import { nflTeamId } from "./nflDraft";
 import type { RoomPos } from "./nflRooms";
 import { chartTiers, TIER_CUTS, type ModelPosition } from "./projections/playerLayer";
@@ -109,7 +115,11 @@ export function week1Truth(rows: readonly Pick<DepthChartRow, "week" | "team" | 
 }
 
 /** One of the class's picks at a fantasy position. */
-export interface GradePick { teamId: number; pos: RoomPos; round: number; overall: number; name: string }
+export interface GradePick {
+  teamId: number; pos: RoomPos; round: number; overall: number; name: string;
+  /** The team the pick started with (D8d; null or absent = not told). */
+  original?: number | null;
+}
 
 export interface ChartOutcome {
   season: number;
@@ -117,6 +127,9 @@ export interface ChartOutcome {
   week1: Week1Truth | null;
   /** The class's picks; null = its draft isn't in (draft adds aren't graded). */
   picks: readonly GradePick[] | null;
+  /** Every pick of the class (any position) by pick key, where its original team is stored (D8d): "not a skill player"
+   *  calls. Absent or empty: those aren't graded. */
+  pickUse?: ReadonlyMap<string, PickUse>;
   /** Sleeper's team for a player now (null = a free agent, undefined = not known): moves before Week 1. */
   teamNow: (sleeperId: string) => number | null | undefined;
   /** That season's rookies (left out of places). */
@@ -126,8 +139,15 @@ export interface ChartOutcome {
 // ── One chart graded ──────────────────────────────────────────────────────
 
 export interface PlaceCall { id: string; teamId: number; pos: RoomPos; label: string; mine: Tier; real: Tier | null; realTeam: number | null }
-export type DraftResult = "hit" | "near" | "miss";
-export interface DraftCall { teamId: number; pos: RoomPos; round: DraftRound; result: DraftResult; took: GradePick | null }
+/** pick: taken with the very pick the add is tied to; hit: in its round; near: a round off. */
+export type DraftResult = "pick" | "hit" | "near" | "miss";
+export interface DraftCall {
+  teamId: number; pos: RoomPos; round: DraftRound; result: DraftResult; took: GradePick | null;
+  /** The pick the add is tied to (D8c), if it is. */
+  pick?: PickRef;
+}
+/** A pick he called "not a skill player" (D8c), and what it went on. */
+export interface NotSkillCall { pick: PickRef; use: PickUse; right: boolean }
 export type MoveResult = "as said" | "left" | "elsewhere" | "stayed" | "not signed" | "unknown";
 export interface MoveCall { id: string; from: number | null; to: number | null; at: number | null | undefined; result: MoveResult }
 
@@ -142,6 +162,8 @@ export interface ChartGrade {
   drafts: DraftCall[] | null;
   /** Round 1-2 picks at a position in a room he ordered that no draft add of his matched. */
   surprises: GradePick[] | null;
+  /** His "not a skill player" picks whose use is known; null when drafts aren't graded. */
+  notSkill: NotSkillCall[] | null;
   moves: MoveCall[];
   /** Moves graded against Week 1 (false = Sleeper's team now: so far). */
   movesFinal: boolean;
@@ -179,9 +201,9 @@ export function gradeChart(doc: DepthChartDoc, day: string, out: ChartOutcome): 
   }
 
   // Draft adds, on a chart saved before the draft.
-  let drafts: DraftCall[] | null = null, surprises: GradePick[] | null = null;
+  let drafts: DraftCall[] | null = null, surprises: GradePick[] | null = null, notSkill: NotSkillCall[] | null = null;
   if (out.picks && Date.parse(`${day}T12:00:00Z`) < nflDraftStart(out.season).getTime()) {
-    drafts = []; surprises = [];
+    drafts = []; surprises = []; notSkill = [];
     const used = new Set<GradePick>();
     const picksAt = (teamId: number, pos: RoomPos) => out.picks!.filter((p) => p.teamId === teamId && p.pos === pos).sort((a, b) => a.overall - b.overall);
     for (const [teamKey, rooms] of Object.entries(doc.rooms)) {
@@ -189,11 +211,18 @@ export function gradeChart(doc: DepthChartDoc, day: string, out: ChartOutcome): 
       for (const pos of POSITIONS) {
         const entries = rooms[pos];
         if (!entries) continue;
-        const rounds = entries.flatMap((e) => { const d = parseDraft(e); return d ? [d.round] : []; }).sort((a, b) => a - b);
+        const adds = entries.flatMap((e) => { const d = parseDraft(e); return d ? [{ round: d.round, pick: d.pick }] : []; }).sort((a, b) => a.round - b.round);
         const real = picksAt(teamId, pos);
-        // Exact rounds first, then an adjacent one, so one near pick can't take an exact one's match.
-        const calls = rounds.map((round) => ({ round, took: null as GradePick | null, result: "miss" as DraftResult }));
+        // A tied add's own pick first, then exact rounds, then an adjacent one, so one near pick can't take an exact
+        // one's match.
+        const calls = adds.map(({ round, pick }) => ({ round, took: null as GradePick | null, result: "miss" as DraftResult, ...(pick ? { pick } : {}) }));
         for (const c of calls) {
+          if (!c.pick) continue;
+          const p = real.find((q) => !used.has(q) && q.round === c.pick!.round && q.original === c.pick!.original);
+          if (p) { used.add(p); c.took = p; c.result = "pick"; }
+        }
+        for (const c of calls) {
+          if (c.took) continue;
           const p = real.find((q) => !used.has(q) && bucket(q.round) === c.round);
           if (p) { used.add(p); c.took = p; c.result = "hit"; }
         }
@@ -205,6 +234,10 @@ export function gradeChart(doc: DepthChartDoc, day: string, out: ChartOutcome): 
         for (const c of calls) drafts.push({ teamId, pos, ...c });
         for (const p of real) if (p.round <= 2 && !used.has(p)) surprises.push(p);
       }
+    }
+    for (const key of doc.notSkill ?? []) {
+      const pick = parsePickKey(key), use = out.pickUse?.get(key);
+      if (pick && use) notSkill.push({ pick, use, right: use.pos == null });
     }
   }
 
@@ -221,7 +254,7 @@ export function gradeChart(doc: DepthChartDoc, day: string, out: ChartOutcome): 
     return { id, from: m.from, to: m.to, at, result };
   });
 
-  return { day, phase, leadDays, places, drafts, surprises, moves, movesFinal };
+  return { day, phase, leadDays, places, drafts, surprises, notSkill, moves, movesFinal };
 }
 
 // ── A season's record ─────────────────────────────────────────────────────
@@ -236,7 +269,8 @@ export interface PhaseRecord {
   places: Record<RoomPos, Tally> | null;
   /** His top places who were top at Week 1 (out of those on any Week-1 chart). */
   starters: Record<RoomPos, Tally> | null;
-  drafts: { hit: number; near: number; miss: number; surprises: number } | null;
+  /** hit counts the round only: an add taken at its pick is in atPick, not hit. */
+  drafts: { atPick: number; hit: number; near: number; miss: number; surprises: number; notSkill: Tally } | null;
   /** Moves right: "as said", or "left" where he named no team. "unknown" isn't counted. */
   moves: Tally;
 }
@@ -252,10 +286,12 @@ export function phaseRecord(grade: ChartGrade): PhaseRecord {
     }
   }
   const drafts = grade.drafts ? {
+    atPick: grade.drafts.filter((d) => d.result === "pick").length,
     hit: grade.drafts.filter((d) => d.result === "hit").length,
     near: grade.drafts.filter((d) => d.result === "near").length,
     miss: grade.drafts.filter((d) => d.result === "miss").length,
     surprises: grade.surprises?.length ?? 0,
+    notSkill: { n: grade.notSkill?.length ?? 0, right: grade.notSkill?.filter((c) => c.right).length ?? 0 },
   } : null;
   const moves = tally();
   for (const m of grade.moves) {

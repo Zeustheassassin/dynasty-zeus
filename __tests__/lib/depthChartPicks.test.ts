@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickIndex, pickRefLabel } from "../../lib/depthChartPicks";
+import { pickIndex, pickRefLabel, pickUses, usedLabel } from "../../lib/depthChartPicks";
 import type { ContractSituationResponse, PickSlot } from "../../lib/contractSituation";
 
 const slot = (round: number, original: number, overall: number | null): PickSlot => ({
@@ -17,5 +17,20 @@ describe("pickIndex", () => {
     expect(pickRefLabel({ round: 2, original: 12 }, idx.get("p2t12"))).toBe("2.41");
     expect(pickRefLabel({ round: 5, original: 7 }, undefined)).toBe("R5");
     expect(pickIndex(null, 2027).size).toBe(0);
+  });
+});
+
+describe("pickUses (D8d)", () => {
+  it("keys every pick with a stored original team; skill picks get their room, others null", () => {
+    const m = pickUses([
+      { round: 1, overall: 7, nfl_team_id: 6, position: "Wide Receiver", name: "W", original_team_id: 20 },
+      { round: 2, overall: 40, nfl_team_id: 6, position: "Offensive Tackle", name: "T", original_team_id: 6 },
+      { round: 3, overall: 99, nfl_team_id: 6, position: "Quarterback", name: "Q", original_team_id: null },
+      { round: 3, overall: 100, nfl_team_id: 6, position: "Quarterback", name: "Old" }, // read before migration 143
+    ]);
+    expect([...m.keys()]).toEqual(["p1t20", "p2t6"]);
+    expect(m.get("p1t20")).toMatchObject({ teamId: 6, pos: "WR", overall: 7 });
+    expect(m.get("p2t6")?.pos).toBeNull();
+    expect(usedLabel(m.get("p1t20")!)).toBe("1.07");
   });
 });

@@ -1,7 +1,7 @@
 // D6 of the offseason depth chart plan: the user's chart graded against what happened, and the weight his record
 // earns the chart (lib/depthChartGrade.ts).
 import { describe, it, expect } from "vitest";
-import { emptyChart, setMove, setRoom } from "@/lib/depthChartBuilder";
+import { emptyChart, setMove, setRoom, tiedEntry } from "@/lib/depthChartBuilder";
 import {
   CHART_TRUST_TABLE, chartPhase, chartTrustFrom, gradeChart, lastDayPerPhase, phaseRecord, PRIOR_PLACES, tierAt,
   trustAtRate, trustForNow, week1Truth, type ChartOutcome, type GradePick, type Week1Truth,
@@ -96,7 +96,7 @@ describe("gradeChart", () => {
     const g = gradeChart(doc, "2027-03-01", outcome({ week1: null, picks }));
     expect(g.drafts!.map((d) => [d.pos, d.round, d.result])).toEqual([["QB", 1, "hit"], ["RB", 2, "near"], ["RB", 4, "miss"]]);
     expect(g.surprises!.map((s) => s.name)).toEqual(["W Two"]); // KC's WR room isn't one he ordered
-    expect(phaseRecord(g).drafts).toEqual({ hit: 1, near: 1, miss: 1, surprises: 1 });
+    expect(phaseRecord(g).drafts).toEqual({ atPick: 0, hit: 1, near: 1, miss: 1, surprises: 1, notSkill: { n: 0, right: 0 } });
     // Saved after the draft started: his adds aren't a forecast any more.
     expect(gradeChart(doc, "2027-04-25", outcome({ week1: null, picks })).drafts).toBeNull();
   });
@@ -106,6 +106,30 @@ describe("gradeChart", () => {
     const doc = setRoom(emptyChart(), NYJ, "RB", ["draft:1:a", "draft:2:b"]);
     const g = gradeChart(doc, "2027-03-01", outcome({ week1: null, picks }));
     expect(g.drafts!.map((d) => [d.round, d.result])).toEqual([[1, "miss"], [2, "hit"]]);
+  });
+
+  it("D8d: a tied add is graded on its very pick first, then by its round", () => {
+    // NYJ took RBs at 10 (its own round 1 pick) and 20 (KC's round 1 pick, traded to NYJ).
+    const picks: GradePick[] = [
+      { teamId: NYJ, pos: "RB", round: 1, overall: 10, name: "Own", original: NYJ },
+      { teamId: NYJ, pos: "RB", round: 1, overall: 20, name: "From KC", original: KC },
+    ];
+    const atKc = tiedEntry({ round: 1, original: KC }), atDal = tiedEntry({ round: 1, original: DAL });
+    const doc = setRoom(emptyChart(), NYJ, "RB", [atDal, atKc]);
+    const g = gradeChart(doc, "2027-03-01", outcome({ week1: null, picks }));
+    // The KC-tied add takes the pick at 20 (at the pick); the DAL-tied one (a pick NYJ didn't use on an RB) the round.
+    expect(g.drafts!.map((d) => [d.pick?.original, d.result, d.took?.overall])).toEqual([[DAL, "hit", 10], [KC, "pick", 20]]);
+    expect(phaseRecord(g).drafts).toMatchObject({ atPick: 1, hit: 1 });
+  });
+
+  it("D8d: a 'not a skill player' pick is right when it went on anyone else; unknown picks aren't graded", () => {
+    const use = (pos: "WR" | null) => ({ teamId: DAL, round: 1, overall: 7, name: "N", pos, position: pos ? "Wide Receiver" : "Offensive Tackle" });
+    const doc = { ...emptyChart(), notSkill: ["p1t6", "p2t6"] };
+    const right = gradeChart(doc, "2027-03-01", outcome({ week1: null, picks: [], pickUse: new Map([["p1t6", use(null)]]) }));
+    expect(right.notSkill!.map((c) => [c.pick, c.right])).toEqual([[{ round: 1, original: DAL }, true]]);
+    expect(phaseRecord(right).drafts!.notSkill).toEqual({ n: 1, right: 1 });
+    const wrong = gradeChart(doc, "2027-03-01", outcome({ week1: null, picks: [], pickUse: new Map([["p1t6", use("WR")]]) }));
+    expect(phaseRecord(wrong).drafts!.notSkill).toEqual({ n: 1, right: 0 });
   });
 
   it("grades moves at Week 1, or so far on Sleeper's teams before it", () => {

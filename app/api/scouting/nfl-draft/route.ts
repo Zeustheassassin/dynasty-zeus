@@ -5,6 +5,8 @@
 // (migration 090) and fetched from CollegeFootballData only when the stored
 // list is unfinished (lib/cfd/draftPicks.ts). The tab then matches the picks
 // to the caller's prospects and writes their round / pick / team itself.
+// Each pick is stored with the team it started with (D8d: a Depth Charts
+// draft add tied to a pick finds its rookie by it).
 
 import { NextRequest, NextResponse } from "next/server";
 import { apiError } from "../../../../lib/apiHelpers";
@@ -13,6 +15,7 @@ import { loadDraftYear } from "../../../../lib/cfd/draftPicks";
 import { logger } from "../../../../lib/logger";
 import type { NflDraftResponse } from "../../../../lib/nflDraft";
 import { checkRateLimit } from "../../../../lib/rateLimit";
+import { draftOriginals } from "../../../../lib/server/draftPickOriginals";
 import { requireUser } from "../../../../lib/server/requireUser";
 
 const log = logger("api/scouting/nfl-draft");
@@ -34,7 +37,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const run = await loadDraftYear(auth.supabase, getCfdReader(), year);
+    const run = await loadDraftYear(auth.supabase, getCfdReader(), year, Date.now(), draftOriginals(year));
     if (run.fetched) log.info("NFL draft fetched from CollegeFootballData", { year, picks: run.picks.length, remaining: run.remaining });
     return NextResponse.json<NflDraftResponse>(run);
   } catch (err) {

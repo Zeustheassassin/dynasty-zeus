@@ -6,8 +6,12 @@
 // components/DataHub/DepthChartReview.tsx.
 //
 //   reviewDraft   pairs each draft add with a rookie his team took at that
-//                 position: same round first (Day 3 = rounds 4–7), then the
-//                 rest in draft order. A rookie already in the room's saved
+//                 position: an add tied to a pick (D8c) with the rookie taken
+//                 at that very pick first (D8d: the pick's original team is
+//                 stored with the draft, migration 143), then same round
+//                 (Day 3 = rounds 4–7), then the rest in draft order. A tied
+//                 add whose pick went elsewhere (traded on draft day, or on
+//                 another position) is paired by its round, as any add. A rookie already in the room's saved
 //                 order is placed and isn't offered. Slots left over once the
 //                 draft is over are flagged (the team took none, or fewer than
 //                 his adds); a rookie left over in a room he ordered is listed
@@ -24,7 +28,7 @@ import { normalizeRookieName } from "./helpers/formatting";
 import { draftSkillPosition, type DraftPickRow } from "./nflDraft";
 import { ROOM_POSITIONS, type RoomPos } from "./nflRooms";
 import {
-  parseDraft, placeLabel, type ChartMove, type ChartPlayer, type DepthChartDoc, type DraftRound, type RoomLadder,
+  parseDraft, placeLabel, type ChartMove, type ChartPlayer, type DepthChartDoc, type DraftRound, type PickRef, type RoomLadder,
 } from "./depthChartBuilder";
 
 /** One of the class's drafted QBs / RBs / WRs / TEs, found on Sleeper when he can be. */
@@ -36,6 +40,8 @@ export interface DraftedRookie {
   pos: RoomPos;
   round: number;
   overall: number;
+  /** The team the pick started with (D8d; null = not told). */
+  original: number | null;
   /** His Sleeper id (null = not found on Sleeper by name). */
   sleeperId: string | null;
   /** Sleeper has him on the team that drafted him, so he can take a place in its ladder. */
@@ -68,7 +74,7 @@ export function draftedRookies(
     const pick = (l: typeof named) => (l.length === 1 ? l[0] : l.filter((p) => p.pos === draftPos).length === 1 ? l.find((p) => p.pos === draftPos)! : null);
     const found = pick(onTeam) ?? (onTeam.length ? null : pick(rookies));
     out.push({
-      name: pk.name, teamId: pk.nfl_team_id, pos: found?.pos ?? draftPos, round: pk.round, overall: pk.overall,
+      name: pk.name, teamId: pk.nfl_team_id, pos: found?.pos ?? draftPos, round: pk.round, overall: pk.overall, original: pk.original_team_id ?? null,
       sleeperId: found?.id ?? null, onTeam: found != null && found.teamId === pk.nfl_team_id,
     });
   }
@@ -84,6 +90,10 @@ export interface SlotOffer {
   rookie: DraftedRookie;
   /** Taken in the round the slot said (Day 3 = rounds 4–7). */
   exact: boolean;
+  /** The pick the add is tied to (D8c), if it is. */
+  pick?: PickRef;
+  /** Taken with that very pick (D8d). */
+  atPick: boolean;
 }
 
 export interface OpenSlot {
@@ -93,6 +103,8 @@ export interface OpenSlot {
   round: DraftRound;
   /** none: the team took no one at the position; fewer: fewer than his adds. */
   why: "none" | "fewer";
+  /** The pick the add is tied to (D8c), if it is. */
+  pick?: PickRef;
 }
 
 export interface DraftReview {
@@ -119,23 +131,32 @@ export function reviewDraft(doc: DepthChartDoc, rookies: readonly DraftedRookie[
       const placed = new Set(saved);
       const anyTaken = (byRoom.get(`${teamId}:${pos}`) ?? []).length > 0;
       const taken = (byRoom.get(`${teamId}:${pos}`) ?? []).filter((r) => !(r.sleeperId && placed.has(r.sleeperId)));
-      const slots = saved.flatMap((entry) => { const d = parseDraft(entry); return d ? [{ entry, round: d.round }] : []; })
+      const slots = saved.flatMap((entry) => { const d = parseDraft(entry); return d ? [{ entry, round: d.round, pick: d.pick }] : []; })
         .map((s, i) => ({ ...s, i })).sort((a, b) => a.round - b.round || a.i - b.i);
       const usedRookie = new Set<DraftedRookie>();
       const usedSlot = new Set<string>();
-      // Same round first, then the rest in draft order.
-      for (const s of slots) {
-        const r = taken.find((x) => !usedRookie.has(x) && roundBucket(x.round) === s.round);
-        if (!r) continue;
+      const offer = (s: (typeof slots)[number], r: DraftedRookie, exact: boolean, atPick: boolean) => {
         usedRookie.add(r); usedSlot.add(s.entry);
-        out.offers.push({ teamId, pos, entry: s.entry, round: s.round, rookie: r, exact: true });
+        out.offers.push({ teamId, pos, entry: s.entry, round: s.round, rookie: r, exact, atPick, ...(s.pick ? { pick: s.pick } : {}) });
+      };
+      // A tied add: the rookie taken with that very pick.
+      for (const s of slots) {
+        if (!s.pick) continue;
+        const r = taken.find((x) => !usedRookie.has(x) && x.round === s.pick!.round && x.original === s.pick!.original);
+        if (r) offer(s, r, true, true);
+      }
+      // Then the same round, then the rest in draft order.
+      for (const s of slots) {
+        if (usedSlot.has(s.entry)) continue;
+        const r = taken.find((x) => !usedRookie.has(x) && roundBucket(x.round) === s.round);
+        if (r) offer(s, r, true, false);
       }
       const restRookies = taken.filter((r) => !usedRookie.has(r));
       const restSlots = slots.filter((s) => !usedSlot.has(s.entry));
       restSlots.forEach((s, i) => {
         const r = restRookies[i];
-        if (r) out.offers.push({ teamId, pos, entry: s.entry, round: s.round, rookie: r, exact: false });
-        else out.open.push({ teamId, pos, entry: s.entry, round: s.round, why: anyTaken ? "fewer" : "none" });
+        if (r) offer(s, r, false, false);
+        else out.open.push({ teamId, pos, entry: s.entry, round: s.round, why: anyTaken ? "fewer" : "none", ...(s.pick ? { pick: s.pick } : {}) });
       });
       out.noSlot.push(...restRookies.slice(restSlots.length));
     }

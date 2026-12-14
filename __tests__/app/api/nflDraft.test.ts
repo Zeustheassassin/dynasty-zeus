@@ -39,7 +39,8 @@ describe("POST /api/scouting/nfl-draft", () => {
     const res = await POST(req({ year: 2026 }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ picks: [], fetched: true, remaining: 700 });
-    expect(h.loadDraftYear).toHaveBeenCalledWith({}, null, 2026);
+    // D8d: with the source of each pick's original team.
+    expect(h.loadDraftYear).toHaveBeenCalledWith({}, null, 2026, expect.any(Number), expect.any(Function));
   });
 
   it("points at migration 090 when the table is missing", async () => {
