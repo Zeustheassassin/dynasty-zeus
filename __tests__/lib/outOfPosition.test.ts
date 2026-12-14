@@ -1,0 +1,86 @@
+import { describe, it, expect } from "vitest";
+import type { SavedRoles } from "../../lib/types";
+import { chartRoleOf, isOutOfPosition, positionLine, readPosition, roleDynastyText, roleFitsText, ROLE_LINE } from "../../lib/outOfPosition";
+
+const roles = (x: number, z: number, slot: number, xProven = true, dyn: [number | null, number | null, number | null] = [null, null, null]): SavedRoles => ({
+  n: 220,
+  x: { fit: x, proven: xProven, dyn: dyn[0] },
+  z: { fit: z, proven: true, dyn: dyn[1] },
+  slot: { fit: slot, proven: true, dyn: dyn[2] },
+});
+
+describe("chartRoleOf", () => {
+  it("reads only the three starting places", () => {
+    expect(chartRoleOf("X")).toBe("x");
+    expect(chartRoleOf("Z")).toBe("z");
+    expect(chartRoleOf("Slot")).toBe("slot");
+    for (const p of ["Backup X", "Backup Z", "Backup Slot", "WR7", "QB1", null, undefined]) expect(chartRoleOf(p)).toBeNull();
+  });
+});
+
+describe("readPosition", () => {
+  it("says nothing for a backup or a deeper receiver (his call: backups are a hard guess)", () => {
+    expect(readPosition("Backup X", roles(40, 40, 80))).toEqual({ kind: "none" });
+    expect(readPosition("WR8", roles(40, 40, 80))).toEqual({ kind: "none" });
+  });
+
+  it("flags a weak X whose Slot is proven over the line (T.J. Moore's shape)", () => {
+    const r = readPosition("X", roles(48, 55, 72));
+    expect(r.kind).toBe("out");
+    expect(isOutOfPosition(r)).toBe(true);
+    if (r.kind !== "out") throw new Error();
+    expect(r.better.map((b) => b.role)).toEqual(["slot"]);
+    expect(positionLine(r)).toBe("Out of position at X (48): Slot 72");
+  });
+
+  it("doesn't flag a receiver good everywhere, however much higher his best role reads", () => {
+    const r = readPosition("X", roles(62, 70, 88));
+    expect(r.kind).toBe("fits");
+    expect(positionLine(r)).toBe("Fits X (62)");
+  });
+
+  it("counts the line itself as fine", () => {
+    expect(readPosition("Z", roles(30, ROLE_LINE, 90)).kind).toBe("fits");
+    expect(readPosition("Z", roles(30, ROLE_LINE - 1, 90)).kind).toBe("out");
+  });
+
+  it("lists every proven role over the line, best first", () => {
+    const r = readPosition("Slot", roles(65, 80, 40));
+    if (r.kind !== "out") throw new Error(r.kind);
+    expect(r.better.map((b) => `${b.role} ${b.fit}`)).toEqual(["z 80", "x 65"]);
+  });
+
+  it("an unproven chart role is not enough tape, never a flag", () => {
+    const r = readPosition("X", roles(30, 50, 85, false));
+    expect(r.kind).toBe("thin");
+    expect(positionLine(r)).toBe("Not enough tape at X");
+  });
+
+  it("an unproven role over the line doesn't make him out of position", () => {
+    const r = readPosition("Slot", roles(75, 50, 45, false));
+    expect(r.kind).toBe("under");
+    expect(positionLine(r)).toBe("Under 60 at Slot (45), no proven role at 60+");
+  });
+
+  it("under the line everywhere is no flag", () => {
+    expect(readPosition("Z", roles(40, 45, 50)).kind).toBe("under");
+  });
+
+  it("no saved role read", () => {
+    expect(readPosition("X", null)).toEqual({ kind: "no-read", role: "x" });
+    expect(readPosition("X", undefined)).toEqual({ kind: "no-read", role: "x" });
+  });
+});
+
+describe("text", () => {
+  it("lists the fits with a ? on an unproven role", () => {
+    expect(roleFitsText(roles(48, 55, 72, false))).toBe("X? 48 · Z 55 · Slot 72");
+  });
+
+  it("gives Dynasty by role at his chart role and the better ones", () => {
+    const r = readPosition("X", roles(48, 55, 72, true, [-1, 0.1, 0.77]));
+    expect(roleDynastyText(r)).toBe("as an X −1.00, at Slot +0.77");
+    expect(roleDynastyText(readPosition("Slot", roles(40, 50, 70, true, [null, null, 0.5])))).toBe("as a Slot +0.50");
+    expect(roleDynastyText(readPosition("X", roles(48, 55, 72)))).toBeNull();
+  });
+});

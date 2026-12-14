@@ -51,6 +51,7 @@ import { SAMPLE_FULL, SAMPLE_TIERS, samplePct, sampleSizes, sampleText, type Sam
 import { CHARTED_PLAYS, chartedCounts, isChartedPos, type ChartedCounts } from "../../lib/scouting/chartedCounts";
 import { countsInSample } from "../../lib/scouting/sampleGames";
 import { boardScoresKey, buildBoardScores, changedBoardScores, type BoardScoresValue } from "../../lib/scouting/boardScores";
+import { roleDynastyScores } from "../../lib/scouting/roleDynasty";
 import { buildSharedBoardRows, sharedBoardKey, type BoardShare, type SharedBoardInputs, type SharedBoardRow } from "../../lib/scouting/sharedBoard";
 import type { SamplePlays } from "../../lib/scouting/aggregateMerge";
 import { measuredShort, measuredTitle } from "../../lib/scouting/measuredSize";
@@ -613,13 +614,21 @@ export default function BigBoard({
   // one call. A slider drag settles first, leaving the board saves anything
   // still pending, and saves run one after another so an older one can't land
   // last.
+  const liveViews = useMemo(() => scoreViewsFrom(prospects, liveScores, "live", new Date()), [prospects, liveScores]);
   const savedDynasty = useMemo(
-    () => dynastyScores(prospects, scoreViewsFrom(prospects, liveScores, "live", new Date()), hsClass, weights, { landing, rushing, roleFits }),
-    [prospects, liveScores, hsClass, weights, landing, rushing, roleFits],
+    () => dynastyScores(prospects, liveViews, hsClass, weights, { landing, rushing, roleFits }),
+    [prospects, liveViews, hsClass, weights, landing, rushing, roleFits],
+  );
+  // A WR's X / Z / Slot reads go with them (D7b): his role fits and Dynasty by role
+  // (the pool read once here, as the prospect report reads it), for the depth chart's
+  // out-of-position flag (lib/outOfPosition.ts).
+  const savedRoles = useMemo(
+    () => ({ fits: roleFits, byRole: roleDynastyScores(prospects, liveViews, savedDynasty, roleFits, composite) }),
+    [prospects, liveViews, savedDynasty, roleFits, composite],
   );
   const boardScores = useMemo(
-    () => buildBoardScores(prospects, savedDynasty, samples, weights),
-    [prospects, savedDynasty, samples, weights],
+    () => buildBoardScores(prospects, savedDynasty, samples, weights, savedRoles),
+    [prospects, savedDynasty, samples, weights, savedRoles],
   );
   const canSaveScores = scoresReady && inputsComplete && recruitsReady && onSaveBoardScores != null;
   // What this visit has written (or is writing), by boardScoresKey.

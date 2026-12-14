@@ -100,3 +100,49 @@ describe("changedBoardScores", () => {
     expect([...changedBoardScores(prospects, next, saved).keys()]).toEqual(["c"]);
   });
 });
+
+describe("WR role reads (D7b)", () => {
+  const fit = {
+    pos: "WR", best: "slot", also: [], versatile: false, usedAs: null, confidence: "high", skillOnly: false, features: {},
+    sample: { n: 212, unit: "routes" },
+    matches: [
+      { role: "x", pct: 48, sizeDrop: 0, sizeNote: null, drivers: [], proven: true },
+      { role: "z", pct: 55, sizeDrop: 0, sizeNote: null, drivers: [], proven: true },
+      { role: "slot", pct: 72, sizeDrop: 0, sizeNote: null, drivers: [], proven: true },
+      { role: "gadget", pct: 30, sizeDrop: 0, sizeNote: null, drivers: [], proven: true },
+    ],
+  } as unknown as import("../../../lib/scouting/roleFit").RoleFit;
+  const byRole = {
+    dynasty: 0.45, ownSeparation: 0.76, pool: 120,
+    roles: [{ role: "x", score: -1.004 }, { role: "z", score: 0.1 }, { role: "slot", score: 0.7749 }],
+  } as unknown as import("../../../lib/scouting/roleDynasty").RoleDynasty;
+  const prospects = [prospect("w", "WR"), prospect("q", "QB")];
+  const samples = new Map([["w", sample("WR", 212, 1, "full")], ["q", sample("QB", 120, 0.667, "half")]]);
+
+  it("saves a WR's X / Z / Slot fits, proven, Dynasty by role (rounded) and routes; nothing on other positions", () => {
+    const m = buildBoardScores(prospects, new Map(), samples, DEFAULT_DYNASTY_WEIGHTS, { fits: new Map([["w", fit]]), byRole: new Map([["w", byRole]]) });
+    expect(m.get("w")!.roles).toEqual({
+      n: 212,
+      x: { fit: 48, proven: true, dyn: -1 },
+      z: { fit: 55, proven: true, dyn: 0.1 },
+      slot: { fit: 72, proven: true, dyn: 0.77 },
+    });
+    expect(m.get("q")).not.toHaveProperty("roles");
+  });
+
+  it("keeps the fits without Dynasty by role (pool too small)", () => {
+    const m = buildBoardScores(prospects, new Map(), samples, DEFAULT_DYNASTY_WEIGHTS, { fits: new Map([["w", fit]]), byRole: new Map() });
+    expect(m.get("w")!.roles!.x).toEqual({ fit: 48, proven: true, dyn: null });
+  });
+
+  it("the key changes with a role read, so a row saved before D7b is rewritten once", () => {
+    const m = buildBoardScores(prospects, new Map(), samples, DEFAULT_DYNASTY_WEIGHTS, { fits: new Map([["w", fit]]), byRole: new Map([["w", byRole]]) });
+    const v = m.get("w")!;
+    const before = { ...v };
+    delete before.roles;
+    expect(boardScoresKey(before)).not.toBe(boardScoresKey(v));
+    expect(boardScoresKey({ ...v, roles: { ...v.roles!, slot: { ...v.roles!.slot, fit: 73 } } })).not.toBe(boardScoresKey(v));
+    expect(boardScoresKey({ ...v, roles: { ...v.roles!, x: { ...v.roles!.x, proven: false } } })).not.toBe(boardScoresKey(v));
+    expect(changedBoardScores([prospect("w", "WR", { ...before, saved_at: "x" })], m, new Map()).has("w")).toBe(true);
+  });
+});

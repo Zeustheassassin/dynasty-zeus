@@ -1686,7 +1686,30 @@ export interface BoardScores {
   /** The slider weights the Dynasty scores were taken at. `gap` is the tape-vs-draft dock's share (dynastyScore.ts
    *  capitalGapDock); absent on rows saved before 2026-12-07 = Dynasty+ had no dock. */
   weights: { age: number; size: number; draft: number; gap?: number };
+  /** A WR's role fits as of the save (offseason depth chart plan D7b; lib/outOfPosition.ts reads them against his
+   *  depth chart place). Absent on rows saved before 2026-12-13, on other positions, and on a WR under the role fit's
+   *  route floor (roleFitWR.ts WR_MIN_ROUTES). */
+  roles?: SavedRoles;
   saved_at: string;
+}
+
+/** One WR role as the Big Board read it (lib/scouting/roleFit.ts, roleDynasty.ts). */
+export interface SavedRoleFit {
+  /** His match at the role, 0–100 (the Role column's %). */
+  fit: number;
+  /** False while the recipe's sample bar isn't met (an X needs 10+ in-app press reps). */
+  proven: boolean;
+  /** Dynasty by role: his Dynasty Score if he played it; null when the pool was too small to read one. */
+  dyn: number | null;
+}
+
+/** A WR's X / Z / Slot reads and the routes they rest on. */
+export interface SavedRoles {
+  /** Routes behind the role fit. */
+  n: number;
+  x: SavedRoleFit;
+  z: SavedRoleFit;
+  slot: SavedRoleFit;
 }
 
 // One prospect's above-expected plus the sample it rests on. `variance` is the
