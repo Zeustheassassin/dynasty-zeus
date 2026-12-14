@@ -109,3 +109,48 @@ export function positionLine(read: PositionRead): string | null {
     case "out": return `Out of position at ${ROLE_NAME[read.role]} (${read.at.fit}): ${read.better.map((b) => `${ROLE_NAME[b.role]} ${b.fit}`).join(", ")}`;
   }
 }
+
+// ── Shown (offseason depth chart plan D7c) ───────────────────────────────────
+// The four places that show the read (the Depth Charts WR rows, the after-the-
+// draft offer row, the player card's "Your depth chart" block, the Draft Hub
+// rookie board) take it from here, so they say the same thing.
+
+/** A receiver's saved role reads, keyed by his Sleeper id (hooks/useRoleReads.ts). */
+export interface ProspectRoles {
+  prospectId: string;
+  name: string;
+  classYear: number;
+  roles: SavedRoles;
+  /** When the Big Board saved them (board_scores.saved_at). */
+  savedAt: string | null;
+}
+
+/** The earliest draft class read against a chart for `season`: the class drafted that spring and the one before
+ *  (his college tape still says something about a second-year receiver's role; by year three the NFL tape does). */
+export const roleReadFirstClass = (season: number): number => season - 1;
+
+/** The chip a row shows: the flag, or "Thin at X". Fits, under the line and no read show nothing on a row. */
+export function positionChip(read: PositionRead): { text: string; tone: "warning" | "neutral" } | null {
+  if (read.kind === "out") return { text: `Out of position at ${ROLE_NAME[read.role]}`, tone: "warning" };
+  if (read.kind === "thin") return { text: `Thin at ${ROLE_NAME[read.role]}`, tone: "neutral" };
+  return null;
+}
+
+const savedDay = (iso: string | null): string | null => {
+  if (!iso) return null;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+};
+
+/** The fuller read, line by line (a tooltip, the card): where he is, his fits, Dynasty by role, the save's date. */
+export function positionDetail(read: PositionRead, p: ProspectRoles): string[] {
+  const out: string[] = [];
+  const line = positionLine(read);
+  if (line) out.push(`You have him at ${ROLE_NAME[(read as { role: WrRole }).role]}. ${line}.`);
+  out.push(`College role fits: ${roleFitsText(p.roles)} (${p.roles.n} routes; ? = not proven at that role yet).`);
+  const dyn = roleDynastyText(read);
+  if (dyn) out.push(`Dynasty by role: ${dyn}.`);
+  const day = savedDay(p.savedAt);
+  out.push(`From the Scouting Big Board${day ? ` as of ${day}` : ""}. Fits under ${ROLE_LINE} at his place with another proven role at ${ROLE_LINE}+ = out of position. Shown only: it moves no value.`);
+  return out;
+}

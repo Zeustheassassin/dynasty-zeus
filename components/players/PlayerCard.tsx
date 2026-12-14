@@ -34,6 +34,8 @@ import { useModalBehavior } from "../../lib/hooks/useModalBehavior";
 import { useContractSituation } from "../../hooks/useContractSituation";
 import { useChartRead } from "../../hooks/useChartRead";
 import { chartLine } from "../../lib/depthChartPlaces";
+import { useRoleReads } from "../../hooks/useRoleReads";
+import { isOutOfPosition, positionDetail, readPosition } from "../../lib/outOfPosition";
 import { useModelMarket } from "../../hooks/useModelMarket";
 import { SHORT_SEASON_GAMES } from "../../lib/projections/modelValue";
 import { activeStance, MY_STANCES, THEIR_STANCES, type PlayerStances, type Stance } from "../../lib/helpers/generator/stances";
@@ -161,6 +163,8 @@ export default function PlayerCard({
   const p = players[playerId];
   const name = p?.full_name || `${p?.first_name ?? ""} ${p?.last_name ?? ""}`.trim() || playerId;
   const pos = p?.position ?? "";
+  // D7c: a receiver's college role fits against his place on the chart (read only for a WR).
+  const roleReads = useRoleReads(chart?.season ?? 0, chart != null && pos === "WR");
   const mark = injuryMark(p?.injury_status);
 
   // In a league's format when one is picked; FantasyCalc's own otherwise.
@@ -301,6 +305,20 @@ export default function PlayerCard({
             <Block label="Your depth chart">
               <p>Your {chart.season} chart: <span className="text-ink">{line.text}</span>.</p>
               {line.sleeperOrder && <p className="text-[12px] text-ink-3">Sleeper&apos;s order: you haven&apos;t set this room (Players → Depth Charts).</p>}
+              {(() => {
+                const reads = pos === "WR" ? roleReads.get(playerId) : undefined;
+                if (!reads) return null;
+                // Only a place he set is his call; in Sleeper's order the fits are shown without a read of the place.
+                const place = chart.places.get(playerId);
+                const read = readPosition(place?.set ? place.label : null, reads.roles);
+                const [first, ...rest] = positionDetail(read, reads);
+                return (
+                  <div className="text-[12px] text-ink-3">
+                    <p className={isOutOfPosition(read) ? "font-semibold text-gold" : "text-ink-2"}>{first}</p>
+                    {rest.map((t) => <p key={t}>{t}</p>)}
+                  </div>
+                );
+              })()}
             </Block>
           );
         })()}

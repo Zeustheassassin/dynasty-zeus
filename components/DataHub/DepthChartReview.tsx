@@ -24,6 +24,8 @@ import { pickUses, usedLabel, type PickUse } from "../../lib/depthChartPicks";
 import { nflDraftDay } from "../../lib/helpers/draftClass";
 import { ROOM_POSITIONS, type RoomPos } from "../../lib/nflRooms";
 import { STATUS_CLASSES } from "../../lib/uiTheme";
+import type { ProspectRoles } from "../../lib/outOfPosition";
+import RolePositionChip from "./RolePositionChip";
 
 const BTN = "h-8 rounded-[9px] border border-line-strong px-2 text-[12px] text-ink-2 hover:text-ink disabled:opacity-40";
 const TEAM_BTN = "font-semibold text-ink underline decoration-ink-3 underline-offset-2 hover:decoration-ink";
@@ -38,9 +40,11 @@ interface Props {
   draft: ClassDraft;
   onGoTo: (teamId: number) => void;
   onOpen: (id: string) => void;
+  /** D7c: receivers' saved college role fits, by Sleeper id (the offer row says when his add's place is out of position). */
+  roleReads: ReadonlyMap<string, ProspectRoles>;
 }
 
-function DepthChartReview({ season, doc, update, ladders, chartPlayers, draft, onGoTo, onOpen }: Props) {
+function DepthChartReview({ season, doc, update, ladders, chartPlayers, draft, onGoTo, onOpen, roleReads }: Props) {
   const byId = useMemo(() => new Map(chartPlayers.map((p) => [p.id, p])), [chartPlayers]);
   const rookies = useMemo(() => draftedRookies(draft.picks, chartPlayers), [draft.picks, chartPlayers]);
   const review = useMemo(() => reviewDraft(doc, rookies), [doc, rookies]);
@@ -111,6 +115,7 @@ function DepthChartReview({ season, doc, update, ladders, chartPlayers, draft, o
               <ul className="divide-y divide-line">
                 {review.offers.map((o) => (
                   <OfferRow key={o.entry} o={o} label={slotLabel(room(o.teamId, o.pos), o.entry)} where={where(o.teamId, o.pos)} onOpen={onOpen} uses={uses}
+                    reads={o.pos === "WR" && o.rookie.sleeperId ? roleReads.get(o.rookie.sleeperId) : undefined}
                     onFill={() => o.rookie.sleeperId && update((d) => fillSlot(d, o.teamId, o.pos, o.entry, o.rookie.sleeperId!))} />
                 ))}
               </ul>
@@ -217,8 +222,9 @@ function wentNote(pick: PickRef, teamId: number, uses: ReadonlyMap<string, PickU
     : `Your pick ${usedLabel(u)} was traded: ${teamAbbr(u.teamId)} took ${what}`;
 }
 
-function OfferRow({ o, label, where, onOpen, onFill, uses }: {
+function OfferRow({ o, label, where, onOpen, onFill, uses, reads }: {
   o: SlotOffer; label: string | null; where: React.ReactNode; onOpen: (id: string) => void; onFill: () => void; uses: ReadonlyMap<string, PickUse>;
+  reads?: ProspectRoles;
 }) {
   const r = o.rookie;
   const canFill = r.onTeam && r.sleeperId != null;
@@ -234,6 +240,7 @@ function OfferRow({ o, label, where, onOpen, onFill, uses }: {
       {o.atPick && <span className={`${CHIP} ${STATUS_CLASSES.good}`}>at your pick</span>}
       {!o.exact && <span className="text-[12px] text-gold">your add said {DRAFT_ROUND_LABEL[o.round]}</span>}
       {went && <span className="text-[12px] text-ink-3">{went}</span>}
+      <RolePositionChip place={label} reads={reads} />
       <span className="min-w-0 flex-1" />
       {canFill
         ? <button onClick={onFill} className={BTN} aria-label={`Put ${r.name} in the ${DRAFT_ROUND_LABEL[o.round]} ${o.pos} add at ${teamAbbr(o.teamId)}`}>Put him there</button>

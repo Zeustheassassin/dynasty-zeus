@@ -28,6 +28,9 @@ import { buttonClass } from "../ui/Button";
 import { useBoardRookieRows } from "../../hooks/useRookieProjections";
 import { nextSeasonSummary, type NextSeasonRow } from "../../lib/projections/outlook";
 import { DEFAULT_SCORING } from "../../lib/helpers/scoring";
+import { usePlayers } from "../../lib/PlayersContext";
+import { useChartRead } from "../../hooks/useChartRead";
+import RolePositionChip from "../DataHub/RolePositionChip";
 
 const log = logger("components/draftHub/RookieBigBoard");
 
@@ -236,7 +239,8 @@ export default function RookieBigBoard({
 }: RookieBigBoardProps) {
   const { supabaseUser } = useAuth();
   const { selectedLeague } = useLeague();
-  const { pickFcValues } = useValues();
+  const { pickFcValues, rawFcValues, leagueAdjustedFcValues } = useValues();
+  const players = usePlayers();
   const userId = supabaseUser?.id ?? null;
   const { classYear, ready } = useDraftBoardClass(nflState);
 
@@ -297,6 +301,10 @@ export default function RookieBigBoard({
   }, [loadKey, userId, classYear]);
   const board = loaded && loaded.key === loadKey ? loaded : null;
   const rows = board?.rows;
+  // D7c: a drafted receiver at X / Z / Slot on his depth chart whose college role fit there is under the line. The
+  // chart is read only once a WR of the class has a team, a Sleeper link and saved role fits.
+  const anyRoleRead = useMemo(() => (rows ?? []).some((p) => p.position === "WR" && p.draft_team && p.sleeper_id && p.board_scores?.roles), [rows]);
+  const chartRead = useChartRead(players, rawFcValues && Object.keys(rawFcValues).length ? rawFcValues : leagueAdjustedFcValues, anyRoleRead);
 
   // ── FantasyCalc (the shared store; no extra request when it's warm) ──
   const [fcRaw, setFcRaw] = useState<unknown[]>([]);
@@ -771,6 +779,17 @@ export default function RookieBigBoard({
                   <div className="truncate text-[12px] text-ink-3">
                     {p.position} · {nfl ? <span className="text-ink-2">{nfl}</span> : (p.school || "—")}
                     {taken && <span className="ml-1.5 font-bold text-ink-2">TAKEN</span>}
+                    {(() => {
+                      // His place counts only in a room he set on his chart (a Sleeper-order room isn't his call).
+                      const place = p.position === "WR" && p.sleeper_id ? chartRead?.places.get(p.sleeper_id) : undefined;
+                      if (!place?.set || !p.board_scores?.roles) return null;
+                      return (
+                        <span className="ml-1.5">
+                          <RolePositionChip place={place.label}
+                            reads={{ prospectId: p.id, name: p.name, classYear: p.draft_class_year ?? classYear, roles: p.board_scores.roles, savedAt: p.board_scores.saved_at ?? null }} />
+                        </span>
+                      );
+                    })()}
                     {projTotal != null && <span className="ml-1.5 tabular-nums sm:hidden" title={projHover}>proj {projTotal.toFixed(0)}</span>}
                   </div>
                 </div>

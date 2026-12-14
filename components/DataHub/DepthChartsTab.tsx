@@ -37,6 +37,9 @@ import { sleeperDiff } from "../../lib/depthChartDraft";
 import DepthChartReview from "./DepthChartReview";
 import DepthChartRecord from "./DepthChartRecord";
 import DepthChartTeamHead from "./DepthChartTeamHead";
+import RolePositionChip from "./RolePositionChip";
+import { useRoleReads } from "../../hooks/useRoleReads";
+import type { ProspectRoles } from "../../lib/outOfPosition";
 import { ageOnSept1, type NeedFacts } from "../../lib/depthChartNeeds";
 import { useChartRecord } from "../../hooks/useChartRecord";
 import { useValues } from "../../lib/ValuesContext";
@@ -81,6 +84,8 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
   const [showAll, setShowAll] = useState(false);
   const draft = useClassDraft(season);
   const record = useChartRecord(season, players);
+  // D7c: a receiver's college role fits against his place (X / Z / Slot): "Out of position at X", "Thin at X".
+  const roleReads = useRoleReads(season);
 
   // The calls are for the next draft's season; from May to August that is the season after the chart's, and
   // then the chart's moves alone say who leaves (lib/depthChartBuilder.ts header).
@@ -171,7 +176,7 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
       <DepthChartRecord season={season} record={record} players={players} onOpen={openPlayer} />
 
       <DepthChartReview season={season} doc={doc} update={update} ladders={ladders} chartPlayers={chartPlayers}
-        draft={draft} onGoTo={setTeamId} onOpen={openPlayer} />
+        draft={draft} onGoTo={setTeamId} onOpen={openPlayer} roleReads={roleReads} />
 
       <nav aria-label="NFL teams" className="flex flex-wrap gap-1">
         {TEAM_IDS.map((id) => (
@@ -206,7 +211,7 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
                 onTie={(entry, p) => update((d) => tieAdd(d, teamId, pos, entryIds(rooms[pos].entries), entry, p))}
                 onReset={() => update((d) => resetRoom(d, teamId, pos))}
                 onLeave={setLeaving} onCall={setCall} onAddArrival={(p) => addArrival(rooms[pos], p)}
-                marked={marked} sleeperFas={sleeperFas} realFreeAgency={realFreeAgency} />
+                marked={marked} sleeperFas={sleeperFas} realFreeAgency={realFreeAgency} roleReads={roleReads} />
             ))}
           </div>
         </section>
@@ -266,9 +271,11 @@ interface RoomProps {
   /** Sleeper's free agents, every position ([] before the day after the Super Bowl). */
   sleeperFas: readonly ChartFreeAgent[];
   realFreeAgency: boolean;
+  /** D7c: receivers' saved college role fits, by Sleeper id. */
+  roleReads: ReadonlyMap<string, ProspectRoles>;
 }
 
-function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen, onShift, onRemoveDraft, onAddDraft, held, pickAt, onAddPick, onTie, onReset, onLeave, onCall, onAddArrival, marked, sleeperFas, realFreeAgency }: RoomProps) {
+function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen, onShift, onRemoveDraft, onAddDraft, held, pickAt, onAddPick, onTie, onReset, onLeave, onCall, onAddArrival, marked, sleeperFas, realFreeAgency, roleReads }: RoomProps) {
   const [adding, setAdding] = useState(false);
   const [q, setQ] = useState("");
   const n = room.entries.length;
@@ -319,6 +326,7 @@ function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen
             <span className={`${room.pos === "WR" ? "w-[5.5rem]" : "w-10"} shrink-0 text-[12px] tabular-nums ${placeStarts(room.pos, i) ? "font-semibold text-ink" : "text-ink-3"}`}>{placeLabel(room.pos, i)}</span>
             <div className="min-w-0 flex-1">
               <Entry e={e} onOpen={onOpen} teamId={room.teamId} pickAt={pickAt}
+                roleChip={room.pos === "WR" && e.kind === "player" ? <RolePositionChip place={placeLabel(room.pos, i)} reads={roleReads.get(e.player.id)} /> : null}
                 tieTo={e.kind === "draft" && !e.pick ? openPicks.filter((x) => roundBucket(x.slot.round) === e.round) : []}
                 onTie={(p) => e.kind === "draft" && onTie(e.entry, p)} />
             </div>
@@ -463,8 +471,10 @@ function FreeAgentCount({ marked, realFreeAgency, onOpen }: {
 
 const entryName = (e: LadderEntry) => (e.kind === "draft" ? `${e.pick ? `round ${e.pick.round}` : DRAFT_ROUND_LABEL[e.round]} pick` : e.player.name);
 
-function Entry({ e, onOpen, teamId, pickAt, tieTo, onTie }: {
+function Entry({ e, onOpen, teamId, pickAt, tieTo, onTie, roleChip }: {
   e: LadderEntry; onOpen: (id: string) => void; teamId: number;
+  /** A receiver's out-of-position / thin chip (D7c), or null. */
+  roleChip?: React.ReactNode;
   pickAt: (p: PickRef) => PickPlace | undefined;
   /** For a round add: the team's open picks in its round it can be tied to. */
   tieTo: readonly PickPlace[];
@@ -506,6 +516,7 @@ function Entry({ e, onOpen, teamId, pickAt, tieTo, onTie }: {
       {e.arrivingFrom !== undefined && <span className={`${CHIP} ${STATUS_CLASSES.good}`}>from {teamAbbr(e.arrivingFrom)}</span>}
       {e.isNew && <span className={`${CHIP} ${NEUTRAL}`} title="On the team since you set this room's order: placed last">new</span>}
       {p.call === "stays" && <span className={`${CHIP} ${NEUTRAL}`} title="Your Stays call (Contracts)">stays ✓</span>}
+      {roleChip}
     </span>
   );
 }
