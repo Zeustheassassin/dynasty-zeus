@@ -26,6 +26,7 @@ import { roomVerdict, type Importance, type PlayerContext, type SeasonBars, type
 import { positionBars, snapShares, ROOM_POSITIONS, type PffOffenseRow, type RoomPos } from "./nflRooms";
 import { NFL_TEAMS, nflTeamId } from "./nflDraft";
 import type { DraftCapital } from "./nflDraftPicks";
+import { draftOrderFrom, overallPick, slotIn, type DraftOrder, type OrderGame } from "./nflDraftOrder";
 import { roomPressure, topTenByTeam, type RoomPressure, type TeamRecord } from "./roomPressure";
 import type { PathCall } from "./scouting/teamLanding";
 
@@ -108,6 +109,22 @@ export interface TeamPicks {
   byDay: [number, number, number];
   /** Picks held on a condition. */
   conditional: number;
+  /** Each pick, by round then slot (D8b). Optional: a situation cached before 2026-12-14 doesn't carry it. */
+  list?: PickSlot[];
+}
+
+/** One pick a team holds, with its place when the draft's order is known (lib/nflDraftOrder.ts). */
+export interface PickSlot {
+  round: number;
+  /** The team the pick started with (its slot is that team's). */
+  original: number;
+  /** The teams it passed through, original first, owner last. */
+  via: number[];
+  conditional: boolean;
+  /** 1–32 within the round; null when the order isn't known (no games yet, or the draft after next). */
+  slot: number | null;
+  /** Overall number before compensatory picks; null with no slot. */
+  overall: number | null;
 }
 
 export interface TeamSituation {
@@ -134,6 +151,9 @@ export interface ContractSituationResponse {
   /** sleeper_id → otcId. */
   bySleeper: Record<string, number>;
   teams: TeamSituation[];
+  /** The coming draft's order from the latest season's games (D8b), null when they weren't read or none is played.
+   *  Optional: a situation cached before 2026-12-14 doesn't carry it. */
+  draftOrder?: DraftOrder | null;
   /** What was missing or estimated this time, in words. */
   notes: string[];
 }
@@ -163,6 +183,9 @@ export interface SituationInput {
   records: readonly TeamRecord[];
   /** Draft capital by year (the coming draft and the one after); null when the page wasn't read. */
   capital: ReadonlyMap<number, (DraftCapital & { revid?: number | null; tradedPicks?: number }) | null>;
+  /** The nflverse schedule's games of the season before `season` (regular season and playoffs): the coming draft's
+   *  order. Null or absent when it wasn't read. */
+  games?: readonly OrderGame[] | null;
   contractsUpdatedAt?: string | null;
 }
 
@@ -225,6 +248,8 @@ export function buildContractSituation(input: SituationInput): ContractSituation
   const slotOdds = records.length && latestNflSeason(now) === season - 1 ? topTenByTeam(records) : null;
   const capitalNow = input.capital.get(season) ?? null;
   if (!capitalNow) notes.push(`The ${season} draft page wasn't read: no pick odds`);
+  const draftOrder = input.games ? draftOrderFrom(input.games, season - 1) : null;
+  if (input.games && !draftOrder) notes.push(`No ${season - 1} games played yet: the ${season} draft's order isn't known`);
 
   const players: Record<number, PlayerSituation> = {};
   const bySleeper: Record<string, number> = {};
@@ -271,7 +296,13 @@ export function buildContractSituation(input: SituationInput): ContractSituation
     const picks: TeamPicks[] = [];
     for (const [year, cap] of input.capital) {
       const t = cap?.teams.find((x) => x.teamId === team.teamId);
-      if (t) picks.push({ year, byRound: t.byRound, byDay: t.byDay, conditional: t.picks.filter((p) => p.conditional).length });
+      if (!t) continue;
+      const order = year === season ? draftOrder : null;
+      const list: PickSlot[] = t.picks.map((p) => {
+        const slot = order ? slotIn(order, p.original, p.round) : null;
+        return { round: p.round, original: p.original, via: [...p.via], conditional: p.conditional, slot, overall: slot == null ? null : overallPick(p.round, slot) };
+      }).sort((a, b) => a.round - b.round || (a.slot ?? 99) - (b.slot ?? 99) || a.original - b.original);
+      picks.push({ year, byRound: t.byRound, byDay: t.byDay, conditional: t.picks.filter((p) => p.conditional).length, list });
     }
     picks.sort((a, b) => a.year - b.year);
     teams.push({ teamId: team.teamId, record: rec ? { winPct: rec.winPct, gamesPlayed: rec.gamesPlayed } : null, cap: team.cap, rooms: roomOut, picks });
@@ -286,7 +317,7 @@ export function buildContractSituation(input: SituationInput): ContractSituation
     asOf: now.toISOString(), season, contractYear,
     pffSeasons: pff?.seasons ?? null,
     contractsUpdatedAt: input.contractsUpdatedAt ?? null,
-    draft, players, bySleeper, teams, notes,
+    draft, players, bySleeper, teams, draftOrder, notes,
   };
 }
 

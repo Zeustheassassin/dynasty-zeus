@@ -4,8 +4,9 @@
 // One build reads, in parallel: the active nfl_contracts rows (paged), Sleeper's
 // player map (team, depth order, birth date), the DynastyProcess crosswalk
 // (PFF id, birth date), ESPN's standings, PFF's NFL offense summary for the
-// latest two seasons (two reads, ~5 s each) and the Wikipedia pages for the
-// coming draft and the one after. Only the contracts are required; any other
+// latest two seasons (two reads, ~5 s each), the Wikipedia pages for the
+// coming draft and the one after, and the nflverse schedule (the coming
+// draft's order, lib/nflDraftOrder.ts). Only the contracts are required; any other
 // source that fails leaves a note in the answer and the outlook degrades
 // (lib/contractSituation.ts says how). The built answer is held in Next's
 // Data Cache for SITUATION_REVALIDATE_S: contracts move weekly, PFF grades
@@ -21,6 +22,8 @@ import type { PffOffenseRow } from "../nflRooms";
 import { getPffClient } from "../pff/client";
 import { waitForSleeperSlot } from "./sleeperBudget";
 import { fetchDraftCapital } from "./nflDraftPicks";
+import { loadNflverseTable, NFLVERSE_FILES } from "./nflverse";
+import { gamesFromTable } from "../nflverse/weekly";
 import {
   buildContractSituation, latestNflSeason, situationSeason, standingsFromEspn,
   type ContractSituationResponse, type SituationInput, type SleeperFacts,
@@ -31,6 +34,8 @@ const log = logger("lib/server/contractSituation");
 export const SITUATION_REVALIDATE_S = 6 * 3600;
 export const ESPN_STANDINGS_URL = "https://site.api.espn.com/apis/v2/sports/football/nfl/standings";
 const PAGE = 1000;
+/** The schedule columns the draft order reads (gamesFromTable skips the rest). */
+const SCHEDULE_COLUMNS = ["game_id", "season", "game_type", "week", "away_team", "home_team", "away_score", "home_score"] as const;
 const TIMEOUT_MS = 30_000;
 
 /** Every active nfl_contracts row, a page at a time (PostgREST caps a read at 1,000 rows). */
@@ -97,7 +102,7 @@ async function readPff(now: Date): Promise<SituationInput["pff"]> {
 export async function loadContractSituation(db: SupabaseClient, now = new Date(), fetchFn: typeof fetch = fetch): Promise<ContractSituationResponse> {
   const season = situationSeason(now);
   const notes: string[] = [];
-  const [rows, sleeperRaw, crosswalkCsv, standings, pff, capNow, capNext] = await Promise.all([
+  const [rows, sleeperRaw, crosswalkCsv, standings, pff, capNow, capNext, games] = await Promise.all([
     readActiveContracts(db),
     optional("Sleeper's player map", notes, async () => {
       await waitForSleeperSlot("background");
@@ -112,6 +117,8 @@ export async function loadContractSituation(db: SupabaseClient, now = new Date()
     optional("PFF's offense grades", notes, () => readPff(now)),
     optional(`The ${season} draft page`, notes, () => fetchDraftCapital(season, fetchFn)),
     optional(`The ${season + 1} draft page`, notes, () => fetchDraftCapital(season + 1, fetchFn)),
+    optional("The nflverse schedule", notes, async () =>
+      gamesFromTable(await loadNflverseTable(NFLVERSE_FILES.schedule(), SCHEDULE_COLUMNS, fetchFn), new Set([season - 1]))),
   ]);
   if (!rows.length) throw new Error("nfl_contracts has no active rows");
 
@@ -124,6 +131,7 @@ export async function loadContractSituation(db: SupabaseClient, now = new Date()
     pff,
     records: standings ? standingsFromEspn(standings) : [],
     capital: new Map([[season, capNow], [season + 1, capNext]]),
+    games,
     contractsUpdatedAt: rows.reduce<string | null>((latest, r) => (r.source_updated_at && (!latest || r.source_updated_at > latest) ? r.source_updated_at : latest), null),
   });
   return { ...built, notes: [...notes, ...built.notes] };
@@ -131,5 +139,5 @@ export async function loadContractSituation(db: SupabaseClient, now = new Date()
 
 /** The situation through the Data Cache (shared by every user: the sources are public football data). */
 export function cachedContractSituation(db: SupabaseClient): Promise<ContractSituationResponse> {
-  return unstable_cache(() => loadContractSituation(db), ["nfl-contract-situation-v1"], { revalidate: SITUATION_REVALIDATE_S })();
+  return unstable_cache(() => loadContractSituation(db), ["nfl-contract-situation-v2"], { revalidate: SITUATION_REVALIDATE_S })();
 }

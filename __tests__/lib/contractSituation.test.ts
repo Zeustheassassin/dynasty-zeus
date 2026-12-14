@@ -98,8 +98,25 @@ describe("buildContractSituation", () => {
     expect(wr).toMatchObject({ expectedCore: 2, openSpots: 1 });
     expect(wr.pressure.picks).toEqual([1, 2, 4]);
     expect(wr.pressure.day12).toBeGreaterThan(0);
-    expect(s.teams.find((t) => t.teamId === GB)!.picks).toEqual([{ year: 2027, byRound: [1, 1, 1, 1, 1, 1, 1], byDay: [1, 2, 4], conditional: 0 }]);
+    const gbPicks = s.teams.find((t) => t.teamId === GB)!.picks;
+    expect(gbPicks).toMatchObject([{ year: 2027, byRound: [1, 1, 1, 1, 1, 1, 1], byDay: [1, 2, 4], conditional: 0 }]);
+    // Each pick listed; no games read, so no order and no numbers.
+    expect(gbPicks[0].list).toHaveLength(7);
+    expect(gbPicks[0].list![0]).toEqual({ round: 1, original: GB, via: [GB], conditional: false, slot: null, overall: null });
+    expect(s.draftOrder).toBeNull();
     expect(s.teams).toHaveLength(32);
+  });
+
+  it("numbers each pick of the coming draft by the latest season's games (D8b)", () => {
+    // 2026: the Packers beat the Bears twice; the Bears are the worst team that has played.
+    const g = (away: string, home: string, as: number | null, hs: number | null) => ({ season: 2026, gameType: "REG", awayTeam: away, homeTeam: home, awayScore: as, homeScore: hs });
+    const withGames = buildContractSituation(input({ games: [g("GB", "CHI", 30, 10), g("CHI", "GB", 3, 20), g("DAL", "NYG", null, null)] }));
+    const order = withGames.draftOrder!;
+    expect(order).toMatchObject({ year: 2027, season: 2026, basis: "record", gamesPlayed: 2, gamesScheduled: 3 });
+    expect(order.order[31]).toBe(GB); // the only unbeaten team picks last
+    const gb = withGames.teams.find((t) => t.teamId === GB)!.picks[0].list!;
+    expect(gb.map((p) => p.overall)).toEqual([32, 64, 96, 128, 160, 192, 224]);
+    expect(buildContractSituation(input({ games: [g("DAL", "NYG", null, null)] })).notes.join(" ")).toMatch(/No 2026 games played yet/);
   });
 
   it("notes what it couldn't read", () => {

@@ -21,15 +21,19 @@
 // record earns his chart in the model. + Arrival (D8a of the 12/13 picks plan)
 // opens on his free agents at that position (every player he has leaving,
 // team unknown) and, from the day after the Super Bowl, Sleeper's real free
-// agents; the search below finds anyone else.
+// agents; the search below finds anyone else. Above the rooms (D8b,
+// DepthChartTeamHead.tsx): the team's record, cap space, its picks in the
+// coming draft in order, and each room's needs.
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useContractSituation } from "../../hooks/useContractSituation";
 import { useDepthChart, type SaveStatus } from "../../hooks/useDepthChart";
 import { useClassDraft } from "../../hooks/useClassDraft";
 import { sleeperDiff } from "../../lib/depthChartDraft";
 import DepthChartReview from "./DepthChartReview";
 import DepthChartRecord from "./DepthChartRecord";
+import DepthChartTeamHead from "./DepthChartTeamHead";
+import { ageOnSept1, type NeedFacts } from "../../lib/depthChartNeeds";
 import { useChartRecord } from "../../hooks/useChartRecord";
 import { useValues } from "../../lib/ValuesContext";
 import { type OverrideCall } from "../../lib/contractSituation";
@@ -93,6 +97,15 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
     [realFreeAgency, doc, chartPlayers, marked],
   );
 
+  // What the needs line reads beyond the chart: age on Sept 1 of the chart's season (Sleeper's birth date, else the
+  // contract read's age moved to this season) and the last season of his deal.
+  const needFacts = useCallback((id: string): NeedFacts => {
+    const otcId = situation?.bySleeper[id];
+    const sit = otcId != null ? situation?.players[otcId] : undefined;
+    const fromSit = sit?.age != null && situation ? Math.floor(sit.age + season - situation.season) : null;
+    return { age: ageOnSept1(players[id]?.birth_date, season) ?? fromSit, endYear: sit?.endYear ?? null };
+  }, [situation, players, season]);
+
   if (!Object.keys(players).length) return <EmptyState>Loading NFL players…</EmptyState>;
 
   const otcOf = (id: string) => (callsApply ? situation?.bySleeper[id] : undefined);
@@ -153,9 +166,9 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
 
       {rooms && (
         <section aria-label={`${NFL_TEAMS[teamId].nickname} depth chart`} className="space-y-2">
-          <div className="flex items-center justify-between">
-            <h3 className="text-[15px] font-semibold text-ink">{teamAbbr(teamId)} {NFL_TEAMS[teamId].nickname}</h3>
-            <label className="flex items-center gap-1.5 text-[13px] text-ink-2">
+          <div className="flex items-start justify-between gap-3">
+            <DepthChartTeamHead teamId={teamId} season={season} situation={situation} rooms={rooms} facts={needFacts} />
+            <label className="flex shrink-0 items-center gap-1.5 text-[13px] text-ink-2">
               <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} className="size-4 accent-[#f4c44e]" /> Whole rooms
             </label>
           </div>
