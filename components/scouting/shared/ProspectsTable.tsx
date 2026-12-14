@@ -18,7 +18,7 @@ import RecruitStarBadge from "../RecruitStarBadge";
 import { DraftFocusChip } from "../FocusTagChip";
 import { AllStarChip, ChartedGamesCount, CollegeStatusChip, ReadyPffGrade } from "../ProspectRowMeta";
 import StatusFilterPicker from "../status/StatusFilterPicker";
-import { passesStatusFilter, shownAllStar, shownStatus, statusCycle, type StatusFilter } from "../../../lib/scouting/collegeStatus";
+import { passesStatusFilter, shownAllStar, shownOrSenior, statusCycle, type StatusFilter } from "../../../lib/scouting/collegeStatus";
 import { draftFocusSortValue } from "../../../lib/scouting/focusTag";
 import { draftFocus, inDraftWhy } from "../../../lib/scouting/declarationLists";
 import { rankSortValue } from "../../../lib/scouting/readyToChart";
@@ -327,7 +327,7 @@ export default function ProspectsTable({
                             {conf && <> · <span className={isRedConference(conf) ? "font-medium text-bad" : ""}>{conf}</span></>}
                           </span>
                         </span>
-                        <CollegeStatusChip status={shownStatus(p, cycle)} />
+                        <CollegeStatusChip status={shownOrSenior(p, cycle)} />
                         <AllStarChip invite={shownAllStar(p, cycle)} />
                       </span>
                     </td>

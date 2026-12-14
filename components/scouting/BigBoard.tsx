@@ -59,7 +59,7 @@ import BoardShareControl from "./BoardShareControl";
 import ClassPicker from "./shared/ClassPicker";
 import { AllStarChip, CollegeStatusChip } from "./ProspectRowMeta";
 import StatusFilterPicker from "./status/StatusFilterPicker";
-import { passesStatusFilter, shownAllStar, shownStatus, statusCycle, type StatusFilter } from "../../lib/scouting/collegeStatus";
+import { passesStatusFilter, shownAllStar, shownOrSenior, statusCycle, type StatusFilter } from "../../lib/scouting/collegeStatus";
 import Segmented, { SEARCH_CLASS } from "../ui/Segmented";
 import { buttonClass } from "../ui/Button";
 import { useRememberedState } from "../../lib/hooks/useRememberedState";
@@ -1621,7 +1621,7 @@ export default function BigBoard({
               {/* Core has no Pos or School column: they sit under the name. */}
               {!expanded && <span className="block truncate text-[12px] text-ink-3">{p.position} · {p.school}</span>}
             </span>
-            <CollegeStatusChip status={shownStatus(p, statusCycleNow)} />
+            <CollegeStatusChip status={shownOrSenior(p, statusCycleNow)} />
             <AllStarChip invite={shownAllStar(p, statusCycleNow)} />
             {p.position === "QB" && traitsMark(p)}
             {onSetShareRedacted && redactToggle(p)}

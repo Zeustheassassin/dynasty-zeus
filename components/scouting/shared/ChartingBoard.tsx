@@ -23,7 +23,7 @@ import { focusTagDef } from "../../../lib/scouting/focusTag";
 import { buttonClass } from "../../ui/Button";
 import { useScoutingNav } from "./ScoutingNav";
 import StatusEditor from "../status/StatusEditor";
-import { ALL_STAR_LABEL, allStarLine, dayOf, shownAllStar, shownStatus, statusChipText, statusLine } from "../../../lib/scouting/collegeStatus";
+import { ALL_STAR_LABEL, allStarLine, dayOf, shownAllStar, shownOrSenior, shownStatus, statusChipText, statusLine } from "../../../lib/scouting/collegeStatus";
 import { IN_DRAFT_WHY, inDraftWhy } from "../../../lib/scouting/declarationLists";
 import { CARD, CARD_PART, FIELD, LABEL, TITLE } from "./look";
 import { chartFor } from "../../../lib/depthChartLanding";
@@ -228,6 +228,8 @@ export default function ChartingBoard({
   // he has a draft result.
   const statusNav = nav?.collegeStatus ?? null;
   const collegeStatus = statusNav ? shownStatus(prospect, statusNav.cycle) : null;
+  // The chip also says Declared for a senior out of eligibility (read, not saved); the editor gets the saved one.
+  const chipStatus = statusNav ? shownOrSenior(prospect, statusNav.cycle) : null;
   const [statusOpenFor, setStatusOpenFor] = useState<string | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
   const [statusFailed, setStatusFailed] = useState(false);
@@ -336,9 +338,9 @@ export default function ChartingBoard({
             {allStar && <span className={HEADER_CHIP} title={allStarLine(allStar)}>{ALL_STAR_LABEL[allStar.game]}</span>}
             {statusNav && !statusNav.off && prospect.draft_round == null && (
               <button type="button" aria-expanded={statusOpen} onClick={() => { setStatusFailed(false); setStatusOpenFor(statusOpen ? null : prospect.id); }}
-                title={collegeStatus ? `${statusLine(collegeStatus)}. Click to change it.` : `Declared, Returning or Transferred for the ${statusNav.cycle} cycle. Click to set it.`}
-                className={`${HEADER_CHIP} hover:border-ink-3 hover:text-white ${collegeStatus ? "" : "border-dashed font-normal text-ink-3"}`}>
-                {collegeStatus ? statusChipText(collegeStatus) : "Set status"}
+                title={chipStatus ? `${statusLine(chipStatus)}. Click to change it.` : `Declared, Returning or Transferred for the ${statusNav.cycle} cycle. Click to set it.`}
+                className={`${HEADER_CHIP} hover:border-ink-3 hover:text-white ${chipStatus ? "" : "border-dashed font-normal text-ink-3"}`}>
+                {chipStatus ? statusChipText(chipStatus) : "Set status"}
               </button>
             )}
             {headerChips}

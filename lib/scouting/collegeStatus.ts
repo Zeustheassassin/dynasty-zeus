@@ -66,8 +66,11 @@ export interface CollegeStatus {
   to?: string | null;
   /** Transferred: the school he left. */
   from?: string | null;
-  /** user = set by hand; portal = filled from the portal list; list = filled from the declaration lists. */
-  by: "user" | "portal" | "list";
+  /**
+   * user = set by hand; portal = filled from the portal list; list = filled from the declaration lists;
+   * senior = never saved: his last year of eligibility, read as Declared by shownOrSenior.
+   */
+  by: "user" | "portal" | "list" | "senior";
   /** The portal row it came from (PortalRow.key), or the lists' player (ListPlayer.key). */
   key?: string;
   /** by list: the lists that say so. */
@@ -205,6 +208,19 @@ export function shownStatus(p: Pick<StatusProspect, "college_status" | "draft_ro
   return p.draft_round == null ? currentStatus(p, cycle) : null;
 }
 
+/**
+ * The status a chip and the status filter show (the user, 12/14: "If they are in their final year of
+ * eligibility please auto mark them as declared"): shownStatus, or, with none, Declared for a senior whose
+ * eligibility ends with this draft (Eligible Thru this cycle or before; the rule of inDraftWhy). It is read,
+ * never saved, so a Returning or Transferred set by hand or from a list wins, and a corrected Eligible Thru
+ * takes it away.
+ */
+export function shownOrSenior(p: Pick<StatusProspect, "college_status" | "draft_round" | "eligible_thru_year">, cycle: number): CollegeStatus | null {
+  const s = shownStatus(p, cycle);
+  if (s || p.draft_round != null) return s;
+  return p.eligible_thru_year != null && p.eligible_thru_year <= cycle ? { status: "declared", cycle, on: null, by: "senior" } : null;
+}
+
 /** His all-star invite of this cycle, or null. */
 export function currentAllStar(p: Pick<StatusProspect, "college_status">, cycle: number): AllStarInvite | null {
   const a = readCollegeStatus(p.college_status).allstar;
@@ -247,6 +263,7 @@ export function statusLine(s: CollegeStatus): string {
     : s.to ? `Transferred to ${s.to}${s.from ? ` from ${s.from}` : ""} for the ${s.cycle} season`
     : `In the transfer portal${s.from ? ` from ${s.from}` : ""} for the ${s.cycle} season, no new school yet`;
   const when = dayLabel(s.on);
+  if (s.by === "senior") return `Declared for the ${s.cycle} draft · his last year of eligibility, so counted by itself · set Returning if he is coming back`;
   const by = s.by === "portal" ? "from the portal list" : s.by === "list" ? `from ${sourcesText(s.src) || "the declaration lists"}` : "set by you";
   return [what, when && (s.status === "transferred" ? `entered ${when}` : when), by].filter(Boolean).join(" · ");
 }
@@ -261,11 +278,14 @@ export const STATUS_FILTERS: readonly { id: StatusFilter; label: string }[] = [
   { id: "none", label: "No status" },
 ];
 
-/** Whether a prospect passes the lists' status filter. "No status": neither a status nor an all-star invite. */
-export function passesStatusFilter(p: Pick<StatusProspect, "college_status" | "draft_round">, filter: StatusFilter, cycle: number): boolean {
+/**
+ * Whether a prospect passes the lists' status filter. "No status": neither a status nor an all-star invite.
+ * Declared counts a senior out of eligibility (shownOrSenior), as his chip does.
+ */
+export function passesStatusFilter(p: Pick<StatusProspect, "college_status" | "draft_round" | "eligible_thru_year">, filter: StatusFilter, cycle: number): boolean {
   if (filter === "all") return true;
   if (filter === "allstar") return shownAllStar(p, cycle) != null;
-  const s = shownStatus(p, cycle);
+  const s = shownOrSenior(p, cycle);
   return filter === "none" ? s == null && shownAllStar(p, cycle) == null : s?.status === filter;
 }
 

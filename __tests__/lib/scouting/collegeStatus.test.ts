@@ -18,6 +18,7 @@ import {
   sameSchool,
   schoolMovePatch,
   setStatusWrite,
+  shownOrSenior,
   shownStatus,
   statusChecks,
   statusChipText,
@@ -463,5 +464,38 @@ describe("collegeStatusItems (Due now)", () => {
     expect(state(day(2027, 1, 20), (key, cycle) => (key === "declarations" && cycle === "2027" ? mark : null)).state).toBe("done");
     const none = collegeStatusItems(day(2026, 12, 12), inp(), unmarked).find((i) => i.key === "declarations")!;
     expect(none.note).toBe("Every underclassman in your 2027 class has a status.");
+  });
+});
+
+describe("a senior out of eligibility reads as Declared (12/14)", () => {
+  const senior = (over: Partial<StatusProspect> = {}) => prospect("Umari Hatcher", "WR", "Indiana", { eligible_thru_year: 2027, ...over });
+
+  it("Declared with no status saved, Eligible Thru this cycle or before", () => {
+    const s = shownOrSenior(senior(), CYCLE);
+    expect(s).toEqual({ status: "declared", cycle: CYCLE, on: null, by: "senior" });
+    expect(statusChipText(s!)).toBe("Declared");
+    expect(statusLine(s!)).toContain("last year of eligibility");
+    expect(shownOrSenior(senior({ eligible_thru_year: 2026 }), CYCLE)?.status).toBe("declared");
+    // Never saved: what is stored stays empty.
+    expect(shownStatus(senior(), CYCLE)).toBeNull();
+  });
+
+  it("not for an underclassman, an unknown Eligible Thru, or once he is drafted", () => {
+    expect(shownOrSenior(senior({ eligible_thru_year: 2028 }), CYCLE)).toBeNull();
+    expect(shownOrSenior(senior({ eligible_thru_year: null }), CYCLE)).toBeNull();
+    expect(shownOrSenior(senior({ draft_round: 3 }), CYCLE)).toBeNull();
+  });
+
+  it("a saved status wins: Returning by hand, a list's, last cycle's doesn't count", () => {
+    expect(shownOrSenior(senior({ college_status: byUser("returning") }), CYCLE)?.status).toBe("returning");
+    expect(shownOrSenior(senior({ college_status: byUser("declared", { by: "list" }) }), CYCLE)?.by).toBe("list");
+    expect(shownOrSenior(senior({ college_status: byUser("returning", { cycle: 2026 }) }), CYCLE)?.by).toBe("senior");
+  });
+
+  it("the Declared filter takes him; No status doesn't", () => {
+    expect(passesStatusFilter(senior(), "declared", CYCLE)).toBe(true);
+    expect(passesStatusFilter(senior(), "none", CYCLE)).toBe(false);
+    expect(passesStatusFilter(senior({ eligible_thru_year: 2028 }), "none", CYCLE)).toBe(true);
+    expect(passesStatusFilter(senior({ college_status: byUser("returning") }), "declared", CYCLE)).toBe(false);
   });
 });
