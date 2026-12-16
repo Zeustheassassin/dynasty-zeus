@@ -8,15 +8,15 @@ const game = (id: string, prospect_id: string, created_at = "2026-06-01T00:00:00
   ({ id, prospect_id, season_year: 2025, created_at, opponent: "Ohio State" }) as ScoutingGame;
 const rb = (game_id: string, success: boolean, tags: Partial<RBPlay> = {}): RBPlay =>
   ({ game_id, run_type: "inside_zone", formation: "gun", success, loaded_box: false, unblocked_defender: false, broken_tackle: false, explosive_play: false, ...tags }) as RBPlay;
-const qb = (game_id: string, accuracy: "on_target" | "high"): QBPlay =>
-  ({ game_id, play_type: "pass", accuracy, completion: "caught", depth_zone: "short_center", timing: "first_option" }) as QBPlay;
+const qb = (game_id: string, accuracy: "on_target" | "high", tags: Partial<QBPlay> = {}): QBPlay =>
+  ({ game_id, play_type: "pass", accuracy, completion: "caught", depth_zone: "short_center", timing: "first_option", ...tags }) as QBPlay;
 
 describe("buildGradingReport", () => {
   const prospects = [{ id: "r1", position: "RB" }, { id: "r2", position: "RB" }, { id: "q1", position: "QB" }] as Prospect[];
   const games = [game("ga", "r1", "2026-04-01T00:00:00Z"), game("gb", "r2"), game("gq", "q1")];
   const rbPlays = [
     ...Array.from({ length: 30 }, (_, i) => rb("ga", i % 2 === 0)),
-    ...Array.from({ length: 30 }, (_, i) => rb("gb", i % 3 === 0, { red_zone: i < 5, third_fourth_down: false, short_yardage: false, garbage_time: false, hit_behind_line: false })),
+    ...Array.from({ length: 30 }, (_, i) => rb("gb", i % 3 === 0, { third_fourth_down: false, short_yardage: i < 5, hit_behind_line: false })),
   ];
   const qbPlays = Array.from({ length: 30 }, (_, i) => qb("gq", i % 4 ? "on_target" : "high"));
   const report = buildGradingReport({ prospects, games, qbPlays, rbPlays, tePlays: [], gameRouteCells: null, gradingData: EMPTY_GRADING_DATA });
@@ -28,8 +28,10 @@ describe("buildGradingReport", () => {
   it("lists every difficulty tag with its tagged and on counts, all off and not yet testable", () => {
     const rbCheck = report.models.find((m) => m.key === "rb_srae")!;
     expect(rbCheck.readiness.map((r) => r.column)).toEqual(DIFFICULTY_TAGS.rb_srae.map((s) => s.column));
-    const rz = rbCheck.readiness.find((r) => r.column === "red_zone")!;
-    expect(rz).toMatchObject({ taggedPlays: 30, onPlays: { on: 5 }, prospects: 1, testable: false, enabled: false });
+    const sy = rbCheck.readiness.find((r) => r.column === "short_yardage")!;
+    expect(sy).toMatchObject({ taggedPlays: 30, onPlays: { on: 5 }, prospects: 1, testable: false, enabled: true });
+    // Red zone and garbage time aren't charted for RBs since 2026-12-16: not checked.
+    expect(rbCheck.readiness.find((r) => r.column === "red_zone")).toBeUndefined();
     expect(rbCheck.tests).toEqual([]);
   });
 
@@ -70,46 +72,49 @@ describe("buildGradingReport", () => {
 });
 
 describe("chanceJobs (the chance check behind Due now)", () => {
-  // Eight RBs, 90 tagged runs each. Red-zone runs succeed far less often; 3rd/4th down changes nothing.
-  const ids = Array.from({ length: 8 }, (_, k) => `r${k}`);
-  const prospects = ids.map((id) => ({ id, position: "RB" })) as Prospect[];
+  // Eight QBs, 90 tagged throws each (tagged since 2026-12-16 by Better option missed: a QB board asks no
+  // situation tag). Tight-window throws are on target far less often; play action changes nothing.
+  const ids = Array.from({ length: 8 }, (_, k) => `q${k}`);
+  const prospects = ids.map((id) => ({ id, position: "QB" })) as Prospect[];
   const games = ids.map((id) => game(`g-${id}`, id));
   let seed = 7;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const rbPlays = ids.flatMap((id) => Array.from({ length: 90 }, (_, i) => {
-    const red_zone = i % 3 === 0;
-    return rb(`g-${id}`, rand() < (red_zone ? 0.2 : 0.6), { red_zone, third_fourth_down: i % 4 === 0, short_yardage: false, garbage_time: false, hit_behind_line: false });
+  const qbPlays = ids.flatMap((id) => Array.from({ length: 90 }, (_, i) => {
+    const tight_window = i % 3 === 0;
+    return qb(`g-${id}`, rand() < (tight_window ? 0.2 : 0.6) ? "on_target" : "high", { tight_window, play_action: i % 4 === 0, better_option_missed: false });
   }));
-  const inputs: GradingInputs = { prospects, games, qbPlays: [], rbPlays, tePlays: [], gameRouteCells: null, gradingData: EMPTY_GRADING_DATA };
+  const inputs: GradingInputs = { prospects, games, qbPlays, rbPlays: [], tePlays: [], gameRouteCells: null, gradingData: EMPTY_GRADING_DATA };
   const report = buildGradingReport(inputs);
-  const rbCheck = report.models.find((m) => m.key === "rb_srae")!;
+  const qbCheck = report.models.find((m) => m.key === "qb_aae")!;
   const jobs = chanceJobs(inputs, report);
 
   it("makes one job per tag that's off and better held out in most folds, and none for the rest", () => {
-    const rz = rbCheck.tests.find((t) => t.column === "red_zone")!;
-    expect(clearsFolds(rz)).toBe(true);
-    const expected = rbCheck.readiness
-      .filter((r) => !r.enabled && rbCheck.tests.some((t) => t.column === r.column && clearsFolds(t)))
-      .map((r) => chanceId("tag", "rb_srae", r.column));
+    const tw = qbCheck.tests.find((t) => t.column === "tight_window")!;
+    expect(clearsFolds(tw)).toBe(true);
+    const expected = qbCheck.readiness
+      .filter((r) => !r.enabled && qbCheck.tests.some((t) => t.column === r.column && clearsFolds(t)))
+      .map((r) => chanceId("tag", "qb_aae", r.column));
     expect(jobs.map((j) => j.id)).toEqual(expected);
-    expect(expected).toContain("tag|rb_srae:red_zone");
-    // 3rd/4th down is on for RBs: never a job, whatever its test says.
-    expect(jobs.find((j) => j.column === "third_fourth_down")).toBeUndefined();
+    expect(expected).toContain("tag|qb_aae:tight_window");
+    // Play action is on for QBs: never a job, whatever its test says.
+    expect(jobs.find((j) => j.column === "play_action")).toBeUndefined();
+    // No situation tag is checked for QBs since 2026-12-16.
+    expect(qbCheck.readiness.map((r) => r.column)).toEqual(["play_action", "tight_window"]);
   });
 
   it("a job's run clears the bar for a tag that really changes difficulty", () => {
-    const run = jobs.find((j) => j.id === "tag|rb_srae:red_zone")!.start()!;
+    const run = jobs.find((j) => j.id === "tag|qb_aae:tight_window")!.start()!;
     while (!run.step());
     expect(run.result()).toMatchObject({ shuffles: 200, atLeast: 0, passes: true });
   });
 
   it("a job's signature follows the data: the same plays give the same one, more plays a new one", () => {
-    const sig = (plays: RBPlay[]) => {
-      const inp = { ...inputs, rbPlays: plays };
-      return chanceJobs(inp, buildGradingReport(inp)).find((j) => j.id === "tag|rb_srae:red_zone")?.signature;
+    const sig = (plays: QBPlay[]) => {
+      const inp = { ...inputs, qbPlays: plays };
+      return chanceJobs(inp, buildGradingReport(inp)).find((j) => j.id === "tag|qb_aae:tight_window")?.signature;
     };
-    const mine = jobs.find((j) => j.id === "tag|rb_srae:red_zone")!.signature;
-    expect(sig([...rbPlays])).toBe(mine);
-    expect(sig([...rbPlays, rb("g-r0", false, { red_zone: true, third_fourth_down: false, short_yardage: false, garbage_time: false, hit_behind_line: false })])).not.toBe(mine);
+    const mine = jobs.find((j) => j.id === "tag|qb_aae:tight_window")!.signature;
+    expect(sig([...qbPlays])).toBe(mine);
+    expect(sig([...qbPlays, qb("g-q0", "high", { tight_window: true, play_action: false, better_option_missed: false })])).not.toBe(mine);
   });
 });

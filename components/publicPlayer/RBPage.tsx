@@ -56,7 +56,8 @@ export function RBCharts({ r }: { r: SharedRBReport }) {
             { group: "The box" }, row("loaded"), row("light"),
             ...(r.tagged > 0 ? [
               { group: `Down and distance · tagged on ${r.tagged} of his ${carries(r.carries)}` },
-              row("rz", r.tagged), row("third", r.tagged), row("short", r.tagged),
+              // Red zone isn't charted for RBs since 2026-12-16 (the user's call): only the two still charted show.
+              row("third", r.tagged), row("short", r.tagged),
             ] : []),
           ]}
         />

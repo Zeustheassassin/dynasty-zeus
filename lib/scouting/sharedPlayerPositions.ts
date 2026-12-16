@@ -17,6 +17,7 @@
 import type { ProspectWithStats, QBPlay, RBPlay, RouteType, ScoutingGame, TEPlay } from "../types";
 import { isGradedThrow, isRBRun, percentileRanks, playsByProspect, type OverviewPage, type OverviewStat } from "./overviewStats";
 import { computeRadarTier, type RadarTier } from "./radarTier";
+import { isTaggedPlay } from "./playEra";
 import { isCountOnlyRoute } from "./routeVariants";
 import {
   CELL_TIER_MIN, COVERAGE_RANK_MIN, OVERALL_RANK_MIN, QB_DEPTHS, QB_FIELD_ZONES, QB_RANK_MIN, QB_SITUATIONS, QB_SPLITS, QB_TIER_MIN,
@@ -198,7 +199,8 @@ export function buildSharedRBReports({ prospects, plays, games }: PositionPageIn
 
   const slices: Slice<RBPlay>[] = [
     { key: "all", in: isRBRun, hit: won, rankMin: RB_RANK_MIN.all },
-    { key: "tagged", in: (p) => isRBRun(p) && p.red_zone != null, hit: never },
+    // Charted with the tags (read off any situation tag: red zone isn't charted for RBs since 2026-12-16).
+    { key: "tagged", in: (p) => isRBRun(p) && isTaggedPlay(p, "RB"), hit: never },
     { key: "x:stuffed", in: isRBRun, hit: (p) => p.run_stuff === true, rankMin: RB_EXTRA_RANK_MIN.stuffed, dir: -1 },
     { key: "x:open", in: isRoute, hit: (p) => p.was_open === true, rankMin: RB_EXTRA_RANK_MIN.open },
     { key: "x:targeted", in: isRoute, hit: (p) => p.targeted === true, rankMin: RB_EXTRA_RANK_MIN.targeted },

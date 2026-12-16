@@ -4,16 +4,16 @@ import {
   aboveExpectedSampleForPlays, type FittedDifficulty,
 } from "@/lib/scouting/difficultyModel";
 import {
-  fitTagCorrection, correctionFor, enabledSpecs, tagBucket, tagReadiness, heldOutTagTest, garbageTimeTest,
+  fitTagCorrection, correctionFor, enabledSpecs, tagBucket, tagReadiness, heldOutTagTest,
   eraResiduals, eraDrift, withGarbageWeight, DIFFICULTY_TAGS, ENABLED_TAG_CORRECTIONS,
-  TEST_MIN_ON_PLAYS, TEST_MIN_PROSPECTS, ERA_CHECK_MIN_TAGGED, GT_MIN_PROSPECTS,
+  TEST_MIN_ON_PLAYS, TEST_MIN_PROSPECTS, ERA_CHECK_MIN_TAGGED,
   ENABLED_SUB_ROUTES, SUB_ROUTE_TEST_MIN_REPS, subRouteSpecs, subRouteOf, subRouteLabel, subRouteReadiness, heldOutSubRouteTests,
   OWN_LEVEL_FAMILIES, NEVER_WON_SUB_ROUTES,
   CHANCE_P_MAX, chanceContext, clearsFolds, tagChanceRun, subRouteChanceRun, type ChanceRun,
 } from "@/lib/scouting/tagCorrection";
 
 // A tiny play: a situation bucket, the outcome, an optional tag set and owner.
-interface P { game_id: string; pid: string; box: "a" | "b"; y: number; red_zone?: boolean | null; third_fourth_down?: boolean | null; short_yardage?: boolean | null; garbage_time?: boolean | null; hit_behind_line?: boolean | null }
+interface P { game_id: string; pid: string; box: "a" | "b"; y: number; red_zone?: boolean | null; third_fourth_down?: boolean | null; short_yardage?: boolean | null; garbage_time?: boolean | null; double_coverage?: boolean | null }
 const DESIGN = makeDesign<P>([[["a", "b"], (p) => p.box]]);
 const outcome = (p: P) => p.y;
 const isTagged = (p: P) => p.red_zone != null;
@@ -34,7 +34,7 @@ function league(opts: { taggedProspects?: number; untaggedProspects?: number; rz
       const p = (box === "a" ? 0.6 : 0.4) + (rz ? rzEffect : 0);
       out.push({
         game_id: `g${k}-${i % 4}`, pid: `p${k}`, box, y: r() < p ? 1 : 0,
-        ...(tagged ? { red_zone: rz, third_fourth_down: false, short_yardage: false, garbage_time: false, hit_behind_line: rz } : {}),
+        ...(tagged ? { red_zone: rz, third_fourth_down: false, short_yardage: false, garbage_time: false, double_coverage: rz } : {}),
       });
     }
   }
@@ -42,7 +42,7 @@ function league(opts: { taggedProspects?: number; untaggedProspects?: number; rz
 }
 const fitted = (plays: readonly P[]) => fitFromPlays([...plays], DESIGN, outcome, 3);
 const withModel = (f: FittedDifficulty<P>) => ({ ...f, model: f.model! });
-const rbSpecs = DIFFICULTY_TAGS.rb_srae.filter((s) => s.column === "red_zone");
+const rzSpecs = DIFFICULTY_TAGS.te_saer.filter((s) => s.column === "red_zone");
 
 describe("fitDifficultyModel with an offset", () => {
   it("learns nothing when the offset already is the truth", () => {
@@ -63,7 +63,7 @@ describe("fitDifficultyModel with an offset", () => {
 describe("the tag correction", () => {
   const plays = league();
   const base = withModel(fitted(plays));
-  const corr = fitTagCorrection(base, { rows: plays, outcome, tagged: isTagged }, rbSpecs)!;
+  const corr = fitTagCorrection(base, { rows: plays, outcome, tagged: isTagged }, rzSpecs)!;
 
   it("learns a hard tag as a negative effect", () => {
     expect(corr.model[1]).toBeLessThan(-0.5);
@@ -105,7 +105,7 @@ describe("the tag correction", () => {
       te_saeb: ["blocked_defender", "red_zone", "third_fourth_down", "short_yardage"],
     });
     expect(correctionFor("rb_srae", base, { rows: plays, outcome, tagged: isTagged }, { enabled: [] })).toBeNull();
-    expect(correctionFor("rb_srae", base, { rows: plays, outcome, tagged: isTagged }, { enabled: ["red_zone"] })).not.toBeNull();
+    expect(correctionFor("te_saer", base, { rows: plays, outcome, tagged: isTagged }, { enabled: ["red_zone"] })).not.toBeNull();
     expect(enabledSpecs("te_saeb", ["blocked_defender"]).map((s) => s.column)).toEqual(["blocked_defender"]);
     expect(enabledSpecs("te_saeb").map((s) => s.column)).toEqual(["blocked_defender", "red_zone", "third_fourth_down", "short_yardage"]);
   });
@@ -129,7 +129,7 @@ describe("the tag correction", () => {
     const logit = (p: number) => Math.log(p / (1 - p));
     // The offset is in every expected: the two boxes sit exactly its gap apart.
     expect(logit(expectedFor(b, { box: "a" } as P)) - logit(expectedFor(b, { box: "b" } as P))).toBeCloseTo(2 * Math.log(1.5), 9);
-    const c = correctionFor("rb_srae", b, { rows: plays, outcome, tagged: isTagged }, { enabled: ["red_zone"] })!;
+    const c = correctionFor("te_saer", b, { rows: plays, outcome, tagged: isTagged }, { enabled: ["red_zone"] })!;
     const tagged = plays.filter(isTagged);
     const sum = (f: FittedDifficulty<P> & { model: Float64Array }) => tagged.reduce((s, p) => s + expectedFor(f, p), 0);
     expect(sum({ ...b, correction: c })).toBeCloseTo(sum(b), 6);
@@ -139,7 +139,7 @@ describe("the tag correction", () => {
     // Tagged plays charted 10 pts better than the model expects, tags aside.
     const drifted = plays.map((p) => (isTagged(p) && !p.red_zone && p.y === 0 && p.game_id.endsWith("-0") ? { ...p, y: 1 } : p));
     const b = withModel(fitted(drifted));
-    const c = correctionFor("rb_srae", b, { rows: drifted, outcome, tagged: isTagged }, { enabled: [], recenter: true })!;
+    const c = correctionFor("te_saer", b, { rows: drifted, outcome, tagged: isTagged }, { enabled: [], recenter: true })!;
     const mean = (xs: P[], f: FittedDifficulty<P> & { model: Float64Array }) => xs.reduce((s, p) => s + p.y - expectedFor(f, p), 0) / xs.length;
     const older = mean(drifted.filter((p) => !isTagged(p)), b);
     expect(mean(drifted.filter(isTagged), { ...b, correction: c })).toBeCloseTo(older, 6);
@@ -149,16 +149,16 @@ describe("the tag correction", () => {
 describe("readiness and the held-out test", () => {
   it("says what's missing before a tag can be tested", () => {
     const thin = league({ taggedProspects: 2, perProspect: 20 });
-    const r = tagReadiness("rb_srae", { rows: thin, outcome, tagged: isTagged }, (p) => p.pid).find((x) => x.column === "red_zone")!;
+    const r = tagReadiness("te_saer", { rows: thin, outcome, tagged: isTagged }, (p) => p.pid).find((x) => x.column === "red_zone")!;
     expect(r.testable).toBe(false);
     expect(r.short).toContain(`2/${TEST_MIN_PROSPECTS} prospects`);
     expect(r.short).toContain(`/${TEST_MIN_ON_PLAYS}`);
-    expect(heldOutTagTest("rb_srae", { rows: thin, outcome, tagged: isTagged }, (p) => p.pid, fitted)).toEqual([]);
+    expect(heldOutTagTest("te_saer", { rows: thin, outcome, tagged: isTagged }, (p) => p.pid, fitted)).toEqual([]);
   });
 
   it("passes a tag that really changes difficulty, and only reports testable tags", () => {
     const plays = league({ taggedProspects: 10, perProspect: 120 });
-    const res = heldOutTagTest("rb_srae", { rows: plays, outcome, tagged: isTagged }, (p) => p.pid, fitted);
+    const res = heldOutTagTest("te_saer", { rows: plays, outcome, tagged: isTagged }, (p) => p.pid, fitted);
     const rz = res.find((t) => t.column === "red_zone")!;
     expect(rz.improves).toBe(true);
     expect(rz.withLoss).toBeLessThan(rz.baseLoss);
@@ -169,30 +169,31 @@ describe("readiness and the held-out test", () => {
 
   it("doesn't pass a tag that does nothing", () => {
     const plays = league({ taggedProspects: 10, perProspect: 120, rzEffect: 0, seed: 11 });
-    const rz = heldOutTagTest("rb_srae", { rows: plays, outcome, tagged: isTagged }, (p) => p.pid, fitted).find((t) => t.column === "red_zone")!;
+    const rz = heldOutTagTest("te_saer", { rows: plays, outcome, tagged: isTagged }, (p) => p.pid, fitted).find((t) => t.column === "red_zone")!;
     expect(rz.withLoss).toBeGreaterThanOrEqual(rz.baseLoss - 5e-4);
   });
 });
 
 describe("a tag is tested on top of what's already on (2026-12-03)", () => {
-  // In this league every tagged red-zone play is also hit behind the line, so
-  // the two tags carry one signal.
+  // In this league every tagged red-zone route is also doubled, so the two tags
+  // carry one signal. (TE routes: the model that still asks every situation tag
+  // but garbage time since 2026-12-16; RB red zone is no longer charted.)
   const plays = league({ taggedProspects: 10, perProspect: 120 });
   const inp = { rows: plays, outcome, tagged: isTagged };
   const rz = (enabled: readonly string[]) =>
-    heldOutTagTest("rb_srae", inp, (p) => p.pid, fitted, enabled).find((t) => t.column === "red_zone")!;
+    heldOutTagTest("te_saer", inp, (p) => p.pid, fitted, enabled).find((t) => t.column === "red_zone")!;
 
   it("alone it passes; with the tag that already holds its signal on, it adds next to nothing", () => {
     const alone = rz([]);
     expect(alone.improves).toBe(true);
-    const onTop = rz(["hit_behind_line"]);
+    const onTop = rz(["double_coverage"]);
     expect(Math.abs(onTop.baseLoss - onTop.withLoss)).toBeLessThan((alone.baseLoss - alone.withLoss) / 10);
     // Its base is the model with the other tag on, already better than today's alone.
     expect(onTop.baseLoss).toBeLessThan(alone.baseLoss);
   });
 
   it("a tag that's on is tested against the others without it", () => {
-    const hbl = heldOutTagTest("rb_srae", inp, (p) => p.pid, fitted, ["hit_behind_line"]).find((t) => t.column === "hit_behind_line")!;
+    const hbl = heldOutTagTest("te_saer", inp, (p) => p.pid, fitted, ["double_coverage"]).find((t) => t.column === "double_coverage")!;
     expect(hbl.baseLoss).toBeCloseTo(rz([]).baseLoss, 12);
     expect(hbl.improves).toBe(true);
   });
@@ -203,7 +204,7 @@ describe("the chance check", () => {
   const ctxOf = (plays: P[]) => chanceContext({ rows: plays, outcome, tagged: isTagged }, (p) => p.pid, fitted);
 
   it("passes a tag that really changes difficulty: no shuffle of it does as well", () => {
-    const res = finish(tagChanceRun(ctxOf(league({ taggedProspects: 10, perProspect: 120 })), "rb_srae", "red_zone", { enabled: [], shuffles: 40 })!);
+    const res = finish(tagChanceRun(ctxOf(league({ taggedProspects: 10, perProspect: 120 })), "te_saer", "red_zone", { enabled: [], shuffles: 40 })!);
     expect(res).toMatchObject({ shuffles: 40, atLeast: 0, stoppedEarly: false, passes: true });
     expect(res.p).toBeCloseTo(1 / 41, 12);
     expect(res.p).toBeLessThanOrEqual(CHANCE_P_MAX);
@@ -213,12 +214,12 @@ describe("the chance check", () => {
     // Seeds where the do-nothing tag still lowers the held-out loss in most folds: what the old test called a pass.
     const lucky = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map((seed) => {
       const plays = league({ taggedProspects: 10, perProspect: 120, rzEffect: 0, seed });
-      const t = heldOutTagTest("rb_srae", { rows: plays, outcome, tagged: isTagged }, (p) => p.pid, fitted, []).find((x) => x.column === "red_zone")!;
+      const t = heldOutTagTest("te_saer", { rows: plays, outcome, tagged: isTagged }, (p) => p.pid, fitted, []).find((x) => x.column === "red_zone")!;
       return { plays, t };
     }).filter((x) => clearsFolds(x.t));
     expect(lucky.length).toBeGreaterThan(0);
     for (const { plays } of lucky) {
-      const res = finish(tagChanceRun(ctxOf(plays), "rb_srae", "red_zone", { enabled: [] })!);
+      const res = finish(tagChanceRun(ctxOf(plays), "te_saer", "red_zone", { enabled: [] })!);
       expect(res.passes).toBe(false);
       expect(res.stoppedEarly).toBe(true);
       expect(res.shuffles).toBeLessThan(200);
@@ -229,16 +230,16 @@ describe("the chance check", () => {
   it("with no held-out gain there's nothing to shuffle: it's over on the first step", () => {
     // Red zone on top of the tag that already holds its signal.
     const plays = league({ taggedProspects: 10, perProspect: 120, rzEffect: 0, seed: 11 });
-    const t = heldOutTagTest("rb_srae", { rows: plays, outcome, tagged: isTagged }, (p) => p.pid, fitted, []).find((x) => x.column === "red_zone")!;
+    const t = heldOutTagTest("te_saer", { rows: plays, outcome, tagged: isTagged }, (p) => p.pid, fitted, []).find((x) => x.column === "red_zone")!;
     if (clearsFolds(t)) return; // covered above
-    const res = finish(tagChanceRun(ctxOf(plays), "rb_srae", "red_zone", { enabled: [] })!);
+    const res = finish(tagChanceRun(ctxOf(plays), "te_saer", "red_zone", { enabled: [] })!);
     expect(res).toMatchObject({ shuffles: 0, steps: 0, passes: false, stoppedEarly: true });
   });
 
   it("is seeded: the same data gives the same answer", () => {
     const plays = league({ taggedProspects: 10, perProspect: 120, rzEffect: -0.05, seed: 5 });
-    const once = finish(tagChanceRun(ctxOf(plays), "rb_srae", "red_zone", { enabled: [], shuffles: 30 })!);
-    const again = finish(tagChanceRun(ctxOf(plays), "rb_srae", "red_zone", { enabled: [], shuffles: 30 })!);
+    const once = finish(tagChanceRun(ctxOf(plays), "te_saer", "red_zone", { enabled: [], shuffles: 30 })!);
+    const again = finish(tagChanceRun(ctxOf(plays), "te_saer", "red_zone", { enabled: [], shuffles: 30 })!);
     expect(again).toEqual(once);
   });
 
@@ -261,12 +262,12 @@ describe("the chance check", () => {
       (c) => Array.from({ length: c.n }, (_, i) => ({ ...c, n: 1, k: i < c.k ? 1 : 0 })),
     );
     expect(ctx.get().units.length).toBe(plays.filter(isTagged).length);
-    const res = finish(tagChanceRun(ctx, "rb_srae", "red_zone", { enabled: [], shuffles: 40 })!);
+    const res = finish(tagChanceRun(ctx, "te_saer", "red_zone", { enabled: [], shuffles: 40 })!);
     expect(res).toMatchObject({ passes: true, atLeast: 0 });
   });
 
   it("an unknown tag has no run", () => {
-    expect(tagChanceRun(ctxOf(league()), "rb_srae", "no_such_tag")).toBeNull();
+    expect(tagChanceRun(ctxOf(league()), "te_saer", "no_such_tag")).toBeNull();
   });
 });
 
@@ -336,7 +337,7 @@ describe("sub-routes", () => {
 
   const rows = routes();
   const base = { ...rFitted(rows), model: rFitted(rows).model! };
-  const specs = [...DIFFICULTY_TAGS.rb_srae.filter((s) => s.column === "red_zone"), ...subRouteSpecs([LOTG])];
+  const specs = [...DIFFICULTY_TAGS.te_saer.filter((s) => s.column === "red_zone"), ...subRouteSpecs([LOTG])];
   const corr = fitTagCorrection(base, { rows, outcome: rOutcome, tagged: rTagged }, specs)!;
   const on = { ...base, correction: corr };
   const sum = (xs: R[], f: FittedDifficulty<R> & { model: Float64Array }) => xs.reduce((s, x) => s + expectedFor(f, x), 0);
@@ -536,7 +537,7 @@ describe("a sub-route nobody tries to win (Love of the Game, 2026-11-18)", () =>
   });
 
   it("stays out of the fit: the red-zone effect is the same with or without the clear-outs", () => {
-    const rz = DIFFICULTY_TAGS.rb_srae.filter((x) => x.column === "red_zone");
+    const rz = DIFFICULTY_TAGS.te_saer.filter((x) => x.column === "red_zone");
     const withThem = fitTagCorrection(base, inp, [...rz, ...subRouteSpecs([LOTG])])!;
     const without = fitTagCorrection(base, { ...inp, rows: rows.filter((x) => x.route_variant !== "love_of_the_game") }, [...rz, ...subRouteSpecs([LOTG])])!;
     expect(withThem.model[1]).toBeCloseTo(without.model[1], 9);
@@ -551,29 +552,6 @@ describe("garbage time", () => {
     const half = withGarbageWeight("rb_srae", w, 0.5);
     expect(half({ game_id: "", pid: "y", box: "a", y: 1, garbage_time: true })).toBe(0.5);
     expect(half({ game_id: "", pid: "y", box: "a", y: 1, garbage_time: false })).toBe(1);
-  });
-
-  it(`isn't testable until ${GT_MIN_PROSPECTS} prospects have garbage-time plays`, () => {
-    const t = garbageTimeTest(league(), isTagged, (p) => p.pid, (p) => p.game_id, (p) => p.y - 0.5);
-    expect(t.testable).toBe(false);
-    expect(t.best).toBeNull();
-  });
-
-  it("leaves garbage time out when it says nothing about the player", () => {
-    // Each prospect has a true level; garbage-time reps are pure noise around 0.
-    const r = rng(3);
-    const rows: P[] = [];
-    for (let k = 0; k < 8; k++) {
-      const level = (k - 3.5) / 10;
-      for (let g = 0; g < 4; g++) for (let i = 0; i < 40; i++) {
-        const garbage = i < 12;
-        const y = garbage ? (r() < 0.5 ? 1 : 0) : r() < 0.5 + level ? 1 : 0;
-        rows.push({ game_id: `g${k}-${g}`, pid: `p${k}`, box: "a", y, red_zone: false, garbage_time: garbage });
-      }
-    }
-    const t = garbageTimeTest(rows, isTagged, (p) => p.pid, (p) => p.game_id, (p) => p.y - 0.5);
-    expect(t.testable).toBe(true);
-    expect(t.best!).toBeLessThan(1);
   });
 });
 

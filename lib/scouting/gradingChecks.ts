@@ -15,7 +15,6 @@
 //   - The chance check (chanceJobs): the slow part of that bar, one job per
 //     tag or sub-route that's off and better held out in most folds. The page
 //     runs them a shuffle at a time and Due now lists only what clears.
-//   - Garbage time: the held-out-by-game weight test, per model.
 //   - Era scale: the mean residual of imported, in-app and tagged plays under
 //     each model, and whether the tagged era has drifted from the in-app one
 //     (the fix is RECENTER_TAGGED).
@@ -28,11 +27,11 @@ import {
 } from "./aboveExpected";
 import { expectedFor, fitFromPlays, type FittedDifficulty } from "./difficultyModel";
 import {
-  CHANCE_SHUFFLES, CORRECTION_LABEL, GARBAGE_TIME_WEIGHT, RECENTER_TAGGED,
-  chanceContext, clearsFolds, eraDrift, eraResiduals, garbageTimeTest, heldOutSubRouteTests, heldOutTagTest,
+  CHANCE_SHUFFLES, CORRECTION_LABEL, RECENTER_TAGGED,
+  chanceContext, clearsFolds, eraDrift, eraResiduals, heldOutSubRouteTests, heldOutTagTest,
   subRouteChanceRun, subRouteReadiness, tagChanceRun, tagReadiness,
   type ChanceContext, type ChanceRun, type CorrectionKey, type CorrectionInputs, type EraDrift, type EraResiduals,
-  type GarbageTimeTest, type SubRouteReadiness, type TagReadiness, type TagTestResult,
+  type SubRouteReadiness, type TagReadiness, type TagTestResult,
 } from "./tagCorrection";
 import { isTaggedPlay, playEra, gameSource } from "./playEra";
 import {
@@ -58,8 +57,6 @@ export interface ModelCheck {
    *  testable ones' held-out results (`column` = the sub-route's id). */
   subRoutes: SubRouteReadiness[];
   subRouteTests: TagTestResult[];
-  garbage: GarbageTimeTest;
-  garbageWeight: number;
   eras: EraResiduals;
   drift: EraDrift;
   recentered: boolean;
@@ -104,7 +101,7 @@ interface ModelSetup<T extends object> {
 
 // One model's checks, with the model as the metric uses it (any correction on).
 function modelCheck<T extends object>(setup: ModelSetup<T>, fitted: FittedDifficulty<T>): ModelCheck {
-  const { key, rows, inp, buildBase, prospectOf, gameOf, eraOf } = setup;
+  const { key, rows, inp, buildBase, prospectOf, eraOf } = setup;
   const count = inp.countOf ?? (() => 1);
   const model = fitted.model;
   // Each row's summed residual (pts) and squared residual under the model as
@@ -126,8 +123,6 @@ function modelCheck<T extends object>(setup: ModelSetup<T>, fitted: FittedDiffic
     tests: heldOutTagTest(key, inp, prospectOf, buildBase),
     subRoutes,
     subRouteTests: routeModel ? heldOutSubRouteTests(key, inp, prospectOf, buildBase, subRoutes) : [],
-    garbage: garbageTimeTest(rows, inp.tagged, prospectOf, gameOf, resid, count),
-    garbageWeight: GARBAGE_TIME_WEIGHT[key],
     eras,
     drift: eraDrift(eras),
     recentered: RECENTER_TAGGED[key],

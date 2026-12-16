@@ -5,7 +5,7 @@ import DueNowTab from "@/components/scouting/stats/DueNowTab";
 import { tagCols, tagRow } from "@/components/scouting/stats/tagCols";
 import { EMPTY_GRADING_DATA } from "@/lib/scouting/aeComponents";
 import { TAG_STATS } from "@/lib/scouting/tagStats";
-import type { Prospect, RBPlay, ScoutingGame } from "@/lib/types";
+import type { Prospect, QBPlay, RBPlay, ScoutingGame } from "@/lib/types";
 
 afterEach(() => { cleanup(); window.localStorage.clear(); });
 
@@ -41,32 +41,36 @@ describe("Analysis → Grading", () => {
         gameRouteCells={null} gradingData={EMPTY_GRADING_DATA}
       />,
     );
-    for (const h of ["Difficulty tags (tag correction)", "Garbage time", "Era scale check", "AE Score components"]) {
+    for (const h of ["Difficulty tags (tag correction)", "Era scale check", "AE Score components"]) {
       expect(screen.getByRole("heading", { name: h })).toBeTruthy();
     }
-    expect(screen.getAllByText(/^Off: needs/).length).toBeGreaterThan(5);
+    // Garbage time is no longer charted or tested (2026-12-16).
+    expect(screen.queryByRole("heading", { name: "Garbage time" })).toBeNull();
+    // The tags that are off and still charted: QB tight window and TE routes' red zone, 3rd/4th down, short yardage.
+    expect(screen.getAllByText(/^Off: needs/).length).toBe(4);
     expect(screen.getAllByText("YPRR").length).toBeGreaterThan(0);
   });
 });
 
 describe("Analysis → Grading: the full bar on the page (2026-12-03)", () => {
-  // Eight RBs, 90 tagged runs each; red-zone runs succeed far less often.
-  const ids = Array.from({ length: 8 }, (_, k) => `r${k}`);
+  // Eight QBs, 90 tagged throws each; tight-window throws are on target far less often. (A QB tag: every RB
+  // tag that's still charted is on since 2026-12-16, so none is left for the chance check.)
+  const ids = Array.from({ length: 8 }, (_, k) => `q${k}`);
   const games = ids.map((id) => ({ id: `g-${id}`, prospect_id: id, season_year: 2025, created_at: "2026-06-01T00:00:00Z" })) as ScoutingGame[];
   let seed = 7;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const rbPlays = ids.flatMap((id) => Array.from({ length: 90 }, (_, i) => {
-    const red_zone = i % 3 === 0;
+  const qbPlays = ids.flatMap((id) => Array.from({ length: 90 }, (_, i) => {
+    const tight_window = i % 3 === 0;
     return {
-      game_id: `g-${id}`, run_type: "inside_zone", formation: "gun", success: rand() < (red_zone ? 0.2 : 0.6), loaded_box: false, unblocked_defender: false,
-      red_zone, third_fourth_down: false, short_yardage: false, garbage_time: false, hit_behind_line: false,
+      game_id: `g-${id}`, play_type: "pass", accuracy: rand() < (tight_window ? 0.2 : 0.6) ? "on_target" : "high", completion: "caught",
+      depth_zone: "short_center", timing: "first_option", tight_window, play_action: false, better_option_missed: false,
     };
-  })) as RBPlay[];
-  const prospects = ids.map((id) => ({ id, position: "RB" }) as Prospect);
+  })) as QBPlay[];
+  const prospects = ids.map((id) => ({ id, position: "QB" }) as Prospect);
   const page = (playsReady: boolean, onOpenDueNow?: () => void) => (
     <GradingChecks
       prospects={prospects}
-      games={games} qbPlays={[]} rbPlays={rbPlays} tePlays={[]}
+      games={games} qbPlays={qbPlays} rbPlays={[]} tePlays={[]}
       gameRouteCells={null} gradingData={EMPTY_GRADING_DATA}
       playsReady={playsReady} onOpenDueNow={onOpenDueNow} dueCount={2}
     />
@@ -91,7 +95,7 @@ describe("Analysis → Grading: the full bar on the page (2026-12-03)", () => {
     const load = vi.fn();
     render(
       <DueNowTab
-        prospects={prospects} games={games} qbPlays={[]} rbPlays={rbPlays} tePlays={[]}
+        prospects={prospects} games={games} qbPlays={qbPlays} rbPlays={[]} tePlays={[]}
         gameRouteCells={null} gradingData={EMPTY_GRADING_DATA} loadPositionPlays={load} playsReady
         dueCalendar={[]} dueMarks={null} dueMarksState="ok" onMarkDue={async () => null} onUnmarkDue={async () => null}
       />,
@@ -99,8 +103,8 @@ describe("Analysis → Grading: the full bar on the page (2026-12-03)", () => {
     expect(load.mock.calls.map((c) => c[0]).sort()).toEqual(["QB", "RB", "TE"]);
     // Before the check has finished Due now doesn't list it.
     expect(screen.getByText(/Checking 1 test against chance/)).toBeTruthy();
-    expect(screen.queryByText("RB SRAE: the Red zone tag clears the bar")).toBeNull();
-    expect(await screen.findByText("RB SRAE: the Red zone tag clears the bar", {}, { timeout: 20000 })).toBeTruthy();
+    expect(screen.queryByText("QB AAE: the Tight window tag clears the bar")).toBeNull();
+    expect(await screen.findByText("QB AAE: the Tight window tag clears the bar", {}, { timeout: 20000 })).toBeTruthy();
     expect(screen.queryByText(/against chance…/)).toBeNull();
   }, 30000);
 

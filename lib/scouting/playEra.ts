@@ -130,13 +130,41 @@ const CATCH_DIFFICULTY_TAGS: readonly PlayTagSpec[] = [
   { column: "incompletion_reason", label: "Why incomplete",            short: "Inc",  entry: "conditional", values: ["uncatchable", "broken_up", "out_of_bounds", "hard_catch"], valueLabels: ["Uncatchable", "Broken up", "Out of bounds", "Hard catch"], required: true, appliesTo: "incompletion", when: "incompletions only", step: "target" },
 ];
 
-/** On all four play tables. */
+/** On all four play tables. Every play charted with the tags from 2026-10-04 to 2026-12-16 has all four. */
 export const SITUATION_TAGS: readonly PlayTagSpec[] = [
   { column: "red_zone",          label: "Red zone",                   short: "RZ",   entry: "sticky" },
   { column: "third_fourth_down", label: "3rd/4th down",               short: "3/4D", entry: "exception" },
   { column: "short_yardage",     label: "Short yardage / goal line",  short: "SY",   entry: "exception" },
   { column: "garbage_time",      label: "Garbage time",               short: "GT",   entry: "sticky" },
 ];
+
+/**
+ * The situation tags each board still asks (the user, 2026-12-16: "Gives me less to click if they arent doing
+ * anything"). Dropped: every one for QB; red zone and garbage time for RB; 3rd/4th down, short yardage and
+ * garbage time for WR; garbage time for TE. What stays is what a score reads (tagCorrection.ts
+ * ENABLED_TAG_CORRECTIONS): RB 3rd/4th down and short yardage, WR red zone, and TE blocking's three. A dropped
+ * tag's column is left NULL on new plays (and untouched on an edit), so the tags already charted stay as they
+ * are; nothing reads them for that position any more.
+ */
+export const LIVE_SITUATION_TAGS: Readonly<Record<TagPosition, readonly PlayTagSpec[]>> = {
+  QB: [],
+  RB: SITUATION_TAGS.filter((t) => t.column === "third_fourth_down" || t.column === "short_yardage"),
+  WR: SITUATION_TAGS.filter((t) => t.column === "red_zone"),
+  TE: SITUATION_TAGS.filter((t) => t.column !== "garbage_time"),
+};
+
+/**
+ * Columns every play a board charts with the tags writes (non-null), besides its live situation tags: how a QB
+ * play charted after 2026-12-16, which has no situation tag, is still told apart from one charted before the
+ * tags. Better option missed is written on every dropback and the run result on every run or scramble; both
+ * came with the tags (migration 062) and neither was ever backfilled (067 backfilled play action only).
+ */
+const TAGGED_MARKERS: Readonly<Record<TagPosition, readonly string[]>> = {
+  QB: ["better_option_missed", "run_success"],
+  RB: [],
+  WR: [],
+  TE: [],
+};
 
 export const POSITION_TAGS: Readonly<Record<TagPosition, readonly PlayTagSpec[]>> = {
   QB: [
@@ -181,23 +209,25 @@ export const POSITION_TAGS: Readonly<Record<TagPosition, readonly PlayTagSpec[]>
   ],
 };
 
-/** Every tag column on a position's play table (situation tags first). */
+/** Every tag column a position's board writes (its live situation tags first). */
 export function tagColumns(position: TagPosition): readonly string[] {
-  return [...SITUATION_TAGS, ...POSITION_TAGS[position]].map((t) => t.column);
+  return [...LIVE_SITUATION_TAGS[position], ...POSITION_TAGS[position]].map((t) => t.column);
 }
 
 const SITUATION_COLUMNS: readonly string[] = SITUATION_TAGS.map((t) => t.column);
 
 /**
  * True when the play was charted with the per-play tags: a situation tag is
- * non-null (every tagged play writes all four). A position tag alone doesn't
- * count, so a backfilled one (play action on old RPOs, migration 067) leaves
- * an old play old. A play loaded before migration 062 (columns absent) is
- * untagged. The position is kept for callers; every table has the same four.
+ * non-null (every play tagged before 2026-12-16 wrote all four; since then
+ * each board writes its live ones, LIVE_SITUATION_TAGS), or, for a QB, one of
+ * the columns every tagged QB play writes (TAGGED_MARKERS). A position tag
+ * alone doesn't count, so a backfilled one (play action on old RPOs, migration
+ * 067) leaves an old play old. A play loaded before migration 062 (columns
+ * absent) is untagged.
  */
-export function isTaggedPlay(play: object, _position: TagPosition): boolean {
+export function isTaggedPlay(play: object, position: TagPosition): boolean {
   const row = play as Record<string, unknown>;
-  return SITUATION_COLUMNS.some((c) => row[c] != null);
+  return SITUATION_COLUMNS.some((c) => row[c] != null) || TAGGED_MARKERS[position].some((c) => row[c] != null);
 }
 
 export type GameSource = "imported" | "in_app";

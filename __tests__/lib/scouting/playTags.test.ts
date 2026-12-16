@@ -8,6 +8,13 @@ import {
 const POSITIONS: TagPosition[] = ["QB", "RB", "WR", "TE"];
 const cols = (specs: { column: string }[]) => specs.map((s) => s.column);
 const SITUATION = new Set(SITUATION_TAGS.map((s) => s.column));
+// What each board still asks (the user, 2026-12-16): only what a score reads.
+const LIVE: Record<TagPosition, string[]> = {
+  QB: [],
+  RB: ["third_fourth_down", "short_yardage"],
+  WR: ["red_zone"],
+  TE: ["red_zone", "third_fourth_down", "short_yardage"],
+};
 
 // A typical play per position, as the boards describe it.
 const QB_THROW: PlayFacts = { dropback: true, throw: true };
@@ -21,7 +28,6 @@ const TE_BLOCK: PlayFacts = { block: true };
 describe("defaults", () => {
   it("fills exception tags off, presets on, and leaves only required tags empty", () => {
     expect(defaultTagValues("QB")).toEqual({
-      red_zone: false, third_fourth_down: false, short_yardage: false, garbage_time: false,
       play_action: false, tight_window: false, release_timing: "on_time", better_option_missed: false,
       didnt_sense_pressure: false,
       sack_fault: "line", run_success: null, run_broken_tackle: false, run_explosive: false,
@@ -41,7 +47,7 @@ describe("defaults", () => {
     }
   });
 
-  it("covers every 062 column, situation tags first", () => {
+  it("covers every column its board writes, live situation tags first", () => {
     for (const pos of POSITIONS) expect(cols([...tagSpecs(pos)])).toEqual(tagColumns(pos));
   });
 });
@@ -52,9 +58,22 @@ describe("a new play's payload", () => {
     for (const [pos, facts] of cases) {
       const p = tagPayload(pos, defaultTagValues(pos), facts);
       expect(Object.keys(p).sort()).toEqual([...tagColumns(pos)].sort());
-      for (const c of ["red_zone", "third_fourth_down", "short_yardage", "garbage_time"]) expect(p[c]).toBe(false);
+      for (const c of LIVE[pos]) expect(p[c], `${pos} ${c}`).toBe(false);
+      // A dropped situation tag isn't written: NULL on a new play, an old play's value kept on an edit.
+      for (const c of SITUATION) if (!LIVE[pos].includes(c)) expect(c in p, `${pos} ${c}`).toBe(false);
       expect(isTaggedPlay(p, pos)).toBe(true);
     }
+  });
+
+  it("a QB play with no situation tag still reads as tagged, on a dropback and on a run (2026-12-16)", () => {
+    expect(isTaggedPlay(tagPayload("QB", defaultTagValues("QB"), QB_SACK), "QB")).toBe(true);
+    expect(isTaggedPlay(tagPayload("QB", { ...defaultTagValues("QB"), run_success: true }, QB_RUN), "QB")).toBe(true);
+    // A play charted before the tags stays untagged, its backfilled play action (067) and all.
+    expect(isTaggedPlay({ play_type: "rpo", play_action: true, better_option_missed: null, run_success: null }, "QB")).toBe(false);
+    // The QB markers mean nothing on another position's play.
+    expect(isTaggedPlay({ better_option_missed: false }, "RB")).toBe(false);
+    // A play tagged before 2026-12-16 keeps reading as tagged at every position.
+    for (const pos of POSITIONS) expect(isTaggedPlay({ red_zone: true, third_fourth_down: false, short_yardage: false, garbage_time: false }, pos)).toBe(true);
   });
 
   it("QB throw: defaults written, sack and run tags NULL", () => {
@@ -146,9 +165,7 @@ describe("what shows", () => {
     tagSpecs(pos).map((s) => s.column).filter((c) => STEPS.some((st) => cols(visibleTags(pos, facts, "play", st)).includes(c)));
 
   it("situation row on every play; play tags only where they apply", () => {
-    for (const pos of POSITIONS) {
-      expect(cols(visibleTags(pos, {}, "situation"))).toEqual(["red_zone", "third_fourth_down", "short_yardage", "garbage_time"]);
-    }
+    for (const pos of POSITIONS) expect(cols(visibleTags(pos, {}, "situation")), pos).toEqual(LIVE[pos]);
     expect(everyStep("QB", QB_THROW)).toEqual(["play_action", "tight_window", "release_timing", "better_option_missed", "didnt_sense_pressure"]);
     expect(everyStep("QB", QB_SCRAMBLE)).toEqual(["play_action", "better_option_missed", "didnt_sense_pressure", "run_success", "run_broken_tackle", "run_explosive"]);
     // Every dropback, clean pocket included (the user, 2026-10-22); never a designed run.
@@ -263,13 +280,15 @@ describe("sticky carry-over", () => {
       { red_zone: true, garbage_time: false },
       { red_zone: null, garbage_time: null }, // pasted in / charted before tags
     ];
-    expect(carriedStickyValues("WR", plays)).toEqual({ red_zone: true, garbage_time: false });
-    expect(carriedStickyValues("WR", [...plays, { red_zone: false, garbage_time: true }])).toEqual({ red_zone: false, garbage_time: true });
+    expect(carriedStickyValues("WR", plays)).toEqual({ red_zone: true });
+    expect(carriedStickyValues("WR", [...plays, { red_zone: false, garbage_time: true }])).toEqual({ red_zone: false });
   });
 
-  it("starts a new or untagged game off", () => {
-    expect(carriedStickyValues("QB", [])).toEqual({ red_zone: false, garbage_time: false });
-    expect(carriedStickyValues("QB", [{ route_type: "nine" }])).toEqual({ red_zone: false, garbage_time: false });
+  it("starts a new or untagged game off; a board with no sticky tag carries nothing", () => {
+    expect(carriedStickyValues("TE", [])).toEqual({ red_zone: false });
+    expect(carriedStickyValues("TE", [{ route_type: "nine" }])).toEqual({ red_zone: false });
+    expect(carriedStickyValues("QB", [{ red_zone: true, garbage_time: true }])).toEqual({});
+    expect(carriedStickyValues("RB", [{ red_zone: true, garbage_time: true }])).toEqual({});
   });
 });
 
@@ -289,7 +308,7 @@ describe("editing", () => {
   it("loads a tagged play's own values, with defaults for tags that didn't apply", () => {
     const play = { red_zone: true, third_fourth_down: false, short_yardage: false, garbage_time: false, press_release: null, broken_tackle_after_catch: true };
     expect(tagValuesFromPlay(play, "WR")).toEqual({
-      red_zone: true, third_fourth_down: false, short_yardage: false, garbage_time: false,
+      red_zone: true,
       double_coverage: false, press_release: null,
       // The catch difficulty tags (078) weren't on this play: their defaults, ready if it becomes a target.
       ball_high: false, ball_low: false, ball_in_front: false, ball_behind: false, ball_outside_frame: false,
@@ -302,7 +321,8 @@ describe("editing", () => {
 describe("play-list badges", () => {
   it("shows tags that are on and picks that differ from the preset", () => {
     const qb = { ...tagPayload("QB", defaultTagValues("QB"), QB_THROW), red_zone: true, release_timing: "late", tight_window: true };
-    expect(tagBadges(qb, "QB").map((b) => b.text)).toEqual(["RZ", "TW", "Rel Late"]);
+    // An old QB play's red zone isn't shown: the QB board no longer asks it.
+    expect(tagBadges(qb, "QB").map((b) => b.text)).toEqual(["TW", "Rel Late"]);
     expect(tagBadges(tagPayload("QB", defaultTagValues("QB"), QB_SACK), "QB")).toEqual([]); // Line = preset
     expect(tagBadges({ ...tagPayload("QB", defaultTagValues("QB"), QB_RUN), run_success: false }, "QB").map((b) => b.text)).toEqual(["Run ✗"]);
     expect(tagBadges({ red_zone: false, press_release: "won" }, "WR").map((b) => b.text)).toEqual(["Press Won"]);

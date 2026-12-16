@@ -130,7 +130,6 @@ describe("Generational count", () => {
 describe("dataItems", () => {
   const model = (extra: Partial<ModelCheck>): ModelCheck => ({
     key: "wr_sae", label: "WR SAE", readiness: [], tests: [], subRoutes: [], subRouteTests: [],
-    garbage: { prospects: 0, garbagePlays: 0, testable: false, errors: null, best: null }, garbageWeight: 1,
     eras: {}, drift: { drift: null, se: null, flagged: false, enough: false }, recentered: false,
     ...extra,
   } as ModelCheck);
@@ -148,7 +147,6 @@ describe("dataItems", () => {
         subRouteTests: [test("post:deep", true)],
         readiness: [readiness("red_zone", 200), readiness("double_coverage", 25), readiness("play_action", 300, true)],
         tests: [test("red_zone", true), test("play_action", true)],
-        garbage: { prospects: 12, garbagePlays: 400, testable: true, errors: {}, best: 0.5 }, garbageWeight: 1,
       }),
       model({
         key: "te_saer", label: "TE-SAER", readiness: [readiness("double_coverage", 6)],
@@ -216,8 +214,8 @@ describe("dataItems", () => {
     expect(chanceP(chanceOf(false))).toBe("> .05");
   });
 
-  it("garbage-time weight and era drift", () => {
-    expect(find(items, "garbage_weight", "wr_sae")!.state).toBe("due");
+  it("era drift (garbage time is no longer charted or tested, 2026-12-16)", () => {
+    expect(find(items, "garbage_weight", "wr_sae")).toBeUndefined();
     expect(find(items, "era_drift", "te_saer")!.state).toBe("due");
     expect(find(items, "era_drift", "wr_sae")).toBeUndefined();
   });

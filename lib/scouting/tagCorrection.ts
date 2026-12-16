@@ -92,15 +92,17 @@ const TE_BLOCK_THIRD_FOURTH: DifficultyTagSpec = {
   },
 };
 
-// The approved difficulty tags (plan, 2026-10-04), by the model they'd enter.
+// The approved difficulty tags (plan, 2026-10-04), by the model they'd enter. Since 2026-12-16 only the
+// situation tags each board still asks (playEra.ts LIVE_SITUATION_TAGS, the user: "Gives me less to click if
+// they arent doing anything"): none for QB, 3rd/4th down and short yardage for RB, red zone for WR. A dropped
+// tag isn't charted on new plays, so it's no longer tested or offered (Due now) for that model.
 export const DIFFICULTY_TAGS: Record<CorrectionKey, readonly DifficultyTagSpec[]> = {
   qb_aae: [
     { column: "play_action", label: "Play action", buckets: ON },
     { column: "tight_window", label: "Tight window", buckets: ON },
-    ...SITUATIONS,
   ],
-  rb_srae: [{ column: "hit_behind_line", label: "Hit behind the line", buckets: ON }, ...SITUATIONS],
-  wr_sae: [DOUBLE_COVERAGE, ...SITUATIONS],
+  rb_srae: [{ column: "hit_behind_line", label: "Hit behind the line", buckets: ON }, THIRD_FOURTH, SHORT_YARDAGE],
+  wr_sae: [DOUBLE_COVERAGE, RED_ZONE],
   te_saer: [DOUBLE_COVERAGE, ...SITUATIONS],
   te_saeb: [{ column: "blocked_defender", label: "Blocked LB / DB (vs DL)", buckets: ["lb", "db"] }, RED_ZONE, TE_BLOCK_THIRD_FOURTH, SHORT_YARDAGE],
 };
@@ -313,9 +315,10 @@ export const RECENTER_TAGGED: Record<CorrectionKey, boolean> = {
 };
 
 // How much a garbage-time play counts in a prospect's own sample (1 = in full,
-// 0 = left out). garbageTimeTest picks between them on held-out games; until
-// there's tagged data to test, they count in full. Untagged plays have no
-// garbage-time flag, so this can only ever touch tagged plays.
+// 0 = left out). Garbage time was dropped from every board on 2026-12-16 (the
+// user; 7 tagged plays in all by October, never enough to test), and its
+// held-out test with it: the plays tagged before count in full. Untagged plays
+// have no garbage-time flag, so this can only ever touch tagged plays.
 export const GARBAGE_TIME_WEIGHT: Record<CorrectionKey, number> = {
   qb_aae: 1, rb_srae: 1, wr_sae: 1, te_saer: 1, te_saeb: 1,
 };
@@ -974,78 +977,6 @@ export function subRouteChanceRun<T extends Row>(
   }, opts);
 }
 
-
-// ── Garbage time ─────────────────────────────────────────────────────────
-
-export const GT_TEST_WEIGHTS = [0, 0.25, 0.5, 0.75, 1] as const;
-export const GT_MIN_PROSPECTS = 5;
-export const GT_MIN_GARBAGE_PLAYS = 10;
-
-export interface GarbageTimeTest {
-  /** Prospects with tagged garbage-time plays and 2+ tagged games. */
-  prospects: number;
-  garbagePlays: number;
-  testable: boolean;
-  /** Held-out squared error (pts²) at each GT_TEST_WEIGHTS weight; null untested. */
-  errors: Record<string, number> | null;
-  /** The weight with the lowest error (1 = count in full, 0 = leave out). */
-  best: number | null;
-}
-
-/**
- * Should garbage-time plays count less in a prospect's sample? Held out by
- * game: each of a prospect's tagged games is predicted (its non-garbage mean
- * residual) from his other tagged games, with their garbage-time plays at
- * weight w. If garbage-time reps say as much about a player as the rest, w = 1
- * predicts best; if they say nothing, or something different, a lower w does.
- * `residual` is the row's summed actual − expected under the model (one
- * play's, or a WR cell's total over its `countOf` routes).
- */
-export function garbageTimeTest<T extends Row>(
-  rows: readonly T[],
-  tagged: (row: T) => boolean,
-  prospectOf: (row: T) => string | undefined,
-  gameOf: (row: T) => string,
-  residual: (row: T) => number,
-  countOf: (row: T) => number = () => 1,
-): GarbageTimeTest {
-  type Acc = { gn: number; gr: number; nn: number; nr: number };
-  const byProspect = new Map<string, Map<string, Acc>>();
-  let garbagePlays = 0;
-  for (const row of rows) {
-    if (!tagged(row)) continue;
-    const pid = prospectOf(row);
-    if (!pid) continue;
-    const games = byProspect.get(pid) ?? new Map<string, Acc>();
-    byProspect.set(pid, games);
-    const g = games.get(gameOf(row)) ?? { gn: 0, gr: 0, nn: 0, nr: 0 };
-    games.set(gameOf(row), g);
-    const c = countOf(row), r = residual(row);
-    if (val(row, "garbage_time") === true) { g.gn += c; g.gr += r; garbagePlays += c; } else { g.nn += c; g.nr += r; }
-  }
-  const usable = [...byProspect.values()].filter((gs) =>
-    gs.size >= 2 && [...gs.values()].reduce((s, g) => s + g.gn, 0) >= GT_MIN_GARBAGE_PLAYS);
-  const testable = usable.length >= GT_MIN_PROSPECTS;
-  if (!testable) return { prospects: usable.length, garbagePlays, testable, errors: null, best: null };
-  const errors: Record<string, number> = {};
-  for (const w of GT_TEST_WEIGHTS) {
-    let err = 0;
-    for (const games of usable) {
-      const list = [...games.values()];
-      for (const held of list) {
-        if (held.nn === 0) continue;
-        let n = 0, r = 0;
-        for (const g of list) if (g !== held) { n += g.nn + w * g.gn; r += g.nr + w * g.gr; }
-        if (n === 0) continue;
-        const target = held.nr / held.nn, pred = r / n;
-        err += held.nn * (target - pred) ** 2;
-      }
-    }
-    errors[String(w)] = err;
-  }
-  const best = GT_TEST_WEIGHTS.reduce((a, b) => (errors[String(b)] < errors[String(a)] ? b : a), 1 as number);
-  return { prospects: usable.length, garbagePlays, testable, errors, best };
-}
 
 // ── Era scale check ──────────────────────────────────────────────────────
 

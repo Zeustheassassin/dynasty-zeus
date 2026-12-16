@@ -14,8 +14,8 @@
 //                          sub-routes at 500 routes, a tag or sub-route that
 //                          clears the full bar (its held-out test and the
 //                          chance check, since 2026-12-03: a held-out gain
-//                          alone had listed seven on gains of a hair), garbage
-//                          time, era drift, TE field time, the TE
+//                          alone had listed seven on gains of a hair),
+//                          era drift, TE field time, the TE
 //                          spread, the RB level shift, the provisional role
 //                          scales, double coverage. Read off the Grading
 //                          report and the plays.
@@ -474,14 +474,6 @@ export function dataItems(inp: DueDataInputs, marks: DueMarks): DueItem[] {
         key: "tag_bar", cycle, title: `${m.label}: the ${r.label} tag clears the bar`,
         detail: `${barText(t, cleared)} Ask Claude to switch it on (ENABLED_TAG_CORRECTIONS), or mark it done to keep it off.`,
         when: "when it clears the bar", state: done ? "done" : "due", at: null, mark: "done", done,
-      });
-    }
-    if (m.garbage.best != null && m.garbage.best !== m.garbageWeight) {
-      const done = marked("garbage_weight", m.key);
-      out.push({
-        key: "garbage_weight", cycle: m.key, title: `${m.label}: garbage-time weight`,
-        detail: `Its test's best weight is ${m.garbage.best}; ${m.garbageWeight} is in use (GARBAGE_TIME_WEIGHT). Change it with your OK, or mark it done to leave it.`,
-        when: "when testable", state: done ? "done" : "due", at: null, mark: "done", done,
       });
     }
     if (m.drift.flagged && !m.recentered) {

@@ -166,7 +166,8 @@ describe("PublicPlayerView: an RB", () => {
     expect(cells(/^All carries/)).toEqual(["202", "100%", "128 of 202", "63.4%128 of 202", "91st"]);
     expect(cells(/^Shotgun/)).toEqual(["160", "79.2%", "106 of 160", "66.3%106 of 160", "90th"]);
     expect(within(table).getByText("Down and distance · tagged on 99 of his 202 carries")).toBeTruthy();
-    expect(cells(/^Red zone/)).toEqual(["18", "18.2%", "11 of 18", "61.1%11 of 18", "64th"]);
+    // Red zone isn't charted for RBs since 2026-12-16: no row.
+    expect(within(table).queryByText(/^Red zone/)).toBeNull();
     expect(cells(/^Short yardage/)).toEqual(["9", "9.1%", "7 of 9", "77.8%7 of 9", "—"]);
   });
 

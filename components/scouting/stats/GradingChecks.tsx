@@ -4,8 +4,7 @@
 // charting: a difficulty tag is switched on (tagCorrection.ts
 // ENABLED_TAG_CORRECTIONS) only once it clears the bar (better held out, in
 // most folds, and past the chance check this page runs in the background,
-// useChanceChecks.ts), garbage-time plays are down-weighted only if their test
-// says so, and a tagged era that drifts from the in-app one is re-centered
+// useChanceChecks.ts), and a tagged era that drifts from the in-app one is re-centered
 // (RECENTER_TAGGED).
 //
 // Due now, which used to open this page, is its own Scouting tab since the site revamp's R16; the report and the
@@ -17,7 +16,7 @@ import type { GradingData } from "../../../lib/scouting/aeComponents";
 import { COMPONENT_SPREAD_FLOOR, componentWeight } from "../../../lib/scouting/aeComponents";
 import { formatRate } from "../../../lib/scouting/countComponents";
 import {
-  GT_MIN_PROSPECTS, GT_MIN_GARBAGE_PLAYS, ERA_CHECK_MIN_TAGGED, CHANCE_P_MAX, CHANCE_SHUFFLES,
+  ERA_CHECK_MIN_TAGGED, CHANCE_P_MAX, CHANCE_SHUFFLES,
   SUB_ROUTE_FULL_REPS, SUB_ROUTE_FULL_PROSPECTS, SUB_ROUTE_TEST_MIN_REPS, SUB_ROUTE_TEST_MIN_PROSPECTS,
   clearsFolds, type TagTestResult,
 } from "../../../lib/scouting/tagCorrection";
@@ -229,27 +228,6 @@ export default function GradingChecks({
               <tr><td className={`${td} text-ink-3`} colSpan={8}>No sub-routes on tagged routes yet.</td></tr>
             )}
           </tbody>
-        </table>
-      </Section>
-
-      <Section
-        title="Garbage time"
-        note={`Should garbage-time plays count less in a prospect's sample? Tested held out by game once ${GT_MIN_PROSPECTS} prospects have ${GT_MIN_GARBAGE_PLAYS}+ tagged garbage-time plays and 2+ tagged games: the weight (0 = leave out, 1 = in full) that best predicts his other games wins.`}
-      >
-        <table className={TABLE}>
-          <thead><tr className={HEAD_ROW}>
-            <th className={th}>Model</th><th className={`${th} text-right`}>Garbage-time plays</th><th className={`${th} text-right`}>Prospects</th>
-            <th className={`${th} text-right`}>Best weight</th><th className={`${th} text-right`}>In use</th>
-          </tr></thead>
-          <tbody>{report.models.map((m) => (
-            <tr key={m.key} className={ROW}>
-              <td className={td}>{m.label}</td>
-              <td className={`${td} text-right`}>{m.garbage.garbagePlays}</td>
-              <td className={`${td} text-right`}>{m.garbage.prospects}/{GT_MIN_PROSPECTS}</td>
-              <td className={`${td} text-right`}>{m.garbage.best != null ? m.garbage.best : "not testable yet"}</td>
-              <td className={`${td} text-right`}>{m.garbageWeight}</td>
-            </tr>
-          ))}</tbody>
         </table>
       </Section>
 

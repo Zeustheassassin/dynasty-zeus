@@ -9,14 +9,16 @@ const setup = (position: TagPosition, initial: Props) =>
   renderHook(({ gameId, plays }: Props) => usePlayTags(position, gameId, plays), { initialProps: initial });
 
 describe("usePlayTags", () => {
-  it("keeps red zone / garbage time on across plays and clears the one-play tags after a log", () => {
-    const { result, rerender } = setup("WR", { gameId: "g1", plays: [] });
+  it("keeps red zone on across plays and clears the one-play tags after a log", () => {
+    const { result, rerender } = setup("TE", { gameId: "g1", plays: [] });
     act(() => {
       result.current.set("red_zone", true);
       result.current.set("third_fourth_down", true);
     });
     const logged = result.current.payload({});
-    expect(logged).toMatchObject({ red_zone: true, third_fourth_down: true, garbage_time: false });
+    expect(logged).toMatchObject({ red_zone: true, third_fourth_down: true });
+    // Garbage time isn't asked on any board since 2026-12-16: a new play leaves it NULL.
+    expect("garbage_time" in logged).toBe(false);
 
     // The board appends the logged row and resets the form.
     act(() => result.current.reset());
@@ -30,10 +32,10 @@ describe("usePlayTags", () => {
 
   it("starts each game from that game's last charted value", () => {
     const g2Plays = [{ red_zone: false, garbage_time: true }];
-    const { result, rerender } = setup("RB", { gameId: "g1", plays: [] });
+    const { result, rerender } = setup("WR", { gameId: "g1", plays: [] });
     act(() => result.current.set("red_zone", true));
     rerender({ gameId: "g2", plays: g2Plays });
-    expect(result.current.values).toMatchObject({ red_zone: false, garbage_time: true });
+    expect(result.current.values).toMatchObject({ red_zone: false });
     // Back on g1 the pick made there still holds.
     rerender({ gameId: "g1", plays: [] });
     expect(result.current.values.red_zone).toBe(true);
@@ -73,8 +75,9 @@ describe("usePlayTags", () => {
     // Turned into a press route: the block target drops to NULL, release needs a pick.
     expect(result.current.missing({ route: true, press: true }).map((s) => s.column)).toEqual(["press_release"]);
     act(() => result.current.set("press_release", "won"));
+    // Garbage time (dropped 2026-12-16) isn't rewritten: the play keeps the value it was charted with.
     expect(result.current.payload({ route: true, press: true })).toEqual({
-      red_zone: true, third_fourth_down: true, short_yardage: false, garbage_time: false,
+      red_zone: true, third_fourth_down: true, short_yardage: false,
       blocked_defender: null, double_coverage: false, press_release: "won", chipped_before_route: false,
       // Not targeted: the catch difficulty tags (078) are NULL.
       ball_high: null, ball_low: null, ball_in_front: null, ball_behind: null, ball_outside_frame: null,

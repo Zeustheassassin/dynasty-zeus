@@ -6,8 +6,12 @@
 // Write rules (the user's, 2026-10-04):
 //   - A NEW play writes every tag column of its position. A tag that applies
 //     gets a value (its default if untouched); one that doesn't apply is NULL.
-//     The four situation tags apply to every play, so a tagged play always
-//     has non-null columns and isTaggedPlay() can tell it apart.
+//     The situation tags apply to every play, so a tagged play always has
+//     non-null columns and isTaggedPlay() can tell it apart. Since 2026-12-16
+//     a board asks only its live situation tags (playEra.ts
+//     LIVE_SITUATION_TAGS): a dropped one isn't in its columns, so a new play
+//     leaves it NULL and an edit leaves an old play's value as it was. A QB
+//     board has none left; its tagged plays are told apart by TAGGED_MARKERS.
 //   - Editing a play charted before the tags writes NO tag column, so its tags
 //     stay NULL and it keeps being judged by its own era's rules.
 //   - Editing a tagged play rewrites all of them by the same rules.
@@ -15,7 +19,7 @@
 // last charted value (off in a new game), required = nothing (must be picked).
 // Nothing here feeds a grade yet (Stage 4).
 import {
-  POSITION_TAGS, SITUATION_TAGS,
+  LIVE_SITUATION_TAGS, POSITION_TAGS, SITUATION_TAGS,
   type PlayFact, type PlayTagSpec, type TagPosition, type TagStep,
 } from "./playEra";
 
@@ -24,13 +28,13 @@ export type TagValues = Readonly<Record<string, TagValue>>;
 export type PlayFacts = Partial<Record<PlayFact, boolean>>;
 
 const SPECS: Readonly<Record<TagPosition, readonly PlayTagSpec[]>> = {
-  QB: [...SITUATION_TAGS, ...POSITION_TAGS.QB],
-  RB: [...SITUATION_TAGS, ...POSITION_TAGS.RB],
-  WR: [...SITUATION_TAGS, ...POSITION_TAGS.WR],
-  TE: [...SITUATION_TAGS, ...POSITION_TAGS.TE],
+  QB: [...LIVE_SITUATION_TAGS.QB, ...POSITION_TAGS.QB],
+  RB: [...LIVE_SITUATION_TAGS.RB, ...POSITION_TAGS.RB],
+  WR: [...LIVE_SITUATION_TAGS.WR, ...POSITION_TAGS.WR],
+  TE: [...LIVE_SITUATION_TAGS.TE, ...POSITION_TAGS.TE],
 };
 
-/** Every tag of a position, situation tags first. */
+/** Every tag a position's board asks, its live situation tags first. */
 export function tagSpecs(position: TagPosition): readonly PlayTagSpec[] {
   return SPECS[position];
 }

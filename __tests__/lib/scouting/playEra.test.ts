@@ -8,10 +8,12 @@ const imported = { created_at: "2026-04-30T20:07:28Z" };
 const inApp = { created_at: "2026-06-01T00:00:00Z" };
 
 describe("tag registry", () => {
-  it("puts the four situation tags on every position, first", () => {
-    for (const pos of ["QB", "RB", "WR", "TE"] as const) {
-      expect(tagColumns(pos).slice(0, 4)).toEqual(["red_zone", "third_fourth_down", "short_yardage", "garbage_time"]);
-    }
+  it("puts each board's live situation tags first (the user's cut, 2026-12-16)", () => {
+    expect(tagColumns("QB").slice(0, 1)).toEqual(["play_action"]);
+    expect(tagColumns("RB").slice(0, 2)).toEqual(["third_fourth_down", "short_yardage"]);
+    expect(tagColumns("WR").slice(0, 1)).toEqual(["red_zone"]);
+    expect(tagColumns("TE").slice(0, 3)).toEqual(["red_zone", "third_fourth_down", "short_yardage"]);
+    for (const pos of ["QB", "RB", "WR", "TE"] as const) expect(tagColumns(pos)).not.toContain("garbage_time");
     expect(SITUATION_TAGS.map((t) => t.entry)).toEqual(["sticky", "exception", "exception", "sticky"]);
   });
 
