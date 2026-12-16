@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  bracketFinal, bracketStanding, bracketTitleOdds, playoffStatusText, readBracket, settleFromScores, walkBracket, walkPlaces,
+  bracketFinal, bracketStanding, bracketTitleOdds, myPlayoffStatus, playoffStatusText, readBracket, settleFromScores, walkBracket, walkPlaces,
   type BracketWalk, type PlayoffBracket,
 } from "@/lib/helpers/playoffBracket";
 import type { BracketMatch } from "@/lib/helpers/money/payouts";
@@ -238,5 +238,40 @@ describe("settleFromScores", () => {
     expect(same).toBe(start);
     const partial = settleFromScores(start, scores({ 1: { 6: 100 } }));
     expect(partial).toBe(start);
+  });
+});
+
+describe("myPlayoffStatus (the league sidebar's playoff mark, 12/16)", () => {
+  // Twelve rosters, roster id = seed: the user's team is `mine`; the rest belong to others.
+  const rosters = (mine: number) => ORDER.map((id) => ({
+    roster_id: id,
+    owner_id: id === mine ? "me" : `owner${id}`,
+    co_owners: null,
+    settings: { wins: 20 - id, fpts: 1500 - id * 10 },
+  }));
+
+  it("a bye team and a first-round team are alive before a game is played; a team outside the bracket missed", () => {
+    expect(myPlayoffStatus(fixed6(), rosters(1), "me")).toEqual({ kind: "alive", round: 1 });
+    expect(myPlayoffStatus(fixed6(), rosters(5), "me")).toEqual({ kind: "alive", round: 1 });
+    expect(myPlayoffStatus(fixed6(), rosters(9), "me")).toEqual({ kind: "missed" });
+  });
+
+  it("a first-round loser is out in round 1, even with a 5th-place game left; the winner is alive in round 2", () => {
+    const afterRound1 = decide(fixed6(), { 1: [4, 5], 2: [3, 6] });
+    expect(myPlayoffStatus(afterRound1, rosters(5), "me")).toEqual({ kind: "out", round: 1 });
+    expect(myPlayoffStatus(afterRound1, rosters(4), "me")).toEqual({ kind: "alive", round: 2 });
+  });
+
+  it("works on a re-seeded bracket, and the final's winner is champion, its loser out in round 3", () => {
+    const done = decide(reseed6(), { 1: [4, 5], 2: [3, 6], 3: [1, 4], 4: [2, 3], 6: [2, 1] });
+    expect(myPlayoffStatus(done, rosters(2), "me")).toEqual({ kind: "champion" });
+    expect(myPlayoffStatus(done, rosters(1), "me")).toEqual({ kind: "out", round: 3 });
+  });
+
+  it("finds a team the user co-owns; null when the user has no team or the bracket can't be read", () => {
+    const shared = rosters(0).map((r) => (r.roster_id === 3 ? { ...r, co_owners: ["me"] } : r));
+    expect(myPlayoffStatus(fixed6(), shared, "me")).toEqual({ kind: "alive", round: 1 });
+    expect(myPlayoffStatus(fixed6(), rosters(0), "me")).toBeNull();
+    expect(myPlayoffStatus([], rosters(1), "me")).toBeNull();
   });
 });

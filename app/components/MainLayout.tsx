@@ -42,6 +42,7 @@ import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import dynamic from "next/dynamic";
 import { PlayerCardProvider } from "../../lib/PlayerCardContext";
 import { getCurrentNflWeek } from "../../lib/helpers/season";
+import type { BracketMatch } from "../../lib/helpers/money/payouts";
 import type { PlayerCardProps } from "../../components/players/PlayerCard";
 
 // The card reads the model's saves and its value maths: loaded the first time a name is tapped.
@@ -62,6 +63,9 @@ interface MainLayoutProps {
   leagueHubTab: LeagueHubTab;
   leagueOverviewData: Record<string, LeagueOverviewEntry>;
   leagueMgmtData: LeagueMgmtData;
+  /** Each league's Sleeper winners bracket once it is in its playoffs: the sidebar marks the leagues the user is
+   *  still alive in and dims the ones they are out of. */
+  leagueWinnersBrackets?: Record<string, BracketMatch[]>;
   /** The To-Do moves: a lineup to set lights a league's dot (DOT_KINDS). Money and commissioner chores never do. */
   todoItems: ActionItem[];
   todoDone: Record<string, DoneRecord>;
@@ -152,6 +156,7 @@ export function MainLayout({
   leagueHubTab,
   leagueOverviewData,
   leagueMgmtData,
+  leagueWinnersBrackets,
   todoItems,
   todoDone,
   alertCount,
@@ -253,6 +258,7 @@ export function MainLayout({
   // ── Leagues ───────────────────────────────────────────────────
   const shellLeagues = useShellLeagues({
     uid: supabaseUser?.id ?? null, leagues, leagueOverviewData, leagueMgmtData, todoItems, todoDone,
+    sleeperUserId: user?.user_id ?? null, currentNflWeek: getCurrentNflWeek(nflState), winnersBrackets: leagueWinnersBrackets,
   });
   const onAllLeagues = mainTab === "LEAGUES" && ALL_LEAGUE_TABS.includes(leagueHubTab);
   const selectLeague = useCallback((leagueId: string) => {

@@ -14,6 +14,9 @@ import { useLeagueActivity, leagueActivityTitle } from "../../hooks/useOwnerBook
 import { useDraftNightState } from "../../lib/DraftNightContext";
 import { isAwaitingRenewal } from "../../lib/leagueChain";
 import { useAppSettingsContext } from "../../lib/AppSettingsContext";
+import { getRegularSeasonWeeks } from "../../lib/helpers/weeklyProjections";
+import { myPlayoffStatus, type MyPlayoffStatus } from "../../lib/helpers/playoffBracket";
+import type { BracketMatch } from "../../lib/helpers/money/payouts";
 
 export interface ShellLeague {
   id: string;
@@ -29,10 +32,14 @@ export interface ShellLeague {
   needsDoingTitle: string;
   /** Its season is over and it hasn't renewed for the new one yet (January to August; lib/leagueChain.ts). */
   awaitingRenewal: boolean;
+  /** The user's team in the league's playoffs (12/16), from its first playoff week to the end of Sleeper's regular
+   *  season; null outside them, or while the bracket isn't in hand. */
+  playoff: MyPlayoffStatus | null;
 }
 
 export function useShellLeagues({
   uid, leagues, leagueOverviewData, leagueMgmtData, todoItems, todoDone,
+  sleeperUserId = null, currentNflWeek = 0, winnersBrackets,
 }: {
   uid: string | null;
   leagues: readonly SleeperLeague[];
@@ -40,6 +47,11 @@ export function useShellLeagues({
   leagueMgmtData: LeagueMgmtData;
   todoItems: readonly ActionItem[];
   todoDone: Record<string, DoneRecord>;
+  /** The user's Sleeper id: their team in each league's bracket. */
+  sleeperUserId?: string | null;
+  /** Sleeper's regular-season week (0 outside it): a league's playoff mark shows once this is past its regular season. */
+  currentNflWeek?: number;
+  winnersBrackets?: Record<string, readonly BracketMatch[]>;
 }): ShellLeague[] {
   const activity = useLeagueActivity(uid, leagueOverviewData);
   // P4: a practice he is on the clock in lights the league too, after a real draft there.
@@ -80,7 +92,10 @@ export function useShellLeagues({
           needsDoing: moves + (clocked ? 1 : 0),
           needsDoingTitle: title ? title[0].toUpperCase() + title.slice(1) : "",
           awaitingRenewal: isAwaitingRenewal(l),
+          playoff: sleeperUserId && currentNflWeek > getRegularSeasonWeeks(l) && winnersBrackets?.[l.league_id]
+            ? myPlayoffStatus(winnersBrackets[l.league_id], leagueOverviewData[l.league_id]?.rosters ?? [], sleeperUserId)
+            : null,
         };
       });
-  }, [leagues, activity, leagueMgmtData, todoItems, todoDone, clock, practiceClock, clockOff, now]);
+  }, [leagues, activity, leagueMgmtData, todoItems, todoDone, clock, practiceClock, clockOff, now, sleeperUserId, currentNflWeek, winnersBrackets, leagueOverviewData]);
 }

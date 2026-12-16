@@ -174,9 +174,14 @@ export function buildDynamicPickValues({
         if (cumFinish >= 0.8) { ceilFinishPos = finishPos; break; }
       }
       const derivedFinishRange = `${floorFinishPos}-${ceilFinishPos}`;
+      // A slot the sim always lands on is set (12/16, the user: from the fantasy playoffs "1.01 thru 1.06 is locked",
+      // reverse Max PF among the teams that missed them, with no regular-season points left to move it).
+      const certain = likelySlots[0] && likelySlots[0].probability >= 0.999 ? likelySlots[0].slot : null;
       return [key, {
         bucket: bestBucket,
-        label: `${bestBucket[0].toUpperCase()}${bestBucket.slice(1)} most likely`,
+        label: certain != null
+          ? `${pick.round}.${String(certain).padStart(2, "0")} locked in`
+          : `${bestBucket[0].toUpperCase()}${bestBucket.slice(1)} most likely`,
         expectedValue,
         expectedSlot,
         floorValue: Math.min(...slotValues),

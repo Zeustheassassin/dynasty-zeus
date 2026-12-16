@@ -51,6 +51,14 @@ describe("buildDynamicPickValues", () => {
     expect(best).toMatchObject({ expectedSlot: 2, expectedValue: 6000, finishRange: "1-1", issuerPlayoffOdds: 100 });
     expect(worst).toMatchObject({ slotProbabilities: [1, 0] });
     expect(worst.likelySlots?.[0]).toEqual({ slot: 1, probability: 1 });
+    // A slot the sim always lands on names itself (12/16: the non-playoff teams' 1.01–1.06 from the fantasy playoffs on).
+    expect(worst.label).toBe("1.01 locked in");
+    expect(best.label).toBe("1.02 locked in");
+  });
+
+  it("keeps the band read while the slot is still open", () => {
+    const out = buildDynamicPickValues({ ...base, selectedLeagueSimulation: simOf({ 1: [0, 0.6, 0.4], 2: [0, 0.4, 0.6] }), allPicks: [pick(1)] });
+    expect(out[`${NEXT}-1-1`].label).toBe("Early most likely");
   });
 
   it("reads a round the user priced slot by slot as the odds of each slot times the user's value there", () => {

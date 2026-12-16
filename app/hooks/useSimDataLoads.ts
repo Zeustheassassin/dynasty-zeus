@@ -19,7 +19,7 @@ import type { useNflState } from "./useNflState";
  * Moved whole out of useAppState, called where the effects sat (follow-up F8, 2026-12-04).
  */
 export function useSimDataLoads({
-  mainTab, leagueHubTab, tradeHubSection, onLeaguePage, showsSim, selectedLeague, currentNflWeek,
+  mainTab, leagueHubTab, tradeHubSection, onLeaguePage, showsSim, selectedLeague, leagues, currentNflWeek,
   projectionWeek, setProjectionWeek, projectionLoaded, setProjectionLoaded, projectionSources, loadProjections,
   loadRedraftValues, loadNflState, loadSchedule,
   leagueWeeklyMatchups, setLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups, setLeagueWinnersBrackets,
@@ -35,6 +35,8 @@ export function useSimDataLoads({
     /** The league page's Simulator part is open. */
     showsSim: boolean;
     selectedLeague: SleeperLeague | null;
+    /** Every league: each one's bracket is read once it is in its playoffs. */
+    leagues: readonly SleeperLeague[];
     currentNflWeek: number;
     projectionSources: typeof EVERY_EXTRA_SOURCE;
   }) {
@@ -153,22 +155,27 @@ export function useSimDataLoads({
     loadLeagueWeeklyHistory();
   }, [mainTab, leagueHubTab, showsSim, tradeHubSection, selectedLeague, currentNflWeek, leagueWeeklyMatchups, liveWeekMatchupsFetchedAt, setLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups]);
 
-  // The selected league's playoff bracket, once the league is in its playoffs (2026-12-09). The Season Simulator
-  // plays it from where it really stands: decided games kept, teams knocked out left out (simulateLeague's
-  // winnersBracket). Loaded on every screen, not only the Simulator: its odds feed Direction and the trade previews
-  // everywhere, and without the bracket a team that is out would still read title odds. One small read a league,
-  // asked again when older than WINNERS_BRACKET_MAX_AGE_MS (it changes only as a round is settled).
+  // Every league's playoff bracket, once that league is in its playoffs (2026-12-09; every league, not only the
+  // selected one, since 12/16). The Season Simulator plays the selected league's from where it really stands:
+  // decided games kept, teams knocked out left out (simulateLeague's winnersBracket). Its odds feed Direction and
+  // the trade previews everywhere, and without the bracket a team that is out would still read title odds. The
+  // league sidebar marks each league the user is still alive in, and dims the ones they are out of
+  // (useShellLeagues). One small read a league, asked again when older than WINNERS_BRACKET_MAX_AGE_MS (it changes
+  // only as a round is settled).
   const bracketFetchedAtRef = useRef<Record<string, number>>({});
   useEffect(() => {
-    const leagueId = selectedLeague?.league_id;
-    if (!leagueId || !(currentNflWeek > getRegularSeasonWeeks(selectedLeague))) return;
-    const fetchedAt = bracketFetchedAtRef.current[leagueId];
-    if (fetchedAt != null && Date.now() - fetchedAt < WINNERS_BRACKET_MAX_AGE_MS) return;
-    bracketFetchedAtRef.current[leagueId] = Date.now();
-    void sleeperApi.getLeagueWinnersBracket(leagueId).then((bracket) => {
-      // A failed read is asked again on the next visit; the bracket in hand (if any) stays.
-      if (!Array.isArray(bracket)) { delete bracketFetchedAtRef.current[leagueId]; return; }
-      setLeagueWinnersBrackets((prev) => ({ ...prev, [leagueId]: bracket }));
-    });
-  }, [mainTab, leagueHubTab, selectedLeague, currentNflWeek, setLeagueWinnersBrackets]);
+    if (!(currentNflWeek > 0)) return;
+    for (const league of leagues) {
+      const leagueId = league.league_id;
+      if (!leagueId || !(currentNflWeek > getRegularSeasonWeeks(league))) continue;
+      const fetchedAt = bracketFetchedAtRef.current[leagueId];
+      if (fetchedAt != null && Date.now() - fetchedAt < WINNERS_BRACKET_MAX_AGE_MS) continue;
+      bracketFetchedAtRef.current[leagueId] = Date.now();
+      void sleeperApi.getLeagueWinnersBracket(leagueId).then((bracket) => {
+        // A failed read is asked again on the next visit; the bracket in hand (if any) stays.
+        if (!Array.isArray(bracket)) { delete bracketFetchedAtRef.current[leagueId]; return; }
+        setLeagueWinnersBrackets((prev) => ({ ...prev, [leagueId]: bracket }));
+      });
+    }
+  }, [mainTab, leagueHubTab, selectedLeague, leagues, currentNflWeek, setLeagueWinnersBrackets]);
 }

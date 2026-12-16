@@ -20,6 +20,15 @@ export function BoltIcon({ size = 18, className }: IconProps) {
   );
 }
 
+/** The playoff mark in the league sidebar (12/16): still alive, or champion. */
+export function TrophyIcon({ size = 14, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+      <path d="M7 3h10v2h3.5v2.5A4.5 4.5 0 0 1 16.6 12 5.5 5.5 0 0 1 13 14.8V17h3v4H8v-4h3v-2.2A5.5 5.5 0 0 1 7.4 12 4.5 4.5 0 0 1 3.5 7.5V5H7zm0 4H5.5v.5A2.5 2.5 0 0 0 7.1 9.8 6 6 0 0 1 7 8.5zm10 0v1.5a6 6 0 0 1-.1 1.3 2.5 2.5 0 0 0 1.6-2.3V7z" />
+    </svg>
+  );
+}
+
 export function CrownIcon({ size = 14, className }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>

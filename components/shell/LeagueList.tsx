@@ -2,9 +2,12 @@
 // The list of leagues (site revamp R1): the PC sidebar and the phone's league picker both show it.
 // "All leagues" first, then every league in Sleeper order: avatar, name, a crown where the user
 // is commissioner, a gold dot when there is a lineup to set there (12/03), and the league's grade.
+// In the playoffs (12/16) a green trophy where the user is still alive (gold once champion), and the
+// avatar and name dimmed where they missed the playoffs or have been knocked out.
 import type { ShellLeague } from "./useShellLeagues";
+import { myPlayoffTitle as playoffTitle } from "../../lib/helpers/playoffBracket";
 import GradeBadge from "../ui/GradeBadge";
-import { CrownIcon } from "./icons";
+import { CrownIcon, TrophyIcon } from "./icons";
 import { Avatar } from "../ui/Media";
 
 const ROW = "flex w-full items-center gap-2.5 rounded-[9px] px-2.5 text-left text-[13px] transition-colors";
@@ -39,6 +42,10 @@ export default function LeagueList({
       <nav aria-label="Leagues" className="flex flex-col gap-0.5">
         {leagues.map((league) => {
           const on = !allSelected && league.id === selectedId;
+          // Playoffs (12/16): out of the title (or never in it) dims the avatar and name; still alive gets a trophy.
+          const playoff = league.playoff;
+          const out = playoff?.kind === "out" || playoff?.kind === "missed";
+          const playoffWords = playoff ? playoffTitle(playoff) : null;
           return (
             <button
               key={league.id}
@@ -48,8 +55,23 @@ export default function LeagueList({
               aria-current={on ? "page" : undefined}
               className={`${ROW} ${rowHeight} ${on ? "bg-selected font-semibold text-white" : "text-ink-2 hover:bg-raised"} disabled:cursor-not-allowed disabled:opacity-40`}
             >
-              <Avatar avatar={league.avatar} name={league.name} size={26} />
-              <span className="min-w-0 flex-1 truncate" title={league.name}>{league.name}</span>
+              <span className={`flex shrink-0 ${out ? "opacity-40 grayscale" : ""}`}>
+                <Avatar avatar={league.avatar} name={league.name} size={26} />
+              </span>
+              <span className={`min-w-0 flex-1 truncate ${out && !on ? "text-ink-3" : ""}`} title={playoffWords ? `${league.name} · ${playoffWords}` : league.name}>
+                {league.name}
+                {out && <span className="sr-only">, {playoffWords}</span>}
+              </span>
+              {(playoff?.kind === "alive" || playoff?.kind === "champion") && (
+                <span
+                  className={`shrink-0 ${playoff.kind === "champion" ? "text-gold" : "text-good"}`}
+                  role="img"
+                  aria-label={playoffWords ?? undefined}
+                  title={playoffWords ?? undefined}
+                >
+                  <TrophyIcon />
+                </span>
+              )}
               {league.awaitingRenewal && (
                 <span className="shrink-0 text-[12px] font-normal text-ink-3" title="Last season's league: it hasn't renewed for the new season yet">Not renewed</span>
               )}

@@ -368,6 +368,51 @@ export function playoffStatusText(row: { playoffStatus?: "alive" | "out" | "cham
   return null;
 }
 
+/** The user's team in a league's playoffs, for the league sidebar (2026-12-16). */
+export type MyPlayoffStatus =
+  | { kind: "alive"; round: number | null }
+  | { kind: "champion" }
+  | { kind: "out"; round: number | null }
+  /** Not one of the winners bracket's teams. */
+  | { kind: "missed" };
+
+/**
+ * Where the user's team stands in a league's winners bracket (the user, 12/16: "which teams are still alive in the
+ * winners bracket and which are either not in the playoffs or already lost"). `rosters`: the league's rosters, for the
+ * user's team and the standings that seed the first round. Null when the bracket can't be read or the user has no
+ * team there. Read from the games Sleeper has settled: a round's results show once Sleeper writes them in.
+ */
+export function myPlayoffStatus(
+  matches: readonly BracketMatch[] | null | undefined,
+  rosters: ReadonlyArray<{ roster_id: number; owner_id?: string | null; co_owners?: readonly string[] | null; settings?: { wins?: number; fpts?: number; fpts_decimal?: number } | null }>,
+  userId: string,
+): MyPlayoffStatus | null {
+  const mine = rosters.find((r) => String(r.owner_id) === userId || (r.co_owners ?? []).some((id) => String(id) === userId));
+  if (!mine) return null;
+  const points = (r: (typeof rosters)[number]) => Number(r.settings?.fpts || 0) + Number(r.settings?.fpts_decimal || 0) / 100;
+  const order = [...rosters]
+    .sort((a, b) => Number(b.settings?.wins || 0) - Number(a.settings?.wins || 0) || points(b) - points(a) || a.roster_id - b.roster_id)
+    .map((r) => Number(r.roster_id));
+  const bracket = readBracket(matches, order);
+  if (!bracket) return null;
+  const me = Number(mine.roster_id);
+  if (!bracket.teams.includes(me)) return { kind: "missed" };
+  const standing = bracketStanding(bracket);
+  if (standing.champion === me) return { kind: "champion" };
+  if (standing.alive.has(me)) return { kind: "alive", round: standing.round };
+  return { kind: "out", round: standing.outRound.get(me) ?? null };
+}
+
+/** The sidebar's playoff mark in words, for its tooltip and screen readers. */
+export function myPlayoffTitle(status: MyPlayoffStatus): string {
+  switch (status.kind) {
+    case "champion": return "Champion";
+    case "alive": return status.round ? `Still alive in the playoffs: round ${status.round}` : "Still alive in the playoffs";
+    case "out": return status.round ? `Out of the playoffs: lost in round ${status.round}` : "Out of the playoffs";
+    case "missed": return "Missed the playoffs";
+  }
+}
+
 /** Where the bracket stands on the games decided so far. */
 export function bracketStanding(bracket: PlayoffBracket): BracketStanding {
   const final = bracketFinal(bracket);

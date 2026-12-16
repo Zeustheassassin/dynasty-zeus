@@ -924,7 +924,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   // and the trade previews (kept after useSimulatorState, where these effects have always run):
   // app/hooks/useSimDataLoads.ts.
   useSimDataLoads({
-    mainTab, leagueHubTab, tradeHubSection, onLeaguePage, showsSim, selectedLeague, currentNflWeek,
+    mainTab, leagueHubTab, tradeHubSection, onLeaguePage, showsSim, selectedLeague, leagues, currentNflWeek,
     projectionWeek, setProjectionWeek, projectionLoaded, setProjectionLoaded, projectionSources, loadProjections,
     loadRedraftValues, loadNflState, loadSchedule,
     leagueWeeklyMatchups, setLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups, setLeagueWinnersBrackets,
@@ -1158,6 +1158,7 @@ const leagueUpdating = updatingLeagueRosters
     leagueHubTab,
     leagueOverviewData,
     leagueMgmtData,
+    leagueWinnersBrackets,
     todoItems,
     todoDone,
     // The bell counts what Home's Worth knowing lists (the alerts the user reads); the feed behind it has them all.
