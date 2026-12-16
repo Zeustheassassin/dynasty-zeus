@@ -299,19 +299,21 @@ const rFitted = (rows: readonly R[]) => fitFromPlays([...rows], RDESIGN, rOutcom
 const LOTG = "nine:love_of_the_game" as const;
 
 describe("sub-routes", () => {
-  it("are switched on by the user: Love of the Game and TE's flat split (2026-11-10), ten more for WR (2026-11-18)", () => {
+  it("are switched on by the user: TE's flat split (2026-11-10), ten more for WR (2026-11-18); Love of the Game out (2026-12-16)", () => {
+    // Love of the Game was the first one on (2026-11-10); since 2026-12-16 it counts toward the route count only and
+    // never reaches the grading (routeVariants.ts COUNT_ONLY_SUB_ROUTES).
     expect(ENABLED_SUB_ROUTES).toEqual({
       qb_aae: [], rb_srae: [], te_saeb: [],
       wr_sae: [
-        LOTG, "nine:nine", "nine:back_shoulder_fade", "nine:seam", "curl:short", "curl:intermediate",
+        "nine:nine", "nine:back_shoulder_fade", "nine:seam", "curl:short", "curl:intermediate",
         "slant:true_slant", "slant:drag", "flat:quick_out", "flat:true_flat", "other:zig",
       ],
-      te_saer: [LOTG, "flat:true_flat", "flat:quick_out"],
+      te_saer: ["flat:true_flat", "flat:quick_out"],
     });
     // One spec per family, in the order the families first appear.
     expect(enabledSpecs("wr_sae").map((s) => s.column)).toEqual(["double_coverage", "red_zone", "sub_route:nine", "sub_route:curl", "sub_route:slant", "sub_route:flat", "sub_route:other"]);
     const nine = enabledSpecs("wr_sae").find((s) => s.column === "sub_route:nine")!;
-    expect(nine.buckets).toEqual(["love_of_the_game", "nine", "back_shoulder_fade", "seam", "rest"]);
+    expect(nine.buckets).toEqual(["nine", "back_shoulder_fade", "seam", "rest"]);
     expect(enabledSpecs("wr_sae", undefined, []).map((s) => s.column)).toEqual(["double_coverage", "red_zone"]);
     expect(subRouteLabel(LOTG)).toBe("Nine: Love of the game");
     expect(subRouteOf({ route_type: "nine", route_variant: "seam" })).toBe("nine:seam");
@@ -378,7 +380,7 @@ describe("sub-routes", () => {
     expect(lotg.reps).toBe(splitLotg.length);
     expect(lotg.wins).toBe(splitLotg.filter((x) => x.y === 1).length);
     expect(lotg.restReps).toBe(thin.filter((x) => rTagged(x) && x.route_variant === "nine").length);
-    expect(lotg.enabled).toBe(true);
+    expect(lotg.enabled).toBe(false); // count-only since 2026-12-16: never switched on
     expect(lotg.testable).toBe(false);
     expect(lotg.short).toContain(`/${SUB_ROUTE_TEST_MIN_REPS} routes`);
     expect(ready.find((r) => r.id === "curl:short")!.short).toContain("other split routes to compare");
@@ -515,9 +517,9 @@ describe("a sub-route nobody tries to win (Love of the Game, 2026-11-18)", () =>
     expect(NEVER_WON_SUB_ROUTES).toEqual([LOTG]);
     expect(subRouteSpecs([LOTG, "nine:seam"])[0].neverWon).toEqual(["love_of_the_game"]);
     expect(subRouteSpecs(["nine:seam"])[0].neverWon).toBeUndefined();
-    for (const key of ["wr_sae", "te_saer"] as const) {
-      expect(enabledSpecs(key).find((x) => x.family === "nine")!.neverWon).toEqual(["love_of_the_game"]);
-    }
+    // Since 2026-12-16 it isn't on any board's spec: it counts toward the route count only (COUNT_ONLY_SUB_ROUTES).
+    expect(enabledSpecs("wr_sae").find((x) => x.family === "nine")!.neverWon).toBeUndefined();
+    expect(enabledSpecs("te_saer").find((x) => x.family === "nine")).toBeUndefined();
   });
 
   it("expects 0%, with no ridge holding it up, red zone or not", () => {

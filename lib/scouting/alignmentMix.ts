@@ -13,6 +13,7 @@
 
 import type { ScoutingGame, TEPlay } from "../types";
 import type { CoverageSpot } from "../pff/teamUnits";
+import { isCountOnlyRoute } from "./routeVariants";
 
 export type AlignmentMix = Record<CoverageSpot, number>;
 
@@ -53,10 +54,11 @@ export function wrRoutesBySpot(rows: readonly CellsRow[], tagRows: readonly Cell
 }
 
 /** A TE's charted routes per game by spot. */
-export function teRoutesBySpot(plays: readonly Pick<TEPlay, "game_id" | "play_type" | "positioning">[]): Map<string, AlignmentMix> {
+export function teRoutesBySpot(plays: readonly Pick<TEPlay, "game_id" | "play_type" | "positioning" | "route_variant">[]): Map<string, AlignmentMix> {
   const out = new Map<string, AlignmentMix>();
   for (const p of plays) {
-    if (p.play_type !== "route_run") continue;
+    // A count-only sub-route (Love of the Game) is left out, as the WR cells leave it out (migration 144).
+    if (p.play_type !== "route_run" || isCountOnlyRoute(p)) continue;
     const spot = TE_SPOT[p.positioning];
     if (!spot) continue;
     const m = out.get(p.game_id) ?? empty();

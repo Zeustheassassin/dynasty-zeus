@@ -241,6 +241,9 @@ export const OWN_LEVEL_FAMILIES: Record<CorrectionKey, readonly string[]> = {
 // route neither costs nor credits a player; it's left out of the correction's
 // fit, and in a family anchored to today's model its share of the family's
 // expected total still moves to the family's other split routes.
+// Since 2026-12-16 Love of the Game isn't graded at all (the user: "the same as if i marked No Route Run for everything
+// except the Route Count"; routeVariants.ts COUNT_ONLY_SUB_ROUTES, migration 144): its routes never reach a cell, so it
+// left ENABLED_SUB_ROUTES. It stays here so a stray one would still be judged at 0%, never as a missed nine.
 export const NEVER_WON_SUB_ROUTES: readonly SubRouteId[] = ["nine:love_of_the_game"];
 // The logit a never-won bucket carries: expected ~4e-18, 0% to any precision shown.
 const NEVER_WON_LOGIT = -40;
@@ -248,13 +251,13 @@ const NEVER_WON_LOGIT = -40;
 export const ENABLED_SUB_ROUTES: Record<CorrectionKey, readonly SubRouteId[]> = {
   qb_aae: [], rb_srae: [], te_saeb: [],
   wr_sae: [
-    "nine:love_of_the_game", "nine:nine", "nine:back_shoulder_fade", "nine:seam",
+    "nine:nine", "nine:back_shoulder_fade", "nine:seam",
     "curl:short", "curl:intermediate",
     "slant:true_slant", "slant:drag",
     "flat:quick_out", "flat:true_flat",
     "other:zig",
   ],
-  te_saer: ["nine:love_of_the_game", "flat:true_flat", "flat:quick_out"],
+  te_saer: ["flat:true_flat", "flat:quick_out"],
 };
 
 /** A route or sub-route key as a label ("love_of_the_game" → "Love of the game"). */

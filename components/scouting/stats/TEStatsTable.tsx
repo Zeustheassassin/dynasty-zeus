@@ -15,6 +15,7 @@ import { contextCols } from "./contextCols";
 import type { TagStatValue } from "../../../lib/scouting/tagStats";
 import type { PffTotals } from "../../../lib/pff/totals";
 import { isTERoute } from "../../../lib/scouting/chartedCounts";
+import { isCountOnlyRoute } from "../../../lib/scouting/routeVariants";
 
 interface Props {
   prospects: Prospect[];
@@ -179,8 +180,10 @@ export function buildTEStatRows(prospects: Prospect[], games: ScoutingGame[], te
       .filter((p) => p.position === "TE")
       .map((p) => {
         const pPlays = playsByProspect.get(p.id) ?? [];
-        // isTERoute is shared with the Big Board's Routes column.
-        const routePlays = pPlays.filter(isTERoute);
+        // isTERoute is shared with the Big Board's Routes column: his route count. Every rate and split reads the
+        // graded routes: a count-only sub-route (Love of the Game) is left out of them.
+        const allRoutes = pPlays.filter(isTERoute);
+        const routePlays = allRoutes.filter((pl) => !isCountOnlyRoute(pl));
         const blockPlays = pPlays.filter((pl) => pl.play_type === "run_block" || pl.play_type === "pass_block");
         const decoyPlays = pPlays.filter((pl) => pl.play_type === "decoy");
         const ratedRoutes = routePlays.filter((pl) => pl.was_open !== null);
@@ -197,7 +200,7 @@ export function buildTEStatRows(prospects: Prospect[], games: ScoutingGame[], te
           yr: p.draft_class_year,
           g: gamesByProspect.get(p.id) ?? 0,
           snaps: pPlays.length,
-          routes: routePlays.length,
+          routes: allRoutes.length,
           blocks: blockPlays.length,
           ...roleFitRow("TE", roleFits.get(p.id)),
           rated_routes_n: ratedRoutes.length,

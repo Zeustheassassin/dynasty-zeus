@@ -86,8 +86,11 @@ describe("prospect_sample_counts (migration 102)", () => {
   });
 
   it("filters TE rated routes like isRatedTERoute", () => {
-    expect(ae).toMatch(/isRatedTERoute = \(pl: TEPlay\) => pl\.play_type === "route_run" && pl\.was_open !== null;/);
+    // Since 2026-12-16 (migration 144) a count-only sub-route (Love of the Game) is never a rated route, in both.
+    expect(ae).toMatch(/isRatedTERoute = \(pl: TEPlay\) => pl\.play_type === "route_run" && pl\.was_open !== null && !isCountOnlyRoute\(pl\);/);
     expect(sql).toMatch(/tp\.play_type = 'route_run'\s+AND tp\.was_open IS NOT NULL/);
+    const sql144 = readFileSync(join(process.cwd(), "supabase/migrations/144_love_of_the_game_count_only.sql"), "utf8");
+    expect(sql144).toContain("WHERE tp.play_type = 'route_run'::text AND tp.route_variant IS DISTINCT FROM 'love_of_the_game'::text AND tp.was_open IS NOT NULL");
   });
 
   it("is additive and readable by signed-in users", () => {

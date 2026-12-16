@@ -27,7 +27,7 @@ import { pct } from "../shared/chartingTypes";
 import { ROUTE_LABELS, ROUTE_TYPES as TREE_ROUTES } from "../shared/chartingConstants";
 import RouteVariantPicker, { RouteVariantMark } from "../shared/RouteVariantPicker";
 import { useRouteVariant } from "../shared/hooks/useRouteVariant";
-import { NOT_OPEN_SUB_ROUTES, routeVariantSpec } from "../../../lib/scouting/routeVariants";
+import { isCountOnlyRoute, NOT_OPEN_SUB_ROUTES, routeVariantSpec } from "../../../lib/scouting/routeVariants";
 import { RB_BACKFIELD_ROUTES, RB_ROUTE_RUN_DEFAULT, rbBucketFor, rbRouteOffered } from "../../../lib/scouting/rbRouteTree";
 import { isRBBlock, isRBCarry, usualRBPlay, type UsualRBPlay } from "../../../lib/scouting/usualAlignment";
 import RBPlayerCharts from "./RBPlayerCharts";
@@ -278,7 +278,10 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
   const stats = useMemo(() => {
     const plays = samplePlays;
     const runPlays = plays.filter(isRunPlay);
-    const routeRuns = plays.filter((p) => p.run_type === "route");
+    // His route count reads every route run; the rates and the route breakdown read the graded ones: a count-only
+    // sub-route (Love of the Game, routeVariants.ts COUNT_ONLY_SUB_ROUTES) is left out of them.
+    const allRouteRuns = plays.filter((p) => p.run_type === "route");
+    const routeRuns = allRouteRuns.filter((p) => !isCountOnlyRoute(p));
     const runAttempts = runPlays.length;
 
     // Formation breakdown (run plays only, not block/decoy/route plays)
@@ -343,7 +346,8 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
       passBlockAttempts: passBlock.attempts,
       runBlockAttempts: runBlock.attempts,
       decoyAttempts: decoyPlays.length,
-      routeAttempts: routeRuns.length,
+      routeAttempts: allRouteRuns.length,
+      gradedRoutes: routeRuns.length,
       routeTargets,
       routeCatches,
       routeDrops,
@@ -759,7 +763,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                       <tfoot>
                         <tr className="border-t border-line-strong font-semibold text-ink">
                           <td className={TD}>Total</td>
-                          <td className={`${TD} text-right tabular-nums`}>{stats.routeAttempts}</td>
+                          <td className={`${TD} text-right tabular-nums`}>{stats.gradedRoutes}</td>
                           <td className={`${TD} text-right tabular-nums`}>{stats.routeOpen > 0 ? stats.routeOpen : "—"}</td>
                           <td className={`${TD} text-right tabular-nums`}>{stats.routeTargets > 0 ? stats.routeTargets : "—"}</td>
                           <td className={`${TD} text-right tabular-nums`}>{stats.routeCatches > 0 ? stats.routeCatches : "—"}</td>

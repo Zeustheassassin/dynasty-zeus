@@ -1757,6 +1757,9 @@ export interface ProspectWithStats extends Prospect {
    *  are left out, migration 107). */
   total_snaps: number;
   total_routes: number;
+  /** His graded routes: total_routes minus count-only sub-routes (Love of the Game, lib/scouting/routeVariants.ts).
+   *  Every rate reads this; the route count reads total_routes. Absent on rows built without it: read total_routes. */
+  graded_routes?: number;
   /** Every logged game, charted or not, set aside or not (the tape-work count). */
   total_games: number;
   /** His sample games: logged games minus set-aside imported ones (lib/scouting/sampleGames.ts).

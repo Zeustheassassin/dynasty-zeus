@@ -22,14 +22,16 @@ import { usePlayTags } from "../shared/hooks/usePlayTags";
 import PlayTagControls, { PlayTagBadges } from "../shared/PlayTagControls";
 import RouteVariantPicker, { RouteVariantMark } from "../shared/RouteVariantPicker";
 import { useRouteVariant } from "../shared/hooks/useRouteVariant";
-import { NOT_OPEN_SUB_ROUTES, splitByRouteVariant } from "../../../lib/scouting/routeVariants";
+import { isCountOnlyRoute, NOT_OPEN_SUB_ROUTES, splitByRouteVariant } from "../../../lib/scouting/routeVariants";
 import { usualWRAlignment } from "../../../lib/scouting/usualAlignment";
 import type { PlayFacts } from "../../../lib/scouting/playTags";
 import { computeSAEForPlays, computeCoreSAEForPlays, type WRDifficultyModel } from "../../../lib/scouting/aggregateMerge";
 import { inSample, sampleGames, sampleSwitchFor, setAsideGameIds } from "../../../lib/scouting/sampleGames";
 
 // A WR's sample play: a route run (his SAE sample, the Big Board dot's count).
-const isWRSampleRoute = (p: RoutePlay) => !p.no_route_run;
+// A count-only sub-route (Love of the Game) adds to his routes and nothing else: every rate, split and score below
+// reads it as No Route Run (routeVariants.ts COUNT_ONLY_SUB_ROUTES).
+const isWRSampleRoute = (p: RoutePlay) => !p.no_route_run && !isCountOnlyRoute(p);
 import { usePffGameLog } from "../pff/usePffGameLog";
 import { useGameContextLog } from "../context/useGameContextLog";
 import GameContextPanel from "../context/GameContextPanel";
@@ -174,9 +176,11 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
   const stats = useMemo(() => {
     const plays = samplePlays;
     const games = sampleGameList;
-    const routePlays  = plays.filter((p) => !p.no_route_run);
+    // His route count reads every route run; everything else reads the graded ones (no count-only sub-route).
+    const totalRoutes = plays.filter((p) => !p.no_route_run).length;
+    const routePlays  = plays.filter(isWRSampleRoute);
+    const gradedRoutes = routePlays.length;
     const totalSnaps  = plays.length;
-    const totalRoutes = routePlays.length;
 
     // Contested catches aren't charted here since 2026-11-10 (PFF's count).
     let tgt = 0, ctch = 0, drops = 0;
@@ -249,12 +253,12 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
     }).filter((c) => c.count > 0);
 
     const snapPct  = (n: number) => (totalSnaps  > 0 ? ((n / totalSnaps)  * 100).toFixed(1) : null);
-    const routePct = (n: number) => (totalRoutes > 0 ? ((n / totalRoutes) * 100).toFixed(1) : null);
-    const openRate  = totalRoutes > 0 ? ((totalOpen / totalRoutes) * 100).toFixed(1) : null;
+    const routePct = (n: number) => (gradedRoutes > 0 ? ((n / gradedRoutes) * 100).toFixed(1) : null);
+    const openRate  = gradedRoutes > 0 ? ((totalOpen / gradedRoutes) * 100).toFixed(1) : null;
     const catchRate = tgt > 0 ? ((ctch / tgt) * 100).toFixed(1) : null;
 
     return {
-      totalSnaps, totalRoutes, total: totalRoutes,
+      totalSnaps, totalRoutes, gradedRoutes, total: gradedRoutes,
       targets: tgt, catches: ctch, drops,
       openRate, catchRate, successRate: openRate,
       targetRate: routePct(tgt),
@@ -276,8 +280,8 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
         man: 0, manOpen: 0, press: 0, pressOpen: 0, zone: 0, zoneOpen: 0,
       };
       map[p.game_id].snaps++;
-      if (!p.no_route_run) {
-        map[p.game_id].routes++;
+      if (!p.no_route_run) map[p.game_id].routes++;
+      if (isWRSampleRoute(p)) {
         if (p.targeted) map[p.game_id].targets++;
         if (p.targeted && p.success) map[p.game_id].catches++;
         if (p.coverage === "man") { map[p.game_id].man++; if (p.was_open) map[p.game_id].manOpen++; }
@@ -464,7 +468,7 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
         <div className="space-y-4">
           {loading ? (
             <BoardEmpty>Loading…</BoardEmpty>
-          ) : stats.total === 0 ? (
+          ) : stats.totalRoutes === 0 ? (
             <BoardEmpty>No routes charted yet. Go to &quot;Chart Game&quot; to start logging plays.</BoardEmpty>
           ) : (
             <>
@@ -482,7 +486,7 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
                   <StatTiles label="His rates" stats={[
                     { label: "Open Rate (SRVC)", value: stats.openRate ? `${stats.openRate}%` : "—", note: "got open / total routes" },
                     { label: "Catch Rate", value: stats.catchRate ? `${stats.catchRate}%` : "—", note: `${stats.catches} caught / ${stats.targets} targeted` },
-                    { label: "Target Rate", value: stats.targetRate ? `${stats.targetRate}%` : "—", note: `${stats.targets} / ${stats.totalRoutes} routes` },
+                    { label: "Target Rate", value: stats.targetRate ? `${stats.targetRate}%` : "—", note: `${stats.targets} / ${stats.gradedRoutes} routes${stats.gradedRoutes < stats.totalRoutes ? " (ex. Love of the Game)" : ""}` },
                     { label: "Core SAE", value: coreSae.text, tone: coreSae.tone, note: "vs. expected, ex. Go & Screen",
                       title: "Open Rate Above Expected, excluding Go (Nine) and Screen routes. Each route is judged against routes like it (route, coverage incl. press, each route's own coverage effect, slot/outside, on/off line). Min. 15 core routes." },
                   ]} />
@@ -583,7 +587,7 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
 
               {(() => {
                 const pws = allProspects.find((p) => p.id === prospect.id);
-                const chartedPlays = plays.filter((p) => !p.no_route_run);
+                const chartedPlays = plays.filter(isWRSampleRoute);
                 function alignCounts(al: string, lineFilter?: boolean) {
                   const subset = chartedPlays.filter((p) => p.alignment === al && (lineFilter === undefined || p.on_line === lineFilter));
                   return { routes: subset.length, open: subset.filter((p) => p.was_open).length };
@@ -851,7 +855,7 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
                   <tfoot>
                     <tr className="border-t border-line-strong font-semibold text-ink">
                       <td colSpan={3} className={TD}><SampleTotalLabel games={games} /></td>
-                      <td className={`${TD} text-right tabular-nums`}>{stats.total}</td>
+                      <td className={`${TD} text-right tabular-nums`}>{stats.totalRoutes}</td>
                       <td className={`${TD} text-right tabular-nums`}>{stats.targets}</td>
                       <td className={`${TD} text-right tabular-nums`}>{stats.catches}</td>
                       <PffLogFooter pos="WR" totals={pff.totals} />

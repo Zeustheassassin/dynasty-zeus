@@ -31,6 +31,7 @@ import type { QBPlay, RBPlay, ScoutingGame } from "../types";
 import type { CountStatDef, GameCount } from "./countComponents";
 import { qbThrowDifficulty } from "./aboveExpected";
 import { sampleGameToProspect, setAsideGameIds } from "./sampleGames";
+import { isCountOnlyRoute } from "./routeVariants";
 
 /** prospect_game_route_counts (migration 064): a WR game's charted receiving counts. */
 export interface ProspectGameRouteCountsRow {
@@ -92,10 +93,10 @@ export const RB_CHARTED: readonly PlayCountDef<RBPlay>[] = [
     of: (pl) => (pl.run_type === "pass_block" && pl.success !== null ? one(pl.success === true) : null) },
   { key: "ch_rb_drop", label: "Drop%", source: "charted", pos: "RB", dir: -1, scale: 100, unit: "targets", floor: 8, suffix: "%",
     description: "Drops per target, from your charting (an uncatchable ball isn't a drop).",
-    of: (pl) => (pl.run_type === "route" && pl.targeted ? one(pl.success === false) : null) },
+    of: (pl) => (pl.run_type === "route" && !isCountOnlyRoute(pl) && pl.targeted ? one(pl.success === false) : null) },
   { key: "ch_rb_open", label: "Open%", source: "charted", pos: "RB", dir: 1, scale: 100, unit: "routes", floor: 15, suffix: "%",
     description: "Routes where he got open, from your charting.",
-    of: (pl) => (pl.run_type === "route" && pl.was_open !== null ? one(pl.was_open === true) : null) },
+    of: (pl) => (pl.run_type === "route" && !isCountOnlyRoute(pl) && pl.was_open !== null ? one(pl.was_open === true) : null) },
 ];
 
 interface RouteCountDef extends CountStatDef {

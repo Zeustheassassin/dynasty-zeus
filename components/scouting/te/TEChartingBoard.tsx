@@ -37,7 +37,7 @@ import { usePlayTags } from "../shared/hooks/usePlayTags";
 import PlayTagControls, { PlayTagBadges } from "../shared/PlayTagControls";
 import RouteVariantPicker, { RouteVariantMark } from "../shared/RouteVariantPicker";
 import { useRouteVariant } from "../shared/hooks/useRouteVariant";
-import { NOT_OPEN_SUB_ROUTES, splitByRouteVariant } from "../../../lib/scouting/routeVariants";
+import { isCountOnlyRoute, NOT_OPEN_SUB_ROUTES, splitByRouteVariant } from "../../../lib/scouting/routeVariants";
 import { usualTEAlignment } from "../../../lib/scouting/usualAlignment";
 import type { PlayFacts } from "../../../lib/scouting/playTags";
 import TEPlayerCharts from "./TEPlayerCharts";
@@ -176,7 +176,10 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
 
   const stats = useMemo(() => {
     const plays = samplePlays;
-    const routePlays = plays.filter((p) => p.play_type === "route_run");
+    // His route count reads every route run; every rate and breakdown reads the graded ones: a count-only sub-route
+    // (Love of the Game, routeVariants.ts COUNT_ONLY_SUB_ROUTES) is left out of them, as if no route was run.
+    const allRoutes  = plays.filter((p) => p.play_type === "route_run");
+    const routePlays = allRoutes.filter((p) => !isCountOnlyRoute(p));
     const blockPlays = plays.filter((p) => p.play_type === "run_block" || p.play_type === "pass_block");
     const runBlocks  = plays.filter((p) => p.play_type === "run_block");
     const passBlocks = plays.filter((p) => p.play_type === "pass_block");
@@ -230,7 +233,7 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
 
     return {
       totalPlays: plays.length,
-      routeAttempts: routePlays.length,
+      routeAttempts: allRoutes.length,
       blockAttempts: blockPlays.length,
       targets: targets.length,
       catches: catches.length,
@@ -276,7 +279,7 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
     const cov: Record<string, ReturnType<typeof emptyCov>> = {};
     const blk: Record<string, ReturnType<typeof emptyBlk>> = {};
     for (const p of plays) {
-      if (p.play_type === "route_run" && p.coverage) {
+      if (p.play_type === "route_run" && p.coverage && !isCountOnlyRoute(p)) {
         if (!cov[p.game_id]) cov[p.game_id] = emptyCov();
         const c = cov[p.game_id][p.coverage];
         c.count++;

@@ -72,7 +72,10 @@ describe("scoreRules", () => {
         }
       }
     }
-    expect(rule("WR", "subroutes:wr_sae")!.state).toContain("Nine: Love of the game");
+    expect(rule("WR", "subroutes:wr_sae")!.state).toContain("Nine: Nine");
+    // Love of the Game counts toward the route count only (2026-12-16): not a graded sub-route, not "judged at 0%".
+    expect(rule("WR", "subroutes:wr_sae")!.state).not.toContain("Love of the game");
+    expect(rule("WR", "subroutes:wr_sae")!.detail).not.toContain("never tried to win");
   });
 
   it("reads the Big Board sliders: a piece at 0 is off", () => {

@@ -48,9 +48,9 @@ describe("buildGradingReport", () => {
       })) as unknown as TEPlay[],
       gameRouteCells: null, gradingData: EMPTY_GRADING_DATA,
     }).models.find((m) => m.key === "te_saer")!;
+    // Love of the Game counts toward the route count only (2026-12-16): it never reaches the grading's routes.
     expect(te.subRoutes.map((r) => [r.id, r.reps, r.wins, r.restReps, r.enabled, r.testable])).toEqual([
-      ["nine:seam", 5, 5, 3, false, false],
-      ["nine:love_of_the_game", 3, 0, 5, true, false],
+      ["nine:seam", 5, 5, 0, false, false],
     ]);
   });
 

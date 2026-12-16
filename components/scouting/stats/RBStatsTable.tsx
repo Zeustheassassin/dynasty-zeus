@@ -8,6 +8,7 @@ import { computeRBAboveExpected, computeRBRunSliceSRAE } from "../../../lib/scou
 import { computeRBRoleFits } from "../../../lib/scouting/roleFitRB";
 import type { Prospect, ScoutingGame, RBPlay } from "../../../lib/types";
 import { isRBRun } from "../../../lib/scouting/chartedCounts";
+import { isCountOnlyRoute } from "../../../lib/scouting/routeVariants";
 import { roleFitCols, roleFitRow } from "./roleFitCols";
 import { pffCols, pffRow } from "./pffCols";
 import { tagCols, tagRow, tagValuesFor } from "./tagCols";
@@ -143,7 +144,10 @@ export function buildRBStatRows(prospects: Prospect[], games: ScoutingGame[], rb
         const pPlays = playsByProspect.get(p.id) ?? [];
         // isRBRun is shared with the Big Board's Runs column.
         const runPlays = pPlays.filter(isRBRun);
-        const routePlays = pPlays.filter((pl) => pl.run_type === "route");
+        // His route count reads every route run; the receiving rates read the graded ones (a count-only sub-route, Love
+        // of the Game, is left out of them).
+        const allRoutes = pPlays.filter((pl) => pl.run_type === "route");
+        const routePlays = allRoutes.filter((pl) => !isCountOnlyRoute(pl));
 
         const srae = sraeMap.get(p.id) ?? null;
         const slices = sliceMap.get(p.id);
@@ -207,7 +211,7 @@ export function buildRBStatRows(prospects: Prospect[], games: ScoutingGame[], rb
           rb_n:     runBlockPlays.length,
           decoy_n:  decoyPlays.length,
           // Receiving
-          rec_routes:    routePlays.length,
+          rec_routes:    allRoutes.length,
           rec_tgts:      recTgts,
           rec_tgt_pct:   pct(recTgts, routePlays.length),
           rec_catch_pct: pct(recCatches, recTgts),

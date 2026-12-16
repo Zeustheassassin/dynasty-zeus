@@ -17,6 +17,7 @@
 import type { ProspectWithStats, QBPlay, RBPlay, RouteType, ScoutingGame, TEPlay } from "../types";
 import { isGradedThrow, isRBRun, percentileRanks, playsByProspect, type OverviewPage, type OverviewStat } from "./overviewStats";
 import { computeRadarTier, type RadarTier } from "./radarTier";
+import { isCountOnlyRoute } from "./routeVariants";
 import {
   CELL_TIER_MIN, COVERAGE_RANK_MIN, OVERALL_RANK_MIN, QB_DEPTHS, QB_FIELD_ZONES, QB_RANK_MIN, QB_SITUATIONS, QB_SPLITS, QB_TIER_MIN,
   RB_CONCEPTS, RB_EXTRAS, RB_EXTRA_RANK_MIN, RB_RANK_MIN, RB_ROUTE_KINDS, RB_SITUATIONS, RB_SPLITS, RB_TIER_MIN, ROUTE_TIER_MIN,
@@ -182,7 +183,8 @@ const RB_IN: Record<RBSituationKey, (p: RBPlay) => boolean> = {
   third: (p) => p.third_fourth_down === true,
   short: (p) => p.short_yardage === true,
 };
-const isRoute = (p: RBPlay) => p.run_type === "route";
+// Graded routes: a count-only sub-route (Love of the Game, routeVariants.ts) is on his route count only.
+const isRoute = (p: RBPlay) => p.run_type === "route" && !isCountOnlyRoute(p);
 /** A route charted before the buckets, or with none saved, counts with the other routes. */
 const kindOf = (p: RBPlay): RBRouteKind => (p.route_type === "flats" || p.route_type === "mid_curl" ? p.route_type : "big_boy_route");
 
@@ -244,7 +246,7 @@ const TE_COV: Record<SharedCoverageKey, (p: TEPlay) => boolean> = {
   press: (p) => p.coverage === "press",
   double: (p) => p.double_coverage === true || p.coverage === "double",
 };
-const isTERoute = (p: TEPlay) => p.play_type === "route_run";
+const isTERoute = (p: TEPlay) => p.play_type === "route_run" && !isCountOnlyRoute(p);
 const isBlock = (p: TEPlay) => p.play_type === "run_block" || p.play_type === "pass_block";
 const TE_BLOCK_IN: Record<TEBlockKey, (p: TEPlay) => boolean> = {
   all: () => true,

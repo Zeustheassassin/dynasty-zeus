@@ -36,6 +36,7 @@ import { GARBAGE_TIME_WEIGHT, type CorrectionKey } from "./tagCorrection";
 import { parseTagCells, type ProspectGameRouteTagCellsRow, type RouteTagCell } from "./aggregateMerge";
 import type { TagPosition } from "./playEra";
 import { inSample, sampleGameToProspect, setAsideGameIds } from "./sampleGames";
+import { isCountOnlyRoute } from "./routeVariants";
 
 const POS_KEY: Record<TagPosition, CorrectionKey> = { QB: "qb_aae", RB: "rb_srae", WR: "wr_sae", TE: "te_saer" };
 
@@ -81,9 +82,11 @@ const RB_STATS: PlayStat<RBPlay>[] = [
   { key: "tag_rb_btac", label: "BTAC%", pos: "RB", unit: "catches", dir: 1, description: "Catches with a broken tackle after the catch (tagged).", of: bool("broken_tackle_after_catch") },
 ];
 
+const gradedTE = (of: PlayStat<TEPlay>["of"]): PlayStat<TEPlay>["of"] => (pl) => (isCountOnlyRoute(pl) ? null : of(pl));
 const TE_STATS: PlayStat<TEPlay>[] = [
-  { key: "tag_te_press", label: "Press Win%", pos: "TE", unit: "press routes", dir: 1, description: "Release won vs press (tagged press routes).", of: bool("press_release", (v) => v === "won") },
-  { key: "tag_te_chip", label: "Chip%", pos: "TE", unit: "routes", dir: 0, description: "Routes where he chipped before releasing (tagged routes): usage.", of: bool("chipped_before_route") },
+  // A count-only sub-route (Love of the Game, routeVariants.ts) is on his route count only, never in a tag rate.
+  { key: "tag_te_press", label: "Press Win%", pos: "TE", unit: "press routes", dir: 1, description: "Release won vs press (tagged press routes).", of: gradedTE(bool("press_release", (v) => v === "won")) },
+  { key: "tag_te_chip", label: "Chip%", pos: "TE", unit: "routes", dir: 0, description: "Routes where he chipped before releasing (tagged routes): usage.", of: gradedTE(bool("chipped_before_route")) },
 ];
 
 interface CellStat extends TagStatDef { of: (c: RouteTagCell) => { n: number; hits: number } | null }

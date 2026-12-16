@@ -39,6 +39,7 @@ import type {
   TECoverage,
 } from "../types";
 import { ROUTE_TYPES } from "../../components/scouting/shared/chartingConstants";
+import { isCountOnlyRoute } from "./routeVariants";
 import type { OpponentTier } from "./opponentTier";
 import {
   makeDesign,
@@ -824,7 +825,8 @@ const TE_RIDGE_LAMBDA = 10;
 // better), and coverage, which added nothing on 2026-10-19, now earns its
 // place. Location (left / right) is left out — a side of the field, not a
 // difficulty.
-export const isRatedTERoute = (pl: TEPlay) => pl.play_type === "route_run" && pl.was_open !== null;
+// A count-only sub-route (Love of the Game, routeVariants.ts COUNT_ONLY_SUB_ROUTES) is a route on his count, never graded.
+export const isRatedTERoute = (pl: TEPlay) => pl.play_type === "route_run" && pl.was_open !== null && !isCountOnlyRoute(pl);
 const teOpen = (pl: TEPlay) => (pl.was_open ? 1 : 0);
 
 // How much each route counts toward a TE's own route score, by coverage (the

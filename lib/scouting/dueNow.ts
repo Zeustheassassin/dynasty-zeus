@@ -39,6 +39,7 @@ import { scoutingClassYear } from "./chartNext";
 import { sampleGameToProspect } from "./sampleGames";
 import { latestConsensusAt } from "./consensusBoard";
 import { nflDraftDay } from "../helpers/draftClass";
+import { isCountOnlyRoute } from "./routeVariants";
 
 export type DueState = "due" | "soon" | "waiting" | "later" | "watch" | "done";
 
@@ -399,7 +400,7 @@ export interface DueDataInputs {
   games: readonly { id: string; prospect_id: string; count_in_sample?: boolean }[];
   qbPlays: readonly Pick<QBPlay, "game_id" | "run_success">[];
   rbPlays: readonly Pick<RBPlay, "created_at" | "run_type" | "success">[];
-  tePlays: readonly Pick<TEPlay, "game_id" | "created_at" | "play_type" | "was_open">[];
+  tePlays: readonly Pick<TEPlay, "game_id" | "created_at" | "play_type" | "was_open" | "route_variant">[];
   routeTagCells: readonly ProspectGameRouteTagCellsRow[];
 }
 
@@ -525,7 +526,7 @@ export function dataItems(inp: DueDataInputs, marks: DueMarks): DueItem[] {
   const prospectOf = sampleGameToProspect(games);
   const rated = new Map<string, number>();
   for (const pl of tePlays) {
-    if (pl.play_type !== "route_run" || pl.was_open == null) continue;
+    if (pl.play_type !== "route_run" || pl.was_open == null || isCountOnlyRoute(pl)) continue;
     const id = prospectOf.get(pl.game_id);
     if (id) rated.set(id, (rated.get(id) ?? 0) + 1);
   }

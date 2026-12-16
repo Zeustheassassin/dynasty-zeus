@@ -65,6 +65,7 @@ import {
   type AESliceValue, type BucketRecipe, type Feature, type FeatureSet, type Rate, type RoleFit, type RoleTag,
 } from "./roleFit";
 import { sampleGameToProspect } from "./sampleGames";
+import { isCountOnlyRoute } from "./routeVariants";
 
 // Fewer known runs than this: no bucket.
 export const RB_MIN_RUNS = 25;
@@ -136,7 +137,8 @@ type RBSliceKey = keyof typeof RB_SLICES;
 const rateOf = (plays: RBPlay[], pred: (pl: RBPlay) => boolean): Rate => ({ hits: plays.filter(pred).length, n: plays.length });
 
 // The plays each rate counts over, and what counts as a hit.
-const routesOf = (plays: RBPlay[]) => plays.filter((pl) => pl.run_type === "route");
+// The graded routes: a count-only sub-route (Love of the Game, routeVariants.ts) is on his route count, never in a rate.
+const routesOf = (plays: RBPlay[]) => plays.filter((pl) => pl.run_type === "route" && !isCountOnlyRoute(pl));
 const RATES = {
   stuff:     (plays: RBPlay[]) => rateOf(plays.filter(isKnownRun), (pl) => pl.run_stuff),
   passPro:   (plays: RBPlay[]) => rateOf(plays.filter((pl) => pl.run_type === "pass_block" && pl.success !== null), (pl) => pl.success === true),
@@ -219,7 +221,7 @@ export function rbFeatures(inp: RBRoleInputs): FeatureSet {
   const mine = Object.fromEntries((Object.keys(RATES) as RateKey[]).map((k) => [k, RATES[k](plays)])) as Record<RateKey, Rate>;
   const runs = plays.filter(isKnownRun);
   const snaps = plays.length;
-  const routes = routesOf(plays).length;
+  const routes = plays.filter((pl) => pl.run_type === "route").length; // his route count (share of snaps)
   const f: FeatureSet = {
     srae: skillFeature("SRAE, all runs", slices.all.ae, slices.all.n, RUN_PRIOR, SCALE.srae, "runs"),
     loaded: skillFeature("vs a loaded box", slices.loaded.ae, slices.loaded.n, RUN_PRIOR, SCALE.loaded, "runs"),

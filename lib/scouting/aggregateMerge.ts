@@ -30,6 +30,7 @@ import { seasonWeights } from "./seasonWeight";
 import { addGameResidual, type ByGame } from "./contextEffects";
 import { COVERAGE_ERAS, coverageEra, coverageEras, type CoverageEra } from "./coverageEra";
 import { isTaggedPlay } from "./playEra";
+import { isCountOnlyRoute } from "./routeVariants";
 import { correctionDesign, enabledSpecs, fitTagCorrection, GARBAGE_TIME_WEIGHT, RECENTER_TAGGED } from "./tagCorrection";
 import { parseHeightInches } from "./prospectAge";
 import type { AESum, Rate } from "./roleFit";
@@ -46,6 +47,9 @@ export interface ProspectRouteStatsRow {
   total_games: number;
   total_snaps: number;
   total_routes: number;
+  /** His graded routes: total_routes minus count-only sub-routes (Love of the Game, routeVariants.ts), migration 144.
+   *  Absent before 144: read total_routes. Every rate and gate reads this; the route count reads total_routes. */
+  graded_routes?: number;
   /** Old typed yards (route_plays.yards). The view still returns them; nothing shows them. */
   total_yards: number;
   open_routes: number;
@@ -555,7 +559,7 @@ function computeSAE(
   cells: RouteCell[],
   model: WRDifficultyModel,
 ): number | null {
-  if (!v.has_charted_open_data || v.total_routes < 15) return null;
+  if (!v.has_charted_open_data || (v.graded_routes ?? v.total_routes) < 15) return null;
   return saeFromCells(cells, model);
 }
 
@@ -703,7 +707,7 @@ function computeSAESample(
   cells: RouteCell[],
   model: WRDifficultyModel,
 ): AESample | null {
-  if (!v.has_charted_open_data || v.total_routes < 15 || !model.model) return null;
+  if (!v.has_charted_open_data || (v.graded_routes ?? v.total_routes) < 15 || !model.model) return null;
   return sampleFromCells(cells, { ...model, model: model.model });
 }
 
@@ -833,7 +837,8 @@ export function computeSAEForPlays(
   model: WRDifficultyModel,
   game?: Pick<ScoutingGame, "created_at">,
 ): number | null {
-  return saeFromCells(routePlays.filter((p) => !p.no_route_run).map(playCell(coverageEra(game))), model);
+  // A count-only sub-route (Love of the Game) is a route on his count, never graded.
+  return saeFromCells(routePlays.filter((p) => !p.no_route_run && !isCountOnlyRoute(p)).map(playCell(coverageEra(game))), model);
 }
 
 // Per-game core-route SAE — ungated, mirrors computeSAEForPlays.
@@ -843,7 +848,7 @@ export function computeCoreSAEForPlays(
   game?: Pick<ScoutingGame, "created_at">,
 ): number | null {
   return saeFromCells(
-    routePlays.filter((p) => !p.no_route_run && !SAE_EX_ROUTE_TYPES.has(p.route_type)).map(playCell(coverageEra(game))),
+    routePlays.filter((p) => !p.no_route_run && !isCountOnlyRoute(p) && !SAE_EX_ROUTE_TYPES.has(p.route_type)).map(playCell(coverageEra(game))),
     model,
   );
 }
@@ -962,6 +967,7 @@ export function buildProspectsWithStats(
       charting_decision: deriveChartingDecision(p.charting_decision, total_games, p.position, samplePlays),
       total_snaps: v?.total_snaps ?? 0,
       total_routes: v?.total_routes ?? 0,
+      graded_routes: v?.graded_routes ?? v?.total_routes ?? 0,
       total_games,
       sample_games: sampleGameCount.get(p.id) ?? 0,
       targets: v?.targets ?? 0,

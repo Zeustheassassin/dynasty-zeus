@@ -170,3 +170,14 @@ export function splitByRouteVariant<P extends { route_variant?: RouteVariant | n
  *  is picked (the user, 2026-12-10: "when i select Love of the game route it automatically makes it a Got open No").
  *  Still changeable after. */
 export const NOT_OPEN_SUB_ROUTES: ReadonlySet<string> = new Set(["love_of_the_game"]);
+
+/** Sub-routes that count as a route run and nothing else (the user, 2026-12-16: Love of the Game "is just a route on
+ *  the guy's Route count that doesn't effect anything ... the same as if i marked No Route Run for everything except
+ *  the Route Count"). The play adds one to his routes; every rate, coverage split, chart, cell and score reads it as
+ *  if no route was run. QB throws aren't touched (a throw on one is a real throw). The views do the same in SQL
+ *  (migration 144: route_variant IS DISTINCT FROM 'love_of_the_game'). */
+export const COUNT_ONLY_SUB_ROUTES: ReadonlySet<string> = new Set(["love_of_the_game"]);
+
+/** True for a play whose sub-route only counts toward the route count (COUNT_ONLY_SUB_ROUTES). */
+export const isCountOnlyRoute = (p: { route_variant?: string | null }): boolean =>
+  p.route_variant != null && COUNT_ONLY_SUB_ROUTES.has(p.route_variant);

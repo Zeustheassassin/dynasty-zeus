@@ -63,6 +63,7 @@ import type { Prospect, QBPlay, RBPlay, ScoutingGame, TEPlay } from "../types";
 import type { ProspectGameAlignmentRow, ProspectGameRouteCellsRow } from "./aggregateMerge";
 import type { ProspectGameRouteCountsRow } from "./chartedComponents";
 import { gameSource, isTaggedPlay } from "./playEra";
+import { isCountOnlyRoute } from "./routeVariants";
 import MODEL_JSON from "./models/playerComps.json";
 
 export type CompPosition = "QB" | "RB" | "WR" | "TE";
@@ -241,7 +242,8 @@ export function rbGameTallies(plays: readonly RBPlay[]): Map<string, CompTally> 
       bump("RB", t, "box", yesNo(p.loaded_box));
       bump("RB", t, "explosive", yesNo(p.explosive_play));
       bump("RB", t, "broken", yesNo(p.broken_tackle));
-    } else if (p.run_type === "route") {
+    } else if (p.run_type === "route" && !isCountOnlyRoute(p)) {
+      // A count-only sub-route (Love of the Game) is a route on his role count only.
       bump("RB", t, "route", p.route_type);
       bump("RB", t, "wide", yesNo(p.aligned_as_wr));
       bump("RB", t, "target", yesNo(p.targeted));
@@ -294,7 +296,7 @@ export function teGameTallies(plays: readonly TEPlay[]): Map<string, CompTally> 
     const t = tallyOf("TE", out, p.game_id);
     bump("TE", t, "role", p.play_type === "route_run" ? "route" : p.play_type);
     bump("TE", t, "spot", TE_SPOT[p.positioning]);
-    if (p.play_type === "route_run") {
+    if (p.play_type === "route_run" && !isCountOnlyRoute(p)) {
       bump("TE", t, "tree", p.route_type);
       bump("TE", t, "depth", p.route_type ? ROUTE_FAMILY[p.route_type] : null);
       bump("TE", t, "coverage", p.coverage);

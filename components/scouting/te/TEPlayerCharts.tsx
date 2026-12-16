@@ -3,6 +3,8 @@ import { useMemo } from "react";
 import type { Prospect, ProspectWithStats, ScoutingGame, TEPlay, TEPositioning } from "../../../lib/types";
 import { ROUTE_RADAR_TYPES, ROUTE_RADAR_LABEL, ROUTE_RADAR_ANGLE_DEG } from "../shared/routeTreeRadar";
 import { sampleGameToProspect } from "../../../lib/scouting/sampleGames";
+// The charts read graded routes: a count-only sub-route (Love of the Game) is only on his route count.
+import { isCountOnlyRoute } from "../../../lib/scouting/routeVariants";
 import RadarChartSVG, {
   computeRadarTier,
   RadarCardHeader,
@@ -60,7 +62,7 @@ export default function TEPlayerCharts({ prospect, allProspects, allGames, leagu
     const posDist: Partial<Record<TEPositioning, number[]>> = {};
     let chartedCount = 0;
     for (const pid of teProspectIds) {
-      const routePlays = (playsByProspect.get(pid) ?? []).filter((p) => p.play_type === "route_run");
+      const routePlays = (playsByProspect.get(pid) ?? []).filter((p) => p.play_type === "route_run" && !isCountOnlyRoute(p));
       if (routePlays.length === 0) continue;
       chartedCount++;
       for (const rt of ROUTE_RADAR_TYPES) {
@@ -77,7 +79,7 @@ export default function TEPlayerCharts({ prospect, allProspects, allGames, leagu
       }
     }
 
-    const myRoutePlays = (playsByProspect.get(prospect.id) ?? []).filter((p) => p.play_type === "route_run");
+    const myRoutePlays = (playsByProspect.get(prospect.id) ?? []).filter((p) => p.play_type === "route_run" && !isCountOnlyRoute(p));
 
     const routeSpokes: RadarSpoke[] = ROUTE_RADAR_TYPES.map((rt) => {
       const subset = myRoutePlays.filter((p) => p.route_type === rt);

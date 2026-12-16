@@ -21,6 +21,7 @@ import { pastFirstRead } from "./chartedComponents";
 import { middleAdjustment } from "./middleUsage";
 import type { QBFullSeasons, QBPocket } from "./qbStyle";
 import { sampleGameCounts, sampleGameToProspect } from "./sampleGames";
+import { isCountOnlyRoute } from "./routeVariants";
 
 export type OverviewFmt = "pct0" | "pct1" | "dec1" | "dec2" | "int" | "text";
 /** Which bar colour: the user's charting or PFF. */
@@ -161,8 +162,8 @@ export function wrOverview(p: ProspectWithStats, pff: PffValues, cover: PffCover
       metric("adot", "aDOT", pff.pff_radot ?? null, "dec1", { tone: "pff", dir: 0, minN: 0, n: num(pff, "pff_tgt"), barMax: 25, detail: "yards downfield per target", tooltip: `${PFF}: average depth of target.` }),
     ]
     : [
-      rate("tprr", "Routes targeted", p.targets, p.total_routes, { tone: "chart", dir: 1, minN: 50, fmt: "pct1", tooltip: `${NO_PFF}: targets ÷ routes.` }),
-      rate("rprr", "Routes w/ catch", p.catches, p.total_routes, { tone: "chart", dir: 1, minN: 50, fmt: "pct1", tooltip: `${NO_PFF}: catches ÷ routes.` }),
+      rate("tprr", "Routes targeted", p.targets, p.graded_routes ?? p.total_routes, { tone: "chart", dir: 1, minN: 50, fmt: "pct1", tooltip: `${NO_PFF}: targets ÷ routes.` }),
+      rate("rprr", "Routes w/ catch", p.catches, p.graded_routes ?? p.total_routes, { tone: "chart", dir: 1, minN: 50, fmt: "pct1", tooltip: `${NO_PFF}: catches ÷ routes.` }),
       rate("catch", "Catch rate", p.catches, p.targets, { tone: "chart", dir: 1, minN: 15, fmt: "pct1", tooltip: `${NO_PFF}: catches ÷ targets.` }),
       rate("drop", "Drop rate", p.drops, p.catches + p.drops, { tone: "chart", dir: -1, minN: 15, fmt: "pct1", detail: `${p.drops} / ${p.catches + p.drops} catchable`, tooltip: `${NO_PFF}: drops ÷ (catches + drops).` }),
     ];
@@ -434,7 +435,8 @@ export function rbOverview(plays: readonly RBPlay[], pff: PffValues, cover: PffC
     main.push({ key: "rushing", title: "Rushing", size: "md", stats: rushing });
   }
 
-  const routes = plays.filter((pl) => pl.run_type === "route");
+  // Graded routes: a count-only sub-route (Love of the Game, routeVariants.ts) is on his route count only.
+  const routes = plays.filter((pl) => pl.run_type === "route" && !isCountOnlyRoute(pl));
   const receiving: OverviewStat[] = hasPff(pff)
     ? [
       rate("rb_tprr", "Routes targeted", num(pff, "pff_tgt"), num(pff, "pff_routes"), { tone: "pff", dir: 1, minN: 30, tooltip: `${PFF}: targets ÷ routes run.` }),
@@ -477,7 +479,9 @@ export function rbOverview(plays: readonly RBPlay[], pff: PffValues, cover: PffC
 
 export function teOverview(plays: readonly TEPlay[], pff: PffValues, cover: PffCover | null, games: number): OverviewPage {
   const PFF = pffSource(cover);
-  const routes = plays.filter((pl) => pl.play_type === "route_run");
+  // His route count reads every route run; the rates read the graded ones (no count-only sub-route, Love of the Game).
+  const allRoutes = plays.filter((pl) => pl.play_type === "route_run");
+  const routes = allRoutes.filter((pl) => !isCountOnlyRoute(pl));
   const blocks = plays.filter((pl) => pl.play_type === "run_block" || pl.play_type === "pass_block");
   const cov = (key: string, label: string, hit: (pl: TEPlay) => boolean, minN: number, note?: string) => {
     const list = routes.filter(hit);
@@ -542,7 +546,7 @@ export function teOverview(plays: readonly TEPlay[], pff: PffValues, cover: PffC
   });
 
   return {
-    meta: [count(games, "game"), count(plays.length, "snap"), count(routes.length, "route"), count(blocks.length, "block")],
+    meta: [count(games, "game"), count(plays.length, "snap"), count(allRoutes.length, "route"), count(blocks.length, "block")],
     main: [
       {
         key: "coverage", title: "Winning routes · open rate vs coverage", size: "lg", stats: [
