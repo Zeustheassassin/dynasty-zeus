@@ -827,6 +827,22 @@ const TE_RIDGE_LAMBDA = 10;
 // difficulty.
 // A count-only sub-route (Love of the Game, routeVariants.ts COUNT_ONLY_SUB_ROUTES) is a route on his count, never graded.
 export const isRatedTERoute = (pl: TEPlay) => pl.play_type === "route_run" && pl.was_open !== null && !isCountOnlyRoute(pl);
+/** A route on his sample count (the Big Board dot, Fully Charted, Chart Next; prospect_sample_counts te_rated_routes):
+ *  every rated route, count-only ones included (the user, 2026-12-16: they count toward the route count, and the
+ *  sample is a route count). The TE-SAER score itself reads isRatedTERoute. */
+export const isTESampleRoute = (pl: TEPlay) => pl.play_type === "route_run" && pl.was_open !== null;
+
+/** Each TE's count-only routes in his sample games: what his sample adds to the TE-SAER sample's rated routes. */
+export function countOnlyTERoutes(games: readonly ScoutingGame[], tePlays: readonly TEPlay[]): Map<string, number> {
+  const gameToProspect = buildGameToProspect(games);
+  const out = new Map<string, number>();
+  for (const pl of tePlays) {
+    if (!isTESampleRoute(pl) || !isCountOnlyRoute(pl)) continue;
+    const pid = gameToProspect.get(pl.game_id);
+    if (pid) out.set(pid, (out.get(pid) ?? 0) + 1);
+  }
+  return out;
+}
 const teOpen = (pl: TEPlay) => (pl.was_open ? 1 : 0);
 
 // How much each route counts toward a TE's own route score, by coverage (the

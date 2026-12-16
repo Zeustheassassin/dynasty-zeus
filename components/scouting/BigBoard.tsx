@@ -469,7 +469,7 @@ export default function BigBoard({
   // The AE columns keep the unadjusted values; the AE Score (and the Dynasty
   // scores built on it) take the opponent-strength and context adjustments.
   const {
-    aeMaps, composite, compositeInputs, opponent, contextInfo,
+    aeMaps, composite, compositeInputs, countOnlyRoutes, opponent, contextInfo,
     gameTiers, contextCov, liveScores, gamesByTier, defenseFaced, hsClass, recruitsReady, ages, roleFits, standings, pffVals, landing, rushing,
   } = useProspectScores({ prospects, games, rbPlays, qbPlays, tePlays, gameRouteCells, gradingData, pffTotals, draftPicks });
 
@@ -591,7 +591,7 @@ export default function BigBoard({
 
   // Each prospect's charted sample against his position's full sample
   // (sampleSize.ts): the dot beside the rank. Always live, in either score view.
-  const samples = useMemo(() => sampleSizes(prospects, compositeInputs), [prospects, compositeInputs]);
+  const samples = useMemo(() => sampleSizes(prospects, compositeInputs, countOnlyRoutes), [prospects, compositeInputs, countOnlyRoutes]);
   // Imported games each prospect has set aside (sampleGames.ts), for the dot's tooltip.
   const setAsideBy = useMemo(() => {
     const m = new Map<string, number>();

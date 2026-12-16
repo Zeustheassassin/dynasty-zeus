@@ -53,6 +53,18 @@ describe("sampleSizes", () => {
     expect(m.get("t")).toMatchObject({ key: "te_saer", n: 20, tier: "low" });
   });
 
+  it("adds a WR / TE's count-only routes (Love of the Game) to his count, not under the score's floor", () => {
+    // Willie Rodriguez, 2026-12-16: 137 rated routes and 4 Love of the Game is 141 routes, a full TE sample.
+    const m = sampleSizes(
+      [prospect("t", "TE"), prospect("w", "WR"), prospect("u", "TE")],
+      inputs({ teRoute: samples({ t: 137, u: null }), wr: samples({ w: 154 }) }),
+      new Map([["t", 4], ["w", 10], ["u", 3]]),
+    );
+    expect(m.get("t")).toMatchObject({ n: 141, share: 1, tier: "full" });
+    expect(m.get("w")).toMatchObject({ n: 164, share: 1, tier: "full" });
+    expect(m.get("u")).toMatchObject({ n: null, tier: "low" });
+  });
+
   it("caps the share at full", () => {
     expect(sampleSizes([prospect("q", "QB")], inputs({ qb: samples({ q: 400 }) })).get("q")!.share).toBe(1);
   });

@@ -30,7 +30,7 @@ import { seasonWeights } from "./seasonWeight";
 import { addGameResidual, type ByGame } from "./contextEffects";
 import { COVERAGE_ERAS, coverageEra, coverageEras, type CoverageEra } from "./coverageEra";
 import { isTaggedPlay } from "./playEra";
-import { isCountOnlyRoute } from "./routeVariants";
+import { countOnlyRoutesOf, isCountOnlyRoute } from "./routeVariants";
 import { correctionDesign, enabledSpecs, fitTagCorrection, GARBAGE_TIME_WEIGHT, RECENTER_TAGGED } from "./tagCorrection";
 import { parseHeightInches } from "./prospectAge";
 import type { AESum, Rate } from "./roleFit";
@@ -954,11 +954,12 @@ export function buildProspectsWithStats(
     const has_charted_open_data = v?.has_charted_open_data ?? false;
 
     // Fully Charted = the Big Board's full sample (deriveChartingDecision), on
-    // the same count its sample dot reads: a WR's SAE sample, a QB / RB / TE's
-    // headline plays from prospect_sample_counts.
+    // the same count its sample dot reads: a WR's SAE sample plus his
+    // count-only routes (Love of the Game), a QB / RB / TE's headline plays
+    // from prospect_sample_counts.
     const sae_sample = v ? computeSAESample(v, cells, wrModel) : null;
     const pos = p.position;
-    const samplePlays = pos === "WR" ? sae_sample?.n ?? 0
+    const samplePlays = pos === "WR" ? (sae_sample && v ? sae_sample.n + countOnlyRoutesOf(v) : 0)
       : pos === "QB" || pos === "RB" || pos === "TE" ? samplePlaysByProspect?.get(p.id)?.[pos] ?? 0
       : 0;
 

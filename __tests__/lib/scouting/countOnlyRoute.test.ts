@@ -4,9 +4,10 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ProspectWithStats, RBPlay, TEPlay } from "../../../lib/types";
-import { COUNT_ONLY_SUB_ROUTES, isCountOnlyRoute } from "../../../lib/scouting/routeVariants";
-import { isRatedTERoute } from "../../../lib/scouting/aboveExpected";
+import type { ProspectWithStats, RBPlay, ScoutingGame, TEPlay } from "../../../lib/types";
+import { COUNT_ONLY_SUB_ROUTES, countOnlyRoutesOf, isCountOnlyRoute } from "../../../lib/scouting/routeVariants";
+import { countOnlyTERoutes, isRatedTERoute, isTESampleRoute } from "../../../lib/scouting/aboveExpected";
+import { samplePlaysOf } from "../../../lib/scouting/chartNext";
 import { isTERoute } from "../../../lib/scouting/chartedCounts";
 import { rbOverview, teOverview, wrOverview } from "../../../lib/scouting/overviewStats";
 import { teRoutesBySpot } from "../../../lib/scouting/alignmentMix";
@@ -31,6 +32,28 @@ describe("count-only sub-routes", () => {
     expect(isRatedTERoute(seam)).toBe(true);
     // Routes by spot (the opponent-coverage mix) leave it out, as the WR cells do.
     expect(teRoutesBySpot([{ ...lotg, game_id: "g", positioning: "slot" }, { ...seam, game_id: "g", positioning: "slot" }]).get("g")).toMatchObject({ slot: 1 });
+  });
+
+  it("stay on his sample count (the user, 2026-12-16: not \"a full sample to a almost full sample\")", () => {
+    const lotg = { play_type: "route_run", route_type: "nine", route_variant: "love_of_the_game", was_open: false } as TEPlay;
+    expect(isTESampleRoute(lotg)).toBe(true);
+    expect(isTESampleRoute({ ...lotg, play_type: "run_block" } as TEPlay)).toBe(false);
+    const games = [
+      { id: "g1", prospect_id: "t", count_in_sample: true },
+      { id: "g2", prospect_id: "t", count_in_sample: false },
+    ] as ScoutingGame[];
+    const plays = [
+      { ...lotg, game_id: "g1" }, { ...lotg, game_id: "g1" }, { ...lotg, route_variant: "seam", game_id: "g1" },
+      { ...lotg, game_id: "g2" }, // a set-aside game: not in his sample
+    ] as TEPlay[];
+    expect(countOnlyTERoutes(games, plays)).toEqual(new Map([["t", 2]]));
+    // A WR's: routes less graded routes; 0 before migration 144's graded_routes.
+    expect(countOnlyRoutesOf({ total_routes: 164, graded_routes: 154 })).toBe(10);
+    expect(countOnlyRoutesOf({ total_routes: 164 })).toBe(0);
+    expect(countOnlyRoutesOf({})).toBe(0);
+    // Chart Next's WR count: the SAE sample plus them.
+    const wr = { position: "WR", total_routes: 164, graded_routes: 154, sae_sample: { n: 154 } } as unknown as ProspectWithStats;
+    expect(samplePlaysOf(wr, new Map())).toBe(164);
   });
 
   it("add to the TE overview's route count and to none of its rates", () => {
@@ -104,5 +127,19 @@ describe("migration 144", () => {
     expect(sql).toContain("round(100.0 * pa.open_routes::numeric / pa.graded_routes::numeric, 1)");
     expect(sql).toContain("round(100.0 * sa.targets::numeric / pa.graded_routes::numeric, 1)");
     expect(sql).toContain("    COALESCE(pa.graded_routes, 0) AS graded_routes\n   FROM summary_agg sa");
+  });
+});
+
+describe("migration 145", () => {
+  const sql = readFileSync(join(process.cwd(), "supabase/migrations/145_te_sample_counts_love_of_the_game.sql"), "utf8");
+  const body = sql.split("\n").filter((l) => !l.trimStart().startsWith("--"));
+
+  it("puts Love of the Game back on the TE sample count, in place (no DROP)", () => {
+    expect(body.filter((l) => l.startsWith("CREATE OR REPLACE VIEW"))).toEqual(["CREATE OR REPLACE VIEW public.prospect_sample_counts"]);
+    expect(body).toContain("WITH (security_invoker = on) AS");
+    expect(body.join("\n")).not.toMatch(/\b(DROP|DELETE|TRUNCATE)\b/);
+    expect(body.filter((l) => l.includes("tp.")).join("\n")).not.toContain("love_of_the_game");
+    expect(sql).toContain("WHERE tp.play_type = 'route_run'::text AND tp.was_open IS NOT NULL AND sg.count_in_sample");
+    expect(sql).toContain("    COALESCE(te.n, 0) AS te_rated_routes\n   FROM prospects p");
   });
 });

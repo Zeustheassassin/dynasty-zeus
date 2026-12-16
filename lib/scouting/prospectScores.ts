@@ -16,6 +16,7 @@ import {
   computeQBAboveExpectedSamples,
   computeTERouteAboveExpectedSamples,
   computeTEBlockAboveExpectedSamples,
+  countOnlyTERoutes,
   computeQBThrowSliceAAE,
   computeRBRunSliceSRAE,
   aeValues,
@@ -28,6 +29,7 @@ import { rookieSeasonAge, parseHeightInches } from "./prospectAge";
 import type { OpponentTier } from "./opponentTier";
 import { applyOpponentStrength, type OpponentAdjusted } from "./opponentAdjust";
 import { activeLock, classDraftedBy } from "./scoreLock";
+import { countOnlyRoutesOf } from "./routeVariants";
 import { alignmentPenalty } from "./alignmentPenalty";
 import { qbTraitAdjustment } from "./qbTraits";
 import { chartedSeasonRows, middleAdjustment, type MiddleUsage } from "./middleUsage";
@@ -75,6 +77,9 @@ export interface AEScores {
   aeMaps: AEMaps;
   composite: AEComposite;
   compositeInputs: CompositeInputs;
+  /** Each WR / TE's count-only routes (Love of the Game) in his sample games. No score reads them; his sample count
+   *  (sampleSize.ts, the Big Board dot) adds them to the headline sample's graded routes. */
+  countOnlyRoutes: Map<string, number>;
   opponent: OpponentAdjusted["effects"];
   contextInfo: Record<HeadlineKey, MetricContext>;
 }
@@ -175,6 +180,10 @@ export function computeAEScores(
     },
     composite: buildAEComposite(compositeInputs),
     compositeInputs,
+    countOnlyRoutes: new Map([
+      ...prospects.filter((p) => p.position === "WR").map((p) => [p.id, countOnlyRoutesOf(p)] as const),
+      ...countOnlyTERoutes(games, tePlays),
+    ]),
     opponent: opp.effects,
     contextInfo: {
       qb_aae: qbC.info, rb_srae: rbC.info, wr_sae: wrC.info, wr_csae: wrCoreC.info, te_saer: teRouteC.info, te_saeb: teBlockC.info,

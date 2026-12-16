@@ -42,6 +42,7 @@ import { countsInSample } from "./sampleGames";
 import type { GameSnapCount } from "./unwatchedGames";
 import { inDraftWhy, type InDraftWhy } from "./declarationLists";
 import { shownAllStar, type AllStarGame } from "./collegeStatus";
+import { countOnlyRoutesOf } from "./routeVariants";
 
 export type ChartNextPos = "QB" | "RB" | "WR" | "TE";
 export const CHART_NEXT_POSITIONS: readonly ChartNextPos[] = ["QB", "RB", "WR", "TE"];
@@ -146,7 +147,7 @@ export interface ChartNextInputs {
 
 /** Plays charted toward his full sample, as the Big Board's dot counts them. */
 export function samplePlaysOf(p: ProspectWithStats, samplePlays: ReadonlyMap<string, SamplePlays>): number {
-  if (p.position === "WR") return p.sae_sample?.n ?? p.total_routes ?? 0;
+  if (p.position === "WR") return p.sae_sample ? p.sae_sample.n + countOnlyRoutesOf(p) : p.total_routes ?? 0;
   if (p.position === "QB" || p.position === "RB" || p.position === "TE") return samplePlays.get(p.id)?.[p.position] ?? 0;
   return 0;
 }

@@ -46,7 +46,7 @@ import {
 } from "../../../lib/scouting/teChartingDefaults";
 import {
   buildTERouteBaselines, computeTERouteAboveExpectedForPlays,
-  buildTEBlockBaselines, computeTEBlockAboveExpectedForPlays, isRatedTERoute,
+  buildTEBlockBaselines, computeTEBlockAboveExpectedForPlays, isTESampleRoute,
 } from "../../../lib/scouting/aboveExpected";
 import { inSample, sampleSwitchFor, setAsideGameIds } from "../../../lib/scouting/sampleGames";
 
@@ -172,7 +172,7 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
   const sampleAside = useMemo(() => setAsideGameIds(games), [games]);
   const samplePlays = useMemo(() => inSample(plays, sampleAside), [plays, sampleAside]);
   const sampleGameCount = games.length - sampleAside.size;
-  const sampleSwitch = useMemo(() => sampleSwitchFor("TE", games, plays, isRatedTERoute), [games, plays]);
+  const sampleSwitch = useMemo(() => sampleSwitchFor("TE", games, plays, isTESampleRoute), [games, plays]);
 
   const stats = useMemo(() => {
     const plays = samplePlays;

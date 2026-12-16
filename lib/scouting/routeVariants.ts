@@ -181,3 +181,9 @@ export const COUNT_ONLY_SUB_ROUTES: ReadonlySet<string> = new Set(["love_of_the_
 /** True for a play whose sub-route only counts toward the route count (COUNT_ONLY_SUB_ROUTES). */
 export const isCountOnlyRoute = (p: { route_variant?: string | null }): boolean =>
   p.route_variant != null && COUNT_ONLY_SUB_ROUTES.has(p.route_variant);
+
+/** A WR's count-only routes: his routes less his graded ones (migration 144's graded_routes; 0 before it). His sample
+ *  (the Big Board dot, Fully Charted, Chart Next) counts them, as it counts every route he ran (the user, 2026-12-16:
+ *  a count-only route "should not have made a prospect go from a full sample to a almost full sample"). */
+export const countOnlyRoutesOf = (row: { total_routes?: number | null; graded_routes?: number | null }): number =>
+  Math.max(0, (row.total_routes ?? 0) - (row.graded_routes ?? row.total_routes ?? 0));

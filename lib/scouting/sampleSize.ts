@@ -11,6 +11,12 @@
 // run type (SRAE), routes (SAE; every WR's equals his total routes) and rated
 // TE routes (TE-SAER).
 //
+// A count-only route (Love of the Game, routeVariants.ts COUNT_ONLY_SUB_ROUTES)
+// is on the count too, though SAE / TE-SAER never grade it: the user,
+// 2026-12-16, "should not have made a prospect go from a full sample to a
+// almost full sample". So a WR / TE's count is the headline sample's routes
+// plus his count-only ones; the floor (null n) is still the score's own.
+//
 // The user's tiers: green full, yellow 50–99.9%, orange 25–49.9%, red under
 // 25%. Every sample floor (25 throws, 15 runs or routes) is 15% of its full
 // sample or less, so a prospect under the floor is red.
@@ -45,13 +51,19 @@ export interface SampleSize extends SampleFull {
   tier: SampleTier;
 }
 
-/** Every QB / RB / WR / TE prospect's sample against his position's full sample. */
-export function sampleSizes(prospects: readonly ProspectWithStats[], inputs: CompositeInputs): Map<string, SampleSize> {
+/** Every QB / RB / WR / TE prospect's sample against his position's full sample.
+ *  `countOnly`: each WR / TE's count-only routes (prospectScores.ts AEScores.countOnlyRoutes). */
+export function sampleSizes(
+  prospects: readonly ProspectWithStats[],
+  inputs: CompositeInputs,
+  countOnly?: ReadonlyMap<string, number>,
+): Map<string, SampleSize> {
   const out = new Map<string, SampleSize>();
   for (const p of prospects) {
     if (!isCompositePos(p.position)) continue;
     const f = SAMPLE_FULL[p.position];
-    const n = inputs[f.input].get(p.id)?.n ?? null;
+    const graded = inputs[f.input].get(p.id)?.n ?? null;
+    const n = graded == null ? null : graded + (countOnly?.get(p.id) ?? 0);
     out.set(p.id, { ...f, n, share: Math.min(1, (n ?? 0) / f.full), tier: sampleTier(n ?? 0, f.full) });
   }
   return out;

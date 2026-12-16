@@ -52,6 +52,7 @@ vi.mock("@/lib/scouting/aboveExpected", () => {
     computeRBAboveExpectedSamples: samples(TABLES.rb),
     computeTERouteAboveExpectedSamples: samples(TABLES.teRoute),
     computeTEBlockAboveExpectedSamples: samples(TABLES.teBlock),
+    countOnlyTERoutes: () => new Map(),
     aeValues: (m: Map<string, { ae: number } | null>) => new Map([...m].map(([id, v]) => [id, v?.ae ?? null])),
     computeQBThrowSliceAAE: () => new Map([["qb1", {
       outside: { ae: 1.5, n: 20 }, inside: { ae: 7.2, n: 12 }, deep: { ae: null, n: 4 },

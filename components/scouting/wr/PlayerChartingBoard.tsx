@@ -31,7 +31,9 @@ import { inSample, sampleGames, sampleSwitchFor, setAsideGameIds } from "../../.
 // A WR's sample play: a route run (his SAE sample, the Big Board dot's count).
 // A count-only sub-route (Love of the Game) adds to his routes and nothing else: every rate, split and score below
 // reads it as No Route Run (routeVariants.ts COUNT_ONLY_SUB_ROUTES).
-const isWRSampleRoute = (p: RoutePlay) => !p.no_route_run && !isCountOnlyRoute(p);
+const isWRGradedRoute = (p: RoutePlay) => !p.no_route_run && !isCountOnlyRoute(p);
+// His sample (the imported-games switch's half sample) counts every route run, count-only ones included, as his route count does.
+const isWRRouteRun = (p: RoutePlay) => !p.no_route_run;
 import { usePffGameLog } from "../pff/usePffGameLog";
 import { useGameContextLog } from "../context/useGameContextLog";
 import GameContextPanel from "../context/GameContextPanel";
@@ -171,14 +173,14 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
   const sampleAside = useMemo(() => setAsideGameIds(games), [games]);
   const samplePlays = useMemo(() => inSample(plays, sampleAside), [plays, sampleAside]);
   const sampleGameList = useMemo(() => sampleGames(games), [games]);
-  const sampleSwitch = useMemo(() => sampleSwitchFor("WR", games, plays, isWRSampleRoute), [games, plays]);
+  const sampleSwitch = useMemo(() => sampleSwitchFor("WR", games, plays, isWRRouteRun), [games, plays]);
 
   const stats = useMemo(() => {
     const plays = samplePlays;
     const games = sampleGameList;
     // His route count reads every route run; everything else reads the graded ones (no count-only sub-route).
     const totalRoutes = plays.filter((p) => !p.no_route_run).length;
-    const routePlays  = plays.filter(isWRSampleRoute);
+    const routePlays  = plays.filter(isWRGradedRoute);
     const gradedRoutes = routePlays.length;
     const totalSnaps  = plays.length;
 
@@ -281,7 +283,7 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
       };
       map[p.game_id].snaps++;
       if (!p.no_route_run) map[p.game_id].routes++;
-      if (isWRSampleRoute(p)) {
+      if (isWRGradedRoute(p)) {
         if (p.targeted) map[p.game_id].targets++;
         if (p.targeted && p.success) map[p.game_id].catches++;
         if (p.coverage === "man") { map[p.game_id].man++; if (p.was_open) map[p.game_id].manOpen++; }
@@ -587,7 +589,7 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
 
               {(() => {
                 const pws = allProspects.find((p) => p.id === prospect.id);
-                const chartedPlays = plays.filter(isWRSampleRoute);
+                const chartedPlays = plays.filter(isWRGradedRoute);
                 function alignCounts(al: string, lineFilter?: boolean) {
                   const subset = chartedPlays.filter((p) => p.alignment === al && (lineFilter === undefined || p.on_line === lineFilter));
                   return { routes: subset.length, open: subset.filter((p) => p.was_open).length };
