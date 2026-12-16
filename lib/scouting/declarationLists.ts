@@ -15,7 +15,19 @@
 //                 same kind of payload.
 //   seniorbowl    The Senior Bowl's own Accepted Invites table: name, school,
 //                 position, no day.
+//   shrine        The Shrine Bowl's own Player Acceptances table (shrinersbowl.com).
+//   hula          The Hula Bowl's athletes page for the year (/2027-athletes).
+//   american      The American Bowl's roster page, once its site has one.
+//   hbcu          The HBCU Legacy Bowl's players (the data its Players page
+//                 draws), each with the year of the game he plays in.
 // Only QB / RB / WR / TE (and ATH, which can be one of them) are kept.
+//
+// A game's site keeps last year's roster up until it posts this year's (the
+// user, 12/16: "some of it still might be the 2026 roster"), so a roster is
+// read only when the page itself says it is this draft's: a heading with the
+// year (Shrine Bowl, American Bowl), the year in the page's address (Hula
+// Bowl), or each player's year (HBCU Legacy Bowl). Anything else is "no
+// roster for this year yet" (pending), never an older year's players.
 //
 // A player on two lists is one ListPlayer (the same name and position, the
 // same school or one list without a school). When the lists disagree on
@@ -67,6 +79,10 @@ export interface ListSourceRead {
   /** Its QB / RB / WR / TE / ATH rows. */
   rows: number;
   error: string | null;
+  /** Read fine, but no roster for this draft is posted yet (an all-star game's site): why, in a few words. */
+  pending?: string | null;
+  /** An all-star game's site: every player on this year's roster, any position. */
+  players?: number;
   /** When the copy served was read from the site (its Date header), ISO; null = unknown. */
   readAt: string | null;
 }
@@ -82,6 +98,10 @@ export const LIST_URL: Record<ListSource, string> = {
   pfn: "https://www.profootballnetwork.com/nfl-draft-hq/draft-declarations",
   draftanomics: "https://draftanomics.com/declarations",
   seniorbowl: "https://www.seniorbowl.com/accepted-invites/",
+  shrine: "https://shrinersbowl.com/roster/",
+  hula: "https://www.hulabowl.com/",
+  american: "https://theamericanbowl.com/",
+  hbcu: "https://www.hbculegacybowl.com/players",
 };
 
 const LIST_POSITIONS: ReadonlySet<string> = new Set(["QB", "RB", "WR", "TE", "ATH"]);
@@ -129,10 +149,14 @@ export function jsonObjectsAt(s: string, marker: string): Record<string, unknown
   return out;
 }
 
-/** "Accepted Shrine Bowl Invite" → shrine. */
+/** "Accepted Shrine Bowl Invite" → shrine. The high-school All-American Bowl is no American Bowl. */
 export function allStarGameOf(text: string | null): AllStarGame {
-  if (text && /shrine|east[- ]west/i.test(text)) return "shrine";
-  if (text && /senior|sr\.? bowl/i.test(text)) return "senior";
+  if (!text) return "other";
+  if (/shrine|east[- ]west/i.test(text)) return "shrine";
+  if (/hbcu|legacy bowl/i.test(text)) return "hbcu";
+  if (/hula/i.test(text)) return "hula";
+  if (/(?<!all[- ])american bowl/i.test(text)) return "american";
+  if (/senior|sr\.? bowl/i.test(text)) return "senior";
   return "other";
 }
 
@@ -223,6 +247,150 @@ export function parseSeniorBowl(html: string, cycle: number): ListRow[] {
   return out;
 }
 
+// ── The other all-star games' own sites ─────────────────────
+
+/** What a game's site gave: its QB / RB / WR / TE / ATH rows, all its players this year, and why none yet. */
+export interface AllStarRead {
+  rows: ListRow[];
+  /** Every player on this year's roster, any position. */
+  players: number;
+  /** No roster for this draft posted yet (not an error): why. */
+  pending: string | null;
+}
+const pendingRead = (why: string): AllStarRead => ({ rows: [], players: 0, pending: why });
+
+const ROSTER_WORD = /roster|athlete|invite|accept|player|participant/i;
+const ROSTER_PATH = /roster|athlete|invite|accept|player|participant/i;
+/** Pages that list players but aren't this game's roster. */
+const NOT_ROSTER_PATH = /watch-?list|histor|past|alumni|all-century|hall-of-fame|nfl-draft|udfa|selection|registration|award/i;
+
+/**
+ * The page says it is the `cycle` game's roster: a heading (h1–h4) with the year and a roster word ("2027 Team
+ * Rosters", "2027 Accepted Invites"). A heading that names the year alone (the game's date) isn't enough.
+ */
+export function saysCycleRoster(html: string, cycle: number): boolean {
+  for (const m of html.matchAll(/<h([1-4])[^>]*>([\s\S]*?)<\/h\1>/gi)) {
+    const t = cellText(m[2]);
+    if (new RegExp(`\\b${cycle}\\b`).test(t) && ROSTER_WORD.test(t)) return true;
+  }
+  return false;
+}
+
+/** A sitemap's pages. */
+export const sitemapPages = (xml: string): string[] => [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => decode(m[1]));
+
+/**
+ * The roster page for `cycle` among a site's pages: a roster-like address (not a watch list, past rosters, or
+ * the like). One whose address has `cycle` wins; one with another year in it is last year's (or older) and is
+ * skipped; one with no year is offered with `yearInPath` false, to be read only if its heading says `cycle`.
+ */
+export function rosterPageOf(pages: readonly string[], cycle: number): { url: string; yearInPath: boolean } | null {
+  let plain: string | null = null;
+  for (const url of pages) {
+    let path: string;
+    try { path = decodeURIComponent(new URL(url).pathname); } catch { continue; }
+    if (!ROSTER_PATH.test(path) || NOT_ROSTER_PATH.test(path)) continue;
+    const years: string[] = path.match(/\b20\d\d\b/g) ?? [];
+    if (years.includes(String(cycle))) return { url, yearInPath: true };
+    if (years.length === 0 && plain == null) plain = url;
+  }
+  return plain ? { url: plain, yearInPath: false } : null;
+}
+
+const HEADER_NAME = /^(player|name|player name|full name|athlete)$/i;
+const HEADER_FIRST = /^first( name)?$/i;
+const HEADER_LAST = /^last( name)?$/i;
+const HEADER_POS = /^(pos|pos\.|position)$/i;
+const HEADER_SCHOOL = /^(college|school|university|team|college\/university)$/i;
+/** "KEVIN" → "Kevin"; a name already in its own case stays. */
+const ownCase = (s: string) => (s === s.toUpperCase() ? titleCaseName(s) : s.trim());
+
+/**
+ * Every player in the page's tables that have a position column and a name (or first and last name) column,
+ * found by their header row, as `game` invites. `players` counts every position.
+ */
+export function rosterTableRows(html: string, source: ListSource, game: AllStarGame, link: string): { rows: ListRow[]; players: number } {
+  const rows: ListRow[] = [];
+  const seen = new Set<string>();
+  let players = 0;
+  for (const tm of html.matchAll(/<table[\s>][\s\S]*?<\/table>/gi)) {
+    const trs = tm[0].split(/<tr[\s>]/i).slice(1).map((tr) => [...tr.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((m) => cellText(m[1])));
+    const head = trs.findIndex((cells) => cells.some((c) => HEADER_POS.test(c)));
+    if (head < 0) continue;
+    const h = trs[head];
+    const col = (re: RegExp) => h.findIndex((c) => re.test(c));
+    const pos = col(HEADER_POS), nm = col(HEADER_NAME), first = col(HEADER_FIRST), last = col(HEADER_LAST), school = col(HEADER_SCHOOL);
+    if (nm < 0 && (first < 0 || last < 0)) continue;
+    for (const cells of trs.slice(head + 1)) {
+      if (cells.length < h.length) continue;
+      const name = ownCase(nm >= 0 ? cells[nm] : `${cells[first]} ${cells[last]}`).replace(/\s+/g, " ");
+      if (!squash(name)) continue;
+      players++;
+      const position = listPosition(cells[pos]);
+      if (!position) continue;
+      const k = `${squash(name)}|${position}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      rows.push({
+        source, name, position, school: school >= 0 ? cells[school] || null : null, status: null, allStar: game, on: null,
+        link, note: `Accepted ${ALL_STAR_LABEL[game]} invite`,
+      });
+    }
+  }
+  return { rows, players };
+}
+
+/** The Shrine Bowl's roster page: its Player Acceptances table, while the page's heading says `cycle`. */
+export function parseShrineBowl(html: string, cycle: number): AllStarRead {
+  if (!saysCycleRoster(html, cycle)) return pendingRead(`the roster page doesn't show ${cycle} yet`);
+  const { rows, players } = rosterTableRows(html, "shrine", "shrine", LIST_URL.shrine);
+  return { rows, players, pending: players === 0 ? `no ${cycle} acceptances posted yet` : null };
+}
+
+/**
+ * A roster page found on a game's site (rosterPageOf): read when its address or a heading says `cycle`, else
+ * taken for last year's. `null` = it says `cycle` but no player could be read from it (pictures, or a layout
+ * this doesn't know): an error to show, with the page to look at.
+ */
+export function parseAllStarPage(html: string, cycle: number, source: ListSource, game: AllStarGame, url: string, yearInPath: boolean): AllStarRead | null {
+  if (!yearInPath && !saysCycleRoster(html, cycle)) return pendingRead(`its roster page doesn't say ${cycle}, so it may be last year's`);
+  const { rows, players } = rosterTableRows(html, source, game, url);
+  return players === 0 ? null : { rows, players, pending: null };
+}
+
+/** The HBCU Legacy Bowl's player records (its site's own data), this year's only. */
+export const HBCU_DATA_URL = (cycle: number) =>
+  "https://0txu2qow.apicdn.sanity.io/v2023-05-03/data/query/production?query="
+  + encodeURIComponent("*[_type == \"player\" && year == $year]{first_name, name, position, school_name, year, _createdAt}")
+  + `&${encodeURIComponent("$year")}=${encodeURIComponent(JSON.stringify(String(cycle)))}`;
+
+/** The HBCU Legacy Bowl's records: `name` is his last name; `year` is the game's (the draft's). */
+export function parseHbcu(json: unknown, cycle: number): AllStarRead {
+  const result = json && typeof json === "object" ? (json as { result?: unknown }).result : null;
+  if (!Array.isArray(result)) return pendingRead("its player data didn't read");
+  const rows: ListRow[] = [];
+  const seen = new Set<string>();
+  let players = 0;
+  for (const raw of result) {
+    if (!raw || typeof raw !== "object") continue;
+    const o = raw as Record<string, unknown>;
+    if (String(o.year ?? "").trim() !== String(cycle)) continue;
+    const name = ownCase(`${str(o.first_name) ?? ""} ${str(o.name) ?? ""}`).replace(/\s+/g, " ").trim();
+    if (!squash(name)) continue;
+    players++;
+    const position = listPosition(o.position);
+    if (!position) continue;
+    const k = `${squash(name)}|${position}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    rows.push({
+      source: "hbcu", name, position, school: str(o.school_name), status: null, allStar: "hbcu", on: day(o._createdAt),
+      link: LIST_URL.hbcu, note: "Selected for the HBCU Legacy Bowl",
+    });
+  }
+  return { rows, players, pending: players === 0 ? `no ${cycle} players named on the site yet` : null };
+}
+
 // ── One player across the lists ─────────────────────────────
 
 export interface ListPlayer {
@@ -245,7 +413,7 @@ export interface ListPlayer {
   rows: ListRow[];
 }
 
-const SOURCE_ORDER: Record<ListSource, number> = { pfn: 0, draftanomics: 1, seniorbowl: 2 };
+const SOURCE_ORDER: Record<ListSource, number> = { pfn: 0, draftanomics: 1, seniorbowl: 2, shrine: 3, american: 4, hula: 5, hbcu: 6 };
 const minDay = (days: (string | null)[]) => days.filter((d): d is string => d != null).sort()[0] ?? null;
 const uniqSources = (rows: ListRow[]) => [...new Set(rows.map((r) => r.source))].sort((a, b) => SOURCE_ORDER[a] - SOURCE_ORDER[b]);
 

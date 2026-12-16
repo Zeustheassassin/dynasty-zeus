@@ -1,11 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
   allStarGameOf, draftFocus, inDraftWhy, jsonObjectsAt, keepMineListWrite, listPlayerKey, mergeListRows, newProspectFields, nextPayload,
-  parseDraftanomics, parsePfn, parseSeniorBowl, pickListWrite, planLists, skipMarkCycle, takeListWrite, titleCaseName,
+  parseAllStarPage, parseDraftanomics, parseHbcu, parsePfn, parseSeniorBowl, parseShrineBowl, pickListWrite, planLists, rosterPageOf, saysCycleRoster,
+  sitemapPages, skipMarkCycle, takeListWrite, titleCaseName,
   type ListRow,
 } from "../../../lib/scouting/declarationLists";
 import {
-  clearStatusWrite, collegeStatusItems, passesStatusFilter, planPortal, readCollegeStatus, statusChecks, statusLine, toPortalRows,
+  allStarLine, clearStatusWrite, collegeStatusItems, passesStatusFilter, planPortal, readCollegeStatus, statusChecks, statusLine, toPortalRows,
   type CollegeStatusSaved, type StatusDueInputs, type StatusProspect,
 } from "../../../lib/scouting/collegeStatus";
 import { draftFocusSortValue } from "../../../lib/scouting/focusTag";
@@ -94,7 +95,95 @@ describe("reading the pages", () => {
     expect(titleCaseName("JUNIOR SHERRILL JR")).toBe("Junior Sherrill Jr.");
     expect(allStarGameOf("Accepted Sr. Bowl Invite")).toBe("senior");
     expect(allStarGameOf("Accepted East-West Shrine Bowl invite")).toBe("shrine");
-    expect(allStarGameOf("Hula Bowl")).toBe("other");
+    expect(allStarGameOf("Accepted Hula Bowl invite")).toBe("hula");
+    expect(allStarGameOf("Accepted American Bowl Invite")).toBe("american");
+    expect(allStarGameOf("Navy All-American Bowl")).toBe("other");
+    expect(allStarGameOf("Selected for the HBCU Legacy Bowl")).toBe("hbcu");
+    expect(allStarGameOf("Tropical Bowl")).toBe("other");
+  });
+});
+
+// ── The all-star games' own sites ───────────────────────────
+// The user, 12/16: "some of it still might be the 2026 roster etc if they have not updated yet". Every one of
+// these must read nothing from a page that doesn't say it is this draft's.
+
+describe("the all-star games' own rosters, this year's only", () => {
+  /** The Shrine Bowl's page as it is: a logo cell before College / First Name / Last Name / Position. */
+  const shrinePage = (heading: string, rows: [string, string, string, string][]) =>
+    `<h1 class="elementor-heading-title">${heading}</h1><h4>2027</h4><table id="tablepress-54"><thead><tr class="row-1"><td class="column-1"></td><th>College</th><th>First Name</th><th>Last Name</th><th>Position</th></tr></thead><tbody>${
+      rows.map(([c, f, l, p]) => `<tr class="row-2"><td class="column-1"><img src="x.png"style="width: 20px"></td><td>${c}</td><td>${f}</td><td>${l}</td><td>${p}</td></tr>`).join("")}</tbody></table>`;
+  const shrineRows: [string, string, string, string][] = [
+    ["SMU", "Kevin", "Jennings", "QB"], ["UAB", "Marlin", "Dean", "EDGE"], ["Northwestern", "Alex", "Honig", "TE"],
+    ["Youngstown State", "Beau", "Brungard", "OW"], ["New Mexico State", "James", "Jones", "RB"],
+  ];
+
+  it("Shrine Bowl: the acceptances table at the skill positions, while the heading says the year", () => {
+    const read = parseShrineBowl(shrinePage("2027 Team Rosters", shrineRows), 2027);
+    expect(read.rows.map((r) => [r.name, r.school, r.position, r.allStar, r.status])).toEqual([
+      ["Kevin Jennings", "SMU", "QB", "shrine", null], ["Alex Honig", "Northwestern", "TE", "shrine", null], ["James Jones", "New Mexico State", "RB", "shrine", null],
+    ]);
+    expect(read.players).toBe(5);
+    expect(read.pending).toBeNull();
+  });
+
+  it("Shrine Bowl: last year's roster still up is pending, never read; so is a heading with only the game's date", () => {
+    expect(parseShrineBowl(shrinePage("2026 Team Rosters", shrineRows), 2027)).toEqual({ rows: [], players: 0, pending: "the roster page doesn't show 2027 yet" });
+    expect(parseShrineBowl(shrinePage("2027 Team Rosters", shrineRows), 2028).rows).toEqual([]);
+    expect(saysCycleRoster("<h4>February 4, 2027</h4><h2>Rosters</h2>", 2027)).toBe(false);
+    expect(saysCycleRoster("<h2>The <span>2027</span> Accepted Invites</h2>", 2027)).toBe(true);
+    expect(parseShrineBowl(shrinePage("2027 Team Rosters", []), 2027)).toMatchObject({ rows: [], pending: "no 2027 acceptances posted yet" });
+  });
+
+  it("a site's roster page: the year's by its address; another year's is skipped; one without a year waits on its heading", () => {
+    const hula = ["https://www.hulabowl.com/athlete-selection", "https://www.hulabowl.com/2026-athletes", "https://www.hulabowl.com/udfa", "https://www.hulabowl.com/nfl-draft"];
+    expect(rosterPageOf(hula, 2027)).toBeNull();
+    expect(rosterPageOf([...hula, "https://www.hulabowl.com/2027-athletes"], 2027)).toEqual({ url: "https://www.hulabowl.com/2027-athletes", yearInPath: true });
+    const american = ["https://theamericanbowl.com/top-1000-watchlist", "https://theamericanbowl.com/historical", "https://theamericanbowl.com/coaches"];
+    expect(rosterPageOf(american, 2027)).toBeNull();
+    expect(rosterPageOf([...american, "https://theamericanbowl.com/roster"], 2027)).toEqual({ url: "https://theamericanbowl.com/roster", yearInPath: false });
+    expect(sitemapPages("<urlset><url><loc>https://a.com/x?a=1&amp;b=2</loc></url><url><loc> https://a.com/y </loc></url></urlset>")).toEqual(["https://a.com/x?a=1&b=2", "https://a.com/y"]);
+  });
+
+  it("a found roster page: read when its address or heading says the year; a page of pictures is an error, not empty", () => {
+    const table = `<table><tr><th>Name</th><th>Pos</th><th>School</th></tr><tr><td>JAYLON TOLBERT</td><td>QB</td><td>Alcorn State</td></tr><tr><td>Big Man</td><td>OL</td><td>Ohio</td></tr></table>`;
+    const url = "https://theamericanbowl.com/roster";
+    expect(parseAllStarPage(`<h1>Roster</h1>${table}`, 2027, "american", "american", url, false)?.rows).toEqual([]);
+    expect(parseAllStarPage(`<h1>Roster</h1>${table}`, 2027, "american", "american", url, false)?.pending).toContain("may be last year's");
+    const read = parseAllStarPage(`<h1>2027 American Bowl Roster</h1>${table}`, 2027, "american", "american", url, false)!;
+    expect(read.rows.map((r) => [r.name, r.position, r.school, r.allStar, r.link])).toEqual([["Jaylon Tolbert", "QB", "Alcorn State", "american", url]]);
+    expect(read.players).toBe(2);
+    expect(parseAllStarPage(table, 2027, "hula", "hula", "https://www.hulabowl.com/2027-athletes", true)?.rows[0]).toMatchObject({ name: "Jaylon Tolbert", allStar: "hula" });
+    expect(parseAllStarPage(`<h1>2027 Athletes</h1><img src="roster.png">`, 2027, "hula", "hula", "https://www.hulabowl.com/2027-athletes", true)).toBeNull();
+  });
+
+  it("HBCU Legacy Bowl: the year's players only, his first and last name joined, the day he was added", () => {
+    const json = { result: [
+      { first_name: "Jaylon", name: "Tolbert", position: "QB", school_name: "Alcorn State University", year: "2027", _createdAt: "2026-10-13T15:00:00Z" },
+      { first_name: "Justin ", name: "Smith-Brown", position: "WR", school_name: "South Carolina State University", year: "2025", _createdAt: "2024-11-13T20:09:39Z" },
+      { first_name: "Michael", name: "Akins", position: "DE", school_name: "Texas Southern University", year: "2027" },
+    ] };
+    const read = parseHbcu(json, 2027);
+    expect(read.rows.map((r) => [r.name, r.position, r.school, r.allStar, r.on])).toEqual([["Jaylon Tolbert", "QB", "Alcorn State University", "hbcu", "2026-10-13"]]);
+    expect(read.players).toBe(2);
+    expect(parseHbcu({ result: [json.result[1]] }, 2027)).toEqual({ rows: [], players: 0, pending: "no 2027 players named on the site yet" });
+    expect(parseHbcu({ nope: 1 }, 2027).rows).toEqual([]);
+  });
+
+  it("an HBCU or American Bowl invite reads with its own article; an old saved 'other' still reads", () => {
+    expect(allStarLine({ game: "hbcu", cycle: 2027, key: "k", on: null })).toBe("Accepted an HBCU Legacy Bowl invite (2027 draft)");
+    expect(allStarLine({ game: "american", cycle: 2027, key: "k", on: null })).toBe("Accepted an American Bowl invite (2027 draft)");
+    expect(allStarLine({ game: "hula", cycle: 2027, key: "k", on: null })).toBe("Accepted a Hula Bowl invite (2027 draft)");
+    expect(readCollegeStatus({ allstar: { game: "other", cycle: 2027, key: "k", on: null } }).allstar?.game).toBe("other");
+    expect(readCollegeStatus({ allstar: { game: "hula", cycle: 2027, key: "k", on: null, src: ["hula", "nope"] } }).allstar).toMatchObject({ game: "hula", src: ["hula"] });
+  });
+
+  it("a Shrine Bowl player on PFN and on the Shrine Bowl's own list is one player, both sources kept", () => {
+    const [pl, ...rest] = mergeListRows([
+      row("Alex Honig", "TE", "Northwestern", { status: "declared", allStar: null }),
+      row("Alex Honig", "TE", "Northwestern", { source: "shrine", status: null, allStar: "shrine", on: null }),
+    ]);
+    expect(rest).toEqual([]);
+    expect(pl).toMatchObject({ status: "declared", allStar: "shrine", allStarSrc: ["shrine"] });
   });
 });
 

@@ -97,16 +97,19 @@ export default function DeclarationListsPanel({ s, name, onSkip, skipOff, today 
             {plan && <span className="ml-1 text-[13px] font-normal text-ink-3">{plan.counts.filled} of yours on them</span>}
           </h3>
           <p className={`mt-1 max-w-4xl ${BLURB}`}>
-            Declared, Returning and senior all-star invites (Senior Bowl, Shrine Bowl) from PFN&apos;s and Draftanomics&apos; trackers and the
-            Senior Bowl&apos;s own list, read a few times a day. Someone whose name, position and school match one of yours is filled in by
-            himself; a status you set by hand, or a portal transfer, is never changed. A senior whose eligibility ends with this
-            draft counts as in it without any of this.
+            Declared, Returning and senior all-star invites from PFN&apos;s and Draftanomics&apos; trackers and the all-star games&apos; own
+            rosters (Senior Bowl, Shrine Bowl, Hula Bowl, American Bowl, HBCU Legacy Bowl), read a few times a day. A game&apos;s roster is
+            read only once its page says {cycle}, so last year&apos;s still up on a site is never taken for this year&apos;s. Someone whose
+            name, position and school match one of yours is filled in by himself; a status you set by hand, or a portal transfer,
+            is never changed. A senior whose eligibility ends with this draft counts as in it without any of this.
           </p>
           <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-ink-3">
             {(lists?.sources ?? []).map((r) => (
               <li key={r.source}>
-                <a href={LIST_URL[r.source]} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:text-ink hover:underline">{LIST_SOURCE_LABEL[r.source]}</a>
-                {r.ok ? `: ${r.rows} QB / RB / WR / TE${ago(r.readAt, now) ? `, read ${ago(r.readAt, now)}` : ""}` : <span className="text-gold">: not read ({r.error})</span>}
+                <a href={r.url || LIST_URL[r.source]} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:text-ink hover:underline">{LIST_SOURCE_LABEL[r.source]}</a>
+                {!r.ok ? <span className="text-gold">: not read ({r.error})</span>
+                  : r.pending ? `: ${r.pending}${ago(r.readAt, now) ? `, read ${ago(r.readAt, now)}` : ""}`
+                  : `: ${r.rows} QB / RB / WR / TE${r.players != null ? ` of ${r.players}` : ""}${ago(r.readAt, now) ? `, read ${ago(r.readAt, now)}` : ""}`}
               </li>
             ))}
             {!lists && <li>{s.listsReading ? "Reading the declaration lists…" : s.saveState === "missing" ? "Not read until migration 140 is applied" : "Not read yet"}</li>}

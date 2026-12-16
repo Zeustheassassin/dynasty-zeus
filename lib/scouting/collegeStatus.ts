@@ -80,14 +80,18 @@ export interface CollegeStatus {
 }
 
 /** The public lists Declared / Returning and the all-star invites are read from. */
-export const LIST_SOURCES = ["pfn", "draftanomics", "seniorbowl"] as const;
+export const LIST_SOURCES = ["pfn", "draftanomics", "seniorbowl", "shrine", "hula", "american", "hbcu"] as const;
 export type ListSource = (typeof LIST_SOURCES)[number];
-export const LIST_SOURCE_LABEL: Record<ListSource, string> = { pfn: "PFN", draftanomics: "Draftanomics", seniorbowl: "Senior Bowl" };
+export const LIST_SOURCE_LABEL: Record<ListSource, string> = {
+  pfn: "PFN", draftanomics: "Draftanomics", seniorbowl: "Senior Bowl", shrine: "Shrine Bowl", hula: "Hula Bowl", american: "American Bowl", hbcu: "HBCU Legacy Bowl",
+};
 export const isListSource = (v: unknown): v is ListSource => (LIST_SOURCES as readonly unknown[]).includes(v);
 
-export const ALL_STAR_GAMES = ["senior", "shrine", "other"] as const;
+export const ALL_STAR_GAMES = ["senior", "shrine", "hula", "american", "hbcu", "other"] as const;
 export type AllStarGame = (typeof ALL_STAR_GAMES)[number];
-export const ALL_STAR_LABEL: Record<AllStarGame, string> = { senior: "Senior Bowl", shrine: "Shrine Bowl", other: "All-star game" };
+export const ALL_STAR_LABEL: Record<AllStarGame, string> = {
+  senior: "Senior Bowl", shrine: "Shrine Bowl", hula: "Hula Bowl", american: "American Bowl", hbcu: "HBCU Legacy Bowl", other: "All-star game",
+};
 
 /** An accepted all-star game invite, from the lists: always the lists', never set by hand. */
 export interface AllStarInvite {
@@ -237,7 +241,7 @@ export const sourcesText = (src: readonly ListSource[] | undefined) => (src ?? [
 
 /** One line: "Accepted a Senior Bowl invite · Dec 1, 2026 · from PFN". */
 export function allStarLine(a: AllStarInvite): string {
-  const game = a.game === "other" ? "an all-star game invite" : `a ${ALL_STAR_LABEL[a.game]} invite`;
+  const game = a.game === "other" ? "an all-star game invite" : `${/^[AEIOU]|^HBCU/.test(ALL_STAR_LABEL[a.game]) ? "an" : "a"} ${ALL_STAR_LABEL[a.game]} invite`;
   return [`Accepted ${game} (${a.cycle} draft)`, dayLabel(a.on), a.src?.length ? `from ${sourcesText(a.src)}` : null].filter(Boolean).join(" · ");
 }
 
