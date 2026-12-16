@@ -300,7 +300,7 @@ const rFitted = (rows: readonly R[]) => fitFromPlays([...rows], RDESIGN, rOutcom
 const LOTG = "nine:love_of_the_game" as const;
 
 describe("sub-routes", () => {
-  it("are switched on by the user: TE's flat split (2026-11-10), ten more for WR (2026-11-18); Love of the Game out (2026-12-16)", () => {
+  it("are switched on by the user: TE's flat split (2026-11-10), ten more for WR (2026-11-18); Love of the Game out and TE Curl Short + Intermediate in (2026-12-16)", () => {
     // Love of the Game was the first one on (2026-11-10); since 2026-12-16 it counts toward the route count only and
     // never reaches the grading (routeVariants.ts COUNT_ONLY_SUB_ROUTES).
     expect(ENABLED_SUB_ROUTES).toEqual({
@@ -309,8 +309,14 @@ describe("sub-routes", () => {
         "nine:nine", "nine:back_shoulder_fade", "nine:seam", "curl:short", "curl:intermediate",
         "slant:true_slant", "slant:drag", "flat:quick_out", "flat:true_flat", "other:zig",
       ],
-      te_saer: ["flat:true_flat", "flat:quick_out"],
+      te_saer: ["flat:true_flat", "flat:quick_out", "curl:short", "curl:intermediate"],
     });
+    // TE Curl Short (Smoke) and Intermediate, the user's call 2026-12-16: a bucket each, Deep pooled as rest.
+    const teCurl = enabledSpecs("te_saer").find((s) => s.column === "sub_route:curl")!;
+    expect(teCurl.buckets).toEqual(["short", "intermediate", "rest"]);
+    expect(teCurl.bucketOf!({ route_type: "curl", route_variant: "intermediate" })).toBe("intermediate");
+    expect(teCurl.bucketOf!({ route_type: "curl", route_variant: "deep" })).toBe("rest");
+    expect(teCurl.bucketOf!({ route_type: "curl", route_variant: null })).toBeNull();
     // One spec per family, in the order the families first appear.
     expect(enabledSpecs("wr_sae").map((s) => s.column)).toEqual(["double_coverage", "red_zone", "sub_route:nine", "sub_route:curl", "sub_route:slant", "sub_route:flat", "sub_route:other"]);
     const nine = enabledSpecs("wr_sae").find((s) => s.column === "sub_route:nine")!;

@@ -211,6 +211,14 @@ export const ENABLED_TAG_CORRECTIONS: Record<CorrectionKey, readonly string[]> =
 // Slant Stop and Square In (Deep Slant merged into Post's Skinny Post on 2026-12-03; Dig's Short moved here as
 // Square In on 2026-12-06); Curl's Deep; Other's Wheel, Block and Release,
 // Texas, Option. TE-SAER unchanged.
+//
+// TE-SAER Curl Short (the board's "Smoke"; key "short") and Curl
+// Intermediate, the user's call (2026-12-16: "turn on Curl Short as a sub
+// route for TE's thats my decision", then "turn on curl intermediate also"),
+// not the bar: 126 split TE curls Short from 12 TEs won 81.0%, 49 Curl
+// Intermediate from 11 won 65.3% (72 older curls unsplit, 80.6%; no TE Curl
+// Deep charted yet). Curl's Deep stays pooled as "rest"; the family anchor
+// moves credit only between a TE's split curls.
 export type SubRouteId = `${string}:${string}`;
 export const SUB_ROUTE_REST = "rest";
 
@@ -259,7 +267,7 @@ export const ENABLED_SUB_ROUTES: Record<CorrectionKey, readonly SubRouteId[]> = 
     "flat:quick_out", "flat:true_flat",
     "other:zig",
   ],
-  te_saer: ["flat:true_flat", "flat:quick_out"],
+  te_saer: ["flat:true_flat", "flat:quick_out", "curl:short", "curl:intermediate"],
 };
 
 /** A route or sub-route key as a label ("love_of_the_game" → "Love of the game"). */
