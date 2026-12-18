@@ -403,6 +403,97 @@ export function myPlayoffStatus(
   return { kind: "out", round: standing.outRound.get(me) ?? null };
 }
 
+/** Why a team has no game that counts in a playoff week: a bye, not one of the bracket's teams, or its games that
+ *  count are over (knocked out with no placement game left, out of the race a losers bracket is played for, or the
+ *  playoffs are finished). */
+export type NoPlayoffGame = "bye" | "missed" | "done";
+
+/** A team's playoff week: a game that counts, or none and why. */
+export type PlayoffWeekRead = { game: true } | { game: false; why: NoPlayoffGame };
+
+type PlayoffLeague = { settings?: { playoff_week_start?: number | null; playoff_round_type?: number | null } | null } | null | undefined;
+
+/**
+ * Whether a team plays a game that counts in one bracket in `week` of its league's playoffs (2026-12-18). Read off
+ * Sleeper's raw bracket, the winners' or the losers' (the two have the same shape). Checked on 49 leagues in week 15
+ * of 2026: the winners-bracket teams in no game of the round were exactly the bye teams, each with no matchup that
+ * week.
+ *
+ * Every game counts by default (the winners bracket: a placement game sets draft order). `titleOnly`: only the games
+ * on the road to the bracket's final count (a losers bracket played for a pick: only its winner gets one), so a team
+ * that has lost one of those is done whatever game it still has.
+ *
+ * Null = can't tell, and the lineup is read as always: before the playoffs, no bracket in hand, a first round without
+ * its teams, a round whose teams Sleeper hasn't written in yet (the days after the week rolls over), or rounds of two
+ * weeks (playoff_round_type 1 or 2: none of those leagues has them, so the round a week belongs to isn't worked out;
+ * a team outside the bracket still reads "missed").
+ */
+export function playoffGameThisWeek(
+  league: PlayoffLeague,
+  matches: readonly BracketMatch[] | null | undefined,
+  myRosterId: number,
+  week: number,
+  titleOnly = false,
+): PlayoffWeekRead | null {
+  const start = Number(league?.settings?.playoff_week_start || 15);
+  if (!(week >= start) || !Array.isArray(matches)) return null;
+  const games = matches
+    .map((match) => ({ id: rosterId(match?.m), round: rosterId(match?.r), teams: [rosterId(match?.t1), rosterId(match?.t2)], loser: rosterId(match?.l) }))
+    .filter((game): game is { id: number | null; round: number; teams: Array<number | null>; loser: number | null } => game.round != null);
+  const first = games.filter((game) => game.round === 1);
+  if (!first.length || first.some((game) => game.teams.includes(null))) return null;
+  const me = Number(myRosterId);
+  if (!games.some((game) => game.teams.includes(me))) return { game: false, why: "missed" };
+  // The games on the road to the final (readBracket's `title`; the seeds don't matter to it, so any order does).
+  let counts = (_id: number | null): boolean => true;
+  if (titleOnly) {
+    const teams = [...new Set(games.flatMap((game) => game.teams).filter((team): team is number => team != null))];
+    const read = readBracket(matches, teams);
+    if (!read) return null;
+    const title = new Set(read.games.filter((game) => game.title).map((game) => game.id));
+    counts = (id) => id != null && title.has(id);
+    if (games.some((game) => counts(game.id) && game.loser === me)) return { game: false, why: "done" };
+  }
+  if (Number(league?.settings?.playoff_round_type || 0) !== 0) return null;
+  const round = week - start + 1;
+  const now = games.filter((game) => game.round === round);
+  if (!now.length) return { game: false, why: "done" };
+  const mine = now.find((game) => game.teams.includes(me));
+  if (mine) return counts(mine.id) ? { game: true } : { game: false, why: "done" };
+  if (now.some((game) => game.teams.includes(null))) return null;
+  return { game: false, why: games.some((game) => game.round < round && game.teams.includes(me)) ? "done" : "bye" };
+}
+
+/**
+ * Whether the user's lineup counts in `week` of a league's playoffs. The user, 12/18: on a playoff bye "i do not have
+ * to set a lineup", "same thing goes once eliminated", but "if i am in the winners bracket ... i need to set a lineup
+ * if i have a game for example if i am in the 5th and 6th place game"; and the losers bracket "99% of the time ...
+ * doesnt mean anything but everyonce in a while the winner of the losers bracket gets an extra pick".
+ *
+ * So: a winners-bracket team's lineup counts in a week it has a game there, a title game or a placement game alike. A
+ * team outside the winners bracket has none to set, unless the league's losers bracket counts (`losers.counts`, the
+ * user's switch per league: AppSettings.losersBracketLeagues): then it counts while the team can still win that
+ * bracket. Null = can't tell (playoffGameThisWeek), and the lineup is read as always.
+ */
+export function playoffLineupWeek(
+  league: PlayoffLeague,
+  winners: readonly BracketMatch[] | null | undefined,
+  losers: { counts: boolean; matches: readonly BracketMatch[] | null | undefined },
+  myRosterId: number,
+  week: number,
+): PlayoffWeekRead | null {
+  const inWinners = playoffGameThisWeek(league, winners, myRosterId, week);
+  if (!inWinners || inWinners.game || inWinners.why !== "missed" || !losers.counts) return inWinners;
+  return playoffGameThisWeek(league, losers.matches, myRosterId, week, true);
+}
+
+/** A week with no game that counts, in words. */
+export function noPlayoffGameText(why: NoPlayoffGame): string {
+  if (why === "bye") return "Playoff bye this week: no lineup to set";
+  if (why === "missed") return "Missed the playoffs: no lineup to set";
+  return "No playoff game left that counts: no lineup to set";
+}
+
 /** The sidebar's playoff mark in words, for its tooltip and screen readers. */
 export function myPlayoffTitle(status: MyPlayoffStatus): string {
   switch (status.kind) {

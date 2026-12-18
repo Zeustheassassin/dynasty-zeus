@@ -193,6 +193,15 @@ async function getLeagueWinnersBracket(leagueId: string): Promise<BracketMatch[]
   );
 }
 
+/** Fetch a league's losers bracket (the winners bracket's shape). Null on any error. Read only where it counts
+ *  (AppSettings.losersBracketLeagues). */
+async function getLeagueLosersBracket(leagueId: string): Promise<BracketMatch[] | null> {
+  return cachedGetOrNull<BracketMatch[]>(
+    `${PROXY_BASE}/league/${encodeURIComponent(leagueId)}/losers-bracket`,
+    TTL.leagueInfo,
+  );
+}
+
 // ===========================================================================
 // MATCHUP endpoints
 // ===========================================================================
@@ -392,6 +401,7 @@ export const sleeperApi = {
   getLeagueUsers,
   getLeagueInfo,
   getLeagueWinnersBracket,
+  getLeagueLosersBracket,
   getLeagueMatchups,
   getLeagueTransactions,
   getLeagueTransactionsMultiWeek,

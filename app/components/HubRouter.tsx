@@ -792,6 +792,7 @@ export function HubRouter({
       setTab={setSettingsTab}
       uid={settingsUid}
       nflState={nflState}
+      leagues={leagues}
       tradeAttempts={allTradeAttempts}
       onOpenReportCard={openReportCard}
     />

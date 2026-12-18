@@ -5,7 +5,10 @@ import {
   lineupWeekKey,
   type LineupAvailability,
 } from "../../lib/helpers";
-import { leagueLineupStatusInput, type LineupWeekContext } from "../../lib/helpers/lineupStatus";
+import { leagueLineupStatusInput, noGameLineupStatus, type LineupWeekContext } from "../../lib/helpers/lineupStatus";
+import { playoffLineupWeek } from "../../lib/helpers/playoffBracket";
+import type { BracketMatch } from "../../lib/helpers/money/payouts";
+import { losersBracketCounts, type AppSettings } from "../../lib/settings/appSettings";
 import { expectedProjectionFpts } from "../../lib/projections/lineupChance";
 import type { useLeagueOverview } from "../../hooks/useLeagueOverview";
 import type { useProjections } from "../../hooks/useProjections";
@@ -34,6 +37,7 @@ export function useLineupStatus({
   lineupProjectionData, lineupProjectionReady, lineupChanceAt,
   scheduleByTeam, loadingSchedule,
   selectedLeague, roster, rosterAsOf,
+  winnersBrackets, losersBrackets, losersBracketSettings,
 }: {
   nflState: ReturnType<typeof useNflState>["nflState"];
   currentNflWeek: number;
@@ -56,6 +60,11 @@ export function useLineupStatus({
   /** The user's roster in the selected league, and the earliest moment it can reflect. */
   roster: SleeperRoster | null;
   rosterAsOf: number | null;
+  /** Each league's Sleeper winners bracket once it is in its playoffs (useSimDataLoads), and the losers bracket of
+   *  the leagues where that one counts (`losersBracketSettings`, the account's switch per league). */
+  winnersBrackets: Record<string, readonly BracketMatch[]>;
+  losersBrackets: Record<string, readonly BracketMatch[]>;
+  losersBracketSettings: Pick<AppSettings, "losersBracketLeagues">;
 }) {
   // What the Lineup Coach knows beyond Sleeper's player map: ESPN's fresher
   // statuses (gamedayPlayers), this week's ESPN news reads, and the user's own
@@ -149,6 +158,20 @@ export function useLineupStatus({
         : leagueRosters.find((r) => r.owner_id === userId);
       if (!myRoster) { status[league.league_id] = null; return; }
 
+      // The playoffs (12/18): a week with no game that counts has no lineup to set, so nothing is suggested: a bye, a
+      // team outside the winners bracket (unless the league's losers bracket counts and it can still win it), or a
+      // team whose bracket games are over. Not told yet (the bracket still loading, Sleeper yet to write a round's
+      // teams in) reads as always.
+      const playoff = playoffLineupWeek(
+        league, winnersBrackets[league.league_id],
+        { counts: losersBracketCounts(losersBracketSettings, league), matches: losersBrackets[league.league_id] },
+        Number(myRoster.roster_id), currentNflWeek,
+      );
+      if (playoff && !playoff.game) {
+        status[league.league_id] = noGameLineupStatus(playoff.why, useSelectedRoster ? rosterAsOf : rostersAsOf ?? null);
+        return;
+      }
+
       const scoringSettings = league.scoring_settings;
       // The consensus as always; a model row (stage 12) is his line × his chance to play.
       const scoreFn = (id: string) => {
@@ -166,7 +189,7 @@ export function useLineupStatus({
     });
 
     return status;
-  }, [leagueOverviewData, leagueOverviewLoaded, lineupProjectionData, lineupProjectionReady, lineupChanceAt, lineupAvailability, scheduleByTeam, loadingSchedule, roster, rosterAsOf, currentNflWeek, userId, selectedLeague?.league_id]);
+  }, [leagueOverviewData, leagueOverviewLoaded, lineupProjectionData, lineupProjectionReady, lineupChanceAt, lineupAvailability, scheduleByTeam, loadingSchedule, roster, rosterAsOf, currentNflWeek, userId, selectedLeague?.league_id, winnersBrackets, losersBrackets, losersBracketSettings]);
 
   return { lineupAvailability, leagueLineupStatus };
 }

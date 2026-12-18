@@ -367,6 +367,7 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
     leagueWeeklyMatchups, setLeagueWeeklyMatchups,
     loadingLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups,
     leagueWinnersBrackets, setLeagueWinnersBrackets,
+    leagueLosersBrackets, setLeagueLosersBrackets,
     loadActivity,
   } = useActivityState();
 
@@ -928,6 +929,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     projectionWeek, setProjectionWeek, projectionLoaded, setProjectionLoaded, projectionSources, loadProjections,
     loadRedraftValues, loadNflState, loadSchedule,
     leagueWeeklyMatchups, setLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups, setLeagueWinnersBrackets,
+    setLeagueLosersBrackets, losersBracketSettings: appSettings.settings,
   });
 
   // The selected league's Direction (the user's team, every team's rebuilt read, the league's odds) and the shared
@@ -959,6 +961,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
     lineupProjectionData, lineupProjectionReady, lineupChanceAt,
     scheduleByTeam, loadingSchedule,
     selectedLeague, roster, rosterAsOf,
+    winnersBrackets: leagueWinnersBrackets, losersBrackets: leagueLosersBrackets, losersBracketSettings: appSettings.settings,
   });
 
   // ── To-Do hub ───────────────────────────────────────────────────────────────

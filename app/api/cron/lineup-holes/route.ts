@@ -11,7 +11,8 @@
 // push a league with a hole it hasn't pushed (lib/helpers/lineupHolesPush.ts).
 // Left out: the To-Do's "Empty starting slots" switched off on Settings, the
 // leagues the To-Do reads as tanking (as the app last saved them,
-// AppSettings.todoTanking), and a team with no game this week.
+// AppSettings.todoTanking), and a team with no game this week (in the
+// playoffs: no game that counts, lib/helpers/playoffBracket.ts).
 //
 // `?dry=1` reads the same and sends nothing, writes nothing: it answers with
 // every league's holes, skip and push (the check before the cron was switched
@@ -22,7 +23,9 @@
 // one, per run: Sleeper's state and player map (2 calls, the map ~5 MB),
 // ESPN's scoreboard and injury report (2), and per account its league list
 // plus 2 calls a league in season (rosters, this week's matchups): about 75
-// calls on the user's 36 leagues, under 20 s at the pacer below.
+// calls on the user's 36 leagues, under 20 s at the pacer below. In a league's
+// playoffs one more (its winners bracket; a second where its losers bracket
+// counts): about 110.
 //
 // Auth and pacing mirror the other crons: Authorization: Bearer CRON_SECRET,
 // the service-role client, every Sleeper call through one pacer at
@@ -139,7 +142,7 @@ export async function GET(req: NextRequest): Promise<Response> {
     try {
       account = await accountLineupHoles({
         sleeper: paced, week, sleeperUserId: String(link.sleeper_user_id), overrides,
-        tanking: new Set(settings.todoTanking?.leagues ?? []), scoreFn,
+        tanking: new Set(settings.todoTanking?.leagues ?? []), scoreFn, losersBracket: settings,
       });
     } catch (err) {
       // A budget timeout or a thrown fetch: this account waits for the next run.

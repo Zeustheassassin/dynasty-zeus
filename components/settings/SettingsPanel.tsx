@@ -5,8 +5,10 @@ import { useMemo } from "react";
 import { Card } from "../ui/Card";
 import { useAppSettingsContext } from "../../lib/AppSettingsContext";
 import {
-  PHONE_SLOT_CHOICES, TODO_KIND_CHOICES, DEFAULT_PHONE_SLOTS, type PhoneSlot,
+  PHONE_SLOT_CHOICES, TODO_KIND_CHOICES, DEFAULT_PHONE_SLOTS, losersBracketCounts, withLosersBracketLeague, type PhoneSlot,
 } from "../../lib/settings/appSettings";
+import { getSleeperLeagueOrder } from "../../lib/helpers/leagueOrder";
+import type { SleeperLeague } from "../../lib/types";
 import {
   TANK_SWAP_MIN_GAIN_OPTIONS, TODO_SECTION_LABEL, TODO_SECTION_OF, TODO_SECTIONS, type ActionKind, type TodoSection,
 } from "../../lib/helpers/actionQueue";
@@ -81,6 +83,52 @@ function TodoKinds() {
           </fieldset>
         ))}
       </div>
+    </Card>
+  );
+}
+
+/** The leagues whose losers bracket counts (the user, 12/18): there a playoff lineup still matters outside the
+ *  winners bracket, while the user can win the losers bracket. */
+function LosersBracket({ leagues }: { leagues: readonly SleeperLeague[] }) {
+  const { settings, updateSettings } = useAppSettingsContext();
+  const ordered = useMemo(() => {
+    const order = getSleeperLeagueOrder(leagues);
+    return [...leagues].sort((a, b) => (order.get(a.league_id) ?? 0) - (order.get(b.league_id) ?? 0));
+  }, [leagues]);
+  const on = ordered.filter((league) => losersBracketCounts(settings, league)).length;
+  return (
+    <Card padding="lg">
+      <h2 className={H2}>Playoffs: where the losers bracket counts</h2>
+      <p className={SUB}>
+        In the playoffs a lineup is only asked for in a week you have a winners bracket game (a title game or a placement game). On a bye, out of the
+        playoffs, or with no game left, nothing is suggested. Tick a league here if the winner of its losers bracket gets something (an extra pick): there
+        your lineup is still asked for while you can win that bracket.
+      </p>
+      {ordered.length === 0 ? (
+        <p className="mt-3 text-[13px] text-ink-3">Your leagues show here once they load.</p>
+      ) : (
+        <>
+          <p className="mt-3 text-[13px] text-ink-2">{on === 0 ? "None ticked: the losers bracket counts nowhere." : `Ticked: ${on} of ${ordered.length} leagues.`}</p>
+          <ul className="mt-2 grid gap-x-8 gap-y-1 sm:grid-cols-2 xl:grid-cols-3">
+            {ordered.map((league) => {
+              const counts = losersBracketCounts(settings, league);
+              return (
+                <li key={league.league_id}>
+                  <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-[9px] px-2 py-1.5 hover:bg-raised sm:min-h-0">
+                    <input
+                      type="checkbox"
+                      checked={counts}
+                      onChange={() => updateSettings((prev) => withLosersBracketLeague(prev, league, !losersBracketCounts(prev, league)))}
+                      className="size-4 shrink-0 accent-[var(--color-gold)]"
+                    />
+                    <span className={`min-w-0 truncate text-[14px] ${counts ? "text-ink" : "text-ink-2"}`}>{league.name}</span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
     </Card>
   );
 }
@@ -198,11 +246,12 @@ function Cutlines() {
   );
 }
 
-export default function SettingsPanel() {
+export default function SettingsPanel({ leagues = [] }: { leagues?: readonly SleeperLeague[] }) {
   return (
     <div className="space-y-4">
       <SaveLine />
       <TodoKinds />
+      <LosersBracket leagues={leagues} />
       <div className="grid gap-4 lg:grid-cols-2">
         <TankingPoints />
         <PhoneBar />

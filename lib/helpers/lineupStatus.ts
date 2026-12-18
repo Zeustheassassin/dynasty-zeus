@@ -98,6 +98,15 @@ export function leagueLineupStatusInput(
   };
 }
 
+/** The status of a playoff week with no game that counts (playoffLineupWeek): nothing to change, nothing at risk, no
+ *  hole to fill. Every reader of a league's status (the dot, To-Do, the Overview, the league page) goes quiet on it. */
+export function noGameLineupStatus(why: NonNullable<LeagueLineupStatus["noGame"]>, asOf: number | null): LeagueLineupStatus {
+  return {
+    isOptimal: true, swapCount: 0, delta: 0, pivotRiskCount: 0, earlyLocks: [], swaps: [], fillSwaps: [], pivotRisks: [],
+    emptySlots: [], flexMoves: [], asOf, noGame: why,
+  };
+}
+
 const playerName = (p: SleeperPlayer) =>
   p.full_name || `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim() || p.player_id;
 

@@ -18,6 +18,8 @@ export function useActivityState() {
   // Sleeper's winners bracket per league, loaded once a league is in its playoffs (useSimDataLoads): the Season
   // Simulator plays the bracket from where it really stands.
   const [leagueWinnersBrackets, setLeagueWinnersBrackets] = useState<Record<string, BracketMatch[]>>({});
+  // The losers bracket of the leagues where it counts (AppSettings.losersBracketLeagues), loaded with the winners'.
+  const [leagueLosersBrackets, setLeagueLosersBrackets] = useState<Record<string, BracketMatch[]>>({});
 
   const loadActivity = useCallback(async (leagueId: string) => {
     if (!leagueId) return;
@@ -43,6 +45,8 @@ export function useActivityState() {
     setLoadingLeagueWeeklyMatchups,
     leagueWinnersBrackets,
     setLeagueWinnersBrackets,
+    leagueLosersBrackets,
+    setLeagueLosersBrackets,
     loadActivity,
   };
 }

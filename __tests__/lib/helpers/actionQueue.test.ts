@@ -17,6 +17,7 @@ import {
 } from "@/lib/helpers/actionQueue";
 import type { ModelJump } from "@/lib/projections/modelJumps";
 import { INACTIVES_LEAD_MS } from "@/lib/helpers/lineupAvailability";
+import { noGameLineupStatus } from "@/lib/helpers/lineupStatus";
 import type {
   LeagueLineupStatus,
   LeagueOverviewEntry,
@@ -203,6 +204,16 @@ describe("buildActionQueue — a tanking league (site revamp R15a: To-Do follows
 });
 
 describe("buildActionQueue — lineup items", () => {
+  it("lists no lineup item for a league whose playoff week has no game that counts (12/18: a bye, out, or done)", () => {
+    const LINEUP_KINDS = new Set(["lineup", "emptySlot", "pivotRisk", "flexMove", "earlyLock"]);
+    const before = buildActionQueue(INPUT).filter((i) => i.leagueId === "A" && LINEUP_KINDS.has(i.kind));
+    expect(before.length).toBeGreaterThan(0);
+    const items = buildActionQueue({ ...INPUT, lineupStatus: { ...LINEUP, A: noGameLineupStatus("bye", null) } });
+    expect(items.filter((i) => i.leagueId === "A" && LINEUP_KINDS.has(i.kind))).toEqual([]);
+    // The other leagues' items are as they were.
+    expect(items.filter((i) => i.leagueId !== "A")).toEqual(buildActionQueue(INPUT).filter((i) => i.leagueId !== "A"));
+  });
+
   it("lists a swap with its lock time, T badge and Starters landing", () => {
     const item = byKey(buildActionQueue(INPUT)).get("lineup:A:p1:p2");
     expect(item).toMatchObject({

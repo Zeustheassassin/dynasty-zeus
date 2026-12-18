@@ -43,6 +43,19 @@
 //                    competitor sweep) reads it, so it leaves out the leagues
 //                    the To-Do does without building Direction itself. Null =
 //                    never read on any device.
+//   losersBracketLeagues the leagues whose losers bracket (the toilet bowl)
+//                    counts for something (the user, 2026-12-18: "99% of the
+//                    time the bottom 6 team loser bracket doesnt mean anything
+//                    but everyonce in a while the winner of the losers bracket
+//                    gets an extra pick so i probably need to tell you what
+//                    leagues that happens in"). In one of these a playoff
+//                    week's lineup still counts while the user can win the
+//                    losers bracket (lib/helpers/playoffBracket.ts
+//                    playoffLineupWeek); everywhere else a team outside the
+//                    winners bracket has no lineup to set. Sleeper gives a
+//                    league a new id each season: a league counts when its
+//                    own id or last season's is listed (losersBracketCounts),
+//                    and the app moves the entry on to the new id.
 // ============================================================
 import type { ActionKind } from "../helpers/actionQueue";
 import { TANK_SWAP_MIN_GAIN_DEFAULT } from "../helpers/actionQueue";
@@ -74,6 +87,8 @@ export interface AppSettings {
   startupRoomBoard: RoomBoard;
   /** The To-Do's tanking leagues as last read (null: never). Written by the app, read by the Sunday push. */
   todoTanking: TodoTanking | null;
+  /** League ids whose losers bracket counts (its winner gets a pick): a lineup there still matters in the playoffs. */
+  losersBracketLeagues: string[];
 }
 
 export const PHONE_SLOT_CHOICES: readonly PhoneSlot[] = ["season", "trade", "gameday", "draft", "scouting", "players", "management"];
@@ -90,6 +105,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   startupCalls: {},
   startupRoomBoard: "adp",
   todoTanking: null,
+  losersBracketLeagues: [],
 };
 
 /** Every To-Do kind, grouped the way the To-Do screen's tabs are, with what switching it off drops. */
@@ -117,6 +133,9 @@ export const MAX_STARTUP_CALLS = 300;
 /** Tanking leagues kept: more than an account's leagues (49 on the user's). */
 export const MAX_TANKING_LEAGUES = 300;
 
+/** Leagues whose losers bracket counts, kept: more than an account's leagues. */
+export const MAX_LOSERS_BRACKET_LEAGUES = 300;
+
 /** The remembered tanking set as stored, checked (null when absent or malformed). Read by the server too. */
 export function normalizeTodoTanking(raw: unknown): TodoTanking | null {
   if (!isRecord(raw) || !Array.isArray(raw.leagues)) return null;
@@ -136,7 +155,7 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 
 /** Settings read from storage (the account's row or the device's copy), each value checked; anything off is the default. */
 export function normalizeSettings(raw: unknown): AppSettings {
-  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS, phoneSlots: [...DEFAULT_PHONE_SLOTS], upkeepDone: {}, startupCalls: {}, todoTanking: null };
+  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS, phoneSlots: [...DEFAULT_PHONE_SLOTS], upkeepDone: {}, startupCalls: {}, todoTanking: null, losersBracketLeagues: [] };
   const projectionSource: LineupSource | null = raw.projectionSource === "model" || raw.projectionSource === "consensus" ? raw.projectionSource : null;
   const projectionSourceAt = typeof raw.projectionSourceAt === "string" && Number.isFinite(Date.parse(raw.projectionSourceAt)) ? raw.projectionSourceAt : null;
   const kinds = Array.isArray(raw.todoKindsOff)
@@ -170,7 +189,45 @@ export function normalizeSettings(raw: unknown): AppSettings {
   }
   const startupRoomBoard: RoomBoard = isRoomBoard(raw.startupRoomBoard) ? raw.startupRoomBoard : DEFAULT_SETTINGS.startupRoomBoard;
   const todoTanking = normalizeTodoTanking(raw.todoTanking);
-  return { todoKindsOff: kinds, tankSwapMinGain, phoneSlots, upkeepDone, projectionSource, projectionSourceAt, startupCalls, startupRoomBoard, todoTanking };
+  const losersBracketLeagues = Array.isArray(raw.losersBracketLeagues)
+    ? [...new Set(raw.losersBracketLeagues.filter((id): id is string => typeof id === "string" && /^\d{1,25}$/.test(id)))]
+      .slice(0, MAX_LOSERS_BRACKET_LEAGUES).sort()
+    : [];
+  return {
+    todoKindsOff: kinds, tankSwapMinGain, phoneSlots, upkeepDone, projectionSource, projectionSourceAt, startupCalls, startupRoomBoard, todoTanking,
+    losersBracketLeagues,
+  };
+}
+
+type LeagueIds = { league_id: string; previous_league_id?: string | null };
+
+/** Whether the league's losers bracket counts: its own id is listed, or last season's (the league renewed since). */
+export function losersBracketCounts(s: Pick<AppSettings, "losersBracketLeagues">, league: LeagueIds): boolean {
+  const listed = s.losersBracketLeagues;
+  return listed.includes(String(league.league_id)) || (!!league.previous_league_id && listed.includes(String(league.previous_league_id)));
+}
+
+/** The settings with one league's losers bracket counting or not (its last season's id goes with it). The same object
+ *  back when nothing changes. */
+export function withLosersBracketLeague(s: AppSettings, league: LeagueIds, counts: boolean): AppSettings {
+  const id = String(league.league_id);
+  const previous = league.previous_league_id ? String(league.previous_league_id) : null;
+  const rest = s.losersBracketLeagues.filter((held) => held !== id && held !== previous);
+  const next = (counts ? [...rest, id] : rest).sort();
+  const held = s.losersBracketLeagues;
+  if (held.length === next.length && held.every((x, i) => x === next[i])) return s;
+  return { ...s, losersBracketLeagues: next };
+}
+
+/** The settings with each listed league moved on to this season's id (Sleeper renews a league under a new one). The
+ *  same object back when no listed league has renewed. */
+export function withLosersBracketRenewed(s: AppSettings, leagues: readonly LeagueIds[]): AppSettings {
+  let out = s;
+  for (const league of leagues) {
+    const previous = league.previous_league_id ? String(league.previous_league_id) : null;
+    if (previous && out.losersBracketLeagues.includes(previous)) out = withLosersBracketLeague(out, league, true);
+  }
+  return out;
 }
 
 /** The settings with one startup's call set (null: back to what its picks say). The same object back when nothing
@@ -212,7 +269,8 @@ export function isDefaultSettings(s: AppSettings): boolean {
     && Object.keys(s.upkeepDone).length === 0
     && s.projectionSource === null && s.projectionSourceAt === null
     && Object.keys(s.startupCalls).length === 0
-    && s.startupRoomBoard === DEFAULT_SETTINGS.startupRoomBoard;
+    && s.startupRoomBoard === DEFAULT_SETTINGS.startupRoomBoard
+    && s.losersBracketLeagues.length === 0;
 }
 
 /** The To-Do list without the kinds switched off. The same array back when nothing is off. */

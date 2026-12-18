@@ -173,6 +173,13 @@ export const HIDDEN_WHEN: readonly HiddenWhenRule[] = [
     now: () => "follows",
   },
   {
+    id: "todo-playoff-no-game",
+    area: "To-Do",
+    what: "Lineup items in a league's playoffs",
+    rule: "Only in a week you have a winners bracket game (a title game or a placement game). None on a bye, out of the playoffs, or with no game left; the sidebar's dot and the Sunday push follow. A league ticked on Settings → Playoffs also counts its losers bracket while you can win it.",
+    now: () => "follows",
+  },
+  {
     id: "todo-late",
     area: "To-Do",
     what: "Late Risks",

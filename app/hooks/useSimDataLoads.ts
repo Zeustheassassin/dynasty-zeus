@@ -4,6 +4,7 @@ import { getLeagueNumQbs } from "../../lib/helpers";
 import { getRegularSeasonWeeks, simMatchupWeeks } from "../../lib/helpers/weeklyProjections";
 import { LIVE_WEEK_MATCHUPS_MAX_AGE_MS, WINNERS_BRACKET_MAX_AGE_MS } from "../../lib/constants";
 import { sleeperApi } from "../../lib/sleeperApi";
+import { losersBracketCounts, type AppSettings } from "../../lib/settings/appSettings";
 import type { useCalcValues } from "../../hooks/useCalcValues";
 import type { EVERY_EXTRA_SOURCE, useProjections } from "../../hooks/useProjections";
 import type { SleeperLeague, SleeperMatchup } from "../../lib/types";
@@ -23,12 +24,13 @@ export function useSimDataLoads({
   projectionWeek, setProjectionWeek, projectionLoaded, setProjectionLoaded, projectionSources, loadProjections,
   loadRedraftValues, loadNflState, loadSchedule,
   leagueWeeklyMatchups, setLeagueWeeklyMatchups, setLoadingLeagueWeeklyMatchups, setLeagueWinnersBrackets,
+  setLeagueLosersBrackets, losersBracketSettings,
 }: Pick<ReturnType<typeof useHubRouting>, "mainTab" | "leagueHubTab" | "tradeHubSection">
   & Pick<ReturnType<typeof useProjections>, "projectionWeek" | "setProjectionWeek" | "projectionLoaded" | "setProjectionLoaded" | "loadProjections">
   & Pick<ReturnType<typeof useCalcValues>, "loadRedraftValues">
   & Pick<ReturnType<typeof useNflState>, "loadNflState">
   & Pick<ReturnType<typeof useNflSchedule>, "loadSchedule">
-  & Pick<ReturnType<typeof useActivityState>, "leagueWeeklyMatchups" | "setLeagueWeeklyMatchups" | "setLoadingLeagueWeeklyMatchups" | "setLeagueWinnersBrackets">
+  & Pick<ReturnType<typeof useActivityState>, "leagueWeeklyMatchups" | "setLeagueWeeklyMatchups" | "setLoadingLeagueWeeklyMatchups" | "setLeagueWinnersBrackets" | "setLeagueLosersBrackets">
   & {
     /** The one-league page is open. */
     onLeaguePage: boolean;
@@ -38,6 +40,8 @@ export function useSimDataLoads({
     /** Every league: each one's bracket is read once it is in its playoffs. */
     leagues: readonly SleeperLeague[];
     currentNflWeek: number;
+    /** The leagues whose losers bracket counts (the account's settings): theirs is read with the winners'. */
+    losersBracketSettings: Pick<AppSettings, "losersBracketLeagues">;
     projectionSources: typeof EVERY_EXTRA_SOURCE;
   }) {
   const [liveWeekMatchupsFetchedAt, setLiveWeekMatchupsFetchedAt] = useState<Record<string, number>>({});
@@ -160,9 +164,12 @@ export function useSimDataLoads({
   // decided games kept, teams knocked out left out (simulateLeague's winnersBracket). Its odds feed Direction and
   // the trade previews everywhere, and without the bracket a team that is out would still read title odds. The
   // league sidebar marks each league the user is still alive in, and dims the ones they are out of
-  // (useShellLeagues). One small read a league, asked again when older than WINNERS_BRACKET_MAX_AGE_MS (it changes
-  // only as a round is settled).
+  // (useShellLeagues), and the lineup status reads whether the user has a game this week (useLineupStatus, 12/18): for
+  // that the losers bracket is read too, in the few leagues where it counts (AppSettings.losersBracketLeagues). One
+  // small read a league, asked again when older than WINNERS_BRACKET_MAX_AGE_MS (it changes only as a round is
+  // settled).
   const bracketFetchedAtRef = useRef<Record<string, number>>({});
+  const losersFetchedAtRef = useRef<Record<string, number>>({});
   useEffect(() => {
     if (!(currentNflWeek > 0)) return;
     for (const league of leagues) {
@@ -177,5 +184,16 @@ export function useSimDataLoads({
         setLeagueWinnersBrackets((prev) => ({ ...prev, [leagueId]: bracket }));
       });
     }
-  }, [mainTab, leagueHubTab, selectedLeague, leagues, currentNflWeek, setLeagueWinnersBrackets]);
+    for (const league of leagues) {
+      const leagueId = league.league_id;
+      if (!leagueId || !(currentNflWeek > getRegularSeasonWeeks(league)) || !losersBracketCounts(losersBracketSettings, league)) continue;
+      const fetchedAt = losersFetchedAtRef.current[leagueId];
+      if (fetchedAt != null && Date.now() - fetchedAt < WINNERS_BRACKET_MAX_AGE_MS) continue;
+      losersFetchedAtRef.current[leagueId] = Date.now();
+      void sleeperApi.getLeagueLosersBracket(leagueId).then((bracket) => {
+        if (!Array.isArray(bracket)) { delete losersFetchedAtRef.current[leagueId]; return; }
+        setLeagueLosersBrackets((prev) => ({ ...prev, [leagueId]: bracket }));
+      });
+    }
+  }, [mainTab, leagueHubTab, selectedLeague, leagues, currentNflWeek, setLeagueWinnersBrackets, setLeagueLosersBrackets, losersBracketSettings]);
 }

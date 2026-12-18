@@ -56,6 +56,7 @@ import type { LineupProjections } from "../../app/hooks/useLineupProjections";
 import { DEFAULT_LEAGUE_SETTINGS, type MgmtHubTab, type UseManagementStateReturn } from "../../hooks/useManagementState";
 import { duesSummary, pickDuesLines, type PaidBook } from "../../lib/helpers/money/dues";
 import { leagueMoneyViews } from "../../lib/helpers/money/view";
+import { noPlayoffGameText } from "../../lib/helpers/playoffBracket";
 import type {
   LeagueLineupStatus, LeagueMateView, LeagueMgmtData, LeagueOverviewEntry, LeagueSafeLinks,
   ProjectionRow, SimRunState, SimulationTeamRow, SleeperLeague, SleeperNFLState, SleeperPlayer, SleeperTradedPick, SleeperUser,
@@ -466,7 +467,7 @@ export default function LeaguePage(props: LeaguePageProps) {
         id="rosters"
         title="Rosters"
         summary={[
-          lineup ? (lineup.isOptimal ? "Your lineup is the best one this week" : `${lineup.swapCount} lineup change${lineup.swapCount === 1 ? "" : "s"} suggested`) : null,
+          lineup ? (lineup.noGame ? noPlayoffGameText(lineup.noGame) : lineup.isOptimal ? "Your lineup is the best one this week" : `${lineup.swapCount} lineup change${lineup.swapCount === 1 ? "" : "s"} suggested`) : null,
           slots ? `${slots.active.filled} of ${slots.active.cap} spots used` : null,
           crunch && crunch.mustCut > 0 ? `${crunch.mustCut} to cut or trade by next season` : null,
         ].filter(Boolean).join(" · ")}
@@ -497,9 +498,14 @@ export default function LeaguePage(props: LeaguePageProps) {
         <div className="border-t border-line">
           <SubRow
             id="starters" title="Suggested Starters"
-            summary={lineup ? (lineup.isOptimal ? "No changes this week" : `${lineup.swapCount} change${lineup.swapCount === 1 ? "" : "s"}, +${lineup.delta.toFixed(1)} points`) : "The Lineup Coach for this week"}
+            summary={lineup ? (lineup.noGame ? noPlayoffGameText(lineup.noGame) : lineup.isOptimal ? "No changes this week" : `${lineup.swapCount} change${lineup.swapCount === 1 ? "" : "s"}, +${lineup.delta.toFixed(1)} points`) : "The Lineup Coach for this week"}
             open={open.has("starters")} onToggle={() => toggle("starters")}
           >
+            {open.has("starters") && lineup?.noGame && (
+              <p role="status" className="mb-3 rounded-[10px] border border-line bg-raised px-3 py-2 text-[13px] text-ink-2">
+                {noPlayoffGameText(lineup.noGame)}. The coach below is only for a look.
+              </p>
+            )}
             {open.has("starters") && (
               <StartersTab projectionData={lineupProjectionData} nflState={nflState} scheduleByTeam={scheduleByTeam} availability={lineupAvailability} lineupProjections={lineupProjections} />
             )}

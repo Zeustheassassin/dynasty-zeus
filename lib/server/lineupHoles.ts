@@ -15,6 +15,13 @@
 //     run on an empty one: a missing schedule can't tell a bye)
 //   - the user's own Out / In calls for the week (the caller reads them)
 //   - the roster's starters and players as Sleeper has them now
+//   - in a league's playoffs (2026-12-18) its winners bracket, and its
+//     losers bracket where the account's settings say that one counts: a
+//     week with no game that counts gets no push (lib/helpers/
+//     playoffBracket.ts playoffLineupWeek, the rule the app's lineup status
+//     follows). Until then a league in its playoffs (Sleeper's status
+//     "post_season") wasn't read at all, so the push went quiet in the weeks
+//     a hole costs the most.
 // The Lineup Coach's points only order players of the same standing (healthy,
 // ruled out, on bye), so which slots are holes doesn't hang on them; the
 // caller passes FantasyCalc's redraft values to order them (the app's
@@ -34,6 +41,9 @@ import { getLineupAvailabilityChecks } from "../helpers/lineupAvailability";
 import { buildLeagueLineupStatus, leagueLineupStatusInput, type LineupWeekContext } from "../helpers/lineupStatus";
 import { lineupHolePush, lineupHoleRefs, lineupHoleSkip, type LineupHolePush, type LineupHoleSkip } from "../helpers/lineupHolesPush";
 import { getCurrentNflWeek } from "../helpers/season";
+import { playoffLineupWeek } from "../helpers/playoffBracket";
+import type { BracketMatch } from "../helpers/money/payouts";
+import { losersBracketCounts, type AppSettings } from "../settings/appSettings";
 import { loadEspnInjuries } from "./espnInjuries";
 import { slimSleeperPlayers } from "./sleeperPlayers";
 import type {
@@ -123,6 +133,8 @@ export interface AccountHolesInput {
   tanking: ReadonlySet<string>;
   /** Orders players of the same standing (FantasyCalc's redraft value). */
   scoreFn: (id: string) => number;
+  /** The account's leagues whose losers bracket counts (AppSettings.losersBracketLeagues). Absent: none. */
+  losersBracket?: Pick<AppSettings, "losersBracketLeagues">;
   now?: number;
 }
 
@@ -140,7 +152,8 @@ export async function accountLineupHoles(input: AccountHolesInput): Promise<Acco
   const now = input.now ?? Date.now();
   const listed = await sleeper<SleeperLeague[]>(`${SLEEPER_BASE_URL}/user/${encodeURIComponent(sleeperUserId)}/leagues/nfl/${week.season}`);
   if (!Array.isArray(listed)) return { leagues: [], unread: 0, listFailed: true };
-  const inSeason = listed.filter((l) => l?.status === "in_season" && !!l.league_id);
+  // In season, its fantasy playoffs included (Sleeper's status turns "post_season" with the first playoff week).
+  const inSeason = listed.filter((l) => (l?.status === "in_season" || l?.status === "post_season") && !!l.league_id);
 
   const ctx: LineupWeekContext = {
     players: week.players,
@@ -158,16 +171,26 @@ export async function accountLineupHoles(input: AccountHolesInput): Promise<Acco
   let unread = 0;
   await withConcurrency(inSeason, async (league) => {
     const leagueId = String(league.league_id);
-    const [rosters, matchups] = await Promise.all([
+    const inPlayoffs = week.week >= Number(league.settings?.playoff_week_start || 15);
+    const losersCount = inPlayoffs && !!input.losersBracket && losersBracketCounts(input.losersBracket, league);
+    const [rosters, matchups, winners, losers] = await Promise.all([
       sleeper<SleeperRoster[]>(`${SLEEPER_BASE_URL}/league/${leagueId}/rosters`),
       sleeper<SleeperMatchup[]>(`${SLEEPER_BASE_URL}/league/${leagueId}/matchups/${week.week}`),
+      inPlayoffs ? sleeper<BracketMatch[]>(`${SLEEPER_BASE_URL}/league/${leagueId}/winners_bracket`) : null,
+      losersCount ? sleeper<BracketMatch[]>(`${SLEEPER_BASE_URL}/league/${leagueId}/losers_bracket`) : null,
     ]);
     if (!Array.isArray(rosters)) { unread++; return; }
     // The team the app reads as his (app/hooks/useLineupStatus.ts: the owner, not a co-owner).
     const mine = rosters.find((r) => String(r.owner_id) === sleeperUserId);
     if (!mine) return;
     const myMatchup = Array.isArray(matchups) ? matchups.find((m) => Number(m.roster_id) === Number(mine.roster_id)) : undefined;
-    const hasGame = !Array.isArray(matchups) || matchups.length === 0 ? null : myMatchup?.matchup_id != null;
+    // The playoffs: a game that counts, by the brackets (a consolation game is a matchup too, and counts for nothing).
+    // A bracket that can't be read leaves it to the matchup, as in the regular season.
+    const playoff = inPlayoffs
+      ? playoffLineupWeek(league, winners, { counts: losersCount, matches: losers }, Number(mine.roster_id), week.week)
+      : null;
+    const hasGame = playoff ? playoff.game
+      : !Array.isArray(matchups) || matchups.length === 0 ? null : myMatchup?.matchup_id != null;
     const status = buildLeagueLineupStatus(leagueLineupStatusInput(ctx, league, mine, input.scoreFn, now), now);
     const emptySlots = status.emptySlots;
     out.push({

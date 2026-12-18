@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  bracketFinal, bracketStanding, bracketTitleOdds, myPlayoffStatus, playoffStatusText, readBracket, settleFromScores, walkBracket, walkPlaces,
+  bracketFinal, bracketStanding, bracketTitleOdds, myPlayoffStatus, noPlayoffGameText, playoffGameThisWeek, playoffLineupWeek, playoffStatusText, readBracket, settleFromScores, walkBracket, walkPlaces,
   type BracketWalk, type PlayoffBracket,
 } from "@/lib/helpers/playoffBracket";
 import type { BracketMatch } from "@/lib/helpers/money/payouts";
@@ -273,5 +273,103 @@ describe("myPlayoffStatus (the league sidebar's playoff mark, 12/16)", () => {
     expect(myPlayoffStatus(fixed6(), shared, "me")).toEqual({ kind: "alive", round: 1 });
     expect(myPlayoffStatus(fixed6(), rosters(0), "me")).toBeNull();
     expect(myPlayoffStatus([], rosters(1), "me")).toBeNull();
+  });
+});
+
+// The user, 12/18: a playoff lineup only counts in a week he has a winners-bracket game (a title game or a placement
+// game); a bye, missing the playoffs or being done means none to set. The losers bracket counts only where he says.
+describe("playoffGameThisWeek / playoffLineupWeek (12/18)", () => {
+  const LEAGUE = { settings: { playoff_week_start: 15, playoff_round_type: 0 } };
+  const at = (matches: BracketMatch[] | null, team: number, week: number) => playoffGameThisWeek(LEAGUE, matches, team, week);
+  // Sleeper writes a round's teams in once the games before it are played.
+  const afterRound1 = (): BracketMatch[] => decide(fixed6(), { 1: [4, 5], 2: [3, 6] }).map((match) =>
+    match.m === 3 ? { ...match, t2: 4 } : match.m === 4 ? { ...match, t2: 3 } : match.m === 5 ? { ...match, t1: 5, t2: 6 } : match);
+  const afterRound2 = (): BracketMatch[] => decide(afterRound1(), { 3: [1, 4], 4: [2, 3], 5: [5, 6] }).map((match) =>
+    match.m === 6 ? { ...match, t1: 1, t2: 2 } : match.m === 7 ? { ...match, t1: 4, t2: 3 } : match);
+
+  it("the first playoff week: the 1 and 2 seeds are on a bye, the other four play, the rest missed", () => {
+    expect(at(fixed6(), 1, 15)).toEqual({ game: false, why: "bye" });
+    expect(at(fixed6(), 2, 15)).toEqual({ game: false, why: "bye" });
+    expect(at(fixed6(), 5, 15)).toEqual({ game: true });
+    expect(at(fixed6(), 9, 15)).toEqual({ game: false, why: "missed" });
+    expect(at(reseed6(), 1, 15)).toEqual({ game: false, why: "bye" });
+    expect(at(reseed6(), 6, 15)).toEqual({ game: true });
+  });
+
+  it("the second week: the bye teams and the winners play, and so does a first-round loser (the 5th-place game)", () => {
+    for (const team of [1, 2, 3, 4, 5, 6]) expect(at(afterRound1(), team, 16)).toEqual({ game: true });
+    expect(at(afterRound1(), 9, 16)).toEqual({ game: false, why: "missed" });
+  });
+
+  it("the last week: the final and the 3rd-place game play; the 5th-place game's two teams have nothing left", () => {
+    for (const team of [1, 2, 3, 4]) expect(at(afterRound2(), team, 17)).toEqual({ game: true });
+    expect(at(afterRound2(), 5, 17)).toEqual({ game: false, why: "done" });
+    expect(at(afterRound2(), 6, 17)).toEqual({ game: false, why: "done" });
+    // Week 18: the playoffs are over for everyone.
+    expect(at(afterRound2(), 1, 18)).toEqual({ game: false, why: "done" });
+  });
+
+  it("can't tell, so the lineup is read as always: before the playoffs, no bracket, a round Sleeper hasn't filled in, two-week rounds", () => {
+    expect(at(fixed6(), 1, 14)).toBeNull();
+    expect(at(null, 1, 15)).toBeNull();
+    expect(at([], 1, 15)).toBeNull();
+    // Week 16 before Sleeper writes the first round's results in: the bye team is in its game, the others unknown.
+    expect(at(fixed6(), 1, 16)).toEqual({ game: true });
+    expect(at(fixed6(), 4, 16)).toBeNull();
+    expect(at(reseed6(), 5, 16)).toBeNull();
+    const twoWeeks = { settings: { playoff_week_start: 15, playoff_round_type: 2 } };
+    expect(playoffGameThisWeek(twoWeeks, fixed6(), 1, 15)).toBeNull();
+    expect(playoffGameThisWeek(twoWeeks, fixed6(), 9, 15)).toEqual({ game: false, why: "missed" });
+  });
+
+  // The losers bracket has the winners' shape: here teams 7–12, with 7 and 8 waiting in the second round.
+  const losers6 = (): BracketMatch[] => [
+    { m: 1, r: 1, w: null, l: null, t1: 9, t2: 10 },
+    { m: 2, r: 1, w: null, l: null, t1: 11, t2: 12 },
+    { m: 3, r: 2, w: null, l: null, t1: 7, t2: null, t2_from: { w: 1 } },
+    { m: 4, r: 2, w: null, l: null, t1: 8, t2: null, t2_from: { w: 2 } },
+    { m: 5, r: 2, p: 5, w: null, l: null, t1: null, t2: null, t1_from: { l: 1 }, t2_from: { l: 2 } },
+    { m: 6, r: 3, p: 1, w: null, l: null, t1: null, t2: null, t1_from: { w: 3 }, t2_from: { w: 4 } },
+    { m: 7, r: 3, p: 3, w: null, l: null, t1: null, t2: null, t1_from: { l: 3 }, t2_from: { l: 4 } },
+  ];
+  const lineup = (team: number, week: number, counts: boolean, losers: BracketMatch[] | null = losers6(), winners: BracketMatch[] = fixed6()) =>
+    playoffLineupWeek(LEAGUE, winners, { counts, matches: losers }, team, week);
+
+  it("a team outside the winners bracket has no lineup to set, whatever its losers-bracket game", () => {
+    expect(lineup(9, 15, false)).toEqual({ game: false, why: "missed" });
+    expect(lineup(7, 15, false)).toEqual({ game: false, why: "missed" });
+    expect(lineup(5, 15, false)).toEqual({ game: true });
+    expect(lineup(1, 15, false)).toEqual({ game: false, why: "bye" });
+  });
+
+  it("where the losers bracket counts, its lineup counts while the team can still win it", () => {
+    expect(lineup(9, 15, true)).toEqual({ game: true });
+    expect(lineup(7, 15, true)).toEqual({ game: false, why: "bye" });
+    // The winners bracket is read first, and reads the same with the switch on.
+    expect(lineup(5, 15, true)).toEqual({ game: true });
+    expect(lineup(1, 15, true)).toEqual({ game: false, why: "bye" });
+    // Week 16: 9 and 11 won and play on; 10 lost a game on the road to the final, so its 5th-place game counts for nothing.
+    const week16 = decide(losers6(), { 1: [9, 10], 2: [11, 12] }).map((match) =>
+      match.m === 3 ? { ...match, t2: 9 } : match.m === 4 ? { ...match, t2: 11 } : match.m === 5 ? { ...match, t1: 10, t2: 12 } : match);
+    expect(lineup(9, 16, true, week16)).toEqual({ game: true });
+    expect(lineup(7, 16, true, week16)).toEqual({ game: true });
+    expect(lineup(10, 16, true, week16)).toEqual({ game: false, why: "done" });
+    // Out of the race even before Sleeper writes the next round's teams in.
+    expect(lineup(10, 16, true, decide(losers6(), { 1: [9, 10], 2: [11, 12] }))).toEqual({ game: false, why: "done" });
+    // Week 17: only the final counts; the 3rd-place game doesn't.
+    const week17 = decide(week16, { 3: [7, 9], 4: [11, 8], 5: [10, 12] }).map((match) =>
+      match.m === 6 ? { ...match, t1: 7, t2: 11 } : match.m === 7 ? { ...match, t1: 9, t2: 8 } : match);
+    expect(lineup(7, 17, true, week17)).toEqual({ game: true });
+    expect(lineup(9, 17, true, week17)).toEqual({ game: false, why: "done" });
+  });
+
+  it("the switch on but the losers bracket not in hand: can't tell", () => {
+    expect(lineup(9, 15, true, null)).toBeNull();
+  });
+
+  it("says why in words", () => {
+    expect(noPlayoffGameText("bye")).toBe("Playoff bye this week: no lineup to set");
+    expect(noPlayoffGameText("missed")).toBe("Missed the playoffs: no lineup to set");
+    expect(noPlayoffGameText("done")).toBe("No playoff game left that counts: no lineup to set");
   });
 });

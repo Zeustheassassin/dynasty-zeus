@@ -7,7 +7,7 @@ import { moneyActions } from "../../lib/helpers/money/moneyTodo";
 import { waiverFocusOf, type WaiverFocus } from "../../lib/helpers/waiverWatch";
 import type { TeamDirection } from "../../lib/helpers/direction/teamDirection";
 import type { LeagueValues } from "../../lib/helpers/scoringValue";
-import { withTodoTanking, withoutKindsOff } from "../../lib/settings/appSettings";
+import { withLosersBracketRenewed, withTodoTanking, withoutKindsOff } from "../../lib/settings/appSettings";
 import { getPaymentYears } from "../../lib/constants";
 import type { UseAppSettings } from "../../hooks/useAppSettings";
 import { myDirectionsByLeague, type useDirectionOutlook, type useSharedOdds } from "../../hooks/useLeagueDirections";
@@ -124,6 +124,16 @@ export function useTodoState({
     }, TANKING_SAVE_DELAY_MS);
     return () => clearTimeout(timer);
   }, [tankingKey, heldTankingKey, settingsFromAccount, updateSettings]);
+  // A league whose losers bracket counts (Settings) keeps that across a renewal: Sleeper gives the new season a new
+  // league id, so the entry moves on to it once the account's settings are read.
+  const losersBracketRenewedKey = useMemo(() => {
+    const listed = appSettings.settings.losersBracketLeagues;
+    return leagues.filter((l) => l.previous_league_id && listed.includes(String(l.previous_league_id))).map((l) => l.league_id).sort().join(",");
+  }, [leagues, appSettings.settings.losersBracketLeagues]);
+  useEffect(() => {
+    if (!losersBracketRenewedKey || !settingsFromAccount) return;
+    updateSettings((prev) => withLosersBracketRenewed(prev, leagues));
+  }, [losersBracketRenewedKey, settingsFromAccount, updateSettings, leagues]);
   // Waivers by Direction (site revamp R15b): a team pushing looks for points now, one building, selling or tanking for
   // young players only, one retooling for both (waiverFocusOf). Waiver Watch and the To-Do pickup read it.
   const waiverFocusByLeague = useMemo(() => {

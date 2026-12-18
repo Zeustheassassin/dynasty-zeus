@@ -93,6 +93,60 @@ describe("accountLineupHoles", () => {
     expect(out.leagues.find((l) => l.leagueId === "A")!.emptySlots).toContainEqual({ slot: "QB", playerId: "qb", reason: "out" });
   });
 
+  // 12/18: in a league's playoffs (Sleeper's status "post_season") a push only for a week with a game that counts.
+  describe("in the playoffs", () => {
+    const week15 = { ...week, week: 15 };
+    const playoffLeague = (id: string, name: string, previous: string | null = null) =>
+      ({ ...league(id, name, "post_season"), previous_league_id: previous, settings: { playoff_week_start: 15, playoff_round_type: 0 } });
+    // Six playoff teams: 1 and 2 on a bye, 4 v 5 and 6 v 3 play; 7–12 are in the losers bracket (9 v 10 play, 7 waits).
+    const winners = [
+      { m: 1, r: 1, t1: 4, t2: 5 }, { m: 2, r: 1, t1: 6, t2: 3 },
+      { m: 3, r: 2, t1: 1, t2: null, t2_from: { w: 1 } }, { m: 4, r: 2, t1: 2, t2: null, t2_from: { w: 2 } },
+      { m: 5, r: 2, p: 5, t1_from: { l: 1 }, t2_from: { l: 2 } },
+      { m: 6, r: 3, p: 1, t1_from: { w: 3 }, t2_from: { w: 4 } }, { m: 7, r: 3, p: 3, t1_from: { l: 3 }, t2_from: { l: 4 } },
+    ];
+    const losers = [
+      { m: 1, r: 1, t1: 9, t2: 10 }, { m: 2, r: 1, t1: 11, t2: 12 },
+      { m: 3, r: 2, t1: 7, t2: null, t2_from: { w: 1 } }, { m: 4, r: 2, t1: 8, t2: null, t2_from: { w: 2 } },
+      { m: 5, r: 2, p: 5, t1_from: { l: 1 }, t2_from: { l: 2 } },
+      { m: 6, r: 3, p: 1, t1_from: { w: 3 }, t2_from: { w: 4 } }, { m: 7, r: 3, p: 3, t1_from: { l: 3 }, t2_from: { l: 4 } },
+    ];
+    const mine = (rid: number) => ({ ...myRoster, roster_id: rid });
+    const playoffRoutes = {
+      [`/user/${ME}/leagues/nfl/2026`]: [playoffLeague("P", "Plays"), playoffLeague("Y", "Bye"), playoffLeague("M", "Missed"), playoffLeague("T", "Toilet", "T0"), playoffLeague("U", "Unread")],
+      "/league/P/rosters": [mine(4)], "/league/P/winners_bracket": winners,
+      "/league/Y/rosters": [mine(1)], "/league/Y/winners_bracket": winners,
+      // Missed the playoffs: Sleeper still gives the team a consolation matchup.
+      "/league/M/rosters": [mine(9)], "/league/M/winners_bracket": winners, "/league/M/matchups/15": [{ roster_id: 9, matchup_id: 5 }],
+      "/league/T/rosters": [mine(9)], "/league/T/winners_bracket": winners, "/league/T/losers_bracket": losers,
+      // No bracket read: the matchup decides, as in the regular season.
+      "/league/U/rosters": [mine(9)], "/league/U/matchups/15": [{ roster_id: 9, matchup_id: 5 }],
+    };
+    const run = async (losersBracket?: { losersBracketLeagues: string[] }) => {
+      const { fetch, urls } = fakeSleeper(playoffRoutes);
+      const out = await accountLineupHoles({ sleeper: fetch, week: week15, sleeperUserId: ME, overrides: {}, tanking: new Set(), scoreFn: () => 0, now: NOW, losersBracket });
+      return { skip: Object.fromEntries(out.leagues.map((l) => [l.leagueId, l.skip])), urls };
+    };
+
+    it("reads a playoff league, and pushes only where he has a winners-bracket game", async () => {
+      const { skip, urls } = await run();
+      expect(skip).toEqual({ P: null, Y: "no game", M: "no game", T: "no game", U: null });
+      expect(urls.some((u) => u.includes("losers_bracket"))).toBe(false);
+    });
+
+    it("pushes for a losers-bracket game where that bracket counts (the switch follows a renewed league)", async () => {
+      const { skip, urls } = await run({ losersBracketLeagues: ["T0"] });
+      expect(skip).toEqual({ P: null, Y: "no game", M: "no game", T: null, U: null });
+      expect(urls.filter((u) => u.includes("losers_bracket"))).toEqual([expect.stringContaining("/league/T/losers_bracket")]);
+    });
+
+    it("asks for no bracket in the regular season", async () => {
+      const { fetch, urls } = fakeSleeper(routes);
+      await accountLineupHoles({ sleeper: fetch, week, sleeperUserId: ME, overrides: {}, tanking: new Set(), scoreFn: () => 0, now: NOW });
+      expect(urls.some((u) => u.includes("bracket"))).toBe(false);
+    });
+  });
+
   it("counts a league whose rosters can't be read, and says when the list itself failed", async () => {
     const { fetch } = fakeSleeper({ ...routes, "/league/A/rosters": null });
     const out = await accountLineupHoles({ sleeper: fetch, week, sleeperUserId: ME, overrides: {}, tanking: new Set(), scoreFn: () => 0, now: NOW });

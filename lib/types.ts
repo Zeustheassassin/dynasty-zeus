@@ -643,6 +643,9 @@ export interface LeagueLineupStatus {
   /** Earliest moment in Sleeper the roster behind this status can reflect (see
    *  LeagueOverviewEntry.rostersAsOf); null when unknown. */
   asOf: number | null;
+  /** Set in a playoff week the user has no game that counts (a bye, out of the playoffs, or done: lib/helpers/
+   *  playoffBracket.ts playoffLineupWeek): no lineup to set, so the status is empty and reads as nothing to do. */
+  noGame?: import("./helpers/playoffBracket").NoPlayoffGame;
 }
 
 export interface LineupStatusSwap {

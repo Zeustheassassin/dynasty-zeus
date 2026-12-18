@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   DEFAULT_SETTINGS, MAX_STARTUP_CALLS, TODO_KIND_CHOICES, isDefaultSettings, normalizeSettings, normalizeTodoTanking, withProjectionSource, withStartupCall, withStartupRoomBoard,
+  losersBracketCounts, withLosersBracketLeague, withLosersBracketRenewed,
   withTodoTanking,
   withoutKindsOff,
 } from "@/lib/settings/appSettings";
@@ -171,5 +172,39 @@ describe("the remembered tanking leagues (stage W9: the Sunday lineup-holes push
 
   it("is a read, not a choice: it doesn't make a device's copy worth saving", () => {
     expect(isDefaultSettings(withTodoTanking(DEFAULT_SETTINGS, ["11"], AT))).toBe(true);
+  });
+});
+
+// The user, 12/18: the losers bracket counts in a few leagues only ("the winner of the losers bracket gets an extra
+// pick so i probably need to tell you what leagues that happens in").
+describe("losersBracketLeagues", () => {
+  const league = (league_id: string, previous_league_id: string | null = null) => ({ league_id, previous_league_id });
+
+  it("is none by default, reads back checked, and counts as a choice", () => {
+    expect(DEFAULT_SETTINGS.losersBracketLeagues).toEqual([]);
+    expect(normalizeSettings({ losersBracketLeagues: ["22", "11", "22", "x", 5] }).losersBracketLeagues).toEqual(["11", "22"]);
+    expect(normalizeSettings({ losersBracketLeagues: "11" }).losersBracketLeagues).toEqual([]);
+    expect(isDefaultSettings(withLosersBracketLeague(DEFAULT_SETTINGS, league("11"), true))).toBe(false);
+  });
+
+  it("switches one league on and off, the same object back when nothing changes", () => {
+    const on = withLosersBracketLeague(DEFAULT_SETTINGS, league("11"), true);
+    expect(on.losersBracketLeagues).toEqual(["11"]);
+    expect(losersBracketCounts(on, league("11"))).toBe(true);
+    expect(losersBracketCounts(on, league("12"))).toBe(false);
+    expect(withLosersBracketLeague(on, league("11"), true)).toBe(on);
+    expect(withLosersBracketLeague(on, league("11"), false).losersBracketLeagues).toEqual([]);
+    expect(withLosersBracketLeague(DEFAULT_SETTINGS, league("11"), false)).toBe(DEFAULT_SETTINGS);
+  });
+
+  it("follows a league to its new season's id", () => {
+    const on = withLosersBracketLeague(DEFAULT_SETTINGS, league("11"), true);
+    const renewed = league("99", "11");
+    // Read as on straight away, by last season's id.
+    expect(losersBracketCounts(on, renewed)).toBe(true);
+    // The entry moves on to the new id; switching it off takes last season's id with it.
+    expect(withLosersBracketRenewed(on, [renewed, league("12")]).losersBracketLeagues).toEqual(["99"]);
+    expect(withLosersBracketRenewed(on, [league("11"), league("12")])).toBe(on);
+    expect(withLosersBracketLeague(on, renewed, false).losersBracketLeagues).toEqual([]);
   });
 });
