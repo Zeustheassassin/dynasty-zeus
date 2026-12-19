@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  bracketFinal, bracketStanding, bracketTitleOdds, myPlayoffStatus, noPlayoffGameText, playoffGameThisWeek, playoffLineupWeek, playoffStatusText, readBracket, settleFromScores, walkBracket, walkPlaces,
+  bracketFinal, bracketStanding, bracketTitleOdds, myPlayoffStatus, noPlayoffGameText, playoffGameThisWeek, playoffLineupWeek, playoffStatusText, readBracket, settleFromScores, walkBracket, walkPlaces, winnersBracketGameThisWeek,
   type BracketWalk, type PlayoffBracket,
 } from "@/lib/helpers/playoffBracket";
 import type { BracketMatch } from "@/lib/helpers/money/payouts";
@@ -320,6 +320,32 @@ describe("playoffGameThisWeek / playoffLineupWeek (12/18)", () => {
     const twoWeeks = { settings: { playoff_week_start: 15, playoff_round_type: 2 } };
     expect(playoffGameThisWeek(twoWeeks, fixed6(), 1, 15)).toBeNull();
     expect(playoffGameThisWeek(twoWeeks, fixed6(), 9, 15)).toEqual({ game: false, why: "missed" });
+  });
+
+  // Gameday's board (12/19): the user's winners-bracket game leads it, named, the road to the title marked.
+  it("winnersBracketGameThisWeek names the game and marks the road to the title", () => {
+    const game = (matches: BracketMatch[] | null, team: number, week: number) => winnersBracketGameThisWeek(LEAGUE, matches, team, week);
+    expect(game(fixed6(), 5, 15)).toEqual({ title: true, label: "Quarterfinal" });
+    expect(game(afterRound1(), 1, 16)).toEqual({ title: true, label: "Semifinal" });
+    expect(game(afterRound1(), 5, 16)).toEqual({ title: false, label: "5th place game" });
+    expect(game(afterRound2(), 2, 17)).toEqual({ title: true, label: "Championship" });
+    expect(game(afterRound2(), 4, 17)).toEqual({ title: false, label: "3rd place game" });
+    // Seven teams: the two first-round losers of matches 2 and 3 play a game that only feeds the 5th-place game.
+    const seven = decide(fixed7(), { 1: [4, 5], 2: [2, 7], 3: [3, 6] }).map((match) =>
+      match.m === 4 ? { ...match, t2: 4 } : match.m === 5 ? { ...match, t1: 2, t2: 3 } : match.m === 6 ? { ...match, t1: 7, t2: 6 } : match);
+    expect(game(seven, 7, 16)).toEqual({ title: false, label: "Placement game" });
+    expect(game(seven, 2, 16)).toEqual({ title: true, label: "Semifinal" });
+    // It stays a placement game once Sleeper writes the last round's teams in over the links.
+    const sevenFilled = seven.map((match) => (match.m === 7 ? { ...match, t1: 1, t2: 2 } : match.m === 9 ? { ...match, t1: 5, t2: 7 } : match));
+    expect(game(sevenFilled, 7, 16)).toEqual({ title: false, label: "Placement game" });
+    expect(game(sevenFilled, 2, 16)).toEqual({ title: true, label: "Semifinal" });
+    // No winners-bracket game: a bye, outside the bracket, its games over, or can't tell.
+    expect(game(fixed6(), 1, 15)).toBeNull();
+    expect(game(fixed6(), 9, 15)).toBeNull();
+    expect(game(afterRound2(), 5, 17)).toBeNull();
+    expect(game(fixed6(), 4, 16)).toBeNull();
+    expect(game(fixed6(), 5, 14)).toBeNull();
+    expect(game(null, 5, 15)).toBeNull();
   });
 
   // The losers bracket has the winners' shape: here teams 7–12, with 7 and 8 waiting in the second round.

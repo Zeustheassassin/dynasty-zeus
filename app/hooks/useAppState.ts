@@ -1281,7 +1281,7 @@ const leagueUpdating = updatingLeagueRosters
     setCalcOpponentRosterId,
     setTradeHubSection,
     gamedayWeek,
-    gamedayDashboardEntries, loadingGamedayDashboard, onRefreshGamedayDashboard,
+    gamedayDashboardEntries, loadingGamedayDashboard, onRefreshGamedayDashboard, leagueWinnersBrackets,
     gamedayTab, setGamedayTab, gamedayLeagueView,
     gamedayDashboardUpdatedAt, gamedayLive,
     shares,

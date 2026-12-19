@@ -5,10 +5,15 @@
 // Losing, Not started, Projected week), then one scoreboard with the closest
 // games first. Built from the Gameday Dashboard's scored entries
 // (buildGamedayDashboardEntries), so live polling re-scores it for free.
+// In a league's playoffs (2026-12-19) the user's winners-bracket games lead the
+// scoreboard, whatever their score: "They are priority and i want to see those
+// first before any other games".
 // Pure: components/GamedayHub/GamedayBoard.tsx renders it.
 // ============================================================
 import { GAMEDAY_CLOSE_MARGIN, getGamedayResultStatus } from "./gameday";
 import { formatDayTime } from "./formatting";
+import { playoffGameThisWeek, winnersBracketGameThisWeek, type WinnersBracketGame } from "./playoffBracket";
+import type { BracketMatch } from "./money/payouts";
 import type { GamedayDashboardEntry, GamedayMatchup, GamedayTeamView, SleeperLeague, TeamGameState } from "../types";
 
 /** A win chance this close to 50% (either way) is a Close game (the R0 board's rule). */
@@ -31,6 +36,15 @@ export interface BoardGame {
   final: boolean;
   /** Any starter on either side has kicked off. */
   started: boolean;
+  /** The winners-bracket game this is, in the league's playoffs; null for every other game (the regular season, a
+   *  consolation or losers-bracket game, or a bracket that can't be read yet). */
+  playoff: WinnersBracketGame | null;
+}
+
+/** What the board reads the playoffs from: the week, and each league's Sleeper winners bracket (useSimDataLoads). */
+export interface BoardPlayoffs {
+  week: number;
+  winnersBrackets: Readonly<Record<string, readonly BracketMatch[] | undefined>>;
 }
 
 export interface BoardCounts {
@@ -43,12 +57,17 @@ export interface BoardCounts {
 }
 
 export interface GamedayBoard {
-  /** Closest first; finished games last. */
+  /** The user's winners-bracket playoff games first (the road to the title, then placement games), then every other
+   *  game; within each, closest first and finished games last. */
   games: BoardGame[];
+  /** How many of `games` are winners-bracket playoff games: they are the first this many. */
+  playoffGames: number;
   counts: BoardCounts;
   /** Each game called for its favorite (finished games as they ended). */
   projected: { wins: number; losses: number; ties: number };
-  /** Leagues with no matchup this week (a bye week, or a league between seasons). */
+  /** Leagues where the user sits out this week of the winners bracket on a bye. */
+  byes: SleeperLeague[];
+  /** Leagues with no matchup this week (a bye week, or a league between seasons), the playoff byes aside. */
   noMatchup: SleeperLeague[];
   /** Leagues whose read failed (a refresh tries again). */
   failed: SleeperLeague[];
@@ -56,8 +75,10 @@ export interface GamedayBoard {
 
 const hasStarted = (team: GamedayTeamView) => team.finishedStarters + team.liveStarters > 0;
 
-/** One matchup's place on the board. */
-export function boardGameOf(league: SleeperLeague, my: GamedayTeamView, opp: GamedayTeamView): BoardGame {
+/** One matchup's place on the board. `playoff`: the winners-bracket game it is, if it is one. */
+export function boardGameOf(
+  league: SleeperLeague, my: GamedayTeamView, opp: GamedayTeamView, playoff: WinnersBracketGame | null = null,
+): BoardGame {
   const result = getGamedayResultStatus(my, opp);
   const final = result?.final ?? false;
   const started = hasStarted(my) || hasStarted(opp);
@@ -74,23 +95,41 @@ export function boardGameOf(league: SleeperLeague, my: GamedayTeamView, opp: Gam
     const margin = my.projectedFinal - opp.projectedFinal;
     state = Math.abs(margin) <= GAMEDAY_CLOSE_MARGIN ? "close" : margin > 0 ? "winning" : "losing";
   }
-  return { league, my, opp, win, state, final, started };
+  return { league, my, opp, win, state, final, started, playoff };
 }
+
+/** Where a game sits on the scoreboard: a winners-bracket game on the road to the title, a winners-bracket placement
+ *  game, then everything else. */
+const boardTier = (g: BoardGame): number => (g.playoff ? (g.playoff.title ? 0 : 1) : 2);
 
 /** How far a game is from a coin flip: 0 = dead even. With no win chance, the projected margin stands in. */
 const closeness = (g: BoardGame): number =>
   g.win != null ? Math.abs(g.win - 0.5) : Math.min(0.5, Math.abs(g.my.projectedFinal - g.opp.projectedFinal) / 50);
 
-export function buildGamedayBoard(entries: readonly GamedayDashboardEntry[]): GamedayBoard {
+/**
+ * `playoffs`: the week and each league's winners bracket. With them, a league in its playoffs has the user's
+ * winners-bracket game lead the board, and a league he sits out on a playoff bye is named as one. Without them (or
+ * outside the playoffs, or where a bracket can't be read yet) every game is ordered as always.
+ */
+export function buildGamedayBoard(entries: readonly GamedayDashboardEntry[], playoffs: BoardPlayoffs | null = null): GamedayBoard {
   const games: BoardGame[] = [];
+  const byes: SleeperLeague[] = [];
   const noMatchup: SleeperLeague[] = [];
   const failed: SleeperLeague[] = [];
   for (const entry of entries) {
-    if (entry.error) failed.push(entry.league);
-    else if (!entry.myTeam || !entry.oppTeam) noMatchup.push(entry.league);
-    else games.push(boardGameOf(entry.league, entry.myTeam, entry.oppTeam));
+    if (entry.error) { failed.push(entry.league); continue; }
+    const bracket = playoffs && entry.myRosterId != null ? playoffs.winnersBrackets[entry.league.league_id] : undefined;
+    if (!entry.myTeam || !entry.oppTeam) {
+      const read = bracket ? playoffGameThisWeek(entry.league, bracket, entry.myRosterId!, playoffs!.week) : null;
+      (read && !read.game && read.why === "bye" ? byes : noMatchup).push(entry.league);
+      continue;
+    }
+    const playoff = bracket ? winnersBracketGameThisWeek(entry.league, bracket, entry.myRosterId!, playoffs!.week) : null;
+    games.push(boardGameOf(entry.league, entry.myTeam, entry.oppTeam, playoff));
   }
   games.sort((a, b) => {
+    const tier = boardTier(a) - boardTier(b);
+    if (tier !== 0) return tier;
     if (a.final !== b.final) return a.final ? 1 : -1;
     if (!a.final) {
       const diff = closeness(a) - closeness(b);
@@ -114,7 +153,7 @@ export function buildGamedayBoard(entries: readonly GamedayDashboardEntry[]): Ga
     else if (lead < 0) projected.losses += 1;
     else projected.ties += 1;
   }
-  return { games, counts, projected, noMatchup, failed };
+  return { games, playoffGames: games.filter((g) => g.playoff).length, counts, projected, byes, noMatchup, failed };
 }
 
 // ── The League tab (F3, 2026-12-04) ──────────────────────────────

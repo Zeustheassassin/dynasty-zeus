@@ -42,6 +42,7 @@ import type { RookiePracticeView } from "../hooks/useRookiePractice";
 import type { DraftBoardProspect } from "../../lib/helpers/draftBoard";
 import type { MgmtHubTab, PaymentsStatus, UseManagementStateReturn } from "../../hooks/useManagementState";
 import type { GamedayTab, ScoutingTab, SettingsTab } from "../../lib/siteNav";
+import type { BracketMatch } from "../../lib/helpers/money/payouts";
 import type { GamedayLeagueView } from "../../lib/helpers/gameday";
 import type { ReportCardTarget } from "../../components/settings/ReportCardsPanel";
 import type { PaidBook } from "../../lib/helpers/money/dues";
@@ -202,6 +203,8 @@ interface HubRouterProps {
   gamedayDashboardUpdatedAt: number | null;
   gamedayLive: boolean;
   gamedayDashboardEntries: GamedayDashboardEntry[];
+  /** Each league's Sleeper winners bracket once it is in its playoffs (Gameday puts the user's games there first). */
+  leagueWinnersBrackets: Record<string, BracketMatch[]>;
   /** Gameday's tab (F3: the board or one league's every matchup; in the address). */
   gamedayTab: GamedayTab;
   setGamedayTab: (tab: GamedayTab) => void;
@@ -361,7 +364,7 @@ export function HubRouter({
   saveSimulationToSupabase, handleRunAllSims, refreshDraftBoard,
   openPlayer, playerPageRequest, onPlayerPageTaken, setCalcOpponentRosterId, setTradeHubSection,
   gamedayWeek, gamedayDashboardUpdatedAt, gamedayLive,
-  gamedayDashboardEntries, loadingGamedayDashboard, onRefreshGamedayDashboard,
+  gamedayDashboardEntries, loadingGamedayDashboard, onRefreshGamedayDashboard, leagueWinnersBrackets,
   gamedayTab, setGamedayTab, gamedayLeagueView,
   shares, totalLeagues, loadingAllLeagueData,
   setDataHubTab,
@@ -627,6 +630,7 @@ export function HubRouter({
             onRefreshGamedayDashboard={onRefreshGamedayDashboard}
             lineupProjections={lineupProjections}
             scheduleByTeam={scheduleByTeam}
+            winnersBrackets={leagueWinnersBrackets}
             todoItems={todoItems}
             todoDone={todoDone}
             onMarkDone={markTodoDone}

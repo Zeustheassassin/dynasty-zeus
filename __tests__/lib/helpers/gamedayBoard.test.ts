@@ -3,6 +3,7 @@ import {
   anyGameStarted, boardGameOf, buildGamedayBoard, buildLeagueBoard, liveGameCount, starterPhase, BOARD_CLOSE_BAND,
 } from "@/lib/helpers/gamedayBoard";
 import type { GamedayDashboardEntry, GamedayMatchup, GamedayTeamView, SleeperLeague, TeamGameState } from "@/lib/types";
+import type { BracketMatch } from "@/lib/helpers/money/payouts";
 
 // Site revamp R15b: the Gameday board's counts and order.
 
@@ -81,6 +82,77 @@ describe("buildGamedayBoard", () => {
     expect(order[0]).toBe("coinflip");
     expect(order[order.length - 1]).toBe("final");
     expect(order.indexOf("later")).toBeLessThan(order.indexOf("blowout"));
+  });
+});
+
+// The user, 12/19: "make sure my winners bracket playoff matches are at the top of gameday during the playoffs. They
+// are priority and i want to see those first before any other games".
+describe("buildGamedayBoard in the playoffs (12/19)", () => {
+  // Sleeper's six-team bracket in its second week (roster id = seed): 1 v 4 and 2 v 3 for the final, 5 v 6 for 5th.
+  const round2 = (): BracketMatch[] => [
+    { m: 1, r: 1, w: 4, l: 5, t1: 4, t2: 5 },
+    { m: 2, r: 1, w: 3, l: 6, t1: 6, t2: 3 },
+    { m: 3, r: 2, w: null, l: null, t1: 1, t2: 4, t2_from: { w: 1 } },
+    { m: 4, r: 2, w: null, l: null, t1: 2, t2: 3, t2_from: { w: 2 } },
+    { m: 5, r: 2, p: 5, w: null, l: null, t1: 5, t2: 6, t1_from: { l: 1 }, t2_from: { l: 2 } },
+    { m: 6, r: 3, p: 1, w: null, l: null, t1: null, t2: null, t1_from: { w: 3 }, t2_from: { w: 4 } },
+    { m: 7, r: 3, p: 3, w: null, l: null, t1: null, t2: null, t1_from: { l: 3 }, t2_from: { l: 4 } },
+  ];
+  // The week before: the first round still to play, so the second has only its two bye teams.
+  const round1 = (): BracketMatch[] => round2().map((match) =>
+    match.r === 1 ? { ...match, w: null, l: null } : match.r === 2 ? { ...match, t1: match.m === 5 ? null : match.t1, t2: null } : match);
+  const playoffLeague = (id: string): SleeperLeague =>
+    ({ league_id: id, name: id, settings: { playoff_week_start: 15, playoff_round_type: 0 } } as SleeperLeague);
+  const as = (id: string, rosterId: number, my: GamedayTeamView | null, opp: GamedayTeamView | null): GamedayDashboardEntry =>
+    ({ league: playoffLeague(id), myTeam: my, oppTeam: opp, myRosterId: rosterId, myRecord: null, error: false });
+  const blowout = () => [team(1, 100, 30, { done: 6, upcoming: 3 }), team(2, 40, 30, { done: 6, upcoming: 3 })] as const;
+  const coinflip = () => [team(1, 50, 50, { done: 4, upcoming: 5, sd: 20 }), team(2, 51, 50, { done: 4, upcoming: 5, sd: 20 })] as const;
+  const over = () => [team(1, 90, 0, { done: 9 }), team(2, 120, 0, { done: 9 })] as const;
+
+  const entries = [
+    as("consolation-coinflip", 9, ...coinflip()),   // outside the winners bracket: the closest game of the week
+    as("fifth-place", 5, ...coinflip()),            // a winners-bracket placement game
+    as("semifinal-blowout", 1, ...blowout()),       // on the road to the title, one-sided
+    as("semifinal-over", 2, ...over()),             // on the road to the title, finished
+    as("regular-season", 3, ...blowout()),          // no bracket in hand
+    as("no-game", 9, null, null),
+  ];
+  const winnersBrackets = {
+    "consolation-coinflip": round2(), "fifth-place": round2(), "semifinal-blowout": round2(), "semifinal-over": round2(),
+    "no-game": round2(),
+  };
+
+  it("puts the winners-bracket games first, the road to the title ahead of a placement game, whatever the scores", () => {
+    const board = buildGamedayBoard(entries, { week: 16, winnersBrackets });
+    expect(board.games.map((g) => g.league.league_id)).toEqual([
+      "semifinal-blowout", "semifinal-over", "fifth-place", "consolation-coinflip", "regular-season",
+    ]);
+    expect(board.playoffGames).toBe(3);
+    expect(board.games.map((g) => g.playoff?.label ?? null)).toEqual(["Semifinal", "Semifinal", "5th place game", null, null]);
+    // The counts and the projected week read every game, as before.
+    expect(board.counts).toEqual({ winning: 2, close: 2, losing: 1, notStarted: 0 });
+  });
+
+  it("names a playoff bye apart from a league with no matchup", () => {
+    const week15 = buildGamedayBoard(
+      [as("bye", 1, null, null), as("missed", 9, null, null), as("quarterfinal", 4, ...blowout())],
+      { week: 15, winnersBrackets: { bye: round1(), missed: round1(), quarterfinal: round1() } },
+    );
+    expect(week15.byes.map((l) => l.league_id)).toEqual(["bye"]);
+    expect(week15.noMatchup.map((l) => l.league_id)).toEqual(["missed"]);
+    expect(week15.games[0].playoff).toEqual({ title: true, label: "Quarterfinal" });
+  });
+
+  it("orders every game as always with no brackets, before the playoffs, or after them", () => {
+    const plain = buildGamedayBoard(entries).games.map((g) => g.league.league_id);
+    expect(plain[plain.length - 1]).toBe("semifinal-over");
+    expect(buildGamedayBoard(entries).playoffGames).toBe(0);
+    for (const week of [14, 18]) {
+      const board = buildGamedayBoard(entries, { week, winnersBrackets });
+      expect(board.playoffGames).toBe(0);
+      expect(board.byes).toEqual([]);
+      expect(board.games.map((g) => g.league.league_id)).toEqual(plain);
+    }
   });
 });
 

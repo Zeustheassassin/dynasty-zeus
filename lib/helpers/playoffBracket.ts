@@ -29,6 +29,7 @@
 // ============================================================
 
 import type { BracketMatch } from "./money/payouts";
+import { ordinal } from "./math";
 
 /** Where one side of a game comes from. */
 export type BracketSlot =
@@ -485,6 +486,50 @@ export function playoffLineupWeek(
   const inWinners = playoffGameThisWeek(league, winners, myRosterId, week);
   if (!inWinners || inWinners.game || inWinners.why !== "missed" || !losers.counts) return inWinners;
   return playoffGameThisWeek(league, losers.matches, myRosterId, week, true);
+}
+
+/** The user's winners-bracket game in a playoff week, for Gameday's board (2026-12-19). */
+export interface WinnersBracketGame {
+  /** On the road to the title: its winner is champion or plays on for it. False for a placement game. */
+  title: boolean;
+  /** "Championship", "Semifinal", "Quarterfinal", "5th place game" ... */
+  label: string;
+}
+
+/**
+ * The winners-bracket game the user's team plays in `week`, or null: no such game (a bye, out of the bracket, its
+ * games over), or can't tell (playoffGameThisWeek's null: before the playoffs, the bracket not in hand, a round whose
+ * teams Sleeper hasn't written in, rounds of two weeks). A placement game is one too (the user, 12/18: "the 5th and
+ * 6th place game" counts), marked `title: false`.
+ */
+export function winnersBracketGameThisWeek(
+  league: PlayoffLeague,
+  matches: readonly BracketMatch[] | null | undefined,
+  myRosterId: number,
+  week: number,
+): WinnersBracketGame | null {
+  const read = playoffGameThisWeek(league, matches, myRosterId, week);
+  if (!read?.game) return null;
+  const me = Number(myRosterId);
+  const round = week - Number(league?.settings?.playoff_week_start || 15) + 1;
+  const mine = (matches ?? []).find((match) => rosterId(match?.r) === round && (rosterId(match?.t1) === me || rosterId(match?.t2) === me));
+  if (!mine) return null;
+  const place = rosterId(mine.p);
+  if (place === 1) return { title: true, label: "Championship" };
+  if (place != null) return { title: false, label: `${ordinal(place)} place game` };
+  // The road to the title (readBracket's `title`; the seeds don't matter to it, so any order does).
+  const teams = [...new Set((matches ?? []).flatMap((match) => [rosterId(match?.t1), rosterId(match?.t2)]).filter((team): team is number => team != null))];
+  const bracket = readBracket(matches, teams);
+  const game = bracket?.games.find((g) => g.id === rosterId(mine.m));
+  if (!bracket || !game) return { title: true, label: `Playoff round ${round}` };
+  // A game whose winner only goes on to a placement game is one too. Read off Sleeper's own links as well: once the
+  // next round's teams are written in, readBracket sees teams there, not links, and can take such a game for a title game.
+  const title = new Set(bracket.games.filter((g) => g.title).map((g) => g.id));
+  const takers = (matches ?? []).filter((match) => rosterId(match?.t1_from?.w) === game.id || rosterId(match?.t2_from?.w) === game.id);
+  const feedsPlacement = takers.length > 0 && !takers.some((match) => title.has(rosterId(match?.m) ?? -1));
+  if (!game.title || feedsPlacement) return { title: false, label: "Placement game" };
+  const toFinal = bracketFinal(bracket).round - round;
+  return { title: true, label: toFinal === 1 ? "Semifinal" : toFinal === 2 ? "Quarterfinal" : `Playoff round ${round}` };
 }
 
 /** A week with no game that counts, in words. */

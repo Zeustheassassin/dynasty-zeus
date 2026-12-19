@@ -3,6 +3,7 @@ import React from "react";
 import type { GamedayDashboardEntry, TeamGameState } from "../lib/types";
 import type { ActionItem, DoneRecord, TodoSection } from "../lib/helpers/actionQueue";
 import type { GamedayLeagueView } from "../lib/helpers/gameday";
+import type { BracketMatch } from "../lib/helpers/money/payouts";
 import type { GamedayTab } from "../lib/siteNav";
 import type { TodoDoneMark } from "../app/hooks/useTodoDone";
 import ErrorBoundary from "./ErrorBoundary";
@@ -45,6 +46,8 @@ interface GamedayHubProps {
   lineupProjections: LineupProjections;
 
   scheduleByTeam: Record<string, TeamGameState>;
+  /** Each league's Sleeper winners bracket once it is in its playoffs: the user's games there lead the board. */
+  winnersBrackets: Readonly<Record<string, readonly BracketMatch[]>>;
   /** The To-Do moves: the lineup kinds are the board's "Before the late games". */
   todoItems: readonly ActionItem[];
   todoDone: Record<string, DoneRecord>;
@@ -69,6 +72,7 @@ function GamedayHub({
   onRefreshGamedayDashboard,
   lineupProjections,
   scheduleByTeam,
+  winnersBrackets,
   todoItems,
   todoDone,
   onMarkDone,
@@ -117,6 +121,7 @@ function GamedayHub({
             live={gamedayLive}
             onRefresh={onRefreshGamedayDashboard}
             scheduleByTeam={scheduleByTeam}
+            winnersBrackets={winnersBrackets}
             todoItems={todoItems}
             todoDone={todoDone}
             onMarkDone={onMarkDone}

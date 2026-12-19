@@ -4,6 +4,8 @@
 //   - five counts: Winning, Close, Losing, Not started, Projected week;
 //   - Before the late games: the lineup fixes still open (To-Do's lineup kinds, same rows and Done marks as Home);
 //   - one scoreboard, closest games first; a row opens to both starting lineups, and to both benches from there.
+//     In the playoffs (2026-12-19) the user's winners-bracket games lead it under their own heading, each named
+//     (Semifinal, Championship, 5th place game ...), and all of them show before "Show all".
 // The old Gameday Dashboard and League Matchups screens went in R18 (2026-12-03); the benches they held are here, and
 // F3 (2026-12-04) brought back one league's every matchup as the League tab (GamedayLeagueTab.tsx).
 // Scores come from the cross-league dashboard read (useGamedayDashboard), polled while games are live.
@@ -17,8 +19,10 @@ import type { TodoDoneMark } from "../../app/hooks/useTodoDone";
 import {
   anyGameStarted, BOARD_STATE_LABEL, buildGamedayBoard, liveGameCount, type BoardGame, type BoardState,
 } from "../../lib/helpers/gamedayBoard";
+import type { BracketMatch } from "../../lib/helpers/money/payouts";
 import { useRefreshSpot } from "../../lib/RefreshSpotContext";
 import TodoRow from "../Home/TodoRow";
+import { TrophyIcon } from "../shell/icons";
 import LiveStamp from "./LiveStamp";
 import { Chevron, CountCard, OpenedMatchup, pts, stillToPlay } from "./parts";
 
@@ -43,8 +47,15 @@ function ScoreRow({ game, open, onToggle, openPlayer, onOpenLeague }: {
   openPlayer: (id: string) => void;
   onOpenLeague: (leagueId: string) => void;
 }) {
-  const { league, my, opp, state } = game;
+  const { league, my, opp, state, playoff } = game;
   const stateLabel = BOARD_STATE_LABEL[state];
+  // A winners-bracket game's name; the trophy marks the road to the title (a placement game has none).
+  const playoffMark = playoff && (
+    <span className={`flex min-w-0 items-center gap-1 text-[12px] ${playoff.title ? "font-semibold text-ink-2" : "text-ink-3"}`}>
+      {playoff.title && <TrophyIcon size={12} className="shrink-0 text-gold" />}
+      <span className="truncate">{playoff.label}</span>
+    </span>
+  );
   return (
     <div className="border-t border-line">
       <button
@@ -55,7 +66,10 @@ function ScoreRow({ game, open, onToggle, openPlayer, onOpenLeague }: {
       >
         {/* Computer: one line, the R0 columns. */}
         <span className="hidden min-h-[60px] grid-cols-[minmax(160px,1.3fr)_130px_minmax(110px,1fr)_130px_64px_130px_80px_16px] items-center gap-x-3.5 md:grid">
-          <span className="min-w-0 truncate font-semibold">{league.name}</span>
+          <span className="min-w-0">
+            <span className="block truncate font-semibold">{league.name}</span>
+            {playoffMark}
+          </span>
           <span className="flex items-baseline gap-2"><span className="font-display text-[26px] font-semibold leading-none tabular-nums">{pts(my.actualPoints)}</span><span className="text-[12px] text-ink-3">proj {my.projectedFinal.toFixed(0)}</span></span>
           <span className="min-w-0 truncate text-ink-2">{opp.ownerName}</span>
           <span className="flex items-baseline gap-2"><span className="font-display text-[26px] font-semibold leading-none tabular-nums">{pts(opp.actualPoints)}</span><span className="text-[12px] text-ink-3">proj {opp.projectedFinal.toFixed(0)}</span></span>
@@ -68,6 +82,7 @@ function ScoreRow({ game, open, onToggle, openPlayer, onOpenLeague }: {
         <span className="flex min-h-[60px] items-center gap-3 py-2.5 md:hidden">
           <span className="min-w-0 flex-1">
             <span className="block truncate font-semibold">{league.name}</span>
+            {playoffMark}
             <span className="block truncate text-[12px] text-ink-3">vs {opp.ownerName} · {stillToPlay(my)}</span>
           </span>
           <span className="text-right">
@@ -97,6 +112,8 @@ export interface GamedayBoardProps {
   live: boolean;
   onRefresh: () => void;
   scheduleByTeam: Record<string, TeamGameState>;
+  /** Each league's Sleeper winners bracket once it is in its playoffs: the user's games there lead the scoreboard. */
+  winnersBrackets: Readonly<Record<string, readonly BracketMatch[]>>;
   /** The To-Do list's moves (useAppState's todoItems); the lineup kinds are the fixes. */
   todoItems: readonly ActionItem[];
   todoDone: Record<string, DoneRecord>;
@@ -112,8 +129,8 @@ export interface GamedayBoardProps {
 }
 
 function GamedayBoard({
-  week, entries, loading, updatedAt, live, onRefresh, scheduleByTeam, todoItems, todoDone, onMarkDone, onUndoDone,
-  onOpenTodo, commissionerOf, openPlayer, onOpenLeague, now,
+  week, entries, loading, updatedAt, live, onRefresh, scheduleByTeam, winnersBrackets, todoItems, todoDone, onMarkDone,
+  onUndoDone, onOpenTodo, commissionerOf, openPlayer, onOpenLeague, now,
 }: GamedayBoardProps) {
   useRefreshSpot({
     id: "gameday-board",
@@ -125,7 +142,7 @@ function GamedayBoard({
     onRefresh,
   });
 
-  const board = useMemo(() => buildGamedayBoard(entries), [entries]);
+  const board = useMemo(() => buildGamedayBoard(entries, { week, winnersBrackets }), [entries, week, winnersBrackets]);
   // The row the user opened, by league (scores re-sort the rows while games are live).
   const [openId, setOpenId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -153,16 +170,21 @@ function GamedayBoard({
   const liveGames = liveGameCount(scheduleByTeam);
   const day = new Date(now).toLocaleString("en-US", { weekday: "long", hour: "numeric", minute: "2-digit" });
   const matchups = board.games.length;
+  const { playoffGames } = board;
   const subline = [
     `Week ${week}`,
     day,
     liveGames > 0 ? `${liveGames} game${liveGames === 1 ? "" : "s"} live` : null,
     `${matchups} matchup${matchups === 1 ? "" : "s"}`,
+    playoffGames > 0 ? `${playoffGames} in the winners bracket` : null,
   ].filter(Boolean).join(" · ");
   const fixesTitle = anyGameStarted(scheduleByTeam) ? "Before the late games" : "Before kickoff";
   const { counts, projected } = board;
   const record = `${projected.wins}–${projected.losses}${projected.ties > 0 ? `–${projected.ties}` : ""}`;
-  const rows = showAll ? board.games : board.games.slice(0, BOARD_ROWS);
+  // Every winners-bracket game shows without "Show all", however many there are.
+  const shownRows = Math.max(BOARD_ROWS, playoffGames);
+  const rows = showAll ? board.games : board.games.slice(0, shownRows);
+  const groupHead = "flex min-h-[34px] items-center gap-2 border-t border-line bg-raised px-5 text-[12px] font-semibold uppercase tracking-[.06em]";
 
   if (!week) {
     return (
@@ -223,7 +245,7 @@ function GamedayBoard({
             <div className="flex h-14 items-center gap-2.5 px-5">
               <h2 className="text-[16px] font-semibold">Scoreboard</h2>
               <span className="flex-1" />
-              <span className="text-[12px] text-ink-3">Closest games first</span>
+              <span className="text-[12px] text-ink-3">{playoffGames > 0 ? "Winners bracket first, then the closest" : "Closest games first"}</span>
             </div>
             {board.games.length > 0 && (
               <div className="hidden min-h-[38px] grid-cols-[minmax(160px,1.3fr)_130px_minmax(110px,1fr)_130px_64px_130px_80px_16px] items-center gap-x-3.5 border-t border-line px-5 text-[12px] font-semibold uppercase tracking-[.06em] text-ink-3 md:grid">
@@ -232,25 +254,35 @@ function GamedayBoard({
             )}
             {board.games.length === 0 ? (
               <p className="border-t border-line px-5 py-6 text-[14px] text-ink-3">No matchups this week.</p>
-            ) : rows.map((game) => (
-              <ScoreRow
-                key={game.league.league_id}
-                game={game}
-                open={openId === game.league.league_id}
-                onToggle={() => setOpenId((prev) => (prev === game.league.league_id ? null : game.league.league_id))}
-                openPlayer={openPlayer}
-                onOpenLeague={onOpenLeague}
-              />
+            ) : rows.map((game, index) => (
+              <React.Fragment key={game.league.league_id}>
+                {/* The playoffs: the winners-bracket games under their own heading, every other game under the next. */}
+                {playoffGames > 0 && index === 0 && (
+                  <h3 className={`${groupHead} text-ink-2`}>
+                    <TrophyIcon size={12} className="shrink-0 text-gold" />
+                    Winners bracket · {playoffGames} game{playoffGames === 1 ? "" : "s"}
+                  </h3>
+                )}
+                {playoffGames > 0 && index === playoffGames && <h3 className={`${groupHead} text-ink-3`}>Other games</h3>}
+                <ScoreRow
+                  game={game}
+                  open={openId === game.league.league_id}
+                  onToggle={() => setOpenId((prev) => (prev === game.league.league_id ? null : game.league.league_id))}
+                  openPlayer={openPlayer}
+                  onOpenLeague={onOpenLeague}
+                />
+              </React.Fragment>
             ))}
-            {board.games.length > BOARD_ROWS && (
+            {board.games.length > shownRows && (
               <div className="flex justify-center border-t border-line px-5 py-3">
                 <button type="button" onClick={() => setShowAll((v) => !v)} className="text-[13px] font-semibold text-ink-2 hover:text-white">
-                  {showAll ? "Show the closest only" : `Show all ${board.games.length} matchups`}
+                  {showAll ? (playoffGames > 0 ? "Show fewer" : "Show the closest only") : `Show all ${board.games.length} matchups`}
                 </button>
               </div>
             )}
-            {(board.noMatchup.length > 0 || board.failed.length > 0) && (
+            {(board.byes.length > 0 || board.noMatchup.length > 0 || board.failed.length > 0) && (
               <div className="space-y-1 border-t border-line px-5 py-3 text-[12px] text-ink-3">
+                {board.byes.length > 0 && <p>Playoff bye this week: {board.byes.map((l) => l.name).join(", ")}.</p>}
                 {board.noMatchup.length > 0 && <p>No matchup this week: {board.noMatchup.map((l) => l.name).join(", ")}.</p>}
                 {board.failed.length > 0 && (
                   <p className="text-bad">Couldn&apos;t read {board.failed.map((l) => l.name).join(", ")}. Refresh to try again.</p>
