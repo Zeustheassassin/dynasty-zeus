@@ -48,6 +48,8 @@ interface ManagementHubProps extends Pick<UseManagementStateReturn,
   setOpenLeagueId: (leagueId: string | null) => void;
   user: SleeperUser | null;
   leagues: SleeperLeague[];
+  /** The leagues archived in Sleeper (left, out of `leagues`): My money still counts what is on record for them. */
+  archivedLeagues?: readonly SleeperLeague[];
   /** Every league's rosters and traded picks: who owes is read from them. */
   leagueOverviewData: Record<string, LeagueOverviewEntry>;
   leagueOverviewLoaded: boolean;
@@ -58,6 +60,7 @@ interface ManagementHubProps extends Pick<UseManagementStateReturn,
 }
 
 const NO_ATTEMPTS: readonly TradeAttempt[] = [];
+const NO_LEAGUES: readonly SleeperLeague[] = [];
 
 const LOCKED_NOTE: Record<PaymentsStatus, string> = {
   loading: "Loading your payments…",
@@ -70,7 +73,7 @@ function ManagementHub(props: ManagementHubProps) {
     mgmtHubTab, setMgmtHubTab, openLeagueId, setOpenLeagueId, user, leagues, leagueOverviewData, leagueOverviewLoaded,
     leagueMgmtData, paidBook, paymentsStatus, payoutRules, seasonMoney, leagueBylaws, leagueSafeLinks,
     saveLeagueSettings, setPaid, savePayoutRules, saveWinnings, savePayoutMark, saveLeagueBylaws, saveLeagueSafeLink,
-    tradeAttempts = NO_ATTEMPTS,
+    tradeAttempts = NO_ATTEMPTS, archivedLeagues = NO_LEAGUES,
   } = props;
   const leagueChain = useLeagueChainIndex();
   const confirm = useConfirm();
@@ -91,6 +94,11 @@ function ManagementHub(props: ManagementHubProps) {
     leagues, settings: leagueMgmtData, defaults: DEFAULT_LEAGUE_SETTINGS, paid: paidBook, winnings: seasonMoney,
     leagueOverviewData, window: trackedYears, myUserId,
   }), [leagues, leagueMgmtData, paidBook, seasonMoney, leagueOverviewData, trackedYears, myUserId]);
+  // A league archived in Sleeper is one he has left: nothing is owed there, and what was paid or won still counts.
+  const archivedViews = useMemo(() => leagueMoneyViews({
+    leagues: archivedLeagues, settings: leagueMgmtData, defaults: DEFAULT_LEAGUE_SETTINGS, paid: paidBook, winnings: seasonMoney,
+    leagueOverviewData, window: trackedYears, myUserId, archived: true,
+  }), [archivedLeagues, leagueMgmtData, paidBook, seasonMoney, leagueOverviewData, trackedYears, myUserId]);
   const runViews = useMemo(() => views.filter((v) => v.runs), [views]);
   const owingInRun = runViews.filter((v) => (v.owners ?? []).some((o) => o.owed.length > 0)).length;
 
@@ -173,6 +181,7 @@ function ManagementHub(props: ManagementHubProps) {
         {mgmtHubTab === "MY_MONEY" && (
           <MyMoney
             views={views}
+            archivedViews={archivedViews}
             api={api}
             openLeagueId={openLeagueId}
             setOpenLeagueId={setOpenLeagueId}

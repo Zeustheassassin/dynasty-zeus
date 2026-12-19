@@ -5,6 +5,14 @@
 // switches, the paid book, every team's rosters and traded picks (the league
 // overview), winnings typed so far. My money lists every league; Commissioner
 // the ones the user runs.
+//
+// A league archived in Sleeper (2026-12-19; lib/leagueArchive.ts) is one the
+// user has left: "if i archived it already i am out of contention and wont win
+// any money and also wont pay in any money". Its view (`archived`) has nothing
+// due and nothing owed, and a season it was paid for, from the season it was
+// archived in on, reads as $0 won instead of "not entered". What was marked
+// paid or typed as won is still there: the money was spent, so it stays in
+// the season totals.
 // ============================================================
 import type { LeagueOverviewEntry, SleeperLeague } from "../../types";
 import { duesAmount } from "../generator/leagueDues";
@@ -47,6 +55,8 @@ export interface LeagueMoneyView {
   net: number;
   /** Seasons with dues paid or winnings entered. */
   lines: MoneyLine[];
+  /** Archived in Sleeper: left, so nothing is due or owed; what is on record still counts. */
+  archived: boolean;
 }
 
 export interface LeagueMoneyInput {
@@ -59,9 +69,12 @@ export interface LeagueMoneyInput {
   leagueOverviewData: Record<string, LeagueOverviewEntry>;
   window: readonly number[];
   myUserId: string | null | undefined;
+  /** These leagues are archived in Sleeper (left): nothing due or owed, a paid season from now on won $0. */
+  archived?: boolean;
 }
 
 export function leagueMoneyViews(input: LeagueMoneyInput): LeagueMoneyView[] {
+  const archived = input.archived === true;
   const order = getSleeperLeagueOrder([...input.leagues]);
   return [...input.leagues]
     .sort((a, b) => (order.get(a.league_id) ?? 0) - (order.get(b.league_id) ?? 0))
@@ -90,7 +103,8 @@ export function leagueMoneyViews(input: LeagueMoneyInput): LeagueMoneyView[] {
       const amount = duesAmount(settings.amount);
       // Nothing is owed where the dues are $0 (a free league) or not entered yet (a league never filled in: its
       // row says "Dues not entered" and nothing reads as owed until they are). The To-Do list follows the same rule.
-      const free = amount == null || amount === 0;
+      // Nor in a league archived in Sleeper: he has left it.
+      const free = amount == null || amount === 0 || archived;
       const owners = free ? allOwners?.map((o) => ({ ...o, due: [], owed: [] })) ?? null : allOwners;
       const mine = owners?.find((o) => o.mine) ?? null;
       const paid = leaguePaid?.[SELF_OWNER] ?? {};
@@ -102,13 +116,15 @@ export function leagueMoneyViews(input: LeagueMoneyInput): LeagueMoneyView[] {
       const seasons = new Set<number>([...Object.keys(paid).map(Number), ...Object.keys(wins).map(Number)]);
       const lines: MoneyLine[] = [];
       for (const s of [...seasons].sort((a, b) => b - a)) {
-        const line = moneyLine(leagueId, s, amount, paid[s] === true, wins[s] ?? null);
+        // A league he has left wins nothing more: a season paid for there reads as $0 won, not as "not entered".
+        const won = wins[s] ?? (archived && paid[s] === true && s >= season ? 0 : null);
+        const line = moneyLine(leagueId, s, amount, paid[s] === true, won);
         if (line) lines.push(line);
       }
       const net = Math.round(lines.reduce((sum, l) => sum + (l.winnings ?? 0) - l.dues, 0) * 100) / 100;
       return {
         league, leagueId, season, settings, saved: !!row, amount, runs: settings.commissioner,
-        owners, due, owed: owedSeasons(due, paid), paid, winnings: wins, net, lines,
+        owners, due, owed: owedSeasons(due, paid), paid, winnings: wins, net, lines, archived,
       };
     });
 }

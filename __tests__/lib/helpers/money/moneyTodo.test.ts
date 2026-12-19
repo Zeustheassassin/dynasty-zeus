@@ -121,6 +121,41 @@ describe("leagueMoneyViews", () => {
     expect(owedTotals([first, second])).toEqual({ leagues: 1, seasons: 1, dollars: 25 });
   });
 
+  // The user, 12/19: "if i archived it already i am out of contention and wont win any money and also wont pay in
+  // any money". Dues already marked paid there were still spent, so they stay on record.
+  it("a league archived in Sleeper owes nothing, keeps what was paid and won, and reads a paid season as $0 won", () => {
+    const [view] = leagueMoneyViews({
+      leagues: [L1], settings: mgmt, defaults: DEFAULTS, paid,
+      winnings: { L1: { 2025: { winnings: 40 } } },
+      // Its rosters aren't loaded once it is out of the league list.
+      leagueOverviewData: {}, window: WINDOW, myUserId: "me", archived: true,
+    });
+    expect(view.archived).toBe(true);
+    expect(view.due).toEqual([]);
+    expect(view.owed).toEqual([]);
+    expect(view.owners).toBeNull();
+    expect(owedTotals([view])).toEqual({ leagues: 0, seasons: 0, dollars: 0 });
+    // 2026 and 2027 were paid: counted, and won $0 rather than "not entered". 2025's typed winnings stand.
+    expect(view.lines).toEqual([
+      { leagueId: "L1", season: 2027, dues: 25, winnings: 0 },
+      { leagueId: "L1", season: 2026, dues: 25, winnings: 0 },
+      { leagueId: "L1", season: 2025, dues: 0, winnings: 40 },
+    ]);
+    expect(view.net).toBe(-10);
+    // The same league while he is still in it: this season is due, and its winnings are still to be entered.
+    const [active] = leagueMoneyViews({ leagues: [L1], settings: mgmt, defaults: DEFAULTS, paid, winnings: {}, leagueOverviewData: {}, window: WINDOW, myUserId: "me" });
+    expect(active.archived).toBe(false);
+    expect(active.due.map((d) => d.season)).toEqual([2026, 2027]);
+    expect(active.lines[1]).toEqual({ leagueId: "L1", season: 2026, dues: 25, winnings: null });
+  });
+
+  it("an archived league's unpaid season is not owed and makes no line", () => {
+    const [view] = leagueMoneyViews({ leagues: [L2], settings: mgmt, defaults: DEFAULTS, paid: {}, winnings: {}, leagueOverviewData: overview, window: WINDOW, myUserId: "me", archived: true });
+    expect(view.owed).toEqual([]);
+    expect(view.lines).toEqual([]);
+    expect(view.owners?.every((o) => o.due.length === 0 && o.owed.length === 0)).toBe(true);
+  });
+
   it("uses the defaults for a league never saved, where nothing reads as owed until its dues are entered", () => {
     const [view] = leagueMoneyViews({ leagues: [L2], settings: {}, defaults: DEFAULTS, paid: {}, winnings: {}, leagueOverviewData: {}, window: WINDOW, myUserId: "me" });
     expect(view).toMatchObject({ saved: false, amount: null, owners: null, runs: false });

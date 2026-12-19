@@ -87,6 +87,42 @@ describe("My money", () => {
     expect(screen.getByRole("button", { name: `Your ${Y + 2} dues in Run By Me: not paid` })).toBeTruthy();
   });
 
+  // 12/19: a league archived in Sleeper is one he has left. Nothing is owed there, and what he paid still counts.
+  it("lists a league archived in Sleeper last, owes nothing in it, and keeps its paid dues in the season totals", () => {
+    const GONE = league("L3", "Archived One", 2);
+    publishLeagueChainIndex(buildLeagueChainIndex([...leagues, GONE], {
+      L1: { leagueId: "L1", chainId: "L1", season: String(Y), previousLeagueId: null },
+      L2: { leagueId: "L2", chainId: "L2", season: String(Y), previousLeagueId: null },
+      L3: { leagueId: "L3", chainId: "L3", season: String(Y), previousLeagueId: null },
+    }, true));
+    show({
+      archivedLeagues: [GONE],
+      leagueMgmtData: { ...mgmt, L3: row({ amount: "40" }) } as unknown as LeagueMgmtData,
+      paidBook: { ...paid(), L3: { me: { [Y]: true } } },
+    });
+    // Still only the member league's season is owed: the archived league's next season is not.
+    const owe = screen.getByText("You owe").parentElement!;
+    expect(within(owe).getByText("$25")).toBeTruthy();
+    expect(within(owe).getByText("1 season in 1 league")).toBeTruthy();
+    // This year's dues paid: $25 in the league he runs and the $40 he paid in the archived one.
+    const duesPaid = screen.getByText(`${Y} dues paid`).parentElement!;
+    expect(within(duesPaid).getByText("$65")).toBeTruthy();
+    expect(within(duesPaid).getByText("2 leagues on record")).toBeTruthy();
+    // Paid and out of it: $0 won, not a league whose winnings are "not entered".
+    expect(within(screen.getByText(`${Y} winnings`).parentElement!).getByText("1 league not entered")).toBeTruthy();
+
+    expect(screen.getByText("Archived in Sleeper · 1 league")).toBeTruthy();
+    const names = screen.getAllByRole("button", { expanded: false }).map((b) => b.textContent ?? "").filter((t) => /Run By Me|Just A Member|Archived One/.test(t));
+    expect(names.map((t) => t.match(/Run By Me|Just A Member|Archived One/)![0])).toEqual(["Run By Me", "Just A Member", "Archived One"]);
+    expect(screen.getByRole("button", { name: `Your ${Y} dues in Archived One: paid` })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `Your ${Y + 1} dues in Archived One: not paid` })).toBeTruthy();
+    // The count of leagues is the ones he is in.
+    expect(screen.getByRole("button", { name: "All leagues (2)" })).toBeTruthy();
+    // Filtered to what is owed, the archived leagues aren't listed.
+    fireEvent.click(screen.getByRole("button", { name: "Something owed (1)" }));
+    expect(screen.queryByText("Archived in Sleeper · 1 league")).toBeNull();
+  });
+
   it("marks a season paid under the account's own key", () => {
     show();
     fireEvent.click(screen.getByRole("button", { name: `Your ${Y} dues in Just A Member: owed` }));

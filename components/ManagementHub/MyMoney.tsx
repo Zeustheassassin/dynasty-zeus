@@ -5,6 +5,10 @@
 // order: the four tracked seasons as chips to tap paid, what is owed, the league's net so far. A row opens downward
 // to the league's rules (the switches that decide what is owed), its winnings by season, payout rules, LeagueSafe
 // links and bylaws.
+//
+// Leagues archived in Sleeper (2026-12-19; lib/leagueArchive.ts) are ones the user has left: they are listed last,
+// under their own heading, with nothing owed. What was marked paid or typed as won there still counts in the season
+// totals (the money was spent), and a season paid for from the archive on reads as $0 won, not as "not entered".
 import { useMemo, useState } from "react";
 import Button from "../ui/Button";
 import Segmented from "../ui/Segmented";
@@ -36,6 +40,8 @@ const netClass = (n: number) => (n > 0 ? "text-good" : n < 0 ? "text-bad" : "tex
 
 export interface MyMoneyProps {
   views: readonly LeagueMoneyView[];
+  /** The leagues archived in Sleeper: nothing owed, their record still in the totals. */
+  archivedViews?: readonly LeagueMoneyView[];
   api: MoneyApi;
   openLeagueId: string | null;
   setOpenLeagueId: (leagueId: string | null) => void;
@@ -47,12 +53,14 @@ export interface MyMoneyProps {
   onOpenCommissioner: (leagueId: string) => void;
 }
 
-export default function MyMoney({ views, api, openLeagueId, setOpenLeagueId, membersOf, myUserId, rostersLoaded, setCommitment, onOpenCommissioner }: MyMoneyProps) {
+const NO_VIEWS: readonly LeagueMoneyView[] = [];
+
+export default function MyMoney({ views, archivedViews = NO_VIEWS, api, openLeagueId, setOpenLeagueId, membersOf, myUserId, rostersLoaded, setCommitment, onOpenCommissioner }: MyMoneyProps) {
   const [show, setShow] = useState<"all" | "owed">("all");
   const owed = useMemo(() => owedTotals(views), [views]);
   // Leagues never filled in: nothing reads as owed there until their dues are entered.
   const unpriced = views.filter((v) => v.amount == null).length;
-  const years = useMemo(() => yearTotals(views.flatMap((v) => v.lines)), [views]);
+  const years = useMemo(() => yearTotals([...views, ...archivedViews].flatMap((v) => v.lines)), [views, archivedViews]);
   const thisYear = api.window[0];
   const current = years.find((y) => y.season === thisYear);
   const listed = show === "owed" ? views.filter((v) => v.owed.length > 0) : views;
@@ -62,7 +70,7 @@ export default function MyMoney({ views, api, openLeagueId, setOpenLeagueId, mem
     if (!ok) api.onError("That payment didn't save. Check your connection and try again.");
   };
 
-  if (views.length === 0) return <p className="rounded-[14px] border border-line bg-card px-4 py-4 text-[13px] text-ink-3">Connect your Sleeper account to see your leagues.</p>;
+  if (views.length === 0 && archivedViews.length === 0) return <p className="rounded-[14px] border border-line bg-card px-4 py-4 text-[13px] text-ink-3">Connect your Sleeper account to see your leagues.</p>;
 
   return (
     <div className="space-y-4">
@@ -126,13 +134,22 @@ export default function MyMoney({ views, api, openLeagueId, setOpenLeagueId, mem
 
       <section aria-label="Leagues" className="overflow-hidden rounded-[14px] border border-line bg-card">
         {listed.length === 0 && <p className="px-4 py-4 text-[13px] text-ink-3">Nothing owed in any league.</p>}
-        {listed.map((view) => {
+        {[...listed, ...(show === "all" ? archivedViews : [])].map((view, i) => {
           const open = openLeagueId === view.leagueId;
           const dueBySeason = new Map(view.due.map((d) => [d.season, d]));
           const status = view.settings.commitment_status;
           const panelId = `money-${view.leagueId}`;
           return (
             <div key={view.leagueId} className="border-t border-line first:border-t-0">
+              {view.archived && i === listed.length && (
+                <div className="border-b border-line bg-ground px-4 py-3 sm:px-5">
+                  <Label>Archived in Sleeper · {archivedViews.length} league{archivedViews.length === 1 ? "" : "s"}</Label>
+                  <p className="mt-1 text-[12px] leading-relaxed text-ink-3">
+                    You have left these, so nothing more is owed in them and they are out of the rest of the app. Dues you marked paid and winnings
+                    you typed still count in the totals above; a season you paid for reads as $0 won unless you type what you won.
+                  </p>
+                </div>
+              )}
               <div className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 sm:px-5 ${open ? "bg-raised" : ""}`}>
                 <button
                   type="button"
@@ -144,12 +161,12 @@ export default function MyMoney({ views, api, openLeagueId, setOpenLeagueId, mem
                   <Chevron open={open} />
                   <span className="min-w-0">
                     <span className="flex items-center gap-1.5">
-                      <span className={`truncate text-[14px] font-semibold ${getCommitmentNameColor({ commitment_status: status } as LeagueMgmtRow) || "text-ink"}`}>{view.league.name}</span>
+                      <span className={`truncate text-[14px] font-semibold ${view.archived ? "text-ink-3" : getCommitmentNameColor({ commitment_status: status } as LeagueMgmtRow) || "text-ink"}`}>{view.league.name}</span>
                       {view.runs && <span className="shrink-0 text-gold" role="img" aria-label="You run this league" title="You run this league"><CrownIcon /></span>}
                     </span>
                     <span className="block truncate text-[12px] text-ink-3">
                       {view.amount == null ? "Dues not entered" : view.amount === 0 ? "Free" : `${money(view.amount)} a season`}
-                      {status ? ` · ${STATUS_WORDS[status] ?? status}` : ""}
+                      {view.archived ? " · Archived in Sleeper" : status ? ` · ${STATUS_WORDS[status] ?? status}` : ""}
                     </span>
                   </span>
                 </button>
@@ -271,7 +288,9 @@ function LeaguePanel({ view, api, members, myUserId, setCommitment, onOpenCommis
 
         <div>
           <Label>What you owe here</Label>
-          {view.amount == null ? (
+          {view.archived ? (
+            <p className="mt-1.5 text-[13px] text-ink-3">Nothing: you archived this league in Sleeper, so it is read as one you have left.</p>
+          ) : view.amount == null ? (
             <p className="mt-1.5 text-[13px] text-ink-3">Enter the league&apos;s dues above and what you owe shows here.</p>
           ) : view.amount === 0 ? (
             <p className="mt-1.5 text-[13px] text-ink-3">Nothing: the league&apos;s dues are $0.</p>

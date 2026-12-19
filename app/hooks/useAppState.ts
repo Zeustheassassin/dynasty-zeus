@@ -360,7 +360,9 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
 
   // The league chain (site revamp R4): each league's seasons as one, so what was saved under last season's league
   // id is read under the renewed league. Published for every hook that loads per-league rows (useLeagueChainIndex).
-  const leagueChain = useLeagueChain(leagues);
+  // Built over every league Sleeper lists, the archived ones too: what was saved for an archived league (its dues
+  // paid, its winnings) is still read under it on My money, and archiving a league doesn't reload every other one.
+  const leagueChain = useLeagueChain(listedLeagues);
 
   // Fresh-during-game layers over the base data: live stat lines (per-stat pace)
   // and ESPN's injury report overlaid on Sleeper's up-to-24h-old players map.

@@ -770,6 +770,7 @@ export function HubRouter({
     setOpenLeagueId={setMgmtOpen}
     user={user}
     leagues={leagues}
+    archivedLeagues={leagueArchive.archived}
     leagueOverviewData={leagueOverviewData}
     leagueOverviewLoaded={leagueOverviewLoaded}
     leagueMgmtData={leagueMgmtData}
