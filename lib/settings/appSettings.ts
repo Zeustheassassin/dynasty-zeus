@@ -56,6 +56,13 @@
 //                    league a new id each season: a league counts when its
 //                    own id or last season's is listed (losersBracketCounts),
 //                    and the app moves the entry on to the new id.
+//   dynastyWeights   the Big Board's Dynasty weights sliders (the user,
+//                    2026-12-18: "The dynasty weights need to be consistant
+//                    anywhere a user opens the account so same here as phone").
+//                    Kept in each browser until then (`dynastyScoreWeights`);
+//                    a device that holds moved sliders hands them to an
+//                    account that has none (hooks/useAppSettings.ts). Null =
+//                    never set on the account: the defaults.
 // ============================================================
 import type { ActionKind } from "../helpers/actionQueue";
 import { TANK_SWAP_MIN_GAIN_DEFAULT } from "../helpers/actionQueue";
@@ -63,6 +70,7 @@ import type { LineupSource } from "../projections/lineupModel";
 import type { SectionId } from "../siteNav";
 import { isStartupClass, type StartupClass } from "../helpers/startupClass";
 import { isRoomBoard, type RoomBoard } from "../helpers/startupMarketBoard";
+import { DEFAULT_DYNASTY_WEIGHTS, WEIGHT_MIN, weightMax, type DynastyWeights } from "../scouting/dynastyScore";
 
 /** A phone bar slot: a fixed section, or "season" (Gameday in season, Draft in draft season, Scouting otherwise). */
 export type PhoneSlot = "season" | Exclude<SectionId, "home" | "leagues">;
@@ -89,6 +97,8 @@ export interface AppSettings {
   todoTanking: TodoTanking | null;
   /** League ids whose losers bracket counts (its winner gets a pick): a lineup there still matters in the playoffs. */
   losersBracketLeagues: string[];
+  /** The Big Board's Dynasty weights, the same on every device (null: never set, the defaults). */
+  dynastyWeights: DynastyWeights | null;
 }
 
 export const PHONE_SLOT_CHOICES: readonly PhoneSlot[] = ["season", "trade", "gameday", "draft", "scouting", "players", "management"];
@@ -106,6 +116,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   startupRoomBoard: "adp",
   todoTanking: null,
   losersBracketLeagues: [],
+  dynastyWeights: null,
 };
 
 /** Every To-Do kind, grouped the way the To-Do screen's tabs are, with what switching it off drops. */
@@ -155,7 +166,7 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 
 /** Settings read from storage (the account's row or the device's copy), each value checked; anything off is the default. */
 export function normalizeSettings(raw: unknown): AppSettings {
-  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS, phoneSlots: [...DEFAULT_PHONE_SLOTS], upkeepDone: {}, startupCalls: {}, todoTanking: null, losersBracketLeagues: [] };
+  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS, phoneSlots: [...DEFAULT_PHONE_SLOTS], upkeepDone: {}, startupCalls: {}, todoTanking: null, losersBracketLeagues: [], dynastyWeights: null };
   const projectionSource: LineupSource | null = raw.projectionSource === "model" || raw.projectionSource === "consensus" ? raw.projectionSource : null;
   const projectionSourceAt = typeof raw.projectionSourceAt === "string" && Number.isFinite(Date.parse(raw.projectionSourceAt)) ? raw.projectionSourceAt : null;
   const kinds = Array.isArray(raw.todoKindsOff)
@@ -196,7 +207,32 @@ export function normalizeSettings(raw: unknown): AppSettings {
   return {
     todoKindsOff: kinds, tankSwapMinGain, phoneSlots, upkeepDone, projectionSource, projectionSourceAt, startupCalls, startupRoomBoard, todoTanking,
     losersBracketLeagues,
+    dynastyWeights: normalizeDynastyWeights(raw.dynastyWeights),
   };
+}
+
+const WEIGHT_KEYS = Object.keys(DEFAULT_DYNASTY_WEIGHTS) as (keyof DynastyWeights)[];
+
+/** Stored Dynasty weights, checked: every slider present, each within its own range (a missing or odd one is its
+ *  default). Null when there are none. */
+export function normalizeDynastyWeights(raw: unknown): DynastyWeights | null {
+  if (!isRecord(raw)) return null;
+  const out = { ...DEFAULT_DYNASTY_WEIGHTS };
+  for (const key of WEIGHT_KEYS) {
+    const value = raw[key];
+    if (typeof value === "number" && Number.isFinite(value)) out[key] = Math.min(weightMax(key), Math.max(WEIGHT_MIN, value));
+  }
+  return out;
+}
+
+export function sameDynastyWeights(a: DynastyWeights | null, b: DynastyWeights | null): boolean {
+  if (a === null || b === null) return a === b;
+  return WEIGHT_KEYS.every((key) => a[key] === b[key]);
+}
+
+/** The settings with the Dynasty weights set. The same object back when they are the ones already held. */
+export function withDynastyWeights(s: AppSettings, weights: DynastyWeights): AppSettings {
+  return sameDynastyWeights(s.dynastyWeights, weights) ? s : { ...s, dynastyWeights: { ...weights } };
 }
 
 type LeagueIds = { league_id: string; previous_league_id?: string | null };
@@ -270,7 +306,8 @@ export function isDefaultSettings(s: AppSettings): boolean {
     && s.projectionSource === null && s.projectionSourceAt === null
     && Object.keys(s.startupCalls).length === 0
     && s.startupRoomBoard === DEFAULT_SETTINGS.startupRoomBoard
-    && s.losersBracketLeagues.length === 0;
+    && s.losersBracketLeagues.length === 0
+    && s.dynastyWeights === null;
 }
 
 /** The To-Do list without the kinds switched off. The same array back when nothing is off. */

@@ -1,12 +1,13 @@
 import { describe, it, expect } from "vitest";
 import {
   DEFAULT_SETTINGS, MAX_STARTUP_CALLS, TODO_KIND_CHOICES, isDefaultSettings, normalizeSettings, normalizeTodoTanking, withProjectionSource, withStartupCall, withStartupRoomBoard,
-  losersBracketCounts, withLosersBracketLeague, withLosersBracketRenewed,
+  losersBracketCounts, normalizeDynastyWeights, withDynastyWeights, withLosersBracketLeague, withLosersBracketRenewed,
   withTodoTanking,
   withoutKindsOff,
 } from "@/lib/settings/appSettings";
 import { TODO_SECTION_OF, type ActionKind } from "@/lib/helpers/actionQueue";
 import { phoneBarFor } from "@/lib/siteNav";
+import { DEFAULT_DYNASTY_WEIGHTS } from "@/lib/scouting/dynastyScore";
 
 // Site revamp R17: the Settings page's choices, read back from storage.
 
@@ -206,5 +207,28 @@ describe("losersBracketLeagues", () => {
     expect(withLosersBracketRenewed(on, [renewed, league("12")]).losersBracketLeagues).toEqual(["99"]);
     expect(withLosersBracketRenewed(on, [league("11"), league("12")])).toBe(on);
     expect(withLosersBracketLeague(on, renewed, false).losersBracketLeagues).toEqual([]);
+  });
+});
+
+// The user, 12/18: the Big Board's Dynasty weights are the account's, the same on every device.
+describe("dynastyWeights", () => {
+  it("is none by default, and counts as a choice once set", () => {
+    expect(DEFAULT_SETTINGS.dynastyWeights).toBeNull();
+    expect(normalizeSettings({}).dynastyWeights).toBeNull();
+    expect(isDefaultSettings(withDynastyWeights(DEFAULT_SETTINGS, DEFAULT_DYNASTY_WEIGHTS))).toBe(false);
+  });
+
+  it("reads back every slider, each within its own range, a missing or odd one at its default", () => {
+    expect(normalizeDynastyWeights("x")).toBeNull();
+    expect(normalizeDynastyWeights({ draft: 1, lightInside: 1.5, gap: 9, age: -2, size: "big", extra: 4 })).toEqual({
+      ...DEFAULT_DYNASTY_WEIGHTS, draft: 1, lightInside: 1.5, gap: 1, age: 0,
+    });
+    expect(normalizeSettings({ dynastyWeights: { draft: 1 } }).dynastyWeights).toEqual({ ...DEFAULT_DYNASTY_WEIGHTS, draft: 1 });
+  });
+
+  it("gives the same object back when the weights are the ones held", () => {
+    const set = withDynastyWeights(DEFAULT_SETTINGS, { ...DEFAULT_DYNASTY_WEIGHTS, draft: 1 });
+    expect(withDynastyWeights(set, { ...DEFAULT_DYNASTY_WEIGHTS, draft: 1 })).toBe(set);
+    expect(withDynastyWeights(set, DEFAULT_DYNASTY_WEIGHTS)).not.toBe(set);
   });
 });

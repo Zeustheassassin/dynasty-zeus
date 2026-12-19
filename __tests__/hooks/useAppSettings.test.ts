@@ -20,8 +20,9 @@ vi.mock("@/lib/supabaseclient", () => ({
   },
 }));
 
-import { LEGACY_SOURCE_KEY, useAppSettings } from "@/hooks/useAppSettings";
-import { withProjectionSource } from "@/lib/settings/appSettings";
+import { LEGACY_SOURCE_KEY, LEGACY_WEIGHTS_KEY, useAppSettings } from "@/hooks/useAppSettings";
+import { withDynastyWeights, withProjectionSource } from "@/lib/settings/appSettings";
+import { DEFAULT_DYNASTY_WEIGHTS } from "@/lib/scouting/dynastyScore";
 
 beforeEach(() => {
   localStorage.clear();
@@ -102,5 +103,51 @@ describe("useAppSettings: the Consensus | Model pick", () => {
     await act(async () => { await result.current.whenSaved(); });
     expect(h.upserts[1].settings.projectionSource).toBeNull();
     expect(typeof h.upserts[1].settings.projectionSourceAt).toBe("string");
+  });
+});
+
+// The user, 2026-12-18: "The dynasty weights need to be consistant anywhere a user opens the account so same here as
+// phone". They were kept in each browser (`dynastyScoreWeights`); they are the account's now.
+describe("useAppSettings: the Big Board's Dynasty weights", () => {
+  const MOVED = { ...DEFAULT_DYNASTY_WEIGHTS, draft: 1, lightInside: 1.5 };
+
+  it("an account with none takes the sliders this device had moved, and the device keeps its copy", async () => {
+    localStorage.setItem(LEGACY_WEIGHTS_KEY, JSON.stringify(MOVED));
+    h.row = { settings: { tankSwapMinGain: 5 } };
+    const { result } = renderHook(() => useAppSettings("u1"));
+    await waitFor(() => expect(h.upserts).toHaveLength(1));
+    expect(result.current.settings.dynastyWeights).toEqual(MOVED);
+    expect(h.upserts[0]).toMatchObject({ user_id: "u1", settings: { dynastyWeights: MOVED, tankSwapMinGain: 5 } });
+    expect(JSON.parse(localStorage.getItem(LEGACY_WEIGHTS_KEY)!)).toEqual(MOVED);
+  });
+
+  it("an account that has weights keeps them over this device's: the phone reads the computer's", async () => {
+    localStorage.setItem(LEGACY_WEIGHTS_KEY, JSON.stringify({ ...DEFAULT_DYNASTY_WEIGHTS, age: 3 }));
+    h.row = { settings: { dynastyWeights: MOVED } };
+    const { result } = renderHook(() => useAppSettings("u1"));
+    await waitFor(() => expect(result.current.saveState).toBe("account"));
+    expect(result.current.settings.dynastyWeights).toEqual(MOVED);
+    expect(h.upserts).toHaveLength(0);
+  });
+
+  it("a device whose sliders sit at the defaults (or that never moved one) hands nothing over", async () => {
+    localStorage.setItem(LEGACY_WEIGHTS_KEY, JSON.stringify(DEFAULT_DYNASTY_WEIGHTS));
+    h.row = { settings: { tankSwapMinGain: 5 } };
+    const { result } = renderHook(() => useAppSettings("u1"));
+    await waitFor(() => expect(result.current.saveState).toBe("account"));
+    expect(result.current.settings.dynastyWeights).toBeNull();
+    expect(h.upserts).toHaveLength(0);
+  });
+
+  it("a slider moved here is saved to the account; a reset saves the defaults, so no device's old copy comes back", async () => {
+    h.row = { settings: {} };
+    const { result } = renderHook(() => useAppSettings("u1"));
+    await waitFor(() => expect(result.current.saveState).toBe("account"));
+    act(() => result.current.updateSettings((prev) => withDynastyWeights(prev, MOVED)));
+    await act(() => result.current.whenSaved());
+    expect(h.upserts[0]).toMatchObject({ settings: { dynastyWeights: MOVED } });
+    act(() => result.current.updateSettings((prev) => withDynastyWeights(prev, DEFAULT_DYNASTY_WEIGHTS)));
+    await act(() => result.current.whenSaved());
+    expect(h.upserts[1]).toMatchObject({ settings: { dynastyWeights: DEFAULT_DYNASTY_WEIGHTS } });
   });
 });

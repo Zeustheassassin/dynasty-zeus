@@ -3865,6 +3865,16 @@ The remaining files cover the automatic draft snapshots and the on-the-clock pus
 
 ## 23. Known open items & time bombs for the next owner
 
+### The Big Board's Dynasty weights are the account's (built and pushed 2026-12-18)
+
+The user, 12/18: "The dynasty weights need to be consistant anywhere a user opens the account so same here as phone etc". The sliders were kept in each browser (localStorage `dynastyScoreWeights`), so the computer and the phone could score every prospect differently. They are `AppSettings.dynastyWeights` now (`user_settings`, migration 130; null = never set, the defaults), read when the app opens and saved on every slider move or Reset (`useDynastyWeights` in [useProspectScores.ts](components/scouting/shared/hooks/useProspectScores.ts), which the Big Board and the prospect Overview both read). Stored weights are checked slider by slider (`normalizeDynastyWeights`: each within its own range, a missing one at its default, so a slider added later needs no migration).
+
+- **The hand-over** ([useAppSettings.ts](hooks/useAppSettings.ts), the way the Consensus | Model pick moved on 12/09): an account with no weights takes the ones a device had moved (not a device whose sliders sit at the defaults). **The first such device to open the app sets the account's**; every device follows from then on, and a device's own differing copy is no longer read. Reset saves the defaults to the account (not null), so no device's old copy comes back.
+- The browser's `dynastyScoreWeights` key stays as that device's copy, kept in step with the account's: it is what shows before the account's row is read, and all there is outside the app's settings (a test, read-only spy mode).
+- The weights reach the scores by value (`useMemo` on the ten numbers): another setting being saved doesn't work every prospect's Dynasty out again.
+- A device already open picks up another device's change the next time the app is opened there (settings are read on load, not pushed live).
+- The Tools panel says "Saved to your account: the same on every device." once the account's settings are read.
+
 ### Playoff weeks: a lineup only where there is a game that counts (built and pushed 2026-12-18)
 
 The user, 12/18: "During the Playoffs if i am on a bye week i do not have to set a lineup", "same thing goes once eliminated", but "if i am in the winners bracket ... i need to set a lineup if i have a game for example if i am in the 5th and 6th place game"; and the losers bracket "99% of the time ... doesnt mean anything but everyonce in a while the winner of the losers bracket gets an extra pick so i probably need to tell you what leagues that happens in".

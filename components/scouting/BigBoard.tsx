@@ -47,6 +47,7 @@ import {
   type AEKey, type AEMaps, type ScoreView, type ScoreViewMode,
 } from "../../lib/scouting/prospectScores";
 import { useProspectScores, useDynastyWeights } from "./shared/hooks/useProspectScores";
+import { useAppSettingsContext } from "../../lib/AppSettingsContext";
 import { SAMPLE_FULL, SAMPLE_TIERS, samplePct, sampleSizes, sampleText, type SampleSize } from "../../lib/scouting/sampleSize";
 import { CHARTED_PLAYS, chartedCounts, isChartedPos, type ChartedCounts } from "../../lib/scouting/chartedCounts";
 import { countsInSample } from "../../lib/scouting/sampleGames";
@@ -561,8 +562,9 @@ export default function BigBoard({
   }, [loading, prospects, onUpdateDraftRound]);
 
 
-  // The Dynasty sliders, saved per browser; the Overview page reads the same weights.
+  // The Dynasty sliders, saved to the account (the same on every device); the Overview page reads the same weights.
   const { weights, setWeight, reset: resetWeights } = useDynastyWeights();
+  const weightsSavedTo = useAppSettingsContext().saveState;
 
   // Dynasty Score (+ Plus) for every prospect with an AE Score.
   const dynasty = useMemo(
@@ -1991,6 +1993,7 @@ export default function BigBoard({
                   <div className="flex items-center gap-3">
                     <h3 className={panelHead}>Dynasty weights</h3>
                     <button type="button" onClick={resetWeights} className={buttonClass("ghost", "sm")}>Reset</button>
+                    {weightsSavedTo === "account" && <span className="text-[12px] text-ink-3">Saved to your account: the same on every device.</span>}
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-x-6 gap-y-2.5 text-[13px] text-ink-2">
                     {WEIGHT_SLIDERS.map((w) => (

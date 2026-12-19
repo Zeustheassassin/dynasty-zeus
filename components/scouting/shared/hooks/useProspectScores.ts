@@ -1,5 +1,7 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useAppSettingsContext } from "../../../../lib/AppSettingsContext";
+import { withDynastyWeights } from "../../../../lib/settings/appSettings";
 import type { ProspectAge } from "../../../../lib/scouting/prospectAge";
 import { prospectAgeAt } from "../../../../lib/scouting/prospectAge";
 import { learnOpponents, tierGames, type GameTiers, type OpponentTier } from "../../../../lib/scouting/opponentTier";
@@ -175,9 +177,12 @@ export function useProspectScores(
   };
 }
 
-// The Dynasty sliders, persisted per browser (a viewing preference). The Big
-// Board edits them; the Overview page reads the same saved weights.
+// The Dynasty sliders, saved to the account (AppSettings.dynastyWeights, 2026-12-18: "consistant anywhere a user
+// opens the account"), so the computer and the phone read the same. The Big Board edits them; the Overview page
+// reads the same saved weights. This browser keeps a copy under the key they lived in before: what shows until the
+// account's are read, and all there is outside the app's settings (a test, read-only spy mode).
 const DYNASTY_WEIGHTS_KEY = "dynastyScoreWeights";
+const NO_WEIGHTS: Partial<DynastyWeights> = {};
 
 export interface UseDynastyWeightsReturn {
   weights: DynastyWeights;
@@ -186,20 +191,36 @@ export interface UseDynastyWeightsReturn {
   reset: () => void;
 }
 
-/** The Dynasty Score weights saved in this browser, over the defaults. */
+/** The Dynasty Score weights: the account's, else this browser's copy over the defaults. */
 export function useDynastyWeights(): UseDynastyWeightsReturn {
-  const [weights, setWeights] = useState<DynastyWeights>(() => ({
+  const { settings, updateSettings } = useAppSettingsContext();
+  const [local, setLocal] = useState<DynastyWeights>(() => ({
     ...DEFAULT_DYNASTY_WEIGHTS,
     ...getLocalStorageItem<Partial<DynastyWeights>>(DYNASTY_WEIGHTS_KEY, {}),
   }));
-  function setWeight(key: keyof DynastyWeights, value: number) {
-    const next = { ...weights, [key]: value };
-    setWeights(next);
+  // The account's, by value: any other setting saved makes a new settings object, and the scores shouldn't be worked
+  // out again for it.
+  const onAccount = settings.dynastyWeights != null;
+  const { age, size, speed, lightInside, draft, gap, landing, role, offense, rushing } = settings.dynastyWeights ?? NO_WEIGHTS;
+  const account = useMemo(
+    (): DynastyWeights | null => (onAccount ? { ...DEFAULT_DYNASTY_WEIGHTS, age, size, speed, lightInside, draft, gap, landing, role, offense, rushing } as DynastyWeights : null),
+    [onAccount, age, size, speed, lightInside, draft, gap, landing, role, offense, rushing],
+  );
+  // This browser's copy follows the account's (set on another device).
+  useEffect(() => {
+    if (account) setLocalStorageItem(DYNASTY_WEIGHTS_KEY, account);
+  }, [account]);
+  const weights = account ?? local;
+  function save(next: DynastyWeights) {
+    setLocal(next);
     setLocalStorageItem(DYNASTY_WEIGHTS_KEY, next);
+    updateSettings((prev) => withDynastyWeights(prev, next));
+  }
+  function setWeight(key: keyof DynastyWeights, value: number) {
+    save({ ...weights, [key]: value });
   }
   function reset() {
-    setWeights(DEFAULT_DYNASTY_WEIGHTS);
-    setLocalStorageItem(DYNASTY_WEIGHTS_KEY, DEFAULT_DYNASTY_WEIGHTS);
+    save(DEFAULT_DYNASTY_WEIGHTS);
   }
   return { weights, setWeight, reset };
 }

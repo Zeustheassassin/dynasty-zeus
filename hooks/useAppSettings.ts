@@ -16,6 +16,13 @@
 // goes to an account that has no pick of its own (stamped now, so the saved
 // odds are run again on it), and is then removed from the device.
 //
+// The Big Board's Dynasty weights were kept on each device until 2026-12-18
+// (`dynastyScoreWeights`). A device that holds moved sliders hands them to an
+// account that has none, the same way; the first such device to open the app
+// sets the account's, and every device follows from then on. The device's key
+// stays: the Big Board keeps it in step as this device's copy
+// (components/scouting/shared/hooks/useProspectScores.ts).
+//
 // A change made while the account's row is still being read wins over the row.
 // Saves go out one at a time, in order, so a quick run of changes can't land
 // out of order.
@@ -24,7 +31,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../lib/supabaseclient";
 import { logger } from "../lib/logger";
 import { getLocalStorageItem, removeLocalStorageItem, setLocalStorageItem } from "../lib/hooks/useLocalStorage";
-import { DEFAULT_SETTINGS, isDefaultSettings, normalizeSettings, withProjectionSource, type AppSettings } from "../lib/settings/appSettings";
+import {
+  DEFAULT_SETTINGS, isDefaultSettings, normalizeDynastyWeights, normalizeSettings, sameDynastyWeights, withDynastyWeights, withProjectionSource,
+  type AppSettings,
+} from "../lib/settings/appSettings";
+import { DEFAULT_DYNASTY_WEIGHTS, type DynastyWeights } from "../lib/scouting/dynastyScore";
 import { isLineupSource, type LineupSource } from "../lib/projections/lineupModel";
 
 const log = logger("hooks/useAppSettings");
@@ -40,10 +51,20 @@ function legacySource(): LineupSource | null {
   return isLineupSource(stored) ? stored : null;
 }
 const dropLegacySource = () => removeLocalStorageItem(LEGACY_SOURCE_KEY);
-/** The settings with this device's old pick, where they hold none of their own. */
+/** The Big Board's Dynasty weights were kept on the device under this key; handed to an account that has none. */
+export const LEGACY_WEIGHTS_KEY = "dynastyScoreWeights";
+
+/** The moved sliders this device holds (null: none, or all at their defaults). */
+function legacyWeights(): DynastyWeights | null {
+  const stored = normalizeDynastyWeights(getLocalStorageItem<unknown>(LEGACY_WEIGHTS_KEY, null));
+  return stored && !sameDynastyWeights(stored, DEFAULT_DYNASTY_WEIGHTS) ? stored : null;
+}
+/** The settings with this device's old pick and its Dynasty weights, where they hold none of their own. */
 function withLegacySource(s: AppSettings): AppSettings {
   const legacy = s.projectionSource == null ? legacySource() : null;
-  return legacy ? withProjectionSource(s, legacy) : s;
+  const picked = legacy ? withProjectionSource(s, legacy) : s;
+  const weights = picked.dynastyWeights == null ? legacyWeights() : null;
+  return weights ? withDynastyWeights(picked, weights) : picked;
 }
 
 /** Where the choices are saved: "account" once the row has been read (or written), "device" when the table isn't
