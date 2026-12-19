@@ -38,13 +38,16 @@ type Alerts = ReturnType<typeof useAlerts>;
  * and Home's Worth knowing. Moved whole out of useAppState (follow-up F8, 2026-12-04).
  */
 export function useAlertFeed({
-  supabaseUser, leagues, players, selectedLeague, nflState, currentNflWeek, leagueOverviewData,
+  supabaseUser, leagues, archivedLeagueIds, players, selectedLeague, nflState, currentNflWeek, leagueOverviewData,
   dashboardAlerts, dismissedAlertIds, persistedAlertIdsRef, mergeDashboardAlerts, dismissDashboardAlert,
   dashboardOwnedPlayers, calcFcValues, modelJumps, selectedLeagueMateProfilesView,
   alertSnapshotStorageKey, historicalSnapshotRef,
 }: {
   supabaseUser: ReturnType<typeof useAuthState>["supabaseUser"];
   leagues: SleeperLeague[];
+  /** The leagues the account has archived in Sleeper (lib/leagueArchive.ts): their kept moves and alerts are left
+   *  out of the feed (they stay saved, and show again if the league is brought back). */
+  archivedLeagueIds: ReadonlySet<string>;
   players: Record<string, SleeperPlayer>;
   selectedLeague: SleeperLeague | null;
   nflState: ReturnType<typeof useNflState>["nflState"];
@@ -67,7 +70,11 @@ export function useAlertFeed({
   /** The account's daily value baseline, loaded by useAppState. */
   historicalSnapshotRef: RefObject<HistoricalSnapshot | null>;
 }) {
-  const [leagueTransactions, setLeagueTransactions] = useState<AnnotatedTransaction[]>([]);
+  const [cachedTransactions, setLeagueTransactions] = useState<AnnotatedTransaction[]>([]);
+  const leagueTransactions = useMemo(
+    () => (archivedLeagueIds.size ? cachedTransactions.filter((tx) => !archivedLeagueIds.has(String(tx.leagueId))) : cachedTransactions),
+    [cachedTransactions, archivedLeagueIds],
+  );
   const [loadingTransactions, setLoadingTransactions] = useState(false);
   const alertBootstrapRef = useRef(false);
   // User id we already tried to "expand" the value snapshot for this session. The expand check
@@ -567,8 +574,10 @@ export function useAlertFeed({
       dashboardAlerts
         // A roster standing alert the old WR reading raised (a move among the first three receivers) is left out.
         .filter((alert) => !dismissedAlertIds.includes(alert.id) && !alert.dismissed && !isStaleStandingAlert(alert))
+        // An alert raised in a league since archived in Sleeper is left out with the league.
+        .filter((alert) => !(alert.leagueId && archivedLeagueIds.has(String(alert.leagueId))))
         .sort((a, b) => b.timestamp - a.timestamp),
-    [dashboardAlerts, dismissedAlertIds]
+    [dashboardAlerts, dismissedAlertIds, archivedLeagueIds]
   );
 
   // Home's Worth knowing (site revamp R13): starter injuries with who moves up, free agents still free in the user's

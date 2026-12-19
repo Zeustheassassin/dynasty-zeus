@@ -28,6 +28,8 @@ import { getSupabaseAdmin } from "../../../../lib/supabaseAdmin";
 import { withConcurrency } from "../../../../lib/sleeperServer";
 import { isDynastyLeague, isValidNflState } from "../../../../lib/helpers";
 import { loadLiveLeagues } from "../../../../lib/leagueChain";
+import { withoutArchived } from "../../../../lib/leagueArchive";
+import { readArchivedLeagues } from "../../../../lib/server/archivedLeagues";
 import {
   SLEEPER_BASE_URL, SIM_HISTORY_CRON_RPM, SLEEPER_BUDGET_JOB_GRACE_MS, SIM_HISTORY_CRON_TIME_BUDGET_MS,
 } from "../../../../lib/constants";
@@ -75,14 +77,17 @@ export async function GET(req: NextRequest): Promise<Response> {
       userIdBySleeperId.set(String(l.sleeper_user_id), String(l.user_id));
     }
   }
+  // A league an account has archived in Sleeper is one it has left (lib/leagueArchive.ts): not run for that account.
+  const archivedByUser = await readArchivedLeagues(supabase, [...userIdBySleeperId.values()]);
   const leaguesBySleeperId = new Map<string, SleeperLeague[]>();
   const targetsById = new Map<string, { league: SleeperLeague; userIds: Set<string> }>();
   await withConcurrency([...userIdBySleeperId.keys()], async (sleeperUserId) => {
     // This season's leagues, plus last season's that haven't renewed yet (lib/leagueChain.ts), as the app lists them.
-    const list = await loadLiveLeagues((season) => paced<SleeperLeague[]>(`${SLEEPER_BASE_URL}/user/${sleeperUserId}/leagues/nfl/${season}`));
-    leaguesBySleeperId.set(sleeperUserId, Array.isArray(list) ? list : []);
+    const listed = await loadLiveLeagues((season) => paced<SleeperLeague[]>(`${SLEEPER_BASE_URL}/user/${sleeperUserId}/leagues/nfl/${season}`));
     const userId = userIdBySleeperId.get(sleeperUserId)!;
-    for (const league of (Array.isArray(list) ? list : []).filter(isDynastyLeague)) {
+    const list = withoutArchived(Array.isArray(listed) ? listed : [], archivedByUser.get(userId));
+    leaguesBySleeperId.set(sleeperUserId, list);
+    for (const league of list.filter(isDynastyLeague)) {
       const t = targetsById.get(league.league_id) ?? { league, userIds: new Set<string>() };
       t.userIds.add(userId);
       targetsById.set(league.league_id, t);

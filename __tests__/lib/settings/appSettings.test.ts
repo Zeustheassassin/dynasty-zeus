@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   DEFAULT_SETTINGS, MAX_STARTUP_CALLS, TODO_KIND_CHOICES, isDefaultSettings, normalizeSettings, normalizeTodoTanking, withProjectionSource, withStartupCall, withStartupRoomBoard,
-  losersBracketCounts, normalizeDynastyWeights, withDynastyWeights, withLosersBracketLeague, withLosersBracketRenewed,
+  losersBracketCounts, normalizeDynastyWeights, withDynastyWeights, withArchivedLeagues, withLosersBracketLeague, withLosersBracketRenewed,
   withTodoTanking,
   withoutKindsOff,
 } from "@/lib/settings/appSettings";
@@ -207,6 +207,31 @@ describe("losersBracketLeagues", () => {
     expect(withLosersBracketRenewed(on, [renewed, league("12")]).losersBracketLeagues).toEqual(["99"]);
     expect(withLosersBracketRenewed(on, [league("11"), league("12")])).toBe(on);
     expect(withLosersBracketLeague(on, renewed, false).losersBracketLeagues).toEqual([]);
+  });
+});
+
+// The user, 12/19: a league archived in Sleeper is one he has left. The app reads the marks and keeps the list on the
+// account, where the server's league reads find it.
+describe("archivedLeagues", () => {
+  it("is none by default and reads back checked: Sleeper ids only, once each, sorted", () => {
+    expect(DEFAULT_SETTINGS.archivedLeagues).toEqual([]);
+    expect(normalizeSettings(null).archivedLeagues).toEqual([]);
+    expect(normalizeSettings({ archivedLeagues: ["22", "11", "22", "x", 5] }).archivedLeagues).toEqual(["11", "22"]);
+    expect(normalizeSettings({ archivedLeagues: "11" }).archivedLeagues).toEqual([]);
+  });
+
+  it("changes only when the list changes, so an unchanged read is never saved again", () => {
+    const first = withArchivedLeagues(DEFAULT_SETTINGS, ["22", "11"]);
+    expect(first.archivedLeagues).toEqual(["11", "22"]);
+    expect(withArchivedLeagues(first, new Set(["11", "22"]))).toBe(first);
+    expect(withArchivedLeagues(first, ["11"]).archivedLeagues).toEqual(["11"]);
+    expect(withArchivedLeagues(DEFAULT_SETTINGS, [])).toBe(DEFAULT_SETTINGS);
+  });
+
+  it("is a read, not a choice: it doesn't make a device's copy worth saving, and leaves the other lists alone", () => {
+    const s = withArchivedLeagues(DEFAULT_SETTINGS, ["11"]);
+    expect(isDefaultSettings(s)).toBe(true);
+    expect(s.losersBracketLeagues).toEqual([]);
   });
 });
 

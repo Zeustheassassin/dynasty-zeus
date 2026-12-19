@@ -24,6 +24,8 @@ import { apiError } from "../../../../lib/apiHelpers";
 import { requireUser } from "../../../../lib/server/requireUser";
 import { isDynastyLeague, isValidNflState } from "../../../../lib/helpers";
 import { loadLiveLeagues } from "../../../../lib/leagueChain";
+import { withoutArchived } from "../../../../lib/leagueArchive";
+import { readAccountArchivedLeagues } from "../../../../lib/server/archivedLeagues";
 import { SLEEPER_BASE_URL } from "../../../../lib/constants";
 import { logger } from "../../../../lib/logger";
 import { makePacedFetch } from "../../../../lib/server/simRun";
@@ -56,7 +58,8 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   try {
     const allLeagues = await loadLiveLeagues((season) => paced<SleeperLeague[]>(`${SLEEPER_BASE_URL}/user/${sleeperUserId}/leagues/nfl/${season}`));
-    const leagues = (Array.isArray(allLeagues) ? allLeagues : []).filter(isDynastyLeague);
+    // A league archived in Sleeper is one the account has left: no new weeks are read for it.
+    const leagues = withoutArchived((Array.isArray(allLeagues) ? allLeagues : []).filter(isDynastyLeague), await readAccountArchivedLeagues(db, user.id));
     if (!leagues.length) return Response.json({ table: true, added: 0, pending: 0 });
 
     const nflState = await paced<SleeperNFLState>(`${SLEEPER_BASE_URL}/state/nfl`);

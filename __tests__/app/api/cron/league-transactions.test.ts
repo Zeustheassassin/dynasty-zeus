@@ -34,6 +34,8 @@ interface FakeState {
   upsertError: { message: string } | null;
   upserts: unknown[][]; // captured batches
   createClientCalls: number;
+  /** The accounts' settings rows (user_settings: user_id, settings): each account's leagues archived in Sleeper. */
+  settings?: unknown[];
 }
 
 let fake: FakeState;
@@ -44,6 +46,9 @@ function makeQueryBuilder(table: string) {
     select: (_cols: string) => {
       if (table === "user_sleeper_links") {
         return Promise.resolve({ data: fake.links.rows, error: fake.links.error });
+      }
+      if (table === "user_settings") {
+        return { in: (_col: string, _ids: string[]) => Promise.resolve({ data: fake.settings ?? [], error: null }) };
       }
       // upsert(...).select("transaction_id") path
       return {
@@ -755,6 +760,41 @@ describe("GET Sleeper call budget", () => {
       ])
     );
     expect(byUser).toEqual({ "auth-1": ["own-tx", "shared-tx"], "auth-2": ["shared-tx"] });
+  });
+
+  // 12/19: a league an account archived in Sleeper is one it has left ("the only way you 'leave the league' is by
+  // archiving it"): no new moves are kept for that account, and the league is read only while another follows it.
+  it("keeps nothing new for the account that archived a league, and reads the league only for the others", async () => {
+    fake.links = {
+      rows: [
+        { user_id: "auth-1", sleeper_user_id: "sleeper-1" },
+        { user_id: "auth-2", sleeper_user_id: "sleeper-2" },
+      ],
+      error: null,
+    };
+    fake.settings = [{ user_id: "auth-1", settings: { archivedLeagues: ["701", "702"] } }];
+    route((u) => u.includes("/state/nfl"), { leg: 5, week: 5 });
+    route((u) => u.includes("/user/sleeper-1/leagues/"), [
+      dynastyLeague("701", "Shared, archived by one"),
+      dynastyLeague("702", "Archived by its only account"),
+      dynastyLeague("703", "Followed"),
+    ]);
+    route((u) => u.includes("/user/sleeper-2/leagues/"), [dynastyLeague("701", "Shared, archived by one")]);
+    route((u) => u.includes("/league/701/transactions/5"), [completeTx({ transaction_id: "shared-tx" })]);
+    route((u) => u.includes("/league/702/transactions/5"), [completeTx({ transaction_id: "left-tx" })]);
+    route((u) => u.includes("/league/703/transactions/5"), [completeTx({ transaction_id: "own-tx" })]);
+    const GET = await loadGET();
+    const body = await (await GET(makeReq(`Bearer ${SECRET}`))).json();
+
+    expect(fetchedUrls().some((u) => u.includes("/league/702/"))).toBe(false);
+    expect(body.leaguesFound).toBe(2);
+    const byUser = Object.fromEntries(
+      (fake.upserts as Array<Array<{ user_id: string; transaction_id: string }>>).map((batch) => [
+        batch[0].user_id,
+        batch.map((r) => r.transaction_id).sort(),
+      ])
+    );
+    expect(byUser).toEqual({ "auth-1": ["own-tx"], "auth-2": ["shared-tx"] });
   });
 
   it("paces every Sleeper request at LEAGUE_TX_CRON_RPM", async () => {

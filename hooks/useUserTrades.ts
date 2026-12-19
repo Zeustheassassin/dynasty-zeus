@@ -1,9 +1,10 @@
 "use client";
-import { useState, useRef, type Dispatch, type SetStateAction } from "react";
+import { useState, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { CURRENT_YEAR, getDraftRoundSlot, isDynastyLeague } from "../lib/helpers";
 import { logger } from "../lib/logger";
 import { sleeperApi } from "../lib/sleeperApi";
 import { loadLiveLeagues } from "../lib/leagueChain";
+import { withoutArchived } from "../lib/leagueArchive";
 import { withConcurrency } from "../lib/concurrency";
 import { RECENT_TRADE_WINDOW_DAYS, TARGET_USER_LEAGUE_CONCURRENCY } from "../lib/constants";
 import type { SleeperTransaction, SleeperTradedPick } from "../lib/types";
@@ -30,7 +31,14 @@ export interface UseUserTradesReturn {
   loadUserTrades: (targetUserId: string, bypass?: boolean) => Promise<void>;
 }
 
-export function useUserTrades(): UseUserTradesReturn {
+/** The account's own Sleeper member and the leagues it has archived there (lib/leagueArchive.ts). */
+export interface OwnArchivedLeagues {
+  userId: string | null;
+  archived: ReadonlySet<string>;
+}
+
+/** `ownArchived`: the account's own archived leagues, left out when the trades asked for are its own. */
+export function useUserTrades(ownArchived?: RefObject<OwnArchivedLeagues>): UseUserTradesReturn {
   const [tradeHubUserId, setTradeHubUserId] = useState<string | null>(null);
   const [tradeHubData, setTradeHubData] = useState<AnnotatedTrade[] | null>(null);
   const [loadingTradeHub, setLoadingTradeHub] = useState(false);
@@ -49,7 +57,10 @@ export function useUserTrades(): UseUserTradesReturn {
     try {
       const allLeagues = await loadLiveLeagues((season) => sleeperApi.getUserLeagues(targetUserId, season));
 
-      const dynastyLeagues = allLeagues.filter(isDynastyLeague);
+      // A league the account archived in Sleeper is one it has left: its own log doesn't read it. Another member's
+      // leagues are read as Sleeper lists them.
+      const own = ownArchived?.current;
+      const dynastyLeagues = withoutArchived(allLeagues.filter(isDynastyLeague), own && own.userId === targetUserId ? own.archived : null);
 
       const oneMonthAgo = Date.now() - RECENT_TRADE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
       const allTrades: AnnotatedTrade[] = [];

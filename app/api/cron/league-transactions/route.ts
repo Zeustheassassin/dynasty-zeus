@@ -42,6 +42,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { type SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseAdmin } from "../../../../lib/supabaseAdmin";
 import { safeFetch, withConcurrency, createPacer } from "../../../../lib/sleeperServer";
+import { withoutArchived } from "../../../../lib/leagueArchive";
+import { readArchivedLeagues } from "../../../../lib/server/archivedLeagues";
 import { loadLiveLeagues } from "../../../../lib/leagueChain";
 import { isDynastyLeague } from "../../../../lib/helpers/leagueType";
 import { SLEEPER_BASE_URL, LEAGUE_TX_CRON_RPM, SLEEPER_BUDGET_JOB_GRACE_MS } from "../../../../lib/constants";
@@ -215,8 +217,13 @@ export async function GET(req: NextRequest): Promise<Response> {
   const allLinks = links ?? [];
 
   // ── 1. Each linked Sleeper user's dynasty leagues (once per Sleeper id) ──
+  // A league an account has archived in Sleeper is one it has left (lib/leagueArchive.ts): no new moves are kept for
+  // that account, and the league is read only while another account still follows it. What was kept stays.
+  const archivedByUser = await readArchivedLeagues(supabase, allLinks.map((l) => String(l.user_id)));
   const leagueById = new Map<string, SleeperLeague>();
-  const leagueIdsBySleeperId = new Map<string, string[]>();
+  const leaguesBySleeperId = new Map<string, SleeperLeague[]>();
+  const followedBy = (link: { user_id: string; sleeper_user_id: string | null }): SleeperLeague[] =>
+    withoutArchived(leaguesBySleeperId.get(String(link.sleeper_user_id)) ?? [], archivedByUser.get(String(link.user_id)));
   const sleeperIds = [...new Set(allLinks.map((l) => String(l.sleeper_user_id)))];
   await withConcurrency(
     sleeperIds,
@@ -225,12 +232,11 @@ export async function GET(req: NextRequest): Promise<Response> {
       // renewed in January or February is followed under its new id from the day it renews.
       const userLeagues = await loadLiveLeagues((season) =>
         paced<SleeperLeague[]>(`${SLEEPER_BASE_URL}/user/${sleeperUserId}/leagues/nfl/${season}`));
-      const dynastyLeagues = (Array.isArray(userLeagues) ? userLeagues : []).filter(isDynastyLeague);
-      dynastyLeagues.forEach((l) => leagueById.set(l.league_id, l));
-      leagueIdsBySleeperId.set(sleeperUserId, dynastyLeagues.map((l) => l.league_id));
+      leaguesBySleeperId.set(sleeperUserId, (Array.isArray(userLeagues) ? userLeagues : []).filter(isDynastyLeague));
     },
     USER_CONCURRENCY
   );
+  for (const link of allLinks) for (const l of followedBy(link)) leagueById.set(l.league_id, l);
 
   // ── 2. Each distinct league's transactions, once ──
   const leagues = [...leagueById.values()];
@@ -273,7 +279,7 @@ export async function GET(req: NextRequest): Promise<Response> {
       try {
         return await writeUserRows(
           link.user_id,
-          leagueIdsBySleeperId.get(String(link.sleeper_user_id)) ?? [],
+          followedBy(link).map((l) => l.league_id),
           rowsByLeague,
           supabase
         );

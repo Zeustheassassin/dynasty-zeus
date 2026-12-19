@@ -63,6 +63,14 @@
 //                    a device that holds moved sliders hands them to an
 //                    account that has none (hooks/useAppSettings.ts). Null =
 //                    never set on the account: the defaults.
+//   archivedLeagues  not a choice made here: the leagues the account has
+//                    archived in Sleeper, as the app last read them (the user,
+//                    2026-12-19: "the only way you 'leave the league' is by
+//                    archiving it"; lib/leagueArchive.ts). The app writes it
+//                    (hooks/useArchivedLeagues.ts) from each league's member
+//                    list; the server's own reads of the account's leagues
+//                    (the crons, the saved sims, the grades) leave these out
+//                    (lib/server/archivedLeagues.ts).
 // ============================================================
 import type { ActionKind } from "../helpers/actionQueue";
 import { TANK_SWAP_MIN_GAIN_DEFAULT } from "../helpers/actionQueue";
@@ -99,6 +107,8 @@ export interface AppSettings {
   losersBracketLeagues: string[];
   /** The Big Board's Dynasty weights, the same on every device (null: never set, the defaults). */
   dynastyWeights: DynastyWeights | null;
+  /** League ids the account has archived in Sleeper, as last read: out of the app's league list. Written by the app. */
+  archivedLeagues: string[];
 }
 
 export const PHONE_SLOT_CHOICES: readonly PhoneSlot[] = ["season", "trade", "gameday", "draft", "scouting", "players", "management"];
@@ -117,6 +127,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   todoTanking: null,
   losersBracketLeagues: [],
   dynastyWeights: null,
+  archivedLeagues: [],
 };
 
 /** Every To-Do kind, grouped the way the To-Do screen's tabs are, with what switching it off drops. */
@@ -147,6 +158,16 @@ export const MAX_TANKING_LEAGUES = 300;
 /** Leagues whose losers bracket counts, kept: more than an account's leagues. */
 export const MAX_LOSERS_BRACKET_LEAGUES = 300;
 
+/** Archived leagues kept: more than an account's leagues. */
+export const MAX_ARCHIVED_LEAGUES = 300;
+
+/** A stored list of league ids, checked: Sleeper ids only, each once, sorted. */
+function leagueIdList(raw: unknown, max: number): string[] {
+  return Array.isArray(raw)
+    ? [...new Set(raw.filter((id): id is string => typeof id === "string" && /^\d{1,25}$/.test(id)))].slice(0, max).sort()
+    : [];
+}
+
 /** The remembered tanking set as stored, checked (null when absent or malformed). Read by the server too. */
 export function normalizeTodoTanking(raw: unknown): TodoTanking | null {
   if (!isRecord(raw) || !Array.isArray(raw.leagues)) return null;
@@ -166,7 +187,7 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 
 /** Settings read from storage (the account's row or the device's copy), each value checked; anything off is the default. */
 export function normalizeSettings(raw: unknown): AppSettings {
-  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS, phoneSlots: [...DEFAULT_PHONE_SLOTS], upkeepDone: {}, startupCalls: {}, todoTanking: null, losersBracketLeagues: [], dynastyWeights: null };
+  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS, phoneSlots: [...DEFAULT_PHONE_SLOTS], upkeepDone: {}, startupCalls: {}, todoTanking: null, losersBracketLeagues: [], dynastyWeights: null, archivedLeagues: [] };
   const projectionSource: LineupSource | null = raw.projectionSource === "model" || raw.projectionSource === "consensus" ? raw.projectionSource : null;
   const projectionSourceAt = typeof raw.projectionSourceAt === "string" && Number.isFinite(Date.parse(raw.projectionSourceAt)) ? raw.projectionSourceAt : null;
   const kinds = Array.isArray(raw.todoKindsOff)
@@ -200,14 +221,12 @@ export function normalizeSettings(raw: unknown): AppSettings {
   }
   const startupRoomBoard: RoomBoard = isRoomBoard(raw.startupRoomBoard) ? raw.startupRoomBoard : DEFAULT_SETTINGS.startupRoomBoard;
   const todoTanking = normalizeTodoTanking(raw.todoTanking);
-  const losersBracketLeagues = Array.isArray(raw.losersBracketLeagues)
-    ? [...new Set(raw.losersBracketLeagues.filter((id): id is string => typeof id === "string" && /^\d{1,25}$/.test(id)))]
-      .slice(0, MAX_LOSERS_BRACKET_LEAGUES).sort()
-    : [];
+  const losersBracketLeagues = leagueIdList(raw.losersBracketLeagues, MAX_LOSERS_BRACKET_LEAGUES);
   return {
     todoKindsOff: kinds, tankSwapMinGain, phoneSlots, upkeepDone, projectionSource, projectionSourceAt, startupCalls, startupRoomBoard, todoTanking,
     losersBracketLeagues,
     dynastyWeights: normalizeDynastyWeights(raw.dynastyWeights),
+    archivedLeagues: leagueIdList(raw.archivedLeagues, MAX_ARCHIVED_LEAGUES),
   };
 }
 
@@ -266,6 +285,14 @@ export function withLosersBracketRenewed(s: AppSettings, leagues: readonly Leagu
   return out;
 }
 
+/** The settings with the leagues archived in Sleeper as just read. The same object back when the list is the one held. */
+export function withArchivedLeagues(s: AppSettings, leagueIds: Iterable<string>): AppSettings {
+  const next = leagueIdList([...leagueIds], MAX_ARCHIVED_LEAGUES);
+  const held = s.archivedLeagues;
+  if (held.length === next.length && held.every((id, i) => id === next[i])) return s;
+  return { ...s, archivedLeagues: next };
+}
+
 /** The settings with one startup's call set (null: back to what its picks say). The same object back when nothing
  *  changes. */
 export function withStartupCall(s: AppSettings, draftId: string, call: StartupClass | null): AppSettings {
@@ -297,7 +324,7 @@ export function withTodoTanking(s: AppSettings, leagues: Iterable<string>, at: n
 }
 
 /** Whether the settings differ from the defaults (a device's copy worth saving to an account that has none). The
- *  remembered tanking set is a read, not a choice: it doesn't count. */
+ *  remembered tanking set and the leagues archived in Sleeper are reads, not choices: they don't count. */
 export function isDefaultSettings(s: AppSettings): boolean {
   return s.todoKindsOff.length === 0
     && s.tankSwapMinGain === DEFAULT_SETTINGS.tankSwapMinGain

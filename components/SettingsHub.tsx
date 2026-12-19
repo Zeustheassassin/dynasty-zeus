@@ -27,6 +27,7 @@ import UpkeepPanel from "./settings/UpkeepPanel";
 import ReportCardsPanel, { type ReportCardTarget } from "./settings/ReportCardsPanel";
 import { useAppSettingsContext } from "../lib/AppSettingsContext";
 import { choresDue } from "../lib/settings/upkeep";
+import type { ArchivedLeaguesView } from "../hooks/useArchivedLeagues";
 
 export interface SettingsHubProps {
   tab: SettingsTab;
@@ -35,13 +36,15 @@ export interface SettingsHubProps {
   nflState: SleeperNFLState | null;
   /** The user's leagues: Settings lists them for the per-league switches. */
   leagues?: readonly SleeperLeague[];
+  /** The leagues archived in Sleeper, left out of `leagues`. */
+  leagueArchive?: ArchivedLeaguesView;
   /** Every offer the user has logged (the Finder's report card). */
   tradeAttempts: readonly TradeAttempt[];
   /** Open a report card where it lives. */
   onOpenReportCard: (target: ReportCardTarget) => void;
 }
 
-function SettingsHub({ tab, setTab, uid, nflState, leagues, tradeAttempts, onOpenReportCard }: SettingsHubProps) {
+function SettingsHub({ tab, setTab, uid, nflState, leagues, leagueArchive, tradeAttempts, onOpenReportCard }: SettingsHubProps) {
   const { settings } = useAppSettingsContext();
   // The clock is read once when the screen opens: chores move by the day.
   const [openedAt] = useState(() => Date.now());
@@ -56,7 +59,7 @@ function SettingsHub({ tab, setTab, uid, nflState, leagues, tradeAttempts, onOpe
     <div className="w-full px-4 py-6 sm:px-6 lg:px-8">
       <h1 className="font-display text-[36px] font-bold uppercase leading-none tracking-[0.02em] text-ink">Settings &amp; Upkeep</h1>
       <Tabs label="Settings and Upkeep" className="mb-5 mt-3.5" active={tab} onSelect={setTab} tabs={tabs} />
-      {tab === "SETTINGS" && <SettingsPanel leagues={leagues} />}
+      {tab === "SETTINGS" && <SettingsPanel leagues={leagues} leagueArchive={leagueArchive} />}
       {tab === "HIDDEN" && <HiddenWhenPanel nflState={nflState} />}
       {tab === "UPKEEP" && <UpkeepPanel uid={uid} />}
       {tab === "REPORT_CARDS" && <ReportCardsPanel tradeAttempts={tradeAttempts} nflState={nflState} onOpen={onOpenReportCard} />}

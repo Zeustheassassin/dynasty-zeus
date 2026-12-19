@@ -26,6 +26,8 @@ import { apiError, isValidSleeperId } from "../../../../lib/apiHelpers";
 import { getSupabaseAdmin } from "../../../../lib/supabaseAdmin";
 import { isDynastyLeague, isValidNflState } from "../../../../lib/helpers";
 import { loadLiveLeagues } from "../../../../lib/leagueChain";
+import { withoutArchived } from "../../../../lib/leagueArchive";
+import { readAccountArchivedLeagues } from "../../../../lib/server/archivedLeagues";
 import { SLEEPER_BASE_URL } from "../../../../lib/constants";
 import { logger } from "../../../../lib/logger";
 import { makePacedFetch, runLeagueSims, savedRunTimes, liveTradeTimes, type SimTarget } from "../../../../lib/server/simRun";
@@ -88,7 +90,8 @@ export async function POST(req: NextRequest): Promise<Response> {
   const { paced } = makePacedFetch(RUN_RPM, force ? "interactive" : "background", startedAt + START_BUDGET_MS + 60_000);
 
   const allLeagues = await loadLiveLeagues((season) => paced<SleeperLeague[]>(`${SLEEPER_BASE_URL}/user/${sleeperUserId}/leagues/nfl/${season}`));
-  const mine = (Array.isArray(allLeagues) ? allLeagues : []).filter(isDynastyLeague);
+  // A league archived in Sleeper is one the account has left: its odds are no longer run.
+  const mine = withoutArchived((Array.isArray(allLeagues) ? allLeagues : []).filter(isDynastyLeague), await readAccountArchivedLeagues(db, user.id));
   const asked = askedIds ? new Set(askedIds) : null;
   const leagues = asked ? mine.filter((l) => asked.has(l.league_id)) : mine;
   if (!leagues.length) return Response.json({ simulated: [], failed: [], notStarted: [], due: 0, checked: 0 });

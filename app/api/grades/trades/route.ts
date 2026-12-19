@@ -25,6 +25,8 @@ import { apiError, SLEEPER_ID_RE } from "../../../../lib/apiHelpers";
 import { requireUser } from "../../../../lib/server/requireUser";
 import { isDynastyLeague } from "../../../../lib/helpers";
 import { loadLiveLeagues } from "../../../../lib/leagueChain";
+import { withoutArchived } from "../../../../lib/leagueArchive";
+import { readAccountArchivedLeagues } from "../../../../lib/server/archivedLeagues";
 import { SLEEPER_BASE_URL } from "../../../../lib/constants";
 import { logger } from "../../../../lib/logger";
 import { makePacedFetch } from "../../../../lib/server/simRun";
@@ -72,7 +74,8 @@ export async function POST(req: NextRequest): Promise<Response> {
   try {
     const allLeagues = await loadLiveLeagues((season) => paced<SleeperLeague[]>(`${SLEEPER_BASE_URL}/user/${sleeperUserId}/leagues/nfl/${season}`));
     if (!Array.isArray(allLeagues) || !allLeagues.length) return Response.json({ done: [], added: 0, pending: asked.size });
-    const mine = allLeagues.filter(isDynastyLeague);
+    // A league archived in Sleeper is one the account has left: asked about, it is answered as not one of the caller's.
+    const mine = withoutArchived(allLeagues.filter(isDynastyLeague), await readAccountArchivedLeagues(db, user.id));
     const mineIds = new Set(mine.map((l) => String(l.league_id)));
     const report = await fillOffseasonTransactions({
       db, userId: user.id, leagues: mine.filter((l) => asked.has(String(l.league_id))), paced, stopStartingAt: startedAt + START_BUDGET_MS,

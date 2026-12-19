@@ -79,6 +79,23 @@ describe("useUserTrades — recent trades", () => {
     expect(api.impl.getLeagueRecentTrades).toHaveBeenCalledWith("L1", undefined);
   });
 
+  // 12/19: a league the account archived in Sleeper is one it has left; another member's list is read as it is.
+  it("leaves the account's own archived leagues out of its own log, and no one else's", async () => {
+    api.impl.getUserLeagues = vi.fn(async () => [dynastyLeague("L1"), dynastyLeague("L2")]);
+    api.impl.getLeagueRosters = vi.fn(async () => [{ roster_id: 1, owner_id: "me" }, { roster_id: 2, owner_id: "them" }]);
+    api.impl.getLeagueRecentTrades = vi.fn(async (leagueId: string) => [recentTrade(`t-${leagueId}`)]);
+    const own = { current: { userId: "me", archived: new Set(["L2"]) as ReadonlySet<string> } };
+
+    const { result } = renderHook(() => useUserTrades(own));
+    await act(async () => { await result.current.loadUserTrades("me"); });
+    expect(result.current.tradeHubData?.map((t) => t.leagueId)).toEqual(["L1"]);
+    expect(api.impl.getLeagueRecentTrades).not.toHaveBeenCalledWith("L2", undefined);
+
+    api.impl.getLeagueRosters = vi.fn(async () => [{ roster_id: 1, owner_id: "them" }, { roster_id: 2, owner_id: "me" }]);
+    await act(async () => { await result.current.loadUserTrades("them"); });
+    expect(result.current.tradeHubData?.map((t) => t.leagueId).sort()).toEqual(["L1", "L2"]);
+  });
+
   it("leaves the error clear when every league loads", async () => {
     api.impl.getUserLeagues = vi.fn(async () => [dynastyLeague("L1")]);
     api.impl.getLeagueRosters = vi.fn(async () => [{ roster_id: 1, owner_id: "me" }, { roster_id: 2, owner_id: "them" }]);

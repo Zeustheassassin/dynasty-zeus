@@ -135,6 +135,8 @@ export interface AccountHolesInput {
   scoreFn: (id: string) => number;
   /** The account's leagues whose losers bracket counts (AppSettings.losersBracketLeagues). Absent: none. */
   losersBracket?: Pick<AppSettings, "losersBracketLeagues">;
+  /** The leagues the account has archived in Sleeper (AppSettings.archivedLeagues): left, so not read. Absent: none. */
+  archived?: ReadonlySet<string>;
   now?: number;
 }
 
@@ -153,7 +155,9 @@ export async function accountLineupHoles(input: AccountHolesInput): Promise<Acco
   const listed = await sleeper<SleeperLeague[]>(`${SLEEPER_BASE_URL}/user/${encodeURIComponent(sleeperUserId)}/leagues/nfl/${week.season}`);
   if (!Array.isArray(listed)) return { leagues: [], unread: 0, listFailed: true };
   // In season, its fantasy playoffs included (Sleeper's status turns "post_season" with the first playoff week).
-  const inSeason = listed.filter((l) => (l?.status === "in_season" || l?.status === "post_season") && !!l.league_id);
+  // A league archived in Sleeper is one the account has left (lib/leagueArchive.ts): no read, no push.
+  const inSeason = listed.filter((l) => (l?.status === "in_season" || l?.status === "post_season") && !!l.league_id
+    && !input.archived?.has(String(l.league_id)));
 
   const ctx: LineupWeekContext = {
     players: week.players,

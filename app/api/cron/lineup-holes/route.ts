@@ -143,6 +143,7 @@ export async function GET(req: NextRequest): Promise<Response> {
       account = await accountLineupHoles({
         sleeper: paced, week, sleeperUserId: String(link.sleeper_user_id), overrides,
         tanking: new Set(settings.todoTanking?.leagues ?? []), scoreFn, losersBracket: settings,
+        archived: new Set(settings.archivedLeagues),
       });
     } catch (err) {
       // A budget timeout or a thrown fetch: this account waits for the next run.

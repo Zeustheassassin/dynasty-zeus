@@ -14,6 +14,8 @@ import {
 } from "../../lib/helpers/actionQueue";
 import { SECTIONS } from "../../lib/siteNav";
 import { GRADE_MODEL, type GradeCuts } from "../../lib/helpers/owners/grades";
+import type { ArchivedLeaguesView } from "../../hooks/useArchivedLeagues";
+import Button from "../ui/Button";
 
 const H2 = "font-display text-[20px] font-bold uppercase tracking-[0.03em] text-ink";
 const SUB = "mt-1 text-[13px] leading-relaxed text-ink-3";
@@ -126,6 +128,42 @@ function LosersBracket({ leagues }: { leagues: readonly SleeperLeague[] }) {
                 </li>
               );
             })}
+          </ul>
+        </>
+      )}
+    </Card>
+  );
+}
+
+/** The leagues archived in Sleeper (the user, 12/19): left as far as the app goes, so out of the league list. Shown
+ *  here so nothing is hidden without a place that says so. */
+function ArchivedLeagues({ view }: { view: ArchivedLeaguesView }) {
+  const { archived, checking, checkedAt, unread, recheck } = view;
+  const checked = checkedAt == null ? null : new Date(checkedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return (
+    <Card padding="lg">
+      <h2 className={H2}>Leagues archived in Sleeper</h2>
+      <p className={SUB}>
+        A league you archive in Sleeper is treated here as one you have left. It is out of your league list, so out of every screen, count, alert and
+        feed, and its odds and Sunday lineup alert stop. Nothing saved for it is deleted: un-archive it in Sleeper and it comes back as it was. A change
+        made in Sleeper can take about half an hour to show here; Check Sleeper now reads it straight away.
+      </p>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <Button variant="secondary" size="sm" onClick={recheck} disabled={checking}>{checking ? "Checking Sleeper…" : "Check Sleeper now"}</Button>
+        <p role="status" className="text-[13px] text-ink-3">
+          {checking ? "Reading each league's member list." : checked ? `Last checked ${checked}.` : "Not checked yet."}
+          {!checking && unread > 0 ? ` ${unread} league${unread === 1 ? "" : "s"} couldn't be read: what was saved for ${unread === 1 ? "it" : "them"} stands.` : ""}
+        </p>
+      </div>
+      {archived.length === 0 ? (
+        <p className="mt-3 text-[13px] text-ink-2">None archived: every league Sleeper lists for you is followed.</p>
+      ) : (
+        <>
+          <p className="mt-3 text-[13px] text-ink-2">Archived and left out: {archived.length} league{archived.length === 1 ? "" : "s"}.</p>
+          <ul className="mt-2 grid gap-x-8 gap-y-1 sm:grid-cols-2 xl:grid-cols-3">
+            {archived.map((league) => (
+              <li key={league.league_id} className="truncate px-2 py-1 text-[14px] text-ink-3">{league.name}</li>
+            ))}
           </ul>
         </>
       )}
@@ -246,12 +284,13 @@ function Cutlines() {
   );
 }
 
-export default function SettingsPanel({ leagues = [] }: { leagues?: readonly SleeperLeague[] }) {
+export default function SettingsPanel({ leagues = [], leagueArchive }: { leagues?: readonly SleeperLeague[]; leagueArchive?: ArchivedLeaguesView }) {
   return (
     <div className="space-y-4">
       <SaveLine />
       <TodoKinds />
       <LosersBracket leagues={leagues} />
+      {leagueArchive && <ArchivedLeagues view={leagueArchive} />}
       <div className="grid gap-4 lg:grid-cols-2">
         <TankingPoints />
         <PhoneBar />

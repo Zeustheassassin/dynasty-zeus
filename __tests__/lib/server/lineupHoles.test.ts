@@ -87,6 +87,14 @@ describe("accountLineupHoles", () => {
     expect(out.leagues.find((l) => l.leagueId === "A")!.skip).toBe("tanking");
   });
 
+  // 12/19: a league archived in Sleeper is one he has left ("the only way you 'leave the league' is by archiving it").
+  it("leaves out a league he archived in Sleeper without reading it", async () => {
+    const { fetch, urls } = fakeSleeper(routes);
+    const out = await accountLineupHoles({ sleeper: fetch, week, sleeperUserId: ME, overrides: {}, tanking: new Set(), scoreFn: () => 0, archived: new Set(["A"]), now: NOW });
+    expect(out.leagues.map((l) => l.leagueId)).toEqual(["B"]);
+    expect(urls.some((u) => u.includes("/league/A/"))).toBe(false);
+  });
+
   it("follows his own Out call: a healthy starter he marked out with no one behind him is a hole", async () => {
     const { fetch } = fakeSleeper(routes);
     const out = await accountLineupHoles({ sleeper: fetch, week, sleeperUserId: ME, overrides: { qb: "OUT" }, tanking: new Set(), scoreFn: () => 0, now: NOW });

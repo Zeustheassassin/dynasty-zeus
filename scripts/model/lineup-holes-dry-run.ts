@@ -85,6 +85,7 @@ async function main() {
     const t0 = Date.now();
     const account = await accountLineupHoles({
       sleeper, week, sleeperUserId: acct.sleeper_user_id, overrides, tanking, scoreFn: (id) => redraft[id] ?? 0, losersBracket: settings,
+      archived: new Set(settings.archivedLeagues),
     });
     if (account.listFailed) { say("League list unread."); continue; }
     const withHoles = account.leagues.filter((l) => l.emptySlots.length);

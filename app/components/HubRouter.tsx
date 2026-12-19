@@ -45,6 +45,7 @@ import type { GamedayTab, ScoutingTab, SettingsTab } from "../../lib/siteNav";
 import type { BracketMatch } from "../../lib/helpers/money/payouts";
 import type { GamedayLeagueView } from "../../lib/helpers/gameday";
 import type { ReportCardTarget } from "../../components/settings/ReportCardsPanel";
+import type { ArchivedLeaguesView } from "../../hooks/useArchivedLeagues";
 import type { PaidBook } from "../../lib/helpers/money/dues";
 import type { SimOdds } from "../../lib/helpers/direction/appDirections";
 import type { StandingRow, AnnotatedTransaction } from "../../components/LeagueHub/leagueHubTypes";
@@ -298,6 +299,8 @@ interface HubRouterProps {
   openReportCard: (target: ReportCardTarget) => void;
   /** The signed-in account (Upkeep reads its backup log and screen counts). */
   settingsUid: string | null;
+  /** The leagues archived in Sleeper, left out of `leagues` (Settings lists them). */
+  leagueArchive: ArchivedLeaguesView;
 
   // Management Hub
   mgmtHubTab: MgmtHubTab;
@@ -383,7 +386,7 @@ export function HubRouter({
   onRefreshDirection, leagueUpdating,
   playerStats, fcTrendData,
   mgmtHubTab, setMgmtHubTab, mgmtOpen, setMgmtOpen, openManagement, leagueMgmtData, scoutingTab, setScoutingTab,
-  settingsTab, setSettingsTab, openReportCard, settingsUid, scoutingProspectRequest, onScoutingProspectTaken, openScoutingProspect,
+  settingsTab, setSettingsTab, openReportCard, settingsUid, leagueArchive, scoutingProspectRequest, onScoutingProspectTaken, openScoutingProspect,
   paidBook, paymentsStatus, payoutRules, seasonMoney, saveLeagueSettings, setPaid, savePayoutRules, saveWinnings, savePayoutMark,
   moneyTodoItems,
   leagueBylaws, saveLeagueBylaws,
@@ -797,6 +800,7 @@ export function HubRouter({
       uid={settingsUid}
       nflState={nflState}
       leagues={leagues}
+      leagueArchive={leagueArchive}
       tradeAttempts={allTradeAttempts}
       onOpenReportCard={openReportCard}
     />

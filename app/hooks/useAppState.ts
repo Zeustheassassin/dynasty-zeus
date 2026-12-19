@@ -43,7 +43,7 @@ import { usePlayerStats } from "../../hooks/usePlayerStats";
 import { useManagementState } from "../../hooks/useManagementState";
 import { useRookieBoardState } from "../../hooks/useRookieBoardState";
 import { useAlerts } from "../../hooks/useAlerts";
-import { useUserTrades } from "../../hooks/useUserTrades";
+import { useUserTrades, type OwnArchivedLeagues } from "../../hooks/useUserTrades";
 import { useTradeAttempts } from "../../hooks/useTradeAttempts";
 import { useCalcValues } from "../../hooks/useCalcValues";
 import { useLeagueMateIntel } from "../../hooks/useLeagueMateIntel";
@@ -75,7 +75,8 @@ import { everyLeagueValues, leagueValues, type LeagueValues } from "../../lib/he
 import { topFreeAgents } from "../../lib/helpers/freeAgents";
 import { useTodoState } from "./useTodoState";
 import { useAppSettings } from "../../hooks/useAppSettings";
-import { withProjectionSource } from "../../lib/settings/appSettings";
+import { withArchivedLeagues, withProjectionSource } from "../../lib/settings/appSettings";
+import { useArchivedLeagues } from "../../hooks/useArchivedLeagues";
 import type { LineupSource } from "../../lib/projections/lineupModel";
 import { useLeagueMateProfiles } from "./useLeagueMateProfiles";
 import { useLeagueNavigation } from "./useLeagueNavigation";
@@ -195,13 +196,15 @@ const [draftSettings, setDraftSettings] = useState<SleeperDraft | null>(null);
 // Simulator's offseason mock rookie draft reads it: rounds, snake or linear, the order, done or not.
 const [selectedLeagueRookieDraft, setSelectedLeagueRookieDraft] = useState<SleeperDraft | null>(null);
 const [loadingDraftRefresh, setLoadingDraftRefresh] = useState(false);
+// The account's own leagues archived in Sleeper (set below, once they are read): its own trade log leaves them out.
+const ownArchivedLeaguesRef = useRef<OwnArchivedLeagues>({ userId: null, archived: new Set() });
 const {
   tradeHubUserId,
   tradeHubData,
   loadingTradeHub,
   tradeHubError,
   loadUserTrades,
-} = useUserTrades();
+} = useUserTrades(ownArchivedLeaguesRef);
 const {
   tradeAttempts, tradeAttemptsLeagueId, loadingTradeAttempts, tradeAttemptsError, allTradeAttempts,
   loadTradeAttempts, markTradeAttempted, updateAttemptStatus, deleteAttempt,
@@ -316,7 +319,7 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
   const {
     username, setUsername,
     user,
-    leagues,
+    leagues: listedLeagues,
     setLeagues,
     connectLoading,
     connectError,
@@ -333,6 +336,27 @@ const [standings, setStandings] = useState<StandingRow[]>([]);
       setMainTab("DASHBOARD");
     },
   });
+
+  // A league archived in Sleeper is one the account has left (the user, 2026-12-19: "the only way you 'leave the
+  // league' is by archiving it"; lib/leagueArchive.ts): `leagues`, the list every screen, count and feed is built
+  // from, is everything Sleeper lists without them. The marks are read from Sleeper and the list saved to the account.
+  const saveArchivedLeagues = useCallback((ids: string[]) => updateAppSettings((prev) => withArchivedLeagues(prev, ids)), [updateAppSettings]);
+  const leagueArchive = useArchivedLeagues({
+    userId: user?.user_id ?? null,
+    listed: listedLeagues,
+    held: appSettings.settings.archivedLeagues,
+    canSave: appSettings.saveState === "account",
+    save: saveArchivedLeagues,
+  });
+  const { leagues, archivedIds: archivedLeagueIds } = leagueArchive;
+  // The league that was open has been archived: nothing is open.
+  useEffect(() => {
+    setSelectedLeague((prev) => (prev && archivedLeagueIds.has(prev.league_id) ? null : prev));
+  }, [archivedLeagueIds]);
+  const sleeperUserId = user?.user_id ?? null;
+  useEffect(() => {
+    ownArchivedLeaguesRef.current = { userId: sleeperUserId, archived: archivedLeagueIds };
+  }, [sleeperUserId, archivedLeagueIds]);
 
   // The league chain (site revamp R4): each league's seasons as one, so what was saved under last season's league
   // id is read under the renewed league. Published for every hook that loads per-league rows (useLeagueChainIndex).
@@ -1025,7 +1049,7 @@ leagueFromHistoryRef.current = (leagueId: string) => {
   // The league transactions feed, the alerts the app raises itself (value moves, status and depth-chart changes,
   // byes, the model's jumps, price windows, top-250 drops), and Home's Worth knowing: app/hooks/useAlertFeed.ts.
   const { leagueTransactions, loadingTransactions, refreshTransactions, visibleDashboardAlerts, worthItems, dismissWorth } = useAlertFeed({
-    supabaseUser, leagues, players, selectedLeague, nflState, currentNflWeek, leagueOverviewData,
+    supabaseUser, leagues, archivedLeagueIds, players, selectedLeague, nflState, currentNflWeek, leagueOverviewData,
     dashboardAlerts, dismissedAlertIds, persistedAlertIdsRef, mergeDashboardAlerts, dismissDashboardAlert,
     dashboardOwnedPlayers, calcFcValues, modelJumps, selectedLeagueMateProfilesView,
     alertSnapshotStorageKey, historicalSnapshotRef,
@@ -1336,7 +1360,7 @@ const leagueUpdating = updatingLeagueRosters
     mgmtHubTab, setMgmtHubTab,
     mgmtOpen, setMgmtOpen,
     scoutingTab, setScoutingTab,
-    settingsTab, setSettingsTab, openReportCard, settingsUid: supabaseUser?.id ?? null,
+    settingsTab, setSettingsTab, openReportCard, settingsUid: supabaseUser?.id ?? null, leagueArchive,
     scoutingProspectRequest, onScoutingProspectTaken: clearScoutingProspectRequest, openScoutingProspect: openProspectFromSearch,
     openManagement,
     leagueMgmtData,

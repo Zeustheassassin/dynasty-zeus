@@ -732,9 +732,9 @@ describe("GET the accounts' Consensus | Model pick", () => {
   };
   const row = (rosterId: number, title: number) => ({ rosterId, playoffOdds: 50, titleOdds: title, expectedWins: 5, avgFinish: 4, finishRange: "3-5" });
   const picked = (userId: string, source: string, at = "2026-12-01T00:00:00.000Z") => ({ user_id: userId, settings: { projectionSource: source, projectionSourceAt: at } });
-  const setup = (links: { user_id: string; sleeper_user_id: string }[], nflState: unknown = { season_type: "regular", week: 13, season: "2026" }) => {
+  const setup = (links: { user_id: string; sleeper_user_id: string }[], nflState: unknown = { season_type: "regular", week: 13, season: "2026" }, listed: unknown = league) => {
     fake.links = { rows: links, error: null };
-    for (const l of links) route((u) => u.includes(`/user/${l.sleeper_user_id}/leagues/`), [league]);
+    for (const l of links) route((u) => u.includes(`/user/${l.sleeper_user_id}/leagues/`), [listed]);
     route((u) => u.includes("/state/nfl"), nflState);
     route((u) => u.includes("/rosters"), [{ roster_id: 1, owner_id: "owner1", settings: {} }]);
     // The model's run reads 30% for the title, the consensus's 10%.
@@ -815,11 +815,30 @@ describe("GET the accounts' Consensus | Model pick", () => {
     expect(h.simulateLeague).toHaveBeenCalledWith(expect.objectContaining({ model: view }));
   });
 
+  // 12/19: a league an account archived in Sleeper is one it has left; another account still in it is still run.
+  it("doesn't run a league for the account that archived it in Sleeper, and still runs it for the others", async () => {
+    // A real Sleeper id: the saved list keeps nothing else.
+    setup([{ user_id: "u1", sleeper_user_id: "s1" }, { user_id: "u2", sleeper_user_id: "s2" }], undefined, { ...league, league_id: "901" });
+    fake.userSettings = [{ user_id: "u1", settings: { archivedLeagues: ["901"] } }];
+    ruleSaysConsensus();
+    let body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
+    expect(body.leaguesSimulated).toBe(1);
+    expect(fake.accountUpserts.flat().map((r) => r.user_id)).toEqual(["u2"]);
+
+    // Archived by every account that is in it: not a target at all.
+    fake.accountUpserts = [];
+    h.simulateLeague.mockClear();
+    fake.userSettings = [{ user_id: "u1", settings: { archivedLeagues: ["901"] } }, { user_id: "u2", settings: { archivedLeagues: ["901"] } }];
+    body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
+    expect(body).toMatchObject({ ok: true, leaguesFound: 0, due: 0 });
+    expect(h.simulateLeague).not.toHaveBeenCalled();
+  });
+
   it("outside the season the pick is not read: every run is the model's next-season save", async () => {
     setup([{ user_id: "u1", sleeper_user_id: "s1" }], { season_type: "off", week: 0, season: "2026" });
     fake.userSettings = [picked("u1", "consensus", new Date().toISOString())];
     const body = await (await (await loadGET())(makeReq(`Bearer ${SECRET}`))).json();
-    expect(fake.reads.some((r) => r.table === "user_settings")).toBe(false);
+    // (The settings row is still read for the leagues archived in Sleeper; the pick in it is not used.)
     expect(h.pickSimModel).not.toHaveBeenCalled();
     expect(body.projectionSource).toBe("model");
     expect(body.runsBySource).toEqual({ consensus: 0, model: 0 });
