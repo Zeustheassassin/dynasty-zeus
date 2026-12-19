@@ -12,9 +12,9 @@ const DAY = 86_400_000;
 // Noon UTC, so a printed date is the same day in any time zone.
 const NOW = Date.UTC(2026, 11, 1, 12);
 
-function league(id: string, rosters: Array<[number, string, string[]]>, startupEnd = 0): OwnerLeagueInput {
+function league(id: string, rosters: Array<[number, string, string[]]>, startupEnd = 0, yearStart = 0): OwnerLeagueInput {
   return {
-    leagueId: id, name: id, startupEnd,
+    leagueId: id, name: id, startupEnd, yearStart,
     rosters: rosters.map(([rosterId, ownerId, players]) => ({ rosterId, ownerId, players })),
     names: Object.fromEntries(rosters.map(([, o]) => [o, `name-${o}`])),
   };
@@ -27,8 +27,9 @@ const players: OwnerBookInput["players"] = {
   qb1: { position: "QB" }, rb1: { position: "RB" }, wr1: { position: "WR" }, te1: { position: "TE" }, wr2: { position: "WR" },
 };
 const values = { qb1: 8000, rb1: 6000, wr1: 3000, te1: 2900, wr2: 600 };
+// L1 rolled over into this season 420 days ago, so its league year holds the trade made 400 days ago.
 const leagues = [
-  league("L1", [[1, "me", []], [2, "o2", []], [3, "o3", []], [4, "o4", []]]),
+  league("L1", [[1, "me", []], [2, "o2", []], [3, "o3", []], [4, "o4", []]], 0, NOW - 420 * DAY),
   league("L2", [[1, "me", []], [2, "o5", []]], NOW - 100 * DAY),
 ];
 const trades = [
@@ -91,11 +92,28 @@ describe("gradedWindow", () => {
     expect(book.team("L2", 1)!.results.graded).toBe(1);
   });
 
-  it("reaches back two years at most: an older trade is not graded", () => {
-    const old = buildOwnerBook({ ...input, trades: [trade("L1", 900, [1, 2], { qb1: 1, wr1: 2 }), ...trades] });
-    expect(gradedWindow(old, "L1")!.from).toBe(NOW - GRADE_MODEL.overallDays * DAY);
-    expect(gradedWindow(old, null)!.from).toBe(NOW - GRADE_MODEL.overallDays * DAY);
+  it("reaches back to the day the league rolled over: a trade of the season before is not graded", () => {
+    const old = buildOwnerBook({ ...input, trades: [trade("L1", 500, [1, 2], { qb1: 1, wr1: 2 }), ...trades] });
+    expect(gradedWindow(old, "L1")!.from).toBe(NOW - 420 * DAY);
+    expect(gradedWindow(old, null)!.from).toBe(NOW - 420 * DAY);
     expect(old.team("L1", 1)!.results.graded).toBe(2);
+  });
+
+  it("reaches back six months when the league year is shorter than that, or isn't known", () => {
+    const sixMonths = NOW - GRADE_MODEL.sixMonthDays * DAY;
+    const two = [trade("L1", 250, [1, 2], { qb1: 1, wr1: 2 }), trade("L1", 150, [1, 3], { wr1: 1, rb1: 3 })];
+    for (const yearStart of [NOW - 60 * DAY, 0]) {
+      const book = buildOwnerBook({ ...input, leagues: [{ ...leagues[0], yearStart }], trades: two });
+      expect(gradedWindow(book, "L1")!.from).toBe(sixMonths);
+      expect(book.league("L1")!.resultsFrom).toBe(sixMonths);
+      expect(book.team("L1", 1)!.results.graded).toBe(1);
+    }
+  });
+
+  it("leaves the activity grade's own two years alone", () => {
+    const book = buildOwnerBook({ ...input, trades: [trade("L1", 500, [1, 2], { qb1: 1, wr1: 2 }), ...trades] });
+    expect(book.league("L1")!.activity.overall.from).toBe(NOW - 500 * DAY);
+    expect(book.team("L1", 1)!.activity.overall.trades).toBe(4);
   });
 
   it("is nothing when no trade on record can be 30 days old", () => {

@@ -15,11 +15,14 @@
 //   value       everything got against everything given over all of the
 //               team's graded trades together (tradeResults.ts netEdge)
 //
-// THE DATES: a trade is graded when it was made inside the grade's overall
-// window (two years at most, never before the trades on record or the
-// league's startup draft) and is 30 days old. `gradedWindow` is those two
-// dates, the ones the screens print. The six months the user asked about is
-// the second letter of the activity grade, a different read.
+// THE DATES: a trade is graded when it was made in the league year or the
+// last six months, whichever reaches further back (ownerBook.ts resultsFrom:
+// the day this season's league was made, never before the trades on record
+// or the league's startup draft), and is 30 days old. `gradedWindow` is those
+// two dates, the ones the screens print. Later the same day the user asked
+// for this window in place of the grade's two years, which the table first
+// went by: "go back either 6 months OR to the first day of the league year
+// ... whichever is greater".
 //
 // Like any owner's: a record, not a rating.
 // ============================================================
@@ -40,9 +43,16 @@ export interface GradedWindow {
  *  record is too short to hold a trade old enough to grade. */
 export function gradedWindow(book: OwnerBook, leagueId: string | null): GradedWindow | null {
   const through = book.now - GRADE_MODEL.tradeResult.minDays * DAY;
-  const from = leagueId
-    ? book.league(leagueId)?.activity.overall.from ?? null
-    : book.dataFrom == null ? null : Math.max(book.dataFrom, book.now - GRADE_MODEL.overallDays * DAY);
+  let from: number | null = null;
+  if (leagueId) from = book.league(leagueId)?.resultsFrom ?? null;
+  else {
+    // Every league: the user's own leagues (a book with none of theirs: all of them), from the one that reaches furthest.
+    const mine = book.teams().filter((t) => t.mine);
+    for (const leagueIdOf of new Set((mine.length ? mine : book.teams()).map((t) => t.leagueId))) {
+      const start = book.league(leagueIdOf)?.resultsFrom;
+      if (start != null) from = from == null ? start : Math.min(from, start);
+    }
+  }
   return from != null && from < through ? { from, through } : null;
 }
 

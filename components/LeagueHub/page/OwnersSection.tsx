@@ -388,7 +388,7 @@ function OwnerPanel({
                   )}
                 </>
               )}
-              right={<Note label="How a trade is graded" heading="How their trades turned out">{`A trade is graded once it is ${GRADE_MODEL.tradeResult.minDays} days old, at today's values: what each side got against what it gave, the best piece counting most. A = ahead by ${Math.round(GRADE_MODEL.tradeResult.cuts.a * 100)}% or more, B = ahead by ${Math.round(GRADE_MODEL.tradeResult.cuts.b * 100)}%, C = about even, D and F the same behind. A pick already used is priced as the same round of the next class.\nIt is a record, not a rating: so far an owner's early results have not told how their later trades turn out, so it is kept out of the grade.`}</Note>}
+              right={<Note label="How a trade is graded" heading="How their trades turned out">{`A trade is graded once it is ${GRADE_MODEL.tradeResult.minDays} days old, at today's values: what each side got against what it gave, the best piece counting most. A = ahead by ${Math.round(GRADE_MODEL.tradeResult.cuts.a * 100)}% or more, B = ahead by ${Math.round(GRADE_MODEL.tradeResult.cuts.b * 100)}%, C = about even, D and F the same behind. A pick that has been used counts as the player taken with it, at his value today. Trades go back to the day a league rolled over into this season, or six months, whichever is longer.\nIt is a record, not a rating: so far an owner's early results have not told how their later trades turn out, so it is kept out of the grade.`}</Note>}
             />
             <Part
               label="Appetite"

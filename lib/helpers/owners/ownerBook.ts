@@ -76,6 +76,9 @@ export interface OwnerLeagueInput {
   names: Record<string, string>;
   /** When the startup draft ended (trades before it are slot swaps, not habits); 0 = none on hand. */
   startupEnd: number;
+  /** When this season's league was made: the day it rolled over from last season's, or was created (its Sleeper id
+   *  says when). The league year the trade results reach back to; 0 or absent = not known (six months then). */
+  yearStart?: number;
 }
 export interface OwnerPlayerInfo { position?: string; age?: number | null; years_exp?: number | null; full_name?: string }
 export type OwnerAskKind = "asked" | "move" | "position";
@@ -112,6 +115,9 @@ export interface OwnerBookInput {
   lineupWeeks?: readonly OwnerLineupWeek[];
   /** A traded pick's market value today (with `values`, turns on the trade results; 0 = unknown). */
   pickValue?: (pick: OwnerTradePick, leagueId: string) => number;
+  /** The player taken with a traded pick whose draft is over (./pickSelections.ts): the trade results count the pick
+   *  as him, at his value today. Null, or none given = the pick is priced by `pickValue`. */
+  pickPlayer?: (pick: OwnerTradePick, leagueId: string) => string | null;
   /** Where the record of trades and adds begins, when the caller knows it (the League check reads a league's own
    *  seasons from Sleeper). Default: the first trade on hand, which is right for the account's cached record of
    *  three dozen leagues and wrong for one quiet league on its own (its one trade would start the clock). */
@@ -269,6 +275,9 @@ export interface LeagueActivity {
   grade: ActivityGrade | null;
   recentGrade: ActivityGrade | null;
   activity: GradeWindows;
+  /** Where the league's graded trades begin (the trade results, not the grade): the league year or six months back,
+   *  whichever reaches further, never before the record or the startup draft. */
+  resultsFrom: number;
   /** Teams with a trade this season. */
   activeTeams: number;
   teams: number;
@@ -519,17 +528,25 @@ export function buildOwnerBook(input: OwnerBookInput): OwnerBook {
   };
 
   // ── Trade results: every two-team trade 30+ days old, at today's values in the league it was made in ──
+  /** Where a league's graded trades begin (2026-12-19, the user: "go back either 6 months OR to the first day of the
+   *  league year (the day the league was rolled over into a 2026 league from a 2025 league for example) whichever is
+   *  greater"): the day this season's league was made or six months back, whichever reaches further; never before the
+   *  record or the startup draft. It was the grade's two years until then. */
+  const resultsFrom = (lg: OwnerLeagueInput): number => {
+    const sixMonths = now - G.sixMonthDays * DAY;
+    const yearStart = Number(lg.yearStart) > 0 ? Number(lg.yearStart) : sixMonths;
+    return startOf(lg, Math.min(sixMonths, yearStart));
+  };
   const resultsBy = new Map<string, ResultsRecord>();
   if (input.pickValue && Object.keys(values).length > 0) {
-    const pickValue = input.pickValue;
+    const pickValue = input.pickValue, pickPlayer = input.pickPlayer;
     for (const [lgId, list] of tradesBy) {
       const here = valuesIn(lgId);
-      // The grade's overall window (two years at most, never before the record or the league's startup draft): the
-      // same start the screens print as the trades' date window (./leagueTradeTable.ts gradedWindow).
-      const from = startOf(leagueById.get(lgId)!, now - G.overallDays * DAY);
+      // The same start the screens print as the trades' date window (./leagueTradeTable.ts gradedWindow).
+      const from = resultsFrom(leagueById.get(lgId)!);
       for (const t of list) {
         if (t.at < from) continue;
-        const result = tradeResult(t, { now, playerValue: (id) => Number(here[id] ?? 0), pickValue });
+        const result = tradeResult(t, { now, playerValue: (id) => Number(here[id] ?? 0), pickValue, pickPlayer });
         if (!result) continue;
         for (const rid of result.sides.keys()) {
           const key = teamKey(lgId, rid);
@@ -555,6 +572,7 @@ export function buildOwnerBook(input: OwnerBookInput): OwnerBook {
       grade: leagueWindows.overall.read?.grade ?? null,
       recentGrade: leagueWindows.recent.read?.grade ?? null,
       activity: leagueWindows,
+      resultsFrom: resultsFrom(lg),
       activeTeams: new Set(seasonTrades.flatMap((t) => t.rosters)).size,
       teams: lg.rosters.length,
       trades: seasonTrades.length,

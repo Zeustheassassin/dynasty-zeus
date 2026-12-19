@@ -17,7 +17,11 @@
 //                    OWNER_ASK, block_key "rosterId|kind|ref"; they expire on
 //                    their own: 60 days for a player he'll move, 45 for a
 //                    player / pick / position he asked for)
-//   useOwnerBook     buildOwnerBook over the League Overview's rosters
+//   useOwnerBook     buildOwnerBook over the League Overview's rosters; where it
+//                    grades trades (pick values given) it also reads who was
+//                    taken with each traded pick whose draft is over
+//                    (useDraftSelections), so every screen's book counts a
+//                    used pick as the same player
 // ============================================================
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabaseclient";
@@ -34,6 +38,8 @@ import type { GradePart } from "../lib/helpers/owners/grades";
 import { isNeedKey, needDays, NEED_DAYS, type NeedKey } from "../lib/helpers/owners/ownerWants";
 import type { LineupWeekMark } from "../lib/helpers/owners/lineupMarks";
 import { overviewLeagues, ownerTradesSince, pickValueToday } from "../lib/helpers/owners/ownerBookInput";
+import { draftsToRead, pickPlayerLookup, type DraftToRead } from "../lib/helpers/owners/pickSelections";
+import { useDraftSelections } from "./useDraftSelections";
 import type { LeagueOverviewEntry, TradeAttempt } from "../lib/types";
 
 const log = logger("hooks/useOwnerBook");
@@ -349,6 +355,7 @@ export function useOwnerAsks(uid: string | null | undefined) {
 
 const NO_PLAYERS: Record<string, OwnerPlayerInfo> = {};
 const NO_VALUES: Record<string, number> = {};
+const NO_DRAFTS: DraftToRead[] = [];
 
 /** Each league's trade activity (grade, trades a team a year) for the Dashboard and League Overview. */
 export function useLeagueActivity(uid: string | null | undefined, leagueOverviewData: Record<string, LeagueOverviewEntry>): Record<string, LeagueActivity> {
@@ -406,6 +413,13 @@ export function useOwnerBook(input: UseOwnerBookInput): { book: OwnerBook | null
   const lineupWeeks = useLineupWeeks(input.uid);
   const { leagueOverviewData, players, values, leagueValues, myOwnerId, attempts, notes, odds, detailLeagueIds, pickValues } = input;
   const detailKey = (detailLeagueIds ?? []).join(",");
+  // A book that grades trades counts a pick whose draft is over as the player taken with it: the finished rookie
+  // drafts those picks were used in, read once per device (useDraftSelections). Until a draft is read its picks are
+  // priced as picks, so on a device's first visit the grades settle a moment after they first show.
+  const gradesTrades = !!pickValues && Object.keys(pickValues).length > 0;
+  const drafts = useMemo(() => (gradesTrades && ready ? draftsToRead(leagueOverviewData, trades) : NO_DRAFTS), [gradesTrades, ready, leagueOverviewData, trades]);
+  const selections = useDraftSelections(drafts);
+  const pickPlayer = useMemo(() => (drafts.length ? pickPlayerLookup(drafts, selections) : undefined), [drafts, selections]);
   const book = useMemo(() => {
     if (!ready) return null;
     const leagues = overviewLeagues(leagueOverviewData);
@@ -415,7 +429,8 @@ export function useOwnerBook(input: UseOwnerBookInput): { book: OwnerBook | null
       leagues, trades, adds, lineupWeeks, now: at, players, values, leagueValues, odds, attempts, notes, myOwnerId: myOwnerId ?? null,
       detailLeagues: new Set(detailKey ? detailKey.split(",") : []),
       pickValue: pickValues && Object.keys(pickValues).length ? (pick, leagueId) => pickValueToday(pickValues, pick, teamsOf.get(leagueId) ?? 12) : undefined,
+      pickPlayer,
     });
-  }, [ready, trades, adds, lineupWeeks, at, leagueOverviewData, players, values, leagueValues, odds, attempts, notes, myOwnerId, detailKey, pickValues]);
+  }, [ready, trades, adds, lineupWeeks, at, leagueOverviewData, players, values, leagueValues, odds, attempts, notes, myOwnerId, detailKey, pickValues, pickPlayer]);
   return { book, ready, error };
 }

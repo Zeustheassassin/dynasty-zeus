@@ -15,10 +15,20 @@
 // (the cutlines split the 678 gradeable trades in the user's leagues into
 // fifths: scripts/model/fit-grades.ts)
 //
-// A pick that has been used since is priced as the same round of the next
-// class at its slot's third of the round: the trade is judged, not the pick
-// made with it. Two-team trades only; a trade where neither side holds 500 of
-// value today is left ungraded.
+// A pick whose draft is over counts as the player taken with it, at his value
+// today (2026-12-19, the user: "the grade would be Chubbas value vs Skyler
+// Bell's current value"; ./pickSelections.ts says how the pick is found and
+// why it is the player whoever made the selection). A pick still to be used
+// is priced as a pick; a used pick whose draft isn't on hand is priced as the
+// same round of the next class at its slot's third of the round, as every used
+// pick was until then. Two-team trades only; a trade where neither side holds
+// 500 of value today is left ungraded.
+//
+// WHICH TRADES (2026-12-19, the user: "go back either 6 months OR to the first
+// day of the league year ... whichever is greater"): ownerBook.ts grades the
+// trades made since the day this season's league was made (its rollover from
+// last season's) or in the last six months, whichever reaches further back.
+// It was the grade's two years until then.
 //
 // A RECORD, NOT A RATING: measured 2026-12-03, an owner's results in the first
 // half of his trades told nothing about the second half (r = 0.03 over 60
@@ -54,6 +64,9 @@ export interface TradeResultInput {
   playerValue: (playerId: string) => number;
   /** A pick's value today (0 = unknown). */
   pickValue: (pick: ResultPick, leagueId: string) => number;
+  /** The player taken with a pick whose draft is over (null = still a pick, or its draft isn't on hand): the pick
+   *  then counts as him, at `playerValue`. */
+  pickPlayer?: (pick: ResultPick, leagueId: string) => string | null;
 }
 
 /** The trade's result, or null when it is too new, not a two-team trade, or too small to grade. */
@@ -63,7 +76,10 @@ export function tradeResult(trade: ResultTrade, input: TradeResultInput): TradeR
   const [a, b] = trade.rosters.map(Number);
   const got = new Map<number, number[]>([[a, []], [b, []]]);
   for (const [pid, to] of Object.entries(trade.adds)) got.get(Number(to))?.push(input.playerValue(pid));
-  for (const p of trade.picks) got.get(Number(p.owner_id))?.push(input.pickValue(p, trade.leagueId));
+  for (const p of trade.picks) {
+    const taken = input.pickPlayer?.(p, trade.leagueId) ?? null;
+    got.get(Number(p.owner_id))?.push(taken != null ? input.playerValue(taken) : input.pickValue(p, trade.leagueId));
+  }
   const k = VALUE_ENGINE_MODEL.packageK;
   const va = packageValue(got.get(a) ?? [], k), vb = packageValue(got.get(b) ?? [], k);
   const big = Math.max(va, vb);

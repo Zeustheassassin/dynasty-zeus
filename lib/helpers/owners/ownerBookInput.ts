@@ -7,6 +7,7 @@
 // V2); the hook file still exports them.
 // ============================================================
 import type { LeagueOverviewEntry } from "../../types";
+import { sleeperIdTime } from "../leagueCheck";
 import { getStoredPickValue } from "../picks";
 import { pickMarketAt } from "../valueEngine/appEngine";
 import { GRADE_MODEL } from "./grades";
@@ -51,6 +52,8 @@ export function overviewLeagues(data: Record<string, LeagueOverviewEntry>): Owne
       })),
       names: userMap ?? {},
       startupEnd,
+      // The league year: a renewed league gets a new id the day it is rolled over, and the id says when.
+      yearStart: sleeperIdTime(String(league.league_id)) ?? 0,
     };
   });
 }
