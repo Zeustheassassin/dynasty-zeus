@@ -83,13 +83,27 @@ export interface ResultsRecord {
   even: number;
   /** D or F. */
   behind: number;
-  /** Mean edge. */
+  /** Mean edge: every trade counts the same. */
   edge: number | null;
+  /** Everything got and everything given over the graded trades, each trade's side as its package value. */
+  got: number;
+  gave: number;
   /** Newest first. */
   trades: Array<{ leagueId: string; at: number; edge: number; grade: Grade; otherRosterId: number }>;
 }
 
-export const emptyResults = (): ResultsRecord => ({ graded: 0, ahead: 0, even: 0, behind: 0, edge: null, trades: [] });
+export const emptyResults = (): ResultsRecord => ({ graded: 0, ahead: 0, even: 0, behind: 0, edge: null, got: 0, gave: 0, trades: [] });
+
+/**
+ * The value won or lost over all the graded trades together (2026-12-19; the user: "the total value win or loss of
+ * those trades combined"): (everything got − everything given) ÷ the bigger of the two, one trade's edge read over
+ * the whole record. A big trade counts for more than a small one, which the mean edge does not do (a 5th-round pick
+ * swapped for nothing is "lost by 100%" and moved a mean as far as a blockbuster did). Null with nothing graded.
+ */
+export function netEdge(r: Pick<ResultsRecord, "graded" | "got" | "gave">): number | null {
+  const big = Math.max(r.got, r.gave);
+  return r.graded > 0 && big > 0 ? (r.got - r.gave) / big : null;
+}
 
 export function addResult(into: ResultsRecord, result: TradeResult, rosterId: number): void {
   const side = result.sides.get(rosterId);
@@ -97,6 +111,7 @@ export function addResult(into: ResultsRecord, result: TradeResult, rosterId: nu
   const other = [...result.sides.keys()].find((r) => r !== rosterId) ?? rosterId;
   into.edge = ((into.edge ?? 0) * into.graded + side.edge) / (into.graded + 1);
   into.graded++;
+  into.got += side.got; into.gave += side.gave;
   if (side.grade === "A" || side.grade === "B") into.ahead++;
   else if (side.grade === "C") into.even++;
   else into.behind++;
@@ -108,6 +123,7 @@ export function mergeResults(records: readonly ResultsRecord[]): ResultsRecord {
   let edgeSum = 0;
   for (const r of records) {
     out.graded += r.graded; out.ahead += r.ahead; out.even += r.even; out.behind += r.behind;
+    out.got += r.got; out.gave += r.gave;
     edgeSum += (r.edge ?? 0) * r.graded;
     out.trades.push(...r.trades);
   }

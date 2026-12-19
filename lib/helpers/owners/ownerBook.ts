@@ -278,6 +278,8 @@ export interface LeagueActivity {
 export interface OwnerBook {
   /** The first cached trade: nothing before it is seen. */
   dataFrom: number | null;
+  /** The book's clock (the moment its trades were read): a trade is graded once it is 30 days older than this. */
+  now: number;
   team(leagueId: string, rosterId: number): TeamOwnerRead | null;
   owner(ownerId: string): OwnerRead | null;
   league(leagueId: string): LeagueActivity | null;
@@ -522,7 +524,11 @@ export function buildOwnerBook(input: OwnerBookInput): OwnerBook {
     const pickValue = input.pickValue;
     for (const [lgId, list] of tradesBy) {
       const here = valuesIn(lgId);
+      // The grade's overall window (two years at most, never before the record or the league's startup draft): the
+      // same start the screens print as the trades' date window (./leagueTradeTable.ts gradedWindow).
+      const from = startOf(leagueById.get(lgId)!, now - G.overallDays * DAY);
       for (const t of list) {
+        if (t.at < from) continue;
         const result = tradeResult(t, { now, playerValue: (id) => Number(here[id] ?? 0), pickValue });
         if (!result) continue;
         for (const rid of result.sides.keys()) {
@@ -752,6 +758,7 @@ export function buildOwnerBook(input: OwnerBookInput): OwnerBook {
 
   return {
     dataFrom,
+    now,
     team: (leagueId, rosterId) => reads.get(teamKey(leagueId, Number(rosterId))) ?? null,
     owner: ownerRead,
     league: (leagueId) => leagueActs.get(leagueId) ?? null,

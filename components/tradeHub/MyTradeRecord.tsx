@@ -12,6 +12,12 @@
 //     which builds its own book (no per-player reads, so it is cheap).
 // The grading is the owner book's (lib/helpers/owners/tradeResults.ts): a
 // two-team trade 30+ days old, at today's values in the league it was made in.
+//
+// 2026-12-19: on one league, the whole league's record follows it (every owner's
+// W–T–L and value won or lost: LeagueTradeRecord.tsx); the panel says the dates
+// its trades were made between; and the percent on a record is the value won or
+// lost over all of its trades together (netText), not the mean of the trades'
+// edges, so the user's line and their row in the league's table are one number.
 // ============================================================
 import { useMemo, useState } from "react";
 import Note from "../ui/Note";
@@ -20,7 +26,10 @@ import { useValues } from "../../lib/ValuesContext";
 import { useOwnerBook } from "../../hooks/useOwnerBook";
 import { GRADE_MODEL } from "../../lib/helpers/owners/grades";
 import type { OwnerBook } from "../../lib/helpers/owners/ownerBook";
-import { edgeText, myTradeRecord, ownerBookLeagueValues, resultsText, type MyTradeRecord as MyRecord } from "../../lib/helpers/owners/myTradeRecord";
+import { edgeText, myTradeRecord, netText, ownerBookLeagueValues, resultsText, type MyTradeRecord as MyRecord } from "../../lib/helpers/owners/myTradeRecord";
+import { leagueTradeTable, windowDates } from "../../lib/helpers/owners/leagueTradeTable";
+import { netEdge } from "../../lib/helpers/owners/tradeResults";
+import { LeagueTradeRecordView } from "./LeagueTradeRecord";
 import type { ResultsRecord } from "../../lib/helpers/owners/tradeResults";
 import type { LeagueOverviewEntry } from "../../lib/types";
 
@@ -38,17 +47,17 @@ function HowGraded() {
   const { minDays, cuts } = GRADE_MODEL.tradeResult;
   return (
     <Note label="How a trade is graded" heading="How your trades turned out">
-      {`A trade is graded once it is ${minDays} days old, at today's values in the league it was made in: what you got against what you gave, the best piece counting most. A = ahead by ${pct(cuts.a)} or more, B = ahead by ${pct(cuts.b)}, C = about even, D and F the same behind. Ahead = A or B, even = C, behind = D or F. A pick already used is priced as the same round of the next class.\nThe average is the mean gap, as a share of the bigger side.\nTwo-team trades from the last two years. It is a record, not a rating: so far an owner's early results have not told how their later trades turn out.`}
+      {`A trade is graded once it is ${minDays} days old, at today's values in the league it was made in: what you got against what you gave, the best piece counting most. A = ahead by ${pct(cuts.a)} or more, B = ahead by ${pct(cuts.b)}, C = about even, D and F the same behind. Ahead = A or B, even = C, behind = D or F. A pick already used is priced as the same round of the next class.\nThe percent on a record is its value won or lost: everything you got against everything you gave over all of its graded trades together, as a share of the bigger side. A big trade counts for more than a small one.\nTwo-team trades made between the dates shown: two years back at most, to a league's startup draft or to the first trade on record, whichever is latest. It is a record, not a rating: so far an owner's early results have not told how their later trades turn out.`}
     </Note>
   );
 }
 
 function Line({ label, results }: { label: string; results: ResultsRecord }) {
-  const edge = edgeText(results);
+  const net = netText(results);
   return (
     <p className="text-[13px] text-ink-2">
       <span className="font-semibold text-ink">{label}:</span> {resultsText(results)}
-      {edge && <>, <span className={`font-semibold tabular-nums ${edgeTone(results.edge)}`}>{edge}</span> on average</>}.
+      {net && <>, <span className={`font-semibold tabular-nums ${edgeTone(netEdge(results))}`}>{net}</span> in value</>}.
     </p>
   );
 }
@@ -70,7 +79,10 @@ export function MyTradeRecordView({ record, leagueId, nameOfRoster, className = 
   const graded = record.leagues.filter((l) => l.results.graded > 0);
   const [allLeagues, setAllLeagues] = useState(false);
   const shownLeagues = allLeagues ? graded : graded.slice(0, LEAGUES_LISTED);
-  const since = record.from ? ` since ${shortDate(record.from)}` : "";
+  // The dates the trades on screen were made between: this league's, or every league's.
+  const span = here ? here.window : record.window;
+  // On one league, the every-league line says where its own record starts when that is earlier than the league's.
+  const since = here && record.window && (!here.window || here.window.from - record.window.from > 86_400_000) ? ` since ${shortDate(record.window.from)}` : "";
   const row = (t: ResultsRecord["trades"][number], i: number) => (
     <li key={`${t.leagueId}|${t.at}|${t.otherRosterId}|${i}`} className="flex items-baseline gap-2">
       <span className={`w-4 shrink-0 font-bold ${gradeTone(t.grade)}`}>{t.grade}</span>
@@ -86,9 +98,14 @@ export function MyTradeRecordView({ record, leagueId, nameOfRoster, className = 
   return (
     <section aria-label="Your trade record" className={`rounded-[14px] border border-line bg-card p-4 ${className}`}>
       <h3 className="flex items-center gap-1 text-[12px] font-semibold uppercase tracking-[.08em] text-ink-3">Your trades<HowGraded /></h3>
+      {span && (
+        <p className="mt-1 text-[12px] text-ink-3">
+          Two-team trades made between {windowDates(span)}{here ? " in this league" : ", every league"}, graded at today&apos;s values.
+        </p>
+      )}
       <div className="mt-2 space-y-1">
         {here && <Line label="This league" results={here.results} />}
-        <Line label={here ? "Every league" : `Every league${since}`} results={record.overall} />
+        <Line label={`Every league${since}`} results={record.overall} />
       </div>
 
       {!here && graded.length > 0 && (
@@ -101,7 +118,7 @@ export function MyTradeRecordView({ record, leagueId, nameOfRoster, className = 
                 <th scope="col" className="px-2 py-1 text-right font-semibold">Even</th>
                 <th scope="col" className="px-2 py-1 text-right font-semibold">Behind</th>
                 <th scope="col" className="px-2 py-1 text-right font-semibold">Graded</th>
-                <th scope="col" className="py-1 pl-2 text-right font-semibold">Average</th>
+                <th scope="col" className="py-1 pl-2 text-right font-semibold">Value</th>
               </tr>
             </thead>
             <tbody>
@@ -112,7 +129,7 @@ export function MyTradeRecordView({ record, leagueId, nameOfRoster, className = 
                   <td className="px-2 py-1.5 text-right">{l.results.even}</td>
                   <td className="px-2 py-1.5 text-right text-bad">{l.results.behind}</td>
                   <td className="px-2 py-1.5 text-right">{l.results.graded}</td>
-                  <td className={`py-1.5 pl-2 text-right font-semibold ${edgeTone(l.results.edge)}`}>{edgeText(l.results) ?? "–"}</td>
+                  <td className={`py-1.5 pl-2 text-right font-semibold ${edgeTone(netEdge(l.results))}`}>{netText(l.results) ?? "–"}</td>
                 </tr>
               ))}
             </tbody>
@@ -152,7 +169,8 @@ export function MyTradeRecordView({ record, leagueId, nameOfRoster, className = 
   );
 }
 
-/** The record from an owner book the caller already holds (the League page). Nothing while the book has no team of the user's. */
+/** The record from an owner book the caller already holds (the League page). Nothing while the book has no team of the
+ *  user's. On one league, the whole league's record follows it (LeagueTradeRecord.tsx). */
 export function MyTradeRecordFromBook({ book, leagueOverviewData, leagueId, className }: {
   book: OwnerBook | null;
   leagueOverviewData: Record<string, LeagueOverviewEntry>;
@@ -160,14 +178,20 @@ export function MyTradeRecordFromBook({ book, leagueOverviewData, leagueId, clas
   className?: string;
 }) {
   const record = useMemo(() => (book ? myTradeRecord(book, (id) => leagueOverviewData[id]?.league?.name) : null), [book, leagueOverviewData]);
+  const table = useMemo(() => (book && leagueId ? leagueTradeTable(book, leagueId) : null), [book, leagueId]);
   if (!book || !record) return null;
   return (
-    <MyTradeRecordView
-      record={record}
-      leagueId={leagueId}
-      nameOfRoster={(lid, rid) => book.team(lid, rid)?.name ?? `Team ${rid}`}
-      className={className}
-    />
+    <>
+      <MyTradeRecordView
+        record={record}
+        leagueId={leagueId}
+        nameOfRoster={(lid, rid) => book.team(lid, rid)?.name ?? `Team ${rid}`}
+        className={className}
+      />
+      {table && leagueId && (
+        <LeagueTradeRecordView table={table} leagueName={leagueOverviewData[leagueId]?.league?.name || "This league"} className={className} />
+      )}
+    </>
   );
 }
 

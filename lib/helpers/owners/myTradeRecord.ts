@@ -13,13 +13,16 @@
 // ============================================================
 import type { OwnerBook } from "./ownerBook";
 import { GRADE_MODEL } from "./grades";
-import { mergeResults, type ResultsRecord } from "./tradeResults";
+import { gradedWindow, type GradedWindow } from "./leagueTradeTable";
+import { mergeResults, netEdge, type ResultsRecord } from "./tradeResults";
 
 export interface MyLeagueRecord {
   leagueId: string;
   name: string;
   rosterId: number;
   results: ResultsRecord;
+  /** The dates this league's graded trades were made between (null = none can be old enough yet). */
+  window: GradedWindow | null;
 }
 
 export interface MyTradeRecord {
@@ -29,6 +32,8 @@ export interface MyTradeRecord {
   leagues: MyLeagueRecord[];
   /** The first trade the book has read: nothing before it is counted. */
   from: number | null;
+  /** The dates every league's graded trades were made between (./leagueTradeTable.ts gradedWindow). */
+  window: GradedWindow | null;
 }
 
 /** The user's record in every league the book holds, or null when the book has no team of the user's. */
@@ -36,9 +41,9 @@ export function myTradeRecord(book: OwnerBook, leagueName: (leagueId: string) =>
   const mine = book.teams().filter((t) => t.mine);
   if (!mine.length) return null;
   const leagues = mine
-    .map((t) => ({ leagueId: t.leagueId, name: leagueName(t.leagueId) || "League", rosterId: t.rosterId, results: t.results }))
+    .map((t) => ({ leagueId: t.leagueId, name: leagueName(t.leagueId) || "League", rosterId: t.rosterId, results: t.results, window: gradedWindow(book, t.leagueId) }))
     .sort((a, b) => b.results.graded - a.results.graded || a.name.localeCompare(b.name));
-  return { overall: mergeResults(mine.map((t) => t.results)), leagues, from: book.dataFrom };
+  return { overall: mergeResults(mine.map((t) => t.results)), leagues, from: book.dataFrom, window: gradedWindow(book, null) };
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -49,11 +54,23 @@ export function resultsText(r: ResultsRecord): string {
   return `Ahead in ${r.ahead}, even in ${r.even}, behind in ${r.behind} of ${plural(r.graded, "trade")} ${GRADE_MODEL.tradeResult.minDays}+ days old`;
 }
 
-/** The mean edge as a signed percent ("+6%"), or null with nothing graded. */
+const signedPct = (x: number): string => {
+  const pct = Math.round(x * 100);
+  return `${pct > 0 ? "+" : pct < 0 ? "−" : ""}${Math.abs(pct)}%`;
+};
+
+/** One trade's edge (or a mean of them) as a signed percent ("+6%"), or null with nothing graded. */
 export function edgeText(r: Pick<ResultsRecord, "edge" | "graded">): string | null {
   if (!r.graded || r.edge == null) return null;
-  const pct = Math.round(r.edge * 100);
-  return `${pct > 0 ? "+" : pct < 0 ? "−" : ""}${Math.abs(pct)}%`;
+  return signedPct(r.edge);
+}
+
+/** The value won or lost over all of a record's graded trades together (tradeResults.ts netEdge) as a signed
+ *  percent: the one number every screen shows for a record (2026-12-19; the mean edge it replaced let a throw-in
+ *  trade count as much as a blockbuster). Null with nothing graded. */
+export function netText(r: Pick<ResultsRecord, "graded" | "got" | "gave">): string | null {
+  const net = netEdge(r);
+  return net == null ? null : signedPct(net);
 }
 
 /** Each league's own values for the book (ownerBook.ts `leagueValues`): the league on screen reads the screen's own
