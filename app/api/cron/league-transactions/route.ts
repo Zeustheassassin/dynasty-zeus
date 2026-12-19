@@ -42,22 +42,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { type SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseAdmin } from "../../../../lib/supabaseAdmin";
 import { safeFetch, withConcurrency, createPacer } from "../../../../lib/sleeperServer";
-import { getDraftRoundSlot } from "../../../../lib/helpers/picks";
-import { CURRENT_YEAR } from "../../../../lib/helpers/season";
 import { loadLiveLeagues } from "../../../../lib/leagueChain";
 import { isDynastyLeague } from "../../../../lib/helpers/leagueType";
 import { SLEEPER_BASE_URL, LEAGUE_TX_CRON_RPM, SLEEPER_BUDGET_JOB_GRACE_MS } from "../../../../lib/constants";
 import { waitForSleeperSlot } from "../../../../lib/server/sleeperBudget";
 import { logger } from "../../../../lib/logger";
 import { verifyCron } from "../../../../lib/server/verifyCron";
-import type {
-  SleeperLeague,
-  SleeperRoster,
-  SleeperUser,
-  SleeperDraft,
-  SleeperTransaction,
-  SleeperTradedPick,
-} from "../../../../lib/types";
+import {
+  fetchLeagueTransactionRows as fetchLeagueRows,
+  type LeagueTransactionRow, type TransactionCacheRow, type TransactionPacedFetch,
+} from "../../../../lib/server/leagueTransactionRows";
+import type { SleeperLeague } from "../../../../lib/types";
 
 const log = logger("cron/league-transactions");
 
@@ -112,131 +107,12 @@ interface SleeperNflStateBasic {
   leg?: number;
 }
 
-// Shape stored in payload jsonb — matches the AnnotatedTransaction
-// shape consumed by the frontend at useAppState.ts (extended via the
-// type alias in lib/types.ts). The cron writes this verbatim and the
-// frontend casts it back on read.
-interface AnnotatedDraftPick extends SleeperTradedPick {
-  slot: string;
-}
-
-interface AnnotatedTransactionPayload extends Omit<SleeperTransaction, "draft_picks"> {
-  leagueName: string;
-  leagueId: string;
-  rosterOwnerMap: Record<number, string>;
-  draft_picks: AnnotatedDraftPick[];
-}
-
-interface CacheRow {
-  user_id: string;
-  transaction_id: string;
-  league_id: string;
-  created: number;
-  payload: AnnotatedTransactionPayload;
-  updated_at: string;
-}
-
-/** A league's annotated transactions, shared by every user in it. */
-type LeagueRow = Omit<CacheRow, "user_id">;
-
+// A league's rows are read and annotated by lib/server/leagueTransactionRows.ts (shared with the offseason fill).
+type CacheRow = TransactionCacheRow;
+type LeagueRow = LeagueTransactionRow;
 /** safeFetch behind the run's pacer and the global budget: null when Sleeper fails, throws
  *  SleeperBudgetTimeoutError when no budget slot came before the deadline. */
-type PacedFetch = <T>(url: string) => Promise<T | null>;
-
-/**
- * Fetch one league's transactions (the given legs) + users + rosters +
- * drafts and annotate every completed transaction. Done once per league per
- * run, however many registered users share it.
- */
-async function fetchLeagueRows(
-  league: SleeperLeague,
-  legs: number[],
-  paced: PacedFetch,
-  nowIso: string
-): Promise<LeagueRow[]> {
-  const [txArrays, usersData, rostersData, draftsData] = await Promise.all([
-    Promise.all(
-      legs.map((w) =>
-        paced<SleeperTransaction[]>(
-          `${SLEEPER_BASE_URL}/league/${league.league_id}/transactions/${w}`
-        )
-      )
-    ),
-    paced<SleeperUser[]>(`${SLEEPER_BASE_URL}/league/${league.league_id}/users`),
-    paced<SleeperRoster[]>(`${SLEEPER_BASE_URL}/league/${league.league_id}/rosters`),
-    paced<SleeperDraft[]>(`${SLEEPER_BASE_URL}/league/${league.league_id}/drafts`),
-  ]);
-
-  const users = Array.isArray(usersData) ? usersData : [];
-  const rosters = Array.isArray(rostersData) ? rostersData : [];
-  const drafts = Array.isArray(draftsData) ? draftsData : [];
-
-  // Build roster_id → display_name and roster_id → user_id maps,
-  // matching the original client logic at useAppState.ts:3092.
-  const rosterOwnerMap: Record<number, string> = {};
-  const rosterToUser: Record<number, string> = {};
-  rosters.forEach((r) => {
-    const u = users.find((u) => u.user_id === r.owner_id);
-    rosterOwnerMap[r.roster_id] =
-      u?.display_name || u?.username || `Team ${r.roster_id}`;
-    if (r.owner_id) rosterToUser[r.roster_id] = String(r.owner_id);
-  });
-
-  const currentDraft = drafts.find((d) => d.season === CURRENT_YEAR);
-  const draftOrder: Record<string, number> =
-    currentDraft?.draft_order ?? {};
-  const totalTeams = rosters.length;
-
-  // txArrays is (SleeperTransaction[] | null)[] — null when safeFetch
-  // returns null on failure. Flatten while skipping null entries.
-  const allTxs: SleeperTransaction[] = [];
-  for (const arr of txArrays) {
-    if (Array.isArray(arr)) allTxs.push(...arr);
-  }
-
-  // Mirror the client-side filter: skip incomplete and waiver_failed.
-  const completed = allTxs.filter(
-    (tx) => tx.status === "complete" && tx.type !== "waiver_failed"
-  );
-
-  return completed.map((tx) => {
-    const annotatedPicks: AnnotatedDraftPick[] = (tx.draft_picks ?? []).map(
-      (pick) => {
-        if (pick.season === CURRENT_YEAR && currentDraft) {
-          const userId = rosterToUser[pick.roster_id];
-          const baseSlot = Number(draftOrder[String(userId)] ?? 0);
-          const slot = getDraftRoundSlot(
-            currentDraft,
-            Number(pick.round),
-            baseSlot,
-            totalTeams
-          );
-          return {
-            ...pick,
-            slot: slot
-              ? `${pick.round}.${String(slot).padStart(2, "0")}`
-              : `${pick.round}.${String(pick.roster_id).padStart(2, "0")}`,
-          };
-        }
-        return { ...pick, slot: String(pick.round) };
-      }
-    );
-
-    return {
-      transaction_id: tx.transaction_id,
-      league_id: league.league_id,
-      created: tx.created ?? 0,
-      payload: {
-        ...tx,
-        leagueName: league.name ?? "League",
-        leagueId: league.league_id,
-        rosterOwnerMap,
-        draft_picks: annotatedPicks,
-      },
-      updated_at: nowIso,
-    };
-  });
-}
+type PacedFetch = TransactionPacedFetch;
 
 /**
  * Write one user's share — the rows of every league they're in that was

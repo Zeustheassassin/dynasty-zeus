@@ -10,6 +10,12 @@
 //                    the grade's overall window (slim columns: rosters, adds,
 //                    drops, picks, who proposed), one paged read kept
 //                    OWNER_TRADES_CACHE_MS and shared by every screen
+//   the offseason    asked once per league and device (POST /api/grades/trades):
+//   fill             the cron kept only the newest 200 moves an account a run,
+//                    so a league's record began months after it rolled over;
+//                    the server reads each league's offseason from Sleeper and
+//                    saves what the account doesn't hold, and the trades are
+//                    read again
 //   useLineupWeeks   the lineups-set weeks (league_lineup_weeks, migration
 //                    126), after asking the server once a visit to fill in any
 //                    finished week it hasn't read (POST /api/grades/lineups)
@@ -83,9 +89,82 @@ export function loadOwnerMoves(uid: string, now = Date.now()): Promise<OwnerMove
 
 const NO_ADDS: OwnerAdd[] = [];
 
+// ── The offseason fill (2026-12-19; lib/server/offseasonTransactions.ts) ──
+// The trade results go back to the day a league rolled over into this season; the moves the cron kept began months
+// later. Each league is asked about once per device: the server reads its offseason from Sleeper and saves what the
+// account doesn't hold. The leagues done are kept here, so a visit with nothing left to ask makes no call.
+
+/** League ids whose offseason is on record, as far as this device knows (localStorage). */
+export const OFFSEASON_FILLED_KEY = "offseasonFilled_v1";
+const OFFSEASON_FILL_KEY = "dz:offseasonFill";
+/** With leagues still to fill (Sleeper was down, the save failed), the server is asked again once in this long. */
+const OFFSEASON_FILL_EVERY_MS = 6 * 60 * 60 * 1000;
+/** Calls in a row while the server still reports leagues it ran out of time for. */
+const OFFSEASON_FILL_MAX_CALLS = 4;
+/** The fill under way, shared by every screen that reads the trades. */
+let offseasonFill: Promise<boolean> | null = null;
+
+/** Tests only: forget a fill under way. */
+export const resetOffseasonFill = () => { offseasonFill = null; };
+
+/** Asks the server to fill these leagues' offseasons. True when rows were added. */
+function fillOffseason(leagueIds: string[]): Promise<boolean> {
+  offseasonFill ??= (async () => {
+    let added = false;
+    let left = leagueIds;
+    for (let call = 0; call < OFFSEASON_FILL_MAX_CALLS && left.length > 0; call++) {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) break;
+      const res = await fetch("/api/grades/trades", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ leagueIds: left }),
+      });
+      if (!res.ok) { log.warn("offseason fill refused", { status: res.status }); break; }
+      const answer = (await res.json()) as { done?: unknown; added?: number };
+      const done = new Set(Array.isArray(answer.done) ? answer.done.map(String) : []);
+      if (Number(answer.added) > 0) added = true;
+      // Nothing got done this call (Sleeper is down): stop asking for now.
+      if (done.size === 0) break;
+      setLocalStorageItem(OFFSEASON_FILLED_KEY, [...new Set([...getLocalStorageItem<string[]>(OFFSEASON_FILLED_KEY, []), ...done])]);
+      left = left.filter((id) => !done.has(id));
+    }
+    return added;
+  })().finally(() => { offseasonFill = null; });
+  return offseasonFill;
+}
+
 export function useOwnerTrades(uid: string | null | undefined): { trades: OwnerTrade[]; adds: OwnerAdd[]; ready: boolean; error: string | null; at: number } {
   const [state, setState] = useState<{ uid: string | null; trades: OwnerTrade[]; adds: OwnerAdd[]; error: string | null; at: number }>({ uid: null, trades: [], adds: NO_ADDS, error: null, at: 0 });
-  const chainKey = useLeagueChainIndex().key;
+  const chain = useLeagueChainIndex();
+  const chainKey = chain.key;
+  // Counts the fills that added rows: the trades are read again after one.
+  const [filled, setFilled] = useState(0);
+  useEffect(() => {
+    if (!uid || !chain.settled) return;
+    const stored = getLocalStorageItem<string[]>(OFFSEASON_FILLED_KEY, []);
+    const have = new Set(Array.isArray(stored) ? stored : []);
+    const missing = [...chain.leagues.keys()].filter((id) => !have.has(id));
+    if (!missing.length) return;
+    let run = offseasonFill;
+    if (!run) {
+      let last = 0;
+      try { last = Number(sessionStorage.getItem(OFFSEASON_FILL_KEY)) || 0; } catch { /* no storage: ask */ }
+      if (Date.now() - last <= OFFSEASON_FILL_EVERY_MS) return;
+      try { sessionStorage.setItem(OFFSEASON_FILL_KEY, String(Date.now())); } catch { /* fine */ }
+      run = fillOffseason(missing);
+    }
+    let cancelled = false;
+    run.then(
+      (added) => {
+        if (!added) return;
+        tradesCache.clear();
+        if (!cancelled) setFilled((n) => n + 1);
+      },
+      (err: unknown) => log.warn("offseason fill failed", { err: String(err) }),
+    );
+    return () => { cancelled = true; };
+  }, [uid, chain]);
   useEffect(() => {
     if (!uid) return;
     let cancelled = false;
@@ -97,7 +176,7 @@ export function useOwnerTrades(uid: string | null | undefined): { trades: OwnerT
       },
     );
     return () => { cancelled = true; };
-  }, [uid, chainKey]);
+  }, [uid, chainKey, filled]);
   const current = !!uid && state.uid === uid;
   return { trades: current ? state.trades : [], adds: current ? state.adds : NO_ADDS, ready: current, error: current ? state.error : null, at: state.at };
 }
