@@ -71,8 +71,10 @@ function renderBoard(pos: Pos) {
   return render(<QBChartingBoard {...common} allGames={[]} />);
 }
 
-// The logger's own buttons: not the save row, the play list's edit / delete, or anything outside the logger.
+// The logger's own buttons: not the save row, the play list's edit / delete or its filter by kind of play
+// (PlayList.tsx, 2026-12-22: it changes which plays show, never what is saved), or anything outside the logger.
 const SKIP = /^(Log Play|Save Edit|Cancel|…|✎|✕)$|^(Edit|Delete) play/;
+const PLAY_FILTER = '[aria-label="Show plays"]';
 const nameOf = (b: Element) => (b.textContent ?? "").replace(/\s+/g, " ").trim();
 
 /** Log Play, found by its text (getByRole is far too slow for a sweep of hundreds of plays). */
@@ -94,7 +96,7 @@ function choices(): Map<string, HTMLButtonElement> {
   const seen = new Map<string, number>();
   for (const b of loggerRoot().querySelectorAll("button")) {
     const name = nameOf(b);
-    if (SKIP.test(name)) continue;
+    if (SKIP.test(name) || b.closest(PLAY_FILTER)) continue;
     const n = seen.get(name) ?? 0;
     seen.set(name, n + 1);
     out.set(`${name}#${n}`, b as HTMLButtonElement);

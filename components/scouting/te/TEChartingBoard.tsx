@@ -28,9 +28,10 @@ import { useGameContextLog } from "../context/useGameContextLog";
 import GameContextPanel from "../context/GameContextPanel";
 import { PffLogBar, PffLogCells, PffLogFooter, PffLogHeaders } from "../pff/PffGameLogColumns";
 import {
-  BoardEmpty, Choice, ChoicePair, ChoiceRow, LogRow, LoggerCard, LoggerNote, LoggerPanel, PlayList, PlayRowActions,
+  BoardEmpty, Choice, ChoicePair, ChoiceRow, LogRow, LoggerCard, LoggerNote, LoggerPanel, PlayRowActions,
   StatTiles, SubRowName, playRowClass, signed,
 } from "../shared/boardParts";
+import { PlayList, type PlayKind } from "../shared/PlayList";
 import { HEAD_ROW, ROW, SectionCard, TABLE, TABLE_BOX, TD, TH } from "../shared/look";
 import { useChartingState } from "../shared/hooks/useChartingState";
 import { usePlayTags } from "../shared/hooks/usePlayTags";
@@ -66,6 +67,15 @@ const POSITIONINGS: { key: TEPositioning; label: string }[] = [
 ];
 
 type TargetOutcome = "caught" | "dropped" | "incomplete" | null;
+
+// The play list's filter (the user, 2026-12-22): the kind of play as a whole.
+const TE_PLAY_KINDS: PlayKind<TEPlayType>[] = [
+  { key: "route_run",  label: "Routes" },
+  { key: "run_block",  label: "Run block" },
+  { key: "pass_block", label: "Pass block" },
+  { key: "decoy",      label: "Decoy" },
+];
+const tePlayKind = (p: TEPlay): TEPlayType => p.play_type;
 
 const TE_CONFIG: ChartingBoardConfig = {
   positionLabel: "TE",
@@ -790,8 +800,8 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
               disabled={savingPlay || !canLog} />
 
             {gamePlays.length > 0 && (
-              <PlayList count={gamePlays.length}>
-                {[...gamePlays].reverse().map((pl, i) => {
+              <PlayList key={sg.id} plays={gamePlays} kinds={TE_PLAY_KINDS} kindOf={tePlayKind}>
+                {(pl, n) => {
                   const isBlock = pl.play_type === "run_block" || pl.play_type === "pass_block";
                   const isDecoy = pl.play_type === "decoy";
                   const ptLabel = pl.play_type === "run_block" ? "RB" : pl.play_type === "pass_block" ? "PB" : pl.play_type === "decoy" ? "Dcy" : "Route";
@@ -799,7 +809,7 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
                   const locLabel: Record<TELocation, string>    = { left: "L", right: "R", backfield: "BF" };
                   return (
                     <div key={pl.id} className={playRowClass(editingPlayId === pl.id)}>
-                      <span className="w-5 flex-shrink-0 tabular-nums text-ink-3">{gamePlays.length - i}</span>
+                      <span className="w-5 flex-shrink-0 tabular-nums text-ink-3">{n}</span>
                       <span>{locLabel[pl.location]}</span>
                       <span className="text-ink-3">{posLabel[pl.positioning]}</span>
                       <span className={`font-semibold ${isDecoy ? "text-gold" : "text-ink"}`}>{ptLabel}</span>
@@ -823,11 +833,11 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
                       {pl.broken_tackle && <span>BT</span>}
                       <PlayTagBadges play={pl} position="TE" />
                       {pl.play_notes && <span className="truncate text-ink-3">{pl.play_notes}</span>}
-                      <PlayRowActions n={gamePlays.length - i} editing={editingPlayId === pl.id}
+                      <PlayRowActions n={n} editing={editingPlayId === pl.id}
                         onEdit={() => editingPlayId === pl.id ? resetPlayForm() : startEditPlay(pl)} onDelete={() => deletePlay(pl.id)} />
                     </div>
                   );
-                })}
+                }}
               </PlayList>
             )}
           </LoggerCard>

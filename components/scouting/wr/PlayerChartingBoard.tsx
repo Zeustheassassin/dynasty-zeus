@@ -39,9 +39,10 @@ import { useGameContextLog } from "../context/useGameContextLog";
 import GameContextPanel from "../context/GameContextPanel";
 import { PffLogBar, PffLogCells, PffLogFooter, PffLogHeaders } from "../pff/PffGameLogColumns";
 import {
-  BoardEmpty, Choice, ChoicePair, ChoiceRow, LogRow, LoggerCard, LoggerPanel, PlayList, PlayRowActions, StatTiles,
+  BoardEmpty, Choice, ChoicePair, ChoiceRow, LogRow, LoggerCard, LoggerPanel, PlayRowActions, StatTiles,
   SubRowName, playRowClass, signed,
 } from "../shared/boardParts";
+import { PlayList, type PlayKind } from "../shared/PlayList";
 import { BLURB, HEAD_ROW, LABEL, ROW, SectionCard, TABLE, TABLE_BOX, TD, TH } from "../shared/look";
 
 // Double is a tag now (migration 072), on top of the coverage. A route charted
@@ -56,6 +57,16 @@ const COVERAGES: { key: string; label: string }[] = [
   { key: "press", label: "Press" },
 ];
 const LEGACY_DOUBLE = { key: "double", label: "Double (old)" };
+
+// The play list's filter (the user, 2026-12-22). A WR's plays are all routes, so the kinds are what came of the
+// route: thrown to, not thrown to, or no route run.
+type WRPlayKind = "targeted" | "not_targeted" | "no_route";
+const WR_PLAY_KINDS: PlayKind<WRPlayKind>[] = [
+  { key: "targeted",     label: "Targeted" },
+  { key: "not_targeted", label: "Not targeted" },
+  { key: "no_route",     label: "No route run" },
+];
+const wrPlayKind = (p: RoutePlay): WRPlayKind => p.no_route_run ? "no_route" : p.targeted ? "targeted" : "not_targeted";
 const ALIGNMENTS: { key: Alignment; label: string }[] = [
   { key: "left",      label: "Left" },
   { key: "right",     label: "Right" },
@@ -781,13 +792,13 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
               disabled={savingPlay || (!noRouteRun && targeted && playOutcome === null) || tagsMissing || variantMissing} />
 
             {gamePlays.length > 0 && (
-              <PlayList count={gamePlays.length} extra={(() => {
+              <PlayList key={sg.id} plays={gamePlays} kinds={WR_PLAY_KINDS} kindOf={wrPlayKind} extra={(() => {
                 const r = pff.rowFor(sg);
                 return r ? <span title="PFF's numbers for this game (yards come from PFF)">PFF: {r.receptions ?? 0} rec · {r.rec_yards ?? 0} yds on {r.targets ?? 0} tgt</span> : null;
               })()}>
-                {[...gamePlays].reverse().map((pl, i) => (
+                {(pl, n) => (
                   <div key={pl.id} className={playRowClass(editingPlayId === pl.id)}>
-                    <span className="w-5 flex-shrink-0 tabular-nums text-ink-3">{gamePlays.length - i}</span>
+                    <span className="w-5 flex-shrink-0 tabular-nums text-ink-3">{n}</span>
                     {pl.no_route_run
                       ? <span className="font-semibold text-gold">aligned</span>
                       : <span className="font-semibold capitalize text-ink">{pl.route_type}</span>}
@@ -811,10 +822,10 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
                     ) : <span className="text-ink-3" title="Not targeted">Not Tgt</span>)}
                     <PlayTagBadges play={pl} position="WR" />
                     {pl.play_notes && <span className="truncate text-ink-3">{pl.play_notes}</span>}
-                    <PlayRowActions n={gamePlays.length - i} editing={editingPlayId === pl.id}
+                    <PlayRowActions n={n} editing={editingPlayId === pl.id}
                       onEdit={() => editingPlayId === pl.id ? resetForm() : startEditPlay(pl)} onDelete={() => deletePlay(pl.id)} />
                   </div>
-                ))}
+                )}
               </PlayList>
             )}
           </LoggerCard>

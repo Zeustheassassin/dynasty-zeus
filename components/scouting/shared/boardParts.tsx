@@ -131,7 +131,7 @@ export function SubRowName({ children, extra }: { children: ReactNode; extra?: R
   );
 }
 
-/** The play list under the logger: newest first, hairlines between plays, its own scroll box. */
+/** The play list under the logger (PlayList.tsx): newest first, hairlines between plays, its own scroll box. */
 export const PLAY_LIST = "max-h-56 overflow-y-auto rounded-[12px] border border-line";
 /** One play in it; the play being edited is tinted gold (it's the one that needs you). */
 export function playRowClass(editing: boolean): string {
@@ -204,16 +204,3 @@ export function LogRow({ editing, onCancelEdit, note, onNote, saving, disabled, 
   );
 }
 const NOTICE_WARN_ROW = "flex items-center gap-2 rounded-[9px] border border-gold/40 bg-gold/[.08] px-3 py-2 text-[13px] text-gold";
-
-/** The plays logged in this game, newest first. `extra` follows the count (WR: PFF's line for the game). */
-export function PlayList({ count, extra, children }: { count: number; extra?: ReactNode; children: ReactNode }) {
-  return (
-    <div>
-      <div className="mb-2 flex flex-wrap items-baseline gap-x-3">
-        <span className={LABEL}>Plays This Game ({count})</span>
-        {extra && <span className="text-[12px] text-ink-3">{extra}</span>}
-      </div>
-      <div className={PLAY_LIST}>{children}</div>
-    </div>
-  );
-}

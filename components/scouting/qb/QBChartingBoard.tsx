@@ -14,9 +14,10 @@ import { useGameContextLog } from "../context/useGameContextLog";
 import GameContextPanel from "../context/GameContextPanel";
 import { PffLogBar, PffLogCells, PffLogFooter, PffLogHeaders } from "../pff/PffGameLogColumns";
 import {
-  BoardEmpty, Choice, ChoicePair, ChoiceRow, LogRow, LoggerCard, LoggerPanel, PlayList, PlayRowActions, playRowClass,
+  BoardEmpty, Choice, ChoicePair, ChoiceRow, LogRow, LoggerCard, LoggerPanel, PlayRowActions, playRowClass,
   signed, type ChoiceTone,
 } from "../shared/boardParts";
+import { PlayList, type PlayKind } from "../shared/PlayList";
 import { HEAD_ROW, LABEL, ROW, SectionCard, TABLE, TABLE_BOX, TD, TH } from "../shared/look";
 import type { ChartingBoardConfig } from "../shared/ChartingBoard";
 import { useChartingState } from "../shared/hooks/useChartingState";
@@ -88,6 +89,13 @@ interface Props {
 // Short display labels for the play log
 const SNAP_SHORT: Record<QBSnapPosition, string> = { shotgun: "SG", pistol: "PS", under_center: "UC" };
 const PLAY_SHORT: Record<QBPlayType, string>     = { run: "RUN", rpo: "RPO", pass: "PASS" };
+// The play list's filter (the user, 2026-12-22): the kind of play as a whole.
+const QB_PLAY_KINDS: PlayKind<QBPlayType>[] = [
+  { key: "pass", label: "Pass" },
+  { key: "rpo",  label: "RPO" },
+  { key: "run",  label: "Run" },
+];
+const qbPlayKind = (p: QBPlay): QBPlayType => p.play_type;
 const TIMING_SHORT: Record<QBTiming, string>     = { first_option: "1st", second_option: "2nd+", checkdown: "CK", extended_play: "EXT", scramble: "SCR", sack: "SCK", throw_away: "TA" };
 // Pressure and platform (the user, 2026-12-09): the usual pick (Clean Pocket, On Platform) reads muted, the rest stands out.
 const PRESSURE_SHORT: Record<QBPressure, string> = { clean: "CP", mid: "MP", backside: "BSP", front_side: "FSP" };
@@ -778,10 +786,10 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
 
             {/* Logged plays for this game */}
             {gamePlays.length > 0 && (
-              <PlayList count={gamePlays.length}>
-                {[...gamePlays].reverse().map((pl, i) => (
+              <PlayList key={sg.id} plays={gamePlays} kinds={QB_PLAY_KINDS} kindOf={qbPlayKind}>
+                {(pl, n) => (
                   <div key={pl.id} className={playRowClass(editingPlayId === pl.id)}>
-                    <span className="w-5 flex-shrink-0 tabular-nums text-ink-3">{gamePlays.length - i}</span>
+                    <span className="w-5 flex-shrink-0 tabular-nums text-ink-3">{n}</span>
                     <span className="font-semibold text-ink-3">{SNAP_SHORT[pl.snap_position]}</span>
                     <span className="font-bold text-ink">{PLAY_SHORT[pl.play_type]}</span>
                     {pl.timing && (
@@ -827,10 +835,10 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                     {pl.coverage && <span className="capitalize text-ink-3">{pl.coverage}</span>}
                     <PlayTagBadges play={pl} position="QB" />
                     {pl.play_notes && <span className="truncate text-ink-3">{pl.play_notes}</span>}
-                    <PlayRowActions n={gamePlays.length - i} editing={editingPlayId === pl.id}
+                    <PlayRowActions n={n} editing={editingPlayId === pl.id}
                       onEdit={() => editingPlayId === pl.id ? resetForm() : startEditPlay(pl)} onDelete={() => deletePlay(pl.id)} />
                   </div>
-                ))}
+                )}
               </PlayList>
             )}
           </LoggerCard>

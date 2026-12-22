@@ -14,9 +14,10 @@ import { useGameContextLog } from "../context/useGameContextLog";
 import GameContextPanel from "../context/GameContextPanel";
 import { PffLogBar, PffLogCells, PffLogFooter, PffLogHeaders } from "../pff/PffGameLogColumns";
 import {
-  BoardEmpty, Choice, ChoicePair, ChoiceRow, LogRow, LoggerCard, LoggerNote, LoggerPanel, PlayList, PlayRowActions,
+  BoardEmpty, Choice, ChoicePair, ChoiceRow, LogRow, LoggerCard, LoggerNote, LoggerPanel, PlayRowActions,
   StatTiles, SubRowName, playRowClass, signed,
 } from "../shared/boardParts";
+import { PlayList, type PlayKind } from "../shared/PlayList";
 import { BLURB, HEAD_ROW, LABEL, ROW, SectionCard, TABLE, TABLE_BOX, TD, TH } from "../shared/look";
 import type { ChartingBoardConfig } from "../shared/ChartingBoard";
 import { useChartingState } from "../shared/hooks/useChartingState";
@@ -52,6 +53,18 @@ const isRunPlay = (p: RBPlay): boolean =>
   p.run_type !== "run_block" &&
   p.run_type !== "decoy" &&
   p.run_type !== "route";
+
+// The play list's filter (the user, 2026-12-22): the kind of play as a whole, not which run it was.
+type RBPlayKind = "carry" | "route" | "pass_block" | "run_block" | "decoy";
+const RB_PLAY_KINDS: PlayKind<RBPlayKind>[] = [
+  { key: "carry",      label: "Carries" },
+  { key: "route",      label: "Routes" },
+  { key: "pass_block", label: "Pass block" },
+  { key: "run_block",  label: "Run block" },
+  { key: "decoy",      label: "Decoy" },
+];
+const rbPlayKind = (p: RBPlay): RBPlayKind =>
+  p.run_type === "route" || p.run_type === "pass_block" || p.run_type === "run_block" || p.run_type === "decoy" ? p.run_type : "carry";
 
 const FORMATIONS: { key: RBFormation; label: string }[] = [
   { key: "gun",          label: "Gun" },
@@ -952,8 +965,8 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
 
             {/* Recent plays */}
             {gamePlays.length > 0 && (
-              <PlayList count={gamePlays.length}>
-                {[...gamePlays].reverse().map((pl, i) => {
+              <PlayList key={sg.id} plays={gamePlays} kinds={RB_PLAY_KINDS} kindOf={rbPlayKind}>
+                {(pl, n) => {
                   const rtLabel: Record<RBRunType, string> = {
                     outside_man_gap: "OG", inside_man_gap: "IG",
                     outside_zone: "OZ", inside_zone: "IZ",
@@ -963,7 +976,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                   const isRoute = pl.run_type === "route";
                   return (
                     <div key={pl.id} className={playRowClass(editingPlayId === pl.id)}>
-                      <span className="w-5 flex-shrink-0 tabular-nums text-ink-3">{gamePlays.length - i}</span>
+                      <span className="w-5 flex-shrink-0 tabular-nums text-ink-3">{n}</span>
                       <span>{fLabel[pl.formation]}</span>
                       {pl.aligned_as_wr && <span className="text-ink-3" title="Split out wide">WR</span>}
                       <span className="font-semibold text-ink">{rtLabel[pl.run_type]}</span>
@@ -1000,11 +1013,11 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                       )}
                       <PlayTagBadges play={pl} position="RB" />
                       {pl.play_notes && <span className="truncate text-ink-3">{pl.play_notes}</span>}
-                      <PlayRowActions n={gamePlays.length - i} editing={editingPlayId === pl.id}
+                      <PlayRowActions n={n} editing={editingPlayId === pl.id}
                         onEdit={() => editingPlayId === pl.id ? resetPlayForm() : startEditPlay(pl)} onDelete={() => deletePlay(pl.id)} />
                     </div>
                   );
-                })}
+                }}
               </PlayList>
             )}
           </LoggerCard>
