@@ -47,8 +47,8 @@ describe("samplePlaysOf", () => {
     expect(samplePlaysOf(prospect("none", { position: "TE" }), samples)).toBe(0);
   });
 
-  it("half samples: QB 90, RB 50, WR 80, TE 70", () => {
-    expect([halfSample("QB"), halfSample("RB"), halfSample("WR"), halfSample("TE")]).toEqual([90, 50, 80, 70]);
+  it("half samples, rounded up: QB 90, RB 50, WR 78 (of 155), TE 70", () => {
+    expect([halfSample("QB"), halfSample("RB"), halfSample("WR"), halfSample("TE")]).toEqual([90, 50, 78, 70]);
   });
 });
 
@@ -68,9 +68,9 @@ describe("buildChartNext: the goal bands", () => {
 
   it("lists OVR 1–60 short of a full sample, in OVR order, and counts the rest as done", () => {
     expect(b.top.map((r) => r.prospect.id)).toEqual(["short", "slow"]);
-    expect(b.top.map((r) => [r.target, r.toGo])).toEqual([[160, 60], [100, 70]]);
+    expect(b.top.map((r) => [r.target, r.toGo])).toEqual([[155, 55], [100, 70]]);
     expect(b.goals.full).toEqual({
-      slots: 60, ranked: 3, done: 1, toGo: 130, toGoSlow: 70, byPos: { QB: 0, RB: 70, WR: 60, TE: 0 },
+      slots: 60, ranked: 3, done: 1, toGo: 125, toGoSlow: 70, byPos: { QB: 0, RB: 70, WR: 55, TE: 0 },
     });
   });
 
@@ -88,7 +88,7 @@ describe("buildChartNext: the goal bands", () => {
 
   it("carries the Big Board's sample % and tier", () => {
     const short = b.top.find((r) => r.prospect.id === "short")!;
-    expect([short.n, short.full, short.pct, short.tier]).toEqual([100, 160, 62, "half"]);
+    expect([short.n, short.full, short.pct, short.tier]).toEqual([100, 155, 64, "half"]);
   });
 });
 
@@ -118,9 +118,9 @@ describe("buildChartNext: tape in hand and games to go", () => {
   });
 
   it("games to go at his own rate, else his position's across the hub", () => {
-    // a: 60 routes over 2 charted games = 30 a game; 100 to go → 4 games.
+    // a: 60 routes over 2 charted games = 30 a game; 95 to go → 4 games.
     expect([row("a").perGame, row("a").gamesNeeded]).toEqual([30, 4]);
-    // b: nothing charted, so the WR rate: (60 + 30) / (2 + 1) = 30; 160 to go → 6.
+    // b: nothing charted, so the WR rate: (60 + 30) / (2 + 1) = 30; 155 to go → 6.
     expect([row("b").perGame, row("b").gamesNeeded]).toEqual([30, 6]);
   });
 
@@ -191,19 +191,19 @@ describe("buildChartNext: re-chart imported WRs", () => {
 
   it("lists ranked WRs with imported routes, short of a full sample in the app; to go = in-app routes to full", () => {
     expect(b.rechart.map((r) => [r.prospect.id, r.imported, r.toGo])).toEqual([
-      ["mixed", { routes: 110, games: 2, inApp: 40, setAside: 0, switchOpen: false }, 120],
+      ["mixed", { routes: 110, games: 2, inApp: 40, setAside: 0, switchOpen: false }, 115],
     ]);
     expect(b.rechartFullInApp).toBe(1);
   });
 
-  it("marks the Count in sample switch open at half a sample in the app, and counts set-aside games", () => {
+  it("marks the Count in sample switch open at half a sample in the app (78 routes), and counts set-aside games", () => {
     const g2 = [
       game("s-old1", "mixed", { ...imported, count_in_sample: false }), game("s-old2", "mixed", imported), game("s-new", "mixed"),
     ];
-    const rc = [{ game_id: "s-old1", routes: 60 }, { game_id: "s-old2", routes: 50 }, { game_id: "s-new", routes: 80 }];
+    const rc = [{ game_id: "s-old1", routes: 60 }, { game_id: "s-old2", routes: 50 }, { game_id: "s-new", routes: 78 }];
     const r = buildChartNext(2027, inputs({ prospects: [prospects[0]], games: g2, routeCounts: rc })).rechart[0];
-    expect(r.imported).toEqual({ routes: 110, games: 2, inApp: 80, setAside: 1, switchOpen: true });
-    expect(r.toGo).toBe(80);
+    expect(r.imported).toEqual({ routes: 110, games: 2, inApp: 78, setAside: 1, switchOpen: true });
+    expect(r.toGo).toBe(77);
   });
 });
 

@@ -15,8 +15,8 @@ describe("deriveChartingDecision", () => {
   // The user, 2026-11-19: "Use the Big Boards Full Sample Metric to determine if
   // its a full sample for the prospect board" (Marcellous Hawkins read Fully
   // Charted on 11 games while the Big Board had him at 80%).
-  it("is Fully Charted exactly at the Big Board's full sample: QB 180, RB 100, WR 160, TE 140", () => {
-    expect(SAMPLE_FULL_PLAYS).toEqual({ QB: 180, RB: 100, WR: 160, TE: 140 });
+  it("is Fully Charted exactly at the Big Board's full sample: QB 180, RB 100, WR 155, TE 140", () => {
+    expect(SAMPLE_FULL_PLAYS).toEqual({ QB: 180, RB: 100, WR: 155, TE: 140 });
     for (const pos of ["QB", "RB", "WR", "TE"] as const) {
       const full = SAMPLE_FULL_PLAYS[pos];
       expect(SAMPLE_FULL[pos].full).toBe(full); // the sample dot's full
@@ -37,7 +37,7 @@ describe("deriveChartingDecision", () => {
     expect(deriveChartingDecision("fully_charted", 6, "WR", 152)).toBe("partial_chart");
     expect(deriveChartingDecision("fully_charted", 6, "QB", 165)).toBe("partial_chart");
     expect(deriveChartingDecision("fully_charted", 0, "TE", 0)).toBe("charting");
-    expect(deriveChartingDecision("fully_charted", 9, "WR", 160)).toBe("fully_charted");
+    expect(deriveChartingDecision("fully_charted", 9, "WR", 155)).toBe("fully_charted");
   });
 
   it("Undecided with no charted games stays Undecided", () => {
@@ -57,7 +57,7 @@ describe("deriveChartingDecision", () => {
 
   it("names the full samples in the status pickers, which don't offer Fully Charted", () => {
     expect(FULLY_CHARTED_HINT).toBe(
-      "Fully Charted is set by the Big Board's full sample: QB 180 graded throws, RB 100 runs, WR 160 routes, TE 140 routes",
+      "Fully Charted is set by the Big Board's full sample: QB 180 graded throws, RB 100 runs, WR 155 routes, TE 140 routes",
     );
     for (const file of ["components/scouting/ProspectRosterSheet.tsx", "components/scouting/shared/ChartingBoard.tsx"]) {
       const src = readFileSync(join(process.cwd(), file), "utf8");

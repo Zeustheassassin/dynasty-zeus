@@ -92,7 +92,7 @@ export interface SampleSwitch {
   importedPlays: number;
   /** Sample plays in his in-app games (created from 2026-05-01). */
   inAppPlays: number;
-  /** The in-app floor: half a sample (QB 90, RB 50, WR 80, TE 70). */
+  /** The in-app floor: half a sample (QB 90, RB 50, WR 78, TE 70). */
   half: number;
   /** He has half a sample in the app, so his imported games' switches show. */
   open: boolean;

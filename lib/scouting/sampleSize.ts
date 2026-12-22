@@ -3,7 +3,8 @@
 // capped at 100%.
 //
 // Full samples are the user's (sampleTiers.ts SAMPLE_FULL_PLAYS): QB 180
-// throws, RB 100 runs (125 until 2026-11-19), WR 160 routes, TE 140 routes.
+// throws, RB 100 runs (125 until 2026-11-19), WR 155 routes (160 until
+// 2026-12-22), TE 140 routes.
 // They set the dots and the Prospect board's Fully Charted (deriveChartingDecision,
 // 2026-11-19), nothing else. The AE Score keeps its own full-trust ceilings
 // (aeComposite.ts trustAt), which these don't touch. Each counts the plays the

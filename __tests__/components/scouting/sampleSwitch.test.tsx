@@ -22,7 +22,7 @@ describe("SampleSwitchPanel", () => {
     const games = [game("old", IMPORTED, true), game("new", "2026-11-01T12:00:00Z", true)];
     const sw = sampleSwitchFor("WR", games, [...routes("old", 48), ...routes("new", 40)], isRoute);
     render(<SampleSwitchPanel sw={sw} games={games} onSet={vi.fn()} />);
-    expect(screen.getByText(/Count in sample opens at 80/)).toBeTruthy();
+    expect(screen.getByText(/Count in sample opens at 78/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Set all aside" })).toBeNull();
   });
 

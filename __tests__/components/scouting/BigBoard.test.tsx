@@ -445,13 +445,13 @@ describe("BigBoard AE Score", () => {
 describe("BigBoard sample dot", () => {
   // The stubs chart 50 plays on every QB / RB / TE sample: 50 of 180 throws
   // (27%), 50 of 100 runs (50%), 50 of 140 TE routes (35%). WRs carry their
-  // own route counts, against 160.
+  // own route counts, against 155 (160 until 2026-12-22): half from 77.5, a quarter from 38.75.
   const smp = (ae: number, n: number) => ({ ae, n, variance: 4 });
   const WRS = [
-    prospect("wf", "Wide Full", "WR", 7, { sae_sample: smp(1, 160) }),
+    prospect("wf", "Wide Full", "WR", 7, { sae_sample: smp(1, 155) }),
     prospect("wh", "Wide Half", "WR", 8, { sae_sample: smp(1, 80) }),
-    prospect("wq", "Wide Quarter", "WR", 9, { sae_sample: smp(1, 40) }),
-    prospect("wl", "Wide Low", "WR", 10, { sae_sample: smp(1, 39) }),
+    prospect("wq", "Wide Quarter", "WR", 9, { sae_sample: smp(1, 39) }),
+    prospect("wl", "Wide Low", "WR", 10, { sae_sample: smp(1, 38) }),
   ];
   const dot = (name: string) => within(rowFor(name)).getAllByRole("cell")[headerLabels().indexOf("Smp")];
   const tier = (name: string) => within(dot(name)).getByRole("img").getAttribute("aria-label");
@@ -468,13 +468,13 @@ describe("BigBoard sample dot", () => {
   it("colours each prospect by his share of a full sample, with the count in the tooltip", () => {
     renderBoard([...PROSPECTS, ...WRS]);
     expect(tier("Wide Full")).toBe("Sample: Full");
-    expect(dot("Wide Full").getAttribute("title")).toBe("Sample full: 160 routes (full at 160)");
+    expect(dot("Wide Full").getAttribute("title")).toBe("Sample full: 155 routes (full at 155)");
     expect(tier("Wide Half")).toBe("Sample: 50–99.9%");
-    expect(dot("Wide Half").getAttribute("title")).toBe("Sample 50% of full: 80 of 160 routes");
+    expect(dot("Wide Half").getAttribute("title")).toBe("Sample 51% of full: 80 of 155 routes");
     expect(tier("Wide Quarter")).toBe("Sample: 25–49.9%");
     expect(tier("Wide Low")).toBe("Sample: Under 25%");
     expect(tier("Wide Two")).toBe("Sample: Under 25%");
-    expect(dot("Wide Two").getAttribute("title")).toBe("Sample 0% of full: under the SAE sample floor (full at 160 routes)");
+    expect(dot("Wide Two").getAttribute("title")).toBe("Sample 0% of full: under the SAE sample floor (full at 155 routes)");
     expect(tier("Quarter One")).toBe("Sample: 25–49.9%");
     expect(dot("Quarter One").getAttribute("title")).toBe("Sample 27% of full: 50 of 180 throws");
     expect(dot("Running One").getAttribute("title")).toBe("Sample 50% of full: 50 of 100 runs");
@@ -484,7 +484,7 @@ describe("BigBoard sample dot", () => {
   it("explains the full samples in the header and the legend", () => {
     renderBoard();
     expect(screen.getByRole("columnheader", { name: "Smp" }).getAttribute("title"))
-      .toContain("Full: QB 180 throws · RB 100 runs · WR 160 routes · TE 140 routes.");
+      .toContain("Full: QB 180 throws · RB 100 runs · WR 155 routes · TE 140 routes.");
     const legend = screen.getByRole("list", { name: "Sample size" });
     expect(within(legend).getAllByRole("listitem").map((li) => li.textContent))
       .toEqual(["Full", "50–99.9%", "25–49.9%", "Under 25%"]);
@@ -493,7 +493,7 @@ describe("BigBoard sample dot", () => {
   it("sorts fullest-first on the first click", () => {
     renderBoard([...PROSPECTS, ...WRS]);
     fireEvent.click(screen.getByRole("columnheader", { name: "Smp" }));
-    // Wide Half (80 of 160) and Running One (50 of 100) tie at 50%.
+    // Wide Half (80 of 155, 51.6%) and Running One (50 of 100) come next, in either order.
     const top = names().slice(0, 4);
     expect(top[0]).toBe("Wide Full");
     expect([...top.slice(1, 3)].sort()).toEqual(["Running One", "Wide Half"]);

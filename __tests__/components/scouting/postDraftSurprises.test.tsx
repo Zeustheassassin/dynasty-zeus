@@ -63,7 +63,7 @@ describe("Post-Draft → Surprise picks", () => {
     const thin = items(sec, "On your 2027 board, under a quarter sample");
     expect(thin).toHaveLength(1);
     expect(thin[0]).toContain("Thin Two");
-    expect(thin[0]).toContain("Under a quarter sample: 20 of 160 routes");
+    expect(thin[0]).toContain("Under a quarter sample: 20 of 155 routes");
     expect(within(sec).queryByText("Wide One")).toBeNull();
     // The draft isn't finished (no round 7 yet): the board side waits.
     expect(within(sec).getByText("They show here once the draft is finished (round 7 loaded).")).toBeTruthy();

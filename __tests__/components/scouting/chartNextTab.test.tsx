@@ -59,13 +59,13 @@ describe("ChartNextTab", () => {
   it("shows the goal: done, plays to go (with the slow-tape part) and weeks at the pace", async () => {
     renderTab();
     expect(screen.getByRole("progressbar", { name: "Top 60 at a full sample" }).getAttribute("aria-valuenow")).toBe("1");
-    // Good WR 60 to go + Slow RB 60 = 120; Slow RB's 60 is slow tape.
-    expect(screen.getByText("120")).toBeTruthy();
+    // Good WR 55 to go (100 of 155) + Slow RB 60 = 115; Slow RB's 60 is slow tape.
+    expect(screen.getByText("115")).toBeTruthy();
     expect(screen.getByText("60 slow tape")).toBeTruthy();
-    // 280 routes over 4 weeks = 70 a week. Top 60: 120 → 1.7 weeks; with Half
-    // TE's 70, 190 → 2.7; without the slow 60, 130 → 1.9.
+    // 280 routes over 4 weeks = 70 a week. Top 60: 115 → 1.6 weeks; with Half
+    // TE's 70, 185 → 2.6; without the slow 60, 125 → 1.8.
     const pace = await screen.findByText(/sample plays a week/);
-    expect(pace.textContent).toMatch(/^Pace 70 sample plays a week \(last 4 weeks, every class\) · top 60: ~1\.7 wk · both goals: ~2\.7 wk · both without slow tape: ~1\.9 wk/);
+    expect(pace.textContent).toMatch(/^Pace 70 sample plays a week \(last 4 weeks, every class\) · top 60: ~1\.6 wk · both goals: ~2\.6 wk · both without slow tape: ~1\.8 wk/);
   });
 
   it("hides slow-tape conferences until the Conference filter shows them", () => {

@@ -33,23 +33,24 @@ describe("sampleTier", () => {
 
 describe("sampleSizes", () => {
   // RB 125 → 100 runs (the user, 2026-11-19: college backfields are split).
-  it("uses the user's full samples: QB 180 throws, RB 100 runs, WR 160 routes, TE 140 routes", () => {
+  // WR 160 → 155 routes (the user, 2026-12-22).
+  it("uses the user's full samples: QB 180 throws, RB 100 runs, WR 155 routes, TE 140 routes", () => {
     expect(Object.fromEntries(Object.entries(SAMPLE_FULL).map(([pos, f]) => [pos, f.full])))
-      .toEqual({ QB: 180, RB: 100, WR: 160, TE: 140 });
+      .toEqual({ QB: 180, RB: 100, WR: 155, TE: 140 });
   });
 
   it("reads each position's headline plays against its full sample", () => {
     const m = sampleSizes(
       [prospect("q", "QB"), prospect("r", "RB"), prospect("w", "WR"), prospect("t", "TE")],
       inputs({
-        qb: samples({ q: 180 }), rb: samples({ r: 70 }), wr: samples({ w: 40 }), teRoute: samples({ t: 20 }),
+        qb: samples({ q: 180 }), rb: samples({ r: 70 }), wr: samples({ w: 62 }), teRoute: samples({ t: 20 }),
         // Not counted: WR core routes and TE blocks.
         wrCore: samples({ w: 500 }), teBlock: samples({ t: 500 }),
       }),
     );
     expect(m.get("q")).toMatchObject({ key: "aae", n: 180, share: 1, tier: "full" });
     expect(m.get("r")).toMatchObject({ key: "srae", n: 70, share: 0.7, tier: "half" });
-    expect(m.get("w")).toMatchObject({ key: "sae", n: 40, share: 0.25, tier: "quarter" });
+    expect(m.get("w")).toMatchObject({ key: "sae", n: 62, share: 0.4, tier: "quarter" });
     expect(m.get("t")).toMatchObject({ key: "te_saer", n: 20, tier: "low" });
   });
 

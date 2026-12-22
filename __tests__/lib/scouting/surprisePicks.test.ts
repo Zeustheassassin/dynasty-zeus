@@ -103,7 +103,7 @@ describe("surprisePicks", () => {
   it("says why", () => {
     const r = surprisePicks(2027, picks, [], board, samples, true);
     expect(r.rows.map((x) => surpriseWhyText(x, sampleText))).toEqual([
-      "Under a quarter sample: 30 of 160 routes",
+      "Under a quarter sample: 30 of 155 routes",
       "On your 2028 board (100 of 180 throws)",
       "Not on your board",
       "On your board by name, but couldn't be matched (a shared name): check him by hand",

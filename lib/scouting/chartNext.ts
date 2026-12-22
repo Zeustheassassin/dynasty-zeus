@@ -57,7 +57,7 @@ export const GOAL_HALF_THROUGH = 150;
 /** Pace = sample plays charted over the last 4 weeks, per week. */
 export const PACE_DAYS = 28;
 
-/** Plays a half sample needs: QB 90, RB 50, WR 80, TE 70. */
+/** Plays a half sample needs: QB 90, RB 50, WR 78, TE 70. */
 export function halfSample(pos: ChartNextPos): number {
   return halfSamplePlays(pos);
 }

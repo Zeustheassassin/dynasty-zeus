@@ -396,7 +396,7 @@ describe("in the draft: the Focus column and Chart Next", () => {
       samplePlays: new Map(), pffTotals: new Map(), routeCounts: [], statusCycle: 2027,
     };
     const b = buildChartNext(2027, inputs);
-    expect(b.inDraft.map((r) => [r.prospect.id, r.draft?.why, r.target])).toEqual([["ranked", "declared", 160], ["senior", "senior", 80]]);
+    expect(b.inDraft.map((r) => [r.prospect.id, r.draft?.why, r.target])).toEqual([["ranked", "declared", 155], ["senior", "senior", 78]]);
     expect(b.inDraft[1].unwatched.map((x) => x.id)).toEqual(["g2"]);
     expect(buildChartNext(2028, inputs).inDraft).toEqual([]);
     expect(buildChartNext(2027, { ...inputs, statusCycle: undefined }).inDraft).toEqual([]);

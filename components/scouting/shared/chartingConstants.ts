@@ -35,7 +35,7 @@ const hasFullSample = (pos: string | undefined): pos is keyof typeof SAMPLE_FULL
 // "not_charting" is left alone.
 // Fully Charted at QB / RB / WR / TE is the Big Board's full sample and nothing
 // else (the user, 2026-11-19): `samplePlays` (his graded throws, known runs, WR
-// routes or rated TE routes) at SAMPLE_FULL_PLAYS (QB 180, RB 100, WR 160,
+// routes or rated TE routes) at SAMPLE_FULL_PLAYS (QB 180, RB 100, WR 155,
 // TE 140), the count the Big Board's sample dot reads. So it reads Fully
 // Charted exactly when that dot is green, and a Fully Charted stored under the
 // full sample (picked by hand, or written back by an older rule) reads as

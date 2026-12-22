@@ -167,6 +167,6 @@ describe("parseSharedBoardRows", () => {
 describe("sharedFullSamples", () => {
   it("reads each position's full sample off the rows, the constants otherwise", () => {
     const rows = parseSharedBoardRows([{ name: "A", pos: "RB", sample: { n: 50, full: 125, pct: 40, tier: "quarter" } }]);
-    expect(sharedFullSamples(rows)).toEqual({ QB: 180, RB: 125, WR: 160, TE: 140 });
+    expect(sharedFullSamples(rows)).toEqual({ QB: 180, RB: 125, WR: 155, TE: 140 });
   });
 });

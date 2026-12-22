@@ -191,7 +191,7 @@ export function surprisePicks(
   return { rows, drafted: yearPicks.length, udfa: udfas.length, samplesChecked: samplesReady };
 }
 
-/** "Not on your board" / "On your 2028 board" / "Thin: 12 of 160 routes". */
+/** "Not on your board" / "On your 2028 board" / "Thin: 12 of 155 routes". */
 export function surpriseWhyText(r: SurpriseRow, unit: (s: SampleSize) => string): string {
   switch (r.why) {
     case "off_board": return "Not on your board";

@@ -18,11 +18,11 @@ export const SAMPLE_TIERS: { tier: SampleTier; label: string; dot: string }[] = 
  * graded throws, RB runs with a known run type, WR routes, TE rated routes.
  * The user's (2026-10-09). RB 125 → 100 on 2026-11-19 ("a lot of these backs
  * are only getting 120 carries in a full season as these college programs run
- * split backfields a ton").
+ * split backfields a ton"). WR 160 → 155 on 2026-12-22 (the user's ask).
  */
-export const SAMPLE_FULL_PLAYS: Record<"QB" | "RB" | "WR" | "TE", number> = { QB: 180, RB: 100, WR: 160, TE: 140 };
+export const SAMPLE_FULL_PLAYS: Record<"QB" | "RB" | "WR" | "TE", number> = { QB: 180, RB: 100, WR: 155, TE: 140 };
 
-/** Plays a half sample needs: QB 90, RB 50, WR 80, TE 70 (Chart Next's 61–150
+/** Plays a half sample needs, rounded up: QB 90, RB 50, WR 78, TE 70 (Chart Next's 61–150
  *  goal, and the imported-game "Count in sample" switch's in-app floor). */
 export function halfSamplePlays(pos: "QB" | "RB" | "WR" | "TE"): number {
   return Math.ceil(SAMPLE_FULL_PLAYS[pos] / 2);

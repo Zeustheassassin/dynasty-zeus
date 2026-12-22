@@ -17,7 +17,7 @@ import type { PffTotals } from "../../lib/pff/totals";
 import type { SamplePlays } from "../../lib/scouting/aggregateMerge";
 import type { GameSnapCount } from "../../lib/scouting/unwatchedGames";
 import { POS_COLOR } from "../../lib/uiTheme";
-import { SAMPLE_TIERS } from "../../lib/scouting/sampleTiers";
+import { SAMPLE_TIERS, halfSamplePlays } from "../../lib/scouting/sampleTiers";
 import { PFF_GRADE } from "../../lib/scouting/readyToChart";
 import { ALL_STAR_LABEL, statusCycle } from "../../lib/scouting/collegeStatus";
 import { IN_DRAFT_WHY, type InDraftWhy } from "../../lib/scouting/declarationLists";
@@ -190,7 +190,7 @@ export default function ChartNextTab({
       />
       <ListSection
         title="Re-chart imported"
-        blurb={`Ranked WRs with routes from imported games (before May 1, 2026), still short of a full sample charted in the app, in OVR order. To go = routes in the app to a full sample. From half a sample in the app (80 routes) his board's Chart Game list can set the imported games aside ("switch open").${board.rechartFullInApp > 0 ? ` ${board.rechartFullInApp} more already have a full sample in the app.` : ""}`}
+        blurb={`Ranked WRs with routes from imported games (before May 1, 2026), still short of a full sample charted in the app, in OVR order. To go = routes in the app to a full sample. From half a sample in the app (${halfSamplePlays("WR")} routes) his board's Chart Game list can set the imported games aside ("switch open").${board.rechartFullInApp > 0 ? ` ${board.rechartFullInApp} more already have a full sample in the app.` : ""}`}
         rows={board.rechart} keep={keep} kind="rechart" known={board.chartedKnown}
         empty="No ranked WR leans on imported games."
         onOpenProspect={onOpenProspect} onOpenGame={onOpenGame}
