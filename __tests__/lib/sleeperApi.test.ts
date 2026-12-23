@@ -123,3 +123,48 @@ describe("sleeperApi — one browser-wide Sleeper queue", () => {
     expect(sleeperRequestQueue.stats().tokens).toBe(tokensAfterMiss);
   });
 });
+
+// 2026-12-23: the user alive in a semifinal the app couldn't place. The proxy's saved copy of a bracket is handed
+// out as it is and refreshed afterwards, so the first read after a quiet stretch was the bracket of the read before.
+describe("sleeperApi — a bracket is read from Sleeper itself, never the server's saved copy", () => {
+  const bracket = [{ m: 1, r: 1, t1: 2, t2: 7, w: 2, l: 7 }];
+
+  it("the winners and losers brackets ask the proxy with ?bypass=1, and this browser's copy serves the next read", async () => {
+    respond = () => json(bracket);
+    const { sleeperApi } = await loadApi();
+    const first = sleeperApi.getLeagueWinnersBracket("77");
+    await vi.advanceTimersByTimeAsync(LATENCY_MS + 10);
+    expect(await first).toEqual(bracket);
+    const losers = sleeperApi.getLeagueLosersBracket("77");
+    await vi.advanceTimersByTimeAsync(LATENCY_MS + 10);
+    expect(await losers).toEqual(bracket);
+    expect(fetched).toEqual(["/api/sleeper/league/77/winners-bracket?bypass=1", "/api/sleeper/league/77/losers-bracket?bypass=1"]);
+    // A second read inside the browser's window: no request.
+    expect(await sleeperApi.getLeagueWinnersBracket("77")).toEqual(bracket);
+    expect(fetched).toHaveLength(2);
+  });
+
+  it("`fresh` skips this browser's copy too, and leaves the new one behind for the next plain read", async () => {
+    respond = () => json(bracket);
+    const { sleeperApi } = await loadApi();
+    const first = sleeperApi.getLeagueWinnersBracket("77");
+    await vi.advanceTimersByTimeAsync(LATENCY_MS + 10);
+    await first;
+    const settled = [{ ...bracket[0] }, { m: 3, r: 2, t1: 6, t2: 2, w: null, l: null }];
+    respond = () => json(settled);
+    const again = sleeperApi.getLeagueWinnersBracket("77", true);
+    await vi.advanceTimersByTimeAsync(LATENCY_MS + 10);
+    expect(await again).toEqual(settled);
+    expect(fetched).toHaveLength(2);
+    expect(await sleeperApi.getLeagueWinnersBracket("77")).toEqual(settled);
+    expect(fetched).toHaveLength(2);
+  });
+
+  it("a failed read is null, not a throw", async () => {
+    respond = () => json({ error: "nope" }, 404);
+    const { sleeperApi } = await loadApi();
+    const read = sleeperApi.getLeagueWinnersBracket("77");
+    await vi.advanceTimersByTimeAsync(LATENCY_MS + 10);
+    expect(await read).toBeNull();
+  });
+});

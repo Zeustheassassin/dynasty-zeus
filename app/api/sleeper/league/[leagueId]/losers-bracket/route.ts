@@ -6,8 +6,9 @@ import { proxySleeper } from '@/lib/server/sleeperProxy';
 
 // A league's losers bracket (the toilet bowl), in the winners bracket's shape. Read only for the leagues where it
 // counts (AppSettings.losersBracketLeagues): whether the user's lineup still matters in a playoff week
-// (lib/helpers/playoffBracket.ts playoffLineupWeek, 2026-12-18). It changes only
-// as playoff weeks finish, so an hour's cache is plenty.
+// (lib/helpers/playoffBracket.ts playoffLineupWeek, 2026-12-18). The app's own reads
+// ask for it with ?bypass=1 (lib/sleeperApi.ts, 2026-12-23): the saved copy here is handed out as it is and refreshed
+// afterwards, so the first read after a quiet stretch was the bracket as it stood at the read before.
 export async function GET(
   req: NextRequest,
   ctx: { params: Promise<{ leagueId: string }> }

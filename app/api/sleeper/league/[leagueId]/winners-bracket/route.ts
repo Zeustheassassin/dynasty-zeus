@@ -5,8 +5,9 @@ import { SLEEPER_ID_RE } from '@/lib/apiHelpers';
 import { proxySleeper } from '@/lib/server/sleeperProxy';
 
 // A league's playoff bracket: who won each match and which final place it decided. Read for the final standings
-// behind a season's payouts and suggested winnings (site revamp R11, lib/helpers/money/payouts.ts). It changes only
-// as playoff weeks finish, so an hour's cache is plenty.
+// behind a season's payouts and suggested winnings (site revamp R11, lib/helpers/money/payouts.ts). The app's own reads
+// ask for it with ?bypass=1 (lib/sleeperApi.ts, 2026-12-23): the saved copy here is handed out as it is and refreshed
+// afterwards, so the first read after a quiet stretch was the bracket as it stood at the read before.
 export async function GET(
   req: NextRequest,
   ctx: { params: Promise<{ leagueId: string }> }

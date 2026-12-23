@@ -3869,6 +3869,16 @@ The remaining files cover the automatic draft snapshots and the on-the-clock pus
 
 ## 23. Known open items & time bombs for the next owner
 
+### Playoff brackets are read from Sleeper itself (built and pushed 2026-12-23)
+
+The user, 12/23: "some teams in the winners bracket are not showing up in the winners bracket. Lightweights is the one i noticed for now. I am alive in the Semi Finals and it has me in the losers bracket on the app".
+
+- **What it was:** Sleeper's bracket was right (his team in round two's game), and so was the app's reading of it: every bracket function gave "alive / Semifinal" on that day's data for all 36 leagues. The copy the browser got was old. The proxy keeps a bracket in Next's Data Cache ([sleeperProxy.ts](lib/server/sleeperProxy.ts) `fetchSleeperJson`), which hands the saved copy out as it is and refreshes it afterwards, so the first read after a quiet stretch is the bracket as it stood at the read before, whatever the hour's window says. The browser then kept that for 30 minutes. A copy from week 15 read in week 16 has no round-one winners and no round-two teams except the byes, so `playoffGameThisWeek` answers "can't tell": Gameday put the game under "Other games", and the lineup rule read as always. Replayed on his 13 winners-bracket leagues: the four he had a bye in still read right from the old copy, the two where he won round one (Lightweights, League of Shadows) and the seven placement games did not.
+- **The read** ([sleeperApi.ts](lib/sleeperApi.ts) `getLeagueWinnersBracket` / `getLeagueLosersBracket`): always `?bypass=1`, so the proxy goes to Sleeper and saves nothing. This browser's 30-minute copy stays; `fresh` skips it. The payouts' final standings (`useSeasonStandings`) and Spy read through the same two calls.
+- **Behind the week** ([playoffBracket.ts](lib/helpers/playoffBracket.ts) `bracketBehindWeek`): a round already played has a game with no winner, or this week's round has a game without both teams. [useSimDataLoads.ts](app/hooks/useSimDataLoads.ts) asks again at once, past the browser's copy, when a copy like that comes back, and every 5 minutes (`WINNERS_BRACKET_BEHIND_RETRY_MS`) instead of 30 while Sleeper's own answer is still behind. On 12/23 none of the 36 brackets was behind for week 16, the 7-team one included.
+- **Cost:** one Sleeper call a playoff league every 30 minutes the app is in use (36 on his account), through the same per-IP limit and Sleeper budget as before.
+- **Open:** not seen in a browser. In the hours between the week rolling over and Sleeper writing the round in, the app still can't place a team that played the round before (the Simulator settles those games from the week's scores; the sidebar, lineup rule and Gameday don't). The effect runs on a screen change, not on a timer, so a screen left open doesn't re-ask by itself.
+
 ### A league archived in Sleeper is a league he has left (built and pushed 2026-12-19)
 
 The user, 12/19: "Sleeper doesnt let you leave a league after scoring has begun so the only way you 'leave the league' is by archiving it ... Is there anyway that this app can pick up that tag and see the ones that i Archived already for this year so they are no longer on the feed?"

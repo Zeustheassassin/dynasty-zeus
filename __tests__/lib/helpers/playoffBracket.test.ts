@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  bracketFinal, bracketStanding, bracketTitleOdds, myPlayoffStatus, noPlayoffGameText, playoffGameThisWeek, playoffLineupWeek, playoffStatusText, readBracket, settleFromScores, walkBracket, walkPlaces, winnersBracketGameThisWeek,
+  bracketBehindWeek, bracketFinal, bracketStanding, bracketTitleOdds, myPlayoffStatus, noPlayoffGameText, playoffGameThisWeek, playoffLineupWeek, playoffStatusText, readBracket, settleFromScores, walkBracket, walkPlaces, winnersBracketGameThisWeek,
   type BracketWalk, type PlayoffBracket,
 } from "@/lib/helpers/playoffBracket";
 import type { BracketMatch } from "@/lib/helpers/money/payouts";
@@ -320,6 +320,38 @@ describe("playoffGameThisWeek / playoffLineupWeek (12/18)", () => {
     const twoWeeks = { settings: { playoff_week_start: 15, playoff_round_type: 2 } };
     expect(playoffGameThisWeek(twoWeeks, fixed6(), 1, 15)).toBeNull();
     expect(playoffGameThisWeek(twoWeeks, fixed6(), 9, 15)).toEqual({ game: false, why: "missed" });
+  });
+
+  // 12/23: the user alive in a semifinal, read from a copy taken before round one was settled. The app asks Sleeper
+  // again while the copy in hand is behind the week.
+  it("bracketBehindWeek: a round played with no winner, or this week's round without its teams", () => {
+    const behind = (matches: BracketMatch[] | null, week: number) => bracketBehindWeek(LEAGUE, matches, week);
+    // The first playoff week: nothing to be behind on, whatever the later rounds hold.
+    expect(behind(fixed6(), 15)).toBe(false);
+    expect(behind(reseed6(), 15)).toBe(false);
+    // The second week with the first week's copy: no winners, and the round's teams not written in.
+    expect(behind(fixed6(), 16)).toBe(true);
+    expect(behind(reseed6(), 16)).toBe(true);
+    // The winners written in but not the round's teams, and the other way round.
+    expect(behind(decide(fixed6(), { 1: [4, 5], 2: [3, 6] }), 16)).toBe(true);
+    expect(behind(afterRound1().map((match) => (match.r === 1 ? { ...match, w: null, l: null } : match)), 16)).toBe(true);
+    // Up to date, each week through the end.
+    expect(behind(afterRound1(), 16)).toBe(false);
+    expect(behind(afterRound1(), 17)).toBe(true);
+    expect(behind(afterRound2(), 17)).toBe(false);
+    expect(behind(afterRound2(), 18)).toBe(true);
+    expect(behind(decide(afterRound2(), { 6: [1, 2], 7: [4, 3] }), 18)).toBe(false);
+    // Can't be told: before the playoffs, no bracket, rounds of two weeks.
+    expect(behind(fixed6(), 14)).toBe(false);
+    expect(behind(null, 16)).toBe(false);
+    expect(bracketBehindWeek({ settings: { playoff_week_start: 15, playoff_round_type: 2 } }, fixed6(), 16)).toBe(false);
+    // The copy that showed it: a re-seeded bracket's round-one winner has no game in week 16 until round two is written in.
+    expect(at(reseed6(), 4, 16)).toBeNull();
+    const written = decide(reseed6(), { 1: [4, 5], 2: [3, 6] }).map((match) =>
+      match.m === 3 ? { ...match, t2: 4 } : match.m === 4 ? { ...match, t2: 3 } : match.m === 5 ? { ...match, t1: 5, t2: 6 } : match);
+    expect(behind(written, 16)).toBe(false);
+    expect(at(written, 4, 16)).toEqual({ game: true });
+    expect(winnersBracketGameThisWeek(LEAGUE, written, 4, 16)).toEqual({ title: true, label: "Semifinal" });
   });
 
   // Gameday's board (12/19): the user's winners-bracket game leads it, named, the road to the title marked.

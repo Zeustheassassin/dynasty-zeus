@@ -183,23 +183,37 @@ async function getLeagueInfo(leagueId: string): Promise<SleeperLeague | null> {
 }
 
 /**
- * Fetch a league's playoff bracket (each match's winner, loser and the final place it decided). Null on any error.
- * Read for a finished season's final standings (lib/helpers/money/payouts.ts).
+ * A bracket read. It always goes to Sleeper itself (the proxy's `?bypass=1`), never to the server's saved copy
+ * (2026-12-23). That copy is handed out as it is and refreshed afterwards, so the first read after a quiet stretch got
+ * the bracket as it stood at the read before: opened on a Wednesday, the app had Sunday's bracket, round one not
+ * settled and the next round's teams not written in, and a team that had won its first game read as in no game. A
+ * bracket changes a few times a season at moments that matter, so it isn't worth a saved copy; this browser's own
+ * copy (TTL.leagueInfo) still keeps hub switches off the network. `fresh` skips that one too.
  */
-async function getLeagueWinnersBracket(leagueId: string): Promise<BracketMatch[] | null> {
-  return cachedGetOrNull<BracketMatch[]>(
-    `${PROXY_BASE}/league/${encodeURIComponent(leagueId)}/winners-bracket`,
-    TTL.leagueInfo,
-  );
+async function bracketGetOrNull(url: string, fresh?: boolean): Promise<BracketMatch[] | null> {
+  try {
+    return await cachedFetch<BracketMatch[]>(appendBypassParam(url), {
+      ttlMs: TTL.leagueInfo, bypass: fresh, cacheKey: url, queue: sleeperRequestQueue,
+    });
+  } catch (err) {
+    log.warn("request failed — returning null", { url, err: String(err) });
+    return null;
+  }
+}
+
+/**
+ * Fetch a league's playoff bracket (each match's winner, loser and the final place it decided). Null on any error.
+ * Read for a finished season's final standings (lib/helpers/money/payouts.ts) and, in a league's playoffs, for where
+ * every team stands (lib/helpers/playoffBracket.ts). `fresh`: not this browser's copy either.
+ */
+async function getLeagueWinnersBracket(leagueId: string, fresh?: boolean): Promise<BracketMatch[] | null> {
+  return bracketGetOrNull(`${PROXY_BASE}/league/${encodeURIComponent(leagueId)}/winners-bracket`, fresh);
 }
 
 /** Fetch a league's losers bracket (the winners bracket's shape). Null on any error. Read only where it counts
- *  (AppSettings.losersBracketLeagues). */
-async function getLeagueLosersBracket(leagueId: string): Promise<BracketMatch[] | null> {
-  return cachedGetOrNull<BracketMatch[]>(
-    `${PROXY_BASE}/league/${encodeURIComponent(leagueId)}/losers-bracket`,
-    TTL.leagueInfo,
-  );
+ *  (AppSettings.losersBracketLeagues). `fresh`: not this browser's copy either. */
+async function getLeagueLosersBracket(leagueId: string, fresh?: boolean): Promise<BracketMatch[] | null> {
+  return bracketGetOrNull(`${PROXY_BASE}/league/${encodeURIComponent(leagueId)}/losers-bracket`, fresh);
 }
 
 // ===========================================================================

@@ -2,7 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 import { getLeagueNumQbs } from "../../lib/helpers";
 import { getRegularSeasonWeeks, simMatchupWeeks } from "../../lib/helpers/weeklyProjections";
-import { LIVE_WEEK_MATCHUPS_MAX_AGE_MS, WINNERS_BRACKET_MAX_AGE_MS } from "../../lib/constants";
+import { LIVE_WEEK_MATCHUPS_MAX_AGE_MS, WINNERS_BRACKET_BEHIND_RETRY_MS, WINNERS_BRACKET_MAX_AGE_MS } from "../../lib/constants";
+import { bracketBehindWeek } from "../../lib/helpers/playoffBracket";
+import type { BracketMatch } from "../../lib/helpers/money/payouts";
 import { sleeperApi } from "../../lib/sleeperApi";
 import { losersBracketCounts, type AppSettings } from "../../lib/settings/appSettings";
 import type { useCalcValues } from "../../hooks/useCalcValues";
@@ -168,32 +170,40 @@ export function useSimDataLoads({
   // that the losers bracket is read too, in the few leagues where it counts (AppSettings.losersBracketLeagues). One
   // small read a league, asked again when older than WINNERS_BRACKET_MAX_AGE_MS (it changes only as a round is
   // settled).
-  const bracketFetchedAtRef = useRef<Record<string, number>>({});
-  const losersFetchedAtRef = useRef<Record<string, number>>({});
+  // A copy that is behind the week (2026-12-23: bracketBehindWeek, a round played with no winner written in or this
+  // week's round without its teams) can't place a team that played the round before, so the user's semifinal read as
+  // no winners-bracket game. A copy like that from this browser is asked for again from Sleeper at once; one Sleeper
+  // itself gave (it is still writing the round in) is asked for again after WINNERS_BRACKET_BEHIND_RETRY_MS.
+  const bracketReadsRef = useRef<Record<"winners" | "losers", Record<string, { at: number; behind: boolean }>>>({ winners: {}, losers: {} });
   useEffect(() => {
     if (!(currentNflWeek > 0)) return;
-    for (const league of leagues) {
+    const load = (
+      kind: "winners" | "losers",
+      league: SleeperLeague,
+      get: (leagueId: string, fresh?: boolean) => Promise<BracketMatch[] | null>,
+      keep: (leagueId: string, bracket: BracketMatch[]) => void,
+    ): void => {
       const leagueId = league.league_id;
-      if (!leagueId || !(currentNflWeek > getRegularSeasonWeeks(league))) continue;
-      const fetchedAt = bracketFetchedAtRef.current[leagueId];
-      if (fetchedAt != null && Date.now() - fetchedAt < WINNERS_BRACKET_MAX_AGE_MS) continue;
-      bracketFetchedAtRef.current[leagueId] = Date.now();
-      void sleeperApi.getLeagueWinnersBracket(leagueId).then((bracket) => {
+      const reads = bracketReadsRef.current[kind];
+      const last = reads[leagueId];
+      if (last && Date.now() - last.at < (last.behind ? WINNERS_BRACKET_BEHIND_RETRY_MS : WINNERS_BRACKET_MAX_AGE_MS)) return;
+      const mark = { at: Date.now(), behind: last?.behind ?? false };
+      reads[leagueId] = mark;
+      const read = (fresh: boolean): Promise<void> => get(leagueId, fresh).then((bracket) => {
         // A failed read is asked again on the next visit; the bracket in hand (if any) stays.
-        if (!Array.isArray(bracket)) { delete bracketFetchedAtRef.current[leagueId]; return; }
-        setLeagueWinnersBrackets((prev) => ({ ...prev, [leagueId]: bracket }));
+        if (!Array.isArray(bracket)) { if (reads[leagueId] === mark) delete reads[leagueId]; return; }
+        const behind = bracketBehindWeek(league, bracket, currentNflWeek);
+        if (behind && !fresh) return read(true);
+        mark.behind = behind;
+        keep(leagueId, bracket);
       });
-    }
+      void read(last?.behind ?? false);
+    };
     for (const league of leagues) {
-      const leagueId = league.league_id;
-      if (!leagueId || !(currentNflWeek > getRegularSeasonWeeks(league)) || !losersBracketCounts(losersBracketSettings, league)) continue;
-      const fetchedAt = losersFetchedAtRef.current[leagueId];
-      if (fetchedAt != null && Date.now() - fetchedAt < WINNERS_BRACKET_MAX_AGE_MS) continue;
-      losersFetchedAtRef.current[leagueId] = Date.now();
-      void sleeperApi.getLeagueLosersBracket(leagueId).then((bracket) => {
-        if (!Array.isArray(bracket)) { delete losersFetchedAtRef.current[leagueId]; return; }
-        setLeagueLosersBrackets((prev) => ({ ...prev, [leagueId]: bracket }));
-      });
+      if (!league.league_id || !(currentNflWeek > getRegularSeasonWeeks(league))) continue;
+      load("winners", league, sleeperApi.getLeagueWinnersBracket, (leagueId, bracket) => setLeagueWinnersBrackets((prev) => ({ ...prev, [leagueId]: bracket })));
+      if (!losersBracketCounts(losersBracketSettings, league)) continue;
+      load("losers", league, sleeperApi.getLeagueLosersBracket, (leagueId, bracket) => setLeagueLosersBrackets((prev) => ({ ...prev, [leagueId]: bracket })));
     }
   }, [mainTab, leagueHubTab, selectedLeague, leagues, currentNflWeek, setLeagueWinnersBrackets, setLeagueLosersBrackets, losersBracketSettings]);
 }

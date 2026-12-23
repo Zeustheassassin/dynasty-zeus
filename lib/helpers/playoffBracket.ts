@@ -466,6 +466,31 @@ export function playoffGameThisWeek(
 }
 
 /**
+ * Whether a copy of a bracket (the winners' or the losers') is behind `week` of the league's playoffs: a round already
+ * played has a game with no winner, or the round being played has a game without both its teams. Such a copy can't
+ * place a team that played the round before: its next game isn't written in (2026-12-23, the user alive in a
+ * semifinal the app read as "can't tell": the copy in hand was from before round one was settled). The app asks
+ * Sleeper again, and sooner, while this holds (useSimDataLoads). False where it can't be told: before the playoffs, no
+ * bracket, rounds of two weeks.
+ */
+export function bracketBehindWeek(
+  league: PlayoffLeague,
+  matches: readonly BracketMatch[] | null | undefined,
+  week: number,
+): boolean {
+  const start = Number(league?.settings?.playoff_week_start || 15);
+  if (!(week >= start) || !Array.isArray(matches)) return false;
+  if (Number(league?.settings?.playoff_round_type || 0) !== 0) return false;
+  const round = week - start + 1;
+  return matches.some((match) => {
+    const r = rosterId(match?.r);
+    if (r == null) return false;
+    if (r < round) return rosterId(match.w) == null;
+    return r === round && (rosterId(match.t1) == null || rosterId(match.t2) == null);
+  });
+}
+
+/**
  * Whether the user's lineup counts in `week` of a league's playoffs. The user, 12/18: on a playoff bye "i do not have
  * to set a lineup", "same thing goes once eliminated", but "if i am in the winners bracket ... i need to set a lineup
  * if i have a game for example if i am in the 5th and 6th place game"; and the losers bracket "99% of the time ...

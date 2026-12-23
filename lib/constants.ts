@@ -83,6 +83,11 @@ export const LIVE_WEEK_MATCHUPS_MAX_AGE_MS = 5 * 60 * 1000;
  *  settled, and a round Sleeper hasn't settled yet is decided from that week's scores meanwhile. */
 export const WINNERS_BRACKET_MAX_AGE_MS = 30 * 60 * 1000;
 
+/** The same, while the bracket in hand is behind the week (a round played with no winner written in, or this week's
+ *  round without its teams: lib/helpers/playoffBracket.ts bracketBehindWeek). Sleeper is still writing the round in,
+ *  so it is asked again this soon, and not from the browser's copy. */
+export const WINNERS_BRACKET_BEHIND_RETRY_MS = 5 * 60 * 1000;
+
 // ── Cache TTLs (seconds, for Next.js revalidate) ──────────────
 /** Sleeper NFL state — refreshed every hour */
 export const NFL_STATE_REVALIDATE_S = 3600;
