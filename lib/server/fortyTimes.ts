@@ -46,10 +46,15 @@ async function fetchCombineCsv(fetchFn: typeof fetch): Promise<string> {
   return res.text();
 }
 
-/** The combine's 40s at a position for a draft year; null when that year's combine isn't in the file yet. */
-export async function fetchCombinePosition(year: number, pos: FortyPos, fetchFn: typeof fetch = fetch): Promise<FortyRow[] | null> {
+/**
+ * The combine's 40s for a draft year, every QB / RB / WR / TE who ran (the
+ * route splits them into the position asked for and the rest: a player the
+ * combine lists at another position); null when that year's combine isn't in
+ * the file yet.
+ */
+export async function fetchCombineForties(year: number, fetchFn: typeof fetch = fetch): Promise<FortyRow[] | null> {
   const { rows, inYear } = parseCombineCsv(await fetchCombineCsv(fetchFn), year);
-  return inYear === 0 ? null : rows.filter((r) => r.position === pos);
+  return inYear === 0 ? null : rows;
 }
 
 /** Every QB / RB / WR / TE's combine height and weight for a draft year (measuredSize.ts); null when that year's combine isn't in yet. */

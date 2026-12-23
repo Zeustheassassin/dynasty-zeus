@@ -2,7 +2,8 @@
 //
 // Fill 40s on the Prospect Data sheet: one class year and position's 40s from
 // both sources, the combine's official times with weigh-ins (null until that
-// year's combine is out) and WalterFootball's projections
+// year's combine is out; `combineElsewhere` is its 40s at the other three
+// positions, for a player it lists at another one) and WalterFootball's projections
 // (lib/server/fortyTimes.ts). Nothing is stored: the sheet matches the rows to
 // the caller's prospects (lib/scouting/fortyFill.ts), shows what would change,
 // and saves the ticked ones under the caller's own RLS. One source failing
@@ -13,7 +14,7 @@ import { apiError } from "../../../../lib/apiHelpers";
 import { logger } from "../../../../lib/logger";
 import { checkRateLimit } from "../../../../lib/rateLimit";
 import { isFortyPos, type FortyTimesResponse } from "../../../../lib/scouting/fortyFill";
-import { fetchCombinePosition, fetchProjectedPosition } from "../../../../lib/server/fortyTimes";
+import { fetchCombineForties, fetchProjectedPosition } from "../../../../lib/server/fortyTimes";
 import { requireUser } from "../../../../lib/server/requireUser";
 
 const log = logger("api/scouting/forty-times");
@@ -43,12 +44,13 @@ export async function POST(req: NextRequest) {
 
   // A class's combine is held in the spring of its draft year: nothing to read before then.
   const [combine, projected] = await Promise.allSettled([
-    year <= thisYear ? fetchCombinePosition(year, position) : Promise.resolve(null),
+    year <= thisYear ? fetchCombineForties(year) : Promise.resolve(null),
     fetchProjectedPosition(year, position),
   ]);
   const out: FortyTimesResponse = {
     year, position,
-    combine: combine.status === "fulfilled" ? combine.value : null,
+    combine: combine.status === "fulfilled" && combine.value ? combine.value.filter((r) => r.position === position) : null,
+    ...(combine.status === "fulfilled" && combine.value ? { combineElsewhere: combine.value.filter((r) => r.position !== position) } : {}),
     projected: projected.status === "fulfilled" ? projected.value : [],
   };
   if (combine.status === "rejected") {

@@ -1,13 +1,15 @@
 "use client";
 // The Prospect Data sheet's Measured sizes panel (migration 108): the two
-// ways in (the combine from nflverse, or a pasted list with its source and
-// day), progress, then every change (the ticked ones are saved) and what
-// didn't land. A pasted combine or pro-day list can carry his 40 too, as its
-// own line. State lives in useSizeFill; the rules in measuredSize.ts.
+// ways in (the combine from nflverse, or a pasted list), progress, then every
+// change (the ticked ones are saved) and what didn't land. A pasted line that
+// names its own source and day is read as that; the Source and Date here are
+// only for the lines that don't, and the date can stay blank. A pasted combine
+// or pro-day line can carry his 40 too, as its own change. State lives in
+// useSizeFill; the rules in measuredSize.ts.
 
 import { useMemo, useState } from "react";
 import {
-  PASTE_SOURCES, fortySourceOf, missingOfficial, missingOfficialText, sizeSourceInfo, type SizeChange, type SizeProspect,
+  PASTE_SOURCES, missingOfficial, missingOfficialText, sizeSourceInfo, type SizeChange, type SizeProspect,
 } from "../../../lib/scouting/measuredSize";
 import type { SizeSource } from "../../../lib/types";
 import { STATUS_CLASSES } from "../../../lib/uiTheme";
@@ -17,12 +19,6 @@ import type { SizeFillSummary, UseSizeFillReturn } from "./useSizeFill";
 
 const btn = buttonClass("secondary", "sm");
 const go = buttonClass("secondary", "sm");
-
-/** Today as YYYY-MM-DD, in the user's own time zone. */
-function today(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
 
 function ChangeRow({ c, on, onToggle }: { c: SizeChange; on: boolean; onToggle: () => void }) {
   const info = sizeSourceInfo(c.source);
@@ -72,8 +68,9 @@ function Summary({ s }: { s: SizeFillSummary }) {
       ))}
       {s.pasted && (
         <p>
-          {s.pasted.sized} line{s.pasted.sized === 1 ? "" : "s"} with a size{fortySourceOf(s.pasted.source) ? " or a 40" : ""} read as {sizeSourceInfo(s.pasted.source)?.label}
-          {s.pasted.source === "combine" ? "" : `, ${s.pasted.measuredOn}`} (a line that names its own source or date is read as that).
+          {s.pasted.sized} line{s.pasted.sized === 1 ? "" : "s"} with a size or a 40 read. A line that names its own source or date is read as that;
+          one that names no source as {sizeSourceInfo(s.pasted.source)?.label}
+          {s.pasted.source === "combine" ? "" : s.pasted.measuredOn ? `, ${s.pasted.measuredOn}` : ", dated about when it is held in his class year"}.
         </p>
       )}
       {s.unchanged > 0 && <p>{s.unchanged} already on file with these numbers.</p>}
@@ -99,6 +96,7 @@ function Summary({ s }: { s: SizeFillSummary }) {
             <p><span className="text-ink-2">On more than one line, left out:</span> {s.pasted.repeated.map((r) => r.name).join(", ")}</p>
           )}
           <Lines label="Lines that fit two of your prospects, left out" lines={s.pasted.ambiguous} />
+          <Lines label="Lines with no date, for a prospect with no draft class: give a date and read again" lines={s.pasted.undated} />
           <Lines label="Lines that matched no one in the classes shown (a skill player, or no position given): check the spelling" lines={s.pasted.unmatched} />
         </>
       )}
@@ -120,7 +118,8 @@ export default function SizeFillPanel({ fill, pool, classes }: {
   const { phase, progress, changes, selected, summary, error } = fill;
   const [text, setText] = useState("");
   const [source, setSource] = useState<SizeSource>("senior_bowl");
-  const [measuredOn, setMeasuredOn] = useState(today);
+  // Blank = each undated line is dated about when its event is held, in his class year.
+  const [measuredOn, setMeasuredOn] = useState("");
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
   const missing = useMemo(() => missingOfficial(pool), [pool]);
   const request = useMemo(() => missingOfficialText(missing), [missing]);
@@ -151,7 +150,11 @@ export default function SizeFillPanel({ fill, pool, classes }: {
           </div>
           <div className="space-y-1.5">
             <p className="font-semibold text-ink">Paste a list</p>
+            <p className="text-ink-2">
+              A line that names where it is from (combine, pro day, Senior Bowl, Shrine Bowl, Hula Bowl …) and its date is read as that, so a list from many places needs nothing picked here.
+            </p>
             <div className="flex flex-wrap items-center gap-2">
+              <span className="text-ink-3">Only for lines that don&apos;t say:</span>
               <label className="flex items-center gap-2 text-ink-2">
                 Source
                 <select value={source} onChange={(e) => setSource(e.target.value as SizeSource)}
@@ -163,24 +166,29 @@ export default function SizeFillPanel({ fill, pool, classes }: {
                 <span className="text-ink-3">The combine outranks every other measurement, whenever it was.</span>
               ) : (
                 <label className="flex items-center gap-2 text-ink-2">
-                  Measured on
+                  Date (optional)
                   <input type="date" value={measuredOn} onChange={(e) => setMeasuredOn(e.target.value)}
                     className={FIELD_SM} />
                 </label>
               )}
             </div>
+            {source !== "combine" && (
+              <p className="text-ink-3">
+                {measuredOn
+                  ? `The date goes on undated ${sizeSourceInfo(source)?.label} lines. An undated line from anywhere else is dated about when that event is held in his class year.`
+                  : "With no date here, an undated line is dated about when its event is held in his class year (pro days mid-March, the Senior Bowl late January), and the review line says so."}
+              </p>
+            )}
             <textarea value={text} onChange={(e) => setText(e.target.value)} rows={5} aria-label="Pasted measurements"
               placeholder={"One player per line: name, height, weight (any order, extra columns are fine)\nJordan Doe  RB  Florida  6003  228\nC.J. Roe, WR, Georgia, 5'11 1/4\", 197 lbs, 4.45"}
               className="w-full rounded-[9px] border border-line-strong bg-ground px-3 py-2 font-mono text-[12px] text-ink placeholder:text-ink-3 focus:border-ink-3 focus:outline-none" />
             <p className="text-ink-3">Heights as 6003, 6&apos;0 3/8&quot;, 6-0 3/8 or 72.375; matched by name across every position in the {classes} class{classes.includes("–") ? "es" : ""}.</p>
-            {fortySourceOf(source) && (
-              <p className="text-ink-3">
-                A 40 on the line is read too, as its own change: from the 40 column when you paste a table with its header row, else the first time from 4.10 to 5.99
-                on the line (check that a shuttle isn&apos;t read for a player who didn&apos;t run). A line with only a name and a 40 works.
-                {source === "pro_day" ? " A pro day is hand-timed: it is saved as run, and the scores add 0.05. It never replaces a combine time." : ""}
-              </p>
-            )}
-            <button onClick={() => fill.readPaste(pool, text, source, measuredOn)} disabled={!text.trim() || !measuredOn || pool.length === 0} className={go}>
+            <p className="text-ink-3">
+              A 40 on a combine or pro-day line is read too, as its own change: from the 40 column when you paste a table with its header row, else the first time from 4.10 to 5.99
+              on the line (check that a shuttle isn&apos;t read for a player who didn&apos;t run). A line with only a name and a 40 works.
+              A pro day is hand-timed: it is saved as run, and the scores add 0.05. It never replaces a combine time.
+            </p>
+            <button onClick={() => fill.readPaste(pool, text, source, measuredOn || null)} disabled={!text.trim() || pool.length === 0} className={go}>
               Read the list
             </button>
           </div>

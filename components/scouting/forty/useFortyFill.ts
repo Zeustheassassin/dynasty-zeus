@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { withConcurrency } from "../../../lib/concurrency";
 import { logger } from "../../../lib/logger";
 import {
-  fortyChanges, fortyPatches, matchFortyRows, type FortyChange, type FortyFillProspect, type FortyPos, type FortyTimesResponse,
+  fortyChanges, fortyPatches, matchFortyElsewhere, matchFortyRows, type FortyChange, type FortyFillProspect, type FortyPos, type FortyTimesResponse,
 } from "../../../lib/scouting/fortyFill";
 import { supabase } from "../../../lib/supabaseclient";
 import { pffAuthHeader } from "../pff/pffClient";
@@ -97,7 +97,9 @@ export function useFortyFill(onDataChanged?: () => void): UseFortyFillReturn {
         setProgress(`${year}${years.length > 1 ? ` (${i + 1} of ${years.length})` : ""}`);
         const r = await readYear(year, position);
         const cls = pool.filter((p) => p.draft_class_year === year);
-        const combine = matchFortyRows(cls, r.combine ?? [], year, { nearNames: true });
+        const combine = new Map(matchFortyRows(cls, r.combine ?? [], year, { nearNames: true }));
+        // A player the combine lists at another position (a WR here it ran as an RB).
+        for (const [id, m] of matchFortyElsewhere(cls, r.combineElsewhere ?? [], year, combine)) combine.set(id, m);
         const projected = matchFortyRows(cls, r.projected, year, { nearNames: true });
         all.push(...fortyChanges(cls, combine, projected));
         perYear.push({

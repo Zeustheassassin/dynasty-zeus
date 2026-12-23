@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   backToListedPatch, combineMatches, draftYearOf, keptBecause, lineSize, matchCombineSizes, matchPastedList, measuredFact, measuredHeightText,
   measuredShort, measuredTitle, parseCombineSizes, parseMeasuredHeight, sizeChanges,
-  fortySourceOf, lineForty, lineSelf, missingOfficial, missingOfficialText, pastedFortyChanges,
+  fortySourceOf, lineForty, lineSelf, missingOfficial, missingOfficialText, pastedFortyChanges, usualDay,
   type CombineSizeRow, type SizeMatch, type SizeProspect,
 } from "@/lib/scouting/measuredSize";
 import { matchFortyRows } from "@/lib/scouting/fortyFill";
@@ -404,6 +404,50 @@ describe("a pasted line's own source and day", () => {
     expect(late.matches.get("doe")?.note).toMatch(/a 2027-03-12 measurement is for the 2027 draft/);
     const two = matchPastedList("Jordan Doe 6003 205 combine, 4.45 at his pro day", pool, "pro_day", "2026-03-12");
     expect(two.matches.get("doe")).toMatchObject({ measurement: { source: "pro_day" }, note: "the line names two sources: check which the numbers are from" });
+  });
+
+  // The user, 2026-12-23: an AI tool's answer was pro days at a dozen schools, three with no date, and the panel
+  // stood at Senior Bowl and today. Those three took today's date and came in unticked as "for the 2027 draft".
+  it("dates a line with no date about when its event is held in his class year, ticked", () => {
+    const m = matchPastedList("Jordan Doe, WR, Florida, 6'0 3/8\", 205, 4.45, pro day, , https://example.com/a", pool, "senior_bowl", "2026-12-23");
+    expect(m.matches.get("doe")).toMatchObject({
+      measurement: { source: "pro_day", measuredOn: "2026-03-15" }, forty: 4.45,
+      remark: "no date on the line: saved as Mar 15, 2026, about when pro days are held",
+    });
+    expect(m.matches.get("doe")?.note).toBeUndefined();
+    const size = sizeChanges(pool, m.matches).changes[0], forty = pastedFortyChanges(pool, m.matches).changes[0];
+    expect(size).toMatchObject({ on: true, patch: { size_source: "pro_day", size_measured_on: "2026-03-15" } });
+    expect(size.note).toMatch(/no date on the line/);
+    expect(forty).toMatchObject({ on: true, patch: { forty_time: 4.45, forty_source: "pro_day" } });
+    // The events in the order they are held, so a later one still outranks an earlier one.
+    expect((["all_star", "shrine_bowl", "senior_bowl", "pro_day"] as const).map((s) => usualDay(s, 2027)))
+      .toEqual(["2027-01-15", "2027-01-25", "2027-01-31", "2027-03-15"]);
+    expect(usualDay("combine", 2027)).toBeNull();
+    expect(usualDay("pro_day", null)).toBeNull();
+  });
+
+  it("puts the panel's date on undated lines from the panel's own event only, and needs no date at all", () => {
+    // The panel says Senior Bowl, Jan 27: a line that names no source, or the Senior Bowl, takes that day.
+    const three = [...pool, p("lee", "Sam Lee", { draft_class_year: 2026 })];
+    const same = matchPastedList("Jordan Doe 6003 205\nC.J. Roe 5110 197 Senior Bowl\nSam Lee RB 5110 212 Shrine Bowl", three, "senior_bowl", "2026-01-27");
+    expect(same.matches.get("doe")).toMatchObject({ measurement: { source: "senior_bowl", measuredOn: "2026-01-27" } });
+    expect(same.matches.get("doe")?.remark).toBeUndefined();
+    expect(same.matches.get("roe")).toMatchObject({ measurement: { source: "senior_bowl", measuredOn: "2026-01-27" } });
+    // A line from another event doesn't take the Senior Bowl's day.
+    expect(same.matches.get("lee")).toMatchObject({
+      measurement: { source: "shrine_bowl", measuredOn: "2026-01-25" }, remark: "no date on the line: saved as Jan 25, 2026, about when the Shrine Bowl is held",
+    });
+    // No date in the panel: every undated line is dated by its event.
+    const blank = matchPastedList("Jordan Doe 6003 205\nC.J. Roe 5110 197 Hula Bowl", pool, "senior_bowl", null);
+    expect(blank.matches.get("doe")).toMatchObject({ measurement: { source: "senior_bowl", measuredOn: "2026-01-31" } });
+    expect(blank.matches.get("roe")).toMatchObject({ measurement: { source: "all_star", measuredOn: "2026-01-15" } });
+    // A deliberate date in another draft cycle is still caught.
+    expect(matchPastedList("Jordan Doe 6003 205", pool, "senior_bowl", "2027-01-27").matches.get("doe")?.note).toMatch(/is for the 2027 draft/);
+    // The combine stays undated; a prospect with no class has no year to date an undated line in.
+    expect(matchPastedList("Jordan Doe 6003 205 combine", pool, "senior_bowl", null).matches.get("doe")?.measurement).toMatchObject({ source: "combine", measuredOn: null });
+    const noClass = matchPastedList("Jordan Doe 6003 205 pro day", [p("doe", "Jordan Doe", { draft_class_year: null })], "senior_bowl", null);
+    expect(noClass.matches.size).toBe(0);
+    expect(noClass.undated).toEqual(["Jordan Doe 6003 205 pro day"]);
   });
 });
 

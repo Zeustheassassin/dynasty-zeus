@@ -96,6 +96,16 @@ describe("useSizeFill", () => {
     expect(result.current.summary?.saved).toBe(2);
   });
 
+  it("reads a list from many places with no date picked, an undated line saved under its event's usual day", async () => {
+    const { result } = renderHook(() => useSizeFill());
+    const pool = [p("doe", "Jordan Doe", 2026, { position: "WR", school: "Iowa" })];
+    act(() => result.current.readPaste(pool, "Jordan Doe, WR, Iowa, 6'0 3/8\", 205, 4.45, pro day, , https://example.com/a", "senior_bowl", null));
+    expect(result.current.changes.map((c) => [c.key, c.on])).toEqual([["doe|size", true], ["doe|forty", true]]);
+    expect(result.current.summary?.pasted).toMatchObject({ measuredOn: null, undated: [] });
+    await act(async () => { await result.current.apply(); });
+    expect(UPDATES.find((u) => "size_source" in u.patch)?.patch).toMatchObject({ size_source: "pro_day", size_measured_on: "2026-03-15" });
+  });
+
   it("names migration 108 when a save fails on its columns", async () => {
     ERRORS.push({ message: "Could not find the 'size_source' column of 'prospects' in the schema cache" });
     const onDataChanged = vi.fn();

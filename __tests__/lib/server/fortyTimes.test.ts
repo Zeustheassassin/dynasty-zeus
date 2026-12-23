@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from "vitest";
-import { COMBINE_CSV_URL, fetchCombinePosition, fetchProjectedPosition, walterFootballUrl } from "@/lib/server/fortyTimes";
+import { COMBINE_CSV_URL, fetchCombineForties, fetchProjectedPosition, walterFootballUrl } from "@/lib/server/fortyTimes";
 
 const answer = (status: number, body = "") => vi.fn(async () => new Response(body, { status }));
 
@@ -25,16 +25,18 @@ describe("fetchProjectedPosition", () => {
   });
 });
 
-describe("fetchCombinePosition", () => {
-  it("reads nflverse's combine.csv for the year at the position", async () => {
+describe("fetchCombineForties", () => {
+  it("reads nflverse's combine.csv for the year, every skill position", async () => {
     const f = answer(200, CSV);
-    expect(await fetchCombinePosition(2026, "WR", f as unknown as typeof fetch))
-      .toEqual([{ name: "Carnell Tate", school: "Ohio St.", position: "WR", forty: 4.53, weight: 192 }]);
+    expect(await fetchCombineForties(2026, f as unknown as typeof fetch)).toEqual([
+      { name: "Jeremiyah Love", school: "Notre Dame", position: "RB", forty: 4.36, weight: 212 },
+      { name: "Carnell Tate", school: "Ohio St.", position: "WR", forty: 4.53, weight: 192 },
+    ]);
     expect((f.mock.calls[0] as unknown as [string])[0]).toBe(COMBINE_CSV_URL);
   });
 
   it("is null while the year's combine isn't in the file, and throws on a failed read", async () => {
-    await expect(fetchCombinePosition(2027, "RB", answer(200, CSV) as unknown as typeof fetch)).resolves.toBeNull();
-    await expect(fetchCombinePosition(2026, "RB", answer(502) as unknown as typeof fetch)).rejects.toThrow(/combine.csv answered 502/);
+    await expect(fetchCombineForties(2027, answer(200, CSV) as unknown as typeof fetch)).resolves.toBeNull();
+    await expect(fetchCombineForties(2026, answer(502) as unknown as typeof fetch)).rejects.toThrow(/combine.csv answered 502/);
   });
 });

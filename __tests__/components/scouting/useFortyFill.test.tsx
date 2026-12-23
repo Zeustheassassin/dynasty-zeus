@@ -87,6 +87,18 @@ describe("useFortyFill", () => {
     expect(onDataChanged).toHaveBeenCalledTimes(1);
   });
 
+  it("offers a combine 40 the combine lists at another position", async () => {
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({
+      year: 2026, position: "WR", combine: [], projected: [],
+      combineElsewhere: [{ name: "Eli Heidenreich", school: "Navy", position: "RB", forty: 4.44, weight: 198 }],
+    } satisfies FortyTimesResponse), { status: 200 }));
+    const { result } = renderHook(() => useFortyFill());
+    await act(async () => { await result.current.start([p("eli", "Eli Heidenreich", "Navy", 2026, { position: "WR" })], "WR"); });
+    expect(result.current.changes.map((c) => [c.prospectId, c.kind, c.on, c.time, c.note])).toEqual([["eli", "combine", true, 4.44, "the combine has him at RB"]]);
+    expect(result.current.summary!.years).toEqual([{ year: 2026, combine: 1, projected: 0 }]);
+    expect(result.current.summary!.notFound).toEqual([]);
+  });
+
   it("stops with the route's message when a class can't be read", async () => {
     fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ error: "Too many requests" }), { status: 429 }));
     const { result } = renderHook(() => useFortyFill());

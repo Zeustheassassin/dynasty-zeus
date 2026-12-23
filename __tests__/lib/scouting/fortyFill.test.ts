@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  decodeEntities, fortyChanges, fortyPatches, matchFortyRows, nearName, parseCombineCsv, parseWalterFootballPage, sameSchool, schoolKey,
+  decodeEntities, fortyChanges, fortyPatches, matchFortyElsewhere, matchFortyRows, nearName, parseCombineCsv, parseWalterFootballPage, sameSchool, schoolKey,
   PROJECTED_FROM, type FortyFillProspect, type FortyRow,
 } from "@/lib/scouting/fortyFill";
 
@@ -157,6 +157,32 @@ describe("matchFortyRows", () => {
     // Two prospects reaching for one row by a near name get neither.
     const twins = [prospect("a", "De'Zhaun Stribling", "Ole Miss", { position: "WR" }), prospect("b", "De'Zh Stribling", "Ole Miss", { position: "WR" })];
     expect(matchFortyRows(twins, rows, 2027, near).size).toBe(0);
+  });
+});
+
+// The 2026 combine had Navy's Eli Heidenreich at RB (4.44); the board has him at WR, and Fill 40s reads one position.
+describe("matchFortyElsewhere", () => {
+  const eli = prospect("eli", "Eli Heidenreich", "Navy", { position: "WR", draft_class_year: 2026 });
+  const rb = row("Eli Heidenreich", "Navy", 4.44, 198, "RB");
+
+  it("finds a player the combine lists at another position, by his name and his school", () => {
+    const m = matchFortyElsewhere([eli], [rb, row("Someone Else", "Navy", 4.6, 240, "TE")], 2026, new Map());
+    expect(m.get("eli")).toEqual({ row: rb, schoolDiffers: false, listedAt: "RB" });
+    const [c] = fortyChanges([eli], m, new Map());
+    expect(c).toMatchObject({ kind: "combine", time: 4.44, weight: 198, on: true, note: "the combine has him at RB" });
+    expect(fortyPatches([c]).get("eli")).toEqual({ forty_time: 4.44, forty_source: "combine", forty_weight: 198 });
+  });
+
+  it("leaves it when anything is less than sure", () => {
+    const none = (ps: FortyFillProspect[], rows: FortyRow[], found: Map<string, unknown> = new Map()) => expect(matchFortyElsewhere(ps, rows, 2026, found).size).toBe(0);
+    none([eli], [rb], new Map([["eli", {}]]));                                   // already matched at his own position
+    none([eli], [row("Eli Heidenreich", "Army", 4.44, 198, "RB")]);              // another school
+    none([eli], [row("Eli Heidenreich", null, 4.44, 198, "RB")]);                // the combine doesn't say the school
+    none([{ ...eli, school: null }], [rb]);                                       // nor does the board
+    none([eli], [rb, row("Eli Heidenreich", "Navy", 4.7, 245, "TE")]);           // two rows of his name
+    none([eli], [row("Eli Heidenreich", "Navy", 4.44, 198, "WR")]);              // his own position is matchFortyRows' to find
+    none([{ ...eli, draft_class_year: 2027 }], [rb]);                            // another class
+    none([eli, prospect("eli2", "Eli Heidenreich", "Navy", { position: "TE", draft_class_year: 2026 })], [rb]); // two prospects, one row
   });
 });
 

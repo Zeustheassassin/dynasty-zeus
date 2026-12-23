@@ -301,6 +301,32 @@ function leadKeys(line: string): Set<string> {
   return keys;
 }
 
+/**
+ * About when each event is held, month and day of the draft year, in the
+ * order they come: the other all-star games, the Shrine Bowl, the Senior Bowl,
+ * then pro days (the combine sits between and is never dated).
+ */
+const USUAL_DAY: Record<Exclude<SizeSource, "combine">, string> = {
+  all_star: "01-15", shrine_bowl: "01-25", senior_bowl: "01-31", pro_day: "03-15",
+};
+
+const USUAL_HELD: Record<keyof typeof USUAL_DAY, string> = {
+  all_star: "the all-star games are", shrine_bowl: "the Shrine Bowl is", senior_bowl: "the Senior Bowl is", pro_day: "pro days are",
+};
+
+/**
+ * The day a measurement with no date of its own is saved under: about when
+ * its event is held, in his class's draft year (every measurement but the
+ * combine's needs a day, and the later one outranks the earlier). Null for the
+ * combine, or with no class on him. The user, 2026-12-23, on an answer whose
+ * lines were pro days at a dozen schools, three of them undated: "it still
+ * wants me to pick like senior day or something on the source but the sources
+ * all over the place".
+ */
+export function usualDay(source: SizeSource, classYear: number | null | undefined): string | null {
+  return source === "combine" || classYear == null ? null : `${classYear}-${USUAL_DAY[source]}`;
+}
+
 /** The draft a measurement on this day belongs to: January–April is that spring's draft, May on the next one. */
 export function draftYearOf(measuredOn: string): number | null {
   const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(measuredOn);
@@ -359,6 +385,8 @@ export interface PastedList {
   repeated: { id: string; name: string }[];
   /** Lines read as a size or a 40 (the rest of the paste is headers and blanks). */
   sized: number;
+  /** Lines with no date, for a prospect with no class to take the usual one from: left out. */
+  undated: string[];
 }
 
 /**
@@ -367,8 +395,12 @@ export interface PastedList {
  * header's 40 column when the paste has a header row and the line has as many
  * cells; with no header, the first time on the line). A line that names its
  * own source ("combine", "pro day") or day is read as that, over `source` and
- * `measuredOn`; one that names two sources comes in unticked. Links are
- * dropped before anything is read. It goes to the one prospect whose whole name is in it (the
+ * `measuredOn`; one that names two sources comes in unticked. `source` and
+ * `measuredOn` describe one event, for the lines that don't say: a line with
+ * no day takes `measuredOn` only when its source is `source`, else (and
+ * always when `measuredOn` is null) about when its event is held in his
+ * class's draft year (`usualDay`), said on the review line without unticking
+ * it. Links are dropped before anything is read. It goes to the one prospect whose whole name is in it (the
  * longest name when two fit, as "Will Lee" and "Will Lee Smith"), else whose
  * name it starts with once punctuation is dropped ("C.J. Allen" for CJ
  * Allen). A prospect on two lines from the same source gets neither; on
@@ -377,13 +409,14 @@ export interface PastedList {
  * latest day's, a line with a height first) and the 40 from the line that has one (`fortyFrom`).
  */
 export function matchPastedList(
-  text: string, pool: readonly SizeProspect[], source: SizeSource, measuredOn: string,
+  text: string, pool: readonly SizeProspect[], source: SizeSource, measuredOn: string | null,
 ): PastedList {
   const names = pool.map((p) => ({ p, words: wordsOf(p.name), squashed: normalizeRookieName(p.name) }))
     .filter((n) => n.words.trim() !== "" && n.squashed !== "");
-  const byProspect = new Map<string, { line: string; size: LineSize | null; forty: number | null; source: SizeSource; day: string; twoSources: boolean }[]>();
+  const byProspect = new Map<string, { line: string; size: LineSize | null; forty: number | null; source: SizeSource; day: string | null; assumed: boolean; twoSources: boolean }[]>();
   const unmatched: string[] = [];
   const ambiguous: string[] = [];
+  const undated: string[] = [];
   let sized = 0;
   const raws = text.split(/\r?\n/);
   const header = pastedHeader(raws);
@@ -423,7 +456,13 @@ export function matchPastedList(
     }
     if (fits.length > 1) { ambiguous.push(shown); continue; }
     const id = fits[0].p.id;
-    byProspect.set(id, [...(byProspect.get(id) ?? []), { line: shown, size, forty, source: lineSource, day: self.day ?? measuredOn, twoSources: self.sources.length > 1 }]);
+    // His day: the line's own; else the panel's when the line is from the panel's event; else about when its event is held.
+    const given = self.day ?? (lineSource === source && measuredOn ? measuredOn : null);
+    const day = lineSource === "combine" ? null : given ?? usualDay(lineSource, fits[0].p.draft_class_year);
+    if (lineSource !== "combine" && day == null) { undated.push(shown); continue; }
+    byProspect.set(id, [...(byProspect.get(id) ?? []), {
+      line: shown, size, forty, source: lineSource, day, assumed: lineSource !== "combine" && given == null, twoSources: self.sources.length > 1,
+    }]);
   }
   const matches = new Map<string, SizeMatch>();
   const repeated: PastedList["repeated"] = [];
@@ -438,15 +477,15 @@ export function matchPastedList(
       // line that has one (the combine's first).
       const sized = hits.filter((h) => h.size);
       const tall = (h: typeof sizeHit) => (h.size?.heightEighths != null ? 1 : 0);
-      sizeHit = sized.find((h) => h.source === "combine") ?? [...sized].sort((a, b) => tall(b) - tall(a) || b.day.localeCompare(a.day))[0] ?? hits[0];
+      sizeHit = sized.find((h) => h.source === "combine") ?? [...sized].sort((a, b) => tall(b) - tall(a) || (b.day ?? "").localeCompare(a.day ?? ""))[0] ?? hits[0];
       const timed = hits.filter((h) => h.forty != null);
       fortyHit = timed.find((h) => h.source === "combine") ?? timed[0] ?? sizeHit;
     }
     // The combine is undated (it outranks the rest whenever it was), so its day is neither saved nor checked.
-    const dayOf = (h: typeof sizeHit) => (h.source === "combine" ? null : h.day);
+    const dayOf = (h: typeof sizeHit) => h.day;
     const notesOf = (h: typeof sizeHit) => {
       const pos = linePosition(lineSelf(h.line).text);
-      const cycle = h.source === "combine" ? null : draftYearOf(h.day);
+      const cycle = h.day == null ? null : draftYearOf(h.day);
       return [
         pos && SAME_POSITION[p.position] && !SAME_POSITION[p.position].includes(pos) && pos !== "ATH"
           ? `the list has him at ${pos}` : null,
@@ -456,16 +495,21 @@ export function matchPastedList(
       ].filter((x): x is string => x != null);
     };
     const notes = [...new Set([...notesOf(sizeHit), ...(fortyHit === sizeHit ? [] : notesOf(fortyHit))])];
+    // A day the line didn't give is said, and doesn't untick it.
+    const assumedOf = (h: typeof sizeHit) => (h.assumed && h.day
+      ? `no date on the line: saved as ${dayText(h.day)}, about when ${USUAL_HELD[h.source as keyof typeof USUAL_HELD]} held` : null);
+    const remarks = [...new Set([assumedOf(sizeHit), fortyHit === sizeHit ? null : assumedOf(fortyHit)].filter((x): x is string => x != null))];
     const forty = fortyHit.forty;
     matches.set(p.id, {
       measurement: { source: sizeHit.source, measuredOn: dayOf(sizeHit), heightEighths: sizeHit.size?.heightEighths ?? null, weight: sizeHit.size?.weight ?? null },
       line: fortyHit === sizeHit ? sizeHit.line : `${sizeHit.line}\n${fortyHit.line}`,
       ...(notes.length ? { note: notes.join("; ") } : {}),
+      ...(remarks.length ? { remark: remarks.join("; ") } : {}),
       ...(forty != null ? { forty } : {}),
       ...(forty != null && fortyHit !== sizeHit ? { fortyFrom: { source: fortyHit.source, measuredOn: dayOf(fortyHit), weight: fortyHit.size?.weight ?? null } } : {}),
     });
   }
-  return { matches, unmatched, ambiguous, repeated, sized };
+  return { matches, unmatched, ambiguous, repeated, sized, undated };
 }
 
 // ── The combine (nflverse combine.csv) ──────────────────────────────────────

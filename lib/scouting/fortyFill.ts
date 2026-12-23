@@ -43,6 +43,8 @@ export interface FortyTimesResponse {
   position: FortyPos;
   /** The combine's 40s; null when that year's combine isn't in the data yet. */
   combine: FortyRow[] | null;
+  /** The combine's 40s at the other three positions, for a player it lists at another one (`matchFortyElsewhere`). */
+  combineElsewhere?: FortyRow[];
   combineError?: string;
   projected: FortyRow[];
   projectedError?: string;
@@ -186,6 +188,8 @@ export interface FortyMatch<R extends NamedRow = FortyRow> {
   schoolDiffers: boolean;
   /** Set when the source spells his name differently (a near match, `nearNames`): the source's spelling. */
   spelledAs?: string;
+  /** Set when the combine lists him at another skill position (`matchFortyElsewhere`): that position. */
+  listedAt?: FortyPos;
 }
 
 /** What matching needs from a source's row (a 40, or a combine size: measuredSize.ts). */
@@ -258,6 +262,32 @@ export function matchFortyRows<R extends NamedRow = FortyRow>(
   return found;
 }
 
+/**
+ * The combine's 40 for a prospect it lists at another skill position (the
+ * 2026 combine had Navy's Eli Heidenreich at RB, the board at WR, so his 4.44
+ * was never offered and came back from a search tool as a pro day's): for
+ * prospects `found` doesn't have, the one row of his name, from his school
+ * (both sides must say it), at a position other than his. Two prospects
+ * reaching for one row get neither. It carries the combine's position
+ * (`listedAt`) so the review line can say so.
+ */
+export function matchFortyElsewhere(
+  prospects: readonly FortyProspect[], elsewhere: readonly FortyRow[], year: number, found: ReadonlyMap<string, unknown>,
+): Map<string, FortyMatch> {
+  const out = new Map<string, FortyMatch>();
+  const claims = new Map<FortyRow, string[]>();
+  for (const p of prospects) {
+    if (found.has(p.id) || p.draft_class_year !== year || !isFortyPos(p.position) || !p.school) continue;
+    const name = normalizeRookieName(p.name);
+    const cands = elsewhere.filter((r) => r.position !== p.position && r.school && schoolKey(r.school) === schoolKey(p.school!) && normalizeRookieName(r.name) === name);
+    if (cands.length !== 1) continue;
+    claims.set(cands[0], [...(claims.get(cands[0]) ?? []), p.id]);
+    out.set(p.id, { row: cands[0], schoolDiffers: false, listedAt: cands[0].position });
+  }
+  for (const ids of claims.values()) if (ids.length > 1) for (const id of ids) out.delete(id);
+  return out;
+}
+
 // ── The changes to review ───────────────────────────────────────────────────
 
 export interface FortyFillProspect extends FortyProspect {
@@ -300,7 +330,8 @@ function currentText(p: FortyFillProspect): string {
  * unticked. Projected: only for prospects with no real 40 (nor one coming in
  * this run), when it's new or moved. A row from a different school stays
  * unticked. A row matched on a near name (the source spells him differently)
- * stays ticked and says the source's spelling.
+ * stays ticked and says the source's spelling; so does a combine row at
+ * another position, which says the position.
  */
 export function fortyChanges(
   prospects: readonly FortyFillProspect[],
@@ -320,6 +351,7 @@ export function fortyChanges(
         const notes = [
           c.schoolDiffers ? `the combine lists him at ${c.row.school}` : null,
           c.spelledAs ? `the combine spells him ${c.spelledAs}` : null,
+          c.listedAt ? `the combine has him at ${c.listedAt}` : null,
           typedDiffers ? "differs from the combine time you have" : null,
         ].filter((x): x is string => x != null);
         out.push({

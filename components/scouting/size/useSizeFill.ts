@@ -2,7 +2,7 @@
 // Prospect Data sheet → Measured sizes (migration 108, stage 5 of the
 // 2026-11-26 scouting plan): the combine's heights and weights from nflverse
 // (POST /api/scouting/combine-sizes, one request per class shown), or a pasted
-// list with its source and day. lib/scouting/measuredSize.ts matches them to
+// list (each line's own source and day, else the panel's). lib/scouting/measuredSize.ts matches them to
 // every QB / RB / WR / TE in the classes shown and lists what would change.
 // Nothing is saved until the user applies the ticked changes, written
 // straight to Supabase under their own RLS.
@@ -29,7 +29,7 @@ export interface SizeFillSummary {
   /** The combine: prospects in a class it has that it didn't list (not invited, or spelled differently). */
   notFound?: { id: string; name: string; position: string; year: number }[];
   /** A pasted list: what was read, and what didn't land on anyone. */
-  pasted?: Omit<PastedList, "matches"> & { source: SizeSource; measuredOn: string };
+  pasted?: Omit<PastedList, "matches"> & { source: SizeSource; measuredOn: string | null };
   /** Matched, but an outranking measurement is on file. */
   kept: SizeKept[];
   /** Matched with the same numbers and source already on file. */
@@ -49,7 +49,8 @@ export interface UseSizeFillReturn {
   /** Show the two ways in. */
   open: () => void;
   readCombine: (pool: readonly SizeProspect[]) => Promise<void>;
-  readPaste: (pool: readonly SizeProspect[], text: string, source: SizeSource, measuredOn: string) => void;
+  /** `source` and `measuredOn` are for the lines that don't say; a null day = about when each line's event is held. */
+  readPaste: (pool: readonly SizeProspect[], text: string, source: SizeSource, measuredOn: string | null) => void;
   toggle: (key: string) => void;
   setAll: (on: boolean) => void;
   apply: () => Promise<void>;
@@ -143,7 +144,7 @@ export function useSizeFill(onDataChanged?: () => void): UseSizeFillReturn {
     }
   }, [reset, toReview]);
 
-  const readPaste = useCallback((pool: readonly SizeProspect[], text: string, source: SizeSource, measuredOn: string) => {
+  const readPaste = useCallback((pool: readonly SizeProspect[], text: string, source: SizeSource, measuredOn: string | null) => {
     reset();
     const { matches, ...rest } = matchPastedList(text, pool, source, measuredOn);
     toReview(pool, matches, { how: "paste", pasted: { ...rest, source, measuredOn } });
