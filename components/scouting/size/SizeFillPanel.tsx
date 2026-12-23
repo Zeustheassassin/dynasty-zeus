@@ -2,10 +2,13 @@
 // The Prospect Data sheet's Measured sizes panel (migration 108): the two
 // ways in (the combine from nflverse, or a pasted list with its source and
 // day), progress, then every change (the ticked ones are saved) and what
-// didn't land. State lives in useSizeFill; the rules in measuredSize.ts.
+// didn't land. A pasted combine or pro-day list can carry his 40 too, as its
+// own line. State lives in useSizeFill; the rules in measuredSize.ts.
 
-import { useState } from "react";
-import { PASTE_SOURCES, sizeSourceInfo, type SizeChange, type SizeProspect } from "../../../lib/scouting/measuredSize";
+import { useMemo, useState } from "react";
+import {
+  PASTE_SOURCES, fortySourceOf, missingOfficial, missingOfficialText, sizeSourceInfo, type SizeChange, type SizeProspect,
+} from "../../../lib/scouting/measuredSize";
 import type { SizeSource } from "../../../lib/types";
 import { STATUS_CLASSES } from "../../../lib/uiTheme";
 import { buttonClass } from "../../ui/Button";
@@ -69,8 +72,8 @@ function Summary({ s }: { s: SizeFillSummary }) {
       ))}
       {s.pasted && (
         <p>
-          {s.pasted.sized} line{s.pasted.sized === 1 ? "" : "s"} with a size read as {sizeSourceInfo(s.pasted.source)?.label}
-          {s.pasted.source === "combine" ? "" : `, ${s.pasted.measuredOn}`}.
+          {s.pasted.sized} line{s.pasted.sized === 1 ? "" : "s"} with a size{fortySourceOf(s.pasted.source) ? " or a 40" : ""} read as {sizeSourceInfo(s.pasted.source)?.label}
+          {s.pasted.source === "combine" ? "" : `, ${s.pasted.measuredOn}`} (a line that names its own source or date is read as that).
         </p>
       )}
       {s.unchanged > 0 && <p>{s.unchanged} already on file with these numbers.</p>}
@@ -86,7 +89,7 @@ function Summary({ s }: { s: SizeFillSummary }) {
         <details>
           <summary className="cursor-pointer text-ink-2">Kept as they are ({s.kept.length}): the combine, then the latest measurement, outrank the rest</summary>
           <ul className="mt-1 space-y-0.5 pl-3">
-            {s.kept.map((k) => <li key={k.id}><span className="text-ink-2">{k.name}</span>: {k.why}</li>)}
+            {s.kept.map((k, i) => <li key={`${k.id}.${i}`}><span className="text-ink-2">{k.name}</span>: {k.why}</li>)}
           </ul>
         </details>
       )}
@@ -118,7 +121,19 @@ export default function SizeFillPanel({ fill, pool, classes }: {
   const [text, setText] = useState("");
   const [source, setSource] = useState<SizeSource>("senior_bowl");
   const [measuredOn, setMeasuredOn] = useState(today);
+  const [copied, setCopied] = useState<"yes" | "no" | null>(null);
+  const missing = useMemo(() => missingOfficial(pool), [pool]);
+  const request = useMemo(() => missingOfficialText(missing), [missing]);
   if (phase === "idle" && !error) return null;
+  const copyRequest = async () => {
+    try {
+      await navigator.clipboard.writeText(request);
+      setCopied("yes");
+    } catch {
+      // The clipboard was refused: the list is in the box below to copy by hand.
+      setCopied("no");
+    }
+  };
 
   return (
     <section aria-label="Measured sizes" className="space-y-2.5 border-t border-line bg-ground/60 px-4 py-4 text-[13px] text-ink-2">
@@ -155,12 +170,47 @@ export default function SizeFillPanel({ fill, pool, classes }: {
               )}
             </div>
             <textarea value={text} onChange={(e) => setText(e.target.value)} rows={5} aria-label="Pasted measurements"
-              placeholder={"One player per line: name, height, weight (any order, extra columns are fine)\nJordan Doe  RB  Florida  6003  228\nC.J. Roe, WR, Georgia, 5'11 1/4\", 197 lbs"}
+              placeholder={"One player per line: name, height, weight (any order, extra columns are fine)\nJordan Doe  RB  Florida  6003  228\nC.J. Roe, WR, Georgia, 5'11 1/4\", 197 lbs, 4.45"}
               className="w-full rounded-[9px] border border-line-strong bg-ground px-3 py-2 font-mono text-[12px] text-ink placeholder:text-ink-3 focus:border-ink-3 focus:outline-none" />
             <p className="text-ink-3">Heights as 6003, 6&apos;0 3/8&quot;, 6-0 3/8 or 72.375; matched by name across every position in the {classes} class{classes.includes("–") ? "es" : ""}.</p>
+            {fortySourceOf(source) && (
+              <p className="text-ink-3">
+                A 40 on the line is read too, as its own change: from the 40 column when you paste a table with its header row, else the first time from 4.10 to 5.99
+                on the line (check that a shuttle isn&apos;t read for a player who didn&apos;t run). A line with only a name and a 40 works.
+                {source === "pro_day" ? " A pro day is hand-timed: it is saved as run, and the scores add 0.05. It never replaces a combine time." : ""}
+              </p>
+            )}
             <button onClick={() => fill.readPaste(pool, text, source, measuredOn)} disabled={!text.trim() || !measuredOn || pool.length === 0} className={go}>
               Read the list
             </button>
+          </div>
+          <div className="space-y-1.5 md:col-span-2">
+            <p className="font-semibold text-ink">Who is missing official numbers</p>
+            <p className="text-ink-2">
+              {missing.length === 0
+                ? `Every prospect in the ${classes} class${classes.includes("–") ? "es" : ""} has a measured size and a timed 40.`
+                : `${missing.length} of ${pool.length} in the ${classes} class${classes.includes("–") ? "es" : ""}: ${missing.filter((m) => m.size).length} with no measured size (theirs is a listed one), `
+                  + `${missing.filter((m) => m.forty).length} with no timed 40 (a projected one doesn't count).`}
+            </p>
+            {missing.length > 0 && (
+              <>
+                <p className="text-ink-3">
+                  The list is worded as a request for a search or AI tool: it asks for one line a player, in the order the paste above reads, with the source and a link.
+                  Paste the answer above. A line that says combine or pro day (and its date) is saved as that: a measured size and a timed 40, never a listed or projected one.
+                  Check each number against its link before saving: a tool can make one up, and every change is listed for you to tick first.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button onClick={copyRequest} className={go}>Copy the list ({missing.length})</button>
+                  {copied === "yes" && <span className="text-ink-2" role="status">Copied.</span>}
+                  {copied === "no" && <span className="text-ink-2" role="status">Couldn&apos;t reach the clipboard: copy it from the box below.</span>}
+                </div>
+                <details open={copied === "no" || undefined}>
+                  <summary className="cursor-pointer text-ink-2">Show the list</summary>
+                  <textarea readOnly value={request} rows={8} aria-label="The request to copy" onFocus={(e) => e.currentTarget.select()}
+                    className="mt-1 w-full rounded-[9px] border border-line-strong bg-ground px-3 py-2 font-mono text-[12px] text-ink focus:border-ink-3 focus:outline-none" />
+                </details>
+              </>
+            )}
           </div>
           <div className="md:col-span-2"><button onClick={fill.close} className={btn}>Close</button></div>
         </div>

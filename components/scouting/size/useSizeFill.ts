@@ -11,7 +11,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { withConcurrency } from "../../../lib/concurrency";
 import { logger } from "../../../lib/logger";
 import {
-  matchCombineSizes, matchPastedList, sizeChanges,
+  matchCombineSizes, matchPastedList, pastedFortyChanges, sizeChanges,
   type CombineSizesResponse, type PastedList, type SizeChange, type SizeKept, type SizeMatch, type SizeProspect,
 } from "../../../lib/scouting/measuredSize";
 import { supabase } from "../../../lib/supabaseclient";
@@ -71,7 +71,7 @@ async function readYear(year: number): Promise<CombineSizesResponse> {
   return body;
 }
 
-/** The columns 108 adds; a save naming one of them before 108 is applied. */
+/** The columns 108 adds; a save naming one of them before 108 is applied. (A pasted 40 saves 099's columns.) */
 const NEEDS_108 = /size_source|size_measured_on|listed_height|listed_weight/;
 
 /** `onDataChanged`: the hub reloads its prospects after saving. */
@@ -90,10 +90,16 @@ export function useSizeFill(onDataChanged?: () => void): UseSizeFillReturn {
   const toReview = useCallback((
     pool: readonly SizeProspect[], matches: ReadonlyMap<string, SizeMatch>, rest: Omit<SizeFillSummary, "kept" | "unchanged" | "saved">,
   ) => {
-    const { changes: list, kept } = sizeChanges(pool, matches);
+    const sizes = sizeChanges(pool, matches);
+    // A pasted combine or pro-day list can carry his 40: its own line, right under his size.
+    const forties = pastedFortyChanges(pool, matches);
+    const order = new Map(pool.map((p, i) => [p.id, i]));
+    const list = [...sizes.changes, ...forties.changes].sort((a, b) => (order.get(a.prospectId) ?? 0) - (order.get(b.prospectId) ?? 0));
+    const kept = [...sizes.kept, ...forties.kept];
+    const touched = new Set([...list.map((c) => c.prospectId), ...kept.map((k) => k.id)]);
     setChanges(list);
     setSelected(new Set(list.filter((c) => c.on).map((c) => c.key)));
-    setSummary({ ...rest, kept, unchanged: matches.size - list.length - kept.length, saved: 0 });
+    setSummary({ ...rest, kept, unchanged: [...matches.keys()].filter((id) => !touched.has(id)).length, saved: 0 });
     setPhase("review");
   }, []);
 

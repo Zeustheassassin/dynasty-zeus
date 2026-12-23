@@ -81,6 +81,21 @@ describe("useSizeFill", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("lists a pasted pro-day 40 as its own change under his size, and saves both as measured", async () => {
+    const { result } = renderHook(() => useSizeFill());
+    const pool = [p("doe", "Jordan Doe", 2026, { position: "WR", school: "Iowa" }), p("lee", "Sam Lee", 2026, { forty_time: 4.5, forty_source: "combine" })];
+    act(() => result.current.readPaste(pool, "Jordan Doe, WR, Iowa, 6'0 3/8\", 205, 4.45, pro day, 2026-03-12\nSam Lee, RB, Penn State, 4.41, pro day, 2026-03-12", "senior_bowl", "2026-12-23"));
+    expect(result.current.changes.map((c) => [c.key, c.on, c.to])).toEqual([["doe|size", true, `6'0 3/8" 205`], ["doe|forty", true, "4.45 pro day at 205 lb"]]);
+    // A pro day never replaces the combine time on file.
+    expect(result.current.summary?.kept.map((k) => k.id)).toEqual(["lee"]);
+    expect(result.current.summary?.unchanged).toBe(0);
+    await act(async () => { await result.current.apply(); });
+    const saved = Object.fromEntries(UPDATES.map((u) => [Object.keys(u.patch).includes("forty_time") ? "forty" : "size", u.patch]));
+    expect(saved.size).toMatchObject({ height: `6'0 3/8"`, weight: 205, size_source: "pro_day", size_measured_on: "2026-03-12", listed_height: `6'0"`, listed_weight: 220 });
+    expect(saved.forty).toMatchObject({ forty_time: 4.45, forty_source: "pro_day", forty_weight: 205 });
+    expect(result.current.summary?.saved).toBe(2);
+  });
+
   it("names migration 108 when a save fails on its columns", async () => {
     ERRORS.push({ message: "Could not find the 'size_source' column of 'prospects' in the schema cache" });
     const onDataChanged = vi.fn();
