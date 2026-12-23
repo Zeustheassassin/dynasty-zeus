@@ -15,7 +15,7 @@ const db = vi.hoisted(() => ({
 vi.mock("@/lib/supabaseclient", () => ({
   supabase: {
     from: () => ({
-      select: () => ({ eq: () => ({ order: () => Promise.resolve({ data: [], error: null }) }) }),
+      select: () => ({ eq: () => ({ order: () => ({ order: () => ({ range: () => Promise.resolve({ data: [], error: null }) }) }) }) }),
       insert: (row: Record<string, unknown>) => {
         db.inserts.push(row);
         const missing = "prediction" in row && !db.hasColumn;

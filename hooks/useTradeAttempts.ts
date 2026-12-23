@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import type { User as SupabaseUser } from "@supabase/auth-js";
 import { supabase } from "../lib/supabaseclient";
+import { selectAllSettled } from "../lib/supabasePages";
 import type { TradeAttempt, TradeAttemptStatus } from "../lib/types";
 import { getLeagueChainIndex, useLeagueChainIndex } from "./useLeagueChain";
 import { chainLeagueIds, rehomeLeagueRows } from "../lib/leagueChain";
@@ -27,12 +28,28 @@ export function useTradeAttempts(supabaseUser: SupabaseUser | null) {
   useEffect(() => {
     if (!supabaseUser?.id) { setAllTradeAttempts([]); return; }
     let cancelled = false;
-    supabase
+    const uid = supabaseUser.id;
+    // Every offer, a page at a time: one request stops at 1,000 rows, and the log was past that (1,352 on
+    // 2026-12-23), so the oldest offers were missing from the Finder and the League page. id breaks ties.
+    void selectAllSettled((from, to) => supabase
       .from("trade_attempts")
       .select("*")
-      .eq("user_id", supabaseUser.id)
+      .eq("user_id", uid)
       .order("attempted_at", { ascending: false })
-      .then(({ data }) => { if (!cancelled && data) setAllTradeAttempts(data as TradeAttempt[]); });
+      .order("id")
+      .range(from, to))
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (error) { log.error("trade attempts (every league) not read", { err: error.message }); return; }
+        if (!data) return;
+        const read = data as TradeAttempt[];
+        const readIds = new Set(read.map((a) => a.id));
+        // An offer logged while the pages were being read isn't in them: it stays, at the front (newest first).
+        setAllTradeAttempts((prev) => {
+          const logged = prev.filter((a) => a.user_id === uid && !readIds.has(a.id));
+          return logged.length > 0 ? [...logged, ...read] : read;
+        });
+      });
     return () => { cancelled = true; };
   }, [supabaseUser?.id]);
 
@@ -49,13 +66,15 @@ export function useTradeAttempts(supabaseUser: SupabaseUser | null) {
     setTradeAttemptsError(null);
     setTradeAttemptsLeagueId(leagueId);
     try {
-      const { data, error } = await supabase
+      const { data, error } = await selectAllSettled((from, to) => supabase
         .from("trade_attempts")
         .select("*")
         .eq("user_id", user.id)
         // Every season of the league: offers logged before a renewal sit under last season's id.
         .in("league_id", chainLeagueIds(getLeagueChainIndex(), leagueId))
-        .order("attempted_at", { ascending: false });
+        .order("attempted_at", { ascending: false })
+        .order("id")
+        .range(from, to));
       if (seq !== loadSeq.current) return; // a newer league switch happened — discard
       if (error) {
         setTradeAttemptsError("Couldn't load trade attempts — try again.");

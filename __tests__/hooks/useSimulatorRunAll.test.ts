@@ -14,7 +14,10 @@ vi.mock("@/lib/supabaseclient", () => ({
   supabase: {
     from: () => ({
       select: () => ({
-        eq: () => { db.selects++; return Promise.resolve({ data: db.rows, error: null }); },
+        // The saved odds are read a page at a time: .order("league_id").order("roster_id").range(from, to).
+        eq: () => ({ order: () => ({ order: () => ({
+          range: () => { db.selects++; return Promise.resolve({ data: db.rows, error: null }); },
+        }) }) }),
       }),
     }),
     auth: { getSession: () => Promise.resolve({ data: { session: { access_token: "tok" } } }) },

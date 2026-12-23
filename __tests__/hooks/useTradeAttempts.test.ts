@@ -14,8 +14,12 @@ function deferred<T>() {
 type QueryResult = { data: unknown; error: { message: string } | null };
 
 // Queued deferred results consumed in FIFO order by successive
-// loadTradeAttempts() calls' .order() terminal call.
+// loadTradeAttempts() calls' .range() terminal call (the reads are paged:
+// .order("attempted_at").order("id").range(from, to)).
 let queue: Array<ReturnType<typeof deferred<QueryResult>>> = [];
+/** Every range the mount read (all leagues) asked for, and the rows it answers a page at a time. */
+let allRanges: Array<[number, number]> = [];
+let allRows: unknown[] = [];
 
 function nextDeferred() {
   const d = deferred<QueryResult>();
@@ -26,18 +30,28 @@ function nextDeferred() {
 vi.mock("@/lib/supabaseclient", () => ({
   supabase: {
     from: (_table: string) => ({
+      insert: (row: Record<string, unknown>) => ({
+        select: () => ({ single: () => Promise.resolve({ data: { ...row, id: "new-1" }, error: null }) }),
+      }),
       select: () => ({
         eq: () => ({
           // One league's load reads every season of the league (the league chain): .in("league_id", ids).
           in: () => ({
-            order: () => {
-              const d = queue.shift();
-              return d ? d.promise : Promise.resolve({ data: [], error: null });
-            },
+            order: () => ({ order: () => ({
+              range: () => {
+                const d = queue.shift();
+                return d ? d.promise : Promise.resolve({ data: [], error: null });
+              },
+            }) }),
           }),
           // Mount-effect query has only one .eq() before .order() — support
           // both shapes on the same chain object.
-          order: () => Promise.resolve({ data: [], error: null }),
+          order: () => ({ order: () => ({
+            range: (from: number, to: number) => {
+              allRanges.push([from, to]);
+              return Promise.resolve({ data: allRows.slice(from, to + 1), error: null });
+            },
+          }) }),
         }),
       }),
     }),
@@ -48,6 +62,30 @@ const user = { id: "auth-user-1" } as never;
 
 beforeEach(() => {
   queue = [];
+  allRanges = [];
+  allRows = [];
+});
+
+describe("useTradeAttempts — the whole offer log", () => {
+  it("reads past the 1,000 rows one request returns", async () => {
+    allRows = Array.from({ length: 1352 }, (_, i) => ({ id: `a${i}`, league_id: "L1" }));
+    const { result } = renderHook(() => useTradeAttempts(user));
+    await waitFor(() => expect(result.current.allTradeAttempts).toHaveLength(1352));
+    expect(allRanges).toEqual([[0, 999], [1000, 1999]]);
+  });
+
+  it("keeps an offer logged while the log was still being read", async () => {
+    allRows = [{ id: "old-1", user_id: "auth-user-1", league_id: "L1" }];
+    const { result } = renderHook(() => useTradeAttempts(user));
+    // Logged before the read lands (the mock's insert answers at once; the read takes a turn longer).
+    await act(async () => {
+      await result.current.markTradeAttempted({
+        league_id: "L1", partner_roster_id: 2, partner_name: "Other", give_players: [], give_picks: [],
+        receive_players: [], receive_picks: [], source: "CALCULATOR", initiated_by: "ME", status: "PENDING", counter_details: null,
+      } as never);
+    });
+    await waitFor(() => expect(result.current.allTradeAttempts.map((a) => a.id)).toEqual(["new-1", "old-1"]));
+  });
 });
 
 describe("useTradeAttempts — league-switch race guard", () => {

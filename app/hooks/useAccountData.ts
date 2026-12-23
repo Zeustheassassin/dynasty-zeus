@@ -202,7 +202,9 @@ export function useAccountData({
         .select("total_drafts")
         .eq("user_id", supabaseUser.id)
         .eq("year", parseInt(CURRENT_YEAR, 10))
-        .single();
+        // No compile yet for this year is the usual case for a new account: maybeSingle answers null, where
+        // single answers a 406 into the console.
+        .maybeSingle();
       if (cancelled || !meta) { setConsensusCurrentYear(null); return; }
       const { data: rows } = await supabase
         .from("consensus_draft_cache")

@@ -21,6 +21,22 @@ export async function selectAll<T>(page: (from: number, to: number) => PageResul
 }
 
 /**
+ * selectAll for a caller that reads `{ data, error }` the way one select answers it: a failed page comes back
+ * as that page's error with no data (never a throw, never half a list). Order by a unique key here too.
+ */
+export async function selectAllSettled<T, E extends { message: string }>(
+  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: E | null }>
+): Promise<{ data: T[] | null; error: E | null }> {
+  const out: T[] = [];
+  for (let from = 0; ; from += PAGE_ROWS) {
+    const { data, error } = await page(from, from + PAGE_ROWS - 1);
+    if (error) return { data: null, error };
+    out.push(...(data ?? []));
+    if (!data || data.length < PAGE_ROWS) return { data: out, error: null };
+  }
+}
+
+/**
  * The same with `parallel` pages in flight at once, from a row count (a head count query). The query must
  * order by a unique key, or rows can repeat or go missing between ranges.
  */

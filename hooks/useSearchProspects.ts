@@ -3,6 +3,7 @@
 // read the first time the search opens in a visit (names, position, school and class only), then kept for 10 minutes.
 import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabaseclient";
+import { selectAllSettled } from "../lib/supabasePages";
 import { logger } from "../lib/logger";
 
 const log = logger("hooks/useSearchProspects");
@@ -32,10 +33,13 @@ export function useSearchProspects(uid: string | null, enabled: boolean): Search
       return;
     }
     let cancelled = false;
-    supabase
+    // A page at a time (one request stops at 1,000 rows), so the search finds every prospect past that.
+    selectAllSettled((from, to) => supabase
       .from("prospects")
       .select("id, name, position, school, draft_class_year")
       .eq("user_id", uid)
+      .order("id")
+      .range(from, to))
       .then(({ data, error }) => {
         if (cancelled) return;
         if (error) { log.warn("prospects not read for the search", { code: error.code, message: error.message }); return; }

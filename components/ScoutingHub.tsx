@@ -13,6 +13,7 @@ import { SCOUTING_TABS, type ScoutingTab } from "../lib/siteNav";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import dynamic from "next/dynamic";
 import { supabase } from "../lib/supabaseclient";
+import { selectAllSettled } from "../lib/supabasePages";
 import { logger } from "../lib/logger";
 import { useLatestRequest } from "../hooks/useLatestRequest";
 import type {
@@ -459,12 +460,16 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
         { rows: contextRows, error: contextErr },
         { data: sampleData, error: sampleErr },
       ] = await Promise.all([
-        supabase.from("prospects").select("*").order("personal_rank", { ascending: true, nullsFirst: false }),
+        // Paged, as the games are: one request stops at 1,000 rows (668 prospects on 2026-12-23, ~150 added a
+        // month), and past that the unranked ones would drop off the end unseen. id breaks ties. The per-prospect
+        // views below (one row a prospect) are paged for the same reason.
+        selectAllSettled((from, to) => supabase.from("prospects").select("*")
+          .order("personal_rank", { ascending: true, nullsFirst: false }).order("id").range(from, to)),
         fetchAllGames().then(
           (rows) => ({ data: rows, error: null }),
           (error: { message?: string; code?: string; details?: string; hint?: string }) => ({ data: null, error }),
         ),
-        supabase.from("prospect_route_stats").select("*"),
+        selectAllSettled((from, to) => supabase.from("prospect_route_stats").select("*").order("prospect_id").range(from, to)),
         // WR SAE / cSAE, per game (migration 058). Its own query, so a failure only
         // blanks SAE / cSAE instead of failing prospect_route_stats too.
         fetchGameRouteCells().then(
@@ -483,9 +488,9 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
           (rows) => ({ data: rows, error: null }),
           (error: { message?: string; code?: string; details?: string; hint?: string }) => ({ data: null, error }),
         ),
-        supabase.from("prospect_rb_stats").select("prospect_id,total_snaps,run_type_stats_raw"),
-        supabase.from("prospect_qb_stats").select("prospect_id,total_snaps,total_throws,depth_zone_stats_raw"),
-        supabase.from("prospect_te_stats").select("prospect_id,total_snaps,total_routes,coverage_stats_raw,block_stats_raw"),
+        selectAllSettled((from, to) => supabase.from("prospect_rb_stats").select("prospect_id,total_snaps,run_type_stats_raw").order("prospect_id").range(from, to)),
+        selectAllSettled((from, to) => supabase.from("prospect_qb_stats").select("prospect_id,total_snaps,total_throws,depth_zone_stats_raw").order("prospect_id").range(from, to)),
+        selectAllSettled((from, to) => supabase.from("prospect_te_stats").select("prospect_id,total_snaps,total_routes,coverage_stats_raw,block_stats_raw").order("prospect_id").range(from, to)),
         // PFF stats (migration 063). Its own query, so a failure only blanks the PFF columns.
         fetchPffRows().then(
           (rows) => ({ rows, error: null }),
@@ -507,7 +512,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
         ),
         // Sample plays for Fully Charted (migration 102). Its own query: before
         // 102, Fully Charted reads the older views' counts instead.
-        supabase.from("prospect_sample_counts").select("prospect_id,qb_graded_throws,rb_known_runs,te_rated_routes"),
+        selectAllSettled((from, to) => supabase.from("prospect_sample_counts").select("prospect_id,qb_graded_throws,rb_known_runs,te_rated_routes").order("prospect_id").range(from, to)),
       ]);
       if (!isLoadCurrent(seq)) return; // superseded by a newer reload
       if (pErr) log.error("prospects load", { msg: pErr.message, code: pErr.code, details: pErr.details, hint: pErr.hint });

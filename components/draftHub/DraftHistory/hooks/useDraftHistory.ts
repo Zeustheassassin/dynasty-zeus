@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { supabase } from "../../../../lib/supabaseclient";
+import { selectAllSettled } from "../../../../lib/supabasePages";
 import { logger } from "../../../../lib/logger";
 import { usePlayers } from "../../../../lib/PlayersContext";
 import { useAuth } from "../../../../lib/AuthContext";
@@ -250,12 +251,18 @@ export function useDraftHistory(leagues: SleeperLeague[], user: SleeperUser | nu
     if (consensusHistory[selectedHistoryYear] !== undefined) return;
 
     void (async () => {
-      const { data } = await supabase
+      // A page at a time: one request stops at 1,000 rows, and a year compiled a few times is past that
+      // (2026 had 1,892 on 2026-12-23), so the newest compiles were missing from the trend. id breaks ties.
+      const { data, error } = await selectAllSettled((from, to) => supabase
         .from("consensus_draft_history")
         .select("player_id, avg_pick_no, snapshotted_at")
         .eq("user_id", supabaseUser.id)
         .eq("year", parseInt(selectedHistoryYear, 10))
-        .order("snapshotted_at", { ascending: true });
+        .order("snapshotted_at", { ascending: true })
+        .order("id")
+        .range(from, to));
+      // Nothing kept on a failed read, so opening the tab again asks again.
+      if (error) { log.error("consensus history load failed", { err: error.message, year: selectedHistoryYear }); return; }
 
       const byPlayer: Record<string, ConsensusHistoryPoint[]> = {};
       (data as Array<{ player_id: string; avg_pick_no: number; snapshotted_at: string }> ?? []).forEach((row) => {

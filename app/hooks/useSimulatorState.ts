@@ -2,6 +2,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "../../lib/supabaseclient";
+import { selectAllSettled } from "../../lib/supabasePages";
 import { getLeagueChainIndex } from "../../hooks/useLeagueChain";
 import { chainLeagueIds, rehomeLeagueRows } from "../../lib/leagueChain";
 import { logger } from "../../lib/logger";
@@ -417,10 +418,14 @@ export function useSimulatorState(ctx: SimulatorCtx): SimulatorResult {
   const reloadSavedSims = useCallback(async () => {
     const user = supabaseUserRef.current;
     if (!user) return;
-    const { data, error } = await supabase
+    // A page at a time: one row a team a league (580 for 36 leagues on 2026-12-23), and one request stops at 1,000.
+    const { data, error } = await selectAllSettled((from, to) => supabase
       .from("league_simulations")
       .select("league_id,roster_id,playoff_odds,title_odds,expected_wins,avg_finish,finish_range,one_oh_one_odds,computed_at")
-      .eq("user_id", user.id);
+      .eq("user_id", user.id)
+      .order("league_id")
+      .order("roster_id")
+      .range(from, to));
     if (error) { log.error("league_simulations load failed", { err: error.message }); return; }
     const byLeague = savedSimsByLeague((data ?? []) as CachedSimRow[]);
     setLeagueSimCache((prev) => mergeSavedSims(prev, byLeague));
