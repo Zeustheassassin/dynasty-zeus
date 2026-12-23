@@ -33,6 +33,19 @@ describe("teamGames", () => {
   });
 });
 
+describe("teamGames: indoors", () => {
+  // 12/23: nflverse leaves a retractable roof blank until the game. It read as outdoors, so the game had no weather
+  // (a roof not called yet counts as closed there) but no indoor lift either.
+  it("a retractable roof not called yet is indoors; called open it is not; open air with no roof given is not", () => {
+    const indoorOf = (over: Partial<GameRow>) => teamGames([game({ game_id: "x", season: 2026, week: 16, home_team: "IND", away_team: "CIN", ...over })], [])[0].indoor;
+    expect(indoorOf({ stadium_id: "IND00", roof: null })).toBe(true);
+    expect(indoorOf({ stadium_id: "IND00", roof: "closed" })).toBe(true);
+    expect(indoorOf({ stadium_id: "IND00", roof: "open" })).toBe(false);
+    expect(indoorOf({ stadium_id: "CHI98", roof: null })).toBe(false);
+    expect(indoorOf({ stadium_id: "CHI98", roof: "outdoors" })).toBe(false);
+  });
+});
+
 describe("vegasView", () => {
   it("reads nflverse's sign (> 0 = listed home favored) into each side's margin and implied total", () => {
     expect(vegasView({ listedHome: true, spreadLine: 3, totalLine: 45 })).toEqual({ margin: 3, teamTotal: 24, total: 45 });

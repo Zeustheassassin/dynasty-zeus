@@ -38,7 +38,7 @@
 // ============================================================
 
 import type { GameRow, TeamGameRow } from "../nflverse/ingest";
-import { gameStadiumId } from "../weather/nflStadiums";
+import { gameStadiumId, playedIndoors } from "../weather/nflStadiums";
 import { predictLinear, type LinearModel } from "./linearModel";
 import {
   CONTEXT_FEATURES, contextFeatureNames, contextFeatures, type ContextGroup, type ContextParams, type GapRatings, type TeamGameContext,
@@ -162,7 +162,7 @@ export function teamGames(games: readonly GameRow[], rows: readonly TeamGameRow[
   const byKey = new Map(rows.map((r) => [`${r.game_id}|${r.team}`, r]));
   const out: TeamGame[] = [];
   for (const g of games) {
-    const indoor = g.roof === "dome" || g.roof === "closed";
+    const indoor = playedIndoors(gameStadiumId(g), g.roof);
     const hour = easternHour(g.kickoff_at);
     for (const side of ["home", "away"] as const) {
       const team = side === "home" ? g.home_team : g.away_team;

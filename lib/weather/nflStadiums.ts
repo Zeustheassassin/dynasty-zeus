@@ -92,3 +92,16 @@ export function weatherReachesField(stadiumId: string | null, roof: string | nul
   if (s?.roof === "retractable") return roof === "open";
   return roof !== "dome" && roof !== "closed";
 }
+
+/**
+ * Is the game played indoors (the team layer's "dome or closed roof")? By nflverse's roof once it gives one: "dome"
+ * or "closed". Before that (nflverse leaves a retractable roof blank until the game) by the stadium's build: a dome,
+ * or a retractable roof, read as closed like its weather is (the user, 12/23: "if the weather is bad they will
+ * always keep the roof closed"; 64 of 74 called roofs at the five retractable stadiums were closed, 2024–2026).
+ * Until 12/23 a roof not called yet read as outdoors, so those games had no weather but no indoor lift either.
+ */
+export function playedIndoors(stadiumId: string | null, roof: string | null): boolean {
+  if (roof) return roof === "dome" || roof === "closed";
+  const build = stadiumId ? NFL_STADIUMS[stadiumId]?.roof : undefined;
+  return build === "dome" || build === "retractable";
+}

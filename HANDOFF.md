@@ -3869,6 +3869,15 @@ The remaining files cover the automatic draft snapshots and the on-the-clock pus
 
 ## 23. Known open items & time bombs for the next owner
 
+### A retractable roof not called yet is a closed roof for the model's indoor flag too (built and pushed 2026-12-23)
+
+The user, 12/23, asked to confirm "that weather does not effect the predictions if the game is going to be played in a dome", then: "if the weather is bad they will always keep the roof closed".
+
+- **Confirmed, nothing to change:** a dome game, and a retractable-roof game nflverse hasn't called open, gets no weather ([nflStadiums.ts](lib/weather/nflStadiums.ts) `weatherReachesField`, [weatherRows.ts](lib/projections/weatherRows.ts) `weatherStadium`): no forecast is read or saved for it and the five weather features are 0. Checked on the week 16 run of 12/23: the 14 teams in the four dome games and the three uncalled retractable games had weather "none" and a weather effect of exactly 0 on every target; the outdoor games had theirs (HOU at PHI −1.59 points and −18.8 pass yards a team from the rain).
+- **The gap, fixed:** the team layer's `indoor` flag read nflverse's roof alone (`"dome"` or `"closed"`), and nflverse leaves a retractable roof blank until the game. So those games had no weather and no indoor lift. Now `playedIndoors(stadium, roof)`: nflverse's roof once it gives one, the stadium's build before that (a dome, or a retractable roof read as closed). Read by `teamGames` ([teamLayer.ts](lib/projections/teamLayer.ts)).
+- **Size:** the indoor lift is small. With a Vegas line: +0.24 points, +0.8 pass yards, +0.5 rush yards a team; without one +0.41 points and +2.0 pass yards. It moves only games with no roof given: in 2026 the nine left at Atlanta, Dallas, Houston, Indianapolis and Arizona in weeks 16–18. The fitted numbers ([teamLayer.json](lib/projections/models/teamLayer.json)) are untouched: every played game in the database has its roof called.
+- **Open:** a roof called open on game day still flips the game to outdoors with that day's weather (the roof is usually called at kickoff, after the last forecast read, so in practice the game keeps no weather and loses the lift).
+
 ### Playoff brackets are read from Sleeper itself (built and pushed 2026-12-23)
 
 The user, 12/23: "some teams in the winners bracket are not showing up in the winners bracket. Lightweights is the one i noticed for now. I am alive in the Semi Finals and it has me in the losers bracket on the app".

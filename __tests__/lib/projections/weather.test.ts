@@ -3,7 +3,7 @@ import {
   bandOf, bucketOf, climateInput, easternToUtc, liveWeatherInput, seasonDay, stadiumClimate, weatherFeatureValues, weatherFeaturesOf,
   weatherInput, weatherLine, windowPrecipProb, WEATHER_FEATURES, type WeatherClimate,
 } from "@/lib/projections/weather";
-import { gameStadiumId, weatherReachesField } from "@/lib/weather/nflStadiums";
+import { gameStadiumId, playedIndoors, weatherReachesField } from "@/lib/weather/nflStadiums";
 import { archiveDue, dateSpan, forecastDue, modelWeatherByGame, savedWeatherInput, weatherRow, type WeatherGame } from "@/lib/projections/weatherRows";
 import type { HourlyWeather } from "@/lib/weather/openMeteo";
 
@@ -28,6 +28,21 @@ describe("stadiums", () => {
     expect(weatherReachesField("CHI98", "outdoors")).toBe(true);
     expect(weatherReachesField("ZZZ00", null)).toBe(true);
     expect(weatherReachesField("MUN01", "dome")).toBe(false);
+  });
+  it("indoors: nflverse's roof once it gives one, the stadium's build before that (a roof not called yet = closed)", () => {
+    expect(playedIndoors("DET00", "dome")).toBe(true);
+    expect(playedIndoors("ATL97", "closed")).toBe(true);
+    expect(playedIndoors("ATL97", "open")).toBe(false);
+    expect(playedIndoors("CHI98", "outdoors")).toBe(false);
+    // Not called yet: the retractable roof reads closed, as its weather does; a dome is a dome; open air stays open.
+    expect(playedIndoors("ATL97", null)).toBe(true);
+    expect(playedIndoors("IND00", "")).toBe(true);
+    expect(playedIndoors("MIN01", null)).toBe(true);
+    expect(playedIndoors("CHI98", null)).toBe(false);
+    expect(playedIndoors("ZZZ00", null)).toBe(false);
+    expect(playedIndoors(null, null)).toBe(false);
+    // A game under a temporary cover in an open-air stadium: nflverse's word.
+    expect(playedIndoors("MUN01", "dome")).toBe(true);
   });
   it("fixes 2025's games abroad that nflverse files under the home stadium", () => {
     expect(gameStadiumId({ game_id: "2025_04_MIN_PIT", stadium_id: "PIT00" })).toBe("DUB00");
