@@ -201,6 +201,18 @@ describe("the combine", () => {
     const { changes } = sizeChanges(pool, found);
     expect(changes.map((c) => [c.prospectId, c.on, c.to])).toEqual([["allen", true, `5'11" 216`], ["fast", false, `6'1" 190`]]);
   });
+  it("finds a prospect the combine spells differently, ticked, with its spelling on the line", () => {
+    const rows: CombineSizeRow[] = [{ name: "De'Zhaun-Ryan Stribling", school: "Mississippi", position: "WR", heightEighths: 74 * 8, weight: 207 }];
+    const pool = [p("s", "De'Zhaun Stribling", { position: "WR", school: "Ole Miss", draft_class_year: 2026, height: "6'2\"", weight: 210 })];
+    const found = matchCombineSizes(pool, rows, 2026);
+    expect(found.get("s")).toMatchObject({ remark: "the combine spells him De'Zhaun-Ryan Stribling" });
+    expect(found.get("s")?.note).toBeUndefined();
+    const { changes } = sizeChanges(pool, found);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ on: true, to: `6'2" 207`, note: "the combine spells him De'Zhaun-Ryan Stribling" });
+    // Another school: not his row.
+    expect(matchCombineSizes([{ ...pool[0], school: "Oklahoma State" }], rows, 2026).size).toBe(0);
+  });
   it("matches at another skill position only when the school agrees too", () => {
     const { rows } = parseCombineSizes(csv, 2026);
     const pool = [

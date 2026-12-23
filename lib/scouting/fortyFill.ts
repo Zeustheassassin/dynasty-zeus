@@ -181,19 +181,48 @@ export interface FortyProspect {
   draft_class_year: number | null;
 }
 
-export interface FortyMatch<R extends NamedRow = FortyRow> { row: R; schoolDiffers: boolean }
+export interface FortyMatch<R extends NamedRow = FortyRow> {
+  row: R;
+  schoolDiffers: boolean;
+  /** Set when the source spells his name differently (a near match, `nearNames`): the source's spelling. */
+  spelledAs?: string;
+}
 
 /** What matching needs from a source's row (a 40, or a combine size: measuredSize.ts). */
 export interface NamedRow { name: string; school: string | null; position: FortyPos }
+
+/** A name's first names run together and its last name, suffixes and punctuation dropped ("De'Zhaun-Ryan Stribling" → dezhaunryan, stribling). */
+function nameParts(name: string): { first: string; last: string } {
+  const words = (name || "").toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, " ").trim().split(/\s+/).map((w) => w.replace(/[^a-z]/g, "")).filter(Boolean);
+  return { first: words.slice(0, -1).join(""), last: words[words.length - 1] ?? "" };
+}
+
+/**
+ * The same last name, and one's first names start with the other's
+ * ("De'Zhaun" and "De'Zhaun-Ryan", "Cam" and "Cameron"), three letters at
+ * least. Never enough alone: the caller also needs the position and the school.
+ */
+export function nearName(a: string, b: string): boolean {
+  const x = nameParts(a), y = nameParts(b);
+  if (!x.last || x.last !== y.last || x.first.length < 3 || y.first.length < 3) return false;
+  return x.first.startsWith(y.first) || y.first.startsWith(x.first);
+}
 
 /**
  * Each prospect's row by name (suffixes and punctuation dropped,
  * normalizeRookieName), at his position, for prospects in `year`'s class. Two
  * rows with his name: the one from his school, else none. A row goes to one
  * prospect at most; two prospects claiming it get neither.
+ *
+ * `nearNames` (Fill 40s and the combine sizes; the combine had De'Zhaun
+ * Stribling as "De'Zhaun-Ryan Stribling", so his 4.36 was never offered): a
+ * prospect with no row of his name gets the one row at his position, from his
+ * school, with his last name and first names that start alike (`nearName`),
+ * that nobody's exact name took. It carries the source's spelling
+ * (`spelledAs`) so the review line can say so.
  */
 export function matchFortyRows<R extends NamedRow = FortyRow>(
-  prospects: readonly FortyProspect[], rows: readonly R[], year: number,
+  prospects: readonly FortyProspect[], rows: readonly R[], year: number, opts: { nearNames?: boolean } = {},
 ): Map<string, FortyMatch<R>> {
   const byName = new Map<string, R[]>();
   for (const r of rows) {
@@ -210,6 +239,20 @@ export function matchFortyRows<R extends NamedRow = FortyRow>(
     const row = cands[0];
     claims.set(row, [...(claims.get(row) ?? []), p.id]);
     found.set(p.id, { row, schoolDiffers: !sameSchool(row.school, p.school) });
+  }
+  if (opts.nearNames) {
+    for (const p of prospects) {
+      if (found.has(p.id) || p.draft_class_year !== year || !isFortyPos(p.position) || !p.school) continue;
+      // A prospect whose own name is in the source (two rows, neither from his school) is not guessed at.
+      if (byName.has(`${p.position}|${normalizeRookieName(p.name)}`)) continue;
+      const cands = rows.filter((r) => r.position === p.position && !claims.has(r) && r.school && sameSchool(r.school, p.school) && nearName(r.name, p.name));
+      if (cands.length !== 1) continue;
+      found.set(p.id, { row: cands[0], schoolDiffers: false, spelledAs: cands[0].name });
+    }
+    // Two prospects reaching for the same row by a near name get neither.
+    const near = new Map<R, string[]>();
+    for (const [id, m] of found) if (m.spelledAs) near.set(m.row, [...(near.get(m.row) ?? []), id]);
+    for (const ids of near.values()) if (ids.length > 1) for (const id of ids) found.delete(id);
   }
   for (const ids of claims.values()) if (ids.length > 1) for (const id of ids) found.delete(id);
   return found;
@@ -256,7 +299,8 @@ function currentText(p: FortyFillProspect): string {
  * where it's missing; a combine time that disagrees with one you typed stays
  * unticked. Projected: only for prospects with no real 40 (nor one coming in
  * this run), when it's new or moved. A row from a different school stays
- * unticked.
+ * unticked. A row matched on a near name (the source spells him differently)
+ * stays ticked and says the source's spelling.
  */
 export function fortyChanges(
   prospects: readonly FortyFillProspect[],
@@ -275,6 +319,7 @@ export function fortyChanges(
         const typedDiffers = time != null && p.forty_source !== "pro_day" && time !== c.row.forty;
         const notes = [
           c.schoolDiffers ? `the combine lists him at ${c.row.school}` : null,
+          c.spelledAs ? `the combine spells him ${c.spelledAs}` : null,
           typedDiffers ? "differs from the combine time you have" : null,
         ].filter((x): x is string => x != null);
         out.push({
@@ -293,7 +338,8 @@ export function fortyChanges(
       key: `${p.id}|projected`, prospectId: p.id, name: p.name, kind: "projected",
       from: had != null ? `~${had.toFixed(2)} projected` : "blank",
       time: pr.row.forty, weight: null, on: !pr.schoolDiffers,
-      ...(pr.schoolDiffers ? { note: `${PROJECTED_FROM} lists him at ${pr.row.school}` } : {}),
+      ...(pr.schoolDiffers ? { note: `${PROJECTED_FROM} lists him at ${pr.row.school}` }
+        : pr.spelledAs ? { note: `${PROJECTED_FROM} spells him ${pr.spelledAs}` } : {}),
     });
   }
   return out;

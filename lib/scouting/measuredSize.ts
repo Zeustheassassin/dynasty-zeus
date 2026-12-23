@@ -217,6 +217,8 @@ export interface SizeMatch {
   measurement: Measurement;
   /** Set when it comes in unticked: what to check first. */
   note?: string;
+  /** Said on the review line without unticking it (the combine spells his name differently). */
+  remark?: string;
   /** The pasted line it came from. */
   line?: string;
 }
@@ -359,14 +361,15 @@ export function parseCombineSizes(csv: string, year: number): { rows: CombineSiz
 
 /**
  * One class's combine rows → measurements: by name at his position
- * (matchFortyRows, a different school unticked), then, for the rest, by name
+ * (matchFortyRows, a different school unticked; a near name from his school
+ * and position too, ticked, with the combine's spelling), then, for the rest, by name
  * at any skill position when the school agrees too (the combine had Eli
  * Heidenreich at RB, the board at WR; a size doesn't depend on it).
  */
 export function matchCombineSizes(
   cls: readonly SizeProspect[], rows: readonly CombineSizeRow[], year: number,
 ): Map<string, SizeMatch> {
-  const found = new Map(matchFortyRows<CombineSizeRow>(cls, rows, year));
+  const found = new Map(matchFortyRows<CombineSizeRow>(cls, rows, year, { nearNames: true }));
   const used = new Set([...found.values()].map((m) => m.row));
   const byName = new Map<string, CombineSizeRow[]>();
   for (const r of rows) {
@@ -387,10 +390,11 @@ export function matchCombineSizes(
 /** matchFortyRows' combine matches → measurements, a different school unticked. */
 export function combineMatches(found: ReadonlyMap<string, FortyMatch<CombineSizeRow>>): Map<string, SizeMatch> {
   const out = new Map<string, SizeMatch>();
-  for (const [id, { row, schoolDiffers }] of found) {
+  for (const [id, { row, schoolDiffers, spelledAs }] of found) {
     out.set(id, {
       measurement: { source: "combine", measuredOn: null, heightEighths: row.heightEighths, weight: row.weight },
       ...(schoolDiffers ? { note: `the combine lists him at ${row.school}` } : {}),
+      ...(spelledAs ? { remark: `the combine spells him ${spelledAs}` } : {}),
     });
   }
   return out;
@@ -489,6 +493,7 @@ export function sizeChanges(
     };
     const notes = [
       m.note ?? null,
+      m.remark ?? null,
       meas.heightEighths == null ? "no height in it: his stays" : null,
       meas.weight == null ? "no weight in it: his stays" : null,
     ].filter((x): x is string => x != null);

@@ -97,8 +97,8 @@ export function useFortyFill(onDataChanged?: () => void): UseFortyFillReturn {
         setProgress(`${year}${years.length > 1 ? ` (${i + 1} of ${years.length})` : ""}`);
         const r = await readYear(year, position);
         const cls = pool.filter((p) => p.draft_class_year === year);
-        const combine = matchFortyRows(cls, r.combine ?? [], year);
-        const projected = matchFortyRows(cls, r.projected, year);
+        const combine = matchFortyRows(cls, r.combine ?? [], year, { nearNames: true });
+        const projected = matchFortyRows(cls, r.projected, year, { nearNames: true });
         all.push(...fortyChanges(cls, combine, projected));
         perYear.push({
           year, combine: r.combine ? combine.size : null, projected: projected.size,

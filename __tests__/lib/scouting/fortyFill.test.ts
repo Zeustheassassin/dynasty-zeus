@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  decodeEntities, fortyChanges, fortyPatches, matchFortyRows, parseCombineCsv, parseWalterFootballPage, sameSchool, schoolKey,
+  decodeEntities, fortyChanges, fortyPatches, matchFortyRows, nearName, parseCombineCsv, parseWalterFootballPage, sameSchool, schoolKey,
   PROJECTED_FROM, type FortyFillProspect, type FortyRow,
 } from "@/lib/scouting/fortyFill";
 
@@ -124,6 +124,40 @@ describe("matchFortyRows", () => {
     expect(matchFortyRows([prospect("a", "Sam Jones", "Iowa"), prospect("b", "Sam Jones", "")], rows, 2027).size).toBe(0);
     expect(matchFortyRows([prospect("a", "Sam Jones", "Iowa", { position: "WR" })], rows, 2027).size).toBe(0);
   });
+
+  it("reads a near name: the same last name and first names that start alike", () => {
+    expect(nearName("De'Zhaun Stribling", "De'Zhaun-Ryan Stribling")).toBe(true);
+    expect(nearName("Cameron Dorner", "Cam Dorner Jr.")).toBe(true);
+    expect(nearName("CJ Williams", "Antonio Williams")).toBe(false);
+    expect(nearName("Cyrus Allen", "CJ Allen")).toBe(false); // two letters are not enough
+    expect(nearName("De'Zhaun Stribling", "De'Zhaun Stripling")).toBe(false);
+  });
+
+  it("finds a prospect the source spells differently, from his school at his position, only when asked", () => {
+    // The 2026 combine file: "De'Zhaun-Ryan Stribling", Mississippi. The board: "De'Zhaun Stribling", Ole Miss.
+    const rows = [row("De'Zhaun-Ryan Stribling", "Mississippi", 4.36, 207, "WR"), row("Antonio Williams", "Clemson", 4.41, 187, "WR")];
+    const pool = [prospect("s", "De'Zhaun Stribling", "Ole Miss", { position: "WR" }), prospect("w", "CJ Williams", "Stanford", { position: "WR" })];
+    expect(matchFortyRows(pool, rows, 2027).size).toBe(0);
+    const m = matchFortyRows(pool, rows, 2027, { nearNames: true });
+    expect([...m.keys()]).toEqual(["s"]);
+    expect(m.get("s")).toEqual({ row: rows[0], schoolDiffers: false, spelledAs: "De'Zhaun-Ryan Stribling" });
+  });
+
+  it("never guesses on a near name: another school, another position, two candidates, or a row already taken", () => {
+    const near = { nearNames: true };
+    const rows = [row("De'Zhaun-Ryan Stribling", "Mississippi", 4.36, 207, "WR")];
+    expect(matchFortyRows([prospect("s", "De'Zhaun Stribling", "Oklahoma State", { position: "WR" })], rows, 2027, near).size).toBe(0);
+    expect(matchFortyRows([prospect("s", "De'Zhaun Stribling", "", { position: "WR" })], rows, 2027, near).size).toBe(0);
+    expect(matchFortyRows([prospect("s", "De'Zhaun Stribling", "Ole Miss")], rows, 2027, near).size).toBe(0); // an RB on the board
+    const two = [...rows, row("De'Zhaun-Ray Stribling", "Ole Miss", 4.5, 200, "WR")];
+    expect(matchFortyRows([prospect("s", "De'Zhaun Stribling", "Ole Miss", { position: "WR" })], two, 2027, near).size).toBe(0);
+    // The row belongs to the prospect with exactly that name; the near one gets nothing.
+    const both = [prospect("exact", "De'Zhaun-Ryan Stribling", "Ole Miss", { position: "WR" }), prospect("s", "De'Zhaun Stribling", "Ole Miss", { position: "WR" })];
+    expect([...matchFortyRows(both, rows, 2027, near).keys()]).toEqual(["exact"]);
+    // Two prospects reaching for one row by a near name get neither.
+    const twins = [prospect("a", "De'Zhaun Stribling", "Ole Miss", { position: "WR" }), prospect("b", "De'Zh Stribling", "Ole Miss", { position: "WR" })];
+    expect(matchFortyRows(twins, rows, 2027, near).size).toBe(0);
+  });
 });
 
 describe("fortyChanges / fortyPatches", () => {
@@ -135,6 +169,15 @@ describe("fortyChanges / fortyPatches", () => {
     const [c] = fortyChanges([p], combine(p, row("Jeremiyah Love", "Notre Dame", 4.36, 212)), none);
     expect(c).toMatchObject({ kind: "combine", from: "blank", time: 4.36, weight: 212, on: true });
     expect(fortyPatches([c]).get("a")).toEqual({ forty_time: 4.36, forty_source: "combine", forty_weight: 212 });
+  });
+
+  it("offers a time found on a near name ticked, and says how the source spells him", () => {
+    const p = prospect("s", "De'Zhaun Stribling", "Ole Miss", { position: "WR", draft_class_year: 2026 });
+    const r = row("De'Zhaun-Ryan Stribling", "Mississippi", 4.36, 207, "WR");
+    const [c] = fortyChanges([p], new Map([[p.id, { row: r, schoolDiffers: false, spelledAs: r.name }]]), none);
+    expect(c).toMatchObject({ kind: "combine", time: 4.36, weight: 207, on: true, note: "the combine spells him De'Zhaun-Ryan Stribling" });
+    const [proj] = fortyChanges([p], none, new Map([[p.id, { row: r, schoolDiffers: false, spelledAs: r.name }]]));
+    expect(proj).toMatchObject({ kind: "projected", on: true, note: "WalterFootball spells him De'Zhaun-Ryan Stribling" });
   });
 
   it("puts the combine over a pro day, ticked, but leaves a different combine time you typed unticked", () => {
