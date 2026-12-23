@@ -21,3 +21,18 @@
 
 ALTER TABLE public.league_simulations
   ADD COLUMN IF NOT EXISTS one_oh_one_odds real;
+
+-- ── Record in the migration ledger (no-op if 037 not yet applied) ──
+-- Added 2026-12-23: this file had no ledger block, so the live ledger was
+-- missing 082 until it was recorded by hand that day.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_name = 'applied_migrations'
+  ) THEN
+    INSERT INTO public.applied_migrations (migration, note)
+    VALUES ('082_league_simulations_one_oh_one', 'league_simulations.one_oh_one_odds (the chance of the 1.01)')
+    ON CONFLICT (migration) DO NOTHING;
+  END IF;
+END $$;

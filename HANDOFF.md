@@ -29,7 +29,7 @@
 17. [Dev workflow: build, lint, test](#17-dev-workflow-build-lint-test)
 18. [CI pipeline (GitHub Actions)](#18-ci-pipeline-github-actions)
 19. [ESLint & TypeScript rules that bite](#19-eslint--typescript-rules-that-bite)
-20. [Test suite scope (6,349 tests, 505 files)](#20-test-suite-scope-6349-tests-505-files)
+20. [Test suite scope (6,698 tests, 531 files)](#20-test-suite-scope-6698-tests-531-files)
 21. [Common failure modes & where to look](#21-common-failure-modes--where-to-look)
 22. [Things intentionally NOT done (and why)](#22-things-intentionally-not-done-and-why)
 23. [Known open items & time bombs for the next owner](#23-known-open-items--time-bombs-for-the-next-owner)
@@ -44,7 +44,7 @@
 It is deliberately **not** a multi-tenant SaaS. There are roughly **five** active users (the owner and a handful of leaguemates). That sizing is the single most important architectural fact about the project, because it justifies a long list of *simple-over-scalable* choices you will run into:
 
 - **Manual weekly `pg_dump` backups** instead of an automated pipeline ([scripts/backup-supabase.ps1](scripts/backup-supabase.ps1)).
-- **A few scheduled Vercel routes** (eleven cron entries over eight routes, §16) rather than a job queue.
+- **A few scheduled Vercel routes** (fifteen cron entries over ten routes, §16) rather than a job queue.
 - **localStorage as the primary client cache** with hand-rolled TTLs ([lib/hooks/useLocalStorage.ts](lib/hooks/useLocalStorage.ts)), instead of a server-side cache layer.
 - **In-memory rate-limit fallback** when Upstash isn't configured ([lib/rateLimit.ts](lib/rateLimit.ts)) — and as of 2026-09-22 Upstash is confirmed *not* configured in any Vercel environment, so this fallback is what runs in production. See §B.2.
 - **No file-based routing, no search index, no e2e tests, no i18n.** The entire user-facing UI lives at a single route (`/`); as of Phase B, hub/tab state is reflected into that URL's query string (`?hub=&tab=`) for deep-linking and browser back/forward, but this is a hand-rolled History API sync, not a router rebuild — see §4's "single-URL SPA model" callout.
@@ -57,7 +57,7 @@ All versions below are taken verbatim from [package.json](package.json) (do not 
 
 | Layer | Choice & exact version | Notes |
 |---|---|---|
-| Framework | **Next.js `16.3.5`** (App Router) | Bleeding-edge. APIs differ materially from older Next docs — read the in-repo guides before writing code. |
+| Framework | **Next.js `16.5.3`** (App Router; 16.3.5 until 2026-12-23) | Bleeding-edge. APIs differ materially from older Next docs — read the in-repo guides before writing code. |
 | UI runtime | **React `19.2.4`** + **react-dom `19.2.4`** | Pinned exact (no `^`). Almost every visible component is `"use client"`. |
 | Language | **TypeScript `^5`** (`@types/node ^20`, `@types/react ^19`) | strict mode; `noUnusedLocals` / `noUnusedParameters` enforced. |
 | Styling | **Tailwind CSS `^4`** via **`@tailwindcss/postcss ^4`** | v4 PostCSS-plugin model; config in [postcss.config.mjs](postcss.config.mjs). CSP allows `'unsafe-inline'` styles because Tailwind v4 inlines critical CSS. |
@@ -66,7 +66,7 @@ All versions below are taken verbatim from [package.json](package.json) (do not 
 | Charts | **`recharts ^3.9.2`** | Added Phase A stage A5. [lib/chartTheme.ts](lib/chartTheme.ts) (colors, dark-only, validated categorical palette) + [components/charts/ChartCard.tsx](components/charts/ChartCard.tsx) (`ChartCard`, `ChartTooltip`, `ChartLegend`, shared axis/grid presets) are the shared wrapper. `ChartTooltip` is generic over Recharts' `ValueType`/`NameType` and must be passed as `content={ChartTooltip}` (the bare component, not `<ChartTooltip />`) — Recharts injects `active`/`payload`/`label` at render time so a pre-built element can't satisfy the required-props check. Phase D (D1-D5) is the first consumer: pick-value curve, Trade Calculator gauge, tiered standings bands, player/team value trend charts, plus the hand-rolled-SVG [MultiPointSparkline](components/charts/MultiPointSparkline.tsx) for dense table rows where mounting a full Recharts instance per row would be wasteful (its two-point sibling `MiniSparkline` had no user left and was deleted in R18). |
 | Hosting / cron | **Vercel** (Pro plan) | `main` auto-deploys to prod; cron declared in [vercel.json](vercel.json) (Pro required). |
 | Testing | **Vitest `^4.1.4`** + **`@testing-library/react ^16.3.2`** + **jsdom ^29** + **`@vitejs/plugin-react ^6.0.1`** | Tests in [__tests__/](__tests__/). On this Windows machine, run via **PowerShell** (`npm run test`) — Vitest 4 silently collects 0 tests under Git Bash. |
-| Linting | **ESLint `^9`** + **`eslint-config-next 16.3.5`** | Flat config in [eslint.config.mjs](eslint.config.mjs). `exhaustive-deps`, `no-explicit-any`, `react-set-state-in-effect`, `no-unescaped-entities`, `prefer-const` are all **errors**, not warnings. |
+| Linting | **ESLint `^9`** + **`eslint-config-next 16.5.3`** | Flat config in [eslint.config.mjs](eslint.config.mjs). `exhaustive-deps`, `no-explicit-any`, `react-set-state-in-effect`, `no-unescaped-entities`, `prefer-const` are all **errors**, not warnings. |
 | Node | **`>=20.0.0`** | Enforced in `package.json` `engines`. |
 
 > ### Read this before writing any Next.js code
@@ -80,11 +80,10 @@ Verified against the working tree root. One line per entry:
 dynastyzeus-app/
 ├── app/                  # Next.js App Router: the single page, API routes, root layout
 │   ├── api/              # ALL server-side routes (Sleeper proxies, FC/projection fetchers, cron)
-│   ├── components/       # App shell + modals (AuthSection, MainLayout, HubRouter, app/components/modals/)
-│   ├── data/             # Static JSON shipped with the app (e.g. KTC pick values)
+│   ├── components/       # App shell (AuthSection, MainLayout, HubRouter)
 │   ├── hooks/            # Top-level state hooks composed by useAppState (useHubRouting, useNflState, …)
 │   ├── providers/        # AppProviders.tsx — the context-provider tree
-│   ├── layout.tsx        # Root <html>/<body>, Geist fonts, top-level ErrorBoundary, metadata
+│   ├── layout.tsx        # Root <html>/<body>, the fonts (Inter, Barlow Condensed, Geist Mono), top-level ErrorBoundary, metadata
 │   ├── page.tsx          # The home page — 18 lines, delegates entirely to useAppState()
 │   ├── loading.tsx       # App Router route-level loading fallback
 │   ├── globals.css       # Tailwind v4 directives + global styles
@@ -104,10 +103,11 @@ dynastyzeus-app/
 ├── supabase/
 │   ├── schema.sql        # Full schema snapshot (disaster-recovery / new-project bootstrap)
 │   └── migrations/       # Numbered 001_… onward — apply in order; this chain is the source of truth
-├── scripts/              # backup-supabase.bat → .ps1 (manual Windows pg_dump)
+├── scripts/              # The weekly backup (backup-supabase.bat → .ps1, install-backup-task.ps1), the browser checks
+│                         # (visual-check.mjs, gameday-live-check.mjs), and scripts/model/: the prediction model's fits,
+│                         # backtests and dry runs (85 files, run with `npx jiti`)
 ├── public/               # Static assets
 ├── __tests__/            # Vitest suite
-├── db_setup.sql          # Legacy pre-migration manual setup (still present in the tree)
 ├── next.config.ts        # CSP headers, images.unoptimized (optimizer off), edge caching
 ├── vercel.json           # Cron schedule(s)
 ├── postcss.config.mjs eslint.config.mjs vitest.config.mts tsconfig.json   # Tooling configs
@@ -115,7 +115,7 @@ dynastyzeus-app/
 ├── README.md HANDOFF.md OBSERVABILITY.md SEASON_ROLLOVER.md   # Docs
 ```
 
-The split between **`app/components/`** and the top-level **`components/`** is worth internalizing on day one: `app/components/` holds the *shell* (the auth gate, the persistent nav, the in-app router, and the global modals), while top-level `components/` holds the actual feature screens (the Hubs). Likewise **`app/hooks/`** holds the page-composition hooks (everything `useAppState` stitches together) while top-level **`hooks/`** holds reusable data-fetching hooks.
+The split between **`app/components/`** and the top-level **`components/`** is worth internalizing on day one: `app/components/` holds the *shell* (the auth gate, the persistent nav and the in-app router), while top-level `components/` holds the actual feature screens (the Hubs). Likewise **`app/hooks/`** holds the page-composition hooks (everything `useAppState` stitches together) while top-level **`hooks/`** holds reusable data-fetching hooks.
 
 ## 4. The request lifecycle — browser to rendered hub
 
@@ -136,7 +136,7 @@ There is exactly one user-facing route. Hitting `/` walks this chain:
    );
    ```
 
-3. **[app/hooks/useAppState.ts](app/hooks/useAppState.ts) is the single composition hook** (~1,240 lines since follow-up F8 moved each domain into its own hook, 2026-12-04; §8). It owns or aggregates *every* piece of cross-app state — auth, the connected Sleeper user, leagues, the player map, FantasyCalc + redraft values, projections, the season simulator, league-mate intel, the rookie board, hub routing, and dozens of loader effects — by calling the smaller feature hooks in [app/hooks/](app/hooks/) and [hooks/](hooks/) (`useAuthState`, `useHubRouting`, `useSleeperUser`, `useCalcValues`, `useProjections`, `useSimulatorState`, `useAlerts`, …). At the very end it packs everything into exactly the four prop bundles `page.tsx` consumes: `providerProps`, `authSectionProps`, `mainLayoutProps`, `hubRouterProps` (assembled at the bottom of [app/hooks/useAppState.ts](app/hooks/useAppState.ts)). **Do not add new state directly here** — push it into a feature hook and surface it through one of the bundles.
+3. **[app/hooks/useAppState.ts](app/hooks/useAppState.ts) is the single composition hook** (~1,300 lines since follow-up F8 moved each domain into its own hook, 2026-12-04; §8). It owns or aggregates *every* piece of cross-app state — auth, the connected Sleeper user, leagues, the player map, FantasyCalc + redraft values, projections, the season simulator, league-mate intel, the rookie board, hub routing, and dozens of loader effects — by calling the smaller feature hooks in [app/hooks/](app/hooks/) and [hooks/](hooks/) (`useAuthState`, `useHubRouting`, `useSleeperUser`, `useCalcValues`, `useProjections`, `useSimulatorState`, `useAlerts`, …). At the very end it packs everything into exactly the four prop bundles `page.tsx` consumes: `providerProps`, `authSectionProps`, `mainLayoutProps`, `hubRouterProps` (assembled at the bottom of [app/hooks/useAppState.ts](app/hooks/useAppState.ts)). **Do not add new state directly here** — push it into a feature hook and surface it through one of the bundles.
 
 4. **[app/providers/AppProviders.tsx](app/providers/AppProviders.tsx) establishes the context tree** so deeply-nested hub components can read shared state without prop-drilling. The nesting order (outermost → innermost) is:
    ```
@@ -663,7 +663,7 @@ The bundles are assembled at the very bottom of [`useAppState`](app/hooks/useApp
 
 ### `useAppState`: the composition hook (split by domain in follow-up F8)
 
-[`useAppState.ts`](app/hooks/useAppState.ts) is ~1,240 lines (3,733 until follow-up F8, 2026-12-04). It does three jobs:
+[`useAppState.ts`](app/hooks/useAppState.ts) is ~1,300 lines (3,733 until follow-up F8, 2026-12-04). It does three jobs:
 
 1. **Own the core state directly**: `selectedLeague`, `roster` / `rosters`, `players`, `picks` / `allPicks`, `users`, `standings`, `pickFcValues`, the selected league's draft, plus the `loadRoster` orchestration callback and the few refreshes built on it (`refreshRosterOverview`, `refreshDraftBoard`, `refreshTodo`, `onRefreshDirection`).
 2. **Compose the hooks.** The data hooks from [hooks/](hooks/) and [app/hooks/](app/hooks/) as before (`useSleeperUser`, `useLeagueChain`, `useCalcValues`, `useProjections`, `useLeagueOverview`, `useAlerts`, `useManagementState`, `useLineupProjections`, `useSimulatorState`, …), and the **domain hooks F8 split out of it** (the table below), each called at the place its code used to sit.
@@ -3473,12 +3473,12 @@ Supabase is the only persistence layer in DynastyZeus. It holds **everything use
 
 There are **two** descriptions of the schema and you need to understand how they relate:
 
-- **[supabase/schema.sql](supabase/schema.sql)** is a *from-scratch snapshot* — the file you would paste into the Supabase SQL editor to stand up the **user-data** tables on a brand-new project. It defines 30-ish tables from `notes` through `gm_briefings`, each with `CREATE TABLE IF NOT EXISTS` + `ENABLE ROW LEVEL SECURITY` + a self-access policy. **Important: it is not complete.** It deliberately omits the API-cache tables (`fc_values_cache`, `sleeper_stats_cache`, `cross_league_rosters_cache`) and the entire scouting/reference stack (`prospects`, `route_plays`, `rb_plays`, `qb_plays`, `te_plays`, `recruits`, etc.). Those only ever existed in the numbered migrations. So `schema.sql` alone does **not** reproduce the live database.
-- **[supabase/migrations/](supabase/migrations/)** is the *real* chain, numbered `001_…` through `040_…` (with letter-suffixed in-fills like `007b`–`007h` and `008b`). **Apply them strictly in order.** This is the authoritative history; the snapshot file is a convenience.
+- **[supabase/schema.sql](supabase/schema.sql)** is a *from-scratch snapshot* — the file you would paste into the Supabase SQL editor to stand up the **user-data** tables on a brand-new project. It defines 30-ish tables from `notes` through `gm_briefings` (of the 101 the live database had on 2026-12-23; the file was last touched 2026-12-03), each with `CREATE TABLE IF NOT EXISTS` + `ENABLE ROW LEVEL SECURITY` + a self-access policy. **Important: it is not complete.** It deliberately omits the API-cache tables (`fc_values_cache`, `sleeper_stats_cache`, `cross_league_rosters_cache`) and the entire scouting/reference stack (`prospects`, `route_plays`, `rb_plays`, `qb_plays`, `te_plays`, `recruits`, etc.). Those only ever existed in the numbered migrations. So `schema.sql` alone does **not** reproduce the live database.
+- **[supabase/migrations/](supabase/migrations/)** is the *real* chain, numbered `001_…` through `145_…` on 2026-12-23 (153 files, with letter-suffixed in-fills like `007b`–`007h` and `008b`). **Apply them strictly in order.** This is the authoritative history; the snapshot file is a convenience.
 
-How they overlap: the user-data tables were originally created by hand in the SQL editor (that became `schema.sql`), then folded into the chain by **[006_consolidate_schema](supabase/migrations/006_consolidate_schema.sql)**, which re-creates all 19 user-data tables with `CREATE TABLE IF NOT EXISTS` so it is a safe no-op where they already exist. A fully reproducible fresh install runs the migrations 001→040 in order; `schema.sql` is best treated as documentation of the user-data subset.
+How they overlap: the user-data tables were originally created by hand in the SQL editor (that became `schema.sql`), then folded into the chain by **[006_consolidate_schema](supabase/migrations/006_consolidate_schema.sql)**, which re-creates all 19 user-data tables with `CREATE TABLE IF NOT EXISTS` so it is a safe no-op where they already exist. A fully reproducible fresh install runs every migration in order, 001 to the newest; `schema.sql` is best treated as documentation of the user-data subset.
 
-> The legacy `db_setup.sql` (a pre-migration manual bootstrap) is fully superseded by `006_consolidate_schema` and is no longer used. It still sits in the repo root, but ignore it — the numbered migration chain is the source of truth.
+> The legacy `db_setup.sql` (a pre-migration manual bootstrap) was superseded by `006_consolidate_schema`. It is no longer in the repo (git-ignored since audit batch B10); the numbered migration chain is the source of truth.
 
 ### The `applied_migrations` ledger (maintained BY HAND)
 
@@ -3552,6 +3552,8 @@ To restore:
 psql "<SUPABASE_DB_URL>" -f dz-YYYY-MM-DD-HHmm.sql
 ```
 
+**What this backup does not cover (found in the 2026-12-23 code review; the user tabled it, §23).** The dump is `--schema=public` only, so the accounts (`auth.users`, `auth.identities`) are not in it, and almost every table is keyed to an account id (many by a foreign key to `auth.users`). Restored into a brand-new Supabase project, the rows would have no accounts to belong to. It has never been test-restored, and the only copy is on the one computer. Supabase Pro's own daily backups cover the usual accident (a bad migration, a deleted table) while the project exists; this file is what's left if the project itself is lost, which is the case it can't yet handle alone.
+
 Note the dump uses `--no-owner --no-privileges`, so a restore re-creates the table data/structure but **not** the GRANTs or ownership — you would re-establish those by re-running the relevant migrations' grant statements if restoring into a clean project.
 
 ---
@@ -3566,7 +3568,7 @@ This section covers everything that runs *outside the browser*: the Vercel crons
 
 ### Cron jobs (Vercel)
 
-There are **fourteen** cron entries over nine routes, declared in [vercel.json](vercel.json):
+There are **fifteen** cron entries over ten routes, declared in [vercel.json](vercel.json):
 
 ```json
 { "path": "/api/cron/league-transactions", "schedule": "0 */2 * 8-12,1-2 *" }
@@ -3761,11 +3763,13 @@ The flat config in [eslint.config.mjs](eslint.config.mjs) is minimal: it just sp
 | `prefer-const` | **error** | yes | Use `const` for never-reassigned bindings |
 | `react-hooks/exhaustive-deps` | **warning** | **NO** | Add the missing dep, or justify the gap |
 
-> **Heads-up on `react-hooks/exhaustive-deps`:** contrary to a common assumption, with the current `eslint-config-next@16.3.5` it is a **warning**, not an error, and exits 0 — a missing-dependency warning alone will NOT fail `npm run lint` or CI (verified: probe file with only an `exhaustive-deps` warning exited 0). Treat it as a strong code-smell to fix, but know it is not a hard gate. The four rules above *are* hard errors that fail CI.
+> **`eslint-plugin-react-hooks` is held at 7.0.1** by the `overrides` entry in [package.json](package.json) (2026-12-23). The Next.js 16.5.3 upgrade pulled 7.1.1, whose stricter `set-state-in-effect` check fails 47 places in code that hadn't changed. Lifting the pin means reworking those effects, a stage of its own (§23).
+
+> **Heads-up on `react-hooks/exhaustive-deps`:** contrary to a common assumption, with the current `eslint-config-next@16.5.3` it is a **warning**, not an error, and exits 0 — a missing-dependency warning alone will NOT fail `npm run lint` or CI (verified: probe file with only an `exhaustive-deps` warning exited 0). Treat it as a strong code-smell to fix, but know it is not a hard gate. The four rules above *are* hard errors that fail CI.
 
 Beyond ESLint, TypeScript is strict at the `tsc` step. `tsconfig.json` enables `strict`, plus `noUnusedLocals` and `noUnusedParameters` — so an unused import, variable, or function parameter is a **build/type-check failure**, not a warning. This is the single most common reason a local edit that "looks fine" red-X's in CI.
 
-## 20. Test suite scope (6,349 tests, 505 files)
+## 20. Test suite scope (6,698 tests, 531 files)
 
 Run via PowerShell, from `C:\Users\…` with a capital drive letter: started from a lowercase `c:/…` working directory (the VS Code extension's Bash shell), vitest loads itself twice and every file fails before any test runs with "Cannot read properties of undefined (reading 'config')" (seen 2026-11-17). The suite is [Vitest](vitest.config.mts) in a `jsdom` environment, globbing `**/__tests__/**/*.{ts,tsx}` and `**/*.{test,spec}.{ts,tsx}`. It deliberately covers **pure logic and server routes, not UI rendering**. There are no e2e tests. A handful of narrow component-render tests (via `@testing-library/react`) live under [__tests__/components/](__tests__/components/), each pinning one piece of UI behavior (e.g. the Injury Report panels, the Analysis min filters, the Big Board's Above Exp columns).
 
@@ -3863,7 +3867,7 @@ The remaining files cover the automatic draft snapshots and the on-the-clock pus
 | To-Do (and the Overview dot) show no lineup moves on a Wednesday morning, then they appear | Sleeper's week flip: the player map's cached `nflState` (from `/api/players`) can still say last week while `/api/nfl-state` says this week, so the schedule loads last week's (all final) games and the coach has nothing it can move until the newer state lands. Seen live 2026-10-14 (week 5 → 6); pre-existing, not To-Do specific. Since 2026-11-25 an older copy can no longer replace a newer week once one has landed (`newerNflState`), and To-Do's Refresh reads the week straight from Sleeper (`/api/nfl-state?bypass=1`) — so Refresh is the fix. A first load that only ever saw the stale copy still shows last week until then. |
 | App white-screens entirely | Browser console + [components/ErrorBoundary.tsx](components/ErrorBoundary.tsx) — a child threw; the boundary should catch and show a fallback. |
 | Images won't load | [next.config.ts](next.config.ts): the CSP `img-src` allowlist (`sleepercdn.com`, `a.espncdn.com`, `static.www.nfl.com`) must include the host (check the browser console for a "Refused to load the image" CSP error). `/_next/image` has no remote hosts allowlisted (`images.unoptimized`; 404 under `next start`, 400 on Vercel), so `next/image` with a remote `src` will not work as-is — see §Security model. |
-| Sleeper calls return 429 / fail | The proxy routes under [app/api/sleeper/](app/api/sleeper/) (`draft`, `league`, `user`, `user-leagues`) and the limiter in [lib/rateLimit.ts](lib/rateLimit.ts) (Upstash Redis). Sleeper data is also localStorage-TTL-cached client-side. |
+| Sleeper calls return 429 / fail | The proxy routes under [app/api/sleeper/](app/api/sleeper/) (`draft`, `league`, `user`, `user-leagues`) and the limiter in [lib/rateLimit.ts](lib/rateLimit.ts) (counted in memory per server instance in production; Upstash only when its two env vars are set, and they aren't). Sleeper data is also localStorage-TTL-cached client-side. |
 | Supabase reads come back empty | RLS / `auth.uid()` mismatch — the row's `user_id` must equal the authenticated user. Re-check the Supabase session. |
 | Cron didn't run | Vercel dashboard → Project → **Cron** tab (requires Vercel Pro). The route at [app/api/cron/league-transactions/route.ts](app/api/cron/league-transactions/route.ts#L247) refuses to run unless `CRON_SECRET` is set and the `Authorization: Bearer` header matches; it also needs `SUPABASE_SERVICE_ROLE_KEY`. |
 | `tsc` fails with missing route types | You ran it before `next build`. Run `npm run build` first (regenerates `.next/types/routes.d.ts`). |
@@ -3874,6 +3878,7 @@ The remaining files cover the automatic draft snapshots and the on-the-clock pus
 | Lineup Coach leaves a bye / already-played player in the lineup, or the Overview dot disagrees with the Starters tab | The lock check must be `isGameStartedState(resolveGameState(...).state)` (Live / Final only) in BOTH [StartersTab.tsx](components/LeagueHub/StartersTab.tsx) and `leagueLineupStatus` in [useAppState.ts](app/hooks/useAppState.ts); `"No game"` is a bye and goes to `isByeFn`, never `isLockedFn`. |
 | Lineup Coach / Gameday numbers don't match the Sleeper / consensus projections, or every player reads "no line" | Check the Consensus \| Model toggle (stage 12, [useLineupProjections.ts](app/hooks/useLineupProjections.ts)): with the model the tools read `lineupProjectionData` (the model's rows, expected = line × chance to play). "no line" = the model has no live save covering his game (`coveringRuns`: the newest save before his kickoff); a week the cron didn't save before the games (week 12 of 2026) has none. The toggle's status line says when the model is wanted but has no save (the tools use the consensus then). |
 | Vitest reports "0 tests" or runner error | You're in Git Bash. Re-run in **PowerShell**. |
+| A list is short by its oldest (or newest) rows, or holds exactly 1,000 | One request to Supabase returns at most 1,000 rows, with no error. A read of a list that can grow past that must page: `selectAllSettled` / `selectAll` in [lib/supabasePages.ts](lib/supabasePages.ts), ordered by a unique key. Found 2026-12-23 on the trade offer log (1,352 rows) and a year's consensus history (1,892); §23's code review entry lists the reads now paged and the row counts of the ones left as they are. |
 | Lint passes locally but CI red-X's | You likely have only `exhaustive-deps` warnings locally (those don't fail), but a real error (`no-explicit-any`, `no-unescaped-entities`, `set-state-in-effect`, `prefer-const`) or a `tsc` `noUnusedLocals` violation surfaced in CI. |
 
 ## 22. Things intentionally NOT done (and why)
@@ -3887,6 +3892,43 @@ The remaining files cover the automatic draft snapshots and the on-the-clock pus
 - **No leaguemate-trade alerts feed.** A prior cron wrote one `alerts` row per league-wide trade; it was pure noise (the same trades already appear under the Trades tab) and was removed. See [memory: project_leaguemate_alerts_server_side_april28.md](C:/Users/bstefely.NPCSEALANTS/.claude/projects/c--Users-bstefely-NPCSEALANTS-dynastyzeus-app/memory/project_leaguemate_alerts_server_side_april28.md) for the history.
 
 ## 23. Known open items & time bombs for the next owner
+
+### Code review of the whole app: lists past 1,000 rows, Next.js 16.5.3, and what is still open (built and pushed 2026-12-23)
+
+The user, 12/23: "Can you do a thourough Code review of the entire app… i am looking for larger more at risk issues", then on the findings: "1.Lets do this. 2. I have supabase Pro and vercel pro 3. be more clear explaining this and lets table it for now till i have some time. 4. We should get this up to date then??? 5. Ok i am assuming this should be fixed then? And do the small fixes Make the handoff changes that are needed."
+
+**What the review checked and found clean.** Type-check, lint, all tests and the last 60 CI runs green. No secret in the tracked files or in the git history. All 101 public tables have row-level security on; nobody signed out can read or write a row (tried against the live database); sign-up is off. Every cron route answers 401 without its secret. The first page is 622 KB compressed over 27 files and the shared feeds answer from the CDN in 0.2–0.5 s. Nothing was found slowing the app that is worth a change.
+
+**Fixed.**
+
+- **A list read stopped at 1,000 rows without saying so.** Supabase answers one request with at most 1,000 rows and no error. Two lists were already past it: the trade offer log (1,352 rows on the user's account, so the oldest 352 offers were missing from the Offers tab, the acceptance read and the opponent profiles built from it) and one year of consensus draft history (1,892 rows for 2026, so the newest snapshots were cut off the Draft History chart). Now paged with `selectAllSettled` ([lib/supabasePages.ts](lib/supabasePages.ts), new: `selectAll` for a caller that reads `{ data, error }`): both reads of the offer log ([useTradeAttempts.ts](hooks/useTradeAttempts.ts)), the consensus history ([useDraftHistory.ts](components/draftHub/DraftHistory/hooks/useDraftHistory.ts)), and four that were heading there: the prospect list and its five per-prospect stat reads ([ScoutingHub.tsx](components/ScoutingHub.tsx), 668 prospects, +453 in 90 days), prospect search ([useSearchProspects.ts](hooks/useSearchProspects.ts)) and the saved simulations ([useSimulatorState.ts](app/hooks/useSimulatorState.ts), 580 rows). Each is ordered by a unique key so a page can't repeat or skip a row. The offer log's first read now takes several requests, so an offer logged while it is being read is kept (it was overwritten in a test before the fix). Left as one request, far under the cap: `finder_temp_blocks` (309) and `consensus_draft_cache` (241 a year at most). **The rule for a new read is in §21.**
+- **Next.js 16.3.5 → 16.5.3** (and `eslint-config-next`), then `npm audit fix` with no `--force`. `npm audit` went from 20 advisories (3 critical, all in Next) to 0. The app used none of the affected features (`next/og`, `'use cache'`, server actions, the edge runtime), so this was catching up, not an emergency. The two config options 16.4 and 16.5 removed (`experimental.appNewScrollHandler`, `experimental.lockDistDir`) aren't used here. `eslint-plugin-react-hooks` is held at 7.0.1 by an `overrides` entry in [package.json](package.json): the upgrade pulled 7.1.1, whose stricter `set-state-in-effect` check fails 47 places in code that hadn't changed (lint was at 0 errors before, and is again).
+- **Migration 082 is in the ledger.** `applied_migrations` had 152 rows for 153 files: 082 was run before the ledger existed and never back-filled. Its column was checked live, the row inserted, and the file now carries the ledger block like the others.
+- **A sign-in with no consensus compile for the year no longer puts a 406 in the console** ([useAccountData.ts](app/hooks/useAccountData.ts): `maybeSingle`, where `single` answers an error for no row). Seen on the test account during this review's browser check.
+- **GitHub's three secret-scanning alerts are closed.** They were Sleeper's own public web key inside a copied bundle file, removed from the repo 2026-04-15. Not this project's key.
+
+**Open, each waiting on the user.**
+
+- **The weekly backup can't rebuild the app by itself (tabled by the user 12/23 "till i have some time").** It copies the app's tables only; the accounts live in Supabase's own `auth` tables and aren't in the file, it has never been test-restored, and the one copy is on the one computer (§15, Backups). Supabase Pro's daily backups cover an ordinary mistake. To close it: add `auth.users` and `auth.identities` to the dump, restore one dump into a scratch project once, and keep a second copy off the computer.
+- **A Vercel Firewall rate-limit rule on `/api/*`.** The routes that need no sign-in (the Sleeper proxy, the shared feeds, draft history, league chain) are limited per IP by [lib/rateLimit.ts](lib/rateLimit.ts), which counts in memory per server instance, so a flood spread over instances gets several times the limit. The Sleeper budget (§16) still protects Sleeper; what is exposed is the Vercel bill. Vercel Pro's firewall can hold the line before a function runs: Firewall → Add rule → path starts with `/api/` → Rate limit, per IP, 60 seconds, about 600 requests (the app's own highest limit is 300 a minute), first as Log for a few days, then Deny. It is set in the Vercel dashboard (or `vercel firewall`), not in the repo, and the CLI here is logged out by the user's request.
+- **The database's size, and what to keep (the user's call; scouting is kept forever, his rule 12/23: "i want the scouting data to remain as is forever dont want that purged ever").** 353 MB on 12/23, of Pro's 8 GB. Nothing is ever deleted today except what the crons prune (§16). By group:
+
+  | Group | Size | What grows it |
+  |---|---|---|
+  | The prediction model: its inputs and its saves | ~173 MB | `nfl_pff_player_games` 70 MB (~30 MB a season). `projection_model_rows` 29 MB: one save a week until week 12, 18–23 saves a week since, ~7–8 MB a week in season. `projection_snapshot_rows` 21 MB (the outside projections, 12–14 saves a week, ~5 MB a week). `projection_week_finals` 13 MB (the one line graded, kept apart). |
+  | League feeds | ~82 MB | `league_transactions_cache` 52 MB: every transaction of every league since January 2026, 3–7 thousand rows a month in season, about a tenth of them trades. `network_trades` 8.5, `alerts` 7.5, draft snapshots 4.8, simulation history 4.7. |
+  | Market values | ~26 MB | `player_value_history`: one row a player a day, ~26 MB a year. |
+  | NFL contracts | ~7 MB | Rewritten, barely grows. |
+  | **Scouting (never purged)** | **~40–45 MB** | Recruits 8.5, charted plays (route, RB, QB) 8.6, PFF college grades ~12.6, prospects 3.9, consensus boards ~2.5. About 15 MB a year. |
+  | Supabase's own | ~17 MB | |
+
+  At this pace about 0.4 GB a year, so 8 GB is well over a decade off: **nothing has to be purged for room.** If he wants it lean anyway, the candidates, none of them scouting: the in-week model saves of a finished season (the graded finals stay), the outside-projection saves of a finished season, PFF per-game rows older than the two seasons the model reads (stage 2's note, §23 below, already said nothing thins them), transactions that aren't trades once they are a year old, and value history thinned to one row a week after a year. None is built; each needs his yes first (no delete runs without it).
+- **The lint pin.** Lifting `eslint-plugin-react-hooks` past 7.0.1 means reworking the 47 effects its newer check flags (a state set directly in an effect, most of them inside a `try` the older version didn't look into). Nothing is broken by them today; it is a stage of its own, with a browser pass, because each one changes when a screen first paints.
+- **Dependabot alerts are off on the repo, and seven Dependabot pull requests sit open** (#2, #4, #5, #7, #8, #10, #11). #10 (Next) and #7 (`eslint-config-next`) are overtaken by this upgrade and can be closed; turning alerts on (Settings → Code security) is what would have flagged the Next advisories.
+- **This section is long (83 entries before this one, most of them built and pushed).** Trimming it to what is really open, with the rest moved to [HANDOFF-HISTORY.md](HANDOFF-HISTORY.md), is its own session: each entry has to be read for the open item buried in it.
+- **About twenty file links in this document point at files since removed** (mostly inside dated notes about the removal). Harmless; cleaned up with the trim above.
+
+**Verified.** `tsc` 0 errors, lint 0 errors, 531 test files and 6,698 tests pass, `npm audit` 0, `next build` passes on 16.5.3. Seen in a browser on the local production build with the test account (Home, Trade, Scouting, Draft): the pages render, and every paged read answered 200 from the real database with its order and range. Not seen: the user's own account, the only one whose offer log passes 1,000 rows (the two-page read is covered by a test), and the Draft History chart itself.
 
 ### A retractable roof not called yet is a closed roof for the model's indoor flag too (built and pushed 2026-12-23)
 
@@ -4662,7 +4704,7 @@ Nothing here is waiting on anyone. It stays in this section for the numbers each
 ### Prediction model stage 2: the model's NFL data (2026-11-29)
 
 - Migration 112 applied 2026-11-29 20:18 UTC; the 20:20 run loaded 2025 and 2026 (272 games each, 6,886 and 4,304 player games). PFF saved nothing until the `updated_at` fix (stage 4 entry above) is deployed; after that it fills in over about a day (slower while the offline PFF download shares the budget).
-- Database size: PFF ~22 MB a season + nflverse ~10 MB a season, two seasons kept (~65 MB on a 129 MB database). Nothing thins older seasons yet: when 2027 starts, 2025 stays unless removed (it's in `.model-data` offline anyway).
+- Database size: PFF ~22 MB a season + nflverse ~10 MB a season, two seasons kept (~65 MB on a 129 MB database on 2026-11-29; 353 MB on 2026-12-23, the breakdown is in the code review entry at the top of §23). Nothing thins older seasons yet: when 2027 starts, 2025 stays unless removed (it's in `.model-data` offline anyway).
 - PFF: `receiving/summary` is targeted players only, so slot / wide / inline is unknown for a player never targeted that game (routes come from `offense/summary`). A week where PFF lists no games is re-read every run (one read). A refetch upserts; a player PFF drops in a revision keeps his first row.
 - The offline PFF history (2018–2025, ~19,600 reads, ~5 h at the model's pace) was started 2026-11-29 20:19 UTC at the user's ask from a Claude session's background task; it saved 2018–2020 (256 games each) and stopped at 22:09 UTC in 2021 week 1 (cause unseen), and was restarted for 2021–2025 at 22:26 UTC from the stage 4 session (~6 games a minute, ~3–4 hours). A session's background task stops with the session or the PC; running the command in a plain PowerShell window keeps it independent. It's resumable: `npx jiti scripts/model/fetch-pff-history.ts 2018 2025` skips saved games. Not needed until stage 5. The nflverse history is saved (`.model-data/nflverse`, 2018–2025) and so is RotoWire's (`.model-data/rotowire`, 2022–2025).
 - `practice_log` starts 2026-11-29: earlier weeks (and all history) have only nflverse's final practice status.
@@ -4884,7 +4926,7 @@ The June 2 2026 audit produced 85 findings ([memory: project_full_audit_june2.md
 
 **Genuinely still open — both deferred by explicit user decision (per [memory: project_audit_remediation_progress.md](C:/Users/bstefely.NPCSEALANTS/.claude/projects/c--Users-bstefely-NPCSEALANTS-dynastyzeus-app/memory/project_audit_remediation_progress.md)), revisit only if asked):**
 
-1. **`useAppState` was a 3,421-line god-hook (split by domain in follow-up F8, 2026-12-04: ~1,240 lines now, §8).** [app/hooks/useAppState.ts](app/hooks/useAppState.ts) still holds the trade/draft/sim engines inline (down from 3,631 lines after the Sept 21 audit's Batch 4/6 extractions — `recruitStore.ts`, `proxySleeper()`, `buildLeaguePickPool()` — pulled out shared logic, but the engines themselves are still inline). Extracting those engines into separate modules was an audit "Modify" item; it works fine as-is, so it was left alone.
+1. **`useAppState` was a 3,421-line god-hook (split by domain in follow-up F8, 2026-12-04: ~1,300 lines now, §8).** [app/hooks/useAppState.ts](app/hooks/useAppState.ts) still holds the trade/draft/sim engines inline (down from 3,631 lines after the Sept 21 audit's Batch 4/6 extractions — `recruitStore.ts`, `proxySleeper()`, `buildLeaguePickPool()` — pulled out shared logic, but the engines themselves are still inline). Extracting those engines into separate modules was an audit "Modify" item; it works fine as-is, so it was left alone.
 2. **`paid_YYYY` is a wide-column design, not normalized.** Payments live as one boolean column per year on the league/roster table rather than a child `payments` table. Normalizing it was an audit "Modify" item; deferred. The mitigation above keeps it from breaking, but every future season still requires schema growth.
 
 Other lower-priority items the audit flagged that I did not re-verify line-by-line (treat as "probably still open, confirm before acting"): deriving `numQbs`/team-count from `selectedLeague` instead of hardcoded superflex assumptions; memoizing context-provider values; and consolidating duplicated tuning constants. None are correctness time bombs.
@@ -4897,7 +4939,7 @@ Other lower-priority items the audit flagged that I did not re-verify line-by-li
 4. `npm run dev` → confirm the app loads at `http://localhost:3000`.
 5. `npm run build` → confirm a production build succeeds (also generates `.next/types/` so the next step works).
 6. `npx tsc --noEmit` → confirm type-check passes (run it *after* the build).
-7. **In PowerShell** (not Git Bash): `npm run test` → confirm **6,349 tests pass** across 505 files. If you see "0 tests," you're in the wrong shell.
+7. **In PowerShell** (not Git Bash): `npm run test` → confirm **6,698 tests pass** across 531 files (the count on 2026-12-23; it only goes up). If you see "0 tests," you're in the wrong shell.
 8. `npm run lint` → confirm clean (remember `exhaustive-deps` warnings won't fail it; the four error rules will).
 9. Read [AGENTS.md](AGENTS.md) — it warns this Next.js version diverges from public docs; consult `node_modules/next/dist/docs/` before writing framework code.
 10. Walk the entry path: [app/page.tsx](app/page.tsx) → [app/hooks/useAppState.ts](app/hooks/useAppState.ts) → [app/components/HubRouter.tsx](app/components/HubRouter.tsx).
@@ -4914,6 +4956,6 @@ This file drifts the moment the architecture moves. When you change any of the f
 - **Cron schedule** — [vercel.json](vercel.json) is the source of truth.
 - **Database migrations** — every new migration is additive, ships explicit GRANTs + an RLS policy, and gets a row in the `applied_migrations` ledger.
 - **After every change** — a dated note goes at the top of [HANDOFF-HISTORY.md](HANDOFF-HISTORY.md), and the section here that the change touches is corrected in the same commit.
-- **The Trade Finder scoring model** — magic constants in [finderPipeline.ts](components/tradeHub/finderPipeline.ts) and the direction engine are deliberately tuned; document any change to a weight or gate.
+- **The Trade Finder scoring model** — the constants of the generator ([lib/helpers/generator/](lib/helpers/generator/)), the value engine and the direction engine are deliberately tuned; document any change to a weight or gate.
 
 *Generated for handoff purposes — treat it as a living document, not a frozen snapshot.*
