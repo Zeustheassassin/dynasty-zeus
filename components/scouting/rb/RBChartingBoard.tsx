@@ -32,6 +32,9 @@ import { isCountOnlyRoute, NOT_OPEN_SUB_ROUTES, routeVariantSpec } from "../../.
 import { RB_BACKFIELD_ROUTES, RB_ROUTE_RUN_DEFAULT, rbBucketFor, rbRouteOffered } from "../../../lib/scouting/rbRouteTree";
 import { isRBBlock, isRBCarry, usualRBPlay, type UsualRBPlay } from "../../../lib/scouting/usualAlignment";
 import RBPlayerCharts from "./RBPlayerCharts";
+import PlayByPlayBar from "./PlayByPlayBar";
+import { usePlayByPlay } from "./usePlayByPlay";
+import { runMarks, runTagValues, type PbpQueue } from "../../../lib/scouting/playByPlay";
 import { buildRBBaselines, computeRBAboveExpectedForPlays, isKnownRun } from "../../../lib/scouting/aboveExpected";
 import { inSample, sampleSwitchFor, setAsideGameIds } from "../../../lib/scouting/sampleGames";
 import type {
@@ -219,6 +222,12 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
   const [savingPlay, setSavingPlay]               = useState(false);
   const [playError, setPlayError]                 = useState<string | null>(null);
   const [editingPlayId, setEditingPlayId]         = useState<string | null>(null);
+  // The play-by-play play the form's marks came from (a queued carry, or a catch on a route); null = none.
+  const [premarkId, setPremarkId]                 = useState<string | null>(null);
+  const [pbpSeen, setPbpSeen]                     = useState("");
+  // His usual play once it is counted (the ref below says whether it has been; this copy is the one the form
+  // reads, since the form is also reset while rendering, where a ref can't be read).
+  const [usualPlay, setUsualPlay]                 = useState<UsualRBPlay | null | undefined>(undefined);
   // His usual play (lib/scouting/usualAlignment.ts usualRBPlay: formation, alignment,
   // carry and its result), counted once from his plays when the board opens and
   // kept for every play while it stays open, like the WR / TE usual alignment
@@ -252,6 +261,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
         if (usual.current === undefined) {
           const u = usualRBPlay(rows);
           usual.current = u;
+          setUsualPlay(u);
           if (u) {
             setFormation(u.formation);
             setAlignedAsWr(u.alignedAsWr);
@@ -279,6 +289,21 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
   const variantMissing = runType === "route" && variant.missing(routeDetail);
   // A route's bucket: from the tree route, or the one an older play was charted with.
   const routeBucket = routeDetail ? rbBucketFor(routeDetail, variant.value) : rbRouteType;
+
+  // The game's play-by-play (the user, 2026-12-23): each carry opens marked from the scorer's line for it, his
+  // next one in game order. A play charted as anything else leaves that carry waiting (pbpQueue).
+  const matchedEvent = selectedGameId ? gameContext.contexts.get(selectedGameId)?.cfdGameId : null;
+  const pbp = usePlayByPlay(prospect.name, selectedGameId, matchedEvent != null ? String(matchedEvent) : null);
+  const { queueFor } = pbp;
+  const queue = useMemo(() => queueFor(gamePlays), [queueFor, gamePlays]);
+  // What the form is marked from has changed under it (another game, the play-by-play or his plays arriving,
+  // on / off, who he is, a carry logged or deleted): a play not being edited starts again from it. React's
+  // "adjust state when an input changes" pattern. Without a play-by-play nothing here ever resets the form.
+  const markedFrom = `${pbp.key}|${queue?.nextRun?.id ?? ""}|${queue?.dueCatch?.id ?? ""}|${usualPlay !== undefined}`;
+  if (markedFrom !== pbpSeen) {
+    setPbpSeen(markedFrom);
+    if (editingPlayId === null && (queue?.nextRun || premarkId)) resetPlayForm(queue);
+  }
 
   // His sample: every game but an imported one he has set aside (sampleGames.ts).
   // The career numbers below read it; the per-game ones read every game.
@@ -412,17 +437,23 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
     return map;
   }, [plays, games, rbBaselines]);
 
-  function resetPlayForm() {
+  // `q` = where the play-by-play stands for the play the form is about to hold. After a log, an edit or a delete
+  // it is worked out from the new list of plays (the one on screen is a render behind).
+  function resetPlayForm(q: PbpQueue | null = queue) {
+    const run = q?.nextRun ?? null;
+    const marks = run ? runMarks(run) : null;
     setEditingPlayId(null);
-    tags.reset();
-    // Each play starts on his usual play (usual), else Gun / RB / Outside Zone, no result.
-    setFormation(usual.current?.formation ?? "gun");
-    setRunType(usual.current?.runType ?? "outside_zone");
-    setSuccess(usual.current?.runType ? usual.current.success : null);
+    setPremarkId(run?.id ?? null);
+    tags.reset(marks ? runTagValues(marks) : undefined);
+    // Each play starts on his usual play (usual), else Gun / RB / Outside Zone, no result; a queued carry of
+    // the play-by-play then sets what it knows: the result, Run Stuff, its tags, and Gun when the scorer says so.
+    setFormation(marks?.gun ? "gun" : usualPlay?.formation ?? "gun");
+    setRunType(usualPlay?.runType ?? "outside_zone");
+    setSuccess(marks ? marks.success : usualPlay?.runType ? usualPlay.success : null);
     setLoadedBox(false);
     setUnblockedDefender(false);
-    setRunStuff(false);
-    setAlignedAsWr(usual.current?.alignedAsWr ?? false);
+    setRunStuff(marks ? marks.runStuff : false);
+    setAlignedAsWr(usualPlay?.alignedAsWr ?? false);
     setRouteDetail(null);
     variant.reset(null);
     setRbRouteType(null);
@@ -448,8 +479,34 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
   // Block) the result already picked stays.
   function pickRunType(rt: RBRunType) {
     const kind = (t: RBRunType) => (isRBCarry(t) ? "carry" : isRBBlock(t) ? "block" : "other");
-    if (kind(rt) !== kind(runType)) setSuccess(isRBCarry(rt) ? usual.current?.success ?? null : isRBBlock(rt) ? true : null);
+    if (kind(rt) !== kind(runType)) {
+      const run = editingPlayId === null && isRBCarry(rt) ? queue?.nextRun ?? null : null;
+      if (run) markCarry(run);
+      else {
+        setSuccess(isRBCarry(rt) ? usualPlay?.success ?? null : isRBBlock(rt) ? true : null);
+        dropCarryMarks();
+      }
+    }
     setRunType(rt);
+  }
+
+  // A play switched to a carry takes the queued carry's marks (they were dropped when it was switched away).
+  function markCarry(run: NonNullable<PbpQueue["nextRun"]>) {
+    const marks = runMarks(run);
+    setSuccess(marks.success);
+    setRunStuff(marks.runStuff);
+    for (const [column, value] of Object.entries(runTagValues(marks))) tags.set(column, value);
+    if (marks.gun) setFormation("gun");
+    setPremarkId(run.id);
+  }
+
+  // The form is no longer the queued carry (he switched it to a block, a route or a decoy): that carry's
+  // situation isn't this play's, so its marks come off and wait for his next carry (the user, 2026-12-23).
+  function dropCarryMarks() {
+    if (premarkId === null || premarkId !== queue?.nextRun?.id) return;
+    for (const column of Object.keys(runTagValues(runMarks(queue.nextRun)))) tags.set(column, false);
+    setRunStuff(false);
+    setPremarkId(null);
   }
 
   // Route Run starts on Flat · True Flat, open (RB_ROUTE_RUN_DEFAULT), when no
@@ -463,6 +520,15 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
       setRouteDetail(RB_ROUTE_RUN_DEFAULT.route);
       variant.reset(RB_ROUTE_RUN_DEFAULT.route);
       setRbWasOpen(RB_ROUTE_RUN_DEFAULT.open);
+    }
+    if (editingPlayId !== null) return;
+    dropCarryMarks();
+    // A catch of his comes before his next carry: this route may be it, so it starts as Targeted, Caught.
+    const due = queue?.dueCatch;
+    if (due) {
+      setRbTargeted(true);
+      setRbOutcome("caught");
+      setPremarkId(due.id);
     }
   }
 
@@ -507,7 +573,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
     if (error) { setPlayError(error.message); }
     else if (data) {
       setPlays((prev) => [...prev, data as RBPlay]);
-      resetPlayForm();
+      resetPlayForm(pbp.queueFor([...gamePlays, data as RBPlay]));
       cs.markDataDirty();
     }
     setSavingPlay(false);
@@ -515,6 +581,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
 
   function startEditPlay(pl: RBPlay) {
     setEditingPlayId(pl.id);
+    setPremarkId(null);
     tags.startEdit(pl);
     setFormation(pl.formation);
     setRunType(pl.run_type);
@@ -569,7 +636,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
     if (error) { setPlayError(error.message); }
     else if (data) {
       setPlays((prev) => prev.map((p) => p.id === editingPlayId ? (data as RBPlay) : p));
-      resetPlayForm();
+      resetPlayForm(pbp.queueFor(gamePlays.map((p) => p.id === editingPlayId ? (data as RBPlay) : p)));
       cs.markDataDirty();
     }
     setSavingPlay(false);
@@ -584,7 +651,19 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
       return;
     }
     setPlays((prev) => prev.filter((p) => p.id !== id));
+    // A deleted carry (or catch) moves the play-by-play back to it: a form not mid-edit is marked from there.
+    const left = gamePlays.filter((p) => p.id !== id);
+    const before = queue, after = pbp.queueFor(left);
+    const moved = before?.nextRun?.id !== after?.nextRun?.id || before?.dueCatch?.id !== after?.dueCatch?.id;
+    if (moved && (editingPlayId === null || editingPlayId === id)) resetPlayForm(after);
     cs.markDataDirty();
+  }
+
+  // Skip: the queued carry isn't on the tape. Back: the form is a carry ahead of it.
+  function stepQueue(by: 1 | -1) {
+    const next = pbp.skip + by;
+    pbp.setSkip(next);
+    if (editingPlayId === null) resetPlayForm(pbp.queueFor(gamePlays, next));
   }
 
   return (
@@ -817,6 +896,9 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
           <BoardEmpty>Select or add a game to start logging plays.</BoardEmpty>
         ) : (
           <LoggerCard game={sg} meta={`${gamePlays.length} plays`}>
+            <PlayByPlayBar pbp={pbp} queue={queue} carryForm={isCarry} routeForm={runType === "route"}
+              editing={editingPlayId !== null} onStep={stepQueue} />
+
             {/* The user's charting order (2026-10-23): situation, alignment, play type, what he did, what happened. */}
             <PlayTagControls tags={tags} facts={tagFacts} part="situation" accent="green" />
 
@@ -959,7 +1041,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
 
             <PlayTagControls tags={tags} facts={tagFacts} part="play" accent="green" />
 
-            <LogRow editing={editingPlayId !== null} onCancelEdit={resetPlayForm} note={playNotes} onNote={setPlayNotes}
+            <LogRow editing={editingPlayId !== null} onCancelEdit={() => resetPlayForm()} note={playNotes} onNote={setPlayNotes}
               saving={savingPlay} onLog={logPlay} onSaveEdit={saveEditedPlay} error={playError}
               disabled={savingPlay || (runType !== "route" && runType !== "decoy" && success === null) || (runType === "route" && rbTargeted && rbOutcome === null) || tagsMissing || variantMissing} />
 

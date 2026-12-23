@@ -122,13 +122,17 @@ describe("usualRBPlay", () => {
 
   it("is what the RB board opens on and resets to, and a switch to a block starts on Success", () => {
     const board = readFileSync(join(process.cwd(), "components/scouting/rb/RBChartingBoard.tsx"), "utf8");
-    expect(board).toMatch(/usual\.current = u;/);
-    expect(board).toMatch(/setFormation\(usual\.current\?\.formation \?\? "gun"\)/);
-    expect(board).toMatch(/setRunType\(usual\.current\?\.runType \?\? "outside_zone"\)/);
-    expect(board).toMatch(/setAlignedAsWr\(usual\.current\?\.alignedAsWr \?\? false\)/);
-    // A carry picks his usual result, a block Success (the user, 2026-11-19), a decoy none;
-    // within a kind (Pass Block ↔ Run Block) the picked result stays.
-    expect(board).toMatch(/if \(kind\(rt\) !== kind\(runType\)\) setSuccess\(isRBCarry\(rt\) \? usual\.current\?\.success \?\? null : isRBBlock\(rt\) \? true : null\);/);
+    // His usual play is worked out once, and kept in state as well (usualPlay) so the form can be re-marked
+    // from the play-by-play during a render, where a ref can't be read (2026-12-23).
+    expect(board).toMatch(/usual\.current = u;\s+setUsualPlay\(u\);/);
+    // A carry queued in the play-by-play may set Gun; with none queued the formation is his usual one.
+    expect(board).toMatch(/setFormation\(marks\?\.gun \? "gun" : usualPlay\?\.formation \?\? "gun"\)/);
+    expect(board).toMatch(/setRunType\(usualPlay\?\.runType \?\? "outside_zone"\)/);
+    expect(board).toMatch(/setAlignedAsWr\(usualPlay\?\.alignedAsWr \?\? false\)/);
+    // A carry picks his usual result (or the queued carry's marks), a block Success (the user, 2026-11-19),
+    // a decoy none; within a kind (Pass Block ↔ Run Block) the picked result stays.
+    expect(board).toMatch(/if \(kind\(rt\) !== kind\(runType\)\) \{/);
+    expect(board).toMatch(/setSuccess\(isRBCarry\(rt\) \? usualPlay\?\.success \?\? null : isRBBlock\(rt\) \? true : null\);/);
     // Every play-type button goes through it.
     expect(board).not.toMatch(/onClick=\{\(\) => setRunType\(/);
   });

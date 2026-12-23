@@ -121,6 +121,8 @@ export interface GameWeather {
 export interface GameContext {
   gameId: string;
   matched: boolean;
+  /** The matched game's CollegeFootballData id, which is ESPN's too (the RB board reads its play-by-play by it). */
+  cfdGameId?: number | null;
   note: string | null;
   teamSchool: string | null;
   opponentSchool: string | null;
@@ -191,6 +193,7 @@ export function resolveGameContexts(
     out.set(g.id, {
       gameId: g.id,
       matched: r.cfd_match_status === "auto" && cg != null,
+      cfdGameId: r.cfd_match_status === "auto" && cg != null ? r.cfd_game_id : null,
       note: r.cfd_match_note,
       teamSchool: r.team_school,
       opponentSchool: opp,
