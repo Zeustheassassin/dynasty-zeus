@@ -196,7 +196,9 @@ export default function SizeFillPanel({ fill, pool, classes }: {
               <>
                 <p className="text-ink-3">
                   The list is worded as a request for a search or AI tool: it asks for one line a player, in the order the paste above reads, with the source and a link.
-                  Paste the answer above. A line that says combine or pro day (and its date) is saved as that: a measured size and a timed 40, never a listed or projected one.
+                  It takes a size from the combine, a pro day or an all-star game (Senior Bowl, Shrine Bowl, Hula Bowl and the like) and a 40 from the combine or a pro day.
+                  Paste the answer above. A line that names its source (and its date) is saved as that: a measured size and a timed 40, never a listed or projected one.
+                  A player can have two lines, one an event (his size from an all-star game, his 40 from his pro day).
                   Check each number against its link before saving: a tool can make one up, and every change is listed for you to tick first.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">

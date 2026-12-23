@@ -342,6 +342,63 @@ describe("a pasted line's own source and day", () => {
     expect(m.repeated).toEqual([]); // the link's "cj-roe" is not a second line for him
   });
 
+  it("reads an all-star game by its name", () => {
+    expect(lineSelf("Jordan Doe 6003 205 Senior Bowl 2026-01-27").sources).toEqual(["senior_bowl"]);
+    expect(lineSelf("Jordan Doe 6003 205 East-West Shrine Bowl").sources).toEqual(["shrine_bowl"]);
+    expect(lineSelf("Jordan Doe 6003 205 Hula Bowl").sources).toEqual(["all_star"]);
+    // Two of its words for the same source are one source, not two.
+    expect(lineSelf("Jordan Doe 6003 205 HBCU Legacy Bowl all-star game").sources).toEqual(["all_star"]);
+    const m = matchPastedList("Jordan Doe, WR, Florida, 6'0 3/8\", 205, , Hula Bowl, 2026-01-10", pool, "pro_day", "2026-03-12");
+    expect(m.matches.get("doe")).toMatchObject({ measurement: { source: "all_star", measuredOn: "2026-01-10", heightEighths: 72 * 8 + 3, weight: 205 } });
+    // No 40 is timed there: a time on an all-star line is not read as one.
+    expect(matchPastedList("Jordan Doe 6003 205 4.45 Hula Bowl 2026-01-10", pool, "pro_day", "2026-03-12").matches.get("doe")?.forty).toBeUndefined();
+  });
+
+  it("gives a player on a line an event his size from one and his 40 from the other", () => {
+    const answer = [
+      "Jordan Doe, WR, Florida, 6'0 3/8\", 205, , Senior Bowl, 2026-01-27, https://example.com/sb",
+      "Jordan Doe, WR, Florida, , 201, 4.45, pro day, 2026-03-12, https://example.com/pd",
+    ].join("\n");
+    const m = matchPastedList(answer, pool, "combine", "2026-12-23");
+    expect(m.repeated).toEqual([]);
+    // The size: the line with a height, though the pro day is later; its weight goes beside the 40 as his weigh-in there.
+    expect(m.matches.get("doe")).toMatchObject({
+      measurement: { source: "senior_bowl", measuredOn: "2026-01-27", heightEighths: 72 * 8 + 3, weight: 205 },
+      forty: 4.45, fortyFrom: { source: "pro_day", measuredOn: "2026-03-12", weight: 201 },
+    });
+    expect(pastedFortyChanges(pool, m.matches).changes[0]).toMatchObject({ to: "4.45 pro day at 201 lb" });
+    // Two full measurements: the later one.
+    const later = matchPastedList("Jordan Doe 6003 205 Senior Bowl 2026-01-27\nJordan Doe 6004 201 pro day 2026-03-12", pool, "combine", "2026-12-23");
+    expect(later.matches.get("doe")?.measurement).toMatchObject({ source: "pro_day", heightEighths: 72 * 8 + 4, weight: 201 });
+
+    const split = [
+      "Jordan Doe, WR, Florida, 6'0 3/8\", 205, , Senior Bowl, 2026-01-27",
+      "Jordan Doe, WR, Florida, , , 4.45, pro day, 2026-03-12",
+    ].join("\n");
+    const s = matchPastedList(split, pool, "combine", "2026-12-23");
+    expect(s.matches.get("doe")).toMatchObject({
+      measurement: { source: "senior_bowl", measuredOn: "2026-01-27", heightEighths: 72 * 8 + 3, weight: 205 },
+      forty: 4.45, fortyFrom: { source: "pro_day", measuredOn: "2026-03-12", weight: null },
+    });
+    expect(sizeChanges(pool, s.matches).changes[0]).toMatchObject({ source: "senior_bowl", on: true, to: `6'0 3/8" 205` });
+    expect(pastedFortyChanges(pool, s.matches).changes[0]).toMatchObject({
+      source: "pro_day", measuredOn: "2026-03-12", on: true, to: "4.45 pro day", patch: { forty_time: 4.45, forty_source: "pro_day" },
+    });
+  });
+
+  it("takes the combine's size over a pro day's and the pro day's 40 when he didn't run at the combine", () => {
+    const answer = "Jordan Doe, WR, Florida, 6'0 3/8\", 205, , combine\nJordan Doe, WR, Florida, 6'0 1/2\", 208, 4.45, pro day, 2026-03-12";
+    const m = matchPastedList(answer, pool, "senior_bowl", "2026-12-23");
+    expect(m.matches.get("doe")).toMatchObject({
+      measurement: { source: "combine", measuredOn: null, heightEighths: 72 * 8 + 3, weight: 205 },
+      forty: 4.45, fortyFrom: { source: "pro_day", measuredOn: "2026-03-12", weight: 208 },
+    });
+    // His weigh-in beside the 40 is the pro day's, where he ran it.
+    expect(pastedFortyChanges(pool, m.matches).changes[0].patch).toEqual({ forty_time: 4.45, forty_source: "pro_day", forty_weight: 208 });
+    // Two lines from the same source are still left out.
+    expect(matchPastedList("Jordan Doe 6003 205 pro day\nJordan Doe 6004 208 pro day", pool, "combine", "2026-03-12").repeated).toEqual([{ id: "doe", name: "Jordan Doe" }]);
+  });
+
   it("checks a line's own day against his class, and unticks a line that names two sources", () => {
     const late = matchPastedList("Jordan Doe 6003 205 4.45 pro day 2027-03-12", pool, "pro_day", "2026-03-12");
     expect(late.matches.get("doe")?.note).toMatch(/a 2027-03-12 measurement is for the 2027 draft/);
@@ -412,6 +469,11 @@ describe("who is missing official numbers", () => {
     expect(text).toMatch(/^Find the official measurements for these 2026 NFL draft prospects/);
     expect(text).toContain("Name, Position, School, Height, Weight, 40, Source, Date, Link");
     expect(text).toMatch(/Do not guess\./);
+    // A size may come from an all-star game; a 40 only from the combine or a pro day; one line an event.
+    expect(text).toMatch(/at an all-star game \(Senior Bowl, Shrine Bowl, Hula Bowl, American Bowl, HBCU Legacy Bowl and the like\)/);
+    expect(text).toMatch(/The all-star games don't time a 40: leave it blank on an all-star line\./);
+    expect(text).toMatch(/If his height and weight come from one event and his 40 from another, give two lines\./);
+    expect(text).toMatch(/Source is one of: combine, pro day, Senior Bowl, Shrine Bowl, Hula Bowl, or the name of the all-star game\./);
     expect(text).toContain("Needs Forty, RB, Florida: 40");
     expect(text).toContain("Needs Size, WR, Ole Miss: height, weight");
     expect(text).toContain("Zed Tight, TE, Florida: height, weight, 40");

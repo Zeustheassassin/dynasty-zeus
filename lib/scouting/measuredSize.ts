@@ -240,6 +240,9 @@ const LINE_SOURCES: readonly [RegExp, SizeSource][] = [
   [/\bpro[\s-]?day\b/i, "pro_day"],
   [/\bsenior bowl\b/i, "senior_bowl"],
   [/\bshrine\b/i, "shrine_bowl"],
+  // The other all-star games (the user, 2026-12-23: "allow mesurements from allstar games. like the Shrine Bowl
+  // Senior Bowl Hula Bowl Etc"): one source, "All-star game".
+  [/\b(hula bowl|american bowl|hbcu legacy bowl|legacy bowl|collegiate bowl|tropical bowl|all[\s-]?star)\b/i, "all_star"],
   [/\bcombine\b/i, "combine"],
 ];
 
@@ -260,7 +263,7 @@ export function lineSelf(line: string): { text: string; day: string | null; sour
     day = `${y}-${pad2(m)}-${pad2(d)}`;
     text = text.slice(0, hit.index) + " ".repeat(hit[0].length) + text.slice(hit.index + hit[0].length);
   }
-  return { text, day, sources: LINE_SOURCES.flatMap(([re, key]) => (re.test(text) ? [key] : [])) };
+  return { text, day, sources: [...new Set(LINE_SOURCES.flatMap(([re, key]) => (re.test(text) ? [key] : [])))] };
 }
 
 // ── A pasted list ───────────────────────────────────────────────────────────
@@ -332,6 +335,8 @@ export interface SizeMatch {
   remark?: string;
   /** His 40 on the pasted line, when the source is one a 40 is run at: ready for pastedFortyChanges. */
   forty?: number;
+  /** Set when his 40 is on another line than his size (measured at the Senior Bowl, ran at his pro day): where it was run. */
+  fortyFrom?: { source: SizeSource; measuredOn: string | null; weight: number | null };
   /** The pasted line it came from. */
   line?: string;
 }
@@ -350,7 +355,7 @@ export interface PastedList {
   unmatched: string[];
   /** Lines that fit two prospects equally. */
   ambiguous: string[];
-  /** Prospects named on more than one line: left out. */
+  /** Prospects named on more than one line from the same source: left out. */
   repeated: { id: string; name: string }[];
   /** Lines read as a size or a 40 (the rest of the paste is headers and blanks). */
   sized: number;
@@ -366,7 +371,10 @@ export interface PastedList {
  * dropped before anything is read. It goes to the one prospect whose whole name is in it (the
  * longest name when two fit, as "Will Lee" and "Will Lee Smith"), else whose
  * name it starts with once punctuation is dropped ("C.J. Allen" for CJ
- * Allen). A prospect on two lines gets neither.
+ * Allen). A prospect on two lines from the same source gets neither; on
+ * lines from different sources (his size from the Senior Bowl, his 40 from
+ * his pro day) he gets the size the precedence picks (the combine's, else the
+ * latest day's, a line with a height first) and the 40 from the line that has one (`fortyFrom`).
  */
 export function matchPastedList(
   text: string, pool: readonly SizeProspect[], source: SizeSource, measuredOn: string,
@@ -422,24 +430,39 @@ export function matchPastedList(
   for (const p of pool) {
     const hits = byProspect.get(p.id);
     if (!hits) continue;
-    if (hits.length > 1) { repeated.push({ id: p.id, name: p.name }); continue; }
-    const { line, size, forty, source: src, day, twoSources } = hits[0];
-    const pos = linePosition(lineSelf(line).text);
+    let sizeHit = hits[0], fortyHit = hits[0];
+    if (hits.length > 1) {
+      if (new Set(hits.map((h) => h.source)).size !== hits.length) { repeated.push({ id: p.id, name: p.name }); continue; }
+      // One line an event: the size the precedence picks (the combine's, else the latest day's; a line with a height
+      // before one with only a weight, whose weight still goes beside the 40 as his weigh-in), and the 40 from the
+      // line that has one (the combine's first).
+      const sized = hits.filter((h) => h.size);
+      const tall = (h: typeof sizeHit) => (h.size?.heightEighths != null ? 1 : 0);
+      sizeHit = sized.find((h) => h.source === "combine") ?? [...sized].sort((a, b) => tall(b) - tall(a) || b.day.localeCompare(a.day))[0] ?? hits[0];
+      const timed = hits.filter((h) => h.forty != null);
+      fortyHit = timed.find((h) => h.source === "combine") ?? timed[0] ?? sizeHit;
+    }
     // The combine is undated (it outranks the rest whenever it was), so its day is neither saved nor checked.
-    const combine = src === "combine";
-    const cycle = combine ? null : draftYearOf(day);
-    const notes = [
-      pos && SAME_POSITION[p.position] && !SAME_POSITION[p.position].includes(pos) && pos !== "ATH"
-        ? `the list has him at ${pos}` : null,
-      cycle != null && p.draft_class_year != null && p.draft_class_year !== cycle
-        ? `he's in your ${p.draft_class_year} class; a ${day} measurement is for the ${cycle} draft` : null,
-      twoSources ? "the line names two sources: check which the numbers are from" : null,
-    ].filter((x): x is string => x != null);
+    const dayOf = (h: typeof sizeHit) => (h.source === "combine" ? null : h.day);
+    const notesOf = (h: typeof sizeHit) => {
+      const pos = linePosition(lineSelf(h.line).text);
+      const cycle = h.source === "combine" ? null : draftYearOf(h.day);
+      return [
+        pos && SAME_POSITION[p.position] && !SAME_POSITION[p.position].includes(pos) && pos !== "ATH"
+          ? `the list has him at ${pos}` : null,
+        cycle != null && p.draft_class_year != null && p.draft_class_year !== cycle
+          ? `he's in your ${p.draft_class_year} class; a ${h.day} measurement is for the ${cycle} draft` : null,
+        h.twoSources ? "the line names two sources: check which the numbers are from" : null,
+      ].filter((x): x is string => x != null);
+    };
+    const notes = [...new Set([...notesOf(sizeHit), ...(fortyHit === sizeHit ? [] : notesOf(fortyHit))])];
+    const forty = fortyHit.forty;
     matches.set(p.id, {
-      measurement: { source: src, measuredOn: combine ? null : day, heightEighths: size?.heightEighths ?? null, weight: size?.weight ?? null },
-      line,
+      measurement: { source: sizeHit.source, measuredOn: dayOf(sizeHit), heightEighths: sizeHit.size?.heightEighths ?? null, weight: sizeHit.size?.weight ?? null },
+      line: fortyHit === sizeHit ? sizeHit.line : `${sizeHit.line}\n${fortyHit.line}`,
       ...(notes.length ? { note: notes.join("; ") } : {}),
       ...(forty != null ? { forty } : {}),
+      ...(forty != null && fortyHit !== sizeHit ? { fortyFrom: { source: fortyHit.source, measuredOn: dayOf(fortyHit), weight: fortyHit.size?.weight ?? null } } : {}),
     });
   }
   return { matches, unmatched, ambiguous, repeated, sized };
@@ -667,12 +690,14 @@ export function pastedFortyChanges(
   const kept: SizeKept[] = [];
   for (const p of pool) {
     const m = matches.get(p.id);
-    const source = m ? fortySourceOf(m.measurement.source) : null;
-    if (!m || m.forty == null || !source) continue;
+    // Where he ran it: its own line when his size came from another event.
+    const ran = m ? m.fortyFrom ?? m.measurement : null;
+    const source = ran ? fortySourceOf(ran.source) : null;
+    if (!m || !ran || m.forty == null || !source) continue;
     const cur = numOf(p.forty_time);
     const curSource: FortySource | null = cur == null ? null : p.forty_source ?? "combine";
     const curWeighIn = numOf(p.forty_weight);
-    const weighIn = m.measurement.weight;
+    const weighIn = ran.weight;
     if (cur != null && curSource === "combine" && source === "pro_day") {
       kept.push({ id: p.id, name: p.name, why: `his combine 40 is on file (${cur.toFixed(2)}), and the combine's laser time outranks a hand-timed pro day` });
       continue;
@@ -687,7 +712,7 @@ export function pastedFortyChanges(
     ].filter((x): x is string => x != null);
     changes.push({
       key: `${p.id}|forty`, prospectId: p.id, name: p.name, position: p.position,
-      source: m.measurement.source, measuredOn: m.measurement.measuredOn,
+      source: ran.source, measuredOn: ran.measuredOn,
       from: `40 ${cur == null || curSource == null ? "blank" : fortyText(cur, curSource, curWeighIn)}`,
       to: fortyText(m.forty, source, weighIn),
       // A weigh-in from another run doesn't stay beside this time.
@@ -728,23 +753,28 @@ export function missingOfficial(pool: readonly SizeProspect[]): MissingOfficial[
 }
 
 /**
- * The list as a request to paste into a search or AI tool: what to find, that
- * nothing is to be estimated, and the line format this file's paste reads
- * (name, position, school, height, weight, 40, source, date, link), then one
- * line a player with what he is missing.
+ * The list as a request to paste into a search or AI tool: what to find (a
+ * size from the combine, a pro day or an all-star game; a 40 from the combine
+ * or a pro day), that nothing is to be estimated, one line an event in the
+ * format this file's paste reads (name, position, school, height, weight, 40,
+ * source, date, link), then one line a player with what he is missing.
  */
 export function missingOfficialText(rows: readonly MissingOfficial[]): string {
   const years = [...new Set(rows.flatMap((r) => (r.year != null ? [r.year] : [])))].sort((a, b) => a - b);
   const classes = years.length === 0 ? "" : years.length === 1 ? `${years[0]} ` : `${years[0]} to ${years[years.length - 1]} `;
   const head = [
-    `Find the official measurements for these ${classes}NFL draft prospects: height, weight and 40-yard dash, as measured at the NFL combine or at the player's pro day.`,
+    `Find the official measurements for these ${classes}NFL draft prospects: height and weight as measured at the NFL combine, at the player's pro day or at an all-star game `
+      + "(Senior Bowl, Shrine Bowl, Hula Bowl, American Bowl, HBCU Legacy Bowl and the like), and the 40-yard dash as timed at the combine or at his pro day.",
     "Rules:",
-    "- Only numbers measured at the combine or a pro day, each with a link to where you found it. Never a school roster's listed height or weight, never a projected or estimated 40.",
+    "- Only measured numbers, each with a link to where you found it. Never a school roster's listed height or weight, never a projected or estimated 40.",
     "- If you can't find a number, leave it blank. Do not guess.",
-    "- If a player has both, give the combine's.",
-    "- Answer with one line per player and nothing else on the line, in this exact order, separated by commas:",
+    "- Height and weight: the combine's if he was measured there; otherwise the most recent of his pro day and his all-star game.",
+    "- 40: the combine's if he ran there; otherwise his pro day's. The all-star games don't time a 40: leave it blank on an all-star line.",
+    "- One line per player per event, with only that event's numbers on it. If his height and weight come from one event and his 40 from another, give two lines.",
+    "- Nothing else on a line, in this exact order, separated by commas:",
     "Name, Position, School, Height, Weight, 40, Source, Date, Link",
-    "- Height as feet, inches and eighths, like 6'1 3/8\". Weight in pounds. 40 in seconds, like 4.45. Source is the word combine or the words pro day. Date as YYYY-MM-DD (the day of the pro day; blank for the combine).",
+    "- Height as feet, inches and eighths, like 6'1 3/8\". Weight in pounds. 40 in seconds, like 4.45. Source is one of: combine, pro day, Senior Bowl, Shrine Bowl, Hula Bowl, "
+      + "or the name of the all-star game. Date as YYYY-MM-DD (the day he was measured; blank for the combine).",
     "",
     "Players, and what each is missing:",
   ];
