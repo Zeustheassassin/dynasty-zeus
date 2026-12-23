@@ -9,8 +9,10 @@ vi.mock("@/hooks/useNflSeasonPools", () => ({ useNflSeasonPools: (seasons: numbe
 vi.mock("@/lib/supabaseclient", () => ({ supabase: { from: vi.fn(), rpc: vi.fn() } }));
 
 import ClosestProspects, {
-  compResultText, compResultsNote, compTraitText, compsIntro, draftText, projectionIntro, projectionNflIntro, projectionNote, projectionTraitText,
+  compResultText, compResultsNote, compTraitText, compsIntro, draftText, projectionBuildNote, projectionIntro, projectionNflIntro, projectionNote,
+  projectionTraitText,
 } from "@/components/scouting/overview/ClosestProspects";
+import { compBuild } from "@/lib/scouting/compBuild";
 import { buildRoleFit, type Feature, type FeatureSet, type RoleFit } from "@/lib/scouting/roleFit";
 import { WR_RECIPES } from "@/lib/scouting/roleFitWR";
 import type { OverviewData } from "@/components/scouting/overview/useProspectReport";
@@ -210,6 +212,25 @@ describe("ClosestProspects: projects like (C4)", () => {
     expect(screen.queryByText(/How far to trust it/)).toBeNull();
   });
 
+  it("shows both builds on a comp once sizes are on file, and what the charting alone said", () => {
+    const data = drafted();
+    data.prospects.forEach((p, i) => Object.assign(p, { height: `6'${i % 3}"`, weight: 195 + i }));
+    Object.assign(data.prospects.find((x) => x.id === "slotA")!, { height: "6'4\"", weight: 222, forty_projected: 4.45 });
+    Object.assign(data.prospects.find((x) => x.id === "out3")!, { height: "6'3 1/8\"", weight: 215, size_source: "combine", forty_time: 4.47, forty_source: "combine" });
+    render(<ClosestProspects prospectId="slotA" data={data} roleFits={wrRoles(data)} />);
+    expect(screen.getByText(/His build: 6'4" 222 \(listed\) · 40 ~4\.45 \(projected\)\./)).toBeTruthy();
+    const first = within(screen.getAllByRole("listitem")[0]);
+    expect(first.getByText("Outside 5")).toBeTruthy();
+    const build = within(first.getByLabelText("Build"));
+    expect(build.getByText("Amare Slot: 6'4\" 222 (listed) · 40 ~4.45 (projected)")).toBeTruthy();
+    expect(build.getByText("Outside 5: 6'3 1/8\" 215 (combine) · 40 4.47 (combine)")).toBeTruthy();
+    expect(build.getByText(/^charting alone/)).toBeTruthy();
+    // Two of the twelve have a 40: too few for it to be read, so nothing is said about a missing one.
+    expect(build.queryByText(/No 40 on both sides/)).toBeNull();
+    expect(within(first.getByLabelText("Match by part")).getByText("Build")).toBeTruthy();
+    expect(screen.getByLabelText("How the build counts").textContent).toMatch(/^Build is 25% of the match and the charting the rest: height and weight, .* 1 has a measured size \(the rest are listed\); only 2 have a 40 on file/);
+  });
+
   it("says when he has no role buckets yet, and shows only Used like without any", () => {
     const data = drafted();
     const fits = wrRoles(data);
@@ -259,6 +280,23 @@ describe("projects like, in words", () => {
     expect(projectionNflIntro("QB", loose, 1)).toMatch(/against your one quarterback who has reached the NFL .* None of them is a close match \(Loose\): the nearest there are, not look-alikes\. His own sample is thin/);
     expect(projectionNflIntro("QB", { ...loose, comps: [loose.comps[0], loose.comps[0]] }, 2)).toMatch(/\(all Loose\)/);
     expect(projectionNflIntro("RB", { kind: "none", pool: 26 }, 6)).toBe("He doesn't share enough readings with your 6 RBs who have reached the NFL to compare.");
+  });
+
+  it("says how the build counts, what it reads today, and his own", () => {
+    const have = { pool: 73, height: 73, weight: 73, forty: 53, measured: 0, timed: 21, projected: 32 };
+    const his = compBuild({ height: "6'4\"", weight: 222, forty_projected: 4.4 });
+    const note = projectionBuildNote("WR", { his, have, read: ["height", "weight", "forty"] });
+    expect(note).toMatch(/^Build is 25% of the match and the charting the rest: height, weight and the 40, each gap against how far apart two of your WRs usually are, squared, /);
+    expect(note).toMatch(/Of the 73 WRs who can be a comp, 0 have a measured size \(the rest are listed\); 21 have a timed 40, 32 a projected one \(a site's guess, so it counts 50% of a timed one\) and 20 none /);
+    expect(note).toMatch(/It is most true once the combine, pro days and all-star weigh-ins are saved: each counts from the moment it is, with nothing to rerun\. The 25% is chosen, not measured/);
+    // A position with eight 40s on file, under the ten it takes.
+    expect(projectionBuildNote("RB", { his: null, have: { ...have, pool: 32, forty: 8, timed: 0, projected: 8 }, read: ["height", "weight"] }))
+      .toMatch(/the rest: height and weight, .* only 8 have a 40 on file, timed or projected \(it is read from 10\), so build is size alone for now\. /);
+    expect(projectionBuildNote("WR", undefined)).toBe("");
+    const comps = { kind: "comps" as const, pool: 73, thin: true, role: "X / Z", sample: { n: 208, unit: "routes" }, comps: [], build: { his, have, read: ["height" as const] } };
+    expect(projectionIntro("WR", comps)).toMatch(/usually are\. His build: 6'4" 222 \(listed\) · 40 ~4\.40 \(projected\)\. His own sample is thin/);
+    expect(projectionNflIntro("WR", comps, 40)).toMatch(/His build: 6'4" 222 \(listed\) · 40 ~4\.40 \(projected\)\. His own sample is thin/);
+    expect(projectionIntro("WR", { ...comps, build: { ...comps.build, his: null } })).not.toMatch(/His build/);
   });
 });
 

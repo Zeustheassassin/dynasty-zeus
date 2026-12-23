@@ -21,6 +21,15 @@
 //     zone and gap runs, pass protection, hands; ...), each already pulled to
 //     average for its sample. Where he lined up (a usage reading) is left to
 //     "used like".
+//   - Build (2026-12-23, compBuild.ts): his height, weight and 40, the best on
+//     file (listed sizes and a projected 40 until he is measured and timed).
+//     The user: "I still think we primarily want to pair the players by the
+//     charting results (what they are good at) but I dont need a 6'5" Power
+//     slot paired in with a 5'8" Speed Slot even if they have success at the
+//     same routes. Its a completly different proto type WR." It is BUILD_SHARE
+//     of the match and the charting (the two groups above) the rest. A back's
+//     "Build" reading in his role buckets (his weight) is left out of How he
+//     wins, so his weight counts once.
 //
 // Who is compared: every prospect at the position with role buckets, whatever
 // his class, so the drafted 2026 class is in the pool. A prospect on a thin
@@ -37,8 +46,17 @@
 // prospect's two halves agree more than two prospects' do, each of the two
 // groups counting once. A reading under MIN_RELIABILITY there is not read.
 //
+// With the build: total = (1 - BUILD_SHARE) x (charting distance / typical)^2
+// + BUILD_SHARE x (build distance / its typical)^2, over the pool's usual
+// total (its median pair, worked out on the pool as it stands), so 50 is still
+// a usual pair. A pair with no size or 40 in common counts a usual build gap.
+// The share is chosen, not measured: a build is the same in both halves of a
+// prospect's games, so the half test can't weigh it (and the fit's check stays
+// on the charting alone).
+//
 // It feeds no score.
 import MODEL_JSON from "./models/compProjection.json";
+import { BUILD_SHARE, buildDistance, buildModel, type BuildKey, type BuildModel, type CompBuild } from "./compBuild";
 import { COMP_MIN_POOL, compTier, matchFromDistance, type CompPosition, type CompTier } from "./playerComps";
 import { ROLES, matchFor, roleInfo, roleLabel, type BucketRecipe, type RoleConfidence, type RoleFit, type RoleKey } from "./roleFit";
 import { QB_MIN_THROWS, QB_RECIPES } from "./roleFitQB";
@@ -73,6 +91,10 @@ const RESTATED: Partial<Record<CompPosition, readonly string[]>> = {
   TE: ["bothMin"],
 };
 
+/** Readings a recipe counts that are his build (a back's weight): the Build part reads it (compBuild.ts), so it is
+ *  not also one of the skills. */
+const BODY: Partial<Record<CompPosition, readonly string[]>> = { RB: ["build"] };
+
 export interface ProjectionMeasure {
   /** "role.x", "skill.press". */
   key: string;
@@ -82,11 +104,11 @@ export interface ProjectionMeasure {
 }
 
 /** Every reading a profile can carry: each role with a recipe, then each feature a recipe counts (a gate alone
- *  is not a reading: it only cuts; RESTATED ones are left out). The last-resort role (WR Special Teams) is 100 minus
+ *  is not a reading: it only cuts; RESTATED and BODY ones are left out). The last-resort role (WR Special Teams) is 100 minus
  *  the others, so it adds nothing. */
 export function projectionMeasures(position: CompPosition): ProjectionMeasure[] {
   const out: ProjectionMeasure[] = ROLES[position].filter((r) => !r.remainder).map((r) => ({ key: `role.${r.key}`, group: "role", id: r.key }));
-  const seen = new Set<string>(RESTATED[position] ?? []);
+  const seen = new Set<string>([...(RESTATED[position] ?? []), ...(BODY[position] ?? [])]);
   for (const recipe of PROJECTION_RECIPES[position]) {
     for (const ing of recipe.ingredients) {
       if (seen.has(ing.feature)) continue;
@@ -98,7 +120,7 @@ export function projectionMeasures(position: CompPosition): ProjectionMeasure[] 
 }
 
 /** A prospect's readings, 0 to 1, keyed as projectionMeasures. A usage feature (where he lined up, how often he ran
- *  something) is left out, and so is a feature he has no reading for. */
+ *  something) is left out, so is his build (the Build part's), and so is a feature he has no reading for. */
 export function projectionValues(position: CompPosition, fit: RoleFit): Record<string, number> {
   const out: Record<string, number> = {};
   for (const m of projectionMeasures(position)) {
@@ -107,7 +129,7 @@ export function projectionValues(position: CompPosition, fit: RoleFit): Record<s
       if (match) out[m.key] = match.pct / 100;
     } else {
       const f = fit.features[m.id];
-      if (f && f.kind !== "usage") out[m.key] = f.fit;
+      if (f && f.kind === "skill") out[m.key] = f.fit;
     }
   }
   return out;
@@ -182,13 +204,27 @@ export interface ProjectionTrait {
 
 export interface ProjectionRoleRow { role: RoleKey; label: string; his: number; theirs: number }
 
+/** The build part of one comp: both builds, and what the two were compared on. */
+export interface ProjectionBuild {
+  /** 100 = the same build, 50 = as far apart as two builds at the position usually are. */
+  match: number;
+  his: CompBuild;
+  theirs: CompBuild;
+  /** The readings both have. */
+  read: BuildKey[];
+}
+
 export interface ProjectionMatch {
   id: string;
   match: number;
   tier: CompTier;
   coverage: number;
-  /** Each group's own match, best first. */
-  groups: { key: ProjectionGroup; label: string; match: number }[];
+  /** The charting alone (projected role and how he wins): the match with no build part. */
+  charting: number;
+  /** Each part's own match, best first. */
+  groups: { key: ProjectionGroup | "build"; label: string; match: number }[];
+  /** Absent when the position has no build part, or the two have no size or 40 in common. */
+  build?: ProjectionBuild;
   /** The comp's role as the Big Board names it ("X / Z"). */
   role: string;
   /** Both players' match % at the roles either reads highest at, his highest first. */
@@ -261,7 +297,18 @@ export type ProspectProjection =
   | { kind: "not_fitted"; pool: number }
   | { kind: "no_role"; pool: number }
   | { kind: "none"; pool: number }
-  | { kind: "comps"; pool: number; thin: boolean; role: string; sample: { n: number; unit: string }; comps: ProjectionMatch[] };
+  | {
+      kind: "comps"; pool: number; thin: boolean; role: string; sample: { n: number; unit: string }; comps: ProjectionMatch[];
+      /** The build part, when the position has one: his own build (null = nothing on file) and how the pool's stand. */
+      build?: { his: CompBuild | null; have: BuildModel["have"]; read: BuildKey[] };
+    };
+
+const medianOf = (xs: number[]): number => {
+  if (!xs.length) return 1;
+  xs.sort((x, y) => x - y);
+  const mid = xs.length >> 1;
+  return xs.length % 2 ? xs[mid] : (xs[mid - 1] + xs[mid]) / 2;
+};
 
 export function prospectProjection(
   position: CompPosition, fits: ReadonlyMap<string, RoleFit>, id: string,
@@ -269,6 +316,8 @@ export function prospectProjection(
   model: ProjectionModel | null | undefined = PROJECTION_MODEL[position], limit = 5,
   /** Offer only these as comps (C5: the ones who have reached the NFL). The pool and the gates before `none` don't change. */
   among?: (id: string) => boolean,
+  /** Every prospect's build (compBuild.ts). Without it the match is the charting alone. */
+  builds?: ReadonlyMap<string, CompBuild>,
 ): ProspectProjection {
   const pool = [...fits].filter(([, f]) => f.pos === position && canBeProjectionComp(f));
   const n = pool.length;
@@ -277,22 +326,55 @@ export function prospectProjection(
   const mine = fits.get(id);
   if (!mine || mine.pos !== position) return { kind: "no_role", pool: n };
   const me = projectionValues(position, mine);
+  const values = new Map(pool.map(([pid, f]) => [pid, projectionValues(position, f)]));
+  const bm = builds ? buildModel(pool.flatMap(([pid]) => { const b = builds.get(pid); return b ? [b] : []; })) : null;
+  // A pair's total: the charting, and with a build part the build at BUILD_SHARE (1 = a usual pair on each).
+  const pair = (a: Readonly<Record<string, number>>, b: Readonly<Record<string, number>>, ba: CompBuild | undefined, bb: CompBuild | undefined) => {
+    const d = projectionDistance(position, model, a, b);
+    if (!d) return null;
+    const chart = (d.distance / model.typical) ** 2;
+    if (!bm) return { d, bd: null, total: chart };
+    const bd = ba && bb ? buildDistance(bm.scale, ba, bb) : null;
+    // No size or 40 in common: a usual build gap, so an unknown build neither helps nor costs.
+    return { d, bd, total: (1 - BUILD_SHARE) * chart + BUILD_SHARE * (bd ? (bd.distance / bm.typical) ** 2 : 1) };
+  };
+  // With a build part the usual pair's total is no longer 1: read it off the pool, so 50 stays a usual pair.
+  let usual = 1;
+  if (bm) {
+    const totals: number[] = [];
+    for (let i = 0; i < pool.length; i++) for (let j = i + 1; j < pool.length; j++) {
+      const p = pair(values.get(pool[i][0])!, values.get(pool[j][0])!, builds!.get(pool[i][0]), builds!.get(pool[j][0]));
+      if (p) totals.push(p.total);
+    }
+    usual = medianOf(totals) || 1;
+  }
+  const myBuild = builds?.get(id);
   const comps: ProjectionMatch[] = [];
   for (const [otherId, fit] of pool) {
     if (otherId === id || (among && !among(otherId))) continue;
-    const d = projectionDistance(position, model, me, projectionValues(position, fit));
-    if (!d) continue;
-    const match = matchFromDistance(d.distance, model.typical);
-    const groups = PROJECTION_GROUPS.flatMap((g) => {
+    const theirBuild = builds?.get(otherId);
+    const p = pair(me, values.get(otherId)!, myBuild, theirBuild);
+    if (!p) continue;
+    const { d, bd } = p;
+    const charting = matchFromDistance(d.distance, model.typical);
+    const match = bm ? matchFromDistance(Math.sqrt(p.total / usual), 1) : charting;
+    const build: ProjectionBuild | undefined = bm && bd && myBuild && theirBuild
+      ? { match: matchFromDistance(bd.distance, bm.typical), his: myBuild, theirs: theirBuild, read: bd.read } : undefined;
+    const groups: ProjectionMatch["groups"] = PROJECTION_GROUPS.flatMap((g) => {
       const gd = d.byGroup[g.key];
       return gd == null ? [] : [{ key: g.key, label: g.label, match: matchFromDistance(gd, model.typical) }];
-    }).sort((x, y) => y.match - x.match);
+    });
+    if (build) groups.push({ key: "build", label: "Build", match: build.match });
+    groups.sort((x, y) => y.match - x.match);
     comps.push({
-      id: otherId, match, tier: compTier(match), coverage: d.coverage, groups, role: roleLabel(fit),
+      id: otherId, match, tier: compTier(match), coverage: d.coverage, charting, groups, ...(build ? { build } : {}), role: roleLabel(fit),
       roles: roleRows(position, mine, fit), ...traits(position, mine, fit), sample: fit.sample, confidence: fit.confidence,
     });
   }
   if (!comps.length) return { kind: "none", pool: n };
   comps.sort((a, b) => b.match - a.match || a.id.localeCompare(b.id));
-  return { kind: "comps", pool: n, thin: !canBeProjectionComp(mine), role: roleLabel(mine), sample: mine.sample, comps: comps.slice(0, limit) };
+  return {
+    kind: "comps", pool: n, thin: !canBeProjectionComp(mine), role: roleLabel(mine), sample: mine.sample, comps: comps.slice(0, limit),
+    ...(bm ? { build: { his: myBuild ?? null, have: bm.have, read: (Object.keys(bm.scale) as BuildKey[]).filter((k) => bm.scale[k] > 0) } } : {}),
+  };
 }

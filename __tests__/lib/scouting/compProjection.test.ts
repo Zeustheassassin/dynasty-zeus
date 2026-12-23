@@ -4,6 +4,7 @@ import {
   type ProjectionModel,
 } from "@/lib/scouting/compProjection";
 import { COMP_MIN_POOL, COMP_POSITIONS } from "@/lib/scouting/playerComps";
+import { BUILD_SHARE, type CompBuild } from "@/lib/scouting/compBuild";
 import { buildRoleFit, type Feature, type FeatureSet, type RoleFit } from "@/lib/scouting/roleFit";
 import { WR_RECIPES } from "@/lib/scouting/roleFitWR";
 
@@ -37,7 +38,14 @@ describe("what a profile reads", () => {
   it("leaves out a back's readings that only restate another one", () => {
     const keys = projectionMeasures("RB").map((m) => m.key);
     for (const k of ["skill.passProWeak", "skill.recvWeak", "skill.stuffed", "skill.schemeMin"]) expect(keys).not.toContain(k);
-    expect(keys).toEqual(expect.arrayContaining(["skill.passProAll", "skill.notStuffed", "skill.zoneAE", "skill.build"]));
+    expect(keys).toEqual(expect.arrayContaining(["skill.passProAll", "skill.notStuffed", "skill.zoneAE"]));
+  });
+
+  it("leaves a back's build to the Build part, so his weight counts once", () => {
+    expect(projectionMeasures("RB").map((m) => m.key)).not.toContain("skill.build");
+    const fit = wr();
+    fit.features.build = { label: "Build", kind: "body", fit: 0.9, display: "225 lb" };
+    expect(Object.keys(projectionValues("WR", fit))).not.toContain("skill.build");
   });
 
   it("reads his match at each role and his skills, never where he lined up", () => {
@@ -158,6 +166,103 @@ describe("a prospect's comps", () => {
     expect(prospectProjection("WR", pool(), "nobody", evenModel())).toEqual({ kind: "no_role", pool: 13 });
     // Another position's buckets are not his pool.
     expect(prospectProjection("RB", pool(), "me", evenModel())).toEqual({ kind: "pool_small", pool: 0 });
+  });
+});
+
+describe("the build part", () => {
+  const build = (height: number | null, weight: number | null, forty: number | null = null): CompBuild =>
+    ({ height, weight, forty, sizeSource: null, weighIn: false, fortyFrom: forty == null ? null : "combine", heightText: height == null ? "" : `${Math.floor(height / 12)}'${height % 12}"` });
+  /** The pool of "a prospect's comps", with a near twin on the charting ("twin") and one a step further ("cousin"). */
+  function pool(): Map<string, RoleFit> {
+    const fits = new Map<string, RoleFit>();
+    for (let i = 0; i < 10; i++) fits.set(`avg${i}`, wr({ zone: 0.4 + 0.02 * i }));
+    fits.set("me", wr({ press: 0.85, man: 0.75, tree: 0.7 }));
+    fits.set("twin", wr({ press: 0.84, man: 0.74, tree: 0.69 }));
+    fits.set("cousin", wr({ press: 0.8, man: 0.7, tree: 0.66 }));
+    return fits;
+  }
+  /** Ten usual builds; "me" and "cousin" are big receivers, "twin" a 5'8" 170 one. */
+  function builds(over: Record<string, CompBuild> = {}): Map<string, CompBuild> {
+    const out = new Map<string, CompBuild>();
+    for (let i = 0; i < 10; i++) out.set(`avg${i}`, build(70 + (i % 5), 185 + 4 * i, 4.4 + 0.015 * i));
+    out.set("me", build(77, 225, 4.5));
+    out.set("cousin", build(76, 220, 4.52));
+    out.set("twin", build(68, 170, 4.35));
+    for (const [id, b] of Object.entries(over)) out.set(id, b);
+    return out;
+  }
+  const comps = (b?: Map<string, CompBuild>) => {
+    const s = prospectProjection("WR", pool(), "me", evenModel(), 20, undefined, b);
+    if (s.kind !== "comps") throw new Error("no comps");
+    return s;
+  };
+
+  it("is not there without builds: the match is the charting alone", () => {
+    const s = comps();
+    expect(s.build).toBeUndefined();
+    expect(s.comps[0].id).toBe("twin");
+    for (const c of s.comps) { expect(c.match).toBe(c.charting); expect(c.build).toBeUndefined(); }
+  });
+
+  it("puts a like-built prospect ahead of a closer profile in a different body", () => {
+    const plain = comps(), s = comps(builds());
+    expect(s.comps[0].id).toBe("cousin");
+    const twin = s.comps.find((c) => c.id === "twin")!, cousin = s.comps[0];
+    // The charting says what it said before; the build is what moved the match.
+    expect(twin.charting).toBe(plain.comps.find((c) => c.id === "twin")!.match);
+    expect(twin.charting).toBeGreaterThan(cousin.charting);
+    expect(twin.match).toBeLessThan(twin.charting / 2);
+    expect(twin.tier).toBe("Loose");
+    expect(cousin.match).toBeGreaterThan(80);
+    expect(cousin.build).toMatchObject({ read: ["height", "weight", "forty"], his: { height: 77 }, theirs: { height: 76 } });
+    expect(cousin.build!.match).toBeGreaterThan(90);
+    expect(twin.build!.match).toBeLessThan(5);
+    expect(cousin.groups.map((g) => g.label).sort()).toEqual(["Build", "How he wins", "Projected role"]);
+    expect(s.build).toMatchObject({ his: { height: 77, weight: 225 }, read: ["height", "weight", "forty"], have: { pool: 13, timed: 13 } });
+  });
+
+  it("stays second to the charting: the same build can't make an opposite profile a comp", () => {
+    const fits = pool();
+    fits.set("opposite", wr({ press: 0.2, man: 0.25, tree: 0.3 }));
+    const s = prospectProjection("WR", fits, "me", evenModel(), 20, undefined, builds({ opposite: build(77, 225, 4.5) }));
+    if (s.kind !== "comps") throw new Error("no comps");
+    const far = s.comps.find((c) => c.id === "opposite")!;
+    expect(far.build!.match).toBe(100);
+    expect(far.match).toBeLessThan(50);
+    expect(s.comps.findIndex((c) => c.id === "opposite")).toBeGreaterThan(s.comps.findIndex((c) => c.id === "cousin"));
+    expect(BUILD_SHARE).toBeLessThan(0.5);
+  });
+
+  it("keeps 50 as a usual pair", () => {
+    const fits = pool(), b = builds();
+    const matches: number[] = [];
+    for (const id of fits.keys()) {
+      const s = prospectProjection("WR", fits, id, evenModel(), 100, undefined, b);
+      if (s.kind === "comps") matches.push(...s.comps.map((c) => c.match));
+    }
+    matches.sort((x, y) => x - y);
+    // The usual total is the mean of the two middle pairs', so the two middle matches sit either side of 50.
+    expect((matches[matches.length / 2 - 1] + matches[matches.length / 2]) / 2).toBeCloseTo(50, 2);
+  });
+
+  it("counts a usual gap for a comp with no size on file, and compares on size alone without a 40 on both", () => {
+    const s = comps(builds({ cousin: build(null, null), avg0: build(70, 185) }));
+    const cousin = s.comps.find((c) => c.id === "cousin")!;
+    expect(cousin.build).toBeUndefined();
+    expect(cousin.groups.map((g) => g.label)).not.toContain("Build");
+    // Neither the lift a like build gives nor the cost of a far one.
+    const like = comps(builds()).comps.find((c) => c.id === "cousin")!;
+    expect(cousin.match).toBeLessThan(like.match);
+    expect(cousin.match).toBeGreaterThan(s.comps.find((c) => c.id === "twin")!.match);
+    expect(s.comps.find((c) => c.id === "avg0")!.build!.read).toEqual(["height", "weight"]);
+  });
+
+  it("offers the NFL ones at the same matches", () => {
+    const b = builds();
+    const all = prospectProjection("WR", pool(), "me", evenModel(), 20, undefined, b);
+    const some = prospectProjection("WR", pool(), "me", evenModel(), 5, (id) => id === "twin" || id === "avg3", b);
+    if (all.kind !== "comps" || some.kind !== "comps") throw new Error("no comps");
+    for (const c of some.comps) expect(c.match).toBe(all.comps.find((x) => x.id === c.id)!.match);
   });
 });
 

@@ -8,6 +8,7 @@ import {
 import {
   PROJECTION_MIN, PROJECTION_MODEL, canBeProjectionComp, prospectProjection, type ProjectionMatch, type ProjectionTrait, type ProspectProjection,
 } from "../../../lib/scouting/compProjection";
+import { BUILD_MIN_READ, BUILD_SHARE, FORTY_PROJECTED_WEIGHT, buildText, compBuilds } from "../../../lib/scouting/compBuild";
 import {
   compNfl, compNflSeasons, nflLineText, nflMarkText, nflPickText, nflSummary, reachedNfl, type CompNfl, type CompNflMark,
 } from "../../../lib/scouting/compNfl";
@@ -33,6 +34,9 @@ import type { OverviewData } from "./useProspectReport";
 // Since C5 a comp who has reached the NFL carries what he has done there (compNfl.ts: the NFL report card's own
 // reading), and "In the NFL" lists only those: "his profile really matches these 3 recievers who had a ton of
 // success at the NFL level".
+// Since 2026-12-23 "projects like" has a Build part (compBuild.ts): height, weight and the 40, the best on file, at
+// BUILD_SHARE of the match, so two different body types are not paired on their charting alone (the user: "I dont
+// need a 6'5" Power slot paired in with a 5'8" Speed Slot even if they have success at the same routes").
 
 const TIER_PILL: Record<CompTier, string> = {
   Elite: "border-emerald-800 bg-emerald-950 text-emerald-300",
@@ -119,8 +123,31 @@ export function projectionIntro(pos: CompPosition, state: ProspectProjection): s
     case "comps":
       return `His profile for the next level against your ${state.pool - (state.thin ? 0 : 1)} other ${n} with role buckets on more than a thin sample, every class, drafted or not. `
         + `He projects as ${state.role} on ${state.sample.n} ${state.sample.unit}. Match 100 = the same profile; 50 = as far apart as two of them usually are.`
+        + (state.build?.his ? ` His build: ${buildText(state.build.his)}.` : "")
         + (state.thin ? " His own sample is thin, so he reads near average on everything: a first look only." : "");
   }
+}
+
+type ProjectionBuildState = Extract<ProspectProjection, { kind: "comps" }>["build"];
+
+/** What the "projects like" view says about the Build part: how much it counts, what it reads today, and that it is
+ *  most true once sizes are measured and 40s timed. Empty when the position has no build part. Exported for its test. */
+export function projectionBuildNote(pos: CompPosition, build: ProjectionBuildState): string {
+  if (!build) return "";
+  const { have } = build;
+  const n = POS_PLURAL[pos];
+  const forty = build.read.includes("forty");
+  const parts = listed([...(build.read.includes("height") ? ["height"] : []), ...(build.read.includes("weight") ? ["weight"] : []), ...(forty ? ["the 40"] : [])]);
+  const none = have.pool - have.timed - have.projected;
+  const forties = forty
+    ? `${have.timed} have a timed 40, ${have.projected} a projected one (a site's guess, so it counts ${pct(FORTY_PROJECTED_WEIGHT)} of a timed one) and ${none} none `
+      + "(a pair without a 40 on both sides is compared on height and weight)"
+    : `only ${have.timed + have.projected} have a 40 on file, timed or projected (it is read from ${BUILD_MIN_READ}), so build is size alone for now`;
+  return `Build is ${pct(BUILD_SHARE)} of the match and the charting the rest: ${parts}, each gap against how far apart two of your ${n} usually are, squared, `
+    + "so builds a little apart cost almost nothing and a different body type costs most of the match. "
+    + `It reads the best on file. Of the ${have.pool} ${n} who can be a comp, ${have.measured} ${have.measured === 1 ? "has" : "have"} a measured size (the rest are listed); ${forties}. `
+    + "It is most true once the combine, pro days and all-star weigh-ins are saved: each counts from the moment it is, with nothing to rerun. "
+    + `The ${pct(BUILD_SHARE)} is chosen, not measured (a build is the same in every game, so the half test below can't weigh it).`;
 }
 
 /** What the "projects like" view says under the comps: what it reads, and how far to trust it. Exported for its test. */
@@ -148,6 +175,7 @@ export function projectionNflIntro(pos: CompPosition, state: ProspectProjection,
   return `His profile for the next level against ${who} (drafted or not), closest first, with what each has done there. `
     + `He projects as ${state.role} on ${state.sample.n} ${state.sample.unit}. Match 100 = the same profile; 50 = as far apart as two of them usually are.`
     + (loose ? ` None of them is a close match (${state.comps.length === 1 ? "Loose" : "all Loose"}): the nearest there are, not look-alikes.` : "")
+    + (state.build?.his ? ` His build: ${buildText(state.build.his)}.` : "")
     + (state.thin ? " His own sample is thin, so he reads near average on everything: a first look only." : "");
 }
 
@@ -280,8 +308,10 @@ function NflBlock({ read, name }: { read: NflRead; name: string }) {
   );
 }
 
-function ProjectionCard({ c, prospect, subject, used, nfl, onOpen }: {
-  c: ProjectionMatch; prospect: Prospect | undefined; subject: string; used: number | null; nfl?: NflRead | null; onOpen?: (p: Prospect) => void;
+function ProjectionCard({ c, prospect, subject, used, nfl, buildOn, fortyRead, onOpen }: {
+  c: ProjectionMatch; prospect: Prospect | undefined; subject: string; used: number | null; nfl?: NflRead | null;
+  /** The position has a Build part, and its pool has enough 40s for the 40 to be read. */
+  buildOn: boolean; fortyRead: boolean; onOpen?: (p: Prospect) => void;
 }) {
   const t = useReportTheme();
   const name = prospect?.name ?? "Unknown prospect";
@@ -290,6 +320,7 @@ function ProjectionCard({ c, prospect, subject, used, nfl, onOpen }: {
   const title = [
     `${name}: match ${Math.round(c.match)} (${c.tier})`,
     ...c.groups.map((g) => `${g.label}: ${Math.round(g.match)}`),
+    buildOn ? `On the charting alone: ${Math.round(c.charting)}` : null,
     c.coverage < 0.999 ? `Compared on ${pct(c.coverage)} of the profile: one of the two has no reading for the rest.` : null,
   ].filter(Boolean).join("\n");
   return (
@@ -325,6 +356,30 @@ function ProjectionCard({ c, prospect, subject, used, nfl, onOpen }: {
           <span key={r.role} className={`text-xs tabular-nums ${t.body}`} title={`${subject} first, then ${name}.`}>{r.label}: {r.his}% and {r.theirs}%</span>
         ))}
       </div>
+      {buildOn && (
+        <div className="flex flex-col gap-1" aria-label="Build">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className={`text-[12px] font-semibold tracking-wider uppercase ${t.label}`}>Build</span>
+            <span
+              className={`text-xs tabular-nums ${t.muted}`}
+              title={`The match on the charting alone (projected role and how he wins), before the build. The build is ${pct(BUILD_SHARE)} of the match above.`}
+            >
+              charting alone <span className={`font-semibold ${t.body}`}>{Math.round(c.charting)}</span>
+            </span>
+          </div>
+          {c.build ? (
+            <>
+              <span className={`text-xs tabular-nums ${t.body}`}>{subject}: {buildText(c.build.his)}</span>
+              <span className={`text-xs tabular-nums ${t.body}`}>{name}: {buildText(c.build.theirs)}</span>
+              {fortyRead && !c.build.read.includes("forty") && (
+                <span className={`text-xs ${t.muted}`}>No 40 on both sides: compared on height and weight.</span>
+              )}
+            </>
+          ) : (
+            <span className={`text-xs ${t.muted}`}>No size or 40 on file for both: counted as a usual gap in build.</span>
+          )}
+        </div>
+      )}
       {c.shared.length > 0 && (
         <div className="flex flex-col gap-1" aria-label="Both">
           <span className={`text-[12px] font-semibold tracking-wider uppercase ${t.label}`}>Both</span>
@@ -385,7 +440,12 @@ export default function ClosestProspects({ prospectId, data, roleFits }: { prosp
     return compPlayers(pos, prospects, games, compGameTallies(pos, src), results);
   }, [pos, prospects, games, rbPlays, qbPlays, tePlays, gameAlignment, gameRouteCells, gradingData.routeCounts, gradingData.routeTagCells]);
   const state = useMemo(() => (pos && players ? prospectComps(pos, players, prospectId) : null), [pos, players, prospectId]);
-  const projection = useMemo(() => (pos && roleFits ? prospectProjection(pos, roleFits, prospectId) : null), [pos, roleFits, prospectId]);
+  // Every prospect's height, weight and 40, the best on file: the Build part of "projects like".
+  const builds = useMemo(() => compBuilds(prospects), [prospects]);
+  const projection = useMemo(
+    () => (pos && roleFits ? prospectProjection(pos, roleFits, prospectId, undefined, 5, undefined, builds) : null),
+    [pos, roleFits, prospectId, builds],
+  );
   const usePool = useMemo(() => (pos && players && projection?.kind === "comps" ? buildCompPool(pos, players) : null), [pos, players, projection]);
   const [picked, setPicked] = useState<CompsView>("projects");
   const view: CompsView = projection ? picked : "used";
@@ -405,8 +465,8 @@ export default function ClosestProspects({ prospectId, data, roleFits }: { prosp
   const nflLoad = useNflSeasonPools(seasons);
   const pools = seasons.length === 0 ? NO_POOLS : nflLoad.pools;
   const projectionNfl = useMemo(
-    () => (pos && roleFits && nflIds.size > 0 ? prospectProjection(pos, roleFits, prospectId, undefined, 5, (id) => nflIds.has(id)) : null),
-    [pos, roleFits, prospectId, nflIds],
+    () => (pos && roleFits && nflIds.size > 0 ? prospectProjection(pos, roleFits, prospectId, undefined, 5, (id) => nflIds.has(id), builds) : null),
+    [pos, roleFits, prospectId, nflIds, builds],
   );
   const [pickedAmong, setPickedAmong] = useState<CompsAmong>("all");
   const among: CompsAmong = projectionNfl ? pickedAmong : "all";
@@ -422,6 +482,8 @@ export default function ClosestProspects({ prospectId, data, roleFits }: { prosp
   };
   const listed = view === "projects" ? (among === "nfl" ? projectionNfl : projection) : null;
   const comps = listed?.kind === "comps" ? listed.comps : null;
+  const buildState = listed?.kind === "comps" ? listed.build : undefined;
+  const buildNote = projectionBuildNote(pos, buildState);
   // One line over the NFL comps, once their seasons are in.
   const summary = among === "nfl" && comps && pools
     ? nflSummary(pos, comps.flatMap((c) => {
@@ -482,9 +544,13 @@ export default function ClosestProspects({ prospectId, data, roleFits }: { prosp
               <ProjectionCard
                 key={c.id} c={c} prospect={byId.get(c.id)} subject={prospect.name} onOpen={nav?.step} nfl={nflRead(c.id)}
                 used={usePool ? pairUseMatch(usePool, prospectId, c.id) : null}
+                buildOn={buildState != null} fortyRead={buildState?.read.includes("forty") ?? false}
               />
             ))}
           </ul>
+        )}
+        {comps && buildNote && (
+          <p className={`text-xs leading-relaxed ${t.muted}`} aria-label="How the build counts">{buildNote}</p>
         )}
         {comps && (
           <p className={`text-xs leading-relaxed ${t.muted}`}>{projectionNote(pos)}</p>

@@ -26,6 +26,12 @@
 // buckets read them (route and coverage totals are real there; press and
 // alignment are in-app only, roleFitWR.ts), and the drafted 2026 receivers
 // are mostly import games.
+//
+// The Build part of the match (height, weight, the 40: lib/scouting/
+// compBuild.ts, 2026-12-23) is NOT fitted here: a build is the same in both
+// halves of a prospect's games, so the half test can't weigh it. Its share is
+// chosen (BUILD_SHARE), its scales are read off the pool in the browser, and
+// every number below, the check included, is the charting alone.
 // ============================================================
 import fs from "node:fs";
 import path from "node:path";
