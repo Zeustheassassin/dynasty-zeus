@@ -152,6 +152,74 @@ describe("buildPlayByPlay", () => {
     expect(out.plays.map((p) => [p.down, p.yards])).toEqual([[3, -4], [3, 1], [1, 0], [2, 0]]);
   });
 
+  // Found 2026-12-24 reading every charted RB game against its box score.
+  const drive = (n: number) => ({ drive: { $ref: `http://sports.core.api.espn.com/v2/sports/football/leagues/college-football/events/1/competitions/1/drives/${n}?lang=en` } });
+
+  it("drops a play ESPN repeats anywhere earlier in the same drive, with the clock in front or without", () => {
+    // Oregon at Penn State 2025 (a series later, the second copy with no tackler) and Minnesota at Oregon 2025
+    // (the copy with the clock comes second, on a distance one yard off).
+    const run = (text: string, down: number, distance: number, d: number) => play("Rush", text, down, distance, 1, [["rusher", "6"]], drive(d));
+    const other = (d: number) => play("Pass Incompletion", "Broc Lowry pass incomplete", 2, 4, 0, [["passer", "12"]], drive(d));
+    const out = buildPlayByPlay("1", summary, { items: [
+      run("Jalen Buckley run for 6 yds to the PSU 31", 1, 10, 10), other(10), run("Jalen Buckley run for 1 yd to the PSU 35 for a 1ST down", 3, 1, 10), other(10), other(10),
+      run("Jalen Buckley run for 6 yds to the PSU 31", 1, 10, 10), run("Jalen Buckley run for 1 yd to the PSU 35 for a 1ST down", 3, 1, 10),
+      run("No Huddle-Shotgun #6 J.Buckley rush right for 1 yard loss to the ORE34 (#48 M.Carrier)", 1, 10, 30),
+      run("(02:00) No Huddle-Shotgun #6 J.Buckley rush right for 1 yard loss to the ORE34 (#48 M.Carrier)", 1, 9, 30),
+    ] });
+    expect(out.plays.map((p) => [p.down, p.yards])).toEqual([[1, 6], [3, 1], [1, -1]]);
+  });
+
+  it("keeps two real carries that read the same in two drives", () => {
+    // NC State at Notre Dame 2025: two drives, both 1st & 10, both "run for 2 yds to the NCSU 24".
+    const run = (d: number) => play("Rush", "Jalen Buckley run for 2 yds to the NCSU 24", 1, 10, 2, [["rusher", "6"]], drive(d));
+    const out = buildPlayByPlay("1", summary, { items: [run(2), play("Punt", "punt for 40 yds", 4, 8, 0, [], drive(3)), run(4)] });
+    expect(out.plays.map((p) => p.yards)).toEqual([2, 2]);
+  });
+
+  it("goes by the scorer's line when ESPN links the play to another player", () => {
+    // Colorado at Georgia Tech 2026: Justice Haynes's first five carries and a catch are linked to someone else.
+    const out = buildPlayByPlay("1", summary, { items: [
+      play("Rush", "(11:29) Shotgun #6 J.Buckley rush right for 2 yards gain to the GT 42 (#53 T.Anene)", 1, 10, 2, [["rusher", "5218912"]]),
+      play("Pass Reception", "(11:05) No Huddle-Shotgun #12 B.Lowry pass complete short left to #6 J.Buckley caught at GT 38, for 4 yards to the GT 46", 2, 8, 4, [["passer", "12"], ["receiver", "5218912"]]),
+      play("Rush", "Jalen Buckley run for 3 yds to the GT 49", 3, 4, 3, [["rusher", "12"]]),
+      play("Pass Reception", "Broc Lowry pass complete to Jalen Buckley for 7 yds to the CU 44", 1, 10, 7, [["passer", "12"], ["receiver", "28"]]),
+      // A line that names nobody the box score has leaves ESPN's link alone.
+      play("Rush", "(09:00) #99 X.Nobody rush left for 1 yard gain to the CU 43", 2, 3, 1, [["rusher", "12"]]),
+    ] });
+    expect(out.plays.map((p) => [p.kind, p.athleteId, p.yards])).toEqual([["run", "6", 2], ["catch", "6", 4], ["run", "6", 3], ["catch", "6", 7], ["run", "12", 1]]);
+  });
+
+  it("keeps ESPN's link when the line fits two ball carriers", () => {
+    const twins = { ...summary, boxscore: { players: [{ team: { abbreviation: "WMU" }, statistics: [{ name: "rushing", keys: ["rushingAttempts"], athletes: [
+      { athlete: { id: "6", displayName: "Jalen Buckley", firstName: "Jalen", lastName: "Buckley" }, stats: ["1"] },
+      { athlete: { id: "60", displayName: "Jaden Buckley", firstName: "Jaden", lastName: "Buckley" }, stats: ["1"] },
+    ] }] }] } };
+    const out = buildPlayByPlay("1", twins, { items: [play("Rush", "(09:44) J.Buckley rush left for 5 yards gain to the WMU43", 1, 10, 5, [["rusher", "77"]])] });
+    expect(out.plays.map((p) => p.athleteId)).toEqual(["77"]);
+  });
+
+  it("counts a carry ESPN links to nobody when the line names one ball carrier", () => {
+    // Oregon at Penn State 2025: an overtime carry typed "Timeout". A team rush (a kneel-down) names nobody.
+    const out = buildPlayByPlay("1", summary, { items: [
+      play("Timeout", "Jalen Buckley run for 3 yds to the PSU 22", 1, 10, 3),
+      play("Rush", "(00:20) WMU rush middle for 2 yards loss to the WMU28", 1, 10, -2),
+      play("Timeout", "Timeout WMU, clock 00:12", 2, 12, 0),
+    ] });
+    expect(out.plays.map((p) => [p.kind, p.athleteId, p.yards])).toEqual([["run", "6", 3]]);
+  });
+
+  it("reads a Jr. written after a comma, and an initial with a space", () => {
+    const jr = { ...summary, boxscore: { players: [{ team: { abbreviation: "VT" }, statistics: [{ name: "rushing", keys: ["rushingAttempts"], athletes: [
+      { athlete: { id: "27", displayName: "Marcellous Hawkins Jr.", firstName: "Marcellous", lastName: "Hawkins Jr.", jersey: "27" }, stats: ["12"] },
+      { athlete: { id: "4", displayName: "Mike Washington Jr.", firstName: "Mike", lastName: "Washington Jr.", jersey: "4" }, stats: ["17"] },
+    ] }] }] } };
+    const out = buildPlayByPlay("1", jr, { items: [
+      play("Penalty", "(02:53) Shotgun #27 M.Hawkins, Jr. rush middle for 6 yards gain to the CAL37 PENALTY VT Holding 10 yards from CAL43 to VT 47. NO PLAY", 3, 8, -10),
+      play("Rush", "M. Washington Jr. run for 0 yds", 2, 1, 0, [["rusher", "999"]]),
+    ] });
+    expect(out.plays.map((p) => [p.athleteId, p.yards, p.noPlay])).toEqual([["27", 6, true], ["4", 0, false]]);
+  });
+
   it("throws when ESPN has no plays", () => {
     expect(() => buildPlayByPlay("1", summary, { items: [] })).toThrow(/no play-by-play/);
     expect(() => buildPlayByPlay("1", summary, null)).toThrow(/no play-by-play/);

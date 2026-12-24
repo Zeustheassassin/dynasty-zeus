@@ -11,6 +11,16 @@
 // is worded the stat crew's way with the name as "Peoples,James" or "#6 J.Buckley": the runner is read from the
 // text. The user charts those too, by what the run gained (2026-12-23: "if the runner gains 8 yards on the play
 // and it gets called back by a holding i still generally mark it as a successfull run").
+//
+// Two faults in the feed, found 2026-12-24 by reading all 239 of the user's charted RB games against their box
+// scores. ESPN can link a play to the wrong player while the scorer's line names the right one (Colorado at
+// Georgia Tech 2026: Justice Haynes's first five carries carry another id, 14 of his 19), so a line that names
+// exactly one ball carrier wins over the link. And it can repeat a play several lines on, with or without the
+// clock in front (Oregon at Penn State 2025 gave Kaytron Allen 19 carries against a box score of 12; Minnesota at
+// Oregon 2025 repeats a three-play series), so a repeat is the same words on the same down anywhere earlier in
+// the same drive. Not the same quarter: two drives that start at the 25 give "run for 2 yds to the NCSU 24"
+// twice, both real (NC State at Notre Dame 2025). What is left after both is ESPN's list missing a play or
+// keeping a line the scorer corrected.
 
 export interface PbpAthlete {
   id: string;
@@ -100,30 +110,49 @@ export function catchYardsFromText(text: string): number | null {
 const SUFFIX = /\b(?:jr|sr|ii|iii|iv|v)\b/g;
 /** A name for comparing: lower case, no dots or apostrophes, no Jr. / III, one space between words. */
 export function normalName(s: string): string {
-  return s.toLowerCase().replace(/[.'’`]/g, "").replace(SUFFIX, "").replace(/\s*,\s*/g, ",").replace(/\s+/g, " ").trim();
+  return s.toLowerCase().replace(/[.'’`]/g, "").replace(SUFFIX, "").replace(/\s*,\s*/g, ",").replace(/\s+/g, " ").replace(/[\s,]+$/, "").trim();
 }
 
 interface NamedAthlete extends PbpAthlete { first: string; last: string }
 
+/** "#6 F.Last" / "F. Last": the number worn when the words give one, checked against his when ESPN has it. */
+const wornFits = (worn: string | undefined, a: NamedAthlete) => !worn || !a.jersey || worn === a.jersey;
+
 /**
- * The runner of a play that names nobody (a run wiped out by a penalty), from the words before "rush" / "run":
- * "First Last", "Last,First", or "#6 F.Last" with the number checked when ESPN has his.
+ * The ball carriers the words before "rush" / "run" could name: "First Last", "Last,First", or "#6 F.Last" /
+ * "F. Last" with the number checked when ESPN has his. One is the usual answer; two backs of one name and no
+ * number give both, and the caller decides.
  */
-function runnerFromText(text: string, athletes: readonly NamedAthlete[]): NamedAthlete | null {
+function runnersFromText(text: string, athletes: readonly NamedAthlete[]): NamedAthlete[] {
   const verb = text.search(RUN_VERB);
-  if (verb < 0) return null;
+  if (verb < 0) return [];
   const before = normalName(text.slice(0, verb));
-  for (const a of athletes) {
+  return athletes.filter((a) => {
     const first = normalName(a.first), last = normalName(a.last);
-    if (!first || !last) continue;
-    if (before.endsWith(`${first} ${last}`) || before.endsWith(`${last},${first}`)) return a;
-    const initial = `${first[0]}${last}`;
-    if (before.endsWith(` ${initial}`) || before === initial) {
-      const worn = before.slice(0, before.length - initial.length).match(/#(\d+)\s*$/)?.[1];
-      if (!worn || !a.jersey || worn === a.jersey) return a;
+    if (!first || !last) return false;
+    if (before.endsWith(`${first} ${last}`) || before.endsWith(`${last},${first}`)) return true;
+    for (const initial of [`${first[0]}${last}`, `${first[0]} ${last}`]) {
+      if (before !== initial && !before.endsWith(` ${initial}`)) continue;
+      return wornFits(before.slice(0, before.length - initial.length).match(/#(\d+)\s*$/)?.[1], a);
     }
-  }
-  return null;
+    return false;
+  });
+}
+
+/** The same for a catch, from the words after "pass complete … to". */
+function receiversFromText(text: string, athletes: readonly NamedAthlete[]): NamedAthlete[] {
+  const to = text.match(/\bpass complete\b.*?\bto\s+/i);
+  if (!to || to.index == null) return [];
+  const after = normalName(text.slice(to.index + to[0].length));
+  const worn = after.match(/^#(\d+)\s*/);
+  const name = worn ? after.slice(worn[0].length) : after;
+  const starts = (s: string) => name.startsWith(s) && (name.length === s.length || /[\s,(]/.test(name[s.length]));
+  return athletes.filter((a) => {
+    const first = normalName(a.first), last = normalName(a.last);
+    if (!first || !last) return false;
+    if (starts(`${first} ${last}`)) return true;
+    return (starts(`${first[0]}${last}`) || starts(`${first[0]} ${last}`)) && wornFits(worn?.[1], a);
+  });
 }
 
 /**
@@ -165,10 +194,20 @@ export function buildPlayByPlay(eventId: string, summary: unknown, playList: unk
   const espnClock = (p: Json) => `${num(obj(p.period).number) ?? 0}|${str(obj(p.clock).displayValue)}`;
   const clockUses = new Map<string, number>();
   for (const raw of items) clockUses.set(espnClock(obj(raw)), (clockUses.get(espnClock(obj(raw))) ?? 0) + 1);
-  // The games ESPN words itself repeat a play now and then (the same words in the same situation, next to each
-  // other or with one play between): the repeat isn't a second carry.
+  // ESPN repeats a play now and then: the same words on the same down earlier in the same drive, next to it or a
+  // series back, once with the clock in front and once without. The repeat isn't a second carry. (The words carry
+  // the spot the play ended at, and a drive doesn't run one down from one spot to another twice.) A play with no
+  // drive on it is a repeat only of the same words in the same situation one or two plays before.
+  const words = (p: Json) => str(p.text).replace(/^\(\d{1,2}:\d{2}\)\s*/, "").trim();
+  const inDrive = (p: Json) => {
+    const drive = refId(p.drive, "drives");
+    return drive && words(p) ? [words(p), num(obj(p.start).down), drive].join("|") : "";
+  };
   const sameAs = (p: Json) => [str(p.text), num(obj(p.start).down), num(obj(p.start).distance), num(obj(p.start).yardsToEndzone), num(obj(p.period).number)].join("|");
-  const seen = items.map((raw) => sameAs(obj(raw)));
+  const driveKeys = items.map((raw) => inDrive(obj(raw))), seen = items.map((raw) => sameAs(obj(raw)));
+  const firstAt = new Map<string, number>();
+  driveKeys.forEach((k, i) => { if (k && !firstAt.has(k)) firstAt.set(k, i); });
+  const isRepeat = (i: number) => (driveKeys[i] ? firstAt.get(driveKeys[i]) !== i : seen[i] === seen[i - 1] || seen[i] === seen[i - 2]);
 
   const plays: PbpPlay[] = [];
   for (const [i, raw] of items.entries()) {
@@ -176,11 +215,14 @@ export function buildPlayByPlay(eventId: string, summary: unknown, playList: unk
     const down = num(start.down) ?? 0, distance = num(start.distance);
     // A two-point try and a kickoff have no down.
     if (down < 1 || down > 4 || distance == null) continue;
-    if (seen[i] === seen[i - 1] || seen[i] === seen[i - 2]) continue;
+    if (isRepeat(i)) continue;
     const type = str(obj(p.type).text);
     const parts = arr(p.participants).map((x) => ({ type: str(obj(x).type), id: refId(obj(x).athlete, "athletes") }));
-    const rusher = parts.find((x) => x.type === "rusher" && x.id)?.id;
-    const receiver = parts.find((x) => x.type === "receiver" && x.id)?.id;
+    // The scorer's line wins over ESPN's link when it names exactly one ball carrier and he isn't the linked one.
+    const named1 = (linked: string | undefined, inText: NamedAthlete[]) =>
+      linked && inText.length === 1 && inText[0].id !== linked ? inText[0].id : linked;
+    const rusher = named1(parts.find((x) => x.type === "rusher" && x.id)?.id, runnersFromText(text, everyone));
+    const receiver = named1(parts.find((x) => x.type === "receiver" && x.id)?.id, receiversFromText(text, everyone));
     const noPlay = /\bNO PLAY\b/i.test(text);
     const penalty = type === "Penalty" || /\bpenalty\b/i.test(text);
 
@@ -190,8 +232,13 @@ export function buildPlayByPlay(eventId: string, summary: unknown, playList: unk
     } else if (receiver && /\bpass complete\b/i.test(text)) {
       kind = "catch"; athleteId = receiver; yards = catchYardsFromText(text);
     } else if (type === "Penalty" && !/\bpass\b/i.test(text)) {
-      const who = runnerFromText(text, everyone);
+      const who = runnersFromText(text, everyone)[0];
       if (who) { kind = "run"; athleteId = who.id; yards = runYardsFromText(text); }
+    } else if (parts.length === 0 && !/\bpass\b/i.test(text) && runYardsFromText(text) != null) {
+      // A carry ESPN links to nobody and files under something else (Oregon at Penn State 2025: an overtime
+      // carry typed "Timeout"): counted when the line names exactly one ball carrier.
+      const who = runnersFromText(text, everyone);
+      if (who.length === 1) { kind = "run"; athleteId = who[0].id; yards = runYardsFromText(text); }
     }
     if (!kind) continue;
 
