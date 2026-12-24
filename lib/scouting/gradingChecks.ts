@@ -29,7 +29,7 @@ import { expectedFor, fitFromPlays, type FittedDifficulty } from "./difficultyMo
 import {
   CHANCE_SHUFFLES, CORRECTION_LABEL, RECENTER_TAGGED,
   chanceContext, clearsFolds, eraDrift, eraResiduals, heldOutSubRouteTests, heldOutTagTest,
-  subRouteChanceRun, subRouteReadiness, tagChanceRun, tagReadiness,
+  situationFilled, subRouteChanceRun, subRouteReadiness, tagChanceRun, tagReadiness,
   type ChanceContext, type ChanceRun, type CorrectionKey, type CorrectionInputs, type EraDrift, type EraResiduals,
   type SubRouteReadiness, type TagReadiness, type TagTestResult,
 } from "./tagCorrection";
@@ -138,11 +138,15 @@ function playSetup<T extends { game_id: string }>(
   return {
     key: spec.key,
     rows,
-    inp: { rows, outcome: spec.outcome, tagged: (pl: T) => isTaggedPlay(pl, spec.pos) },
+    // A carry whose down and distance were filled in later (tagCorrection.ts situationFilled) isn't one of the
+    // model's tagged plays: it stays out of the tag tests and keeps its game's era, as before the fill.
+    inp: { rows, outcome: spec.outcome, tagged: (pl: T) => isTaggedPlay(pl, spec.pos) && !situationFilled(spec.key, pl) },
     buildBase: (train) => fitFromPlays([...train], spec.design, spec.outcome, spec.lambda),
     prospectOf: (pl) => gamesById.get(pl.game_id)?.prospect_id,
     gameOf: (pl) => pl.game_id,
-    eraOf: (pl) => playEra(pl, gamesById.get(pl.game_id), spec.pos),
+    eraOf: (pl) => (isTaggedPlay(pl, spec.pos) && situationFilled(spec.key, pl)
+      ? gameSource(gamesById.get(pl.game_id))
+      : playEra(pl, gamesById.get(pl.game_id), spec.pos)),
   };
 }
 

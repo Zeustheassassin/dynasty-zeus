@@ -886,16 +886,18 @@ describe("RB SRAE difficulty model", () => {
   const oneRun = (success: boolean, loaded: boolean, unblocked: boolean, run: RBRunType = "inside_zone") =>
     computeRBAboveExpectedForPlays([rbPlay("g1", run, "gun", success, loaded, unblocked)], B)!;
 
-  it("a stuffed run with an unblocked defender costs far less than a blocked one", () => {
-    expect(oneRun(false, false, true) - oneRun(false, false, false)).toBeGreaterThan(30);
+  it("a stuffed run into a loaded box costs less than one into a light box", () => {
+    expect(oneRun(false, true, false) - oneRun(false, false, false)).toBeGreaterThan(5);
   });
 
-  it("difficulty stacks: loaded box + unblocked defender is harder than either alone", () => {
-    // An average of per-dimension rates can never go below the lowest rate, so
-    // a success here could never out-earn both single-tag successes.
-    const both = oneRun(true, true, true);
-    expect(both).toBeGreaterThan(oneRun(true, false, true));
-    expect(both).toBeGreaterThan(oneRun(true, true, false));
+  // The user, 2026-12-24: he marked it on some backs' free-defender runs and missed it on others', so it excused
+  // the first group's stuffs only. No run is read by it any more, old or new.
+  it("the unblocked defender mark changes nothing: a run is judged the same with or without it", () => {
+    for (const loaded of [false, true]) for (const success of [false, true]) {
+      expect(oneRun(success, loaded, true)).toBe(oneRun(success, loaded, false));
+    }
+    const unmarked = buildRBBaselines(league.map((p) => ({ ...p, unblocked_defender: false })));
+    expect([...B.model!]).toEqual([...unmarked.model!]);
   });
 
   it("run type is not a difficulty dimension", () => {

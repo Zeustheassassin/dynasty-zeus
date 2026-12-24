@@ -219,9 +219,26 @@ function buildGameToProspect(games: readonly ScoutingGame[]): Map<string, string
 // Success Rate Above Expected: the RB's success rate on known runs minus the
 // difficulty model's expected success for those same runs. Situation
 // dimensions:
-//   formation, box (loaded / not), unblocked defender (yes / no).
-// A stuffed run into a loaded box with a free defender costs almost nothing;
-// making something of it earns a lot.
+//   formation, box (loaded / not).
+// A stuffed run into a loaded box costs less than one into a light box; making
+// something of it earns more.
+//
+// Unblocked defender was a third dimension until 2026-12-24, and the strongest
+// (18 of the 125 carries marked won). The user took the mark out as a whole:
+// "I dont use it enough and honestly i probably miss 70% of them anyway so im
+// probably unfairly crediting some players by using it on them and then
+// forgetting on other players". A mark that's set on some backs' free-defender
+// runs and not on others' excuses the first group's stuffs only, so no run is
+// read by it any more, old or new. The column and what he charted stay
+// (rb_plays.unblocked_defender); nothing reads them.
+// What it cost and moved, measured that day on 4,371 known runs: the mark was
+// on 125 of them (5.5% of the carries charted in April, 0.5% in December; 23
+// of the 61 backs with an SRAE had none). Held out by prospect the model
+// predicts a little worse without it (log loss per run .67423 → .68509): it
+// did carry signal where it was set. 12 backs moved a point or more, 3.1 at
+// most (James Peoples, 2 of 19 runs marked; Demond Claiborne −2.9, 8 of 77);
+// the largest rank change was 6 of 61. On carries charted with the tags, Hit
+// behind the line now holds most of that signal (tagCorrection.ts).
 //
 // Run type (inside/outside zone, man/gap) is deliberately NOT a dimension:
 // measured 2026-09 on 1,756 known runs, adding it made predictions for held-out
@@ -230,7 +247,8 @@ function buildGameToProspect(games: readonly ScoutingGame[]): Map<string, string
 //
 // Ridge strength 3, chosen by 5-fold held-out-RB validation over 1–30: the
 // error is flat from 1 to 3 and rises above that; 3 keeps a little more
-// protection for the thin buckets (under center, unblocked: ~100 runs each).
+// protection for the thin bucket (under center: ~100 runs when it was chosen;
+// unblocked defender was still a dimension then, see above).
 const RB_RIDGE_LAMBDA = 3;
 
 export const isKnownRun = (pl: RBPlay) =>
@@ -239,7 +257,6 @@ const rbSuccess = (pl: RBPlay) => (pl.success ? 1 : 0);
 const RB_DIMS: DifficultyDim<RBPlay>[] = [
   [RB_FORMATIONS,           (pl) => pl.formation],
   [["loaded", "unloaded"],  (pl) => (pl.loaded_box ? "loaded" : "unloaded")],
-  [["unblocked", "blocked"], (pl) => (pl.unblocked_defender ? "unblocked" : "blocked")],
 ];
 const RB_DESIGN = makeDesign(RB_DIMS);
 

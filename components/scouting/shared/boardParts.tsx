@@ -2,7 +2,7 @@
 // labelled rows they sit in, the logger's sub-panels, the Breakdown's stat tiles and the tables' small pieces.
 // Built on look.tsx (F4). The choice colours are f02a8c9's (2026-12-03, the user: "anything selected should be
 // green"; keep the boards' colouring): a choice made is green, a negative red (Fail, Drop, Incomplete, a No to Open
-// or Targeted, Interception, an inaccurate throw, Sack, Backpedal, a stuff, an unblocked defender), a choice that is
+// or Targeted, Interception, an inaccurate throw, Sack, Backpedal, a stuff), a choice that is
 // neither yellow (Decoy, No Route Run, Throw Away, Scramble, Bail, Tipped Ball, pressure, a loaded box). A choice not
 // made is an outline on the ground colour, like the site's other secondary buttons.
 import type { ButtonHTMLAttributes, ReactNode } from "react";

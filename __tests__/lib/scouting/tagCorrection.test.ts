@@ -10,6 +10,7 @@ import {
   ENABLED_SUB_ROUTES, SUB_ROUTE_TEST_MIN_REPS, subRouteSpecs, subRouteOf, subRouteLabel, subRouteReadiness, heldOutSubRouteTests,
   OWN_LEVEL_FAMILIES, NEVER_WON_SUB_ROUTES,
   CHANCE_P_MAX, chanceContext, clearsFolds, tagChanceRun, subRouteChanceRun, type ChanceRun,
+  FILLED_SITUATION_CORRECTIONS, CORRECTION_KEYS, joinCorrections, situationFilled,
 } from "@/lib/scouting/tagCorrection";
 
 // A tiny play: a situation bucket, the outcome, an optional tag set and owner.
@@ -104,7 +105,8 @@ describe("the tag correction", () => {
       te_saer: ["double_coverage"],
       te_saeb: ["blocked_defender", "red_zone", "third_fourth_down", "short_yardage"],
     });
-    expect(correctionFor("rb_srae", base, { rows: plays, outcome, tagged: isTagged }, { enabled: [] })).toBeNull();
+    // These tiny plays carry no hit behind the line, so for RB they read as filled carries (below): both lists empty.
+    expect(correctionFor("rb_srae", base, { rows: plays, outcome, tagged: isTagged }, { enabled: [], filled: [] })).toBeNull();
     expect(correctionFor("te_saer", base, { rows: plays, outcome, tagged: isTagged }, { enabled: ["red_zone"] })).not.toBeNull();
     expect(enabledSpecs("te_saeb", ["blocked_defender"]).map((s) => s.column)).toEqual(["blocked_defender"]);
     expect(enabledSpecs("te_saeb").map((s) => s.column)).toEqual(["blocked_defender", "red_zone", "third_fourth_down", "short_yardage"]);
@@ -549,6 +551,96 @@ describe("a sub-route nobody tries to win (Love of the Game, 2026-11-18)", () =>
     expect(withThem.model[1]).toBeCloseTo(without.model[1], 9);
   });
 
+});
+
+describe("carries whose down and distance were filled in later (2026-12-24)", () => {
+  // Three groups of RBs: charted before the tags; charted with every tag (hit behind the line costs 30 pts,
+  // short yardage adds 15); and old carries with 3rd/4th down and short yardage filled in from the play-by-play,
+  // where hit behind the line was never asked (NULL) though a third of them were in fact hit.
+  interface C { game_id: string; pid: string; box: "a" | "b"; y: number; third_fourth_down?: boolean | null; short_yardage?: boolean | null; hit_behind_line?: boolean | null }
+  const D = makeDesign<C>([[["a", "b"], (p) => p.box]]);
+  const won = (p: C) => p.y;
+  const tagged = (p: C) => p.third_fourth_down != null || p.short_yardage != null;
+  const carries = (fillTags: boolean): C[] => {
+    const r = rng(11), out: C[] = [];
+    for (let k = 0; k < 24; k++) {
+      const group = k < 8 ? "old" : k < 16 ? "full" : "filled";
+      for (let i = 0; i < 90; i++) {
+        const box = i % 2 ? "a" : "b", hit = i % 3 === 0, sy = i % 5 === 0;
+        const p = (box === "a" ? 0.6 : 0.4) + (group !== "old" && hit ? -0.3 : 0) + (group !== "old" && sy ? 0.15 : 0);
+        out.push({
+          game_id: `g${k}`, pid: `p${k}`, box, y: r() < p ? 1 : 0,
+          ...(group === "full" ? { third_fourth_down: false, short_yardage: sy, hit_behind_line: hit } : {}),
+          ...(group === "filled" && fillTags ? { third_fourth_down: false, short_yardage: sy, hit_behind_line: null } : {}),
+        });
+      }
+    }
+    return out;
+  };
+  const fitRB = (plays: C[], opts?: Parameters<typeof correctionFor>[3]) => {
+    const base = fitFromPlays(plays, D, won, 3);
+    return { ...base, model: base.model!, correction: correctionFor("rb_srae", base, { rows: plays, outcome: won, tagged }, opts) };
+  };
+  const before = carries(false), after = carries(true);
+  const isFilled = (p: C) => tagged(p) && situationFilled("rb_srae", p);
+  const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+
+  it("is RB's, short yardage only: 3rd/4th down added nothing on top of it on the filled carries", () => {
+    expect(FILLED_SITUATION_CORRECTIONS.rb_srae).toEqual(["short_yardage"]);
+    for (const k of CORRECTION_KEYS) if (k !== "rb_srae") expect(FILLED_SITUATION_CORRECTIONS[k]).toEqual([]);
+  });
+
+  it("a tagged carry with hit behind the line blank is a filled one, for RB only", () => {
+    expect(situationFilled("rb_srae", { short_yardage: true, hit_behind_line: null })).toBe(true);
+    expect(situationFilled("rb_srae", { short_yardage: true, hit_behind_line: false })).toBe(false);
+    expect(situationFilled("te_saeb", { short_yardage: true })).toBe(false);
+  });
+
+  it("leaves every other carry's expected bit for bit where it was before the fill", () => {
+    const a = fitRB(before), b = fitRB(after);
+    before.forEach((p, i) => { if (!isFilled(after[i])) expect(expectedFor(b, after[i])).toBe(expectedFor(a, p)); });
+    // And with nothing filled, the joined correction is the model's own.
+    const own = fitTagCorrection(a, { rows: before, outcome: won, tagged }, enabledSpecs("rb_srae"))!;
+    expect([...a.correction!.model]).toEqual([...own.model]);
+  });
+
+  it("never reads a blank hit behind the line as not hit", () => {
+    // Read as "not hit", the filled carries (a third of them hit) would drag down what a not-hit carry is expected to do.
+    const naive = fitTagCorrection(fitRB(after), { rows: after, outcome: won, tagged }, enabledSpecs("rb_srae"))!;
+    const split = fitRB(after).correction!;
+    const cleanFull = after.find((p) => p.hit_behind_line === false && p.short_yardage === false && p.box === "a")!;
+    const base = fitRB(after);
+    const z = (c: typeof naive) => logitFromModel(c.model, c.design.cols(cleanFull), 0);
+    expect(z(split)).toBeGreaterThan(z(naive) + 0.1);
+    expect(expectedFor(base, cleanFull)).toBeCloseTo(expectedFor(fitRB(before), cleanFull), 12);
+  });
+
+  it("judges the filled carries among themselves: same expected total, short yardage easier", () => {
+    const base = fitFromPlays(after, D, won, 3), f = fitRB(after);
+    const filled = after.filter(isFilled);
+    const today = filled.map((p) => expectedFor({ ...base, model: base.model! }, p));
+    const now = filled.map((p) => expectedFor(f, p));
+    expect(mean(now)).toBeCloseTo(mean(today), 9);
+    const sy = (on: boolean) => mean(filled.filter((p) => p.short_yardage === on && p.box === "a").map((p) => expectedFor(f, p)));
+    expect(sy(true)).toBeGreaterThan(sy(false) + 0.05);
+  });
+
+  it("with no tag switched on for them, a filled carry is judged by today's model alone", () => {
+    const base = fitFromPlays(after, D, won, 3), off = fitRB(after, { filled: [] });
+    for (const p of after.filter(isFilled)) expect(expectedFor(off, p)).toBe(expectedFor({ ...base, model: base.model! }, p));
+  });
+
+  it("joins two corrections without mixing their levels or effects", () => {
+    const a = fitRB(after, { filled: [] }).correction!;
+    expect(joinCorrections(a, null)).toBe(a);
+    expect(joinCorrections(null, a)).toBe(a);
+    expect(joinCorrections<C>(null, null)).toBeNull();
+    const joined = fitRB(after).correction!;
+    const full = after.find((p) => p.hit_behind_line === true)!, filled = after.find(isFilled)!, old = after.find((p) => !tagged(p))!;
+    expect(logitFromModel(joined.model, joined.design.cols(full), 0.3)).toBe(logitFromModel(a.model, a.design.cols(full), 0.3));
+    expect(joined.applies(full) && joined.applies(filled)).toBe(true);
+    expect(joined.applies(old)).toBe(false);
+  });
 });
 
 describe("garbage time", () => {

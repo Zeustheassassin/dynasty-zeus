@@ -1447,6 +1447,7 @@ export interface RBPlay {
   run_type: RBRunType;
   success: boolean | null;
   loaded_box: boolean;
+  /** Not charted or read since 2026-12-24 (the user took the mark out as a whole); old values stay stored. */
   unblocked_defender: boolean;
   broken_tackle: boolean;
   explosive_play: boolean;

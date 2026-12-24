@@ -15,7 +15,9 @@
 //   - an old play is judged by today's model alone, exactly as before (the
 //     user won't re-chart old games, and a tag must never change how an old
 //     play is judged). A tagged play is judged by today's model + the
-//     correction.
+//     correction. The one exception is the user's own (2026-12-24): old RB
+//     carries whose down and distance he had filled in from the play-by-play
+//     (FILLED_SITUATION_CORRECTIONS below).
 //
 // The correction's own level is anchored, not fit: it's set so the tagged
 // plays' expected total matches today's model on them. So the tags only move
@@ -462,18 +464,100 @@ export function fitTagCorrection<T extends Row>(
   return { design, model, applies: inp.tagged };
 }
 
-/** The correction a model uses: its enabled tags, re-centered if switched on. */
+// ── Carries whose down and distance were filled in later ─────────────────
+// 2026-12-24 (the user: "Lets mark all those carries"): the RB carries charted
+// before the tags (April to September 2026) got 3rd/4th down and Short yardage
+// from ESPN's play-by-play, by the rule the pre-marks use (playByPlay.ts
+// runMarks). Hit behind the line can't be read off a play-by-play (the user:
+// "plenty of time a runner is hit behind the line breaks the tackle and then
+// gains yards and the automatic system won't know that happened"), so it stays
+// NULL on them: not known, which is not the same as not hit. The board writes
+// it on every carry it charts with the tags, so a tagged carry with it NULL is
+// one of these.
+//
+// Such a carry is never in the model's own correction: not in its fit, its
+// level, its held-out tests or its tagged era, so the carries charted with
+// every tag are judged exactly as they were before the fill. The filled
+// carries get a correction of their own instead (FILLED_SITUATION_CORRECTIONS):
+// fit on them alone, with only the tags they carry, and anchored on them alone,
+// so their expected total stays what today's model says. The fill then only
+// moves credit between these carries (a short-yardage conversion counts for
+// less, a 1st-and-10 success for more). A tag listed here went through the
+// bar on the filled carries themselves, like any other; with none listed, a
+// filled carry is judged by today's model alone, as it was before the fill.
+//
+// The bar, 2026-12-24, on the 1,417 filled carries (34 RBs; 280 short yardage,
+// 182 3rd/4th down, 124 both), held out by prospect, on the base model without
+// unblocked defender (taken out the same day, aboveExpected.ts):
+//   - Short yardage: on. Won 69.3% against 56.5% expected (the carries charted
+//     with every tag: 69.8%). Alone .67759 → .67268 (0.73%), 4/5 folds, p .005;
+//     on top of 3rd/4th down still 0.43%, 4/5 folds, p .005.
+//   - 3rd/4th down: off. Alone it passes (0.27%, 3/5 folds, p .010), but on top
+//     of short yardage the held-out loss gets worse (−0.03%; 124 of its 182
+//     carries are short yardage too). The marks are kept and shown; the score
+//     doesn't read them on these carries.
+// What it moved: 31 of the 61 RBs with an SRAE, 1.55 pts at most (Jonah
+// Coleman, 16 of his 46 filled carries short yardage), four by a point or
+// more; no back without a filled carry moved at all. Without this split (a
+// blank Hit behind the line read as "not hit") the same fill moved 51 backs by
+// a point or more, 7.1 at most, 28 of them backs with no filled carry.
+// The tags on the carries charted with every tag still help held out on the
+// new base, each on top of the other two: hit behind the line 11.5% (5/5
+// folds), short yardage 1.2% (5/5), 3rd/4th down 0.2% (4/5).
+export const FILLED_SITUATION_CORRECTIONS: Record<CorrectionKey, readonly string[]> = {
+  qb_aae: [], rb_srae: ["short_yardage"], wr_sae: [], te_saer: [], te_saeb: [],
+};
+
+/** A tagged row whose situation tags were filled in later (see above). Only
+ *  ever asked about a row the model's `tagged` test already passed. */
+export function situationFilled(key: CorrectionKey, row: object): boolean {
+  return key === "rb_srae" && (row as { hit_behind_line?: unknown }).hit_behind_line == null;
+}
+
+/**
+ * Two corrections as one. They never share a row (`a` wins if both claim
+ * one), and each keeps its own level and effects: the joined model lays `a`'s
+ * columns (its level first) and then `b`'s after a level of 0.
+ */
+export function joinCorrections<T extends Row>(
+  a: DifficultyCorrection<T> | null,
+  b: DifficultyCorrection<T> | null,
+): DifficultyCorrection<T> | null {
+  if (!a || !b) return a ?? b;
+  const aAt = 1, bAt = 1 + a.design.size;
+  const model = new Float64Array(bAt + b.design.size);
+  model.set(a.model, aAt);
+  model.set(b.model, bAt);
+  return {
+    design: {
+      size: model.length,
+      cols: (row) => (a.applies(row) ? [aAt, ...a.design.cols(row).map((c) => c + aAt)]
+        : b.applies(row) ? [bAt, ...b.design.cols(row).map((c) => c + bAt)] : []),
+    },
+    model,
+    applies: (row) => a.applies(row) || b.applies(row),
+  };
+}
+
+/** The correction a model uses: its enabled tags, re-centered if switched on,
+ *  and the filled carries' own (above) beside it. */
 export function correctionFor<T extends Row>(
   key: CorrectionKey,
   base: FittedDifficulty<T>,
   inp: CorrectionInputs<T>,
-  { enabled = ENABLED_TAG_CORRECTIONS[key], recenter = RECENTER_TAGGED[key] }: { enabled?: readonly string[]; recenter?: boolean } = {},
+  { enabled = ENABLED_TAG_CORRECTIONS[key], recenter = RECENTER_TAGGED[key], filled = FILLED_SITUATION_CORRECTIONS[key] }:
+    { enabled?: readonly string[]; recenter?: boolean; filled?: readonly string[] } = {},
 ): DifficultyCorrection<T> | null {
   if (!base.model) return null;
   const withModel = { ...base, model: base.model };
   const specs = enabledSpecs(key, enabled);
-  const recenterTo = recenter ? olderMeanResidual(withModel, inp) : undefined;
-  return fitTagCorrection(withModel, inp, specs, { recenterTo: recenterTo ?? undefined });
+  const own = { ...inp, tagged: (row: T) => inp.tagged(row) && !situationFilled(key, row) };
+  const recenterTo = recenter ? olderMeanResidual(withModel, own) : undefined;
+  const main = fitTagCorrection(withModel, own, specs, { recenterTo: recenterTo ?? undefined });
+  const filledSpecs = DIFFICULTY_TAGS[key].filter((s) => filled.includes(s.column));
+  if (!filledSpecs.length) return main;
+  const theirs = { ...inp, tagged: (row: T) => inp.tagged(row) && situationFilled(key, row) };
+  return joinCorrections(main, fitTagCorrection(withModel, theirs, filledSpecs));
 }
 
 /** The untagged rows' mean residual under today's model (a fraction), or null. */

@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { isTaggedPlay, type PlayTagSpec, type TagPosition } from "../../../../lib/scouting/playEra";
 import {
-  carriedStickyValues, defaultTagValues, forcedTagPayload, missingTags, tagPayload, tagSpecs, tagValuesFromPlay,
+  blankTags, carriedStickyValues, defaultTagValues, forcedTagPayload, keepBlank, missingTags, tagPayload, tagSpecs, tagValuesFromPlay,
   type PlayFacts, type TagValue, type TagValues,
 } from "../../../../lib/scouting/playTags";
 
@@ -17,7 +17,10 @@ export interface PlayTags {
    *  `overrides` pre-fill the fresh play past the tags' own defaults (the TE board's
    *  blocked defender by alignment). */
   reset: (overrides?: Record<string, TagValue>) => void;
-  startEdit: (play: object) => void;
+  /** `charted`: the play's facts as it was charted. Given them, an on/off tag that applied to the play and is
+   *  blank on it (a carry whose down and distance were filled in later has no Hit behind the line: not known,
+   *  which isn't "no") stays blank through the edit unless it's turned on. */
+  startEdit: (play: object, charted?: PlayFacts) => void;
   /** Tag columns to spread into the insert / update. Only the forced ones (RPO play action) while editing an untagged play. */
   payload: (facts: PlayFacts) => Record<string, TagValue>;
   /** Required tags still to pick (blocks Log Play / Save Edit). */
@@ -43,7 +46,7 @@ export function usePlayTags(
   const [stickyPicks, setStickyPicks] = useState<{ gameId: string | null; values: Record<string, TagValue> }>(
     { gameId: null, values: {} },
   );
-  const [edit, setEdit] = useState<{ untagged: boolean; values: Record<string, TagValue> } | null>(null);
+  const [edit, setEdit] = useState<{ untagged: boolean; values: Record<string, TagValue>; blank: readonly string[] } | null>(null);
 
   const stickyColumns = useMemo(
     () => new Set(tagSpecs(position).filter((s) => s.entry === "sticky").map((s) => s.column)),
@@ -79,12 +82,17 @@ export function usePlayTags(
       setEdit(null);
       setDraft({ ...defaultTagValues(position), ...overrides });
     },
-    startEdit(play) {
+    startEdit(play, charted) {
       const untagged = !isTaggedPlay(play, position);
-      setEdit({ untagged, values: untagged ? {} : tagValuesFromPlay(play, position) });
+      setEdit({
+        untagged,
+        values: untagged ? {} : tagValuesFromPlay(play, position),
+        blank: untagged || !charted ? [] : blankTags(position, play, charted),
+      });
     },
     payload(facts) {
-      return editingUntagged ? forcedTagPayload(position, facts) : tagPayload(position, values, facts);
+      if (editingUntagged) return forcedTagPayload(position, facts);
+      return keepBlank(tagPayload(position, values, facts), edit?.blank ?? []);
     },
     missing(facts) {
       return editingUntagged ? NONE : missingTags(position, values, facts);

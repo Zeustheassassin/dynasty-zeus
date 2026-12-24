@@ -14,7 +14,9 @@
 //     board has none left; its tagged plays are told apart by TAGGED_MARKERS.
 //   - Editing a play charted before the tags writes NO tag column, so its tags
 //     stay NULL and it keeps being judged by its own era's rules.
-//   - Editing a tagged play rewrites all of them by the same rules.
+//   - Editing a tagged play rewrites all of them by the same rules, except an
+//     on/off tag that applied and was never asked (blankTags below): it stays
+//     NULL unless the edit turns it on.
 // Defaults: exception = off, preselected = its preset, sticky = the game's
 // last charted value (off in a new game), required = nothing (must be picked).
 // Nothing here feeds a grade yet (Stage 4).
@@ -137,6 +139,28 @@ export function tagPayload(
       : tagForced(spec, facts, values) ? true
       : validValue(spec, values[spec.column]) ?? tagDefault(spec);
   }
+  return out;
+}
+
+/**
+ * The on/off tags that applied to a tagged play as it was charted and are NULL on it anyway: never asked, so not
+ * known. The one case is the user's (2026-12-24): RB carries charted before the tags had 3rd/4th down and Short
+ * yardage filled in from the play-by-play, which can't say whether he was hit behind the line or missed a read.
+ * A tag that didn't apply (Hit behind the line on a route) isn't blank in this sense; edited into a carry, it's
+ * written by the usual rules.
+ */
+export function blankTags(position: TagPosition, play: object, charted: PlayFacts): string[] {
+  const row = play as Record<string, TagValue | undefined>;
+  return SPECS[position]
+    .filter((spec) => !isSituationTag(spec) && !spec.values && !spec.required && tagApplies(spec, charted) && row[spec.column] == null)
+    .map((spec) => spec.column);
+}
+
+/** An edit's payload with the blank tags (blankTags) left NULL unless the edit turned them on. */
+export function keepBlank(payload: Record<string, TagValue>, blank: readonly string[]): Record<string, TagValue> {
+  if (!blank.length) return payload;
+  const out = { ...payload };
+  for (const c of blank) if (out[c] === false) out[c] = null;
   return out;
 }
 

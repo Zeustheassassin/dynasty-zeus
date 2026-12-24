@@ -89,6 +89,21 @@ describe("usePlayTags", () => {
     expect(result.current.values.red_zone).toBe(true);
   });
 
+  // 2026-12-24: old RB carries had 3rd/4th down and short yardage filled in from the play-by-play. Hit behind the
+  // line was never asked on them, and an edit must not turn "not known" into "no".
+  it("editing a filled RB carry keeps hit behind the line blank unless it's turned on", () => {
+    const filled = { id: "p9", run_type: "inside_zone", third_fourth_down: false, short_yardage: true, hit_behind_line: null, missed_read: null };
+    const { result } = setup("RB", { gameId: "g1", plays: [filled] });
+    act(() => result.current.startEdit(filled, { run: true }));
+    expect(result.current.editingUntagged).toBe(false);
+    expect(result.current.payload({ run: true })).toMatchObject({ third_fourth_down: false, short_yardage: true, hit_behind_line: null, missed_read: null });
+    act(() => result.current.set("hit_behind_line", true));
+    expect(result.current.payload({ run: true })).toMatchObject({ hit_behind_line: true, missed_read: null });
+    // The next new play is charted in full again.
+    act(() => result.current.reset());
+    expect(result.current.payload({ run: true })).toMatchObject({ hit_behind_line: false, missed_read: false });
+  });
+
   // TE board defaults (user, 10/19): a wide TE's next block rep starts on a DB, not the DL preset.
   it("resets to a fresh play with overrides past the tags' own defaults, leaving an edit", () => {
     const tagged = { id: "p3", red_zone: false, third_fourth_down: false, short_yardage: false, garbage_time: false, blocked_defender: "lb", press_release: null, chipped_before_route: null };

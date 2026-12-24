@@ -64,6 +64,16 @@ describe("buildGradingReport", () => {
     expect(rbCheck.drift.enough).toBe(false);
   });
 
+  it("a carry whose down and distance were filled in later keeps its game's era and stays out of the tag tests (2026-12-24)", () => {
+    // r1's April game with short yardage and 3rd/4th down filled in: hit behind the line was never asked.
+    const filled = rbPlays.map((p) => (p.game_id === "ga" ? { ...p, third_fourth_down: false, short_yardage: true, hit_behind_line: null } : p));
+    const rbCheck = buildGradingReport({ prospects, games, qbPlays, rbPlays: filled, tePlays: [], gameRouteCells: null, gradingData: EMPTY_GRADING_DATA })
+      .models.find((m) => m.key === "rb_srae")!;
+    expect(rbCheck.eras.imported!.n).toBe(30);
+    expect(rbCheck.eras.tagged!.n).toBe(30);
+    expect(rbCheck.readiness.find((r) => r.column === "short_yardage")).toMatchObject({ taggedPlays: 30, onPlays: { on: 5 }, prospects: 1 });
+  });
+
   it("reports every AE Score component by position", () => {
     expect(report.components.QB.map((c) => c.result.def.key)).toContain("pff_btt");
     expect(report.components.RB.map((c) => c.result.def.key)).toEqual(expect.arrayContaining(["ch_rb_pb", "pff_rb_mtf"]));

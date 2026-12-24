@@ -101,17 +101,12 @@ interface RunTypeStat {
   loadedBoxPct: number | null;
   loadedBoxSuccesses: number;
   loadedBoxSuccessPct: number | null;
-  unblocked: number;
-  unblockedPct: number | null;
-  unblockedSuccesses: number;
-  unblockedSuccessPct: number | null;
 }
 
 function computeRunTypeStat(plays: RBPlay[]): RunTypeStat {
   const attempts = plays.length;
   const successes = plays.filter((p) => p.success === true).length;
   const lb = plays.filter((p) => p.loaded_box);
-  const ub = plays.filter((p) => p.unblocked_defender);
   return {
     attempts,
     successes,
@@ -120,10 +115,6 @@ function computeRunTypeStat(plays: RBPlay[]): RunTypeStat {
     loadedBoxPct: pct(lb.length, attempts),
     loadedBoxSuccesses: lb.filter((p) => p.success === true).length,
     loadedBoxSuccessPct: pct(lb.filter((p) => p.success === true).length, lb.length),
-    unblocked: ub.length,
-    unblockedPct: pct(ub.length, attempts),
-    unblockedSuccesses: ub.filter((p) => p.success === true).length,
-    unblockedSuccessPct: pct(ub.filter((p) => p.success === true).length, ub.length),
   };
 }
 
@@ -132,19 +123,15 @@ function mergeRunTypeStats(a: RunTypeStat, b: RunTypeStat): RunTypeStat {
   const successes = a.successes + b.successes;
   const lb = a.loadedBox + b.loadedBox;
   const lbSuc = a.loadedBoxSuccesses + b.loadedBoxSuccesses;
-  const ub = a.unblocked + b.unblocked;
-  const ubSuc = a.unblockedSuccesses + b.unblockedSuccesses;
   return {
     attempts, successes, successPct: pct(successes, attempts),
     loadedBox: lb, loadedBoxPct: pct(lb, attempts),
     loadedBoxSuccesses: lbSuc, loadedBoxSuccessPct: pct(lbSuc, lb),
-    unblocked: ub, unblockedPct: pct(ub, attempts),
-    unblockedSuccesses: ubSuc, unblockedSuccessPct: pct(ubSuc, ub),
   };
 }
 
 // Success against his lines, unchanged from the board's first look (follow-up F5 kept them): 55%+ green, 40%+ gold,
-// under red; with a loaded box or an unblocked defender, 50%+ green, else red.
+// under red; with a loaded box, 50%+ green, else red.
 const sucTone = (v: number | null) => v === null ? "text-ink-3" : v >= 55 ? "text-good" : v >= 40 ? "text-gold" : "text-bad";
 const hardTone = (v: number | null) => v === null ? "text-ink-3" : v >= 50 ? "text-good" : "text-bad";
 
@@ -162,13 +149,6 @@ function StatRow({ label, s, indent }: { label: string; s: RunTypeStat; indent?:
       </td>
       <td className={`${TD} text-right font-semibold tabular-nums ${hardTone(s.loadedBoxSuccessPct)}`}>
         {s.loadedBoxSuccessPct !== null ? `${s.loadedBoxSuccessPct}%` : "—"}
-      </td>
-      <td className={`${TD} text-right tabular-nums`}>
-        {s.unblocked > 0 ? `${s.unblocked}` : "—"}
-        {s.unblockedPct !== null && <span className="ml-1 text-ink-3">({s.unblockedPct}%)</span>}
-      </td>
-      <td className={`${TD} text-right font-semibold tabular-nums ${hardTone(s.unblockedSuccessPct)}`}>
-        {s.unblockedSuccessPct !== null ? `${s.unblockedSuccessPct}%` : "—"}
       </td>
     </tr>
   );
@@ -203,7 +183,6 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
   const [runType, setRunType]                     = useState<RBRunType>("outside_zone");
   const [success, setSuccess]                     = useState<boolean | null>(null);
   const [loadedBox, setLoadedBox]                 = useState(false);
-  const [unblockedDefender, setUnblockedDefender] = useState(false);
   // Broken tackles and explosive runs aren't charted any more (2026-10-07):
   // PFF's missed tackles and 10+ yard runs score them. Old plays keep their
   // stored broken_tackle / explosive_play; new ones take the DB default.
@@ -451,7 +430,6 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
     setRunType(usualPlay?.runType ?? "outside_zone");
     setSuccess(marks ? marks.success : usualPlay?.runType ? usualPlay.success : null);
     setLoadedBox(false);
-    setUnblockedDefender(false);
     setRunStuff(marks ? marks.runStuff : false);
     setAlignedAsWr(usualPlay?.alignedAsWr ?? false);
     setRouteDetail(null);
@@ -565,7 +543,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
       route_variant: isRoute && routeDetail ? variant.value : null,
       was_open: isRoute ? rbWasOpen : false,
       loaded_box: (isRoute || isBlockPlay || isDecoy) ? false : loadedBox,
-      unblocked_defender: (isRoute || isBlockPlay || isDecoy) ? false : unblockedDefender,
+      // Unblocked defender isn't charted since 2026-12-24 (the user): a new play takes the column's default (false).
       run_stuff: (isRoute || isBlockPlay || isDecoy) ? false : runStuff,
       ...tags.payload(tagFacts),
       play_notes: playNotes || null,
@@ -582,12 +560,15 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
   function startEditPlay(pl: RBPlay) {
     setEditingPlayId(pl.id);
     setPremarkId(null);
-    tags.startEdit(pl);
+    tags.startEdit(pl, {
+      run: pl.run_type !== "pass_block" && pl.run_type !== "run_block" && pl.run_type !== "decoy" && pl.run_type !== "route",
+      passProLoss: pl.run_type === "pass_block" && pl.success === false,
+      catch: pl.run_type === "route" && pl.targeted === true && pl.success === true,
+    });
     setFormation(pl.formation);
     setRunType(pl.run_type);
     setSuccess(pl.run_type !== "route" ? pl.success : null);
     setLoadedBox(pl.loaded_box ?? false);
-    setUnblockedDefender(pl.unblocked_defender ?? false);
     setRunStuff(pl.run_stuff ?? false);
     setAlignedAsWr(pl.aligned_as_wr ?? false);
     setRouteDetail(pl.route_detail ?? null);
@@ -624,10 +605,9 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
       route_variant: isRoute && routeDetail ? variant.value : null,
       was_open: isRoute ? rbWasOpen : false,
       loaded_box: (isRoute || isBlockPlay || isDecoy) ? false : loadedBox,
-      unblocked_defender: (isRoute || isBlockPlay || isDecoy) ? false : unblockedDefender,
-      // An old carry keeps its stored broken tackle / explosive; a play
-      // edited into a non-carry clears them (they were only ever on carries).
-      ...((isRoute || isBlockPlay || isDecoy) ? { broken_tackle: false, explosive_play: false } : {}),
+      // An old carry keeps its stored broken tackle / explosive / unblocked defender (none is charted any more);
+      // a play edited into a non-carry clears them (they were only ever on carries).
+      ...((isRoute || isBlockPlay || isDecoy) ? { broken_tackle: false, explosive_play: false, unblocked_defender: false } : {}),
       run_stuff: (isRoute || isBlockPlay || isDecoy) ? false : runStuff,
       // No tag columns at all when the play predates the tags.
       ...tags.payload(tagFacts),
@@ -772,9 +752,9 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
               </SectionCard>
 
               <SectionCard id="rb-run-types" title="Run Type Breakdown"
-                note="LB = Loaded Box · UB = Unblocked Defender · Suc% = success / attempts. With a loaded box or an unblocked defender, 50%+ is green.">
+                note="LB = Loaded Box · Suc% = success / attempts. With a loaded box, 50%+ is green.">
                 <div className={TABLE_BOX}>
-                  <table className={`${TABLE} min-w-[620px]`}>
+                  <table className={`${TABLE} min-w-[460px]`}>
                     <thead>
                       <tr className={HEAD_ROW}>
                         <th className={TH}>Run Type</th>
@@ -782,8 +762,6 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                         <th className={`${TH} text-right`}>Suc%</th>
                         <th className={`${TH} border-l border-line text-right`}>LB (n%)</th>
                         <th className={`${TH} text-right`}>LB Suc%</th>
-                        <th className={`${TH} border-l border-line text-right`}>UB (n%)</th>
-                        <th className={`${TH} text-right`}>UB Suc%</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1009,16 +987,11 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
             ) : (
               <>
                 {/* Context toggles — run plays only */}
-                <ChoicePair>
-                  <ChoiceRow label="Loaded Box?" wrap={false}>
-                    <Choice on={loadedBox} tone="mid" onClick={() => setLoadedBox(true)}>Yes</Choice>
-                    <Choice on={!loadedBox} onClick={() => setLoadedBox(false)}>No</Choice>
-                  </ChoiceRow>
-                  <ChoiceRow label="Unblocked Defender?" wrap={false}>
-                    <Choice on={unblockedDefender} tone="bad" onClick={() => setUnblockedDefender(true)}>Yes</Choice>
-                    <Choice on={!unblockedDefender} onClick={() => setUnblockedDefender(false)}>No</Choice>
-                  </ChoiceRow>
-                </ChoicePair>
+                {/* Unblocked Defender? sat beside it until 2026-12-24 (the user took the mark out as a whole). */}
+                <ChoiceRow label="Loaded Box?" wrap={false}>
+                  <Choice on={loadedBox} tone="mid" onClick={() => setLoadedBox(true)}>Yes</Choice>
+                  <Choice on={!loadedBox} onClick={() => setLoadedBox(false)}>No</Choice>
+                </ChoiceRow>
 
                 {/* Success / Fail */}
                 <ChoiceRow label="Result" wrap={false} needed={success === null}>
@@ -1086,7 +1059,6 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                       ) : (
                         <>
                           {pl.loaded_box && <span className="text-gold">LB</span>}
-                          {pl.unblocked_defender && <span className="text-bad">UB</span>}
                           <span className={pl.success ? "text-good" : "text-bad"}>{pl.success ? "✓" : "✗"}</span>
                           {pl.broken_tackle && <span>BT</span>}
                           {pl.explosive_play && <span className="text-good">EXP</span>}

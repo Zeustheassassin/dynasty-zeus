@@ -43,16 +43,16 @@ export const RB_STAT_COLS: ColDef[] = [
   // Role buckets (lib/scouting/roleFitRB.ts)
   ...roleFitCols("RB"),
   // Advanced
-  { key: "srae",         label: "SRAE",     group: "Advanced", fmt: "plusMinus", colorDir: 1,  width: 66, tooltip: "Success Rate Above Expected — each run judged against runs like it (formation, loaded box, unblocked defender stacked; on tagged runs also hit behind the line, short yardage, 3rd/4th down), so a stuffed run into a free defender costs little. Min. 15 runs. Older seasons count a little less.", leagueOverride: 0 },
+  { key: "srae",         label: "SRAE",     group: "Advanced", fmt: "plusMinus", colorDir: 1,  width: 66, tooltip: "Success Rate Above Expected — each run judged against runs like it (formation and loaded box stacked; on tagged runs also hit behind the line, short yardage, 3rd/4th down), so a stuffed run into a loaded box costs less. Runs charted before the tags, with down and distance filled in from the play-by-play: short yardage only. Min. 15 runs. Older seasons count a little less.", leagueOverride: 0 },
   { key: "succ_pct",     label: "Succ%",    group: "Advanced", fmt: "pct",       colorDir: 1,  width: 60, tooltip: "Success rate on all rushing attempts", weightBy: "runs" },
   { key: "stuff_pct",    label: "Stuff%",   group: "Advanced", fmt: "pct",       colorDir: -1, width: 56, tooltip: "Run stuff rate (stopped at or behind LOS)", weightBy: "runs" },
   // SRAE by run type (see computeRBRunSliceSRAE). Each run is judged against
   // the league's runs of the same run type, so each column nets to ~0 league-
   // wide. The league row weights each back by his runs in that slice.
-  { key: "srae_out",  label: "Outside", group: "SRAE Breakdown", fmt: "plusMinus", colorDir: 1, width: 66, tooltip: "SRAE on outside runs (outside zone + outside man gap), each judged against outside runs like it (formation, loaded box, unblocked defender stacked; tagged runs also hit behind the line, short yardage, 3rd/4th down). Min. 10 such runs.", weightBy: "srae_out_n" },
-  { key: "srae_in",   label: "Inside",  group: "SRAE Breakdown", fmt: "plusMinus", colorDir: 1, width: 62, tooltip: "SRAE on inside runs (inside zone + inside man gap), each judged against inside runs like it (formation, loaded box, unblocked defender stacked; tagged runs also hit behind the line, short yardage, 3rd/4th down). Min. 10 such runs.",    weightBy: "srae_in_n" },
-  { key: "srae_zone", label: "Zone",    group: "SRAE Breakdown", fmt: "plusMinus", colorDir: 1, width: 58, tooltip: "SRAE on zone runs (outside + inside zone), each judged against zone runs like it (formation, loaded box, unblocked defender stacked; tagged runs also hit behind the line, short yardage, 3rd/4th down). Min. 10 such runs.",             weightBy: "srae_zone_n" },
-  { key: "srae_mg",   label: "Man Gap", group: "SRAE Breakdown", fmt: "plusMinus", colorDir: 1, width: 68, tooltip: "SRAE on man gap runs (outside + inside man gap), each judged against man gap runs like it (formation, loaded box, unblocked defender stacked; tagged runs also hit behind the line, short yardage, 3rd/4th down). Min. 10 such runs.",  weightBy: "srae_mg_n" },
+  { key: "srae_out",  label: "Outside", group: "SRAE Breakdown", fmt: "plusMinus", colorDir: 1, width: 66, tooltip: "SRAE on outside runs (outside zone + outside man gap), each judged against outside runs like it (formation and loaded box stacked; tagged runs also hit behind the line, short yardage, 3rd/4th down). Min. 10 such runs.", weightBy: "srae_out_n" },
+  { key: "srae_in",   label: "Inside",  group: "SRAE Breakdown", fmt: "plusMinus", colorDir: 1, width: 62, tooltip: "SRAE on inside runs (inside zone + inside man gap), each judged against inside runs like it (formation and loaded box stacked; tagged runs also hit behind the line, short yardage, 3rd/4th down). Min. 10 such runs.",    weightBy: "srae_in_n" },
+  { key: "srae_zone", label: "Zone",    group: "SRAE Breakdown", fmt: "plusMinus", colorDir: 1, width: 58, tooltip: "SRAE on zone runs (outside + inside zone), each judged against zone runs like it (formation and loaded box stacked; tagged runs also hit behind the line, short yardage, 3rd/4th down). Min. 10 such runs.",             weightBy: "srae_zone_n" },
+  { key: "srae_mg",   label: "Man Gap", group: "SRAE Breakdown", fmt: "plusMinus", colorDir: 1, width: 68, tooltip: "SRAE on man gap runs (outside + inside man gap), each judged against man gap runs like it (formation and loaded box stacked; tagged runs also hit behind the line, short yardage, 3rd/4th down). Min. 10 such runs.",  weightBy: "srae_mg_n" },
   // By Run Type
   { key: "oz_pct",   label: "OZ%",  group: "By Run Type", fmt: "pct", colorDir: 1, width: 54, tooltip: "Outside Zone success%", weightBy: "oz_n" },
   { key: "iz_pct",   label: "IZ%",  group: "By Run Type", fmt: "pct", colorDir: 1, width: 52, tooltip: "Inside Zone success%", weightBy: "iz_n" },
@@ -72,9 +72,7 @@ export const RB_STAT_COLS: ColDef[] = [
   // Box Situations
   { key: "unloaded_succ", label: "Unldd%",  group: "Box Situations", fmt: "pct", colorDir: 1, width: 64, tooltip: "Success% vs unloaded box", weightBy: "unloaded_n" },
   { key: "loaded_succ",   label: "Ldd%",    group: "Box Situations", fmt: "pct", colorDir: 1, width: 56, tooltip: "Success% vs loaded box", weightBy: "loaded_n" },
-  { key: "unblk_succ",    label: "Unblk%",  group: "Box Situations", fmt: "pct", colorDir: 1, width: 62, tooltip: "Success% with unblocked defender", weightBy: "unblk_n" },
   { key: "loaded_n",      label: "Ldd#",    group: "Box Situations", fmt: "count", width: 50 },
-  { key: "unblk_n",       label: "Unblk#",  group: "Box Situations", fmt: "count", width: 56 },
   // Blocking
   { key: "pb_succ",  label: "PB%",   group: "Blocking", fmt: "pct",   colorDir: 1,  width: 52, tooltip: "Pass Block success%", weightBy: "pb_n" },
   { key: "rb_succ",  label: "RB%",   group: "Blocking", fmt: "pct",   colorDir: 1,  width: 52, tooltip: "Run Block success%", weightBy: "rb_n" },
@@ -200,10 +198,8 @@ export function buildRBStatRows(prospects: Prospect[], games: ScoutingGame[], rb
           // Box
           unloaded_succ: succPct(runPlays, (pl) => !pl.loaded_box),
           loaded_succ:   succPct(runPlays, (pl) => pl.loaded_box),
-          unblk_succ:    succPct(runPlays, (pl) => pl.unblocked_defender),
           loaded_n: runPlays.filter((pl) => pl.loaded_box).length,
           unloaded_n: runPlays.filter((pl) => !pl.loaded_box).length,
-          unblk_n:  runPlays.filter((pl) => pl.unblocked_defender).length,
           // Blocking
           pb_succ:  succPct(passBlockPlays, () => true),
           rb_succ:  succPct(runBlockPlays,  () => true),

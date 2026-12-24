@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { SITUATION_TAGS, isTaggedPlay, tagColumns, type TagPosition, type TagStep } from "@/lib/scouting/playEra";
 import {
-  carriedStickyValues, defaultTagValues, forcedTagPayload, missingTags, tagBadges, tagDefault, tagForced,
+  blankTags, carriedStickyValues, defaultTagValues, forcedTagPayload, keepBlank, missingTags, tagBadges, tagDefault, tagForced,
   tagPayload, tagSpecs, tagValuesFromPlay, toggleTag, visibleTags, type PlayFacts,
 } from "@/lib/scouting/playTags";
 
@@ -301,6 +301,38 @@ describe("editing a play charted before the tags", () => {
     expect(forcedTagPayload("QB", QB_THROW)).toEqual({ play_action: null });
     expect(forcedTagPayload("QB", { ...QB_RUN, rpo: false })).toEqual({ play_action: null });
     for (const pos of ["RB", "WR", "TE"] as const) expect(forcedTagPayload(pos, { run: true, route: true })).toEqual({});
+  });
+});
+
+describe("editing a carry whose down and distance were filled in later (2026-12-24)", () => {
+  const RUN: PlayFacts = { run: true };
+  // Charted before the tags; 3rd/4th down and short yardage filled from the play-by-play. Hit behind the line and
+  // missed read were never asked.
+  const filled = { run_type: "inside_zone", third_fourth_down: true, short_yardage: true, hit_behind_line: null, missed_read: null, pass_pro_loss: null, broken_tackle_after_catch: null };
+
+  it("knows which tags were never asked: the carry's own on/off tags, not ones that didn't apply", () => {
+    expect(blankTags("RB", filled, RUN)).toEqual(["hit_behind_line", "missed_read"]);
+    // A carry charted with the tags has none.
+    expect(blankTags("RB", { ...filled, hit_behind_line: false, missed_read: false }, RUN)).toEqual([]);
+    // A tagged route: hit behind the line is NULL because it didn't apply, which isn't blank.
+    expect(blankTags("RB", { ...filled, run_type: "route" }, {})).toEqual([]);
+  });
+
+  it("an edit keeps them NULL, keeps the filled marks, and writes one only when it's turned on", () => {
+    const values = tagValuesFromPlay(filled, "RB");
+    const blank = blankTags("RB", filled, RUN);
+    expect(keepBlank(tagPayload("RB", values, RUN), blank)).toMatchObject({
+      third_fourth_down: true, short_yardage: true, hit_behind_line: null, missed_read: null,
+    });
+    expect(keepBlank(tagPayload("RB", { ...values, hit_behind_line: true }, RUN), blank)).toMatchObject({
+      hit_behind_line: true, missed_read: null,
+    });
+  });
+
+  it("a tagged route edited into a carry still writes its carry tags, as before", () => {
+    const route = { ...filled, run_type: "route" };
+    const payload = keepBlank(tagPayload("RB", tagValuesFromPlay(route, "RB"), RUN), blankTags("RB", route, {}));
+    expect(payload).toMatchObject({ hit_behind_line: false, missed_read: false });
   });
 });
 
