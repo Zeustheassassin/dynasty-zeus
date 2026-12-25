@@ -1277,7 +1277,7 @@ export default function BigBoard({
   const compositeStatus = COMPOSITE_POS.map((pos) => {
     const pc = composite.positions[pos];
     const m = pc.metrics[0];
-    if (pc.ready) return `${pos} ±${m.tau!.toFixed(1)} pts (${m.qualified}${m.floored ? ", at the spread floor" : ""}${m.heldSpread ? ", measured before the season units" : ""})`;
+    if (pc.ready) return `${pos} ±${m.tau!.toFixed(1)} pts (${m.qualified}${m.floored ? ", at the spread floor" : ""}${m.held ? ", held there" : ""}${m.heldSpread ? ", measured before the season units" : ""})`;
     return m.qualified >= MIN_POOL ? `${pos} out, no spread beyond noise (${m.qualified})` : `${pos} joins at ${MIN_POOL} (${m.qualified} now)`;
   }).join(" · ");
   // Opponent-strength status: how much easier a G5 / FCS rep counts, by

@@ -72,6 +72,10 @@ export interface CompositeMetric {
    *  pool doesn't yet spread beyond its noise; the floor keeps such a metric
    *  counting, trusted by τ² / (τ² + v) at the floored τ. */
   spreadFloor?: number;
+  /** A floor on the true spread in the metric's own units (points): τ is never
+   *  read below it, and Paule–Mandel takes over once it reads higher. It holds a
+   *  measured spread up; a pool with no spread beyond noise stays out. */
+  spreadHold?: number;
   /** Measure τ on these instead of `samples`: the same players' values before
    *  the season units (contextGrading.ts contextAdjust), so that credit moves
    *  each player's own number, never the yardstick. The pool mean is still
@@ -105,6 +109,8 @@ export interface MetricSpread {
   additive?: true;
   /** τ is the spread floor's, not Paule–Mandel's (CompositeMetric.spreadFloor). */
   floored?: true;
+  /** τ is the hold's, not Paule–Mandel's (CompositeMetric.spreadHold). */
+  held?: true;
   /** τ was measured before the season units (CompositeMetric.spreadSamples). */
   heldSpread?: true;
 }
@@ -259,7 +265,10 @@ export function buildPositionComposite(pos: CompositePos, metrics: CompositeMetr
     const sx = held && held.length === xs.length ? held : xs;
     const pm = xs.length >= MIN_POOL ? estimateSpread(sx, minVar) : null;
     const floor2 = pm && m.spreadFloor ? (m.spreadFloor * observedSD(sx)) ** 2 : 0;
-    const spread0 = pm && floor2 > pm.tau2 ? { ...pm, tau2: floor2 } : pm;
+    const floored = pm && floor2 > pm.tau2 ? { ...pm, tau2: floor2 } : pm;
+    // The hold (spreadHold) only lifts a spread that was measured.
+    const hold2 = floored && floored.tau2 > 0 && m.spreadHold ? m.spreadHold ** 2 : 0;
+    const spread0 = floored && hold2 > floored.tau2 ? { ...floored, tau2: hold2 } : floored;
     // The mean is the scored values' own, weighted at that τ.
     const est = spread0 && sx !== xs ? { ...spread0, mean: generalizedQ(xs, spread0.tau2, minVar).mean } : spread0;
     const ready = est != null && est.tau2 > 0;
@@ -271,7 +280,8 @@ export function buildPositionComposite(pos: CompositePos, metrics: CompositeMetr
       tau: ready ? Math.sqrt(est.tau2) : null,
       ...(m.perPlayer ? { perPlayer: true as const } : {}),
       ...(m.additive ? { additive: true as const } : {}),
-      ...(ready && spread0 !== pm ? { floored: true as const } : {}),
+      ...(ready && floored !== pm ? { floored: true as const } : {}),
+      ...(ready && spread0 !== floored ? { held: true as const } : {}),
       ...(ready && sx !== xs ? { heldSpread: true as const } : {}),
     };
     if (ready && m.fullTrustAt != null) {
@@ -390,6 +400,18 @@ export const RB_FULL_TRUST = 160;
 // Generational line, where 0 would put him over it (2.29).
 export const POSITION_BASELINE: Partial<Record<CompositePos, number>> = { RB: -0.1 };
 
+// RB's yardstick (SRAE's true spread, τ) is never read below 6.0 points (the
+// user's call, 2026-12-25: "a yardstick hold at 6.0 for now"). Paule–Mandel's
+// reading moves with each batch of charting: 5.57 on 12/14, 4.63 on 12/25 (62
+// backs), and every point it loses stretches the backs far from average, so the
+// same 56 backs' scores spread 10% wider in eleven days with no change in how
+// they played. Held at 6.0 the 2027 Dynasty top 12 goes from 4 RBs to 3 and
+// Jadan Baugh from 1.76 to 1.45; an average back moves about 0.05. The hold
+// also shortens the half point (107 runs → 64), so a thin sample is trusted
+// more and loses little: it takes most from the backs with the most runs.
+// Paule–Mandel takes over again if it ever reads above 6.0.
+export const RB_SPREAD_HOLD = 6;
+
 // TE's ceiling is matched to WR's, so TE neither gains nor loses on WR when it
 // joins. A ceiling F lifts trust below it by (F + h) / F, where h is the
 // metric's half point. A TE metric's ceiling sits at the same multiple of its
@@ -483,7 +505,7 @@ export function buildAEComposite(inp: AECompositeInputs): AEComposite {
   const positions: Record<CompositePos, PositionComposite> = {
     QB: buildPositionComposite("QB", [{ key: "aae", label: "AAE", weight: 1, samples: inp.qb, fullTrustAt: QB_FULL_TRUST, ...held("qb") }, ...extra("QB")], POSITION_BASELINE.QB),
     // RB's samples come in at the NFL run mix (runMix.ts), so its label says so.
-    RB: buildPositionComposite("RB", [{ key: "srae", label: "SRAE (NFL run mix)", weight: 1, samples: inp.rb, fullTrustAt: RB_FULL_TRUST, ...held("rb") }, ...extra("RB")], POSITION_BASELINE.RB, RB_FIELD_TIME_PAIR),
+    RB: buildPositionComposite("RB", [{ key: "srae", label: "SRAE (NFL run mix)", weight: 1, samples: inp.rb, fullTrustAt: RB_FULL_TRUST, spreadHold: RB_SPREAD_HOLD, ...held("rb") }, ...extra("RB")], POSITION_BASELINE.RB, RB_FIELD_TIME_PAIR),
     WR,
     TE: buildPositionComposite("TE", [
       { key: "te_saer", label: "TE-SAER", weight: TE_ROUTE_WEIGHT, samples: inp.teRoute, fullTrustAt: matched, spreadFloor: TE_SPREAD_FLOOR, ...held("teRoute") },

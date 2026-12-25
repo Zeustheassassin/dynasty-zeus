@@ -15,7 +15,7 @@
 // ============================================================
 
 import {
-  MIN_POOL, POSITION_BASELINE, QB_FULL_TRUST, RB_FULL_TRUST, RB_FIELD_TIME_PAIR, TE_BLOCK_WEIGHT, TE_FIELD_TIME_PAIR,
+  MIN_POOL, POSITION_BASELINE, QB_FULL_TRUST, RB_FULL_TRUST, RB_FIELD_TIME_PAIR, RB_SPREAD_HOLD, TE_BLOCK_WEIGHT, TE_FIELD_TIME_PAIR,
   TE_ROUTE_WEIGHT, TE_SPREAD_FLOOR, WR_ALL_FULL_TRUST, WR_ALL_WEIGHT, WR_CORE_FULL_TRUST, WR_CORE_WEIGHT, WR_FIELD_TIME_PAIR,
   FIELD_TIME_MODIFIERS, type CompositePos,
 } from "./aeComposite";
@@ -117,7 +117,7 @@ const HEADLINES: Record<CompositePos, readonly Headline[]> = {
   }],
   RB: [{
     key: "srae", contextKey: "rb_srae", label: "SRAE (NFL run mix)", weight: 1, full: `counts in full at ${RB_FULL_TRUST} runs`,
-    detail: "Success rate above expected on designed runs, against the RB difficulty model, with his runs re-weighted to the NFL run mix.",
+    detail: `Success rate above expected on designed runs, against the RB difficulty model, with his runs re-weighted to the NFL run mix. Its spread, the yardstick every back is measured against, is never read below ${num(RB_SPREAD_HOLD, 1)} points, so a batch of charting can't stretch the scores (the user's call).`,
   }],
   WR: [
     {

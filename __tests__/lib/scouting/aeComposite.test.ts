@@ -6,6 +6,7 @@ import {
   WR_ALL_FULL_TRUST,
   QB_FULL_TRUST,
   RB_FULL_TRUST,
+  RB_SPREAD_HOLD,
   POSITION_BASELINE,
   estimateSpread,
   buildPositionComposite,
@@ -534,5 +535,49 @@ describe("RB / WR blocking through field time, added on top (2026-11-18)", () =>
     });
     expect(comp.positions.RB.scores.get("rbp5")!.components.find((c) => c.key === "ch_rb_pb")!.contribution).toBeLessThan(0);
     expect(comp.positions.WR.scores.get("wrp0")!.components.find((c) => c.key === "pff_wr_rbg")!.contribution).toBeDefined();
+  });
+});
+
+describe("spread hold (the RB yardstick is never read below RB_SPREAD_HOLD)", () => {
+  // SPREAD at variance 4: Paule–Mandel reads τ² = 132/9 − 4, τ ≈ 3.27.
+  const measured = Math.sqrt(SPREAD_VAR - 4);
+
+  it("holds a measured spread up to the hold and scores against it", () => {
+    const free = buildPositionComposite("RB", [metric(pool(SPREAD), 1, "srae", "SRAE")]);
+    const held = buildPositionComposite("RB", [{ ...metric(pool(SPREAD), 1, "srae", "SRAE"), spreadHold: 6 }]);
+    expect(free.metrics[0].tau).toBeCloseTo(measured, 6);
+    expect(free.metrics[0].held).toBeUndefined();
+    expect(held.metrics[0]).toMatchObject({ ready: true, held: true });
+    expect(held.metrics[0].tau).toBeCloseTo(6, 9);
+    expect(held.metrics[0].floored).toBeUndefined();
+    // p9 is +6 with noise variance 4: trust 36 / 40, z = trust × 6 / 6.
+    expect(held.scores.get("p9")!.score).toBeCloseTo(36 / 40, 6);
+    // Everyone far from average is closer to it than at the measured spread.
+    for (const id of ["p0", "p9"]) expect(Math.abs(held.scores.get(id)!.score)).toBeLessThan(Math.abs(free.scores.get(id)!.score));
+  });
+
+  it("steps aside once Paule–Mandel reads a wider spread", () => {
+    const wide = pool(SPREAD.map((x) => x * 3));
+    const pc = buildPositionComposite("RB", [{ ...metric(wide, 1, "srae", "SRAE"), spreadHold: 6 }]);
+    expect(pc.metrics[0].held).toBeUndefined();
+    expect(pc.metrics[0].tau).toBeCloseTo(Math.sqrt(9 * SPREAD_VAR - 4), 6);
+  });
+
+  it("does not switch on a pool with no spread beyond its noise", () => {
+    const noisy = pool(SPREAD, 400);
+    expect(estimateSpread([...noisy.values()] as AESample[]).tau2).toBe(0);
+    const pc = buildPositionComposite("RB", [{ ...metric(noisy, 1, "srae", "SRAE"), spreadHold: 6 }]);
+    expect(pc.ready).toBe(false);
+    expect(pc.metrics[0].held).toBeUndefined();
+  });
+
+  it("is on for RB's SRAE in the board's composite, and for no other position", () => {
+    const empty = new Map<string, AESample | null>();
+    const c = buildAEComposite({ qb: pool(SPREAD), rb: pool(SPREAD), wr: empty, wrCore: empty, teRoute: empty, teBlock: empty });
+    expect(RB_SPREAD_HOLD).toBe(6);
+    expect(c.positions.RB.metrics[0]).toMatchObject({ key: "srae", held: true });
+    expect(c.positions.RB.metrics[0].tau).toBeCloseTo(RB_SPREAD_HOLD, 9);
+    expect(c.positions.QB.metrics[0].held).toBeUndefined();
+    expect(c.positions.QB.metrics[0].tau).toBeCloseTo(measured, 6);
   });
 });
