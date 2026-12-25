@@ -3909,7 +3909,7 @@ The remaining files cover the automatic draft snapshots and the on-the-clock pus
 
 ## 23. Known open items & time bombs for the next owner
 
-### RB yardstick held at 6.0 (2026-12-25: built, NOT pushed yet)
+### RB yardstick held at 6.0 (2026-12-25: pushed `c3dfc45`)
 
 The user: "I feel like RB's are drifting slightly high again in the scouting bigboard", then, after the numbers at 5.0 to 7.0, "Lets do a yardstick hold at 6.0 for now that actually feels right". Full write-up: §11 "RB yardstick hold".
 - **Code:** `RB_SPREAD_HOLD = 6` and `CompositeMetric.spreadHold` / `MetricSpread.held` in [aeComposite.ts](lib/scouting/aeComposite.ts); the caption in [BigBoard.tsx](components/scouting/BigBoard.tsx); the SRAE rule text in [scoreRules.ts](lib/scouting/scoreRules.ts). No migration, no data written.
