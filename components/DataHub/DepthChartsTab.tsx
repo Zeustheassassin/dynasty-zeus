@@ -27,6 +27,10 @@
 // his call on who they take (a position puts a draft add tied to that pick in
 // the room; the model reads it at the pick's number), a round add in a room can
 // be tied to one of the team's picks, and "+ Draft add" offers the picks too.
+// 2026-12-28: "Mock draft" (DepthChartMock.tsx) lists the whole draft, rounds
+// 1–7, with his call at every pick and how many of each position he has going
+// per round; and a tight end draft add can say which kind it is (receiving /
+// blocking: on the pick's select, or on the add's row in the TE room).
 
 import React, { useCallback, useMemo, useState } from "react";
 import { useContractSituation } from "../../hooks/useContractSituation";
@@ -37,6 +41,7 @@ import { sleeperDiff } from "../../lib/depthChartDraft";
 import DepthChartReview from "./DepthChartReview";
 import DepthChartRecord from "./DepthChartRecord";
 import DepthChartTeamHead from "./DepthChartTeamHead";
+import DepthChartMock from "./DepthChartMock";
 import RolePositionChip from "./RolePositionChip";
 import { useRoleReads } from "../../hooks/useRoleReads";
 import type { ProspectRoles } from "../../lib/outOfPosition";
@@ -47,8 +52,8 @@ import { type OverrideCall } from "../../lib/contractSituation";
 import { chartPlayersFrom } from "../../lib/depthChartPlaces";
 import {
   buildLadders, draftEntry, DRAFT_ROUND_LABEL, DRAFT_ROUNDS, editedTeams, entryIds, markedFreeAgents, moveState, pickChoice, pickKey,
-  pickRefOf, placeLabel, placeSection, placeStarts, resetRoom, roundBucket, setMove, setPickChoice, setRoom, shift, SLEEPER_FREE_AGENTS_SHOWN, sleeperFreeAgents, teamAbbr, tieAdd,
-  type ChartFreeAgent, type ChartPlayer, type DepthChartDoc, type DraftRound, type LadderEntry, type PickRef, type RoomLadder,
+  pickRefOf, placeLabel, placeSection, placeStarts, removeDraftAdd, resetRoom, roundBucket, setMove, setPickChoice, setRoom, setTeKind, shift, SLEEPER_FREE_AGENTS_SHOWN, sleeperFreeAgents, teamAbbr, teKindOf, TE_KIND_LABEL, TE_KINDS, tieAdd,
+  type ChartFreeAgent, type ChartPlayer, type DepthChartDoc, type DraftRound, type LadderEntry, type PickRef, type RoomLadder, type TeKind,
 } from "../../lib/depthChartBuilder";
 import { pickIndex, pickRefLabel, type PickPlace } from "../../lib/depthChartPicks";
 import { freeAgentsAssumedGone } from "../../lib/projections/offseason";
@@ -58,7 +63,7 @@ import { STATUS_CLASSES } from "../../lib/uiTheme";
 import type { SleeperPlayer } from "../../lib/types";
 import type { ShareEntry } from "./dataHubTypes";
 import EmptyState from "../ui/EmptyState";
-import { SEARCH_CLASS } from "../ui/Segmented";
+import Segmented, { SEARCH_CLASS } from "../ui/Segmented";
 
 /** How many places each room shows before "Show the whole room". */
 const SHOWN: Record<RoomPos, number> = { QB: 3, RB: 4, WR: 6, TE: 3 }; // WR: the three roles and their backups
@@ -68,6 +73,8 @@ const NEUTRAL = "border-line-strong text-ink-3";
 const SELECT = "h-8 max-w-[9.5rem] rounded-[9px] border border-line-strong bg-ground px-1 text-[12px] text-ink focus:border-ink-3 focus:outline-none";
 const ICON_BTN = "size-8 sm:size-7 rounded-[8px] border border-line-strong text-[12px] text-ink-2 hover:text-ink disabled:opacity-30";
 const newKey = () => Math.random().toString(36).slice(2, 8);
+type ChartView = "teams" | "mock";
+const VIEWS: readonly { id: ChartView; label: string }[] = [{ id: "teams", label: "Teams" }, { id: "mock", label: "Mock draft" }];
 
 interface Props {
   players: Record<string, SleeperPlayer>;
@@ -82,6 +89,7 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
   const values = Object.keys(rawFcValues).length ? rawFcValues : leagueAdjustedFcValues;
   const [teamId, setTeamId] = useState<number>(TEAM_IDS[0]);
   const [showAll, setShowAll] = useState(false);
+  const [view, setView] = useState<ChartView>("teams");
   const draft = useClassDraft(season);
   const record = useChartRecord(season, players);
   // D7c: a receiver's college role fits against his place (X / Z / Slot): "Out of position at X", "Thin at X".
@@ -142,12 +150,14 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
     if (otc != null) setOverride(otc, "goes");
   };
 
-  /** His call on a pick (the strip, or "+ Draft add"): the tied add goes in the holder's room at that position. */
-  const choosePick = (p: PickRef, choice: RoomPos | "none" | null) => {
+  /** His call on a pick (the strip, the mock draft, or "+ Draft add"): the tied add goes in the holder's room at that
+   *  position. `teKind`: a TE call's kind (undefined = as it was). */
+  const choosePick = (p: PickRef, choice: RoomPos | "none" | null, teKind?: TeKind | null) => {
     const holder = picks.get(pickKey(p))?.holder ?? teamId;
     const room = choice && choice !== "none" ? ladders.get(holder)?.[choice] : undefined;
-    update((d) => setPickChoice(d, p, choice, room ? { teamId: holder, entries: entryIds(room.entries) } : undefined));
+    update((d) => setPickChoice(d, p, choice, room ? { teamId: holder, entries: entryIds(room.entries) } : undefined, teKind));
   };
+  const goToTeam = (id: number) => { setTeamId(id); setView("teams"); };
   const held = (id: number): PickPlace[] =>
     [...picks.values()].filter((x) => x.holder === id).sort((a, b) => a.slot.round - b.slot.round || (a.slot.overall ?? 999) - (b.slot.overall ?? 999));
 
@@ -176,8 +186,13 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
       <DepthChartRecord season={season} record={record} players={players} onOpen={openPlayer} />
 
       <DepthChartReview season={season} doc={doc} update={update} ladders={ladders} chartPlayers={chartPlayers}
-        draft={draft} onGoTo={setTeamId} onOpen={openPlayer} roleReads={roleReads} />
+        draft={draft} onGoTo={goToTeam} onOpen={openPlayer} roleReads={roleReads} />
 
+      <Segmented label="Depth charts by team, or the whole mock draft" options={VIEWS} value={view} onChange={setView} />
+
+      {view === "mock" && <DepthChartMock season={season} situation={situation} doc={doc} onChoose={choosePick} onGoTo={goToTeam} />}
+
+      {view === "teams" && <>
       <nav aria-label="NFL teams" className="flex flex-wrap gap-1">
         {TEAM_IDS.map((id) => (
           <button key={id} onClick={() => setTeamId(id)} aria-pressed={id === teamId}
@@ -204,7 +219,8 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
                 doc={doc} callsApply={callsApply}
                 onOpen={openPlayer}
                 onShift={(i, delta) => editRoom(rooms[pos], (ids) => shift(ids, i, delta))}
-                onRemoveDraft={(entry) => editRoom(rooms[pos], (ids) => ids.filter((e) => e !== entry))}
+                onRemoveDraft={(entry) => update((d) => removeDraftAdd(d, teamId, pos, entryIds(rooms[pos].entries), entry))}
+                onTeKind={(entry, kind) => update((d) => setTeKind(d, entry, kind))}
                 onAddDraft={(round) => editRoom(rooms[pos], (ids) => [...ids, draftEntry(round, newKey())])}
                 held={held(teamId)} pickAt={(p) => picks.get(pickKey(p))}
                 onAddPick={(p) => choosePick(p, pos)}
@@ -216,6 +232,7 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
           </div>
         </section>
       )}
+      </>}
     </div>
   );
 }
@@ -254,6 +271,8 @@ interface RoomProps {
   onOpen: (id: string) => void;
   onShift: (index: number, delta: -1 | 1) => void;
   onRemoveDraft: (entry: string) => void;
+  /** The kind of tight end a TE draft add stands for (null = not set). */
+  onTeKind: (entry: string, kind: TeKind | null) => void;
   onAddDraft: (round: DraftRound) => void;
   /** The picks the room's team holds, in order (D8c). */
   held: readonly PickPlace[];
@@ -275,7 +294,7 @@ interface RoomProps {
   roleReads: ReadonlyMap<string, ProspectRoles>;
 }
 
-function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen, onShift, onRemoveDraft, onAddDraft, held, pickAt, onAddPick, onTie, onReset, onLeave, onCall, onAddArrival, marked, sleeperFas, realFreeAgency, roleReads }: RoomProps) {
+function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen, onShift, onRemoveDraft, onTeKind, onAddDraft, held, pickAt, onAddPick, onTie, onReset, onLeave, onCall, onAddArrival, marked, sleeperFas, realFreeAgency, roleReads }: RoomProps) {
   const [adding, setAdding] = useState(false);
   const [q, setQ] = useState("");
   const n = room.entries.length;
@@ -327,6 +346,7 @@ function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen
             <div className="min-w-0 flex-1">
               <Entry e={e} onOpen={onOpen} teamId={room.teamId} pickAt={pickAt}
                 roleChip={room.pos === "WR" && e.kind === "player" ? <RolePositionChip place={placeLabel(room.pos, i)} reads={roleReads.get(e.player.id)} /> : null}
+                teKind={room.pos === "TE" && e.kind === "draft" ? { value: teKindOf(doc, e.entry), set: (k) => onTeKind(e.entry, k) } : undefined}
                 tieTo={e.kind === "draft" && !e.pick ? openPicks.filter((x) => roundBucket(x.slot.round) === e.round) : []}
                 onTie={(p) => e.kind === "draft" && onTie(e.entry, p)} />
             </div>
@@ -471,8 +491,10 @@ function FreeAgentCount({ marked, realFreeAgency, onOpen }: {
 
 const entryName = (e: LadderEntry) => (e.kind === "draft" ? `${e.pick ? `round ${e.pick.round}` : DRAFT_ROUND_LABEL[e.round]} pick` : e.player.name);
 
-function Entry({ e, onOpen, teamId, pickAt, tieTo, onTie, roleChip }: {
+function Entry({ e, onOpen, teamId, pickAt, tieTo, onTie, roleChip, teKind }: {
   e: LadderEntry; onOpen: (id: string) => void; teamId: number;
+  /** A TE room's draft add: the kind of tight end it stands for, and its setter. */
+  teKind?: { value: TeKind | null; set: (kind: TeKind | null) => void };
   /** A receiver's out-of-position / thin chip (D7c), or null. */
   roleChip?: React.ReactNode;
   pickAt: (p: PickRef) => PickPlace | undefined;
@@ -481,6 +503,15 @@ function Entry({ e, onOpen, teamId, pickAt, tieTo, onTie, roleChip }: {
   onTie: (p: PickRef) => void;
 }) {
   if (e.kind === "draft") {
+    const kind = teKind && (
+      <select value={teKind.value ?? ""} onChange={(ev) => teKind.set((ev.target.value || null) as TeKind | null)}
+        aria-label="The kind of tight end this draft add is"
+        title="A receiving (move) tight end or a blocking one. Kept with the add and counted on the mock draft; the model doesn't read it yet."
+        className={`h-7 rounded-[8px] border border-line-strong bg-ground px-1 text-[12px] focus:outline-none ${teKind.value ? "text-gold" : "text-ink-3"}`}>
+        <option value="">TE type?</option>
+        {TE_KINDS.map((k) => <option key={k} value={k}>{TE_KIND_LABEL[k]}</option>)}
+      </select>
+    );
     if (e.pick) {
       const at = pickAt(e.pick);
       const label = pickRefLabel(e.pick, at);
@@ -492,6 +523,7 @@ function Entry({ e, onOpen, teamId, pickAt, tieTo, onTie, roleChip }: {
             {label} pick{e.pick.original !== teamId && <span className="font-normal"> (from {teamAbbr(e.pick.original)})</span>}
           </span>
           {gone && <span className="text-[12px] text-gold" title={`Read as a ${DRAFT_ROUND_LABEL[e.round]} add until you move or remove it`}>now {teamAbbr(at.holder)}&apos;s pick</span>}
+          {kind}
         </span>
       );
     }
@@ -506,6 +538,7 @@ function Entry({ e, onOpen, teamId, pickAt, tieTo, onTie, roleChip }: {
             {tieTo.map((x) => <option key={pickKey(x.slot)} value={pickKey(x.slot)}>{pickRefLabel(x.slot, x)}{x.slot.comp ? " comp" : ""}</option>)}
           </select>
         )}
+        {kind}
       </span>
     );
   }

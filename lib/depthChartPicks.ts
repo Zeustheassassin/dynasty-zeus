@@ -9,7 +9,7 @@
 // ============================================================
 
 import type { ContractSituationResponse, PickSlot } from "./contractSituation";
-import { pickKey, type PickRef } from "./depthChartBuilder";
+import { pickKey, pickRefOf, type PickRef } from "./depthChartBuilder";
 import { draftSkillPosition, type DraftPickRow } from "./nflDraft";
 import { pickLabel } from "./nflDraftOrder";
 import type { RoomPos } from "./nflRooms";
@@ -26,7 +26,9 @@ export function pickIndex(situation: Pick<ContractSituationResponse, "teams"> | 
   const out = new Map<string, PickPlace>();
   for (const t of situation?.teams ?? []) {
     for (const slot of t.picks.find((p) => p.year === season)?.list ?? []) {
-      out.set(pickKey({ round: slot.round, original: slot.original }), { holder: t.teamId, slot });
+      // A compensatory pick has its own key (p5t9c1): keyed without it, it took the place of the team's own pick in
+      // that round (so that pick was missing from the room's lists and read at the comp pick's number).
+      out.set(pickKey(pickRefOf(slot)), { holder: t.teamId, slot });
     }
   }
   return out;

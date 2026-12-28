@@ -42,7 +42,17 @@ export interface DepthChartDoc {
   moves: Record<string, ChartMove>;
   /** Picks he called "not a skill player" (pick keys, pickKey: D8c). Absent on a chart saved before 2026-12-14. */
   notSkill?: string[];
+  /** The kind of tight end a TE draft add stands for, by the add's key (teKindOf): his call, 12/28. Absent = none set. */
+  teKinds?: Record<string, TeKind>;
 }
+
+/** The tight end a team is drafting (the user, 2026-12-28: "instead of just TE a 'Blocking or Recieving TE'"): a
+ *  receiving ("move") tight end takes routes and targets, a blocking one mostly helps the run game. Kept on the add
+ *  and shown; the model doesn't read it yet (a measure first, like D1). */
+export type TeKind = "rec" | "block";
+export const TE_KINDS: readonly TeKind[] = ["rec", "block"];
+export const TE_KIND_LABEL: Record<TeKind, string> = { rec: "Receiving", block: "Blocking" };
+const isTeKind = (v: unknown): v is TeKind => v === "rec" || v === "block";
 
 export const emptyChart = (): DepthChartDoc => ({ rooms: {}, moves: {} });
 
@@ -130,7 +140,52 @@ export function cleanChart(raw: unknown): DepthChartDoc {
     const left = kept.filter((k) => !tied.has(k));
     if (left.length) out.notSkill = left;
   }
+  const tk = (raw as { teKinds?: unknown }).teKinds;
+  if (tk && typeof tk === "object") {
+    // Only for a draft add still in a tight end room (an add filled, removed or moved to another room has none).
+    const live = teAddKeys(out);
+    const kept = Object.entries(tk as Record<string, unknown>).filter((e): e is [string, TeKind] => live.has(e[0]) && isTeKind(e[1]));
+    if (kept.length) out.teKinds = Object.fromEntries(kept);
+  }
   return out;
+}
+
+/** The keys of every draft add in a tight end room. */
+function teAddKeys(doc: DepthChartDoc): Set<string> {
+  const out = new Set<string>();
+  for (const rooms of Object.values(doc.rooms)) for (const e of rooms.TE ?? []) { const d = parseDraft(e); if (d) out.add(d.key); }
+  return out;
+}
+
+/** The kind of tight end the draft add `entry` stands for (null = not set, or not a draft add). Read only for an add
+ *  in a TE room. */
+export function teKindOf(doc: DepthChartDoc, entry: string): TeKind | null {
+  const d = parseDraft(entry);
+  return d ? doc.teKinds?.[d.key] ?? null : null;
+}
+
+/** The doc with the add keyed `key` set to `kind` (null = none). */
+function withTeKind(doc: DepthChartDoc, key: string, kind: TeKind | null): DepthChartDoc {
+  if ((doc.teKinds?.[key] ?? null) === kind) return doc;
+  const teKinds = { ...(doc.teKinds ?? {}) };
+  if (kind) teKinds[key] = kind;
+  else delete teKinds[key];
+  const out: DepthChartDoc = { ...doc, teKinds };
+  if (!Object.keys(teKinds).length) delete out.teKinds;
+  return out;
+}
+
+/** Sets (or, with null, clears) the kind of tight end a TE draft add stands for. */
+export function setTeKind(doc: DepthChartDoc, entry: string, kind: TeKind | null): DepthChartDoc {
+  const d = parseDraft(entry);
+  return d ? withTeKind(doc, d.key, kind) : doc;
+}
+
+/** A room without the draft add `entry` (`entries` = the room as the ladder shows it), and without its TE kind. */
+export function removeDraftAdd(doc: DepthChartDoc, teamId: number, pos: RoomPos, entries: readonly string[], entry: string): DepthChartDoc {
+  const d = parseDraft(entry);
+  const out = setRoom(doc, teamId, pos, entries.filter((e) => e !== entry));
+  return d ? withTeKind(out, d.key, null) : out;
 }
 
 // ── The ladders ────────────────────────────────────────────────────────────
@@ -299,11 +354,12 @@ export function setRoom(doc: DepthChartDoc, teamId: number, pos: RoomPos, entrie
 /** Back to Sleeper's order (and no draft adds) for one room. */
 export function resetRoom(doc: DepthChartDoc, teamId: number, pos: RoomPos): DepthChartDoc {
   const team = { ...(doc.rooms[String(teamId)] ?? {}) };
+  const gone = pos === "TE" ? (team.TE ?? []).flatMap((e) => { const d = parseDraft(e); return d ? [d.key] : []; }) : [];
   delete team[pos];
   const rooms = { ...doc.rooms };
   if (Object.keys(team).length) rooms[String(teamId)] = team;
   else delete rooms[String(teamId)];
-  return { ...doc, rooms };
+  return gone.reduce((d, key) => withTeKind(d, key, null), { ...doc, rooms } as DepthChartDoc);
 }
 
 /** One entry up (delta -1) or down (+1). */
@@ -350,7 +406,7 @@ function clearPick(doc: DepthChartDoc, p: PickRef): DepthChartDoc {
   const out: DepthChartDoc = { ...doc, rooms };
   if (notSkill?.length) out.notSkill = notSkill;
   else delete out.notSkill;
-  return out;
+  return withTeKind(out, key, null);
 }
 
 /**
@@ -358,18 +414,29 @@ function clearPick(doc: DepthChartDoc, p: PickRef): DepthChartDoc {
  * place of the room's first round-only add of the pick's bucket, if it has one: the add he already made, now tied;
  * else last), "none" = not a skill player, null = no call. One call per pick: any earlier one is taken out.
  * `room` = the holder's room at `choice` as the ladder shows it (entryIds), needed when it isn't saved yet.
+ * `teKind` (a TE call only): the kind of tight end; undefined = as it was (a call already in that room keeps its
+ * kind, a round add it takes the place of hands its kind on), null = none.
  */
-export function setPickChoice(doc: DepthChartDoc, p: PickRef, choice: RoomPos | "none" | null, room?: { teamId: number; entries: readonly string[] }): DepthChartDoc {
-  const out = clearPick(doc, p);
-  if (choice === "none") return { ...out, notSkill: [...(out.notSkill ?? []), pickKey(p)] };
-  if (choice == null || !room) return out;
-  // The room as it stands once the earlier call is out (it may have been in this very room).
+export function setPickChoice(doc: DepthChartDoc, p: PickRef, choice: RoomPos | "none" | null, room?: { teamId: number; entries: readonly string[] }, teKind?: TeKind | null): DepthChartDoc {
   const key = pickKey(p);
+  // Already his call in this room: it keeps its place in his order; only a tight end's kind can change.
+  if (choice && choice !== "none" && room?.entries.some((e) => tiedTo(e, key))) {
+    return choice === "TE" && teKind !== undefined ? withTeKind(doc, key, teKind) : doc;
+  }
+  const out = clearPick(doc, p);
+  if (choice === "none") return { ...out, notSkill: [...(out.notSkill ?? []), key] };
+  if (choice == null || !room) return out;
+  // The room as it stands once the earlier call is out.
   const entries = room.entries.filter((e) => !tiedTo(e, key));
   const bucket = roundBucket(p.round);
   const i = entries.findIndex((e) => { const d = parseDraft(e); return d != null && !d.pick && d.round === bucket; });
   const next = i >= 0 ? entries.map((e, j) => (j === i ? tiedEntry(p) : e)) : [...entries, tiedEntry(p)];
-  return setRoom(out, room.teamId, choice, next);
+  const placed = setRoom(out, room.teamId, choice, next);
+  if (choice !== "TE") return placed;
+  // The round add it replaces hands its kind on, and its own key's is dropped.
+  const old = i >= 0 ? parseDraft(entries[i])?.key ?? null : null;
+  const kind = teKind !== undefined ? teKind : old ? placed.teKinds?.[old] ?? null : null;
+  return withTeKind(old ? withTeKind(placed, old, null) : placed, key, kind);
 }
 
 /** Ties a round-only add (`entry`, in the room whose entries are `entries`) to a pick, in its place. */
@@ -377,7 +444,11 @@ export function tieAdd(doc: DepthChartDoc, teamId: number, pos: RoomPos, entries
   const key = pickKey(p);
   const out = clearPick(doc, p);
   const next = entries.filter((e) => !tiedTo(e, key)).map((e) => (e === entry ? tiedEntry(p) : e));
-  return setRoom(out, teamId, pos, next);
+  const tied = setRoom(out, teamId, pos, next);
+  // A tight end add keeps its kind under its new key.
+  const old = parseDraft(entry)?.key ?? null;
+  const kind = pos === "TE" && old ? tied.teKinds?.[old] ?? null : null;
+  return withTeKind(old ? withTeKind(tied, old, null) : tied, key, kind);
 }
 
 /** Sets (or, with null, clears) where a player goes. */

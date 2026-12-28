@@ -11,13 +11,15 @@
 // Since D8c each pick it holds takes his call on who they take there: QB / RB /
 // WR / TE puts a draft add tied to that pick in the room (it follows the pick as
 // the order moves; the model reads it at the pick's number), "Not a skill
-// player" is kept for D6 to grade and moves nothing in the model.
+// player" is kept for D6 to grade and moves nothing in the model. A TE call can
+// say which kind (receiving / blocking, 2026-12-28): PickCallSelect.tsx.
 
 import React, { useMemo } from "react";
 import type { ContractSituationResponse, PickSlot } from "../../lib/contractSituation";
 import { pickLabel, recordLabel, type DraftOrder } from "../../lib/nflDraftOrder";
 import { roomNeeds, type NeedFacts } from "../../lib/depthChartNeeds";
-import { pickChoice, pickRefOf, teamAbbr, type DepthChartDoc, type PickRef, type RoomLadder } from "../../lib/depthChartBuilder";
+import { pickChoice, pickKey, pickRefOf, teamAbbr, type DepthChartDoc, type PickRef, type RoomLadder, type TeKind } from "../../lib/depthChartBuilder";
+import PickCallSelect from "./PickCallSelect";
 import { ROOM_POSITIONS, type RoomPos } from "../../lib/nflRooms";
 import { NFL_TEAMS } from "../../lib/nflDraft";
 import { STATUS_CLASSES } from "../../lib/uiTheme";
@@ -51,8 +53,8 @@ interface Props {
   rooms: Record<RoomPos, RoomLadder>;
   facts: (id: string) => NeedFacts;
   doc: DepthChartDoc;
-  /** His call on a pick the team holds (null = none). */
-  onChoose: (p: PickRef, choice: RoomPos | "none" | null) => void;
+  /** His call on a pick the team holds (null = none); `teKind` = a TE call's kind (null = not set). */
+  onChoose: (p: PickRef, choice: RoomPos | "none" | null, teKind: TeKind | null) => void;
 }
 
 function DepthChartTeamHead({ teamId, season, situation, rooms, facts, doc, onChoose }: Props) {
@@ -97,7 +99,7 @@ function DepthChartTeamHead({ teamId, season, situation, rooms, facts, doc, onCh
             {held.map((p) => {
               const ref = pickRefOf(p);
               const choice = pickChoice(doc, ref);
-              const value = choice === "none" ? "none" : choice ? choice.pos : "";
+              const called = choice === "none" ? "none" : choice ? choice.pos : null;
               const elsewhere = choice && choice !== "none" && choice.teamId !== teamId ? choice.teamId : null;
               const label = pickLabel(p.round, p.overall);
               return (
@@ -107,13 +109,10 @@ function DepthChartTeamHead({ teamId, season, situation, rooms, facts, doc, onCh
                   {p.original !== teamId && <span className="font-normal text-ink-3"> (from {teamAbbr(p.original)})</span>}
                   {p.conditional && <span className="font-normal"> cond.</span>}
                   {p.comp != null && <span className="font-normal text-ink-3"> comp{p.projected ? " (proj.)" : ""}</span>}
-                  <select value={value} onChange={(ev) => onChoose(ref, (ev.target.value || null) as RoomPos | "none" | null)}
-                    aria-label={`${label}: who ${teamAbbr(teamId)} take there`}
-                    className={`${CHOICE} ${value ? "text-gold" : "text-ink-3"}`}>
-                    <option value="">pick?</option>
-                    {ROOM_POSITIONS.map((pos) => <option key={pos} value={pos}>{pos}</option>)}
-                    <option value="none">Not a skill player</option>
-                  </select>
+                  <PickCallSelect choice={called} teKind={called === "TE" ? doc.teKinds?.[pickKey(ref)] ?? null : null}
+                    label={`${label}: who ${teamAbbr(teamId)} take there`}
+                    className={`${CHOICE} ${called ? "text-gold" : "text-ink-3"}`}
+                    onChange={(c, teKind) => onChoose(ref, c, teKind)} />
                   {elsewhere != null && (
                     <span className="font-normal text-gold" title={`Your add for this pick is in ${teamAbbr(elsewhere)}'s room: the pick has changed hands since. Choose again to move it here.`}>
                       in {teamAbbr(elsewhere)}

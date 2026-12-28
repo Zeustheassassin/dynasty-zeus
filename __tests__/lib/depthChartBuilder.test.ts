@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildLadders, chartSeason, cleanChart, draftEntry, editedTeams, emptyChart, entryIds, markedFreeAgents, moveState, parseDraft,
-  parsePickKey, pickChoice, pickKey, pruneSettled, resetRoom, roundBucket, setMove, setPickChoice, setRoom, shift, sleeperFreeAgents, tieAdd, tiedEntry,
+  parsePickKey, pickChoice, pickKey, pruneSettled, removeDraftAdd, resetRoom, roundBucket, setMove, setPickChoice, setRoom, setTeKind, shift, sleeperFreeAgents, teKindOf, tieAdd, tiedEntry,
   type ChartPlayer,
 } from "../../lib/depthChartBuilder";
 
@@ -260,5 +260,58 @@ describe("draft adds tied to a pick (D8c)", () => {
     });
     expect(doc.notSkill).toEqual(["p6t7"]);
     expect(cleanChart({ rooms: {}, moves: {}, notSkill: [] }).notSkill).toBeUndefined();
+  });
+});
+
+describe("the kind of tight end a draft add is (2026-12-28)", () => {
+  const r2 = { round: 2, original: DAL };
+  const TE = (d: ReturnType<typeof emptyChart>) => d.rooms[String(DAL)].TE!;
+
+  it("a TE call on a pick carries its kind; changing only the kind keeps the add's place", () => {
+    let d = setRoom(emptyChart(), DAL, "TE", ["1", "2"]);
+    d = setPickChoice(d, r2, "TE", { teamId: DAL, entries: TE(d) }, "rec");
+    d = setRoom(d, DAL, "TE", ["1", "draft:2:p2t6", "2"]); // he moves it up
+    expect(teKindOf(d, "draft:2:p2t6")).toBe("rec");
+    d = setPickChoice(d, r2, "TE", { teamId: DAL, entries: TE(d) }, "block");
+    expect(TE(d)).toEqual(["1", "draft:2:p2t6", "2"]);
+    expect(d.teKinds).toEqual({ p2t6: "block" });
+    // No kind given: as it was. Plain TE (null): none.
+    expect(setPickChoice(d, r2, "TE", { teamId: DAL, entries: TE(d) })).toBe(d);
+    expect(setPickChoice(d, r2, "TE", { teamId: DAL, entries: TE(d) }, null).teKinds).toBeUndefined();
+  });
+
+  it("the kind goes when the call moves off tight end, the add is removed, or the room is reset", () => {
+    let d = setPickChoice(emptyChart(), r2, "TE", { teamId: DAL, entries: [] }, "block");
+    expect(setPickChoice(d, r2, "WR", { teamId: DAL, entries: [] }).teKinds).toBeUndefined();
+    expect(setPickChoice(d, r2, "none").teKinds).toBeUndefined();
+    expect(resetRoom(d, DAL, "TE").teKinds).toBeUndefined();
+    d = setRoom(d, DAL, "TE", [...TE(d), draftEntry(4, "abc")]);
+    d = setTeKind(d, draftEntry(4, "abc"), "rec");
+    expect(d.teKinds).toEqual({ p2t6: "block", abc: "rec" });
+    d = removeDraftAdd(d, DAL, "TE", TE(d), draftEntry(4, "abc"));
+    expect(TE(d)).toEqual(["draft:2:p2t6"]);
+    expect(d.teKinds).toEqual({ p2t6: "block" });
+    expect(setTeKind(d, "123", "rec")).toBe(d); // a player, not a draft add
+  });
+
+  it("a round add hands its kind to the pick it is tied to, by either route", () => {
+    const start = setTeKind(setRoom(emptyChart(), DAL, "TE", ["1", draftEntry(2, "abc")]), draftEntry(2, "abc"), "rec");
+    const tied = tieAdd(start, DAL, "TE", TE(start), draftEntry(2, "abc"), r2);
+    expect(TE(tied)).toEqual(["1", "draft:2:p2t6"]);
+    expect(tied.teKinds).toEqual({ p2t6: "rec" });
+    const called = setPickChoice(start, r2, "TE", { teamId: DAL, entries: TE(start) });
+    expect(called.teKinds).toEqual({ p2t6: "rec" });
+    // A kind chosen with the call wins over the round add's.
+    expect(setPickChoice(start, r2, "TE", { teamId: DAL, entries: TE(start) }, "block").teKinds).toEqual({ p2t6: "block" });
+  });
+
+  it("cleanChart keeps a kind only for a draft add still in a tight end room", () => {
+    const doc = cleanChart({
+      rooms: { "6": { TE: ["draft:2:p2t6", "draft:4:abc"], WR: ["draft:1:p1t6"] } },
+      moves: {},
+      teKinds: { p2t6: "block", abc: "move", p1t6: "rec", gone: "rec" },
+    });
+    expect(doc.teKinds).toEqual({ p2t6: "block" });
+    expect(cleanChart({ rooms: {}, moves: {}, teKinds: {} }).teKinds).toBeUndefined();
   });
 });

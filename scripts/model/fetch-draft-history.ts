@@ -8,7 +8,9 @@
 // drafted from `first` on: season, round, overall pick, team in Sleeper's
 // spelling, gsis and PFR ids, name, position, college, age) and combine.json
 // (height, weight, 40, jumps, by PFR id). Free public files (nflverse GitHub
-// releases, two small downloads); rerun after each draft.
+// releases, two small downloads); rerun after each draft. Also prints how
+// many QB / RB / WR / TE each round took over the last ten drafts, for the
+// mock draft's "usual" line (lib/mockDraft.ts DRAFT_USUAL).
 // ============================================================
 
 import fs from "node:fs";
@@ -60,6 +62,17 @@ async function main() {
   for (const p of picks) bySeason.set(p.season, (bySeason.get(p.season) ?? 0) + 1);
   console.log(`draft_picks.json: ${picks.length} skill picks ${[...bySeason].sort((a, b) => a[0] - b[0]).map(([s, n]) => `${s} ${n}`).join(" · ")}`);
   console.log(`combine.json: ${combine.length} rows`);
+
+  // QB / RB / WR / TE taken per round over the last ten drafts: lib/mockDraft.ts DRAFT_USUAL (paste it there).
+  const last = Math.max(...picks.map((p) => p.season));
+  const seasons = Array.from({ length: 10 }, (_, i) => last - 9 + i);
+  const row = (inRound: (round: number) => boolean) => `{ ${(["QB", "RB", "WR", "TE"] as const).map((pos) => {
+    const counts = seasons.map((s) => picks.filter((p) => p.season === s && p.pos === pos && inRound(p.round)).length);
+    return `${pos}: [${(counts.reduce((a, b) => a + b, 0) / counts.length).toFixed(1)}, ${Math.min(...counts)}, ${Math.max(...counts)}]`;
+  }).join(", ")} }`;
+  console.log(`\nDRAFT_USUAL (${seasons[0]}–${last}):`);
+  for (let r = 1; r <= 7; r++) console.log(`  ${r}: ${row((round) => round === r)},`);
+  console.log(`  total: ${row(() => true)},`);
 }
 
 main().catch((err) => {

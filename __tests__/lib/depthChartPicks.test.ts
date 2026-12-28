@@ -18,6 +18,15 @@ describe("pickIndex", () => {
     expect(pickRefLabel({ round: 5, original: 7 }, undefined)).toBe("R5");
     expect(pickIndex(null, 2027).size).toBe(0);
   });
+
+  it("a compensatory pick has its own key: the team's own pick in that round stays", () => {
+    const comp: PickSlot = { ...slot(5, 6, 175), slot: 33, comp: 1, projected: true };
+    const situation = { teams: [team(6, 2027, [slot(5, 6, 150), comp])] } as unknown as ContractSituationResponse;
+    const idx = pickIndex(situation, 2027);
+    expect(idx.get("p5t6")?.slot.overall).toBe(150);
+    expect(idx.get("p5t6c1")?.slot.overall).toBe(175);
+    expect(idx.size).toBe(2);
+  });
 });
 
 describe("pickUses (D8d)", () => {
