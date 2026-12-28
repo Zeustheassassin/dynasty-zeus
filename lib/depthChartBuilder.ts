@@ -48,7 +48,9 @@ export interface DepthChartDoc {
 
 /** The tight end a team is drafting (the user, 2026-12-28: "instead of just TE a 'Blocking or Recieving TE'"): a
  *  receiving ("move") tight end takes routes and targets, a blocking one mostly helps the run game. Kept on the add
- *  and shown; the model doesn't read it yet (a measure first, like D1). */
+ *  and shown. The model doesn't read it: measured 12/28 (scripts/model/te-kind-measure.ts), the direction is his (a
+ *  blocking rookie costs the team's tight ends no targets, a receiving one about half a target a game) but no arm's
+ *  held-out gain was past chance, and a blocking one showed no lift for the backs. Rerun after the 2027 draft. */
 export type TeKind = "rec" | "block";
 export const TE_KINDS: readonly TeKind[] = ["rec", "block"];
 export const TE_KIND_LABEL: Record<TeKind, string> = { rec: "Receiving", block: "Blocking" };

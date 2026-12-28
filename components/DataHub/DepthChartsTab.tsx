@@ -506,7 +506,7 @@ function Entry({ e, onOpen, teamId, pickAt, tieTo, onTie, roleChip, teKind }: {
     const kind = teKind && (
       <select value={teKind.value ?? ""} onChange={(ev) => teKind.set((ev.target.value || null) as TeKind | null)}
         aria-label="The kind of tight end this draft add is"
-        title="A receiving (move) tight end or a blocking one. Kept with the add and counted on the mock draft; the model doesn't read it yet."
+        title="A receiving (move) tight end or a blocking one. Kept with the add and counted on the mock draft. The model doesn't read it: measured on the 2019–2025 drafts, the difference was inside chance."
         className={`h-7 rounded-[8px] border border-line-strong bg-ground px-1 text-[12px] focus:outline-none ${teKind.value ? "text-gold" : "text-ink-3"}`}>
         <option value="">TE type?</option>
         {TE_KINDS.map((k) => <option key={k} value={k}>{TE_KIND_LABEL[k]}</option>)}
