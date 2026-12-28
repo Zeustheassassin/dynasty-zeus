@@ -143,5 +143,5 @@ export async function loadContractSituation(db: SupabaseClient, now = new Date()
 
 /** The situation through the Data Cache (shared by every user: the sources are public football data). */
 export function cachedContractSituation(db: SupabaseClient): Promise<ContractSituationResponse> {
-  return unstable_cache(() => loadContractSituation(db), ["nfl-contract-situation-v3"], { revalidate: SITUATION_REVALIDATE_S })();
+  return unstable_cache(() => loadContractSituation(db), ["nfl-contract-situation-v4"], { revalidate: SITUATION_REVALIDATE_S })();
 }

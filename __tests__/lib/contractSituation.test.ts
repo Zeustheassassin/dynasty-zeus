@@ -89,6 +89,8 @@ describe("buildContractSituation", () => {
     expect(p(expiring)).toMatchObject({ endYear: 2026, freeAgency: "UFA", cut: null, stay: { call: "stays" }, core: true });
     expect(p(old).cut).toMatchObject({ level: "likely", savings: 12, deadMoney: 1 });
     expect(p(old)).toMatchObject({ importance: "depth", core: false });
+    // The deal's length and total, for the depth chart's contract line.
+    expect(p(old)).toMatchObject({ years: 3, value: 3, apy: 6 });
     expect(p(old).age).toBeCloseTo(33.7, 1);
   });
 

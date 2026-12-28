@@ -31,6 +31,9 @@
 // 1–7, with his call at every pick and how many of each position he has going
 // per round; and a tight end draft add can say which kind it is (receiving /
 // blocking: on the pick's select, or on the add's row in the TE room).
+// Also 12/28: on a wide room card each player's line carries his contract in
+// three numbers (ContractCells): the season his deal runs through, its size,
+// and the dead money a release before the season leaves.
 
 import React, { useCallback, useMemo, useState } from "react";
 import { useContractSituation } from "../../hooks/useContractSituation";
@@ -48,7 +51,7 @@ import type { ProspectRoles } from "../../lib/outOfPosition";
 import { ageOnSept1, type NeedFacts } from "../../lib/depthChartNeeds";
 import { useChartRecord } from "../../hooks/useChartRecord";
 import { useValues } from "../../lib/ValuesContext";
-import { type OverrideCall } from "../../lib/contractSituation";
+import { type OverrideCall, type PlayerSituation } from "../../lib/contractSituation";
 import { chartPlayersFrom } from "../../lib/depthChartPlaces";
 import {
   buildLadders, draftEntry, DRAFT_ROUND_LABEL, DRAFT_ROUNDS, editedTeams, entryIds, markedFreeAgents, moveState, pickChoice, pickKey,
@@ -128,6 +131,12 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
     return { age: ageOnSept1(players[id]?.birth_date, season) ?? fromSit, endYear: sit?.endYear ?? null };
   }, [situation, players, season]);
 
+  /** His deal as the contract read has it (undefined = no contract row: a free agent, or not matched). */
+  const contractOf = useCallback((id: string): PlayerSituation | undefined => {
+    const otcId = situation?.bySleeper[id];
+    return otcId != null ? situation?.players[otcId] : undefined;
+  }, [situation]);
+
   if (!Object.keys(players).length) return <EmptyState>Loading NFL players…</EmptyState>;
 
   const otcOf = (id: string) => (callsApply ? situation?.bySleeper[id] : undefined);
@@ -175,6 +184,7 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
           Each ladder starts as Sleeper&apos;s order (then last season&apos;s snap share); receivers run X, Z, Slot, then a backup
           for each role (Sleeper&apos;s slot receiver goes in Slot or Backup Slot; X and Z are a first guess for you to set). Reorder it, mark a player leaving
           (to a team or unknown), add an arrival or a draft add. A room you never touch keeps following Sleeper.
+          {" "}On a wide screen each player&apos;s line shows his contract: the season it runs through, its size, and the dead money a release before the season leaves.
           {callsApply ? " Leaving is your Goes call on the Contracts tab: one call, both places." : ` Your Contracts calls are for ${situation?.season ?? "another season"} now, so leaving here is kept on the chart only.`}
           {" "}Saved once a day as a dated history. The next-season model reads where players go, your draft adds (as
           rookies arriving) and your QB order.
@@ -216,7 +226,7 @@ function DepthChartsTab({ players, shares, openPlayer }: Props) {
           <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-4">
             {ROOM_POSITIONS.map((pos) => (
               <RoomCard key={pos} room={rooms[pos]} showAll={showAll} shares={shares} chartPlayers={chartPlayers}
-                doc={doc} callsApply={callsApply}
+                doc={doc} callsApply={callsApply} contractOf={contractOf} moneySeason={situation?.season ?? season}
                 onOpen={openPlayer}
                 onShift={(i, delta) => editRoom(rooms[pos], (ids) => shift(ids, i, delta))}
                 onRemoveDraft={(entry) => update((d) => removeDraftAdd(d, teamId, pos, entryIds(rooms[pos].entries), entry))}
@@ -268,6 +278,9 @@ interface RoomProps {
   chartPlayers: readonly ChartPlayer[];
   doc: DepthChartDoc;
   callsApply: boolean;
+  /** A player's deal (ContractCells), and the season its cap numbers are for. */
+  contractOf: (id: string) => PlayerSituation | undefined;
+  moneySeason: number;
   onOpen: (id: string) => void;
   onShift: (index: number, delta: -1 | 1) => void;
   onRemoveDraft: (entry: string) => void;
@@ -294,7 +307,7 @@ interface RoomProps {
   roleReads: ReadonlyMap<string, ProspectRoles>;
 }
 
-function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen, onShift, onRemoveDraft, onTeKind, onAddDraft, held, pickAt, onAddPick, onTie, onReset, onLeave, onCall, onAddArrival, marked, sleeperFas, realFreeAgency, roleReads }: RoomProps) {
+function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, contractOf, moneySeason, onOpen, onShift, onRemoveDraft, onTeKind, onAddDraft, held, pickAt, onAddPick, onTie, onReset, onLeave, onCall, onAddArrival, marked, sleeperFas, realFreeAgency, roleReads }: RoomProps) {
   const [adding, setAdding] = useState(false);
   const [q, setQ] = useState("");
   const n = room.entries.length;
@@ -323,7 +336,7 @@ function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen
   }, [q, chartPlayers, room]);
 
   return (
-    <div className="overflow-hidden rounded-[14px] border border-line bg-card">
+    <div className="@container overflow-hidden rounded-[14px] border border-line bg-card">
       <div className="flex items-center justify-between border-b border-line px-3 py-2">
         <h4 className="text-[14px] font-semibold text-ink">{room.pos} <span className="text-[12px] font-normal text-ink-3">{room.edited ? "your order" : "Sleeper's order"}</span></h4>
         {room.edited && <button onClick={onReset} className="text-[12px] text-ink-3 hover:text-ink" title="Back to Sleeper's order, without your draft adds">Reset</button>}
@@ -349,7 +362,9 @@ function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen
                 teKind={room.pos === "TE" && e.kind === "draft" ? { value: teKindOf(doc, e.entry), set: (k) => onTeKind(e.entry, k) } : undefined}
                 tieTo={e.kind === "draft" && !e.pick ? openPicks.filter((x) => roundBucket(x.slot.round) === e.round) : []}
                 onTie={(p) => e.kind === "draft" && onTie(e.entry, p)} />
+              {e.kind === "player" && <ContractLine c={contractOf(e.player.id)} season={moneySeason} />}
             </div>
+            {e.kind === "player" && <ContractCells c={contractOf(e.player.id)} season={moneySeason} />}
             <button className={ICON_BTN} onClick={() => onShift(i, -1)} disabled={i === 0} aria-label={`Move ${entryName(e)} up`}>↑</button>
             <button className={ICON_BTN} onClick={() => onShift(i, 1)} disabled={i === n - 1} aria-label={`Move ${entryName(e)} down`}>↓</button>
             {e.kind === "draft"
@@ -369,7 +384,11 @@ function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen
           <ul className="space-y-1">
             {room.leaving.map(({ player: p, to }) => (
               <li key={p.id} className="flex items-center gap-1.5 text-[13px]">
-                <button onClick={() => onOpen(p.id)} className="min-w-0 flex-1 truncate text-left text-ink-2 hover:underline">{p.name}</button>
+                <div className="min-w-0 flex-1">
+                  <button onClick={() => onOpen(p.id)} className="block max-w-full truncate text-left text-ink-2 hover:underline">{p.name}</button>
+                  <ContractLine c={contractOf(p.id)} season={moneySeason} />
+                </div>
+                <ContractCells c={contractOf(p.id)} season={moneySeason} />
                 <select value={to ?? ""} onChange={(ev) => onLeave(p, ev.target.value ? Number(ev.target.value) : null)}
                   aria-label={`Where ${p.name} goes`} className={SELECT}>
                   <option value="">Team unknown</option>
@@ -429,6 +448,56 @@ function RoomCard({ room, showAll, shares, chartPlayers, doc, callsApply, onOpen
         </div>
       )}
     </div>
+  );
+}
+
+const cellMoney = (v: number) => (Math.abs(v) < 0.05 ? "$0" : `$${v >= 100 ? v.toFixed(0) : v.toFixed(1)}M`);
+
+/** A player's contract in three numbers, on a room card wide enough for them (the user, 2026-12-28: "really simple
+ *  contract info on each line for desktop app use? Like Year Expires. Contract Size and Dead Money"): the season
+ *  his deal runs through, its total value and length (his APY where the total isn't read), and the dead money a
+ *  release before `season` leaves (none when he isn't signed for it). Nothing for a player with no contract row. */
+function ContractCells({ c, season }: { c: PlayerSituation | undefined; season: number }) {
+  if (!c) return null;
+  const unsigned = c.endYear != null && c.endYear < season;
+  const size = c.value != null ? `${cellMoney(c.value)}${c.years ? ` · ${c.years}y` : ""}` : c.apy != null ? `${cellMoney(c.apy)}/yr` : "—";
+  const dead = c.cut?.deadMoney;
+  return (
+    <span className="hidden shrink-0 items-center gap-3 text-[12px] tabular-nums text-ink-2 @[46rem]:flex">
+      <span className={`w-[4.25rem] ${unsigned ? "text-gold" : ""}`}
+        title={c.endYear == null ? "The deal's last season isn't read" : unsigned ? `His deal ends after ${c.endYear}: unsigned for ${season}` : `Signed through the ${c.endYear} season`}>
+        {c.endYear != null ? `thru ${c.endYear}` : "—"}
+      </span>
+      <span className="w-[5.75rem] text-right"
+        title={c.value != null ? `The whole deal: ${cellMoney(c.value)}${c.years ? ` over ${c.years} year${c.years === 1 ? "" : "s"}` : ""}${c.apy != null ? ` (${cellMoney(c.apy)} a year)` : ""}` : "His average a year (the deal's total isn't read)"}>
+        {size}
+      </span>
+      <span className="w-[5.5rem] text-right"
+        title={dead != null ? `Dead money left by a release before the ${season} season${c.cut?.savings != null ? ` (it saves ${cellMoney(c.cut.savings)})` : ""}` : unsigned ? `Not signed for ${season}: no dead money` : "No release math read for him"}>
+        {dead != null ? <>{cellMoney(dead)} <span className="text-ink-3">dead</span></> : <span className="text-ink-3">—</span>}
+      </span>
+    </span>
+  );
+}
+
+/** The same three numbers as one small line under his name, on a card too narrow for ContractCells beside it but
+ *  wide enough to read (30–46rem: a 2560-wide screen's four rooms). Below that, nothing: the name barely fits. */
+function ContractLine({ c, season }: { c: PlayerSituation | undefined; season: number }) {
+  if (!c) return null;
+  const unsigned = c.endYear != null && c.endYear < season;
+  const size = c.value != null ? `${cellMoney(c.value)}${c.years ? `/${c.years}y` : ""}` : c.apy != null ? `${cellMoney(c.apy)}/yr` : null;
+  const dead = c.cut?.deadMoney;
+  const full = [
+    c.endYear != null ? (unsigned ? `Deal ends after ${c.endYear}: unsigned for ${season}` : `Signed through ${c.endYear}`) : null,
+    c.value != null ? `${cellMoney(c.value)}${c.years ? ` over ${c.years} year${c.years === 1 ? "" : "s"}` : ""}` : c.apy != null ? `${cellMoney(c.apy)} a year` : null,
+    dead != null ? `${cellMoney(dead)} dead money if released before ${season}` : null,
+  ].filter(Boolean).join(" · ");
+  return (
+    <span className="hidden truncate text-[11px] tabular-nums text-ink-3 @[30rem]:block @[46rem]:hidden" title={full}>
+      {c.endYear != null && <span className={unsigned ? "text-gold" : ""}>thru {c.endYear}</span>}
+      {size && <> · {size}</>}
+      {dead != null && <> · {cellMoney(dead)} dead</>}
+    </span>
   );
 }
 

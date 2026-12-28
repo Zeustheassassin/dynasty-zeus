@@ -66,6 +66,10 @@ export interface PlayerSituation {
   endYear: number | null;
   freeAgency: "UFA" | "RFA" | "ERFA" | null;
   apy: number | null;
+  /** The deal's length in years and its total value ($M), as OverTheCap lists it. Optional: a situation cached
+   *  before 2026-12-28 doesn't carry them (the depth chart's contract line then shows his APY). */
+  years?: number | null;
+  value?: number | null;
   /** His cap hit in the coming season, null when he isn't signed for it. */
   capHit: number | null;
   capHitEstimated: boolean;
@@ -286,7 +290,7 @@ export function buildContractSituation(input: SituationInput): ContractSituation
         players[p.otcId] = {
           otcId: p.otcId, sleeperId: p.sleeperId, name: p.name, pos, teamId: team.teamId,
           kind: p.status.kind, endYear: p.status.endYear, freeAgency: p.status.freeAgency,
-          apy: rowByOtc.get(p.otcId)?.apy ?? null, capHit: p.capHit, capHitEstimated: p.capHitEstimated,
+          apy: rowByOtc.get(p.otcId)?.apy ?? null, years: rowByOtc.get(p.otcId)?.years ?? null, value: rowByOtc.get(p.otcId)?.value ?? null, capHit: p.capHit, capHitEstimated: p.capHitEstimated,
           guaranteedThrough: p.status.guaranteedThrough, futureGuaranteed: p.status.futureGuaranteed,
           fifthYearOption: p.status.fifthYearOption,
           invested: p.invested, importance: v.importance, unavailable: v.unavailable,
