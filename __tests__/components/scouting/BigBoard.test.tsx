@@ -1573,6 +1573,47 @@ describe("BigBoard rank 0 removes the rank", () => {
   });
 });
 
+// With Class on All the ranks read one ladder across the classes, by Pre grade (allClassRanks.ts).
+describe("BigBoard rank across every class", () => {
+  const BOARD = [
+    prospect("a", "Alpha Wide", "WR", 1, { pre_draft_grade: 90 }),
+    prospect("b", "Bravo Quarter", "QB", 2, { personal_rank: 1, pre_draft_grade: 70 }),
+    prospect("c", "Charlie Wide", "WR", 1, { draft_class_year: 2026, pre_draft_grade: 80 }),
+    prospect("d", "Delta Running", "RB", 2, { draft_class_year: 2026, personal_rank: 1 }),
+  ];
+  const ranks = (label: string) => ["Alpha Wide", "Bravo Quarter", "Charlie Wide", "Delta Running"].map((n) => cell(n, label));
+
+  it("numbers OVR and PosRk across the classes on the All tab, the ungraded last with no place", () => {
+    renderBoard(BOARD);
+    expect(names().map((n) => n!.slice(0, 5))).toEqual(["Alpha", "Charl", "Bravo", "Delta"]);
+    expect(ranks("OVR")).toEqual(["#1", "#3", "#2", "—"]);
+    expect(ranks("PosRk")).toEqual(["#1", "#1", "#2", "—"]);
+  });
+
+  it("numbers a position across the classes on its tab", () => {
+    renderBoard(BOARD);
+    fireEvent.click(screen.getByRole("button", { name: /^WR/ }));
+    expect(["Alpha Wide", "Charlie Wide"].map((n) => cell(n, "POS"))).toEqual(["#1", "#2"]);
+    expect(["Alpha Wide", "Charlie Wide"].map((n) => cell(n, "OVR"))).toEqual(["#1", "#2"]);
+  });
+
+  it("is read only: a click on the rank opens no editor and the rows don't drag", () => {
+    renderBoard(BOARD);
+    const ovr = () => within(rowFor("Charlie Wide")).getAllByText("#2")[0]; // OVR; PosRk reads #2 too
+    fireEvent.click(ovr());
+    expect(screen.queryByTitle("0 removes his rank")).toBeNull();
+    expect(rowFor("Charlie Wide").getAttribute("draggable")).toBeNull();
+    expect(ovr().closest("td")!.title).toContain("In the 2026 class: #1");
+  });
+
+  it("goes back to his saved rank in his class once a class is picked", () => {
+    renderBoard(BOARD, undefined, { draftYearFilter: 2026 });
+    expect(["Charlie Wide", "Delta Running"].map((n) => cell(n, "OVR"))).toEqual(["#1", "#2"]);
+    fireEvent.click(within(rowFor("Charlie Wide")).getAllByText("#1")[0]);
+    expect(screen.getByTitle("0 removes his rank")).toBeTruthy();
+  });
+});
+
 describe("BigBoard shared board (migration 105)", () => {
   // The user, 2026-11-25: "make my big board sharable ... per year ... and
   // always full board not positional", with "a % value for each player on how

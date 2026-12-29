@@ -36,6 +36,7 @@ import { changedPreGrades, mirroredPreGrade } from "../../lib/scouting/preGradeM
 import { changedPostGrades, mirroredPostGrade } from "../../lib/scouting/postGradeMirror";
 import { realignRanks, type RankUpdate } from "../../lib/scouting/realignRanks";
 import { compareKind, compareRank, postDraftRanks, type CompareKind, type PostDraftRank } from "../../lib/scouting/postDraftRanks";
+import { allClassRanks, type AllClassRank } from "../../lib/scouting/allClassRanks";
 import { isUnrankInput, unrankUpdates } from "../../lib/scouting/rankReorder";
 import { fmtVal, type ColDef } from "./stats/StatsTableShell";
 import { pffCols, PFF_ALL_TAB_KEY, PFF_BOARD_KEYS, QB_STYLE_BOARD_COLS } from "./stats/pffCols";
@@ -193,6 +194,9 @@ interface SortContext {
   postGrades: Map<string, number>;
   /** Each prospect's place in his class by Dynasty+ (postDraftRanks.ts); none without a Dynasty+ score. */
   postRanks: Map<string, PostDraftRank>;
+  /** With Class on All, each prospect's place across every class by Pre grade (allClassRanks.ts), which OVR and
+   *  POS then read and sort by; null with one class picked, where they are his saved ranks in it. */
+  allClass: Map<string, AllClassRank> | null;
   /** The board's clock, for whether a class's draft is over (PostRk before it, PreRk after; compareRank). */
   now: Date;
 }
@@ -335,8 +339,9 @@ function getSortValue(
   const post = ctx.postGrades.get(p.id) ?? p.post_draft_grade;
   if (key === "post_draft_grade") return post ?? -BIG;
   if (key === "grade_delta") return gradeDelta(pre, post) ?? -BIG;
-  if (key === "personal_rank") return p.personal_rank ?? BIG;
-  if (key === "overall_rank") return p.overall_rank ?? BIG;
+  // Class on All: the ladder across every class; one without a place on it sorts last, as an unranked one does.
+  if (key === "personal_rank") return (ctx.allClass ? ctx.allClass.get(p.id)?.position : p.personal_rank) ?? BIG;
+  if (key === "overall_rank") return (ctx.allClass ? ctx.allClass.get(p.id)?.overall : p.overall_rank) ?? BIG;
   // PostRk before his class's draft is over, PreRk after, and the move; none (or no rank now) sinks both ways.
   if (key === "post_overall_rank") return compareRank(p, ctx.postRanks.get(p.id), "overall", ctx.now).rank;
   if (key === "post_personal_rank") return compareRank(p, ctx.postRanks.get(p.id), "position", ctx.now).rank;
@@ -786,11 +791,6 @@ export default function BigBoard({
   // One clock for the visit: whether a class's draft is over decides PostRk or PreRk (compareRank).
   const [boardNow] = useState(() => new Date());
 
-  const sortCtx = useMemo<SortContext>(
-    () => ({ aeScores: scoreViews, dynasty, ages, roles: roleFits, pff: pffVals, samples, counts, preGrades: mirroredPre, postGrades: mirroredPost, postRanks, now: boardNow }),
-    [scoreViews, dynasty, ages, roleFits, pffVals, samples, counts, mirroredPre, mirroredPost, postRanks, boardNow],
-  );
-
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const topScrollRef = useRef<HTMLDivElement>(null);
@@ -801,6 +801,21 @@ export default function BigBoard({
     const s = new Set(prospects.map((p) => p.draft_class_year));
     return Array.from(s).sort((a, b) => a - b);
   }, [prospects]);
+
+  // Class on All (allClassRanks.ts): OVR and POS are saved per class, so every class's #1 would sit side by
+  // side. There they read one ladder across the classes, by Pre grade as its column shows it: every position
+  // together for OVR, within his position for POS. Read only (there is no saved rank across classes to
+  // write); pick a class to see and change his rank in it. A board with one class has nothing to merge.
+  const classRanks = useMemo(
+    () => allClassRanks(prospects, (p) => mirroredPre.get(p.id) ?? p.pre_draft_grade),
+    [prospects, mirroredPre],
+  );
+  const acrossClasses = draftYearFilter == null && years.length > 1;
+
+  const sortCtx = useMemo<SortContext>(
+    () => ({ aeScores: scoreViews, dynasty, ages, roles: roleFits, pff: pffVals, samples, counts, preGrades: mirroredPre, postGrades: mirroredPost, postRanks, allClass: acrossClasses ? classRanks : null, now: boardNow }),
+    [scoreViews, dynasty, ages, roleFits, pffVals, samples, counts, mirroredPre, mirroredPost, postRanks, acrossClasses, classRanks, boardNow],
+  );
 
   // Declared / Returning / Transferred this cycle (migration 140): the chip after a name, and the filter.
   const [statusCycleNow] = useState(() => statusCycle(new Date()));
@@ -1344,6 +1359,10 @@ export default function BigBoard({
 
   const rankUpdater = boardTab === "all" ? onUpdateOverallRank : onUpdateRank;
   const rankField = (p: ProspectWithStats) => boardTab === "all" ? p.overall_rank : p.personal_rank;
+  // The rank each column shows: his saved rank in his class, or his place across every class with Class on All.
+  const shownOverall = (p: ProspectWithStats) => (acrossClasses ? classRanks.get(p.id)?.overall : p.overall_rank) ?? null;
+  const shownPosition = (p: ProspectWithStats) => (acrossClasses ? classRanks.get(p.id)?.position : p.personal_rank) ?? null;
+  const shownRank = (p: ProspectWithStats) => (boardTab === "all" ? shownOverall(p) : shownPosition(p));
 
   async function commitRank(id: string) {
     // 0 takes him off this tab's rank (POS, or OVR on All); the ladder below
@@ -1583,6 +1602,27 @@ export default function BigBoard({
   function stickyRowCells(p: ProspectWithStats) {
     const isSaving = savingRankId === p.id;
     const rank = rankField(p);
+    // Class on All: his place across every class, read only (no grip, no typed rank, no drag).
+    if (acrossClasses) {
+      const across = shownRank(p);
+      const who = boardTab === "all" ? "prospects" : `${boardTab}s`;
+      const inClass = rank ? `#${rank}` : "unranked";
+      const title = across
+        ? `#${across} of every class's ${who}, by Pre grade. In the ${p.draft_class_year} class: ${inClass}. Pick a class to change his rank in it.`
+        : `No Pre grade, so no place across the classes. In the ${p.draft_class_year} class: ${inClass}. Pick a class to change his rank in it.`;
+      return (
+        <>
+          <td style={{ left: 0, minWidth: W_GRIP, width: W_GRIP }} className={`${STICKY_TD} px-1`} />
+          <td style={{ left: L_RANK, minWidth: W_RANK, width: W_RANK }} className={`${STICKY_TD} text-center`} title={title}
+            onClick={(e) => e.stopPropagation()}>
+            <span className={`px-1 font-display text-[18px] font-semibold leading-none tabular-nums ${across ? "text-ink" : "text-ink-3"}`}>
+              {across ? `#${across}` : "—"}
+            </span>
+          </td>
+          {stickyNameCells(p)}
+        </>
+      );
+    }
     return (
       <>
         <td style={{ left: 0, minWidth: W_GRIP, width: W_GRIP }}
@@ -1605,6 +1645,15 @@ export default function BigBoard({
             </span>
           )}
         </td>
+        {stickyNameCells(p)}
+      </>
+    );
+  }
+
+  // The sample dot and the name: the same after either rank cell.
+  function stickyNameCells(p: ProspectWithStats) {
+    return (
+      <>
         {sampleCell(p)}
         <td style={{ left: L_NAME, minWidth: NAME_W, width: NAME_W }}
           className={`${STICKY_NAME_TD} whitespace-nowrap px-3 py-2 text-left`}>
@@ -1636,6 +1685,13 @@ export default function BigBoard({
   function rowProps(p: ProspectWithStats, i: number) {
     const isDragging = draggingId === p.id;
     const isDragOver = dragOverId === p.id;
+    // Class on All shows a worked-out ladder: a row can't be dragged to a new place on it.
+    if (acrossClasses) {
+      return {
+        onClick: () => onSelectProspect(p),
+        className: "group cursor-pointer border-b border-line transition last:border-b-0 hover:bg-raised",
+      };
+    }
     return {
       draggable: true,
       onDragStart: () => setDraggingId(p.id),
@@ -1680,7 +1736,15 @@ export default function BigBoard({
     const secondaryLabel = isAll ? "PosRk" : "OVR";
     const secondaryGroup = isAll ? "Pos Rank" : "OVR";
     const secondaryKey: SortKey = isAll ? "personal_rank" : "overall_rank";
-    const secondaryValue = (p: ProspectWithStats) => (isAll ? p.personal_rank : p.overall_rank);
+    const secondaryValue = (p: ProspectWithStats) => (isAll ? shownPosition(p) : shownOverall(p));
+    // Class on All: both ranks are his place across every class, which the headers say.
+    const acrossWho = isAll ? "prospects" : `${boardTab}s`;
+    const primaryTitle = acrossClasses
+      ? `His place among every class's ${acrossWho}, by Pre grade, worked out here and not saved. No Pre grade, no place. Pick a class to see and change his rank in it`
+      : undefined;
+    const secondaryTitle = acrossClasses
+      ? `His place among every class's ${isAll ? "players at his position" : "prospects, every position together"}, by Pre grade`
+      : undefined;
     const postKey: SortKey = isAll ? "post_overall_rank" : "post_personal_rank";
     const moveKey: SortKey = isAll ? "move_overall" : "move_personal";
     const scopeWords = isAll ? "in his class" : `among his class's ${boardTab}s`;
@@ -1701,12 +1765,12 @@ export default function BigBoard({
     const plan: BoardBand[] = [
       { id: "rank", band: secondaryGroup, cols: [{
         core: true,
-        head: th(secondaryLabel, secondaryKey),
+        head: th(secondaryLabel, secondaryKey, secondaryTitle),
         cell: (p) => { const sv = secondaryValue(p); return <td className={`${tdBase} text-ink-3`}>{sv ? `#${sv}` : "—"}</td>; },
       }] },
       { id: "postrank", band: compareHead.band, cols: [
         { core: true, head: th(compareHead.label, postKey, compareHead.rankTitle(scopeWords)), cell: postRankCell },
-        { core: true, head: th("Move", moveKey, compareHead.moveTitle(primaryLabel)), cell: rankMoveCell },
+        { core: true, head: th("Move", moveKey, compareHead.moveTitle(acrossClasses ? "his rank in his class" : primaryLabel)), cell: rankMoveCell },
       ] },
       { id: "grade", band: "Grade", cols: [
         { core: true, head: th("Pre", "pre_draft_grade", preGradeTooltip), cell: (p) => gradeCell(p, "pre_draft_grade") },
@@ -1794,7 +1858,7 @@ export default function BigBoard({
           </tr>
           <tr className="border-b border-line">
             <th className="sticky left-0 z-20 bg-card px-1 text-center text-line-strong" style={{ minWidth: W_GRIP, width: W_GRIP }}>⠿</th>
-            {stickyTh(primaryLabel, primaryKey, L_RANK, W_RANK)}
+            {stickyTh(primaryLabel, primaryKey, L_RANK, W_RANK, primaryTitle)}
             {stickyTh("Smp", "sample", L_SMP, W_SMP, sampleTooltip)}
             {stickyTh("Name", "name", L_NAME, NAME_W, undefined, "text-left", "sm:sticky")}
             {bands.flatMap((b) => b.cols.map((c, j) => <Fragment key={`${b.key}-${j}`}>{c.head}</Fragment>))}
