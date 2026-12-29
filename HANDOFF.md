@@ -3914,7 +3914,7 @@ The remaining files cover the automatic draft snapshots and the on-the-clock pus
 
 ## 23. Known open items & time bombs for the next owner
 
-### RB: Run Stuffs count by his table, blocking is pass + run blocks, the loss reason is gone (2026-12-29: built, NOT pushed)
+### RB: Run Stuffs count by his table, blocking is pass + run blocks, the loss reason is gone (2026-12-29: pushed `8c88959`)
 
 He asked which RB board clicks do nothing, then (with a screenshot of a table): "Personally i think Run Stuffs need to count one way or another. A RB who consistantly gets negative plays is a problem. Where someone who never gets stuffed and always falls foward is a benefit ... 2% on either side of the average stuff % gets no plus or penalty", and on blocking: "Should i bucket the Pass Pro loss into its own full thing and not have the Wrong/Beaten then? Can bucket it with the Run Block to help determine the plays viability in teh blocking game.?" His calls after the numbers: "Sample Adjusted. I do want it to make a difference tho so you decide if the numbers i showed are enough overall And i do want the penalty to be twice as steep as the bonus. and build the blocking as above".
 - **Run Stuffs** ([chartedComponents.ts](lib/scouting/chartedComponents.ts) `RB_STUFF`, `RB_STUFF_BANDS`; key `ch_rb_stuff`): added on top of the RB AE Score by his table, his numbers as drawn. Points from the average back's stuff rate: within 2 nothing; under it by up to 4 +0.03, up to 6 +0.06, up to 8 +0.09, more +0.15; over it by up to 3 −0.03, then −0.03 a point to −0.15 at 6–7, and −0.20 from 7 over.
