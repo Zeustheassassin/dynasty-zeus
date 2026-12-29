@@ -34,7 +34,7 @@ describe("defaults", () => {
     });
     expect(defaultTagValues("TE").blocked_defender).toBe("dl");
     expect(defaultTagValues("WR").press_release).toBeNull();
-    expect(defaultTagValues("RB").pass_pro_loss).toBeNull();
+    expect(defaultTagValues("RB").pass_pro_loss).toBeUndefined();
   });
 
   it("never pre-selects a rare good outcome", () => {
@@ -96,17 +96,17 @@ describe("a new play's payload", () => {
     expect(p).toMatchObject({ run_success: true, run_broken_tackle: false, run_explosive: true, play_action: null, better_option_missed: null, didnt_sense_pressure: null, release_timing: null, sack_fault: null });
   });
 
-  it("RB: carry tags NULL on a route, loss reason only on a failed pass block", () => {
+  it("RB: carry tags NULL on a route, and no loss reason written (dropped 2026-12-29)", () => {
     const route = tagPayload("RB", defaultTagValues("RB"), {});
-    expect(route).toMatchObject({ hit_behind_line: null, missed_read: null, pass_pro_loss: null, broken_tackle_after_catch: null });
+    expect(route).toMatchObject({ hit_behind_line: null, missed_read: null, broken_tackle_after_catch: null });
+    // The column is left alone: a new play takes NULL, an edit keeps what was charted.
+    expect("pass_pro_loss" in route).toBe(false);
     const caught = tagPayload("RB", defaultTagValues("RB"), { catch: true });
     expect(caught.broken_tackle_after_catch).toBe(false);
     const carry = tagPayload("RB", defaultTagValues("RB"), RB_CARRY);
     expect(carry).toMatchObject({ hit_behind_line: false, missed_read: false });
     // Caught from behind was dropped (2026-10-07): new plays leave the column NULL.
     expect("caught_from_behind" in carry).toBe(false);
-    const loss = tagPayload("RB", { ...defaultTagValues("RB"), pass_pro_loss: "beaten" }, { passProLoss: true });
-    expect(loss.pass_pro_loss).toBe("beaten");
   });
 
   it("WR / TE: press release only on press routes; TE block target only on blocks", () => {
@@ -151,7 +151,8 @@ describe("click budget", () => {
   it("asks for one pick only where no default exists", () => {
     expect(cols(missingTags("WR", defaultTagValues("WR"), { press: true }))).toEqual(["press_release"]);
     expect(cols(missingTags("TE", defaultTagValues("TE"), { route: true, press: true }))).toEqual(["press_release"]);
-    expect(cols(missingTags("RB", defaultTagValues("RB"), { passProLoss: true }))).toEqual(["pass_pro_loss"]);
+    // A failed RB pass block asks for nothing more (the loss reason was dropped 2026-12-29).
+    expect(missingTags("RB", defaultTagValues("RB"), {})).toEqual([]);
     expect(cols(missingTags("QB", defaultTagValues("QB"), QB_SCRAMBLE))).toEqual(["run_success"]);
     expect(missingTags("WR", { ...defaultTagValues("WR"), press_release: "lost" }, { press: true })).toEqual([]);
     expect(missingTags("QB", { ...defaultTagValues("QB"), run_success: false }, QB_RUN)).toEqual([]);
@@ -188,7 +189,7 @@ describe("what shows", () => {
     expect(at("QB", QB_THROW)).toEqual([]);
     expect(at("QB", QB_SCRAMBLE)).toEqual(["run_success", "run_broken_tackle", "run_explosive"]);
     expect(at("RB", RB_CARRY, "run")).toEqual(["hit_behind_line", "missed_read"]);
-    expect(at("RB", { passProLoss: true }, "block")).toEqual(["pass_pro_loss"]);
+    expect(at("RB", {}, "block")).toEqual([]);
     expect(at("RB", { catch: true }, "catch")).toEqual(["broken_tackle_after_catch"]);
     expect(at("WR", { route: true, press: true }, "coverage")).toEqual(["double_coverage", "press_release"]);
     expect(at("WR", { route: true, catch: true }, "catch")).toEqual([]);

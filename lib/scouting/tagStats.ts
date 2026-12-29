@@ -10,11 +10,11 @@
 //   QB  rushing success (designed runs + scrambles) · release early / on time /
 //       late (throws) · better option missed (dropbacks, sacks and scrambles
 //       included) · sack fault QB / line / coverage (sacks)
-//   RB  missed read (carries) · pass-pro loss wrong man vs beaten (failed pass
-//       blocks: the reason for a loss, not a loss rate) · broken tackle after
-//       the catch (catches). Caught from behind was dropped 2026-10-07 with
-//       the Explosive button it hung off; PFF's 15+ of 10+ runs reads long
-//       speed instead (pffComponents.ts).
+//   RB  missed read (carries) · broken tackle after the catch (catches).
+//       Caught from behind was dropped 2026-10-07 with the Explosive button
+//       it hung off; PFF's 15+ of 10+ runs reads long speed instead
+//       (pffComponents.ts). The pass-pro loss reason (wrong man vs beaten)
+//       was dropped 2026-12-29 with its button (playEra.ts).
 //   WR  release vs press win rate (press routes). Broken tackle after the
 //       catch was dropped 2026-11-10 (the user): PFF's missed tackles per
 //       catch score it instead (pffComponents.ts). The column stays on old
@@ -78,7 +78,6 @@ const QB_STATS: PlayStat<QBPlay>[] = [
 const RB_STATS: PlayStat<RBPlay>[] = [
   { key: "tag_rb_missed_read", label: "MissRead%", pos: "RB", unit: "carries", dir: -1, description: "Carries with a missed read (tagged carries).", of: bool("missed_read") },
   { key: "tag_rb_hbl", label: "HitBehind%", pos: "RB", unit: "carries", dir: 0, description: "Carries where he was hit behind the line (tagged carries): a difficulty tag, shown for context.", of: bool("hit_behind_line") },
-  { key: "tag_rb_pp_wrong", label: "PP: Wrong man%", pos: "RB", unit: "pass-pro losses", dir: 0, description: "Of his failed pass blocks, the share where he picked up the wrong man (the rest: beaten). The loss rate itself is PB% in Blocking.", of: bool("pass_pro_loss", (v) => v === "wrong_man") },
   { key: "tag_rb_btac", label: "BTAC%", pos: "RB", unit: "catches", dir: 1, description: "Catches with a broken tackle after the catch (tagged).", of: bool("broken_tackle_after_catch") },
 ];
 

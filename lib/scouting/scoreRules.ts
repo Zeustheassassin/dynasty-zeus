@@ -23,7 +23,7 @@ import { COMPONENT_SPREAD_FLOOR, componentWeight } from "./aeComponents";
 import { CHARTED_COMPONENTS } from "./chartedComponents";
 import { PFF_COMPONENTS } from "./pffComponents";
 import { TAG_COMPONENTS, TAG_STAT_FLOOR } from "./tagStats";
-import type { CountStatDef } from "./countComponents";
+import type { CountStatDef, RateBands } from "./countComponents";
 import { CAST_ON, OPPONENT_SP, SEASON_UNITS_ON, WEATHER_ON, type HeadlineKey } from "./contextGrading";
 import { SEASON_UNIT_INPUTS } from "./gameContext";
 import {
@@ -155,6 +155,18 @@ function averagedTotal(pos: CompositePos): number {
   return heads + comps;
 }
 
+/** A table of adders in words: "within 2 points of the average nothing; under it by up to 4 +0.03, …; over it by up to 3 −0.03, …". */
+function bandsText(b: RateBands, w: number): string {
+  const side = (rows: RateBands["under"]) => rows.map(([edge, add], i) =>
+    `${Number.isFinite(edge) ? `up to ${edge}` : `more than ${rows[i - 1]?.[0] ?? b.deadZone}`} ${signedText(w * add)}`).join(", ");
+  return `Points from the average rate: within ${b.deadZone}, nothing; under it by ${side(b.under)}; over it by ${side(b.over)}.`;
+}
+/** A table's largest adders either way: "−0.20 to +0.15". */
+function bandsRange(b: RateBands, w: number): string {
+  const adds = [...b.under, ...b.over].map(([, add]) => w * add);
+  return `${signedText(Math.min(...adds))} to ${signedText(Math.max(...adds))}`;
+}
+
 function skillSection(pos: CompositePos): RuleSection {
   const total = averagedTotal(pos);
   const rules: ScoreRule[] = HEADLINES[pos].map((h) => {
@@ -171,7 +183,9 @@ function skillSection(pos: CompositePos): RuleSection {
   for (const d of componentsOf(pos)) {
     const w = componentWeight(d.key);
     const viaFieldTime = FIELD_TIME_MODIFIERS.has(d.key);
+    const banded = d.bands != null && w > 0 ? d.bands : null;
     const size = viaFieldTime ? "through field time"
+      : banded ? `adds ${bandsRange(banded, w)} on top, by your table`
       : d.additive && w > 0 ? `adds ${num(w)} × his z on top`
       : `weight ${num(w)}${w > 0 ? ` (up to ${pct(w / total)})` : ""}`;
     const on = viaFieldTime || w > 0;
@@ -181,9 +195,10 @@ function skillSection(pos: CompositePos): RuleSection {
       size,
       on,
       state: viaFieldTime ? `counts only through field time (weight 0); needs ${d.floor} ${d.unit}`
+        : banded ? `needs ${d.floor} ${d.unit}; his rate is pulled toward the average${d.fullTrustAt != null ? ` until he has ${d.fullTrustAt} ${d.unit}` : " by trust"}`
         : on ? `needs ${d.floor} ${d.unit}; counts for players who have it, scaled by trust`
         : "weight 0: shown in Grading checks, not scored",
-      detail: d.description,
+      detail: banded ? `${d.description} ${bandsText(banded, w)}` : d.description,
     });
   }
   return {
@@ -244,8 +259,8 @@ function addedSection(pos: CompositePos): RuleSection {
   if (pos === "RB" && RB_FIELD_TIME_PAIR.counts === "added") {
     const skill = Object.entries(RB_FIELD_TIME_PAIR.skill).map(([k, v]) => `${skillLabel(k)} ${num(v, 1)}`);
     rules.push({
-      key: "field_time", label: "Field time (pass protection)", size: `weight ${num(RB_PASS_DOWNS.weight)} on top`, on: RB_PASS_DOWNS.weight > 0,
-      detail: `Charted PB% decides his ${RB_PASS_DOWNS.snaps}; what he'd lose is his receiving there (${list(skill)}). ${fieldTimeText(RB_PASS_DOWNS.dials)} (win-rate points). A back blocking like the average one counts 0.`,
+      key: "field_time", label: "Field time (blocking)", size: `weight ${num(RB_PASS_DOWNS.weight)} on top`, on: RB_PASS_DOWNS.weight > 0,
+      detail: `Charted Block% (pass and run blocks, each kind against its own average) decides his ${RB_PASS_DOWNS.snaps}; what he'd lose is his receiving there (${list(skill)}). ${fieldTimeText(RB_PASS_DOWNS.dials)} (win-rate points). A back blocking like the average one counts 0.`,
     });
   }
   if (pos === "WR" && WR_FIELD_TIME_PAIR.counts === "added") {

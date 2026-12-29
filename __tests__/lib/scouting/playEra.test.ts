@@ -33,7 +33,8 @@ describe("tag registry", () => {
     const te = Object.fromEntries(POSITION_TAGS.TE.map((t) => [t.column, t]));
     expect(te.blocked_defender.values).toEqual(["dl", "lb", "db"]);
     expect(te.blocked_defender.preset).toBe("dl");
-    expect(POSITION_TAGS.RB.find((t) => t.column === "pass_pro_loss")?.values).toEqual(["wrong_man", "beaten"]);
+    // The pass-pro loss reason came off the RB board (the user, 2026-12-29): nothing read it.
+    expect(POSITION_TAGS.RB.map((t) => t.column)).toEqual(["hit_behind_line", "missed_read", "broken_tackle_after_catch"]);
   });
 
   it("adds migration 078's catch difficulty tags to WR and TE, matching its columns and CHECKs, scored nowhere", () => {

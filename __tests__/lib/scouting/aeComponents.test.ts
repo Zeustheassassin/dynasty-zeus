@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { countStat, formatRate, type CountStatDef, type GameCount } from "@/lib/scouting/countComponents";
+import { bandAdder, countStat, formatRate, type CountStatDef, type GameCount } from "@/lib/scouting/countComponents";
 import { PFF_COMPONENTS, PFF_COMPONENT_WEIGHTS, pffGameCounts } from "@/lib/scouting/pffComponents";
-import { CHARTED_COMPONENTS, CHARTED_COMPONENT_WEIGHTS, chartedGameCounts } from "@/lib/scouting/chartedComponents";
+import { CHARTED_COMPONENTS, CHARTED_COMPONENT_WEIGHTS, RB_BLOCKING, RB_STUFF, RB_STUFF_BANDS, chartedGameCounts, rbEvenedBlocks, rbPassBlock } from "@/lib/scouting/chartedComponents";
+import { rbEvenedStuffs } from "@/lib/scouting/aboveExpected";
+import { RB_FULL_TRUST } from "@/lib/scouting/aeComposite";
 import { TAG_COMPONENTS, TAG_COMPONENT_WEIGHTS, TAG_STAT_FLOOR, tagStatReps, tagStatValues, tagGameCounts } from "@/lib/scouting/tagStats";
 import { buildComponents, componentWeight, COMPONENT_SPREAD_FLOOR } from "@/lib/scouting/aeComponents";
 import { SEASON_DECAY } from "@/lib/scouting/seasonWeight";
@@ -108,8 +110,10 @@ describe("the component lists", () => {
       pff_wr_yprr: 0.5, pff_wr_yac: 0.2, pff_wr_cc: 0.1, pff_wr_mtf: 0.05, pff_wr_fum: 0, pff_wr_rbg: 0,
       pff_te_yprr: 0.5, pff_te_cc: 0.1, pff_te_mtf: 0.05, pff_te_fum: 0,
     });
-    // RB pass protection counts through field time, not as a weighted share (2026-11-18).
+    // RB blocking counts through field time, not as a weighted share (2026-11-18).
     expect(CHARTED_COMPONENT_WEIGHTS.ch_rb_pb).toBe(0);
+    // RB run stuffs count by the user's table, as drawn (2026-12-29).
+    expect(CHARTED_COMPONENT_WEIGHTS.ch_rb_stuff).toBe(1);
     // QB reads and throw difficulty (the user's picks, 2026-11-10).
     expect(CHARTED_COMPONENT_WEIGHTS).toMatchObject({ ch_qb_p2s: 0.2, ch_qb_reads: 0.2, ch_qb_diff: 0.2 });
     expect(CHARTED_COMPONENTS.filter((d) => d.pos === "QB").map((d) => d.key)).toEqual(["ch_qb_p2s", "ch_qb_reads", "ch_qb_diff"]);
@@ -173,7 +177,8 @@ describe("per-game counts", () => {
   it("charted: QB sacks per pressured dropback, RB pass blocks won, WR drops per catchable target", () => {
     const games = [game("q", "Q"), game("r", "R")];
     const qb = (over: Partial<QBPlay>) => ({ game_id: "q", play_type: "pass", pressure: "front_side", timing: "first_option", ...over }) as QBPlay;
-    const rb = (over: Partial<RBPlay>) => ({ game_id: "r", run_type: "pass_block", success: true, ...over }) as RBPlay;
+    let n = 0;
+    const rb = (over: Partial<RBPlay>) => ({ id: `rb${n++}`, game_id: "r", run_type: "pass_block", success: true, ...over }) as RBPlay;
     const inp = {
       games,
       qbPlays: [qb({ timing: "sack" }), qb({}), qb({ pressure: "clean", timing: "sack" }), qb({ play_type: "run" })],
@@ -181,7 +186,8 @@ describe("per-game counts", () => {
       wrRouteCounts: [{ prospect_id: "W", game_id: "w", routes: 30, targets: 8, catches: 6, drops: 1 }],
     };
     expect(chartedGameCounts("ch_qb_p2s", inp)).toEqual([{ prospectId: "Q", gameId: "q", num: 1, den: 2 }]);
-    expect(chartedGameCounts("ch_rb_pb", inp)).toEqual([{ prospectId: "R", gameId: "r", num: 1, den: 2 }]);
+    // With pass blocks only, the evened count is the count as charted.
+    expect(chartedGameCounts("ch_rb_pb", inp)).toEqual([{ prospectId: "R", gameId: "r", num: 1, den: 2, raw: 1 }]);
     expect(chartedGameCounts("ch_wr_drop", inp)).toEqual([{ prospectId: "W", gameId: "w", num: 1, den: 7 }]);
   });
 
@@ -255,7 +261,106 @@ describe("buildComponents", () => {
     const yprr = b.extra.WR.find((m) => m.key === "pff_wr_yprr")!;
     expect(yprr).toMatchObject({ label: "PFF YPRR", weight: 0.5, perPlayer: true, spreadFloor: COMPONENT_SPREAD_FLOOR });
     expect(b.extra.RB.find((m) => m.key === "pff_rb_mtf")).toMatchObject({ label: "PFF MTF/A", weight: 0.3 });
-    expect(b.extra.RB.find((m) => m.key === "ch_rb_pb")!.label).toBe("PB%");
+    expect(b.extra.RB.find((m) => m.key === "ch_rb_pb")!.label).toBe("Block%");
+    // Run stuffs: added on top by the table, read in full at the run score's ceiling.
+    const stuff = b.extra.RB.find((m) => m.key === "ch_rb_stuff")!;
+    expect(stuff).toMatchObject({ label: "Stuff%", weight: 1, perPlayer: true, additive: true, fullTrustAt: RB_FULL_TRUST });
+    // Samples are oriented (higher = better): 4.5 points worse than an average back's 14% is 4.5 over.
+    expect(stuff.table!(-4.5, -14)).toEqual({ add: -0.09, via: "read as 18.5%, 4.5 over the average back's 14.0%" });
+    expect(stuff.table!(6.4, -14).add).toBe(0.09);
+    expect(b.extra.RB.find((m) => m.key === "pff_rb_fum")!.table).toBeUndefined();
     expect(b.extra.WR.find((m) => m.key === "tag_wr_press")!.label).toBe("Tag Press Win%");
+  });
+});
+
+describe("RB blocking: pass and run blocks as one, each kind against its own average (2026-12-29)", () => {
+  let n = 0;
+  const block = (game_id: string, run_type: "pass_block" | "run_block", success: boolean | null): RBPlay => ({ id: `b${n++}`, game_id, run_type, success }) as RBPlay;
+  const many = (game_id: string, run_type: "pass_block" | "run_block", won: number, lost: number) =>
+    [...Array.from({ length: won }, () => block(game_id, run_type, true)), ...Array.from({ length: lost }, () => block(game_id, run_type, false))];
+  // The league: pass blocks won 8 of 10, run blocks 5 of 10, all blocks 13 of 20.
+  // A wins every kind at the league's rate but only run blocks; B the same on pass blocks only.
+  const plays = [...many("a", "run_block", 5, 5), ...many("b", "pass_block", 8, 2), block("b", "pass_block", null), ({ id: "run", game_id: "a", run_type: "inside_zone", success: true }) as RBPlay];
+  const games = [game("a", "A"), game("b", "B")];
+
+  it("reads a block as won or lost against its own kind, on the league's mix of the two", () => {
+    const v = rbEvenedBlocks(plays);
+    expect(v.size).toBe(20); // no result, no block; a carry isn't one
+    expect(v.get(plays[0].id)).toBeCloseTo(1 - 0.5 + 0.65, 12); // a run block won
+    expect(v.get(plays[10].id)).toBeCloseTo(1 - 0.8 + 0.65, 12); // a pass block won
+  });
+
+  it("so a back asked to run block isn't read as a worse blocker than one who only pass blocks", () => {
+    const counts = chartedGameCounts(RB_BLOCKING.key, { games, qbPlays: [], rbPlays: plays, wrRouteCounts: [] });
+    const a = counts.find((c) => c.prospectId === "A")!, b = counts.find((c) => c.prospectId === "B")!;
+    expect(a.den).toBe(10);
+    expect(a.num / a.den).toBeCloseTo(0.65, 12);
+    expect(b.num / b.den).toBeCloseTo(0.65, 12);
+    // The count as charted rides along for the tooltip.
+    expect([a.raw, b.raw]).toEqual([5, 8]);
+    const r = countStat(RB_BLOCKING, counts, games);
+    expect(r.samples.get("A")).toBeNull(); // 10 blocks < the floor of 15
+    expect(RB_BLOCKING.floor).toBe(15);
+  });
+
+  it("leaves the player comps' pass protection on pass blocks alone", () => {
+    expect(rbPassBlock(block("a", "pass_block", false))).toEqual({ n: 1, hits: 0 });
+    expect(rbPassBlock(block("a", "run_block", true))).toBeNull();
+    expect(rbPassBlock(block("a", "pass_block", null))).toBeNull();
+  });
+});
+
+describe("RB run stuffs: the user's table (2026-12-29)", () => {
+  it("is his numbers as drawn: nothing within 2 points of the average, the penalty twice as steep as the plus", () => {
+    const at = (over: number) => bandAdder(RB_STUFF_BANDS, over);
+    // His screenshot, with the average at 13.8%.
+    expect([-9, -7, -5, -3].map(at)).toEqual([0.15, 0.09, 0.06, 0.03]); // under 5.8, 5.8–7.8, 7.8–9.8, 9.8–11.8
+    expect([-2, -1, 0, 1, 2].map(at)).toEqual([0, 0, 0, 0, 0]); // 11.8 through 15.8
+    expect([2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 20].map(at)).toEqual([-0.03, -0.06, -0.09, -0.12, -0.15, -0.2, -0.2]); // 15.8–16.8 … 20.8 and above
+    // A point over costs what two points under earn.
+    expect(at(3.5)).toBe(-at(-5));
+  });
+
+  it("counts by the table, read in full where the run score is", () => {
+    expect(RB_STUFF).toMatchObject({ dir: -1, additive: true, bands: RB_STUFF_BANDS, fullTrustAt: RB_FULL_TRUST, floor: 15 });
+  });
+
+  it("evens a stuff for the box and short yardage, and leaves hit behind the line out", () => {
+    let n = 0;
+    const run = (over: Partial<RBPlay>): RBPlay => ({ id: `r${n++}`, game_id: "g", run_type: "inside_zone", formation: "gun", success: false, loaded_box: false, run_stuff: false, short_yardage: false, ...over }) as RBPlay;
+    const rep = (count: number, over: Partial<RBPlay>) => Array.from({ length: count }, () => run(over));
+    // Light box: 20 of 200 stuffed. Loaded box: 30 of 100. The league: 50 of 300.
+    const plays = [
+      ...rep(20, { run_stuff: true }), ...rep(180, {}),
+      ...rep(30, { run_stuff: true, loaded_box: true, hit_behind_line: true }), ...rep(70, { loaded_box: true, hit_behind_line: false }),
+      run({ run_type: "pass_block" }), run({ success: null }),
+    ];
+    const v = rbEvenedStuffs(plays);
+    expect(v.size).toBe(300); // known runs only
+    const mean = [...v.values()].reduce((a, b) => a + b, 0) / v.size;
+    expect(mean).toBeCloseTo(50 / 300, 12); // the league's rate
+    const stuffedLight = v.get(plays[0].id)!, stuffedLoaded = v.get(plays[200].id)!;
+    // The same stuff costs less into a loaded box, where a stuff is likelier.
+    expect(stuffedLoaded).toBeLessThan(stuffedLight);
+    expect(stuffedLoaded).toBeGreaterThan(0.5);
+    // A back whose runs are all into a loaded box, stuffed at that box's rate, reads near the league's rate, not 30%.
+    const loaded = plays.slice(200, 300).map((pl) => v.get(pl.id)!);
+    expect(loaded.reduce((a, b) => a + b, 0) / loaded.length).toBeLessThan(0.2);
+    // Per game: the evened sum, with the stuffs as charted beside it.
+    const counts = chartedGameCounts(RB_STUFF.key, { games: [game("g", "R")], qbPlays: [], rbPlays: plays, wrRouteCounts: [] });
+    expect(counts).toHaveLength(1);
+    expect(counts[0]).toMatchObject({ prospectId: "R", den: 300, raw: 50 });
+    expect(counts[0].num).toBeCloseTo(50, 9);
+  });
+
+  it("shows the rate as charted beside the evened one", () => {
+    const games = [game("a1", "A"), game("a2", "A")];
+    const r = countStat({ ...RB_STUFF, floor: 1 }, [
+      { prospectId: "A", gameId: "a1", num: 2.2, den: 10, raw: 3 }, { prospectId: "A", gameId: "a2", num: 1.8, den: 10, raw: 1 },
+    ], games);
+    expect(r.samples.get("A")).toMatchObject({ rate: 20, rawRate: 20, ae: -20 });
+    // A stat that isn't evened carries none.
+    const plain = countStat(def({ floor: 1 }), [{ prospectId: "A", gameId: "a1", num: 3, den: 10 }, { prospectId: "A", gameId: "a2", num: 3, den: 10 }], games);
+    expect((plain.samples.get("A") as { rawRate?: number }).rawRate).toBeUndefined();
   });
 });

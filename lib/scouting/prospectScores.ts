@@ -236,7 +236,8 @@ const sgn = (v: number, dp: number) => `${v >= 0 ? "+" : ""}${v.toFixed(dp)}`;
  * An AE Score, piece by piece: each metric adds weight × z ÷ D, where D is
  * the summed weight of the position's ready AE metrics plus his per-player
  * components at weight × trust (buildPositionComposite). An additive piece
- * (fumbles) adds weight × z outright. Blocking through field time: TE's adds
+ * (fumbles) adds weight × z outright, a banded one (RB run stuffs) what its
+ * table gives. Blocking through field time: TE's adds
  * its contribution ÷ D (it stands in the average), RB's and WR's add theirs
  * outright (on top, like an additive piece). Then the WR alignment penalty and
  * the position baseline. The adds sum to the score.
@@ -252,7 +253,9 @@ export function scorePieces(view: ScoreView, pc: PositionComposite): ScorePiece[
       : c.rawAe != null
         ? `${sgn(c.ae, 1)} on ${c.n} ${unit ?? "plays"} (${sgn(c.ae - c.rawAe, 1)} for opponents and game context)`
         : `${sgn(c.ae, 1)} on ${c.n} ${unit ?? "plays"}`;
-    const weight = c.contribution != null
+    const weight = c.banded
+      ? `your table: ${c.via ?? ""}, added on top`
+      : c.contribution != null
       ? `field time: ${c.via ?? "snaps"}${c.additive ? ", added on top" : ""}`
       : c.additive
         ? `${c.weight}, added on top`

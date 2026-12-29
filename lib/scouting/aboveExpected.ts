@@ -318,6 +318,43 @@ export function computeRBAboveExpected(
   return aeValues(computeRBAboveExpectedSamples(prospects, games, rbPlays));
 }
 
+// ── RB run stuffs ────────────────────────────────────────────────────────
+// For the AE Score's ch_rb_stuff (chartedComponents.ts): each known run as
+// stuffed (1) or not (0), evened for where it was run. A stuff is likelier
+// into a loaded box (17.0% against 12.7% on 2026-12-29, 4,567 known runs) and
+// on short yardage (17.3% against 13.1%), so a back who gets more of those
+// carries would be read as a worse runner for it. Each run's value is its
+// result minus how often runs like it are stuffed, plus the league's rate, so
+// a back's mean reads as a stuff rate: what his would be on the league's mix.
+// Keyed by play id; over every known run the mean is the league's stuff rate.
+//
+// Hit behind the line is deliberately NOT a dimension, though 91% of stuffed
+// runs carry it: by the user's own rule a run for 0 or a loss is marked both
+// ("at the line and behind the line are the same thing for me"), so it is the
+// stuff itself, not the run's situation, and evening for it would even the
+// stuff away. Run type and formation are left out as in SRAE's reasoning
+// (which runs a back gets tracks his team). Short yardage is charted on the
+// tagged and the filled carries only: a run without it is pulled neither way.
+const RB_STUFF_DIMS: DifficultyDim<RBPlay>[] = [
+  [["loaded", "unloaded"], (pl) => (pl.loaded_box ? "loaded" : "unloaded")],
+  [["short", "not_short"], (pl) => (pl.short_yardage == null ? null : pl.short_yardage ? "short" : "not_short")],
+];
+const RB_STUFF_DESIGN = makeDesign(RB_STUFF_DIMS);
+const rbStuffed = (pl: RBPlay) => (pl.run_stuff ? 1 : 0);
+
+export function rbEvenedStuffs(leaguePlays: readonly RBPlay[]): Map<string, number> {
+  const out = new Map<string, number>();
+  const runs = leaguePlays.filter(isKnownRun);
+  const fitted = fitFromPlays(runs, RB_STUFF_DESIGN, rbStuffed, RB_RIDGE_LAMBDA);
+  if (!fitted.model) return out;
+  const model = { ...fitted, model: fitted.model };
+  const expected = runs.map((pl) => expectedForRow(model, pl));
+  // Centred on the expecteds' own mean, so the evened values average the league's rate exactly.
+  const mean = expected.reduce((s, e) => s + e, 0) / runs.length;
+  runs.forEach((pl, i) => out.set(pl.id, rbStuffed(pl) - expected[i] + mean));
+  return out;
+}
+
 // ── RB SRAE by run type ──────────────────────────────────────────────────
 // SRAE over one slice of a back's runs: outside vs inside, zone vs man/gap.
 // Each slice pairs two of the four run types.

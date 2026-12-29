@@ -448,6 +448,55 @@ describe("additive components (fumbles)", () => {
   });
 });
 
+describe("an additive component with a table (RB run stuffs, 2026-12-29)", () => {
+  const core = pool(SPREAD);
+  const ids = SPREAD.map((_, i) => `p${i}`);
+  // Oriented like a count component: higher is better, in points of rate.
+  const table = (shrunk: number) => ({ add: shrunk > 5 ? 0.03 : shrunk < -5 ? -0.06 : 0, via: `read ${shrunk.toFixed(1)}` });
+  const stuff = (value: (i: number) => number, over: Partial<CompositeMetric> = {}): CompositeMetric =>
+    ({ key: "stuff", label: "Stuff%", weight: 1, perPlayer: true, additive: true, table, samples: new Map(ids.map((id, i) => [id, s(value(i))])), ...over });
+  const plain = buildPositionComposite("RB", [metric(core)]);
+
+  it("adds what the table gives for his sample-adjusted distance from the pool mean, not weight × z", () => {
+    const withS = buildPositionComposite("RB", [metric(core), stuff((i) => 3 * SPREAD[i])]);
+    const spread = withS.metrics[1];
+    let plus = 0, minus = 0, none = 0;
+    for (const id of ids) {
+      const c = withS.scores.get(id)!.components.find((x) => x.key === "stuff")!;
+      const shrunk = c.reliability * (c.ae - spread.mean!);
+      expect(c).toMatchObject({ banded: true, additive: true, perPlayer: true, via: `read ${shrunk.toFixed(1)}` });
+      expect(c.contribution).toBe(table(shrunk).add);
+      expect(c.effectiveWeight).toBeUndefined();
+      expect(withS.scores.get(id)!.score).toBeCloseTo(plain.scores.get(id)!.score + c.contribution!, 12);
+      if (c.contribution! > 0) plus++; else if (c.contribution! < 0) minus++; else none++;
+    }
+    // Every band is reached: a back near the mean gets nothing.
+    expect([plus, minus, none].every((k) => k > 0)).toBe(true);
+  });
+
+  it("multiplies the table by its weight, and is out of the score at weight 0", () => {
+    const full = buildPositionComposite("RB", [metric(core), stuff((i) => 3 * SPREAD[i])]);
+    const half = buildPositionComposite("RB", [metric(core), stuff((i) => 3 * SPREAD[i], { weight: 0.5 })]);
+    const off = buildPositionComposite("RB", [metric(core), stuff((i) => 3 * SPREAD[i], { weight: 0 })]);
+    for (const id of ids) {
+      const add = (pc: typeof full) => pc.scores.get(id)!.score - plain.scores.get(id)!.score;
+      expect(add(half)).toBeCloseTo(add(full) / 2, 12);
+      expect(off.scores.get(id)!.score).toBe(plain.scores.get(id)!.score);
+    }
+  });
+
+  it("reads a thin sample closer to the average, in full at the ceiling", () => {
+    // Everyone 6 points worse or better than the mean; trust by runs.
+    const samples = new Map(ids.map((id, i) => [id, { ...s(i % 2 ? 6 : -6), n: i < 2 ? 16 : 160 }]));
+    const withS = buildPositionComposite("RB", [metric(core), stuff(() => 0, { samples, fullTrustAt: 160 })]);
+    const c = (id: string) => withS.scores.get(id)!.components.find((x) => x.key === "stuff")!;
+    expect(c("p2").reliability).toBe(1);
+    expect(c("p0").reliability).toBeLessThan(0.6);
+    // p0 and p2 charted the same rate; the thin one is read nearer the mean.
+    expect(Math.abs(parseFloat(c("p0").via!.slice(5)))).toBeLessThan(Math.abs(parseFloat(c("p2").via!.slice(5))));
+  });
+});
+
 describe("RB / WR blocking through field time, added on top (2026-11-18)", () => {
   const ids = SPREAD.map((_, i) => `p${i}`);
   const perPlayer = (key: string, weight: number, value: (i: number) => number, skip: number[] = []): CompositeMetric => ({

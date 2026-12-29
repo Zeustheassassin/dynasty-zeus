@@ -68,6 +68,7 @@ vi.mock("@/lib/scouting/aboveExpected", () => {
     computeTERoleSlices: () => new Map(),
     // The QB throw-difficulty component (chartedComponents.ts): no plays here.
     qbThrowDifficulty: () => new Map(),
+    rbEvenedStuffs: () => new Map(),
     MIN_SAMPLE: 15,
   };
 });

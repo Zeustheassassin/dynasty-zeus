@@ -1039,6 +1039,11 @@ export default function BigBoard({
       return <td className={`${cls} text-slate-600`} title={aeScoreMissingReason(composite, p.position)}>—</td>;
     }
     const lines = sc.components.map((c) => {
+      // A table's adder (RB run stuffs): added on top, 0 near the average rate.
+      if (c.banded && c.contribution != null) {
+        return `${c.label} ${c.text ?? signed(c.ae, 2)} · ${Math.round(c.reliability * 100)}% taken as real · ` +
+          `${c.via ?? ""} → your table adds ${signed(c.contribution, 2)}`;
+      }
       // RB / WR blocking through field time: added on top, 0 for an average blocker.
       if (c.additive && c.contribution != null) {
         return `${c.label} ${c.text ?? signed(c.ae, 2)} · ${Math.round(c.reliability * 100)}% taken as real → ${signed(c.z, 2)} · ` +
@@ -1326,7 +1331,7 @@ export default function BigBoard({
     "RB SRAE counts his runs in the NFL's mix (inside zone 37%, outside zone 19.5%, inside gap 28%, outside gap 15.5%; " +
     "zone vs gap from PFF's NFL data), each run type moved from his own share by how many he ran; the SRAE column keeps every run as charted. " +
     "Each position's score also takes in, per player and weighted by how far his sample is trusted: your charting no AE reads " +
-    "(QB sacks under pressure; RB pass pro, drops, open on routes; WR drops), " +
+    "(QB sacks under pressure; RB blocking, run stuffs, drops, open on routes; WR drops), " +
     "PFF's results over the charted games where you don't chart (QB BTT%, TWP%, rushing; RB YCO/A, missed tackles, 10+ yard runs, 15+ of 10+, YPRR; WR/TE YPRR, contested catches, missed tackles after the catch; WR YAC; RB and QB fumbles), " +
     "and the tag-only stats once enough tagged plays exist. A player without one keeps his score as it was. " +
     "Opponent strength is taken out (the AE columns keep it): WR cSAE and SAE, QB sacks under pressure, QB PFF fumbles and WR PFF YPRR by the opponent's defensive SP+, " +

@@ -47,7 +47,7 @@ export type TagStep =
   | "pressure"  // QB: in the pressure box
   | "throw"     // QB: in the throw box, before the result
   | "run"       // RB: with the carry's play flags
-  | "block"     // RB / TE: with the block
+  | "block"     // TE: with the block
   | "route"     // TE: under the route
   | "coverage"  // WR / TE: under Coverage
   | "target"    // WR / TE: in the targeted box, after the outcome
@@ -60,7 +60,6 @@ export type PlayFact =
   | "throw"         // QB: the ball was thrown (not a sack, scramble or throwaway)
   | "sack"          // QB: sacked
   | "run"           // QB: designed run or scramble; RB: a designed carry
-  | "passProLoss"   // RB: a pass-block rep marked Fail
   | "catch"         // RB / WR / TE: targeted and caught
   | "target"        // WR / TE: targeted, whatever the result
   | "incompletion"  // WR / TE: targeted, neither caught nor dropped
@@ -182,11 +181,14 @@ export const POSITION_TAGS: Readonly<Record<TagPosition, readonly PlayTagSpec[]>
   RB: [
     { column: "hit_behind_line",           label: "Hit behind the line",       short: "HBL", entry: "exception", appliesTo: "run", step: "run" },
     { column: "missed_read",               label: "Missed read",               short: "MR",  entry: "exception", appliesTo: "run", step: "run" },
-    { column: "pass_pro_loss",             label: "Pass-pro loss",             short: "PP",  entry: "conditional", values: ["wrong_man", "beaten"], valueLabels: ["Wrong man", "Beaten"], required: true, appliesTo: "passProLoss", when: "pass-pro losses only", step: "block" },
     { column: "broken_tackle_after_catch", label: "Broken tackle after catch", short: "BT",  entry: "conditional", appliesTo: "catch", when: "catches only", step: "catch" },
     // caught_from_behind was dropped 2026-10-07 with the Explosive button it
     // showed on (PFF's 15+ of 10+ runs reads long speed instead). The column
     // stays; new plays leave it NULL.
+    // pass_pro_loss (Wrong man / Beaten on a failed pass block) was dropped
+    // 2026-12-29 (the user): nothing read it, and it was a required click.
+    // The block's result is what counts (chartedComponents.ts RB_BLOCKING).
+    // The column and the 153 reasons charted stay; new plays leave it NULL.
   ],
   WR: [
     // Doubled on top of its coverage (the user, 2026-10-21: elite WRs are

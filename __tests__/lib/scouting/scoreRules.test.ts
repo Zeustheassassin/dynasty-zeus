@@ -34,10 +34,23 @@ describe("scoreRules", () => {
         expect(r!.on).toBe(w > 0 || FIELD_TIME_MODIFIERS.has(d.key));
         if (FIELD_TIME_MODIFIERS.has(d.key)) expect(r!.size).toBe("through field time");
         else if (!(d.additive && w > 0)) expect(r!.size.startsWith(`weight ${w.toFixed(2)}`)).toBe(true);
-        expect(r!.detail).toBe(d.description);
+        // A piece that counts by a table spells the table out after its description.
+        if (d.bands && w > 0) expect(r!.detail.startsWith(`${d.description} Points from the average rate:`)).toBe(true);
+        else expect(r!.detail).toBe(d.description);
       }
     }
     expect(rule("QB", "comp:pff_qb_fum")!.size).toBe("adds 0.05 × his z on top");
+    // RB run stuffs: the user's table (2026-12-29), his numbers as drawn.
+    expect(rule("RB", "comp:ch_rb_stuff")).toMatchObject({
+      label: "Charted Stuff%", on: true, size: "adds −0.20 to +0.15 on top, by your table",
+      state: "needs 15 runs; his rate is pulled toward the average until he has 160 runs",
+    });
+    expect(rule("RB", "comp:ch_rb_stuff")!.detail).toContain(
+      "Points from the average rate: within 2, nothing; under it by up to 4 +0.03, up to 6 +0.06, up to 8 +0.09, more than 8 +0.15; "
+      + "over it by up to 3 −0.03, up to 4 −0.06, up to 5 −0.09, up to 6 −0.12, up to 7 −0.15, more than 7 −0.20.");
+    // RB blocking: pass and run blocks as one, through field time.
+    expect(rule("RB", "comp:ch_rb_pb")).toMatchObject({ label: "Charted Block%", size: "through field time", on: true });
+    expect(rule("RB", "field_time")!.label).toBe("Field time (blocking)");
     expect(rule("WR", "comp:pff_wr_fum")).toMatchObject({ on: false, state: "weight 0: shown in Grading checks, not scored" });
   });
 

@@ -256,12 +256,12 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
 
   // Per-play tags (migration 062): new plays write all of them, an edit of an
   // older play writes none. Hit behind the line / missed read on carries,
-  // the loss reason on a failed pass block, broken tackle on a catch.
+  // broken tackle on a catch. (The loss reason on a failed pass block came off
+  // 2026-12-29, playEra.ts.)
   const tags = usePlayTags("RB", selectedGameId, gamePlays);
   const isCarry = runType !== "pass_block" && runType !== "run_block" && runType !== "decoy" && runType !== "route";
   const tagFacts: PlayFacts = {
     run: isCarry,
-    passProLoss: runType === "pass_block" && success === false,
     catch: runType === "route" && rbTargeted && rbOutcome === "caught",
   };
   const tagsMissing = tags.missing(tagFacts).length > 0;
@@ -565,7 +565,6 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
     setPremarkId(null);
     tags.startEdit(pl, {
       run: pl.run_type !== "pass_block" && pl.run_type !== "run_block" && pl.run_type !== "decoy" && pl.run_type !== "route",
-      passProLoss: pl.run_type === "pass_block" && pl.success === false,
       catch: pl.run_type === "route" && pl.targeted === true && pl.success === true,
     });
     setFormation(pl.formation);
@@ -979,14 +978,11 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                 <PlayTagControls tags={tags} facts={tagFacts} part="play" step="catch" accent="green" />
               </LoggerPanel>
             ) : runType === "pass_block" || runType === "run_block" ? (
-              /* Pass Block / Run Block — Success/Fail, then why a pass block was lost */
-              <div className="space-y-3">
-                <ChoiceRow label="Result" wrap={false} needed={success === null}>
-                  <Choice on={success === true} className="!h-12" onClick={() => setSuccess(true)}>✓ SUCCESS</Choice>
-                  <Choice on={success === false} tone="bad" className="!h-12" onClick={() => setSuccess(false)}>✗ FAIL</Choice>
-                </ChoiceRow>
-                <PlayTagControls tags={tags} facts={tagFacts} part="play" step="block" accent="green" />
-              </div>
+              /* Pass Block / Run Block — Success/Fail. Both count as one blocking rate (chartedComponents.ts RB_BLOCKING). */
+              <ChoiceRow label="Result" wrap={false} needed={success === null}>
+                <Choice on={success === true} className="!h-12" onClick={() => setSuccess(true)}>✓ SUCCESS</Choice>
+                <Choice on={success === false} tone="bad" className="!h-12" onClick={() => setSuccess(false)}>✗ FAIL</Choice>
+              </ChoiceRow>
             ) : runType === "decoy" ? (
               <LoggerNote>Decoy — no additional options. Click Log Play to record.</LoggerNote>
             ) : (

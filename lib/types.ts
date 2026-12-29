@@ -1625,7 +1625,7 @@ export interface ScoreComponent {
   effectiveWeight?: number;
   /** Added on top of the averaged score instead of averaged in: weight × z
    *  (fumbles, 0 at the pool's mean), or `contribution` for RB / WR blocking
-   *  through field time (aeComposite.ts). No effectiveWeight. */
+   *  through field time and for a table's adder (`banded`; aeComposite.ts). No effectiveWeight. */
   additive?: boolean;
   /** The value as shown, e.g. "6.1% on 210 attempts (pool 4.5%)". */
   text?: string;
@@ -1633,8 +1633,12 @@ export interface ScoreComponent {
    *  (aeComposite.ts PairedMetrics). Its weight is 0. TE's goes into the
    *  weighted sum; RB's and WR's (with `additive`) on top of the score. */
   contribution?: number;
-  /** How the pair's rule read him, e.g. "81% of snaps × 1.19 per snap". */
+  /** How the pair's rule read him, e.g. "81% of snaps × 1.19 per snap", or how
+   *  a table read him (`banded`), e.g. "read as 17.9%, 4.1 over the average back's 13.8%". */
   via?: string;
+  /** An additive piece whose `contribution` comes from a table of his
+   *  sample-adjusted rate (RB run stuffs, aeComposite.ts CompositeMetric.table), not from field time. */
+  banded?: boolean;
 }
 
 // A prospect's AE Score as it stood when the draft class was drafted, kept so

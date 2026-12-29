@@ -45,7 +45,7 @@ export const RB_STAT_COLS: ColDef[] = [
   // Advanced
   { key: "srae",         label: "SRAE",     group: "Advanced", fmt: "plusMinus", colorDir: 1,  width: 66, tooltip: "Success Rate Above Expected — each run judged against runs like it (formation and loaded box stacked; on tagged runs also hit behind the line, short yardage, 3rd/4th down), so a stuffed run into a loaded box costs less. Runs charted before the tags, with down and distance filled in from the play-by-play: short yardage only. Min. 15 runs. Older seasons count a little less.", leagueOverride: 0 },
   { key: "succ_pct",     label: "Succ%",    group: "Advanced", fmt: "pct",       colorDir: 1,  width: 60, tooltip: "Success rate on all rushing attempts", weightBy: "runs" },
-  { key: "stuff_pct",    label: "Stuff%",   group: "Advanced", fmt: "pct",       colorDir: -1, width: 56, tooltip: "Run stuff rate (stopped at or behind LOS)", weightBy: "runs" },
+  { key: "stuff_pct",    label: "Stuff%",   group: "Advanced", fmt: "pct",       colorDir: -1, width: 56, tooltip: "Run stuff rate (stopped at or behind LOS). In the AE Score by your table: nothing within 2 points of the average back, a plus under it, a penalty twice as steep over it, read at his sample.", weightBy: "runs" },
   // SRAE by run type (see computeRBRunSliceSRAE). Each run is judged against
   // the league's runs of the same run type, so each column nets to ~0 league-
   // wide. The league row weights each back by his runs in that slice.
@@ -74,8 +74,8 @@ export const RB_STAT_COLS: ColDef[] = [
   { key: "loaded_succ",   label: "Ldd%",    group: "Box Situations", fmt: "pct", colorDir: 1, width: 56, tooltip: "Success% vs loaded box", weightBy: "loaded_n" },
   { key: "loaded_n",      label: "Ldd#",    group: "Box Situations", fmt: "count", width: 50 },
   // Blocking
-  { key: "pb_succ",  label: "PB%",   group: "Blocking", fmt: "pct",   colorDir: 1,  width: 52, tooltip: "Pass Block success%", weightBy: "pb_n" },
-  { key: "rb_succ",  label: "RB%",   group: "Blocking", fmt: "pct",   colorDir: 1,  width: 52, tooltip: "Run Block success%", weightBy: "rb_n" },
+  { key: "pb_succ",  label: "PB%",   group: "Blocking", fmt: "pct",   colorDir: 1,  width: 52, tooltip: "Pass Block success%. In the AE Score with run blocks as one Block%, each kind against its own average, through field time.", weightBy: "pb_n" },
+  { key: "rb_succ",  label: "RB%",   group: "Blocking", fmt: "pct",   colorDir: 1,  width: 52, tooltip: "Run Block success%. In the AE Score with pass blocks as one Block%, each kind against its own average, through field time.", weightBy: "rb_n" },
   { key: "pb_n",     label: "PB#",   group: "Blocking", fmt: "count",               width: 48, tooltip: "Pass Block attempts" },
   { key: "rb_n",     label: "RB#",   group: "Blocking", fmt: "count",               width: 48, tooltip: "Run Block attempts" },
   { key: "decoy_n",  label: "Decoy", group: "Blocking", fmt: "count",               width: 52, tooltip: "Decoy plays" },

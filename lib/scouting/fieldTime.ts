@@ -9,9 +9,10 @@
 //     (below).
 //   - RB (the user, 2026-11-18): "a bad pass blocking RB more rarely sees the
 //     field on third downs which significantly reduces the amount of time they
-//     will also run routes. and catches = big points for running backs." Pass
-//     protection (your charted PB%) and receiving decide his share of the
-//     passing downs.
+//     will also run routes. and catches = big points for running backs."
+//     Blocking (your charted Block%: pass blocks, and from 2026-12-29 run
+//     blocks with them, each kind against its own average) and receiving
+//     decide his share of the passing downs.
 //   - WR (the user, 2026-11-18, "a little less than RB's"): good blocking keeps
 //     a receiver on the field in 2-WR sets, and a bad blocker comes off (Brian
 //     Thomas Jr. lost playing time to it). Run blocking (PFF's run-block
@@ -95,8 +96,9 @@ export interface AddedFieldTime {
   snaps: string;
 }
 
-// RB: pass protection decides the passing downs (the user, 2026-11-18, the
-// "normal" level of the two shown). The cut starts 3 win-rate points under the
+// RB: blocking decides the passing downs (the user, 2026-11-18, the
+// "normal" level of the two shown; pass blocks alone until 2026-12-29, when
+// he pooled run blocks with them, chartedComponents.ts RB_BLOCKING). The cut starts 3 win-rate points under the
 // average back (83.5% on 2026-11-18) and costs 5 points of passing-down snaps
 // per point after that. A back blocking like the average one counts 0; an
 // average receiver at 73% (10 points under, once fully trusted) loses about

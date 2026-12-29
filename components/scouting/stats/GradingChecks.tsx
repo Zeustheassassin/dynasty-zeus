@@ -153,6 +153,8 @@ function ComponentRows({ pos, checks }: { pos: CompositePos; checks: ComponentCh
         const w = componentWeight(r.def.key);
         // Blocking counts at weight 0, through field time (fieldTime.ts).
         const fieldTime = FIELD_TIME_MODIFIERS.has(r.def.key);
+        // RB run stuffs count by the user's table (chartedComponents.ts RB_STUFF_BANDS).
+        const banded = r.def.bands != null && w > 0;
         const source = r.def.source === "pff" ? "PFF" : r.def.source === "tag" ? "Tag" : "Your charting";
         const status = !(w > 0) && !fieldTime ? "Shown only (weight 0)"
           : spread?.ready ? (fieldTime ? "Counting (field time)" : "Counting")
@@ -162,7 +164,7 @@ function ComponentRows({ pos, checks }: { pos: CompositePos; checks: ComponentCh
             <td className={td}>{pos}</td>
             <td className={td} title={r.def.description}>{r.def.label}</td>
             <td className={td}>{source}</td>
-            <td className={`${td} text-right`} title={fieldTime ? "Counts through field time, not as a weighted share" : undefined}>{fieldTime ? "field time" : w}</td>
+            <td className={`${td} text-right`} title={fieldTime ? "Counts through field time, not as a weighted share" : banded ? "Added on top by your table, not as a weighted share" : undefined}>{fieldTime ? "field time" : banded ? "table" : w}</td>
             <td className={`${td} text-right`}>{spread?.qualified ?? 0}</td>
             <td className={`${td} text-right`}>{r.poolRate != null ? formatRate(r.def, r.poolRate) : "—"}</td>
             <td className={`${td} text-right`}>{spread?.tau != null ? `±${formatRate(r.def, spread.tau)}` : "—"}</td>

@@ -10,7 +10,7 @@
 import type { AESample, Prospect, ScoutingGame } from "../types";
 import type { PffGameRow } from "../pff/stats";
 import type { CompositeMetric, CompositePos } from "./aeComposite";
-import { countStat, formatRate, type CountSample, type CountStatDef, type CountStatResult } from "./countComponents";
+import { bandAdder, countStat, formatRate, type CountSample, type CountStatDef, type CountStatResult } from "./countComponents";
 import { PFF_COMPONENTS, PFF_COMPONENT_WEIGHTS, pffGameCounts } from "./pffComponents";
 import { CHARTED_COMPONENTS, CHARTED_COMPONENT_WEIGHTS, chartedGameCounts, type ProspectGameRouteCountsRow } from "./chartedComponents";
 import type { QBPlay, RBPlay } from "../types";
@@ -87,10 +87,23 @@ export function componentWeight(key: string, weights?: Readonly<Record<string, n
   return weights?.[key] ?? CHARTED_COMPONENT_WEIGHTS[key] ?? PFF_COMPONENT_WEIGHTS[key] ?? TAG_COMPONENT_WEIGHTS[key] ?? 0;
 }
 
+/** A banded stat's table (CountStatDef.bands) as the composite reads it: the adder for his sample-adjusted rate. */
+function tableOf(def: CountStatDef & { bands: NonNullable<CountStatDef["bands"]> }) {
+  return (shrunk: number, mean: number) => {
+    // Samples are oriented (higher = better); the table is in the rate as shown.
+    const over = def.dir * shrunk, average = def.dir * mean;
+    const via = `read as ${formatRate(def, average + over)}, ${Math.abs(over).toFixed(1)} ${over >= 0 ? "over" : "under"} the average back's ${formatRate(def, average)}`;
+    return { add: bandAdder(def.bands, over), via };
+  };
+}
+
 function describe(def: CountStatDef, res: CountStatResult) {
   return (_id: string, s: AESample): string => {
-    const rate = (s as CountSample).rate;
-    const parts = [`${formatRate(def, rate)} on ${s.n} ${def.unit}`];
+    const { rate, rawRate } = s as CountSample;
+    // An evened stat shows the rate as charted first, then the one that is scored.
+    const parts = rawRate != null && def.evened
+      ? [`${formatRate(def, rawRate)} on ${s.n} ${def.unit}, ${formatRate(def, rate)} evened for ${def.evened}`]
+      : [`${formatRate(def, rate)} on ${s.n} ${def.unit}`];
     if (res.poolRate != null) parts.push(`(pool ${formatRate(def, res.poolRate)})`);
     if (s.rawAe != null) {
       const shift = def.dir * (s.ae - s.rawAe);
@@ -115,6 +128,8 @@ export function buildComponents(inp: ComponentInputs): ComponentBuild {
       ...(res.spreadSamples ? { spreadSamples: res.spreadSamples } : {}),
       perPlayer: true,
       ...(def.additive ? { additive: true as const } : {}),
+      ...(def.bands ? { table: tableOf({ ...def, bands: def.bands }) } : {}),
+      ...(def.fullTrustAt != null ? { fullTrustAt: def.fullTrustAt } : {}),
       describe: describe(def, res),
       spreadFloor: inp.spreadFloor ?? COMPONENT_SPREAD_FLOOR,
       // Count components carry their own units (yards per route, %), so the

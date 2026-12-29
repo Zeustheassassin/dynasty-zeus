@@ -45,6 +45,31 @@ export interface GameCount {
   gameId: string;
   num: number;
   den: number;
+  /** The count as charted, when `num` was evened first (CountStatDef.evened): shown beside the evened rate, never scored. */
+  raw?: number;
+}
+
+/**
+ * A table of adders by how far a rate sits from the pool's average, in display
+ * points (his rate minus the average). Each side lists [far edge, adder] from
+ * the band nearest the average outward, the last one open-ended (Infinity);
+ * a rate on an edge takes the milder band.
+ */
+export interface RateBands {
+  /** No adder within this many points either side of the average. */
+  deadZone: number;
+  /** Under the average. */
+  under: readonly (readonly [edge: number, add: number])[];
+  /** Over the average. */
+  over: readonly (readonly [edge: number, add: number])[];
+}
+
+/** What the table adds for a rate `over` points above the pool's average (negative = under it). */
+export function bandAdder(bands: RateBands, over: number): number {
+  const d = Math.abs(over);
+  if (!(d > bands.deadZone)) return 0;
+  const side = over > 0 ? bands.over : bands.under;
+  return (side.find(([edge]) => d <= edge) ?? side[side.length - 1])?.[1] ?? 0;
 }
 
 export interface CountStatDef {
@@ -70,12 +95,22 @@ export interface CountStatDef {
   description: string;
   /** Added on top of the AE Score rather than averaged in (aeComposite.ts CompositeMetric.additive). */
   additive?: true;
+  /** With `additive`: what he gains comes from this table, read at his sample-adjusted rate, instead of weight × z
+   *  (aeComposite.ts CompositeMetric.table). His weight multiplies the table (1 = as drawn). */
+  bands?: RateBands;
+  /** Reps at which his rate is read at face value (aeComposite.ts trustAt). Unset: the statistical trust. */
+  fullTrustAt?: number;
+  /** The counts were evened before they were scored (each rep against what its kind usually does); what for, in
+   *  words: "box and short yardage". The rate as charted is shown beside the evened one (GameCount.raw). */
+  evened?: string;
 }
 
 /** A component sample: an AESample (oriented, display units) plus the rate as shown. */
 export interface CountSample extends AESample {
   /** His rate in display units (scale applied), not oriented. */
   rate: number;
+  /** His rate as charted, before the counts were evened (CountStatDef.evened). */
+  rawRate?: number;
 }
 
 export interface CountStatResult {
@@ -119,16 +154,17 @@ export function countStat(
   const contextOn = !!context && contextSpecs(def.key, context, def.pos).length > 0;
   const byGame = wantByGame || contextOn;
   const weights = seasonWeights(games);
-  type Acc = { num: number; den: number; nw: number; dw: number; d2w: number; byGame: { num: number; den: number; gameId: string }[] };
+  type Acc = { num: number; den: number; nw: number; dw: number; d2w: number; rw: number | null; byGame: { num: number; den: number; gameId: string }[] };
   const by = new Map<string, Acc>();
   let poolNum = 0, poolDen = 0;
   for (const c of counts) {
     if (!(c.den > 0)) continue;
-    const a = by.get(c.prospectId) ?? { num: 0, den: 0, nw: 0, dw: 0, d2w: 0, byGame: [] };
+    const a = by.get(c.prospectId) ?? { num: 0, den: 0, nw: 0, dw: 0, d2w: 0, rw: null, byGame: [] };
     by.set(c.prospectId, a);
     const w = weights.get(c.gameId) ?? 1;
     a.num += c.num; a.den += c.den;
     a.nw += w * c.num; a.dw += w * c.den; a.d2w += w * w * c.den;
+    if (c.raw != null) a.rw = (a.rw ?? 0) + w * c.raw;
     a.byGame.push({ num: c.num, den: c.den, gameId: c.gameId });
     poolNum += c.num; poolDen += c.den;
   }
@@ -150,7 +186,7 @@ export function countStat(
     if (a.den < def.floor || dispersion == null || poolRate == null || !(a.dw > 0)) { samples.set(id, null); continue; }
     const rate = a.nw / a.dw;
     const variance = dispersion * (a.d2w / (a.dw * a.dw)) * def.scale * def.scale;
-    const s: CountSample = { ae: def.dir * rate * def.scale, n: Math.round(a.den), w: a.dw, variance, rate: rate * def.scale };
+    const s: CountSample = { ae: def.dir * rate * def.scale, n: Math.round(a.den), w: a.dw, variance, rate: rate * def.scale, ...(a.rw != null ? { rawRate: (a.rw / a.dw) * def.scale } : {}) };
     if (tierByGame) {
       const byTier: NonNullable<AESample["byTier"]> = {};
       for (const g of a.byGame) {

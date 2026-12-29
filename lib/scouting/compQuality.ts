@@ -28,7 +28,7 @@
 import type { QBPlay, RBPlay, TEPlay } from "../types";
 import { qbThrowResiduals, rbRunResiduals, teBlockResiduals, teRouteResiduals } from "./aboveExpected";
 import { parseTagCells, wrGameResiduals, type ProspectGameRouteTagCellsRow, type WRSampleGame } from "./aggregateMerge";
-import { QB_CHARTED, RB_CHARTED, WR_CHARTED } from "./chartedComponents";
+import { QB_CHARTED, RB_CHARTED, WR_CHARTED, rbPassBlock } from "./chartedComponents";
 import { emptyQuality, type CompPosition, type CompSources, type QualityTally } from "./playerComps";
 
 /** What the "how good" tallies read on top of the fingerprint's sources. */
@@ -67,7 +67,7 @@ function rbQuality(plays: readonly RBPlay[], wants: (key: string) => boolean): T
   const list = plays as RBPlay[];
   // The run-type model is a second fit: only when a slice that reads it is wanted.
   const headline = rbRunResiduals(list), byRunType = wants("srae_in") || wants("srae_out") ? rbRunResiduals(list, true) : new Map<string, number>();
-  const passBlock = charted(RB_CHARTED, "ch_rb_pb"), drop = charted(RB_CHARTED, "ch_rb_drop"), open = charted(RB_CHARTED, "ch_rb_open");
+  const passBlock = rbPassBlock, drop = charted(RB_CHARTED, "ch_rb_drop"), open = charted(RB_CHARTED, "ch_rb_open");
   for (const pl of plays) {
     const r = headline.get(pl.id);
     if (r != null) add("RB", out, pl.game_id, "srae", 1, r);

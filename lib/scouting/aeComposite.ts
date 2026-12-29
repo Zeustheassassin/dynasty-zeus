@@ -65,6 +65,13 @@ export interface CompositeMetric {
    *  better gains and one worse loses. For a modifier like fumbles, where a
    *  weighted average would drag an elite player with an average rate down. */
   additive?: true;
+  /** With `additive`: what he gains comes from a table instead of weight × z
+   *  (RB run stuffs, the user's bands). Given his sample-adjusted distance from
+   *  the pool mean (trust × (ae − mean), the metric's own oriented units) and
+   *  that mean, it returns the adder and how it read him; he gains weight ×
+   *  the adder (weight 1 = the table as drawn). One at the pool's mean still
+   *  gets exactly 0. */
+  table?: (shrunk: number, mean: number) => { add: number; via: string };
   /** Tooltip text for a prospect's value, e.g. "6.1% on 210 attempts (pool 4.5%)". */
   describe?: (id: string, sample: AESample) => string;
   /** A floor on the true spread, as a share of the pool's observed spread
@@ -123,7 +130,7 @@ export interface MetricSpread {
  *     pair's z in the primary's SDs (the route equivalent), standing in for
  *     the primary's z in the weighted average: the modifier adds
  *     primary weight × (combine − z). combine(z, 0, τ) must be z.
- *   - "added" (RB pass pro, WR run blocking): combine gives the modifier's own
+ *   - "added" (RB blocking, WR run blocking): combine gives the modifier's own
  *     effect in score units, added on top of the averaged score like an
  *     additive component. combine(z, 0, τ) must be 0.
  *  Either way a prospect without a modifier sample is average on it, so the
@@ -248,7 +255,9 @@ function observedSD(xs: readonly AESample[]): number {
 //     averaged at all. He gains weight × z on top of the averaged score, so
 //     a prospect at the pool's mean gets 0 however good the rest of his game
 //     is (averaged in, an average rate would pull an elite back down and lift
-//     a poor one), and the trust in his sample is already in z.
+//     a poor one), and the trust in his sample is already in z. One with a
+//     `table` (RB run stuffs) gains what the table gives for his
+//     sample-adjusted distance from the pool mean instead of weight × z.
 //
 // `paired` counts one metric through a rule with another skill (PairedMetrics,
 // blocking through field time). "averaged" (TE): the primary adds weight × z
@@ -319,7 +328,13 @@ export function buildPositionComposite(pos: CompositePos, metrics: CompositeMetr
       if (m.additive) {
         c.perPlayer = true;
         c.additive = true;
-        added += m.weight * z;
+        if (m.table) {
+          const read = m.table(reliability * (s.ae - spread.mean!), spread.mean!);
+          c.banded = true;
+          c.contribution = m.weight * read.add;
+          c.via = read.via;
+          added += c.contribution;
+        } else added += m.weight * z;
         continue;
       }
       if (m.key === paired?.modifier) { // adds through the pair's rule, below
@@ -363,7 +378,7 @@ export function buildPositionComposite(pos: CompositePos, metrics: CompositeMetr
 // at TE, RB and WR (fieldTime.ts): it scores no fantasy points but decides how
 // often he's on the field, so it moves his score through his snaps, not as a
 // weighted share. TE pairs route running (SAER) with blocking (SAEB); RB adds
-// pass protection (charted PB%) on passing downs and WR run blocking (PFF's
+// blocking (charted Block%, pass and run blocks) on passing downs and WR run blocking (PFF's
 // run-block grade) on run downs.
 //
 // WR leans on cSAE, 70/30 with SAE, by the user's call (2026-10-01). A nine is
@@ -449,7 +464,7 @@ const addedFieldTime = (modifier: string, skill: Readonly<Record<string, number>
   combine: (z, zB, tau) => blockingEffect(z, zB, tau, rule),
   describe: (z, zB, tau) => describeFieldTime(z, zB, tau, rule.dials, rule.snaps),
 });
-// RB: pass protection decides his passing downs; what he does with them is
+// RB: blocking (pass and run blocks, chartedComponents.ts RB_BLOCKING) decides his passing downs; what he does with them is
 // his receiving, read from the receiving components at their own weights
 // (Open% 0.1, Drop% 0.1, PFF YPRR 0.2).
 export const RB_FIELD_TIME_PAIR = addedFieldTime("ch_rb_pb", { ch_rb_open: 0.1, ch_rb_drop: 0.1, pff_rb_yprr: 0.2 }, RB_PASS_DOWNS);
