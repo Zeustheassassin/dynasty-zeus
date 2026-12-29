@@ -28,6 +28,8 @@ import { IN_DRAFT_WHY, inDraftWhy } from "../../../lib/scouting/declarationLists
 import { CARD, CARD_PART, FIELD, LABEL, TITLE } from "./look";
 import { chartFor } from "../../../lib/depthChartLanding";
 import { alreadyLoggedWarning, gameKey, sameGamesLogged } from "../../../lib/scouting/unwatchedGames";
+import { chartedLine, type ChartedSpan } from "../../../lib/scouting/gameCharted";
+import { isImportedGame } from "../../../lib/scouting/sampleGames";
 
 /** A chip in the header card: his ranks, grades, round and focus tag. */
 const HEADER_CHIP = "inline-flex h-[24px] items-center whitespace-nowrap rounded-md border border-line-strong px-2 text-[12px] font-semibold text-ink-2";
@@ -61,6 +63,8 @@ export interface ChartingBoardProps {
   selectedGameId: string | null;
   loading: boolean;
   gamePlayCounts: Record<string, number>;
+  /** Game id → when its first and last play were saved (gameCharted.ts chartedSpans): the date on each game. */
+  gameCharted?: Record<string, ChartedSpan>;
   showAddGame: boolean;
   newGame: { year: number; opponent: string; type: string };
   savingGame: boolean;
@@ -76,6 +80,8 @@ export interface ChartingBoardProps {
   onNewGameChange: (update: Partial<{ year: number; opponent: string; type: string }>) => void;
   onAddGame: () => void;
   onDeleteGame: (id: string) => void;
+  /** Rechart a game (migration 146): its plays go to the archive and it opens empty. Omitted: no button. */
+  onRechartGame?: (id: string) => unknown | Promise<unknown>;
   onUpdateGame: (id: string, updates: Partial<{ opponent: string; season_year: number; game_type: string }>) => void | Promise<void>;
   onToggleEditBio: () => void;
   onBioChange: (update: Partial<Prospect>) => void;
@@ -191,15 +197,34 @@ function FortyInput({ value, projected, onChange }: {
 
 export default function ChartingBoard({
   prospect, config, overviewData,
-  tab, games, selectedGameId, loading, gamePlayCounts,
+  tab, games, selectedGameId, loading, gamePlayCounts, gameCharted,
   showAddGame, newGame, savingGame, gameError,
   editBio, bio, savingBio,
   onBack, onTabChange, onSelectGame, onToggleAddGame, onNewGameChange,
-  onAddGame, onDeleteGame, onUpdateGame, onToggleEditBio, onBioChange, onSaveBio,
+  onAddGame, onDeleteGame, onRechartGame, onUpdateGame, onToggleEditBio, onBioChange, onSaveBio,
   renderGameBadge, renderHeaderStats, headerChips, chartTop, renderBreakdown, renderCharts, renderPlayLogger, renderGamesTable,
   sampleSwitch, onSetCountInSample, sampleError,
 }: ChartingBoardProps) {
   const confirm = useConfirm();
+  // One clock for the visit: a charted date leaves the year off when it is this year's.
+  const [chartedNow] = useState(() => new Date());
+  const [rechartingId, setRechartingId] = useState<string | null>(null);
+  // Rechart (the user, 2026-12-28): asks first, saying what is kept and what leaves his numbers.
+  async function rechartChecked(g: ScoutingGame) {
+    if (!onRechartGame || rechartingId) return;
+    const count = gamePlayCounts[g.id] ?? 0;
+    const label = `${g.season_year} ${g.opponent}`.trim();
+    const body = [
+      `Its ${count} play${count === 1 ? "" : "s"} leave${count === 1 ? "s" : ""} his numbers and go${count === 1 ? "es" : ""} to the archive: kept, not deleted, and counted nowhere.`,
+      "The game stays, with its PFF link, weather, play-by-play match and tape, and opens empty to chart again.",
+      isImportedGame(g) ? "It is an imported game: charted again, it counts as charted in the app." : null,
+      "The app can't put the old plays back.",
+    ].filter(Boolean).join("\n");
+    if (!(await confirm({ title: `Rechart "${label}"?`, body, confirmLabel: "Rechart", danger: true }))) return;
+    setRechartingId(g.id);
+    await onRechartGame(g.id);
+    setRechartingId(null);
+  }
   // + Add: a game he already has (same season and opponent) is flagged first;
   // the first Add Game shows the warning and only Add anyway saves it
   // (2026-12-04, as on Scouting → Unwatched).
@@ -617,6 +642,10 @@ export default function ChartingBoard({
                 {gameError && <p className="text-[13px] text-bad">{gameError}</p>}
               </div>
             )}
+            {/* A rechart or delete that failed: said here too, where it shows with the Add form closed. */}
+            {gameError && !showAddGame && (
+              <p role="alert" className="border-t border-line px-4 py-2 text-[13px] text-bad">{gameError}</p>
+            )}
             {sampleSwitch && !loading && (
               <div className="border-t border-line">
                 <SampleSwitchPanel sw={sampleSwitch} games={games} onSet={onSetCountInSample} error={sampleError} />
@@ -670,7 +699,13 @@ export default function ChartingBoard({
                       ) : (
                         <>
                           <div className={`truncate text-[13px] font-semibold ${selectedGameId === g.id ? "text-white" : "text-ink"}`}>{g.season_year} {g.opponent}</div>
-                          <div className="text-[12px] capitalize text-ink-3">{g.game_type}</div>
+                          <div className="truncate text-[12px] text-ink-3">
+                            <span className="capitalize">{g.game_type}</span>
+                            {(() => {
+                              const line = chartedLine(g, gameCharted?.[g.id], chartedNow);
+                              return line ? <span title={line.title}> · {line.text}</span> : null;
+                            })()}
+                          </div>
                         </>
                       )}
                     </div>
@@ -682,6 +717,13 @@ export default function ChartingBoard({
                       <button type="button" onClick={(e) => { e.stopPropagation(); openGameEdit(g); }}
                         aria-label={`Edit game ${g.season_year} ${g.opponent}`}
                         className="grid h-7 w-6 flex-shrink-0 place-items-center rounded-[7px] text-[12px] text-ink-3 hover:bg-raised hover:text-ink" title="Edit game">✎</button>
+                    )}
+                    {onRechartGame && editingGameId !== g.id && (gamePlayCounts[g.id] ?? 0) > 0 && (
+                      <button type="button" disabled={rechartingId != null}
+                        onClick={(e) => { e.stopPropagation(); void rechartChecked(g); }}
+                        aria-label={`Rechart game ${g.season_year} ${g.opponent}`}
+                        title="Rechart: its plays go to the archive (kept) and the game opens empty to chart again"
+                        className={`grid h-7 w-6 flex-shrink-0 place-items-center rounded-[7px] text-[13px] text-ink-3 hover:bg-raised hover:text-ink disabled:opacity-50 ${rechartingId === g.id ? "animate-pulse" : ""}`}>↻</button>
                     )}
                     <button
                       type="button"

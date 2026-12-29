@@ -120,6 +120,11 @@ export function usePlayByPlay(prospectName: string, gameId: string | null, match
     queueFor,
     setOn: (next: boolean) => save({ off: !next }),
     setSkip: (next: number) => save({ skip: next }),
+    /** A game recharted from empty: its carries count from the first again (any game, not only the open one). */
+    resetSkip: (forGameId: string) => {
+      const theirs = settings[forGameId];
+      if (theirs?.skip) setSettings({ ...settings, [forGameId]: { ...theirs, skip: 0 } });
+    },
     pickAthlete: (id: string) => save({ athlete: id || undefined, skip: 0 }),
     /** Takes an ESPN link or game id; false when it is neither. */
     setLink: (input: string): boolean => {

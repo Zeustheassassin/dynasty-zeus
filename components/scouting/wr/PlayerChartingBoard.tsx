@@ -18,6 +18,7 @@ import ChartingBoard, { type ChartingBoardConfig } from "../shared/ChartingBoard
 import { SampleTotalLabel, SetAsideMark } from "../shared/SampleSwitch";
 import type { OverviewData } from "../overview/ProspectOverview";
 import { useChartingState } from "../shared/hooks/useChartingState";
+import { chartedSpans } from "../../../lib/scouting/gameCharted";
 import { usePlayTags } from "../shared/hooks/usePlayTags";
 import PlayTagControls, { PlayTagBadges } from "../shared/PlayTagControls";
 import RouteVariantPicker, { RouteVariantMark } from "../shared/RouteVariantPicker";
@@ -330,6 +331,8 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
     return map;
   }, [plays, games, wrModel]);
 
+  // When each game was charted: the day its plays were saved (the date on each game's row).
+  const gameCharted = useMemo(() => chartedSpans(plays), [plays]);
   const gamePlayCounts = useMemo(() => {
     const map: Record<string, number> = {};
     for (const p of plays) map[p.game_id] = (map[p.game_id] ?? 0) + 1;
@@ -418,12 +421,12 @@ export default function PlayerChartingBoard({ prospect, initialGameId, onBack, o
 
   return (
     <ChartingBoard
-      prospect={prospect} config={wrConfig} overviewData={overviewData} gamePlayCounts={gamePlayCounts}
+      prospect={prospect} config={wrConfig} overviewData={overviewData} gamePlayCounts={gamePlayCounts} gameCharted={gameCharted}
       tab={tab} games={games} selectedGameId={selectedGameId} loading={loading}
       showAddGame={showAddGame} newGame={newGame} savingGame={savingGame} gameError={gameError}
       editBio={editBio} bio={bio} savingBio={savingBio} onBack={onBack}
       onTabChange={onTabChange} onSelectGame={onSelectGame} onToggleAddGame={onToggleAddGame}
-      onNewGameChange={onNewGameChange} onAddGame={onAddGame} onDeleteGame={onDeleteGame} onUpdateGame={onUpdateGame}
+      onNewGameChange={onNewGameChange} onAddGame={onAddGame} onDeleteGame={onDeleteGame} onRechartGame={cs.onRechartGame} onUpdateGame={onUpdateGame}
       onToggleEditBio={onToggleEditBio} onBioChange={onBioChange} onSaveBio={onSaveBio}
       sampleSwitch={sampleSwitch} onSetCountInSample={cs.onSetCountInSample} sampleError={cs.sampleError}
       renderGameBadge={(g) => {

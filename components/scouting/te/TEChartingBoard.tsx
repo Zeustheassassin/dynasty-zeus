@@ -34,6 +34,7 @@ import {
 import { PlayList, type PlayKind } from "../shared/PlayList";
 import { HEAD_ROW, ROW, SectionCard, TABLE, TABLE_BOX, TD, TH } from "../shared/look";
 import { useChartingState } from "../shared/hooks/useChartingState";
+import { chartedSpans } from "../../../lib/scouting/gameCharted";
 import { usePlayTags } from "../shared/hooks/usePlayTags";
 import PlayTagControls, { PlayTagBadges } from "../shared/PlayTagControls";
 import RouteVariantPicker, { RouteVariantMark } from "../shared/RouteVariantPicker";
@@ -272,6 +273,8 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
     };
   }, [samplePlays]);
 
+  // When each game was charted: the day its plays were saved (the date on each game's row).
+  const gameCharted = useMemo(() => chartedSpans(plays), [plays]);
   const gamePlayCounts = useMemo(() => {
     const map: Record<string, number> = {};
     for (const p of plays) map[p.game_id] = (map[p.game_id] ?? 0) + 1;
@@ -474,12 +477,12 @@ export default function TEChartingBoard({ prospect, initialGameId, onBack, onDat
 
   return (
     <ChartingBoard
-      prospect={prospect} config={TE_CONFIG} overviewData={overviewData} gamePlayCounts={gamePlayCounts}
+      prospect={prospect} config={TE_CONFIG} overviewData={overviewData} gamePlayCounts={gamePlayCounts} gameCharted={gameCharted}
       tab={tab} games={games} selectedGameId={selectedGameId} loading={loading}
       showAddGame={showAddGame} newGame={newGame} savingGame={savingGame} gameError={gameError}
       editBio={editBio} bio={bio} savingBio={savingBio} onBack={onBack}
       onTabChange={onTabChange} onSelectGame={onSelectGame} onToggleAddGame={onToggleAddGame}
-      onNewGameChange={onNewGameChange} onAddGame={onAddGame} onDeleteGame={onDeleteGame} onUpdateGame={onUpdateGame}
+      onNewGameChange={onNewGameChange} onAddGame={onAddGame} onDeleteGame={onDeleteGame} onRechartGame={cs.onRechartGame} onUpdateGame={onUpdateGame}
       onToggleEditBio={onToggleEditBio} onBioChange={onBioChange} onSaveBio={onSaveBio}
       sampleSwitch={sampleSwitch} onSetCountInSample={cs.onSetCountInSample} sampleError={cs.sampleError}
       renderGameBadge={(g) => {

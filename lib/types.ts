@@ -1359,6 +1359,9 @@ export interface ScoutingGame {
    *  sample and grades (lib/scouting/sampleGames.ts). Absent before the migration
    *  (every game counts). */
   count_in_sample?: boolean;
+  /** When the game was last recharted (migration 146, lib/scouting/gameCharted.ts): its earlier plays
+   *  went to the archive and it was charted again from empty. Absent or null: never. */
+  recharted_at?: string | null;
 }
 
 // PFF match states (migration 062). auto = linked by the matcher, confirmed =

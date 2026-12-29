@@ -8,6 +8,7 @@ import { preGradeIsMirrored } from "../../../../lib/scouting/preGradeMirror";
 import { postGradeIsMirrored } from "../../../../lib/scouting/postGradeMirror";
 import { unrankUpdates } from "../../../../lib/scouting/rankReorder";
 import { FORTY_WEIGHT_MAX, FORTY_WEIGHT_MIN } from "../../../../lib/scouting/speedFloor";
+import { rechartGame as rechartGameOnServer } from "../../../../lib/scouting/gameCharted";
 import { useDeferredDataChanged } from "./useDeferredDataChanged";
 
 const log = logger("scouting/shared/useChartingState");
@@ -133,6 +134,24 @@ export function useChartingState(prospect: Prospect, options: Options) {
     onDeleteGamePlays?.(id);
     if (selectedGameId === id) setSelectedGameId(games.find((g) => g.id !== id)?.id ?? null);
     markDataDirty();
+  }
+
+  // Rechart (migration 146, gameCharted.ts): the game stays, its plays go to the archive on the
+  // server in one all-or-nothing call, and it opens empty to chart again. Nothing here changes
+  // until the server says it did. True when the game was recharted.
+  async function rechartGame(id: string): Promise<boolean> {
+    setGameError(null);
+    const r = await rechartGameOnServer(supabase, id);
+    if (!r.ok) {
+      log.error("rechart_scouting_game failed", { err: r.detail ?? r.error });
+      setGameError(r.error);
+      return false;
+    }
+    setGames((prev) => prev.map((g) => (g.id === id ? { ...g, ...r.game } : g)));
+    onDeleteGamePlays?.(id);
+    setSelectedGameId(id);
+    markDataDirty();
+    return true;
   }
 
   async function updateGame(id: string, updates: Partial<Pick<ScoutingGame, "opponent" | "season_year" | "game_type">>) {
@@ -296,6 +315,7 @@ export function useChartingState(prospect: Prospect, options: Options) {
                         setNewGame((n) => ({ ...n, ...update })),
     onAddGame:        addGame,
     onDeleteGame:     deleteGame,
+    onRechartGame:    rechartGame,
     onUpdateGame:     updateGame,
     onSetCountInSample: setCountInSample,
     onToggleEditBio:  () => setEditBio((e) => !e),

@@ -34,6 +34,7 @@ import { isRBBlock, isRBCarry, usualRBPlay, type UsualRBPlay } from "../../../li
 import RBPlayerCharts from "./RBPlayerCharts";
 import PlayByPlayBar from "./PlayByPlayBar";
 import { usePlayByPlay } from "./usePlayByPlay";
+import { chartedSpans } from "../../../lib/scouting/gameCharted";
 import { runMarks, runTagValues, type PbpQueue } from "../../../lib/scouting/playByPlay";
 import { buildRBBaselines, computeRBAboveExpectedForPlays, isKnownRun } from "../../../lib/scouting/aboveExpected";
 import { inSample, sampleSwitchFor, setAsideGameIds } from "../../../lib/scouting/sampleGames";
@@ -381,6 +382,8 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
   }, [samplePlays]);
 
   // Per-game play counts
+  // When each game was charted: the day its plays were saved (the date on each game's row).
+  const gameCharted = useMemo(() => chartedSpans(plays), [plays]);
   const gamePlayCounts = useMemo(() => {
     const map: Record<string, number> = {};
     for (const p of plays) map[p.game_id] = (map[p.game_id] ?? 0) + 1;
@@ -651,7 +654,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
       prospect={prospect}
       config={RB_CONFIG}
       overviewData={overviewData}
-      gamePlayCounts={gamePlayCounts}
+      gamePlayCounts={gamePlayCounts} gameCharted={gameCharted}
       tab={tab} games={games} selectedGameId={selectedGameId} loading={loading}
       showAddGame={showAddGame} newGame={newGame} savingGame={savingGame} gameError={gameError}
       editBio={editBio} bio={bio} savingBio={savingBio}
@@ -660,6 +663,8 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
       onNewGameChange={onNewGameChange} onAddGame={onAddGame} onDeleteGame={onDeleteGame} onUpdateGame={onUpdateGame}
       onToggleEditBio={onToggleEditBio} onBioChange={onBioChange} onSaveBio={onSaveBio}
       sampleSwitch={sampleSwitch} onSetCountInSample={cs.onSetCountInSample} sampleError={cs.sampleError}
+      // A recharted game's pre-marks start from its first carry again (the bar's skipped count is per game).
+      onRechartGame={async (id) => { if (await cs.onRechartGame(id)) pbp.resetSkip(id); }}
       renderGameBadge={(g) => {
         const rs = gameStats[g.id];
         const hasStats = !!rs && RUN_TYPE_KEYS.some((k) => rs[k].count > 0);
