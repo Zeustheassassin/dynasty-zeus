@@ -3,6 +3,7 @@ import {
   DEFAULT_SETTINGS, MAX_STARTUP_CALLS, TODO_KIND_CHOICES, isDefaultSettings, normalizeSettings, normalizeTodoTanking, withProjectionSource, withStartupCall, withStartupRoomBoard,
   losersBracketCounts, normalizeDynastyWeights, withDynastyWeights, withArchivedLeagues, withLosersBracketLeague, withLosersBracketRenewed,
   withTodoTanking,
+  withPastedInvites,
   withoutKindsOff,
 } from "@/lib/settings/appSettings";
 import { TODO_SECTION_OF, type ActionKind } from "@/lib/helpers/actionQueue";
@@ -236,6 +237,23 @@ describe("archivedLeagues", () => {
 });
 
 // The user, 12/18: the Big Board's Dynasty weights are the account's, the same on every device.
+describe("pastedInvites", () => {
+  const invite = { cycle: 2027, name: "Kaleb Webb", position: "WR", school: "Maryland", game: "hula" as const };
+  it("defaults to none, and a stored list is checked", () => {
+    expect(DEFAULT_SETTINGS.pastedInvites).toEqual([]);
+    expect(normalizeSettings(null).pastedInvites).toEqual([]);
+    expect(normalizeSettings({ pastedInvites: [invite, { ...invite, game: "rose" }, invite] }).pastedInvites).toEqual([invite]);
+    expect(normalizeSettings({ pastedInvites: "x" }).pastedInvites).toEqual([]);
+  });
+  it("a change is a new object, the same list is the same object, and it counts as a choice worth saving", () => {
+    const first = withPastedInvites(DEFAULT_SETTINGS, [invite]);
+    expect(first.pastedInvites).toEqual([invite]);
+    expect(withPastedInvites(first, [{ ...invite }])).toBe(first);
+    expect(isDefaultSettings(first)).toBe(false);
+    expect(withPastedInvites(first, []).pastedInvites).toEqual([]);
+  });
+});
+
 describe("dynastyWeights", () => {
   it("is none by default, and counts as a choice once set", () => {
     expect(DEFAULT_SETTINGS.dynastyWeights).toBeNull();

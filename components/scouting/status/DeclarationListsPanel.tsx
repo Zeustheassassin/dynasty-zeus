@@ -3,17 +3,21 @@
 // read and when; the matches that aren't sure (This is him / Not him), a status the lists disagree with (Take the
 // lists' / Keep mine), the lists disagreeing with each other (Declared / Returning by hand); and who declared or
 // took an all-star invite but is on none of his lists (Add, Add all, Don't add: never added by itself).
+// Paste invites: the all-star invites he has seen announced before a game's site lists them, kept on his account
+// and matched as one more list (lib/scouting/allStarGames.ts).
 
 import { useState } from "react";
 import { useConfirm } from "../../../lib/ConfirmContext";
 import { buttonClass } from "../../ui/Button";
 import { POS_COLOR } from "../../../lib/uiTheme";
-import { BLURB, CARD, CARD_PART, NOTICE_WARN, TITLE } from "../shared/look";
+import { BLURB, CARD, CARD_PART, FIELD_SM, NOTICE_WARN, TITLE } from "../shared/look";
 import {
-  LIST_SOURCE_LABEL, currentStatus, statusLine,
-  type CollegeStatusKind, type StatusProspect,
+  ALL_STAR_GAMES, ALL_STAR_LABEL, ALL_STAR_RANK, LIST_SOURCE_LABEL, currentStatus, statusLine,
+  type AllStarGame, type CollegeStatusKind, type StatusProspect,
 } from "../../../lib/scouting/collegeStatus";
-import { LIST_URL, listPlayerText, type ListCandidate, type ListPlayer } from "../../../lib/scouting/declarationLists";
+import {
+  LIST_URL, listPlayerText, parsePastedInvites, type ListCandidate, type ListPlayer, type PastedInvitesRead,
+} from "../../../lib/scouting/declarationLists";
 import type { CollegeStatusState } from "./useCollegeStatus";
 
 function ago(iso: string | null, now: number): string | null {
@@ -28,6 +32,14 @@ function ago(iso: string | null, now: number): string | null {
 function candidateWhy(c: ListCandidate): string {
   const name = c.why === "same_name" ? "same name" : c.why === "spelling" ? "a letter or two apart" : "another first name";
   return [name, c.sameSchool ? "his school" : "not his school", c.samePosition ? null : `listed at ${c.player.position}`].filter(Boolean).join(" · ");
+}
+
+const GAMES_BY_RANK = [...ALL_STAR_GAMES].sort((a, b) => ALL_STAR_RANK[a] - ALL_STAR_RANK[b]);
+
+/** "American Bowl 24 · Hula Bowl 35": how many of the read invites each game has. */
+function gameCounts(read: PastedInvitesRead): string {
+  return GAMES_BY_RANK.map((g) => ({ g, n: read.invites.filter((i) => i.game === g).length })).filter((c) => c.n > 0)
+    .map((c) => `${ALL_STAR_LABEL[c.g]} ${c.n}`).join(" · ");
 }
 
 function Source({ pl }: { pl: ListPlayer }) {
@@ -49,6 +61,11 @@ export default function DeclarationListsPanel({ s, name, onSkip, skipOff, today 
   const [now] = useState(() => Date.now());
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const [pasteGame, setPasteGame] = useState<AllStarGame | "">("");
+  const [pasteRead, setPasteRead] = useState<PastedInvitesRead | null>(null);
+  const [pastedShown, setPastedShown] = useState(false);
   const { listPlan: plan, lists, cycle } = s;
   const off = busy != null || s.saveState === "missing";
   const small = buttonClass("secondary", "sm");
@@ -82,6 +99,18 @@ export default function DeclarationListsPanel({ s, name, onSkip, skipOff, today 
     setNote(err);
   }
   const setKind = (p: StatusProspect, kind: CollegeStatusKind, on: string | null) => act(p.id, () => s.setStatus(p.id, kind, on));
+  function keepPasted() {
+    if (!pasteRead?.invites.length) return;
+    const added = s.addPasted(pasteRead.invites);
+    const held = pasteRead.invites.length - added;
+    setNote([
+      `${added} pasted ${added === 1 ? "invite" : "invites"} kept${held ? ` (${held} you already had)` : ""}.`,
+      lists ? "The sure ones fill by themselves; the rest are below." : "They are matched once the declaration lists read.",
+    ].join(" "));
+    setPasteRead(null);
+    setPasteText("");
+    setPasteOpen(false);
+  }
 
   const picks = plan?.rows.filter((r) => r.state === "pick") ?? [];
   const differs = plan?.rows.filter((r) => r.state === "differs") ?? [];
@@ -92,10 +121,14 @@ export default function DeclarationListsPanel({ s, name, onSkip, skipOff, today 
     <>
       <section aria-labelledby="decl-lists-title" className={CARD}>
         <div className="px-4 py-3.5">
-          <h3 id="decl-lists-title" className={TITLE}>
-            Declaration lists
-            {plan && <span className="ml-1 text-[13px] font-normal text-ink-3">{plan.counts.filled} of yours on them</span>}
-          </h3>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <h3 id="decl-lists-title" className={TITLE}>
+              Declaration lists
+              {plan && <span className="ml-1 text-[13px] font-normal text-ink-3">{plan.counts.filled} of yours on them</span>}
+            </h3>
+            <button type="button" aria-expanded={pasteOpen} onClick={() => setPasteOpen((o) => !o)}
+              className={`ml-auto ${small} ${pasteOpen ? "bg-selected" : ""}`}>Paste invites</button>
+          </div>
           <p className={`mt-1 max-w-4xl ${BLURB}`}>
             Declared, Returning and senior all-star invites from PFN&apos;s and Draftanomics&apos; trackers and the all-star games&apos; own
             rosters (Senior Bowl, Shrine Bowl, Hula Bowl, American Bowl, HBCU Legacy Bowl), read a few times a day. A game&apos;s roster is
@@ -113,8 +146,65 @@ export default function DeclarationListsPanel({ s, name, onSkip, skipOff, today 
               </li>
             ))}
             {!lists && <li>{s.listsReading ? "Reading the declaration lists…" : s.saveState === "missing" ? "Not read until migration 140 is applied" : "Not read yet"}</li>}
+            {s.pastedPlayers.length > 0 && (
+              <li>
+                {LIST_SOURCE_LABEL.pasted[0].toUpperCase() + LIST_SOURCE_LABEL.pasted.slice(1)}: {s.pastedPlayers.length} QB / RB / WR / TE{" "}
+                <button type="button" aria-expanded={pastedShown} onClick={() => setPastedShown((o) => !o)} className={buttonClass("link", "none")}>{pastedShown ? "hide" : "show"}</button>
+              </li>
+            )}
           </ul>
         </div>
+        {pasteOpen && (
+          <div className={`${CARD_PART} space-y-3`}>
+            <p className={`max-w-4xl ${BLURB}`}>
+              Invites you have seen announced before a game&apos;s site lists them. One player a line: name, position, school, game
+              (&quot;Kaleb Webb, WR, Maryland, Hula Bowl&quot;). They are kept on your account and matched like a game&apos;s own roster: his name,
+              position and school fill by themselves, anything less waits below, and nobody is added to your lists without you. A
+              player in two games is recorded with the Senior Bowl first, then the Shrine Bowl. A line marked unconfirmed is left out.
+            </p>
+            <textarea className="h-36 w-full rounded-[9px] border border-line-strong bg-ground px-3 py-2 text-[13px] text-ink placeholder:text-ink-3 focus:border-ink-3 focus:outline-none"
+              aria-label="All-star invites, one player a line" placeholder={"Kaleb Webb, WR, Maryland, American Bowl + Hula Bowl\nOwen McCown, QB, UTSA, Hula Bowl"}
+              value={pasteText} onChange={(e) => { setPasteText(e.target.value); setPasteRead(null); }} />
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-2 text-ink-2">A line that names no game is the
+                <select className={FIELD_SM} value={pasteGame} onChange={(e) => { setPasteGame(e.target.value as AllStarGame | ""); setPasteRead(null); }}>
+                  <option value="">(left out)</option>
+                  {GAMES_BY_RANK.filter((g) => g !== "other").map((g) => <option key={g} value={g}>{ALL_STAR_LABEL[g]}</option>)}
+                </select>
+              </label>
+              <button type="button" disabled={!pasteText.trim()} onClick={() => setPasteRead(parsePastedInvites(pasteText, cycle, pasteGame || null))} className={small}>Read the lines</button>
+              {pasteRead && pasteRead.invites.length > 0 && (
+                <button type="button" disabled={off} onClick={keepPasted} className={buttonClass("primary", "sm")}>
+                  Keep {pasteRead.players} {pasteRead.players === 1 ? "player" : "players"}
+                </button>
+              )}
+            </div>
+            {pasteRead && (
+              <div className="space-y-2 text-ink-2">
+                <p>
+                  <span className="font-semibold text-ink">{pasteRead.players} {pasteRead.players === 1 ? "player" : "players"} read</span>
+                  {pasteRead.invites.length > 0 && <>: {gameCounts(pasteRead)}</>}
+                  {pasteRead.invites.length > pasteRead.players && <> ({pasteRead.invites.length - pasteRead.players} in two games)</>}
+                </p>
+                {pasteRead.left.length > 0 && (
+                  <p className="text-gold">{pasteRead.left.length} left out: {pasteRead.left.map((l) => `${l.line} (${l.why})`).join(" · ")}</p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {pastedShown && s.pastedPlayers.length > 0 && (
+          <ul aria-label="The invites you pasted">
+            {s.pastedPlayers.map((pl) => (
+              <li key={pl.key} className={li}>
+                <span className={POS_COLOR[pl.position] ?? "text-ink-3"}>{pl.position}</span>
+                <span className="text-ink-2">{listPlayerText(pl)}</span>
+                <button type="button" disabled={off} className={`ml-auto ${ghost}`} title="Take this pasted line off, and the invite it gave"
+                  onClick={() => act(pl.key, () => s.removePasted(pl))}>Remove</button>
+              </li>
+            ))}
+          </ul>
+        )}
         {(s.listsError || note) && (
           <div className={`${CARD_PART} space-y-2`}>
             {s.listsError && <p className={NOTICE_WARN}>{s.listsError}</p>}

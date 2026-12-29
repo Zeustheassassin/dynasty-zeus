@@ -52,6 +52,7 @@ import { schoolKey } from "./fortyFill";
 import { schoolByExactName } from "./opponentTier";
 import { lookupConference } from "./schoolConferences";
 import type { DueItem } from "./dueNow";
+import { ALL_STAR_GAMES, ALL_STAR_LABEL, type AllStarGame } from "./allStarGames";
 
 export const COLLEGE_STATUSES = ["declared", "returning", "transferred"] as const;
 export type CollegeStatusKind = (typeof COLLEGE_STATUSES)[number];
@@ -81,17 +82,18 @@ export interface CollegeStatus {
 
 /** The public lists Declared / Returning and the all-star invites are read from. */
 export const LIST_SOURCES = ["pfn", "draftanomics", "seniorbowl", "shrine", "hula", "american", "hbcu"] as const;
-export type ListSource = (typeof LIST_SOURCES)[number];
+export type SiteListSource = (typeof LIST_SOURCES)[number];
+/** The invites the user pasted himself (seen on social media before a game's site lists them): no site to read. */
+export const PASTED_SOURCE = "pasted";
+export type ListSource = SiteListSource | typeof PASTED_SOURCE;
 export const LIST_SOURCE_LABEL: Record<ListSource, string> = {
   pfn: "PFN", draftanomics: "Draftanomics", seniorbowl: "Senior Bowl", shrine: "Shrine Bowl", hula: "Hula Bowl", american: "American Bowl", hbcu: "HBCU Legacy Bowl",
+  pasted: "your pasted list",
 };
-export const isListSource = (v: unknown): v is ListSource => (LIST_SOURCES as readonly unknown[]).includes(v);
+export const isListSource = (v: unknown): v is ListSource => v === PASTED_SOURCE || (LIST_SOURCES as readonly unknown[]).includes(v);
 
-export const ALL_STAR_GAMES = ["senior", "shrine", "hula", "american", "hbcu", "other"] as const;
-export type AllStarGame = (typeof ALL_STAR_GAMES)[number];
-export const ALL_STAR_LABEL: Record<AllStarGame, string> = {
-  senior: "Senior Bowl", shrine: "Shrine Bowl", hula: "Hula Bowl", american: "American Bowl", hbcu: "HBCU Legacy Bowl", other: "All-star game",
-};
+// The games themselves live in allStarGames.ts (no imports, so the account settings can read them).
+export { ALL_STAR_GAMES, ALL_STAR_LABEL, ALL_STAR_RANK, isAllStarGame, type AllStarGame } from "./allStarGames";
 
 /** An accepted all-star game invite, from the lists: always the lists', never set by hand. */
 export interface AllStarInvite {

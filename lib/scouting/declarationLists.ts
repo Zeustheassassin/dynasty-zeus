@@ -47,10 +47,11 @@ import { nameKey, pairWhyKeys, type PairWhy } from "./draftNameCheck";
 import { schoolKey } from "./fortyFill";
 import { lookupConference } from "./schoolConferences";
 import {
-  ALL_STAR_LABEL, DAY_RE, LIST_SOURCE_LABEL, SKILL, WHY_RANK,
+  ALL_STAR_LABEL, ALL_STAR_RANK, DAY_RE, LIST_SOURCE_LABEL, PASTED_SOURCE, SKILL, WHY_RANK,
   deaccent, firstNamesRelated, httpUrl, readCollegeStatus, sameSchool, sameStatus, saved, schoolId, sameSchoolId, shownAllStar, shownStatus, squash,
-  type AllStarGame, type AllStarInvite, type CollegeStatus, type ListSource, type StatusProspect, type StatusWrite,
+  type AllStarGame, type AllStarInvite, type CollegeStatus, type ListSource, type SiteListSource, type StatusProspect, type StatusWrite,
 } from "./collegeStatus";
+import { pastedInviteKey, type PastedInvite } from "./allStarGames";
 
 export type ListStatus = "declared" | "returning";
 
@@ -73,7 +74,7 @@ export interface ListRow {
 
 /** How one list's read went. */
 export interface ListSourceRead {
-  source: ListSource;
+  source: SiteListSource;
   url: string;
   ok: boolean;
   /** Its QB / RB / WR / TE / ATH rows. */
@@ -94,7 +95,7 @@ export interface DeclarationsResponse {
   sources: ListSourceRead[];
 }
 
-export const LIST_URL: Record<ListSource, string> = {
+export const LIST_URL: Record<SiteListSource, string> = {
   pfn: "https://www.profootballnetwork.com/nfl-draft-hq/draft-declarations",
   draftanomics: "https://draftanomics.com/declarations",
   seniorbowl: "https://www.seniorbowl.com/accepted-invites/",
@@ -413,7 +414,7 @@ export interface ListPlayer {
   rows: ListRow[];
 }
 
-const SOURCE_ORDER: Record<ListSource, number> = { pfn: 0, draftanomics: 1, seniorbowl: 2, shrine: 3, american: 4, hula: 5, hbcu: 6 };
+const SOURCE_ORDER: Record<ListSource, number> = { pfn: 0, draftanomics: 1, seniorbowl: 2, shrine: 3, american: 4, hula: 5, hbcu: 6, pasted: 7 };
 const minDay = (days: (string | null)[]) => days.filter((d): d is string => d != null).sort()[0] ?? null;
 const uniqSources = (rows: ListRow[]) => [...new Set(rows.map((r) => r.source))].sort((a, b) => SOURCE_ORDER[a] - SOURCE_ORDER[b]);
 
@@ -439,8 +440,10 @@ export function mergeListRows(rows: readonly ListRow[]): ListPlayer[] {
       const kinds = new Set(said.map((r) => r.status));
       const conflict = kinds.size > 1;
       const status = kinds.size === 1 ? [...kinds][0] : null;
-      const stars = c.filter((r) => r.allStar);
-      const game = stars.find((r) => r.allStar !== "other")?.allStar ?? stars[0]?.allStar ?? null;
+      // In two games: the more important one is his for the record (ALL_STAR_RANK), with its own day and lists.
+      const invited = c.filter((r) => r.allStar);
+      const game = invited.map((r) => r.allStar!).sort((a, b) => ALL_STAR_RANK[a] - ALL_STAR_RANK[b])[0] ?? null;
+      const stars = invited.filter((r) => r.allStar === game);
       out.push({
         key: listPlayerKey(first.name, first.school, first.position),
         name: first.name, position: first.position, school: first.school,
@@ -519,6 +522,125 @@ export function listAllStar(pl: ListPlayer, cycle: number): AllStarInvite | null
 const sameAllStar = (a: AllStarInvite | null | undefined, b: AllStarInvite | null | undefined) =>
   (a ?? null) === (b ?? null) || (!!a && !!b && a.game === b.game && a.cycle === b.cycle && a.key === b.key && a.on === b.on
     && (a.src ?? []).join() === (b.src ?? []).join());
+
+/**
+ * The invite to keep when the lists give `next` and `stored` is saved: the lists', unless the saved one is this
+ * draft's and a more important game (a Senior Bowl invite isn't replaced by a Hula Bowl one because the Senior
+ * Bowl's page didn't read this time, or because only a pasted list names him).
+ */
+export function invitePick(stored: AllStarInvite | null | undefined, next: AllStarInvite | null, cycle: number): AllStarInvite | null {
+  if (!next) return stored ?? null;
+  const pastedOnly = !!next.src?.length && next.src.every((s) => s === PASTED_SOURCE);
+  return pastedOnly && stored && stored.cycle === cycle && ALL_STAR_RANK[stored.game] < ALL_STAR_RANK[next.game] ? stored : next;
+}
+
+// ── Invites the user pasted ─────────────────────────────────
+// What he has seen announced before a game's site lists it (allStarGames.ts). One player a line, the fields
+// split by commas, tabs or " - ": name, position, school, game ("Kaleb Webb, WR, Maryland, American Bowl + Hula
+// Bowl"). A line marked unconfirmed is left out, and a position other than QB / RB / WR / TE; a line with no
+// position is kept as ATH (matched by name, asked about, never added by itself).
+
+export interface PastedInvitesRead {
+  invites: PastedInvite[];
+  /** Players read (one in two games is one). */
+  players: number;
+  /** Lines not taken, and why. */
+  left: { line: string; why: string }[];
+}
+
+const ANY_POSITION = /^(QB|RB|HB|TB|FB|WR|TE|ATH|OL|OT|OG|IOL|T|G|C|DL|DT|DE|NT|EDGE|ED|LB|ILB|OLB|MLB|CB|DB|S|FS|SS|SAF|K|PK|P|LS)$/i;
+/** A position written inside the name field ("WR Kaleb Webb"): two letters or more, in capitals, so an initial isn't one. */
+const NAME_POSITION = /^(QB|RB|HB|TB|FB|WR|TE|ATH|OL|OT|OG|IOL|DL|DT|DE|NT|EDGE|LB|ILB|OLB|MLB|CB|DB|FS|SS|PK|LS)$/;
+const NAME_SUFFIX = /^(jr|sr|ii|iii|iv|v)\.?$/i;
+const UNSURE = /unconfirmed|not confirmed|unverified|rumou?r|\?/i;
+const GAME_WORDS: readonly [AllStarGame, RegExp][] = [
+  ["senior", /senior bowl|sr\.? bowl/i],
+  ["shrine", /shrine|east[- ]west/i],
+  ["american", /(?<!all[- ])american bowl/i],
+  ["hula", /hula/i],
+  ["hbcu", /hbcu|legacy bowl/i],
+];
+/** The games a piece of text names, the most important first; a bowl or all-star game it doesn't know is "other". */
+export function allStarGamesIn(text: string): AllStarGame[] {
+  const found = GAME_WORDS.filter(([, re]) => re.test(text)).map(([g]) => g);
+  if (found.length) return found.sort((a, b) => ALL_STAR_RANK[a] - ALL_STAR_RANK[b]);
+  return /\bbowl\b|all[- ]star|showcase/i.test(text) ? ["other"] : [];
+}
+
+/**
+ * A pasted list of invites for the `cycle` draft. `fallback`: the game for a line that names none (null = such a
+ * line is left out).
+ */
+export function parsePastedInvites(text: string, cycle: number, fallback: AllStarGame | null = null): PastedInvitesRead {
+  const invites: PastedInvite[] = [];
+  const left: PastedInvitesRead["left"] = [];
+  const seen = new Set<string>();
+  const who = new Set<string>();
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (UNSURE.test(line)) { left.push({ line, why: "marked unconfirmed" }); continue; }
+    const fields = line.replace(/^\s*(\d+[.)]?|[-•*])\s+/, "").split(/\t|,|;|\s[-–—|]\s/).map((f) => f.trim()).filter(Boolean);
+    let nameField = fields.shift() ?? "";
+    while (fields[0] && NAME_SUFFIX.test(fields[0])) nameField += ` ${fields.shift()}`;
+    const words = nameField.split(/\s+/).filter(Boolean);
+    let pos: string | null = null;
+    if (words.length > 2 && NAME_POSITION.test(words[0])) pos = words.shift()!;
+    else if (words.length > 2 && NAME_POSITION.test(words[words.length - 1].replace(/[()]/g, ""))) pos = words.pop()!.replace(/[()]/g, "");
+    let school: string | null = null;
+    const games: AllStarGame[] = [];
+    for (const f of fields) {
+      if (pos == null && ANY_POSITION.test(f)) { pos = f; continue; }
+      const g = allStarGamesIn(f);
+      if (g.length) { games.push(...g); continue; }
+      if (school == null && /[a-z]{2}/i.test(f)) school = f;
+    }
+    const name = ownCase(words.join(" ")).replace(/\s+/g, " ");
+    if (squash(name).length < 4) { left.push({ line, why: "no name read" }); continue; }
+    const position = pos == null ? "ATH" : listPosition(pos);
+    if (!position) { left.push({ line, why: `${pos!.toUpperCase()} isn't QB / RB / WR / TE` }); continue; }
+    const of = games.length ? [...new Set(games)] : fallback ? [fallback] : [];
+    if (!of.length) { left.push({ line, why: "no game on the line" }); continue; }
+    who.add(`${squash(name)}|${position}|${school ? schoolKey(deaccent(school)) : ""}`);
+    for (const game of of) {
+      const invite: PastedInvite = { cycle, name, position, school, game };
+      const k = pastedInviteKey(invite);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      invites.push(invite);
+    }
+  }
+  return { invites, players: who.size, left };
+}
+
+/** The pasted invites of `cycle` as one more list's rows. */
+export function pastedRows(invites: readonly PastedInvite[], cycle: number): ListRow[] {
+  return invites.filter((i) => i.cycle === cycle).map((i) => ({
+    source: PASTED_SOURCE, name: i.name, position: i.position, school: i.school, status: null, allStar: i.game, on: null, link: null,
+    note: `Accepted ${ALL_STAR_LABEL[i.game]} invite`,
+  }));
+}
+
+/** The pasted invites without the ones that are `pl`'s (his pasted rows). */
+export function withoutPastedPlayer(invites: readonly PastedInvite[], pl: ListPlayer, cycle: number): PastedInvite[] {
+  const his = new Set(pl.rows.filter((r) => r.source === PASTED_SOURCE && r.allStar)
+    .map((r) => pastedInviteKey({ cycle, name: r.name, position: r.position, school: r.school, game: r.allStar! })));
+  return invites.filter((i) => !his.has(pastedInviteKey(i)));
+}
+
+/**
+ * Taking a pasted player off: the prospects whose invite came from him (with the pasted list among its sources)
+ * lose it; one a site's roster also names is filled again from the site at the next match.
+ */
+export function pastedRemovalWrites(prospects: readonly StatusProspect[], pl: ListPlayer): StatusWrite[] {
+  const out: StatusWrite[] = [];
+  for (const p of prospects) {
+    const stored = readCollegeStatus(p.college_status);
+    if (stored.allstar?.key !== pl.key || !stored.allstar.src?.includes(PASTED_SOURCE)) continue;
+    out.push({ id: p.id, college_status: saved(stored.status ?? null, stored.not ?? [], null) });
+  }
+  return out;
+}
 
 /**
  * The lists against the user's undrafted QB / RB / WR / TE: who is on them, who needs a look, what to save, and
@@ -618,7 +740,7 @@ export function planLists(prospects: readonly StatusProspect[], players: readonl
         row = { prospect: p, state: "filled", player: own, candidates: [] };
       }
     }
-    const allstar = own?.allStar ? listAllStar(own, cycle) : stored.allstar ?? null;
+    const allstar = invitePick(stored.allstar, own ? listAllStar(own, cycle) : null, cycle);
     if (own?.allStar && !row) row = { prospect: p, state: "filled", player: own, candidates: [] };
     if (!own) {
       const list = cands.get(p.id)!;
@@ -656,7 +778,7 @@ export function pickListWrite(p: Pick<StatusProspect, "id" | "college_status">, 
   const cur = stored.status && stored.status.cycle === cycle ? stored.status : null;
   const keep = cur && (cur.by === "user" || cur.by === "portal");
   const status = keep ? stored.status! : listStatus(pl, cycle) ?? stored.status ?? null;
-  const allstar = listAllStar(pl, cycle) ?? stored.allstar ?? null;
+  const allstar = invitePick(stored.allstar, listAllStar(pl, cycle), cycle);
   return { id: p.id, college_status: saved(status, (stored.not ?? []).filter((k) => k !== pl.key), allstar) };
 }
 
@@ -669,7 +791,7 @@ export function keepMineListWrite(p: Pick<StatusProspect, "id" | "college_status
 /** "Take the lists'": the lists' status in place of his own. */
 export function takeListWrite(p: Pick<StatusProspect, "id" | "college_status">, pl: ListPlayer, cycle: number): StatusWrite {
   const stored = readCollegeStatus(p.college_status);
-  return { id: p.id, college_status: saved(listStatus(pl, cycle) ?? stored.status ?? null, stored.not ?? [], listAllStar(pl, cycle) ?? stored.allstar ?? null) };
+  return { id: p.id, college_status: saved(listStatus(pl, cycle) ?? stored.status ?? null, stored.not ?? [], invitePick(stored.allstar, listAllStar(pl, cycle), cycle)) };
 }
 
 // ── Adding the ones not on his lists ────────────────────────

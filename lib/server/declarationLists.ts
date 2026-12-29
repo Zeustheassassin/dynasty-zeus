@@ -19,7 +19,7 @@ import {
   HBCU_DATA_URL, LIST_URL, parseAllStarPage, parseDraftanomics, parseHbcu, parsePfn, parseSeniorBowl, parseShrineBowl, rosterPageOf, sitemapPages,
   type AllStarRead, type DeclarationsResponse, type ListRow, type ListSourceRead,
 } from "../scouting/declarationLists";
-import { LIST_SOURCES, type AllStarGame, type ListSource } from "../scouting/collegeStatus";
+import { LIST_SOURCES, type AllStarGame, type SiteListSource } from "../scouting/collegeStatus";
 
 /** Six hours: declarations come a few a day in December and January. */
 export const DECLARATION_REVALIDATE_S = 6 * 3600;
@@ -49,7 +49,7 @@ const fromAllStar = (a: AllStarRead, readAt: string | null, url?: string): Sourc
  * A game whose site has no fixed roster page: its sitemap's roster page for `cycle` (rosterPageOf), read when its
  * address or heading says `cycle`. No such page yet is pending.
  */
-const sitemapGame = (source: ListSource, game: AllStarGame, sitemap: string) => async (get: Get, cycle: number): Promise<SourceRead> => {
+const sitemapGame = (source: SiteListSource, game: AllStarGame, sitemap: string) => async (get: Get, cycle: number): Promise<SourceRead> => {
   const sm = await get(sitemap, "application/xml,text/xml");
   if (!sm.ok) throw new ReadError(`its site map answered ${sm.status}`, sm.readAt);
   const page = rosterPageOf(sitemapPages(sm.text), cycle);
@@ -61,7 +61,7 @@ const sitemapGame = (source: ListSource, game: AllStarGame, sitemap: string) => 
   return fromAllStar(a, r.readAt, page.url);
 };
 
-const READ: Record<ListSource, (get: Get, cycle: number) => Promise<SourceRead>> = {
+const READ: Record<SiteListSource, (get: Get, cycle: number) => Promise<SourceRead>> = {
   pfn: htmlList(LIST_URL.pfn, parsePfn),
   draftanomics: htmlList(LIST_URL.draftanomics, parseDraftanomics),
   seniorbowl: htmlList(LIST_URL.seniorbowl, parseSeniorBowl),
@@ -81,7 +81,7 @@ const READ: Record<ListSource, (get: Get, cycle: number) => Promise<SourceRead>>
   },
 };
 
-async function readOne(source: ListSource, cycle: number, get: Get): Promise<{ read: ListSourceRead; rows: ListRow[] }> {
+async function readOne(source: SiteListSource, cycle: number, get: Get): Promise<{ read: ListSourceRead; rows: ListRow[] }> {
   const url = LIST_URL[source];
   const fail = (error: string, readAt: string | null = null) => ({ read: { source, url, ok: false, rows: 0, error, readAt }, rows: [] });
   try {

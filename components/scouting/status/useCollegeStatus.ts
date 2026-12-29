@@ -13,6 +13,10 @@
 // Declared / Returning and all-star invites save themselves; the rest, and the
 // players who declared or took an invite and are on none of his lists (offered
 // to be added, never added by itself), wait on the tab.
+//
+// The all-star invites he pasted himself (AppSettings.pastedInvites, on the
+// account) are one more list beside the sites': the same matching, the same
+// questions, the same offer to add.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../../lib/supabaseclient";
@@ -23,9 +27,13 @@ import {
   type StatusChecks, type StatusProspect, type StatusWrite,
 } from "../../../lib/scouting/collegeStatus";
 import {
-  keepMineListWrite, mergeListRows, newProspectFields, pickListWrite, planLists, takeListWrite,
+  keepMineListWrite, mergeListRows, newProspectFields, pastedRemovalWrites, pastedRows, pickListWrite, planLists, takeListWrite, withoutPastedPlayer,
   type DeclarationsResponse, type ListPlan, type ListPlayer,
 } from "../../../lib/scouting/declarationLists";
+import { addPastedInvites, type PastedInvite } from "../../../lib/scouting/allStarGames";
+import { PASTED_SOURCE } from "../../../lib/scouting/collegeStatus";
+import { withPastedInvites } from "../../../lib/settings/appSettings";
+import { useAppSettingsContext } from "../../../lib/AppSettingsContext";
 import type { Prospect } from "../../../lib/types";
 import { pffAuthHeader } from "../pff/pffClient";
 
@@ -75,6 +83,12 @@ export interface CollegeStatusState {
   keepMineList: (prospectId: string, player: ListPlayer) => Promise<boolean>;
   /** Adds list players as prospects (this draft's class, his position). Resolves with how many failed. */
   addPlayers: (players: readonly ListPlayer[]) => Promise<number>;
+  /** The players of the all-star invites he pasted for this draft, as the lists hold them. */
+  pastedPlayers: readonly ListPlayer[];
+  /** Keeps pasted invites on the account (the ones already held aren't kept twice); gives how many were new. */
+  addPasted: (invites: readonly PastedInvite[]) => number;
+  /** Takes a pasted player off, and the invite it gave anyone. */
+  removePasted: (player: ListPlayer) => Promise<boolean>;
 }
 
 function toStatusProspect(p: Prospect): StatusProspect {
@@ -191,8 +205,16 @@ export function useCollegeStatus(
   }, [ready, hasProspects, read, readDecl]);
 
   const plan = useMemo(() => (portal ? planPortal(all, portal.rows, cycle) : null), [portal, all, cycle]);
+  // The invites he pasted, as one more list. Only once the sites' lists are in, so a player a site also names is
+  // matched once, with the more important game.
+  const { settings, updateSettings } = useAppSettingsContext();
+  const pastedJson = useMemo(() => JSON.stringify(pastedRows(settings.pastedInvites, cycle)), [settings.pastedInvites, cycle]);
   // The lists are matched on top of what the portal is about to save, so the two never write one prospect apart.
-  const players = useMemo(() => (lists ? mergeListRows(lists.rows) : null), [lists]);
+  const players = useMemo(
+    () => (lists ? mergeListRows([...lists.rows, ...(JSON.parse(pastedJson) as DeclarationsResponse["rows"])]) : null),
+    [lists, pastedJson],
+  );
+  const pastedPlayers = useMemo(() => (players ?? []).filter((pl) => pl.rows.some((r) => r.source === PASTED_SOURCE)), [players]);
   const afterPortal = useMemo(() => {
     if (!plan?.writes.length) return all;
     const w = new Map(plan.writes.map((x) => [x.id, x.college_status]));
@@ -323,6 +345,21 @@ export function useCollegeStatus(
     return list.length - added.length;
   }, [cycle, onAdded]);
 
+  const addPasted = useCallback((invites: readonly PastedInvite[]): number => {
+    let added = 0;
+    updateSettings((s) => {
+      const next = addPastedInvites(s.pastedInvites, invites);
+      added = next.added;
+      return withPastedInvites(s, next.invites);
+    });
+    return added;
+  }, [updateSettings]);
+  // His lines go first (so the match doesn't fill the invite straight back), then the invite they gave.
+  const removePasted = useCallback(async (player: ListPlayer) => {
+    updateSettings((s) => withPastedInvites(s, withoutPastedPlayer(s.pastedInvites, player, cycle)));
+    return save(pastedRemovalWrites(all, player));
+  }, [updateSettings, save, all, cycle]);
+
   const recheck = useCallback(() => {
     tried.current = null;
     // "missing" too: Re-check is how a migration just applied is picked up without a reload.
@@ -334,6 +371,6 @@ export function useCollegeStatus(
 
   return {
     cycle, portal, reading, listError, saveState, saveError, plan, checks, all, setStatus, setMany, clear, pick, notHim, moveClass, moveSchool, recheck,
-    lists, listsReading, listsError, listPlan, pickList, takeList, keepMineList, addPlayers,
+    lists, listsReading, listsError, listPlan, pickList, takeList, keepMineList, addPlayers, pastedPlayers, addPasted, removePasted,
   };
 }

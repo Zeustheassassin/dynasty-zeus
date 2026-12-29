@@ -71,6 +71,12 @@
 //                    list; the server's own reads of the account's leagues
 //                    (the crons, the saved sims, the grades) leave these out
 //                    (lib/server/archivedLeagues.ts).
+//   pastedInvites    the all-star invites the user pasted on Scouting →
+//                    College status (2026-12-28: "this list of players that i
+//                    have seen accept social media invites to allstar games"),
+//                    one player in one game a line, read beside the games' own
+//                    rosters (lib/scouting/allStarGames.ts). On the account so
+//                    the ones still to settle are the same on every device.
 // ============================================================
 import type { ActionKind } from "../helpers/actionQueue";
 import { TANK_SWAP_MIN_GAIN_DEFAULT } from "../helpers/actionQueue";
@@ -79,6 +85,7 @@ import type { SectionId } from "../siteNav";
 import { isStartupClass, type StartupClass } from "../helpers/startupClass";
 import { isRoomBoard, type RoomBoard } from "../helpers/startupMarketBoard";
 import { DEFAULT_DYNASTY_WEIGHTS, WEIGHT_MIN, weightMax, type DynastyWeights } from "../scouting/dynastyScore";
+import { normalizePastedInvites, samePastedInvites, type PastedInvite } from "../scouting/allStarGames";
 
 /** A phone bar slot: a fixed section, or "season" (Gameday in season, Draft in draft season, Scouting otherwise). */
 export type PhoneSlot = "season" | Exclude<SectionId, "home" | "leagues">;
@@ -109,6 +116,8 @@ export interface AppSettings {
   dynastyWeights: DynastyWeights | null;
   /** League ids the account has archived in Sleeper, as last read: out of the app's league list. Written by the app. */
   archivedLeagues: string[];
+  /** The all-star invites the user pasted (Scouting → College status), read beside the games' own rosters. */
+  pastedInvites: PastedInvite[];
 }
 
 export const PHONE_SLOT_CHOICES: readonly PhoneSlot[] = ["season", "trade", "gameday", "draft", "scouting", "players", "management"];
@@ -128,6 +137,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   losersBracketLeagues: [],
   dynastyWeights: null,
   archivedLeagues: [],
+  pastedInvites: [],
 };
 
 /** Every To-Do kind, grouped the way the To-Do screen's tabs are, with what switching it off drops. */
@@ -187,7 +197,7 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 
 /** Settings read from storage (the account's row or the device's copy), each value checked; anything off is the default. */
 export function normalizeSettings(raw: unknown): AppSettings {
-  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS, phoneSlots: [...DEFAULT_PHONE_SLOTS], upkeepDone: {}, startupCalls: {}, todoTanking: null, losersBracketLeagues: [], dynastyWeights: null, archivedLeagues: [] };
+  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS, phoneSlots: [...DEFAULT_PHONE_SLOTS], upkeepDone: {}, startupCalls: {}, todoTanking: null, losersBracketLeagues: [], dynastyWeights: null, archivedLeagues: [], pastedInvites: [] };
   const projectionSource: LineupSource | null = raw.projectionSource === "model" || raw.projectionSource === "consensus" ? raw.projectionSource : null;
   const projectionSourceAt = typeof raw.projectionSourceAt === "string" && Number.isFinite(Date.parse(raw.projectionSourceAt)) ? raw.projectionSourceAt : null;
   const kinds = Array.isArray(raw.todoKindsOff)
@@ -227,7 +237,14 @@ export function normalizeSettings(raw: unknown): AppSettings {
     losersBracketLeagues,
     dynastyWeights: normalizeDynastyWeights(raw.dynastyWeights),
     archivedLeagues: leagueIdList(raw.archivedLeagues, MAX_ARCHIVED_LEAGUES),
+    pastedInvites: normalizePastedInvites(raw.pastedInvites),
   };
+}
+
+/** The settings with the pasted all-star invites replaced. The same object back when they are the ones already held. */
+export function withPastedInvites(s: AppSettings, invites: readonly PastedInvite[]): AppSettings {
+  const next = normalizePastedInvites(invites);
+  return samePastedInvites(s.pastedInvites, next) ? s : { ...s, pastedInvites: next };
 }
 
 const WEIGHT_KEYS = Object.keys(DEFAULT_DYNASTY_WEIGHTS) as (keyof DynastyWeights)[];
@@ -334,7 +351,8 @@ export function isDefaultSettings(s: AppSettings): boolean {
     && Object.keys(s.startupCalls).length === 0
     && s.startupRoomBoard === DEFAULT_SETTINGS.startupRoomBoard
     && s.losersBracketLeagues.length === 0
-    && s.dynastyWeights === null;
+    && s.dynastyWeights === null
+    && s.pastedInvites.length === 0;
 }
 
 /** The To-Do list without the kinds switched off. The same array back when nothing is off. */

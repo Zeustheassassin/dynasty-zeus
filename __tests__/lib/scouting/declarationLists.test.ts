@@ -3,8 +3,10 @@ import {
   allStarGameOf, draftFocus, inDraftWhy, jsonObjectsAt, keepMineListWrite, listPlayerKey, mergeListRows, newProspectFields, nextPayload,
   parseAllStarPage, parseDraftanomics, parseHbcu, parsePfn, parseSeniorBowl, parseShrineBowl, pickListWrite, planLists, rosterPageOf, saysCycleRoster,
   sitemapPages, skipMarkCycle, takeListWrite, titleCaseName,
+  allStarGamesIn, invitePick, parsePastedInvites, pastedRemovalWrites, pastedRows, withoutPastedPlayer,
   type ListRow,
 } from "../../../lib/scouting/declarationLists";
+import { addPastedInvites, normalizePastedInvites, type PastedInvite } from "../../../lib/scouting/allStarGames";
 import {
   allStarLine, clearStatusWrite, collegeStatusItems, passesStatusFilter, planPortal, readCollegeStatus, statusChecks, statusLine, toPortalRows,
   type CollegeStatusSaved, type StatusDueInputs, type StatusProspect,
@@ -412,5 +414,134 @@ describe("Due now", () => {
     expect(item.note).toContain("Declaration lists: 30 QBs / RBs / WRs / TEs on them, 9 matched to yours.");
     const [quiet] = collegeStatusItems(new Date(2026, 11, 12), { ...base, lists: { toPick: 0, differs: 0, conflict: 0, notOnLists: 0, filled: 9, listed: 30 } }, () => null);
     expect(quiet.state).toBe("waiting");
+  });
+});
+
+// ── Invites the user pasted (2026-12-28) ────────────────────
+// The silent risks: an unconfirmed line counted as an invite, a lesser game recorded over the Senior or Shrine
+// Bowl, a pasted line adding someone to the lists by itself, and a removed line leaving its invite behind.
+
+describe("pasted all-star invites", () => {
+  const PASTE = [
+    "Kaleb Webb, WR, Maryland, American Bowl + Hula Bowl",
+    "Max Reese, FB, North Texas, American Bowl",
+    "Samuel Gbatu Jr., WR, UC Davis, American Bowl",
+    "Leon Haughton, Jr., TE, Old Dominion, Hula Bowl",
+    "Dominique Henry, WR, Florida Atlantic, Hula Bowl (unconfirmed)",
+    "Kyrie Tyson, WR, Lincoln (PA), HBCU Legacy Bowl",
+    "Jaylen Jennings, RB, Arkansas-Pine Bluff, HBCU Legacy Bowl",
+    "",
+    "3. WR Gavin Freeman - Baylor - Senior Bowl",
+    "Owen McCown, QB, UTSA",
+    "T J Finley, Hula Bowl",
+  ].join("\n");
+
+  it("reads a line's name, position, school and games; leaves out the unconfirmed and the other positions", () => {
+    const read = parsePastedInvites(PASTE, CYCLE);
+    expect(read.invites.map((i) => `${i.name}|${i.position}|${i.school}|${i.game}`)).toEqual([
+      "Kaleb Webb|WR|Maryland|american", "Kaleb Webb|WR|Maryland|hula",
+      "Samuel Gbatu Jr.|WR|UC Davis|american",
+      "Leon Haughton Jr.|TE|Old Dominion|hula",
+      "Kyrie Tyson|WR|Lincoln (PA)|hbcu",
+      "Jaylen Jennings|RB|Arkansas-Pine Bluff|hbcu",
+      "Gavin Freeman|WR|Baylor|senior",
+      "T J Finley|ATH|null|hula",
+    ]);
+    expect(read.players).toBe(7);
+    expect(read.invites.every((i) => i.cycle === CYCLE)).toBe(true);
+    expect(read.left).toEqual([
+      { line: "Max Reese, FB, North Texas, American Bowl", why: "FB isn't QB / RB / WR / TE" },
+      { line: "Dominique Henry, WR, Florida Atlantic, Hula Bowl (unconfirmed)", why: "marked unconfirmed" },
+      { line: "Owen McCown, QB, UTSA", why: "no game on the line" },
+    ]);
+    // A line with no game takes the one picked for the paste.
+    expect(parsePastedInvites("Owen McCown, QB, UTSA", CYCLE, "hula").invites).toEqual([{ cycle: CYCLE, name: "Owen McCown", position: "QB", school: "UTSA", game: "hula" }]);
+  });
+
+  it("names the games in a piece of text, the most important first; the high-school All-American Bowl is none of them", () => {
+    expect(allStarGamesIn("Hula Bowl + Shrine Bowl")).toEqual(["shrine", "hula"]);
+    expect(allStarGamesIn("East-West Shrine / Senior Bowl")).toEqual(["senior", "shrine"]);
+    expect(allStarGamesIn("All-American Bowl")).toEqual(["other"]);
+    expect(allStarGamesIn("Bowling Green")).toEqual([]);
+    expect(allStarGamesIn("Maryland")).toEqual([]);
+  });
+
+  it("a player in two games is recorded with the Senior Bowl first, then the Shrine Bowl, whichever list is read first", () => {
+    const pasted = pastedRows(parsePastedInvites("Kaleb Webb, WR, Maryland, American Bowl + Hula Bowl\nGavin Freeman, WR, Baylor, American Bowl\nAlex Honig, TE, Northwestern, Hula Bowl", CYCLE).invites, CYCLE);
+    const players = mergeListRows([
+      ...pasted,
+      row("GAVIN FREEMAN", "WR", "Baylor", { source: "seniorbowl", status: null, allStar: "senior", on: null }),
+      row("Alex Honig", "TE", "Northwestern", { source: "shrine", status: null, allStar: "shrine", on: "2026-12-02" }),
+    ]);
+    expect(players.map((pl) => [pl.name, pl.allStar, pl.allStarSrc, pl.allStarOn])).toEqual([
+      ["Alex Honig", "shrine", ["shrine"], "2026-12-02"],
+      ["GAVIN FREEMAN", "senior", ["seniorbowl"], null],
+      ["Kaleb Webb", "american", ["pasted"], null],
+    ]);
+    expect(pastedRows([{ cycle: 2026, name: "Old One", position: "WR", school: "Iowa", game: "hula" }], CYCLE)).toEqual([]);
+  });
+
+  it("a pasted line never replaces a more important game already saved, but a site's list still corrects one", () => {
+    const senior = { game: "senior" as const, cycle: CYCLE, key: "k", on: null, src: ["seniorbowl" as const] };
+    const pastedHula = { game: "hula" as const, cycle: CYCLE, key: "k", on: null, src: ["pasted" as const] };
+    expect(invitePick(senior, pastedHula, CYCLE)).toBe(senior);
+    expect(invitePick(pastedHula, senior, CYCLE)).toBe(senior);
+    expect(invitePick({ ...senior, cycle: 2026 }, pastedHula, CYCLE)).toBe(pastedHula);
+    const siteShrine = { game: "shrine" as const, cycle: CYCLE, key: "k", on: null, src: ["pfn" as const] };
+    expect(invitePick(senior, siteShrine, CYCLE)).toBe(siteShrine);
+    expect(invitePick(senior, null, CYCLE)).toBe(senior);
+
+    // The Senior Bowl's page didn't read this time and only the pasted line names him: his Senior Bowl invite stays.
+    const p = prospect("Gavin Freeman", "WR", "Baylor", { college_status: { allstar: { game: "senior", cycle: CYCLE, key: listPlayerKey("Gavin Freeman", "Baylor", "WR"), on: null, src: ["seniorbowl"] } } });
+    const out = plan([p], pastedRows(parsePastedInvites("Gavin Freeman, WR, Baylor, American Bowl", CYCLE).invites, CYCLE));
+    expect(out.writes).toEqual([]);
+    expect(out.counts.filled).toBe(1);
+  });
+
+  it("fills his own prospect, asks about a line with no position, and only offers the ones not on his lists", () => {
+    const mine = prospect("Jaylen Jennings", "RB", "Arkansas-Pine Bluff", { college_status: { status: { status: "declared", cycle: CYCLE, on: "2026-12-18", by: "list", key: listPlayerKey("Jaylen Jennings", "Arkansas-Pine Bluff", "RB"), src: ["pfn"] } } });
+    const finley = prospect("T.J. Finley", "QB", "Tulane");
+    const rows = [
+      row("Jaylen Jennings", "RB", "Arkansas-Pine Bluff", { on: "2026-12-18", link: null }),
+      ...pastedRows(parsePastedInvites(PASTE, CYCLE).invites, CYCLE),
+    ];
+    const out = plan([mine, finley], rows);
+    // His Declared stays, the invite sits beside it.
+    expect(out.writes).toEqual([{ id: mine.id, college_status: {
+      status: { status: "declared", cycle: CYCLE, on: "2026-12-18", by: "list", key: listPlayerKey("Jaylen Jennings", "Arkansas-Pine Bluff", "RB"), src: ["pfn"] },
+      allstar: { game: "hbcu", cycle: CYCLE, key: listPlayerKey("Jaylen Jennings", "Arkansas-Pine Bluff", "RB"), on: null, src: ["pasted"] },
+    } }]);
+    expect(out.rows.find((r) => r.prospect.id === finley.id)).toMatchObject({ state: "pick" });
+    expect(out.newPlayers.map((pl) => pl.name)).toEqual(["Gavin Freeman", "Kaleb Webb", "Kyrie Tyson", "Leon Haughton Jr.", "Samuel Gbatu Jr."]);
+    // Added in his position, this draft's class, a senior's last year.
+    expect(newProspectFields(out.newPlayers[1], CYCLE)).toMatchObject({ name: "Kaleb Webb", position: "WR", school: "Maryland", draft_class_year: CYCLE, eligible_thru_year: CYCLE });
+  });
+
+  it("taking a pasted player off drops his lines and the invite they gave, and nobody else's", () => {
+    const invites = parsePastedInvites(PASTE, CYCLE).invites;
+    const players = mergeListRows(pastedRows(invites, CYCLE));
+    const webb = players.find((pl) => pl.name === "Kaleb Webb")!;
+    const left = withoutPastedPlayer(invites, webb, CYCLE);
+    expect(left).toHaveLength(invites.length - 2);
+    expect(left.some((i) => i.name === "Kaleb Webb")).toBe(false);
+
+    const his = prospect("Kaleb Webb", "WR", "Maryland", { college_status: { allstar: { game: "american", cycle: CYCLE, key: webb.key, on: null, src: ["pasted"] }, not: ["x"] } });
+    const fromSite = prospect("Kaleb Webb", "WR", "Maryland", { college_status: { allstar: { game: "american", cycle: CYCLE, key: webb.key, on: null, src: ["american"] } } });
+    const other = prospect("Gavin Freeman", "WR", "Baylor", { college_status: { allstar: { game: "senior", cycle: CYCLE, key: "list:gavinfreeman|baylor|wr", on: null, src: ["pasted"] } } });
+    expect(pastedRemovalWrites([his, fromSite, other], webb)).toEqual([{ id: his.id, college_status: { not: ["x"] } }]);
+  });
+
+  it("keeps a pasted invite once, and drops a stored one that isn't one", () => {
+    const a: PastedInvite = { cycle: CYCLE, name: "Kaleb Webb", position: "WR", school: "Maryland", game: "hula" };
+    const first = addPastedInvites([], [a, { ...a, name: "KALEB WEBB" }, { ...a, game: "american" }]);
+    expect(first).toMatchObject({ added: 2 });
+    expect(addPastedInvites(first.invites, [a])).toEqual({ invites: first.invites, added: 0 });
+    expect(normalizePastedInvites([a, { ...a, position: "FB" }, { ...a, game: "rose" }, { ...a, cycle: "2027" }, { ...a, name: "" }, null, "x"])).toEqual([a]);
+    expect(normalizePastedInvites("nope")).toEqual([]);
+  });
+
+  it("an invite from the pasted list reads as such", () => {
+    expect(allStarLine({ game: "american", cycle: 2027, key: "k", on: null, src: ["pasted"] })).toBe("Accepted an American Bowl invite (2027 draft) · from your pasted list");
+    expect(readCollegeStatus({ allstar: { game: "hula", cycle: 2027, key: "k", on: null, src: ["pasted", "nope"] } }).allstar).toMatchObject({ src: ["pasted"] });
   });
 });
