@@ -64,6 +64,7 @@ import { correctionFor, withGarbageWeight, type CorrectionKey } from "./tagCorre
 import { runMixWeight, type RunMix } from "./runMix";
 import { routeCoverageOffset } from "./routeCoveragePattern";
 import { sampleGameToProspect } from "./sampleGames";
+import { shortYardageSituation } from "./rbCarry";
 
 // A model fit on `plays` (its training set, already filtered), with the tag
 // correction for `key` on top when one is switched on.
@@ -335,9 +336,13 @@ export function computeRBAboveExpected(
 // stuff away. Run type and formation are left out as in SRAE's reasoning
 // (which runs a back gets tracks his team). Short yardage is charted on the
 // tagged and the filled carries only: a run without it is pulled neither way.
+// It is the SITUATION that is evened for (3 or fewer to go, rbCarry.ts), not
+// the tag: since 2026-12-30 the tag is off on a short-yardage run that gained
+// 4 or more, and a run is never stuffed for 4, so evening by the tag would
+// read every back's short-yardage stuff rate off his worst runs there.
 const RB_STUFF_DIMS: DifficultyDim<RBPlay>[] = [
   [["loaded", "unloaded"], (pl) => (pl.loaded_box ? "loaded" : "unloaded")],
-  [["short", "not_short"], (pl) => (pl.short_yardage == null ? null : pl.short_yardage ? "short" : "not_short")],
+  [["short", "not_short"], (pl) => { const short = shortYardageSituation(pl); return short == null ? null : short ? "short" : "not_short"; }],
 ];
 const RB_STUFF_DESIGN = makeDesign(RB_STUFF_DIMS);
 const rbStuffed = (pl: RBPlay) => (pl.run_stuff ? 1 : 0);

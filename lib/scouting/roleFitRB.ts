@@ -66,6 +66,7 @@ import {
 } from "./roleFit";
 import { sampleGameToProspect } from "./sampleGames";
 import { isCountOnlyRoute } from "./routeVariants";
+import { shortYardageSituation } from "./rbCarry";
 
 // Fewer known runs than this: no bucket.
 export const RB_MIN_RUNS = 25;
@@ -113,7 +114,9 @@ const isZone = (pl: RBPlay) => pl.run_type === "outside_zone" || pl.run_type ===
 const isGap = (pl: RBPlay) => pl.run_type === "outside_man_gap" || pl.run_type === "inside_man_gap";
 const isInside = (pl: RBPlay) => pl.run_type === "inside_zone" || pl.run_type === "inside_man_gap";
 const isOutside = (pl: RBPlay) => pl.run_type === "outside_zone" || pl.run_type === "outside_man_gap";
-const isShortYardage = (pl: RBPlay) => isKnownRun(pl) && pl.short_yardage === true;
+// Run with 3 or fewer to go (rbCarry.ts), whatever it gained: since 2026-12-30 the Short yardage tag is off on
+// a run that gained 4 or more, and a goal-line back who breaks one long has still converted it.
+const isShortYardage = (pl: RBPlay) => isKnownRun(pl) && shortYardageSituation(pl) === true;
 
 // Tagged short-yardage / goal-line runs before their success counts.
 export const RB_SY_TAG_MIN = 10;

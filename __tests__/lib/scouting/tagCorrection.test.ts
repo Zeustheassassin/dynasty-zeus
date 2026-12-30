@@ -643,6 +643,60 @@ describe("carries whose down and distance were filled in later (2026-12-24)", ()
   });
 });
 
+describe("RB short yardage: learned from the situation, judged by the tag (2026-12-30)", () => {
+  // Backs charted with every tag. One carry in four is run with 2 to go: 40% of those gain 6 (a success that
+  // beat his 4-yard bar, so the tag is off), 35% convert for 2 (tag on), 25% are stopped (tag on). Every other
+  // carry is 1st & 10 and wins half the time.
+  interface C { game_id: string; pid: string; box: "a"; y: number; third_fourth_down: boolean; short_yardage: boolean; hit_behind_line: boolean; distance: number; yards: number }
+  const D = makeDesign<C>([[["a"], (p) => p.box]]);
+  const won = (p: C) => p.y;
+  const tagged = () => true;
+  const r = rng(23), carries: C[] = [];
+  for (let k = 0; k < 16; k++) {
+    for (let i = 0; i < 120; i++) {
+      const short = i % 4 === 0, roll = r();
+      const yards = short ? (roll < 0.4 ? 6 : roll < 0.75 ? 2 : 0) : roll < 0.5 ? 5 : 1;
+      carries.push({
+        game_id: `g${k}`, pid: `p${k}`, box: "a", y: short ? (yards > 0 ? 1 : 0) : yards >= 4 ? 1 : 0,
+        third_fourth_down: false, hit_behind_line: false, distance: short ? 2 : 10, yards, short_yardage: short && yards < 4,
+      });
+    }
+  }
+  const base = fitFromPlays(carries, D, won, 3);
+  const fit = { ...base, model: base.model!, correction: correctionFor("rb_srae", base, { rows: carries, outcome: won, tagged }) };
+  const normal = carries.find((p) => p.distance === 10)!;
+  const conversion = carries.find((p) => p.distance === 2 && p.yards === 2)!;
+  const stopped = carries.find((p) => p.distance === 2 && p.yards === 0)!;
+  const broke = carries.find((p) => p.distance === 2 && p.yards === 6)!;
+  const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+
+  it("a conversion under 4 yards and a stop are still judged against the short-yardage rate", () => {
+    expect(expectedFor(fit, conversion)).toBeGreaterThan(expectedFor(fit, normal) + 0.1);
+    expect(expectedFor(fit, stopped)).toBe(expectedFor(fit, conversion));
+  });
+
+  it("a short-yardage run that gained 4+ is judged exactly as any other run", () => {
+    expect(broke.short_yardage).toBe(false);
+    expect(expectedFor(fit, broke)).toBe(expectedFor(fit, normal));
+  });
+
+  it("fit on the tag itself, short yardage would read as no easier: the 2-yard conversion would get full credit", () => {
+    const naiveSpecs = enabledSpecs("rb_srae").map(({ learnBucketOf: _learn, ...spec }) => spec);
+    const naive = { ...fit, correction: fitTagCorrection({ ...base, model: base.model! }, { rows: carries, outcome: won, tagged }, naiveSpecs) };
+    expect(expectedFor(naive, conversion)).toBeLessThan(expectedFor(naive, normal) + 0.05);
+  });
+
+  it("keeps the tagged carries' expected total where today's model puts it", () => {
+    const today = sum(carries.map((p) => expectedFor({ ...base, model: base.model! }, p)));
+    expect(sum(carries.map((p) => expectedFor(fit, p)))).toBeCloseTo(today, 6);
+  });
+
+  it("is RB's alone: the TE specs learn from the tag they are judged with", () => {
+    expect(DIFFICULTY_TAGS.rb_srae.find((sp) => sp.column === "short_yardage")!.learnBucketOf).toBeTypeOf("function");
+    for (const k of ["te_saer", "te_saeb"] as const) expect(DIFFICULTY_TAGS[k].find((sp) => sp.column === "short_yardage")!.learnBucketOf).toBeUndefined();
+  });
+});
+
 describe("garbage time", () => {
   it("counts in full unless the weight says otherwise", () => {
     const w = (p: P) => (p.pid === "x" ? 0.5 : 1);

@@ -1480,6 +1480,12 @@ export interface RBPlay {
   pass_pro_loss?: RBPassProLoss | null;
   broken_tackle_after_catch?: boolean | null;
   caught_from_behind?: boolean | null;
+  /** A carry's line in the play-by-play (migration 147): the down, the yards to go, and what the run gained
+   *  as it was run (a run called back counts for what it gained). NULL = no line (a block, a route, a carry
+   *  charted without the play-by-play). Optional: absent before the migration. See lib/scouting/rbCarry.ts. */
+  down?: number | null;
+  distance?: number | null;
+  yards?: number | null;
 }
 
 // ── QB Scouting ─────────────────────────────────────────────

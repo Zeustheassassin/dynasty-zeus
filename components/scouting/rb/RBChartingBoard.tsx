@@ -18,7 +18,7 @@ import {
   StatTiles, SubRowName, playRowClass, signed,
 } from "../shared/boardParts";
 import { PlayList, type PlayKind } from "../shared/PlayList";
-import { BLURB, HEAD_ROW, LABEL, ROW, SectionCard, TABLE, TABLE_BOX, TD, TH } from "../shared/look";
+import { BLURB, FIELD_SM, HEAD_ROW, LABEL, ROW, SectionCard, TABLE, TABLE_BOX, TD, TH } from "../shared/look";
 import type { ChartingBoardConfig } from "../shared/ChartingBoard";
 import { useChartingState } from "../shared/hooks/useChartingState";
 import { usePlayTags } from "../shared/hooks/usePlayTags";
@@ -35,7 +35,7 @@ import RBPlayerCharts from "./RBPlayerCharts";
 import PlayByPlayBar from "./PlayByPlayBar";
 import { usePlayByPlay } from "./usePlayByPlay";
 import { chartedSpans } from "../../../lib/scouting/gameCharted";
-import { runMarks, runTagValues, type PbpQueue } from "../../../lib/scouting/playByPlay";
+import { carryLine, runMarks, runTagValues, type CarryLine, type PbpQueue } from "../../../lib/scouting/playByPlay";
 import { buildRBBaselines, computeRBAboveExpectedForPlays, isKnownRun } from "../../../lib/scouting/aboveExpected";
 import { inSample, sampleSwitchFor, setAsideGameIds } from "../../../lib/scouting/sampleGames";
 import type {
@@ -168,6 +168,8 @@ interface Props {
   leaguePlays: RBPlay[];
 }
 
+const DOWN_LABELS: Record<number, string> = { 1: "1st", 2: "2nd", 3: "3rd", 4: "4th" };
+
 // The run schemes the per-game success rates are split by (Outside/Inside Zone, Outside/Inside Gap).
 const RUN_TYPE_KEYS = ["outside_zone", "inside_zone", "outside_man_gap", "inside_man_gap"] as const;
 const RUN_TYPE_LABELS: { key: typeof RUN_TYPE_KEYS[number]; label: string }[] = [
@@ -188,6 +190,10 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
   // PFF's missed tackles and 10+ yard runs score them. Old plays keep their
   // stored broken_tackle / explosive_play; new ones take the DB default.
   const [runStuff, setRunStuff]                   = useState(false);
+  // A carry's line in the play-by-play, saved with it (migration 147): what the run gained, which he can
+  // correct or type in ("" = not known), and the down and yards to go it was run on (the scorer's only).
+  const [yards, setYards]                         = useState("");
+  const [carrySpot, setCarrySpot]                 = useState<Pick<CarryLine, "down" | "distance"> | null>(null);
   // Split out wide at the snap: asked with the formation on every play, RB by default.
   const [alignedAsWr, setAlignedAsWr]             = useState(false);
   // The route off the WR / TE tree and its sub-route (migration 077). The bucket is
@@ -434,6 +440,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
     setSuccess(marks ? marks.success : usualPlay?.runType ? usualPlay.success : null);
     setLoadedBox(false);
     setRunStuff(marks ? marks.runStuff : false);
+    takeLine(run ? carryLine(run) : null);
     setAlignedAsWr(usualPlay?.alignedAsWr ?? false);
     setRouteDetail(null);
     variant.reset(null);
@@ -442,6 +449,22 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
     setRbTargeted(false);
     setRbOutcome(null);
     setPlayNotes("");
+  }
+
+  // The form's line: a queued carry's, a carry being edited's, or none.
+  function takeLine(line: { down?: number | null; distance?: number | null; yards?: number | null } | null) {
+    setYards(line?.yards != null ? String(line.yards) : "");
+    setCarrySpot(line?.down != null && line.distance != null ? { down: line.down, distance: line.distance } : null);
+  }
+
+  // What a play saves of it: a carry its line (yards as typed, when they are a whole number a run can gain),
+  // anything else nothing.
+  function linePayload(carry: boolean): { down: number | null; distance: number | null; yards: number | null } {
+    const typed = yards.trim() === "" ? null : Number(yards);
+    const gained = typed != null && Number.isInteger(typed) && typed >= -99 && typed <= 100 ? typed : null;
+    return carry
+      ? { down: carrySpot?.down ?? null, distance: carrySpot?.distance ?? null, yards: gained }
+      : { down: null, distance: null, yards: null };
   }
 
   // Split out wide offers the whole WR / TE tree; back in the backfield, a route
@@ -478,6 +501,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
     setRunStuff(marks.runStuff);
     for (const [column, value] of Object.entries(runTagValues(marks))) tags.set(column, value);
     if (marks.gun) setFormation("gun");
+    takeLine(carryLine(run));
     setPremarkId(run.id);
   }
 
@@ -487,6 +511,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
     if (premarkId === null || premarkId !== queue?.nextRun?.id) return;
     for (const column of Object.keys(runTagValues(runMarks(queue.nextRun)))) tags.set(column, false);
     setRunStuff(false);
+    takeLine(null);
     setPremarkId(null);
   }
 
@@ -548,6 +573,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
       loaded_box: (isRoute || isBlockPlay || isDecoy) ? false : loadedBox,
       // Unblocked defender isn't charted since 2026-12-24 (the user): a new play takes the column's default (false).
       run_stuff: (isRoute || isBlockPlay || isDecoy) ? false : runStuff,
+      ...linePayload(isCarry),
       ...tags.payload(tagFacts),
       play_notes: playNotes || null,
     }).select().single();
@@ -572,6 +598,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
     setSuccess(pl.run_type !== "route" ? pl.success : null);
     setLoadedBox(pl.loaded_box ?? false);
     setRunStuff(pl.run_stuff ?? false);
+    takeLine(pl);
     setAlignedAsWr(pl.aligned_as_wr ?? false);
     setRouteDetail(pl.route_detail ?? null);
     if (pl.route_detail) variant.startEdit(pl.route_variant);
@@ -611,6 +638,8 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
       // a play edited into a non-carry clears them (they were only ever on carries).
       ...((isRoute || isBlockPlay || isDecoy) ? { broken_tackle: false, explosive_play: false, unblocked_defender: false } : {}),
       run_stuff: (isRoute || isBlockPlay || isDecoy) ? false : runStuff,
+      // A carry keeps its line (the yards as they now read); a play edited into a non-carry loses it.
+      ...linePayload(isCarry),
       // No tag columns at all when the play predates the tags.
       ...tags.payload(tagFacts),
       play_notes: playNotes || null,
@@ -1000,6 +1029,16 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                   <Choice on={success === false} tone="bad" className="!h-12" onClick={() => setSuccess(false)}>✗ FAIL</Choice>
                 </ChoiceRow>
 
+                {/* What the run gained: the play-by-play's line fills it, and it is his to correct. For yards per carry. */}
+                <label className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className={LABEL}>Yards gained</span>
+                  <input type="number" inputMode="numeric" step={1} min={-99} max={100} aria-label="Yards gained" className={`${FIELD_SM} w-20 tabular-nums`}
+                    value={yards} onChange={(e) => setYards(e.target.value)} placeholder="—" />
+                  <span className="text-[12px] text-ink-3">
+                    {carrySpot ? `${DOWN_LABELS[carrySpot.down] ?? `Down ${carrySpot.down}`} & ${carrySpot.distance} in the play-by-play` : "Not known: left out of his yards per carry"}
+                  </span>
+                </label>
+
                 {/* Post-play flags, then the carry's tags (hit behind the line, missed read) */}
                 <div className="space-y-2">
                   <ChoiceRow label="Play Flags" hint="select if yes" wrap={false}>
@@ -1061,6 +1100,7 @@ export default function RBChartingBoard({ prospect, initialGameId, onBack, onDat
                         <>
                           {pl.loaded_box && <span className="text-gold">LB</span>}
                           <span className={pl.success ? "text-good" : "text-bad"}>{pl.success ? "✓" : "✗"}</span>
+                          {pl.yards != null && <span className="tabular-nums text-ink-2" title="Yards gained">{pl.yards} yd</span>}
                           {pl.broken_tackle && <span>BT</span>}
                           {pl.explosive_play && <span className="text-good">EXP</span>}
                           {pl.run_stuff && <span className="text-bad">STF</span>}

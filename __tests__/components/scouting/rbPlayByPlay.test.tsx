@@ -198,6 +198,50 @@ describe("the RB board marked from the play-by-play", () => {
     expect(marks()).toMatchObject({ success: false, fail: false });
   });
 
+  it("saves each carry's line with it, and nothing on a play that isn't a carry (migration 147)", async () => {
+    renderBoard();
+    await screen.findByText(/Next carry, 1 of 3:/);
+    expect((screen.getByLabelText("Yards gained") as HTMLInputElement).value).toBe("72");
+    expect(await log()).toMatchObject({ down: 1, distance: 10, yards: 72 });
+    await screen.findByText(/Next carry, 2 of 3:/);
+    click("Pass Block");
+    expect(await log()).toMatchObject({ run_type: "pass_block", down: null, distance: null, yards: null });
+    await waitFor(() => expect((screen.getByLabelText("Yards gained") as HTMLInputElement).value).toBe("-2"));
+    expect(screen.getByText(/3rd & 2 in the play-by-play/)).toBeTruthy();
+    // The yards are his to correct: the scorer's down and yards to go stay.
+    fireEvent.change(screen.getByLabelText("Yards gained"), { target: { value: "-1" } });
+    expect(await log()).toMatchObject({ down: 3, distance: 2, yards: -1, short_yardage: true });
+  });
+
+  it("a short-yardage run that beat the 4-yard bar opens without the Short yardage tag (2026-12-30)", async () => {
+    fetchMock.mockImplementation(async () => ({ ok: true, status: 200, json: async () => ({
+      ...FEED, plays: [pbpPlay("r1", "run", 3, 2, 5), pbpPlay("r2", "run", 3, 2, 3), pbpPlay("r3", "run", 4, 1, 0)],
+    }) }));
+    renderBoard();
+    // His example: a 5-yard gain on 3rd & 2 "just counts as a normal successful run". The down stays tagged.
+    await screen.findByText(/Next carry, 1 of 3:/);
+    expect(marks()).toMatchObject({ success: true, thirdFourth: true, short: false });
+    expect(await log()).toMatchObject({ success: true, third_fourth_down: true, short_yardage: false, down: 3, distance: 2, yards: 5 });
+    // A 3-yard gain on 3rd & 2 keeps it, and so does a stop.
+    await screen.findByText(/Next carry, 2 of 3:/);
+    await waitFor(() => expect(marks()).toMatchObject({ success: true, thirdFourth: true, short: true }));
+    expect(await log()).toMatchObject({ success: true, short_yardage: true, yards: 3 });
+    await screen.findByText(/Next carry, 3 of 3:/);
+    await waitFor(() => expect(marks()).toMatchObject({ fail: true, thirdFourth: true, short: true }));
+  });
+
+  it("without a play-by-play the yards are blank and can be typed in", async () => {
+    TABLES.scouting_game_context = [];
+    renderBoard();
+    await screen.findByText(/isn't matched to its play-by-play yet/);
+    click("✓ SUCCESS");
+    expect(screen.getByText(/Not known: left out of his yards per carry/)).toBeTruthy();
+    expect(await log()).toMatchObject({ down: null, distance: null, yards: null });
+    click("✓ SUCCESS");
+    fireEvent.change(screen.getByLabelText("Yards gained"), { target: { value: "8" } });
+    expect(await log()).toMatchObject({ down: null, distance: null, yards: 8 });
+  });
+
   it("Skip and Back move the queued carry, and the form with it", async () => {
     renderBoard();
     await screen.findByText(/Next carry, 1 of 3:/);

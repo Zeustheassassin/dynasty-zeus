@@ -40,6 +40,7 @@ import {
   type DifficultyCorrection, type DifficultyDesign, type FittedDifficulty,
 } from "./difficultyModel";
 import type { PlayEra } from "./playEra";
+import { shortYardageSituation } from "./rbCarry";
 
 /** Which Above-Expected model a correction belongs to. */
 export type CorrectionKey = "qb_aae" | "rb_srae" | "wr_sae" | "te_saer" | "te_saeb";
@@ -60,6 +61,9 @@ export interface DifficultyTagSpec {
   /** A bucket read from more than the column (TE-SAEB's 3rd/4th down, split
    *  by pass or run block). Absent: the column's own value. */
   bucketOf?: (row: object) => string | null;
+  /** The bucket a row is LEARNED with, when it isn't the one it is judged with (RB short yardage, below):
+   *  the tag's effect is fit on these buckets, then applied, and the level anchored, on the row's own. */
+  learnBucketOf?: (row: object) => string | null;
   /** A sub-route spec (subRouteSpecs below): the route family it splits. Its
    *  effects are re-centered within the family's split routes, so they only
    *  move credit between that family's routes. */
@@ -78,6 +82,22 @@ const RED_ZONE: DifficultyTagSpec = { column: "red_zone", label: "Red zone", buc
 const THIRD_FOURTH: DifficultyTagSpec = { column: "third_fourth_down", label: "3rd/4th down", buckets: ON };
 const SHORT_YARDAGE: DifficultyTagSpec = { column: "short_yardage", label: "Short yardage / goal line", buckets: ON };
 const SITUATIONS = [RED_ZONE, THIRD_FOURTH, SHORT_YARDAGE] as const;
+// RB short yardage, by the user's rule of 2026-12-30 (rbCarry.ts): the tag is off on a short-yardage run that
+// gained 4 or more ("i dont want a guy who has a 5 or 8 yard run to get penelised because it was 'technically
+// short yardage' because he actually beat my normal metric ... you get the actuall success rate points and not
+// the discounted short yardage success rate points"). So the tag now knows part of the result, and fit on
+// itself it would say short yardage is no easier (the tagged runs are the failures and the conversions under 4
+// yards: about 53% won, the 4+ gains that made it 73% are gone), which would hand the 2-yard conversion full
+// credit: the opposite of what he uses the tag for. The effect is therefore learned from the SITUATION (3 or
+// fewer to go, read off the saved yards to go, whatever the run gained) and applied to the carries that keep
+// the tag: a conversion under 4 yards and a failure are judged against the short-yardage rate as before, and a
+// 4+ gain is judged as any other run. The level is still anchored on the judged carries, so the tagged
+// carries' expected total stays what today's model says: the credit the 4+ gains get back comes off the other
+// tagged carries a little each, not out of thin air.
+const RB_SHORT_YARDAGE: DifficultyTagSpec = {
+  ...SHORT_YARDAGE,
+  learnBucketOf: (row) => (shortYardageSituation(row) === true ? "on" : null),
+};
 // Doubled on a route, on top of its coverage (migration 072, WR and TE).
 const DOUBLE_COVERAGE: DifficultyTagSpec = { column: "double_coverage", label: "Double coverage", buckets: ON };
 
@@ -103,7 +123,7 @@ export const DIFFICULTY_TAGS: Record<CorrectionKey, readonly DifficultyTagSpec[]
     { column: "play_action", label: "Play action", buckets: ON },
     { column: "tight_window", label: "Tight window", buckets: ON },
   ],
-  rb_srae: [{ column: "hit_behind_line", label: "Hit behind the line", buckets: ON }, THIRD_FOURTH, SHORT_YARDAGE],
+  rb_srae: [{ column: "hit_behind_line", label: "Hit behind the line", buckets: ON }, THIRD_FOURTH, RB_SHORT_YARDAGE],
   wr_sae: [DOUBLE_COVERAGE, RED_ZONE],
   te_saer: [DOUBLE_COVERAGE, ...SITUATIONS],
   te_saeb: [{ column: "blocked_defender", label: "Blocked LB / DB (vs DL)", buckets: ["lb", "db"] }, RED_ZONE, TE_BLOCK_THIRD_FOURTH, SHORT_YARDAGE],
@@ -404,6 +424,12 @@ export function fitTagCorrection<T extends Row>(
   const design = correctionDesign<T>(specs);
   const zBase = tagged.map((r) => baseLogitFor(base, r));
   const colsOf = tagged.map((r) => design.cols(r));
+  // A spec learned on other buckets than it is judged with (learnBucketOf): the fit reads those, and
+  // everything after it (the level, the families, the judging) the row's own.
+  const learnDesign = specs.some((sp) => sp.learnBucketOf)
+    ? correctionDesign<T>(specs.map((sp) => (sp.learnBucketOf ? { ...sp, bucketOf: sp.learnBucketOf } : sp)))
+    : design;
+  const learnCols = learnDesign === design ? colsOf : tagged.map((r) => learnDesign.cols(r));
   // Never-won buckets' columns: their routes are pinned at 0% (below), so they
   // stay out of the fit.
   const neverWonCols = new Set<number>();
@@ -414,7 +440,7 @@ export function fitTagCorrection<T extends Row>(
     }
   }
   const pinned = colsOf.map((cs) => cs.some((c) => neverWonCols.has(c)));
-  const fitRows = tagged.flatMap((r, i) => (pinned[i] ? [] : [{ cols: colsOf[i], y: inp.outcome(r), w: count(r), offset: zBase[i] }]));
+  const fitRows = tagged.flatMap((r, i) => (pinned[i] ? [] : [{ cols: learnCols[i], y: inp.outcome(r), w: count(r), offset: zBase[i] }]));
   const fitted = fitRows.length ? fitDifficultyModel(fitRows, design.size, lambda) : new Float64Array(design.size);
   if (!fitted) return null;
   // Sub-route specs' columns (each family's buckets), kept out of the level:

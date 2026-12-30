@@ -19,6 +19,7 @@ import { isGradedThrow, isRBRun, percentileRanks, playsByProspect, type Overview
 import { computeRadarTier, type RadarTier } from "./radarTier";
 import { isTaggedPlay } from "./playEra";
 import { isCountOnlyRoute } from "./routeVariants";
+import { shortYardageSituation } from "./rbCarry";
 import {
   CELL_TIER_MIN, COVERAGE_RANK_MIN, OVERALL_RANK_MIN, QB_DEPTHS, QB_FIELD_ZONES, QB_RANK_MIN, QB_SITUATIONS, QB_SPLITS, QB_TIER_MIN,
   RB_CONCEPTS, RB_EXTRAS, RB_EXTRA_RANK_MIN, RB_RANK_MIN, RB_ROUTE_KINDS, RB_SITUATIONS, RB_SPLITS, RB_TIER_MIN, ROUTE_TIER_MIN,
@@ -182,7 +183,8 @@ const RB_IN: Record<RBSituationKey, (p: RBPlay) => boolean> = {
   light: (p) => p.loaded_box !== true,
   rz: (p) => p.red_zone === true,
   third: (p) => p.third_fourth_down === true,
-  short: (p) => p.short_yardage === true,
+  // Run with 3 or fewer to go, whatever it gained (rbCarry.ts): the tag alone is off on a 4+ gain since 2026-12-30.
+  short: (p) => shortYardageSituation(p) === true,
 };
 // Graded routes: a count-only sub-route (Love of the Game, routeVariants.ts) is on his route count only.
 const isRoute = (p: RBPlay) => p.run_type === "route" && !isCountOnlyRoute(p);

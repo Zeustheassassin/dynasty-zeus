@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildPlayByPlay, catchYardsFromText, chartedCounts, eventIdFromLink, matchAthlete, pbpQueue, playLabel, runMarks,
+  buildPlayByPlay, carryLine, catchYardsFromText, chartedCounts, eventIdFromLink, matchAthlete, pbpQueue, playLabel, runMarks,
   runMarksLabel, runTagValues, runYardsFromText, type PbpPlay,
 } from "../../../lib/scouting/playByPlay";
 
@@ -283,6 +283,22 @@ describe("runMarks", () => {
     expect(run(3, 4, 5).shortYardage).toBe(false);
     expect(run(2, 1, 1).thirdFourthDown).toBe(false);
     expect(run(4, 1, 2).thirdFourthDown).toBe(true);
+  });
+
+  it("a short-yardage run that beats the 4-yard bar loses the Short yardage tag, never the down (2026-12-30)", () => {
+    // His examples: failed ones keep it, a 3-yard gain on 3rd & 2 keeps it, a 5-yard gain on 3rd & 2 loses it.
+    expect(run(3, 2, 1)).toMatchObject({ success: false, shortYardage: true, thirdFourthDown: true });
+    expect(run(3, 2, 3)).toMatchObject({ success: true, shortYardage: true, thirdFourthDown: true });
+    expect(run(3, 2, 5)).toMatchObject({ success: true, shortYardage: false, thirdFourthDown: true });
+    expect(run(4, 1, 30)).toMatchObject({ success: true, shortYardage: false, thirdFourthDown: true });
+    expect(run(2, 3, 4).shortYardage).toBe(false);
+    expect(runMarksLabel(run(3, 2, 5))).toBe("3rd/4th down · Success");
+    // A goal-line plunge is still short yardage: it scored, but it didn't gain 4.
+    expect(runMarks({ down: 1, distance: 1, yards: 1, touchdown: true, shotgun: false })).toMatchObject({ success: true, shortYardage: true });
+  });
+
+  it("gives the board a carry's line to save with it", () => {
+    expect(carryLine({ down: 3, distance: 2, yards: -2 })).toEqual({ down: 3, distance: 2, yards: -2 });
   });
 
   it("a run for no gain is stuffed and hit behind the line, like a loss; a 1-yard run is neither", () => {

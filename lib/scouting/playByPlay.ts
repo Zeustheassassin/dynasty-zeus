@@ -22,6 +22,8 @@
 // twice, both real (NC State at Notre Dame 2025). What is left after both is ESPN's list missing a play or
 // keeping a line the scorer corrected.
 
+import { SHORT_YARDAGE_TO_GO, SUCCESS_YARDS, shortYardageTag } from "./rbCarry";
+
 export interface PbpAthlete {
   id: string;
   name: string;
@@ -300,15 +302,15 @@ export function matchAthlete(prospectName: string, athletes: readonly PbpAthlete
 
 // ── The marks ──────────────────────────────────────────────────────────────
 
-/** The user's rule (2026-12-23): a run of this many yards is a success… */
-export const SUCCESS_YARDS = 4;
-/** …and short yardage / goal line is this many yards to go or fewer, on any down. */
-export const SHORT_YARDAGE_TO_GO = 3;
+// The user's two bars (rbCarry.ts): 4 yards is a success, 3 or fewer to go is short yardage.
+export { SUCCESS_YARDS, SHORT_YARDAGE_TO_GO };
 
 export interface RunMarks {
   /** 4+ yards, a first down on a shorter run, or a touchdown. */
   success: boolean;
   thirdFourthDown: boolean;
+  /** 3 or fewer to go and a gain under the 4-yard bar (the user, 2026-12-30; rbCarry.ts): a run that beat
+   *  his normal bar is a normal success, whatever was needed. */
   shortYardage: boolean;
   /** Stopped at the line or behind it. To the user the two are one thing, so a run for 0 sets both. */
   runStuff: boolean;
@@ -323,7 +325,7 @@ export function runMarks(p: Pick<PbpPlay, "down" | "distance" | "yards" | "touch
   return {
     success: p.touchdown || p.yards >= SUCCESS_YARDS || (p.yards > 0 && p.yards >= p.distance),
     thirdFourthDown: p.down >= 3,
-    shortYardage: p.distance <= SHORT_YARDAGE_TO_GO,
+    shortYardage: shortYardageTag(p.distance, p.yards),
     runStuff: stuffed,
     hitBehindLine: stuffed,
     gun: p.shotgun,
@@ -408,6 +410,11 @@ export function chartedCounts(
   }
   return { runs, catches };
 }
+
+/** A carry's line as the board saves it with the carry (rb_plays.down / distance / yards, migration 147). */
+export interface CarryLine { down: number; distance: number; yards: number }
+export const carryLine = (p: Pick<PbpPlay, "down" | "distance" | "yards">): CarryLine =>
+  ({ down: p.down, distance: p.distance, yards: p.yards });
 
 /** The situation and carry tags a queued run sets (rb_plays tag columns). */
 export function runTagValues(m: RunMarks): Record<string, boolean> {

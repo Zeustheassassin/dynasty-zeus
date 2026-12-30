@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { ProspectWithStats, QBPlay, RBPlay, ScoutingGame, TEPlay } from "../../../lib/types";
 import {
   ordinal, overviewPagesFor, percentileRanks, pffSource, qbOverview, rbOverview, teOverview, wrOverview,
-  PERCENTILE_MIN_POOL, type OverviewPage, type OverviewStat,
+  PERCENTILE_MIN_POOL, RB_SPLIT_MIN_CARRIES, type OverviewPage, type OverviewStat,
 } from "../../../lib/scouting/overviewStats";
 
 const stat = (page: OverviewPage, key: string): OverviewStat | undefined =>
@@ -222,6 +222,54 @@ describe("qbOverview", () => {
     expect(stat(withPocket, "tp_sack_t")).toMatchObject({ value: 3.6, detail: "average over 12 sacks" });
     expect(stat(withPocket, "tp_held_sk")).toMatchObject({ dir: -1, detail: "9 / 150 held dropbacks" });
     expect(stat(withPocket, "tp_acc_h")).toMatchObject({ value: 61, detail: "90 aimed" });
+  });
+});
+
+describe("rbOverview run splits (2026-12-30)", () => {
+  const run = (run_type: RBPlay["run_type"], success: boolean, yards: number | null) =>
+    ({ run_type, success, yards, formation: "gun", explosive_play: false, broken_tackle: false, run_stuff: false, loaded_box: false }) as RBPlay;
+  const plays = [
+    run("inside_zone", true, 6), run("inside_zone", false, 1), run("outside_zone", true, 20),
+    run("inside_man_gap", true, 4), run("outside_man_gap", false, -2),
+    run("outside_man_gap", true, null), // no line: in the success rate, not in the yards
+    { run_type: "pass_block", success: true } as RBPlay,
+  ];
+
+  it("pairs the four run types into scheme and direction, with a success rate each", () => {
+    const page = rbOverview(plays, {}, null, 1);
+    expect(section(page, "splits")!.stats.map((s) => s.label)).toEqual(["Zone", "Man / gap", "Inside", "Outside"]);
+    expect(stat(page, "ss_zone")).toMatchObject({ detail: "2 / 3", minN: RB_SPLIT_MIN_CARRIES, dir: 1 });
+    expect(stat(page, "ss_gap")).toMatchObject({ detail: "2 / 3" });
+    expect(stat(page, "ss_in")).toMatchObject({ detail: "2 / 3" });
+    expect(stat(page, "ss_out")).toMatchObject({ detail: "2 / 3" });
+  });
+
+  it("gives each split its yards per carry over the carries that have their yards", () => {
+    const page = rbOverview(plays, {}, null, 1);
+    expect(stat(page, "yc_zone")).toMatchObject({ value: 9, n: 3, detail: "27 yds / 3", unit: " Y/C", minN: RB_SPLIT_MIN_CARRIES, dir: 1 });
+    expect(stat(page, "yc_gap")).toMatchObject({ value: 1, n: 2, detail: "2 yds / 2" });
+    expect(stat(page, "yc_in")).toMatchObject({ value: 11 / 3, n: 3 });
+    expect(stat(page, "yc_out")).toMatchObject({ value: 9, n: 2, detail: "18 yds / 2" });
+  });
+
+  it("ranks a split from 15 carries, his number", () => {
+    expect(RB_SPLIT_MIN_CARRIES).toBe(15);
+    const zone = (n: number, yards: number) => Array.from({ length: n }, () => run("inside_zone", true, yards));
+    const pages = new Map<string, OverviewPage>();
+    for (let i = 0; i < PERCENTILE_MIN_POOL; i++) pages.set(`rb${i}`, rbOverview(zone(15, i), {}, null, 1));
+    pages.set("thin", rbOverview(zone(14, 50), {}, null, 1));
+    const ranks = percentileRanks(pages).get("yc_zone")!;
+    expect(ranks.get(`rb${PERCENTILE_MIN_POOL - 1}`)).toBe(99);
+    expect(ranks.get("rb0")).toBe(1);
+    expect(ranks.has("thin")).toBe(false);
+  });
+
+  it("leaves the yards row off until a carry has its yards, and has no loaded-box split", () => {
+    const page = rbOverview(plays.map((pl) => ({ ...pl, yards: null })), {}, null, 1);
+    expect(section(page, "splits_ypc")).toBeUndefined();
+    expect(section(page, "splits")).toBeDefined();
+    const keys = [...rbOverview(plays, {}, null, 1).main].flatMap((s) => s.stats.map((x) => x.key));
+    expect(keys.filter((k) => k.startsWith("yc_") || k.startsWith("ss_"))).toEqual(["ss_zone", "ss_gap", "ss_in", "ss_out", "yc_zone", "yc_gap", "yc_in", "yc_out"]);
   });
 });
 
