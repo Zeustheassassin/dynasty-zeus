@@ -3,12 +3,13 @@ import { useMemo, type ReactNode } from "react";
 import StatsTableShell, { StatRow, ColDef, MinFilterDef } from "./StatsTableShell";
 
 /** The column groups the table's Core view shows (site revamp R16); Expanded shows every column. */
-const RB_CORE_GROUPS = ["Identity", "Role Fit", "Advanced", "SRAE Breakdown", "Receiving", "PFF Grades"] as const;
+const RB_CORE_GROUPS = ["Identity", "Role Fit", "Advanced", "SRAE Breakdown", "Run Splits", "Receiving", "PFF Grades"] as const;
 import { computeRBAboveExpected, computeRBRunSliceSRAE } from "../../../lib/scouting/aboveExpected";
 import { computeRBRoleFits } from "../../../lib/scouting/roleFitRB";
 import type { Prospect, ScoutingGame, RBPlay } from "../../../lib/types";
 import { isRBRun } from "../../../lib/scouting/chartedCounts";
 import { isCountOnlyRoute } from "../../../lib/scouting/routeVariants";
+import { RB_RUN_SPLITS, RB_SPLIT_MIN_CARRIES, rbRunSplitTotals, yardsPerCarry, type RBRunSplitKey } from "../../../lib/scouting/rbCarry";
 import { roleFitCols, roleFitRow } from "./roleFitCols";
 import { pffCols, pffRow } from "./pffCols";
 import { tagCols, tagRow, tagValuesFor } from "./tagCols";
@@ -33,6 +34,28 @@ interface Props {
 }
 
 
+// The run splits (rbCarry.ts; the user, 2026-12-30): success rate beside yards per carry for zone, man / gap,
+// inside and outside runs, the same numbers as the prospect report and the shared player page. A rate shows from
+// 15 carries in the split (the report's bar for ranking it), so a handful of carries can't top the column.
+const SPLIT_COL: Record<RBRunSplitKey, { short: string; width: number }> = {
+  zone: { short: "Zone", width: 58 }, gap: { short: "Gap", width: 54 }, in: { short: "In", width: 50 }, out: { short: "Out", width: 52 },
+};
+const RUN_SPLIT_COLS: ColDef[] = [
+  ...RB_RUN_SPLITS.map(({ key, what }): ColDef => ({
+    key: `sp_${key}_pct`, label: `${SPLIT_COL[key].short}%`, group: "Run Splits", fmt: "pct", colorDir: 1, width: SPLIT_COL[key].width + 4,
+    tooltip: `Success rate on ${what}. Min. ${RB_SPLIT_MIN_CARRIES} such carries. Read it beside the yards per carry: high success with middling yards is clearing the bar, lower success with high yards is fewer, bigger runs.`,
+    weightBy: `sp_${key}_n`, counts: { hit: `sp_${key}_won`, of: `sp_${key}_n` },
+  })),
+  ...RB_RUN_SPLITS.map(({ key, what }): ColDef => ({
+    key: `sp_${key}_ypc`, label: `${SPLIT_COL[key].short} Y/C`, group: "Run Splits", fmt: "dec1", colorDir: 1, width: SPLIT_COL[key].width + 18,
+    tooltip: `Yards per carry on ${what}: each carry's gain from its play-by-play line (a run called back counts for what it gained; a carry with no line is left out). Min. ${RB_SPLIT_MIN_CARRIES} carries with yards.`,
+    weightBy: `sp_${key}_yn`,
+  })),
+  ...RB_RUN_SPLITS.map(({ key, what }): ColDef => ({
+    key: `sp_${key}_n`, label: `${SPLIT_COL[key].short}#`, group: "Run Splits", fmt: "count", width: SPLIT_COL[key].width, tooltip: `Carries on ${what}`,
+  })),
+];
+
 export const RB_STAT_COLS: ColDef[] = [
   // Identity
   { key: "name",    label: "Name",   group: "Identity", fmt: "name",  sticky: true, width: 160 },
@@ -53,6 +76,7 @@ export const RB_STAT_COLS: ColDef[] = [
   { key: "srae_in",   label: "Inside",  group: "SRAE Breakdown", fmt: "plusMinus", colorDir: 1, width: 62, tooltip: "SRAE on inside runs (inside zone + inside man gap), each judged against inside runs like it (formation and loaded box stacked; tagged runs also hit behind the line, short yardage, 3rd/4th down). Min. 10 such runs.",    weightBy: "srae_in_n" },
   { key: "srae_zone", label: "Zone",    group: "SRAE Breakdown", fmt: "plusMinus", colorDir: 1, width: 58, tooltip: "SRAE on zone runs (outside + inside zone), each judged against zone runs like it (formation and loaded box stacked; tagged runs also hit behind the line, short yardage, 3rd/4th down). Min. 10 such runs.",             weightBy: "srae_zone_n" },
   { key: "srae_mg",   label: "Man Gap", group: "SRAE Breakdown", fmt: "plusMinus", colorDir: 1, width: 68, tooltip: "SRAE on man gap runs (outside + inside man gap), each judged against man gap runs like it (formation and loaded box stacked; tagged runs also hit behind the line, short yardage, 3rd/4th down). Min. 10 such runs.",  weightBy: "srae_mg_n" },
+  ...RUN_SPLIT_COLS,
   // By Run Type
   { key: "oz_pct",   label: "OZ%",  group: "By Run Type", fmt: "pct", colorDir: 1, width: 54, tooltip: "Outside Zone success%", weightBy: "oz_n" },
   { key: "iz_pct",   label: "IZ%",  group: "By Run Type", fmt: "pct", colorDir: 1, width: 52, tooltip: "Inside Zone success%", weightBy: "iz_n" },
@@ -150,6 +174,16 @@ export function buildRBStatRows(prospects: Prospect[], games: ScoutingGame[], rb
         const srae = sraeMap.get(p.id) ?? null;
         const slices = sliceMap.get(p.id);
 
+        const splits: Record<string, number | null> = {};
+        for (const t of rbRunSplitTotals(runPlays)) {
+          const ypc = t.yardCarries >= RB_SPLIT_MIN_CARRIES ? yardsPerCarry(t) : null;
+          splits[`sp_${t.key}_pct`] = t.carries >= RB_SPLIT_MIN_CARRIES ? pct(t.won, t.carries) : null;
+          splits[`sp_${t.key}_ypc`] = ypc == null ? null : parseFloat(ypc.toFixed(1));
+          splits[`sp_${t.key}_n`] = t.carries;
+          splits[`sp_${t.key}_won`] = t.won;
+          splits[`sp_${t.key}_yn`] = t.yardCarries;
+        }
+
         const oz = runPlays.filter((pl) => pl.run_type === "outside_zone");
         const iz = runPlays.filter((pl) => pl.run_type === "inside_zone");
         const omg = runPlays.filter((pl) => pl.run_type === "outside_man_gap");
@@ -179,6 +213,8 @@ export function buildRBStatRows(prospects: Prospect[], games: ScoutingGame[], rb
           srae_in:   slices?.inside.ae ?? null,  srae_in_n:   slices?.inside.n ?? 0,
           srae_zone: slices?.zone.ae ?? null,    srae_zone_n: slices?.zone.n ?? 0,
           srae_mg:   slices?.man_gap.ae ?? null, srae_mg_n:   slices?.man_gap.n ?? 0,
+          // Run splits: success rate, yards per carry and the carries behind them
+          ...splits,
           // By run type
           oz_pct:  succPct(oz,  () => true),
           iz_pct:  succPct(iz,  () => true),

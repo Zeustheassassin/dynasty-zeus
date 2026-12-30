@@ -15,11 +15,11 @@
 // fewer-is-better share (stuffed runs) is ranked sample-adjusted as it is there.
 
 import type { ProspectWithStats, QBPlay, RBPlay, RouteType, ScoutingGame, TEPlay } from "../types";
-import { isGradedThrow, isRBRun, percentileRanks, playsByProspect, type OverviewPage, type OverviewStat } from "./overviewStats";
+import { isGradedThrow, isRBRun, percentileRanks, playsByProspect, rbRunSplitSections, type OverviewPage, type OverviewStat } from "./overviewStats";
 import { computeRadarTier, type RadarTier } from "./radarTier";
 import { isTaggedPlay } from "./playEra";
 import { isCountOnlyRoute } from "./routeVariants";
-import { shortYardageSituation } from "./rbCarry";
+import { rbRunSplitTotals, shortYardageSituation } from "./rbCarry";
 import {
   CELL_TIER_MIN, COVERAGE_RANK_MIN, OVERALL_RANK_MIN, QB_DEPTHS, QB_FIELD_ZONES, QB_RANK_MIN, QB_SITUATIONS, QB_SPLITS, QB_TIER_MIN,
   RB_CONCEPTS, RB_EXTRAS, RB_EXTRA_RANK_MIN, RB_RANK_MIN, RB_ROUTE_KINDS, RB_SITUATIONS, RB_SPLITS, RB_TIER_MIN, ROUTE_TIER_MIN,
@@ -220,6 +220,8 @@ export function buildSharedRBReports({ prospects, plays, games }: PositionPageIn
   const measured = measure(ids, all, slices);
   const n = (id: string, key: string) => measured.get(id)!.get(key)!.n;
   const mix = new Map(RB_CONCEPTS.map((c) => [c, shareTiers(ids, (id) => n(id, `c:${c}`), (id) => n(id, "all"), RB_TIER_MIN)]));
+  // The run splits rank as the report's own stats (ss_zone, yc_zone ...), so both read the same percentile.
+  const splitRanks = percentileRanks(new Map<string, OverviewPage>(ids.map((id) => [id, { meta: [], columns: [], main: rbRunSplitSections(all.get(id) ?? []) }])));
 
   const out = new Map<string, SharedRBReport>();
   for (const p of rbs) {
@@ -236,6 +238,10 @@ export function buildSharedRBReports({ prospects, plays, games }: PositionPageIn
       })),
       situations: RB_SITUATIONS.map((k) => rankedRow(k, m.get(`sit:${k}`)!)),
       extras: RB_EXTRAS.map((k) => rankedRow<RBExtraKey>(k, m.get(`x:${k}`)!)),
+      splits: rbRunSplitTotals(mine).map((t) => ({
+        key: t.key, n: t.carries, open: t.won, pctile: splitRanks.get(`ss_${t.key}`)?.get(p.id) ?? null,
+        yardCarries: t.yardCarries, yards: t.yards, ypcPctile: splitRanks.get(`yc_${t.key}`)?.get(p.id) ?? null,
+      })),
       routeKinds: RB_ROUTE_KINDS.map((kind) => ({ kind, n: m.get(`k:${kind}`)!.n, open: m.get(`k:${kind}`)!.open, targeted: m.get(`kt:${kind}`)!.open })),
     });
   }

@@ -9,7 +9,7 @@ import { BLURB, CARD } from "../scouting/shared/look";
 
 export const DOT: Record<RadarTier, string> = { top: "bg-good", mid: "bg-gold", bot: "bg-bad", none: "bg-slate-500" };
 const CELL: Record<RadarTier, string> = { top: "bg-good/20", mid: "bg-gold/20", bot: "bg-bad/20", none: "bg-raised" };
-const TEXT: Record<RadarTier, string> = { top: "text-good", mid: "text-gold", bot: "text-bad", none: "text-ink-3" };
+export const TEXT: Record<RadarTier, string> = { top: "text-good", mid: "text-gold", bot: "text-bad", none: "text-ink-3" };
 
 /** 1st, 2nd, 3rd, 4th, 11th ... (overviewStats.ts has the app's; the public page stays clear of the scoring code). */
 export function ordinal(n: number): string {
@@ -100,7 +100,8 @@ export interface RateRow {
 /** A row, or a line that names the group of rows under it. */
 export type RateTableRow = RateRow | { group: string };
 
-function Percentile({ p }: { p: number | null }) {
+/** Where a number ranks: a bar (wider screens) and "62nd"; a dash when it isn't ranked. */
+export function Percentile({ p }: { p: number | null }) {
   if (p == null) return <span className="text-ink-3">—</span>;
   return (
     <span className="inline-flex items-center justify-end gap-2.5">

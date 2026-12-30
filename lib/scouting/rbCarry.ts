@@ -1,5 +1,6 @@
 // What a charted RB carry says about its own play: the user's two bars, and whether it was run on short
-// yardage. Pure; no imports, so the score models, the play-by-play reader and the board can all read it.
+// yardage, and the four run splits a back's carries are read by. Pure; no imports, so the score models, the
+// play-by-play reader, the board and the public player page can all read it.
 //
 // Since migration 147 a carry keeps its line from the play-by-play: the down, the yards to go and what the run
 // gained (rb_plays.down / distance / yards; NULL on a carry with no line). That splits "short yardage" in two:
@@ -43,3 +44,67 @@ export function shortYardageSituation(row: object): boolean | null {
   if (typeof r.distance === "number") return r.distance <= SHORT_YARDAGE_TO_GO;
   return r.short_yardage == null ? null : false;
 }
+
+// ── The run splits ───────────────────────────────────────────
+//
+// The user, 2026-12-30: the two blocking schemes and the two directions, each one two of the four run types,
+// with a success rate and a yards per carry apiece. Read side by side: high success with middling yards "means
+// hes just clearing the bar everytime", low success with high yards "he doesnt win them alot but when he does he
+// takes them to the house". No loaded-box split, his call: where a back meets the loaded box (the red zone or
+// his own 20) sets the yards there more than he does.
+//
+// One place for the four splits and their counts, so the prospect report (overviewStats.ts), the RB stats table
+// and the shared player page all show the same numbers.
+
+export type RBRunSplitKey = "zone" | "gap" | "in" | "out";
+
+export const RB_RUN_SPLITS: readonly { key: RBRunSplitKey; label: string; what: string; types: readonly string[] }[] = [
+  { key: "zone", label: "Zone", what: "zone runs", types: ["inside_zone", "outside_zone"] },
+  { key: "gap", label: "Man / gap", what: "man / gap runs", types: ["inside_man_gap", "outside_man_gap"] },
+  { key: "in", label: "Inside", what: "inside runs", types: ["inside_zone", "inside_man_gap"] },
+  { key: "out", label: "Outside", what: "outside runs", types: ["outside_zone", "outside_man_gap"] },
+];
+
+/** Carries a split needs before it is ranked (the user, 2026-12-30: "how about 15"). For yards per carry they
+ *  are the carries that have their yards (rb_plays.yards, migration 147). */
+export const RB_SPLIT_MIN_CARRIES = 15;
+
+export interface RunSplitTotals {
+  key: RBRunSplitKey;
+  label: string;
+  /** "zone runs", for a sentence. */
+  what: string;
+  /** Carries in the split, and those marked a success. */
+  carries: number;
+  won: number;
+  /** The carries that kept their yards from the play-by-play, and the yards on them (a loss counts against). */
+  yardCarries: number;
+  yards: number;
+}
+
+interface SplitPlay {
+  run_type?: string | null;
+  success?: boolean | null;
+  yards?: number | null;
+}
+
+/** A back's four run splits, in RB_RUN_SPLITS order. Takes his plays as they are: only the four run types count. */
+export function rbRunSplitTotals(plays: readonly SplitPlay[]): RunSplitTotals[] {
+  return RB_RUN_SPLITS.map(({ key, label, what, types }) => {
+    let carries = 0, won = 0, yardCarries = 0, yards = 0;
+    for (const p of plays) {
+      if (!p.run_type || !types.includes(p.run_type)) continue;
+      carries++;
+      if (p.success === true) won++;
+      if (typeof p.yards === "number") {
+        yardCarries++;
+        yards += p.yards;
+      }
+    }
+    return { key, label, what, carries, won, yardCarries, yards };
+  });
+}
+
+/** Yards per carry of a split; null before any of its carries has its yards. */
+export const yardsPerCarry = (t: Pick<RunSplitTotals, "yardCarries" | "yards">): number | null =>
+  t.yardCarries > 0 ? t.yards / t.yardCarries : null;

@@ -135,6 +135,12 @@ const RB = parseSharedPlayerReport({
     { key: "stuffed", n: 202, open: 21, pctile: 84 }, { key: "open", n: 96, open: 61, pctile: 58 },
     { key: "targeted", n: 96, open: 22, pctile: 40 }, { key: "passBlock", n: 31, open: 25, pctile: null },
   ],
+  splits: [
+    { key: "zone", n: 135, open: 87, pctile: 89, yardCarries: 120, yards: 672, ypcPctile: 50 },
+    { key: "gap", n: 67, open: 41, pctile: 32, yardCarries: 60, yards: 498, ypcPctile: 88 },
+    { key: "in", n: 118, open: 75, pctile: 71, yardCarries: 104, yards: 541, ypcPctile: 44 },
+    { key: "out", n: 84, open: 53, pctile: null, yardCarries: 12, yards: -6, ypcPctile: null },
+  ],
   routeKinds: [{ kind: "flats", n: 52, open: 37, targeted: 14 }, { kind: "mid_curl", n: 30, open: 18, targeted: 6 }, { kind: "big_boy_route", n: 14, open: 6, targeted: 2 }],
 })!;
 
@@ -169,6 +175,34 @@ describe("PublicPlayerView: an RB", () => {
     // Red zone isn't charted for RBs since 2026-12-16: no row.
     expect(within(table).queryByText(/^Red zone/)).toBeNull();
     expect(cells(/^Short yardage/)).toEqual(["9", "9.1%", "7 of 9", "77.8%7 of 9", "—"]);
+  });
+
+  it("sets each run split's success rate beside its yards per carry, each with its own percentile", () => {
+    renderPage(RB);
+    const table = card("Run splits");
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Runs", "Carries", "Success rate", "Percentile", "Yards / carry", "Percentile"]);
+    const cells = (name: RegExp) => within(rowOf(table, name)).getAllByRole("cell").map((c) => c.textContent);
+    // His example: 89th in success on zone and 50th in yards is "just clearing the bar"; 32nd and 88th "takes them to the house".
+    expect(cells(/^Zone/)).toEqual(["135", "64.4%87 of 135 · 89th", "89th", "5.6672 yds / 120 · 50th", "50th"]);
+    expect(cells(/^Man \/ gap/)).toEqual(["67", "61.2%41 of 67 · 32nd", "32nd", "8.3498 yds / 60 · 88th", "88th"]);
+    // Not ranked: a dash, and a loss reads as one.
+    expect(cells(/^Outside/)).toEqual(["84", "63.1%53 of 84", "—", "-0.5-6 yds / 12", "—"]);
+    expect(within(table).getByText("Blocking scheme")).toBeTruthy();
+    expect(within(table).getByText("Direction")).toBeTruthy();
+    expect(table.textContent).toContain("at least 15 carries in the row");
+    expect(table.textContent).toContain("a carry with no line there is left out of yards per carry");
+  });
+
+  it("leaves the yards columns off before any carry has its yards, and the card off a page saved before the splits", () => {
+    const noYards = { ...RB, splits: (RB.pos === "RB" ? RB.splits : []).map((x) => ({ ...x, yardCarries: 0, yards: 0, ypcPctile: null })) } as SharedPlayerReport;
+    renderPage(noYards);
+    expect(within(card("Run splits")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Runs", "Carries", "Success rate", "Percentile"]);
+    expect(card("Run splits").textContent).not.toContain("play-by-play");
+    cleanup();
+    const old = { ...RB, splits: (RB.pos === "RB" ? RB.splits : []).map((x) => ({ ...x, n: 0, open: 0 })) } as SharedPlayerReport;
+    renderPage(old);
+    expect(screen.queryByRole("region", { name: "Run splits" })).toBeNull();
+    expect(card("Beyond the carry")).toBeTruthy();
   });
 
   it("shows what he did beyond the carry", () => {

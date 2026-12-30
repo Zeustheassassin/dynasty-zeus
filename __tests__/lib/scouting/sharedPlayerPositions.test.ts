@@ -128,6 +128,41 @@ describe("buildSharedRBReports", () => {
     expect(iz("r0").shareTier).toBe("top");
     expect(iz("r5").shareTier).toBe("bot");
   });
+
+  it("gives his run splits: success and yards per carry, each ranked as the report ranks it", () => {
+    // Twelve backs with 16 zone carries: i of them a success, each for i yards. Man / gap: 4 carries, under the bar.
+    const ids = times(12, (i) => `s${i}`);
+    const plays = ids.flatMap((id, i) => [
+      ...times(16, (k) => rb(`${id}-g0`, { run_type: k % 2 ? "inside_zone" : "outside_zone", success: k < i, yards: 11 - i })),
+      ...times(4, () => rb(`${id}-g0`, { run_type: "inside_man_gap", yards: 5 })),
+    ]);
+    const prospects = ids.map((id) => prospect(id, "RB"));
+    const gs = games(ids);
+    const out = buildSharedRBReports({ prospects, plays, games: gs });
+    const split = (id: string, key: string) => out.get(id)!.splits.find((x) => x.key === key)!;
+    expect(out.get("s3")!.splits.map((x) => x.key)).toEqual(["zone", "gap", "in", "out"]);
+    expect(split("s3", "zone")).toMatchObject({ n: 16, open: 3, yardCarries: 16, yards: 128 });
+    // Inside: 8 of the zone carries (1 a success, 8 yards each) and the 4 man / gap carries (all a success, 5 yards each).
+    expect(split("s3", "in")).toMatchObject({ n: 12, open: 5, yardCarries: 12, yards: 84 });
+    // Success rises with i while yards fall: the two percentiles run opposite ways.
+    expect(split("s11", "zone")).toMatchObject({ pctile: 99, ypcPctile: 1 });
+    expect(split("s0", "zone")).toMatchObject({ pctile: 1, ypcPctile: 99 });
+    // Under 15 carries: counted, not ranked.
+    expect(split("s3", "gap")).toMatchObject({ n: 4, open: 4, yardCarries: 4, yards: 20, pctile: null, ypcPctile: null });
+
+    const by = playsByProspect(plays, gs);
+    const ranks = percentileRanks(new Map<string, OverviewPage>(ids.map((id) => [id, rbOverview(by.get(id) ?? [], {}, null, 1)])));
+    for (const id of ids) {
+      expect(split(id, "zone").pctile).toBe(ranks.get("ss_zone")!.get(id));
+      expect(split(id, "zone").ypcPctile).toBe(ranks.get("yc_zone")!.get(id));
+    }
+  });
+
+  it("leaves yards per carry empty for a back whose carries have no line", () => {
+    const plays = times(5, () => rb("n-g0"));
+    const r = buildSharedRBReports({ prospects: [prospect("n", "RB")], plays, games: games(["n"]) }).get("n")!;
+    expect(r.splits.find((x) => x.key === "zone")).toEqual({ key: "zone", n: 5, open: 5, pctile: null, yardCarries: 0, yards: 0, ypcPctile: null });
+  });
 });
 
 // ── TE ───────────────────────────────────────────────────────
@@ -296,6 +331,23 @@ describe("a saved QB, RB or TE page", () => {
     expect(r.conceptRows.map((c) => c.concept)).toEqual(["inside_zone", "outside_zone", "inside_man_gap", "outside_man_gap"]);
     expect(r.extras.map((x) => x.key)).toEqual(["stuffed", "open", "targeted", "passBlock"]);
     expect(r.routeKinds.map((k) => k.kind)).toEqual(["flats", "mid_curl", "big_boy_route"]);
+    // A page saved before the run splits: every split reads empty (the card is left off).
+    expect(r.splits).toEqual(["zone", "gap", "in", "out"].map((key) => ({ key, n: 0, open: 0, pctile: null, yardCarries: 0, yards: 0, ypcPctile: null })));
+    const withSplits = parseSharedPlayerReport({
+      name: "B", pos: "RB", carries: 30, success: 12, conceptRows: [], situations: [],
+      splits: [
+        { key: "zone", n: 20, open: 44, pctile: 150, yardCarries: 25, yards: -7.4, ypcPctile: 0 },
+        { key: "in", n: 10, open: 4, yardCarries: 0, yards: 40, ypcPctile: 80 }, { key: "loaded", n: 9 }, "x",
+      ],
+    })!;
+    if (withSplits.pos !== "RB") throw new Error("expected an RB's page");
+    expect(withSplits.splits).toEqual([
+      { key: "zone", n: 20, open: 20, pctile: 99, yardCarries: 20, yards: -7, ypcPctile: 1 },
+      { key: "gap", n: 0, open: 0, pctile: null, yardCarries: 0, yards: 0, ypcPctile: null },
+      // No carry with yards: no yards and no rank, whatever was saved.
+      { key: "in", n: 10, open: 4, pctile: null, yardCarries: 0, yards: 0, ypcPctile: null },
+      { key: "out", n: 0, open: 0, pctile: null, yardCarries: 0, yards: 0, ypcPctile: null },
+    ]);
 
     const t = parseSharedPlayerReport({ name: "C", pos: "TE", routes: 5, open: 3, routeRows: [], coverage: [] })!;
     if (t.pos !== "TE") throw new Error("expected a TE's page");

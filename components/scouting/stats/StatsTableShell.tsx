@@ -30,7 +30,7 @@ export interface ColDef {
   leagueOverride?: number;
   /** Row field holding this cell's own tooltip (e.g. why a role match is what it is). */
   titleKey?: string;
-  /** For pct / plusMinus columns: row field name holding the denominator (e.g. number of attempts).
+  /** For pct / plusMinus / dec1 columns: row field name holding the denominator (e.g. number of attempts).
    *  When set, the league total is sum(value*weight) / sum(weight), not mean of values.
    *  This produces a true global rate / play-weighted mean instead of average-of-averages. */
   weightBy?: string;
@@ -207,7 +207,9 @@ export default function StatsTableShell({
       // rate; for plusMinus (AAE) columns it gives the play-weighted league mean,
       // which the math guarantees ≈ 0 when every QB's plays feed the baseline.
       // Falls through to plain mean if the denominator field isn't on any row.
-      if (c.weightBy && (c.fmt === "pct" || c.fmt === "plusMinus")) {
+      // A per-play average with its plays as the weight (dec1: yards per carry over the carries with yards)
+      // reads the same way: total yards / total carries, not the mean of each back's average.
+      if (c.weightBy && (c.fmt === "pct" || c.fmt === "plusMinus" || c.fmt === "dec1")) {
         let weightedSum = 0;
         let totalWeight = 0;
         for (const row of rows) {

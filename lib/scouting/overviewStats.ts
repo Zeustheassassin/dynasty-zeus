@@ -22,6 +22,7 @@ import { middleAdjustment } from "./middleUsage";
 import type { QBFullSeasons, QBPocket } from "./qbStyle";
 import { sampleGameCounts, sampleGameToProspect } from "./sampleGames";
 import { isCountOnlyRoute } from "./routeVariants";
+import { RB_SPLIT_MIN_CARRIES, rbRunSplitTotals, yardsPerCarry } from "./rbCarry";
 
 export type OverviewFmt = "pct0" | "pct1" | "dec1" | "dec2" | "int" | "text";
 /** Which bar colour: the user's charting or PFF. */
@@ -391,20 +392,33 @@ export function qbOverview(plays: readonly QBPlay[], pff: PffValues, cover: PffC
 export const isRBRun = (p: RBPlay): boolean =>
   p.run_type !== "pass_block" && p.run_type !== "run_block" && p.run_type !== "decoy" && p.run_type !== "route";
 
-// The run splits (the user, 2026-12-30): the two blocking schemes and the two directions, each one two of the
-// four run types, with a success rate and a yards per carry apiece. Read side by side: high success with middling
-// yards "means hes just clearing the bar everytime", low success with high yards "he doesnt win them alot but
-// when he does he takes them to the house". No loaded-box split, his call: where a back meets the loaded box
-// (the red zone or his own 20) sets the yards there more than he does.
-const RB_RUN_SPLITS: readonly { key: string; label: string; what: string; has: (type: RBPlay["run_type"]) => boolean }[] = [
-  { key: "zone", label: "Zone", what: "zone runs", has: (t) => t === "inside_zone" || t === "outside_zone" },
-  { key: "gap", label: "Man / gap", what: "man / gap runs", has: (t) => t === "inside_man_gap" || t === "outside_man_gap" },
-  { key: "in", label: "Inside", what: "inside runs", has: (t) => t === "inside_zone" || t === "inside_man_gap" },
-  { key: "out", label: "Outside", what: "outside runs", has: (t) => t === "outside_zone" || t === "outside_man_gap" },
-];
-/** Carries a split needs before it is ranked (the user, 2026-12-30: "how about 15"). For yards per carry they
- *  are the carries that have their yards (rb_plays.yards, migration 147). */
-export const RB_SPLIT_MIN_CARRIES = 15;
+export { RB_SPLIT_MIN_CARRIES };
+
+/**
+ * The run splits (rbCarry.ts) as the report shows them: a success rate for each, and under it a yards per carry
+ * once any of his carries has its yards (before that the row is left off). Their own function so the shared
+ * player page ranks the very same stats (sharedPlayerPositions.ts).
+ */
+export function rbRunSplitSections(plays: readonly RBPlay[]): OverviewSection[] {
+  const totals = rbRunSplitTotals(plays);
+  const out: OverviewSection[] = [{
+    key: "splits", title: "Run splits · success rate", size: "md", stats: totals.map((t) =>
+      rate(`ss_${t.key}`, t.label, t.won, t.carries, {
+        tone: "chart", dir: 1, minN: RB_SPLIT_MIN_CARRIES, tooltip: `${CHARTED}: ${t.what} marked a success. Ranked from ${RB_SPLIT_MIN_CARRIES} carries.`,
+      })),
+  }];
+  if (totals.some((t) => t.yardCarries > 0)) {
+    out.push({
+      key: "splits_ypc", title: "Run splits · yards per carry", size: "md", stats: totals.map((t) =>
+        metric(`yc_${t.key}`, t.label, yardsPerCarry(t), "dec1", {
+          tone: "chart", dir: 1, minN: RB_SPLIT_MIN_CARRIES, n: t.yardCarries, unit: " Y/C", barMax: 10,
+          detail: `${t.yards} yds / ${t.yardCarries}`,
+          tooltip: `${CHARTED}: yards on ${t.what} ÷ those carries, each carry's yards from its play-by-play line (a run called back counts for what it gained; a carry with no line is left out). Ranked from ${RB_SPLIT_MIN_CARRIES} carries.`,
+        })),
+    });
+  }
+  return out;
+}
 
 export function rbOverview(plays: readonly RBPlay[], pff: PffValues, cover: PffCover | null, games: number): OverviewPage {
   const PFF = pffSource(cover);
@@ -433,28 +447,7 @@ export function rbOverview(plays: readonly RBPlay[], pff: PffValues, cover: PffC
       ],
     },
   ];
-  main.push({
-    key: "splits", title: "Run splits · success rate", size: "md", stats: RB_RUN_SPLITS.map(({ key, label, what, has }) => {
-      const list = runs.filter((pl) => has(pl.run_type));
-      return rate(`ss_${key}`, label, list.filter((pl) => pl.success === true).length, list.length, {
-        tone: "chart", dir: 1, minN: RB_SPLIT_MIN_CARRIES, tooltip: `${CHARTED}: ${what} marked a success. Ranked from ${RB_SPLIT_MIN_CARRIES} carries.`,
-      });
-    }),
-  });
-  // Yards per carry reads the carries that kept their line from the play-by-play; before any has, the row is left off.
-  if (runs.some((pl) => pl.yards != null)) {
-    main.push({
-      key: "splits_ypc", title: "Run splits · yards per carry", size: "md", stats: RB_RUN_SPLITS.map(({ key, label, what, has }) => {
-        const list = runs.filter((pl) => has(pl.run_type) && pl.yards != null);
-        const yards = list.reduce((t, pl) => t + (pl.yards ?? 0), 0);
-        return metric(`yc_${key}`, label, list.length > 0 ? yards / list.length : null, "dec1", {
-          tone: "chart", dir: 1, minN: RB_SPLIT_MIN_CARRIES, n: list.length, unit: " Y/C", barMax: 10,
-          detail: `${yards} yds / ${list.length}`,
-          tooltip: `${CHARTED}: yards on ${what} ÷ those carries, each carry's yards from its play-by-play line (a run called back counts for what it gained; a carry with no line is left out). Ranked from ${RB_SPLIT_MIN_CARRIES} carries.`,
-        });
-      }),
-    });
-  }
+  main.push(...rbRunSplitSections(runs));
   if (hasPff(pff)) {
     const car = num(pff, "pff_car");
     const rushing: OverviewStat[] = [

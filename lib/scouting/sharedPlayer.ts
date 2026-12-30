@@ -20,6 +20,7 @@
 import type { RouteType } from "../types";
 import type { RadarTier } from "./radarTier";
 import { SHARE_TOKEN_RE } from "./sharedBoard";
+import { RB_RUN_SPLITS, type RBRunSplitKey } from "./rbCarry";
 
 /** The routes of the tree, in the charting boards' order. */
 export const SHARED_ROUTES: readonly RouteType[] = [
@@ -152,6 +153,21 @@ export const RB_TIER_MIN = 5;
 export const RB_RANK_MIN = { all: 25, situation: 10 } as const;
 /** The report's floors where it has the number (stuffed, got open, pass blocks won); targets on charted routes take 30. */
 export const RB_EXTRA_RANK_MIN: Record<RBExtraKey, number> = { stuffed: 25, open: 15, targeted: 30, passBlock: 10 };
+/** The run splits, in the report's order: zone, man / gap, inside, outside (rbCarry.ts). */
+export const RB_RUN_SPLIT_KEYS: readonly RBRunSplitKey[] = RB_RUN_SPLITS.map((s) => s.key);
+
+/** One run split: his success rate on it and his yards per carry, each ranked on its own. */
+export interface SharedRunSplit {
+  key: RBRunSplitKey;
+  /** Carries in the split and those marked a success. */
+  n: number;
+  open: number;
+  pctile: number | null;
+  /** The carries that have their yards from the play-by-play, and the yards on them (can be under 0). */
+  yardCarries: number;
+  yards: number;
+  ypcPctile: number | null;
+}
 
 export interface SharedRBReport extends SharedBio {
   pos: "RB";
@@ -166,6 +182,8 @@ export interface SharedRBReport extends SharedBio {
   conceptRows: { concept: RBConcept; n: number; open: number; tier: RadarTier; shareTier: RadarTier; cov: Record<RBSplitKey, SharedCount> }[];
   situations: SharedRanked<RBSituationKey>[];
   extras: SharedRanked<RBExtraKey>[];
+  /** In RB_RUN_SPLIT_KEYS order. A page saved before the splits reads every one as empty, and the card is left off. */
+  splits: SharedRunSplit[];
   /** His routes by kind: run, open and targeted. */
   routeKinds: { kind: RBRouteKind; n: number; open: number; targeted: number }[];
 }
@@ -299,6 +317,14 @@ export function parseSharedPlayerReport(raw: unknown): SharedPlayerReport | null
       conceptRows: rowsOf(o.conceptRows, "concept", RB_CONCEPTS, (concept, r) => ({ concept, ...parseCount(r), shareTier: tier(r.shareTier), cov: covOf(r.cov, RB_SPLITS) })),
       situations: rankedOf(o.situations, RB_SITUATIONS),
       extras: rankedOf(o.extras, RB_EXTRAS),
+      splits: rowsOf(o.splits, "key", RB_RUN_SPLIT_KEYS, (key, r) => {
+        const n = count(r.n);
+        const yardCarries = Math.min(n, count(r.yardCarries));
+        return {
+          key, n, open: Math.min(n, count(r.open)), pctile: pctile(r.pctile),
+          yardCarries, yards: yardCarries > 0 ? Math.round(num(r.yards) ?? 0) : 0, ypcPctile: yardCarries > 0 ? pctile(r.ypcPctile) : null,
+        };
+      }),
       routeKinds: rowsOf(o.routeKinds, "kind", RB_ROUTE_KINDS, (kind, r) => {
         const n = count(r.n);
         return { kind, n, open: Math.min(n, count(r.open)), targeted: Math.min(n, count(r.targeted)) };

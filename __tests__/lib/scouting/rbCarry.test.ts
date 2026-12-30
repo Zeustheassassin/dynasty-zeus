@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { SHORT_YARDAGE_TO_GO, SUCCESS_YARDS, shortYardageSituation, shortYardageTag } from "@/lib/scouting/rbCarry";
+import {
+  RB_RUN_SPLITS, RB_SPLIT_MIN_CARRIES, SHORT_YARDAGE_TO_GO, SUCCESS_YARDS, rbRunSplitTotals, shortYardageSituation, shortYardageTag, yardsPerCarry,
+} from "@/lib/scouting/rbCarry";
 
 describe("the Short yardage tag (the user, 2026-12-30)", () => {
   it("keeps the two bars he gave: 4 yards is a success, 3 or fewer to go is short yardage", () => {
@@ -47,5 +49,38 @@ describe("the short-yardage situation", () => {
   it("is not known on a carry charted before the tags with no line", () => {
     expect(shortYardageSituation({})).toBeNull();
     expect(shortYardageSituation({ short_yardage: null, distance: null })).toBeNull();
+  });
+});
+
+describe("the run splits (the user, 2026-12-30)", () => {
+  const run = (run_type: string, success: boolean, yards: number | null = null) => ({ run_type, success, yards });
+
+  it("are zone, man / gap, inside and outside, ranked from 15 carries, with no loaded-box split", () => {
+    expect(RB_RUN_SPLITS.map((s) => s.key)).toEqual(["zone", "gap", "in", "out"]);
+    expect(RB_SPLIT_MIN_CARRIES).toBe(15);
+  });
+
+  it("put a carry in one scheme and one direction, and leave blocks and routes out", () => {
+    const totals = rbRunSplitTotals([
+      run("inside_zone", true, 6), run("inside_zone", false, 1), run("outside_zone", true, 30),
+      run("inside_man_gap", true, 4), run("outside_man_gap", false, -3),
+      run("pass_block", true), run("route", true, 12), { run_type: null, success: true, yards: 9 },
+    ]);
+    const by = Object.fromEntries(totals.map((t) => [t.key, t]));
+    expect(by.zone).toMatchObject({ carries: 3, won: 2, yardCarries: 3, yards: 37 });
+    expect(by.gap).toMatchObject({ carries: 2, won: 1, yardCarries: 2, yards: 1 });
+    expect(by.in).toMatchObject({ carries: 3, won: 2, yardCarries: 3, yards: 11 });
+    expect(by.out).toMatchObject({ carries: 2, won: 1, yardCarries: 2, yards: 27 });
+    // Scheme and direction each hold every carry once.
+    expect(by.zone.carries + by.gap.carries).toBe(5);
+    expect(by.in.carries + by.out.carries).toBe(5);
+  });
+
+  it("read yards per carry over the carries that have their yards only", () => {
+    const [zone] = rbRunSplitTotals([run("inside_zone", true, 8), run("inside_zone", true, 0), run("outside_zone", false)]);
+    expect(zone).toMatchObject({ carries: 3, won: 2, yardCarries: 2, yards: 8 });
+    expect(yardsPerCarry(zone)).toBe(4);
+    expect(yardsPerCarry({ yardCarries: 0, yards: 0 })).toBeNull();
+    expect(yardsPerCarry({ yardCarries: 4, yards: -6 })).toBe(-1.5);
   });
 });
