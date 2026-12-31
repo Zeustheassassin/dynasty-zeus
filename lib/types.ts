@@ -1543,6 +1543,12 @@ export interface QBPlay {
   pressure: QBPressure | null;
   pressure_handling: QBPressureHandling | null;
   touch: QBTouch | null;
+  /** A throw's line in the play-by-play (migration 148; lib/scouting/qbPlayByPlay.ts throwLine): line of
+   *  scrimmage to where the ball was caught or thrown (an end-zone throw = yards to the goal line), and on a
+   *  completion the yards gained past it. A record only: no score reads them. NULL = not a throw, no spot in the
+   *  play-by-play, or a depth row the user set against the spot. Optional: absent before the migration. */
+  air_yards?: number | null;
+  yards_after_catch?: number | null;
   play_notes: string | null;
   created_at: string;
   /** Situation tags (migration 062): NULL = charted before the tags existed.

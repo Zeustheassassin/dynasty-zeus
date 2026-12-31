@@ -112,6 +112,36 @@ export function throwSpot(p: Pick<QbPbpPlay, "airYards" | "depthWord" | "side">)
   return { row, side: p.side };
 }
 
+/** A throw's line as the board saves it with the play (qb_plays.air_yards / yards_after_catch, migration 148). */
+export interface ThrowLine {
+  airYards: number;
+  /** The spot is the goal line: the air yards are the least the ball travelled. */
+  endZone: boolean;
+  /** What a completion gained past the catch; null on any other throw. */
+  yardsAfterCatch: number | null;
+}
+
+/** The line a throw in the play-by-play gives; null when the scorer wrote no spot, or the play isn't a throw. */
+export function throwLine(p: Pick<QbPbpPlay, "kind" | "airYards" | "endZone" | "completion" | "yards">): ThrowLine | null {
+  if (p.kind !== "throw" || p.airYards == null) return null;
+  return { airYards: p.airYards, endZone: p.endZone, yardsAfterCatch: p.completion === "caught" ? p.yards - p.airYards : null };
+}
+
+const ROW_ORDER: readonly DepthRow[] = ["short", "mid", "deep"];
+
+/**
+ * What is saved of a throw's line with the row and result the user logged. The scorer's air yards stay with the
+ * play only while his depth row agrees with them (a deeper row than an end-zone spot gives agrees too: the spot
+ * is the goal line); a row set against the spot drops them. Yards after the catch need a catch.
+ */
+export function throwLinePayload(line: ThrowLine | null, depthZone: QBDepthZone | null, completion: QBCompletion | null): { air_yards: number | null; yards_after_catch: number | null } {
+  const row = depthZone ? (depthZone.split("_")[0] as DepthRow) : null;
+  const fromSpot = line ? depthRow(line.airYards) : null;
+  const agrees = line != null && row != null && (row === fromSpot || (line.endZone && ROW_ORDER.indexOf(row) > ROW_ORDER.indexOf(fromSpot!)));
+  if (!line || !agrees) return { air_yards: null, yards_after_catch: null };
+  return { air_yards: line.airYards, yards_after_catch: completion === "caught" ? line.yardsAfterCatch : null };
+}
+
 // ── Reading ESPN's answers ─────────────────────────────────────────────────
 
 const PASS_VERB = /\bpass (complete|incomplete|intercepted)\b/i;

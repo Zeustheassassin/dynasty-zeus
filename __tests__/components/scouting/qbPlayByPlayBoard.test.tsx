@@ -143,7 +143,8 @@ describe("the QB board marked from the play-by-play", () => {
     // The rest is the board's own fresh play, his to chart.
     for (const name of ["Shotgun", "Pass", "1st Option", "Clean Pocket", "On Platform", "On Target", "zone"]) expect(on(name), name).toBe(true);
     fireEvent.click(button("curl"));
-    expect(await log()).toMatchObject({ play_type: "pass", timing: "first_option", target_pos: "te", depth_zone: "mid_center", completion: "caught" });
+    // The throw's line is saved with it: sixteen in the air, four after the catch.
+    expect(await log()).toMatchObject({ play_type: "pass", timing: "first_option", target_pos: "te", depth_zone: "mid_center", completion: "caught", air_yards: 16, yards_after_catch: 4 });
     // His next line is the sack: the other passer's throw between them isn't his.
     await screen.findByText(/Next play, 2 of 5:/);
     expect(on("Sack")).toBe(true);
@@ -157,7 +158,21 @@ describe("the QB board marked from the play-by-play", () => {
     fireEvent.click(within(screen.getByText("20+ (Deep)").closest("tr") as HTMLElement).getByRole("button", { name: "Right" }));
     fireEvent.click(button("Incomplete"));
     fireEvent.click(button("curl"));
-    expect(await log()).toMatchObject({ target_pos: "wr", depth_zone: "deep_right", completion: "incomplete" });
+    // A depth row set against the scorer's spot drops his air yards.
+    expect(await log()).toMatchObject({ target_pos: "wr", depth_zone: "deep_right", completion: "incomplete", air_yards: null, yards_after_catch: null });
+  });
+
+  it("keeps the air yards when only the side and the result are changed, and saves none without a play-by-play line", async () => {
+    renderBoard();
+    await screen.findByText(/Next play, 1 of 5:/);
+    fireEvent.click(within(screen.getByText("10-20 (Mid)").closest("tr") as HTMLElement).getByRole("button", { name: "Left" }));
+    fireEvent.click(button("Incomplete"));
+    fireEvent.click(button("curl"));
+    expect(await log()).toMatchObject({ depth_zone: "mid_left", completion: "incomplete", air_yards: 16, yards_after_catch: null });
+    fireEvent.click(bar().getByRole("button", { name: "Turn off" }));
+    await screen.findByText("Pre-marks are off for this game.");
+    fireEvent.click(button("curl"));
+    expect(await log()).toMatchObject({ depth_zone: "short_center", air_yards: null, yards_after_catch: null });
   });
 
   it("marks an incompletion with no receiver as a throw-away, and gives the throw back when it wasn't one", async () => {

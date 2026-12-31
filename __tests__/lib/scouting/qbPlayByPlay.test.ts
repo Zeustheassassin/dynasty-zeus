@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildQbPlayByPlay, depthRow, qbMarks, qbMarksLabel, qbPbpQueue, qbPlayLabel, qbReceiverRefs, targetPosFor, throwSpot,
-  type QbPbpPlay,
+  buildQbPlayByPlay, depthRow, qbMarks, qbMarksLabel, qbPbpQueue, qbPlayLabel, qbReceiverRefs, targetPosFor, throwLine,
+  throwLinePayload, throwSpot, type QbPbpPlay,
 } from "../../../lib/scouting/qbPlayByPlay";
 
 // ESPN's shapes, cut down to what the reader takes. Texts are real ones (USC–Oregon 2026, Ohio State–Wisconsin 2025,
@@ -191,6 +191,41 @@ describe("buildQbPlayByPlay", () => {
       { id: "5", name: "Dante Moore", jersey: "5", team: "ORE", boxAttempts: 10 },
     ]);
     expect(() => buildQbPlayByPlay("1", summary, { items: [] })).toThrow("no play-by-play");
+  });
+});
+
+describe("throwLine", () => {
+  const p = (over: Partial<QbPbpPlay>) => ({ kind: "throw", airYards: 16, endZone: false, completion: "caught", yards: 20, ...over }) as QbPbpPlay;
+
+  it("gives a completion its air yards and the yards gained past the catch", () => {
+    expect(throwLine(p({}))).toEqual({ airYards: 16, endZone: false, yardsAfterCatch: 4 });
+    // Caught five behind the line and taken for fifteen: twenty after the catch.
+    expect(throwLine(p({ airYards: -5, yards: 15 }))).toEqual({ airYards: -5, endZone: false, yardsAfterCatch: 20 });
+  });
+
+  it("gives an incompletion and an interception air yards only, and nothing without a spot or a throw", () => {
+    expect(throwLine(p({ completion: "incomplete", yards: 0 }))).toEqual({ airYards: 16, endZone: false, yardsAfterCatch: null });
+    expect(throwLine(p({ completion: "interception", airYards: 32, endZone: true, yards: 0 }))).toEqual({ airYards: 32, endZone: true, yardsAfterCatch: null });
+    expect(throwLine(p({ airYards: null }))).toBeNull();
+    expect(throwLine(p({ kind: "sack", airYards: null }))).toBeNull();
+  });
+
+  it("is saved while the logged depth row agrees with the spot, and dropped when it is set against it", () => {
+    const line = throwLine(p({}));
+    expect(throwLinePayload(line, "mid_left", "caught")).toEqual({ air_yards: 16, yards_after_catch: 4 });
+    expect(throwLinePayload(line, "deep_left", "caught")).toEqual({ air_yards: null, yards_after_catch: null });
+    expect(throwLinePayload(line, "short_center", "caught")).toEqual({ air_yards: null, yards_after_catch: null });
+    // Logged as not caught: the air yards stay, the yards after the catch don't.
+    expect(throwLinePayload(line, "mid_center", "incomplete")).toEqual({ air_yards: 16, yards_after_catch: null });
+    expect(throwLinePayload(null, "mid_center", "caught")).toEqual({ air_yards: null, yards_after_catch: null });
+    expect(throwLinePayload(line, null, null)).toEqual({ air_yards: null, yards_after_catch: null });
+  });
+
+  it("keeps an end-zone throw's yards under a deeper row than the goal line gives, never a shallower one", () => {
+    const goal = throwLine(p({ airYards: 11, endZone: true, completion: "incomplete", yards: 0 }));
+    expect(throwLinePayload(goal, "mid_center", "incomplete").air_yards).toBe(11);
+    expect(throwLinePayload(goal, "deep_center", "incomplete").air_yards).toBe(11);
+    expect(throwLinePayload(goal, "short_center", "incomplete").air_yards).toBeNull();
   });
 });
 

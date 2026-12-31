@@ -30,7 +30,7 @@ import type { PlayFacts } from "../../../lib/scouting/playTags";
 import QBPlayerCharts from "./QBPlayerCharts";
 import QbPlayByPlayBar from "./QbPlayByPlayBar";
 import { useQbPlayByPlay } from "./useQbPlayByPlay";
-import { qbMarks, type QbPbpPlay, type QbPbpQueue } from "../../../lib/scouting/qbPlayByPlay";
+import { qbMarks, throwLine, throwLinePayload, type QbPbpPlay, type QbPbpQueue, type ThrowLine } from "../../../lib/scouting/qbPlayByPlay";
 import { buildQBBaselines, resolveBaselines, computeQBAAEForPlays, isQBGradedThrow } from "../../../lib/scouting/aboveExpected";
 import { inSample, sampleSwitchFor, setAsideGameIds } from "../../../lib/scouting/sampleGames";
 import type {
@@ -150,6 +150,8 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
   // The play-by-play line the form is marked from (null: the board's own fresh play), and what it was last marked for.
   const [premarkId, setPremarkId]           = useState<string | null>(null);
   const [pbpSeen, setPbpSeen]               = useState("");
+  // The throw's line in the play-by-play, saved with it (migration 148): its air yards and yards after the catch.
+  const [line, setLine]                     = useState<ThrowLine | null>(null);
 
   // Shared state via hook
   const cs = useChartingState(prospect, {
@@ -333,6 +335,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
     setTouch(QB_PLAY_DEFAULTS.touch);
     setPlayNotes("");
     setPremarkId(q?.next?.id ?? null);
+    setLine(null);
     if (q?.next) applyMarks(q.next);
   }
 
@@ -362,6 +365,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
     if (m.completion) setCompletion(m.completion);
     if (m.targetPos) setTargetPos(m.targetPos);
     if (m.depthZone) setDepthZone(m.depthZone);
+    setLine(throwLine(p));
   }
 
   // The throw the form was marked from, for when a play marked as a throw-away (or switched to a run and back)
@@ -402,6 +406,8 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
     // so editing an old row doesn't silently flip its touch reading once saved.
     setTouch(pl.touch ?? "correct");
     setPlayNotes(pl.play_notes ?? "");
+    // The play's saved line, kept through the edit while its depth row is (saveEditedPlay).
+    setLine(pl.air_yards != null ? { airYards: pl.air_yards, endZone: false, yardsAfterCatch: pl.yards_after_catch ?? null } : null);
   }
 
   function handlePlayTypeChange(pt: QBPlayType) {
@@ -507,6 +513,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
       pressure:           isPass  ? pressure : null,
       pressure_handling:  isPass && pressure && pressure !== "clean" ? pressureHandling : null,
       touch:              isThrow ? touch : null,
+      ...throwLinePayload(isThrow ? line : null, depthZone, completion),
       ...tags.payload(tagFacts),
       play_notes: playNotes || null,
     }).select().single();
@@ -526,6 +533,9 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
     setSavingPlay(true);
     const isPass = needPassFields;
     const isThrow = needThrowFields;
+    // The saved line stays with an edited throw while its depth row does; a row moved in the edit drops the yards.
+    const before = plays.find((p) => p.id === editingPlayId);
+    const editedRowKept = before?.depth_zone != null && depthZone != null && before.depth_zone.split("_")[0] === depthZone.split("_")[0];
     const { data, error } = await supabase.from("qb_plays").update({
       snap_position: snapPos,
       play_type: playType,
@@ -544,6 +554,9 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
       pressure:           isPass  ? pressure : null,
       pressure_handling:  isPass && pressure && pressure !== "clean" ? pressureHandling : null,
       touch:              isThrow ? touch : null,
+      ...(isThrow && line && editedRowKept
+        ? { air_yards: line.airYards, yards_after_catch: completion === "caught" ? line.yardsAfterCatch : null }
+        : { air_yards: null, yards_after_catch: null }),
       // No tag columns at all when the play predates the tags.
       ...tags.payload(tagFacts),
       play_notes: playNotes || null,
@@ -903,6 +916,9 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                       <span className="text-good">{(pl.target_pos ?? "wr").toUpperCase()} fault</span>
                     )}
                     {pl.depth_zone && <span>{DEPTH_SHORT[pl.depth_zone]}</span>}
+                    {pl.air_yards != null && (
+                      <span className="text-ink-3">{pl.air_yards} air{pl.yards_after_catch != null ? ` · ${pl.yards_after_catch} after` : ""}</span>
+                    )}
                     {pl.route_type && <span className="capitalize text-ink">{pl.route_type}</span>}
                     <RouteVariantMark route={pl.route_type} variant={pl.route_variant} />
                     {pl.coverage && <span className="capitalize text-ink-3">{pl.coverage}</span>}
