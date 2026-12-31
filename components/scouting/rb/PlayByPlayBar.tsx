@@ -24,7 +24,8 @@ interface Props {
   onStep: (by: 1 | -1) => void;
 }
 
-function LinkField({ pbp }: { pbp: PlayByPlayState }) {
+// The two pickers are the QB board's too (qb/QbPlayByPlayBar.tsx), so they take only what they use.
+export function LinkField({ pbp }: { pbp: Pick<PlayByPlayState, "setLink" | "linked" | "clearLink"> }) {
   const [link, setLink] = useState("");
   const [bad, setBad] = useState(false);
   const use = () => {
@@ -45,7 +46,8 @@ function LinkField({ pbp }: { pbp: PlayByPlayState }) {
   );
 }
 
-function AthletePick({ pbp }: { pbp: PlayByPlayState }) {
+interface Pickable { id: string; name: string; jersey: string | null; team: string }
+export function AthletePick({ pbp }: { pbp: { athlete: Pickable | null; athletes: readonly Pickable[]; pickAthlete: (id: string) => void } }) {
   return (
     <select aria-label="Which player is he" className={FIELD_SM} value={pbp.athlete?.id ?? ""} onChange={(e) => pbp.pickAthlete(e.target.value)}>
       <option value="">{pbp.athlete ? "Find him by name" : "Pick him…"}</option>

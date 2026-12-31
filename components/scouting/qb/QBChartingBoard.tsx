@@ -28,6 +28,9 @@ import RouteVariantPicker, { RouteVariantMark } from "../shared/RouteVariantPick
 import { useRouteVariant } from "../shared/hooks/useRouteVariant";
 import type { PlayFacts } from "../../../lib/scouting/playTags";
 import QBPlayerCharts from "./QBPlayerCharts";
+import QbPlayByPlayBar from "./QbPlayByPlayBar";
+import { useQbPlayByPlay } from "./useQbPlayByPlay";
+import { qbMarks, type QbPbpPlay, type QbPbpQueue } from "../../../lib/scouting/qbPlayByPlay";
 import { buildQBBaselines, resolveBaselines, computeQBAAEForPlays, isQBGradedThrow } from "../../../lib/scouting/aboveExpected";
 import { inSample, sampleSwitchFor, setAsideGameIds } from "../../../lib/scouting/sampleGames";
 import type {
@@ -144,6 +147,9 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
   const [savingPlay, setSavingPlay]         = useState(false);
   const [playError, setPlayError]           = useState<string | null>(null);
   const [editingPlayId, setEditingPlayId]   = useState<string | null>(null);
+  // The play-by-play line the form is marked from (null: the board's own fresh play), and what it was last marked for.
+  const [premarkId, setPremarkId]           = useState<string | null>(null);
+  const [pbpSeen, setPbpSeen]               = useState("");
 
   // Shared state via hook
   const cs = useChartingState(prospect, {
@@ -279,6 +285,21 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
     sack: needPassFields && timing === "sack",
     run: playType === "run" || (needPassFields && timing === "scramble"),
   };
+  // The game's play-by-play (the user, 2026-12-30): each of his plays opens marked from the scorer's line for it,
+  // the next one in game order. Every play charted for a QB is one of his, so the next is the count charted.
+  const matchedEvent = selectedGameId ? gameContext.contexts.get(selectedGameId)?.cfdGameId : null;
+  const pbp = useQbPlayByPlay(prospect.name, selectedGameId, matchedEvent != null ? String(matchedEvent) : null);
+  const { queueFor } = pbp;
+  const queue = useMemo(() => queueFor(gamePlays.length), [queueFor, gamePlays.length]);
+  // What the form is marked from has changed under it (another game, the play-by-play or his plays arriving,
+  // on / off, who he is, a play logged or deleted): a play not being edited starts again from it. React's
+  // "adjust state when an input changes" pattern. Without a play-by-play nothing here ever resets the form.
+  const markedFrom = `${pbp.key}|${queue?.next?.id ?? ""}`;
+  if (markedFrom !== pbpSeen) {
+    setPbpSeen(markedFrom);
+    if (editingPlayId === null && (queue?.next || premarkId)) resetForm(queue);
+  }
+
   const canLog =
     !savingPlay &&
     selectedGameId !== null &&
@@ -292,8 +313,9 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
     tags.missing(tagFacts).length === 0;
 
   // After a log, an edit or a Cancel the next play starts blank: the board's
-  // opening state, QB_PLAY_DEFAULTS (sticky tags keep their value).
-  function resetForm() {
+  // opening state, QB_PLAY_DEFAULTS (sticky tags keep their value), then the
+  // marks of his next play in the play-by-play when the game has one.
+  function resetForm(q: QbPbpQueue | null = queue) {
     setEditingPlayId(null);
     tags.reset();
     setSnapPos(QB_PLAY_DEFAULTS.snapPosition);
@@ -310,7 +332,41 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
     setPressureHandling(null);
     setTouch(QB_PLAY_DEFAULTS.touch);
     setPlayNotes("");
+    setPremarkId(q?.next?.id ?? null);
+    if (q?.next) applyMarks(q.next);
   }
+
+  // The scorer's line for his next play, set over the fresh play (qbPlayByPlay.ts qbMarks). A sack, a likely
+  // throw-away and a run have no throw; each mark stays a normal button.
+  function applyMarks(p: QbPbpPlay) {
+    const m = qbMarks(p);
+    if (m.gun) setSnapPos("shotgun");
+    if (m.playType === "run" || m.timing !== null) {
+      setPlayType(m.playType);
+      setTiming(m.timing);
+      setAccuracy(null);
+      setCompletion(null);
+      setTargetPos(null);
+      setDepthZone(null);
+      setCoverage(null);
+      setPlatform(null);
+      if (m.playType === "run") setPressure(null);
+      return;
+    }
+    applyThrowMarks(p);
+  }
+
+  // Where the ball went and what came of it, over the throw's defaults.
+  function applyThrowMarks(p: QbPbpPlay) {
+    const m = qbMarks(p);
+    if (m.completion) setCompletion(m.completion);
+    if (m.targetPos) setTargetPos(m.targetPos);
+    if (m.depthZone) setDepthZone(m.depthZone);
+  }
+
+  // The throw the form was marked from, for when a play marked as a throw-away (or switched to a run and back)
+  // turns out to be a throw: its marks come back with the defaults.
+  const premarkedThrow = premarkId !== null && queue?.next?.id === premarkId && queue.next.kind === "throw" ? queue.next : null;
 
   // The fresh play's throw (QB_PLAY_DEFAULTS): WR / U10 Center / On Target /
   // Caught / Zone. Route Type has no default.
@@ -358,8 +414,10 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
     setPlayType(pt);
     if (crossesRun) {
       setTiming(dropback ? QB_PLAY_DEFAULTS.timing : null);
-      if (dropback) fillThrowDefaults();
-      else {
+      if (dropback) {
+        fillThrowDefaults();
+        if (premarkedThrow) applyThrowMarks(premarkedThrow);
+      } else {
         setAccuracy(null);
         setCompletion(null);
         setTargetPos(null);
@@ -386,7 +444,10 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
       setPlatform(QB_PLAY_DEFAULTS.platform);
       setPlatformSide(null);
     }
-    if (!noThrowTimings.includes(t) && fromNoThrow) fillThrowDefaults();
+    if (!noThrowTimings.includes(t) && fromNoThrow) {
+      fillThrowDefaults();
+      if (premarkedThrow) applyThrowMarks(premarkedThrow);
+    }
     if (noThrowTimings.includes(t)) {
       setAccuracy(null);
       setCompletion(null);
@@ -453,7 +514,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
     if (error) { setPlayError(error.message); }
     else if (data) {
       setPlays((prev) => [...prev, data as QBPlay]);
-      resetForm();
+      resetForm(pbp.queueFor(gamePlays.length + 1));
       cs.markDataDirty();
     }
     setSavingPlay(false);
@@ -508,6 +569,13 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
     cs.markDataDirty();
   }
 
+  // Skip: the queued play isn't on the tape. Back: the form is a play ahead of it.
+  function stepQueue(by: 1 | -1) {
+    const next = pbp.skip + by;
+    pbp.setSkip(next);
+    if (editingPlayId === null) resetForm(pbp.queueFor(gamePlays.length, next));
+  }
+
   return (
     <ChartingBoard
       prospect={prospect}
@@ -519,7 +587,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
       editBio={editBio} bio={bio} savingBio={savingBio}
       onBack={onBack}
       onTabChange={onTabChange} onSelectGame={onSelectGame} onToggleAddGame={onToggleAddGame}
-      onNewGameChange={onNewGameChange} onAddGame={onAddGame} onDeleteGame={onDeleteGame} onRechartGame={cs.onRechartGame} onUpdateGame={onUpdateGame}
+      onNewGameChange={onNewGameChange} onAddGame={onAddGame} onDeleteGame={onDeleteGame} onRechartGame={async (id) => { if (await cs.onRechartGame(id)) pbp.resetSkip(id); }} onUpdateGame={onUpdateGame}
       onToggleEditBio={onToggleEditBio} onBioChange={onBioChange} onSaveBio={onSaveBio}
       sampleSwitch={sampleSwitch} onSetCountInSample={cs.onSetCountInSample} sampleError={cs.sampleError}
       renderGameBadge={(g) => {
@@ -577,6 +645,8 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
           <BoardEmpty>Select or add a game to start logging plays.</BoardEmpty>
         ) : (
           <LoggerCard game={sg} meta={`${gamePlays.length} plays`}>
+            <QbPlayByPlayBar pbp={pbp} queue={queue} editing={editingPlayId !== null} onStep={stepQueue} />
+
             {/* The user's charting order (2026-10-23): situation, alignment (snap), play type,
                 the read and the pocket, where the ball went, then what happened. */}
             <PlayTagControls tags={tags} facts={tagFacts} part="situation" accent="blue" />
@@ -783,7 +853,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
 
             <PlayTagControls tags={tags} facts={tagFacts} part="play" accent="blue" />
 
-            <LogRow editing={editingPlayId !== null} onCancelEdit={resetForm} note={playNotes} onNote={setPlayNotes}
+            <LogRow editing={editingPlayId !== null} onCancelEdit={() => resetForm()} note={playNotes} onNote={setPlayNotes}
               saving={savingPlay} onLog={logPlay} onSaveEdit={saveEditedPlay} error={playError}
               disabled={!canLog} />
 

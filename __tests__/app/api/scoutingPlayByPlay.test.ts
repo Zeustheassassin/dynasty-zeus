@@ -85,3 +85,47 @@ describe("GET /api/scouting/play-by-play", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe("GET /api/scouting/play-by-play?for=qb", () => {
+  const QB_SUMMARY = {
+    header: SUMMARY.header,
+    boxscore: { players: [{ team: { abbreviation: "WMU" }, statistics: [{ name: "passing", keys: ["completions/passingAttempts"], athletes: [{ athlete: { id: "12", displayName: "Broc Lowry", firstName: "Broc", lastName: "Lowry", jersey: "12" }, stats: ["1/1"] }] }] }] },
+  };
+  const ref = (kind: string, id: string) => ({ $ref: `http://sports.core.api.espn.pvt/v2/sports/football/leagues/college-football/seasons/2026/${kind}/${id}?lang=en` });
+  const pass = {
+    id: "t", type: { text: "Pass Reception" }, text: "(09:41) Shotgun #12 B.Lowry pass complete short left to #6 J.Buckley caught at WMU40, for 9 yards to the WMU47",
+    team: ref("teams", "2711"), period: { number: 1 }, clock: { displayValue: "9:37" }, statYardage: 9,
+    start: { team: ref("teams", "2711"), down: 1, distance: 10, yardsToEndzone: 62, downDistanceText: "1st & 10 at WMU 38" },
+    end: { yardsToEndzone: 53 },
+    participants: [{ type: "passer", athlete: ref("athletes", "12") }, { type: "receiver", athlete: ref("athletes", "6") }, { type: "receiver", athlete: ref("athletes", "bad/../x") }],
+  };
+
+  it("answers the quarterback's plays, with each receiver's position from ESPN's listing for him", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (String(url).includes("/summary?event=401866465")) return json(QB_SUMMARY);
+      if (String(url).includes("/plays?")) return json({ items: [pass], pageCount: 1 });
+      if (String(url).endsWith("/seasons/2026/athletes/6")) return json({ displayName: "Jalen Buckley", position: { abbreviation: "RB" } });
+      return json({}, 404);
+    });
+    const res = await GET(new NextRequest("http://localhost/api/scouting/play-by-play?event=401866465&for=qb", { headers: { Authorization: "Bearer t" } }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.athletes).toEqual([{ id: "12", name: "Broc Lowry", jersey: "12", team: "WMU", boxAttempts: 1 }]);
+    expect(body.plays).toHaveLength(1);
+    expect(body.plays[0]).toMatchObject({ kind: "throw", athleteId: "12", completion: "caught", side: "left", targetName: "Jalen Buckley", targetPos: "rb", yards: 9 });
+    // Summary, play list, and the one receiver: only ESPN, and only a numeric athlete id in the address.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    for (const [url] of fetchMock.mock.calls) expect(String(url)).toMatch(/^https:\/\/(site\.api|sports\.core\.api)\.espn\.com\//);
+  });
+
+  it("still answers when a receiver's listing can't be read: he is named, without a position", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (String(url).includes("/summary?event=401866465")) return json(QB_SUMMARY);
+      if (String(url).includes("/plays?")) return json({ items: [pass], pageCount: 1 });
+      return json({}, 500);
+    });
+    const res = await GET(new NextRequest("http://localhost/api/scouting/play-by-play?event=401866465&for=qb", { headers: { Authorization: "Bearer t" } }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).plays[0]).toMatchObject({ targetName: "J.Buckley", targetPos: null });
+  });
+});

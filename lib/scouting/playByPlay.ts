@@ -69,17 +69,18 @@ export interface PlayByPlay {
 
 // ── Reading ESPN's two answers ─────────────────────────────────────────────
 
-type Json = Record<string, unknown>;
-const obj = (v: unknown): Json => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : {});
-const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
-const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
-const num = (v: unknown): number | null => {
+// The small readers below are shared with the QB's reader (qbPlayByPlay.ts).
+export type Json = Record<string, unknown>;
+export const obj = (v: unknown): Json => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : {});
+export const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+export const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
+export const num = (v: unknown): number | null => {
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) return Number(v);
   return null;
 };
 /** The id inside one of ESPN's links ("…/athletes/5085006?lang=en"). */
-const refId = (v: unknown, part: string): string => str(obj(v).$ref).match(new RegExp(`/${part}/(\\d+)`))?.[1] ?? "";
+export const refId = (v: unknown, part: string): string => str(obj(v).$ref).match(new RegExp(`/${part}/(\\d+)`))?.[1] ?? "";
 
 const RUN_VERB = /\b(?:rush|run)\b/i;
 const GAIN = /for a loss of (\d+)|for no gain|for (\d+)\s*(?:yards?|yds?)(\s+loss)?/i;
@@ -115,7 +116,7 @@ export function normalName(s: string): string {
   return s.toLowerCase().replace(/[.'’`]/g, "").replace(SUFFIX, "").replace(/\s*,\s*/g, ",").replace(/\s+/g, " ").replace(/[\s,]+$/, "").trim();
 }
 
-interface NamedAthlete extends PbpAthlete { first: string; last: string }
+export interface NamedAthlete extends PbpAthlete { first: string; last: string }
 
 /** "#6 F.Last" / "F. Last": the number worn when the words give one, checked against his when ESPN has it. */
 const wornFits = (worn: string | undefined, a: NamedAthlete) => !worn || !a.jersey || worn === a.jersey;
@@ -127,8 +128,12 @@ const wornFits = (worn: string | undefined, a: NamedAthlete) => !worn || !a.jers
  */
 function runnersFromText(text: string, athletes: readonly NamedAthlete[]): NamedAthlete[] {
   const verb = text.search(RUN_VERB);
-  if (verb < 0) return [];
-  const before = normalName(text.slice(0, verb));
+  return verb < 0 ? [] : namedAtEnd(text.slice(0, verb), athletes);
+}
+
+/** The athletes the end of `words` could name (the words in front of a play's verb). */
+export function namedAtEnd<A extends NamedAthlete>(words: string, athletes: readonly A[]): A[] {
+  const before = normalName(words);
   return athletes.filter((a) => {
     const first = normalName(a.first), last = normalName(a.last);
     if (!first || !last) return false;
@@ -155,6 +160,41 @@ function receiversFromText(text: string, athletes: readonly NamedAthlete[]): Nam
     if (starts(`${first} ${last}`)) return true;
     return (starts(`${first[0]}${last}`) || starts(`${first[0]} ${last}`)) && wornFits(worn?.[1], a);
   });
+}
+
+/**
+ * A play's clock for showing. ESPN's own clock is the drive's in the games it words itself (most of a quarter's
+ * plays share one), so it is shown only where it is one play's. The stat crew's wording opens with the clock at
+ * the snap.
+ */
+export function clockReader(items: readonly unknown[]): (p: Json) => string {
+  const espnClock = (p: Json) => `${num(obj(p.period).number) ?? 0}|${str(obj(p.clock).displayValue)}`;
+  const clockUses = new Map<string, number>();
+  for (const raw of items) clockUses.set(espnClock(obj(raw)), (clockUses.get(espnClock(obj(raw))) ?? 0) + 1);
+  return (p) => {
+    const snap = str(p.text).match(/^\((\d{1,2}):(\d{2})\)/);
+    return snap ? `${Number(snap[1])}:${snap[2]}` : (clockUses.get(espnClock(p)) ?? 0) > 1 ? "" : str(obj(p.clock).displayValue);
+  };
+}
+
+/**
+ * Which plays of ESPN's list repeat an earlier one. ESPN repeats a play now and then: the same words on the same
+ * down earlier in the same drive, next to it or a series back, once with the clock in front and once without.
+ * The repeat isn't a second play. (The words carry the spot the play ended at, and a drive doesn't run one down
+ * from one spot to another twice.) A play with no drive on it is a repeat only of the same words in the same
+ * situation one or two plays before.
+ */
+export function repeatFinder(items: readonly unknown[]): (i: number) => boolean {
+  const words = (p: Json) => str(p.text).replace(/^\(\d{1,2}:\d{2}\)\s*/, "").trim();
+  const inDrive = (p: Json) => {
+    const drive = refId(p.drive, "drives");
+    return drive && words(p) ? [words(p), num(obj(p.start).down), drive].join("|") : "";
+  };
+  const sameAs = (p: Json) => [str(p.text), num(obj(p.start).down), num(obj(p.start).distance), num(obj(p.start).yardsToEndzone), num(obj(p.period).number)].join("|");
+  const driveKeys = items.map((raw) => inDrive(obj(raw))), seen = items.map((raw) => sameAs(obj(raw)));
+  const firstAt = new Map<string, number>();
+  driveKeys.forEach((k, i) => { if (k && !firstAt.has(k)) firstAt.set(k, i); });
+  return (i) => (driveKeys[i] ? firstAt.get(driveKeys[i]) !== i : seen[i] === seen[i - 1] || seen[i] === seen[i - 2]);
 }
 
 /**
@@ -191,25 +231,7 @@ export function buildPlayByPlay(eventId: string, summary: unknown, playList: unk
   }
   const everyone = [...named.values()];
 
-  // ESPN's own clock is the drive's in the games it words itself (most of a quarter's plays share one), so it
-  // is shown only where it is one play's. The stat crew's wording opens with the clock at the snap.
-  const espnClock = (p: Json) => `${num(obj(p.period).number) ?? 0}|${str(obj(p.clock).displayValue)}`;
-  const clockUses = new Map<string, number>();
-  for (const raw of items) clockUses.set(espnClock(obj(raw)), (clockUses.get(espnClock(obj(raw))) ?? 0) + 1);
-  // ESPN repeats a play now and then: the same words on the same down earlier in the same drive, next to it or a
-  // series back, once with the clock in front and once without. The repeat isn't a second carry. (The words carry
-  // the spot the play ended at, and a drive doesn't run one down from one spot to another twice.) A play with no
-  // drive on it is a repeat only of the same words in the same situation one or two plays before.
-  const words = (p: Json) => str(p.text).replace(/^\(\d{1,2}:\d{2}\)\s*/, "").trim();
-  const inDrive = (p: Json) => {
-    const drive = refId(p.drive, "drives");
-    return drive && words(p) ? [words(p), num(obj(p.start).down), drive].join("|") : "";
-  };
-  const sameAs = (p: Json) => [str(p.text), num(obj(p.start).down), num(obj(p.start).distance), num(obj(p.start).yardsToEndzone), num(obj(p.period).number)].join("|");
-  const driveKeys = items.map((raw) => inDrive(obj(raw))), seen = items.map((raw) => sameAs(obj(raw)));
-  const firstAt = new Map<string, number>();
-  driveKeys.forEach((k, i) => { if (k && !firstAt.has(k)) firstAt.set(k, i); });
-  const isRepeat = (i: number) => (driveKeys[i] ? firstAt.get(driveKeys[i]) !== i : seen[i] === seen[i - 1] || seen[i] === seen[i - 2]);
+  const clockOf = clockReader(items), isRepeat = repeatFinder(items);
 
   const plays: PbpPlay[] = [];
   for (const [i, raw] of items.entries()) {
@@ -245,12 +267,11 @@ export function buildPlayByPlay(eventId: string, summary: unknown, playList: unk
     if (!kind) continue;
 
     const short = str(start.shortDownDistanceText), at = str(start.possessionText);
-    const snap = text.match(/^\((\d{1,2}):(\d{2})\)/);
     plays.push({
       id: str(p.id) || `${plays.length}`,
       kind, athleteId,
       period: num(obj(p.period).number) ?? 0,
-      clock: snap ? `${Number(snap[1])}:${snap[2]}` : (clockUses.get(espnClock(p)) ?? 0) > 1 ? "" : str(obj(p.clock).displayValue),
+      clock: clockOf(p),
       down, distance,
       spot: str(start.downDistanceText) || [short, at && `at ${at}`].filter(Boolean).join(" "),
       yards: yards ?? num(p.statYardage) ?? 0,
@@ -284,7 +305,7 @@ export function eventIdFromLink(input: string): string | null {
  * The prospect among the game's ball carriers: his full name, else his last name with his first initial, and
  * only when one athlete fits (two backs of one name are left to the user to pick).
  */
-export function matchAthlete(prospectName: string, athletes: readonly PbpAthlete[]): PbpAthlete | null {
+export function matchAthlete<A extends { name: string }>(prospectName: string, athletes: readonly A[]): A | null {
   const want = normalName(prospectName);
   if (!want) return null;
   const exact = athletes.filter((a) => normalName(a.name) === want);
