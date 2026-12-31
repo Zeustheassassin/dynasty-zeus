@@ -76,7 +76,6 @@ export function intTypeShort(type: QBIntType | null | undefined): string {
 
 export const SNAP_POSITIONS: { key: QBSnapPosition; label: string }[] = [
   { key: "shotgun",      label: "Shotgun" },
-  { key: "pistol",       label: "Pistol" },
   { key: "under_center", label: "Under Center" },
 ];
 

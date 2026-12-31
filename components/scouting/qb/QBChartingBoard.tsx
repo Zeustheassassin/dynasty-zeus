@@ -92,7 +92,7 @@ interface Props {
 }
 
 // Short display labels for the play log
-const SNAP_SHORT: Record<QBSnapPosition, string> = { shotgun: "SG", pistol: "PS", under_center: "UC" };
+const SNAP_SHORT: Record<QBSnapPosition, string> = { shotgun: "SG", under_center: "UC" };
 const PLAY_SHORT: Record<QBPlayType, string>     = { run: "RUN", rpo: "RPO", pass: "PASS" };
 // The play list's filter (the user, 2026-12-22): the kind of play as a whole.
 const QB_PLAY_KINDS: PlayKind<QBPlayType>[] = [

@@ -58,7 +58,7 @@ export default function QBOverviewPanel({ plays, leaguePlays, games, loading }: 
     const gradedThrows  = thrownPlays.filter((p) => p.accuracy !== "tipped_ball");
     const scramblePlays = passRpoPlays.filter((p) => p.timing === "scramble");
 
-    const snapCounts = (["shotgun", "pistol", "under_center"] as QBSnapPosition[]).reduce((acc, s) => {
+    const snapCounts = (["shotgun", "under_center"] as QBSnapPosition[]).reduce((acc, s) => {
       acc[s] = plays.filter((p) => p.snap_position === s).length;
       return acc;
     }, {} as Record<QBSnapPosition, number>);

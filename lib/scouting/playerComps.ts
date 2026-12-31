@@ -145,7 +145,7 @@ export const COMP_GROUPS: Readonly<Record<CompPosition, readonly CompGroupSpec[]
   QB: [
     { key: "offense", label: "The offense he runs", mixes: [
       mix("play", "Play type", "snaps", [["pass", "Pass"], ["rpo", "RPO"], ["run", "Designed run"]], 40),
-      mix("snap", "Snap from", "snaps", [["shotgun", "Shotgun"], ["pistol", "Pistol"], ["under_center", "Under center"]], 40),
+      mix("snap", "Snap from", "snaps", [["shotgun", "Shotgun"], ["under_center", "Under center"]], 40),
       mix("action", "Play action", "pass plays", YES_NO("Play action", "Straight dropback")),
     ] },
     { key: "reads", label: "How his dropbacks end", mixes: [

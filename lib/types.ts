@@ -1489,7 +1489,9 @@ export interface RBPlay {
 }
 
 // ── QB Scouting ─────────────────────────────────────────────
-export type QBSnapPosition = "shotgun" | "pistol" | "under_center";
+// Pistol was an option until 2026-12-31 (the user: "Remove Pistol and Rewrite plays as shotgun"): the 217 plays
+// charted as Pistol were rewritten as Shotgun in the database that day. The column's CHECK still allows the word.
+export type QBSnapPosition = "shotgun" | "under_center";
 export type QBPlayType     = "run" | "rpo" | "pass";
 export type QBTiming       = "first_option" | "second_option" | "checkdown" | "scramble" | "sack" | "throw_away" | "extended_play";
 export type QBAccuracy     = "high" | "low" | "on_target" | "in_front" | "behind" | "tipped_ball";
