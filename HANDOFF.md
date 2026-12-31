@@ -3914,7 +3914,7 @@ The remaining files cover the automatic draft snapshots and the on-the-clock pus
 
 ## 23. Known open items & time bombs for the next owner
 
-### QB: throws pre-marked from the play-by-play, and his old throws set to the same rule (2026-12-30: pushed `3612dbf`; the old throws' depth, side and target ARE changed in the database; air yards + yards after the catch built, NOT pushed: migration 148 first)
+### QB: throws pre-marked from the play-by-play, and his old throws set to the same rule (2026-12-30: pushed `3612dbf`; the old throws' depth, side and target ARE changed in the database; air yards + yards after the catch pushed `28fd564`, migration 148 applied, the old throws filled the same day)
 
 He asked, after the RB pre-marks: "What i am doing for RB's i would love to do for QB's ... it might even be possible to prefill the location of the throws and to fix all the other players prior." Then, on seeing what ESPN gives for Jayden Maiava vs Oregon (game 401858469): "I want 1-9 to be Short 10-19 to be Mid 20+ to be deep. And i want the side premarked and also i want it to be adjusted on everything i have charted prior to stay consistant."
 
@@ -3937,10 +3937,10 @@ He asked, after the RB pre-marks: "What i am doing for RB's i would love to do f
 
 **The old target positions (done 12/30, in the live database; his "Should change over the old target positions that i got wrong also").** 142 throws in 58 games had `qb_plays.target_pos` set to the position ESPN lists for the receiver the scorer names, on the same verified plays (the 5 games left alone stayed alone: 10 throws). 104 were the board's starting WR on a throw to a tight end (65) or a back (39); **38 were an RB or TE he had picked himself** where ESPN lists the man differently (flagged in `target-changes.csv`; a back split wide or a receiver in the backfield would read this way, so these are the ones to doubt). `undo-targets.sql` puts them back, apart from `undo.sql`. Target position feeds the comps only.
 
-**Air yards and yards after the catch (built 12/30, NOT pushed; his "I think saving Air Yards and Yards after the catch could be a nice touch").** Three steps, in this order, as with 147:
-1. **Migration [148](supabase/migrations/148_qb_throw_line.sql)**: `qb_plays.air_yards`, `yards_after_catch`, two nullable columns. **For him to run**, before the push: the board's insert names the columns.
-2. **Commit and push** the code (uncommitted in the tree when the session ended).
-3. **The fill of the old throws**: prepared, not run. `apply-air-yards.sql` in the Backups folder fills 1,128 throws in 58 games (757 completions get yards after the catch), guarded, with `undo-air-yards.sql`.
+**Air yards and yards after the catch (12/30, all three steps done; his "I think saving Air Yards and Yards after the catch could be a nice touch").** Three steps, in this order, as with 147:
+1. **Migration [148](supabase/migrations/148_qb_throw_line.sql)**: `qb_plays.air_yards`, `yards_after_catch`, two nullable columns. **He ran it 12/30** (checked in the database: the columns, their two checks, the ledger row), before the push: the board's insert names the columns.
+2. **Commit and push** the code: his "Commit and Push Air Yards Code", 12/30 (`28fd564`).
+3. **The fill of the old throws: run 12/30 on his "Fill the Old Throws"**, in the live database. `apply-air-yards.sql` in the Backups folder filled 1,128 throws in 58 games (757 completions got yards after the catch; read back: 1,128 / 757, average 9.2 air and 5.9 after), with `undo-air-yards.sql`. 12 of the completions come out negative after the catch (one −11): the scorer's own lines, not changed.
 - **What is saved** (`throwLine`, `throwLinePayload`; the board's `line` state): air yards = line of scrimmage to the scorer's spot (an end-zone throw = yards to the goal line, the least it travelled); yards after the catch = the gain less the air yards, on a throw logged Caught. **The yards stay with the play only while his depth row agrees with them** (a deeper row than an end-zone spot gives agrees too); a row he sets against the spot saves neither. An edit keeps the saved yards unless it moves the row. Not typed in by hand, and no score reads them; the play list shows "16 air · 4 after".
 
 **Open:** not seen in a browser (the test account has no prospects; his first charted QB game is the first real look). Caught / Incomplete was NOT changed on old plays (not asked): 82 throws in the 69 games where his result and the scorer's differ. Tests: [qbPlayByPlay.test.ts](__tests__/lib/scouting/qbPlayByPlay.test.ts), [qbPlayByPlayBoard.test.tsx](__tests__/components/scouting/qbPlayByPlayBoard.test.tsx), [scoutingPlayByPlay.test.ts](__tests__/app/api/scoutingPlayByPlay.test.ts).
