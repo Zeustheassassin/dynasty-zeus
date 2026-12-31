@@ -26,6 +26,7 @@ import { usePlayTags } from "../shared/hooks/usePlayTags";
 import PlayTagControls, { PlayTagBadges } from "../shared/PlayTagControls";
 import RouteVariantPicker, { RouteVariantMark } from "../shared/RouteVariantPicker";
 import { useRouteVariant } from "../shared/hooks/useRouteVariant";
+import type { ThrowDepthRow } from "../../../lib/scouting/routeVariants";
 import type { PlayFacts } from "../../../lib/scouting/playTags";
 import QBPlayerCharts from "./QBPlayerCharts";
 import QbPlayByPlayBar from "./QbPlayByPlayBar";
@@ -110,6 +111,8 @@ const DEPTH_SHORT: Record<QBDepthZone, string>   = {
   mid_left:  "ML", mid_center:  "MC", mid_right:  "MR",
   short_left:"SL", short_center:"SC", short_right:"SR",
 };
+// A depth cell's row, for the sub-route that goes with it (routeVariants.ts depthRouteVariant).
+const depthRowOf = (zone: QBDepthZone | null): ThrowDepthRow | null => (zone ? (zone.split("_")[0] as ThrowDepthRow) : null);
 
 export default function QBChartingBoard({ prospect, initialGameId, onBack, onDataChanged, overviewData, allProspects, allGames }: Props) {
   // Position-specific play state
@@ -735,7 +738,7 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                   <ChoiceRow label="Route Type" needed={routeType === null}>
                     {ROUTE_TYPES.map((rt) => (
                       <Choice key={rt} dense on={routeType === rt} className="capitalize"
-                        onClick={() => { const next = routeType === rt ? null : rt; variant.pickRoute(next, routeType); setRouteType(next); }}>
+                        onClick={() => { const next = routeType === rt ? null : rt; variant.pickRoute(next, routeType, depthRowOf(depthZone)); setRouteType(next); }}>
                         {rt}
                       </Choice>
                     ))}
@@ -761,7 +764,8 @@ export default function QBChartingBoard({ prospect, initialGameId, onBack, onDat
                           <td className="whitespace-nowrap pr-2 text-right text-[12px] text-ink-3">{label}</td>
                           {depths.map(({ key, loc }) => (
                             <td key={key}>
-                              <Choice dense on={depthZone === key} className="w-full" onClick={() => setDepthZone((d) => d === key ? null : key)}>
+                              <Choice dense on={depthZone === key} className="w-full"
+                                onClick={() => { const next = depthZone === key ? null : key; setDepthZone(next); variant.followDepth(routeType, depthRowOf(next)); }}>
                                 {loc}
                               </Choice>
                             </td>

@@ -17,6 +17,37 @@ describe("useRouteVariant", () => {
     expect(result.current.missing("dig")).toBe(false);
   });
 
+  it("starts a route on the sub-route for the throw's depth row, and follows the row until one is picked by hand", () => {
+    const { result } = renderHook(() => useRouteVariant(null));
+    act(() => result.current.pickRoute("curl", null, "mid"));
+    expect(result.current.value).toBe("intermediate");
+    // The depth corrected after the route: the sub-route goes with it.
+    act(() => result.current.followDepth("curl", "deep"));
+    expect(result.current.value).toBe("deep");
+    // A row the route has no depth for is its default (Curl: Smoke).
+    act(() => result.current.followDepth("curl", "short"));
+    expect(result.current.value).toBe("short");
+    // Picked by hand: the row no longer moves it.
+    act(() => result.current.set("intermediate"));
+    act(() => result.current.followDepth("curl", "deep"));
+    expect(result.current.value).toBe("intermediate");
+    // A new route starts over; a route with no depth sub-routes takes its default whatever the row.
+    act(() => result.current.pickRoute("post", "curl", "deep"));
+    expect(result.current.value).toBe("deep");
+    act(() => result.current.pickRoute("slant", "post", "deep"));
+    expect(result.current.value).toBe("true_slant");
+  });
+
+  it("leaves a saved play's sub-route alone when its depth row is edited, and a board that gives no row on its defaults", () => {
+    const { result } = renderHook(() => useRouteVariant(null));
+    act(() => result.current.startEdit("short"));
+    act(() => result.current.followDepth("curl", "deep"));
+    expect(result.current.value).toBe("short");
+    act(() => result.current.reset(null));
+    act(() => result.current.pickRoute("dig", null));
+    expect(result.current.value).toBe("intermediate");
+  });
+
   it("makes Other wait for a pick", () => {
     const { result } = renderHook(() => useRouteVariant(null));
     expect(result.current.value).toBeNull();

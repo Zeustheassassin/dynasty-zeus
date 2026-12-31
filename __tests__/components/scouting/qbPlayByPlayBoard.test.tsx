@@ -143,12 +143,33 @@ describe("the QB board marked from the play-by-play", () => {
     // The rest is the board's own fresh play, his to chart.
     for (const name of ["Shotgun", "Pass", "1st Option", "Clean Pocket", "On Platform", "On Target", "zone"]) expect(on(name), name).toBe(true);
     fireEvent.click(button("curl"));
-    // The throw's line is saved with it: sixteen in the air, four after the catch.
-    expect(await log()).toMatchObject({ play_type: "pass", timing: "first_option", target_pos: "te", depth_zone: "mid_center", completion: "caught", air_yards: 16, yards_after_catch: 4 });
+    // The throw's line is saved with it: sixteen in the air, four after the catch. A Mid throw's Curl is the Intermediate one.
+    expect(await log()).toMatchObject({ play_type: "pass", timing: "first_option", target_pos: "te", depth_zone: "mid_center", route_type: "curl", route_variant: "intermediate", completion: "caught", air_yards: 16, yards_after_catch: 4 });
     // His next line is the sack: the other passer's throw between them isn't his.
     await screen.findByText(/Next play, 2 of 5:/);
     expect(on("Sack")).toBe(true);
     expect(screen.queryByText("Target Position")).toBeNull();
+  });
+
+  it("starts the route on the sub-route for the depth row, follows a corrected depth, and keeps a sub-route he picks", async () => {
+    renderBoard();
+    await screen.findByText(/Next play, 1 of 5:/);
+    const subRoute = (name: RegExp) => within(screen.getByRole("group", { name: /type$/ })).getByRole("button", { name });
+    const lit = (name: RegExp) => subRoute(name).getAttribute("aria-pressed") === "true";
+    const depth = (row: string, loc: string) => fireEvent.click(within(screen.getByText(row).closest("tr") as HTMLElement).getByRole("button", { name: loc }));
+    fireEvent.click(button("curl"));
+    expect(lit(/^Intermediate/)).toBe(true);
+    // The scorer had the spot wrong: the depth corrected to Deep takes the sub-route with it.
+    depth("20+ (Deep)", "Center");
+    expect(lit(/^Deep/)).toBe(true);
+    // A sub-route picked by hand stays through the next depth change.
+    fireEvent.click(subRoute(/^Smoke/));
+    depth("10-20 (Mid)", "Center");
+    expect(lit(/^Smoke/)).toBe(true);
+    // A new route starts from the row again.
+    fireEvent.click(button("dig"));
+    expect(lit(/^Intermediate/)).toBe(true);
+    expect(await log()).toMatchObject({ depth_zone: "mid_center", route_type: "dig", route_variant: "intermediate" });
   });
 
   it("every mark stays his to change", async () => {

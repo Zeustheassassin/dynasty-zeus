@@ -130,6 +130,22 @@ export function defaultRouteVariant(route: RouteType | null): RouteVariant | nul
   return route ? DEFAULT_ROUTE_VARIANT[route] : null;
 }
 
+/** A throw's depth row on the QB board (qb_plays.depth_zone's first half). The rows are the sub-routes' own bands
+ *  (the user, 2026-12-30: under 10 Short, 10–19 Mid, 20+ Deep). */
+export type ThrowDepthRow = "short" | "mid" | "deep";
+const DEPTH_ROW_KEY: Record<ThrowDepthRow, RouteVariant> = { short: "short", mid: "intermediate", deep: "deep" };
+
+/**
+ * The depth sub-route a route starts on for a throw to this depth row (the user, 2026-12-31: "If it picks a mid
+ * throw when i go and change it to Curl it automatically selects the intermediate curl"): the route's sub-route
+ * with that yard band. Null when the route has none for the row (a Slant; a Short Out; Curl's Smoke and Post's
+ * Skinny Post are routes by name, not a depth), which leaves the route's usual default.
+ */
+export function depthRouteVariant(route: RouteType | null, row: ThrowDepthRow | null | undefined): RouteVariant | null {
+  if (!route || !row) return null;
+  return ROUTE_VARIANTS[route].find((v) => v.key === DEPTH_ROW_KEY[row] && v.yards)?.key ?? null;
+}
+
 export function routeVariantSpec(route: RouteType | null | undefined, variant: string | null | undefined): RouteVariantSpec | null {
   if (!route || !variant) return null;
   return ROUTE_VARIANTS[route]?.find((v) => v.key === variant) ?? null;

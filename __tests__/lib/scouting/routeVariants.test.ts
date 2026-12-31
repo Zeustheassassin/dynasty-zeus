@@ -2,11 +2,33 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
-  DEFAULT_ROUTE_VARIANT, ROUTE_VARIANTS, defaultRouteVariant, routeVariantMissing, routeVariantSpec, routeVariantsFor, splitByRouteVariant,
+  DEFAULT_ROUTE_VARIANT, ROUTE_VARIANTS, defaultRouteVariant, depthRouteVariant, routeVariantMissing, routeVariantSpec, routeVariantsFor, splitByRouteVariant,
   type RouteVariant,
 } from "@/lib/scouting/routeVariants";
 import { ROUTE_TYPES } from "@/components/scouting/shared/chartingConstants";
 import type { RouteType } from "@/lib/types";
+
+describe("depthRouteVariant", () => {
+  it("gives a route's sub-route for the throw's depth row (the user, 2026-12-31: a Mid throw changed to Curl is the Intermediate Curl)", () => {
+    expect(depthRouteVariant("curl", "mid")).toBe("intermediate");
+    expect(depthRouteVariant("curl", "deep")).toBe("deep");
+    expect((["short", "mid", "deep"] as const).map((r) => depthRouteVariant("comeback", r))).toEqual(["short", "intermediate", "deep"]);
+    expect((["short", "mid", "deep"] as const).map((r) => depthRouteVariant("corner", r))).toEqual(["short", "intermediate", "deep"]);
+    expect((["mid", "deep"] as const).map((r) => depthRouteVariant("dig", r))).toEqual(["intermediate", "deep"]);
+    expect((["mid", "deep"] as const).map((r) => depthRouteVariant("out", r))).toEqual(["intermediate", "deep"]);
+    expect((["mid", "deep"] as const).map((r) => depthRouteVariant("post", r))).toEqual(["intermediate", "deep"]);
+  });
+
+  it("gives none where the route has no sub-route for that depth: the route's own default stays", () => {
+    // Smoke and Skinny Post are routes by name, not the Short depth; there is no Short Out or Short Dig.
+    for (const route of ["curl", "post", "out", "dig"] as const) expect(depthRouteVariant(route, "short"), route).toBeNull();
+    for (const route of ["screen", "flat", "slant", "nine", "other"] as const) {
+      for (const row of ["short", "mid", "deep"] as const) expect(depthRouteVariant(route, row), route).toBeNull();
+    }
+    expect(depthRouteVariant(null, "mid")).toBeNull();
+    expect(depthRouteVariant("curl", null)).toBeNull();
+  });
+});
 
 describe("route sub-routes", () => {
   it("breaks every route bucket down, in the user's order", () => {
