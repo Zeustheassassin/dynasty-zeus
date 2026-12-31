@@ -18,7 +18,7 @@
 
 import type { QBCompletion, QBDepthZone, QBTargetPos } from "../types";
 import {
-  arr, catchYardsFromText, clockReader, namedAtEnd, num, obj, refId, repeatFinder, runYardsFromText, str,
+  arr, catchYardsFromText, clockReader, inGameOrder, namedAtEnd, num, obj, refId, repeatFinder, runYardsFromText, str,
   type Json, type NamedAthlete,
 } from "./playByPlay";
 
@@ -239,7 +239,8 @@ function targetFromText(text: string): string | null {
  * named, only without a position). Throws when the play list isn't one.
  */
 export function buildQbPlayByPlay(eventId: string, summary: unknown, playList: unknown, receivers: Readonly<Record<string, FeedAthlete>> = {}): QbPlayByPlay {
-  const items = arr(obj(playList).items);
+  // A play filed late (a sack entered a drive on) goes back where it happened before anything is read.
+  const items = inGameOrder(arr(obj(playList).items));
   if (items.length === 0) throw new Error("ESPN has no play-by-play for this game");
 
   const passers = new Map<string, NamedAthlete & { boxAttempts: number | null }>();

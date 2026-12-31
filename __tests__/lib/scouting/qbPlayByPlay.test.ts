@@ -139,6 +139,25 @@ describe("buildQbPlayByPlay", () => {
     expect(qbMarksLabel(plays[1])).toBe("Run (or a scramble)");
   });
 
+  it("puts a sack the scorer entered late back in its place (SMU at Louisville 2026: filed inside the other team's drive)", () => {
+    // ESPN's numbers and downs for the game; the passer is the fixture's.
+    const filed = (n: string, type: string, text: string, s: [number, number, number], e: [number, number, number], o: Partial<Opts> = {}) => ({
+      ...play(type, text, { down: s[0], distance: s[1], toGoal: s[2], ...o }),
+      sequenceNumber: n,
+      end: { down: e[0], distance: e[1], yardsToEndzone: e[2] },
+    });
+    const plays = buildQbPlayByPlay("401858230", summary, { items: [
+      filed("3", "Pass Incompletion", "(14:25) Shotgun #14 J.Maiava pass incomplete short right to #17 K.Dixon-Wyatt thrown to UO33", [1, 10, 35], [2, 10, 35], { parts: [["passer", "14"], ["receiver", "17"]] }),
+      filed("5", "Pass Reception", "Shotgun #14 J.Maiava pass complete short middle to #17 K.Dixon-Wyatt caught at UO34, for 18 yards to the UO22", [3, 15, 40], [1, 10, 11], { parts: [["passer", "14"], ["receiver", "17"]] }),
+      filed("7", "Rush", "Shotgun #8 K.Miller rush middle for 8 yards gain to the UO06", [2, 13, 14], [3, 5, 6], { parts: [["rusher", "8"]] }),
+      filed("8", "Pass Reception", "(12:16) Shotgun #14 J.Maiava pass complete short left to #17 K.Dixon-Wyatt caught at UO07, for 4 yards to the UO02", [3, 5, 6], [4, 1, 2], { parts: [["passer", "14"], ["receiver", "17"]] }),
+      filed("25", "Rush", "(05:37) Shotgun #5 D.Moore rush left for 2 yards gain to the USC01", [2, 3, 3], [3, 1, 1], { offense: ORE, parts: [["rusher", "5"]] }),
+      filed("6", "Sack", "Shotgun #14 J.Maiava sacked for loss of 3 yards to the UO14 (#50 C.Lubin)", [1, 10, 11], [2, 13, 14], { parts: [["passer", "14"]] }),
+      filed("26", "Rushing Touchdown", "#5 D.Moore rush middle for 1 yard gain to the USC00 TOUCHDOWN, clock 05:19", [3, 1, 1], [-1, 0, 0], { offense: ORE, parts: [["rusher", "5"]] }),
+    ] }, receivers).plays.filter((p) => p.athleteId === "14");
+    expect(plays.map((p) => [p.kind, p.yards])).toEqual([["throw", 0], ["throw", 18], ["sack", -3], ["throw", 4]]);
+  });
+
   it("reads a throw called back by a penalty that ESPN links to nobody, named the older way", () => {
     const p = one(play("Penalty", "(02:05) No Huddle-Shotgun Maiava,Jayden pass incomplete short right to Hines,Tanook thrown to UO00 PENALTY UO Pass Interference (Cox Jr.,Torrie) 9 yards from UO11 to UO02, 1ST DOWN. NO PLAY.",
       { toGoal: 11, parts: [["penalized", "77"]] }));

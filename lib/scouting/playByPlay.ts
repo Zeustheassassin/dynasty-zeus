@@ -21,6 +21,11 @@
 // the same drive. Not the same quarter: two drives that start at the 25 give "run for 2 yds to the NCSU 24"
 // twice, both real (NC State at Notre Dame 2025). What is left after both is ESPN's list missing a play or
 // keeping a line the scorer corrected.
+//
+// A third, found 2026-12-31 on the user's first pre-marked QB game: a play the scorer enters late is filed in
+// the list where it was entered, not where it happened (SMU at Louisville 2026: Kevin Jennings's sack on the
+// opening drive sits twenty plays on, inside Louisville's drive), so the queue offered the play after it. See
+// `inGameOrder`.
 
 import { SHORT_YARDAGE_TO_GO, SUCCESS_YARDS, shortYardageTag } from "./rbCarry";
 
@@ -198,11 +203,55 @@ export function repeatFinder(items: readonly unknown[]): (i: number) => boolean 
 }
 
 /**
+ * ESPN's list with the plays filed late put back where they happened. Each play carries the scorer's sequence
+ * number, and a late entry keeps the number of its real place. The number alone isn't safe to sort by (a repeat
+ * carries the first one's number, and some numbers are simply wrong: sorting by it made 4 of 88 games worse), so a
+ * play moves only when its number is behind the play before it AND the downs confirm the place the number
+ * gives: the play before that place ends on the down, distance and yard line this one starts at, or the play
+ * after starts where this one ends, while the play it sits behind now does not lead into it. Checked 2026-12-31
+ * on 88 games: 32 plays moved in 18 of them, the down-and-spot chain better in every one of the 18, and the three
+ * charted QB games it touched each line up better with what the user had logged.
+ */
+export function inGameOrder(items: readonly unknown[]): unknown[] {
+  const numberOf = (p: Json) => (/^\d+$/.test(str(p.sequenceNumber)) && Number(str(p.sequenceNumber)) > 0 ? Number(str(p.sequenceNumber)) : null);
+  const isPlay = (p: Json) => {
+    const down = num(obj(p.start).down) ?? 0;
+    return down >= 1 && down <= 4 && !/^(?:Timeout|End |Coin)/i.test(str(obj(p.type).text));
+  };
+  const situation = (s: Json) => {
+    const down = num(s.down), distance = num(s.distance), left = num(s.yardsToEndzone);
+    return down != null && down >= 1 && down <= 4 && distance != null && left != null ? `${down}|${distance}|${left}` : null;
+  };
+  const leadsInto = (a: Json | null, b: Json | null) => {
+    const end = a ? situation(obj(a.end)) : null;
+    return end != null && b != null && end === situation(obj(b.start));
+  };
+
+  const out: Json[] = [], numbers: number[] = [];
+  const playBefore = (k: number) => { for (let i = k - 1; i >= 0; i--) if (isPlay(out[i])) return out[i]; return null; };
+  const playFrom = (k: number) => { for (let i = k; i < out.length; i++) if (isPlay(out[i])) return out[i]; return null; };
+  for (const raw of items) {
+    const p = obj(raw), n = numberOf(p);
+    let at = out.length;
+    if (n != null && out.length > 0 && n < numbers[numbers.length - 1] && isPlay(p)) {
+      let j = out.length;
+      while (j > 0 && numbers[j - 1] > n) j--;
+      const fitsThere = leadsInto(playBefore(j), p) || leadsInto(p, playFrom(j));
+      if (j < out.length && fitsThere && !leadsInto(playBefore(out.length), p)) at = j;
+    }
+    out.splice(at, 0, p);
+    // A line with no number of its own stays behind the line in front of it.
+    numbers.splice(at, 0, n ?? (at > 0 ? numbers[at - 1] : 0));
+  }
+  return out;
+}
+
+/**
  * The game's carries and catches from ESPN's two answers: the summary (for the box score's names) and the play
  * list (every play, with who ran or caught it). Throws when the play list isn't one.
  */
 export function buildPlayByPlay(eventId: string, summary: unknown, playList: unknown): PlayByPlay {
-  const items = arr(obj(playList).items);
+  const items = inGameOrder(arr(obj(playList).items));
   if (items.length === 0) throw new Error("ESPN has no play-by-play for this game");
 
   const named = new Map<string, NamedAthlete>();

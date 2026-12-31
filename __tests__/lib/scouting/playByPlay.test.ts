@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildPlayByPlay, carryLine, catchYardsFromText, chartedCounts, eventIdFromLink, matchAthlete, pbpQueue, playLabel, runMarks,
+  buildPlayByPlay, carryLine, catchYardsFromText, chartedCounts, eventIdFromLink, inGameOrder, matchAthlete, pbpQueue, playLabel, runMarks,
   runMarksLabel, runTagValues, runYardsFromText, type PbpPlay,
 } from "../../../lib/scouting/playByPlay";
 
@@ -397,5 +397,52 @@ describe("runTagValues", () => {
       .toEqual({ third_fourth_down: true, short_yardage: true, hit_behind_line: true });
     expect(runTagValues(runMarks({ down: 1, distance: 10, yards: 5, touchdown: false, shotgun: true })))
       .toEqual({ third_fourth_down: false, short_yardage: false, hit_behind_line: false });
+  });
+});
+
+describe("inGameOrder", () => {
+  // ESPN's own numbers for SMU at Louisville 2026: [sequence number, type, start, end] as down / to go / yards to the goal.
+  type Line = [id: string, n: string | undefined, type: string, start: [number, number, number], end: [number, number, number]];
+  const item = ([id, n, type, s, e]: Line) => ({
+    id, sequenceNumber: n, type: { text: type },
+    start: { down: s[0], distance: s[1], yardsToEndzone: s[2] }, end: { down: e[0], distance: e[1], yardsToEndzone: e[2] },
+  });
+  const order = (lines: Line[]) => (inGameOrder(lines.map(item)) as { id: string }[]).map((p) => p.id);
+
+  it("puts a play the scorer entered late back where its number and the downs both place it", () => {
+    expect(order([
+      ["catch", "5", "Pass Reception", [3, 15, 40], [1, 10, 11]],
+      ["timeout", "6", "Timeout", [1, 10, 11], [0, 10, 11]],
+      ["run", "7", "Rush", [2, 13, 14], [3, 5, 6]],
+      ["throw", "8", "Pass Reception", [3, 5, 6], [4, 1, 2]],
+      ["theirRun", "24", "Rush", [1, 1, 1], [2, 3, 3]],
+      ["theirKeep", "25", "Rush", [2, 3, 3], [3, 1, 1]],
+      ["sack", "6", "Sack", [1, 10, 11], [2, 13, 14]],
+      ["theirScore", "26", "Rushing Touchdown", [3, 1, 1], [-1, 0, 0]],
+    ])).toEqual(["catch", "timeout", "sack", "run", "throw", "theirRun", "theirKeep", "theirScore"]);
+  });
+
+  it("leaves a play whose number is behind when the downs don't place it there (a repeated series, Minnesota at Oregon 2025)", () => {
+    const lines: Line[] = [
+      ["a", "152", "Rush", [1, 10, 65], [2, 11, 66]],
+      ["b", "153", "Rush", [2, 11, 66], [3, 11, 66]],
+      ["c", "154", "Rush", [3, 11, 66], [4, 3, 58]],
+      ["a2", "152", "Rush", [1, 9, 65], [2, 10, 66]],
+      ["b2", "153", "Rush", [2, 10, 66], [3, 10, 66]],
+    ];
+    expect(order(lines)).toEqual(["a", "b", "c", "a2", "b2"]);
+  });
+
+  it("isn't pulled around by one number that is too high, or by a list with no numbers", () => {
+    expect(order([
+      ["incomplete", "125", "Pass Incompletion", [2, 10, 90], [3, 10, 90]],
+      ["safety", "170", "Safety", [3, 10, 90], [-1, 10, 100]],
+      ["kick", "127", "Kickoff", [1, 10, 80], [1, 10, 63]],
+      ["run", "128", "Rush", [1, 10, 63], [2, 12, 65]],
+    ])).toEqual(["incomplete", "safety", "kick", "run"]);
+    expect(order([
+      ["x", undefined, "Rush", [1, 10, 75], [2, 6, 71]],
+      ["y", undefined, "Rush", [2, 6, 71], [3, 1, 66]],
+    ])).toEqual(["x", "y"]);
   });
 });
