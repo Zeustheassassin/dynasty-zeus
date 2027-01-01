@@ -119,6 +119,37 @@ describe("ChartNextTab", () => {
     expect(within(section("Finish the top 60")).queryByText("Slow RB")).toBeNull();
   });
 
+  // 2027-01-01: a quick Not charting button on every row, and the way back.
+  it("Not charting on a row asks for the mark; no button without the handler", () => {
+    renderTab();
+    expect(screen.queryByRole("button", { name: "Not charting: Good WR" })).toBeNull();
+    cleanup();
+    const onSetNotCharting = vi.fn(async () => true);
+    renderTab({ onSetNotCharting });
+    fireEvent.click(within(section("Finish the top 60")).getByRole("button", { name: "Not charting: Good WR" }));
+    expect(onSetNotCharting).toHaveBeenCalledWith(expect.objectContaining({ id: "Good WR" }), true);
+  });
+
+  it("a prospect marked Not Charting is off the lists and the goal, and Put back returns him", () => {
+    const onSetNotCharting = vi.fn(async () => true);
+    const marked = prospects.map((p) => (p.id === "Good WR" || p.id === "Fresh QB" ? { ...p, charting_decision: "not_charting" } as ProspectWithStats : p));
+    renderTab({ prospects: marked, onSetNotCharting });
+    expect(within(section("Finish the top 60")).queryByText("Good WR")).toBeNull();
+    expect(within(section("First looks")).queryByText("Fresh QB")).toBeNull();
+    // Slow RB's 60 is all that is left of the top 60; Good WR's 55 isn't counted.
+    expect(screen.getByText("1 not charting")).toBeTruthy();
+    const off = section("Not charting");
+    expect(within(off).getByText("2 prospects")).toBeTruthy();
+    fireEvent.click(within(off).getByRole("button", { name: "Put back: Fresh QB" }));
+    expect(onSetNotCharting).toHaveBeenCalledWith(expect.objectContaining({ id: "Fresh QB" }), false);
+  });
+
+  it("says so when the Not charting save failed", async () => {
+    renderTab({ onSetNotCharting: async () => false });
+    fireEvent.click(within(section("Finish the top 60")).getByRole("button", { name: "Not charting: Good WR" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Couldn't save the change for Good WR/);
+  });
+
   it("says so when the pace or the play counts didn't load", async () => {
     renderTab({ loadPace: async () => null, snapCounts: null });
     expect(await screen.findByText(/couldn't load the recent plays/)).toBeTruthy();

@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildChartNext,
   chartNextDefaultClass,
+  notChartingNow,
   halfSample,
   pacePerWeek,
   samplePlaysOf,
@@ -70,7 +71,7 @@ describe("buildChartNext: the goal bands", () => {
     expect(b.top.map((r) => r.prospect.id)).toEqual(["short", "slow"]);
     expect(b.top.map((r) => [r.target, r.toGo])).toEqual([[155, 55], [100, 70]]);
     expect(b.goals.full).toEqual({
-      slots: 60, ranked: 3, done: 1, toGo: 125, toGoSlow: 70, byPos: { QB: 0, RB: 70, WR: 55, TE: 0 },
+      slots: 60, ranked: 3, done: 1, skipped: 0, toGo: 125, toGoSlow: 70, byPos: { QB: 0, RB: 70, WR: 55, TE: 0 },
     });
   });
 
@@ -204,6 +205,60 @@ describe("buildChartNext: re-chart imported WRs", () => {
     const r = buildChartNext(2027, inputs({ prospects: [prospects[0]], games: g2, routeCounts: rc })).rechart[0];
     expect(r.imported).toEqual({ routes: 110, games: 2, inApp: 78, setAside: 1, switchOpen: true });
     expect(r.toGo).toBe(77);
+  });
+});
+
+// 2027-01-01, the user: "a quick button ... where i can mark a guy as not
+// charting so it doesnt show here ... only way i would come back and change my
+// mind is if he was drafted then you can flip it back to the list".
+describe("buildChartNext: not charting", () => {
+  const skip = { charting_decision: "not_charting" } as Partial<ProspectWithStats>;
+  const prospects = [
+    prospect("topSkip", { ...skip, overall_rank: 1, sae_sample: wrSample(100) }),
+    prospect("topSkipDone", { ...skip, overall_rank: 2, sae_sample: wrSample(160) }),
+    prospect("topShort", { overall_rank: 3, sae_sample: wrSample(100) }),
+    prospect("halfSkip", { ...skip, overall_rank: 70, position: "RB" }),
+    prospect("seniorSkip", { ...skip, eligible_thru_year: 2027 }),
+    prospect("senior", { eligible_thru_year: 2027 }),
+    prospect("firstSkip", { ...skip, position: "QB" }),
+    prospect("first", { position: "QB" }),
+    prospect("importedSkip", { ...skip, overall_rank: 160 }),
+    prospect("drafted", { ...skip, overall_rank: 4, sae_sample: wrSample(100), draft_round: 3 }),
+    prospect("undrafted", { ...skip, overall_rank: 5, sae_sample: wrSample(100), draft_round: 8 }),
+    prospect("otherClass", { ...skip, overall_rank: 6, draft_class_year: 2028 }),
+  ];
+  const games = [
+    game("fs", "firstSkip"), game("f", "first"),
+    game("old", "importedSkip", { created_at: "2026-03-01T12:00:00Z" }),
+  ];
+  const b = buildChartNext(2027, inputs({
+    prospects, games, snapCounts: [], statusCycle: 2027, routeCounts: [{ game_id: "old", routes: 40 }],
+  }));
+  const ids = (rows: { prospect: { id: string } }[]) => rows.map((r) => r.prospect.id);
+
+  it("is the Not Charting status until he is drafted in rounds 1–7", () => {
+    expect(notChartingNow({ charting_decision: "not_charting", draft_round: null })).toBe(true);
+    expect(notChartingNow({ charting_decision: "not_charting", draft_round: 8 })).toBe(true);
+    expect(notChartingNow({ charting_decision: "not_charting", draft_round: 7 })).toBe(false);
+    expect(notChartingNow({ charting_decision: "pending", draft_round: null })).toBe(false);
+  });
+
+  it("keeps him off every list", () => {
+    expect(ids(b.top)).toEqual(["topShort", "drafted"]);
+    expect(ids(b.half)).toEqual([]);
+    expect(ids(b.inDraft)).toEqual(["senior"]);
+    expect(ids(b.firstLooks)).toEqual(["first"]);
+    expect(ids(b.rechart)).toEqual([]);
+  });
+
+  it("leaves him out of the goal while short; one already at the goal still counts as done", () => {
+    // topSkipDone (done), topShort, drafted. topSkip and undrafted are skipped.
+    expect(b.goals.full).toMatchObject({ ranked: 3, done: 1, skipped: 2, toGo: 110 });
+    expect(b.goals.half).toMatchObject({ ranked: 0, done: 0, skipped: 1, toGo: 0 });
+  });
+
+  it("lists the class's Not Charting apart, in OVR order, a drafted one not among them", () => {
+    expect(ids(b.notCharting)).toEqual(["topSkip", "topSkipDone", "undrafted", "halfSkip", "importedSkip", "firstSkip", "seniorSkip"]);
   });
 });
 

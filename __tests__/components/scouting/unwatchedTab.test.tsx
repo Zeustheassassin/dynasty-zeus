@@ -176,19 +176,19 @@ describe("UnwatchedTab", () => {
 
   it("flags a game he already has before adding it; Add anyway adds it", async () => {
     const alreadyLogged = vi.fn((_p: string, year: number, opp: string) =>
-      year === 2026 && opp.trim().toLowerCase() === "missouri" ? "Already logged: 2026 Missouri, not charted yet." : null);
+      year === BASE_YEAR && opp.trim().toLowerCase() === "missouri" ? `Already logged: ${BASE_YEAR} Missouri, not charted yet.` : null);
     const { onAddGame } = renderTab({ alreadyLogged });
     fireEvent.click(screen.getByRole("button", { name: "Add a game for Kewan Lacy" }));
     fireEvent.change(screen.getByLabelText("Opponent"), { target: { value: "Missouri" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add game" })); });
     expect(onAddGame).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert").textContent).toContain("Already logged: 2026 Missouri");
+    expect(screen.getByRole("alert").textContent).toContain(`Already logged: ${BASE_YEAR} Missouri`);
     // Another opponent clears the warning and adds at once.
     fireEvent.change(screen.getByLabelText("Opponent"), { target: { value: "Missouri State" } });
     expect(screen.queryByRole("alert")).toBeNull();
     // Back to the flagged game: still flagged (already warned), so the button reads Add anyway.
     fireEvent.change(screen.getByLabelText("Opponent"), { target: { value: "Missouri" } });
-    expect(screen.getByRole("alert").textContent).toContain("Already logged: 2026 Missouri");
+    expect(screen.getByRole("alert").textContent).toContain(`Already logged: ${BASE_YEAR} Missouri`);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add anyway" })); });
     expect(onAddGame).toHaveBeenCalledWith("Kewan Lacy", { year: BASE_YEAR, opponent: "Missouri", type: "regular" });
   });

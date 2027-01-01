@@ -103,6 +103,10 @@ describe("calendarItems", () => {
     const g = find(calendarItems(day(2027, 2, 20), none, { done: 41, slots: 60, ranked: 60 }, []), "top60_goal")!;
     expect([g.state, g.progress, g.mark]).toEqual(["due", { have: 41, need: 60, unit: "done" }, null]);
     expect(find(calendarItems(day(2027, 2, 20), none, { done: 60, slots: 60, ranked: 60 }, []), "top60_goal")!.state).toBe("done");
+    // Two of the top 60 marked Not Charting (2027-01-01): the goal asks for the other 58.
+    const skipped = find(calendarItems(day(2027, 2, 20), none, { done: 58, slots: 60, ranked: 58, skipped: 2 }, []), "top60_goal")!;
+    expect(skipped.state).toBe("done");
+    expect(skipped.progress).toMatchObject({ have: 58, need: 58 });
   });
 });
 

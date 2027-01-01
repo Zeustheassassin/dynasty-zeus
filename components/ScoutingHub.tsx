@@ -748,6 +748,27 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
     return true;
   }
 
+  // Chart Next's Not charting button and its Put back (2027-01-01): his charting
+  // status to Not Charting, or back to Undecided (a charted game then reads as
+  // Partial Chart by itself, deriveChartingDecision). The same optimistic
+  // write-and-roll-back; resolves false on a failed write.
+  async function handleSetNotCharting(target: Prospect, notCharting: boolean): Promise<boolean> {
+    const id = target.id;
+    const next: Prospect["charting_decision"] = notCharting ? "not_charting" : "pending";
+    const previous = prospects.find((p) => p.id === id)?.charting_decision ?? "pending";
+    setProspects((prev) => prev.map((p) => p.id === id ? { ...p, charting_decision: next } : p));
+    const { error } = await supabase
+      .from("prospects")
+      .update({ charting_decision: next, updated_at: new Date().toISOString() })
+      .eq("id", id);
+    if (error) {
+      log.error("set prospect not charting", { msg: error.message, code: error.code });
+      setProspects((prev) => prev.map((p) => p.id === id ? { ...p, charting_decision: previous } : p));
+      return false;
+    }
+    return true;
+  }
+
   // Will Play (Post): the role bucket he'll play on his NFL team (its key, or
   // "" for not set), from the Big Board's Post-Draft tab. Dynasty+ ranks his
   // role standing there. Optimistic; rolls back and resolves false on error.
@@ -1487,6 +1508,7 @@ export default function ScoutingHub({ tab: routedTab, onTabChange, prospectReque
             onOpenProspect={openProspect}
             onOpenGame={openGame}
             slowTapeShown={slowTapeShown}
+            onSetNotCharting={handleSetNotCharting}
           />
         )}
 

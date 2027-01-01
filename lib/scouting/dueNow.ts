@@ -274,12 +274,15 @@ export interface GoalProgress {
   done: number;
   slots: number;
   ranked: number;
+  /** Ranked in the top 60, short and marked Not Charting (chartNext.ts): not asked for. */
+  skipped?: number;
 }
 
 function goalItem(now: Date, year: number, goal: GoalProgress | null): DueItem {
   const start = new Date(year, 1, 15);
   const end = new Date(year, 2, 1);
-  const met = goal != null && goal.ranked >= goal.slots && goal.done >= goal.slots;
+  const need = goal ? goal.slots - (goal.skipped ?? 0) : 0;
+  const met = goal != null && goal.ranked >= need && goal.done >= need;
   return {
     key: "top60_goal", cycle: `${year}`,
     title: `Top 60 at a full sample (${year})`,
@@ -287,7 +290,7 @@ function goalItem(now: Date, year: number, goal: GoalProgress | null): DueItem {
     when: windowText(start, end),
     state: met ? "done" : datedState(start, now, false),
     at: start.getTime(),
-    progress: goal ? { have: goal.done, need: goal.slots, unit: "done" } : null,
+    progress: goal ? { have: goal.done, need, unit: "done" } : null,
     mark: null,
     done: null,
   };

@@ -23,6 +23,15 @@
 //                   PFF grade; to go = his band's target (full in the top 60,
 //                   else half).
 //
+// Not charting (the user, 2027-01-01: "a quick button ... where i can mark a
+// guy as not charting so it doesnt show here ... only way i would come back and
+// change my mind is if he was drafted"): a prospect whose charting status is
+// Not Charting is on none of the lists, and while he is short of his band's
+// target he is out of the goal's count too (plays nobody will chart aren't
+// plays to go). Once he is drafted (round 1–7) the mark stops hiding him
+// (notChartingNow); undrafted or not drafted yet, he stays off. They are
+// listed apart (notCharting) so one marked by mistake can be put back.
+//
 // A sample is the Big Board dot's (sampleTiers.ts SAMPLE_FULL_PLAYS): QB
 // graded throws, RB known runs, WR routes (his SAE sample), TE rated routes.
 // "Tape in hand" = his logged games with no charted play yet (the Unwatched
@@ -43,6 +52,7 @@ import type { GameSnapCount } from "./unwatchedGames";
 import { inDraftWhy, type InDraftWhy } from "./declarationLists";
 import { shownAllStar, type AllStarGame } from "./collegeStatus";
 import { countOnlyRoutesOf } from "./routeVariants";
+import { UNDRAFTED_ROUND } from "../draftRound";
 
 export type ChartNextPos = "QB" | "RB" | "WR" | "TE";
 export const CHART_NEXT_POSITIONS: readonly ChartNextPos[] = ["QB", "RB", "WR", "TE"];
@@ -53,6 +63,14 @@ const isChartNextPos = (pos: string): pos is ChartNextPos => (CHART_NEXT_POSITIO
 /** OVR 1–60 to a full sample; OVR 61–150 to half a sample (the user's goal, 2026-11-26). */
 export const GOAL_FULL_THROUGH = 60;
 export const GOAL_HALF_THROUGH = 150;
+
+/**
+ * Marked Not Charting and not drafted: off every Chart Next list. A pick in rounds 1–7 brings him back by
+ * itself (the stored status is left as it is); undrafted (round 8) or no draft yet, he stays off.
+ */
+export function notChartingNow(p: Pick<ProspectWithStats, "charting_decision" | "draft_round">): boolean {
+  return p.charting_decision === "not_charting" && (p.draft_round == null || p.draft_round === UNDRAFTED_ROUND);
+}
 
 /** Pace = sample plays charted over the last 4 weeks, per week. */
 export const PACE_DAYS = 28;
@@ -107,6 +125,8 @@ export interface GoalBand {
   ranked: number;
   /** Of them, at the band's target. */
   done: number;
+  /** In the band, short of its target and marked Not Charting: not in `ranked` or `toGo`. */
+  skipped: number;
   /** Sample plays the ranked ones are short, all positions. */
   toGo: number;
   /** Of `toGo`, the part in slow-tape conferences. */
@@ -122,6 +142,8 @@ export interface ChartNextBoard {
   half: ChartNextRow[];
   firstLooks: ChartNextRow[];
   rechart: ChartNextRow[];
+  /** The class's prospects marked Not Charting (and not drafted): on no list above. OVR order; to go = his band's target. */
+  notCharting: ChartNextRow[];
   /** Re-chart candidates left off because they already have a full sample charted in the app. */
   rechartFullInApp: number;
   /** Unranked prospects in the class with no game logged (not first looks: no tape in hand). */
@@ -208,15 +230,24 @@ export function buildChartNext(year: number, inputs: ChartNextInputs): ChartNext
   };
 
   const inClass = prospects.filter((p) => p.draft_class_year === year && isChartNextPos(p.position));
+  // Marked Not Charting (and not drafted): on no list.
+  const active = inClass.filter((p) => !notChartingNow(p));
+  const bandTarget = (p: ProspectWithStats, pos: ChartNextPos) =>
+    p.overall_rank != null && p.overall_rank <= GOAL_FULL_THROUGH ? SAMPLE_FULL_PLAYS[pos] : halfSample(pos);
+  const notCharting = inClass.filter(notChartingNow)
+    .map((p) => row(p, p.position as ChartNextPos, bandTarget(p, p.position as ChartNextPos)))
+    .sort(byOvr);
 
   const band = (from: number, through: number, half: boolean) => {
     const rows: ChartNextRow[] = [];
-    const goal: GoalBand = { slots: through - from + 1, ranked: 0, done: 0, toGo: 0, toGoSlow: 0, byPos: emptyByPos() };
+    const goal: GoalBand = { slots: through - from + 1, ranked: 0, done: 0, skipped: 0, toGo: 0, toGoSlow: 0, byPos: emptyByPos() };
     for (const p of inClass) {
       const r = p.overall_rank;
       if (r == null || r < from || r > through) continue;
       const pos = p.position as ChartNextPos;
       const it = row(p, pos, half ? halfSample(pos) : SAMPLE_FULL_PLAYS[pos]);
+      // Not charting and short: out of the goal. One already at the target still counts as done.
+      if (it.toGo > 0 && notChartingNow(p)) { goal.skipped++; continue; }
       goal.ranked++;
       if (it.toGo === 0) { goal.done++; continue; }
       goal.toGo += it.toGo;
@@ -231,7 +262,7 @@ export function buildChartNext(year: number, inputs: ChartNextInputs): ChartNext
 
   // First looks: no OVR rank, logged, none charted. By PFF grade, best first;
   // the ungraded after, soonest Eligible Thru first, then name.
-  const unranked = inClass.filter((p) => p.overall_rank == null);
+  const unranked = active.filter((p) => p.overall_rank == null);
   const chartedGames = snaps ? new Map(unranked.map((p) => [p.id, chartedOf(p.id) ?? 0])) : null;
   const ready = readyToChart(unranked, games, chartedGames, pffTotals, "overall");
   const firstLooks = ready
@@ -248,15 +279,14 @@ export function buildChartNext(year: number, inputs: ChartNextInputs): ChartNext
   // In the draft, not looked at yet: nothing charted (unknown counts list nobody).
   const inDraft: ChartNextRow[] = [];
   if (snaps && inputs.statusCycle === year) {
-    const cands = inClass.flatMap((p) => {
+    const cands = active.flatMap((p) => {
       const why = inDraftWhy(p, year);
       return why && (chartedOf(p.id) ?? 0) === 0 ? [{ p, why }] : [];
     });
     const grades = readyToChart(cands.map(({ p }) => ({ ...p, overall_rank: null })), games, new Map(cands.map(({ p }) => [p.id, 0])), pffTotals, "overall");
     for (const { p, why } of cands) {
       const pos = p.position as ChartNextPos;
-      const target = p.overall_rank != null && p.overall_rank <= GOAL_FULL_THROUGH ? SAMPLE_FULL_PLAYS[pos] : halfSample(pos);
-      inDraft.push({ ...row(p, pos, target), pffGrade: grades?.get(p.id) ?? null, draft: { why, allStar: shownAllStar(p, year)?.game ?? null } });
+      inDraft.push({ ...row(p, pos, bandTarget(p, pos)), pffGrade: grades?.get(p.id) ?? null, draft: { why, allStar: shownAllStar(p, year)?.game ?? null } });
     }
     // OVR first (unranked after; Infinity - Infinity is NaN, which falls through), then PFF grade, then name.
     inDraft.sort((a, b) => ((a.prospect.overall_rank ?? Infinity) - (b.prospect.overall_rank ?? Infinity) || 0)
@@ -282,6 +312,7 @@ export function buildChartNext(year: number, inputs: ChartNextInputs): ChartNext
     if (routes === 0) continue;
     const full = SAMPLE_FULL_PLAYS.WR;
     if (inApp >= full) { rechartFullInApp++; continue; }
+    if (notChartingNow(p)) continue;
     const it = row(p, "WR", full);
     // The goal here is a full sample in the app alone.
     const toGo = full - inApp;
@@ -293,7 +324,7 @@ export function buildChartNext(year: number, inputs: ChartNextInputs): ChartNext
   rechart.sort(byOvr);
 
   return {
-    year, inDraft, top: top.rows, half: half.rows, firstLooks, rechart, rechartFullInApp, unrankedNoGames,
+    year, inDraft, top: top.rows, half: half.rows, firstLooks, rechart, notCharting, rechartFullInApp, unrankedNoGames,
     chartedKnown: snaps != null, goals: { full: top.goal, half: half.goal },
   };
 }
