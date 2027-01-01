@@ -52,7 +52,7 @@ export const CHORES: readonly Chore[] = [
     title: "Save December's FantasyCalc prices, then refit price timing",
     when: { kind: "yearly", month: 12, day: 30 },
     steps: [
-      "npx jiti scripts/model/fetch-fantasycalc-history.ts --redraft --force (about 15 minutes, 1 call a second). FantasyCalc may drop the year after January 1, so don't wait.",
+      "npx jiti scripts/model/fetch-fantasycalc-history.ts --redraft --force --year=YYYY, with the year that is ending (about 15 minutes, 1 call a second). FantasyCalc may drop the year after January 1, so don't wait. Without --year, a run after 6 pm Central on December 31 saves into next year's folder.",
       "npx jiti scripts/model/fit-price-timing.ts, then commit lib/helpers/priceTiming/models/priceTiming.json.",
     ],
     source: "HANDOFF §23 (Trade Finder stage 27 / 27b)",
