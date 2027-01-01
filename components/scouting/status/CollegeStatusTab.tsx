@@ -157,7 +157,7 @@ export default function CollegeStatusTab({ s, onOpenProspect, onSkip, skipOff }:
             itself in when CollegeFootballData&apos;s portal list has his name, his position and his school, and Declared, Returning
             and all-star invites the same way from the declaration lists below; anything less waits for you here, and you can set
             any of them by hand. The chip shows on the Prospects lists and the Big Board, and both can be filtered by it; in the
-            draft (declared, an invite, or a senior out of eligibility) leads the Focus sort and Chart Next. A status is for this
+            draft (declared, an invite, or a senior out of eligibility) leads the Draft sort and Chart Next. A status is for this
             cycle only (September to August).
           </p>
         </div>

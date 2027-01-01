@@ -9,9 +9,7 @@ import { lookupConference } from "../../lib/scouting/schoolConferences";
 import { classYearOptionsWith } from "../../lib/helpers/season";
 import { isUnrankInput, reorderRanksWithinClass } from "../../lib/scouting/rankReorder";
 import { logger } from "../../lib/logger";
-import type { ProspectWithStats, ChartingDecision, FocusTag } from "../../lib/types";
-import { FOCUS_TAGS, focusSortValue, parseFocusTag } from "../../lib/scouting/focusTag";
-import { formatWatchScore, watchSortValue } from "../../lib/scouting/watchRank";
+import type { ProspectWithStats, ChartingDecision } from "../../lib/types";
 import PffBioFillPanel from "./pff/PffBioFillPanel";
 import { usePffBioFill } from "./pff/usePffBioFill";
 import FortyFillPanel from "./forty/FortyFillPanel";
@@ -37,7 +35,6 @@ interface RowState {
   draft_class_year: number;
   eligible_thru_year: number | null;
   charting_decision: ChartingDecision;
-  focus_tag: FocusTag | null;
   charting_notes: string;
 }
 
@@ -51,7 +48,6 @@ function rowState(p: ProspectWithStats): RowState {
     draft_class_year: p.draft_class_year,
     eligible_thru_year: p.eligible_thru_year ?? null,
     charting_decision: p.charting_decision,
-    focus_tag: p.focus_tag ?? null,
     charting_notes: p.charting_notes,
   };
 }
@@ -68,7 +64,6 @@ function syncChanged(local: RowState, before: RowState, after: RowState): RowSta
     draft_class_year: pick("draft_class_year"),
     eligible_thru_year: pick("eligible_thru_year"),
     charting_decision: pick("charting_decision"),
-    focus_tag: pick("focus_tag"),
     charting_notes: pick("charting_notes"),
   };
 }
@@ -257,23 +252,6 @@ function RosterRow({ p, fit, fitsReady, sizes, rank, onRankCommit, onDataChanged
       </td>
 
       <td className={tdShrink}>
-        <select className={sel} value={local.focus_tag ?? ""} aria-label={`Focus Tag for ${p.name}`}
-          onChange={(e) => {
-            const v = parseFocusTag(e.target.value);
-            setLocal((l) => ({ ...l, focus_tag: v }));
-            saveFields({ focus_tag: v });
-          }}>
-          <option value="">—</option>
-          {FOCUS_TAGS.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
-        </select>
-      </td>
-
-      {/* Watch Score: read only, copied from the sheet (re-imported on request). */}
-      <td className={`${tdText} text-right tabular-nums text-ink-2`}>
-        {formatWatchScore(p.watch_score)}
-      </td>
-
-      <td className={tdShrink}>
         <input type="number" className={inpNum} size={4} aria-label={`Rank for ${p.name}`}
           value={rankEdit ?? (rank ?? "")}
           onFocus={() => setRankEdit(rank != null ? String(rank) : "")}
@@ -297,7 +275,7 @@ function RosterRow({ p, fit, fitsReady, sizes, rank, onRankCommit, onDataChanged
   );
 }
 
-type SortKey = "name" | "draft_class_year" | "eligible_thru_year" | "personal_rank" | "focus" | "watch";
+type SortKey = "name" | "draft_class_year" | "eligible_thru_year" | "personal_rank";
 
 interface Props {
   prospects: ProspectWithStats[];
@@ -469,11 +447,6 @@ export default function ProspectRosterSheet({ prospects, rolePos, overviewData, 
       if (sortKey === "name") { va = a.name; vb = b.name; }
       else if (sortKey === "draft_class_year") { va = a.draft_class_year; vb = b.draft_class_year; }
       else if (sortKey === "eligible_thru_year") { va = a.eligible_thru_year ?? 9999; vb = b.eligible_thru_year ?? 9999; }
-      else if (sortKey === "focus") {
-        va = focusSortValue({ focus_tag: a.focus_tag, personal_rank: rankFor(a) });
-        vb = focusSortValue({ focus_tag: b.focus_tag, personal_rank: rankFor(b) });
-      }
-      else if (sortKey === "watch") { va = watchSortValue(a); vb = watchSortValue(b); }
       else { va = rankFor(a) ?? 9999; vb = rankFor(b) ?? 9999; }
       if (typeof va === "string")
         return sortDir === "asc" ? va.localeCompare(vb as string) : (vb as string).localeCompare(va);
@@ -596,12 +569,6 @@ export default function ProspectRosterSheet({ prospects, rolePos, overviewData, 
                 {sortHead("eligible_thru_year", "Eligible thru", "The last draft he can enter: the year his college eligibility runs out (from PFF via Fill from PFF, or set by hand)")}
               </th>
               <th scope="col" className={thShrink} style={shrinkStyle}>Charting</th>
-              <th scope="col" className={thShrink} style={shrinkStyle}>
-                {sortHead("focus", "Focus", "Focus Tag: charting priority (first filled from your 2027 Scouting Board sheet; edit it here)")}
-              </th>
-              <th scope="col" className={thShrink} style={shrinkStyle}>
-                {sortHead("watch", "Watch score", "Watch Score from your 2027 Scouting Board sheet. Sorts by its Watch Rank: highest score (watch first) at the top.")}
-              </th>
               <th scope="col" className={thShrink} style={shrinkStyle}>{sortHead("personal_rank", "Rank")}</th>
               <th scope="col" className={thShrink} style={shrinkStyle} title="His best role bucket from the charting (read only; the Big Board's Role column)">Should play</th>
               {/* Notes: width 100% claims the space that is left, so the other columns shrink to their content */}

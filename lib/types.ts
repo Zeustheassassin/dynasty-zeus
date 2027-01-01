@@ -1173,9 +1173,6 @@ export interface TradeAttempt {
 // ── Scouting Hub ──────────────────────────────────────────────
 
 export type ChartingDecision = "fully_charted" | "partial_chart" | "charting" | "pending" | "not_charting";
-/** Charting priority (migration 084; lib/scouting/focusTag.ts). Separate from
- *  ChartingDecision, which tracks charting progress. */
-export type FocusTag = "focus_now" | "monitor" | "low_priority" | "off_board";
 export type RouteType =
   | "nine" | "post" | "dig" | "curl" | "slant" | "screen"
   | "flat" | "comeback" | "out" | "corner" | "other";
@@ -1246,17 +1243,8 @@ export interface Prospect {
   will_play_post: string;
   charting_decision: ChartingDecision;
   charting_notes: string;
-  /** Charting priority (migration 084): first filled by a one-time import
-   *  from the user's 2027 Scouting Board sheet, then edited on the Roster tab.
-   *  Optional: absent before the migration, and never sent on insert. Null =
-   *  untagged. */
-  focus_tag?: FocusTag | null;
-  /** Watch priority within the position, 1 = watch first (migration 085),
-   *  and the score behind it. Copied by a one-time import from the user's
-   *  2027 Scouting Board sheet; not edited in the app. Optional: absent
-   *  before the migration, and never sent on insert. Null = not on the sheet. */
-  watch_rank?: number | null;
-  watch_score?: number | null;
+  // The table still has focus_tag, watch_rank and watch_score (migrations 084, 085: the 2027 Scouting Board
+  // sheet's Focus Tag and Watch Rank). The app stopped reading them 2027-01-01 (the user's ask); the values stay.
   draft_round: number | null;
   draft_pick: number | null;
   draft_team: string | null;

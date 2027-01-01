@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  allStarGameOf, draftFocus, inDraftWhy, jsonObjectsAt, keepMineListWrite, listPlayerKey, mergeListRows, newProspectFields, nextPayload,
+  allStarGameOf, draftFocus, draftFocusSortValue, inDraftWhy, jsonObjectsAt, keepMineListWrite, listPlayerKey, mergeListRows, newProspectFields, nextPayload,
   parseAllStarPage, parseDraftanomics, parseHbcu, parsePfn, parseSeniorBowl, parseShrineBowl, pickListWrite, planLists, rosterPageOf, saysCycleRoster,
   sitemapPages, skipMarkCycle, takeListWrite, titleCaseName,
   allStarGamesIn, invitePick, parsePastedInvites, pastedRemovalWrites, pastedRows, withoutPastedPlayer,
@@ -11,12 +11,11 @@ import {
   allStarLine, clearStatusWrite, collegeStatusItems, passesStatusFilter, planPortal, readCollegeStatus, statusChecks, statusLine, toPortalRows,
   type CollegeStatusSaved, type StatusDueInputs, type StatusProspect,
 } from "../../../lib/scouting/collegeStatus";
-import { draftFocusSortValue } from "../../../lib/scouting/focusTag";
 import { buildChartNext, type ChartNextInputs } from "../../../lib/scouting/chartNext";
 import type { ProspectWithStats, ScoutingGame } from "../../../lib/types";
 
 // The 2026-12-12 follow-up to W2: Declared / Returning and senior all-star invites from the public trackers, the
-// players not on the user's lists, and "in the draft" leading the Focus sort and Chart Next. The silent risks: a
+// players not on the user's lists, and "in the draft" leading the Draft sort and Chart Next. The silent risks: a
 // status saved onto the wrong prospect, a hand-set status or a transfer overwritten, an invite lost by another
 // write, and someone added to the lists by himself.
 
@@ -348,7 +347,7 @@ describe("planLists: the ones not on his lists", () => {
 
 // ── In the draft ────────────────────────────────────────────
 
-describe("in the draft: the Focus column and Chart Next", () => {
+describe("in the draft: the Draft column and Chart Next", () => {
   const st = (status: "declared" | "returning" | "transferred"): CollegeStatusSaved => ({ status: { status, cycle: 2027, on: null, by: "user" } });
 
   it("Declared, an invite, or a senior out of eligibility is in; Returning or Transferred is back, even for a senior", () => {
@@ -362,10 +361,12 @@ describe("in the draft: the Focus column and Chart Next", () => {
     expect(draftFocus(prospect("g", "WR", "X", { eligible_thru_year: 2027, draft_round: 3 }), CYCLE)).toBeNull();
   });
 
-  it("the Focus sort: in the draft first, then the tags as before, untagged, and back in college last", () => {
-    const v = (focus: "in_draft" | "back" | null, tag: string | null, rank: number | null) => draftFocusSortValue({ focus_tag: tag, personal_rank: rank }, focus);
-    const order = [v("back", "focus_now", 1), v(null, null, 1), v(null, "monitor", 1), v(null, "focus_now", 9), v("in_draft", "low_priority", 50), v("in_draft", null, 3)].sort((a, b) => a - b);
-    expect(order).toEqual([v("in_draft", null, 3), v("in_draft", "low_priority", 50), v(null, "focus_now", 9), v(null, "monitor", 1), v(null, null, 1), v("back", "focus_now", 1)]);
+  it("the Draft sort: in the draft first, then the rest, and back in college last, each by position rank", () => {
+    const v = (focus: "in_draft" | "back" | null, rank: number | null) => draftFocusSortValue({ personal_rank: rank }, focus);
+    const order = [v("back", 1), v(null, null), v(null, 9), v(null, 1), v("in_draft", null), v("in_draft", 50), v("in_draft", 3)].sort((a, b) => a - b);
+    expect(order).toEqual([v("in_draft", 3), v("in_draft", 50), v("in_draft", null), v(null, 1), v(null, 9), v(null, null), v("back", 1)]);
+    // The sheet's Focus Tag no longer moves anyone (taken out 2027-01-01): a stored tag is not read.
+    expect(draftFocusSortValue({ personal_rank: 4, focus_tag: "focus_now" } as { personal_rank: number }, null)).toBe(v(null, 4));
   });
 
   it("the status filter: All-star invite, and No status meaning neither", () => {

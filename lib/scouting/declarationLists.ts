@@ -833,7 +833,17 @@ export function draftFocus(p: Pick<StatusProspect, "college_status" | "draft_rou
   return s?.status === "returning" || s?.status === "transferred" ? "back" : null;
 }
 
-/** Whether he is in this draft (and undrafted): what the Focus column and Chart Next put first. */
+/**
+ * The Prospects lists' Draft sort: in the draft first, then those with no word yet, and back in college
+ * (Returning, Transferred) last; each band by position rank, unranked last. It sorted by the sheet's Focus Tag
+ * inside the middle band until 2027-01-01, when the user had the tags taken out of the app.
+ */
+export function draftFocusSortValue(p: { personal_rank: number | null }, focus: DraftFocus): number {
+  const band = focus === "in_draft" ? 0 : focus === "back" ? 2 : 1;
+  return band * 100_000 + (p.personal_rank ?? 99_999);
+}
+
+/** Whether he is in this draft (and undrafted): what the Draft column and Chart Next put first. */
 export const inDraft = (p: Pick<StatusProspect, "college_status" | "draft_round" | "eligible_thru_year">, cycle: number) => draftFocus(p, cycle) === "in_draft";
 
 export const IN_DRAFT_WHY: Record<InDraftWhy, string> = {

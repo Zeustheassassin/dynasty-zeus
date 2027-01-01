@@ -15,14 +15,12 @@ import { useRecruitIndex } from "../../../hooks/useRecruitIndex";
 import { displayConference, isRedConference, lookupConference } from "../../../lib/scouting/schoolConferences";
 import { BASE_YEAR, CLASS_YEARS } from "../../../lib/helpers/season";
 import RecruitStarBadge from "../RecruitStarBadge";
-import { DraftFocusChip } from "../FocusTagChip";
+import { DraftFocusChip } from "../DraftFocusChip";
 import { AllStarChip, ChartedGamesCount, CollegeStatusChip, ReadyPffGrade } from "../ProspectRowMeta";
 import StatusFilterPicker from "../status/StatusFilterPicker";
 import { passesStatusFilter, shownAllStar, shownOrSenior, statusCycle, type StatusFilter } from "../../../lib/scouting/collegeStatus";
-import { draftFocusSortValue } from "../../../lib/scouting/focusTag";
-import { draftFocus, inDraftWhy } from "../../../lib/scouting/declarationLists";
+import { draftFocus, draftFocusSortValue, inDraftWhy } from "../../../lib/scouting/declarationLists";
 import { rankSortValue } from "../../../lib/scouting/readyToChart";
-import { watchSortValue } from "../../../lib/scouting/watchRank";
 
 export type ProspectsPosition = "QB" | "RB" | "WR" | "TE";
 
@@ -113,8 +111,7 @@ export default function ProspectsTable({
       ["rank", { value: (p) => rankSortValue(p, readyGrades), first: "asc" }],
       ["name", { value: (p) => p.name ?? "", first: "asc" }],
       ["school", { value: (p) => p.school ?? "", first: "asc" }],
-      ["focus", { value: (p) => draftFocusSortValue(p, draftFocus(p, cycle)), first: "asc" }],
-      ["watch", { value: (p) => watchSortValue(p), first: "asc" }],
+      ["draft", { value: (p) => draftFocusSortValue(p, draftFocus(p, cycle)), first: "asc" }],
       ["games", { value: (p) => loggedGames(p), first: "desc" }],
       ["eligible", { value: (p) => p.eligible_thru_year ?? NO_VALUE, first: "asc" }],
       ["class", { value: (p) => p.draft_class_year ?? NO_VALUE, first: "asc" }],
@@ -288,8 +285,7 @@ export default function ProspectsTable({
                     School{sort.key === "school" ? (sort.dir === "asc" ? "↑" : "↓") : ""}
                   </button>
                 </th>
-                {th("Focus", "focus", { align: "left", hide: "hidden sm:table-cell", title: "Charting priority: In draft first (declared, an all-star invite, or a senior out of eligibility), then your Focus Tag, then Back (returning to college)" })}
-                {th("Watch", "watch", { hide: "hidden xl:table-cell", title: "Watch Rank: which prospects' games to watch first" })}
+                {th("Draft", "draft", { align: "left", hide: "hidden sm:table-cell", title: "In draft first (declared, an all-star invite, or a senior out of eligibility), then the rest, then Back (returning to college); each by your position rank" })}
                 <th scope="col" className={`${TH} hidden text-left text-ink-3 md:table-cell`}>Charting</th>
                 {th("Games", "games", { title: "Charted of logged games" })}
                 {numbers.map((c) => th(c.label, c.id, { hide: "hidden lg:table-cell", title: c.title }))}
@@ -331,8 +327,7 @@ export default function ProspectsTable({
                         <AllStarChip invite={shownAllStar(p, cycle)} />
                       </span>
                     </td>
-                    <td className={`${TD} hidden text-left sm:table-cell`}><DraftFocusChip focus={draftFocus(p, cycle)} why={inDraftWhy(p, cycle)} tag={p.focus_tag} className="inline-flex" /></td>
-                    <td className={`${TD} hidden text-center tabular-nums text-ink-2 xl:table-cell`}>{p.watch_rank != null ? `#${p.watch_rank}` : <span className="text-ink-3">—</span>}</td>
+                    <td className={`${TD} hidden text-left sm:table-cell`}><DraftFocusChip focus={draftFocus(p, cycle)} why={inDraftWhy(p, cycle)} className="inline-flex" /></td>
                     <td className={`${TD} hidden whitespace-nowrap text-left text-ink-2 md:table-cell`}>
                       <span aria-hidden="true" className={`mr-2 inline-block h-2.5 w-2.5 rounded-full ${DECISION_DOT[decision]}`} />
                       {DECISION_LABEL[decision]}

@@ -23,9 +23,8 @@ export function ProspectConference({ conference, school }: { conference?: string
  * A Prospects-list row's last eligible year, after the conference: the last
  * draft he can enter, when his college eligibility runs out
  * (`eligible_thru_year`, migration 071; Fill from PFF or the Prospect Data
- * sheet). The user asked for it 2026-11-23. Violet so it never reads as a
- * Focus Tag. Shown from sm up only, like the conference. Renders nothing when
- * the year is unknown.
+ * sheet). The user asked for it 2026-11-23. Shown from sm up only, like the
+ * conference. Renders nothing when the year is unknown.
  */
 export function EligibleThruChip({ year }: { year?: number | null }) {
   if (year == null) return null;

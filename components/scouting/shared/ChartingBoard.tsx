@@ -19,7 +19,6 @@ import { ShouldPlayField, WillPlayPostSelect } from "./RoleFields";
 import { GameSampleToggle, SampleSwitchPanel, SetAsideNote } from "./SampleSwitch";
 import { countInSampleReady, countsInSample, type SampleSwitch } from "../../../lib/scouting/sampleGames";
 import { measuredTitle } from "../../../lib/scouting/measuredSize";
-import { focusTagDef } from "../../../lib/scouting/focusTag";
 import { buttonClass } from "../../ui/Button";
 import { useScoutingNav } from "./ScoutingNav";
 import StatusEditor from "../status/StatusEditor";
@@ -31,7 +30,7 @@ import { alreadyLoggedWarning, gameKey, sameGamesLogged } from "../../../lib/sco
 import { chartedLine, type ChartedSpan } from "../../../lib/scouting/gameCharted";
 import { isImportedGame } from "../../../lib/scouting/sampleGames";
 
-/** A chip in the header card: his ranks, grades, round and focus tag. */
+/** A chip in the header card: his ranks, grades, round and In draft. */
 const HEADER_CHIP = "inline-flex h-[24px] items-center whitespace-nowrap rounded-md border border-line-strong px-2 text-[12px] font-semibold text-ink-2";
 
 export interface ChartingBoardConfig {
@@ -268,11 +267,10 @@ export default function ChartingBoard({
       if (ok) setStatusOpenFor(null); else setStatusFailed(true);
     });
   }
-  const focus = focusTagDef(prospect.focus_tag);
   // D7a: a receiver his depth chart put at X / Z / Slot has that Will Play (Post): changed on the chart, not here.
   const chartLanding = chartFor(prospect);
   const chartRole = chartLanding?.role ? chartLanding : null;
-  // In the draft (declared, an all-star invite, a senior out of eligibility) stands in for the Focus Tag.
+  // In the draft: declared, an all-star invite, or a senior out of eligibility.
   const draftWhy = statusNav ? inDraftWhy(prospect, statusNav.cycle) : null;
   const allStar = statusNav ? shownAllStar(prospect, statusNav.cycle) : null;
   const bioLine = [
@@ -357,9 +355,7 @@ export default function ChartingBoard({
                 {prospect.draft_team ? ` · ${prospect.draft_team}` : ""}
               </span>
             )}
-            {draftWhy
-              ? <span className={HEADER_CHIP} title={IN_DRAFT_WHY[draftWhy]}>In draft</span>
-              : focus && <span className={HEADER_CHIP}>{focus.label}</span>}
+            {draftWhy && <span className={HEADER_CHIP} title={IN_DRAFT_WHY[draftWhy]}>In draft</span>}
             {allStar && <span className={HEADER_CHIP} title={allStarLine(allStar)}>{ALL_STAR_LABEL[allStar.game]}</span>}
             {statusNav && !statusNav.off && prospect.draft_round == null && (
               <button type="button" aria-expanded={statusOpen} onClick={() => { setStatusFailed(false); setStatusOpenFor(statusOpen ? null : prospect.id); }}
