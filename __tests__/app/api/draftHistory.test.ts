@@ -48,6 +48,7 @@ vi.mock("@/lib/server/draftSnapshots", () => ({
 }));
 
 import { POST, maxDuration } from "@/app/api/draft-history/route";
+import { calendarSeasonYear } from "@/lib/helpers/season";
 
 const B = C.SLEEPER_BASE_URL;
 const Y = new Date().getFullYear();
@@ -364,15 +365,18 @@ describe("POST /api/draft-history — when a list is final", () => {
   });
 
   it("without Sleeper's NFL state only past seasons are final", async () => {
-    world.leagues = { "20": { season: yr(0), previous_league_id: "21" }, "21": { season: yr(1), previous_league_id: null } };
-    world.drafts = { "20": [rookie("a-done", yr(0))], "21": [rookie("a1-done", yr(1))] };
+    // With no NFL state the route reads the season off the calendar (calendarSeasonYear: January and February
+    // still belong to last year's season), so the two leagues are that season and the one before it. Set from the
+    // calendar year they failed every January and February: last year's league is then the season in play, not past.
+    const season = calendarSeasonYear();
+    const [now, past] = [String(season), String(season - 1)];
+    world.leagues = { "20": { season: now, previous_league_id: "21" }, "21": { season: past, previous_league_id: null } };
+    world.drafts = { "20": [rookie("a-done", now)], "21": [rookie("a1-done", past)] };
     world.picks = { "a-done": [rawPick("1")], "a1-done": [rawPick("2")] };
     world.fail["/state/nfl"] = () => new Response("down", { status: 502 });
     await post({ leagueIds: ["20"] });
     const final = Object.fromEntries((store.savedRows as Row[]).map((r) => [r.league_id, r.final]));
-    // The calendar season year is this year, or last year in Jan/Feb — either way a1 is past.
-    expect(final["21"]).toBe(true);
-    if (new Date().getMonth() > 1) expect(final["20"]).toBe(false);
+    expect(final).toEqual({ "20": false, "21": true });
   });
 });
 

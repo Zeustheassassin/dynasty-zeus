@@ -8,6 +8,9 @@ import { useState } from "react";
 import type { LeagueOverviewEntry, SleeperPlayer, TradeAttempt } from "@/lib/types";
 
 const NOW = Date.now();
+// The dues window is this calendar year and the three after it (getPaymentYears), so the league's season, what is
+// paid and the traded pick follow today's year: fixed years failed from the next January 1.
+const Y = new Date(NOW).getFullYear();
 const DAY = 86_400_000;
 
 const db = vi.hoisted(() => ({
@@ -41,7 +44,7 @@ const ROSTERS = [
   { roster_id: 3, owner_id: "o3", players: [], settings: {} },
 ];
 const LEAGUE = {
-  league_id: "L1", name: "Home League", season: "2026", total_rosters: 3, avatar: null,
+  league_id: "L1", name: "Home League", season: String(Y), total_rosters: 3, avatar: null,
   roster_positions: ["QB", "RB", "WR", "SUPER_FLEX", "BN", "BN"], scoring_settings: { rec: 1 },
   settings: { playoff_teams: 2, num_teams: 3 },
 };
@@ -93,8 +96,8 @@ function Page({ initial, extra }: { initial: string[] | null; extra?: Partial<Le
     scheduleByTeam: {}, lineupAvailability: {}, lineupProjections: {}, lineupProjectionData: [], leagueLineupStatus: {},
     loadingLeagueWeeklyMatchups: false, onSaveSim: () => {}, activityTransactions: [], loadingActivity: false,
     leagueOverviewData: overview, selectedLeagueMateProfilesView: [], allTradeAttempts: attempts,
-    leagueMgmtData: { L1: { commissioner: true, year_in_advance: false, picks_traded: true, offseason_budget: false, amount: "$50", paid_2026: true } },
-    paidBook: { L1: { me: { 2026: true }, o2: { 2026: true, 2027: true }, o3: {} } }, payoutRules: {}, seasonMoney: {}, leagueBylaws: { L1: "Rule 1: be nice." }, leagueSafeLinks: {},
+    leagueMgmtData: { L1: { commissioner: true, year_in_advance: false, picks_traded: true, offseason_budget: false, amount: "$50", [`paid_${Y}`]: true } },
+    paidBook: { L1: { me: { [Y]: true }, o2: { [Y]: true, [Y + 1]: true }, o3: {} } }, payoutRules: {}, seasonMoney: {}, leagueBylaws: { L1: "Rule 1: be nice." }, leagueSafeLinks: {},
     selectedLeagueOdds: { odds: new Map([[1, { playoff: 64, title: 12 }], [2, { playoff: 99.8, title: 40 }], [3, { playoff: 0, title: 0 }]]) },
     userAvatars: {}, playerStances: {}, onSetPlayerStance: () => {}, dangerIds: [], loadRoster: () => {}, setSelectedLeague: () => {},
     leagueOpen: open, setLeagueOpen: (o: string[] | null) => { opened.push(o); setOpen(o); }, openFinderForOwner: finder,
@@ -111,7 +114,7 @@ beforeEach(() => {
   db.tables = {
     league_transactions_cache: [100, 60, 20].map((d, i) => ({
       transaction_id: `t${i}`, league_id: "L1", created: NOW - d * DAY, updated: NOW - d * DAY, rosters: [2, 3],
-      adds: { [`x${i}`]: 2 }, drops: {}, picks: [{ season: "2027", round: 1, roster_id: 2, owner_id: 3, previous_owner_id: 2 }], creator: "o2", status: "complete",
+      adds: { [`x${i}`]: 2 }, drops: {}, picks: [{ season: String(Y + 1), round: 1, roster_id: 2, owner_id: 3, previous_owner_id: 2 }], creator: "o2", status: "complete",
     })),
     finder_temp_blocks: [],
   };
@@ -142,8 +145,8 @@ describe("LeaguePage", () => {
     // Their offer: they'll move Wes, they asked about the user's player.
     expect(screen.getAllByText(/Will move Wes Wideout/).length).toBeGreaterThan(0);
     // Dues in a league the user runs: Bob paid two seasons, Quentin owes this one.
-    expect(screen.getByText("Paid through 2027")).toBeTruthy();
-    expect(screen.getByText("Owes 2026")).toBeTruthy();
+    expect(screen.getByText(`Paid through ${Y + 1}`)).toBeTruthy();
+    expect(screen.getByText(`Owes ${Y}`)).toBeTruthy();
     fireEvent.click(screen.getAllByText("Busy Bob")[0]);
     expect(opened.at(-1)).toEqual(["owners", "owner-2"]);
     expect(screen.getByText(/they sent 1 \(you took 0\)/)).toBeTruthy();
@@ -214,7 +217,7 @@ describe("LeaguePage", () => {
   it("shows the format, the user's dues, who owes and the bylaws", () => {
     render(<Page initial={["format"]} />);
     expect(screen.getByText(/3 teams, Superflex, full PPR/)).toBeTruthy();
-    expect(screen.getByText("2026 paid")).toBeTruthy();
+    expect(screen.getByText(`${Y} paid`)).toBeTruthy();
     expect(screen.getByText("Rule 1: be nice.")).toBeTruthy();
   });
 
