@@ -33,7 +33,8 @@ if (!sleeperUserId) {
   console.error("usage: npx jiti scripts/model/faceoff-check.ts <sleeper user id> [--season=2026] [--weeks=10-12] [--leagues=3] [--calls] [--json=out.json]");
   process.exit(1);
 }
-const season = Number(flag("season") ?? new Date().getFullYear());
+// The NFL season, not the calendar year: January and February belong to the season that started in September.
+const season = Number(flag("season") ?? (new Date().getUTCMonth() >= 2 ? new Date().getUTCFullYear() : new Date().getUTCFullYear() - 1));
 const weeksArg = flag("weeks");
 const [weekFrom, weekTo] = weeksArg ? weeksArg.split("-").map(Number) : [1, FACEOFF_LAST_WEEK];
 const leagueCap = Number(flag("leagues") ?? Infinity);
