@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-li
 import UnwatchedTab from "@/components/scouting/UnwatchedTab";
 import { useChartingState } from "@/components/scouting/shared/hooks/useChartingState";
 import { unwatchedByProspect } from "@/lib/scouting/unwatchedGames";
-import { BASE_YEAR } from "@/lib/helpers/season";
+import { FILM_YEAR } from "@/lib/helpers/season";
 import type { Prospect, ScoutingGame } from "@/lib/types";
 
 // 2026-11-16: Scouting → Unwatched lists logged games with no charted plays; a
@@ -158,8 +158,8 @@ describe("UnwatchedTab", () => {
     fireEvent.change(screen.getByLabelText("Opponent"), { target: { value: "Georgia" } });
     fireEvent.change(screen.getByLabelText("Game type"), { target: { value: "bowl" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add game" })); });
-    expect(onAddGame).toHaveBeenCalledWith("Ryan Williams", { year: BASE_YEAR, opponent: "Georgia", type: "bowl" });
-    expect(screen.getByText(`Added ${BASE_YEAR} Georgia`)).toBeTruthy();
+    expect(onAddGame).toHaveBeenCalledWith("Ryan Williams", { year: FILM_YEAR, opponent: "Georgia", type: "bowl" });
+    expect(screen.getByText(`Added ${FILM_YEAR} Georgia`)).toBeTruthy();
     expect((screen.getByLabelText("Opponent") as HTMLInputElement).value).toBe("");
   });
 
@@ -170,27 +170,27 @@ describe("UnwatchedTab", () => {
     expect(screen.getByRole("button", { name: "Add game" }).hasAttribute("disabled")).toBe(true);
     fireEvent.change(screen.getByLabelText("Opponent"), { target: { value: "LSU" } });
     await act(async () => { fireEvent.submit(screen.getByRole("form", { name: "Add a game for Kewan Lacy" })); });
-    expect(onAddGame).toHaveBeenCalledWith("Kewan Lacy", { year: BASE_YEAR, opponent: "LSU", type: "regular" });
+    expect(onAddGame).toHaveBeenCalledWith("Kewan Lacy", { year: FILM_YEAR, opponent: "LSU", type: "regular" });
     expect(screen.getByText("Couldn't add the game — please try again.")).toBeTruthy();
   });
 
   it("flags a game he already has before adding it; Add anyway adds it", async () => {
     const alreadyLogged = vi.fn((_p: string, year: number, opp: string) =>
-      year === BASE_YEAR && opp.trim().toLowerCase() === "missouri" ? `Already logged: ${BASE_YEAR} Missouri, not charted yet.` : null);
+      year === FILM_YEAR && opp.trim().toLowerCase() === "missouri" ? `Already logged: ${FILM_YEAR} Missouri, not charted yet.` : null);
     const { onAddGame } = renderTab({ alreadyLogged });
     fireEvent.click(screen.getByRole("button", { name: "Add a game for Kewan Lacy" }));
     fireEvent.change(screen.getByLabelText("Opponent"), { target: { value: "Missouri" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add game" })); });
     expect(onAddGame).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert").textContent).toContain(`Already logged: ${BASE_YEAR} Missouri`);
+    expect(screen.getByRole("alert").textContent).toContain(`Already logged: ${FILM_YEAR} Missouri`);
     // Another opponent clears the warning and adds at once.
     fireEvent.change(screen.getByLabelText("Opponent"), { target: { value: "Missouri State" } });
     expect(screen.queryByRole("alert")).toBeNull();
     // Back to the flagged game: still flagged (already warned), so the button reads Add anyway.
     fireEvent.change(screen.getByLabelText("Opponent"), { target: { value: "Missouri" } });
-    expect(screen.getByRole("alert").textContent).toContain(`Already logged: ${BASE_YEAR} Missouri`);
+    expect(screen.getByRole("alert").textContent).toContain(`Already logged: ${FILM_YEAR} Missouri`);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add anyway" })); });
-    expect(onAddGame).toHaveBeenCalledWith("Kewan Lacy", { year: BASE_YEAR, opponent: "Missouri", type: "regular" });
+    expect(onAddGame).toHaveBeenCalledWith("Kewan Lacy", { year: FILM_YEAR, opponent: "Missouri", type: "regular" });
   });
 
   it("deletes an unwatched game only after the confirm, and shows a refusal", async () => {

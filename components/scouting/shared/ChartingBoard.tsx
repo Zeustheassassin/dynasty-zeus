@@ -5,7 +5,7 @@ import Tabs from "../../ui/Tabs";
 import type { Prospect, ScoutingGame, ChartingDecision, FortySource } from "../../../lib/types";
 import { FORTY_MAX, FORTY_MIN, FORTY_SOURCE_LABEL, FORTY_WEIGHT_MAX, FORTY_WEIGHT_MIN, PRO_DAY_ADJUST, parseFortyTime } from "../../../lib/scouting/speedFloor";
 import { GAME_TYPES, CHARTING_DECISIONS, FULLY_CHARTED_HINT } from "./chartingConstants";
-import { BASE_YEAR, FILM_YEARS, classYearOptionsWith } from "../../../lib/helpers/season";
+import { BASE_YEAR, FILM_YEAR, FILM_YEARS, classYearOptionsWith } from "../../../lib/helpers/season";
 import { parseGrade, formatGrade, gradeColor, gradeTier, dynastyGradeCurveText, dynastyPlusGradeCurveText, GRADE_MIN, GRADE_MAX } from "../../../lib/scouting/prospectGrade";
 import { preGradeIsMirrored } from "../../../lib/scouting/preGradeMirror";
 import { postGradeIsMirrored } from "../../../lib/scouting/postGradeMirror";
@@ -294,7 +294,7 @@ export default function ChartingBoard({
 
   const [editingGameId, setEditingGameId] = useState<string | null>(null);
   const [editGameOpponent, setEditGameOpponent] = useState("");
-  const [editGameYear, setEditGameYear] = useState<number>(BASE_YEAR);
+  const [editGameYear, setEditGameYear] = useState<number>(FILM_YEAR);
 
   function openGameEdit(g: ScoutingGame) {
     setEditingGameId(g.id);

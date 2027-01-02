@@ -2,6 +2,7 @@
 import { useState, useRef, useEffect, useMemo, useCallback, type Dispatch, type SetStateAction } from "react";
 import { normalizeProjName, getProjectionKickoffAt } from "../lib/helpers";
 import { SLEEPER_PROJECTIONS_BASE } from "../lib/constants";
+import { calendarSeasonYear } from "../lib/helpers/season";
 import { computeLeagueFpts, DEFAULT_SCORING, projectionScoringKey } from "../lib/helpers/scoring";
 import { removeLocalStorageItem } from "../lib/hooks/useLocalStorage";
 import type { SleeperPlayer, ProjectionRow } from "../lib/types";
@@ -14,6 +15,16 @@ const RETIRED_EXTRA_SOURCES_KEY = "dz.projections.enabledExtraSources";
 
 /** Every source past Sleeper: the consensus the Projections Hub grades (lib/projections/blend.ts) blends all four. */
 export const EVERY_EXTRA_SOURCE: readonly string[] = PROJ_SOURCES.filter((s) => s.id !== "sleeper").map((s) => s.id);
+
+/** Whether a Sleeper projections answer holds any projection: a season it hasn't projected yet comes back as every
+ *  player with a placeholder ADP and no stat line. */
+export function hasProjections(rows: unknown): boolean {
+  if (!Array.isArray(rows)) return false;
+  return rows.some((r) => {
+    const s = (r as { stats?: Record<string, unknown> } | null)?.stats;
+    return !!s && (Number(s.pass_yd) > 0 || Number(s.rush_yd) > 0 || Number(s.rec_yd) > 0);
+  });
+}
 
 /** Raw item shape returned by Sleeper's projections API endpoints. */
 interface SleeperRawProjectionItem {
@@ -93,8 +104,11 @@ export function useProjections(
     const freshParam = opts?.fresh ? "&bypass=1" : "";
     const requestId = ++requestIdRef.current;
     setLoadingProjections(true);
-    const now = new Date();
-    const currentNflYear = now.getFullYear();
+    // The NFL season, not the calendar year: weeks 17 and 18 are played in January. With the calendar year this
+    // asked Sleeper for next season from January 1, and Sleeper answers that with every player and no projection
+    // (only a placeholder ADP), so the whole consensus came back empty for the fantasy championship (found
+    // 2027-01-01, week 17 of 2026).
+    const currentNflYear = calendarSeasonYear(new Date());
 
     // Use the selected league's scoring settings, or fall back to DEFAULT_SCORING.
     // Always use raw stat fields — never pts_ppr — so the formula is fully controlled.
@@ -225,7 +239,8 @@ export function useProjections(
         if (week === "season") {
           const curUrl = `${SLEEPER_PROJECTIONS_BASE}/${currentNflYear}?season_type=regular&${posParams}`;
           let data: SleeperRawProjectionItem[] = await fetch(curUrl).then((r) => r.json());
-          if (!Array.isArray(data) || data.length === 0) {
+          // A season Sleeper hasn't projected yet is not an empty list: it is every player with no numbers.
+          if (!hasProjections(data)) {
             const prevUrl = `${SLEEPER_PROJECTIONS_BASE}/${currentNflYear - 1}?season_type=regular&${posParams}`;
             data = await fetch(prevUrl).then((r) => r.json());
           }

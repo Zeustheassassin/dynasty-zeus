@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ESPN_FANTASY_BASE_URL, FANTASYPROS_REVALIDATE_S } from '../../../../lib/constants';
 import { checkRateLimit } from '../../../../lib/rateLimit';
+import { calendarSeasonYear } from '../../../../lib/helpers/season';
 
 // The full player-universe fetch below (~11k players before filtering) is
 // slower than a typical route — give it headroom past the default limit.
@@ -68,7 +69,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     if (isNaN(week) || week < 1 || week > 18) return NextResponse.json([]);
   }
 
-  const year = new Date().getFullYear();
+  // ESPN's season id is the NFL season: January's weeks belong to the season that started in September. The
+  // calendar year asked for a season ESPN doesn't have yet (a 404, so no rows) from January 1 (found 2027-01-01).
+  const year = calendarSeasonYear();
   const filter = {
     players: {
       filterSlotIds: { value: SLOT_IDS },

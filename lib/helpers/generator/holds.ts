@@ -73,12 +73,17 @@ export function leagueLastWeek(league: { settings?: { playoff_week_start?: numbe
   return Math.min(18, start + Math.ceil(Math.log2(teams)) - 1);
 }
 
-/** When the fantasy season in play is over (the Tuesday after its last week, midday UTC: Monday night's game is
- *  done); in the offseason, the next one's. */
+/** When NFL season `season`'s fantasy season is over: the Tuesday after its last week, midday UTC (Monday night's
+ *  game is done). */
+export function fantasySeasonOverAt(season: number, lastWeek: number = DEFAULT_LAST_WEEK): number {
+  return weekSunday(season, lastWeek) + 2 * DAY + 12 * 60 * 60 * 1000;
+}
+
+/** When the fantasy season in play is over; in the offseason, the next one's. */
 export function fantasySeasonEnd(now: number, lastWeek: number = DEFAULT_LAST_WEEK): number {
   const year = new Date(now).getUTCFullYear();
   for (const season of [year - 1, year, year + 1]) {
-    const end = weekSunday(season, lastWeek) + 2 * DAY + 12 * 60 * 60 * 1000;
+    const end = fantasySeasonOverAt(season, lastWeek);
     if (end > now) return end;
   }
   return now;

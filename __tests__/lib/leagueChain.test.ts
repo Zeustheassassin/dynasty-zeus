@@ -119,6 +119,21 @@ describe("isAwaitingRenewal", () => {
     expect(isAwaitingRenewal({ season: "2027" }, new Date(2027, 2, 5))).toBe(false);
     expect(isAwaitingRenewal({ season: "2026" }, new Date(2026, 11, 2))).toBe(false);
   });
+
+  // New Year's Day 2027: week 17 of the 2026 season runs to Monday January 4, and every league read "Not renewed".
+  it("is not yet one while the league's own last week is still to play", () => {
+    const newYears = new Date(Date.UTC(2027, 0, 1, 18));
+    expect(isAwaitingRenewal({ season: "2026" }, newYears)).toBe(false);
+    expect(isAwaitingRenewal({ season: "2026" }, new Date(Date.UTC(2027, 0, 5, 4)))).toBe(false); // Monday night's game
+    expect(isAwaitingRenewal({ season: "2026" }, new Date(Date.UTC(2027, 0, 5, 13)))).toBe(true); // Tuesday
+    // A league whose title game was week 16 was over on December 29.
+    const ended16 = { season: "2026", settings: { playoff_week_start: 15, playoff_teams: 4 } };
+    expect(isAwaitingRenewal(ended16, newYears)).toBe(true);
+    // One that plays through week 18 waits a week longer.
+    const ends18 = { season: "2026", settings: { playoff_week_start: 16, playoff_teams: 6 } };
+    expect(isAwaitingRenewal(ends18, new Date(Date.UTC(2027, 0, 8)))).toBe(false);
+    expect(isAwaitingRenewal(ends18, new Date(Date.UTC(2027, 0, 12, 13)))).toBe(true);
+  });
 });
 
 describe("buildLeagueChainIndex", () => {

@@ -27,6 +27,7 @@
 // crons) share it.
 // ============================================================
 import type { SleeperLeague } from "./types";
+import { fantasySeasonOverAt, leagueLastWeek } from "./helpers/generator/holds";
 
 const SLEEPER_ID = /^\d{1,20}$/;
 
@@ -117,10 +118,21 @@ export async function loadLiveLeagues<T extends Pick<SleeperLeague, "league_id" 
   return mergeSeasonLeagues(Array.isArray(newer) ? newer : [], Array.isArray(older) ? older : []);
 }
 
-/** A league whose season is over and that hasn't been renewed for the calendar year's season yet. */
-export function isAwaitingRenewal(league: Pick<SleeperLeague, "season">, now: Date = new Date()): boolean {
+/**
+ * A league whose season is over and that hasn't been renewed for the calendar year's season yet.
+ *
+ * "Over" is the league's own fantasy season (the Tuesday after its last playoff week; week 17 when its settings
+ * don't say), not the calendar: the last week is played in the first days of January, and until 2027-01-01 every
+ * league read "Not renewed" from New Year's Day with its championship still to play (the user: "technically the
+ * 2026 season is still active until the final game plays on Monday January 4th").
+ */
+export function isAwaitingRenewal(
+  league: Pick<SleeperLeague, "season"> & { settings?: { playoff_week_start?: number | null; playoff_teams?: number | null } | null },
+  now: Date = new Date(),
+): boolean {
   const season = Number(league.season);
-  return Number.isInteger(season) && season < now.getFullYear() && now.getMonth() < UNRENEWED_LEAGUES_END_MONTH;
+  if (!Number.isInteger(season) || season >= now.getFullYear() || now.getMonth() >= UNRENEWED_LEAGUES_END_MONTH) return false;
+  return now.getTime() >= fantasySeasonOverAt(season, leagueLastWeek(league));
 }
 
 /** First month (0-indexed) in which a league that hasn't renewed and is marked Leaving leaves the list:

@@ -6,6 +6,7 @@ import {
   YEARS,
   ROUNDS,
   calendarSeasonYear,
+  currentFilmYear,
   getCurrentNflWeek,
   getSeasonYear,
   isValidNflState,
@@ -332,5 +333,16 @@ describe("isSeasonUnderway", () => {
 
   it("is false for a season that isn't a year", () => {
     expect(isSeasonUnderway("soon", state("2026", "regular"))).toBe(false);
+  });
+});
+
+// ── currentFilmYear ──────────────────────────────────────────────────────────
+// New Year's Day 2027: a new scouting game started on 2027, a season with no film until August.
+describe("currentFilmYear", () => {
+  it("is last year's season until August, then this year's", () => {
+    expect(currentFilmYear(new Date(2026, 11, 31))).toBe(2026);
+    expect(currentFilmYear(new Date(2027, 0, 1))).toBe(2026);
+    expect(currentFilmYear(new Date(2027, 6, 31))).toBe(2026);
+    expect(currentFilmYear(new Date(2027, 7, 1))).toBe(2027);
   });
 });

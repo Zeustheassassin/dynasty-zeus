@@ -174,6 +174,17 @@ export const CLASS_YEARS: number[] = Array.from({ length: 6 }, (_, i) => BASE_YE
  *  on existing records because the year is stored on the row. */
 export const FILM_YEARS: number[] = Array.from({ length: 4 }, (_, i) => BASE_YEAR - 3 + i);
 
+/** The college season whose film is the newest there is: this year's from August, last year's before then (its
+ *  bowls and playoff are played in January, and no new film exists until the next season kicks off). Exported so
+ *  it can be tested with a date. */
+export function currentFilmYear(d: Date = new Date()): number {
+  return d.getMonth() >= 7 ? d.getFullYear() : d.getFullYear() - 1;
+}
+
+/** The year a new scouting game starts on. It was BASE_YEAR, so from January 1 to August every new game started
+ *  on a season that had not been played (found 2027-01-01). */
+export const FILM_YEAR: number = currentFilmYear();
+
 /** Return a class-year option list that includes `existing` if it falls
  *  outside the standard forward window. Used by edit forms so a record
  *  saved with an out-of-window year (e.g. opening a 2025 prospect in 2032)

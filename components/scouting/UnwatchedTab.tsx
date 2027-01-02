@@ -10,7 +10,7 @@
 import { useId, useMemo, useState } from "react";
 import ClassPicker from "./shared/ClassPicker";
 import { GAME_TYPES } from "./shared/chartingConstants";
-import { BASE_YEAR, FILM_YEARS } from "../../lib/helpers/season";
+import { FILM_YEAR, FILM_YEARS } from "../../lib/helpers/season";
 import { useConfirm } from "../../lib/ConfirmContext";
 import type { Prospect, ScoutingGame } from "../../lib/types";
 import { POS_COLOR } from "../../lib/uiTheme";
@@ -251,7 +251,7 @@ function AddGameForm({ prospectId, name, onAdd, alreadyLogged, onClose }: {
   alreadyLogged: (prospectId: string, year: number, opponent: string) => string | null;
   onClose: () => void;
 }) {
-  const [form, setForm] = useState<NewGameForm>({ year: BASE_YEAR, opponent: "", type: "regular" });
+  const [form, setForm] = useState<NewGameForm>({ year: FILM_YEAR, opponent: "", type: "regular" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [added, setAdded] = useState<string | null>(null);
